@@ -23,13 +23,15 @@ agents) for the updated ledger, with the run's batch setting (`--batch`, else th
 another task owns it or nobody does, and writes `- Ruling: Tn also commits FILE - TEXT` to
 the ledger, after which that task owns FILE for the rest of the run; a FILE with no change is noted on stderr and ignored. The commit message is
 `autocommit.message()`: `KEY Tn: title` with a `**Ticket:** KEY` (the task's own, else the plan header's), or the plan's subject template.
+With autocommit on, the run's stored trailer lines (`sl autocommit trailers`) end the commit message (#1218).
+A FILE holding whitespace is backticked in its ledger line (#1214).
 
 Default is checkpoint mode: instead of committing, a shadow commit (never on HEAD, the
 branch or the user's index) is stored under refs/superlite/<run>/<Tn> and its SHA is what
 the ledger, probes and seam checks use; `sl autocommit on` (or SUPERLITE_AUTOCOMMIT=1)
 makes real commits.
 
-Files outside Owns: a task's plan `**Also-touches:**` files and the in-repo targets of its owned symlinks count as owned (run_tests --task syncs the same set); `--claim` prints `next: commit_task Tn` after its claim lines, since a claim commits nothing.
+Files outside Owns: a task's plan `**Also-touches:**` files and the in-repo targets of its owned symlinks count as owned (run_tests --task syncs the same set); `--claim` prints `next: commit_task Tn --plan P (a claim commits nothing; it records the ruling)` after its claim lines, or, when Tn is running (busy in pool.json or fleet.json), `next: commit_task Tn --plan P once Tn reports DONE (a claim commits nothing; Tn is still running)`.
 
 Steps: scope check (a change outside every task's Owns blocks the commit and is logged as an incident when it was dirty
 before the run (stable.json `baseline_dirty`) or the run recorded no baseline; with a baseline, any other such file is
@@ -76,6 +78,7 @@ import json  # O(1)
 import os  # O(1)
 import py_compile  # O(1)
 import re  # O(1)
+import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
@@ -529,7 +532,12 @@ def committed_tasks(ledger):  # O(c)
     return out  # O(1)
 
 
-ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (\S+) - ")  # O(1)
+ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (?:`([^`]+)`|(\S+)) - ")  # O(1)
+
+
+def ledger_name(path: str) -> str:  # O(len path)
+    """`path` as an `also commits` ledger line names it: backticked when it holds whitespace (#1214), else bare."""
+    return f"`{path}`" if any(ch.isspace() for ch in path) else path  # O(len path)
 
 
 def also_owned(ledger):  # O(c)
@@ -541,7 +549,7 @@ def also_owned(ledger):  # O(c)
     for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
         m = ALSO_LINE.match(ln)  # O(1) regex
         if m:  # O(1)
-            out[m.group(2)] = m.group(1)  # O(1)
+            out[m.group(2) or m.group(3)] = m.group(1)  # O(1)
     return out  # O(1)
 
 
@@ -776,6 +784,10 @@ def in_review_scope(path, text):  # O(len text + e*f)
 EDITOR_ROLES = ("", "implementer", "fixer", "package-reviewer", "writer")  # busy workers that edit files | O(1)
 
 
+def names_task(label, tid):  # O(len); True when a worker's task label names tid as a whole word
+    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label))  # O(len)
+
+
 def busy_editors(sd, me, tid):  # O(w); {worker id: task label} of busy editing workers other than the caller whose label does not name tid
     import fleet_state  # O(1) lazy
     out = {}  # O(1)
@@ -784,12 +796,24 @@ def busy_editors(sd, me, tid):  # O(w); {worker id: task label} of busy editing 
             label = str(w.get("task") or "")  # O(1)
             if w.get("state") != "busy" or wid == me or (w.get("role") or "") not in EDITOR_ROLES or not label:  # O(1)
                 continue  # O(1)
-            if re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label):  # O(len)
+            if names_task(label, tid):  # O(len)
                 continue  # O(1)
             out[wid] = label  # O(1)
     except (OSError, AttributeError, TypeError):  # O(1)
         return {}  # O(1)
     return out  # O(w)
+
+
+def task_running(sd: Path, pool_path: str, tid: str) -> bool:  # O(pool bytes + w)
+    """True when a busy pool agent's `current` lists `tid`, or a busy editing fleet worker's task label names it; unreadable files count as not running."""
+    if tid in others_running(pool_path, []):  # O(pool bytes)
+        return True  # O(1)
+    import fleet_state  # O(1) lazy
+    try:  # an unreadable fleet.json runs nothing | O(1)
+        return any(w.get("state") == "busy" and (w.get("role") or "") in EDITOR_ROLES and names_task(str(w.get("task") or ""), tid)  # O(w * len)
+                   for w in (fleet_state.load(sd).get("workers") or {}).values())  # O(w)
+    except (OSError, ValueError, AttributeError, TypeError):  # O(1)
+        return False  # O(1)
 
 
 def report_files(sd, tid):  # O(r*B); the `files` of tid's newest fleet report (label names tid), [] when none
@@ -1045,7 +1069,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in edits)]  # plan order | O(n*m)
         every_run = all(any(t in running for t in owners_of[f]) for f in edits)  # O(m*n)
         plan_arg = getattr(a, "plan_arg", a.plan)  # O(1)
-        also_call = f"commit_task {tid} --also {' '.join(edits)} --ruling TEXT --plan {plan_arg}"  # O(m)
+        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, edits))} --ruling TEXT --plan {plan_arg}"  # O(m)
         if every_run:  # O(1)
             who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"  # O(n)
             note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")  # O(1)
@@ -1129,7 +1153,8 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
     if autocommit.is_on():  # opt-in: a real commit on the user's branch | O(1)
         git("add", "-A", "--", *mine)  # O(m) + process spawn
         title = autocommit.message(tid, task["title"], a.plan)  # O(L) file read
-        r = git("commit", "-m", title, check=False)  # O(1) + process spawn
+        trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
+        r = git("commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else []), check=False)  # O(1) + process spawn
         if r.returncode != 0:  # O(1)
             err = (r.stderr or r.stdout).strip()  # O(len)
             print(err, file=sys.stderr)  # O(1)
@@ -1144,7 +1169,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
     if tid not in done or not reused:  # a reused checkpoint is in the ledger already | O(1)
         append_ledger(a.ledger, f"- commit {tid} {sha[:10]} {task['title']}")  # O(1) file I/O
     for f in also:  # O(k) iterations
-        append_ledger(a.ledger, f"- Ruling: {tid} also commits {named.get(f, f)} - {a.ruling}")  # O(1) file I/O
+        append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")  # O(1) file I/O
     resolve_blocked(a.log, tid, set(mine))  # O(log size)
     if not reused:  # O(1)
         pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))  # O(m log m) stat
@@ -1218,7 +1243,7 @@ def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for al
     if a.claim and a.also:  # O(1)
         nt.die("--claim and --also cannot be combined")  # O(1)
     if a.claim and len(a.task) != 1:  # O(1)
-        files = " ".join(a.claim)  # O(k)
+        files = " ".join(map(shlex.quote, a.claim))  # a spaced path stays one argument (#1214) | O(k)
         nt.die(f"--claim takes one task and commits nothing; to commit {files} with {a.task[0]} and commit {' '.join(a.task[1:])} in one call: "  # O(k)
                f"commit_task {' '.join(a.task)} --also {files} --ruling TEXT")  # O(k)
 
@@ -1235,9 +1260,12 @@ def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for al
             nt.die(f"unknown task {a.task[0]}")  # O(1)
         for raw in a.claim:  # O(k) iterations
             name = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)  # O(1)
-            append_ledger(a.ledger, f"- Ruling: {a.task[0]} also commits {name} - {a.ruling}")  # O(1) file I/O
+            append_ledger(a.ledger, f"- Ruling: {a.task[0]} also commits {ledger_name(name)} - {a.ruling}")  # O(1) file I/O
             print(f"{a.task[0]} claimed {name}")  # O(1)
-        print(f"next: commit_task {a.task[0]} --plan {plan_arg} (a claim commits nothing; it records the ruling)")  # O(1)
+        tid = a.task[0]  # O(1)
+        busy = task_running(sd, a.pool, tid)  # a running task's files are not ready to commit (#1212) | O(pool bytes + w)
+        tail = f" once {tid} reports DONE (a claim commits nothing; {tid} is still running)" if busy else " (a claim commits nothing; it records the ruling)"  # O(1)
+        print(f"next: commit_task {tid} --plan {plan_arg}{tail}")  # O(1)
         return 0  # O(1)
     a.claims = {}  # entry -> task for this call's --also, known to every task in the call | O(1)
     if a.also and a.task[0] in info:  # O(k)

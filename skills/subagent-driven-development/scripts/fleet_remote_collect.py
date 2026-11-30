@@ -271,12 +271,7 @@ def grant(sd, wid):  # apply the saved files the ledger now claims: 0 done, 3 a 
             applied = True  # O(1)
         if left:  # O(1)
             first = label.split(",")[0]  # O(1)
-            spaced = [p for p in left if any(c.isspace() for c in p)]  # commit_task's ALSO_LINE takes no spaces | O(f * len)
-            for p in spaced:  # O(f)
-                print(f"{wid} {label} has a space in its path, which a --claim ruling cannot name: {p}; claim its folder (commit_task {first} --claim <dir>/ --ruling TEXT, then sl fleet collect {wid}) or " + (f"copy it from {d}/new/{p}" if left[p]["new"] else "delete it") + " by hand")  # O(1)
-            claimable = [p for p in left if p not in spaced]  # O(f * f)
-            if claimable:  # O(1)
-                print(f"{wid} {label} still outside the task: {', '.join(claimable)}; commit_task {first} --claim {claimable[0]} --ruling TEXT, then sl fleet collect {wid}")  # O(f)
+            print(f"{wid} {label} still outside the task: {', '.join(left)}; commit_task {first} --claim {shlex.quote(next(iter(left)))} --ruling TEXT, then sl fleet collect {wid}")  # O(f)
             remain = True  # O(1)
     return 3 if failed or (remain and not applied) else 0  # judged over all sets, whatever their order | O(1)
 
