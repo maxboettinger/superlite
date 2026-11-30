@@ -169,6 +169,7 @@ class _Ctx:  # O(p)
         self.projn = _clean(_winpath(project))  # O(p)
         self.projreal = os.path.realpath(self.projn)  # O(p)
         self.text = command  # O(1)
+        self.memo = {}  # whole-text searches asked per segment, answered once per call (#1234) | O(1)
         low = command.lower()  # O(n)
         self.mentions = any(x in low for x in NAMES)  # a protected name in the text | O(n)
         self.kind = "human" if mode == "human" else "code"  # O(1)
@@ -330,6 +331,15 @@ def _rel(real, projreal):  # O(p) | project-relative (case-insensitive prefix), 
     if a == b:  # O(p)
         return ""  # O(1)
     return real[len(projreal) + 1:] if a.startswith(b.rstrip("/") + "/") else None  # O(p)
+
+
+def _holds(real, projreal):  # O(p) | is the project the folder or below it?
+    return (projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/")  # O(p)
+
+
+def _apart(real, projreal):  # O(p) | the folder lies outside the project, and its parent neither lies inside nor holds it
+    up = os.path.dirname(real)  # O(p)
+    return _rel(real, projreal) is None and _rel(up, projreal) is None and not _holds(up, projreal)  # O(p)
 
 
 def _isdir(p, base):  # O(1) | is p an existing folder from base?
@@ -702,6 +712,13 @@ def _glob_check(t, inn, st, ctx, name=None, protect_only=False):  # O(d * p) | a
             return Verdict(t, full, "protected")  # O(1)
         if protect_only:  # O(1)
             continue  # O(1)
+        if k is not None:  # a part at or after the first glob that may be `..`: the path may climb out of where the glob points (#1230) | O(p)
+            up = [i for i in range(k, len(parts)) if parts[i] == ".." or (parts[i].startswith(".") and _is_glob(parts[i]) and fnmatchcase("..", parts[i]))]  # O(p)
+            if up and not (up == [k] == [len(parts) - 1] and parts[k] != ".." and (base is not None or p.startswith("/")) and _apart(_real(_clean(("/".join(parts[:k]) or ".") if p.startswith("/") else base + "/" + "/".join(parts[:k]))), ctx.projreal)):  # a lone last dot glob stays outside when its folder is outside the project and the folder's parent (`..`) is apart from it | O(p)
+                v = _unknown(ctx, t)  # O(1)
+                if v is not None and (found is None or v.kind == "protected"):  # O(1)
+                    found = v  # O(1)
+                continue  # O(1)
         ext = GLOB_EXT.fullmatch(parts[k]) if k is not None and k == len(parts) - 1 and name and name != "?" else None  # a cp/mv glob `*.md` keeps its extension | O(p)
         q = "/".join(parts[:k] + ["?" + (ext.group(1) if ext else "")] + parts[k + 1:]) if k is not None else p  # O(p)
         v = _judge_path(q, base, ctx, name, stays=False)  # O(p + depth)
@@ -908,14 +925,15 @@ def _bare(seg):  # O(w) | per word: does an expansion sit outside double quotes 
     return [seg.bare[k] if k < len(seg.bare) else True for k in range(len(seg.words))]  # O(w)
 
 
-def _defines_function(text, segs):  # O(s * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
+def _defines_function(text, segs):  # O(s + distinct words * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
+    seen = set()  # one-word names whose `NAME() {` search came back empty | O(1)
     for seg in segs:  # O(s)
         k = _lead(seg)  # O(w)
         if not _lit(seg, k):  # O(1)
             continue  # O(1)
         if seg.words[k] == "function":  # O(1)
             return True  # O(1)
-        if len(seg.words) == k + 1 and seg.sep == ";" and re.search(r"(^|[;&|{}\s])" + re.escape(seg.words[k]) + r"\s*\(\s*\)\s*\{", text):  # O(n)
+        if len(seg.words) == k + 1 and seg.sep == ";" and seg.words[k] not in seen and not seen.add(seg.words[k]) and re.search(r"(^|[;&|{}\s])" + re.escape(seg.words[k]) + r"\s*\(\s*\)\s*\{", text):  # O(n)
             return True  # O(1)
     return False  # O(1)
 
@@ -1538,6 +1556,59 @@ def _link_hit(src, dests, inn, st, ctx):  # O(d * p) | protected verdict when a 
     return None  # O(1)
 
 
+def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written) of each link destination whose real path lies outside the project, a folder that holds the project too; a `?` part counts below an outside prefix that does not hold the project
+    out = []  # O(1)
+    for t in dests:  # O(t)
+        e = _expand(t, st, ctx)  # O(p + v)
+        if e == "?" or "$" in e or "`" in e:  # an unknown destination: no claim | O(1)
+            continue  # O(1)
+        parts = e.split("/")  # O(p)
+        pre = "/".join(parts[:parts.index("?")]) if "?" in parts else e  # O(p)
+        for base in inn:  # O(d)
+            if (base is None and not pre.startswith("/")) or not pre:  # O(1)
+                continue  # O(1)
+            real = _real(_clean(pre if pre.startswith("/") else base + "/" + pre))  # O(p) syscalls
+            if _rel(real, ctx.projreal) is None and not ("?" in parts and _holds(real, ctx.projreal)):  # O(p)
+                out.append((e, base, "?" in parts))  # O(1)
+    return out  # O(d * t)
+
+
+def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made outside the project whose source lies inside it reaches the project from a place the guard does not judge (#1230)
+    s0 = _expand(src, st, ctx)  # O(p + v)
+    if s0 == "?" or "$" in s0 or "`" in s0:  # O(1)
+        return _unknown(ctx, src)  # O(1)
+    rel_src = not s0.startswith(("/", "~")) and not (len(s0) > 1 and s0[1] == ":")  # O(1)
+    cands = []  # (source path, folder it reads from) | O(1)
+    for e, base, holes in outs:  # O(t)
+        if not rel_src:  # O(1)
+            cands.append((s0, base))  # O(1)
+        elif symbolic:  # a symbolic link's relative source is read from the link's folder (a `?` part there: unknown below) | O(1)
+            cands.append((e.rstrip("/") + "/../" + s0 if not e.endswith("/") else e + s0, base))  # O(p)
+            cands.append((e.rstrip("/") + "/" + s0, base))  # O(p)
+        else:  # a hard link's, from the shell's | O(1)
+            cands.append((s0, base))  # O(1)
+    for cand, base in cands:  # O(t)
+        if (base is None and not cand.startswith("/")) or "?" in cand.split("/"):  # O(p)
+            return _unknown(ctx, src)  # O(1)
+        for a in (_loose(cand) if (_is_glob(cand) or "{" in cand) else [cand]):  # O(MAX_BRACE * p)
+            if _is_glob(a):  # the part before the first glob: in the project, refuse; holds it, unknown | O(p)
+                head = re.split(r"[*?\[{]", a, maxsplit=1)[0]  # O(p)
+                pre = (head.rsplit("/", 1)[0] or "/") if "/" in head else "."  # no `/` before the first glob: the folder it reads from | O(p)
+                lit = a  # O(1)
+            else:  # O(1)
+                pre, lit = a, a  # O(1)
+            real = _real(_clean(pre if pre.startswith("/") else base + "/" + pre))  # O(p) syscalls
+            rel = _rel(real, ctx.projreal)  # O(p)
+            if rel is None:  # O(1)
+                if lit != pre and (ctx.projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/"):  # O(p)
+                    return _unknown(ctx, src)  # O(1)
+                continue  # O(1)
+            v = _judge_path(a if not _is_glob(a) else pre, base, ctx)  # O(p + depth)
+            kind = "protected" if v is not None and v.kind == "protected" else ctx.kind  # O(1)
+            return Verdict(rel or ".", ctx.projn + "/" + rel if rel else ctx.projn, kind)  # O(p)
+    return None  # O(1)
+
+
 def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MAX_TREE entries, a symlink, a hard link, a run or git name; "" when ok, any doubt is a reason
     try:  # O(1)
         n, todo = 0, [top]  # O(1)
@@ -1791,6 +1862,14 @@ def _targets(words, dyn, base, xargs, c, st, ctx, depth):  # O(t * d * p) | judg
             v = _link_hit(src, tg, c.inn, st, ctx)  # O(d * p)
             if v is not None:  # O(1)
                 return v  # O(1)
+        links = guard_files.link_sources(w, wd) if ctx.enforce else []  # O(w)
+        if links:  # sources a link makes: a link outside the project to one inside it | O(1)
+            outs = _outside_dests(tg, c.inn, st, ctx)  # O(d * t * p)
+            symbolic = any(x == "--symbolic-link" or x == "--symbolic" or (x.startswith("-") and not x.startswith("--") and "s" in x) for x in w[1:])  # O(w)
+            for src in links:  # O(w)
+                v = _link_escape(src, symbolic, outs, c.inn, st, ctx) if outs else None  # O(d * p)
+                if v is not None:  # O(1)
+                    return v  # O(1)
         for t in tg:  # O(w)
             if base == "patch" and t == "?":  # the files named inside the patch: below the folder patch runs in | O(w)
                 t = _patch_dir(w).rstrip("/") + "/?"  # O(w)
@@ -2078,12 +2157,18 @@ def _copy_reach_ops(w, wd, c, st, base, opts, ops, tdir):  # O(w * d) | the dest
 SHELL_CHARS = re.compile(r"[$`*?\[{~\\]")  # a word that is no plain literal | O(1)
 
 
+def _memo(ctx, key, pat, text):  # O(n) once per key | does pat match text? asked per segment, searched once per call (#1234)
+    if key not in ctx.memo:  # O(1)
+        ctx.memo[key] = pat.search(text) is not None  # O(n)
+    return ctx.memo[key]  # O(1)
+
+
 def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | record the text of `cat F... > D` and `git show REV:F > D` as D's script text when every part is sure; else D stays written without text (#884)
     w = seg.words  # O(w)
-    if not w or any(seg.dyn) or any(not x for x in w) or "PATH" in c.cmdenv or SHADOWED.search(ctx.text) or st.shared.get("linked") or SHELL_CHARS.search(tgt):  # O(n)
+    if not w or any(seg.dyn) or any(not x for x in w) or "PATH" in c.cmdenv or _memo(ctx, "shadowed", SHADOWED, ctx.text) or st.shared.get("linked") or SHELL_CHARS.search(tgt):  # O(n)
         return  # O(1)
     name = w[0]  # O(1)
-    if name not in ("cat", "git") or re.search(r"(?:\b" + name + r"\s*\(\s*\)|\bfunction\s+" + name + r"\b)", ctx.text):  # a function of that name | O(n)
+    if name not in ("cat", "git") or _memo(ctx, "fn " + name, re.compile(r"(?:\b" + name + r"\s*\(\s*\)|\bfunction\s+" + name + r"\b)"), ctx.text):  # a function of that name | O(n)
         return  # O(n)
     if name == "cat":  # O(1)
         ops = w[2:] if w[1:2] == ["--"] else w[1:]  # O(w)
@@ -2136,6 +2221,9 @@ def _judge_pairs(pairs, base, m, code, c, st, ctx):  # O(t * d * p) | judge the 
     if m and "chdir" in code:  # the code moves: unknown | O(n)
         inn = (None,)  # O(1)
     fl = _flags(c.seg, ctx)  # O(w)
+    for w, f in list(fl.items()):  # a glob or brace word holding a variable: the targets carry its expanded text, so it keeps its flag (#1230) | O(w * p)
+        if "$" in w and f in ("b", "u", "g"):  # O(1)
+            fl.setdefault(_expand(w, st, ctx), "b" if f == "u" else f)  # O(p + v)
     for i, (t, name) in enumerate(pairs):  # O(t)
         flag = _flag_of(t, fl)  # O(w * p)
         before = set(st.shared["wrote"])  # O(w)
@@ -2591,7 +2679,7 @@ def _docs_of(seg):  # O(docs) | the heredocs and here-string texts a segment fee
     return list(seg.heredocs) + [r.target + "\n" for r in seg.redirects if r.op == "<<<"]  # O(docs)
 
 
-def _block_stdin(segs):  # O(s * w) | id(segment) -> (docs, piped) it takes from the blocks and groups of this list
+def _block_stdin(segs):  # O(s * w) | id(segment) -> [docs, piped] it takes from the blocks and groups of this list
     out, stack = {}, []  # O(1)
     for e, seg in enumerate(segs):  # O(s)
         if _opens(seg):  # O(w)
@@ -2601,14 +2689,15 @@ def _block_stdin(segs):  # O(s * w) | id(segment) -> (docs, piped) it takes from
             docs, piped = _docs_of(seg), o > 0 and segs[o - 1].sep == "|"  # O(docs)
             if piped and segs[o - 1].words[:1] == ["cat"] and all(x.startswith("-") for x in segs[o - 1].words[1:]):  # `cat <<EOF | while ...` | O(w)
                 docs = _docs_of(segs[o - 1]) + docs  # O(docs)
-            for x in segs[o:e]:  # O(s)
-                have = out.get(id(x), ([], False))  # O(1)
-                out[id(x)] = (have[0] + docs, have[1] or piped)  # O(docs)
-        elif not seg.words and seg.subshell is None and (seg.heredocs or seg.redirects):  # a closing group's redirects: `{ ...; } <<EOF` | O(1)
+            if docs or piped:  # a block that feeds nothing adds nothing | O(1)
+                for x in segs[o:e]:  # O(s)
+                    have = out.setdefault(id(x), [[], False])  # O(1)
+                    have[0].extend(docs)  # O(docs)
+                    have[1] = have[1] or piped  # O(1)
+        elif not seg.words and seg.subshell is None and (seg.heredocs or any(r.op == "<<<" for r in seg.redirects)):  # a closing group's heredoc: `{ ...; } <<EOF` | O(w)
             docs = _docs_of(seg)  # O(docs)
             for x in segs[:e]:  # O(s)
-                have = out.get(id(x), ([], False))  # O(1)
-                out[id(x)] = (have[0] + docs, have[1])  # O(docs)
+                out.setdefault(id(x), [[], False])[0].extend(docs)  # O(docs)
     return out  # O(s)
 
 
@@ -2631,10 +2720,16 @@ def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segme
         st.here = inn  # a for header's list is read from here | O(1)
         un = _unroll(segs, i, st, ctx) if id(segs[i]) not in heads and segs[i].sep != "|" else None  # O(MAX_BRACE * s)
         if un is not None:  # O(1)
+            orig = [segs[i]] + segs[i + 1:un[0]] + [segs[un[0]]]  # header, body, done before the copy | O(s)
             segs[i:un[0] + 1] = un[1]  # O(s)
             n = len(segs)  # O(1)
             heads.update(un[2])  # O(MAX_BRACE)
-            bstdin = _block_stdin(segs)  # the copies are new segments | O(s * w)
+            old = {id(x) for x in orig[1:]}  # the body segments are reused; the header and done copies are new | O(s)
+            for x in un[1]:  # O(MAX_BRACE * s)
+                if id(x) not in old and id(x) not in bstdin:  # O(1)
+                    src = orig[0] if id(x) in un[2] else orig[-1]  # O(1)
+                    if id(src) in bstdin:  # O(1)
+                        bstdin[id(x)] = bstdin[id(src)]  # O(1)
             dones.update(un[3])  # O(1)
         j = i  # O(1)
         while j < n - 1 and segs[j].sep == "|":  # a pipeline: every part runs in its own subshell | O(s)
