@@ -20,16 +20,16 @@ Shorthand: `SUPERLITE` = plugin root, two levels above this skill's "Base direct
 
 Fleet mode (user asks): `"$SL" fleet on` before the first dispatch, then `fleet.md`: every role a worker, never in-process; missing or BLOCKED: report BLOCKED.
 - Names: each Agent `description` is what `"$SL" fleet name <Tn or role> --plan $PLAN` prints (`sl:<repo>-<worktree>-<id>`).
-- Prime: `"$SL" build_prime --plan $PLAN` prints `hash size`, writes `.superlite/prime.md` (haiku adds `prime-haiku.md`).
+- Prime: `"$SL" build_prime --plan $PLAN` prints `hash size`, writes `.superlite/prime.md`.
 - Incidents: a BLOCKED or NEEDS_CONTEXT report is `"$SL" incident add --agent coordinator --file <task file> --line 0 --context "BLOCKED Tn: <why>"` (`--file`, `--line`, `--context` required; `--kind` optional, `incident add --help` lists the kinds).
 - MCP: agents inherit the session's MCP tools; a project MCP server is approved before dispatch (background agents prompt in main).
-- Graphify: `"$SL" graphify_gate` prints JSON. `use` false: skip. Installed: `graphify update .`. `needs_install` and `allowed`: `uv tool install graphifyy`, `graphify extract . --code-only`. Only you run it.
+- Graphify: `"$SL" graphify_gate`: `use` false: skip. Installed: `graphify update .`. `needs_install` and `allowed`: `uv tool install graphifyy`, `graphify extract . --code-only`. Only you run it.
 
 ## Planning check
 
 Order: plan -> `"$SL" plan_tools prune --plan $PLAN` -> `"$SL" plan_tools lint --plan $PLAN --spec SPEC --stable` (lists STABLE and FIX tasks, writes `.superlite/stable.json`; prints `SEND BEFORE ANY PLAN EDIT:`, ends `DISPATCH NOW: T2 T4` or `none`) -> `dispatch` and start every task on that line this turn -> only then patch the FIX tasks -> re-lint -> dispatch the newly stable ones -> repeat until lint passes.
 
-Each dispatch round run lint's `THEN LOG` line (`finish` checks `lint-log.jsonl`).
+Each dispatch round run lint's `THEN LOG` line.
 
 Lint `WARNING: TESTS: no test command resolves`: first run `"$SL" testcmd --propose`, then `--write` (or `**Tests:** fast cmd=`).
 
@@ -86,7 +86,7 @@ flowchart TB
   V -- no --> W[run_tests --wait] --> Z[freeze]
 ```
 
-1. Gate: all tasks and reviews committed, all seams `verified`. Then run the project's format command once: over the run's changed files, or the whole tree when it takes no paths (workers skip that one); `commit_task Tn` per owning task for what it changed.
+1. Gate: all tasks and reviews committed, all seams `verified`. Then run the project's format command once: over the run's changed files, or the whole tree when it takes no paths (workers skip that one), between `"$SL" format_edit start` and `format_edit restore` (it undoes edits outside the run's files); `commit_task Tn` per owning task for what it changed.
 2. `run_tests --full --background` (a run that ships: clean committed tree; autocommit off: `autocommit apply` first), then its `wait:` line, then `run_tests --base-skips` if it skipped tests. A plan's `## Running-app checks` run here once, by a checker (fleet.md; a worktree run also checks previews per package); FAIL lines are findings. Then build the packet: `"$SL" plan_tools packet --plan $PLAN --base <start-sha>` (a run without a plan: `"$SL" plan_tools packet --inline --spec <spec.md> --base <start-sha>`, no `--plan`; later rounds add `--previous <rounds.md>`) uses that run's summary, and writes `.superlite/review-packet.md`. UI screenshots (`.png`, `.jpg`, `.jpeg`) go in `.superlite/render/` first: the packet's `## Render evidence` section lists them. Write `.superlite/render/index.md` too, one `- <file>: <caption>` line per current screenshot: only those are listed.
 3. Start a fresh final reviewer. Fleet on (inline builds too): `"$SL" fleet spawn --role final-reviewer --plan $PLAN`, then `"$SL" fleet send Wn --brief <abs>/.superlite/review-packet.md --label FR<round> --plan $PLAN`. Fleet off: Agent `superlite:final-reviewer`, brief = the absolute `sl` path and "read .superlite/review-packet.md", nothing more. The tree stays frozen. It answers once: `Verdict: APPROVED` or `CHANGES_REQUESTED` plus `file:line - problem - fix - tier N` lines. No `Checked:` block (fast path too) or a ` partial` APPROVED is no review: start a fresh one. Full: `--full` on `fleet send` (Agent: `Full review` in the brief).
 4. Red suite lines are findings. Send all to fixers (`fixing.md`); then `commit_task Tn` per owning task (`--claim F --ruling TEXT` for files outside Owns) and one more `run_tests --background`.
@@ -94,7 +94,7 @@ flowchart TB
 
 ## Measure and budget
 
-`lint` and `dispatch` print `budget:` lines (`**Budget-usd:**`: cap). At `WARN` finish in-flight work; over the cap: `BLOCKED: budget`: `budget extend` once, then the user's `budget raise` (`metrics.md`).
+`lint` and `dispatch` print `budget:` lines. At `WARN` finish in-flight work; over the cap: `BLOCKED: budget`: `budget extend` once, then the user's `budget raise` (`metrics.md`).
 
 ## Freeze, rulings, finish
 

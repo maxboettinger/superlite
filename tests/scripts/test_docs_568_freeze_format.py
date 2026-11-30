@@ -3,9 +3,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "subagent-driven-development" / "SKILL.md"
-GATE = ("1. Gate: all tasks and reviews committed, all seams `verified`. Then run the project's format command once: over the run's "
-        "changed files, or the whole tree when it takes no paths (workers skip that one); `commit_task Tn` per owning task for what "
-        "it changed.")
+GATE = (
+    "1. Gate: all tasks and reviews committed, all seams `verified`. Then run the project's format command once: over the run's "
+    "changed files, or the whole tree when it takes no paths (workers skip that one), between `\"$SL\" format_edit start` and "
+    "`format_edit restore` (it undoes edits outside the run's files); `commit_task Tn` per owning task for what it changed."
+)
 WORKER = "A format command that takes no paths: skip it; the coordinator formats once at freeze."
 
 

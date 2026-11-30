@@ -419,6 +419,9 @@ SDD_PINNED = (
     "incident (`fixing.md`)",
     "refuse before (`orchestrator.md`)",
     "off the default branch",
+    # test_docs_format_edit_1247.py
+    "between `\"$SL\" format_edit start` and `format_edit restore`",
+    "(it undoes edits outside the run's files)",
     # test_docs_b255_skill.py
     "then `run_tests --base-skips` if it skipped tests.",
 )
