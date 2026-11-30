@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Release command: minor and major bumps through `sl release`.
 
-`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--root R]`. Order: preflight, scoreboard, golden
-run, then bump, validate, commit, tag, push, GitHub release, stable. Exit codes: 0 released or dry run fine, 1 golden
-red, 2 refused (also machine busy: a golden case did not start and none is red), 3 a step failed after the bump,
-4 scoreboard flags need --accept-flags. Stdlib only.
+`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--root R]`. Order: preflight (with claude plugin
+validate --strict .), scoreboard, golden run, then bump, validate, commit, tag, push, GitHub release, stable. Exit
+codes: 0 released or dry run fine, 1 golden red, 2 refused (also machine busy: a golden case did not start and none is
+red), 3 a step failed after the bump, 4 scoreboard flags need --accept-flags. Stdlib only.
 """
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ import ship_lock  # noqa: E402  O(1)
 LEVEL_CASES = {"minor": ("small", "typical"), "major": ("small", "typical", "large")}  # O(1)
 WORKER_MSG = "release runs only in Max's own session, never in a lead or worker"  # O(1)
 GIT_ENV = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")  # O(1)
+VALIDATE = ["claude", "plugin", "validate", "--strict", "."]  # O(1)
+VALIDATE_TIMEOUT = 300  # O(1) seconds, preflight only: a hung claude refuses instead of holding the release
 
 
 def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(command)
@@ -133,6 +135,27 @@ def _err(msg: str) -> None:  # O(1)
     print(msg, file=sys.stderr)  # O(1)
 
 
+def _findings(out: str) -> list:  # O(output)
+    """The lines of a failed validate worth printing: those before `Provides:` plus the last one, else the first 40."""
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]  # O(output)
+    if "Provides:" not in lines:  # O(lines)
+        return lines[:40]  # O(1)
+    i = lines.index("Provides:")  # O(lines)
+    return lines[:i] + (lines[-1:] if i < len(lines) - 1 else [])  # O(lines)
+
+
+def validate(root: Path) -> str:  # O(command)
+    """Preflight validate (#1253): '' when it passed or `claude` is missing, else the refusal text."""
+    rc, out = _run(VALIDATE, cwd=root, timeout=VALIDATE_TIMEOUT)  # O(command)
+    if rc == 0:  # O(1)
+        return ""  # O(1)
+    if rc == 127:  # O(1)
+        _err("preflight validate: skipped (claude not found)")  # O(1)
+        return ""  # O(1)
+    found = "".join(f"\n  {ln}" for ln in _findings(out))  # O(output)
+    return f"claude plugin validate --strict . failed (exit {rc}):{found or ' no output'}"  # O(output)
+
+
 def _golden(root: Path, level: str) -> int:  # O(cases)
     want = LEVEL_CASES[level]  # O(1)
     have = {c["id"]: c for c in golden_case.cases(root)}  # O(cases)
@@ -181,7 +204,7 @@ def _publish(root: Path, new: str, b: str, notes: str | None) -> int:  # O(steps
     rc, out = _run(["bash", str(root / "scripts" / "bump-version.sh"), new], cwd=root)  # O(1)
     if rc != 0:  # O(1)
         return fail("bump", out)  # O(1)
-    rc, out = _run(["claude", "plugin", "validate", "--strict", "."], cwd=root)  # O(1)
+    rc, out = _run(VALIDATE, cwd=root)  # O(1)
     if rc == 127:  # O(1)
         _err("validate: skipped (claude not found)")  # O(1)
     elif rc != 0:  # O(1)
@@ -269,6 +292,10 @@ def main(argv: list) -> int:  # O(release)
     tags = tl.split() if rc == 0 else []  # O(tags)
     if v in tags:  # O(1)
         _err(f"refused: tag {v} exists")  # O(1)
+        return 2  # O(1)
+    why = validate(root)  # O(command) before any golden batch is paid for
+    if why:  # O(1)
+        _err(f"refused: {why}")  # O(1)
         return 2  # O(1)
     flags = scoreboard.board(batch_cost.read_rows(root)).get("flags") or []  # O(rows)
     if flags and not a.accept_flags:  # O(1)

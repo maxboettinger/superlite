@@ -16,6 +16,7 @@ A lean build-lifecycle plugin: 8 skills in `skills/`, 3 agents in `agents/`, and
 - Per-harness tool mappings live in `skills/using-superlite/references/<harness>-tools.md`. Each says how to run `agents/*.md` where plugin agents do not exist.
 - Versions live in `.version-bump.json`. A lead bumps the patch number at ship with `scripts/bump-version.sh <version>`; minor and major only through `sl release minor|major` on the maintainer's instruction, never by running `scripts/bump-version.sh` by hand for them (see [docs/release.md](docs/release.md)). Run `scripts/bump-version.sh --audit` to catch missed files.
 - Keep LF line endings. `hooks/session-start` uses `printf`, never a heredoc.
+- The contributor `CLAUDE.md` lives at `.claude/CLAUDE.md`, never at the repository root: the root is also the plugin root, and `claude plugin validate --strict .` (which `sl release` runs before its golden batches) fails on a root `CLAUDE.md` (#1253).
 - Do not touch `bench/` results or `docs/plans/` when working on a harness integration.
 
 ## Feedback loop
