@@ -174,14 +174,14 @@ def sync_config(sd, wid, rec, project, mapped):  # push the config files whose m
     return sorted(files)  # O(1)
 
 
-def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=None):  # O(w + f) plus remote and herdr calls
+def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=None, web=False):  # O(w + f) plus remote and herdr calls
     sd, project = Path(sd), Path(project)  # O(1)
     if role not in ROLES:  # O(1)
         raise ValueError(f"role {role} cannot run on a remote machine yet; remote roles: {', '.join(ROLES)}")  # O(1)
     why = fr.check(label)  # O(1)
     if why:  # no pane, no worker id for a machine that is down | O(1)
         _blocked(label, why)  # O(1)
-    launch = fleet_roles.launch(role, tier, cfg or routing.load_cfg(), brief=bool(brief))  # a ValueError reaches the caller | O(file)
+    launch = fleet_roles.launch(role, tier, cfg or routing.load_cfg(), brief=bool(brief), web=web)  # a ValueError reaches the caller | O(file)
     prime = "prime-haiku.md" if launch["model"] == "haiku" else "prime.md"  # O(1)
     if launch["prime"] and not (sd / prime).is_file():  # no pane, account or worker id for a worker that cannot read its prime | O(1)
         _blocked(label, f"no {sd.resolve() / prime}; run build_prime --plan PLAN first, or pass --brief FILE for a brief-only task")  # O(1)

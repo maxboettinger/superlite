@@ -21,7 +21,8 @@ def test_research_argv_runs_dont_ask_with_the_allowlist():
     argv = fr.launch("research", None, {})["argv"]
     assert argv == ["--agent", "superlite:researcher", "--model", "sonnet", "--effort", "low",
                     "--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", *ALLOW,
-                    "--disallowedTools", "AskUserQuestion", *fr.GIT_DENY, *DENY, "Edit", "Write", "NotebookEdit"]
+                    "--disallowedTools", "AskUserQuestion", *fr.GIT_DENY, *DENY, "Edit", "Write", "NotebookEdit",
+                    "WebSearch", "WebFetch"]
     assert "Bash" not in argv
 
 
@@ -32,7 +33,7 @@ def test_other_roles_keep_their_tail():
 
 def test_researcher_agent_lists_bash_and_the_allowlist():
     text = (ROOT / "agents" / "researcher.md").read_text(encoding="utf-8")
-    assert "tools: Read, Grep, Glob, Bash\n" in text.split("---")[1]
+    assert "tools: Read, Grep, Glob, Bash, Write, Edit, WebSearch, WebFetch\n" in text.split("---")[1]
     for cmd in ("`git log`", "`git show`", "`git diff`", "`git status`", "`git blame`", "`git ls-files`", "`git rev-parse`",
                 "`git merge-base`", "`git cat-file`", "`git worktree list`", "`git apply --check`", "`ls`",
                 "`xcrun simctl list`", "`--output`", "refused command is an answer", "fleet off"):

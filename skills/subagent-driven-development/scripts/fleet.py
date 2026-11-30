@@ -258,11 +258,11 @@ def report_refusal(sd, brief, label, project):  # the refusal when BRIEF names t
     return None  # O(1)
 
 
-def writer_output(brief, root, sd):  # the one file a writer brief names on its `Output:` line, as an absolute path inside root or sd | O(file)
+def _output_line(brief, root, sd, who):  # the file on BRIEF's `Output:` line, absolute and inside root or sd, or None without the line | O(file)
     text = Path(brief).read_text(encoding="utf-8")  # O(file)
     m = re.search(r"^\s*Output:\s*`?([^`\s]+)`?\s*$", text, re.M)  # O(file)
     if not m:  # O(1)
-        raise ValueError(f"writer brief {Path(brief).resolve()} names no Output: <file> line")  # O(1)
+        return None  # O(1)
     raw = m.group(1)  # O(1)
     out = Path(os.path.normpath(Path(raw) if os.path.isabs(raw) else Path(root) / raw))  # O(len)
     real = out.resolve()  # O(len)
@@ -270,7 +270,18 @@ def writer_output(brief, root, sd):  # the one file a writer brief names on its 
         b = base.resolve()  # O(len)
         if real == b or b in real.parents:  # resolved containment only: a symlink cannot lead out | O(len)
             return real  # O(1)
-    raise ValueError(f"writer output {out} is outside {root} and {sd}")  # O(1)
+    raise ValueError(f"{who} output {out} is outside {root} and {sd}")  # O(1)
+
+
+def writer_output(brief, root, sd):  # the one file a writer brief names on its `Output:` line, which it must have | O(file)
+    out = _output_line(brief, root, sd, "writer")  # O(file)
+    if out is None:  # O(1)
+        raise ValueError(f"writer brief {Path(brief).resolve()} names no Output: <file> line")  # O(1)
+    return out  # O(1)
+
+
+def research_output(brief: str, root, sd):  # the one file a research brief may name for its worker to write, else None (#1252) | O(file)
+    return _output_line(brief, root, sd, "research")  # O(file)
 
 
 def no_shell(text):  # a pane that is not a shell yet: herdr says `not an available shell` (a freed pane) or `terminal is in canonical mode` (#1151) | O(len)
@@ -601,13 +612,15 @@ def live_workers(sd):  # workers of this run that hold a pane: every state but s
     return sum(1 for v in fs.workers(sd).values() if v.get("state") not in ("stopped", "blocked"))  # O(w)
 
 
-def spawn(sd, plan, tier, project, cfg=None, env=None, role="implementer", over=False, machine_wait=100.0, output=None, brief=False, plain=True, machine=None, task=None, remote_brief=None, bounds=None):  # O(a * e + w) plus herdr calls
+def spawn(sd, plan, tier, project, cfg=None, env=None, role="implementer", over=False, machine_wait=100.0, output=None, brief=False, plain=True, machine=None, task=None, remote_brief=None, bounds=None, web=False):  # O(a * e + w) plus herdr calls
     """One worker; a start that stays slow is retried once on another account.
     Implementers, fixers and package reviewers keep the MCP servers their project names or the stack default (`xcode` for an Xcode project), each checked first (#576).
     Every worker starts lean (#377): no MCP server (`--strict-mcp-config`; the exception is the line above), Chrome, skills or slash commands; Artifact, ListAgents, ReadNotifications and ReportFindings denied (LEAN_FLAGS, LEAN_DENY)."""
     if machine:  # a worker on a saved Herdr machine: its own gates and life, no local machine gate | O(1)
         import fleet_remote_worker as frw  # noqa: E402 | O(1) lazy: it imports this module
         rkw = {**({"task": task, "plan": str(plan)} if task else {}), **({"brief": remote_brief} if remote_brief else {})}  # a write worker's task or brief; a research worker passes none | O(1)
+        if web:  # only a set flag is passed on (#1252) | O(1)
+            rkw["web"] = True  # O(1)
         w = frw.spawn(sd, role, tier, project, machine, cfg, **rkw)  # O(w) plus remote calls
         if task and role == "implementer":  # a dispatch write worker is busy on its task from the start, like a local one (#1057) | O(1)
             _register_pool(sd, w["id"], tier, w.get("account"), current=task, machine=machine)  # O(w)
@@ -617,7 +630,7 @@ def spawn(sd, plan, tier, project, cfg=None, env=None, role="implementer", over=
     if busy:  # O(1)
         print(f"BLOCKED: {BUSY_HEAD}{busy}{BUSY_TAIL}")  # O(1)
         raise SystemExit(3)  # O(1) before any pane
-    kw = {**({"output": output} if output is not None else {}), **({"brief": True} if brief else {}), **({"plain": False} if not plain else {})}  # only the non-default flags, so an older _spawn signature still fits | O(1)
+    kw = {**({"output": output} if output is not None else {}), **({"brief": True} if brief else {}), **({"plain": False} if not plain else {}), **({"web": True} if web else {})}  # only the non-default flags, so an older _spawn signature still fits | O(1)
     try:  # O(1)
         return _spawn(sd, plan, tier, project, cfg, env, role, None, **kw)  # O(a * e + w)
     except (_Slow, NoShell) as first:  # _SignedOut is a _Slow  # O(1)
@@ -641,17 +654,17 @@ def fleet_roles_text(w):  # the brief-only preface for a worker without prime, e
     return fleet_roles.BRIEF_ONLY if w.get("brief_only") else ""  # O(1)
 
 
-def _spawn(sd, plan, tier, project, cfg, env, role, after, output=None, brief=False, plain=True):  # O(a * e + w) plus herdr calls
+def _spawn(sd, plan, tier, project, cfg, env, role, after, output=None, brief=False, plain=True, web=False):  # O(a * e + w) plus herdr calls
     import fleet_roles  # noqa: E402 | O(1)
     sd = Path(sd)  # O(1)
     base = dict(os.environ) if env is None else env  # O(env)
     cfg = cfg or routing.load_cfg()  # O(file)
-    launch = fleet_roles.launch(role, tier, cfg, output=output)  # a ValueError (unknown role or tier) reaches `main` | O(file)
+    launch = fleet_roles.launch(role, tier, cfg, output=output, web=web)  # a ValueError (unknown role or tier) reaches `main` | O(file)
     agent, model = launch["agent"], launch["model"]  # O(1)
     pool_tier = model  # the routing tier the pool files the worker under, whatever the run config pins | O(1)
     prime = "prime-haiku.md" if model == "haiku" else "prime.md"  # O(1)
     if launch["prime"] and not (sd / prime).is_file() and brief:  # a brief-only task outside a plan run: no prime, one turn, no pool | O(1)
-        launch = fleet_roles.launch(role, tier, cfg, output=output, brief=True)  # O(file)
+        launch = fleet_roles.launch(role, tier, cfg, output=output, brief=True, web=web)  # O(file)
     if launch["prime"] and not (sd / prime).is_file():  # no pane, account or worker id for a worker that cannot read its prime | O(1)
         flag = "--tier haiku " if model == "haiku" else ""  # O(1)
         more = ", or pass --brief FILE for a brief-only task outside a plan run" if plain else ""  # O(1)
@@ -1211,6 +1224,14 @@ def brief_problems(sd, brief, role="implementer", plan_arg=None, label="", machi
             writer_output(brief, state.project(sd), sd)  # O(file)
         except ValueError as e:  # O(1)
             out.append(f"error: {e}")  # O(1)
+    if role == "research":  # O(1)
+        try:  # O(1)
+            named = research_output(brief, state.project(sd), sd)  # O(file)
+        except ValueError as e:  # O(1)
+            out.append(f"error: {e}")  # O(1)
+        else:  # O(1)
+            if named is not None and machine not in (None, "local"):  # the file is written here (#1252) | O(1)
+                out.append(f"error: a research brief with an Output: line runs on this machine; drop --machine {machine} (#1252)")  # O(1)
     if role != "lead":  # a lead reads outside its worktree (#1015) | O(file)
         import orchestrator  # noqa: E402 | O(1)
         try:  # O(1)
@@ -1557,7 +1578,8 @@ def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `
         ids = [x for v in a.for_review or [] for x in re.split(r"[,\s]+", v) if x]  # O(len)
         return for_review(sd, a.plan, state.project(sd), ids, a.package, a.over_limit, a.machine_wait, note, a.machine, **bkw)  # O(L + e + spawn + send)
     placed = False  # the machine came from placement, not from --machine | O(1)
-    if a.brief and not a.machine and not forced:  # O(1)
+    web = {"web": True} if a.web else {}  # only a set flag is passed on (#1252) | O(1)
+    if a.brief and not a.machine and not forced and not (a.role == "research" and output):  # an Output: file is written here, so no placement (#1252) | O(1)
         a.machine = _placed(sd, a.role, state.project(sd), brief=a.brief)  # O(w + m)
         placed = bool(a.machine)  # O(1)
     mkw = {"machine": a.machine, "remote_brief": a.brief} if a.machine else {}  # only a remote spawn passes it | O(1)
@@ -1569,7 +1591,7 @@ def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `
             buf = io.StringIO()  # O(1)
             try:  # O(1)
                 with contextlib.redirect_stdout(buf):  # O(1)
-                    w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw)  # O(w)
+                    w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw, **web)  # O(w)
             except (SystemExit, Exception) as e:  # noqa: BLE001 | O(1)
                 if isinstance(e, SystemExit) and e.code != 3:  # O(1)
                     sys.stdout.write(buf.getvalue())  # the held-back lines of a real exit are not lost | O(s)
@@ -1581,7 +1603,7 @@ def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `
             else:  # O(1)
                 sys.stdout.write(buf.getvalue())  # O(s)
         if not placed:  # O(1)
-            w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw)  # O(w)
+            w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw, **web)  # O(w)
     except ValueError as e:  # an unknown role or tier | O(1)
         print(f"error: {e}", file=sys.stderr)  # O(1)
         return 2  # O(1)
@@ -1607,7 +1629,7 @@ def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `
                     pass  # O(1)
                 _unavailable(sd, a.machine, f"{w['id']} not sent: {why}")  # O(k)
                 placed = False  # O(1)
-                w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=True, **bkw)  # O(w)
+                w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=True, **bkw, **web)  # O(w)
         if a.wait:  # O(1)
             restore()  # the signal handlers end with the start phase | O(1)
             fio.wait(sd, [w["id"]], tmo)  # O(wait)
@@ -1668,6 +1690,7 @@ def main(argv=None):  # O(w) plus command cost
     s.add_argument("--all", action="store_true")  # O(1) also stopped and blocked workers
     s = sub.add_parser("spawn", help="start a worker")  # O(1)
     s.add_argument("--role", default="implementer")  # O(1) checked by fleet_roles, which names the valid roles
+    s.add_argument("--web", action="store_true")  # O(1) research only: WebSearch and WebFetch (#1252)
     s.add_argument("--tier", default=None)  # O(1) the implementer's default is sonnet, a fixer's tier is 1/2/3
     s.add_argument("--plan")  # O(1)
     s.add_argument("--for-review", nargs="*", default=None)  # O(1) task ids, commas or spaces
@@ -1819,6 +1842,9 @@ def main(argv=None):  # O(w) plus command cost
             tail = f"this fleet moved to {moved}: pass --plan {moved}" if moved else "a worktree run keeps its own fleet.json"  # O(1)
             print(f"BLOCKED: fleet is off in {sd}; run {hint} first" + (f"; {tail}" if moved else f" ({tail})"))  # O(1)
             return 3  # O(1) before dispatch: no task marked, no pane, no worker id
+        if a.web and (a.role != "research" or a.for_dispatch or a.for_review is not None or a.package is not None):  # before any pane (#1252) | O(1)
+            print("error: --web works for --role research only", file=sys.stderr)  # O(1)
+            return 2  # O(1)
         is_lead = a.role == "lead"  # O(1)
         if is_lead:  # O(1)
             if a.tier or a.machine or a.for_dispatch or a.for_review is not None or a.package or a.note is not None:  # O(1)
@@ -1857,7 +1883,8 @@ def main(argv=None):  # O(w) plus command cost
             if probs:  # O(1)
                 print(probs[0], file=sys.stderr)  # O(1)
                 return 2  # O(1)
-        output = str(writer_output(a.brief, state.project(sd), sd)) if a.role == "writer" else None  # it passed above | O(file)
+        named = writer_output(a.brief, state.project(sd), sd) if a.role == "writer" else research_output(a.brief, state.project(sd), sd) if a.role == "research" and a.brief else None  # it passed above | O(file)
+        output = None if named is None else str(named)  # O(1)
         tmo = 540000  # O(1)
         if a.brief or (is_lead and a.wait):  # before any pane: a missing brief or a bad timeout spawns nothing | O(1)
             if a.brief and not is_lead:  # O(file)

@@ -2,14 +2,16 @@
 """Fleet roles: which agent, model and effort a worker of each superlite role starts with.
 
 Library: launch(role, tier, cfg, agents_dir) -> the claude argv and flags for one worker; env(role) -> the env a
-worker of that role gets; research_bash_refusal(command) and research_hook(payload) hold the in-process researcher's Bash to
-the read-only allowlist (CLI: `fleet_roles.py research-bash`, hook payload on stdin). Roles: implementer (the default), fixer, package-reviewer, final-reviewer, research, checker, writer.
+worker of that role gets; research_tail(output, web) builds a research worker's
+permission flags; research_bash_refusal(command) and research_hook(payload) hold the in-process researcher's Bash to
+the read-only allowlist and refuse it every write and web tool (CLI: `fleet_roles.py research-bash`, hook payload on stdin). Roles: implementer (the default), fixer, package-reviewer, final-reviewer, research, checker, writer.
 Effort comes from the agent file's frontmatter, since frontmatter `effort` is ignored in a main-thread session
 (`--effort` is passed instead). Stdlib only.
 """
 # Complexity notation:
 # f = lines of an agent file's frontmatter
 import fnmatch  # O(1)
+import os  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
 
@@ -37,8 +39,21 @@ RESEARCH_BASH = ("Bash(git log *)", "Bash(git show *)", "Bash(git diff *)", "Bas
                  "Bash(git worktree list *)", "Bash(git apply --check *)", "Bash(ls *)", "Bash(xcrun simctl list *)")  # O(1)
 RESEARCH_DENY = ("Bash(git * --output*)", "Bash(git apply * --apply*)", "Bash(git apply * --build-fake-ancestor*)",
                 "Bash(git apply * --no-check*)")  # O(1) the allowlisted forms that write a file or apply a patch (#809)
-RESEARCH_TAIL = ["--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", *RESEARCH_BASH,  # O(1) dontAsk refuses every off-list command without a dialog (#809)
-                 "--disallowedTools", "AskUserQuestion", *GIT_DENY, *RESEARCH_DENY, "Edit", "Write", "NotebookEdit"]  # O(1)
+WEB_TOOLS = ("WebSearch", "WebFetch")  # O(1) allowed to a research worker only with --web (#1252)
+RESEARCH_GATED = ("Edit", "Write", "NotebookEdit", *WEB_TOOLS)  # O(1) refused to an in-process researcher (#1252)
+
+
+def research_tail(output: str | None = None, web: bool = False) -> list[str]:  # O(rules)
+    """The research worker's permission flags: `output` (an absolute path) is the one writable file, `web` allows WEB_TOOLS (#1252).
+    dontAsk refuses every off-list command without a dialog (#809)."""
+    allow = ["Edit(/" + Path(output).as_posix() + ")"] if output else []  # O(1) an Edit rule covers Write too
+    allow += list(WEB_TOOLS) if web else []  # O(1)
+    refuse = (["NotebookEdit"] if output else ["Edit", "Write", "NotebookEdit"]) + ([] if web else list(WEB_TOOLS))  # O(1) a denied bare name leaves the session
+    return ["--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob", *RESEARCH_BASH, *allow,  # O(rules)
+            "--disallowedTools", "AskUserQuestion", *GIT_DENY, *RESEARCH_DENY, *refuse]
+
+
+RESEARCH_TAIL = research_tail()  # O(rules)
 RESEARCH_AGENT = "superlite:researcher"  # the agent_type the Bash hook holds to the allowlist (#987) | O(1)
 RESEARCH_DENY_WHY = {"Bash(git * --output*)": "writes a file (--output)", "Bash(git apply * --apply*)": "applies a patch (--apply)",
                      "Bash(git apply * --build-fake-ancestor*)": "writes a file (--build-fake-ancestor)",
@@ -66,11 +81,14 @@ def frontmatter(agent: str, agents_dir: Path) -> dict:  # O(f)
     return out  # O(f)
 
 
-def launch(role: str, tier: str | None, cfg: dict, agents_dir: Path = AGENTS, output: str | None = None, brief: bool = False) -> dict:  # O(f)
-    """The agent, flags and argv of one worker; `output` (an absolute path) is read by the writer role only.
+def launch(role: str, tier: str | None, cfg: dict, agents_dir: Path = AGENTS, output: str | None = None, brief: bool = False, web: bool = False) -> dict:  # O(f)
+    """The agent, flags and argv of one worker; `output` (an absolute path) is read by the writer and research roles.
+    `web` gives the research role WebSearch and WebFetch and is refused for every other role (#1252).
     `brief` makes an implementer a one-turn, pool-less worker with no prime; other roles ignore it."""
     if role not in ROLES:  # O(1)
         raise ValueError("unknown role %s; use %s" % (role, ", ".join(ROLES)))  # O(1)
+    if web and role != "research":  # O(1)
+        raise ValueError("--web works for the research role only")  # O(1)
     pin = over = None  # the model the flags pin (None leaves it to the agent file) and an effort that replaces the agent file's | O(1)
     if role == "implementer":  # O(1)
         pin = tier or "sonnet"  # O(1)
@@ -104,7 +122,7 @@ def launch(role: str, tier: str | None, cfg: dict, agents_dir: Path = AGENTS, ou
         agent = REVIEWERS[role]  # O(1)
     fm = frontmatter(agent, agents_dir)  # O(f)
     effort = (over if role == "research" else None) or fm.get("effort") or None  # O(1)
-    argv = ["--agent", agent] + (["--model", pin] if pin else []) + (["--effort", effort] if effort else []) + (RESEARCH_TAIL if role == "research" else TAIL)  # O(1)
+    argv = ["--agent", agent] + (["--model", pin] if pin else []) + (["--effort", effort] if effort else []) + (research_tail(output, web) if role == "research" else TAIL)  # O(1)
     if role == "writer":  # only the one output file is writable; every other write is a dialog the fleet hook refuses | O(1)
         argv = argv[:-len(TAIL)] + ["--permission-mode", "default", "--allowedTools", "Edit(/" + Path(output).as_posix() + ")",  # O(1)
                                     "--disallowedTools", "AskUserQuestion", "Bash", "NotebookEdit"]
@@ -254,14 +272,25 @@ def research_bash_refusal(command: str) -> str | None:  # O(n * rules)
     return None  # O(1)
 
 
-def research_hook(text: str) -> tuple[int, str]:  # O(n)
-    """(2, message) when the payload is the researcher's Bash call and it is refused, else (0, "")."""
+def research_hook(text: str, env: dict | None = None) -> tuple[int, str]:  # O(n)
+    """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, or a
+    RESEARCH_GATED tool when `env` (default os.environ) is not a fleet research worker's (#1252)."""
     import json  # O(1)
+    env = os.environ if env is None else env  # O(1)
     try:  # O(1)
         data = json.loads(text)  # O(n)
     except ValueError:  # O(1)
         return 0, ""  # O(1)
-    if not isinstance(data, dict) or data.get("agent_type") != RESEARCH_AGENT or data.get("tool_name") != "Bash":  # O(1)
+    if not isinstance(data, dict) or data.get("agent_type") != RESEARCH_AGENT:  # O(1)
+        return 0, ""  # O(1)
+    tool = data.get("tool_name")  # O(1)
+    if tool in RESEARCH_GATED and env.get("SUPERLITE_FLEET_ROLE") != "research":  # O(1)
+        return 2, "\n".join([  # O(1)
+            "Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
+            "A fleet research worker may: its brief's `Output:` line names the one file it may write, and "
+            "`sl fleet spawn --role research --web` gives it WebSearch and WebFetch.",
+            "A refused call is an answer: say what you could not do and never retry it another way."])
+    if tool != "Bash":  # O(1)
         return 0, ""  # O(1)
     tool_input = data.get("tool_input")  # O(1)
     command = tool_input.get("command") if isinstance(tool_input, dict) else None  # O(1)

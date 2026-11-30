@@ -1,0 +1,33 @@
+- start b33245790ef3bd8130b0742400645c795b75fff4
+- unblocked: dispatched T1 at 21:18:22; waiting on fixes: none
+- tests fast passed=1 failed=23 skipped=0 seconds=1.7
+- tests fast passed=206 failed=0 skipped=0 seconds=1.4
+- tests fast passed=23 failed=1 skipped=0 seconds=0.2
+- tests fast passed=145 failed=0 skipped=0 seconds=0.8
+- commit T1 de9a4cec7e research flags and hook rule
+- tests fast passed=191 failed=0 skipped=0 seconds=0.9
+- tests fast passed=26 failed=7 skipped=0 seconds=1.9
+- tests fast passed=0 failed=10 skipped=0 seconds=0.6
+- tests fast passed=33 failed=0 skipped=0 seconds=1.8
+- tests fast passed=6 failed=7 skipped=0 seconds=1.0
+- tests fast passed=8 failed=5 skipped=0 seconds=0.9
+- tests fast passed=10 failed=0 skipped=0 seconds=0.5
+- tests fast passed=144 failed=0 skipped=0 seconds=13.5
+- tests fast passed=2611 failed=0 skipped=1 seconds=192.7
+- commit T2 bddf6e01f9 fleet spawn --web and Output
+- commit T3 60ab19c2d2 hook matcher and docs
+- Ruling: T3 also commits docs/hooks.md - adjacent fix: docs/hooks.md researcher-bash bullet names the #1252 Write/Edit/NotebookEdit/WebSearch/WebFetch refusal (no open batch lists docs/hooks.md)
+- tests fast passed=44 failed=0 skipped=0 seconds=1.0
+- tests fast passed=857 failed=0 skipped=0 seconds=49.8
+- commit T3 954d560c76 hook matcher and docs
+- tests fast passed=169 failed=0 skipped=0 seconds=2.3
+- tests fast passed=4 failed=0 skipped=0 seconds=23.7
+- tests full passed=15426 failed=0 skipped=12 seconds=485.2
+- tests fast passed=13 failed=15 skipped=0 seconds=2.2
+- tests fast passed=43 failed=0 skipped=0 seconds=3.5
+- tests fast passed=43 failed=0 skipped=0 seconds=2.2
+- commit T3 26a018418c hook matcher and docs
+- Ruling: #1252 (main's ruling: opt-in flag): `fleet spawn --role research --web` allows WebSearch and WebFetch, any other role exits 2; a research brief's `Output:` line (writer rules) is the one writable file as `Edit(//<abs>)`; without either, Edit/Write and the web tools are denied and leave the session - the issue's ask - a wrong flag name costs one rename
+- Ruling: [scope] agents/researcher.md lists Write, Edit, WebSearch, WebFetch (an agent's tools: line caps a --agent session, probed on 2.1.332) and hooks/researcher-bash refuses those plus NotebookEdit to superlite:researcher in bash unless SUPERLITE_FLEET_ROLE=research - keeps the in-process researcher read-only - if wrong, the fleet-off researcher could not write, which it never could
+- Ruling: a research brief with an `Output:` line runs on this machine (no placement; explicit remote --machine exits 2); `--web` passes to a remote research worker - a remote research tree never comes home - cost: such briefs never run remote
+- Ruling: final review round 2 after FR1's one tier-1 finding (fail-open gate), FR2 APPROVED - security gate - none

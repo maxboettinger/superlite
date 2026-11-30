@@ -1,6 +1,6 @@
 {
   "name": "superlite",
-  "version": "1.5.397",
+  "version": "1.5.398",
   "description": "Superlite skills and runtime bootstrap for coding agents",
   "type": "module",
   "author": "CWogu",
