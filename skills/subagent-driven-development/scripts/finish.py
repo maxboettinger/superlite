@@ -730,7 +730,7 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
                         return "committed", out  # O(1)
     except OSError as e:  # git missing | O(1)
         return "failed", str(e)[:200]  # O(1)
-    lines = [ln.strip() for ln in (err or out).splitlines() if ln.strip()]  # O(output)
+    lines = [ln.strip() for ln in (err or out).splitlines() if ln.strip() and not ln.startswith("hint:")]  # git's advice is no reason | O(output)
     return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
 
 

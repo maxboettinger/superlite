@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -223,6 +224,20 @@ def test_commit_archives_states(repo):
     (plans / "a.md").write_text("b\n", encoding="utf-8")
     hook(repo, "echo nope\nexit 1\n")
     assert finish.commit_archives(*args) == ("failed", "nope")
+
+
+def test_ignored_path_is_the_reason_not_the_hint(repo, capsys, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # a global advice.addIgnoredFile=false would hide the hints
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    (repo / ".gitignore").write_text("docs/plans/\n", encoding="utf-8")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    before = head(repo)
+    code, out = run(repo, capsys)
+    assert code == 0
+    assert line(out, "archived: ") == (f"archived: {', '.join(archived_files(out))} (not committed: docs/plans; "
+                                       "commit them with the branch before the full run)")
+    assert head(repo) == before
 
 
 def test_commit_archives_cuts_a_long_reason(repo):
