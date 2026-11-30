@@ -6,7 +6,7 @@
     fleet_io.py send WID --text TEXT [--plan P]    (task ids, --brief and --text are exclusive: two of them exit 2)
     fleet_io.py keys WID KEY [KEY ...]
     fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [WID ...]
-    fleet_io.py stopped WID --sd DIR [--t MS]       (the worker stop hook: relabel the pane)
+    fleet_io.py stopped WID --sd DIR [--t MS] [--bg]  (the worker stop hook: relabel the pane)
 
 A batch's task message has one Verify Tn line per member, each with its own --task, and a Batch line: one run per task (#556).
 `task_message` adds the `Also edit:` line (task.also_line) and keeps those files out of `Do not touch`; the `Batch:` line asks for per-task red runs.
@@ -36,6 +36,11 @@ A review brief has a `Red runs (task reports):` section for each task whose newe
 A review brief has a `Plan contract outside Tn's Produces` section: the other plan lines (table rows, later tasks' lines) that name the task's types (`contract_mentions`), for the reviewer to hold the build against (#606).
 `review_hints` adds the hint `no red run` to a committed task whose report has a red-run gap.
 A worker's report lands in the run that spawned it (the `state_dir` of its record), not the run that waits on it (#986); a run folder that is gone keeps the report in the waiting run.
+A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG`, until a newer stop record arrives; a blocked pane, a sign-in error and a dead agent are still reported (#1180).
+A lead whose background stop comes with a `question.json` written after the send is not held: it is NEEDS_DECISION at once, `status_reported` holding what its text said (#1180).
+`stopped --bg` labels the pane `idle with background work` (#1180).
+A lead whose report is UNKNOWN while its `question.json` was written after the send is NEEDS_DECISION, with `status_reported` UNKNOWN in the report json (#1180).
+A done or idle worker without a stop record for the send, on a screen without a status, is read from its transcript when the newest turn there began after the send and holds a status (local workers only, #1180).
 """
 # Complexity notation:
 # n = tasks in the plan, k = tasks in a message, w = workers, m = lines of metrics.jsonl, T = transcript lines, s = screen bytes
@@ -719,13 +724,18 @@ def pane_label(sd, wid, text, timeout_ms=None):  # rename the worker's Herdr pan
         return False  # O(1)
 
 
-def stopped(sd, wid, t_ms):  # the stop hook: label the pane reported unless the worker was sent new work after the stop | O(w)
+def waiting_bg(rec):  # True for a stop record of a turn that ended while the worker's own background work runs (#1180) | O(1)
+    return bool(rec) and rec.get("bg") is True  # O(1)
+
+
+def stopped(sd, wid, t_ms, bg=False):  # the stop hook: label the pane reported (BG: idle with background work) unless the worker was sent new work after the stop | O(w)
     sd = fs.home(sd)  # a worker started before a move labels its pane in the fleet's new folder | O(w)
     w = fs.load(Path(sd))["workers"].get(wid)  # O(w)
     if w is None or int(w.get("sent") or 0) > t_ms:  # O(1)
         return False  # O(1)
     label = w.get("task") or w.get("last_task") or wid  # O(1)
-    return pane_label(sd, wid, pane_title(sd, wid, label, "reported, waiting for coordinator"), 3000)  # O(w)
+    status = "idle with background work" if bg else "reported, waiting for coordinator"  # O(1)
+    return pane_label(sd, wid, pane_title(sd, wid, label, status), 3000)  # O(w)
 
 
 def _prompt(name, msg):  # prompt NAME; one resend after a stall or a slow reply that did not land | O(len msg)
@@ -939,6 +949,20 @@ def _lags(text, last, label):  # the transcript text is behind its stop record: 
     return not text.strip() or fleet_report.parse(last, label)["status"] != "UNKNOWN"  # O(len)
 
 
+def _turn_report(sd, wid, w):  # the report of a local worker's newest transcript turn when it began after the send (2 s slack) and holds a status, else "" (#1180) | O(m + T + w)
+    if w.get("machine"):  # a remote transcript is not on this machine | O(1)
+        return ""  # O(1)
+    tr = (latest_stop(sd, wid, 0) or {}).get("transcript")  # an older stop record names the session transcript | O(m + w)
+    if not tr:  # O(1)
+        return ""  # O(1)
+    began = next((mx._ts(e) for e in reversed(_records(tr)) if _starts_turn(e)), None)  # the newest sender turn | O(T)
+    if began is None or began < (int(w.get("sent") or 0) - 2000) / 1000:  # it answers an earlier send | O(1)
+        return ""  # O(1)
+    text = report_text(tr)  # O(T)
+    label = (w.get("task") or wid).split(",")[0]  # O(1)
+    return text if fleet_report.parse(text, label)["status"] != "UNKNOWN" else ""  # O(len)
+
+
 def _usage_since(transcript, since_s):  # tokens, cost and tool calls of the transcript from SINCE_S on, else all None | O(T)
     none = {"tokens": None, "cost_usd": None, "tool_calls": None}  # O(1)
     if not transcript:  # O(1)
@@ -996,7 +1020,14 @@ def report_dir(sd, w):  # the report folder of worker record W: its own run's, e
     return run / "fleet" / "reports"  # O(1)
 
 
-def _result(sd, wid, w, text, source, label, jp, mp, sync=False):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial) | O(len + w)
+def _asks_main(w):  # True for a lead whose question.json was written at or after its send (#1180) | O(1)
+    if w.get("role") != "lead" or not w.get("lead_sd"):  # O(1)
+        return False  # O(1)
+    q = Path(w["lead_sd"]) / "question.json"  # O(1)
+    return q.is_file() and q.stat().st_mtime * 1000 >= int(w.get("sent") or 0)  # O(1)
+
+
+def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
     rid = label.split(",")[0]  # O(1)
     rep = fleet_report.parse(text, rid, allow_json=source == "transcript")  # a screen holds no trustworthy json block | O(len)
     if _write_remote(w) and rep["status"] in FINAL:  # its snapshot comes home first (a final turn only): the report holds the collected status and concerns | O(w)
@@ -1009,6 +1040,9 @@ def _result(sd, wid, w, text, source, label, jp, mp, sync=False):  # parse TEXT,
         if rep["status"] == "DONE":  # O(1)
             extra["status_reported"] = "DONE"  # O(1)
             rep = {**rep, "status": "DONE_WITH_CONCERNS"}  # O(1)
+    if (bg or rep["status"] == "UNKNOWN") and rep["status"] != "NEEDS_DECISION" and _asks_main(w):  # asked main since the send, whatever its last line says; a background stop's status is only a pause (#1180) | O(1)
+        extra["status_reported"] = rep["status"]  # O(1)
+        rep = {**rep, "status": "NEEDS_DECISION"}  # O(1)
     part = rep["status"] == "APPROVED" and (fleet_report.partial(text) or bool(unrun))  # O(len)
     _write(jp, json.dumps({**rep, **extra, **({"partial": True} if part else {}), "id": wid, "label": label, "role": w.get("role") or "implementer", "source": source, "report": str(mp)}, indent=2) + "\n")  # O(len)
     return rep, unrun, part  # O(1)
@@ -1024,7 +1058,7 @@ def _release(sd, wid, w, rep):  # stop the worker of a finished report: a one-tu
             pass  # O(1)
 
 
-def _finish(sd, wid, w, text, source, tail=None, cut=None):  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind | O(len + w)
+def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False):  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind; BG: as _result | O(len + w)
     label = w.get("task") or wid  # O(1)
     rid = label.split(",")[0]  # O(1)
     rdir = report_dir(sd, w)  # O(1)
@@ -1034,7 +1068,7 @@ def _finish(sd, wid, w, text, source, tail=None, cut=None):  # " partial" follow
     else:  # O(1)
         body = text if tail is None else "UNKNOWN (turn ended without a report)\n\n" + text + "\n\nLast pane lines:\n" + tail  # O(len)
     _write(mp, body)  # O(len)
-    rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp)  # O(len + w)
+    rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp, bg=bg)  # O(len + w)
     n = len(rep["findings"])  # O(1)
     nc = len(rep.get("concerns") or [])  # O(1)
     qp = Path(w["lead_sd"]) / "question.json" if w.get("role") == "lead" and rep["status"] == "NEEDS_DECISION" and w.get("lead_sd") else None  # O(1)
@@ -1231,6 +1265,13 @@ def _dead(sd, wid, w):  # end a worker whose agent is gone: stopped, dead, off t
     return {"id": wid, "task": task, "status": "DEAD", "report": "", "source": "herdr", "findings": 0}  # O(1)
 
 
+def _probe_dead(sd, wid, w, now, probed):  # True when herdr says an unlisted local worker's agent is gone; probed at most every PROBE_MS | O(1)
+    if w.get("machine") or now - probed.get(wid, -PROBE_MS) < PROBE_MS:  # O(1)
+        return False  # O(1)
+    probed[wid] = now  # O(1)
+    return _fleet().agent_gone(fs.name_of(sd, wid, w), hc)  # only herdr's agent_not_found counts | O(1)
+
+
 def _reported(results):  # the suffix naming the finishers of this call | O(r)
     return " (reported: " + ", ".join(f"{r['id']} {r['report']}" for r in results) + ")" if results else ""  # O(r)
 
@@ -1284,6 +1325,7 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
     kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
     skipped, held = {}, {}  # wid -> t of a stop record that ended an earlier turn; wid -> (t, ms first seen) of one that ended a notification turn | O(1)
     probed = {}  # wid -> ms its agent was last probed for existence | O(1)
+    idle_bg = set()  # workers whose IDLE-BG line this call printed | O(1)
     tp = [Path(t).absolute() for t in tests or []]  # test summaries still awaited | O(t)
     start = clock()  # O(1)
     while pending or tp:  # O(timeout/poll) iterations
@@ -1334,6 +1376,22 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
                             nf = held[wid] = (rec["t"], now)  # O(1)
                         if now - nf[1] < NOTE_MS:  # a queued send may still land in the transcript | O(1)
                             continue  # O(1)
+            if waiting_bg(rec) and st == "blocked":  # the pane shows a dialog: BLOCKED-UI, never the paused text's status (#1180) | O(1)
+                rec = None  # O(1)
+            elif waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec):  # the turn ended on its own background work: no answer yet, a newer stop record follows (#1180) | O(l)
+                if _asks_main(w):  # a lead's question needs main now; its background work's notification starts a later turn | O(1)
+                    if _take(sd, wid, w):  # O(w)
+                        tr = rec.get("transcript")  # O(1)
+                        results.append(_finish(sd, wid, w, report_text(tr) if tr else rec.get("last", ""), "transcript", bg=True))  # O(T + w)
+                    pending.remove(wid)  # O(w)
+                    continue  # O(1)
+                if wid not in idle_bg:  # O(1)
+                    idle_bg.add(wid)  # O(1)
+                    print(f"{wid} {w.get('task') or wid} IDLE-BG (its turn ended while its own background work runs; waiting for that work's notification)")  # O(1)
+                if listed and st is None and _probe_dead(sd, wid, w, now, probed):  # listed workers exist | O(1)
+                    results.append(_dead(sd, wid, w))  # O(w)
+                    pending.remove(wid)  # O(w)
+                continue  # O(1)
             if rec is not None:  # O(1)
                 sn = seen.get(wid)  # O(1)
                 if sn is None or sn["t"] != rec["t"]:  # a newer stop record resets | O(1)
@@ -1385,7 +1443,14 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
                         results.append(_blocked(sd, wid, w, text))  # O(s + w)
                         pending.remove(wid)  # O(w)
                         continue  # O(1)
-                    asked = _ask(sd, wid, w) if fleet_report.parse(text, label, allow_json=False)["status"] == "UNKNOWN" else None  # O(len)
+                    unread = fleet_report.parse(text, label, allow_json=False)["status"] == "UNKNOWN"  # O(len)
+                    late = _turn_report(sd, wid, w) if unread else ""  # a turn whose stop record is missing (#1180) | O(m + T + w)
+                    if late:  # O(1)
+                        if _take(sd, wid, w):  # O(w)
+                            results.append(_finish(sd, wid, w, late, "transcript"))  # O(len + w)
+                        pending.remove(wid)  # O(w)
+                        continue  # O(1)
+                    asked = _ask(sd, wid, w) if unread else None  # O(len)
                     if asked:  # O(1)
                         seen.pop(wid, None)  # O(1)
                         changed.pop(wid, None)  # O(1)
@@ -1397,12 +1462,9 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
                     pending.remove(wid)  # O(w)
             else:  # O(1)
                 changed.pop(wid, None)  # O(1)
-                name = fs.name_of(sd, wid, w)  # O(1)
-                if listed and not w.get("machine") and rec is None and st is None and now - probed.get(wid, -PROBE_MS) >= PROBE_MS:  # listed workers exist; probe an unlisted one every PROBE_MS | O(1)
-                    probed[wid] = now  # O(1)
-                    if _fleet().agent_gone(name, hc):  # only herdr's agent_not_found counts | O(1)
-                        results.append(_dead(sd, wid, w))  # O(w)
-                        pending.remove(wid)  # O(w)
+                if listed and rec is None and st is None and _probe_dead(sd, wid, w, now, probed):  # listed workers exist; probe an unlisted one every PROBE_MS | O(1)
+                    results.append(_dead(sd, wid, w))  # O(w)
+                    pending.remove(wid)  # O(w)
         for tpath in list(tp):  # O(t) iterations
             r = test_result(tpath)  # O(summary size)
             if r is not None:  # O(1)
@@ -1442,6 +1504,7 @@ def main(argv=None):  # O(wait)
     stp.add_argument("wid")  # O(1)
     stp.add_argument("--sd", required=True)  # O(1)
     stp.add_argument("--t", type=int)  # O(1)
+    stp.add_argument("--bg", action="store_true")  # O(1)
     wp = sub.add_parser("wait")  # O(1)
     wp.add_argument("--timeout", default="540000")  # O(1)
     wp.add_argument("--poll", type=float, default=2.0)  # O(1)
@@ -1453,7 +1516,7 @@ def main(argv=None):  # O(wait)
     a = ap.parse_args(argv)  # O(1)
     if a.cmd == "stopped":  # the hook calls this: it never fails | O(w)
         try:  # O(1)
-            stopped(a.sd, a.wid, a.t if a.t is not None else now_ms())  # O(w)
+            stopped(a.sd, a.wid, a.t if a.t is not None else now_ms(), a.bg)  # O(w)
         except Exception:  # O(1)
             pass  # O(1)
         return 0  # O(1)

@@ -4,7 +4,8 @@
     fleet_report.parse(text, label="", allow_json=True) -> {"status", "files", "tests", "red", "reds", "findings", "summary", "concerns", "valid"}
     fleet_report.brief_message(role, path, full=False) -> one line telling a worker to read PATH and how to end its reply (a lead's follows its brief's End line; O(size of the brief), as it reads the brief file)
 
-`parse` never raises. Only a valid last fenced json block sets `valid` True. The fallbacks (a `Verdict:` line with
+`parse` never raises. Only a valid last fenced json block sets `valid` True; the last `Status:` line of the reply wins over earlier ones
+(a line that starts with it, marks but no `>` before it, beats a mid-line mention; one inside a fenced block counts only when the reply has no other). The fallbacks (a `Verdict:` line with
 finding lines, then a `Status:` line, then a status token) read the labelled form outside fenced blocks: `Files changed:`,
 `Test:`/`Tests:`/`Test result:`, `Summary:` and `Concerns:`/`Open questions:` lines (bold, backticked or bulleted labels),
 each with an inline value or the list items under it; `concerns` is the list of those entries (the json block's
@@ -24,6 +25,8 @@ import metrics as mx  # noqa: E402 | O(1)
 
 STATUSES = ("APPROVED", "CHANGES_REQUESTED", "DONE_WITH_CONCERNS", "DONE", "NEEDS_CONTEXT", "NEEDS_DECISION", "BLOCKED")  # O(1)
 BLOCK = re.compile(r"^[ \t]*```json[^\n]*\n(.*?)\n?^[ \t]*```[ \t]*$", re.DOTALL | re.M)  # a fenced json block; only a fence line closes it, so a fence inside a string does not | O(s) per opener
+FENCED = re.compile(r"^[ \t]*```[^\n]*\n.*?^[ \t]*```[ \t\r]*$", re.DOTALL | re.M)  # a closed fenced block of any language | O(s) per opener
+OWN_STATUS = re.compile(r"^[^\w\n>]*" + mx.STATUS.pattern, re.I | re.M)  # a line that starts with `Status: X`, after markdown or screen marks; a `>` quote is none | O(1)
 VERDICT = re.compile(r"^\s*\**Verdict:\**\s*(APPROVED|CHANGES_REQUESTED)\b", re.M)  # O(1)
 PARTIAL = re.compile(r"^\s*\**Verdict:\**\s*APPROVED\s*\(partial\b", re.M | re.I)  # O(1)
 NOT_RUN = ("Run every check your brief names (a running-app check on a simulator or the Mac, a launch, a named command). "
@@ -242,6 +245,14 @@ def partial(text: str) -> bool:  # an APPROVED verdict that left packet lines un
     return bool(PARTIAL.search(text if isinstance(text, str) else ""))  # O(s)
 
 
+def _status_line(text: str) -> str | None:  # O(s)
+    """The status of the reply's last own `Status:` line: a match that starts its line beats a mid-line mention, and one
+    inside a fenced block counts only when the reply has no other. None without any `Status:` match."""
+    bare = FENCED.sub("", text)  # O(s)
+    found = list(OWN_STATUS.finditer(bare)) or list(mx.STATUS.finditer(bare)) or list(mx.STATUS.finditer(text))  # O(s)
+    return found[-1].group(1).upper() if found else None  # O(1)
+
+
 def parse(text: str, label: str = "", allow_json: bool = True) -> dict:  # O(s)
     """A worker's reply as a report. Order: the last json block (when ALLOW_JSON), a `Verdict:` line with its finding
     lines, a `Status:` line or leading status token, the label's own `Tn ... STATUS`, else UNKNOWN."""
@@ -255,7 +266,7 @@ def parse(text: str, label: str = "", allow_json: bool = True) -> dict:  # O(s)
     if m:  # O(1)
         found = [_finding(g) for g in FINDING_LINE.findall(text)]  # O(f)
         return {**base, "status": m.group(1), "findings": found}  # O(1)
-    status = mx.status_of(text)  # `Status: X`, else a status token on the first line | O(s)
+    status = _status_line(text) or mx.status_of(text)  # the last `Status: X` line wins, else a status token on the first line | O(s)
     if not status and label:  # O(1)
         tid = label.split(",")[0].strip()  # the label's first id | O(1)
         m = re.search(mx.TASK_STATUS.format(re.escape(tid)), text)  # `T4 gallery: BLOCKED by the API` | O(s)
