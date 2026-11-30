@@ -313,3 +313,81 @@ def test_release_refuses_under_the_lock_a_lead_ship_holds(fx, tmp_path, capsys):
     assert ship_lock.holder(lock)["batch"] == "B7"
     ship_lock.release(lock, "B7")
     assert go(fx, "minor") == 0  # same key: free again, and the refused run left no queue entry behind
+
+
+NOSLOT = "lead did not start: cap: 0 (room 0 cores: 18 of 18 cores granted)\nsecond line"
+
+
+def _gold(rows):
+    def gold(cases, src, out, rerun=True, timeout_s=5400, seal=None):
+        return [dict(rows[c["id"]], case=c["id"]) for c in cases if c["id"] in rows]
+    return gold
+
+
+def _noslot():
+    return {"row": "golden", "attempt": 1, "passed": False, "started": False, "why": [NOSLOT]}
+
+
+def _green():
+    return {"row": "golden", "attempt": 1, "passed": True, "started": True, "why": []}
+
+
+def _red():
+    return {"row": "golden", "attempt": 2, "passed": False, "started": True, "why": ["hidden tests red"]}
+
+
+def _no_publish(fx):
+    return not kinds(fx, "bash") and not kinds(fx, "git", "commit") and not fx["tagcalls"] and not kinds(fx, "git", "push")
+
+
+def test_golden_not_started_is_busy_exit_2(fx, monkeypatch, capsys):
+    monkeypatch.setattr(release.golden, "run", _gold({"small": _noslot(), "typical": _noslot()}))
+    assert go(fx, "minor") == 2
+    err = capsys.readouterr().err
+    assert "golden small NOT RUN: lead did not start: cap: 0 (room 0 cores: 18 of 18 cores granted)\n" in err
+    assert "golden typical NOT RUN: lead did not start: cap: 0 (room 0 cores: 18 of 18 cores granted)\n" in err
+    assert err.rstrip().endswith("machine busy: retry sl release when a slot is free")
+    assert " red:" not in err and "second line" not in err and "too few rows" not in err
+    assert _no_publish(fx)
+
+
+def test_golden_one_not_started_rest_green_exit_2(fx, monkeypatch, capsys):
+    monkeypatch.setattr(release.golden, "run", _gold({"small": _green(), "typical": _noslot()}))
+    assert go(fx, "minor") == 2
+    err = capsys.readouterr().err
+    assert "golden typical NOT RUN: lead did not start" in err and "golden small" not in err
+    assert "machine busy: retry sl release when a slot is free" in err
+    assert _no_publish(fx)
+
+
+def test_golden_red_wins_over_not_started_exit_1(fx, monkeypatch, capsys):
+    monkeypatch.setattr(release.golden, "run", _gold({"small": _red(), "typical": _noslot()}))
+    assert go(fx, "minor") == 1
+    err = capsys.readouterr().err
+    assert "golden small red: hidden tests red" in err
+    assert "golden typical NOT RUN: lead did not start" in err
+    assert "machine busy" not in err
+    assert _no_publish(fx)
+
+
+def test_golden_not_started_and_missing_case_exit_1(fx, monkeypatch, capsys):
+    monkeypatch.setattr(release.golden, "run", _gold({"small": _noslot()}))
+    assert go(fx, "minor") == 1
+    err = capsys.readouterr().err
+    assert "golden small NOT RUN: lead did not start" in err and "golden run returned too few rows" in err
+    assert "machine busy" not in err
+
+
+def test_golden_not_started_dry_run_exit_2(fx, monkeypatch, capsys):
+    monkeypatch.setattr(release.golden, "run", _gold({"small": _noslot(), "typical": _green()}))
+    assert go(fx, "minor", "--dry-run") == 2
+    cap = capsys.readouterr()
+    assert "machine busy: retry sl release when a slot is free" in cap.err and "would release" not in cap.out
+
+
+def test_docs_name_the_busy_exit():
+    root = Path(release.__file__).resolve().parents[3]
+    assert "machine busy: retry sl release when a slot is free" in (root / "docs/release.md").read_text()
+    assert "- 2: refused, also when a golden case did not start (machine busy) and none is red" in (root / "docs/release.md").read_text()
+    assert "2 refused (also machine busy: a golden case that did not start" in (root / "docs/tools.md").read_text()
+    assert "2 refused (also machine busy: a golden case did not start and none is red)" in " ".join(release.__doc__.split())

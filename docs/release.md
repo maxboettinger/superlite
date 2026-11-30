@@ -17,7 +17,7 @@ Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--
 Steps:
 1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, tag `v<next>` absent.
 2. Scoreboard: flags stop the run until `--accept-flags`.
-3. Golden batches for the level; results go to the main checkout's `.superlite/golden-results.jsonl`.
+3. Golden batches for the level; results go to the main checkout's `.superlite/golden-results.jsonl`. A case whose lead did not start (no slot) prints `golden <case> NOT RUN: <reason>`; when no case is red, the release stops with exit 2 and `machine busy: retry sl release when a slot is free` (#1235).
 4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` (skipped when `claude` is missing).
 5. Commit `Release v<version>`, annotated tag, push branch and tag.
 6. `gh release create` with generated notes, starting at the newest tag below the new version that `sl release` made (its commit is `Release vX.Y.0`); with none yet, at the newest `v*` tag below it.
@@ -28,7 +28,7 @@ The ship lock is held from the bump to the last push.
 Exit codes:
 - 0: released, or the dry run is fine
 - 1: a golden batch is red
-- 2: refused
+- 2: refused, also when a golden case did not start (machine busy) and none is red
 - 3: a step failed after the bump; the command prints the undo line
 - 4: scoreboard flags need `--accept-flags`
 
