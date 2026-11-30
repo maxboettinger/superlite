@@ -268,16 +268,16 @@ def test_grant_failed_write_keeps_set_regrantable(env, capsys, monkeypatch):
     collect_saved(env, {"src/a.py": "two\n", "a.txt": "a\n", "b.txt": "b\n"})
     stop(env)
     claim(env, "a.txt", "b.txt")
-    real = frc._put
+    real = frc.remote_apply._put
 
     def flaky(lp, data, mode):
         if lp.name == "b.txt":
             raise PermissionError("denied")
         real(lp, data, mode)
-    monkeypatch.setattr(frc, "_put", flaky)
+    monkeypatch.setattr(frc.remote_apply, "_put", flaky)
     assert fleet_io.recollect(env.sd, "W2") == 3
     assert "not applied: denied" in capsys.readouterr().out
-    monkeypatch.setattr(frc, "_put", real)
+    monkeypatch.setattr(frc.remote_apply, "_put", real)
     assert fleet_io.recollect(env.sd, "W2") == 0
     assert (env.proj / "b.txt").read_text() == "b\n" and not saved_dir(env).exists()
 
