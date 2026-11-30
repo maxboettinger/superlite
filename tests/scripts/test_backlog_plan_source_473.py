@@ -4,7 +4,7 @@ import pytest
 from test_backlog_cli import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 from test_backlog_jira_208 import jk, JB, ACLI  # noqa: F401  jk is the acli fixture
 
-NO_SOURCE = ('BLOCKED: no backlog source remembered and AGENTS.md or CLAUDE.md names Jira; run sl backlog plan --jql "<query>" '
+NO_SOURCE = ('BLOCKED: no backlog source remembered and {} names Jira; run sl backlog plan --jql "<query>" '
              'for Jira issues or --github for GitHub issues (--issues pins single issues); a plain plan then reuses the choice')
 NO_JQL = ('BLOCKED: the last plan read Jira issues by key and remembers no JQL; run sl backlog plan --jql "<query>", '
           '--issues KEYS or --github')
@@ -39,7 +39,7 @@ def test_github_remembered_no_line(bk, capsys):
 
 def test_agents_md_jira_refuses_before_any_call(bk, capsys):
     (bk.root / "AGENTS.md").write_text("Tracker: JIRA project PIX")
-    assert cli(capsys, "plan") == (2, NO_SOURCE + "\n")
+    assert cli(capsys, "plan") == (2, NO_SOURCE.format("AGENTS.md") + "\n")
     assert bk.gh == []
     assert cli(capsys, "plan", "--github")[0] == 0 and source(bk) == {"tracker": "github"}
     assert cli(capsys, "plan", "--reset")[0] == 0
@@ -47,7 +47,7 @@ def test_agents_md_jira_refuses_before_any_call(bk, capsys):
 
 def test_claude_md_checked(bk, capsys):
     (bk.root / "CLAUDE.md").write_text("we use jira here")
-    assert cli(capsys, "plan") == (2, NO_SOURCE + "\n")
+    assert cli(capsys, "plan") == (2, NO_SOURCE.format("CLAUDE.md") + "\n")
 
 
 def test_word_inside_name_not_jira(bk, capsys):

@@ -269,15 +269,15 @@ def carry_rounds(outside) -> dict:
 JIRA_WORD = re.compile(r"(?i)\bjira\b")  # O(1)
 
 
-def jira_named(root: Path) -> bool:
-    """True when root/AGENTS.md or root/CLAUDE.md names Jira (an unreadable file does not)."""
-    for f in ("AGENTS.md", "CLAUDE.md"):  # O(1)
+def jira_named(root: Path) -> str | None:
+    """The first of root/AGENTS.md, root/CLAUDE.md, root/.claude/CLAUDE.md that names Jira (its root-relative path), else None; an unreadable file does not."""
+    for f in ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"):  # O(1)
         try:  # O(1)
             if JIRA_WORD.search((Path(root) / f).read_text(encoding="utf-8", errors="replace")):  # O(size)
-                return True  # O(1)
+                return f  # O(1)
         except OSError:  # O(1)
             continue  # O(1)
-    return False  # O(1)
+    return None  # O(1)
 
 
 def remembered_source(source, root: Path) -> tuple:
@@ -290,8 +290,9 @@ def remembered_source(source, root: Path) -> tuple:
                             '--issues KEYS or --github')  # O(1)
     if isinstance(source, dict) and source.get("tracker") == "github":  # O(1)
         return None, None, None  # O(1)
-    if jira_named(root):  # O(1)
-        return None, None, ('BLOCKED: no backlog source remembered and AGENTS.md or CLAUDE.md names Jira; run sl backlog plan --jql "<query>" '
+    named = jira_named(root)  # O(1)
+    if named:  # O(1)
+        return None, None, (f'BLOCKED: no backlog source remembered and {named} names Jira; run sl backlog plan --jql "<query>" '
                             'for Jira issues or --github for GitHub issues (--issues pins single issues); a plain plan then reuses the choice')  # O(1)
     return None, None, None  # O(1)
 
