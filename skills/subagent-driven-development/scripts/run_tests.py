@@ -6,7 +6,7 @@ A `--fast` path that maps to no test filter (a Swift file in no test target unde
     run_tests.py [--fast PATHS... | --full | --affected [--base REV] [--files F...]] [--log PATH] [--ledger PATH]
                  [--summary PATH] [--background] [-m EXPR]
     run_tests.py --task Tn --record [--fast PATHS | --full] [--env K=V] [--also F]   (re-record snapshot references in Tn's isolated tree and copy them back, #1176)
-    run_tests.py --record --passed N [--failed N] [--skipped N] [--seconds S] [--scope WORD] --command CMD   (a result run outside run_tests; mode `recorded` with its scope, default external, never the full run; report only, closes no incidents)
+    run_tests.py --record --passed N [--failed N] [--skipped N] [--seconds S] [--scope WORD] --command CMD   (a result run outside run_tests; mode `recorded` with its scope, default external, never the full run; report only, closes no incidents; --command without --record exits 2)
     run_tests.py [--timeout S] [--summary PATH] --wait [PATH]   (without --timeout: the run's predicted remaining time + 60 s, at least 540 s, at most one harness call less 60 s, `BASH_MAX_TIMEOUT_MS` / 1000; a timeout line says how long the run is predicted to need and when the cap cut the wait)
 
 The test command comes from, in order: the project's `.superlite/test-cmd.json`, the main checkout's, the user-level entry for the detected language (`~/.config/superlite/test-cmd.json`), then detection.
@@ -624,6 +624,7 @@ def wait_seconds(meta, now: float, cap: float) -> tuple:  # (seconds the default
     return (cap, True) if want > cap else (want, False)  # O(1)
 
 
+COMMAND_NEEDS_RECORD = "run_tests: --command needs --record: it names the command of a run made outside run_tests; to wrap the test command (a lock prefix, say), put the wrapper in test-cmd.json's \"test\" command, which a full run runs, and in \"test_file\" when set, which a --fast run runs instead"  # O(1)
 WAIT_CUE = "next: tests still running; run the wait line below now, in the foreground (never as a background command), and do not end your turn until it reports."  # O(1)
 
 
@@ -1887,6 +1888,9 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
         to_root(a, argv, cwd, root)  # O(len argv + p)
     if a.mutate and a.wait_path is None:  # O(1)
         link_mutation_modules(*a.mutate)  # O(F log F)
+    if a.command is not None and not a.record:  # O(1)
+        print(COMMAND_NEEDS_RECORD, file=sys.stderr)  # O(1)
+        return 2  # O(1)
     if a.base_skips:  # O(1)
         return base_skips(a)  # O(X) + the base run
     if a.scope is not None and not a.record:  # O(1)
