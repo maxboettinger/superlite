@@ -1264,6 +1264,14 @@ def is_pytest_command(command):  # O(len command) True when a word of the comman
     return any(Path(w.replace("\\", "/")).name in ("pytest", "py.test") for w in words)  # O(len)
 
 
+def gate_exit_red(a, returncode, counts, failures, text):  # O(o) pytest exit 1 over a green result with pass-through words: one red failure naming the gate line
+    if returncode != 1 or not getattr(a, "passthrough", None) or counts["failed"] or failures:  # O(1)
+        return  # O(1)
+    m = re.search(r"^.*(?:FAIL Required test coverage|Required test coverage).*$", strip_ansi(text), re.M)  # O(o)
+    failures.append(("-", 0, m.group(0).strip()[:200] if m else "exit 1 from pytest (a pass-through gate failed)"))  # O(1)
+    counts["failed"] += 1  # O(1)
+
+
 def uncollectable_paths(paths):  # O(p) existing files that are not .py: pytest cannot collect them
     return [p for p in paths if "..." not in p and not p.split("::", 1)[0].endswith(".py") and Path(p.split("::", 1)[0]).is_file()]  # O(p)
 
@@ -2565,6 +2573,8 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
                 failures += [("-", 0, f"destination {d}: exit {x.returncode}") for d, x in results if x.returncode]  # O(d)
             elif dests and r.returncode:  # O(1)
                 failures += [("-", 0, f"destination {dests[0]}: exit {r.returncode}")]  # O(1)
+            if is_pytest_command(spec["command"]):  # O(len command)
+                gate_exit_red(a, r.returncode, counts, failures, text)  # O(o)
             if r.returncode and not failures:  # a red exit with no names: name the command | O(1)
                 failures = [("-", 0, f"exit code {r.returncode} from `{spec['command']}`: {last}"[:200])]  # O(1)
             if r.returncode and p["error"] and not p.get("errors") and ("-", 0, f"build error: {p['error']}"[:160]) not in failures:  # a compile error leads the failures, once (the xcsift branch may have added it) | O(k)
@@ -3136,6 +3146,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             print(f"0 0 0 {seconds:.1f}")  # O(1)
             return 1 if r.returncode == 5 else 2  # O(1)
         counts, failures, files = parsed or parse_junit(xml_path)  # O(X + T*d)
+        gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1) | O(o)
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
 
 
