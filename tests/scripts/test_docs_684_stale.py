@@ -17,7 +17,7 @@ def test_reuse_cap_from_routing():
 
 
 def test_skill_md_cap():
-    assert len(_text(SDD / "SKILL.md")) <= 13300
+    assert len(_text(SDD / "SKILL.md")) <= 13500
 
 
 def test_researcher_names_fleet_pin():

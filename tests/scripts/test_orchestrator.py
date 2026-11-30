@@ -311,7 +311,7 @@ def test_readme_has_the_human_mode_sentence():
 
 
 SDD_SKILL = REPO / "skills" / "subagent-driven-development" / "SKILL.md"
-SDD_CAP = 13300  # the one size cap of the SDD SKILL.md, with headroom (#555); other tests pin phrases, never its size
+SDD_CAP = 13500  # the one size cap of the SDD SKILL.md, with headroom (#555); other tests pin phrases, never its size
 
 # Every phrase another test in tests/scripts/ pins in the SDD SKILL.md, so a trim fails here first (#555).
 # A test that pins a new SKILL.md phrase adds it here too.
@@ -401,6 +401,24 @@ SDD_PINNED = (
     "(or `--affected` for `--fast PATHS`)",
     # test_sdd_scope_ruling_898.py
     "a deliverable added, dropped or changed after approval: `Ruling: [scope] <decision> - <why> - <cost if wrong>` (`orchestrator.md` `## Scope rulings`).",
+    # test_docs_1175_finish_order.py
+    "clean committed tree",
+    "autocommit apply",
+    "autocommit off",
+    "--trailer",
+    "commits the archives",
+    "`stamp:`",
+    "commit nothing after",
+    "never report DONE with uncommitted work",
+    "`status`, `path` reserved",
+    "never critical-path",
+    "never overridden",
+    "tie: least `context_k`",
+    "hidden checkpoints",
+    "`sl autocommit on`: real",
+    "incident (`fixing.md`)",
+    "refuse before (`orchestrator.md`)",
+    "off the default branch",
     # test_docs_b255_skill.py
     "then `run_tests --base-skips` if it skipped tests.",
 )

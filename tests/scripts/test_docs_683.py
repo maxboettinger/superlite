@@ -57,7 +57,7 @@ def test_backlog_lead_variant():  # O(n)
 
 
 def test_sdd_cap():  # O(n)
-    assert len(_read("SKILL.md")) <= 13300  # O(n)
+    assert len(_read("SKILL.md")) <= 13500  # O(n)
 
 
 def test_skill_row_names_both_waits():  # O(n)

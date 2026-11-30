@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the closing summary of a run.
 
-    finish.py [--plan PLAN] [--ledger .superlite/progress.md] [--log .superlite/incidents.jsonl]
+    finish.py [--plan PLAN] [--ledger .superlite/progress.md] [--log .superlite/incidents.jsonl] [--trailer "Key: value"]...
 
 Collects, from the progress ledger, every `Ruling:` line (in order), the
 commits and the run's test result (the last `tests full` line that is not a recorded one, else the newest line; a newer run, a recorded one too, prints beside it with the commits made after the full run, #498, #593), plus the open incidents from the log. Open means what the
@@ -16,6 +16,9 @@ The output ends with the takeover hint (only when another live session owns the 
 `next: sl orchestrator end [--plan PLAN]` (#497): the guard blocks every edit until it runs, a merge-conflict fix too.
 Before the takeover hint, `moved_lines` adds one `WARNING:` line per ref of the default branch (local, then `origin/`) that changed files this run owns since the branch left it (#493; warn only, never fails finish).
 Idle test trees of the run and orphaned DerivedData are dropped afterwards (#614).
+The archives it copies into the plans folder are committed with the plan and its build report (only those paths; hooks run; each
+`--trailer` ends the message), not in checkpoint mode. It says when a `maxapp ship` stamp needs one more run and warns about
+other uncommitted work (#1175).
 Deterministic: the same files give the same text. Stdlib only.
 """
 # Complexity notation:
@@ -700,7 +703,97 @@ def _run_plan(run_sd):  # O(1) the plan file of the run folder as a string, "" w
     return str(found) if found else ""  # O(1)
 
 
-def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, archive=False):  # O(R*w + I*w + C + G)
+def archive_files(root, plan_path, kept):  # O(F) kept plus the plan and its build report, each when in the checkout outside .superlite/
+    plan = Path(plan_path).resolve()  # O(d)
+    beside = (plan, plan.with_name(plan.stem + ".build-report.md"), plan.with_name(plan.stem + ".build-report.json"))  # O(1)
+    extra = [p.relative_to(root).as_posix() for p in beside  # O(1) iterations
+             if p.is_file() and p.is_relative_to(root) and not p.is_relative_to(root / ".superlite")]  # O(d)
+    return list(dict.fromkeys([*kept, *extra]))  # O(F)
+
+
+def commit_archives(root: Path, files: list[str], subject: str, trailers: list[str]) -> tuple[str, str]:  # O(files + repo) + spawns
+    """-> ("committed", sha), ("unchanged", "") or ("failed", reason). Commits only `files`; the project's commit hooks run."""
+    message = subject + ("\n\n" + "\n".join(trailers) if trailers else "")  # O(t)
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import worktree  # O(1)
+        rc, out, err = worktree.git(root, "add", "--", *files)  # O(files) + spawn
+        if not rc:  # O(1)
+            rc, out, err = worktree.git(root, "diff", "--cached", "--quiet", "--", *files)  # O(files) + spawn
+            if not rc:  # O(1)
+                return "unchanged", ""  # O(1)
+            if rc == 1:  # 1 = there is a staged change; anything else is an error | O(1)
+                rc, out, err = worktree.git(root, "commit", "-q", "-m", message, "--", *files)  # O(repo) + spawn and hooks
+                if not rc:  # O(1)
+                    rc, out, err = worktree.git(root, "rev-parse", "HEAD")  # O(1) + spawn
+                    if not rc:  # O(1)
+                        return "committed", out  # O(1)
+    except OSError as e:  # git missing | O(1)
+        return "failed", str(e)[:200]  # O(1)
+    lines = [ln.strip() for ln in (err or out).splitlines() if ln.strip() and not ln.startswith("hint:")]  # git's advice is no reason | O(output)
+    return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
+
+
+def stamp_line(root, sha):  # O(file) the rerun notice when .maxapp makes `maxapp ship` need a stamp, else None
+    try:  # a read error means no gates | O(1)
+        import testcmd  # O(1)
+        kv = testcmd.read_maxapp(root)  # O(file)
+    except Exception:  # noqa: BLE001 | O(1)
+        return None  # O(1)
+    gates = (("maxapp test", kv.get("test_paths")), ("maxapp smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
+    cmds = " and ".join(cmd for cmd, on in gates if on)  # O(1)
+    if not cmds:  # O(1)
+        return None  # O(1)
+    return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "  # O(1)
+            f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
+
+
+def dirty_line(root, files):  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import worktree  # O(1)
+        prefix = worktree.git(root, "rev-parse", "--show-prefix")[1]  # status names are relative to the git toplevel | O(1) + spawn
+        r = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=normal", "--", ".", ":!.build"],  # O(repo) + spawn
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")  # unstripped: a status code may start with a space | O(output)
+    except OSError:  # O(1)
+        return None  # O(1)
+    if r.returncode:  # O(1)
+        return None  # O(1)
+    entries = iter(r.stdout.split("\0"))  # O(output)
+    others = []  # O(1)
+    for entry in entries:  # O(changes)
+        if not entry:  # O(1)
+            continue  # O(1)
+        if "R" in entry[:2] or "C" in entry[:2]:  # O(1)
+            next(entries, None)  # the old name of a rename or copy | O(1)
+        name = entry[3:].removeprefix(prefix)  # O(w)
+        if name not in files and not name.startswith(".superlite/"):  # O(F)
+            others.append(name)  # O(1)
+    if not others:  # O(1)
+        return None  # O(1)
+    more = f" (+{len(others) - 5} more)" if len(others) > 5 else ""  # O(1)
+    return (f"WARNING: uncommitted changes outside the archives: {len(others)} file(s) ({', '.join(others[:5])}{more}); "  # O(1)
+            "commit them before the full run: a dirty tree gets no test stamp (#1175)")
+
+
+def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes*F) + spawns; commits the archives and says what is left to do
+    files = archive_files(root, plan_path, kept)  # O(F)
+    listed = f"archived: {', '.join(files)}"  # O(F)
+    if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
+        return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)"]  # O(1)
+    subject = f"Archive run {Path(plan_path).stem}: plan, build report and ledger"  # O(1)
+    state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
+    if state == "committed":  # O(1)
+        out = [f"{listed} (committed {detail[:10]}: they outlive the worktree)", stamp_line(root, detail)]  # O(file)
+    elif state == "unchanged":  # O(1)
+        out = [f"{listed} (already committed: no change)"]  # O(1)
+    else:  # O(1)
+        out = [f"{listed} (not committed: {detail}; commit them with the branch before the full run)"]  # O(1)
+    out.append(dirty_line(root, files))  # O(changes*F) + spawns
+    return [ln for ln in out if ln]  # O(1)
+
+
+def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, archive=False, trailers=()):  # O(R*w + I*w + C + G)
     if lint_log is None:  # the state folder's lint log (#1131) | O(d)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import state  # O(1)
@@ -793,7 +886,7 @@ def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, a
         import run_archive  # O(1)
         kept = run_archive.keep_in_plans(str(plan_path), str(Path(ledger).resolve().parent))  # fails open | O(F)
     if kept:  # O(1)
-        out.append(f"archived: {', '.join(kept)} (commit them with the branch: they outlive the worktree)")  # O(F)
+        out += archive_lines(Path(ledger).resolve().parent.parent, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
         out.append("")  # O(1)
     out.append(f"open incidents: {len(incidents)} ({len(ranked_incidents(incidents))} distinct)")  # O(I + G log G)
     out += group_incidents(incidents)  # O(I + G log G)
@@ -846,10 +939,16 @@ def main(argv=None):  # O(R*w + I*w)
     ap.add_argument("--log", help="default: incidents.jsonl in the run folder")  # O(1)
     ap.add_argument("--plan", help="record this run into history (needs .superlite/metrics.jsonl); its run folder is the default")  # O(1)
     ap.add_argument("--lint-log", help="default: lint-log.jsonl next to the ledger")  # O(1)
+    ap.add_argument("--trailer", action="append", default=[], help='"Key: value" line ending the archive commit message; repeatable')  # O(1)
     a = ap.parse_args(argv)  # O(1)
     sd = state.for_plan(a.plan) if a.plan else state.resolve()  # the defaults follow --plan once its run started (#178) | O(d)
     ledger, log = a.ledger or str(sd / "progress.md"), a.log or str(sd / "incidents.jsonl")  # O(1)
     sys.stdout.reconfigure(encoding="utf-8")  # O(1)
+    import autocommit  # O(1)
+    _, trailers, error = autocommit.apply_options([f"--trailer={v}" for v in a.trailer])  # the check `autocommit apply` makes | O(t)
+    if error:  # before anything is written | O(1)
+        print(f"finish: {error.removeprefix('apply: ')}")  # the check is autocommit's, the command is not | O(1)
+        return 2  # O(1)
     open_edits = open_render_edits(Path(ledger).parent)  # the ledger sits in the run folder (#547) | O(a log a)
     if open_edits:  # O(1)
         print(f"BLOCKED: render edits still applied: {', '.join(open_edits)}; run sl render_edit restore first")  # O(a)
@@ -861,7 +960,7 @@ def main(argv=None):  # O(R*w + I*w)
         plan = str(found) if found else ""  # O(1)
     elif not plan and orchestrator.plan_file(sd) is None:  # O(d)
         plan = ""  # O(1)
-    sys.stdout.write(summary(ledger, log, a.lint_log or str(Path(ledger).with_name("lint-log.jsonl")), plan, end_plan=a.plan or "", archive=True))  # O(output)
+    sys.stdout.write(summary(ledger, log, a.lint_log or str(Path(ledger).with_name("lint-log.jsonl")), plan, end_plan=a.plan or "", archive=True, trailers=trailers))  # O(output)
     log_auto(read_stops(log), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
     drop_trees(sd)  # the run's trees are not needed after the summary (#614) | O(T + folders)
     return 0  # O(1)

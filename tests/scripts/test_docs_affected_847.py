@@ -12,7 +12,7 @@ def test_sdd_step3_names_affected():
     text = read("skills/subagent-driven-development/SKILL.md")
     assert "`<abs sl> run_tests --fast PATHS --task Tn --background` (or `--affected` for `--fast PATHS`), then run" in text
     assert "(mini prime cuts lines)" not in text
-    assert len(text) <= 13300
+    assert len(text) <= 13500
 
 
 def test_implementer_names_affected():

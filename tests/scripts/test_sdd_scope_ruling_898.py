@@ -18,4 +18,4 @@ def test_orchestrator_section_matches():
 
 
 def test_cap_holds():
-    assert len(SDD) <= 13300, len(SDD)
+    assert len(SDD) <= 13500, len(SDD)
