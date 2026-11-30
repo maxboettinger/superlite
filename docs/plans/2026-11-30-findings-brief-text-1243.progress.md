@@ -1,0 +1,8 @@
+- start 0b115de6bdd9bdc959a28a182929dcd642b0dbce
+- unblocked: dispatched T1 at 22:12:14; waiting on fixes: none
+- tests fast passed=9 failed=6 skipped=0 seconds=0.6
+- tests fast passed=15 failed=0 skipped=0 seconds=0.4
+- tests fast passed=110 failed=0 skipped=0 seconds=1.1
+- commit T1 01e123dd18 finding text is text
+- tests fast passed=110 failed=0 skipped=0 seconds=1.3
+- tests full passed=15448 failed=0 skipped=12 seconds=486.1
