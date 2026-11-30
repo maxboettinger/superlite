@@ -1,0 +1,58 @@
+- start a73fbdaeb01d9353c13b5a998c3d6819198e7e82
+- unblocked: dispatched T1 T2 at 13:03:15; waiting on fixes: none
+- tests fast passed=3 failed=15 skipped=0 seconds=0.9
+- tests fast passed=2 failed=7 skipped=0 seconds=0.4
+- tests fast passed=59 failed=1 skipped=0 seconds=8.0
+- tests fast passed=24 failed=0 skipped=0 seconds=0.4
+- tests fast passed=5 failed=4 skipped=0 seconds=0.3
+- tests fast passed=16 failed=2 skipped=0 seconds=1.2
+- tests fast passed=24 failed=0 skipped=0 seconds=0.4
+- tests fast passed=18 failed=0 skipped=0 seconds=1.2
+- commit T1 e9c0ad1d5c gate pass-through keeps full
+- commit T2 8c6fdb2622 fleet wait reads record runs
+Ruling: T3 also owns tests/scripts/test_run_tests_env_args_598.py: its test_passthrough_makes_run_fast pins `--full -- -x` as fast, which #1199 makes full; the pin moves to `-k x`; no open batch lists the file - cost if wrong: one test edit
+- unblocked: dispatched T3 at 13:05:25; waiting on fixes: none
+- tests fast passed=9 failed=0 skipped=0 seconds=0.2
+- tests fast passed=16 failed=7 skipped=0 seconds=3.5
+- tests fast passed=23 failed=0 skipped=0 seconds=3.5
+- tests fast passed=6 failed=4 skipped=0 seconds=2.0
+- tests fast passed=60 failed=0 skipped=0 seconds=9.8
+- commit T3 2af7ff5869 tree runs keep snapshot images
+- unblocked: dispatched T4 at 13:07:02; waiting on fixes: none
+- tests fast passed=4 failed=5 skipped=0 seconds=0.3
+- tests fast passed=54 failed=2 skipped=0 seconds=4.6
+- tests fast passed=41 failed=0 skipped=0 seconds=4.8
+- tests fast passed=410 failed=2 skipped=0 seconds=4.5
+- tests fast passed=9 failed=0 skipped=0 seconds=0.3
+- commit T4 c314d4da5c run_tests docs clauses
+- Ruling: T4 also commits tests/scripts/test_docs_614_tools.py - T4's docs edits split the #614 and #714 pinned spans; docs/language.md carries the same #714 'pass-through arguments ... narrow it' sentence #1199 makes wrong; no open batch lists these files
+- Ruling: T4 also commits tests/scripts/test_docs_709_hooks.py - T4's docs edits split the #614 and #714 pinned spans; docs/language.md carries the same #714 'pass-through arguments ... narrow it' sentence #1199 makes wrong; no open batch lists these files
+- Ruling: T4 also commits docs/language.md - T4's docs edits split the #614 and #714 pinned spans; docs/language.md carries the same #714 'pass-through arguments ... narrow it' sentence #1199 makes wrong; no open batch lists these files
+- tests fast passed=21 failed=1 skipped=0 seconds=0.3
+- tests fast passed=22 failed=0 skipped=0 seconds=0.4
+- tests fast passed=578 failed=0 skipped=0 seconds=5.7
+- commit T4 4f432720c3 run_tests docs clauses
+- tests fast passed=22 failed=0 skipped=0 seconds=0.4
+- tests full passed=14891 failed=0 skipped=12 seconds=376.1
+- tests fast passed=1 failed=1 skipped=0 seconds=0.6
+- tests fast passed=20 failed=0 skipped=0 seconds=1.6
+Ruling: FR1 finding 2: a run with pass-through words whose pytest exits 1 while junit counts no failure is RED with pytest's gate line as its failure (built-in runner and pytest-named commands only), so a --cov-fail-under miss never stamps or closes failures - #1199 makes such runs full - cost if wrong: one more red case
+- commit T1 795455e070 gate pass-through keeps full
+- tests fast passed=2 failed=0 skipped=0 seconds=0.5
+- commit T1 6763a46509 gate pass-through keeps full
+- commit T2 6e67ac66a0 fleet wait reads record runs
+- tests full passed=14895 failed=0 skipped=12 seconds=373.7
+- tests fast passed=2 failed=2 skipped=0 seconds=0.9
+- tests fast passed=3 failed=1 skipped=0 seconds=1.1
+- tests fast passed=19 failed=1 skipped=0 seconds=1.2
+- tests fast passed=37 failed=0 skipped=0 seconds=3.5
+- Ruling: T1 also commits tests/regression/test_run_tests_gate_exit_f_t1_1.py - final-review fix outside every Owns
+- commit T1 926b0483a5 gate pass-through keeps full
+- tests fast passed=21 failed=1 skipped=0 seconds=0.4
+- tests fast passed=22 failed=0 skipped=0 seconds=0.3
+- commit T4 2501b7e98b run_tests docs clauses
+Ruling: F-T1-5 (pytest-cov success line matched as the gate failure) routed tier 1, not the reporter's tier 3: known cause in one regex - cost if wrong: one escalation
+- tests fast passed=5 failed=1 skipped=0 seconds=1.0
+- tests fast passed=26 failed=0 skipped=0 seconds=2.2
+- commit T1 6124182843 gate pass-through keeps full
+- tests full passed=14901 failed=0 skipped=12 seconds=308.6

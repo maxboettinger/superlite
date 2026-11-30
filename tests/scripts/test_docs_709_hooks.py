@@ -17,10 +17,10 @@ LINT_PROBE = (
     "Lint fails a `run=` probe entry with `PROBE: run=<cmd> has a dry-run flag` or `PROBE: run=<cmd> runs <tool>` (a tool that reaches outside the machine, such as `gh`, `git`, `ssh` or `curl`) and warns `WARNING: PROBE: run=<cmd> names \"<word>\"` for a word such as `deploy`, `publish` or `push`, since probes run every `run=` entry for real with fuzzed arguments (#711)."
 )
 FAST_ROW = (
-    "a full run (no `--fast`, no `-m`, no `**Tests:** cmd=`), and a `--fast` run whose paths are all dropped (it runs the whole command, still labelled fast: summary mode, ledger, no unit stamp) unless `-m`, pass-through arguments or an honoured marker narrow it (#714), passes the full-run gate (the `machine.json` admission below, else the lock; `\"lock\": false` skips both): it first takes the machine-wide full-suite lock `~/.superlite/locks/full-suite-<toolchain>.lock`"
+    "a full run (no `--fast`, no `-m`, no `**Tests:** cmd=`), and a `--fast` run whose paths are all dropped (it runs the whole command, still labelled fast: summary mode, ledger, no unit stamp) unless `-m`, test-selecting pass-through arguments or an honoured marker narrow it (#714), passes the full-run gate (the `machine.json` admission below, else the lock; `\"lock\": false` skips both): it first takes the machine-wide full-suite lock `~/.superlite/locks/full-suite-<toolchain>.lock`"
 )
 FAST_LANG = (
-    "ignores the `--fast` paths and runs whole, still labelled fast, and unless `-m`, pass-through arguments or an honoured marker narrow it, passes the full-run gate like a full run (`~/.superlite/machine.json` admission, else the toolchain's full-suite lock; `\"lock\": false` skips it); `run_tests` prints"
+    "ignores the `--fast` paths and runs whole, still labelled fast, and unless `-m`, test-selecting pass-through arguments or an honoured marker narrow it, passes the full-run gate like a full run (`~/.superlite/machine.json` admission, else the toolchain's full-suite lock; `\"lock\": false` skips it); `run_tests` prints"
 )
 FINISH = (
     "which runs the project's commit hooks (`pre-commit`, `prepare-commit-msg`, `commit-msg`) for each commit before HEAD moves, refuses when commits since the run touched checkpointed files, a checkpointed file changed again or a hook failed (HEAD and the checkpoints stay as they were: fix the cause, run it again), and leaves unrelated changes uncommitted; give that Bash call a 600000 ms timeout when the project's `pre-commit` runs its tests;"
