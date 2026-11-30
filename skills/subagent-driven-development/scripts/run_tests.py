@@ -66,11 +66,11 @@ A test-cmd.json `{only_testing}` placeholder in a project with no Swift files is
 SIGTERM and SIGHUP on a run kill its test processes and leave a red summary (`run_tests stopped by SIGTERM; ...`, exit 2).
 With `--task Tn` every summary carries `"task"` and `--background` also writes `test-summary-<Tn>.latest`; `--wait <earlier run of Tn>` then waits on Tn's newest run and says so on stderr.
 `-m EXPR` selects a pytest marker (`-m EXPR` goes onto the pytest argv, or onto a test-cmd.json pytest command; a runner that is not pytest is a usage error, exit 2) and makes the run a fast (narrowed) run. A pytest exit 5 stops with `pytest collected nothing (exit 5): <cause>`: all tests deselected (by `-m`, or by a deselecting `-m` in the project's addopts), or the paths hold no tests.
-A `--full` run holds a machine-wide lock per toolchain (`<superlite home>/locks/full-suite-<toolchain>.lock`, flock; the OS frees it when the process ends; toolchain = python, xcode, or the test-cmd.json language, shell by default) around its test command, so full suites of one toolchain on one machine run one at a time while other toolchains run alongside (#550). A `--fast` run whose paths the test command cannot take runs the whole command (#708) and passes the same gate, admission or lock, unless it is narrowed by `-m`, pass-through args or an honoured marker; its label stays fast (#714). A waiting run prints `run_tests: waiting for the python full-suite lock (held by pid P in ROOT (task T) since HH:MM:SS, N min ago; its last full run took M min); python full runs on one machine run one at a time, in arrival order: queue place N of M` (a free lock with another waiter first: `(next in line: pid Q in ROOT)`; waiters queue first come first served in `<lock>.queue`, #655), then `run_tests: full-suite lock taken after N s`. The test processes get `SUPERLITE_FULL_SUITE_LOCK=<pid>`, so a nested run skips the lock. `--lock-wait S` (default 3600; 0 = no limit) bounds the wait: exit 2, a red summary `full-suite lock: still held by ... after S s (run_tests --lock-wait S; 0 = no limit)`, no incident. `--wait` names the lock a background run still waits for; every waiting run writes `<summary>.lockwait` (lock, holder, pid, since, place, queued). `~/.superlite/machine.json` `"admission"` says per toolchain how a full run is admitted (#659): a list `["<gate>", "run", "--"]` is the admission command for every toolchain; an object keyed by toolchain (python, xcode, shell, ... and an optional `"default"`) holds per key a list (admission command), `"self"` (the machine admits the run itself: no lock, no wrap, `SUPERLITE_FULL_SUITE_LOCK` set for nested runs; right only when the machine's gate really admits that toolchain's test command) or `"lock"` (the full-suite lock); no entry means the lock. The run names which applied, once, as `run_tests: full run through the admission command <gate> (...); no full-suite lock`, `run_tests: full run admitted by the machine itself (...)` or `run_tests: full run under the <toolchain> full-suite lock (...)`. With a command the commands run behind that argv prefix with no lock, the wait for the gate's start shows once as `waiting for the admission command <gate> to start the full run` (and `--wait` names it), the wait is left out of the run's seconds, and `--lock-wait S` bounds it (exit 2, red summary `admission: <gate> did not start the full run after S s`). An unusable entry, a missing command, or a gate that exits before the tests start prints one warning and the run takes the lock (#655). A lock file that cannot be opened prints `run_tests: full-suite lock not taken: ...; running without it`.
+A `--full` run holds a machine-wide lock per toolchain (`<superlite home>/locks/full-suite-<toolchain>.lock`, flock; the OS frees it when the process ends; toolchain = python, xcode, or the test-cmd.json language, shell by default) around its test command, so full suites of one toolchain on one machine run one at a time while other toolchains run alongside (#550). A `--fast` run whose paths the test command cannot take runs the whole command (#708) and passes the same gate, admission or lock, unless it is narrowed by `-m`, test-selecting pass-through args or an honoured marker; its label stays fast (#714). Pass-through words that only add gates or warnings (`-x`, `--exitfirst`, `--cov*`, `--no-cov`, `--no-cov-on-fail`, `--maxfail`, `-W`, `--pythonwarnings`, `-p`, and their values) do not narrow a run, so a `--full` run with only those stays full; every other pass-through word (a path, node id, `-k`, `-m`) makes it fast (#1199). A waiting run prints `run_tests: waiting for the python full-suite lock (held by pid P in ROOT (task T) since HH:MM:SS, N min ago; its last full run took M min); python full runs on one machine run one at a time, in arrival order: queue place N of M` (a free lock with another waiter first: `(next in line: pid Q in ROOT)`; waiters queue first come first served in `<lock>.queue`, #655), then `run_tests: full-suite lock taken after N s`. The test processes get `SUPERLITE_FULL_SUITE_LOCK=<pid>`, so a nested run skips the lock. `--lock-wait S` (default 3600; 0 = no limit) bounds the wait: exit 2, a red summary `full-suite lock: still held by ... after S s (run_tests --lock-wait S; 0 = no limit)`, no incident. `--wait` names the lock a background run still waits for; every waiting run writes `<summary>.lockwait` (lock, holder, pid, since, place, queued). `~/.superlite/machine.json` `"admission"` says per toolchain how a full run is admitted (#659): a list `["<gate>", "run", "--"]` is the admission command for every toolchain; an object keyed by toolchain (python, xcode, shell, ... and an optional `"default"`) holds per key a list (admission command), `"self"` (the machine admits the run itself: no lock, no wrap, `SUPERLITE_FULL_SUITE_LOCK` set for nested runs; right only when the machine's gate really admits that toolchain's test command) or `"lock"` (the full-suite lock); no entry means the lock. The run names which applied, once, as `run_tests: full run through the admission command <gate> (...); no full-suite lock`, `run_tests: full run admitted by the machine itself (...)` or `run_tests: full run under the <toolchain> full-suite lock (...)`. With a command the commands run behind that argv prefix with no lock, the wait for the gate's start shows once as `waiting for the admission command <gate> to start the full run` (and `--wait` names it), the wait is left out of the run's seconds, and `--lock-wait S` bounds it (exit 2, red summary `admission: <gate> did not start the full run after S s`). An unusable entry, a missing command, or a gate that exits before the tests start prints one warning and the run takes the lock (#655). A lock file that cannot be opened prints `run_tests: full-suite lock not taken: ...; running without it`.
 A run in an isolated tree builds there: an `xcodebuild` word in the command (not `-list`, not one that already has `-derivedDataPath`) gets `-derivedDataPath <tree>/.build/DerivedData`, so the build output (module cache included) goes with the tree (#574); the tree is marked busy while the run lasts.
 Before each run (the run process, not the `--background` parent) the disk is checked (`trees.disk_gate`): below the floor the run stops (exit 2, red summary `disk: ...`, no tree made), below the warn level it prints a `disk: WARNING` line. Each run also removes the trees nothing needs (committed tasks, stopped workers' trees; never its own or a busy one) and orphaned DerivedData of removed trees. An `ENOSPC` anywhere ends the run with one `run_tests: disk full (ENOSPC): ...` line, exit 2, no traceback.
 A tree run exports `SUPERLITE_DERIVED_DATA_PATH=<tree>/.build/DerivedData` to the test command and its setup (a test-cmd.json `env` entry of that name wins), so a project script can pass it to xcodebuild (#614).
-A full run (no --task, no --destination, no Tests cmd=) of a `maxapp test` or `maxapp test --ios` command whose tree a green `maxapp test` stamp covers (suite_stamp.green_base, also when only not_code paths changed since) returns that result without a run: one stderr line names the commit, tree, test count and changed paths, the summary carries a `stamp` key (#639). A maxapp test, build or smoke command takes the `xcode` full-suite lock, and a maxapp command gets no -derivedDataPath and no warning for it, because maxapp builds in its own pool (#627).
+A full run (no --task, no --destination, no Tests cmd=) of a `maxapp test` or `maxapp test --ios` command whose tree a green `maxapp test` stamp covers (suite_stamp.green_base, also when only not_code paths changed since) returns that result without a run (never when the run has pass-through args: the stamped run did not check them, #1199): one stderr line names the commit, tree, test count and changed paths, the summary carries a `stamp` key (#639). A maxapp test, build or smoke command takes the `xcode` full-suite lock, and a maxapp command gets no -derivedDataPath and no warning for it, because maxapp builds in its own pool (#627).
 
 A Swift project with an Xcode project whose command has no xcodebuild word to rewrite and names no script reading that variable prints one `run_tests: WARNING` line per command (remembered in `.superlite/derived-data-warned.json`) (#614).
 When the disk is below the warn level the run also removes module cache entries (`ModuleCache.noindex` under the DerivedData home) untouched for 24 h and prints `module cache: removed N entries` (#614).
@@ -589,8 +589,28 @@ def wait_seconds(meta, now: float, cap: float) -> tuple:  # (seconds the default
 WAIT_CUE = "next: tests still running; run the wait line below now, in the foreground (never as a background command), and do not end your turn until it reports."  # O(1)
 
 
-def narrowed(a):  # a run limited by paths, a marker or pass-through args is fast, not full | O(1)
-    return bool(a.fast or a.affected or a.marker or getattr(a, "passthrough", None))  # O(1)
+GATE_FLAGS = ("-x", "--exitfirst")  # O(1) pass-through flags that only stop early; every --cov* word is a gate word too (#1199)
+GATE_VALUE_OPTIONS = ("--cov-report", "--cov-fail-under", "--cov-config", "--cov-context", "--maxfail", "--pythonwarnings", "-W", "-p")  # O(1) these take the next word unless glued with =
+
+
+def selects_tests(args):  # True when a pass-through word may narrow which tests run: any word that is no gate or warning option or its value (#1199) | O(n)
+    i = 0  # O(1)
+    while i < len(args):  # O(n)
+        word = args[i]  # O(1)
+        i += 1  # O(1)
+        if word in GATE_VALUE_OPTIONS:  # O(1)
+            i += 1  # its value | O(1)
+        elif word == "--cov":  # pytest-cov's optional value, as pytest's argparse reads it | O(1)
+            if i < len(args) and not args[i].startswith("-"):  # O(1)
+                i += 1  # O(1)
+        elif not (word in GATE_FLAGS or word.startswith(("--cov", "--no-cov", "-W", "-p"))  # O(len)
+                  or word.split("=", 1)[0] in GATE_VALUE_OPTIONS):  # O(len)
+            return True  # O(1)
+    return False  # O(1)
+
+
+def narrowed(a):  # a run limited by paths, a marker or test-selecting pass-through args is fast, not full | O(n)
+    return bool(a.fast or a.affected or a.marker or selects_tests(getattr(a, "passthrough", None) or []))  # O(n)
 
 
 def start_background(a, argv):  # O(len argv) + one detached spawn
@@ -2828,7 +2848,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
     if sel.get("full"):  # shared setup: the whole suite, as --full does | O(1)
         AFFECTED["trigger"] = sel["trigger"]  # O(1)
         a.affected = False  # the run is a whole-command run from here on | O(1)
-        if a.marker or getattr(a, "passthrough", None):  # narrowed: the label follows run()'s rule for -m | O(1)
+        if a.marker or selects_tests(getattr(a, "passthrough", None) or []):  # narrowed: the label follows run()'s rule for -m | O(1)
             print(f"run_tests: --affected: {sel['trigger']} changed: the whole command runs, narrowed by -m or pass-through args", file=sys.stderr)  # O(1)
             return [], "fast", None  # O(1)
         print(f"run_tests: --affected: {sel['trigger']} changed: the whole suite runs", file=sys.stderr)  # O(1)
@@ -2844,7 +2864,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
 def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
-    label = "fast" if paths or a.marker or getattr(a, "passthrough", None) else "full"  # O(1)
+    label = "fast" if paths or a.marker or selects_tests(getattr(a, "passthrough", None) or []) else "full"  # O(n)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
     if a.also and not a.task:  # O(1)
@@ -2944,8 +2964,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     if paths and not spec["python"] and spec.get("paths_dropped"):  # the command takes no paths: it runs whole, and says so (#708) | O(1)
         DROPPED = dropped_note(spec)  # O(1)
         print(f"run_tests: {DROPPED}; the whole command runs: {spec['command']}", file=sys.stderr)  # O(1)
-    whole = bool(DROPPED) and not a.marker and not getattr(a, "passthrough", None) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
-    if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
+    whole = bool(DROPPED) and not a.marker and not selects_tests(getattr(a, "passthrough", None) or []) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
+    if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not getattr(a, "passthrough", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
         hit = stamp_hit(a, spec, label)  # O(d + n)
         if hit is not None:  # O(1)
             return hit  # O(1)
