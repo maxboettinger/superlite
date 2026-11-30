@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook for fleet workers: when SUPERLITE_FLEET_WORKER is set, append one stop record to <state dir>/metrics.jsonl:
 #   {"ev":"stop","t":<epoch ms>,"agent_id":<worker id>,"type":"fleet:<agent>","transcript":<path>,"last":<max 160 chars>}
+#   plus "bg":true|false from the input's background_tasks (true when it holds an entry, false for []; absent without the key).
 # Writes nothing outside a worker or when stop_hook_active is true.
 # Bash builtins only, plus one `sl fleet_io stopped` call (pane label) when the run has a fleet.json. Never blocks: always exits 0.
 
@@ -39,6 +40,9 @@ fi
 id="$SUPERLITE_FLEET_WORKER"; type="fleet:${SUPERLITE_FLEET_AGENT:-unknown}"
 jstr transcript_path; tr="${REPLY//\\//}"
 jstr last_assistant_message; last="${REPLY:0:160}"
+re_bg='"background_tasks"[[:space:]]*:[[:space:]]*\['
+re_bg0='"background_tasks"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]'
+bg=""; [[ $input =~ $re_bg0 ]] && bg=false || { [[ $input =~ $re_bg ]] && bg=true; }
 esc id; esc type; esc tr; esc last
 
 now="${EPOCHREALTIME//[.,]/}"; now="${now%???}"   # epoch ms
@@ -59,8 +63,9 @@ if [ -n "${SUPERLITE_REMOTE_SNAPSHOT:-}" ]; then
   fi
   [[ $sha =~ ^[0-9a-f]{40}$ ]] && snap=",\"snapshot\":\"$sha\""
 fi
-printf '{"ev":"stop","t":%s,"agent_id":"%s","type":"%s","transcript":"%s","last":"%s"%s}\n' \
-  "$now" "$id" "$type" "$tr" "$last" "$snap" >> "$sd/metrics.jsonl" 2>/dev/null
+bgflag=""; [ "$bg" = true ] && bgflag="--bg"
+printf '{"ev":"stop","t":%s,"agent_id":"%s","type":"%s","transcript":"%s","last":"%s"%s%s}\n' \
+  "$now" "$id" "$type" "$tr" "$last" "${bg:+,\"bg\":$bg}" "$snap" >> "$sd/metrics.jsonl" 2>/dev/null
 # #226: the pane shows "reported" as soon as the turn ends, even while no `fleet wait` runs; only for a run with a fleet.
-if [ -f "$sd/fleet.json" ]; then bash "${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/sl" fleet_io stopped "$SUPERLITE_FLEET_WORKER" --sd "$sd" --t "$now" >/dev/null 2>&1; fi
+if [ -f "$sd/fleet.json" ]; then bash "${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/sl" fleet_io stopped "$SUPERLITE_FLEET_WORKER" --sd "$sd" --t "$now" $bgflag >/dev/null 2>&1; fi
 exit 0
