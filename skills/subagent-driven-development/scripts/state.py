@@ -4,7 +4,9 @@
     state.py where [--plan P]        print the resolved .superlite folder and how it was found
 
 Resolution, the same order as the hooks (hooks/superlite-state.sh), plus step 2 (#178):
-  1. $SUPERLITE_STATE_DIR (a .superlite path), for hosts without session ids;
+  1. $SUPERLITE_STATE_DIR (a .superlite path), for hosts without session ids; it is ignored, with one stderr line, when
+     the cwd's checkout belongs to another project than that folder (not at or below its git project, no shared git
+     common dir), and a binding into another project is then skipped too (#1221);
   2. the run of the linked worktree the cwd is in: its `.superlite` when that holds a run marker (stable.json, prime.md or
      pool.json), so one coordinator working on several plans reaches each plan's run from that plan's worktree. A linked
      worktree is a `.git` file whose gitdir is `<common>/worktrees/<name>`; a submodule's `.git` file is not one (#225);
@@ -28,7 +30,7 @@ id), moves a pending gate (orchestrator.json, human-replies.jsonl) from the sess
 folder another live session owns (`force` takes it over). An owner is live while its binding points at the folder.
 Paths stay as given (absolute, symlinks not resolved, a relative path joined to $PWD), as the hooks see them. A
 binding also records $CLAUDE_PID, so the SessionStart hook moves it to the new id after /clear (same process). Bindings
-older than 14 days are pruned on each bind. Library: launch_dir, owner_launch_dir, own_project, git_root, plan_dir, session_id, bound, linked_worktree, worktree_top, worktree_run, foreign_worktree, Foreign, for_plan, resolve, in_plugin, session_project, Refused, PLUGIN_SKILLS, pool_path, bind, unbind, owner, live_owner, ACTIVE_MARKERS, run_markers, holds_run_state. Stdlib only.
+older than 14 days are pruned on each bind. Library: launch_dir, owner_launch_dir, own_project, git_root, common_dir, foreign_project, state_env, plan_dir, session_id, bound, linked_worktree, worktree_top, worktree_run, foreign_worktree, Foreign, for_plan, resolve, in_plugin, session_project, Refused, PLUGIN_SKILLS, pool_path, bind, unbind, owner, live_owner, ACTIVE_MARKERS, run_markers, holds_run_state. Stdlib only.
 """
 # Complexity notation:
 #   d = depth of a path (parents walked), b = bindings in $SUPERLITE_HOME/sessions
@@ -47,6 +49,7 @@ RUN_STATE = ACTIVE_MARKERS + ("fleet.json", OWNER)  # a state folder holding one
 PLUGIN_SKILLS = Path(__file__).resolve().parents[2]  # the plugin's skills folder: no state folder lives at or below it (#1116) | O(1)
 PRUNE_S = 14 * 24 * 3600  # O(1)
 _SID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")  # a session id is also a file name | O(1)
+_ENV_SAID: set = set()  # (value, cwd top) pairs whose "SUPERLITE_STATE_DIR ignored" line this process printed (#1221) | O(1)
 
 
 class Owned(Exception):  # O(1)
@@ -146,6 +149,64 @@ def git_root(path):  # O(d)
         if (d / ".git").exists():  # O(1)
             return d  # O(1)
     return None  # O(1)
+
+
+def common_dir(top) -> Path | None:  # O(d)
+    """The git common dir of the checkout at top, read from `.git` without running git: the folder itself, or what a
+    `gitdir:` file leads to (its `commondir`, else the folder above `worktrees/<name>`, else the gitdir); else None."""
+    dot = Path(top) / ".git"  # O(1)
+    if dot.is_dir():  # O(1)
+        return dot.resolve()  # O(d)
+    try:  # O(1)
+        text = dot.read_text(encoding="utf-8", errors="replace").strip()  # O(1)
+    except OSError:  # O(1)
+        return None  # O(1)
+    if not text.startswith("gitdir:"):  # O(1)
+        return None  # O(1)
+    gd = Path(top) / text.partition(":")[2].strip()  # an absolute gitdir replaces top | O(1)
+    try:  # O(1)
+        return (gd / (gd / "commondir").read_text(encoding="utf-8", errors="replace").strip()).resolve()  # O(d)
+    except OSError:  # no commondir: a submodule, or a tree git has not written in full | O(1)
+        return (gd.parent.parent if gd.parent.name == "worktrees" else gd).resolve()  # O(d)
+
+
+def foreign_project(sd) -> Path | None:  # O(d)
+    """The cwd's checkout top when it belongs to another project than the state folder sd, else None: also None for a cwd
+    or sd outside git and for a private folder. A top at or below sd's git project (logical, then resolved) or sharing its
+    git common dir (a linked worktree) is the same project (#1221)."""
+    try:  # O(1)
+        top = git_root(".")  # O(d)
+    except OSError:  # a deleted cwd lies in no checkout | O(1)
+        return None  # O(1)
+    if top is None or private(sd):  # O(d)
+        return None  # O(1)
+    proj = git_root(sd)  # O(d)
+    if proj is None:  # O(1)
+        return None  # O(1)
+    for c, p in ((top, proj), (top.resolve(), proj.resolve())):  # O(1) iterations (2)
+        if c == p or p in c.parents:  # O(d)
+            return None  # O(1)
+    shared = common_dir(top)  # O(d)
+    if shared is not None and shared == common_dir(proj):  # O(d)
+        return None  # O(1)
+    return top  # O(1)
+
+
+def state_env() -> str:  # O(d)
+    """$SUPERLITE_STATE_DIR as given while it is honoured; "" when unset, empty, or inherited into another project, which
+    prints one stderr line per process for each (value, cwd top) pair (#1221)."""
+    value = os.environ.get("SUPERLITE_STATE_DIR", "")  # O(1)
+    if not value:  # O(1)
+        return ""  # O(1)
+    top = foreign_project(value)  # O(d)
+    if top is None:  # O(1)
+        return value  # O(1)
+    if (value, top) not in _ENV_SAID:  # O(1)
+        _ENV_SAID.add((value, top))  # O(1)
+        sd = _abs(value)  # O(d)
+        print(f"superlite: SUPERLITE_STATE_DIR {sd} belongs to {git_root(sd)}; the cwd is in another project ({top}), "  # O(d)
+              f"so it is ignored. Pass --plan {sd} to use it (#1221)", file=sys.stderr)
+    return ""  # O(1)
 
 
 def plan_dir(plan_or_dir) -> Path:  # O(d)
@@ -360,7 +421,7 @@ def for_plan(plan) -> Path:  # O(d)
     if has_run(sd):  # O(1)
         return sd  # O(1)
     r = resolve(strict=False)  # O(d)
-    if not os.environ.get("SUPERLITE_STATE_DIR") and foreign_worktree(r) is not None:  # O(d)
+    if not state_env() and foreign_worktree(r) is not None:  # O(d)
         return sd  # O(1)
     return r  # O(1)
 
@@ -369,7 +430,7 @@ def default_dir() -> Path:  # O(d)
     """The state folder a bare `.superlite` default names (#1131): `resolve(strict=False)`, or the cwd's own folder where
     resolve() would raise Foreign (the #224 rule of `for_plan`)."""
     r = resolve(strict=False)  # O(d)
-    if not os.environ.get("SUPERLITE_STATE_DIR") and foreign_worktree(r) is not None:  # O(d)
+    if not state_env() and foreign_worktree(r) is not None:  # O(d)
         return plan_dir(".superlite")  # O(d)
     return r  # O(1)
 
@@ -388,10 +449,11 @@ def default_root() -> Path:  # O(d)
 def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
     """An explicit plan or folder wins; else $SUPERLITE_STATE_DIR, the cwd's worktree run, the session's binding,
     ./.superlite or the private folder. A binding outside the cwd's linked worktree raises Foreign after one stderr
-    line; strict=False follows it (readers, `where`, the #199 check)."""
+    line; strict=False follows it (readers, `where`, the #199 check). A variable `state_env` ignores counts as unset,
+    and a binding into another project than the cwd's is then skipped (#1221)."""
     if plan_or_dir is not None:  # O(1)
         return plan_dir(plan_or_dir)  # O(d)
-    env = os.environ.get("SUPERLITE_STATE_DIR", "")  # O(1)
+    env = state_env()  # O(d)
     if env:  # O(1)
         if in_plugin(env):  # O(d)
             _refuse(env)  # O(d)
@@ -400,6 +462,8 @@ def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
     if w is not None:  # O(1)
         return w  # O(1)
     b = bound()  # O(d)
+    if b is not None and os.environ.get("SUPERLITE_STATE_DIR") and foreign_project(b) is not None:  # set here means ignored (#1221) | O(d)
+        b = None  # O(1)
     if b is not None:  # O(1)
         top = foreign_worktree(b) if strict else None  # O(d)
         if top is not None:  # O(1)
@@ -513,19 +577,24 @@ def main(argv=None):  # O(d)
     w.add_argument("--plan")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     sd = resolve(a.plan, strict=False)  # O(d)
+    env = "" if a.plan else state_env()  # O(d)
     if a.plan:  # O(1)
         how = "plan"  # O(1)
-    elif os.environ.get("SUPERLITE_STATE_DIR"):  # O(1)
+    elif env:  # O(1)
         how = "SUPERLITE_STATE_DIR"  # O(1)
     elif worktree_run() is not None:  # O(d)
         how = "worktree run"  # O(1)
     else:  # O(1)
-        how = "session binding" if bound() else "current directory"  # O(d)
+        b = bound()  # O(d)
+        how = "session binding" if b is not None and _abs(b) == _abs(sd) else "current directory"  # O(d)
         if how == "current directory" and in_plugin(_abs(".superlite")):  # O(d)
             how = "cwd inside the plugin; " + ("private folder" if private(sd) else "session project")  # O(d)
         top = foreign_worktree(sd) if how == "session binding" else None  # O(d)
         if top is not None:  # O(1)
             how += f"; foreign: cwd is in worktree {top}, writers refuse it"  # O(1)
+    value = os.environ.get("SUPERLITE_STATE_DIR", "")  # O(1)
+    if value and not a.plan and not env:  # O(1)
+        how += f"; SUPERLITE_STATE_DIR ignored: cwd is in another project {foreign_project(value)}"  # O(d)
     print(f"{_abs(sd)} ({how})")  # O(d)
     return 0  # O(1)
 

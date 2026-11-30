@@ -585,7 +585,7 @@ def main(argv=None):  # O(1)
     if a.cmd in ("end", "set", "takeover") and not a.plan:  # without --plan never act on another worktree's run (#199) | O(d)
         top = foreign_worktree(sd)  # O(d)
         if top:  # O(1)
-            how = "SUPERLITE_STATE_DIR" if os.environ.get("SUPERLITE_STATE_DIR") else "session binding"  # O(1)
+            how = "SUPERLITE_STATE_DIR" if state.state_env() else "session binding"  # O(1)
             print(f"orchestrator: cwd is in worktree {top}, but the run folder found is {state._abs(sd)} ({how}); "
                   f"{ {'end': 'not ended', 'set': 'not set'}.get(a.cmd, 'not taken over') }; pass --plan {top / '.superlite'} for this worktree's run, "
                   f"or --plan {state._abs(sd)}", file=sys.stderr)  # O(d)
