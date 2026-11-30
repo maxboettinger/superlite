@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
@@ -13,6 +14,19 @@ import state  # noqa: E402
 import trees  # noqa: E402
 
 LINE0 = "removed 1 test tree(s) and 0 orphaned DerivedData folder(s), 0.0 GB"
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(tmp_path, monkeypatch):
+    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):  # finish.main runs git add and commit
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+
+
+def test_git_env_isolated(tmp_path):
+    import os
+
+    assert "GIT_DIR" not in os.environ and os.environ["GIT_CEILING_DIRECTORIES"] == str(tmp_path.parent)
 
 
 def repo(tmp_path):
