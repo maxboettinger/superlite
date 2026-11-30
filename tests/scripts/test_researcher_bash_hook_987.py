@@ -71,7 +71,7 @@ def test_helper_failure_fails_open(tmp_path, body):
 
 def test_hooks_json_appends_the_entry():
     pre = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-    assert pre[-1] == {"matcher": "Bash", "hooks": [{"type": "command", "shell": "bash",
+    assert pre[-1] == {"matcher": "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch", "hooks": [{"type": "command", "shell": "bash",
                        "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/researcher-bash"'}]}
     assert [e["matcher"] for e in pre[:3]] == ["Bash|PowerShell|Monitor",
                                               "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent", "Bash|Monitor"]

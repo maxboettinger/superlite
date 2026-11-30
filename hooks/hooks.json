@@ -76,7 +76,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch",
         "hooks": [
           {
             "type": "command",
