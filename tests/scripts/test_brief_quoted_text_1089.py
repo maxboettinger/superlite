@@ -31,8 +31,8 @@ def test_unquoted_blanks_the_standing_note_block():
 
 
 def test_unquoted_empties_a_finding_quote_span():
-    assert findings.unquoted(F("x = '~/github/other' `y`", "ab12")) == "- F-1 a.py:3 - p - f (tier 1, from R1) quote: `` fp: ab12"
-    assert findings.unquoted(F("see ~/github/other", tier=2)) == "- F-1 a.py:3 - p - f (tier 2, from R1) quote: ``"
+    assert findings.unquoted(F("x = '~/github/other' `y`", "ab12")) == "- F-1 a.py:3 -  (tier 1, from R1) quote: `` fp: ab12"
+    assert findings.unquoted(F("see ~/github/other", tier=2)) == "- F-1 a.py:3 -  (tier 2, from R1) quote: ``"
 
 
 def test_unquoted_leaves_other_text_alone():
