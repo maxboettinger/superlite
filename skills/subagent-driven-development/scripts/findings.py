@@ -230,9 +230,11 @@ def standing_note(sd: Path) -> list[str]:  # O(file)
 
 
 QUOTE_SPAN = re.compile(r" quote: `.*`(?=(?: fp: \S+)?$)", re.M)  # a finding's quote span, up to its fp or the line end | O(1)
+FINDING_TEXT = re.compile(r"^(- \S+ .+?:\d+ - ).*( \(tier \d+, from [^()\n]*\)(?: quote: ``)?(?: fp: \S+)?)$", re.M)  # a finding line around its problem and fix text, after QUOTE_SPAN | O(1)
+ROUND_TEXT = re.compile(r"^(- \S+ .+?:\S+ - ).*( \(tier [^()\n]*\) fp \S+: \S*)$", re.M)  # a rounds line around its problem text | O(1)
 
 
-def unquoted(text: str) -> str:  # TEXT with the standing-note block and each finding's quote span blanked, line count kept (#1089) | O(len)
+def unquoted(text: str) -> str:  # TEXT with the standing-note block, each finding's problem, fix and quote text and each rounds line's problem blanked, line count kept (#1089, #1243) | O(len)
     import backlog_brief as bb  # lazy, as standing_note above | O(1)
     out, in_note = [], False  # O(1)
     for ln in text.split("\n"):  # O(len) iterations
@@ -244,7 +246,7 @@ def unquoted(text: str) -> str:  # TEXT with the standing-note block and each fi
         else:  # O(1)
             in_note = False  # O(1)
             out.append(ln)  # O(1)
-    return QUOTE_SPAN.sub(" quote: ``", "\n".join(out))  # O(len)
+    return ROUND_TEXT.sub(r"\1\2", FINDING_TEXT.sub(r"\1\2", QUOTE_SPAN.sub(" quote: ``", "\n".join(out))))  # O(len * line)
 
 
 def task_cmd(task) -> str | None:  # the task's **Tests:** cmd= command, or None | O(len)
