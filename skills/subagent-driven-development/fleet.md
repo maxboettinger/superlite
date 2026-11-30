@@ -50,6 +50,7 @@ Low memory: Claude Code stops an idle session's background commands when the mac
 - `findings=N` of a research or writer worker is its answer, not a failure: `--wave` keeps waiting (#903).
 - ` not_run=N` (after `findings=` and ` concerns=`): the report names N checks it did not run (`Not run: <check> - <why>` lines); `fleet wait` turns its DONE into DONE_WITH_CONCERNS and its APPROVED into ` partial` (#807). Send the worker back with `"$SL" fleet resume Wn --text "run <check>" --plan $PLAN`, or rule the check out.
 - `Wn <label> ASKED`: the turn ended without a report; the worker was asked once. Wait again; a second miss reports UNKNOWN.
+- `Wn <label> IDLE-BG`: the turn ended while the worker's own background work runs; no answer yet, wait again (a lead whose question.json is newer than the send reports NEEDS_DECISION instead); `fleet status` and `fleet report` treat it as busy (#1196).
 - `Wn layer-L GREEN|RED exit=<n> <log path>` plus `  <last line>`: a layer result; read the log on RED.
 - `Wn Tn BLOCKED-UI <screen path>`: read the screen file; answer with `"$SL" fleet keys Wn KEY...` or `fleet send Wn --text "..."`, or treat the task as BLOCKED.
 - `TIMEOUT Wn Wm`: run `fleet wait` again.
@@ -59,6 +60,6 @@ Low memory: Claude Code stops an idle session's background commands when the mac
 A busy line ending ` waits on <command> <N min>` means a test or build command runs under the worker (run_tests, pytest, xcodebuild, maxapp test or build, ...): the worker is alive, and a `maxapp test` may wait queued on a busy build host. Never stop, resend or replace it; keep waiting with `fleet wait --wave`; only past twice the run's usual length ask it with `fleet send Wn --text`.
 
 Remote machines (#919): with `remote_room` and `remote_tree` in `~/.superlite/machine.json`, `fleet spawn` places a research, final-reviewer, implementer, fixer or package-reviewer worker on the machine with the most room and falls back to this Mac when a remote fails (`placement: <label> unavailable (...); local`); `--machine <label>` forces a machine, `--machine local` forces here, `fleet placement local|spread` switches it for the run.
-A remote write worker's result comes back as a snapshot applied to the local tree; a conflict is BLOCKED and writes nothing, so treat it like any BLOCKED worker. See docs/fleet.md "Remote machines".
+A remote write worker's result comes back as a snapshot applied to the local tree; a conflict is BLOCKED and writes nothing, so treat it like any BLOCKED worker. Its edits outside the task are saved in `<sd>/remote/<wid>/skipped/<task>/`; grant one with `commit_task Tn --claim F --ruling TEXT`, then `sl fleet collect Wn` applies it, also after the worker stopped (#1198). See docs/fleet.md "Remote machines".
 
 Batch leads and backlog mode (`/superlite:backlog`): main reads `backlog-main.md`, a lead reads `backlog.md`.

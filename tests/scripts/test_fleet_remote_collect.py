@@ -72,7 +72,7 @@ def test_collect_applies(env):
     out = frc.collect(env.sd, "W2", report())
     assert out["status"] == "DONE"
     assert out["collected"] == {"applied": ["src/a.py"], "skipped": ["docs/n.md"], "sha": sha}
-    assert out["concerns"] == ["remote changes outside the task not applied: docs/n.md"]
+    assert out["concerns"] == [f"remote changes outside the task not applied: docs/n.md (saved in {env.sd}/remote/W2/skipped/W2; commit_task W2 --claim F --ruling TEXT, then sl fleet collect W2 applies it)"]
     assert (env.proj / "src" / "a.py").read_text() == "two\n"
     assert (env.proj / "docs" / "n.md").read_text() == "n\n"
     assert collected(env) == sha

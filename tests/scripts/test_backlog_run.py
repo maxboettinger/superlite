@@ -28,6 +28,7 @@ def _bk(tmp_path, monkeypatch):
                                             stop=lambda sd, ids=None, all_=False: log("stop", ids)),
              "fleet_state": types.SimpleNamespace(is_on=lambda sd: False, load=lambda sd: ns.fleets.get(str(sd), {"workers": {}}), name_of=lambda sd, wid, w: w.get("name") or wid),
              "fleet_io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, Path(brief).name, label) or label,
+                                               waiting_bg=lambda rec: bool(rec) and rec.get("bg") is True,
                                                latest_stop=lambda sd, wid, after: ns.stops.get(wid) if ns.stops.get(wid, {}).get("t", -1) >= after else None,
                                                main=lambda argv: log("text", argv) or 0),
              "worktree": types.SimpleNamespace(ensure=ensure, PARENT=".claude/worktrees", bare_flag=lambda start: "", BareCheckout=type("BareCheckout", (Exception,), {}), Taken=type("Taken", (Exception,), {}), BadBranch=type("BadBranch", (Exception,), {})), "fleet_lead": types.SimpleNamespace(spawn_lead=spawn_lead),
@@ -283,3 +284,16 @@ def test_start_after_a_crash_cleans_the_park_reason_in_the_header(bk, capsys, mo
 def test_wait_open_line_jira_key(bk, capsys):
     running(bk, merged=True, pr=201, version="1.5.8", open_issues=["PIX-9"]); bk.stops["W1"] = {"t": 2000, "last": "Status: DONE"}
     assert run(capsys, "wait", "--timeout", "0")[1].endswith("B1 OPEN PIX-9\n")
+
+def test_wait_bg_lead_stop_not_reprompted(bk, capsys):
+    running(bk); bk.stops["W1"] = {"t": 2000, "last": "Status: DONE", "bg": True}; bk.states["sl-m-W1"] = "working"
+    assert run(capsys, "wait", "--timeout", "0") == (0, "TIMEOUT\n")
+    assert get(bk, "B1")["state"] == "running" and not get(bk, "B1").get("reprompted") and not any(c[0] in ("text", "stop") for c in bk.calls)
+
+def test_wait_bg_lead_question_needs_decision(bk, capsys):
+    wt = running(bk); q = wt / ".superlite" / "question.json"; q.write_text(json.dumps(Q)); bk.stops["W1"] = {"t": 2000, "last": "Waiting", "bg": True}
+    assert run(capsys, "wait", "--timeout", "0") == (0, f"B1 needs_decision question={q}\n")
+
+def test_wait_bg_lead_pane_gone_parks(bk, capsys):
+    running(bk); bk.stops["W1"] = {"t": 2000, "last": "Waiting", "bg": True}; bk.states.clear()
+    assert run(capsys, "wait", "--timeout", "0")[1] == "B1 parked: lead pane gone\n"

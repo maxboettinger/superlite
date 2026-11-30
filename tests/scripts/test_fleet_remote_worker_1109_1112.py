@@ -43,7 +43,7 @@ def test_collect_applies_also_touches_edit(cenv):
     worker(cenv, snap=sha, owns=("src/*.py", "docs/n.md", "tests/regression/**"))
     out = frc.collect(cenv.sd, "W2", report())
     assert out["collected"]["applied"] == ["docs/n.md", "src/a.py"] or sorted(out["collected"]["applied"]) == ["docs/n.md", "src/a.py"]
-    assert out["concerns"] == ["remote changes outside the task not applied: other.txt"]
+    assert out["concerns"] == [f"remote changes outside the task not applied: other.txt (saved in {cenv.sd}/remote/W2/skipped/W2; commit_task W2 --claim F --ruling TEXT, then sl fleet collect W2 applies it)"]
     assert (cenv.proj / "src" / "a.py").read_text() == "two\n"
     assert (cenv.proj / "docs" / "n.md").read_text() == "changed\n"
     assert not (cenv.proj / "other.txt").exists()
