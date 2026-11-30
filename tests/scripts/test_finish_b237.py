@@ -108,9 +108,13 @@ def archive_summary(tmp_path, monkeypatch, result):
 
 
 def test_archived_line_printed(tmp_path, monkeypatch):
+    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):  # the summary runs git in tmp_path
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.setenv("LC_ALL", "C")
     out = archive_summary(tmp_path, monkeypatch, ["docs/plans/a.md", "docs/plans/a.progress.md"])
-    assert ("archived: docs/plans/a.md, docs/plans/a.progress.md "
-            "(commit them with the branch: they outlive the worktree)") in out
+    assert ("archived: docs/plans/a.md, docs/plans/a.progress.md, plan.md (not committed: fatal: not a git repository "
+            "(or any of the parent directories): .git; commit them with the branch before the full run)") in out
 
 
 def test_nothing_archived_no_line(tmp_path, monkeypatch):
