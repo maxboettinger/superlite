@@ -7,7 +7,7 @@ Subcommands adapter, packet and contract live in pt_review.py (lazy import).
 Exit codes: 0 ok, 1 findings (stubs import failure, lint issues), 2 bad plan or usage.
 Stdlib only.
 
-Lint also warns (REACH:) on a Running-app check with no way in, (OWNS:) on a symlinked Owns entry and (ALSO-TOUCHES:) on a doubtful Also-touches entry, (TICKET:) on some tasks keyed and others not and (COMMIT:) on a commit subject template field a task leaves unset.
+Lint also warns (REACH:) on a Running-app check with no way in, (OWNS:) on a symlinked Owns entry and (ALSO-TOUCHES:) on a doubtful Also-touches entry, (REMOVES:) on a Removes entry no earlier task's Produces declares, (TICKET:) on some tasks keyed and others not and (COMMIT:) on a commit subject template field a task leaves unset.
 
 A relative `--plan` that names nothing at the cwd resolves against the enclosing checkout's top, a bare `.superlite` against the nearest run (anchor_plan, #998).
 
@@ -2796,6 +2796,34 @@ def also_touches_warnings(plan: Plan) -> list[str]:  # O(n*a*n) #596: Also-touch
     return out  # O(w)
 
 
+def removes_warnings(plan: Plan) -> list[str]:  # O(E*P*m + e*n) #1204: Removes entries without a producer, or whose producer the remover does not depend on
+    removers = {t.id for t in plan.tasks if t.status != "draft" and t.fields.get("removes")}  # O(n*k*s)
+    if not removers or plan.path is None:  # O(1)
+        return []  # O(1)
+    import pt_review  # lazy: only a plan with a Removes field needs it | O(1)
+    try:  # O(1)
+        hits = pt_review.removes_hits(pt_review.parse_plan(plan.path))  # O(W + L*m + H^2 + E*P*m)
+    except (pt_review.ToolError, OSError, ValueError):  # O(1)
+        return []  # O(1)
+    try:  # O(1)
+        anc = ancestors(parse_taskgraph(plan))  # O(e*n)
+    except PlanError:  # O(1)
+        anc = {}  # O(1)
+    out: list[str] = []  # O(1)
+    for remover, name, producer, found in hits:  # O(E)
+        if remover not in removers:  # a draft task's entry | O(1)
+            continue  # O(1)
+        if not found:  # O(1)
+            where = f"{producer}'s Produces does not declare" if producer else "no other task's Produces declares"  # O(1)
+            out.append(f"WARNING: REMOVES: {remover} lists {name}, which {where}; "  # O(s)
+                       "name a Produces item of the task that adds it")  # O(1)
+        for tp in found:  # O(P)
+            if tp not in anc.get(remover, set()):  # O(1)
+                out.append(f"WARNING: REMOVES: {remover} lists {name} from {tp}, but {remover} does not depend on {tp}; "  # O(s)
+                           f"add the edge {tp} --> {remover} so the removal lands after it")  # O(1)
+    return out  # O(w)
+
+
 REVIEW_SNIPPETS_MAX = 4  # O(1)
 REVIEW_SNIPPET_LINES = 15  # O(1)
 REVIEW_SECTION = "key code changes"  # O(1)
@@ -3003,6 +3031,7 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
         warnings.extend(owns_link_warnings(plan, root_))  # O(n*o)
         warnings.extend(pythonpath_warnings(plan, root_))  # O(n*o*d)
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
+        warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)

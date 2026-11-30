@@ -185,3 +185,169 @@ def test_diff_head_accepts_short_ids(tmp_path):
     (tmp_path / ".superlite").mkdir()
     (tmp_path / ".superlite" / "checkpoints.json").write_text(json.dumps({"entries": [{"sha": "a1"}, {"sha": "b2"}]}), encoding="utf-8")
     assert pt_review.diff_head(tmp_path) == "b2"
+
+
+# ---- Removes: the contract skips names a committed task removed
+
+RM_HEAD = "# plan\n\n```mermaid\nflowchart LR\n%% taskgraph\nP1 --> X2\n```\n\n"
+
+
+def rm_plan(tmp_path: Path, p1_owns: str = "A.swift", p1_produces: str = "`struct Card`, `typealias AnyBoardCard = Card`",
+            removes: str = "typealias AnyBoardCard (P1)") -> "pt_review.Plan":
+    (tmp_path / "A.swift").write_text("struct Card {}\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + f"### P1 cards · Complexity 3\n**Owns:** {p1_owns}\n**Produces:** {p1_produces}\n\n"
+        f"### X2 drop · Complexity 3\n**Owns:** B.swift\n**Removes:** {removes}\n**Produces:** none\n\n"
+        "## Review Focus\n- cards: state\n", encoding="utf-8")
+    return pt_review.parse_plan(tmp_path / "plan.md")
+
+
+def ledger(tmp_path: Path, text: str) -> Path:
+    p = tmp_path / ".superlite" / "progress.md"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_committed_tasks_reads_commit_lines(tmp_path):
+    p = ledger(tmp_path, "- commit T1 abc1234\n- commit X2 0123456789abcdef\n- Ruling: commit T3 later\n* commit T2 abcdef1\n- commit T4 zz\n")
+    assert pt_review.committed_tasks(p) == {"T1", "X2", "T2"}
+    assert pt_review.committed_tasks(tmp_path / "missing.md") == set()
+
+
+def test_removes_entries_forms(tmp_path):
+    plan = rm_plan(tmp_path, removes="typealias AnyBoardCard (P1b) · `kinds`, PeriodTab: Codable (bridge)")
+    assert pt_review.removes_entries(plan) == [("X2", "AnyBoardCard", "P1b"), ("X2", "kinds", None), ("X2", "PeriodTab", None)]
+    assert pt_review.removes_entries(rm_plan(tmp_path, removes="none")) == []
+    (tmp_path / "plan.md").write_text(RM_HEAD + "### P1 c · Complexity 3\n**Owns:** A.swift\n**Produces:** `struct Card`\n", encoding="utf-8")
+    assert pt_review.removes_entries(pt_review.parse_plan(tmp_path / "plan.md")) == []
+
+
+@pytest.mark.parametrize("removes,hits", [("load", ["P1"]), ("Store.load", ["P1"]), ("oad", []), ("load (P9)", [])])
+def test_removes_hits_matches_qualified_and_leaf(tmp_path, removes, hits):
+    plan = rm_plan(tmp_path, p1_produces="`Store.load(id: String) -> Item`", removes=removes)
+    assert [h[3] for h in pt_review.removes_hits(plan)] == [hits]
+
+
+def test_removes_hits_never_hits_the_remover(tmp_path):
+    plan = rm_plan(tmp_path, removes="Card")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + "### P1 c · Complexity 3\n**Owns:** A.swift\n**Produces:** none\n\n"
+        "### X2 d · Complexity 3\n**Owns:** B.swift\n**Removes:** Card\n**Produces:** `struct Card`\n", encoding="utf-8")
+    assert [h[3] for h in pt_review.removes_hits(pt_review.parse_plan(tmp_path / "plan.md"))] == [[]]
+    assert plan
+
+
+def test_removed_name_skipped_once_remover_committed(tmp_path):
+    plan = rm_plan(tmp_path)
+    ms, _n = pt_review.check_interfaces(plan, tmp_path, None, committed={"P1"})
+    assert len(ms) == 1 and "AnyBoardCard" in ms[0].msg
+    assert pt_review.check_interfaces(plan, tmp_path, None, committed={"P1", "X2"}) == ([], 1)
+    assert pt_review.REMOVED_NOTES == ["P1 Produces AnyBoardCard: removed by X2"]
+
+
+def test_check_interfaces_reads_root_ledger(tmp_path):
+    plan = rm_plan(tmp_path)
+    assert len(pt_review.check_interfaces(plan, tmp_path, None)[0]) == 1
+    ledger(tmp_path, "- commit X2 abc1234\n")
+    assert pt_review.check_interfaces(plan, tmp_path, None) == ([], 1)
+
+
+@pytest.mark.parametrize("seam", [None, "P1,X2"])
+def test_contract_prints_removed_note(tmp_path, capsys, seam):
+    rm_plan(tmp_path)
+    led = ledger(tmp_path, "- commit X2 abc1234\n")
+    argv = ["contract", "--plan", str(tmp_path / "plan.md"), "--root", str(tmp_path), "--ledger", str(led)]
+    if seam:
+        argv += ["--seam", seam]
+    assert pt_review.main(argv) == 0
+    assert "note: part1: P1 Produces AnyBoardCard: removed by X2; not checked" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_python_removed_item_skipped(tmp_path, done):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + "### P1 m · Complexity 3\n**Owns:** pkg/mod.py\n**Produces:** `pkg.mod.gone(x: int) -> int`\n\n"
+        "### X2 d · Complexity 3\n**Owns:** pkg/other.py\n**Removes:** gone (P1)\n**Produces:** none\n", encoding="utf-8")
+    plan = pt_review.parse_plan(tmp_path / "plan.md")
+    ms, _n = pt_review.check_interfaces(plan, tmp_path, None, committed={"X2"} if done else set())
+    assert (ms == []) if done else (len(ms) == 1)
+
+
+# ---- JS function keys and class fields declare
+
+API_JS = ("export const api = {\n  postJson: (url, body) => fetch(url),\n  items: [],\n  load: async function (id) {\n  },\n"
+          "  one: x => x + 1,\n  later: async (\n    a,\n  ) => a,\n  gen: function* () {},\n  count: 3,\n};\n")
+
+
+@pytest.mark.parametrize("suffix", [".js", ".mjs", ".cjs", ".jsx"])
+def test_js_function_keys_declare(tmp_path, suffix):
+    (tmp_path / f"api{suffix}").write_text(API_JS, encoding="utf-8")
+    find = pt_review.find_declaration
+    for name, line in (("postJson", 2), ("load", 4), ("one", 6), ("later", 7), ("gen", 10)):
+        assert find(tmp_path, [f"api{suffix}"], name) == (f"api{suffix}", line), name
+    for name in ("items", "count"):
+        assert find(tmp_path, [f"api{suffix}"], name) is None, name
+
+
+def test_js_class_fields_declare(tmp_path):
+    (tmp_path / "store.js").write_text(
+        "class Store {\n  count = 0;\n  static #cache = new Map();\n  handler = (e) => {\n    total = e.n;\n    this.x = 1;\n  };\n"
+        "  ready;\n  save() {\n    pending = 1;\n  }\n}\nlimit = 5;\n", encoding="utf-8")
+    find = pt_review.find_declaration
+    for name, line in (("count", 2), ("cache", 3), ("handler", 4), ("ready", 8)):
+        assert find(tmp_path, ["store.js"], name) == ("store.js", line), name
+    for name in ("total", "x", "pending", "limit"):
+        assert find(tmp_path, ["store.js"], name) is None, name
+
+
+def test_ts_class_field_without_type_declares(tmp_path):
+    (tmp_path / "shape.ts").write_text("export class Shape {\n  sides = 4;\n  area(): number { return 0; }\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["shape.ts"], "sides") == ("shape.ts", 2)
+
+
+def test_js_value_keys_and_calls_stay_values(tmp_path):
+    (tmp_path / "app.js").write_text(
+        "export function main() {\n  load();\n  this.flush();\n  const r = render(x);\n  items: [],\n"
+        "  cb: callback,\n  label: \"x\" ? a : b,\n  case: 1,\n}\n", encoding="utf-8")
+    for name in ("cb", "label", "items", "load"):
+        assert pt_review.find_declaration(tmp_path, ["app.js"], name) is None, name
+
+
+@pytest.mark.parametrize("produces,bad", [("`api.postJson(url: string, body: object) -> Promise`", 0), ("`api.missing(url: string) -> Promise`", 1)])
+def test_js_function_key_end_to_end(tmp_path, produces, bad):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "api.js").write_text(API_JS, encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + f"### P1 api · Complexity 3\n**Owns:** src/api.js\n**Produces:** {produces}\n\n"
+        "### X2 d · Complexity 3\n**Owns:** src/b.js\n**Produces:** none\n", encoding="utf-8")
+    ms, _n = pt_review.check_interfaces(pt_review.parse_plan(tmp_path / "plan.md"), tmp_path, None)
+    assert len(ms) == bad
+    if bad:
+        assert "`missing` not declared" in ms[0].msg
+
+
+def test_js_class_fields_survive_generator_methods(tmp_path):
+    (tmp_path / "gen.js").write_text(
+        "class A {\n  *walk() {\n    inner = 1;\n  }\n  ready;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["gen.js"], "ready") == ("gen.js", 5)
+    assert pt_review.find_declaration(tmp_path, ["gen.js"], "inner") is None
+
+
+def test_js_class_wrapped_params_and_array_elements_are_not_fields(tmp_path):
+    (tmp_path / "w.js").write_text(
+        "class A {\n  constructor(\n    wrapped\n  ) {}\n  list = [\n    element\n  ];\n  real;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "wrapped") is None
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "element") is None
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "real") == ("w.js", 8)
+
+
+def test_js_class_word_that_is_not_a_class_head_opens_no_class_body(tmp_path):
+    (tmp_path / "k.js").write_text(
+        "const o = {\n  class: \"btn\",\n  run() {\n    x = 1;\n  },\n};\n"
+        "const t = `<p class=\"row\">`;\nfunction f() {\n  y = 2;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["k.js"], "x") is None
+    assert pt_review.find_declaration(tmp_path, ["k.js"], "y") is None

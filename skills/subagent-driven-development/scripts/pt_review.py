@@ -79,6 +79,9 @@ _JS_DECL = r"(class|function|interface|type|enum|const|let|var)\s+{name}\b"  # O
 _JS_METHOD = (r"^\s*(?:(?:public|private|protected|static|async|readonly|get|set|abstract|override|declare)\s+)*"  # O(1)
               r"\*?\s*#?{name}\s*[?!]?\s*(?:<(?:[^()]|\([^()]*\))*>\s*)?\((?:[^()]|\([^()]*\))*\)\s*[{:]")  # a method head: `)` then `{` or `: T`; wrapped params are joined by find_declaration | O(1)
 _JS_PROPERTY = r"^\s*(?:(?:readonly|static|public|private|protected|declare|override|abstract)\s+)*#?{name}\s*[?!]?\s*:"  # an object-literal or interface property; `case x:` is none | O(1)
+_JS_FNKEY = r"^\s*#?{name}\s*:\s*(?:async\s+)?(?:function\b|\((?:[^()]|\([^()]*\))*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"  # a .js object key whose value is a function or arrow function; wrapped heads are joined by find_declaration | O(1)
+_JS_CLASS_FIELD = r"^\s*(?:(?:static|readonly|declare|public|private|protected|override|accessor)\s+)*#?{name}\s*[?!]?\s*(?::[^=;]*)?(?:=(?![=>])|;|$)"  # a class field; used only on lines directly in a class body | O(1)
+JS_PLAIN_EXTS = (".js", ".mjs", ".jsx", ".cjs")  # O(1)
 _JS_EXPORT = r"\b(?:module\.)?exports\.{name}\s*=(?!=)"  # a CommonJS export | O(1)
 TS_EXTS = (".ts", ".tsx", ".cts", ".mts")  # only these read a property as a declaration: `items: []` in a .js literal is a value | O(1)
 JS_EXTS = TS_EXTS + (".js", ".mjs", ".jsx", ".cjs")  # O(1)
@@ -86,7 +89,7 @@ JS_GENERATOR_RE = re.compile(r"\s*(?:\*[A-Za-z_$#]|#[A-Za-z_$])")  # O(1)
 DECL_PATTERNS = {  # extension -> declaration regex with a {name} slot | O(1)
     ".swift": r"(struct|class|enum|actor|protocol|func|typealias|let|var|extension|case)\s+(?:\w+\.)*{name}\b"  # O(1)
               r"|\bcase\s+(?:\w+\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*(?:=\s*[^,]*)?,\s*)+{name}\b",  # a later name of `case a, b((Int, Int)), c = 1` | O(1)
-    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else ())) for e in JS_EXTS},  # O(1)
+    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else (_JS_FNKEY,))) for e in JS_EXTS},  # O(1)
     ".go": r"(func(\s*\([^)]*\))?|type|var|const)\s+{name}\b",  # O(1)
     ".rs": r"(fn|struct|enum|trait|type|const|static|mod)\s+{name}\b",  # O(1)
     **{e: _DECL_GENERIC for e in (".kt", ".java", ".cs", ".rb", ".php")},  # O(1)
@@ -107,6 +110,10 @@ FILE_SUFFIXES = {e.lstrip(".") for e in DECL_PATTERNS} | {"py", "md", "json", "y
 STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')  # O(1)
 DOCS_NOTES: list[str] = []  # tasks with Produces but no code files in the last check_interfaces call | O(1)
 AMBIGUOUS_NOTES: list[str] = []  # Produces names matching several owned modules in the last check_interfaces call | O(1)
+REMOVED_NOTES: list[str] = []  # Produces items skipped because a committed task removes them, in the last check_interfaces call | O(1)
+COMMIT_LINE_RE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # a copy of commit_task.COMMIT_LINE: commit_task imports pt_review | O(1)
+REMOVES_PRODUCER_RE = re.compile(r"\(\s*([A-Z]{1,3}\d+[a-z]?)\s*\)\s*$")  # a trailing `(Tn)`: the producing task | O(1)
+REMOVES_PAREN_RE = re.compile(r"\([^()]*\)\s*$")  # any other trailing parenthetical: prose | O(1)
 AMBIGUOUS_ITEMS: list[Planned] = []  # the items behind AMBIGUOUS_NOTES, skipped by the comparison | O(1)
 DECLARED_NOTES: list[str] = []  # tasks checked by declaration in the last check_interfaces call | O(1)
 CONSUMER_EXT = {".html", ".htm", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".vue", ".py"}  # O(1)
@@ -1082,6 +1089,37 @@ def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m*k) total
     return bool(owned) and not any(o.endswith(".py") for o in owned)  # O(o)
 
 
+def class_member_lines(lines: list[str]) -> set[int]:  # 0-based indexes of lines directly inside a class body | O(B) total
+    members: set[int] = set()  # O(1)
+    stack: list[int] = []  # brace depths of open class bodies | O(1)
+    depth, pending, nest = 0, False, 0  # nest: open ( and [ across lines | O(1)
+    for idx, ln in enumerate(lines):  # O(B) iterations
+        if ln.lstrip().startswith(("//", "/*", "*")) and not JS_GENERATOR_RE.match(ln):  # a `*walk() {` generator method is code, a `* text` doc line is not | O(1)
+            continue  # O(1)
+        code = STRING_RE.sub('""', ln).split("//", 1)[0]  # O(len(ln))
+        if stack and depth == stack[-1] and nest == 0:  # a wrapped parameter or array element is no member | O(1)
+            members.add(idx)  # O(1)
+        if re.search(r"(?<![\w.$])class(?:\s+[\w$]+)?(?:\s+(?:extends|implements)\b[^{;]*)?\s*(?:\{|$)", code):  # a real class head, not a `class:` key or attribute | O(len(code))
+            pending = True  # O(1)
+        for ch in code:  # O(len(code)) iterations
+            if ch == "{":  # O(1)
+                depth += 1  # O(1)
+                if pending:  # O(1)
+                    stack.append(depth)  # O(1)
+                    pending = False  # O(1)
+            elif ch == ";":  # O(1)
+                pending = False  # O(1)
+            elif ch in "([":  # O(1)
+                nest += 1  # O(1)
+            elif ch in ")]":  # O(1)
+                nest = max(0, nest - 1)  # O(1)
+            elif ch == "}":  # O(1)
+                if stack and stack[-1] == depth:  # O(1)
+                    stack.pop()  # O(1)
+                depth = max(0, depth - 1)  # O(1)
+    return members  # O(1)
+
+
 def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = False) -> tuple[str, int] | None:  # O(F*B) total
     """First (file, line) that declares `name`; comments and strings are ignored, test files only with `tests`."""  # O(1)
     for rel in files:  # O(F) iterations
@@ -1091,6 +1129,8 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
             continue  # O(1)
         rx = re.compile(SWIFT_BARE_RES[name] if name in SWIFT_BARE_RES and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init or subscript has no keyword before its name | O(m)
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()  # O(B)
+        field_rx = re.compile(_JS_CLASS_FIELD.replace("{name}", re.escape(name))) if f.suffix in JS_EXTS else None  # O(m)
+        members = class_member_lines(lines) if field_rx else set()  # O(B)
         i = 0  # O(1)
         while i < len(lines):  # O(B) iterations over all lines, joined ones included
             ln, start = lines[i], i + 1  # O(1)
@@ -1102,6 +1142,8 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
                 while code.rstrip().endswith(",") and i < len(lines):  # O(lines joined)
                     code += " " + STRING_RE.sub('""', lines[i]).split("//", 1)[0].strip()  # O(len(line))
                     i += 1  # O(1)
+            if field_rx and i - 1 in members and field_rx.search(code):  # a class field | O(len(code))
+                return rel, start  # O(1)
             if rx.search(code) and not (f.suffix in JS_EXTS and code.count("(") > code.count(")")):  # an open head is judged on its joined text below | O(len(code))
                 return rel, start  # O(1)
             if f.suffix in JS_EXTS and code.count("(") > code.count(")"):  # wrapped params or a call: join lines until the parentheses balance | O(1)
@@ -1128,15 +1170,61 @@ def check_declarations(plan: Plan, root: Path, p: Planned) -> list[Mismatch]:  #
     return [Mismatch(1, files[0], 1, f"{p.task} Produces: `{leaf}` not declared in {shown}", p.task)]  # O(1)
 
 
-def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None) -> tuple[list[Mismatch], int]:  # O(P*(d^2 + o*B + p^2)) + 1 subprocess total
+def committed_tasks(ledger: Path) -> set[str]:  # O(file size)
+    try:  # O(1)
+        text = ledger.read_text(encoding="utf-8", errors="replace")  # O(file size)
+    except OSError:  # O(1)
+        return set()  # O(1)
+    return {m.group(1) for m in (COMMIT_LINE_RE.match(ln) for ln in text.splitlines()) if m}  # O(lines)
+
+
+def removes_entries(plan: Plan) -> list[tuple[str, str, str | None]]:  # O(n*r*m) total
+    out: list[tuple[str, str, str | None]] = []  # O(1)
+    for tid, t in plan.tasks.items():  # O(n) iterations
+        for line in t.fields.get("removes", []):  # O(r) iterations
+            for tok in split_top(line, ",·"):  # O(m) iterations
+                tok = re.sub(r"^\s*[-*]\s+", "", tok).strip()  # O(m)
+                pm = REMOVES_PRODUCER_RE.search(tok)  # O(m)
+                producer = pm.group(1) if pm else None  # O(1)
+                tok = REMOVES_PAREN_RE.sub("", tok).strip().replace("`", "").strip()  # O(m)
+                tok = DECL_PREFIX_RE.sub("", tok, count=1).strip()  # O(m)
+                nm = NAME_RE.match(tok)  # O(m)
+                if nm and nm.group(0).lower() not in ("none", "n"):  # O(1)
+                    out.append((tid, nm.group(0), producer))  # O(1)
+    return out  # O(1)
+
+
+def _removal_hit(p: Planned, remover: str, name: str, producer: str | None) -> bool:  # O(m)
+    return p.task != remover and (producer is None or p.task == producer) \
+        and (p.qual == name or p.qual.endswith("." + name))  # O(m)
+
+
+def removes_hits(plan: Plan) -> list[tuple[str, str, str | None, list[str]]]:  # O(E*P*m) total
+    items = planned_items(plan)  # O(P*m)
+    return [(r, nm, pr, sorted({p.task for p in items if _removal_hit(p, r, nm, pr)}))  # O(P*m)
+            for r, nm, pr in removes_entries(plan)]  # O(E) iterations
+
+
+def removal_of(plan: Plan, p: Planned) -> str | None:  # O(E*m)
+    return next((r for r, nm, pr in removes_entries(plan) if _removal_hit(p, r, nm, pr)), None)  # O(E*m)
+
+
+def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None,  # O(P*(d^2 + o*B + p^2)) + 1 subprocess total
+                     committed: set[str] | None = None) -> tuple[list[Mismatch], int]:  # O(1)
     DECLARED_NOTES.clear()  # O(1)
     AMBIGUOUS_NOTES.clear()  # O(1)
     AMBIGUOUS_ITEMS.clear()  # O(1)
     DOCS_NOTES.clear()  # O(1)
+    REMOVED_NOTES.clear()  # O(1)
     DOCS_NOTES.extend(tid for tid, t in plan.tasks.items() if (task_ids is None or tid in task_ids)  # O(n*o)
                       and t.fields.get("owns") and t.produces()  # O(p*m)
                       and not (code_owns(plan, tid) or also_code(plan, tid)))  # O(o*m*k)
     items = [p for p in planned_items(plan, task_ids) if p.task not in DOCS_NOTES]  # O(P)
+    if any(t.fields.get("removes") for t in plan.tasks.values()):  # O(n)
+        done = committed if committed is not None else committed_tasks(root / ".superlite" / "progress.md")  # O(file size)
+        gone = [(p, removal_of(plan, p)) for p in items]  # O(P*E*m)
+        REMOVED_NOTES.extend(f"{p.task} Produces {p.qual}: removed by {r}" for p, r in gone if r in done)  # O(P)
+        items = [p for p, r in gone if r not in done]  # O(P)
     decl = [p for p in items if by_declaration(plan, p.task)]  # O(P*o)
     if decl:  # O(1)
         out = [m for p in decl for m in check_declarations(plan, root, p)]  # O(P*F*B)
@@ -1774,13 +1862,15 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
     root = Path(a.root).resolve()  # O(1)
     notes: list[str] = []  # O(1)
     mismatches: list[Mismatch]  # O(1)
+    committed = committed_tasks(Path(a.ledger)) if getattr(a, "ledger", None) else None  # O(file size)
     if a.seam:  # O(1)
         producer, consumer = resolve_seam(plan, a.seam)  # O(1)
         label = "seam " + "↔".join(s.strip() for s in a.seam.split(","))  # O(m)
-        mismatches, n = check_interfaces(plan, root, [producer.id])  # O(1)
+        mismatches, n = check_interfaces(plan, root, [producer.id], committed)  # O(1)
         if n == 0:  # O(1)
             notes.append(f"part1: {producer.id} has no parseable Produces signatures")  # O(1)
         notes.extend(f"part1: {t} has no code files; Produces not checked" for t in DOCS_NOTES)  # O(n)
+        notes.extend(f"part1: {t}; not checked" for t in REMOVED_NOTES)  # O(n)
         notes.extend(f"part1: {t}" for t in AMBIGUOUS_NOTES)  # O(I)
         if DECLARED_NOTES:  # O(1)
             notes.append(f"part1: {n} Produces name(s) of {', '.join(DECLARED_NOTES)} checked by declaration, parameters unchecked")  # O(1)
@@ -1792,8 +1882,9 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
         notes += n3  # O(1)
     else:  # O(1)
         label = "contract"  # O(1)
-        mismatches, n = check_interfaces(plan, root, None)  # O(1)
+        mismatches, n = check_interfaces(plan, root, None, committed)  # O(1)
         notes.append(f"part1: {n} Produces signature(s) checked")  # O(1)
+        notes.extend(f"part1: {t}; not checked" for t in REMOVED_NOTES)  # O(n)
         notes.extend(f"part1: {t} has no code files; Produces not checked" for t in DOCS_NOTES)  # O(n)
         notes.extend(f"part1: {t}" for t in AMBIGUOUS_NOTES)  # O(I)
         if DECLARED_NOTES:  # O(1)
@@ -3533,7 +3624,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         items += uncovered_items(plan, root, entries)  # O(pkgs*cats*...)
     if changed is not None:  # O(1)
         items += claimed_fix_items(entries, changed, root)  # O(K + F)
-    mismatches, n_checked = ([], 0) if inline else check_interfaces(plan, root, None)  # O(P) + 1 subprocess
+    mismatches, n_checked = ([], 0) if inline else check_interfaces(plan, root, None, committed_tasks(Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md"))  # O(P) + 1 subprocess
     for m in mismatches:  # O(Mm) iterations
         items.append(Item("contract", (2, m.file, m.line, m.msg), f"{m.file}:{m.line}  part1 {m.task}",  # O(1)
                           f"- {m.msg}", m.file, m.line, "pt_review contract check (tool)", True))  # O(1)
@@ -3790,6 +3881,7 @@ def build_parser() -> argparse.ArgumentParser:  # O(1) total
             sp.add_argument("--previous", help="earlier review rounds' findings and fixes (markdown), as section 0b")  # O(1)
         else:  # O(1)
             sp.add_argument("--seam", help="Ta,Tb: run parts 1-3 for that seam")  # O(1)
+            sp.add_argument("--ledger", help="run ledger whose `- commit Tn <sha>` lines mark removing tasks committed (default <root>/.superlite/progress.md)")  # O(1)
             sp.add_argument("--log", help="append a verified/incident entry to this JSONL log "  # O(1)
                                           "(--seam default: <root>/.superlite/incidents.jsonl)")  # O(1)
             sp.add_argument("--timeout", type=float, default=300.0, help="consumer test timeout, seconds")  # O(1)

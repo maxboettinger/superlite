@@ -57,6 +57,8 @@ def make_plan(tmp_path, tasks, edges=(), header="", name="plan.md"):
             out.append(f"**Produces:** {t['produces']}")
         if "consumes" in t:
             out.append(f"**Consumes:** {t['consumes']}")
+        if "removes" in t:
+            out.append(f"**Removes:** {t['removes']}")
         out.append("")
     p = tmp_path / name
     p.write_text("\n".join(out), encoding="utf-8")
@@ -633,3 +635,97 @@ def test_commit_task_seams_ignore_non_task_tokens(monkeypatch):
     monkeypatch.setattr(commit_task.nt, "taskgraph_full",
                         lambda plan: {"graph": {"T3": [], "T5": ["T3"]}, "seams": ["T3 -> T5 via S3 upload"]})
     assert commit_task.seams("plan.md") == [("T3", "T5")]
+
+
+# ------------------------------------------------------------ Removes entries
+
+@pytest.fixture
+def removes_fake(monkeypatch):
+    """Sets what pt_review.removes_hits returns; SUPERLITE_REAL=1 keeps the real reader."""
+    import pt_review
+
+    def use(hits):
+        if os.environ.get("SUPERLITE_REAL") != "1":
+            monkeypatch.setattr(pt_review, "removes_hits", lambda plan: list(hits))
+    return use
+
+
+def removes_plan(tmp_path, removes, edges=(), **remover):
+    return make_plan(tmp_path, [
+        {"id": "P1", "owns": "a.swift", "produces": "`typealias AnyBoardCard = Card`"},
+        dict({"id": "X2", "owns": "x.swift", "removes": removes}, **remover),
+    ], edges)
+
+
+def removes_lines(plan):
+    import plan_tools
+    return plan_tools.removes_warnings(plan_tools.Plan.load(str(plan)))
+
+
+NO_EDGE = ("WARNING: REMOVES: X2 lists AnyBoardCard from P1, but X2 does not depend on P1; "
+           "add the edge P1 --> X2 so the removal lands after it")
+
+
+def test_removes_no_producer_warns(tmp_path, removes_fake):
+    removes_fake([("X2", "kinds", None, [])])
+    assert removes_lines(removes_plan(tmp_path, "kinds", [("P1", "X2")])) == [
+        "WARNING: REMOVES: X2 lists kinds, which no other task's Produces declares; "
+        "name a Produces item of the task that adds it"]
+
+
+def test_removes_named_producer_missing_warns(tmp_path, removes_fake):
+    removes_fake([("X2", "AnyBoardCard", "P9", [])])
+    assert removes_lines(removes_plan(tmp_path, "AnyBoardCard (P9)", [("P1", "X2")])) == [
+        "WARNING: REMOVES: X2 lists AnyBoardCard, which P9's Produces does not declare; "
+        "name a Produces item of the task that adds it"]
+
+
+def test_removes_without_edge_warns(tmp_path, removes_fake):
+    removes_fake([("X2", "AnyBoardCard", None, ["P1"])])
+    assert removes_lines(removes_plan(tmp_path, "AnyBoardCard")) == [NO_EDGE]
+    assert removes_lines(removes_plan(tmp_path, "AnyBoardCard", [("P1", "X2")])) == []
+
+
+def test_removes_edge_through_another_task_is_enough(tmp_path, removes_fake):
+    removes_fake([("X2", "AnyBoardCard", None, ["P1"])])
+    p = make_plan(tmp_path, [
+        {"id": "P1", "owns": "a.swift", "produces": "`typealias AnyBoardCard = Card`"},
+        {"id": "T3", "owns": "t.swift"},
+        {"id": "X2", "owns": "x.swift", "removes": "AnyBoardCard"},
+    ], [("P1", "T3"), ("T3", "X2")])
+    assert removes_lines(p) == []
+
+
+def test_removes_of_a_draft_task_is_not_checked(tmp_path, removes_fake):
+    removes_fake([("X2", "kinds", None, [])])
+    p = removes_plan(tmp_path, "kinds")
+    p.write_text(p.read_text(encoding="utf-8").replace("**Removes:** kinds", "**Status:** draft\n**Removes:** kinds"),
+                 encoding="utf-8")
+    assert removes_lines(p) == []
+
+
+def test_removes_without_a_plan_path_is_silent(tmp_path, removes_fake):
+    import plan_tools
+    removes_fake([("X2", "kinds", None, [])])
+    text = removes_plan(tmp_path, "kinds").read_text(encoding="utf-8")
+    assert plan_tools.removes_warnings(plan_tools.Plan(text)) == []
+
+
+def test_removes_in_lint_output(tmp_path):
+    cp = pt("lint", "--plan", removes_plan(tmp_path, "AnyBoardCard"))
+    assert [ln for ln in cp.out.splitlines() if "REMOVES:" in ln] == [NO_EDGE], cp.both
+    bare = make_plan(tmp_path, [{"id": "P1", "owns": "a.swift"}], name="bare.md")
+    cp = pt("lint", "--plan", bare)
+    assert cp.out and "REMOVES:" not in cp.both, cp.both
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import plan_tools; "
+            "out = plan_tools.removes_warnings(plan_tools.Plan.load(sys.argv[2])); "
+            "print(out, 'pt_review' in sys.modules)")
+    cp = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(bare)], capture_output=True, text=True,
+                        timeout=120)
+    assert cp.stdout.strip() == "[] False", cp.stdout + cp.stderr
+
+
+def test_template_names_removes():
+    text = (ROOT / "skills" / "writing-plans" / "task-template.md").read_text(encoding="utf-8")
+    rows = [ln for ln in text.splitlines() if ln.startswith("| `Removes` |")]
+    assert len(rows) == 1 and "(Tn)" in rows[0] and "REMOVES:" in rows[0]
