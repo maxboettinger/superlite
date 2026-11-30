@@ -1447,7 +1447,7 @@ def also_claims(a):  # O(c + k) ledger rulings for the --also files this run dec
         f = Path(raw).as_posix() if not os.path.isabs(raw) else os.path.relpath(raw, Path.cwd()).replace(os.sep, "/") + ("/" if raw.endswith("/") else "")  # O(len)
         if ct.also_owned(a.ledger).get(f) == a.task:  # already claimed by this task | O(c)
             continue  # O(1)
-        ct.append_ledger(a.ledger, f"- Ruling: {a.task} also commits {f} - {a.ruling}")  # O(1)
+        ct.append_ledger(a.ledger, f"- Ruling: {a.task} also commits {ct.ledger_name(f)} - {a.ruling}")  # O(1)
         print(f"run_tests: {a.task} also commits {f} (ledger ruling; commit_task {a.task} commits it)", file=sys.stderr)  # O(1)
 
 

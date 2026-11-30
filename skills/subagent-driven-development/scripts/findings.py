@@ -39,6 +39,7 @@ import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
+import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
@@ -353,10 +354,10 @@ def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, not
         lines.append(CHECKPOINT_RULE)  # O(1)
     for f in outside:  # O(k) iterations
         lines.append(f"Before committing {f} (outside {task.id}'s Owns): "  # O(1)
-                     f"`{sl_path} commit_task {task.id} --claim {f} --ruling \"{RULING}\" --plan {plan}`")  # O(1)
+                     f"`{sl_path} commit_task {task.id} --claim {shlex.quote(f)} --ruling \"{RULING}\" --plan {plan}`")  # O(1)
     for f in extra_outside:  # O(e) iterations
         lines.append(f"Before committing {f} (outside {task.id}'s Owns): "  # O(1)
-                     f"`{sl_path} commit_task {task.id} --claim {f} --ruling \"{ALSO_RULING}\" --plan {plan}`")  # O(1)
+                     f"`{sl_path} commit_task {task.id} --claim {shlex.quote(f)} --ruling \"{ALSO_RULING}\" --plan {plan}`")  # O(1)
     return "\n".join(lines) + "\n"  # O(k)
 
 

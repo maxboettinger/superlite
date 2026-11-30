@@ -77,6 +77,7 @@ import os
 import shutil
 import subprocess
 import pytest
+import commit_task
 import fleet_io
 import fleet_state as fs
 from test_fleet_remote_collect import worker, git
@@ -334,25 +335,37 @@ def test_grant_through_folder_claim(env, capsys):
     assert "granted: extra/x.txt" in capsys.readouterr().out
 
 
-def test_grant_never_suggests_claim_for_spaced_path(env, capsys):
+def test_grant_suggests_quoted_claim_for_spaced_path(env, capsys):
     collect_saved(env, {"src/a.py": "two\n", "a b.txt": "s\n", "other.txt": "o\n"})
     stop(env)
     assert fleet_io.recollect(env.sd, "W2") == 3
     out = capsys.readouterr().out
-    assert f"W2 T1 has a space in its path, which a --claim ruling cannot name: a b.txt; claim its folder (commit_task T1 --claim <dir>/ --ruling TEXT, then sl fleet collect W2) or copy it from {saved_dir(env)}/new/a b.txt by hand\n" in out
-    assert "still outside the task: other.txt; commit_task T1 --claim other.txt " in out
-    assert "--claim a b.txt" not in out
+    assert "W2 T1 still outside the task: a b.txt, other.txt; commit_task T1 --claim 'a b.txt' --ruling TEXT, then sl fleet collect W2\n" in out
+    assert "has a space in its path" not in out
 
 
-def test_grant_deleted_spaced_path_says_delete_it(env, capsys):
+def test_grant_deleted_spaced_path_is_claimable(env, capsys):
     (env.proj / "docs" / "o ld.md").write_text("old\n")
     git(env.proj, "add", "-A"); git(env.proj, "commit", "-q", "-m", "spaced")
     env.start = git(env.proj, "rev-parse", "HEAD")
     collect_change(env, lambda host: (host / "docs" / "o ld.md").unlink() or git(host, "add", "-A"))
     assert fleet_io.recollect(env.sd, "W2") == 3
     out = capsys.readouterr().out
-    assert "W2 T1 has a space in its path, which a --claim ruling cannot name: docs/o ld.md; claim its folder (commit_task T1 --claim <dir>/ --ruling TEXT, then sl fleet collect W2) or delete it by hand\n" in out
-    assert "copy it from" not in out
+    assert "W2 T1 still outside the task: docs/o ld.md; commit_task T1 --claim 'docs/o ld.md' --ruling TEXT, then sl fleet collect W2\n" in out
+    assert "has a space in its path" not in out
+
+
+def test_grant_claimed_spaced_path(env, capsys, monkeypatch):
+    collect_saved(env, {"src/a.py": "two\n", "a b.txt": "s\n"})
+    stop(env)
+    plan = env.proj / "plan.md"
+    plan.write_text("# Plan\n\n### T1 \u00b7 one \u00b7 Complexity 2 \u00b7 Est. context 20k\n\n**Owns:** `src/a.py`\n", encoding="utf-8")
+    monkeypatch.chdir(env.proj)
+    assert commit_task.main(["T1", "--claim", "a b.txt", "--ruling", "r", "--plan", str(plan)]) == 0
+    capsys.readouterr()
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "a b.txt").read_text() == "s\n"
+    assert "granted: a b.txt" in capsys.readouterr().out
 
 
 def test_recollect_with_nothing_skipped_drops_earlier_set(env):
