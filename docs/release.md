@@ -15,10 +15,10 @@
 Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--root R`.
 
 Steps:
-1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, tag `v<next>` absent.
+1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch is paid for; a missing `claude` skips it (#1253).
 2. Scoreboard: flags stop the run until `--accept-flags`.
 3. Golden batches for the level; results go to the main checkout's `.superlite/golden-results.jsonl`. A case whose lead did not start (no slot) prints `golden <case> NOT RUN: <reason>`; when no case is red, the release stops with exit 2 and `machine busy: retry sl release when a slot is free` (#1235).
-4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` (skipped when `claude` is missing).
+4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests (skipped when `claude` is missing).
 5. Commit `Release v<version>`, annotated tag, push branch and tag.
 6. `gh release create` with generated notes, starting at the newest tag below the new version that `sl release` made (its commit is `Release vX.Y.0`); with none yet, at the newest `v*` tag below it.
 7. Move `stable` to the tag. A failure here is only a warning.

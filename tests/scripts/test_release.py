@@ -54,7 +54,8 @@ def fx(repo, tmp_path, monkeypatch):
         if cmd[:3] == ["gh", "repo", "view"]:
             return 0, "o/r\n"
         if cmd[:2] == ["claude", "plugin"]:
-            return s["claude"], "claude: not found" if s["claude"] else ""
+            rc = s["claude"].pop(0) if isinstance(s["claude"], list) else s["claude"]
+            return rc, s.get("claude_out") or ("claude: not found" if rc else "")
         return 0, ""
 
     def fake_cases(root):
@@ -145,8 +146,9 @@ def test_golden_red_stops_before_bump(fx):
 def test_step_order(fx):
     assert go(fx, "minor") == 0
     steps = [c for c in fx["cmds"] if c[0] in ("bash", "claude", "gh") or c[:2] in (["git", "commit"], ["git", "push"])]
-    assert steps[0][0] == "bash" and steps[0][-2:] == [steps[0][1], "1.6.0"] and steps[0][1].endswith("scripts/bump-version.sh")
-    assert steps[1:] == [
+    assert steps[0] == VALIDATE
+    assert steps[1][0] == "bash" and steps[1][-2:] == [steps[1][1], "1.6.0"] and steps[1][1].endswith("scripts/bump-version.sh")
+    assert steps[2:] == [
         ["claude", "plugin", "validate", "--strict", "."],
         ["git", "commit", "-am", "Release v1.6.0"],
         ["git", "push", "--atomic", "origin", "HEAD:main", "refs/tags/v1.6.0"],
@@ -391,3 +393,120 @@ def test_docs_name_the_busy_exit():
     assert "- 2: refused, also when a golden case did not start (machine busy) and none is red" in (root / "docs/release.md").read_text()
     assert "2 refused (also machine busy: a golden case that did not start" in (root / "docs/tools.md").read_text()
     assert "2 refused (also machine busy: a golden case did not start and none is red)" in " ".join(release.__doc__.split())
+
+
+VALIDATE = ["claude", "plugin", "validate", "--strict", "."]
+VALIDATE_OUT = (
+    "Validating marketplace manifest: /r/.claude-plugin/marketplace.json\n\n"
+    "Validating plugin: /r/CLAUDE.md\n\n"
+    "⚠ Found 1 warning:\n\n"
+    "  ❯ root: CLAUDE.md at the plugin root is not loaded as project context. To ship context with your plugin, use a skill (skills/<name>/SKILL.md) instead.\n\n"
+    "Provides:\n\n"
+    "  ❯ hooks: SessionStart startup|clear|compact command \"bash session-start\"\n"
+    "  ❯ skills: superlite:brainstorming\n\n"
+    "⚠ Found 1 plugin directory warning:\n\n"
+    "  ❯ .claude-plugin/plugin.json icon: No icon (ICON_MISSING).\n\n"
+    "✘ Validation failed (--strict treats warnings as errors)\n"
+)
+VALIDATE_REFUSAL = (
+    "refused: claude plugin validate --strict . failed (exit 1):\n"
+    "  Validating marketplace manifest: /r/.claude-plugin/marketplace.json\n"
+    "  Validating plugin: /r/CLAUDE.md\n"
+    "  ⚠ Found 1 warning:\n"
+    "  ❯ root: CLAUDE.md at the plugin root is not loaded as project context. To ship context with your plugin, use a skill (skills/<name>/SKILL.md) instead.\n"
+    "  ✘ Validation failed (--strict treats warnings as errors)\n"
+)
+
+
+def _no_publish(fx):
+    return not kinds(fx, "bash") and not kinds(fx, "git", "commit") and not fx["tagcalls"] and not kinds(fx, "git", "push")
+
+
+def test_validate_refuses_before_golden_1253(fx, capsys):
+    fx["claude"], fx["claude_out"] = 1, VALIDATE_OUT
+    assert go(fx, "minor") == 2
+    err = capsys.readouterr().err
+    assert VALIDATE_REFUSAL in err
+    assert "Provides:" not in err and "hooks: SessionStart" not in err and "ICON_MISSING" not in err
+    assert fx["golden"] == [] and kinds(fx, "claude") == [VALIDATE] and _no_publish(fx)
+
+
+def test_validate_refuses_dry_run_1253(fx, capsys):
+    fx["claude"], fx["claude_out"] = 1, VALIDATE_OUT
+    assert go(fx, "minor", "--dry-run") == 2
+    assert go(fx, "minor", "--dry-run", "--no-golden") == 2
+    cap = capsys.readouterr()
+    assert cap.err.count("refused: claude plugin validate --strict . failed (exit 1):") == 2
+    assert fx["golden"] == [] and "would release" not in cap.out
+
+
+def test_validate_after_tag_check_before_scoreboard_1253(fx, capsys):
+    fx["claude"], fx["flags"] = 1, ["lead_usd +50% (4.00 -> 6.00)"]
+    assert go(fx, "minor") == 2
+    assert "scoreboard flags" not in capsys.readouterr().err
+    assert fx["cmds"].index(["git", "tag", "-l", "v*"]) < fx["cmds"].index(VALIDATE)
+    fx["tags"], fx["cmds"] = "v1.6.0\n", []
+    assert go(fx, "minor") == 2
+    assert "refused: tag v1.6.0 exists" in capsys.readouterr().err and not kinds(fx, "claude")
+
+
+def test_validate_without_provides_prints_output_1253(fx, capsys):
+    fx["claude"], fx["claude_out"] = 1, "Error: .claude-plugin/plugin.json: invalid JSON\n\n  at line 3\n"
+    assert go(fx, "minor") == 2
+    assert ("refused: claude plugin validate --strict . failed (exit 1):\n"
+            "  Error: .claude-plugin/plugin.json: invalid JSON\n  at line 3\n") in capsys.readouterr().err
+
+
+def test_validate_output_cap_40_lines_1253(fx, capsys):
+    fx["claude"], fx["claude_out"] = 1, "".join(f"problem {i}\n" for i in range(60))
+    assert go(fx, "minor") == 2
+    err = capsys.readouterr().err
+    assert "  problem 0\n" in err and "  problem 39\n" in err and "problem 40" not in err
+
+
+def test_validate_empty_output_1253(fx, capsys):
+    fx["claude"], fx["claude_out"] = 3, "\n"
+    assert go(fx, "minor") == 2
+    assert "refused: claude plugin validate --strict . failed (exit 3): no output\n" in capsys.readouterr().err
+
+
+def test_validate_timeout_refuses_1253(fx, monkeypatch, capsys):
+    seen, fake = [], release._run
+
+    def spy(cmd, cwd=None, timeout=None):
+        seen.append((cmd, timeout))
+        return fake(cmd, cwd=cwd, timeout=timeout)
+
+    monkeypatch.setattr(release, "_run", spy)
+    fx["claude"], fx["claude_out"] = 124, "claude: timed out"
+    assert go(fx, "minor") == 2
+    assert "refused: claude plugin validate --strict . failed (exit 124):\n  claude: timed out\n" in capsys.readouterr().err
+    assert (VALIDATE, 300) in seen and fx["golden"] == []
+
+
+def test_preflight_validate_missing_claude_goes_on_1253(fx, capsys):
+    fx["claude"] = 127
+    assert go(fx, "minor") == 0
+    assert "preflight validate: skipped (claude not found)" in capsys.readouterr().err
+    assert fx["golden"] == [["small", "typical"]] and kinds(fx, "claude") == [VALIDATE, VALIDATE]
+
+
+def test_post_bump_validate_still_runs_1253(fx, capsys):
+    fx["claude"] = [0, 1]
+    assert go(fx, "minor") == 3
+    err = capsys.readouterr().err
+    assert "validate failed: claude: not found" in err and "undo: git reset --hard origin/main" in err
+    assert fx["golden"] == [["small", "typical"]] and kinds(fx, "claude") == [VALIDATE, VALIDATE] and not kinds(fx, "git", "commit")
+
+
+def test_docs_name_the_preflight_validate_1253():
+    root = Path(release.__file__).resolve().parents[3]
+    rel, tools = (root / "docs/release.md").read_text(), (root / "docs/tools.md").read_text()
+    assert ("1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, "
+            "tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch "
+            "is paid for; a missing `claude` skips it (#1253).") in rel
+    assert ("4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests "
+            "(skipped when `claude` is missing).") in rel
+    assert ("preflight (with `claude plugin validate --strict .`, before any golden batch, #1253), scoreboard, golden batches, "
+            "bump, validate, tag, push") in tools
+    assert "Order: preflight (with claude plugin validate --strict .), scoreboard, golden" in " ".join(release.__doc__.split())
