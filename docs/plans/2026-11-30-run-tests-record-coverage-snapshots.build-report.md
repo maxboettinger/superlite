@@ -10,7 +10,7 @@ agents                           4        12  +8 (+200%)
 cost split: agents $1.62, rework $1.17, coordinator n/a, total $2.79
 concurrency: peak 3 at once (projected 2); critical path actual T1; projected T1 > T3 > T4 (9.8 min)
 model mix: sonnet 4 tasks $2.79
-quality: tests 14901 passed, 0 failed; first-time pass 2/4 (50%); rework dispatches 4; open incidents 3
+quality: tests 14901 passed, 0 failed; first-time pass 2/4 (50%); rework dispatches 4; open incidents 0
 
 task  model      pred  actual  delta             cost
 T2    sonnet      3.3     1.1  -2.2 (-66%)     $0.460  first-time miss
