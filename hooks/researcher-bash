@@ -15,11 +15,19 @@ IFS= read -r -d '' input   # builtin; returns 1 at EOF, which is fine
 re_agent='"agent_type"[[:space:]]*:[[:space:]]*"superlite:researcher"'
 [[ $input =~ $re_agent ]] || exit 0
 
-sl="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/sl"
-msg="$( { printf '%s' "$input" | bash "$sl" fleet_roles research-bash >/dev/null; } 2>&1 )"
-rc=$?
-[ "$rc" = 2 ] || exit 0
-case "$msg" in "Blocked: the researcher "*) ;; *) exit 0 ;; esac
+re_gated='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|NotebookEdit|WebSearch|WebFetch)"'
+if [[ $input =~ $re_gated ]] && [ "${SUPERLITE_FLEET_ROLE:-}" != research ]; then
+  # decided here, not by the helper: a failed helper must not open these tools (#1252)
+  msg="Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): ${BASH_REMATCH[1]}."$'\n'
+  msg="$msg"'A fleet research worker may: its brief'"'"'s `Output:` line names the one file it may write, and `sl fleet spawn --role research --web` gives it WebSearch and WebFetch.'$'\n'
+  msg="$msg"'A refused call is an answer: say what you could not do and never retry it another way.'
+else
+  sl="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/sl"
+  msg="$( { printf '%s' "$input" | bash "$sl" fleet_roles research-bash >/dev/null; } 2>&1 )"
+  rc=$?
+  [ "$rc" = 2 ] || exit 0
+  case "$msg" in "Blocked: the researcher "*) ;; *) exit 0 ;; esac
+fi
 
 line1="${msg%%$'\n'*}"
 reason="${line1#*'): '}"; reason="${reason%.}"

@@ -45,3 +45,21 @@ def test_hook_telemetry_reason_for_write(tmp_path, tool):
     gates = [x for x in lines if x["kind"] == "gate"]
     assert [(g["hook"], g["decision"], g["rule"], g["tool"], g["target"]) for g in gates] == [
         ("researcher-bash", "block", "research-tools", tool, tool)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake interpreter is a sh script")
+@pytest.mark.parametrize("tool", GATED)
+@pytest.mark.parametrize("body", ["exit 1", "exit 3", "echo oops >&2; exit 2"])
+def test_broken_helper_still_refuses_gated_tool(tmp_path, tool, body):
+    import sys
+    sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
+    import fleet_roles
+    fake = tmp_path / "fakepy"
+    fake.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+    fake.chmod(0o755)
+    payload = {"session_id": "s1", "cwd": str(ROOT), "hook_event_name": "PreToolUse", "tool_name": tool,
+               "tool_input": {"file_path": "/p/x"}, "agent_type": "superlite:researcher", "agent_id": "a1"}
+    code, out, err = run(tmp_path, tool, env={"SUPERLITE_PYTHON": str(fake)})
+    assert (code, out) == (2, "")
+    assert err == fleet_roles.research_hook(json.dumps(payload), {})[1] + "\n"
+    assert run(tmp_path, tool, env={"SUPERLITE_PYTHON": str(fake), "SUPERLITE_FLEET_ROLE": "research"}) == (0, "", "")
