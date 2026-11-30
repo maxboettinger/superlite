@@ -1325,7 +1325,15 @@ def _ended_stop(sd, wid, w):  # the stop record of a busy worker's turn that end
     import fleet_io as fio  # noqa: E402 | O(1) lazy
     rec = fio.latest_stop(sd, wid, int(w.get("sent") or 0))  # O(m + w)
     kind = fio.stop_turn(rec["transcript"], rec["t"]) if rec and rec.get("transcript") else "answer"  # O(T)
-    return None if kind == "after" or (kind == "note" and fio.now_ms() - rec["t"] < fio.NOTE_MS) else rec  # a stop of an earlier turn is no answer (#1165) | O(1)
+    if kind == "after" or (kind == "note" and fio.now_ms() - rec["t"] < fio.NOTE_MS):  # a stop of an earlier turn is no answer (#1165) | O(1)
+        return None  # O(1)
+    return None if _held_bg(rec, w) else rec  # a turn that ended on background work is no answer (#1196) | O(1)
+
+
+def _held_bg(rec, w=None):  # a bg stop that waits on the worker's own background work: not signed out, not a lead's fresh question | O(1)
+    import fleet_io as fio  # noqa: E402 | O(1) lazy
+    import fleet_remote_account  # noqa: E402 | O(1) lazy
+    return bool(fio.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec) and not (w is not None and fio._asks_main(w)))  # O(1)
 
 
 def _report(sd, ids):  # print each worker's last report or a report by label; read-only | O(ids * file)

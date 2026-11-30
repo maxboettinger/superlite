@@ -175,3 +175,34 @@ def test_lead_bg_stop_with_old_question_is_held(world, tmp_path, capsys):
     old = s / 1000 - 60; os.utime(q, (old, old))
     assert io.wait(world.sd, ["W1"], 30000) == []
     assert "W1 lead-b IDLE-BG" in capsys.readouterr().out and worker(world)["state"] == "busy"
+
+
+def test_ended_stop_holds_bg(world, tmp_path, capsys, monkeypatch):
+    import fleet
+    s, tr, items = turn(world, tmp_path, PAUSED, bg=True); world.fh.states = [{"sl-proj-w1": "idle"}]
+    w = worker(world)
+    assert fleet._ended_stop(world.sd, "W1", w) is None
+    capsys.readouterr()
+    assert fleet.main(["report", "W1", "--plan", str(world.plan)]) == 1
+    assert "is busy" in capsys.readouterr().err
+    monkeypatch.setattr(fleet, "agent_gone", lambda *a, **k: False)
+    monkeypatch.setattr(fleet, "_follow", lambda *a, **k: None)
+    fleet.main(["status", "--plan", str(world.plan)])
+    out = capsys.readouterr().out
+    assert "W1 busy" in out and "reported" not in out
+
+
+def test_ended_stop_bg_lead_question_is_answer(world, tmp_path):
+    import fleet
+    s, q = lead(world, tmp_path, bg=True)
+    got = fleet._ended_stop(world.sd, "W1", worker(world))
+    assert got is not None and got["bg"] is True
+
+
+def test_ended_stop_next_plain_stop_counts(world, tmp_path):
+    import fleet
+    s, tr, items = turn(world, tmp_path, PAUSED, bg=True)
+    with (world.sd / "metrics.jsonl").open("a") as f:
+        f.write(json.dumps({"ev": "stop", "t": s + 2500, "agent_id": "W1", "type": "x", "transcript": str(tr), "last": "x"}) + "\n")
+    got = fleet._ended_stop(world.sd, "W1", worker(world))
+    assert got is not None and got["t"] == s + 2500 and "bg" not in got
