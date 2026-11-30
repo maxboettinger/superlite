@@ -144,11 +144,13 @@ def _rid(rec, wid):  # the report id: the first comma part of the worker's task 
     return str(rec.get("task") or rec.get("last_task") or wid).split(",")[0]  # O(1)
 
 
-def _save(sd, wid, rec, project, start, sha, paths):  # write the skipped paths' start and snapshot bytes to <sd>/remote/<wid>/skipped/<rid>/, replacing an earlier set; the folder or None | O(f * b)
+def _set_dir(sd, wid, rec):  # the saved set folder of the worker's report id | O(1)
+    return Path(sd) / "remote" / wid / "skipped" / _rid(rec, wid)  # O(1)
+
+
+def _save(sd, wid, rec, project, start, sha, paths):  # write the skipped paths' start and snapshot bytes into the set folder collect cleared; the folder or None | O(f * b)
     label = str(rec.get("task") or rec.get("last_task") or wid)  # O(1)
-    rid = _rid(rec, wid)  # O(1)
-    d = Path(sd) / "remote" / wid / "skipped" / rid  # O(1)
-    shutil.rmtree(d, ignore_errors=True)  # O(f)
+    d = _set_dir(sd, wid, rec)  # O(1)
     files = {}  # O(1)
     for p in paths:  # O(f)
         mode, start_mode = remote_apply._mode(project, sha, p), remote_apply._mode(project, start, p)  # O(1)
@@ -325,6 +327,7 @@ def collect(sd, wid, report, sync=False):  # O(m + f)
     if retaken:  # O(1)
         out["collected"]["retaken"] = True  # O(1)
         out["concerns"] = [*(report.get("concerns") or []), f"remote worker {wid}'s stop hook took no snapshot (remote_apply snapshot failed or ran past 30 s); collect retook it on {label}: {snap}"]  # O(1)
+    shutil.rmtree(_set_dir(sd, wid, rec), ignore_errors=True)  # an earlier snapshot's set is stale, also when nothing is skipped now | O(f)
     if res["skipped"]:  # O(1)
         keep = [p for p in res["skipped"] if not p.startswith(".superlite/")]  # O(f)
         tail = ""  # O(1)

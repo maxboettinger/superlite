@@ -353,3 +353,18 @@ def test_grant_deleted_spaced_path_says_delete_it(env, capsys):
     out = capsys.readouterr().out
     assert "W2 T1 has a space in its path, which a --claim ruling cannot name: docs/o ld.md; claim its folder (commit_task T1 --claim <dir>/ --ruling TEXT, then sl fleet collect W2) or delete it by hand\n" in out
     assert "copy it from" not in out
+
+
+def test_recollect_with_nothing_skipped_drops_earlier_set(env):
+    collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    assert frc.saved(env.sd, "W2") == [saved_dir(env)]
+    host = env.trees / "p-1a2b3c" / "W2"
+    (host / "other.txt").unlink()  # the worker reverted its edit outside the task
+    git(host, "add", "-A"); git(host, "commit", "-q", "-m", "revert")
+    sha = git(host, "rev-parse", "HEAD")
+    git(host, "update-ref", REF, sha)
+    append_stop(env, snapshot=sha)
+    out = frc.collect(env.sd, "W2", report())
+    assert out["collected"] == {"applied": ["src/a.py"], "skipped": [], "sha": sha}
+    assert frc.saved(env.sd, "W2") == []
+    assert not saved_dir(env).exists()
