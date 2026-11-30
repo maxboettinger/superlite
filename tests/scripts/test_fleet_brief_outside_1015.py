@@ -60,7 +60,8 @@ def test_error_names_at_most_five():
     msg = fleet.outside_error("brief", "/r/b.md", ["/a", "/b", "/c", "/d", "/e", "/f", "/g"], "/r/.superlite")
     assert msg == ("error: brief /r/b.md names paths outside the project, the run folder and the plugin skills folder: "
                    "/a, /b, /c, /d, /e and 2 more; a worker cannot read them: copy each file into /r/.superlite/briefs/ "
-                   "and name the copy, or drop the path (#1015)")
+                   "and name the copy, or drop the path (#1015); a path the worker must not read or write may stay on a line that starts with "
+                   "\"Do not touch:\" or \"Off-limits:\", and fenced code blocks are not checked (#1219)")
     assert fleet.outside_error("note", "/r/n.md", ["/a"], "/r/.superlite").startswith("error: note /r/n.md names paths outside the project, the run folder and the plugin skills folder: /a; ")
 
 
