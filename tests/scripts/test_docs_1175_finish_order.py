@@ -27,3 +27,21 @@ def test_tools_finish_row_names_commit():
     for needle in ("committed <sha>", "stamp:", "--trailer", "#1175"):
         assert needle in row
     assert "commit them with the branch: they outlive" not in row
+
+
+RESTORED = (
+    "`status`, `path` reserved",
+    "never critical-path",
+    "never overridden",
+    "tie: least `context_k`",
+    "hidden checkpoints",
+    "`sl autocommit on`: real",
+    "incident (`fixing.md`)",
+    "refuse before (`orchestrator.md`)",
+    "off the default branch",
+)
+
+
+def test_skill_keeps_guidance_unrelated_to_1175():
+    missing = [p for p in RESTORED if p not in SKILL]
+    assert not missing, missing

@@ -34,4 +34,4 @@ def test_config_names_remote_write_grant():
 
 
 def test_skill_size():
-    assert len(read(f"{SDD}/SKILL.md")) <= 13300
+    assert len(read(f"{SDD}/SKILL.md")) <= 13500

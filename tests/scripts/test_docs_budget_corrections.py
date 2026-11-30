@@ -43,7 +43,7 @@ def test_skill_names_corrections_add():
 
 
 def test_skill_length_stays_near_today():
-    assert len(SKILL) <= 13300
+    assert len(SKILL) <= 13500
 
 
 def test_gates_md_row():
