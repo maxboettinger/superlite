@@ -207,7 +207,8 @@ def test_bad_trailer_exits_2_before_writing(repo, capsys):
     before = head(repo)
     code, out = run(repo, capsys, "--trailer", "bad")
     assert code == 2
-    assert out.startswith("finish: ") and "'bad'" in out
+    assert out.startswith("finish: --trailer") and "'bad'" in out
+    assert "apply:" not in out
     assert not (repo / "docs").exists()
     assert head(repo) == before
 
