@@ -2479,7 +2479,7 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
                 said.add(uv_note)  # O(1)
                 print(f"run_tests: {uv_note}", file=sys.stderr)  # O(1)
         env = {**env, **extra_env}  # O(env)
-        marker = Path(cwd) / ".superlite-setup.done" if cwd else state.default_dir() / "setup.done"  # setup runs once per run directory (per tree) | O(1)
+        marker = setup_marker(cwd)  # setup runs once per run directory (per tree) | O(1)
         if spec["setup"] and not marker.exists():  # O(1)
             (gate.run if gate else run_captured)(sub(spec["setup"]), limit=a.limit, shell=True, env=env, cwd=workdir)  # O(o)
             marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -2864,6 +2864,17 @@ def task_note(a, text):  # O(1) the one stderr line for a --task run that got no
     WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
 
 
+def project_spec(root="."):  # O(m + f) the project's resolved test config, {} when none or unreadable
+    try:  # O(1)
+        return testcmd.resolve(root, ()) or {}  # O(m + f)
+    except Exception:  # O(1)
+        return {}  # O(1)
+
+
+def setup_marker(cwd=None):  # O(1) the once-per-run-directory setup marker: the tree's own, else the state dir's
+    return Path(cwd) / ".superlite-setup.done" if cwd else state.default_dir() / "setup.done"  # O(1)
+
+
 def task_cmd_spec(a):  # O(L + m + f) the spec of the `cmd=` in --task's plan **Tests:** field, else None
     if not getattr(a, "task", None):  # O(1)
         return None  # O(1)
@@ -2881,11 +2892,7 @@ def task_cmd_spec(a):  # O(L + m + f) the spec of the `cmd=` in --task's plan **
     cmd = testcmd.task_command(nt._field(info[a.task]["body"], "Tests"))  # O(len body)
     if not cmd:  # O(1)
         return None  # O(1)
-    try:  # O(1)
-        base = testcmd.resolve(".", ())  # O(m + f)
-    except Exception:  # O(1)
-        base = None  # O(1)
-    base = base or {}  # O(1)
+    base = project_spec(".")  # O(m + f)
     return {"language": "task", "python": False, "command": cmd, "junit": "", "env": base.get("env") or {}, "setup": base.get("setup") or "",  # O(1)
             "source": "plan", "origin": f"{plan}: {a.task} **Tests:** cmd=", "isolate": bool(base.get("isolate"))}  # O(1)
 

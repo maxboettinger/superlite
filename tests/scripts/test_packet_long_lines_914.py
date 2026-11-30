@@ -35,7 +35,7 @@ def test_pair_of_different_lengths():
 
 
 def test_lone_long_line_keeps_its_head():
-    assert clip(["+" + "y" * 1000]) == ["+" + "y" * 399 + " [+601 chars; read the file for the rest]"]
+    assert clip(["+" + "y" * 3000]) == ["+" + "y" * 1999 + " [+1001 chars; read the file for the rest]"]
 
 
 def test_headers_never_clipped():
