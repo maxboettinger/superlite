@@ -172,6 +172,19 @@ def test_setup_that_leaves_a_background_process_is_not_hung(proj: Path, capsys):
             pass
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell job control")
+def test_cmd_that_leaves_a_background_process_is_not_hung(proj: Path, capsys):
+    sub_consumer(proj, f"(sleep 30 & echo $! > {shlex.quote(str(proj))}/cmdbg.pid) && {sub_cmd()}")  # stdout stays open
+    try:
+        assert contract(proj, "--seam", "T2,T3", "--timeout", "10") == 0
+        assert "tests hung" not in capsys.readouterr().out
+    finally:
+        try:
+            os.kill(int((proj / "cmdbg.pid").read_text()), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
+
+
 def test_marker_skips_setup(proj: Path, capsys):
     config(proj, setup="exit 9")
     (proj / ".superlite-setup.done").write_text("ok\n")
