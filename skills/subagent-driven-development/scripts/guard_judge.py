@@ -169,6 +169,7 @@ class _Ctx:  # O(p)
         self.projn = _clean(_winpath(project))  # O(p)
         self.projreal = os.path.realpath(self.projn)  # O(p)
         self.text = command  # O(1)
+        self.memo = {}  # whole-text searches asked per segment, answered once per call (#1234) | O(1)
         low = command.lower()  # O(n)
         self.mentions = any(x in low for x in NAMES)  # a protected name in the text | O(n)
         self.kind = "human" if mode == "human" else "code"  # O(1)
@@ -908,14 +909,15 @@ def _bare(seg):  # O(w) | per word: does an expansion sit outside double quotes 
     return [seg.bare[k] if k < len(seg.bare) else True for k in range(len(seg.words))]  # O(w)
 
 
-def _defines_function(text, segs):  # O(s * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
+def _defines_function(text, segs):  # O(s + distinct words * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
+    seen = set()  # one-word names whose `NAME() {` search came back empty | O(1)
     for seg in segs:  # O(s)
         k = _lead(seg)  # O(w)
         if not _lit(seg, k):  # O(1)
             continue  # O(1)
         if seg.words[k] == "function":  # O(1)
             return True  # O(1)
-        if len(seg.words) == k + 1 and seg.sep == ";" and re.search(r"(^|[;&|{}\s])" + re.escape(seg.words[k]) + r"\s*\(\s*\)\s*\{", text):  # O(n)
+        if len(seg.words) == k + 1 and seg.sep == ";" and seg.words[k] not in seen and not seen.add(seg.words[k]) and re.search(r"(^|[;&|{}\s])" + re.escape(seg.words[k]) + r"\s*\(\s*\)\s*\{", text):  # O(n)
             return True  # O(1)
     return False  # O(1)
 
@@ -2078,12 +2080,18 @@ def _copy_reach_ops(w, wd, c, st, base, opts, ops, tdir):  # O(w * d) | the dest
 SHELL_CHARS = re.compile(r"[$`*?\[{~\\]")  # a word that is no plain literal | O(1)
 
 
+def _memo(ctx, key, pat, text):  # O(n) once per key | does pat match text? asked per segment, searched once per call (#1234)
+    if key not in ctx.memo:  # O(1)
+        ctx.memo[key] = pat.search(text) is not None  # O(n)
+    return ctx.memo[key]  # O(1)
+
+
 def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | record the text of `cat F... > D` and `git show REV:F > D` as D's script text when every part is sure; else D stays written without text (#884)
     w = seg.words  # O(w)
-    if not w or any(seg.dyn) or any(not x for x in w) or "PATH" in c.cmdenv or SHADOWED.search(ctx.text) or st.shared.get("linked") or SHELL_CHARS.search(tgt):  # O(n)
+    if not w or any(seg.dyn) or any(not x for x in w) or "PATH" in c.cmdenv or _memo(ctx, "shadowed", SHADOWED, ctx.text) or st.shared.get("linked") or SHELL_CHARS.search(tgt):  # O(n)
         return  # O(1)
     name = w[0]  # O(1)
-    if name not in ("cat", "git") or re.search(r"(?:\b" + name + r"\s*\(\s*\)|\bfunction\s+" + name + r"\b)", ctx.text):  # a function of that name | O(n)
+    if name not in ("cat", "git") or _memo(ctx, "fn " + name, re.compile(r"(?:\b" + name + r"\s*\(\s*\)|\bfunction\s+" + name + r"\b)"), ctx.text):  # a function of that name | O(n)
         return  # O(n)
     if name == "cat":  # O(1)
         ops = w[2:] if w[1:2] == ["--"] else w[1:]  # O(w)
@@ -2591,7 +2599,7 @@ def _docs_of(seg):  # O(docs) | the heredocs and here-string texts a segment fee
     return list(seg.heredocs) + [r.target + "\n" for r in seg.redirects if r.op == "<<<"]  # O(docs)
 
 
-def _block_stdin(segs):  # O(s * w) | id(segment) -> (docs, piped) it takes from the blocks and groups of this list
+def _block_stdin(segs):  # O(s * w) | id(segment) -> [docs, piped] it takes from the blocks and groups of this list
     out, stack = {}, []  # O(1)
     for e, seg in enumerate(segs):  # O(s)
         if _opens(seg):  # O(w)
@@ -2601,14 +2609,15 @@ def _block_stdin(segs):  # O(s * w) | id(segment) -> (docs, piped) it takes from
             docs, piped = _docs_of(seg), o > 0 and segs[o - 1].sep == "|"  # O(docs)
             if piped and segs[o - 1].words[:1] == ["cat"] and all(x.startswith("-") for x in segs[o - 1].words[1:]):  # `cat <<EOF | while ...` | O(w)
                 docs = _docs_of(segs[o - 1]) + docs  # O(docs)
-            for x in segs[o:e]:  # O(s)
-                have = out.get(id(x), ([], False))  # O(1)
-                out[id(x)] = (have[0] + docs, have[1] or piped)  # O(docs)
-        elif not seg.words and seg.subshell is None and (seg.heredocs or seg.redirects):  # a closing group's redirects: `{ ...; } <<EOF` | O(1)
+            if docs or piped:  # a block that feeds nothing adds nothing | O(1)
+                for x in segs[o:e]:  # O(s)
+                    have = out.setdefault(id(x), [[], False])  # O(1)
+                    have[0].extend(docs)  # O(docs)
+                    have[1] = have[1] or piped  # O(1)
+        elif not seg.words and seg.subshell is None and (seg.heredocs or any(r.op == "<<<" for r in seg.redirects)):  # a closing group's heredoc: `{ ...; } <<EOF` | O(w)
             docs = _docs_of(seg)  # O(docs)
             for x in segs[:e]:  # O(s)
-                have = out.get(id(x), ([], False))  # O(1)
-                out[id(x)] = (have[0] + docs, have[1])  # O(docs)
+                out.setdefault(id(x), [[], False])[0].extend(docs)  # O(docs)
     return out  # O(s)
 
 
@@ -2631,10 +2640,16 @@ def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segme
         st.here = inn  # a for header's list is read from here | O(1)
         un = _unroll(segs, i, st, ctx) if id(segs[i]) not in heads and segs[i].sep != "|" else None  # O(MAX_BRACE * s)
         if un is not None:  # O(1)
+            orig = [segs[i]] + segs[i + 1:un[0]] + [segs[un[0]]]  # header, body, done before the copy | O(s)
             segs[i:un[0] + 1] = un[1]  # O(s)
             n = len(segs)  # O(1)
             heads.update(un[2])  # O(MAX_BRACE)
-            bstdin = _block_stdin(segs)  # the copies are new segments | O(s * w)
+            old = {id(x) for x in orig[1:]}  # the body segments are reused; the header and done copies are new | O(s)
+            for x in un[1]:  # O(MAX_BRACE * s)
+                if id(x) not in old and id(x) not in bstdin:  # O(1)
+                    src = orig[0] if id(x) in un[2] else orig[-1]  # O(1)
+                    if id(src) in bstdin:  # O(1)
+                        bstdin[id(x)] = bstdin[id(src)]  # O(1)
             dones.update(un[3])  # O(1)
         j = i  # O(1)
         while j < n - 1 and segs[j].sep == "|":  # a pipeline: every part runs in its own subshell | O(s)
