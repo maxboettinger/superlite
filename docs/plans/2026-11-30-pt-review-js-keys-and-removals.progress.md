@@ -1,0 +1,27 @@
+- start a73fbdaeb01d9353c13b5a998c3d6819198e7e82
+- unblocked: dispatched T1 at 13:04:15; waiting on fixes: none
+- tests fast passed=19 failed=13 skipped=0 seconds=0.8
+- tests fast passed=32 failed=0 skipped=0 seconds=0.6
+- tests fast passed=40 failed=0 skipped=0 seconds=0.3
+- commit T1 e55da9e598 contract skips removed names
+- unblocked: dispatched T2 T3 at 13:05:51; waiting on fixes: none
+- tests fast passed=34 failed=7 skipped=0 seconds=0.6
+- tests fast passed=81 failed=0 skipped=0 seconds=0.7
+- tests fast passed=55 failed=8 skipped=0 seconds=6.4
+- tests fast passed=90 failed=0 skipped=0 seconds=7.0
+- tests fast passed=240 failed=0 skipped=0 seconds=19.7
+- commit T2 54a4a1db87 js function keys and class fields
+- commit T3 e01ae4ab93 lint checks Removes entries
+- tests fast passed=70 failed=0 skipped=0 seconds=6.5
+- tests fast passed=82 failed=0 skipped=0 seconds=0.8
+- tests fast passed=63 failed=0 skipped=0 seconds=6.5
+- commit T2 348b411c03 js function keys and class fields
+- tests full passed=14876 failed=0 skipped=12 seconds=379.2
+- tests fast passed=43 failed=1 skipped=0 seconds=0.6
+- tests fast passed=42 failed=2 skipped=0 seconds=0.7
+- tests fast passed=42 failed=2 skipped=0 seconds=0.6
+- tests fast passed=57 failed=0 skipped=0 seconds=0.7
+- commit T1 19b865e577 contract skips removed names
+- Ruling: [scope] class fields declare in every JS/TS suffix, not only .js - a TS class field without a type was missed the same way - cost if wrong: a TS assignment-like line in a class body reads as declared
+- Ruling: Removes entries split on `,`/`·`, a trailing `(Tn)` names the producer; committed = ledger `- commit Tn <sha>` line; lint REMOVES is a warning - mirrors ALSO-TOUCHES - cost if wrong: a stale entry hides a real miss only after its remover commits
+- Ruling: FR1 findings F-T1-1, F-T1-2 (class-body tracker) fixed by a tier-1 fixer with regression tests - cost if wrong: none
