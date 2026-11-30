@@ -115,3 +115,27 @@ def test_link_keeping_copy_of_a_link_made_in_this_call_is_unknown(P, cmd):
 def test_copy_of_a_plain_file_with_no_link_made_passes(P):
     (Path(P) / S / "x.txt").write_text("x\n")
     assert run(f"cp -a {S}/x.txt {S}/y.txt; echo y > {S}/y.txt", P) is None
+
+
+@pytest.mark.parametrize("cmd", [
+    'cp "$f" /tmp/b378w; echo y > /tmp/b378w/x',
+    'cp -r "$d" /tmp/b378w; echo y > /tmp/b378w/x',
+    'cp -a "$d" .superlite/scratch/w; echo y > .superlite/scratch/w/n.txt',
+    "python3 -c \"import subprocess, sys; subprocess.run(['cp', sys.argv[1], '/tmp/b378w']); open('/tmp/b378w/x', 'w')\"",
+])
+def test_copy_with_an_unknown_word_and_one_other_operand_makes_no_alias(P, cmd):
+    assert run(cmd, P) is None
+
+
+def test_known_operand_beside_an_unknown_possible_link_option_stays_an_alias(P):
+    v = run(f'cp "$f" "{P}/src/a.py" {S}/; echo y > {S}/a.py', P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code", [
+    "import os, sys; os.symlink('a', sys.argv[1])",
+    "import os, sys; os.symlink(sys.argv[1], '.superlite/scratch/l')",
+])
+def test_code_link_with_an_unknown_end_names_the_unknown_word(P, code):
+    v = run(f'python3 -c "{code}"', P)
+    assert v is not None and v.word.startswith("? (from python3"), v
