@@ -1,0 +1,42 @@
+- start 95079fc3ad29a5a04c5c3d7a8cbe50a8969ac04e
+- unblocked: dispatched T1 T2 at 10:17:37; waiting on fixes: none
+- commit T1 6811dd1ca6 trees sync_back and drop_references
+- commit T2 6dc592682a trees hold a running sibling's edits
+- unblocked: dispatched T3 at 10:19:53; waiting on fixes: none
+- Ruling: T3's fixture owns Tests/AppTests/ (a folder entry): nt.owns_match does not recurse a trailing ** (T1 report) - lead's ruling - cost if wrong: a test fixture edit
+- tests fast passed=9 failed=0 skipped=0 seconds=2.3
+- tests fast passed=1 failed=11 skipped=0 seconds=1.9
+- tests fast passed=8 failed=4 skipped=0 seconds=4.4
+- tests fast passed=9 failed=3 skipped=0 seconds=4.4
+- tests fast passed=42 failed=0 skipped=0 seconds=12.9
+- commit T3 a0c986c13e run_tests record mode
+- Ruling: a record run counts a test when passed+skipped > 0 or a failure is not run_tests' synthetic `-::` exit failure, and its summary has no error (T3 report: a no-count exit 2 shows failed=1) - lead's ruling - cost if wrong: a dropped reference kept or removed once
+- tests fast passed=44 failed=0 skipped=0 seconds=14.8
+- tests full passed=14555 failed=1 skipped=12 seconds=627.4
+- tests fast passed=1 failed=1 skipped=0 seconds=1.2
+- tests fast passed=2 failed=0 skipped=0 seconds=1.0
+- Ruling: T3 also commits tests/scripts/test_run_tests_wait_trim_1085.py - final-review fix outside every Owns
+- commit T3 7190240a65 run_tests record mode
+- Ruling: docs/tools.md's --wait (#1069, #1085) row keeps its key list: tests/scripts/test_docs_tools_1087.py pins it word for word and the batch adds rows only; the #1176 row says --wait prints the record line (fixer F-T3-1 report) - lead's ruling - cost if wrong: one stale key list in a doc row
+- tests full passed=14556 failed=0 skipped=12 seconds=514.7
+- Ruling: FR1 finding 3 (sync_back baseline) routed at tier 1 as a proof test, since trees.prepare stages the overlay into the tree index; FR1 finding 2: a record run is green when it copied or removed a file, in the foreground and in --wait - lead's ruling - cost if wrong: one more fix round
+- tests fast passed=11 failed=1 skipped=0 seconds=2.5
+- tests fast passed=12 failed=0 skipped=0 seconds=2.7
+- commit T1 27c17ae092 trees sync_back and drop_references
+- tests fast passed=1 failed=2 skipped=0 seconds=1.2
+- tests fast passed=1 failed=2 skipped=0 seconds=1.6
+- tests fast passed=15 failed=0 skipped=0 seconds=5.1
+- commit T2 009815ec7e trees hold a running sibling's edits
+- tests fast passed=0 failed=1 skipped=0 seconds=0.2
+- tests fast passed=1 failed=0 skipped=0 seconds=1.6
+- tests fast passed=2477 failed=0 skipped=5 seconds=302.9
+- commit T2 ee9d79c6e8 trees hold a running sibling's edits
+- Ruling: F-T2-3's --wait fix covers POSIX only (pid_alive is False on Windows), and the shared summary path briefly holds the record summary before references are added; accepted, superlite record runs are macOS Swift trees - lead's ruling - cost if wrong: a Windows --wait exits 1 early once
+- tests full passed=14565 failed=0 skipped=12 seconds=405.6
+- tests fast passed=0 failed=1 skipped=0 seconds=0.6
+- tests fast passed=0 failed=1 skipped=0 seconds=0.5
+- tests fast passed=0 failed=1 skipped=0 seconds=0.6
+- tests fast passed=17 failed=0 skipped=0 seconds=6.8
+- commit T2 2024b8e4fe trees hold a running sibling's edits
+- Ruling: no third final-review round: FR2's only finding was fixed as written (build-error failures never count a record run), with a red-then-green regression test - lead's ruling - cost if wrong: a defect the next batch's review finds
+- tests full passed=14567 failed=0 skipped=12 seconds=380.4

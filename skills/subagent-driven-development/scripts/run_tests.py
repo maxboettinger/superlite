@@ -5,6 +5,7 @@ A `--fast` path that maps to no test filter (a Swift file in no test target unde
 
     run_tests.py [--fast PATHS... | --full | --affected [--base REV] [--files F...]] [--log PATH] [--ledger PATH]
                  [--summary PATH] [--background] [-m EXPR]
+    run_tests.py --task Tn --record [--fast PATHS | --full] [--env K=V] [--also F]   (re-record snapshot references in Tn's isolated tree and copy them back, #1176)
     run_tests.py --record --passed N [--failed N] [--skipped N] [--seconds S] [--scope WORD] --command CMD   (a result run outside run_tests; mode `recorded` with its scope, default external, never the full run; report only, closes no incidents)
     run_tests.py [--timeout S] [--summary PATH] --wait [PATH]   (without --timeout: the run's predicted remaining time + 60 s, at least 540 s, at most one harness call less 60 s, `BASH_MAX_TIMEOUT_MS` / 1000; a timeout line says how long the run is predicted to need and when the cap cut the wait)
 
@@ -17,10 +18,11 @@ A red xcodebuild run that never reached its test runner (testmanagerd) is the sa
 A red pytest id in the output is placed at its file with its message and line when the file exists, else it stays `-::<id>: <message>` (B119).
 A red Swift (xcodebuild) run reports each failure at its file and line (`failure_sites`, #499); a counted `--fast` run limited to Swift files covers them, so a later green run closes those files' located failures and an uncounted run closes none.
 When a run prints no test count and exits 0, the stop names the runner's own "no tests" line (`; runner: <line>`).
-Every run keeps its full output (pytest with `-rP`, so a passing test's prints show) in `<summary stem>.output.log` beside the summary (newest 20 kept); the summary's `output` names it, a foreground run prints `run_tests: output <path>` and `--wait` prints `output: <path>` right before its summary line (#501). `--wait`'s stdout JSON leaves out `files` and the keys its stderr lines print (`WAIT_STDERR_KEYS`: output, warning, tree, lacks, drift, result_bundles); the summary file its `summary` key names keeps them (#1085).
+Every run keeps its full output (pytest with `-rP`, so a passing test's prints show) in `<summary stem>.output.log` beside the summary (newest 20 kept); the summary's `output` names it, a foreground run prints `run_tests: output <path>` and `--wait` prints `output: <path>` right before its summary line (#501). `--wait`'s stdout JSON leaves out `files` and the keys its stderr lines print (`WAIT_STDERR_KEYS`: output, warning, tree, lacks, drift, result_bundles, references (#1176)); the summary file its `summary` key names keeps them (#1085).
+`--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
 A no-result stop keeps its command, exit and output in `.superlite/no-result-*.log` (newest 20) and its incident carries them as `target`, `command`, `exit`, `log`.
 An isolated tree run writes `tree` (relative to the run root), `lacks` (changed files of the run root the tree lacks) and `drift` (files that changed while it ran) to the summary, and a run whose command or output names an `.xcresult` result bundle writes `result_bundles` (a tree run warns about one outside its tree, except a `maxapp` command); `--wait`, `fleet wait --tests` and one stderr line `run_tests: tested <tree; lacks; drift; bundle>` (`run_tests: result bundle <path>` without a tree) repeat them (#818).
-An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line), a `--full` tree the task's own files.
+An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
 
@@ -139,6 +141,7 @@ DROPPED = ""  # the dropped-paths note of this fast run; write_summary records i
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
+RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
 
 class LimitHit(Exception):  # O(1) a test command ran past --limit and its process tree was killed
@@ -665,7 +668,7 @@ def failing_text(f):  # `<head>: <reason>` of one failure for the --wait line: t
     return f"{head[:60]}: {rest[:90]}" if rest else head[:60]  # O(1)
 
 
-WAIT_STDERR_KEYS = ("output", "warning", "tree", "lacks", "drift", "result_bundles")  # the keys --wait's stderr lines print (#1085)
+WAIT_STDERR_KEYS = ("output", "warning", "tree", "lacks", "drift", "result_bundles", "references")  # the keys --wait's stderr lines print (#1085)
 
 
 def wait_shown(data, summary):  # --wait's stdout JSON: no per-file counts, no key its stderr prints | O(keys)
@@ -769,6 +772,13 @@ def read_summary(mine):  # the summary, or None when missing or half-written | O
         return None  # O(1)
 
 
+def finished_summary(mine):  # read_summary, but None for a live run's record summary without references: record_finish adds them after sync_back (#1176) | O(summary size)
+    alive = pid_alive(mine)  # asked before the read: a run that was gone then has written its last summary | O(1)
+    data = read_summary(mine)  # O(summary size)
+    pending = alive and data is not None and data.get("mode") == "record" and "references" not in data  # O(1)
+    return None if pending else data  # O(1)
+
+
 def newest_run(mine, data):  # O(1) the summary a later run of mine's task started, else None
     task, stem = data.get("task"), run_stem(mine)  # O(1)
     if not task or not stem:  # O(1)
@@ -793,7 +803,7 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
     deadline = time.monotonic() + limit  # O(1)
     redirected = False  # O(1)
     while True:  # O(timeout / POLL_SECONDS) iterations
-        data = read_summary(mine)  # missing or half-written (non-atomic fs): not yet | O(summary size)
+        data = finished_summary(mine)  # missing, half-written (non-atomic fs) or still syncing: not yet | O(summary size)
         if data is not None:  # O(1)
             newest = None if redirected else newest_run(mine, data)  # O(1)
             if newest is None:  # O(1)
@@ -812,7 +822,7 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
                 atomic_write(a.summary, mine.read_text(encoding="utf-8"))  # O(summary size)
             break  # O(1)
         if time.monotonic() >= deadline:  # O(1)
-            data = read_summary(mine)  # a last look: the run may have finished during the final poll | O(summary size)
+            data = finished_summary(mine)  # a last look: the run may have finished during the final poll | O(summary size)
             if data is not None:  # O(1)
                 break  # O(1)
             print(f"run_tests: timed out waiting for {mine}; log {mine.with_suffix('.log')}", file=sys.stderr)  # O(1)
@@ -848,6 +858,11 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
         print(f"warning: {data['warning']}", file=sys.stderr)  # O(1)
     print(summary_line(data), file=sys.stderr)  # O(1)
     green = not data.get("failed") and bool(data.get("passed") or data.get("skipped"))  # O(1)
+    if data.get("mode") == "record":  # a reference re-record is green when it copied or removed a file (#1176) | O(1)
+        refs = data.get("references") or {"copied": [], "removed": [], "not_copied": []}  # O(1)
+        for line in record_lines(refs):  # O(1)
+            print(line, file=sys.stderr)  # O(1)
+        green = record_green(refs)  # O(1)
     return 0 if green else 1  # O(1)
 
 
@@ -983,6 +998,7 @@ def existing_verified(log):  # O(B)
 
 def write_summary(path, mode, counts, failures, seconds, error=None, files=None, started=None):  # O(k + sk) + file write
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""  # O(1)
+    mode = "record" if RECORDING else mode  # a reference re-record is no test verdict | O(1)
     data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if error else 0),  # O(1)
             "skipped": counts["skipped"], "seconds": round(seconds, 1), "mode": mode,  # O(1)
             "failures": [f"{f}::{ctx}"[:200] for f, _line, ctx in failures]  # O(k)
@@ -1040,6 +1056,8 @@ def add_incidents(log, items, task=None, extra=None, raw=None):  # O(total c) + 
     incident.KINDS (`no-result`) is set after make_entry, as the hooks write theirs. Never spawns `incident add`,
     which takes neither `task` nor `no-result` (SUPERLITE_SL swaps only the launcher). `raw`: dicts appended unchanged after the built
     entries in the same append."""
+    if RECORDING:  # a record run writes no incident | O(1)
+        return  # O(1)
     # always in process, also with SUPERLITE_SL: the spawned `incident add` takes neither task nor `no-result` | O(1)
     inc = nt.sibling("incident")  # O(1)
     entries = []  # O(1)
@@ -1123,6 +1141,8 @@ def resolve_passed(log, task, failures, files, green=False, full=False, started=
     """Close open test-failure incidents logged before this run: a --task run closes its tests that pass now (`fixed: passed on a later run`);
     a green --task run also closes that task's `-` failures (`fixed: a green <task> run`) and re-logs other tasks' open ones there, so a sibling's red stays open; a green --full run without --task closes every
     run_tests failure (`fixed: the full suite passed`). The entry is what `sl incident resolve` writes (kind of the open entry, resolution `fixed`)."""
+    if RECORDING:  # a record run closes no incident | O(1)
+        return  # O(1)
     p = Path(log)  # O(1)
     if not p.exists() or not (task and (files or covered) or green and (task or full)):  # O(1)
         return  # O(1)
@@ -1673,7 +1693,8 @@ def main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident app
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING  # O(1)
+    RECORDING = False  # O(1)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
     BUNDLES = []  # O(1)
@@ -1695,7 +1716,14 @@ def main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident app
     if a.scope is not None and not a.record:  # O(1)
         print("run_tests: --scope needs --record", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    if a.record:  # O(1)
+    if a.record and a.task:  # O(1)
+        if a.passed is not None or a.command is not None or a.scope is not None:  # O(1)
+            print("run_tests: --record with --task re-records Tn's reference files; a result run outside run_tests takes --passed and --command without --task", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        RECORDING = True  # O(1)
+        value = a.cli_env.get("SNAPSHOT_TESTING_RECORD", a.cli_env.get("TEST_RUNNER_SNAPSHOT_TESTING_RECORD", "all"))  # O(1)
+        a.cli_env["SNAPSHOT_TESTING_RECORD"] = a.cli_env["TEST_RUNNER_SNAPSHOT_TESTING_RECORD"] = value  # O(1)
+    elif a.record:  # O(1)
         return record_run(a)  # O(1)
     if a.wait_path is not None:  # O(1)
         return wait_background(a)  # O(timeout / POLL_SECONDS)
@@ -2086,7 +2114,7 @@ def run_base_tests(a, root, tree, paths):  # the project's fast test command for
 def record_run(a):  # a full result the agent ran outside run_tests: reports only, closes no incidents | O(1)
     for flag, val in (("--passed", a.passed), ("--command", a.command)):  # O(1)
         if val is None or val == "":  # O(1)
-            print(f"run_tests: --record needs {flag}", file=sys.stderr)  # O(1)
+            print(f"run_tests: --record needs {flag}, or --task Tn to re-record the task's reference files", file=sys.stderr)  # O(1)
             return 2  # O(1)
     for flag, val in (("--passed", a.passed), ("--failed", a.failed), ("--skipped", a.skipped), ("--seconds", a.seconds)):  # O(1)
         if val < 0:  # O(1)
@@ -2853,6 +2881,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     refused = free_disk(a, {k for k in (a.task, worker_tree_name(worker=a.worker)) if k})  # before any tree or build | O(T + c)
     if refused:  # O(1)
         return usage_error(a, label, refused)  # O(summary size)
+    if RECORDING and (spec["python"] or not spec.get("isolate", False)):  # O(1)
+        return usage_error(a, label, f"--record needs an isolated stack (test-cmd.json \"isolate\": true); in place run: run_tests --fast PATHS --task {a.task} --env SNAPSHOT_TESTING_RECORD=all")  # O(summary size)
     if not spec["python"]:  # O(1)
         with contextlib.ExitStack() as stack:  # the tree is busy from before prepare to the end of the run (#574) | O(1)
             tree = None  # O(1)
@@ -2869,6 +2899,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     if a.task not in info:  # O(1)
                         return usage_error(a, label, f"unknown task {a.task} in {plan}")  # O(summary size)
                 ct.add_also_owns(info, a.ledger)  # --also and --claim rulings own their files too (#239) | O(c + o)
+                add_report_owns(info, ct.committed_tasks(a.ledger), Path(".superlite"))  # an unfinished task's fleet report files count as its owns (#1179) | O(T * (r*B + o))
                 held = {}  # O(1)
                 try:  # O(1)
                     if paths:  # a --fast run tests every working-tree change except the files of unfinished siblings | O(1)
@@ -2889,6 +2920,10 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                 tree_gone = node_install_line(tree, spec)  # a tree without node_modules fails like the root | O(m + f)
                 if tree_gone:  # O(1)
                     return usage_error(a, label, tree_gone)  # O(summary size)
+                if RECORDING:  # the old references of the --fast test files go, so a dropped test's reference goes too | O(p * files)
+                    dropped = trees.drop_references(Path(tree), paths, info[a.task]["owns"]) if paths else []  # O(p * files)
+                    if dropped:  # O(1)
+                        print(f"run_tests: record: dropped {len(dropped)} old reference file(s) in {a.task}'s tree", file=sys.stderr)  # O(1)
             if tree:  # the build output lives in the tree and goes with it (#574) | O(len)
                 built = with_derived_data(spec["command"], tree)  # O(len)
                 if built != spec["command"] or (spec.get("setup") and with_derived_data(spec["setup"], tree) != spec["setup"]):  # O(len)
@@ -2930,6 +2965,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                 if drift:  # O(1)
                     more = f" (+{len(drift) - 5} more)" if len(drift) > 5 else ""  # O(1)
                     print(f"run_tests: changed in the run root while the tests ran: {', '.join(drift[:5])}{more}; the tree tested the earlier copy, rerun to test the current files", file=sys.stderr)  # O(1)
+            if RECORDING and tree:  # O(1)
+                return record_finish(a, tree, info[a.task]["owns"], rc)  # O(files)
             return rc  # O(1)
 
     with tempfile.TemporaryDirectory() as tmp:  # O(1) mkdtemp
@@ -2974,10 +3011,65 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
 
 
+def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed and dropped references back to the run root; the exit code of a record run
+    data = read_summary(Path(a.summary)) or {}  # O(summary size)
+    real = [f for f in data.get("failures") or [] if not str(f).startswith("-::") and not str(f).partition("::")[2].startswith("build error:")]  # a failure of a test, not of the run (exit code, build error, also one located in a file) | O(k)
+    counted = (data.get("passed", 0) + data.get("skipped", 0) + len(real)) > 0 and not data.get("error")  # a run that counted a test | O(k)
+    refs = trees.sync_back(Path.cwd(), Path(tree), owns, counted)  # O(files)
+    data["mode"], data["references"] = "record", refs  # O(1)
+    done = record_green(refs)  # O(1)
+    if not done:  # O(1)
+        data["error"] = f"record run recorded nothing under {a.task}'s Owns"  # O(1)
+    atomic_write(a.summary, json.dumps(data, ensure_ascii=False, indent=1) + "\n")  # O(summary size)
+    publish_summary(a)  # O(summary size)
+    for line in record_lines(refs):  # O(1)
+        print(line, file=sys.stderr)  # O(1)
+    if done:  # O(1)
+        again = f"--fast {shlex.join(a.fast)}" if a.fast else "--full"  # --fast takes at least one path | O(p)
+        print(f"next: {Path(__file__).resolve().with_name('sl')} run_tests {again} --task {a.task} to test against the new references", file=sys.stderr)  # O(p)
+    else:  # O(1)
+        print(f"run_tests: {data['error']}", file=sys.stderr)  # O(1)
+    return 0 if done else 1  # O(1)
+
+
+def record_green(refs):  # a record run is green when it copied or removed a file, whatever its error (#1176) | O(1)
+    return bool(refs.get("copied") or refs.get("removed"))  # O(1)
+
+
+def record_lines(refs):  # the stderr lines of a record result: the counts, then up to 5 entries of each non-empty list | O(1)
+    out = [f"run_tests: record: copied {len(refs['copied'])}, removed {len(refs['removed'])}, not copied {len(refs['not_copied'])}"]  # O(1)
+    for key in ("copied", "removed", "not_copied"):  # O(1)
+        if refs[key]:  # O(1)
+            more = f" (+{len(refs[key]) - 5} more)" if len(refs[key]) > 5 else ""  # O(1)
+            out.append(f"run_tests:   {key.replace('_', ' ')}: {', '.join(refs[key][:5])}{more}")  # O(1)
+    return out  # O(1)
+
+
 def unfinished_owners(path, task, info, done):  # O(T * o) the other uncommitted plan tasks owning path; [] when task owns it too (done: committed task ids)
     if nt.owns_match(path, info[task]["owns"]):  # O(o)
         return []  # O(1)
     return sorted(t for t in info if t != task and t not in done and nt.owns_match(path, info[t]["owns"]))  # O(T * o)
+
+
+def add_report_owns(info, done, sd):  # O(T * (r*B + o)) append the newest fleet report files of each unfinished task to its owns, once each (#1179)
+    for t in info:  # O(T)
+        if t in done:  # O(1)
+            continue  # O(1)
+        for f in ct.report_files(sd, t):  # O(r*B)
+            if f not in info[t]["owns"]:  # O(o)
+                info[t]["owns"] = info[t]["owns"] + [f]  # O(o)
+
+
+def named_by_started(paths, task, info, done, pulled):  # O(f * T * o) {changed path no task owns: started unfinished siblings whose plan text names it}; empty when the task's own text names it (#1179)
+    started = [t for t in sorted(info) if t != task and t not in done and t not in pulled and any(nt.owns_match(p, info[t]["owns"]) for p in paths)]  # O(T * f * o)
+    out = {}  # O(1)
+    for p in paths:  # O(f)
+        if any(nt.owns_match(p, info[t]["owns"]) for t in info) or ct.brief_names(info[task].get("body", ""), p):  # O(T * o + body)
+            continue  # O(1)
+        names = [t for t in started if ct.brief_names(info[t].get("body", ""), p)]  # O(s * body)
+        if names:  # O(1)
+            out[p] = names  # O(1)
+    return out  # O(1)
 
 
 def shared_siblings(paths, task, info, done):  # O(f * T * o) {unfinished sibling id: first shared changed path} for the siblings a changed file of task, or of an already pulled sibling, ties to; repeats until nothing changes
@@ -3007,10 +3099,11 @@ def fast_overlay(root, task, info, ledger):  # O(f * T * o) + two spawns: (paths
     paths = sorted(set(copy) | set(delete))  # O(f log f)
     pulled = shared_siblings(paths, task, info, done)  # O(f * T * o)
     say_pulled(task, pulled)  # O(s)
+    named = named_by_started(paths, task, info, done, pulled)  # O(f * T * o)
     busy = busy_held(Path(root) / ".superlite", os.environ.get("SUPERLITE_FLEET_WORKER", ""), paths)  # O(w + p * w)
     overlay, held = [], {}  # O(1)
     for p in paths:  # O(f)
-        owners = [t for t in unfinished_owners(p, task, info, done) if t not in pulled]  # O(T * o)
+        owners = sorted(set([t for t in unfinished_owners(p, task, info, done) if t not in pulled]) | set(named.get(p, [])))  # O(T * o)
         if not nt.owns_match(p, info[task]["owns"]) and not any(nt.owns_match(p, info[t]["owns"]) for t in pulled):  # the task's and a pulled sibling's own files are never held | O(o + s * o)
             owners += [f"busy {w}" for w in busy.get(p, [])]  # O(w)
         if owners:  # O(1)
@@ -3112,19 +3205,19 @@ def finish_run(a, label, counts, failures, files, seconds, returncode, covered=N
 
     summary = (f"{counts['passed']} {counts['failed']} {counts['skipped']} "  # O(1)
                f"{seconds:.1f}")  # O(1)
-    ct.append_ledger(a.ledger, f"- tests {label} passed={counts['passed']} "  # O(1)
+    ct.append_ledger(a.ledger, f"- tests {'record' if RECORDING else label} passed={counts['passed']} "  # O(1)
                      f"failed={counts['failed']} skipped={counts['skipped']} "  # O(1)
                      f"seconds={seconds:.1f}")  # O(1)
     print(summary)  # O(1)
     red = counts["failed"] or not (counts["passed"] or counts["skipped"])  # O(1)
-    if not STAMP:  # a run answered from a stamp ran nothing | O(1)
+    if not STAMP and not RECORDING:  # a run answered from a stamp ran nothing; a record run is no verdict | O(1)
         try:  # telemetry never changes the exit | O(1)
             import telemetry  # O(1)
             telemetry.emit("tests", sd=Path(a.summary).parent, mode=label, passed=counts["passed"], failed=counts["failed"],  # O(s)
                            skipped=counts["skipped"], seconds=round(seconds, 3), task=a.task)
         except BaseException:  # fail open | O(1)
             pass  # O(1)
-    if not red:  # O(1)
+    if not red and not RECORDING:  # O(1)
         stamp_unit(getattr(a, "unit_snap", None))  # O(n)
     return 1 if red else 0  # O(1)
 

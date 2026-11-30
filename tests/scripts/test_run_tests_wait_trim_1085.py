@@ -20,7 +20,7 @@ def test_wait_shown_leaves_out_the_stderr_keys():
     assert run_tests.wait_shown(data, "/r/.superlite/s.json") == {
         "passed": 3, "failed": 1, "skipped": 0, "mode": "task", "failures": ["t.py::test_x: boom"],
         "error": "", "task": "T1", "summary": "/r/.superlite/s.json"}
-    assert run_tests.WAIT_STDERR_KEYS == ("output", "warning", "tree", "lacks", "drift", "result_bundles")
+    assert run_tests.WAIT_STDERR_KEYS == ("output", "warning", "tree", "lacks", "drift", "result_bundles", "references")
     assert "output" in data and "files" in data
 
 

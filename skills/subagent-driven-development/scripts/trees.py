@@ -24,6 +24,8 @@ SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .supe
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
 deletes each listed one (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `present_simulators` keeps the entries a device still matches.
+Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree;
+`sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
 Stdlib only.
 """
 # Complexity notation: f = changed files in the main tree, o = Owns globs, T = trees
@@ -179,6 +181,74 @@ def own_changes(root, base, owns):  # O(f * o) + two spawns
             continue  # O(1)
         (copy if (Path(root) / p).is_file() else delete).append(p)  # O(1)
     return copy, delete  # O(1)
+
+
+def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/__Snapshots__/<stem>/; sorted paths | O(tests * files * o)
+    gone = []  # O(1)
+    for t in tests:  # O(tests) iterations
+        tp = Path(t)  # O(1)
+        folder = Path(tree) / tp.parent / "__Snapshots__" / tp.stem  # O(1)
+        for f in sorted(folder.rglob("*")) if folder.is_dir() else []:  # O(files) iterations
+            rel = f.relative_to(tree).as_posix()  # O(1)
+            if f.is_file() and nt.owns_match(rel, owns):  # O(o)
+                f.unlink()  # O(1)
+                gone.append(rel)  # O(1)
+    return sorted(set(gone))  # O(n log n)
+
+
+def _oid(tree, *args):  # the object id git prints for args in the tree, None when git fails | O(size) + spawn
+    r = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(size)
+    return r.stdout.strip() if r.returncode == 0 else None  # O(1)
+
+
+def _root_moved(root, tree, p):  # the root file differs from the tree index; clean filters (git-lfs) applied | O(size) + spawns
+    src = Path(root).resolve() / p  # absolute: git runs in the tree | O(1)
+    before = _oid(tree, "rev-parse", "--verify", "-q", f":{p}")  # O(1) + spawn
+    return before is None or _oid(tree, "hash-object", f"--path={p}", "--", str(src)) != before  # O(size) + spawn
+
+
+def _read(path):  # bytes of a file, None when it is no file | O(size)
+    return path.read_bytes() if path.is_file() else None  # O(size)
+
+
+def _sync_one(root, tree, p, deletions):  # -> (list name or None, message); raises OSError | O(size) + spawn
+    mine, theirs = _read(Path(tree) / p), _read(Path(root) / p)  # O(size)
+    moved = f"{p}: changed in the run root while the run ran"  # O(1)
+    if mine is not None:  # O(1)
+        if theirs == mine:  # O(size)
+            return None, ""  # O(1)
+        if theirs is not None and _root_moved(root, tree, p):  # O(size) + spawns
+            return "not_copied", moved  # O(1)
+        (Path(root) / p).parent.mkdir(parents=True, exist_ok=True)  # O(depth)
+        shutil.copy2(Path(tree) / p, Path(root) / p)  # O(size)
+        return "copied", p  # O(1)
+    if theirs is None:  # O(1)
+        return None, ""  # O(1)
+    if not deletions:  # O(1)
+        return "not_copied", f"{p}: kept, the run counted no test"  # O(1)
+    if _root_moved(root, tree, p):  # O(size) + spawns
+        return "not_copied", moved  # O(1)
+    (Path(root) / p).unlink()  # O(1)
+    return "removed", p  # O(1)
+
+
+def sync_back(root, tree, owns, deletions=True):  # copy a run's tree changes inside owns to the root | O(f * (o + size)) + spawns
+    out = {"copied": [], "removed": [], "not_copied": []}  # O(1)
+    changed = split_z(git(tree, "diff", "--name-only", "--no-renames", "-z"))  # modified or deleted | O(f)
+    changed += split_z(git(tree, "ls-files", "-o", "--exclude-standard", "-z"))  # untracked | O(f)
+    for p in sorted(set(changed)):  # O(f log f)
+        if p.split("/")[0] in (".superlite", ".build", "node_modules"):  # O(1)
+            continue  # O(1)
+        if not nt.owns_match(p, owns):  # O(o)
+            out["not_copied"].append(f"{p}: outside the task's Owns")  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            key, msg = _sync_one(root, tree, p, deletions)  # O(size) + spawn
+        except OSError as e:  # O(1)
+            key, msg = "not_copied", f"{p}: {e}"  # O(1)
+        if key:  # O(1)
+            out[key].append(msg)  # O(1)
+    return out  # O(1)
 
 
 @contextlib.contextmanager
