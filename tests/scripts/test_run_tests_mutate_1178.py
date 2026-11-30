@@ -215,3 +215,15 @@ def test_mutate_main_leaves_the_callers_state_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_STATE_DIR", str(x / ".superlite"))
     assert rt.main(["--full", "--plan", str(plan)]) == 0
     assert os.environ["SUPERLITE_STATE_DIR"] == str(x / ".superlite")
+
+
+def test_mutate_links_the_superlite_scripts_the_test_cmd_names(tmp_path):
+    x, tree, plan = repo(tmp_path, cmd="sh .superlite/run.sh")
+    (x / ".superlite/run.sh").write_text(f"echo ran > ran.txt\n{printing()}\n", encoding="utf-8")
+    cp = go(x, tree, plan, "--fast", "src/b.py")
+    assert cp.returncode == 0, cp.err
+    assert (tree / "ran.txt").read_text(encoding="utf-8").strip() == "ran"
+    assert (tree / ".superlite/run.sh").resolve() == (x / ".superlite/run.sh").resolve()
+    assert not (tree / ".superlite").is_symlink()
+    assert (tree / ".superlite/test-summary.json").is_file()
+    assert not (x / ".superlite/test-summary.json").exists()

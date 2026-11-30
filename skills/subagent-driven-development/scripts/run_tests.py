@@ -25,7 +25,7 @@ An isolated tree run writes `tree` (relative to the run root), `lacks` (changed 
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
-A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp.
+A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp.
 
 An isolated tree links `.superlite/` to the project's, so a test command finds its scripts there. Before each run, every overlaid file whose bytes changed since the tree's last run gets a fresh mtime (`.superlite/trees/<task>.digests.json`), so a build tool sees the edit (#507).
 With --task Tn whose plan **Tests:** field holds cmd=<command>, the run executes that command instead of the project's runner (a fast run; --fast paths are not passed; with no readable count its exit code is one test).
@@ -1649,6 +1649,18 @@ def enter_mutation_tree(project, tree):  # state and test command of a run in a 
     src, dst = project / testcmd.CONFIG, tree / testcmd.CONFIG  # O(1)
     if src.is_file() and not dst.exists():  # the tree's own file stays; the seed record is never copied | O(1)
         dst.write_bytes(src.read_bytes())  # O(file)
+    try:  # O(1)
+        named = re.findall(r"\.superlite/([^\s\"'\\]+)", dst.read_text(encoding="utf-8")) if dst.is_file() else []  # O(file)
+    except (OSError, UnicodeDecodeError):  # O(1)
+        named = []  # O(1)
+    for name in named:  # every .superlite/<path> the test command names: the project's script, linked | O(k)
+        parts = Path(name).parts  # O(1)
+        if not parts or ".." in parts or parts[0].startswith(("test-summary", "progress", "incidents", "ledger", "setup", "trees", "mutate")):  # state files stay the tree's own | O(1)
+            continue  # O(1)
+        link, target = sd / name, project / ".superlite" / name  # O(1)
+        if target.exists() and not (link.exists() or link.is_symlink()):  # O(1)
+            link.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+            link.symlink_to(target)  # O(1)
     os.environ["SUPERLITE_STATE_DIR"] = str(sd)  # state.default_dir(), the setup marker, telemetry and children follow | O(1)
     rel = tree.relative_to(project).as_posix()  # O(d)
     print(f"run_tests: mutation tree {rel}: runs in place, no worker tree; state in {rel}/.superlite", file=sys.stderr)  # O(1)
