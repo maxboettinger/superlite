@@ -333,6 +333,15 @@ def _rel(real, projreal):  # O(p) | project-relative (case-insensitive prefix), 
     return real[len(projreal) + 1:] if a.startswith(b.rstrip("/") + "/") else None  # O(p)
 
 
+def _holds(real, projreal):  # O(p) | is the project the folder or below it?
+    return (projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/")  # O(p)
+
+
+def _apart(real, projreal):  # O(p) | the folder lies outside the project, and its parent neither lies inside nor holds it
+    up = os.path.dirname(real)  # O(p)
+    return _rel(real, projreal) is None and _rel(up, projreal) is None and not _holds(up, projreal)  # O(p)
+
+
 def _isdir(p, base):  # O(1) | is p an existing folder from base?
     try:  # O(1)
         full = p if p.startswith("/") else (base + "/" + p if base else None)  # O(p)
@@ -705,7 +714,7 @@ def _glob_check(t, inn, st, ctx, name=None, protect_only=False):  # O(d * p) | a
             continue  # O(1)
         if k is not None:  # a part at or after the first glob that may be `..`: the path may climb out of where the glob points (#1230) | O(p)
             up = [i for i in range(k, len(parts)) if parts[i] == ".." or (parts[i].startswith(".") and _is_glob(parts[i]) and fnmatchcase("..", parts[i]))]  # O(p)
-            if up and not (up == [k] == [len(parts) - 1] and parts[k] != ".." and (base is not None or p.startswith("/")) and _rel(_real(_clean(("/".join(parts[:k]) or ".") if p.startswith("/") else base + "/" + "/".join(parts[:k]))), ctx.projreal) is None):  # a lone last dot glob below a folder outside the project stays outside | O(p)
+            if up and not (up == [k] == [len(parts) - 1] and parts[k] != ".." and (base is not None or p.startswith("/")) and _apart(_real(_clean(("/".join(parts[:k]) or ".") if p.startswith("/") else base + "/" + "/".join(parts[:k]))), ctx.projreal)):  # a lone last dot glob stays outside when its folder is outside the project and the folder's parent (`..`) is apart from it | O(p)
                 v = _unknown(ctx, t)  # O(1)
                 if v is not None and (found is None or v.kind == "protected"):  # O(1)
                     found = v  # O(1)
@@ -1547,7 +1556,7 @@ def _link_hit(src, dests, inn, st, ctx):  # O(d * p) | protected verdict when a 
     return None  # O(1)
 
 
-def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written) of each link destination whose real path lies outside the project; a `?` part below an outside prefix counts, a prefix that holds the project does not
+def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written) of each link destination whose real path lies outside the project, a folder that holds the project too; a `?` part counts below an outside prefix that does not hold the project
     out = []  # O(1)
     for t in dests:  # O(t)
         e = _expand(t, st, ctx)  # O(p + v)
@@ -1559,7 +1568,7 @@ def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written
             if (base is None and not pre.startswith("/")) or not pre:  # O(1)
                 continue  # O(1)
             real = _real(_clean(pre if pre.startswith("/") else base + "/" + pre))  # O(p) syscalls
-            if _rel(real, ctx.projreal) is None and not (ctx.projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/"):  # O(p)
+            if _rel(real, ctx.projreal) is None and not ("?" in parts and _holds(real, ctx.projreal)):  # O(p)
                 out.append((e, base, "?" in parts))  # O(1)
     return out  # O(d * t)
 
@@ -1573,17 +1582,18 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
     for e, base, holes in outs:  # O(t)
         if not rel_src:  # O(1)
             cands.append((s0, base))  # O(1)
-        elif symbolic and not holes:  # a symbolic link's relative source is read from the link's folder | O(1)
+        elif symbolic:  # a symbolic link's relative source is read from the link's folder (a `?` part there: unknown below) | O(1)
             cands.append((e.rstrip("/") + "/../" + s0 if not e.endswith("/") else e + s0, base))  # O(p)
             cands.append((e.rstrip("/") + "/" + s0, base))  # O(p)
-        elif not symbolic:  # a hard link's, from the shell's | O(1)
+        else:  # a hard link's, from the shell's | O(1)
             cands.append((s0, base))  # O(1)
     for cand, base in cands:  # O(t)
         if (base is None and not cand.startswith("/")) or "?" in cand.split("/"):  # O(p)
             return _unknown(ctx, src)  # O(1)
         for a in (_loose(cand) if (_is_glob(cand) or "{" in cand) else [cand]):  # O(MAX_BRACE * p)
             if _is_glob(a):  # the part before the first glob: in the project, refuse; holds it, unknown | O(p)
-                pre = re.split(r"[*?\[{]", a, maxsplit=1)[0].rsplit("/", 1)[0] or "/"  # O(p)
+                head = re.split(r"[*?\[{]", a, maxsplit=1)[0]  # O(p)
+                pre = (head.rsplit("/", 1)[0] or "/") if "/" in head else "."  # no `/` before the first glob: the folder it reads from | O(p)
                 lit = a  # O(1)
             else:  # O(1)
                 pre, lit = a, a  # O(1)

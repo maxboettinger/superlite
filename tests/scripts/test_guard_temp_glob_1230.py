@@ -63,3 +63,25 @@ def test_dot_glob_that_may_climb_blocks(P, T, cmd):
 ])
 def test_harmless_folder_forms_still_pass(P, T, cmd):
     assert run(cmd.format(T=T), P) is None
+
+
+@pytest.mark.parametrize("cmd", ["touch {T}/.*", "t={T}; rm -rf $t/.*"])
+def test_lone_dot_glob_whose_parent_holds_the_project_blocks(P, T, cmd):
+    assert run(cmd.format(T=T), P) is not None
+
+
+def test_link_into_a_folder_that_holds_the_project_is_refused(P):
+    v = run(f"ln -s {P}/src {Path(P).parent}", P)
+    assert v is not None and v.rel == "src", v
+
+
+def test_relative_link_source_in_a_mktemp_folder_is_unknown(P, T, monkeypatch):
+    monkeypatch.setenv("TMPDIR", T)  # a temp root that does not hold the project
+    assert run('d=$(mktemp -d); ln -s ../x "$d/l"', P) is not None
+
+
+def test_relative_hard_link_glob_from_above_the_project_blocks(tmp_path, T):
+    proj = (tmp_path / "superlite").resolve()
+    (proj / "src").mkdir(parents=True)
+    (proj / "src" / "a.py").write_text("x = 1\n")
+    assert judge(f"ln superl*/src/a.py {T}/x/h", str(tmp_path.resolve()), str(proj), "active") is not None
