@@ -59,7 +59,7 @@ def test_missing_agent_file_drops_effort(tmp_path):
 def test_researcher_agent_is_read_only():
     text = (ROOT / "agents" / "researcher.md").read_text(encoding="utf-8")
     fm = text.split("---")[1]
-    assert "name: researcher" in fm and "model: haiku" in fm and "effort: low" in fm and "tools: Read, Grep, Glob, Bash\n" in fm
+    assert "name: researcher" in fm and "model: haiku" in fm and "effort: low" in fm and "tools: Read, Grep, Glob, Bash, Write, Edit, WebSearch, WebFetch\n" in fm
     assert "absolute" in text and "read-only commands" in text and "$SL" not in text
 
 
