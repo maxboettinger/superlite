@@ -1,0 +1,26 @@
+- start 4cbbecf662dd5cb370c35a75eb4cc25470d214ec
+- unblocked: dispatched T1 at 10:43:13; waiting on fixes: T2
+- lint: T1 T2 stable; T2 waits on T1 (edge) at 10:43:24
+- tests fast passed=3 failed=11 skipped=0 seconds=0.5
+- tests fast passed=972 failed=1 skipped=0 seconds=137.6
+- tests fast passed=12 failed=2 skipped=0 seconds=1.1
+- tests fast passed=11 failed=3 skipped=0 seconds=0.4
+- tests fast passed=973 failed=0 skipped=0 seconds=140.0
+Ruling: T1's JS property declaration covers .ts/.tsx/.cts/.mts only; a .js object key stays no declaration (test_calls_are_not_declarations pins it) - the issue's case is TypeScript - a .js property Produces stays a mismatch
+- commit T1 b16d07d21e declaration search reads every task file
+- dispatched T2 at 10:50:09
+- tests fast passed=0 failed=32 skipped=0 seconds=0.3
+- tests fast passed=900 failed=1 skipped=0 seconds=11.6
+- tests fast passed=929 failed=1 skipped=0 seconds=17.8
+- tests fast passed=40 failed=0 skipped=0 seconds=0.3
+- commit T2 5103ffa36d prose and values declare no name
+- Ruling: T2 also commits tests/scripts/test_docs_b67_tools.py - docs/tools.md pt_review row now names Also-touches; the b67 docs test pins that row's wording, no task or open batch owns it
+- tests fast passed=32 failed=8 skipped=0 seconds=0.4
+- tests fast passed=938 failed=0 skipped=0 seconds=19.5
+- tests full passed=14590 failed=0 skipped=12 seconds=400.9
+- commit T2 1ed8688b7e prose and values declare no name
+- tests full passed=14598 failed=0 skipped=12 seconds=381.6
+- tests fast passed=14 failed=1 skipped=0 seconds=0.3
+- tests fast passed=1014 failed=0 skipped=0 seconds=131.9
+- commit T1 869d81bbb3 declaration search reads every task file
+- tests full passed=14599 failed=0 skipped=12 seconds=345.0

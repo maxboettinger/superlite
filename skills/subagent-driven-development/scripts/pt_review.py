@@ -19,6 +19,8 @@ also runs standalone. Stdlib only. Incidents are read straight from the JSONL fo
 
 Plan conventions read here (per task section `### Tn ...`):
   **Owns:** a.py, tests/test_a.py          **Consumes:** f(x) -> y (T1)
+      a backticked path may hold spaces (`90 - Utils/a.js`)
+  **Also-touches:** b.swift                 code files the by-declaration check searches too, listed after Owns
   **Produces:** pkg.mod.f(a: int, b=1) -> str  ·  Class.method(ref: str) -> list[str]
       a default naming a constant (`tid=TID`) must be a name in the code too (a literal or a call there is a mismatch); any other non-literal default is not compared
       a class item `pkg.errors.ParseError(Exception)` lists its bases, a dotted base (`errors.Base`) matched by its last name, checked against the class's MRO; a class without a signature of its own is checked by existence and bases only
@@ -68,7 +70,7 @@ PASS_STATUSES = {"pass", "passed", "ok"}  # O(1)
 SKIP_DIRS = {".git", ".superlite", ".venv", "venv", "node_modules", "__pycache__", "tests",  # O(1)
              "test", "build", "dist", ".pytest_cache"}  # O(1)
 TASK_RE = re.compile(r"^#{2,4}\s+([A-Z]{1,3}\d+[a-z]?)\b(.*)$")  # O(1)
-LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([A-Za-z][A-Za-z .]*?):?\*\*:?\s*(.*)$")  # O(1)
+LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([A-Za-z][A-Za-z .-]*?):?\*\*:?\s*(.*)$")  # O(1)
 EDGE_RE = re.compile(r"\b([A-Z]{1,3}\d+[a-z]?)(?:\[[^\]]*\])?\s*-->\s*(?:\|[^|]*\|\s*)?([A-Z]{1,3}\d+[a-z]?)\b")  # O(1)
 HTTP_LINE_RE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/\S*)\s*(.*)$")  # O(1)
 TEST_PATH_RE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.py$)")  # O(1)
@@ -76,20 +78,25 @@ _DECL_GENERIC = r"(class|interface|enum|fun|func|def|function|struct|record|trai
 _JS_DECL = r"(class|function|interface|type|enum|const|let|var)\s+{name}\b"  # O(1)
 _JS_METHOD = (r"^\s*(?:(?:public|private|protected|static|async|readonly|get|set|abstract|override|declare)\s+)*"  # O(1)
               r"\*?\s*#?{name}\s*[?!]?\s*(?:<(?:[^()]|\([^()]*\))*>\s*)?\((?:[^()]|\([^()]*\))*\)\s*[{:]")  # a method head: `)` then `{` or `: T`; wrapped params are joined by find_declaration | O(1)
-JS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".jsx")  # O(1)
+_JS_PROPERTY = r"^\s*(?:(?:readonly|static|public|private|protected|declare|override|abstract)\s+)*#?{name}\s*[?!]?\s*:"  # an object-literal or interface property; `case x:` is none | O(1)
+_JS_EXPORT = r"\b(?:module\.)?exports\.{name}\s*=(?!=)"  # a CommonJS export | O(1)
+TS_EXTS = (".ts", ".tsx", ".cts", ".mts")  # only these read a property as a declaration: `items: []` in a .js literal is a value | O(1)
+JS_EXTS = TS_EXTS + (".js", ".mjs", ".jsx", ".cjs")  # O(1)
 JS_GENERATOR_RE = re.compile(r"\s*(?:\*[A-Za-z_$#]|#[A-Za-z_$])")  # O(1)
 DECL_PATTERNS = {  # extension -> declaration regex with a {name} slot | O(1)
     ".swift": r"(struct|class|enum|actor|protocol|func|typealias|let|var|extension|case)\s+(?:\w+\.)*{name}\b"  # O(1)
               r"|\bcase\s+(?:\w+\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*(?:=\s*[^,]*)?,\s*)+{name}\b",  # a later name of `case a, b((Int, Int)), c = 1` | O(1)
-    **{e: _JS_DECL + "|" + _JS_METHOD for e in JS_EXTS},  # O(1)
+    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else ())) for e in JS_EXTS},  # O(1)
     ".go": r"(func(\s*\([^)]*\))?|type|var|const)\s+{name}\b",  # O(1)
     ".rs": r"(fn|struct|enum|trait|type|const|static|mod)\s+{name}\b",  # O(1)
     **{e: _DECL_GENERIC for e in (".kt", ".java", ".cs", ".rb", ".php")},  # O(1)
 }  # O(1)
 SWIFT_INIT_RE = r"(?<![\w.])init[?!]?\s*[(<]"  # `init(`, `init?(`, `init!(`, `init<T>(`; `self.init(` is a call, not a declaration | O(1)
+SWIFT_SUBSCRIPT_RE = r"(?<![\w.])subscript\s*[(<]"  # like init: no keyword before the name; `self.subscript(` is a call | O(1)
+SWIFT_BARE_RES = {"init": SWIFT_INIT_RE, "subscript": SWIFT_SUBSCRIPT_RE}  # O(1)
 NAME_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")  # leading dotted identifier | O(1)
 NAME_END_RE = re.compile(r"$|[(:<]| ->")  # what may follow an unquoted symbol name; anything else is prose | O(1)
-SIG_END_RE = re.compile(r"\s*(?:[(<]|:(?!//)(?=\s*\S)|->)")  # what follows a name in a signature: `(`, `<`, `: Type` or `->`; not a URL or a lone `label:` | O(1)
+SIG_END_RE = re.compile(r"\s*(?:\(|<(?![\s=])|:(?!//)(?=\s*\S)|->)")  # what follows a name in a signature: `(`, `<`, `: Type` or `->`; not a URL or a lone `label:` | O(1)
 DECL_END_RE = re.compile(r"\s*(?:$|[=,{])")  # what may follow a keyword-declared name: the end, `= value`, `{` | O(1)
 CALL_RE = re.compile(r"\s*\(\s*(?:[A-Za-z_]\w*\s*:\s*)*\)\s*")  # a call's tail, nothing typed: `()`, `(for:in:)` | O(1)
 LIST_GLUE_RE = re.compile(r"[,;&]|\b(?:and|or)\b")  # what joins the spans of a leading list | O(1)
@@ -121,11 +128,20 @@ class Task:  # O(1)
     fields: dict[str, list[str]] = field(default_factory=dict)  # label -> value lines | O(1)
 
     def owns(self) -> list[str]:  # O(o*m*k) total
+        return self._paths("owns")  # O(o*m*k)
+
+    def also_touches(self) -> list[str]:  # O(o*m*k + o^2) total
+        owned = set(self.owns())  # O(o*m*k)
+        return [path for path in self._paths("also-touches") if path not in owned]  # O(o)
+
+    def _paths(self, label: str) -> list[str]:  # O(o*m*k) total
         out: list[str] = []  # O(1)
-        for line in self.fields.get("owns", []):  # O(o) iterations
+        for line in self.fields.get(label, []):  # O(o) iterations
             for tok in split_top(line, ",·"):  # O(m) tokens per field line
-                tok = re.sub(r"\s*\(.*\)\s*$", "", tok.strip().strip("`").strip())  # O(m)
-                if tok and " " not in tok and ("." in tok or "/" in tok):  # O(m)
+                ticked = re.fullmatch(r"`([^`]+)`(?:\s*\(.*\))?", tok.strip())  # a wholly backticked path may hold spaces | O(m)
+                tok = ticked.group(1) if ticked else tok.strip().strip("`")  # O(m)
+                tok = re.sub(r"\s*\(.*\)\s*$", "", tok.strip())  # O(m)
+                if tok and (ticked or " " not in tok) and ("." in tok or "/" in tok):  # O(m)
                     out.extend(expand_braces(tok))  # O(k*m) brace expansion
         return out  # O(1)
 
@@ -331,7 +347,119 @@ def parse_sig(item: str) -> tuple[str, str | None, str | None] | None:  # O(m) t
     return m.group(1), args, ret  # O(m)
 
 
-def _span_names(s: str, quoted: bool) -> list[str]:  # O(m) total
+LONE_TYPE_RE = re.compile(r"[A-Za-z_]\w*(?:<[^>]*>|\[[^\]]*\]|[?!]|\.[A-Za-z_]\w*)*\s*(?:$|[-=(\{\[<|&?!,;])")  # a lone type after `name:`; a second prose word is none | O(1)
+NUMBER_RE = re.compile(r"-?\d[\w.]*")  # O(1)
+VALUE_WORDS = {"nil", "null", "true", "false", "undefined", "None"}  # O(1)
+NOT_VALUE_LEADS = {"some", "any", "inout", "borrowing", "consuming", "sending", "isolated", "each", "repeat", "nonisolated", "suspend"}  # lower-case words that open a type | O(1)
+SWIFT_KT = (".swift", ".kt")  # O(1)
+UNLABELLED_EXTS = SWIFT_KT + (".ts", ".tsx", ".java", ".cs")  # O(1)
+
+
+def _top_scan(s: str, sep: str) -> list[int]:  # indexes of `sep` outside brackets and quotes | O(m) total
+    out, depth, quote, i = [], 0, "", 0  # O(1)
+    angle = 0  # open generic `<`, counted for a `,` split only | O(1)
+    while i < len(s):  # O(m) iterations
+        c = s[i]  # O(1)
+        if quote:  # O(1)
+            if c == "\\":  # O(1)
+                i += 1  # O(1)
+            elif c == quote:  # O(1)
+                quote = ""  # O(1)
+        elif c in "\"'":  # O(1)
+            quote = c  # O(1)
+        elif c in "([{":  # O(1)
+            depth += 1  # O(1)
+        elif c in ")]}":  # O(1)
+            depth = max(0, depth - 1)  # O(1)
+        elif sep == "," and c == "<" and (s[i - 1:i].isalnum() or s[i - 1:i] == "_") and s[i + 1:i + 2] not in (" ", "="):  # `Name<` opens a generic, `a < b` does not | O(1)
+            angle += 1  # O(1)
+        elif angle and c == ">" and s[i - 1:i] not in ("-", "="):  # not the `>` of `->` or `=>` | O(1)
+            angle -= 1  # O(1)
+        elif depth == 0 and not angle and c == sep:  # O(1)
+            if sep != "=" or (s[i - 1:i] not in ("<", ">", "!", "=") and s[i + 1:i + 2] not in ("=", ">")):  # O(1)
+                out.append(i)  # O(1)
+        i += 1  # O(1)
+    return out  # O(1)
+
+
+def _close_paren(s: str, open_at: int) -> int:  # index of the `)` matching s[open_at], or -1 | O(m) total
+    depth, quote, i = 0, "", open_at  # O(1)
+    while i < len(s):  # O(m) iterations
+        c = s[i]  # O(1)
+        if quote:  # O(1)
+            if c == "\\":  # O(1)
+                i += 1  # O(1)
+            elif c == quote:  # O(1)
+                quote = ""  # O(1)
+        elif c in "\"'":  # O(1)
+            quote = c  # O(1)
+        elif c in "([{":  # O(1)
+            depth += 1  # O(1)
+        elif c in ")]}":  # O(1)
+            depth -= 1  # O(1)
+            if depth == 0:  # O(1)
+                return i if c == ")" else -1  # O(1)
+        i += 1  # O(1)
+    return -1  # O(1)
+
+
+def _is_value(t: str, exts: tuple[str, ...], labelled: bool) -> bool:  # a literal, `.member`, `<placeholder>` or (by language) a lower-case name | O(m)
+    t = t.strip()  # O(m)
+    if not t or t.startswith("..."):  # `...` elides parameters or spreads a rest one, it is no `.member` | O(m)
+        return False  # O(1)
+    if t[0] in "\"'.<" or NUMBER_RE.fullmatch(t) or t in VALUE_WORDS:  # O(m)
+        return True  # O(1)
+    m = NAME_RE.match(t)  # O(m)
+    if not m:  # O(1)
+        return False  # O(1)
+    parts = m.group(0).split(".")  # O(m)
+    if exts and all(e in SWIFT_KT for e in exts):  # O(e)
+        if len(parts) == 1:  # O(1)
+            return parts[0][0].islower() and parts[0] not in NOT_VALUE_LEADS  # O(1)
+        return parts[-1][0].islower()  # O(1)
+    if exts and all(e in UNLABELLED_EXTS for e in exts) and not labelled:  # O(e)
+        return m.end() == len(t) and parts[0][0].islower() and parts[-1][0].islower()  # O(1)
+    return False  # O(1)
+
+
+def _value_slot(slot: str, exts: tuple[str, ...], labelled: bool = False) -> bool:  # one argument slot, or a `name: tail` tail, that passes a value | O(m)
+    eq = _top_scan(slot, "=")  # O(m)
+    if eq:  # a top-level `= default` is dropped | O(1)
+        slot = slot[:eq[0]]  # O(m)
+    colons = _top_scan(slot, ":")  # O(m)
+    if colons:  # the part after the last colon is the type; an empty one is a selector label | O(1)
+        return _is_value(slot[colons[-1] + 1:], exts, True)  # O(m)
+    return _is_value(slot, exts, labelled)  # O(m)
+
+
+def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...], quoted: bool) -> bool:  # O(m) total
+    """True when the span is an expression or passes a value (call with a value argument, `name: value`): a use."""
+    if rest[sig.end() - 1:sig.end()] == ":":  # `name: tail`; unquoted, prose may follow the type, so its lead decides | O(1)
+        tail = rest[sig.end():]  # O(m)
+        return _value_slot(tail, exts, True) if quoted else _is_value(tail, exts, True)  # O(m)
+    p = name_end  # O(1)
+    while p < len(rest) and rest[p] == " ":  # O(m)
+        p += 1  # O(1)
+    if rest[p:p + 1] == "<":  # generic parameters before the call | O(1)
+        depth = 0  # O(1)
+        while p < len(rest):  # O(m)
+            depth += (rest[p] == "<") - (rest[p] == ">")  # O(1)
+            p += 1  # O(1)
+            if depth == 0:  # O(1)
+                break  # O(1)
+    if rest[p:p + 1] != "(":  # O(1)
+        return False  # O(1)
+    close = _close_paren(rest, p)  # O(m)
+    if close < 0:  # O(1)
+        return False  # O(1)
+    if rest[close + 1:close + 2] in (".", "(", "["):  # a chained call or subscript is an expression | O(1)
+        return True  # O(1)
+    args = rest[p + 1:close]  # O(m)
+    cuts = [-1] + _top_scan(args, ",") + [len(args)]  # O(m)
+    return any(_value_slot(args[a + 1:b], exts) for a, b in zip(cuts, cuts[1:]) if args[a + 1:b].strip())  # O(m)
+
+
+def _span_names(s: str, quoted: bool, exts: tuple[str, ...] = ()) -> list[str]:  # O(m) total
     """The names one backticked span (quoted) or one unquoted item declares; see symbol_names."""
     s = s.strip()  # O(m)
     kw = DECL_PREFIX_RE.match(s)  # O(m)
@@ -348,7 +476,17 @@ def _span_names(s: str, quoted: bool) -> list[str]:  # O(m) total
     else:  # unquoted: a signature or a declaration whose name looks like a symbol | O(1)
         ok = (NAME_END_RE.match(rest, m.end()) and (sig or kw)  # O(1)
               and (not kw or rest[0].isupper() or rest[m.end():m.end() + 1] in ("(", ":")))  # O(1)
+    if ok and not kw and sig:  # keyword-led spans keep their rules | O(m)
+        if _passes_value(rest, m.end(), sig, exts, quoted):  # O(m)
+            return []  # O(1)
+        if not quoted and rest[sig.end() - 1:sig.end()] == ":" and not _lone_type(rest[sig.end():]):  # a `label: prose` lead | O(m)
+            return []  # O(1)
     return [m.group(0)] if ok else []  # O(1)
+
+
+def _lone_type(tail: str) -> bool:  # O(m) total
+    t = tail.strip()  # O(m)
+    return bool(t) and (t[0] in "[(@" or LONE_TYPE_RE.match(t) is not None)  # O(m)
 
 
 def _is_use(span: str, before: str) -> bool:  # O(m) total
@@ -364,7 +502,7 @@ def _is_use(span: str, before: str) -> bool:  # O(m) total
     return bool(LIST_GLUE_RE.sub(" ", before[tail.end():] if tail else before).strip())  # O(m)
 
 
-def symbol_names(item: str) -> list[str]:  # O(m) total
+def symbol_names(item: str, exts: tuple[str, ...] = ()) -> list[str]:  # O(m) total
     """The symbol names a Produces item declares, signatures only (#78): a name counts when `(`, `<`, `: Type` or `->`
     follows it, or a declaration keyword precedes it (`struct Foo`, `func make`); a `case a, b(Int), c = 1` list
     gives every case. A bare name (`xcodebuild`, `NSHomeDirectory`, `Foo.bar`) is prose. The unquoted item's leading
@@ -372,7 +510,9 @@ def symbol_names(item: str) -> list[str]:  # O(m) total
     followed by `(` or `:`) so `class hierarchy` stays prose. A backticked call with nothing typed (`NSHomeDirectory()`,
     `urls(for:in:)`) declares only in the item's leading list of spans; after prose it is a use (#102)."""
     text = item.strip()  # O(m)
-    cands = _span_names(text, False)  # O(m)
+    if re.match(r"behaviou?r:", text, re.I):  # a behaviour item states a rule, it declares nothing | O(m)
+        return []  # O(1)
+    cands = _span_names(text, False, exts)  # O(m)
     outside = re.sub(r"`[^`]*`", " ", text)  # O(m)
     lead = NAME_RE.match(text)  # O(m)
     glued = bool(lead) and text[lead.end():lead.end() + 1] == ":" and text[lead.end() + 1:lead.end() + 2].strip() != ""  # O(m)
@@ -380,7 +520,7 @@ def symbol_names(item: str) -> list[str]:  # O(m) total
         cands = []  # O(1)
     for sp in re.finditer(r"`([^`]*)`", text):  # O(s) iterations
         if not _is_use(sp.group(1), text[:sp.start()]):  # O(m)
-            cands += _span_names(sp.group(1), True)  # O(m)
+            cands += _span_names(sp.group(1), True, exts)  # O(m)
     out: list[str] = []  # O(1)
     for name in cands:  # O(c) iterations
         if "." in name and name.rsplit(".", 1)[1].lower() in FILE_SUFFIXES:  # a file name, not a symbol | O(len(name))
@@ -388,6 +528,10 @@ def symbol_names(item: str) -> list[str]:  # O(m) total
         if name not in out:  # O(c)
             out.append(name)  # O(1)
     return out  # O(1)
+
+
+def task_exts(plan: Plan, tid: str) -> tuple[str, ...]:  # the code suffixes of a task's owned and Also-touches sources | O(o*m) total
+    return tuple(sorted({Path(f).suffix for f in code_owns(plan, tid) + also_code(plan, tid)}))  # O(o)
 
 
 def planned_items(plan: Plan, task_ids: list[str] | None = None) -> list[Planned]:  # O(n*t + P*m) total
@@ -400,7 +544,7 @@ def planned_items(plan: Plan, task_ids: list[str] | None = None) -> list[Planned
             if parsed:  # O(1)
                 out.append(Planned(tid, item, parsed[0], parsed[1], parsed[2], t.start + 1))  # O(1)
             elif by_declaration(plan, tid):  # non-Python signature: one name-only Planned per symbol | O(m)
-                out.extend(Planned(tid, item, nm, None, None, t.start + 1) for nm in symbol_names(item))  # O(m)
+                out.extend(Planned(tid, item, nm, None, None, t.start + 1) for nm in symbol_names(item, task_exts(plan, tid)))  # O(m)
     return out  # O(1)
 
 
@@ -926,8 +1070,15 @@ def test_owns(plan: Plan, tid: str) -> list[str]:  # O(o*m) total
     return [o for o in plan.tasks[tid].owns() if is_test_path(o) and (Path(o).suffix in DECL_PATTERNS or o.endswith(".py"))]  # O(o)
 
 
-def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m) total
+def also_code(plan: Plan, tid: str, *, tests: bool = False) -> list[str]:  # O(o*m*k) total
+    """Also-touches files the declaration search reads, the test files with `tests`, else the sources."""  # O(1)
+    return [o for o in plan.tasks[tid].also_touches() if is_test_path(o) == tests and Path(o).suffix in DECL_PATTERNS]  # O(o)
+
+
+def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m*k) total
     owned = code_owns(plan, tid)  # O(o*m)
+    if not owned and plan.tasks[tid].fields.get("owns"):  # Owns name no code: Also-touches code is never the Python path | O(1)
+        owned = also_code(plan, tid)  # O(o*m*k)
     return bool(owned) and not any(o.endswith(".py") for o in owned)  # O(o)
 
 
@@ -938,7 +1089,7 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
         f = root / rel  # O(1)
         if not pat or (is_test_path(rel) and not tests) or not f.is_file():  # O(d)
             continue  # O(1)
-        rx = re.compile(SWIFT_INIT_RE if name == "init" and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init has no keyword before its name | O(m)
+        rx = re.compile(SWIFT_BARE_RES[name] if name in SWIFT_BARE_RES and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init or subscript has no keyword before its name | O(m)
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()  # O(B)
         i = 0  # O(1)
         while i < len(lines):  # O(B) iterations over all lines, joined ones included
@@ -967,9 +1118,9 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
 
 
 def check_declarations(plan: Plan, root: Path, p: Planned) -> list[Mismatch]:  # O(F*B) total
-    files = code_owns(plan, p.task)  # O(o*m)
+    files = code_owns(plan, p.task) + also_code(plan, p.task)  # O(o*m*k)
     leaf = p.parts[-1]  # O(m)
-    tfiles = test_owns(plan, p.task)  # O(o*m)
+    tfiles = test_owns(plan, p.task) + also_code(plan, p.task, tests=True)  # O(o*m*k)
     hit = find_declaration(root, files, leaf) or find_declaration(root, tfiles, leaf, tests=True)  # O(F*B)
     if hit:  # O(1)
         return []  # O(1)
@@ -983,7 +1134,8 @@ def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None) -> tupl
     AMBIGUOUS_ITEMS.clear()  # O(1)
     DOCS_NOTES.clear()  # O(1)
     DOCS_NOTES.extend(tid for tid, t in plan.tasks.items() if (task_ids is None or tid in task_ids)  # O(n*o)
-                      and t.owns() and t.produces() and not code_owns(plan, tid))  # O(o*m)
+                      and t.fields.get("owns") and t.produces()  # O(p*m)
+                      and not (code_owns(plan, tid) or also_code(plan, tid)))  # O(o*m*k)
     items = [p for p in planned_items(plan, task_ids) if p.task not in DOCS_NOTES]  # O(P)
     decl = [p for p in items if by_declaration(plan, p.task)]  # O(P*o)
     if decl:  # O(1)
