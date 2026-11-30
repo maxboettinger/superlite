@@ -60,3 +60,21 @@ def test_no_passthrough_keeps_verdict_with_junit_command(tmp_path):
     cp = run(tmp_path, "--full")
     assert cp.returncode == 0, cp.both
     assert summary(tmp_path)["mode"] == "full"
+
+
+def gate_line(text):
+    import argparse
+    import run_tests
+    failures, counts = [], {"failed": 0}
+    run_tests.gate_exit_red(argparse.Namespace(passthrough=["--cov"]), 1, counts, failures, text)
+    return failures[0][2]
+
+
+def test_coverage_success_line_is_not_the_gate_line():
+    out = "Required test coverage of 90% reached. Total coverage: 95.00%\n"
+    assert gate_line(out) == "exit 1 from pytest (a pass-through gate failed)"
+
+
+def test_coverage_failure_line_is_the_gate_line():
+    out = "FAIL Required test coverage of 90% not reached. Total coverage: 50.00%\n"
+    assert gate_line(out).startswith("FAIL Required test coverage of 90% not reached")

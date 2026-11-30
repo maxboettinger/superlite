@@ -1284,7 +1284,7 @@ def is_pytest_command(command):  # O(len command) True when a word of the comman
 def gate_exit_red(a, returncode, counts, failures, text):  # O(o) pytest exit 1 over a green result with pass-through words: one red failure naming the gate line
     if returncode != 1 or not getattr(a, "passthrough", None) or counts["failed"] or failures:  # O(1)
         return  # O(1)
-    m = re.search(r"^.*(?:FAIL Required test coverage|Required test coverage).*$", strip_ansi(text), re.M)  # O(o)
+    m = re.search(r"^.*(?:FAIL Required test coverage|Required test coverage of .* not reached).*$", strip_ansi(text), re.M)  # O(o)
     failures.append(("-", 0, m.group(0).strip()[:200] if m else "exit 1 from pytest (a pass-through gate failed)"))  # O(1)
     counts["failed"] += 1  # O(1)
 
