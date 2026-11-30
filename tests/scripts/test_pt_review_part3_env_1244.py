@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shlex
 import shutil
+import signal
 import sys
 import textwrap
 from pathlib import Path
@@ -152,6 +154,22 @@ def test_setup_hang_is_a_skip_note(proj: Path, capsys):
     sub_consumer(proj, sub_cmd())
     assert contract(proj, "--seam", "T2,T3", "--timeout", "1") == 0
     assert "note: part3 skipped: T3 test-cmd.json setup hung (> 1s)" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell job control")
+def test_setup_that_leaves_a_background_process_is_not_hung(proj: Path, capsys):
+    config(proj, setup="sleep 60 & echo $! > bg.pid")  # the child keeps setup's stdout open, as a started server does
+    sub_consumer(proj, sub_cmd())
+    try:
+        assert contract(proj, "--seam", "T2,T3", "--timeout", "20") == 0
+        assert "part3 skipped" not in capsys.readouterr().out
+        assert (proj / ".superlite-setup.done").is_file()
+        os.kill(int((proj / "bg.pid").read_text()), 0)  # still running for the cmd=, as after run_tests' setup
+    finally:
+        try:
+            os.kill(int((proj / "bg.pid").read_text()), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
 
 
 def test_marker_skips_setup(proj: Path, capsys):

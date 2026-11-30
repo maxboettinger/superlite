@@ -1858,10 +1858,9 @@ def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[li
                 setup = (spec.get("setup") or "").strip()  # O(1)
                 marker = run_tests.setup_marker(None if root.resolve() == Path.cwd().resolve() else root)  # O(1)
                 if setup and not marker.exists():  # once per run directory | O(1)
-                    try:  # O(1)
-                        done = pyrun.run_tree(setup.replace("{junit}", junit), shell=True, cwd=root, env=env,  # O(X) + setup process
-                                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)  # O(1)
-                    except subprocess.TimeoutExpired:  # O(1)
+                    try:  # captured to files as run_tests does: a server the setup leaves running holds no pipe | O(1)
+                        done = run_tests.run_captured(setup.replace("{junit}", junit), limit=timeout, shell=True, cwd=root, env=env)  # O(X) + setup process
+                    except run_tests.LimitHit:  # O(1)
                         return [], [f"part3 skipped: {consumer.id} test-cmd.json setup hung (> {timeout:.0f}s)"]  # O(1)
                     if done.returncode != 0:  # O(1)
                         sout = (done.stdout or "") + (done.stderr or "")  # O(X)
