@@ -40,6 +40,8 @@ def test_pair_span_of_610_is_whole():
     assert "A" * 300 + "OLD" + "B" * 307 in a
     assert "C" * 300 + "NEW" + "D" * 307 in b
     assert "chars cut" not in a and "chars cut" not in b
+    assert a.endswith(" [line of 710 chars, changed at col 51]")
+    assert b.endswith(" [line of 710 chars, changed at col 51]")
 
 
 def test_pair_span_over_2000_keeps_first_and_last_1000():
