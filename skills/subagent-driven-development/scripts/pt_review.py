@@ -1808,29 +1808,60 @@ def check_data_contract(plan: Plan, root: Path, producer: Task, consumer: Task  
 # --------------------------------------------------------------------------- consumer tests (part 3)
 
 
-def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[list[Mismatch], list[str]]:  # O(X) + 1 pytest subprocess total
+def _part3_location(root: Path, files: list[str], out: str) -> tuple[str, int]:  # O(X*files + X*d) total
+    """The failure location in test output: an owned file, else a file of the project, else files[0]:1."""
+    top = root.resolve()  # O(d)
+    found: list[tuple[str, int]] = []  # O(1)
+    for m in re.finditer(r"^([^\s:]+\.py):(\d+): ", out, re.M):  # O(X)
+        path = m.group(1).replace("\\", "/")  # O(m)
+        if Path(path).is_absolute():  # O(1)
+            try:  # O(1)
+                path = Path(path).resolve().relative_to(top).as_posix()  # O(d) path syscalls
+            except ValueError:  # outside the project: stdlib or site-packages | O(1)
+                continue  # O(1)
+        found.append((path, int(m.group(2))))  # O(1)
+    for path, line in found:  # O(X)
+        if path in files:  # an exact owned path beats another owned path's suffix | O(files)
+            return path, line  # O(1)
+        for f in files:  # a cmd= run in a subfolder prints a suffix of the owned path | O(files)
+            if f.endswith("/" + path):  # O(m)
+                return f, line  # O(1)
+    return next(((path, line) for path, line in found if ".." not in path.split("/") and (root / path).is_file()),  # `../` may leave the project | O(X) stat calls
+                (files[0], 1))  # O(1)
+
+
+def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[list[Mismatch], list[str]]:  # O(X) + 1 test subprocess total
     files = [o for o in consumer.owns() if o.endswith(".py") and TEST_PATH_RE.search(o) and (root / o).is_file()]  # O(1)
     if not files:  # O(1)
         return [], [f"part3 skipped: {consumer.id} owns no existing Python test files"]  # O(1)
+    import testcmd  # noqa: PLC0415 | O(1)
+    own = testcmd.task_command(" ".join(consumer.fields.get("tests", [])))  # O(m)
+    if own:  # the task's own command knows its folder and environment | O(1)
+        cmd: str | list[str] = own  # O(1)
+    else:  # O(1)
+        try:  # O(1)
+            base = pyrun.pytest_cmd()  # O(1) resolves pytest interpreter (may probe)
+        except pyrun.PytestUnavailable as e:  # O(1)
+            return [], [f"part3 skipped: {e}"]  # O(1)
+        cmd = [*base, "-q", "-x", "--no-header", "-p", "no:cacheprovider", *files]  # O(1)
     try:  # O(1)
-        base = pyrun.pytest_cmd()  # O(1) resolves pytest interpreter (may probe)
-    except pyrun.PytestUnavailable as e:  # O(1)
-        return [], [f"part3 skipped: {e}"]  # O(1)
-    cmd = [*base, "-q", "-x", "--no-header", "-p", "no:cacheprovider", *files]  # O(1)
-    try:  # O(1)
-        proc = pyrun.run_tree(cmd, cwd=root, env=project_env(root, SUPERLITE_REAL="1"), capture_output=True,  # O(X) + pytest process spawn + tree kill on timeout
-                              text=True, encoding="utf-8", errors="replace", timeout=timeout)  # O(1)
+        with tempfile.TemporaryDirectory() as tmp:  # O(report files)
+            if own:  # as run_tests does: a literal {junit} would write a file of that name into the project | O(1)
+                cmd = own.replace("{junit}", str(Path(tmp) / "junit.xml"))  # O(m)
+            proc = pyrun.run_tree(cmd, shell=bool(own), cwd=root, env=project_env(root, SUPERLITE_REAL="1"),  # O(X) + test process spawn + tree kill on timeout
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)  # O(1)
     except subprocess.TimeoutExpired:  # O(1)
         return [Mismatch(3, files[0], 1, f"{consumer.id} tests hung (> {timeout:.0f}s) with SUPERLITE_REAL=1",  # O(1)
                          consumer.id)], []  # O(1)
     if proc.returncode == 0:  # O(1)
         return [], []  # O(1)
     if proc.returncode == 5:  # O(1)
-        return [], [f"part3 skipped: pytest collected no tests in {', '.join(files)}"]  # O(1)
-    out = proc.stdout + proc.stderr  # O(1)
-    loc = re.search(r"^([^\s:]+\.py):(\d+): ", out, re.M)  # O(1)
-    last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "pytest failed")  # O(1)
-    file, line = (loc.group(1).replace("\\", "/"), int(loc.group(2))) if loc else (files[0], 1)  # O(1)
+        what = (f"{consumer.id} cmd= collected no tests (exit 5)" if own  # O(1)
+                else f"pytest collected no tests in {', '.join(files)}")  # O(files)
+        return [], [f"part3 skipped: {what}"]  # O(1)
+    out = proc.stdout + proc.stderr  # O(X)
+    last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "tests failed" if own else "pytest failed")  # O(X)
+    file, line = _part3_location(root, files, out)  # O(X*files)
     return [Mismatch(3, file, line, f"{consumer.id} tests fail with the real producer "  # O(1)
                                     f"(SUPERLITE_REAL=1): {last.strip()}", consumer.id)], []  # O(1)
 
