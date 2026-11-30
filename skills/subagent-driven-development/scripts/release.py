@@ -3,7 +3,8 @@
 
 `release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--root R]`. Order: preflight, scoreboard, golden
 run, then bump, validate, commit, tag, push, GitHub release, stable. Exit codes: 0 released or dry run fine, 1 golden
-red, 2 refused, 3 a step failed after the bump, 4 scoreboard flags need --accept-flags. Stdlib only.
+red, 2 refused (also machine busy: a golden case did not start and none is red), 3 a step failed after the bump,
+4 scoreboard flags need --accept-flags. Stdlib only.
 """
 from __future__ import annotations
 
@@ -146,13 +147,21 @@ def _golden(root: Path, level: str) -> int:  # O(cases)
         _err(f"golden run failed: {e}")  # O(1)
         return 1  # O(1)
     final = {r.get("case"): r for r in rows}  # O(rows) the last attempt per case decides (a rerun may pass)
-    bad = [r for r in final.values() if not r.get("passed")]  # O(rows)
-    if bad or any(i not in final for i in want):  # O(1)
-        for r in bad:  # O(rows)
+    idle = [r for r in final.values() if not r.get("started", True)]  # O(rows) no slot: the lead never ran
+    bad = [r for r in final.values() if r.get("started", True) and not r.get("passed")]  # O(rows)
+    for r in final.values():  # O(rows)
+        if not r.get("started", True):  # O(1)
+            why = str((r.get("why") or [""])[0]).partition("\n")[0]  # O(why)
+            _err(f"golden {r.get('case')} NOT RUN: {why}".rstrip())  # O(1)
+        elif not r.get("passed"):  # O(1)
             _err(f"golden {r.get('case')} red: {'; '.join(r.get('why') or [])}")  # O(1)
+    if bad or any(i not in final for i in want):  # O(1)
         if not bad:  # O(1)
             _err("golden run returned too few rows")  # O(1)
         return 1  # O(1)
+    if idle:  # O(1)
+        _err("machine busy: retry sl release when a slot is free")  # O(1)
+        return 2  # O(1)
     return 0  # O(1)
 
 
