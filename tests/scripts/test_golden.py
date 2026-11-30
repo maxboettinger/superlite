@@ -759,3 +759,41 @@ def test_run_row_without_a_lead_record_has_no_lead_plugin(env):
 def test_unstarted_row_has_no_lead_plugin(env):
     rows = golden.run([CASE], env.repo, env.out, rerun=False, seal=Fake(start_ok=False))
     assert rows[0]["started"] is False and "lead_plugin" not in rows[0]
+
+
+def test_score_unmeasured_workers_no_total():
+    r = golden.score(CASE, facts(row=row_with(workers_total={"n": 2, "cost_usd": 0.5, "unmeasured": 1})))
+    assert r["total_usd"] is None and r["lead_usd"] == 3.0 and r["passed"] is True
+    assert golden.score(CASE, facts(row=row_with(workers_total={"n": 2})))["total_usd"] is None
+    assert golden.score(CASE, facts(row=row_with(workers_total={"n": 0, "cost_usd": 0.0})))["total_usd"] == 3.0
+
+
+def test_result_line_examples():
+    ok = {"case": "small", "passed": True, "lead_usd": 3.0, "total_usd": None, "wall_min": 30.0,
+          "hidden": {"passed": 3, "failed": 0, "errors": 0}, "why": [], "warn": []}
+    assert golden.result_line(ok) == "small: PASS lead $3.00 total unmeasured 30.0 min, hidden 3/3"
+    bad = {"case": "small", "passed": False, "lead_usd": 3.0, "total_usd": 3.5, "wall_min": 30.0,
+           "why": ["suite red"], "warn": []}
+    assert golden.result_line(bad) == "small: FAIL lead $3.00 total $3.50 30.0 min, hidden n/a; why: suite red"
+    assert golden.result_line({**bad, "warn": ["w1"]}).endswith("; why: suite red; warn: w1")
+
+
+def test_baseline_unmeasured_total(tmp_path):
+    p = tmp_path / ".superlite" / "batch-costs.jsonl"
+    p.parent.mkdir()
+    base = {"row": "batch", "lead": {"cost_usd": 2.0, "turns": 10, "wall_s": 600}}
+    rows = [{**base, "batch": "B5", "workers_total": {"n": 2, "cost_usd": 0.0}},
+            {**base, "batch": "B6", "workers_total": {"n": 2, "cost_usd": 1.0}}]
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert golden.golden_case._baseline(tmp_path, "B5") == {"lead_usd": 2.0, "total_usd": None, "lead_turns": 10,
+                                                           "wall_min": 10.0}
+    assert golden.golden_case._baseline(tmp_path, "B6")["total_usd"] == 3.0
+
+
+def test_metrics_doc_names_unmeasured_readers():
+    lines = (SCRIPTS.parent / "metrics.md").read_text(encoding="utf-8").splitlines()
+    hit = [i for i, x in enumerate(lines) if x.startswith("- Unmeasured workers (#1233):")]
+    assert len(hit) == 1
+    assert lines[hit[0] - 1].startswith("- Unmeasured: main turns")
+    for token in ("`scoreboard.workers_unmeasured`", "`workers unmeasured`", "`lead_share`", "`n_cost`", "`total_usd`"):
+        assert token in lines[hit[0]]
