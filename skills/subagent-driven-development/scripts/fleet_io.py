@@ -16,6 +16,7 @@ A batch's task message has one Verify Tn line per member, each with its own --ta
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
 `(reported: Wk <json>)` naming this call's finishers. `--timeout 0` waits without a limit (run it as a background command).
 `--wave` returns once every pending worker and `--tests PATH` run (a background `run_tests` summary) finished, or right after the first failure (a status outside DONE, DONE_WITH_CONCERNS, APPROVED, GREEN, findings, a partial APPROVED, a RED or DIED run); `--any` and `--wave` exclude each other.
+A `--tests PATH` record run (`run_tests --task Tn --record`) is GREEN when it copied or removed a file, whatever its counts or error, and prints the reference lines of `run_tests --wait`; a RED run names its snapshot images (#1197, #1203).
 
 `send`/`keys` to a stopped or dead worker exit 2 naming a fresh `sl fleet spawn`; an `agent_not_found` reply marks the worker dead; `send --brief` remembers the brief
 for the respawn. `wait` ends a busy worker whose agent herdr no longer lists (probed every 10 s) as `Wn Tn DEAD (its agent is gone; no report)`.
@@ -1287,7 +1288,7 @@ def wave_failure(r):  # a result that ends a wave: a status outside WAVE_OK, fin
 def test_result(path):  # the finished background test run PATH as a wait result (and its line), else None while it runs | O(summary size)
     import run_tests  # O(1)
     path = Path(path)  # O(1)
-    data = run_tests.read_summary(path)  # O(summary size)
+    data = run_tests.finished_summary(path)  # None also for a live record run without its references yet (#1197) | O(summary size)
     if data is None:  # O(1)
         pid = run_tests.pid_gone(path)  # O(1)
         if pid is None or path.exists():  # still running, or a summary being written | O(1)
@@ -1296,8 +1297,17 @@ def test_result(path):  # the finished background test run PATH as a wait result
         status = "DIED"  # O(1)
     else:  # O(1)
         green = not data.get("failed") and bool(data.get("passed") or data.get("skipped"))  # O(1)
+        refs = None  # O(1)
+        if data.get("mode") == "record":  # judged as run_tests --wait judges it (#1197) | O(1)
+            refs = {"copied": [], "removed": [], "not_copied": [], **(data.get("references") or {})}  # O(1)
+            green = run_tests.record_green(refs)  # O(1)
         status = "GREEN" if green else "RED"  # O(1)
         print(f"tests {path} {status} {run_tests.summary_line(data)}")  # O(1)
+        for line in run_tests.record_lines(refs) if refs else []:  # O(1)
+            print(line)  # O(1)
+        images = data.get("snapshot_artifacts")  # O(1)
+        if images and not green:  # O(1)
+            print(f"tests {path} snapshot images: {images['path']} ({images['files']} file{'' if images['files'] == 1 else 's'})")  # O(1)
     return {"id": "tests", "task": str(path), "status": status, "report": str(path), "source": "tests", "findings": 0}  # O(1)
 
 
