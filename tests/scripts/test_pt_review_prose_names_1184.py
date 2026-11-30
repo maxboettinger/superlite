@@ -116,3 +116,31 @@ def test_docs_tools_names_rules():
     row = next(l for l in (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines() if l.startswith("| `pt_review` |"))
     assert "then its Also-touches files" in row
     assert "a `behaviour:` item" in row
+
+
+@pytest.mark.parametrize("item, exts, want", [
+    ("`Board.make(...)` -> [Card]", SW, ["Board.make"]),
+    ("`init(... kinds: ...)`", SW, ["init"]),
+    ("`start(...args)`", (".ts",), ["start"]),
+])
+def test_elided_or_rest_arguments_are_no_values(item, exts, want):
+    assert names(item, exts) == want
+
+
+@pytest.mark.parametrize("item, exts, want", [
+    ("`init<each T: CardSpec>(_ cards: repeat each T)`", SW, ["init"]),
+    ("`run(_ body: nonisolated(nonsending) () async -> Void)`", SW, ["run"]),
+    ("`launch(block: suspend () -> Unit)`", (".kt",), ["launch"]),
+])
+def test_type_position_keywords_are_no_values(item, exts, want):
+    assert names(item, exts) == want
+
+
+def test_commas_inside_generics_split_no_argument():
+    assert names("`use(handler: Handler<Req, any, Res>)`", (".ts",)) == ["use"]
+    assert names("`pick(a < b, other)`", (".ts",)) == []
+
+
+def test_unquoted_label_type_is_judged_before_its_prose():
+    assert names("total: Int - running sum, see: below") == ["total"]
+    assert names("stored: pinned") == []

@@ -350,13 +350,14 @@ def parse_sig(item: str) -> tuple[str, str | None, str | None] | None:  # O(m) t
 LONE_TYPE_RE = re.compile(r"[A-Za-z_]\w*(?:<[^>]*>|\[[^\]]*\]|[?!]|\.[A-Za-z_]\w*)*\s*(?:$|[-=(\{\[<|&?!,;])")  # a lone type after `name:`; a second prose word is none | O(1)
 NUMBER_RE = re.compile(r"-?\d[\w.]*")  # O(1)
 VALUE_WORDS = {"nil", "null", "true", "false", "undefined", "None"}  # O(1)
-NOT_VALUE_LEADS = {"some", "any", "inout", "borrowing", "consuming", "sending", "isolated"}  # lower-case words that open a type | O(1)
+NOT_VALUE_LEADS = {"some", "any", "inout", "borrowing", "consuming", "sending", "isolated", "each", "repeat", "nonisolated", "suspend"}  # lower-case words that open a type | O(1)
 SWIFT_KT = (".swift", ".kt")  # O(1)
 UNLABELLED_EXTS = SWIFT_KT + (".ts", ".tsx", ".java", ".cs")  # O(1)
 
 
 def _top_scan(s: str, sep: str) -> list[int]:  # indexes of `sep` outside brackets and quotes | O(m) total
     out, depth, quote, i = [], 0, "", 0  # O(1)
+    angle = 0  # open generic `<`, counted for a `,` split only | O(1)
     while i < len(s):  # O(m) iterations
         c = s[i]  # O(1)
         if quote:  # O(1)
@@ -370,7 +371,11 @@ def _top_scan(s: str, sep: str) -> list[int]:  # indexes of `sep` outside bracke
             depth += 1  # O(1)
         elif c in ")]}":  # O(1)
             depth = max(0, depth - 1)  # O(1)
-        elif depth == 0 and c == sep:  # O(1)
+        elif sep == "," and c == "<" and (s[i - 1:i].isalnum() or s[i - 1:i] == "_") and s[i + 1:i + 2] not in (" ", "="):  # `Name<` opens a generic, `a < b` does not | O(1)
+            angle += 1  # O(1)
+        elif angle and c == ">" and s[i - 1:i] not in ("-", "="):  # not the `>` of `->` or `=>` | O(1)
+            angle -= 1  # O(1)
+        elif depth == 0 and not angle and c == sep:  # O(1)
             if sep != "=" or (s[i - 1:i] not in ("<", ">", "!", "=") and s[i + 1:i + 2] not in ("=", ">")):  # O(1)
                 out.append(i)  # O(1)
         i += 1  # O(1)
@@ -400,7 +405,7 @@ def _close_paren(s: str, open_at: int) -> int:  # index of the `)` matching s[op
 
 def _is_value(t: str, exts: tuple[str, ...], labelled: bool) -> bool:  # a literal, `.member`, `<placeholder>` or (by language) a lower-case name | O(m)
     t = t.strip()  # O(m)
-    if not t:  # O(1)
+    if not t or t.startswith("..."):  # `...` elides parameters or spreads a rest one, it is no `.member` | O(m)
         return False  # O(1)
     if t[0] in "\"'.<" or NUMBER_RE.fullmatch(t) or t in VALUE_WORDS:  # O(m)
         return True  # O(1)
@@ -427,10 +432,11 @@ def _value_slot(slot: str, exts: tuple[str, ...]) -> bool:  # one argument slot,
     return _is_value(slot, exts, False)  # O(m)
 
 
-def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...]) -> bool:  # O(m) total
+def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...], quoted: bool) -> bool:  # O(m) total
     """True when the span is an expression or passes a value (call with a value argument, `name: value`): a use."""
-    if rest[sig.end() - 1:sig.end()] == ":":  # `name: tail` | O(1)
-        return _value_slot(rest[sig.end():], exts)  # O(m)
+    if rest[sig.end() - 1:sig.end()] == ":":  # `name: tail`; unquoted, prose may follow the type, so its lead decides | O(1)
+        tail = rest[sig.end():]  # O(m)
+        return _value_slot(tail, exts) if quoted else _is_value(tail, exts, True)  # O(m)
     p = name_end  # O(1)
     while p < len(rest) and rest[p] == " ":  # O(m)
         p += 1  # O(1)
@@ -471,7 +477,7 @@ def _span_names(s: str, quoted: bool, exts: tuple[str, ...] = ()) -> list[str]: 
         ok = (NAME_END_RE.match(rest, m.end()) and (sig or kw)  # O(1)
               and (not kw or rest[0].isupper() or rest[m.end():m.end() + 1] in ("(", ":")))  # O(1)
     if ok and not kw and sig:  # keyword-led spans keep their rules | O(m)
-        if _passes_value(rest, m.end(), sig, exts):  # O(m)
+        if _passes_value(rest, m.end(), sig, exts, quoted):  # O(m)
             return []  # O(1)
         if not quoted and rest[sig.end() - 1:sig.end()] == ":" and not _lone_type(rest[sig.end():]):  # a `label: prose` lead | O(m)
             return []  # O(1)
