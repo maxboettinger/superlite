@@ -1,0 +1,253 @@
+"""#1221: an inherited SUPERLITE_STATE_DIR is ignored, with one stderr line, when the cwd's checkout belongs to another
+project: not at or below the state folder's git project and not a linked worktree of it (same git common dir). A cwd or
+a state folder outside git keeps it, and a binding into the ignored folder's project is skipped too."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_session_state import A, repo, state  # noqa: F401  (repo is a fixture)
+
+SCRIPTS = Path(state.__file__).resolve().parent
+
+
+def checkout(path):
+    """A main checkout: a `.git` folder, as `git init` makes it."""
+    (path / ".git").mkdir(parents=True)
+    return path
+
+
+def linked(path, common):
+    """A linked worktree of the checkout whose git folder is `common`, as `git worktree add` writes its `.git` file."""
+    path.mkdir(parents=True, exist_ok=True)
+    (path / ".git").write_text(f"gitdir: {common}/worktrees/{path.name}\n")
+    return path
+
+
+def run_of(project):
+    sd = project / ".superlite"
+    sd.mkdir(parents=True, exist_ok=True)
+    (sd / "stable.json").write_text("{}\n")
+    return sd
+
+
+def said(sd, proj, top):
+    return (f"superlite: SUPERLITE_STATE_DIR {sd} belongs to {proj}; the cwd is in another project ({top}), "
+            f"so it is ignored. Pass --plan {sd} to use it (#1221)")
+
+
+def outside_git(tmp_path):
+    if state.git_root(tmp_path) is not None:
+        pytest.skip("tmp_path lies inside a git checkout")
+
+
+def env_for(sd, cwd):
+    env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
+    env.update(SUPERLITE_STATE_DIR=str(sd), PWD=str(cwd), PYTHONIOENCODING="utf-8")
+    return env
+
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+
+
+@pytest.fixture
+def at(monkeypatch):
+    monkeypatch.setattr(state, "_ENV_SAID", set())
+
+    def go(cwd, env_sd=None, sid=None):
+        monkeypatch.chdir(cwd)
+        monkeypatch.setenv("PWD", str(cwd))
+        for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+            monkeypatch.delenv(var, raising=False)
+        if sid:
+            monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
+        if env_sd is None:
+            monkeypatch.delenv("SUPERLITE_STATE_DIR", raising=False)
+        else:
+            monkeypatch.setenv("SUPERLITE_STATE_DIR", str(env_sd))
+    return go
+
+
+def test_foreign_project_ignores_the_env_once(tmp_path, at, capsys):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    other = checkout(tmp_path / "other")
+    (other / "src").mkdir()
+    at(other / "src", env_sd=sd)
+    assert state.state_env() == ""
+    assert state.foreign_project(sd) == other
+    here = other / "src" / ".superlite"
+    assert state._abs(state.resolve()) == here
+    assert state._abs(state.default_dir()) == here
+    assert state._abs(state.ledger_path()) == here / "progress.md"
+    assert state._abs(state.incident_log()) == here / "incidents.jsonl"
+    assert capsys.readouterr().err.splitlines() == [said(sd, run, other)]
+
+
+def _same(tmp_path):
+    run = checkout(tmp_path / "run")
+    (run / "src").mkdir()
+    return run / "src", run_of(run)
+
+
+def _linked_outside(tmp_path):
+    run = checkout(tmp_path / "run")
+    return linked(tmp_path / "wt", run / ".git"), run_of(run)
+
+
+def _external_repo_tree(tmp_path):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    ext = checkout(tmp_path / "ext")
+    return linked(sd / "repos" / "T1", ext / ".git"), sd
+
+
+def _submodule(tmp_path):
+    run = checkout(tmp_path / "run")
+    sub = run / "sub"
+    sub.mkdir()
+    (sub / ".git").write_text("gitdir: ../.git/modules/sub\n")
+    return sub, run_of(run)
+
+
+def _remote_tree(tmp_path):
+    tree = checkout(tmp_path / "tree")
+    return tree, tree / ".superlite"
+
+
+def _cwd_outside_git(tmp_path):
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    (tmp_path / "plain").mkdir()
+    return tmp_path / "plain", run_of(run)
+
+
+def _state_outside_git(tmp_path):
+    outside_git(tmp_path)
+    return checkout(tmp_path / "other"), tmp_path / "plain" / ".superlite"
+
+
+@pytest.mark.parametrize("layout", [_same, _linked_outside, _external_repo_tree, _submodule, _remote_tree,
+                                    _cwd_outside_git, _state_outside_git])
+def test_the_env_is_kept(tmp_path, at, capsys, layout):
+    cwd, sd = layout(tmp_path)
+    at(cwd, env_sd=sd)
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert state.resolve() == sd
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("text,want", [
+    ("gitdir: {c}/worktrees/wt", "{c}"),
+    ("gitdir: {c}/modules/sub", "{c}/modules/sub"),
+    ("garbage", None),
+])
+def test_common_dir_reads_the_git_file(tmp_path, text, want):
+    c = tmp_path / "main" / ".git"
+    c.mkdir(parents=True)
+    w = tmp_path / "w"
+    w.mkdir()
+    (w / ".git").write_text(text.format(c=c) + "\n")
+    assert state.common_dir(w) == (None if want is None else Path(want.format(c=c)).resolve())
+    assert state.common_dir(tmp_path / "main") == c.resolve()
+    assert state.common_dir(tmp_path) is None
+
+
+def test_real_git_worktree_keeps_and_another_repo_ignores(tmp_path, at, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    git("init", "-q", cwd=run)
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base", cwd=run)
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "wt"), cwd=run)
+    sd = run_of(run)
+    at(tmp_path / "wt", env_sd=sd)
+    assert state.common_dir(tmp_path / "wt") == state.common_dir(run) == (run / ".git").resolve()
+    assert state.resolve() == sd
+    other = tmp_path / "other"
+    other.mkdir()
+    git("init", "-q", cwd=other)
+    at(other, env_sd=sd)
+    assert state._abs(state.resolve()) == other / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, run, other)]
+
+
+def test_a_binding_into_the_ignored_run_is_skipped(tmp_path, at):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    other = checkout(tmp_path / "other")
+    at(run, sid=A)
+    assert state.bind(sd, A) == A
+    at(other, env_sd=sd, sid=A)
+    assert state._abs(state.resolve()) == other / ".superlite"
+    at(other, sid=A)
+    assert state.resolve() == sd  # without the variable the binding still leads to the run, as before #1221
+
+
+def test_for_plan_and_default_dir_treat_an_ignored_env_as_unset(tmp_path, repo, at):
+    main, wa, _ = repo
+    msd = run_of(main)
+    at(main, sid=A)
+    assert state.bind(msd, A) == A
+    ysd = run_of(checkout(tmp_path / "y"))
+    at(wa, env_sd=ysd, sid=A)
+    assert state.state_env() == ""
+    assert state._abs(state.default_dir()) == wa / ".superlite"
+    plan = wa / "docs" / "superpowers" / "plans" / "p.md"
+    plan.write_text("# p\n")
+    assert state.for_plan(plan) == wa / ".superlite"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot delete the working folder")
+def test_a_deleted_cwd_keeps_the_env(tmp_path, at, capsys):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    at(gone, env_sd=sd)
+    gone.rmdir()  # as a worker whose own task or mutate tree was removed
+    assert state.foreign_project(sd) is None
+    assert state.resolve() == sd
+    assert state.for_plan(run / "p.md") == sd
+    assert state.default_dir() == sd
+    assert capsys.readouterr().err == ""
+
+
+def test_where_names_the_ignored_env(tmp_path):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    other = checkout(tmp_path / "other")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "state.py"), "where"], cwd=other, env=env_for(sd, other),
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"{other / '.superlite'} (current directory; SUPERLITE_STATE_DIR ignored: cwd is in another project {other})\n"
+    assert r.stderr.splitlines() == [said(sd, run, other)]
+
+
+def test_incident_add_from_a_foreign_project_stays_out_of_the_run(tmp_path):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    other = checkout(tmp_path / "other")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "incident.py"), "add", "--agent", "t", "--file", "a.py",
+                        "--line", "1", "--context", "live check"], cwd=other, env=env_for(sd, other),
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert not (sd / "incidents.jsonl").exists()
+    assert (other / ".superlite" / "incidents.jsonl").is_file()
+
+
+def test_orchestrator_refusal_names_the_binding_when_the_env_is_ignored(tmp_path, repo):
+    from test_session_state import ORCH, sl
+    main, wa, wb = (p.resolve() for p in repo)
+    assert sl(main, A, "set", "ai", "--plan", wb / "docs" / "superpowers" / "plans" / "p.md").returncode == 0
+    (wb / ".superlite" / "stable.json").write_text("{}\n")
+    ysd = run_of(checkout(tmp_path / "y"))
+    env = dict(env_for(ysd, wa), CLAUDE_CODE_SESSION_ID=A)
+    r = subprocess.run([sys.executable, str(ORCH), "end"], cwd=wa, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2, r.stdout
+    assert f"found is {wb / '.superlite'} (session binding)" in r.stderr, r.stderr
