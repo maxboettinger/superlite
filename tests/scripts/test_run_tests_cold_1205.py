@@ -105,6 +105,7 @@ def test_non_isolated_stack_is_priced_warm(tmp_path):
 def test_project_checkout_run_is_never_cold(tmp_path):
     x, tree, plan = repo(tmp_path)
     with_config(x, run_min=5)
+    (x / ".superlite/trees/worker-W3").mkdir(parents=True)  # the fleet worker's tree is not fresh (#1215)
     cp, meta = bg(x, x, plan)
     assert meta["predicted"] == pytest.approx(300)
     assert "fresh mutation tree" not in cp.err

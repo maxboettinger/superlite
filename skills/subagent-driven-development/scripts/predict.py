@@ -74,7 +74,7 @@ def _factor(v):  # a cold factor counts when it is a number (no bool) of at leas
 
 
 def cold_factor(config: dict | None = None, coef: dict | None = None) -> float:  # O(S) when coef is read
-    """The factor on a warm run's predicted length for the first run in a fresh mutation tree on a compiled stack (#1205): no compiled output survives a copy into a new path, so that run builds from scratch. test-cmd.json's cold_factor wins, then the predictor file's tests.cold_factor, then the default."""
+    """The factor on a warm run's predicted length for the first run in a fresh mutation, task or worker tree on a compiled stack (#1205, #1215): no compiled output survives a copy into a new path, so that run builds from scratch. test-cmd.json's cold_factor wins, then the predictor file's tests.cold_factor, then the default."""
     got = _factor((config or {}).get("cold_factor")) if isinstance(config, dict) else None  # O(1)
     if got is not None:  # O(1)
         return got  # O(1)
