@@ -5,7 +5,7 @@
     fleet_io.py send WID --brief FILE [--label L] [--full] [--plan P]
     fleet_io.py send WID --text TEXT [--plan P]    (task ids, --brief and --text are exclusive: two of them exit 2)
     fleet_io.py keys WID KEY [KEY ...]
-    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [WID ...]
+    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [--plan P ...] [WID ...]
     fleet_io.py stopped WID --sd DIR [--t MS] [--bg]  (the worker stop hook: relabel the pane)
 
 A batch's task message has one Verify Tn line per member, each with its own --task, and a Batch line: one run per task (#556).
@@ -15,6 +15,7 @@ A batch's task message has one Verify Tn line per member, each with its own --ta
 `wait` honours `--timeout` as ms, a bare number under 1000 read as seconds (`540s`, `9m`, `1500ms` work); it returns each
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
 `(reported: Wk <json>)` naming this call's finishers. `--timeout 0` waits without a limit (run it as a background command).
+Several --plan runs (#1251): one call waits on each run's busy workers; each line a run prints starts "<run folder>: ", BUSY and TIMEOUT name <run folder>:Wn; worker ids need one --plan.
 After a TIMEOUT line, one `lead Wn <worktree>: ...` line (status.lead_progress) per lead still pending (#1220).
 `--wave` returns once every pending worker and `--tests PATH` run (a background `run_tests` summary) finished, or right after the first failure (a status outside DONE, DONE_WITH_CONCERNS, APPROVED, GREEN, findings, a partial APPROVED, a RED or DIED run); `--any` and `--wave` exclude each other.
 A `--tests PATH` record run (`run_tests --task Tn --record`) is GREEN when it copied or removed a file, whatever its counts or error, and prints the reference lines of `run_tests --wait`; a RED run names its snapshot images (#1197, #1203).
@@ -1278,7 +1279,7 @@ def _probe_dead(sd, wid, w, now, probed):  # True when herdr says an unlisted lo
 
 
 def _reported(results):  # the suffix naming the finishers of this call | O(r)
-    return " (reported: " + ", ".join(f"{r['id']} {r['report']}" for r in results) + ")" if results else ""  # O(r)
+    return " (reported: " + ", ".join((f"{r['run']}:" if "run" in r else "") + f"{r['id']} {r['report']}" for r in results) + ")" if results else ""  # O(r)
 
 
 WAVE_OK = ("DONE", "DONE_WITH_CONCERNS", "APPROVED", "GREEN")  # statuses that let a wave go on | O(1)
@@ -1346,26 +1347,21 @@ def _lead_lines(sd, pending):  # print each pending lead's progress line after a
             print(line)  # O(1)
 
 
-def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(timeout/poll * (w + m))
-    sd = Path(sd)  # O(1)
-    clock = clock or now_ms  # O(1)
-    workers = fs.load(sd)["workers"]  # O(w)
-    pending = list(ids) if ids else [k for k, v in workers.items() if v.get("state") == "busy" and of_run(sd, v)]  # O(w)
-    changed = {}  # wid -> ms the state first read done or idle | O(1)
-    seen = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
-    results = []  # O(1)
-    kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
-    skipped, held = {}, {}  # wid -> t of a stop record that ended an earlier turn; wid -> (t, ms first seen) of one that ended a notification turn | O(1)
-    probed = {}  # wid -> ms its agent was last probed for existence | O(1)
-    idle_bg = set()  # workers whose IDLE-BG line this call printed | O(1)
-    tp = [Path(t).absolute() for t in tests or []]  # test summaries still awaited | O(t)
-    start = clock()  # O(1)
-    while pending or tp:  # O(timeout/poll) iterations
-        listed = True  # O(1)
-        try:  # O(1)
-            states = hc.agent_states()  # O(w)
-        except hc.HerdrError:  # O(1)
-            states, listed = {}, False  # O(1)
+class _Run:  # one run folder of a wait: its pending workers and their per-worker state | O(w * (w + m)) per step
+    def __init__(self, sd, ids):  # O(w)
+        sd = self.sd = Path(sd)  # O(1)
+        workers = fs.load(sd)["workers"]  # O(w)
+        self.pending = list(ids) if ids else [k for k, v in workers.items() if v.get("state") == "busy" and of_run(sd, v)]  # O(w)
+        self.changed = {}  # wid -> ms the state first read done or idle | O(1)
+        self.seen = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
+        self.kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
+        self.skipped, self.held = {}, {}  # wid -> t of a stop record that ended an earlier turn; wid -> (t, ms first seen) of one that ended a notification turn | O(1)
+        self.probed = {}  # wid -> ms its agent was last probed for existence | O(1)
+        self.idle_bg = set()  # workers whose IDLE-BG line this call printed | O(1)
+
+    def step(self, states, listed, clock, results):  # one poll of this run's pending workers; finished ones go to RESULTS | O(w * (w + m))
+        sd, pending, changed, seen, kinds = self.sd, self.pending, self.changed, self.seen, self.kinds  # O(1)
+        skipped, held, probed, idle_bg = self.skipped, self.held, self.probed, self.idle_bg  # O(1)
         if any(fs.load(sd)["workers"].get(x, {}).get("machine") for x in pending):  # remote workers are listed by their own machine; None: unreachable, never dead | O(w)
             states = {**states, **_remote().states(sd)}  # O(w)
         now = clock()  # O(1)
@@ -1497,23 +1493,71 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
                 if listed and rec is None and st is None and _probe_dead(sd, wid, w, now, probed):  # listed workers exist; probe an unlisted one every PROBE_MS | O(1)
                     results.append(_dead(sd, wid, w))  # O(w)
                     pending.remove(wid)  # O(w)
+
+
+@contextlib.contextmanager  # O(1)
+def _prefixed(run):  # RUN not None: each line printed inside starts "<RUN>: ", also when the block raises | O(len)
+    if run is None:  # O(1)
+        yield  # O(1)
+        return  # O(1)
+    buf = _io.StringIO()  # O(1)
+    try:  # O(1)
+        with contextlib.redirect_stdout(buf):  # O(1)
+            yield  # O(1)
+    finally:  # O(1)
+        for line in buf.getvalue().splitlines():  # O(len)
+            print(f"{run}: {line}")  # O(1)
+
+
+def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(timeout/poll * r * (w + m))
+    distinct = {}  # resolved run folder -> the path as given | O(1)
+    for sd in sds:  # O(r)
+        distinct.setdefault(Path(sd).resolve(), Path(sd))  # O(1)
+    many = len(distinct) > 1  # one run: no prefix, no `run` key | O(1)
+    if many and ids is not None:  # O(1)
+        raise ValueError("worker ids need one run: ids repeat across runs")  # O(1)
+    clock = clock or now_ms  # O(1)
+    runs = [_Run(sd, ids) for sd in (distinct if many else distinct.values())]  # O(r * w)
+    results = []  # O(1)
+    tp = [Path(t).absolute() for t in tests or []]  # test summaries still awaited | O(t)
+    start = clock()  # O(1)
+    while any(r.pending for r in runs) or tp:  # O(timeout/poll) iterations
+        listed = True  # O(1)
+        try:  # O(1)
+            states = hc.agent_states()  # one call per poll for all runs | O(w)
+        except hc.HerdrError:  # O(1)
+            states, listed = {}, False  # O(1)
+        for run in runs:  # O(r) iterations
+            before = len(results)  # O(1)
+            with _prefixed(run.sd if many else None):  # O(len)
+                run.step(states, listed, clock, results)  # O(w * (w + m))
+            if many:  # O(1)
+                for r in results[before:]:  # O(r)
+                    r["run"] = str(run.sd)  # O(1)
         for tpath in list(tp):  # O(t) iterations
             r = test_result(tpath)  # O(summary size)
             if r is not None:  # O(1)
                 results.append(r)  # O(1)
                 tp.remove(tpath)  # O(t)
-        rest = " ".join(pending + [f"tests:{t}" for t in tp])  # O(w + t)
-        if not pending and not tp:  # O(1)
+        busy = [f"{run.sd}:{wid}" if many else wid for run in runs for wid in run.pending]  # O(w)
+        if not busy and not tp:  # O(1)
             break  # O(1)
+        rest = " ".join(busy + [f"tests:{t}" for t in tp])  # O(w + t)
         if (any_ and results) or (wave and any(wave_failure(r) for r in results)):  # the first finisher (any_) or failure (wave) ends the round; the rest stay busy | O(r)
             print("BUSY " + rest + _reported(results))  # O(w)
             break  # O(1)
         if timeout_ms and clock() - start >= timeout_ms:  # a 0 timeout waits without a limit | O(1)
             print("TIMEOUT " + rest + _reported(results))  # O(w)
-            _lead_lines(sd, pending)  # O(w)
+            for run in runs:  # O(r) iterations
+                with _prefixed(run.sd if many else None):  # O(len)
+                    _lead_lines(run.sd, run.pending)  # O(w)
             break  # O(1)
         sleep(poll_s)  # O(poll_s)
     return results  # O(1)
+
+
+def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(wait_runs)
+    return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests)  # O(wait_runs)
 
 
 def main(argv=None):  # O(wait)
@@ -1541,7 +1585,7 @@ def main(argv=None):  # O(wait)
     wp = sub.add_parser("wait")  # O(1)
     wp.add_argument("--timeout", default="540000")  # O(1)
     wp.add_argument("--poll", type=float, default=2.0)  # O(1)
-    wp.add_argument("--plan")  # O(1)
+    wp.add_argument("--plan", action="append")  # repeatable: one run each (#1251) | O(1)
     wp.add_argument("--any", action="store_true")  # O(1)
     wp.add_argument("--wave", action="store_true")  # O(1)
     wp.add_argument("--tests", action="append")  # O(1)
@@ -1566,7 +1610,15 @@ def main(argv=None):  # O(wait)
             print(f"note: --timeout {a.timeout} read as {a.timeout} s (--timeout is in ms)", file=sys.stderr)  # O(1)
         if t_ms == 0:  # O(1)
             print("note: --timeout 0 waits without a limit; run it as a background command (a foreground Bash call ends at 600000 ms)", file=sys.stderr)  # O(1)
-    sd = state.resolve(a.plan) if getattr(a, "plan", None) else state.resolve()  # O(d)
+    if a.cmd == "wait":  # O(p * d)
+        sds = [state.resolve(p) for p in a.plan or [] if p] or [state.resolve()]  # O(p * d)
+        many = len({Path(x).resolve() for x in sds}) > 1  # O(p)
+        if many and a.ids:  # O(1)
+            print("error: worker ids need one --plan: ids repeat across runs (#1251)", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        sd = sds[0]  # O(1)
+    else:  # O(1)
+        sd = state.resolve(a.plan) if getattr(a, "plan", None) else state.resolve()  # O(d)
     try:  # O(1)
         if a.cmd == "send" and sum([bool(a.tasks), a.text is not None, a.brief is not None]) > 1:  # before any herdr call or file check | O(1)
             print("error: send takes task ids, --text or --brief, not two of them", file=sys.stderr)  # O(1)
@@ -1582,7 +1634,8 @@ def main(argv=None):  # O(wait)
                 hc.send_keys(fs.worker_name(sd, a.wid), a.keys)  # O(w + len keys)
             print(f"{a.wid} keys sent")  # O(1)
         elif a.cmd == "wait":  # O(1)
-            wait(sd, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests)  # O(wait)
+            run, where = (wait_runs, sds) if many else (wait, sd)  # O(1)
+            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests)  # O(wait)
         elif a.text is not None:  # O(1)
             send_text(sd, a.wid, a.text)  # O(w + len text)
         elif a.brief:  # O(1)
