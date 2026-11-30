@@ -12,6 +12,7 @@ def test_skill_final_review_2_needs_committed_tree():
     step2 = next(line for line in FINAL.splitlines() if line.startswith("2. "))
     assert "clean committed tree" in step2
     assert "autocommit apply" in step2 and "autocommit off" in step2
+    assert "a run that ships" in step2
 
 
 def test_skill_freeze_states_order():
