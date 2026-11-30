@@ -199,3 +199,91 @@ def test_link_attribute_read_is_no_link(code):
 ])
 def test_aliased_link_function_stays_unknown(code):
     assert made(["python3", "-c", code]) == [("?", "?", True)]
+
+
+# ---- F-T2-1: a multi-line parenthesised import list
+
+@pytest.mark.parametrize("code", [
+    "from os import (\n    symlink as s,\n)\ns('a.sh', 'b')",
+    "from os import (path,\n    link as l)\nl('a.sh', 'b')",
+    "from os import (\n    symlink,\n)\nf = symlink\nf('a.sh', 'b')",
+])
+def test_parenthesised_import_of_a_link_function_is_unknown(code):
+    assert UNKNOWN in py(code)
+    assert guard_tools.makes_link() is True
+
+
+@pytest.mark.parametrize("code", [
+    "from os import (path, sep)",
+    "from os import (\n    path,\n    sep,\n)\nprint(path, sep)",
+    "from os import (\n    readlink, unlink)\nlink = 1",
+])
+def test_parenthesised_import_without_link_functions_is_no_link(code):
+    assert py(code) == []
+
+
+# ---- F-T2-2: uncalled JS references and Ruby include FileUtils / cp_lr
+
+@pytest.mark.parametrize("code", [
+    "const s = fs.symlinkSync; s('/p/a', '/t/l')",
+    "const s = fs.symlink; s(a, b)",
+    "const s = fs.linkSync; s(a, b)",
+    "const s = fse.ensureSymlink; s(a, b)",
+    "const s = fse.ensureLinkSync; s(a, b)",
+    "const s = fse.createSymlinkSync; s(a, b)",
+    "const s = fse.createLink; s(a, b)",
+    "const { symlinkSync: s } = require('fs'); s(a, b)",
+    "import { symlink as s } from 'fs'; s(a, b)",
+    "const {symlinkSync} = require('fs'); [x].map(v => v); run(symlinkSync)",
+    "const l = fs.link; l(a, b)",
+    "const l = fsp.link; l(a, b)",
+    "const l = fse.link; l(a, b)",
+    "const l = fs.promises.link; l(a, b)",
+    "const l = require('fs').link; l(a, b)",
+    "const l = require('node:fs/promises').link; l(a, b)",
+    "const l = require(\"fs-extra\").link; l(a, b)",
+])
+def test_uncalled_js_link_reference_is_unknown(code):
+    assert UNKNOWN in made(["node", "-e", code])
+    assert guard_tools.makes_link() is True
+
+
+@pytest.mark.parametrize("code", [
+    "const link = el.href; console.log(link)",
+    "const x = a.link; open(x.link)",
+    "if (t === 'symlink') console.log(\"fs.symlinkSync\") // fs.link",
+    "const opts = { symlink: true, linkSync: false }",
+    "fs.readlinkSync(p); const u = fs.unlinkSync",
+])
+def test_js_data_read_is_no_link(code):
+    assert made(["node", "-e", code]) == []
+
+
+def test_destructured_js_link_that_is_called_stays_readable():
+    got = made(["node", "-e", "const {symlinkSync} = require('fs'); symlinkSync('/p/a', '/t/l')"])
+    assert got == [("/p/a", "/t/l", True)]
+
+
+@pytest.mark.parametrize("code, want", [
+    ("include FileUtils; ln_s('/p/a', '/t/l')", ("/p/a", "/t/l", True)),
+    ("include FileUtils\nln '/p/a', '/t/h'", ("/p/a", "/t/h", False)),
+    ("include FileUtils; ln_sf '/p/a', '/t/l'", ("/p/a", "/t/l", True)),
+    ("include FileUtils; ln_sr('p/a', '/t/l')", ("?", "/t/l", True)),
+    ("include FileUtils; symlink('/p/a', '/t/l')", ("/p/a", "/t/l", True)),
+    ("include FileUtils; ln(a, b)", UNKNOWN),
+    ("include FileUtils; ln_s a, b", UNKNOWN),
+    ("FileUtils.cp_lr('/p/src', '/t/c')", ("/p/src", "/t/c", False)),
+    ("FileUtils.cp_lr(a, b)", UNKNOWN),
+])
+def test_ruby_included_and_cp_lr_links(code, want):
+    assert made(["ruby", "-e", code]) == [want]
+    assert guard_tools.makes_link() is True
+
+
+@pytest.mark.parametrize("code", [
+    "ln = 1; puts ln",
+    "include FileUtils\nln = 1\nputs 'ln a b'",
+    "include FileUtils; x.ln_s(a, b); y = :ln_s",
+])
+def test_ruby_non_calls_are_no_link(code):
+    assert made(["ruby", "-e", code]) == []

@@ -1487,7 +1487,7 @@ def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | rec
         mark(m.start())  # O(links)
     if any(m.end() not in read for m in re.finditer(r"\bos\s*\.\s*(?:symlink|link)\b|\.\s*(?:symlink|link)\b(?=\s*\()", scan)):  # o.symlink(...), l = os.link; x.link as an attribute read is no link  # O(len(code))
         _UNREAD[0] = True  # O(1)
-    imports = list(re.finditer(r"\bimport\b[^\n;]*\b(?:symlink|link)\b(?:\s+as\b)?", scan))  # O(len(code))
+    imports = list(re.finditer(_PY_IMPORT + r"(?:\s+as\b)?", scan))  # O(len(code))
     inside = {m.start() + n.start() for m in imports for n in re.finditer(r"\b(?:symlink|link)\b", m.group(0))}  # O(len(code))
     names: set[str] = set()  # O(1)
     for m in imports:  # O(imports)
@@ -1500,6 +1500,52 @@ def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | rec
         uses = [m.end() for m in re.finditer(r"(?<![\w.])" + name + r"(?!\w)", scan) if m.start() not in inside]  # O(len(code))
         if not uses or any(u not in read for u in uses):  # O(uses)
             _UNREAD[0] = True  # O(1)
+
+
+def _unquoted(code: str, lang: str) -> str:  # O(len(code)) | JS or Ruby code with comments and strings blanked (same offsets)
+    def blank(m: re.Match) -> str:  # O(len(m)) | a string keeps its quotes
+        t = m.group(0)  # O(len(m))
+        if m.lastindex:  # O(1)
+            return t  # O(1)
+        q = t[0] if t[0] in "'\"`" else ""  # O(1)
+        return q + re.sub(r"[^\n]", " ", t[len(q):len(t) - len(q)]) + q  # O(len(m))
+
+    return re.sub(_TEXT[lang], blank, code)  # O(len(code))
+
+
+def _js_refs(code: str) -> None:  # O(len(code) * names) | a link function passed on uncalled, or renamed, is an unread link
+    scan = _unquoted(code, "js")  # O(len(code))
+    spans = [m.span() for m in re.finditer(_JS_UNPACK, scan)]  # O(len(code))
+    unread = False  # O(1)
+    for m in re.finditer(_JS_REF, scan):  # O(len(code))
+        key = re.match(r"\s*:", scan[m.end():])  # O(len(code))
+        if any(a <= m.start() < b for a, b in spans):  # O(spans)
+            called = re.search(r"(?<![\w$])" + re.escape(m.group(0)) + r"\s*\(", scan)  # O(len(code))
+            unread |= bool(key or re.match(r"\s+as\b", scan[m.end():])) or not called  # O(len(code))
+        elif not (key and scan[:m.start()].rstrip().endswith(("{", ","))):  # `{ symlink: true }` is a key  # O(len(code))
+            unread = True  # O(1)
+    if unread:  # O(1)
+        _LINK[0] = _UNREAD[0] = True  # O(1)
+
+
+def _flag_unread(start: int) -> None:  # O(links) | the links from `start` on with neither end read are unknown
+    for i in range(start, len(_MADE)):  # O(links)
+        if _MADE[i][:2] == ("?", "?"):  # O(1)
+            _MADE[i] = ("?", "?", True)  # O(1)
+
+
+def _rb_included(code: str, mark) -> None:  # O(len(code) * calls) | after `include FileUtils`, bare ln / ln_s / symlink calls make links
+    scan = _unquoted(code, "rb")  # O(len(code))
+    inc = re.search(r"(?<![\w.:])include\b[ \t(]*(?:::)?FileUtils\b", scan)  # O(len(code))
+    for m in re.finditer(_RB_BARE, scan) if inc else ():  # O(len(code))
+        if m.start() < inc.end() or re.search(r"\bdef\s+$", scan[:m.start()]):  # O(len(code))
+            continue  # O(1)
+        args, end = _parse_args(code, m.end(), "rb", True)  # O(len(code))
+        start = len(_MADE)  # O(1)
+        _call_link(m.group(0), "rb", args, code[m.end():end])  # O(len(code))
+        _flag_unread(start)  # O(links)
+        _LINK[0] = True  # O(1)
+        mark(m.start())  # O(links)
 
 
 def unresolved() -> str:  # O(1) | the first reason the last targets() call recorded for a "?", "" when none
@@ -1998,14 +2044,24 @@ _CALLS: dict[str, list[tuple[str, object]]] = {
         (r"\$\^I", _a_unknown),
     ],
 }
+_PY_IMPORT = r"\bimport\b(?:\s*\([^()]*|[^\n;]*)\b(?:symlink|link)\b"  # O(1) | an import naming a link function, a parenthesised list over several lines too
 _LINKS: dict[str, str] = {  # O(1) | code that makes a link: a call of a link function (readlink, unlink, islink never match)
-    "py": r"(?<![\w.])(?:os\.)?(?:symlink|link)\s*\(|\.\s*(?:symlink_to|hardlink_to|link_to)\s*\(|\.\s*(?:symlink|link)\b|\bimport\b[^\n;]*\b(?:symlink|link)\b",
+    "py": r"(?<![\w.])(?:os\.)?(?:symlink|link)\s*\(|\.\s*(?:symlink_to|hardlink_to|link_to)\s*\(|\.\s*(?:symlink|link)\b|" + _PY_IMPORT,
     "js": r"(?<![\w$])(?:link|symlink|ensureSymlink|ensureLink|createSymlink|createLink)(?:Sync)?\s*\(",
-    "rb": r"\bFile\.(?:symlink|link)\b|" + _RB_FU + r"(?:ln\w*|link|symlink)\b",
+    "rb": r"\bFile\.(?:symlink|link)\b|" + _RB_FU + r"(?:cp_lr|ln\w*|link|symlink)\b",
     "php": _PHP + r"(?:symlink|link)\s*\(",
     "pl": r"(?<![\w$@%>:])(?:symlink|link)\b",
 }
 _PY_LINK_CALL = r"(?<![\w.])(?:os\.)?(symlink|link)\s*\("  # O(1)
+_JS_NAMES = r"(?:symlink(?:Sync)?|linkSync|(?:ensure|create)(?:Symlink|Link)(?:Sync)?)(?![\w$])"  # O(1) | link function names no plain data goes by
+_JS_REF = (r"(?<![\w$])" + _JS_NAMES + r"(?!\s*\()|(?:(?<![\w$])(?:fs|fsp|fse|promises)|"  # O(1) | one of them uncalled, or `link` of an fs module
+           r"\brequire\s*\(\s*['\"](?:node:)?(?:fs|fs/promises|fs-extra)['\"]\s*\))\s*\.\s*link(?![\w$])(?!\s*\()")
+_JS_UNPACK = r"\{[^{}]*\}(?=\s*=(?![=>]))|\bimport\s*\{[^{}]*\}"  # O(1) | a destructuring pattern or an import list
+_RB_BARE = r"(?<![\w.:$@])(?:ln_sf|ln_sr|ln_s|ln|symlink)(?![\w?!:])(?=\(|[ \t]+[\w'\":$@\[*])"  # O(1) | a FileUtils link called after `include FileUtils`
+_TEXT = {  # O(1) | comments and strings; the string a require() names is kept
+    "js": r"(\brequire\s*\(\s*(?:'[^'\n]*'|\"[^\"\n]*\"))|//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`",
+    "rb": r"#[^\n]*|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"",
+}
 _PATH_LINKS = ("symlink_to", "hardlink_to", "link_to")  # O(1)
 _PY_PATH = r"(?:Path|PurePath|PosixPath|WindowsPath)\(\s*(['\"])((?:(?!\1).)*)\1\s*\)\s*$"
 
@@ -2320,8 +2376,15 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
             for m in re.finditer(_LINKS[lang], scan):  # O(len(code))
                 pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # O(1)
                 args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
-                _call_link(re.findall(r"[A-Za-z_]\w*", m.group(0))[-1], lang, args, code[pos:end])  # O(len(code))
+                name, start = re.findall(r"[A-Za-z_]\w*", m.group(0))[-1], len(_MADE)  # O(len(m))
+                _call_link(name, lang, args, code[pos:end])  # O(len(code))
+                if name == "cp_lr":  # O(1)
+                    _flag_unread(start)  # O(links)
                 mark(m.start())  # O(links)
+    if lang == "js":  # O(1)
+        _js_refs(code)  # O(len(code) * names)
+    if lang == "rb":  # O(1)
+        _rb_included(code, mark)  # O(len(code) * calls)
     if lang == "py" and any(re.search(r"\bsymlinks\s*=\s*(?!False\b)", scan[m.end():m.end() + 400])  # O(len(code))
                             for m in re.finditer(r"(?<![\w])(?:\w+\.)*copytree\s*\(", scan)):  # O(len(code))
         _LINK[0] = True  # O(1)
