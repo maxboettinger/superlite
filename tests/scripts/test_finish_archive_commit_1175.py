@@ -117,7 +117,8 @@ def test_checkpoint_mode_commits_nothing(repo, capsys):
     assert head(repo) == before
     assert git(repo, "diff", "--cached", "--name-only") == ""
     assert line(out, "WARNING: uncommitted") is None
-    assert line(out, "stamp:") is None
+    assert line(out, "stamp:") == (
+        f"stamp: none (no ship gate: {repo.resolve()}/.maxapp sets no test_paths and no smoke_plan with ui_paths)")
 
 
 def test_plan_in_docs_plans_commits_plan_and_report(repo, capsys):
@@ -145,7 +146,7 @@ def test_hook_refusal_is_reported(repo, capsys):
                                        "commit them with the branch before the full run)")
     assert head(repo) == before
     assert line(out, "WARNING: uncommitted") is None
-    assert line(out, "stamp:") is None
+    assert line(out, "stamp:") == NONE_GATE.format(root=repo.resolve())
 
 
 def test_other_work_not_swept_in(repo, capsys):
@@ -173,6 +174,9 @@ def test_warning_lists_five_then_counts_the_rest(repo, capsys):
         "(README.md, f0.txt, f1.txt, f2.txt, f3.txt (+2 more)); ")
 
 
+NONE_GATE = "stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no smoke_plan with ui_paths)"
+
+
 def stamp(root, sha, cmds):
     return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "
             f"exact tree: run {cmds} in {root.resolve()} now and commit nothing after it (#1175)")
@@ -180,7 +184,7 @@ def stamp(root, sha, cmds):
 
 def test_stamp_line_only_with_gates(repo, capsys):
     _, out = run(repo, capsys)
-    assert "(committed " in out and line(out, "stamp:") is None
+    assert "(committed " in out and line(out, "stamp:") == NONE_GATE.format(root=repo.resolve())
     cases = (("test_paths=Sources\n", "maxapp test"),
              ("test_paths=Sources\nsmoke_plan=x\nui_paths=UI\n", "maxapp test and maxapp smoke"),
              ("smoke_plan=x\nui_paths=UI\n", "maxapp smoke"),
@@ -190,11 +194,14 @@ def test_stamp_line_only_with_gates(repo, capsys):
         (repo / ".superlite" / "progress.md").write_text(f"- Ruling: case {i}\n", encoding="utf-8")
         _, out = run(repo, capsys)
         assert "(committed " in out
-        assert line(out, "stamp:") == (None if cmds is None else stamp(repo, head(repo), cmds))
+        assert line(out, "stamp:") == (NONE_GATE.format(root=repo.resolve()) if cmds is None
+                                       else stamp(repo, head(repo), cmds))
     (repo / ".maxapp").write_text("test_paths=Sources\n", encoding="utf-8")
     _, out = run(repo, capsys)
     assert "(already committed: no change)" in out
-    assert line(out, "stamp:") is None
+    assert line(out, "stamp:") == (
+        f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run maxapp test in {repo.resolve()} "
+        "unless they already ran green on it, and commit nothing after it (#1246)")
 
 
 def test_trailers_end_the_message(repo, capsys):

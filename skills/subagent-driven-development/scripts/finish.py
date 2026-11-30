@@ -17,7 +17,7 @@ The output ends with the takeover hint (only when another live session owns the 
 Before the takeover hint, `moved_lines` adds one `WARNING:` line per ref of the default branch (local, then `origin/`) that changed files this run owns since the branch left it (#493; warn only, never fails finish).
 Idle test trees of the run and orphaned DerivedData are dropped afterwards (#614).
 The archives it copies into the plans folder are committed with the plan and its build report (only those paths; hooks run; each
-stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It says when a `maxapp ship` stamp needs one more run and warns about
+stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It always prints one `stamp:` line (the run a `maxapp ship` stamp needs, else `stamp: none (<why>)`, #1246) and warns about
 other uncommitted work (#1175).
 Deterministic: the same files give the same text. Stdlib only.
 """
@@ -737,18 +737,24 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
     return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
 
 
-def stamp_line(root, sha):  # O(file) the rerun notice when .maxapp makes `maxapp ship` need a stamp, else None
+def stamp_line(root, sha, state="committed"):  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
     try:  # a read error means no gates | O(1)
         import testcmd  # O(1)
         kv = testcmd.read_maxapp(root)  # O(file)
     except Exception:  # noqa: BLE001 | O(1)
-        return None  # O(1)
+        kv = {}  # O(1)
     gates = (("maxapp test", kv.get("test_paths")), ("maxapp smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
     cmds = " and ".join(cmd for cmd, on in gates if on)  # O(1)
     if not cmds:  # O(1)
-        return None  # O(1)
-    return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "  # O(1)
-            f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
+        return f"stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
+    if state == "committed":  # O(1)
+        return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "  # O(1)
+                f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
+    if state == "failed":  # O(1)
+        return f"stamp: the archives are not committed; commit them, then run {cmds} in {root} and commit nothing after it (#1246)"  # O(1)
+    if state == "checkpoints":  # O(1)
+        return "stamp: none (no archive commit: this run's tasks are checkpoints; finish names the run after sl autocommit apply)"  # O(1)
+    return f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
 
 
 def dirty_line(root, files):  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails
@@ -783,15 +789,16 @@ def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes
     files = archive_files(root, plan_path, kept)  # O(F)
     listed = f"archived: {', '.join(files)}"  # O(F)
     if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
-        return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)"]  # O(1)
+        return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)",  # O(1)
+                stamp_line(root, "", "checkpoints")]  # O(file)
     subject = f"Archive run {Path(plan_path).stem}: plan, build report and ledger"  # O(1)
     state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
     if state == "committed":  # O(1)
         out = [f"{listed} (committed {detail[:10]}: they outlive the worktree)", stamp_line(root, detail)]  # O(file)
     elif state == "unchanged":  # O(1)
-        out = [f"{listed} (already committed: no change)"]  # O(1)
+        out = [f"{listed} (already committed: no change)", stamp_line(root, "", "unchanged")]  # O(file)
     else:  # O(1)
-        out = [f"{listed} (not committed: {detail}; commit them with the branch before the full run)"]  # O(1)
+        out = [f"{listed} (not committed: {detail}; commit them with the branch before the full run)", stamp_line(root, "", "failed")]  # O(file)
     out.append(dirty_line(root, files))  # O(changes*F) + spawns
     return [ln for ln in out if ln]  # O(1)
 
@@ -891,6 +898,8 @@ def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, a
     if kept:  # O(1)
         out += archive_lines(Path(ledger).resolve().parent.parent, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
         out.append("")  # O(1)
+    elif archive:  # nothing archived: the stamp line still answers (#1246) | O(file)
+        out += [stamp_line(Path(ledger).resolve().parent.parent, "", "none"), ""]  # O(file)
     out.append(f"open incidents: {len(incidents)} ({len(ranked_incidents(incidents))} distinct)")  # O(I + G log G)
     out += group_incidents(incidents)  # O(I + G log G)
     if incidents:  # the close form for one an obsolete or fixed one (#116) | O(1)
