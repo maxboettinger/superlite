@@ -11,7 +11,7 @@ API:
   run_dirs(sd)                       run folders that belong to the checkout of sd, oldest first (legacy sd/runs included)
   prune(archive, keep)               trims runs older than the newest `keep` to their ledger files; returns runs trimmed
   plans_dir(root)                    <root>/docs/superpowers/plans when it exists, else <root>/docs/plans; creates nothing
-  keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into the plans folder; returns the paths written
+  keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into the plans folder (the plan's own folder when it is docs/plans or docs/superpowers/plans); returns the paths written
 Stdlib only.
 """
 # Complexity notation:
@@ -174,7 +174,8 @@ def keep_in_plans(plan: str, sd: str, today: str | None = None) -> list[str]:  #
             return []  # O(1)
         root = sdp.resolve().parent  # O(1)
         src = Path(plan).resolve()  # O(1)
-        dest = plans_dir(root)  # O(1)
+        home = {(root / "docs" / "plans").resolve(), (root / "docs" / "superpowers" / "plans").resolve()}  # O(1)
+        dest = src.parent if src.parent in home else plans_dir(root)  # O(1)
         if src.parent == dest.resolve():  # O(1) the plan already lives in the plans folder
             stem, pairs = src.stem, []  # O(1)
         else:  # O(1)
