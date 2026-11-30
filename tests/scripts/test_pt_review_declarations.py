@@ -185,3 +185,93 @@ def test_diff_head_accepts_short_ids(tmp_path):
     (tmp_path / ".superlite").mkdir()
     (tmp_path / ".superlite" / "checkpoints.json").write_text(json.dumps({"entries": [{"sha": "a1"}, {"sha": "b2"}]}), encoding="utf-8")
     assert pt_review.diff_head(tmp_path) == "b2"
+
+
+# ---- Removes: the contract skips names a committed task removed
+
+RM_HEAD = "# plan\n\n```mermaid\nflowchart LR\n%% taskgraph\nP1 --> X2\n```\n\n"
+
+
+def rm_plan(tmp_path: Path, p1_owns: str = "A.swift", p1_produces: str = "`struct Card`, `typealias AnyBoardCard = Card`",
+            removes: str = "typealias AnyBoardCard (P1)") -> "pt_review.Plan":
+    (tmp_path / "A.swift").write_text("struct Card {}\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + f"### P1 cards · Complexity 3\n**Owns:** {p1_owns}\n**Produces:** {p1_produces}\n\n"
+        f"### X2 drop · Complexity 3\n**Owns:** B.swift\n**Removes:** {removes}\n**Produces:** none\n\n"
+        "## Review Focus\n- cards: state\n", encoding="utf-8")
+    return pt_review.parse_plan(tmp_path / "plan.md")
+
+
+def ledger(tmp_path: Path, text: str) -> Path:
+    p = tmp_path / ".superlite" / "progress.md"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_committed_tasks_reads_commit_lines(tmp_path):
+    p = ledger(tmp_path, "- commit T1 abc1234\n- commit X2 0123456789abcdef\n- Ruling: commit T3 later\n* commit T2 abcdef1\n- commit T4 zz\n")
+    assert pt_review.committed_tasks(p) == {"T1", "X2", "T2"}
+    assert pt_review.committed_tasks(tmp_path / "missing.md") == set()
+
+
+def test_removes_entries_forms(tmp_path):
+    plan = rm_plan(tmp_path, removes="typealias AnyBoardCard (P1b) · `kinds`, PeriodTab: Codable (bridge)")
+    assert pt_review.removes_entries(plan) == [("X2", "AnyBoardCard", "P1b"), ("X2", "kinds", None), ("X2", "PeriodTab", None)]
+    assert pt_review.removes_entries(rm_plan(tmp_path, removes="none")) == []
+    (tmp_path / "plan.md").write_text(RM_HEAD + "### P1 c · Complexity 3\n**Owns:** A.swift\n**Produces:** `struct Card`\n", encoding="utf-8")
+    assert pt_review.removes_entries(pt_review.parse_plan(tmp_path / "plan.md")) == []
+
+
+@pytest.mark.parametrize("removes,hits", [("load", ["P1"]), ("Store.load", ["P1"]), ("oad", []), ("load (P9)", [])])
+def test_removes_hits_matches_qualified_and_leaf(tmp_path, removes, hits):
+    plan = rm_plan(tmp_path, p1_produces="`Store.load(id: String) -> Item`", removes=removes)
+    assert [h[3] for h in pt_review.removes_hits(plan)] == [hits]
+
+
+def test_removes_hits_never_hits_the_remover(tmp_path):
+    plan = rm_plan(tmp_path, removes="Card")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + "### P1 c · Complexity 3\n**Owns:** A.swift\n**Produces:** none\n\n"
+        "### X2 d · Complexity 3\n**Owns:** B.swift\n**Removes:** Card\n**Produces:** `struct Card`\n", encoding="utf-8")
+    assert [h[3] for h in pt_review.removes_hits(pt_review.parse_plan(tmp_path / "plan.md"))] == [[]]
+    assert plan
+
+
+def test_removed_name_skipped_once_remover_committed(tmp_path):
+    plan = rm_plan(tmp_path)
+    ms, _n = pt_review.check_interfaces(plan, tmp_path, None, committed={"P1"})
+    assert len(ms) == 1 and "AnyBoardCard" in ms[0].msg
+    assert pt_review.check_interfaces(plan, tmp_path, None, committed={"P1", "X2"}) == ([], 1)
+    assert pt_review.REMOVED_NOTES == ["P1 Produces AnyBoardCard: removed by X2"]
+
+
+def test_check_interfaces_reads_root_ledger(tmp_path):
+    plan = rm_plan(tmp_path)
+    assert len(pt_review.check_interfaces(plan, tmp_path, None)[0]) == 1
+    ledger(tmp_path, "- commit X2 abc1234\n")
+    assert pt_review.check_interfaces(plan, tmp_path, None) == ([], 1)
+
+
+@pytest.mark.parametrize("seam", [None, "P1,X2"])
+def test_contract_prints_removed_note(tmp_path, capsys, seam):
+    rm_plan(tmp_path)
+    led = ledger(tmp_path, "- commit X2 abc1234\n")
+    argv = ["contract", "--plan", str(tmp_path / "plan.md"), "--root", str(tmp_path), "--ledger", str(led)]
+    if seam:
+        argv += ["--seam", seam]
+    assert pt_review.main(argv) == 0
+    assert "note: part1: P1 Produces AnyBoardCard: removed by X2; not checked" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_python_removed_item_skipped(tmp_path, done):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + "### P1 m · Complexity 3\n**Owns:** pkg/mod.py\n**Produces:** `pkg.mod.gone(x: int) -> int`\n\n"
+        "### X2 d · Complexity 3\n**Owns:** pkg/other.py\n**Removes:** gone (P1)\n**Produces:** none\n", encoding="utf-8")
+    plan = pt_review.parse_plan(tmp_path / "plan.md")
+    ms, _n = pt_review.check_interfaces(plan, tmp_path, None, committed={"X2"} if done else set())
+    assert (ms == []) if done else (len(ms) == 1)

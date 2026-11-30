@@ -107,6 +107,10 @@ FILE_SUFFIXES = {e.lstrip(".") for e in DECL_PATTERNS} | {"py", "md", "json", "y
 STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')  # O(1)
 DOCS_NOTES: list[str] = []  # tasks with Produces but no code files in the last check_interfaces call | O(1)
 AMBIGUOUS_NOTES: list[str] = []  # Produces names matching several owned modules in the last check_interfaces call | O(1)
+REMOVED_NOTES: list[str] = []  # Produces items skipped because a committed task removes them, in the last check_interfaces call | O(1)
+COMMIT_LINE_RE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # a copy of commit_task.COMMIT_LINE: commit_task imports pt_review | O(1)
+REMOVES_PRODUCER_RE = re.compile(r"\(\s*([A-Z]{1,3}\d+[a-z]?)\s*\)\s*$")  # a trailing `(Tn)`: the producing task | O(1)
+REMOVES_PAREN_RE = re.compile(r"\([^()]*\)\s*$")  # any other trailing parenthetical: prose | O(1)
 AMBIGUOUS_ITEMS: list[Planned] = []  # the items behind AMBIGUOUS_NOTES, skipped by the comparison | O(1)
 DECLARED_NOTES: list[str] = []  # tasks checked by declaration in the last check_interfaces call | O(1)
 CONSUMER_EXT = {".html", ".htm", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".vue", ".py"}  # O(1)
@@ -1128,15 +1132,61 @@ def check_declarations(plan: Plan, root: Path, p: Planned) -> list[Mismatch]:  #
     return [Mismatch(1, files[0], 1, f"{p.task} Produces: `{leaf}` not declared in {shown}", p.task)]  # O(1)
 
 
-def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None) -> tuple[list[Mismatch], int]:  # O(P*(d^2 + o*B + p^2)) + 1 subprocess total
+def committed_tasks(ledger: Path) -> set[str]:  # O(file size)
+    try:  # O(1)
+        text = ledger.read_text(encoding="utf-8", errors="replace")  # O(file size)
+    except OSError:  # O(1)
+        return set()  # O(1)
+    return {m.group(1) for m in (COMMIT_LINE_RE.match(ln) for ln in text.splitlines()) if m}  # O(lines)
+
+
+def removes_entries(plan: Plan) -> list[tuple[str, str, str | None]]:  # O(n*r*m) total
+    out: list[tuple[str, str, str | None]] = []  # O(1)
+    for tid, t in plan.tasks.items():  # O(n) iterations
+        for line in t.fields.get("removes", []):  # O(r) iterations
+            for tok in split_top(line, ",·"):  # O(m) iterations
+                tok = re.sub(r"^\s*[-*]\s+", "", tok).strip()  # O(m)
+                pm = REMOVES_PRODUCER_RE.search(tok)  # O(m)
+                producer = pm.group(1) if pm else None  # O(1)
+                tok = REMOVES_PAREN_RE.sub("", tok).strip().replace("`", "").strip()  # O(m)
+                tok = DECL_PREFIX_RE.sub("", tok, count=1).strip()  # O(m)
+                nm = NAME_RE.match(tok)  # O(m)
+                if nm and nm.group(0).lower() not in ("none", "n"):  # O(1)
+                    out.append((tid, nm.group(0), producer))  # O(1)
+    return out  # O(1)
+
+
+def _removal_hit(p: Planned, remover: str, name: str, producer: str | None) -> bool:  # O(m)
+    return p.task != remover and (producer is None or p.task == producer) \
+        and (p.qual == name or p.qual.endswith("." + name))  # O(m)
+
+
+def removes_hits(plan: Plan) -> list[tuple[str, str, str | None, list[str]]]:  # O(E*P*m) total
+    items = planned_items(plan)  # O(P*m)
+    return [(r, nm, pr, sorted({p.task for p in items if _removal_hit(p, r, nm, pr)}))  # O(P*m)
+            for r, nm, pr in removes_entries(plan)]  # O(E) iterations
+
+
+def removal_of(plan: Plan, p: Planned) -> str | None:  # O(E*m)
+    return next((r for r, nm, pr in removes_entries(plan) if _removal_hit(p, r, nm, pr)), None)  # O(E*m)
+
+
+def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None,  # O(P*(d^2 + o*B + p^2)) + 1 subprocess total
+                     committed: set[str] | None = None) -> tuple[list[Mismatch], int]:  # O(1)
     DECLARED_NOTES.clear()  # O(1)
     AMBIGUOUS_NOTES.clear()  # O(1)
     AMBIGUOUS_ITEMS.clear()  # O(1)
     DOCS_NOTES.clear()  # O(1)
+    REMOVED_NOTES.clear()  # O(1)
     DOCS_NOTES.extend(tid for tid, t in plan.tasks.items() if (task_ids is None or tid in task_ids)  # O(n*o)
                       and t.fields.get("owns") and t.produces()  # O(p*m)
                       and not (code_owns(plan, tid) or also_code(plan, tid)))  # O(o*m*k)
     items = [p for p in planned_items(plan, task_ids) if p.task not in DOCS_NOTES]  # O(P)
+    if any(t.fields.get("removes") for t in plan.tasks.values()):  # O(n)
+        done = committed if committed is not None else committed_tasks(root / ".superlite" / "progress.md")  # O(file size)
+        gone = [(p, removal_of(plan, p)) for p in items]  # O(P*E*m)
+        REMOVED_NOTES.extend(f"{p.task} Produces {p.qual}: removed by {r}" for p, r in gone if r in done)  # O(P)
+        items = [p for p, r in gone if r not in done]  # O(P)
     decl = [p for p in items if by_declaration(plan, p.task)]  # O(P*o)
     if decl:  # O(1)
         out = [m for p in decl for m in check_declarations(plan, root, p)]  # O(P*F*B)
@@ -1774,13 +1824,15 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
     root = Path(a.root).resolve()  # O(1)
     notes: list[str] = []  # O(1)
     mismatches: list[Mismatch]  # O(1)
+    committed = committed_tasks(Path(a.ledger)) if getattr(a, "ledger", None) else None  # O(file size)
     if a.seam:  # O(1)
         producer, consumer = resolve_seam(plan, a.seam)  # O(1)
         label = "seam " + "↔".join(s.strip() for s in a.seam.split(","))  # O(m)
-        mismatches, n = check_interfaces(plan, root, [producer.id])  # O(1)
+        mismatches, n = check_interfaces(plan, root, [producer.id], committed)  # O(1)
         if n == 0:  # O(1)
             notes.append(f"part1: {producer.id} has no parseable Produces signatures")  # O(1)
         notes.extend(f"part1: {t} has no code files; Produces not checked" for t in DOCS_NOTES)  # O(n)
+        notes.extend(f"part1: {t}; not checked" for t in REMOVED_NOTES)  # O(n)
         notes.extend(f"part1: {t}" for t in AMBIGUOUS_NOTES)  # O(I)
         if DECLARED_NOTES:  # O(1)
             notes.append(f"part1: {n} Produces name(s) of {', '.join(DECLARED_NOTES)} checked by declaration, parameters unchecked")  # O(1)
@@ -1792,8 +1844,9 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
         notes += n3  # O(1)
     else:  # O(1)
         label = "contract"  # O(1)
-        mismatches, n = check_interfaces(plan, root, None)  # O(1)
+        mismatches, n = check_interfaces(plan, root, None, committed)  # O(1)
         notes.append(f"part1: {n} Produces signature(s) checked")  # O(1)
+        notes.extend(f"part1: {t}; not checked" for t in REMOVED_NOTES)  # O(n)
         notes.extend(f"part1: {t} has no code files; Produces not checked" for t in DOCS_NOTES)  # O(n)
         notes.extend(f"part1: {t}" for t in AMBIGUOUS_NOTES)  # O(I)
         if DECLARED_NOTES:  # O(1)
@@ -3533,7 +3586,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         items += uncovered_items(plan, root, entries)  # O(pkgs*cats*...)
     if changed is not None:  # O(1)
         items += claimed_fix_items(entries, changed, root)  # O(K + F)
-    mismatches, n_checked = ([], 0) if inline else check_interfaces(plan, root, None)  # O(P) + 1 subprocess
+    mismatches, n_checked = ([], 0) if inline else check_interfaces(plan, root, None, committed_tasks(Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md"))  # O(P) + 1 subprocess
     for m in mismatches:  # O(Mm) iterations
         items.append(Item("contract", (2, m.file, m.line, m.msg), f"{m.file}:{m.line}  part1 {m.task}",  # O(1)
                           f"- {m.msg}", m.file, m.line, "pt_review contract check (tool)", True))  # O(1)
@@ -3790,6 +3843,7 @@ def build_parser() -> argparse.ArgumentParser:  # O(1) total
             sp.add_argument("--previous", help="earlier review rounds' findings and fixes (markdown), as section 0b")  # O(1)
         else:  # O(1)
             sp.add_argument("--seam", help="Ta,Tb: run parts 1-3 for that seam")  # O(1)
+            sp.add_argument("--ledger", help="run ledger whose `- commit Tn <sha>` lines mark removing tasks committed (default <root>/.superlite/progress.md)")  # O(1)
             sp.add_argument("--log", help="append a verified/incident entry to this JSONL log "  # O(1)
                                           "(--seam default: <root>/.superlite/incidents.jsonl)")  # O(1)
             sp.add_argument("--timeout", type=float, default=300.0, help="consumer test timeout, seconds")  # O(1)
