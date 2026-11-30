@@ -592,7 +592,7 @@ def test_run_tests_summary_on_fast_green_and_on_pytest_failure(tmp_path):
     assert (d["passed"], d["failed"], d["mode"], d["failures"]) == (2, 0, "fast", [])
     assert run("run_tests", "--fast", "test_pass.py::test_nope", cwd=proj).returncode == 2
     d = json.loads(summary.read_text(encoding="utf-8"))
-    assert d["failed"] == 1 and "pytest produced no results" in d["failures"][0]
+    assert d["failed"] == 1 and "pytest usage error (exit 4): ERROR: not found: " in d["error"]
     custom = tmp_path / "elsewhere.json"
     assert run("run_tests", "--summary", custom, cwd=proj).returncode == 0
     assert json.loads(custom.read_text(encoding="utf-8"))["passed"] == 2

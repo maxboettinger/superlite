@@ -35,7 +35,7 @@ test becomes a `test-failure` incident; on a --full run each test file whose
 tests all pass becomes a `verified` incident (once per distinct entry). With `--task Tn` each
 `test-failure` incident carries `task`, and a later run closes that task's open ones whose test
 now passes (`resolution` `fixed`, as `sl incident resolve` writes it); a green `--task` run closes that task's `-` failures and re-logs other tasks' open ones there, and a green `--full` run without `--task` closes every run_tests failure (#380); a pytest run that produces
-no results logs one `no-result` incident (so does a non-Python run that prints no test count: `no tests ran:`). A `--fast` path that does not exist (node suffix `::` ignored) is a usage error: exit 2, `test path not found`, no incident; a `--fast` value with spaces is split into paths unless it is one existing path; a missing `.py` path counts too when the test-cmd.json command is pytest; the built-in pytest runner refuses an existing non-`.py` path (exit 2, no incident); an xcsift JSON summary places each failure at its file and line. A Node project without `node_modules` is refused the same way
+no results logs one `no-result` incident (so does a non-Python run that prints no test count: `no tests ran:`). A `--fast` path that does not exist (node suffix `::` ignored) is a usage error: exit 2, `test path not found`, no incident; a `--fast` value with spaces is split into paths unless it is one existing path; a missing `.py` path counts too when the test-cmd.json command is pytest; the built-in pytest runner refuses an existing non-`.py` path (exit 2, no incident); an xcsift JSON summary places each failure at its file and line. A pytest exit 4 (pytest's usage error) is a usage error too: exit 2, `pytest usage error (exit 4): <pytest's ERROR: line> (cwd C)`, no incident (#1173). A Node project without `node_modules` is refused the same way
 (exit 2, `node_modules missing in <dir>: run <install> first`, no incident); in an isolated `--task` tree the root's and each workspace package's `node_modules` are symlinked in first (relative link, no setup command), and the guard checks the tree. Appends
 a `tests` line to the progress ledger. On every run it also writes
 `.superlite/test-summary.json` (--summary), the file `pt_review packet` reads:
@@ -1583,6 +1583,21 @@ def unfiltered_reason(dropped):  # O(p) the refusal text for --fast paths left w
     return f"--fast paths map to no test filter (in no test target): {', '.join(dropped)}; nothing to run: name a test file in a test target, or use --affected or --full (#1119)"  # O(p)
 
 
+def pytest_usage_line(text: str) -> str:  # O(len text) the line of a pytest usage error (exit 4) that names its cause (#1173)
+    lines = [ln.strip() for ln in strip_ansi(text).splitlines()]  # O(len text)
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("ERROR:")), None)  # O(n)
+    if at is None:  # O(1)
+        return next((ln for ln in reversed(lines) if ln), "no output")[:200]  # O(n)
+    line = lines[at]  # O(1)
+    if line.startswith("ERROR: usage:"):  # argparse names the cause on a later `<prog>: error:` line | O(1)
+        line = next((ln for ln in lines[at + 1:] if ": error: " in ln), line)  # O(len text)
+    return line[:200]  # O(1)
+
+
+def pytest_usage_reason(text: str, cwd) -> str:  # O(len text) cwd: the folder the command ran in
+    return f"pytest usage error (exit 4): {pytest_usage_line(text)} (cwd {cwd})"[:300]  # O(len text)
+
+
 def usage_error(a, label, reason):  # O(summary size) a usage error: stderr, zero summary, exit 2
     print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
     write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)  # O(1)
@@ -2446,6 +2461,8 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
                 record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*p["tail"]], cwd, kind="not executable" if r.returncode == 126 else "command not found")  # O(40 + c)
                 print(f"0 0 0 {seconds:.1f}")  # O(1)
                 return 2  # O(1)
+            if r.returncode == 4 and is_pytest_command(spec["command"]) and not p["counted"]:  # pytest's usage error: a usage error, not a no-result stop (#1173) | O(len command)
+                return usage_error(a, label, pytest_usage_reason(text, workdir or root))  # O(o + summary size)
             if len(results) > 1:  # each red destination is named (#598) | O(d)
                 failures += [("-", 0, f"destination {d}: exit {x.returncode}") for d, x in results if x.returncode]  # O(d)
             elif dests and r.returncode:  # O(1)
@@ -2992,6 +3009,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             r = gate.run(cmd, limit=a.limit, env=py_env)  # no SUPERLITE_FLEET_* in the pytest run (#219) | O(env)
             seconds = time.monotonic() - t0 - gate.waited  # the admission wait is not test time | O(1)
         save_output(a, shlex.join(cmd), r.returncode, r.stdout + r.stderr)  # O(o)
+        if r.returncode == 4:  # pytest's usage error (#1173) | O(1)
+            return usage_error(a, label, pytest_usage_reason(r.stdout + r.stderr, Path.cwd()))  # O(o + summary size)
         has_xml = xml_path.exists() and xml_path.stat().st_size > 0  # O(1)
         parsed = collection_report(xml_path) if r.returncode == 2 and has_xml else None  # a collection error stops pytest with exit 2 (#196) | O(X + T*d)
         if parsed is None and (r.returncode not in (0, 1) or not has_xml):  # O(1)
