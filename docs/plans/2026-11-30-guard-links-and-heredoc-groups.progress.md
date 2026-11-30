@@ -1,0 +1,44 @@
+- start b33245790ef3bd8130b0742400645c795b75fff4
+- unblocked: dispatched T1 T2 at 21:23:25; waiting on fixes: none
+- tests fast passed=29 failed=0 skipped=0 seconds=1.3
+- tests fast passed=22 failed=7 skipped=0 seconds=3.8
+- tests fast passed=294 failed=0 skipped=0 seconds=7.8
+Ruling: accept predicted 45.7 min - T1, T3 and T4 all edit guard_judge.py, so they run in sequence - cost: a longer build
+- tests fast passed=342 failed=0 skipped=0 seconds=17.5
+- tests fast passed=0 failed=92 skipped=0 seconds=1.0
+- tests fast passed=92 failed=0 skipped=0 seconds=0.4
+- tests fast passed=92 failed=0 skipped=0 seconds=0.4
+- tests fast passed=243 failed=0 skipped=0 seconds=2.8
+- commit T1 0335e3fd93 group bounds: a group's heredoc and pipes reach only its own commands
+- commit T2 ef571aa263 code links reported with source and destination
+- tests fast passed=97 failed=0 skipped=0 seconds=0.6
+- tests fast passed=7 failed=16 skipped=0 seconds=0.5
+- tests fast passed=25 failed=16 skipped=0 seconds=0.5
+- tests fast passed=23 failed=0 skipped=0 seconds=0.5
+- tests fast passed=274 failed=0 skipped=0 seconds=8.2
+- commit T2 0fce8a8818 code links reported with source and destination
+- commit T3 6b2856609a code links and parent sources pass ln's gates
+- tests fast passed=26 failed=0 skipped=0 seconds=1.2
+- tests fast passed=11 failed=15 skipped=0 seconds=0.4
+- tests fast passed=287 failed=0 skipped=0 seconds=13.0
+- commit T4 49034c5f9d a write below a link made in the same call is judged at its source
+- tests fast passed=175 failed=0 skipped=0 seconds=1.2
+- tests fast passed=35 failed=1 skipped=0 seconds=1.2
+- tests fast passed=245 failed=0 skipped=0 seconds=11.9
+- commit T4 aa3ef0ba44 a write below a link made in the same call is judged at its source
+- tests fast passed=37 failed=4 skipped=0 seconds=0.3
+- tests fast passed=341 failed=0 skipped=0 seconds=17.5
+- commit T4 320878be36 a write below a link made in the same call is judged at its source
+- tests full passed=15567 failed=1 skipped=12 seconds=667.1
+- tests fast passed=61 failed=7 skipped=0 seconds=2.0
+- tests fast passed=132 failed=0 skipped=0 seconds=2.1
+- tests fast passed=132 failed=0 skipped=0 seconds=3.6
+- tests fast passed=576 failed=0 skipped=0 seconds=13.2
+- commit T4 1b94d7d978 a write below a link made in the same call is judged at its source
+- tests full passed=15575 failed=0 skipped=12 seconds=474.3
+- tests fast passed=49 failed=6 skipped=0 seconds=0.4
+- tests fast passed=287 failed=0 skipped=0 seconds=11.3
+- commit T4 bc7b73ce36 a write below a link made in the same call is judged at its source
+- commit T2 49185f2e2e code links reported with source and destination
+- tests full passed=15623 failed=0 skipped=12 seconds=523.5
+Ruling: FR2's one finding (interpreter rename or copy of a same-call link gets no alias) is filed as a follow-up, not fixed - the guard review-round rule: fix one round, one last fresh review, file the rest; it is a coverage gap of the new alias map, not a regression or a new false block - cost: that form still passes until the follow-up ships
