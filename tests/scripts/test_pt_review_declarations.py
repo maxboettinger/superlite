@@ -335,3 +335,19 @@ def test_js_class_fields_survive_generator_methods(tmp_path):
         "class A {\n  *walk() {\n    inner = 1;\n  }\n  ready;\n}\n", encoding="utf-8")
     assert pt_review.find_declaration(tmp_path, ["gen.js"], "ready") == ("gen.js", 5)
     assert pt_review.find_declaration(tmp_path, ["gen.js"], "inner") is None
+
+
+def test_js_class_wrapped_params_and_array_elements_are_not_fields(tmp_path):
+    (tmp_path / "w.js").write_text(
+        "class A {\n  constructor(\n    wrapped\n  ) {}\n  list = [\n    element\n  ];\n  real;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "wrapped") is None
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "element") is None
+    assert pt_review.find_declaration(tmp_path, ["w.js"], "real") == ("w.js", 8)
+
+
+def test_js_class_word_that_is_not_a_class_head_opens_no_class_body(tmp_path):
+    (tmp_path / "k.js").write_text(
+        "const o = {\n  class: \"btn\",\n  run() {\n    x = 1;\n  },\n};\n"
+        "const t = `<p class=\"row\">`;\nfunction f() {\n  y = 2;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["k.js"], "x") is None
+    assert pt_review.find_declaration(tmp_path, ["k.js"], "y") is None
