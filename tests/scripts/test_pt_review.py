@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,33 @@ CONSUMER_TEST = textwrap.dedent('''\
     def test_runs_against_real_producer():
         assert os.environ.get("SUPERLITE_REAL") == "1"
 ''')
+
+
+SUB_TEST = textwrap.dedent('''\
+    import os
+
+    import subpkg
+
+
+    def test_sub_package_with_real_producer():
+        assert subpkg.VALUE == 42
+        assert os.environ.get("SUPERLITE_REAL") == "1"
+''')
+
+
+def sub_consumer(proj: Path, cmd: str | None, test: str = SUB_TEST) -> None:
+    """T3 owns sub/tests/test_sub.py; its package sub/subpkg imports only from sub/."""
+    (proj / "sub" / "subpkg").mkdir(parents=True)
+    (proj / "sub" / "subpkg" / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (proj / "sub" / "tests").mkdir()
+    (proj / "sub" / "tests" / "test_sub.py").write_text(test, encoding="utf-8")
+    tests = f"\n**Tests:** fast cmd={cmd}" if cmd else ""
+    edit(proj / "plan.md", "**Owns:** src/minisheet/static/index.html, tests/test_ui.py",
+         "**Owns:** src/minisheet/static/index.html, sub/tests/test_sub.py" + tests)
+
+
+def sub_cmd() -> str:
+    return f"cd sub && {shlex.quote(sys.executable)} -m pytest -q -p no:cacheprovider tests"
 
 
 @pytest.fixture()
@@ -308,6 +336,94 @@ def test_contract_consumer_tests_run_with_superlite_real(proj: Path, capsys):
     assert contract(proj, "--seam", "T2,T3") == 1
     out = capsys.readouterr().out
     assert "part3" in out and "SUPERLITE_REAL=1" in out
+
+
+def test_part3_runs_consumer_cmd_for_subfolder_package(proj: Path, capsys):
+    sub_consumer(proj, sub_cmd())
+    assert contract(proj, "--seam", "T2,T3") == 0
+    out = capsys.readouterr().out
+    assert "MISMATCH part3" not in out and "part3 skipped" not in out
+
+
+def test_part3_bare_pytest_cannot_import_subfolder_package(proj: Path, capsys):
+    sub_consumer(proj, None)
+    assert contract(proj, "--seam", "T2,T3") == 1
+    assert "MISMATCH part3 sub/tests/test_sub.py:" in capsys.readouterr().out
+
+
+def test_part3_cmd_failure_names_owned_test_file(proj: Path, capsys):
+    sub_consumer(proj, sub_cmd(), "def test_real_producer_breaks_consumer():\n    assert 1 == 2\n")
+    log = proj / "seam.jsonl"
+    assert contract(proj, "--seam", "T2,T3", "--log", str(log)) == 1
+    assert ("MISMATCH part3 sub/tests/test_sub.py:2 - T3 tests fail with the real producer (SUPERLITE_REAL=1)"
+            in capsys.readouterr().out)
+    entry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["file"] == "sub/tests/test_sub.py" and entry["line"] == 2
+
+
+def test_part3_cmd_exit_5_is_skip(proj: Path, capsys):
+    sub_consumer(proj, "exit 5")
+    assert contract(proj, "--seam", "T2,T3") == 0
+    assert "note: part3 skipped: T3 cmd= collected no tests (exit 5)" in capsys.readouterr().out
+
+
+def test_part3_cmd_hang_is_mismatch(proj: Path, capsys):
+    sub_consumer(proj, "sleep 30")
+    assert contract(proj, "--seam", "T2,T3", "--timeout", "1") == 1
+    assert "T3 tests hung (> 1s) with SUPERLITE_REAL=1" in capsys.readouterr().out
+
+
+def test_part3_cmd_needs_no_pytest_of_its_own(proj: Path, capsys, monkeypatch):
+    def raiser():
+        raise pt_review.pyrun.PytestUnavailable("no pytest here")
+
+    monkeypatch.setattr(pt_review.pyrun, "pytest_cmd", raiser)
+    sub_consumer(proj, sub_cmd())
+    assert contract(proj, "--seam", "T2,T3") == 0
+    assert "no pytest here" not in capsys.readouterr().out
+
+
+def test_part3_import_error_names_owned_file_not_stdlib(proj: Path, capsys):
+    (proj / "tests").mkdir()
+    (proj / "tests" / "test_ui.py").write_text(
+        "import nosuchmodule_b374\n\n\ndef test_x():\n    pass\n", encoding="utf-8")
+    assert contract(proj, "--seam", "T2,T3") == 1
+    out = capsys.readouterr().out
+    assert "MISMATCH part3 tests/test_ui.py:1 -" in out
+    assert not any("importlib" in ln for ln in out.splitlines() if ln.startswith("MISMATCH part3"))
+
+
+def test_part3_location_helper(tmp_path: Path):
+    for rel in ("sub/tests/test_sub.py", "tests/test_ui.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("", encoding="utf-8")
+    loc = pt_review._part3_location
+    assert loc(tmp_path, ["sub/tests/test_sub.py"],
+               "tests/test_sub.py:2: AssertionError") == ("sub/tests/test_sub.py", 2)
+    assert loc(tmp_path, ["tests/test_ui.py"],
+               "/usr/lib/python3.12/importlib/__init__.py:88: in import_module\n"
+               "tests/test_ui.py:1: in <module>") == ("tests/test_ui.py", 1)
+    assert loc(tmp_path, ["tests/test_ui.py"], "boom\nno location") == ("tests/test_ui.py", 1)
+
+
+def test_part3_cmd_junit_placeholder_leaves_no_file_in_project(proj: Path, capsys):
+    sub_consumer(proj, sub_cmd() + " --junitxml={junit}")
+    assert contract(proj, "--seam", "T2,T3") == 0
+    assert "MISMATCH part3" not in capsys.readouterr().out
+    assert not (proj / "sub" / "{junit}").exists()
+
+
+def test_part3_location_exact_owned_file_beats_suffix(tmp_path: Path):
+    files = ["sub/tests/test_a.py", "tests/test_a.py"]
+    assert pt_review._part3_location(tmp_path, files, "tests/test_a.py:4: AssertionError") == ("tests/test_a.py", 4)
+
+
+def test_part3_location_ignores_file_outside_root(tmp_path: Path):
+    root = tmp_path / "proj"
+    root.mkdir()
+    (tmp_path / "outside.py").write_text("", encoding="utf-8")
+    assert pt_review._part3_location(root, ["tests/test_ui.py"],
+                                     "../outside.py:3: ValueError") == ("tests/test_ui.py", 1)
 
 
 def test_contract_logs_verified_entry(proj: Path):
