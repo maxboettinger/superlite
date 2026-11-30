@@ -139,3 +139,28 @@ def test_known_operand_beside_an_unknown_possible_link_option_stays_an_alias(P):
 def test_code_link_with_an_unknown_end_names_the_unknown_word(P, code):
     v = run(f'python3 -c "{code}"', P)
     assert v is not None and v.word.startswith("? (from python3"), v
+
+
+@pytest.mark.parametrize("cmd", [
+    'ln -s "{P}/src" {S}/l; rm -rf {S}/l/',
+    'ln -s "{P}/src" {S}/l; rm -rf {S}/l/.',
+    'ln -s "{P}/src" {S}/l; rmdir {S}/l/',
+])
+def test_remove_of_a_link_with_a_trailing_slash_is_judged_at_its_source(P, cmd):
+    v = run(cmd.format(P=P, S=S), P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("cmd", [
+    'ln -s "{P}/src" {S}/l; mkdir {S}/m; tar -cf - -C {S} l | tar -xf - -C {S}/m; echo y > {S}/m/l/a.py',
+    'ln -s "{P}/src" {S}/l; mkdir {S}/m; tar -cf - -C {S} l | bsdtar -xf - -C {S}/m; echo y > {S}/m/l/a.py',
+    'ln -s "{P}/src" {S}/l; mkdir {S}/m; tar -cf {S}/x.tar -C {S} l; tar -xf {S}/x.tar -C {S}/m; echo y > {S}/m/l/a.py',
+])
+def test_tar_copy_of_a_link_made_in_this_call_is_unknown_below_the_copy(P, cmd):
+    v = run(cmd.format(P=P, S=S), P)
+    assert v is not None and v.rel == "?", v
+
+
+def test_tar_extract_with_no_link_made_passes(P):
+    (Path(P) / S / "x.txt").write_text("x\n")
+    assert run(f"mkdir {S}/m; tar -cf - -C {S} x.txt | tar -xf - -C {S}/m; echo y > {S}/m/x.txt", P) is None
