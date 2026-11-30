@@ -1,0 +1,73 @@
+- start 95079fc3ad29a5a04c5c3d7a8cbe50a8969ac04e
+- unblocked: dispatched T2 T3 at 10:15:57; waiting on fixes: T1 T4
+- tests fast passed=0 failed=3 skipped=0 seconds=0.4
+Ruling: accept predicted 23.8 min - T1 is one file (finish.py) and cannot split into parallel tasks - a few minutes of wall time
+- tests fast passed=2 failed=1 skipped=0 seconds=0.2
+- unblocked: dispatched T1 T4 at 10:16:27; waiting on fixes: none
+- tests fast passed=1 failed=2 skipped=0 seconds=0.2
+- tests fast passed=842 failed=13 skipped=0 seconds=32.2
+- tests fast passed=3 failed=0 skipped=0 seconds=0.6
+- tests fast passed=3 failed=0 skipped=0 seconds=0.2
+- tests fast passed=2 failed=1 skipped=0 seconds=0.2
+- tests fast passed=13 failed=0 skipped=0 seconds=0.3
+- tests fast passed=467 failed=0 skipped=0 seconds=14.0
+- tests fast passed=841 failed=14 skipped=0 seconds=34.9
+- tests fast passed=8 failed=14 skipped=0 seconds=3.4
+- tests fast passed=840 failed=15 skipped=0 seconds=33.5
+- tests fast passed=22 failed=0 skipped=0 seconds=4.4
+- tests fast passed=843 failed=12 skipped=0 seconds=31.2
+- tests fast passed=296 failed=4 skipped=0 seconds=57.2
+- tests fast passed=853 failed=2 skipped=0 seconds=32.4
+- tests fast passed=22 failed=0 skipped=0 seconds=4.6
+- tests fast passed=853 failed=2 skipped=0 seconds=30.7
+- tests fast passed=49 failed=4 skipped=0 seconds=4.2
+- tests fast passed=855 failed=0 skipped=0 seconds=28.9
+- commit T1 d0ef93aea5 finish commits archives
+- commit T2 ef39f51893 archives beside the plan
+- commit T3 39f0c917c3 SKILL.md and tools.md order
+- commit T4 e8e1fc0c41 lead brief finish order
+- tests fast passed=39 failed=0 skipped=0 seconds=4.4
+- tests fast passed=14 failed=0 skipped=0 seconds=0.4
+- tests fast passed=29 failed=0 skipped=0 seconds=4.2
+- tests full passed=14549 failed=1 skipped=12 seconds=421.3
+- tests fast passed=12 failed=1 skipped=0 seconds=4.9
+- tests fast passed=13 failed=0 skipped=0 seconds=4.2
+- tests fast passed=7 failed=1 skipped=0 seconds=2.1
+- commit T1 ecac6eefe5 finish commits archives
+- tests fast passed=8 failed=0 skipped=0 seconds=2.0
+- Ruling: T4 also commits tests/scripts/test_finish_end_trees_614.py - final-review fix outside every Owns
+- commit T4 00d2bbeec8 lead brief finish order
+- tests fast passed=4 failed=0 skipped=0 seconds=23.9
+- tests full passed=14550 failed=0 skipped=12 seconds=754.2
+Ruling: SDD SKILL.md cap raised 13300 -> 13500 (SDD_CAP and three literal caps) so #1175's closing order fits without cutting unrelated guidance - the cap moved before (11700 -> 13000 -> 13300) - about 50 tokens more per SDD load
+- tests fast passed=9 failed=0 skipped=0 seconds=2.2
+- tests fast passed=8 failed=1 skipped=0 seconds=2.1
+- tests fast passed=19 failed=6 skipped=0 seconds=0.6
+- tests fast passed=8 failed=1 skipped=0 seconds=2.2
+- tests fast passed=307 failed=12 skipped=0 seconds=17.0
+- tests fast passed=9 failed=0 skipped=0 seconds=2.2
+- Ruling: T4 also commits tests/scripts/test_finish_end_trees_614.py - final-review fix outside every Owns
+- commit T4 619660465f lead brief finish order
+- tests fast passed=3 failed=1 skipped=0 seconds=0.3
+- tests fast passed=319 failed=1 skipped=0 seconds=14.0
+- tests fast passed=320 failed=0 skipped=0 seconds=14.8
+- Ruling: T3 also commits tests/scripts/test_docs_683.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_docs_684_stale.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_docs_affected_847.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_docs_b255_skill.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_docs_budget_corrections.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_docs_checker_600.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_orchestrator.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_sdd_scope_ruling_898.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T3 also commits tests/scripts/test_stale_tool_names_895.py - coordinator ruling: the fix needs this file (findings route --also)
+- commit T3 0f971af78c SKILL.md and tools.md order
+- tests fast passed=4 failed=0 skipped=0 seconds=22.5
+- tests full passed=14552 failed=0 skipped=12 seconds=365.9
+- tests fast passed=3 failed=1 skipped=0 seconds=0.3
+- tests fast passed=4 failed=0 skipped=0 seconds=0.5
+- commit T3 b8a5e2c705 SKILL.md and tools.md order
+- tests fast passed=4 failed=0 skipped=0 seconds=21.3
+- tests fast passed=13 failed=1 skipped=0 seconds=4.4
+- tests fast passed=14 failed=0 skipped=0 seconds=3.7
+- commit T1 2eae421d9d finish commits archives
+- tests full passed=14552 failed=0 skipped=12 seconds=355.2
