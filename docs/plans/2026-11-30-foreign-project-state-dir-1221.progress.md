@@ -1,0 +1,17 @@
+- start c99d3b4007a286cefcce5c639794e09d5f6f8edf
+- unblocked: dispatched T1 at 14:55:29; waiting on fixes: none
+- tests fast passed=0 failed=16 skipped=0 seconds=0.6
+- tests fast passed=16 failed=0 skipped=0 seconds=0.4
+- tests fast passed=202 failed=0 skipped=0 seconds=15.8
+- commit T1 2c6319a0cc state ignores a foreign-project SUPERLITE_STATE_DIR
+- tests fast passed=16 failed=1 skipped=0 seconds=0.3
+- tests fast passed=212 failed=0 skipped=0 seconds=16.0
+- tests fast passed=4751 failed=0 skipped=5 seconds=342.2
+- commit T1 9ac299912f state ignores a foreign-project SUPERLITE_STATE_DIR
+- Ruling: T1 also commits skills/subagent-driven-development/scripts/orchestrator.py - orchestrator.py:588 names an ignored SUPERLITE_STATE_DIR as the folder source; no open batch lists orchestrator.py (lead's ruling)
+- tests fast passed=17 failed=1 skipped=0 seconds=0.5
+- tests fast passed=28 failed=0 skipped=0 seconds=1.6
+- Ruling: T1 also commits skills/subagent-driven-development/scripts/orchestrator.py - final-review fix outside every Owns
+- commit T1 894cc2f00d state ignores a foreign-project SUPERLITE_STATE_DIR
+- tests full passed=14999 failed=0 skipped=12 seconds=402.5
+- Ruling: [scope] orchestrator.py:588 ruled into scope (no open batch lists it): its refusal label uses state.state_env() so an ignored SUPERLITE_STATE_DIR names the session binding - the plan's 'never edit orchestrator.py' line predates the open-batch check - cost if wrong: one-line revert
