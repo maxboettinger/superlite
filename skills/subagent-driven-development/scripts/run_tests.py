@@ -596,7 +596,9 @@ GATE_FLAGS = ("-x", "--exitfirst")  # O(1) pass-through flags that only stop ear
 GATE_VALUE_OPTIONS = ("--cov-report", "--cov-fail-under", "--cov-config", "--cov-context", "--maxfail", "--pythonwarnings", "-W", "-p")  # O(1) these take the next word unless glued with =
 
 
-def selects_tests(args):  # True when a pass-through word may narrow which tests run: any word that is no gate or warning option or its value (#1199) | O(n)
+def selects_tests(args, gates=True):  # True when a pass-through word may narrow which tests run: any word that is no gate or warning option or its value; with gates False (a runner that is not pytest) every word narrows (#1199) | O(n)
+    if not gates:  # the gate list is pytest's: any other runner may read any word as a selector | O(1)
+        return bool(args)  # O(1)
     i = 0  # O(1)
     while i < len(args):  # O(n)
         word = args[i]  # O(1)
@@ -612,8 +614,23 @@ def selects_tests(args):  # True when a pass-through word may narrow which tests
     return False  # O(1)
 
 
+def gates_are_pytest(a):  # True when the resolved full-run command is pytest (the built-in runner or a pytest test-cmd.json command), cached on a; False when it is anything else or cannot be resolved | O(m + f) once
+    if getattr(a, "gate_pytest", None) is None:  # O(1)
+        try:  # O(1)
+            spec = fast_spec([], quiet=True)  # O(m + f)
+            a.gate_pytest = bool(spec and (spec["python"] or is_pytest_command(spec["command"])))  # O(len command)
+        except Exception:  # an unresolvable runner narrows on any word, as before #1199 | O(1)
+            a.gate_pytest = False  # O(1)
+    return a.gate_pytest  # O(1)
+
+
+def passthrough_selects(a):  # True when a's pass-through words may narrow the run | O(n)
+    words = getattr(a, "passthrough", None) or []  # O(1)
+    return bool(words) and selects_tests(words, gates_are_pytest(a))  # O(n)
+
+
 def narrowed(a):  # a run limited by paths, a marker or test-selecting pass-through args is fast, not full | O(n)
-    return bool(a.fast or a.affected or a.marker or selects_tests(getattr(a, "passthrough", None) or []))  # O(n)
+    return bool(a.fast or a.affected or a.marker or passthrough_selects(a))  # O(n)
 
 
 def start_background(a, argv):  # O(len argv) + one detached spawn
@@ -2605,6 +2622,8 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
                 record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*kept, *p["tail"]], cwd, kind="no test count" + (f" (runner: {p['empty'][:80]})" if p["empty"] else ""))  # O(40 + c)
                 print(f"0 0 0 {seconds:.1f}")  # O(1)
                 return 1  # O(1)
+        elif is_pytest_command(spec["command"]):  # a JUnit-writing pytest command: a pass-through gate that fails pytest is red here too (F-T1-3) | O(len command)
+            gate_exit_red(a, r.returncode, counts, failures, text)  # O(o)
     if label == "full" and spec.get("lock") is False and r.returncode:  # a red remote run in a worktree behind the main checkout may only lack its fix (#638) | O(1)
         behind = behind_main()  # O(1)
         if behind:  # O(1)
@@ -2883,7 +2902,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
     if sel.get("full"):  # shared setup: the whole suite, as --full does | O(1)
         AFFECTED["trigger"] = sel["trigger"]  # O(1)
         a.affected = False  # the run is a whole-command run from here on | O(1)
-        if a.marker or selects_tests(getattr(a, "passthrough", None) or []):  # narrowed: the label follows run()'s rule for -m | O(1)
+        if a.marker or passthrough_selects(a):  # narrowed: the label follows run()'s rule for -m | O(1)
             print(f"run_tests: --affected: {sel['trigger']} changed: the whole command runs, narrowed by -m or pass-through args", file=sys.stderr)  # O(1)
             return [], "fast", None  # O(1)
         print(f"run_tests: --affected: {sel['trigger']} changed: the whole suite runs", file=sys.stderr)  # O(1)
@@ -2899,7 +2918,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
 def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
-    label = "fast" if paths or a.marker or selects_tests(getattr(a, "passthrough", None) or []) else "full"  # O(n)
+    label = "fast" if paths or a.marker or passthrough_selects(a) else "full"  # O(n)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
     if a.also and not a.task:  # O(1)
@@ -2999,7 +3018,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     if paths and not spec["python"] and spec.get("paths_dropped"):  # the command takes no paths: it runs whole, and says so (#708) | O(1)
         DROPPED = dropped_note(spec)  # O(1)
         print(f"run_tests: {DROPPED}; the whole command runs: {spec['command']}", file=sys.stderr)  # O(1)
-    whole = bool(DROPPED) and not a.marker and not selects_tests(getattr(a, "passthrough", None) or []) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
+    whole = bool(DROPPED) and not a.marker and not passthrough_selects(a) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
     if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not getattr(a, "passthrough", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
         hit = stamp_hit(a, spec, label)  # O(d + n)
         if hit is not None:  # O(1)
