@@ -36,6 +36,17 @@ def fleet(sd, ws):
     (sd / "fleet.json").write_text(json.dumps({"workers": {w: {"role": r} for w, r in ws.items()}}), encoding="utf-8")
 
 
+def test_workers_unmeasured_examples():
+    f = sb.workers_unmeasured
+    assert f({"workers_total": {"n": 3, "cost_usd": 1.0, "unmeasured": 1}}) is True
+    assert f({"workers_total": {"n": 2}}) is True
+    assert f({"workers_total": {"n": 2, "cost_usd": 1.0, "unmeasured": 0}}) is False
+    assert f({"lead": {"cost_usd": 1.0}}) is False
+    assert f({"workers_total": {"n": 0, "cost_usd": 0.0}}) is False
+    assert f({"workers_total": {"n": 2, "cost_usd": 0.0}}) is True
+    assert f({"workers_total": "x"}) is False
+
+
 def test_metrics_unmeasured_count_has_no_total():
     m = sb.metrics({"lead": {"cost_usd": 3.0, "turns": 60}, "workers_total": {"n": 3, "cost_usd": 1.0, "unmeasured": 1}})
     assert m == {"lead_usd": 3.0, "total_usd": None, "lead_turns": 60.0, "points": None, "first_pass": None}

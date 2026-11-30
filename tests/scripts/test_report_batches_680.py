@@ -19,6 +19,33 @@ SHIPPED = {"row": "batch", "batch": "B1", "end": "shipped",
            "grade": {"points": 2, "letter": "B"}}
 MAIN = {"row": "main", "round": ["B1"], "cost_usd": 0.5, "turns": 9, "kinds": {"wait": {"turns": 9, "cost_usd": 0.5}}}
 ROWS = [PARKED, SHIPPED, MAIN]
+UM = {"row": "batch", "batch": "B2", "end": "shipped",
+      "lead": {"cost_usd": 2.0, "turns": 10, "wall_s": 600.0, "blocked_wait_s": 0.0},
+      "workers": {"implementer": {"n": 3, "cost_usd": 0.4, "unmeasured": 1}},
+      "workers_total": {"n": 3, "cost_usd": 0.4, "unmeasured": 1}, "grade": {"points": 0, "letter": "A"}}
+
+
+def test_batches_unmeasured_row_out_of_totals():
+    assert report.batches_json(ROWS + [UM])["total"] == {
+        "batches": 2, "lead_usd": 5.0, "workers_usd": 1.0, "lead_share": 0.75, "main_usd": 0.5, "rounds": 1,
+        "unmeasured": 1}
+
+
+def test_batches_text_unmeasured_row():
+    lines = report.batches_text(ROWS + [UM]).splitlines()
+    assert lines[1] == ("B2 shipped grade A (0) | lead $2.00 10 turns, wall 10.0 min, waits 0.0 min | "
+                        "workers unmeasured (implementer 3 $0.40)")
+    assert lines[2] == ("total: 2 batches, lead $5.00 (75% of lead + workers), workers $1.00, 1 unmeasured; "
+                        "main $0.50 over 1 rounds")
+
+
+def test_batches_legacy_zero_cost_row_unmeasured():
+    r = {"row": "batch", "batch": "B3", "end": "shipped", "lead": {"cost_usd": 1.0},
+         "workers_total": {"n": 4, "cost_usd": 0.0}}
+    t = report.batches_json([r])["total"]
+    assert t["workers_usd"] == 0.0 and t["lead_share"] == 0.0 and t["unmeasured"] == 1
+    line = report.batches_text([r]).splitlines()[0]
+    assert "| workers unmeasured" in line and "workers $0.00" not in line
 
 
 def test_latest_row_per_batch():
@@ -26,7 +53,7 @@ def test_latest_row_per_batch():
     assert j["batches"] == [SHIPPED]
     assert j["main"] == [MAIN]
     assert j["total"] == {"batches": 1, "lead_usd": 3.0, "workers_usd": 1.0, "lead_share": 0.75,
-                          "main_usd": 0.5, "rounds": 1}
+                          "main_usd": 0.5, "rounds": 1, "unmeasured": 0}
     t = report.batches_text(ROWS)
     assert t.count("B1 ") == 1 and "B1 shipped" in t and "parked" not in t
 

@@ -33,6 +33,7 @@ import metrics  # noqa: E402  | O(1)
 import plan_tools as pt  # noqa: E402  | O(1)
 import predict  # noqa: E402  | O(1)
 import run_archive  # noqa: E402  | O(1)
+import scoreboard  # noqa: E402  | O(1)
 from budget import COORDINATOR_TARGET_USD  # noqa: E402  | O(1)
 
 PROJECTION = "projection.json"  # O(1)
@@ -365,11 +366,14 @@ def batches_json(rows) -> dict:  # O(n)
     bs = _latest(rows)  # O(n)
     ms = [r for r in rows if r.get("row") == "main"]  # O(n)
     lead = sum((r.get("lead") or {}).get("cost_usd", 0) or 0 for r in bs)  # O(n)
-    wk = sum((r.get("workers_total") or {}).get("cost_usd", 0) or 0 for r in bs)  # O(n)
+    measured = [r for r in bs if not scoreboard.workers_unmeasured(r)]  # O(n)
+    wk = sum((r.get("workers_total") or {}).get("cost_usd", 0) or 0 for r in measured)  # O(n)
+    lead_m = sum((r.get("lead") or {}).get("cost_usd", 0) or 0 for r in measured)  # O(n)
     main = sum(r.get("cost_usd", 0) or 0 for r in ms)  # O(n)
-    share = round(lead / (lead + wk), 4) if lead + wk else 0.0  # O(1)
+    share = round(lead_m / (lead_m + wk), 4) if lead_m + wk else 0.0  # O(1)
     return {"batches": bs, "main": ms, "total": {"batches": len(bs), "lead_usd": round(lead, 6), "workers_usd": round(wk, 6),
-                                                 "lead_share": share, "main_usd": round(main, 6), "rounds": len(ms)}}  # O(1)
+                                                 "lead_share": share, "main_usd": round(main, 6), "rounds": len(ms),
+                                                 "unmeasured": len(bs) - len(measured)}}  # O(1)
 
 
 def _kinds(kinds, top=4) -> str:  # O(k log k)
@@ -396,7 +400,8 @@ def batches_text(rows) -> str:  # O(n log n)
         line = (f"{r.get('batch')} {r.get('end') or '?'} grade {g.get('letter') or '?'} ({g.get('points', 0)}) | "
                 f"lead ${ld.get('cost_usd', 0) or 0:.2f} {ld.get('turns', 0) or 0} turns{compactions_text(ld)}, "
                 f"wall {(ld.get('wall_s', 0) or 0) / 60:.1f} min, waits {(ld.get('blocked_wait_s', 0) or 0) / 60:.1f} min | "
-                f"workers ${wt.get('cost_usd', 0) or 0:.2f}" + (f" ({ws})" if ws else ""))  # O(1)
+                + ("workers unmeasured" if scoreboard.workers_unmeasured(r) else f"workers ${wt.get('cost_usd', 0) or 0:.2f}")
+                + (f" ({ws})" if ws else ""))  # O(1)
         k = _kinds(ld.get("kinds"))  # O(k log k)
         tail = (f" | config {r['config']}" if r.get("config") else "") + (
             f" | experiment {r['experiment']} arm {r.get('arm') or '?'}" if r.get("experiment") else "")  # O(1)
@@ -407,7 +412,8 @@ def batches_text(rows) -> str:  # O(n log n)
         out.append(line + (f" | lead by kind: {k}" if k else "") + tail)  # O(1)
     t = j["total"]  # O(1)
     out.append(f"total: {t['batches']} batches, lead ${t['lead_usd']:.2f} ({t['lead_share'] * 100:.0f}% of lead + workers), "
-               f"workers ${t['workers_usd']:.2f}; main ${t['main_usd']:.2f} over {t['rounds']} rounds")  # O(1)
+               f"workers ${t['workers_usd']:.2f}" + (f", {t['unmeasured']} unmeasured" if t["unmeasured"] else "")
+               + f"; main ${t['main_usd']:.2f} over {t['rounds']} rounds")  # O(1)
     for r in j["main"]:  # O(n)
         k = _kinds(r.get("kinds"))  # O(k log k)
         out.append(f"main {','.join(map(str, r.get('round') or []))}: ${r.get('cost_usd', 0) or 0:.2f}, "
@@ -442,7 +448,9 @@ def bootstrap_diff(a, b, seed, n=2000) -> tuple:  # O(n * (len(a) + len(b)))
     return (_mean(b) - _mean(a), ds[int(0.025 * n)], ds[max(0, int(0.975 * n) - 1)])  # O(1)
 
 
-def _row_cost(r) -> float:  # O(1)
+def _row_cost(r) -> float | None:  # O(1) None: unmeasured worker cost
+    if scoreboard.workers_unmeasured(r):  # O(1)
+        return None  # O(1)
     return float((r.get("lead") or {}).get("cost_usd", 0) or 0) + float((r.get("workers_total") or {}).get("cost_usd", 0) or 0)  # O(1)
 
 
@@ -458,8 +466,9 @@ def _arm_stats(rs) -> dict:  # O(n)
         lt = (r.get("grade") or {}).get("letter")  # O(1)
         if lt:  # O(1)
             letters[lt] = letters.get(lt, 0) + 1  # O(1)
-    toks = [_row_tokens(r) for r in rs]  # O(n)
-    return {"n": len(rs), "cost_usd": _mean([_row_cost(r) for r in rs]),
+    costs = _arm_values(rs, "cost_usd")  # O(n)
+    toks = [_row_tokens(r) for r in rs if not scoreboard.workers_unmeasured(r)]  # O(n)
+    return {"n": len(rs), "cost_usd": _mean(costs) if costs else None, "n_cost": len(costs),
             "tokens": {k: _mean([t[k] for t in toks]) for k in TOKENS},
             "wall_min": _mean([float((r.get("lead") or {}).get("wall_s", 0) or 0) / 60 for r in rs]),
             "quality": _mean(qs) if qs else None, "n_quality": len(qs), "letters": letters}  # O(n)
@@ -467,7 +476,7 @@ def _arm_stats(rs) -> dict:  # O(n)
 
 def _arm_values(rs, metric) -> list:  # O(n)
     if metric == "cost_usd":  # O(1)
-        return [_row_cost(r) for r in rs]  # O(n)
+        return [c for c in (_row_cost(r) for r in rs) if c is not None]  # O(n)
     if metric == "wall_min":  # O(1)
         return [float((r.get("lead") or {}).get("wall_s", 0) or 0) / 60 for r in rs]  # O(n)
     return [q for q in (quality_of(r) for r in rs) if q is not None]  # O(n)
@@ -536,7 +545,10 @@ def experiment_text(rep) -> str:  # O(arms)
     for a, s in rep["arms"].items():  # O(arms)
         q = f"{s['quality']:.1f}" if s["quality"] is not None else "n/a"  # O(1)
         ls = " ".join(f"{k}{v}" for k, v in sorted(s["letters"].items())) or "none"  # O(1)
-        out.append(f"{a}: {s['n']} batches, ${s['cost_usd']:.2f} per batch, {s['wall_min']:.1f} min, quality {q}, grades {ls}")  # O(1)
+        cost = "cost n/a" if s["cost_usd"] is None else f"${s['cost_usd']:.2f} per batch"  # O(1)
+        k = s["n"] - s["n_cost"]  # O(1)
+        cost += f" ({k} unmeasured)" if k > 0 else ""  # O(1)
+        out.append(f"{a}: {s['n']} batches, {cost}, {s['wall_min']:.1f} min, quality {q}, grades {ls}")  # O(1)
     for a, d in rep["diffs"].items():  # O(arms)
         out.append(f"{a} vs {rep['baseline']}: cost {_ci(d['cost_usd'], '+.2f')} $, wall {_ci(d['wall_min'], '+.1f')} min, "
                    f"quality {_ci(d['quality'], '+.1f')}")  # O(1)

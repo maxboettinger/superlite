@@ -119,12 +119,14 @@ def _baseline(root: Path, batch: str | None) -> dict:  # O(r)
     if not batch:  # O(1)
         return {}  # O(1)
     import batch_cost  # O(1)
+    import scoreboard  # O(1)
     rows = [r for r in batch_cost.read_rows(root) if r.get("row") == "batch" and r.get("batch") == batch]  # O(r)
     if not rows:  # O(1)
         raise CaseError(f"no batch row for {batch}")  # O(1)
     lead, wt = rows[-1].get("lead") or {}, rows[-1].get("workers_total") or {}  # O(1)
     lu = float(lead.get("cost_usd", 0) or 0)  # O(1)
-    return {"lead_usd": lu, "total_usd": round(lu + float(wt.get("cost_usd", 0) or 0), 6),
+    total = None if scoreboard.workers_unmeasured(rows[-1]) else round(lu + float(wt.get("cost_usd", 0) or 0), 6)  # O(1)
+    return {"lead_usd": lu, "total_usd": total,
             "lead_turns": int(lead.get("turns", 0) or 0), "wall_min": round(float(lead.get("wall_s", 0) or 0) / 60, 1)}  # O(1)
 
 

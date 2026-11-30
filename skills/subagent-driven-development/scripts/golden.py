@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import golden_case  # noqa: E402
 import golden_seal  # noqa: E402
+import scoreboard  # noqa: E402
 
 LEVELS = {"minor": ["small", "typical"], "major": ["small", "typical", "large"]}
 SLICE_S = 300  # wait slice, so a runaway lead cost can end a case early
@@ -68,7 +69,7 @@ def score(case: dict, facts: dict) -> dict:
     lead = row.get("lead") or {}  # O(1)
     lead_usd = float(lead.get("cost_usd", 0) or 0)  # O(1)
     turns = int(lead.get("turns", 0) or 0)  # O(1)
-    total = lead_usd + float((row.get("workers_total") or {}).get("cost_usd", 0) or 0)  # O(1)
+    total = None if scoreboard.workers_unmeasured(row) else lead_usd + float((row.get("workers_total") or {}).get("cost_usd", 0) or 0)  # O(1)
     if row:  # O(1)
         if not (row.get("grade") or {}).get("tasks"):  # O(1)
             why.append("no plan tasks")  # O(1)
@@ -86,7 +87,7 @@ def score(case: dict, facts: dict) -> dict:
         warn.append(f"lead cost {lead_usd:.2f} above {WARN_X}x baseline {base['lead_usd']:.2f}")  # O(1)
     if base.get("lead_turns") and turns > WARN_X * base["lead_turns"]:  # O(1)
         warn.append(f"lead turns {turns} above {WARN_X}x baseline {base['lead_turns']}")  # O(1)
-    res = {"passed": not why, "why": why, "warn": warn, "lead_usd": round(lead_usd, 2), "total_usd": round(total, 2),
+    res = {"passed": not why, "why": why, "warn": warn, "lead_usd": round(lead_usd, 2), "total_usd": None if total is None else round(total, 2),
            "lead_turns": turns, "wall_min": round(float(lead.get("wall_s", 0) or 0) / 60, 1)}  # O(1)
     if hid is not None:  # O(1)
         res["hidden_share"] = share = hidden_share(hid)  # O(1)
@@ -96,6 +97,18 @@ def score(case: dict, facts: dict) -> dict:
     if suite is not None:  # O(1)
         res["suite"] = {"passed": suite.get("passed", 0), "failed": suite.get("failed", 0)}  # O(1)
     return res  # O(1)
+
+
+def result_line(x: dict) -> str:  # O(why + warn) the printed line of a started case
+    h = x.get("hidden")  # O(1)
+    hid = f"{h.get('passed', 0)}/{h.get('passed', 0) + h.get('failed', 0) + h.get('errors', 0)}" if isinstance(h, dict) else "n/a"  # O(1)
+    total = "unmeasured" if x.get("total_usd") is None else f"${x['total_usd']:.2f}"  # O(1)
+    line = f"{x['case']}: {'PASS' if x['passed'] else 'FAIL'} lead ${x.get('lead_usd', 0):.2f} total {total} {x.get('wall_min', 0)} min, hidden {hid}"  # O(1)
+    if x["why"]:  # O(1)
+        line += f"; why: {'; '.join(x['why'])}"  # O(why)
+    if x.get("warn"):  # O(1)
+        line += f"; warn: {'; '.join(x['warn'])}"  # O(warn)
+    return line  # O(1)
 
 
 def hidden_share(hid) -> float:  # passed / (passed + failed + errors), 0.0 when nothing ran or could not collect | O(1)
@@ -256,7 +269,7 @@ def _attempt(case: dict, src: Path, work: Path, timeout_s: int, seal, n: int, pl
                 live = getattr(seal, "lead_cost", None)  # O(1)
                 spent = float(live(clone) or 0) if live else 0.0  # O(1)
                 if spent > 0:  # O(1)
-                    res["lead_usd"], res["total_usd"] = round(spent, 2), round(max(res["total_usd"], spent), 2)  # O(1)
+                    res["lead_usd"], res["total_usd"] = round(spent, 2), round(max(res["total_usd"] or 0.0, spent), 2)  # O(1)
     finally:  # O(1)
         if clone is not None:  # O(1)
             seal.cleanup(clone)  # O(1)
@@ -428,14 +441,7 @@ def main(argv: list) -> int:
     final = {x["case"]: x for x in rows}  # the last attempt decides
     for x in final.values():  # O(cases)
         if x.get("started", True):  # O(1)
-            h = x.get("hidden")  # O(1)
-            hid = f"{h.get('passed', 0)}/{h.get('passed', 0) + h.get('failed', 0) + h.get('errors', 0)}" if isinstance(h, dict) else "n/a"  # O(1)
-            line = f"{x['case']}: {'PASS' if x['passed'] else 'FAIL'} lead ${x.get('lead_usd', 0):.2f} total ${x.get('total_usd', 0):.2f} {x.get('wall_min', 0)} min, hidden {hid}"  # O(1)
-            if x["why"]:  # O(1)
-                line += f"; why: {'; '.join(x['why'])}"  # O(1)
-            if x.get("warn"):  # O(1)
-                line += f"; warn: {'; '.join(x['warn'])}"  # O(1)
-            print(line)  # O(1)
+            print(result_line(x))  # O(1)
         else:  # O(1)
             print(f"{x['case']}: NOT RUN {(x['why'] or [''])[0].splitlines()[0] if x['why'] else ''}".rstrip())  # O(1)
     return 0 if all(x["passed"] for x in final.values()) else 1  # O(cases)
