@@ -275,3 +275,63 @@ def test_python_removed_item_skipped(tmp_path, done):
     plan = pt_review.parse_plan(tmp_path / "plan.md")
     ms, _n = pt_review.check_interfaces(plan, tmp_path, None, committed={"X2"} if done else set())
     assert (ms == []) if done else (len(ms) == 1)
+
+
+# ---- JS function keys and class fields declare
+
+API_JS = ("export const api = {\n  postJson: (url, body) => fetch(url),\n  items: [],\n  load: async function (id) {\n  },\n"
+          "  one: x => x + 1,\n  later: async (\n    a,\n  ) => a,\n  gen: function* () {},\n  count: 3,\n};\n")
+
+
+@pytest.mark.parametrize("suffix", [".js", ".mjs", ".cjs", ".jsx"])
+def test_js_function_keys_declare(tmp_path, suffix):
+    (tmp_path / f"api{suffix}").write_text(API_JS, encoding="utf-8")
+    find = pt_review.find_declaration
+    for name, line in (("postJson", 2), ("load", 4), ("one", 6), ("later", 7), ("gen", 10)):
+        assert find(tmp_path, [f"api{suffix}"], name) == (f"api{suffix}", line), name
+    for name in ("items", "count"):
+        assert find(tmp_path, [f"api{suffix}"], name) is None, name
+
+
+def test_js_class_fields_declare(tmp_path):
+    (tmp_path / "store.js").write_text(
+        "class Store {\n  count = 0;\n  static #cache = new Map();\n  handler = (e) => {\n    total = e.n;\n    this.x = 1;\n  };\n"
+        "  ready;\n  save() {\n    pending = 1;\n  }\n}\nlimit = 5;\n", encoding="utf-8")
+    find = pt_review.find_declaration
+    for name, line in (("count", 2), ("cache", 3), ("handler", 4), ("ready", 8)):
+        assert find(tmp_path, ["store.js"], name) == ("store.js", line), name
+    for name in ("total", "x", "pending", "limit"):
+        assert find(tmp_path, ["store.js"], name) is None, name
+
+
+def test_ts_class_field_without_type_declares(tmp_path):
+    (tmp_path / "shape.ts").write_text("export class Shape {\n  sides = 4;\n  area(): number { return 0; }\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["shape.ts"], "sides") == ("shape.ts", 2)
+
+
+def test_js_value_keys_and_calls_stay_values(tmp_path):
+    (tmp_path / "app.js").write_text(
+        "export function main() {\n  load();\n  this.flush();\n  const r = render(x);\n  items: [],\n"
+        "  cb: callback,\n  label: \"x\" ? a : b,\n  case: 1,\n}\n", encoding="utf-8")
+    for name in ("cb", "label", "items", "load"):
+        assert pt_review.find_declaration(tmp_path, ["app.js"], name) is None, name
+
+
+@pytest.mark.parametrize("produces,bad", [("`api.postJson(url: string, body: object) -> Promise`", 0), ("`api.missing(url: string) -> Promise`", 1)])
+def test_js_function_key_end_to_end(tmp_path, produces, bad):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "api.js").write_text(API_JS, encoding="utf-8")
+    (tmp_path / "plan.md").write_text(
+        RM_HEAD + f"### P1 api · Complexity 3\n**Owns:** src/api.js\n**Produces:** {produces}\n\n"
+        "### X2 d · Complexity 3\n**Owns:** src/b.js\n**Produces:** none\n", encoding="utf-8")
+    ms, _n = pt_review.check_interfaces(pt_review.parse_plan(tmp_path / "plan.md"), tmp_path, None)
+    assert len(ms) == bad
+    if bad:
+        assert "`missing` not declared" in ms[0].msg
+
+
+def test_js_class_fields_survive_generator_methods(tmp_path):
+    (tmp_path / "gen.js").write_text(
+        "class A {\n  *walk() {\n    inner = 1;\n  }\n  ready;\n}\n", encoding="utf-8")
+    assert pt_review.find_declaration(tmp_path, ["gen.js"], "ready") == ("gen.js", 5)
+    assert pt_review.find_declaration(tmp_path, ["gen.js"], "inner") is None

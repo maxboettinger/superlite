@@ -79,6 +79,9 @@ _JS_DECL = r"(class|function|interface|type|enum|const|let|var)\s+{name}\b"  # O
 _JS_METHOD = (r"^\s*(?:(?:public|private|protected|static|async|readonly|get|set|abstract|override|declare)\s+)*"  # O(1)
               r"\*?\s*#?{name}\s*[?!]?\s*(?:<(?:[^()]|\([^()]*\))*>\s*)?\((?:[^()]|\([^()]*\))*\)\s*[{:]")  # a method head: `)` then `{` or `: T`; wrapped params are joined by find_declaration | O(1)
 _JS_PROPERTY = r"^\s*(?:(?:readonly|static|public|private|protected|declare|override|abstract)\s+)*#?{name}\s*[?!]?\s*:"  # an object-literal or interface property; `case x:` is none | O(1)
+_JS_FNKEY = r"^\s*#?{name}\s*:\s*(?:async\s+)?(?:function\b|\((?:[^()]|\([^()]*\))*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"  # a .js object key whose value is a function or arrow function; wrapped heads are joined by find_declaration | O(1)
+_JS_CLASS_FIELD = r"^\s*(?:(?:static|readonly|declare|public|private|protected|override|accessor)\s+)*#?{name}\s*[?!]?\s*(?::[^=;]*)?(?:=(?![=>])|;|$)"  # a class field; used only on lines directly in a class body | O(1)
+JS_PLAIN_EXTS = (".js", ".mjs", ".jsx", ".cjs")  # O(1)
 _JS_EXPORT = r"\b(?:module\.)?exports\.{name}\s*=(?!=)"  # a CommonJS export | O(1)
 TS_EXTS = (".ts", ".tsx", ".cts", ".mts")  # only these read a property as a declaration: `items: []` in a .js literal is a value | O(1)
 JS_EXTS = TS_EXTS + (".js", ".mjs", ".jsx", ".cjs")  # O(1)
@@ -86,7 +89,7 @@ JS_GENERATOR_RE = re.compile(r"\s*(?:\*[A-Za-z_$#]|#[A-Za-z_$])")  # O(1)
 DECL_PATTERNS = {  # extension -> declaration regex with a {name} slot | O(1)
     ".swift": r"(struct|class|enum|actor|protocol|func|typealias|let|var|extension|case)\s+(?:\w+\.)*{name}\b"  # O(1)
               r"|\bcase\s+(?:\w+\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*(?:=\s*[^,]*)?,\s*)+{name}\b",  # a later name of `case a, b((Int, Int)), c = 1` | O(1)
-    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else ())) for e in JS_EXTS},  # O(1)
+    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else (_JS_FNKEY,))) for e in JS_EXTS},  # O(1)
     ".go": r"(func(\s*\([^)]*\))?|type|var|const)\s+{name}\b",  # O(1)
     ".rs": r"(fn|struct|enum|trait|type|const|static|mod)\s+{name}\b",  # O(1)
     **{e: _DECL_GENERIC for e in (".kt", ".java", ".cs", ".rb", ".php")},  # O(1)
@@ -1086,6 +1089,31 @@ def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m*k) total
     return bool(owned) and not any(o.endswith(".py") for o in owned)  # O(o)
 
 
+def class_member_lines(lines: list[str]) -> set[int]:  # 0-based indexes of lines directly inside a class body | O(B) total
+    members: set[int] = set()  # O(1)
+    stack: list[int] = []  # brace depths of open class bodies | O(1)
+    depth, pending = 0, False  # O(1)
+    for idx, ln in enumerate(lines):  # O(B) iterations
+        if ln.lstrip().startswith(("//", "/*", "*")) and not JS_GENERATOR_RE.match(ln):  # a `*walk() {` generator method is code, a `* text` doc line is not | O(1)
+            continue  # O(1)
+        code = STRING_RE.sub('""', ln).split("//", 1)[0]  # O(len(ln))
+        if stack and depth == stack[-1]:  # O(1)
+            members.add(idx)  # O(1)
+        if re.search(r"(?<![\w.$])class\b", code):  # O(len(code))
+            pending = True  # O(1)
+        for ch in code:  # O(len(code)) iterations
+            if ch == "{":  # O(1)
+                depth += 1  # O(1)
+                if pending:  # O(1)
+                    stack.append(depth)  # O(1)
+                    pending = False  # O(1)
+            elif ch == "}":  # O(1)
+                if stack and stack[-1] == depth:  # O(1)
+                    stack.pop()  # O(1)
+                depth = max(0, depth - 1)  # O(1)
+    return members  # O(1)
+
+
 def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = False) -> tuple[str, int] | None:  # O(F*B) total
     """First (file, line) that declares `name`; comments and strings are ignored, test files only with `tests`."""  # O(1)
     for rel in files:  # O(F) iterations
@@ -1095,6 +1123,8 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
             continue  # O(1)
         rx = re.compile(SWIFT_BARE_RES[name] if name in SWIFT_BARE_RES and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init or subscript has no keyword before its name | O(m)
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()  # O(B)
+        field_rx = re.compile(_JS_CLASS_FIELD.replace("{name}", re.escape(name))) if f.suffix in JS_EXTS else None  # O(m)
+        members = class_member_lines(lines) if field_rx else set()  # O(B)
         i = 0  # O(1)
         while i < len(lines):  # O(B) iterations over all lines, joined ones included
             ln, start = lines[i], i + 1  # O(1)
@@ -1106,6 +1136,8 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
                 while code.rstrip().endswith(",") and i < len(lines):  # O(lines joined)
                     code += " " + STRING_RE.sub('""', lines[i]).split("//", 1)[0].strip()  # O(len(line))
                     i += 1  # O(1)
+            if field_rx and i - 1 in members and field_rx.search(code):  # a class field | O(len(code))
+                return rel, start  # O(1)
             if rx.search(code) and not (f.suffix in JS_EXTS and code.count("(") > code.count(")")):  # an open head is judged on its joined text below | O(len(code))
                 return rel, start  # O(1)
             if f.suffix in JS_EXTS and code.count("(") > code.count(")"):  # wrapped params or a call: join lines until the parentheses balance | O(1)
