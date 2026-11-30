@@ -171,9 +171,11 @@ def common_dir(top) -> Path | None:  # O(d)
 
 
 def foreign_project(sd) -> Path | None:  # O(d)
-    """The cwd's checkout top when it belongs to another project than the state folder sd, else None: also None for a cwd
-    or sd outside git and for a private folder. A top at or below sd's git project (logical, then resolved) or sharing its
-    git common dir (a linked worktree) is the same project (#1221)."""
+    """The cwd's checkout top when it belongs to another project than the state folder sd, else None (#1221, #1229).
+    Same project, so None: a cwd or sd outside git (or a deleted cwd), a private folder, a top equal to sd's git top, a
+    direct child of `<sd>/repos/` (an external-repo task tree), or a git common dir equal to sd's project's or below it
+    (a linked worktree, a submodule under `<common>/modules`). Paths compare logical, then resolved. A repository nested
+    below the project with its own `.git` folder, an old-layout submodule included, is another project."""
     try:  # O(1)
         top = git_root(".")  # O(d)
     except OSError:  # a deleted cwd lies in no checkout | O(1)
@@ -183,11 +185,12 @@ def foreign_project(sd) -> Path | None:  # O(d)
     proj = git_root(sd)  # O(d)
     if proj is None:  # O(1)
         return None  # O(1)
-    for c, p in ((top, proj), (top.resolve(), proj.resolve())):  # O(1) iterations (2)
-        if c == p or p in c.parents:  # O(d)
+    repos = _abs(sd) / "repos"  # O(d)
+    for c, p, r in ((top, proj, repos), (top.resolve(), proj.resolve(), repos.resolve())):  # O(1) iterations (2)
+        if c == p or c.parent == r:  # O(1)
             return None  # O(1)
-    shared = common_dir(top)  # O(d)
-    if shared is not None and shared == common_dir(proj):  # O(d)
+    mine, theirs = common_dir(top), common_dir(proj)  # O(d)
+    if mine is not None and theirs is not None and (mine == theirs or theirs in mine.parents):  # O(d)
         return None  # O(1)
     return top  # O(1)
 
@@ -450,7 +453,7 @@ def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
     """An explicit plan or folder wins; else $SUPERLITE_STATE_DIR, the cwd's worktree run, the session's binding,
     ./.superlite or the private folder. A binding outside the cwd's linked worktree raises Foreign after one stderr
     line; strict=False follows it (readers, `where`, the #199 check). A variable `state_env` ignores counts as unset,
-    and a binding into another project than the cwd's is then skipped (#1221)."""
+    and a binding into another project than the cwd's is skipped, the variable set or not (#1221, #1229)."""
     if plan_or_dir is not None:  # O(1)
         return plan_dir(plan_or_dir)  # O(d)
     env = state_env()  # O(d)
@@ -462,7 +465,7 @@ def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
     if w is not None:  # O(1)
         return w  # O(1)
     b = bound()  # O(d)
-    if b is not None and os.environ.get("SUPERLITE_STATE_DIR") and foreign_project(b) is not None:  # set here means ignored (#1221) | O(d)
+    if b is not None and foreign_project(b) is not None:  # a binding into another project, the variable set or not (#1229) | O(d)
         b = None  # O(1)
     if b is not None:  # O(1)
         top = foreign_worktree(b) if strict else None  # O(d)
@@ -589,6 +592,9 @@ def main(argv=None):  # O(d)
         how = "session binding" if b is not None and _abs(b) == _abs(sd) else "current directory"  # O(d)
         if how == "current directory" and in_plugin(_abs(".superlite")):  # O(d)
             how = "cwd inside the plugin; " + ("private folder" if private(sd) else "session project")  # O(d)
+        skipped = foreign_project(b) if b is not None and how != "session binding" else None  # O(d)
+        if skipped is not None:  # O(1)
+            how += f"; session binding {_abs(b)} skipped: cwd is in another project {skipped}"  # O(d)
         top = foreign_worktree(sd) if how == "session binding" else None  # O(d)
         if top is not None:  # O(1)
             how += f"; foreign: cwd is in worktree {top}, writers refuse it"  # O(1)

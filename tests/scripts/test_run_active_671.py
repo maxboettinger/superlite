@@ -110,16 +110,27 @@ def test_plan_flag(tmp_path):
     assert json.loads(p.stdout)["state_dir"] == str(r / ".superlite")
 
 
-def test_session_flag(tmp_path):
-    r = repo(tmp_path)
-    other = make_repo(tmp_path / "other")
+def active_bound_to(tmp_path, r, other):
+    """`active --session s1 --json` from r, with s1 bound to other's state folder, which holds a busy pool."""
     jwrite(other / ".superlite/pool.json", {"agents": [{"id": "a1", "busy": True}]})
     b = tmp_path / "home/sessions/s1"
     b.parent.mkdir(parents=True)
     b.write_text(f"{other}/.superlite\n")
-    p = sl(tmp_path, r, "active", "--session", "s1", "--json")
-    d = json.loads(p.stdout)
+    return json.loads(sl(tmp_path, r, "active", "--session", "s1", "--json").stdout)
+
+
+def test_session_flag(tmp_path):
+    r = repo(tmp_path)
+    other = tmp_path / "other"
+    git(r, "worktree", "add", "-q", "--detach", str(other))
+    d = active_bound_to(tmp_path, r, other)
     assert d["state_dir"] == f"{other}/.superlite" and d["kind"] == "plan run"
+
+
+def test_session_flag_skips_a_binding_into_another_repo(tmp_path):
+    r = repo(tmp_path)
+    d = active_bound_to(tmp_path, r, make_repo(tmp_path / "other"))
+    assert d["state_dir"] == f"{r}/.superlite"
 
 
 def test_bad_session_exit_2(tmp_path):

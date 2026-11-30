@@ -120,6 +120,18 @@ def _remote_tree(tmp_path):
     return tree, tree / ".superlite"
 
 
+def _symlinked_run(tmp_path):
+    run = checkout(tmp_path / "run")
+    (run / "src").mkdir()
+    link = tmp_path / "link"
+    try:
+        os.symlink(run, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    sd = run_of(run)
+    return run / "src", link / ".superlite"
+
+
 def _cwd_outside_git(tmp_path):
     outside_git(tmp_path)
     run = checkout(tmp_path / "run")
@@ -133,7 +145,7 @@ def _state_outside_git(tmp_path):
 
 
 @pytest.mark.parametrize("layout", [_same, _linked_outside, _external_repo_tree, _submodule, _remote_tree,
-                                    _cwd_outside_git, _state_outside_git])
+                                    _symlinked_run, _cwd_outside_git, _state_outside_git])
 def test_the_env_is_kept(tmp_path, at, capsys, layout):
     cwd, sd = layout(tmp_path)
     at(cwd, env_sd=sd)
@@ -186,7 +198,109 @@ def test_a_binding_into_the_ignored_run_is_skipped(tmp_path, at):
     at(other, env_sd=sd, sid=A)
     assert state._abs(state.resolve()) == other / ".superlite"
     at(other, sid=A)
-    assert state.resolve() == sd  # without the variable the binding still leads to the run, as before #1221
+    assert state._abs(state.resolve()) == other / ".superlite"  # #1229, without the variable too
+
+
+def _nested_below(tmp_path):
+    run = checkout(tmp_path / "run")
+    return checkout(run / ".build" / "n"), run_of(run), run
+
+
+def _nested_in_task_tree(tmp_path):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    t = linked(sd / "trees" / "T1", run / ".git")
+    return checkout(t / ".build" / "n"), sd, run
+
+
+def _old_submodule(tmp_path):
+    run = checkout(tmp_path / "run")
+    return checkout(run / "sub"), run_of(run), run
+
+
+NESTED = [_nested_below, _nested_in_task_tree, _old_submodule]
+
+
+@pytest.mark.parametrize("layout", NESTED)
+def test_nested_repo_is_another_project(tmp_path, at, capsys, layout):
+    cwd, sd, run = layout(tmp_path)
+    at(cwd, env_sd=sd)
+    assert state.foreign_project(sd) == cwd
+    assert state._abs(state.resolve()) == cwd / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, run, cwd)]
+
+
+def test_real_nested_repo_is_another_project(tmp_path, at):
+    run = tmp_path / "run"
+    n = run / ".build" / "n"
+    n.mkdir(parents=True)
+    git("init", "-q", cwd=run)
+    git("init", "-q", cwd=n)
+    sd = run_of(run)
+    at(n, env_sd=sd)
+    assert state._abs(state.resolve()) == n / ".superlite"
+
+
+def test_a_binding_into_another_project_is_skipped_without_the_env(tmp_path, at, capsys):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    n = checkout(run / ".build" / "n")
+    at(run, sid=A)
+    assert state.bind(sd, A) == A
+    at(n, sid=A)
+    here = n / ".superlite"
+    assert state._abs(state.resolve()) == here
+    assert state._abs(state.default_dir()) == here
+    assert state._abs(state.ledger_path()) == here / "progress.md"
+    assert capsys.readouterr().err == ""
+    at(run, sid=A)
+    assert state.resolve() == sd
+    wt = linked(tmp_path / "wt", run / ".git")
+    at(wt, sid=A)
+    with pytest.raises(state.Foreign):
+        state.resolve()
+
+
+def _bound_home(tmp_path, monkeypatch, run, sd):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    monkeypatch.chdir(run)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", A)
+    monkeypatch.delenv("SUPERLITE_SESSION_ID", raising=False)
+    assert state.bind(sd, A) == A
+    return home
+
+
+def test_where_names_the_skipped_binding(tmp_path, monkeypatch):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    n = checkout(run / ".build" / "n")
+    home = _bound_home(tmp_path, monkeypatch, run, sd)
+    env = env_for(sd, n)
+    del env["SUPERLITE_STATE_DIR"]
+    env.update(SUPERLITE_HOME=str(home), CLAUDE_CODE_SESSION_ID=A)
+    r = subprocess.run([sys.executable, str(SCRIPTS / "state.py"), "where"], cwd=n, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"{n / '.superlite'} (current directory; session binding {sd} skipped: cwd is in another project {n})\n"
+
+
+@pytest.mark.parametrize("via", ["env", "binding"])
+def test_incident_add_from_a_nested_repo_stays_out_of_the_run(tmp_path, monkeypatch, via):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    n = checkout(run / ".build" / "n")
+    env = env_for(sd, n)
+    if via == "binding":
+        home = _bound_home(tmp_path, monkeypatch, run, sd)
+        del env["SUPERLITE_STATE_DIR"]
+        env.update(SUPERLITE_HOME=str(home), CLAUDE_CODE_SESSION_ID=A)
+    r = subprocess.run([sys.executable, str(SCRIPTS / "incident.py"), "add", "--agent", "t", "--file", "a.py",
+                        "--line", "1", "--context", "live check"], cwd=n, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert not (sd / "incidents.jsonl").exists()
+    assert (n / ".superlite" / "incidents.jsonl").is_file()
 
 
 def test_for_plan_and_default_dir_treat_an_ignored_env_as_unset(tmp_path, repo, at):
