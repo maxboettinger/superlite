@@ -1,0 +1,11 @@
+- start 4e7be83eaf7805136912890d028c00d26889152e
+- unblocked: dispatched T1 T2 at 22:35:49; waiting on fixes: none
+- tests fast passed=0 failed=3 skipped=0 seconds=0.5
+- tests fast passed=29 failed=11 skipped=0 seconds=7.7
+- tests fast passed=3 failed=0 skipped=0 seconds=0.3
+- tests fast passed=40 failed=0 skipped=0 seconds=6.4
+- commit T1 d21a6b4513 contributor CLAUDE.md in .claude
+- commit T2 3d31db3a49 release preflight validate
+- tests fast passed=43 failed=0 skipped=0 seconds=10.3
+Ruling: package review's not-run live sl release is ruled out - sl release refuses inside a lead or worker by design; the reviewer ran release.validate() live against claude 2.1.332 (root CLAUDE.md copy refused, real tree passes) and the order in main is pinned by tests - cost if wrong: main's next sl release minor is the first end-to-end run
+- tests full passed=15704 failed=0 skipped=12 seconds=515.3
