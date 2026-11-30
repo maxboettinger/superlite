@@ -1422,6 +1422,86 @@ def makes_link() -> bool:  # O(1) | True when the last targets() call read code 
     return _LINK[0]  # O(1)
 
 
+_MADE: list[tuple[str, str, bool]] = []  # O(1) | the links the last targets() call read: (source, destination, symbolic) (#1242)
+_UNREAD: list[bool] = [False]  # O(1) | a link the last targets() call flagged but could not read
+_LINK_KEYS = {"py": ("src", "dst"), "php": ("target", "link")}  # O(1) | the keyword names of a link function's source and destination
+
+
+def links() -> list[tuple[str, str, bool]]:  # O(n) | the links of the last targets() call, in call order; an unreadable one is ("?", "?", True)
+    return list(dict.fromkeys(_MADE))  # two patterns may read one call  # O(n)
+
+
+def _move_links(start: int, d: str | None) -> None:  # O(links * len(d)) | the links from `start` on were made in folder d (None: unknown)
+    for i in range(start, len(_MADE)):  # O(links)
+        src, dst, sym = _MADE[i]  # O(1)
+        if not sym or d is None:  # a relative symbolic source is read from the link's folder  # O(1)
+            src = _in_dir(d, src)  # O(len(d) + len(src))
+        _MADE[i] = (src, _in_dir(d, dst), sym)  # O(len(d) + len(dst))
+
+
+def _argv_links(c: str, w: list[str]) -> bool:  # O(len(w) * |options| + sources * destinations) | record the links of ln, link or cp; True when it names any
+    if c not in ("ln", "link", "cp"):  # O(1)
+        return False  # O(1)
+    words = ["cp" if c == "cp" else "ln"] + w[1:]  # `link A B` is `ln A B`  # O(len(w))
+    sym = any(a in ("--symbolic", "--symbolic-link") or (a.startswith("-") and not a.startswith("--") and "s" in a) for a in w[1:])  # O(len(w))
+    srcs = guard_files.link_sources(words)  # O(len(w) * |options|)
+    dests = guard_files.targets(words) if srcs else []  # O(len(w) * |options|)
+    made = [(s, d, sym) for s in srcs for d in dests]  # O(sources * destinations)
+    _MADE.extend(made)  # O(len(made))
+    return bool(made)  # O(1)
+
+
+def _call_link(name: str, lang: str, args: list[Arg], raw: str) -> None:  # O(64 * len(args) + len(raw)) | record the link a call of a link function makes: (source, destination, ...)
+    sym = "ymlink" in name or name.startswith("ln_s")  # symlink, ensureSymlink, createSymlink, FileUtils.ln_s*  # O(len(name))
+    inner = raw.strip()  # O(len(raw))
+    inner = inner[1:-1] if inner.startswith("(") else inner  # O(len(raw))
+    splat = any(x.lstrip().startswith(("*", "...", "@")) for x in _split_top(inner))  # a splat or a list moves the positions  # O(len(raw))
+    for combo in _expand(args):  # O(64)
+        p = _pos(combo)  # O(len(args))
+        kw = {k: v for k, v in combo if k}  # O(len(args))
+        ks, kd = _LINK_KEYS.get(lang, (None, None))  # O(1)
+        src = _t(kw[ks] if ks in kw else (p[0] if p else None))  # O(1)
+        dst = _t(kw[kd] if kd in kw else (p[1] if len(p) > 1 else None))  # O(1)
+        if splat:  # O(1)
+            src = dst = "?"  # O(1)
+        if ("src_dir_fd" in kw or "relative" in kw or name == "ln_sr") and not _is_abs(src):  # read from another folder  # O(1)
+            src = "?"  # O(1)
+        if ("dir_fd" in kw or "dst_dir_fd" in kw) and not _is_abs(dst):  # O(1)
+            dst = "?"  # O(1)
+        _MADE.append((src, dst, sym))  # O(1)
+
+
+def _path_link(name: str, lit: str | None, args: list[Arg]) -> None:  # O(len(args)) | Path.symlink_to, hardlink_to: the receiver is the link; link_to: the argument is
+    p = _pos(args)  # O(len(args))
+    other = _t(p[0] if p else dict(a for a in args if a[0]).get("target"))  # O(len(args))
+    here = lit if lit is not None else "?"  # O(1)
+    _MADE.append((here, other, False) if name == "link_to" else (other, here, name == "symlink_to"))  # O(1)
+
+
+def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | record os.symlink / os.link calls; any other use of those names is unreadable
+    read: set[int] = set()  # where the name of a read call ends  # O(1)
+    for m in re.finditer(_PY_LINK_CALL, scan):  # O(len(code))
+        args, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
+        _call_link(m.group(1), "py", args, code[m.end() - 1:end])  # O(len(code))
+        read.add(m.end(1))  # O(1)
+        mark(m.start())  # O(links)
+    if any(m.end() not in read for m in re.finditer(r"\bos\s*\.\s*(?:symlink|link)\b|\.\s*(?:symlink|link)\b(?=\s*\()", scan)):  # o.symlink(...), l = os.link; x.link as an attribute read is no link  # O(len(code))
+        _UNREAD[0] = True  # O(1)
+    imports = list(re.finditer(r"\bimport\b[^\n;]*\b(?:symlink|link)\b(?:\s+as\b)?", scan))  # O(len(code))
+    inside = {m.start() + n.start() for m in imports for n in re.finditer(r"\b(?:symlink|link)\b", m.group(0))}  # O(len(code))
+    names: set[str] = set()  # O(1)
+    for m in imports:  # O(imports)
+        for n in re.finditer(r"\b(symlink|link)\b(\s+as\b)?", m.group(0)):  # O(len(m))
+            if n.group(2):  # another name stands for it  # O(1)
+                _UNREAD[0] = True  # O(1)
+            else:  # O(1)
+                names.add(n.group(1))  # O(1)
+    for name in names:  # an imported name: every other use is a read call, and there is one  # O(2)
+        uses = [m.end() for m in re.finditer(r"(?<![\w.])" + name + r"(?!\w)", scan) if m.start() not in inside]  # O(len(code))
+        if not uses or any(u not in read for u in uses):  # O(uses)
+            _UNREAD[0] = True  # O(1)
+
+
 def unresolved() -> str:  # O(1) | the first reason the last targets() call recorded for a "?", "" when none
     return _WHY[0] if _WHY else ""  # O(1)
 
@@ -1646,7 +1726,10 @@ def _is_cd(words: list[str]) -> bool:  # O(len(words)) | does the command change
     while k < len(words) and (_cmd(words[k]) in ("command", "builtin", "{") or words[k] in guard_lex._CONTROL or re.match(r"[A-Za-z_]\w*=", words[k])):  # O(w)
         k += 1  # O(1)
     if k < len(words) and _cmd(words[k]) == "eval":  # eval text that holds a cd moves the folder  # O(len(words))
-        return _shell1(" ".join(words[k + 1:]), False, True)[1]  # O(len(words))
+        n = len(_MADE)  # O(1)
+        moved = _shell1(" ".join(words[k + 1:]), False, True)[1]  # O(len(words))
+        del _MADE[n:]  # _argv already recorded the eval text's links  # O(links)
+        return moved  # O(1)
     return k < len(words) and _cmd(words[k]) in ("cd", "pushd", "popd", "chdir")  # O(1)
 
 
@@ -1664,7 +1747,10 @@ def _shell1(text: str, moved: bool, cd: bool) -> tuple[list[str], bool]:  # O(le
         words = ["?" if d else w for w, d in zip(seg.words, seg.dyn)]  # O(w)
         if words and seg.dyn[0]:  # a command that is not literal  # O(1)
             out.append("?")  # O(1)
+        n = len(_MADE)  # O(1)
         add(_argv(words))  # O(w)
+        if moved:  # O(1)
+            _move_links(n, None)  # O(links)
         for r in seg.redirects:  # O(redirects)
             if r.op.startswith(("<<", "<")) and r.op != "<>":  # O(1)
                 continue  # O(1)
@@ -1697,10 +1783,13 @@ def _argv(words: list[str]) -> list[str]:  # O(len(words) * |options|) | the pat
             return ["?"] if first == "?" else []  # a wrapper whose program is not a literal (#705)  # O(1)
     w = words[k:]  # O(w)
     c = _cmd(w[0])  # O(1)
-    if c in ("ln", "link") or (c in ("cp", "install", "rsync") and any(  # a link maker  # O(w)
+    maker = c in ("ln", "link") or (c in ("cp", "install", "rsync") and any(  # a link maker  # O(w)
             re.fullmatch(r"--(?:link(?:-dest.*|s)?|symbolic-link)|-[A-Za-z]*l[A-Za-z]*" + ("|-[A-Za-z]*s[A-Za-z]*|-[A-Za-z]*[rRaPd][A-Za-z]*|--(?:recursive|archive|no-dereference)" if c == "cp" else "|-[A-Za-z]*a[A-Za-z]*|--archive" if c == "rsync" else ""), a)
-            for a in w[1:])):  # O(w)
+            for a in w[1:]))  # O(w)
+    if maker:  # O(1)
         _LINK[0] = True  # O(1)
+    if not _argv_links(c, w) and maker and not (c == "rsync" and any(a.startswith("--link-dest") for a in w[1:])):  # O(w * |options|)
+        _UNREAD[0] = True  # O(1)
     if c == "xargs" or (c == "find" and any(a in _FIND_W or a == "?" for a in w)):  # find: a word that is not a literal may be an action (#705)  # O(w)
         return ["?"]  # O(1)
     if "?" in w[1:-1] and (c in _SHELLS or c in _PSHELLS or _runs_code(c)):  # such a word before the last may be -c and its code (#705)  # O(w)
@@ -1744,6 +1833,7 @@ def _a_sh(args: list[Arg], raw: str, lang: str = "py") -> list[str]:  # O(len(ra
     if named:  # O(1)
         _CALL_DIR[0] = None if prev is None or d is None else _join(prev, d)  # O(len(d))
     _depth[0] += 1  # O(1)
+    made = len(_MADE)  # O(1)
     sh = _CALL_FN[0] in ("getoutput", "getstatusoutput") or any(
         v != "False" and v != "0" for v in re.findall(r"\bshell\s*=\s*(\w+)", raw))  # shell=True: words[0] is shell text  # O(len(raw))
     try:  # O(1)
@@ -1754,6 +1844,7 @@ def _a_sh(args: list[Arg], raw: str, lang: str = "py") -> list[str]:  # O(len(ra
     if "?" in out and k >= 0:  # O(len(out))
         _why(cause)  # O(1)
     if named:  # O(len(out))
+        _move_links(made, d)  # O(links)
         moved = [_in_dir(d, t) for t in out]  # O(len(out))
         if any(m == "?" and t != "?" for m, t in zip(moved, out)):  # O(len(out))
             _why("subprocess cwd= is not a string literal" if lang == "py" else "subprocess folder option (cwd, chdir, proc_open cwd) is not followed")  # O(1)
@@ -1867,7 +1958,7 @@ _CALLS: dict[str, list[tuple[str, object]]] = {
     "js": [
         (r"(?<![\w$])(?:writeFile|appendFile|createWriteStream)(?:Sync)?\s*\(", _a_arg(0)),
         (r"(?<![\w$])(?:copyFile)(?:Sync)?\s*\(", _a_arg(1)),
-        (_NODE_FS + r"(?:cp|rename|link|symlink)(?:Sync)?\s*\(", _a_arg(1)),
+        (_NODE_FS + r"(?:cp|rename|link|symlink|ensureSymlink|ensureLink|createSymlink|createLink)(?:Sync)?\s*\(", _a_arg(1)),
         (_NODE_FS + r"(?:rm|rmdir|unlink|truncate)(?:Sync)?\s*\(", _a_arg(0)),
         (_NODE_FS + r"open(?:Sync)?\s*\(", _a_open(0, 1, "path", "flags")),
         (r"\bBun\.write\s*\(", _a_arg(0)),
@@ -1914,6 +2005,8 @@ _LINKS: dict[str, str] = {  # O(1) | code that makes a link: a call of a link fu
     "php": _PHP + r"(?:symlink|link)\s*\(",
     "pl": r"(?<![\w$@%>:])(?:symlink|link)\b",
 }
+_PY_LINK_CALL = r"(?<![\w.])(?:os\.)?(symlink|link)\s*\("  # O(1)
+_PATH_LINKS = ("symlink_to", "hardlink_to", "link_to")  # O(1)
 _PY_PATH = r"(?:Path|PurePath|PosixPath|WindowsPath)\(\s*(['\"])((?:(?!\1).)*)\1\s*\)\s*$"
 
 
@@ -1956,12 +2049,14 @@ def _str_name(code: str, pos: int) -> bool:  # O(len(code)) | is the receiver en
     return True  # O(1)
 
 
-def _py_methods(code: str, scan: str | None = None) -> list[str]:  # O(len(code))
+def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> list[str]:  # O(len(code))
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
     for m in re.finditer(r"\.\s*(write_text|write_bytes|touch|unlink|open|rename|replace|symlink_to|hardlink_to|link_to)\s*\(", scan):  # O(len(code))
         name = m.group(1)  # O(1)
         if re.search(r"\b(?:os|shutil)\s*$", code[max(0, m.start() - 12):m.start()]):  # a module function, matched by name  # O(1)
+            if name in _PATH_LINKS:  # no module has one: not read  # O(1)
+                _UNREAD[0] = True  # O(1)
             continue  # O(1)
         if name == "replace" and _str_name(code, m.start()):  # str.replace on a name bound to strings is no move  # O(len(code))
             continue  # O(1)
@@ -1977,11 +2072,14 @@ def _py_methods(code: str, scan: str | None = None) -> list[str]:  # O(len(code)
         for lit in lits:  # O(literals)
             for args in _expand(args0):  # O(64)
                 out.extend(_py_method(name, lit, args, is_os))  # O(len(args))
+        mark(m.start())  # O(links)
     return out  # O(len(out))
 
 
 def _py_method(name: str, lit: str | None, args: list[Arg], is_os: bool) -> list[str]:  # O(len(args))
     out: list[str] = []  # O(1)
+    if name in _PATH_LINKS:  # O(1)
+        _path_link(name, lit, args)  # O(len(args))
     if True:  # O(1)
         if name in ("rename", "replace"):  # str.replace has no Path receiver: judged only on a literal Path  # O(1)
             if lit is not None:  # O(1)
@@ -2208,26 +2306,43 @@ def _code(code: str, lang: str, root: str | None = None, file: str | None = None
 def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
+    first = len(_MADE)  # O(1)
+    at: list[int] = []  # the call's offset of each link this code adds  # O(1)
+
+    def mark(pos: int) -> None:  # O(links)
+        at.extend([pos] * (len(_MADE) - first - len(at)))  # O(links)
+
     if lang in _LINKS and re.search(_LINKS[lang], scan):  # O(len(code))
         _LINK[0] = True  # O(1)
+        if lang == "py":  # Path methods are read by _py_methods  # O(1)
+            _py_links(code, scan, mark)  # O(len(code) * calls)
+        else:  # every match is a call of a link function  # O(1)
+            for m in re.finditer(_LINKS[lang], scan):  # O(len(code))
+                pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # O(1)
+                args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
+                _call_link(re.findall(r"[A-Za-z_]\w*", m.group(0))[-1], lang, args, code[pos:end])  # O(len(code))
+                mark(m.start())  # O(links)
     if lang == "py" and any(re.search(r"\bsymlinks\s*=\s*(?!False\b)", scan[m.end():m.end() + 400])  # O(len(code))
                             for m in re.finditer(r"(?<![\w])(?:\w+\.)*copytree\s*\(", scan)):  # O(len(code))
         _LINK[0] = True  # O(1)
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
-            at = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
-            args, end = _parse_args(code, at, lang, lang in ("rb", "pl"))  # O(len(code))
+            pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
+            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
             for c in _expand(args):  # O(64)
-                out.extend(action(c, code[at:end]))  # type: ignore[operator]  # O(len(args))
+                out.extend(action(c, code[pos:end]))  # type: ignore[operator]  # O(len(args))
+            mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
-        out.extend(_py_methods(code, scan))  # O(len(code))
+        out.extend(_py_methods(code, scan, mark))  # O(len(code))
     if lang in ("rb", "php", "pl"):  # backticks and qx/%x run shell text  # O(len(code))
         for m in re.finditer(r"`((?:[^`\\]|\\.)*)`|(?:\bqx|%x)\s*([({\[/'\"])", code):  # O(len(code))
             if m.group(1) is not None:  # O(1)
                 out.extend(_a_tick(lang)([], m.group(0)))  # O(len(m))
             else:  # qx(...) and %x(...): the text is not read, the target unknown  # O(1)
                 out.append("?")  # O(1)
+            mark(m.start())  # O(links)
+    _MADE[first:] = [t for _, t in sorted(zip(at, _MADE[first:]), key=lambda x: x[0])]  # call order  # O(links * log links)
     return _uniq(out)  # O(len(out))
 
 
@@ -2356,7 +2471,12 @@ def targets(words: list[str], cwd: str | None = None, env=None, top: str | None 
     file the path of the script whose text a Python `-c` argument is (`__file__`; None: unknown)."""
     _WHY.clear()  # the reasons of this call only (#705)  # O(1)
     _LINK[0] = False  # O(1)
-    return _targets(words, cwd, env, top, text, file)  # O(len(words) * |options|)
+    _MADE.clear()  # O(links)
+    _UNREAD[0] = False  # O(1)
+    out = _targets(words, cwd, env, top, text, file)  # O(len(words) * |options|)
+    if _UNREAD[0]:  # O(1)
+        _MADE.append(("?", "?", True))  # O(1)
+    return out  # O(1)
 
 
 def _targets(words: list[str], cwd: str | None = None, env=None, top: str | None = None,
