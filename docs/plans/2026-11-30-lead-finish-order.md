@@ -32,7 +32,7 @@ One documented order: commit every task, write the archives, commit them, run th
 After `kept = run_archive.keep_in_plans(...)` and only when `kept` is non-empty and `archive=True`:
 1. Files = `kept` plus the plan and `<plan stem>.build-report.md` / `.json` beside it when each exists, lies under the run root and not under `<root>/.superlite/`; root-relative posix paths, deduplicated in order.
 2. Checkpoint mode (`checkpoint_note(ledger)` non-empty): no git call; line A4.
-3. Else `commit_archives(root, files, subject, trailers)`: `git add -- <files>`; `git diff --cached --quiet -- <files>` exit 0 means unchanged (A2); else `git commit -q -m <message> -- <files>` (hooks run); exit 0 gives A1 with `git rev-parse HEAD`; any failure (git missing, ignored path, hook refusal) gives A3 with the last non-empty stderr (else stdout) line cut to 200 characters.
+3. Else `commit_archives(root, files, subject, trailers)`: `git add -- <files>`; `git diff --cached --quiet -- <files>` exit 0 means unchanged (A2); else `git commit -q -m <message> -- <files>` (hooks run); exit 0 gives A1 with `git rev-parse HEAD`; any failure (git missing, ignored path, hook refusal) gives A3 with the last non-empty stderr (else stdout) line that does not start with `hint:`, cut to 200 characters.
 4. After A1, `.maxapp` gates (testcmd.read_maxapp(root)): `test_paths` non-empty -> `maxapp test`; `smoke_plan` and `ui_paths` non-empty -> `maxapp smoke`; any -> line S.
 5. Outside checkpoint mode, `git status --porcelain --untracked-files=normal -- . ':!.build'` paths not under `.superlite/` -> line W.
 
