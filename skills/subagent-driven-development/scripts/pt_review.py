@@ -2847,6 +2847,9 @@ def cut_mark(n: int) -> str:  # O(1) total
     return f"[\u2026 {n} chars cut \u2026]"  # O(1)
 
 
+ADDED_CAP = 2000  # O(1) an added line, and a -/+ pair's changed span, are kept whole up to this many chars (#1248)
+
+
 def clip_text(s: str, n: int) -> str:  # O(n) total
     """s cut to its first n chars, with the cut marker when anything was cut; s itself when it fits (#1118)."""
     return s if len(s) <= n else s[:n] + cut_mark(len(s) - n)  # O(n)
@@ -2887,8 +2890,9 @@ def _clip_pair(old: str, new: str, cap: int, ctx: int) -> tuple[str, str]:  # O(
     return cut(a, old[0]), cut(b, new[0])  # O(m)
 
 
-def clip_diff_lines(lines: list[str], cap: int = 400, ctx: int = 120) -> list[str]:  # O(m) total
-    """Diff lines with every line over `cap` chars cut: a -/+ pair to its differing span, any other line to its head.
+def clip_diff_lines(lines: list[str], cap: int = 400, ctx: int = 120, added_cap: int = ADDED_CAP) -> list[str]:  # O(m) total
+    """Diff lines cut to their head at `cap` chars (context and removed lines); an added line and a -/+ pair's
+    differing span are kept whole up to `added_cap` chars (#1248). A pair is cut when either line is over `cap`.
     Header lines (`+++ `, `--- `, `@@`) and lines within the cap are returned as the same objects (#914)."""
     out: list[str] = []  # O(1)
     i = 0  # O(1)
@@ -2897,11 +2901,12 @@ def clip_diff_lines(lines: list[str], cap: int = 400, ctx: int = 120) -> list[st
         nxt = lines[i + 1] if i + 1 < len(lines) else ""  # O(1)
         if (ln.startswith("-") and nxt.startswith("+") and not _is_diff_header(ln) and not _is_diff_header(nxt)
                 and (len(ln) > cap or len(nxt) > cap)):  # O(1)
-            out.extend(_clip_pair(ln, nxt, cap, ctx))  # O(m)
+            out.extend(_clip_pair(ln, nxt, added_cap, ctx))  # O(m)
             i += 2  # O(1)
             continue  # O(1)
-        if len(ln) > cap and not _is_diff_header(ln):  # O(1)
-            out.append(ln[:cap] + f" [+{len(ln) - cap} chars; read the file for the rest]")  # O(cap)
+        lim = added_cap if ln.startswith("+") else cap  # O(1)
+        if len(ln) > lim and not _is_diff_header(ln):  # O(1)
+            out.append(ln[:lim] + f" [+{len(ln) - lim} chars; read the file for the rest]")  # O(lim)
         else:  # O(1)
             out.append(ln)  # O(1)
         i += 1  # O(1)

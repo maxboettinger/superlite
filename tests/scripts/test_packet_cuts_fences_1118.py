@@ -28,12 +28,12 @@ def test_cut_mark_and_clip_text():
 
 def test_long_changed_span_keeps_head_and_tail_with_a_marker():
     head, tail = "h" * 50, "t" * 50
-    old = "-" + head + "A" * 300 + "MIDDLE-OLD" + "B" * 300 + tail
-    new = "+" + head + "C" * 300 + "MIDDLE-NEW" + "D" * 300 + tail
+    old = "-" + head + "A" * 1100 + "MIDDLE-OLD" + "B" * 1100 + tail
+    new = "+" + head + "C" * 1100 + "MIDDLE-NEW" + "D" * 1100 + tail
     a, b = pt.clip_diff_lines([old, new])
-    note = " [line of 710 chars, changed at col 51; read the file for the rest]"
-    assert a == "-" + head + "A" * 200 + mark(210) + "B" * 200 + tail + note
-    assert b == "+" + head + "C" * 200 + mark(210) + "D" * 200 + tail + note
+    note = " [line of 2310 chars, changed at col 51; read the file for the rest]"
+    assert a == "-" + head + "A" * 1000 + mark(210) + "B" * 1000 + tail + note
+    assert b == "+" + head + "C" * 1000 + mark(210) + "D" * 1000 + tail + note
 
 
 def test_markers_only_where_text_was_cut():
