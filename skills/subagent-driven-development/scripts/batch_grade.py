@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Workers, test runs and a quality grade read from one lead worktree's `.superlite` (#680).
 
-    workers(sd, prices)  -> {role: {"n", "tokens", "cost_usd"}}   (the lead is not a worker)
+    workers(sd, prices)  -> {role: {"n", "tokens", "cost_usd", "unmeasured"}}   (the lead is not a worker)
+        A worker with no stop transcript, a transcript that does not open, or a session_usage error counts in n and unmeasured, never at 0 cost (#1216).
     test_runs(sd)        -> {"full", "full_min", "fast", "fast_min"}
     quality(sd)          -> tasks, first_time_pass, package_findings, final_rounds, final_verdicts, fixer_rounds
     grade(quality, batch)-> quality plus ci_red, ship_reruns, ship_waits, questions, points, letter
@@ -41,6 +42,14 @@ def _role(typ):  # the role named by an agent type | O(len)
             t = t[: -len(suf)]  # O(1)
             break  # O(1)
     return t or "other"  # O(1)
+
+
+def _readable(path) -> bool:  # O(1)
+    try:  # O(1)
+        open(path, "rb").close()  # a folder raises IsADirectoryError | O(1)
+    except OSError:  # O(1)
+        return False  # O(1)
+    return True  # O(1)
 
 
 def workers(sd, prices=None) -> dict:  # O(M + A + B)
@@ -84,16 +93,19 @@ def workers(sd, prices=None) -> dict:  # O(M + A + B)
         role = roles[aid] or "other"  # O(1)
         if role == "lead":  # O(1)
             continue  # O(1)
-        slot = out.setdefault(role, {"n": 0, "tokens": dict.fromkeys(TOKENS, 0), "cost_usd": 0.0})  # O(1)
+        slot = out.setdefault(role, {"n": 0, "tokens": dict.fromkeys(TOKENS, 0), "cost_usd": 0.0, "unmeasured": 0})  # O(1)
         slot["n"] += 1  # O(1)
-        if aid in trs:  # O(1)
-            try:  # O(1)
-                u = metrics.session_usage(trs[aid][1], prices=prices, sidechain=True)  # O(B)
-            except Exception:  # an unreadable transcript counts the worker, not its tokens | O(1)
-                continue  # O(1)
-            for k in TOKENS:  # O(1)
-                slot["tokens"][k] += int((u.get("tokens") or {}).get(k) or 0)  # O(1)
-            slot["cost_usd"] += float(u.get("cost_usd") or 0.0)  # O(1)
+        if aid not in trs or not _readable(trs[aid][1]):  # no stop transcript or one that does not open: not priced | O(1)
+            slot["unmeasured"] += 1  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            u = metrics.session_usage(trs[aid][1], prices=prices, sidechain=True)  # O(B)
+        except Exception:  # a transcript that cannot be priced counts the worker as unmeasured | O(1)
+            slot["unmeasured"] += 1  # O(1)
+            continue  # O(1)
+        for k in TOKENS:  # O(1)
+            slot["tokens"][k] += int((u.get("tokens") or {}).get(k) or 0)  # O(1)
+        slot["cost_usd"] += float(u.get("cost_usd") or 0.0)  # O(1)
     for slot in out.values():  # O(roles)
         slot["cost_usd"] = round(slot["cost_usd"], 6)  # O(1)
     return out  # O(1)

@@ -4,6 +4,7 @@
     scoreboard.py [--root R] [--window N] [--json]
 
 Prints one line per metric (`name now base change`), then flags and outliers; exits 1 when a flag is set.
+A row whose worker cost was not measured has no total_usd (lead metrics still count); the header names the count (#1216).
 """
 # Complexity notation: r = rows
 import argparse  # O(1)
@@ -34,7 +35,9 @@ def metrics(row: dict) -> dict:  # O(1)
     workers = row.get("workers_total") if isinstance(row.get("workers_total"), dict) else {}  # O(1)
     tasks = _num(grade.get("tasks"))  # O(1)
     first = _num(grade.get("first_time_pass"))  # O(1)
-    return {"lead_usd": lead_usd, "total_usd": lead_usd + (_num(workers.get("cost_usd")) or 0.0),
+    wcost = _num(workers.get("cost_usd"))  # O(1)
+    unmeasured = (_num(workers.get("unmeasured")) or 0) > 0 or ((_num(workers.get("n")) or 0) > 0 and not wcost)  # O(1)
+    return {"lead_usd": lead_usd, "total_usd": None if unmeasured else lead_usd + (wcost or 0.0),
             "lead_turns": _num(lead.get("turns")), "points": _num(grade.get("points")),
             "first_pass": first / tasks if tasks and first is not None else None}  # O(1)
 
@@ -75,7 +78,7 @@ def board(rows: list, window: int = 15) -> dict:  # O(r)
     tot = _vals(base, "total_usd")  # O(r)
     med = statistics.median(tot) if tot else 0  # O(r log r)
     for r, m in now:  # O(w)
-        if med > 0 and m["total_usd"] > COST_X * med:  # O(1)
+        if med > 0 and m["total_usd"] is not None and m["total_usd"] > COST_X * med:  # O(1)
             out["outliers"].append(f"{r['batch']} cost {m['total_usd']:.2f} ({COST_X}x median {med:.2f})")  # O(1)
     if not out["enough"]:  # O(1)
         return out  # O(1)
@@ -120,7 +123,8 @@ def main(argv=None) -> int:  # O(r)
     if not shipped(rows):  # O(r)
         print("scoreboard: no batch rows")  # O(1)
         return 0  # O(1)
-    print(f"scoreboard: {b['now']} now, {b['baseline']} baseline, window {b['window']}" + ("" if b["enough"] else " (not enough rows)"))  # O(1)
+    u = sum(1 for _, m in shipped(rows) if m["total_usd"] is None)  # O(r)
+    print(f"scoreboard: {b['now']} now, {b['baseline']} baseline, window {b['window']}" + (f", {u} unmeasured" if u else "") + ("" if b["enough"] else " (not enough rows)"))  # O(1)
     for name, v in b["metrics"].items():  # O(1)
         ch = (v["now"] - v["base"]) / v["base"] * 100 if v["base"] and name in MEDIANS else v["now"] - v["base"]  # O(1)
         print(f"{name} {_fmt(name, v['now'])} {_fmt(name, v['base'])} " + (f"{ch:+.0f}%" if name in MEDIANS else f"{ch:+.2f}"))  # O(1)
