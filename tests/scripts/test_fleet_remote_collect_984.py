@@ -69,3 +69,256 @@ def test_hook_took_none_without_plugin_tree(env, monkeypatch):
     syncing(monkeypatch)
     out = frc.collect(env.sd, "W2", report())
     assert out["concerns"] == [f"remote worker W2 left no snapshot: its stop hook took none (remote_apply snapshot failed or ran past 30 s); its tree {HOST_TREE} stays on box; retaking it there failed: its record names no host tree or plugin tree; sl fleet collect W2 retries"]
+
+
+# --- #1198: edits outside the task are saved at collect and granted later ---
+import json
+import os
+import shutil
+import subprocess
+import pytest
+import fleet_io
+import fleet_state as fs
+from test_fleet_remote_collect import worker, git
+
+
+def task_worker(env, sha):
+    worker(env, snap=sha)
+    d = fs.load(env.sd)
+    d["workers"]["W2"]["task"] = "T1"
+    fs.save(env.sd, d)
+
+
+def stop(env):
+    d = fs.load(env.sd)
+    d["workers"]["W2"]["state"] = "stopped"
+    fs.save(env.sd, d)
+
+
+def claim(env, *files):
+    with open(env.sd / "progress.md", "a") as f:
+        for x in files:
+            f.write(f"Ruling: T1 also commits {x} - granted\n")
+
+
+def saved_dir(env):
+    return env.sd / "remote" / "W2" / "skipped" / "T1"
+
+
+def collect_saved(env, files):
+    sha = host_snapshot(env, files)
+    task_worker(env, sha)
+    return frc.collect(env.sd, "W2", report())
+
+
+def test_collect_saves_skipped_edit(env):
+    out = collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    assert out["collected"]["applied"] == ["src/a.py"]
+    assert (saved_dir(env) / "new" / "other.txt").read_text() == "o\n"
+    assert frc.saved(env.sd, "W2") == [saved_dir(env)]
+    c = out["concerns"][0]
+    assert str(saved_dir(env)) in c and "sl fleet collect W2" in c and "commit_task T1 --claim F" in c
+
+
+def test_stopped_worker_grant_applies_claimed(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    stop(env)
+    claim(env, "other.txt")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "other.txt").read_text() == "o\n"
+    assert not saved_dir(env).exists()
+    assert "granted: other.txt" in capsys.readouterr().out
+
+
+def test_grant_without_claim_exits_3(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    stop(env)
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    assert not (env.proj / "other.txt").exists()
+    assert "commit_task T1 --claim other.txt" in capsys.readouterr().out
+    assert saved_dir(env).exists()
+
+
+def test_grant_conflict_writes_nothing(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n", "docs/n.md": "changed\n"})
+    stop(env)
+    claim(env, "other.txt", "docs/n.md")
+    (env.proj / "other.txt").write_text("mine\n")
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    assert (env.proj / "other.txt").read_text() == "mine\n"
+    assert (env.proj / "docs" / "n.md").read_text() == "n\n"
+    assert saved_dir(env).exists()
+    assert "conflict: other.txt" in capsys.readouterr().out
+
+
+def test_grant_deletion_and_binary(env):
+    sha = host_snapshot(env, {"src/a.py": "two\n"})
+    host = env.trees / "p-1a2b3c" / "W2"
+    data = bytes(range(256))
+    (host / "img.bin").write_bytes(data)
+    os.symlink("src/a.py", host / "lnk")
+    (host / "docs" / "n.md").unlink()
+    git(host, "add", "-A"); git(host, "commit", "-q", "-m", "more")
+    sha = git(host, "rev-parse", "HEAD")
+    git(host, "update-ref", REF, sha)
+    task_worker(env, sha)
+    frc.collect(env.sd, "W2", report())
+    assert (env.proj / "docs" / "n.md").exists()
+    stop(env)
+    claim(env, "docs/n.md", "img.bin", "lnk")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert not (env.proj / "docs" / "n.md").exists()
+    assert (env.proj / "img.bin").read_bytes() == data
+    assert os.readlink(env.proj / "lnk") == "src/a.py"
+    assert not saved_dir(env).exists()
+
+
+def test_superlite_paths_not_saved(env):
+    out = collect_saved(env, {"src/a.py": "two\n", ".superlite/x.json": "{}\n"})
+    assert frc.saved(env.sd, "W2") == []
+    assert out["concerns"] == ["remote changes outside the task not applied: .superlite/x.json"]
+
+
+def test_stopped_without_saved_still_refused(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n"})
+    stop(env)
+    assert fleet_io.recollect(env.sd, "W2") == 2
+    cap = capsys.readouterr()
+    assert "its remote tree is gone" in cap.err + cap.out
+
+
+def collect_change(env, change):
+    """Collect a snapshot whose host tree `change(host)` edits beyond src/a.py."""
+    host_snapshot(env, {"src/a.py": "two\n"})
+    host = env.trees / "p-1a2b3c" / "W2"
+    change(host)
+    git(host, "commit", "-q", "-m", "more")
+    sha = git(host, "rev-parse", "HEAD")
+    git(host, "update-ref", REF, sha)
+    task_worker(env, sha)
+    out = frc.collect(env.sd, "W2", report())
+    stop(env)
+    return out
+
+
+def chmod_x(host):
+    (host / "docs" / "n.md").chmod(0o755)
+    git(host, "add", "-A")
+
+
+def test_grant_mode_only_change_sets_exec_bit(env):
+    collect_change(env, chmod_x)
+    claim(env, "docs/n.md")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert os.access(env.proj / "docs" / "n.md", os.X_OK)
+
+
+def test_grant_local_chmod_is_conflict(env, capsys):
+    def edit(host):
+        (host / "docs" / "n.md").write_text("changed\n")
+        git(host, "add", "-A")
+    collect_change(env, edit)
+    claim(env, "docs/n.md")
+    (env.proj / "docs" / "n.md").chmod(0o755)
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    assert (env.proj / "docs" / "n.md").read_text() == "n\n"
+    assert "conflict: docs/n.md" in capsys.readouterr().out
+
+
+def test_grant_file_becomes_symlink(env):
+    def edit(host):
+        (host / "docs" / "n.md").unlink()
+        os.symlink("../src/a.py", host / "docs" / "n.md")
+        git(host, "add", "-A")
+    collect_change(env, edit)
+    claim(env, "docs/n.md")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert os.readlink(env.proj / "docs" / "n.md") == "../src/a.py"
+
+
+def test_grant_file_becomes_folder(env):
+    def edit(host):
+        (host / "docs" / "n.md").unlink()
+        (host / "docs" / "n.md").mkdir()
+        (host / "docs" / "n.md" / "x.md").write_text("x\n")
+        git(host, "add", "-A")
+    collect_change(env, edit)
+    claim(env, "docs/n.md", "docs/n.md/x.md")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "docs" / "n.md" / "x.md").read_text() == "x\n"
+    assert not saved_dir(env).exists()
+
+
+@pytest.mark.parametrize("blocker", ["folder_at_path", "file_at_parent"])
+def test_grant_entry_in_the_way_is_conflict(env, capsys, blocker):
+    collect_saved(env, {"src/a.py": "two\n", "aaa.txt": "a\n", "new/f.txt": "f\n"})
+    stop(env)
+    claim(env, "aaa.txt", "new/f.txt")
+    if blocker == "folder_at_path":
+        (env.proj / "new" / "f.txt").mkdir(parents=True)
+    else:
+        (env.proj / "new").write_text("mine\n")
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    assert not (env.proj / "aaa.txt").exists()
+    assert "conflict: new/f.txt" in capsys.readouterr().out
+
+
+def test_grant_failed_write_keeps_set_regrantable(env, capsys, monkeypatch):
+    collect_saved(env, {"src/a.py": "two\n", "a.txt": "a\n", "b.txt": "b\n"})
+    stop(env)
+    claim(env, "a.txt", "b.txt")
+    real = frc._put
+
+    def flaky(lp, data, mode):
+        if lp.name == "b.txt":
+            raise PermissionError("denied")
+        real(lp, data, mode)
+    monkeypatch.setattr(frc, "_put", flaky)
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    assert "not applied: denied" in capsys.readouterr().out
+    monkeypatch.setattr(frc, "_put", real)
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "b.txt").read_text() == "b\n" and not saved_dir(env).exists()
+
+
+def test_grant_exit_code_ignores_set_order(env):
+    collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    stop(env)
+    first = saved_dir(env).parent / "A1"  # sorts before T1, nothing of it claimed
+    shutil.copytree(saved_dir(env), first)
+    man = json.loads((first / "manifest.json").read_text())
+    (first / "manifest.json").write_text(json.dumps({**man, "label": "T9", "tasks": ["T9"]}))
+    claim(env, "other.txt")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "other.txt").read_text() == "o\n"
+
+
+def test_save_failure_becomes_concern(env, monkeypatch):
+    def boom(*a):
+        raise RuntimeError("git cat-file failed: TimeoutExpired")
+    monkeypatch.setattr(frc, "_save", boom)
+    out = collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    assert out["collected"]["applied"] == ["src/a.py"]
+    kept = f"refs/maxapp/box/{NAME}/superlite/remote/p-1a2b3c/W2/stop"
+    assert out["concerns"] == [f"remote changes outside the task not applied: other.txt (not saved: git cat-file failed: TimeoutExpired; kept at {kept})"]
+
+
+def test_gitlink_not_saved(env):
+    def edit(host):
+        git(host, "update-index", "--add", "--cacheinfo", f"160000,{env.start},vendor")
+    out = collect_change(env, edit)
+    assert frc.saved(env.sd, "W2") == []
+    assert out["concerns"] == ["remote changes outside the task not applied: vendor"]
+
+
+def test_grant_folder_becomes_file(env):
+    def edit(host):
+        (host / "docs" / "n.md").unlink()
+        (host / "docs").rmdir()
+        (host / "docs").write_text("flat\n")
+        git(host, "add", "-A")
+    collect_change(env, edit)
+    claim(env, "docs", "docs/n.md")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "docs").read_text() == "flat\n"
+    assert not saved_dir(env).exists()
