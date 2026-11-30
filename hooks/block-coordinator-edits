@@ -501,11 +501,12 @@ enforce=0
 { [ "$active" = 1 ] || [ "$human" = 1 ]; } && enforce=1
 
 if [ "$tool" = Agent ] || [ "$tool" = Task ]; then
-  # FSD: the folder whose fleet.json rule 4 reads. $SUPERLITE_STATE_DIR wins; else the linked worktree the call's cwd is in
+  # FSD: the folder whose fleet.json rule 4 reads. $SL_ENV (SUPERLITE_STATE_DIR while superlite_state honours it, not the
+  # raw variable) wins; else the linked worktree the call's cwd is in
   # (nearest `.git` above it is a file `gitdir: .../worktrees/<name>`) gives its own .superlite when $sd lies outside it
   # (a binding to the main checkout) and is no private folder under sessions/.
   FSD="$sd"
-  if [ -z "${SUPERLITE_STATE_DIR:-}" ]; then
+  if [ -z "${SL_ENV:-}" ]; then
     jstr cwd; norm "${REPLY//\\\\//}"; fd="$NORM"; fw=""
     case "$fd" in
       /*)
@@ -550,7 +551,7 @@ if [ "$tool" = Agent ] || [ "$tool" = Task ]; then
     if [[ $fj =~ $re_fon ]]; then
       # a fleet another session turned on (owner_session) is stale unless that session is still bound to FSD or runs in this Claude process
       re_os='"owner_session"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
-      if [ -z "${SUPERLITE_STATE_DIR:-}" ] && [[ $fj =~ $re_os ]]; then
+      if [ -z "${SL_ENV:-}" ] && [[ $fj =~ $re_os ]]; then
         fo="${BASH_REMATCH[1]}"; fp=""
         re_op='"owner_pid"[[:space:]]*:[[:space:]]*([0-9]+)'
         [[ $fj =~ $re_op ]] && fp="${BASH_REMATCH[1]}"

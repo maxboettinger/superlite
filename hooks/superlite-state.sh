@@ -1,16 +1,23 @@
 # Sourced by the hooks (not a hook itself): which .superlite folder this session uses. The same order as
 # skills/subagent-driven-development/scripts/state.py, so hooks and sl always agree:
-#   1. $SUPERLITE_STATE_DIR;
+#   1. $SUPERLITE_STATE_DIR, ignored (as if unset) while the cwd is in another project than that folder;
 #   2. the run of the linked worktree the cwd is in (the nearest `.git` above it is a file) while its .superlite holds a
 #      run marker (stable.json, prime.md or pool.json): it wins over the session's binding (#178);
 #   3. the session's binding: ${SUPERLITE_HOME:-$HOME/.superlite}/sessions/<session_id from the hook input>, whose
 #      first line is the bound .superlite path (written by `sl orchestrator set|approve|bind` and `lint --stable`);
-#      used while that folder exists and its `session` file names no other session;
+#      used while that folder exists, its `session` file names no other session and the cwd is in no other project;
 #   4. legacy: <CLAUDE_PROJECT_DIR, else the input's cwd, else $PWD>/.superlite, unless its `session` file names
 #      another live session (one whose binding points at that folder): another session's run never gates this one.
-# superlite_state: reads $input (the raw hook JSON); sets SL_SD (the .superlite folder) and SL_PROJ (the project its
+# Another project (steps 1 and 3, state.foreign_project, #1221 #1229): the cwd (the input's, else CLAUDE_PROJECT_DIR,
+# else $PWD) and the folder lie in two git checkouts with different tops and git common dirs. Same project: a cwd or
+# folder outside git (or no existing absolute cwd), a private folder, an equal top, a direct child of <folder>/repos/,
+# or a common dir (read from `.git`, no git call) equal to or below the folder's project's (a linked worktree, a
+# submodule). A repository nested below the project with its own `.git` folder is another project. Hooks say nothing.
+# superlite_state: reads $input (the raw hook JSON); sets SL_SD (the .superlite folder), SL_PROJ (the project its
 # paths are judged against: the folder's parent, or the launch directory for a session's private folder under
-# sessions/); returns 1 when the launch folder belongs to another session. Bash builtins only (no process is spawned).
+# sessions/) and SL_ENV (SUPERLITE_STATE_DIR, absolute, while honoured, else empty); returns 1 when the launch folder
+# belongs to another session. Bash builtins only: no process is spawned, except `cd -P` subshells that resolve
+# symlinks when no logical path match shows the same project.
 
 # _sl_line FILE: first line of FILE, CR dropped, into SL_LINE (empty when unreadable).
 _sl_line() {
@@ -40,16 +47,129 @@ _sl_launch() {
   _sl_trim SL_LAUNCH
 }
 
-# _sl_worktree_run: SL_SD := <linked worktree above the cwd>/.superlite when it holds a run marker, else SL_SD stays
-# empty. The cwd is the input's, else CLAUDE_PROJECT_DIR, else $PWD. Builtins only; one file test per ancestor and three on a worktree.
-_sl_worktree_run() {
-  local re c d m
-  c=""
+# _sl_cwd: the call's folder into SL_CWD: the input's cwd, else CLAUDE_PROJECT_DIR, else $PWD.
+_sl_cwd() {
+  local re
+  SL_CWD=""
   re='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-  [[ $input =~ $re ]] && c="${BASH_REMATCH[1]//\\\\//}"
-  [ -n "$c" ] || c="${CLAUDE_PROJECT_DIR:-$PWD}"
-  _sl_trim c
-  d="$c"
+  [[ $input =~ $re ]] && SL_CWD="${BASH_REMATCH[1]//\\\\//}"
+  [ -n "$SL_CWD" ] || SL_CWD="${CLAUDE_PROJECT_DIR:-$PWD}"
+  _sl_trim SL_CWD
+}
+
+# _sl_norm VAR: an absolute path with `//`, `.` and `..` collapsed by string operations (symlinks kept).
+_sl_norm() {
+  local _p="${!1}/" _pre="" _seg _out=""
+  case "$_p" in [A-Za-z]:/*) _pre="${_p:0:2}"; _p="${_p:2}" ;; esac
+  while [ -n "$_p" ]; do
+    _seg="${_p%%/*}"; _p="${_p#*/}"
+    case "$_seg" in
+      ""|.) ;;
+      ..) _out="${_out%/*}" ;;
+      *) _out="$_out/$_seg" ;;
+    esac
+  done
+  printf -v "$1" '%s' "$_pre${_out:-/}"
+}
+
+# _sl_top P: the nearest folder holding `.git` at or above P (above P's parent when P is no folder) into SL_TOP, else
+# empty (state.git_root).
+_sl_top() {
+  local d="$1"
+  SL_TOP=""
+  [ -d "$d" ] || d="${d%/*}"
+  while :; do
+    [ -e "$d/.git" ] && { SL_TOP="${d:-/}"; return 0; }
+    [ -n "$d" ] && [ "${d%/*}" != "$d" ] || return 0
+    d="${d%/*}"
+  done
+}
+
+# _sl_common TOP: the git common dir of the checkout at TOP into SL_COMMON, read from `.git` as state.common_dir does
+# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file.
+_sl_common() {
+  local top="${1%/}" gd c up
+  SL_COMMON=""
+  if [ -d "$top/.git" ]; then SL_COMMON="$top/.git"; return 0; fi
+  _sl_line "$top/.git"
+  case "$SL_LINE" in gitdir:*) ;; *) return 0 ;; esac
+  gd="${SL_LINE#gitdir:}"
+  gd="${gd#"${gd%%[![:space:]]*}"}"; gd="${gd%"${gd##*[![:space:]]}"}"
+  _sl_trim gd
+  case "$gd" in /*|[A-Za-z]:/*) ;; *) gd="$top/$gd" ;; esac
+  if [ -f "$gd/commondir" ]; then
+    _sl_line "$gd/commondir"; c="$SL_LINE"
+    c="${c%"${c##*[![:space:]]}"}"
+    _sl_trim c
+    case "$c" in /*|[A-Za-z]:/*) SL_COMMON="$c" ;; *) SL_COMMON="$gd/$c" ;; esac
+  else   # a submodule, or a tree git has not written in full
+    up="${gd%/*}"
+    if [ "${up##*/}" = worktrees ]; then SL_COMMON="${up%/*}"; else SL_COMMON="$gd"; fi
+  fi
+}
+
+# _sl_real P: P with symlinks resolved into SL_REAL: the nearest existing folder's physical path plus the rest (empty
+# for an empty P or an unreadable folder). Spawns one subshell, so only the slow path calls it.
+_sl_real() {
+  local d="$1" rest=""
+  SL_REAL=""
+  [ -n "$d" ] || return 0
+  while [ -n "$d" ] && [ ! -d "$d" ] && [ "${d%/*}" != "$d" ]; do rest="/${d##*/}$rest"; d="${d%/*}"; done
+  d="$(cd -P -- "${d:-/}" 2>/dev/null && pwd)" || return 0
+  SL_REAL="${d%/}$rest"
+  _sl_norm SL_REAL
+}
+
+# _sl_same TOP PROJ REPOS MINE THEIRS: 0 when the paths show one project: TOP is PROJ or a direct child of REPOS, or
+# the common dir MINE is THEIRS or below it.
+_sl_same() {
+  [ "$1" != "$2" ] || return 0
+  [ "${1%/*}" != "$3" ] || return 0
+  [ -n "$4" ] && [ -n "$5" ] || return 1
+  case "$4" in "$5"|"${5%/}"/*) return 0 ;; esac
+  return 1
+}
+
+# _sl_foreign SD: SL_FOREIGN := the cwd's checkout top when it is another project than the state folder SD
+# (state.foreign_project), else empty. Reads $input and $sessions. Logical paths first, then resolved ones.
+_sl_foreign() {
+  local sd="$1" base="$sessions" cwd top proj mine theirs lmine ltheirs rsd rbase rtop rproj rrepos
+  SL_FOREIGN=""
+  _sl_cwd; cwd="$SL_CWD"
+  case "$cwd" in /*|[A-Za-z]:/*) ;; *) return 0 ;; esac
+  _sl_norm cwd
+  [ -d "$cwd" ] || return 0
+  _sl_trim sd; _sl_norm sd; _sl_norm base
+  case "$sd" in "$base"|"$base"/*) return 0 ;; esac   # a private folder
+  _sl_top "$cwd"; top="$SL_TOP"
+  [ -n "$top" ] || return 0
+  _sl_top "$sd"; proj="$SL_TOP"
+  [ -n "$proj" ] || return 0
+  [ "$top" != "$proj" ] || return 0
+  _sl_common "$top"; mine="$SL_COMMON"; lmine="$mine"
+  _sl_common "$proj"; theirs="$SL_COMMON"; ltheirs="$theirs"
+  [ -z "$lmine" ] || _sl_norm lmine
+  [ -z "$ltheirs" ] || _sl_norm ltheirs
+  ! _sl_same "$top" "$proj" "${sd%/}/repos" "$lmine" "$ltheirs" || return 0
+  # slow path: resolve; the common dirs come unnormalized, as `cd -P` takes their `..` physically
+  _sl_real "$sd"; rsd="$SL_REAL"
+  _sl_real "$base"; rbase="$SL_REAL"
+  case "$rsd" in "$rbase"|"$rbase"/*) return 0 ;; esac
+  _sl_real "$top"; rtop="$SL_REAL"
+  _sl_real "$proj"; rproj="$SL_REAL"
+  _sl_real "$sd/repos"; rrepos="$SL_REAL"
+  _sl_real "$mine"; mine="$SL_REAL"
+  _sl_real "$theirs"; theirs="$SL_REAL"
+  ! _sl_same "$rtop" "$rproj" "$rrepos" "$mine" "$theirs" || return 0
+  SL_FOREIGN="$top"
+}
+
+# _sl_worktree_run: SL_SD := <linked worktree above the cwd>/.superlite when it holds a run marker, else SL_SD stays
+# empty. The cwd is _sl_cwd's. Builtins only; one file test per ancestor and three on a worktree.
+_sl_worktree_run() {
+  local d m
+  _sl_cwd
+  d="$SL_CWD"
   case "$d" in /*) ;; *) return 0 ;; esac   # a relative cwd names no ancestor chain
   while :; do
     if [ -e "$d/.git" ]; then
@@ -67,12 +187,17 @@ _sl_worktree_run() {
 
 superlite_state() {
   local re sid="" o a b sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
-  SL_SD=""; SL_PROJ=""
+  SL_SD=""; SL_PROJ=""; SL_ENV=""
   _sl_trim sessions
   if [ -n "${SUPERLITE_STATE_DIR:-}" ]; then
-    SL_SD="$SUPERLITE_STATE_DIR"
-    _sl_trim SL_SD
-    case "$SL_SD" in /*|[A-Za-z]:/*) ;; *) SL_SD="$PWD/$SL_SD" ;; esac
+    SL_ENV="$SUPERLITE_STATE_DIR"
+    _sl_trim SL_ENV
+    case "$SL_ENV" in /*|[A-Za-z]:/*) ;; *) SL_ENV="$PWD/$SL_ENV" ;; esac
+    _sl_foreign "$SL_ENV"
+    [ -z "$SL_FOREIGN" ] || SL_ENV=""   # inherited into another project: counts as unset
+  fi
+  if [ -n "$SL_ENV" ]; then
+    SL_SD="$SL_ENV"
   else
     re='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
     [[ $input =~ $re ]] && sid="${BASH_REMATCH[1]}"
@@ -83,6 +208,10 @@ superlite_state() {
         SL_SD="$SL_LINE"
         _sl_line "$SL_SD/session"
         [ -z "$SL_LINE" ] || [ "$SL_LINE" = "$sid" ] || SL_SD=""   # taken over by another session
+        if [ -n "$SL_SD" ]; then
+          _sl_foreign "$SL_SD"
+          [ -z "$SL_FOREIGN" ] || SL_SD=""   # bound into another project
+        fi
       fi
     fi
     if [ -z "$SL_SD" ]; then
