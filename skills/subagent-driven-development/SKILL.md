@@ -46,7 +46,7 @@ flowchart TB
   M --> D[DONE reports] --> C[commit_task T.. --dispatch] --> A
 ```
 
-Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy, current, tier = the line's, T0 haiku). Sending a task sets `busy: true`, `current: Tn` (batch `Tn,Tm`); `commit_task` frees members singly. Never edit pool.json by hand (zsh: quote loop vars; `status`, `path` reserved): `"$SL" pool` (`add`, `busy`, `free`, `list`, `sync`) and `dispatch` keep it.
+Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy, current, tier = the line's, T0 haiku). Sending a task sets `busy: true`, `current: Tn` (batch `Tn,Tm`); `commit_task` frees members singly. Never edit pool.json by hand (zsh: quote loop vars; `status`, `path` reserved): `"$SL" pool` and `dispatch` keep it.
 
 1. `"$SL" dispatch --plan $PLAN --cap 10` prints per ready task: `Tn agent=ID tier=T`, `Tn poll ID,ID tier=T` or `Tn fresh tier=T agent=TYPE`; `Tn` may be a batch `Tn,Tm` (same tier, never critical-path; `--batch 1` turns it off). Tiers come from `config/routing.json` via lint, never overridden; a task goes only to an agent of its tier. Start all.
 2. Per line: `agent=ID`: SendMessage it the task. `poll ID,ID`: one SendMessage to each, "Relevance 0-10 for Tn (files, consumes)? Reply `score: N - reason`"; next turn highest wins (tie: least `context_k`). `fresh tier=T agent=TYPE`: Agent TYPE with the message "Read <abs>/.superlite/prime.md, then reply READY" (haiku: `prime-haiku.md`); never paste the prime; send the task only after its reply `READY`, then `"$SL" pool add ID --tier T --current Tn`. Idle: `"$SL" pool busy ID Tn[,Tm]` (batch: `pool add --current Tn,Tm`). `evict=ID` (stderr): drop it. `dispatch` never offers a busy agent or one past `routing.json` limits. Stderr `unstable=Tn <reason>; rerun sl plan_tools lint --stable`: patch, re-lint; a FIX task held only by `depends on unstable <ids>` is offered once those ids are committed.
@@ -98,7 +98,7 @@ flowchart TB
 
 ## Freeze, rulings, finish
 
-Green: freeze. Archive `incidents.jsonl`, `progress.md` by the plan. Run `"$SL" fleet stop --all` (no-op off fleet), `"$SL" trees clean` (`--module-cache-hours 24`: module cache too), delete what you created (simulators, build folders, `-derivedDataPath` folders in your session scratchpad), then `"$SL" finish --plan $PLAN` (attribution: `autocommit trailers --trailer`): it commits the archives; run its `stamp:` line next, commit nothing after; never report DONE with uncommitted work; print its rulings in your closing message under "Rulings I made" with cost, and its last block (report summary) before any merge or PR option; full: `<plan>.build-report.md`. Then `superlite:finishing-a-development-branch`.
+Green: freeze. Archive `incidents.jsonl`, `progress.md` by the plan. Run `"$SL" fleet stop --all` (no-op off fleet), `"$SL" trees clean` (`--module-cache-hours 24`: module cache too), delete what you created (simulators, build folders, `-derivedDataPath` folders in your session scratchpad), then `"$SL" finish --plan $PLAN` (attribution: `autocommit trailers --trailer`): it commits the archives; run its `stamp:` line next (`stamp: none (...)`: no run), commit nothing after; never report DONE with uncommitted work; print its rulings in your closing message under "Rulings I made" with cost, and its last block (report summary) before any merge or PR option; full: `<plan>.build-report.md`. Then `superlite:finishing-a-development-branch`.
 
 ## Stop conditions
 
