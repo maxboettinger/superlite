@@ -326,7 +326,7 @@ def start_plan_lead(sd, plan, brief=None, label="", over=False, machine_wait=100
         print(f"BLOCKED: {rec['id']} {label} not sent ({getattr(e, 'message', '') or e}); lead stopped")  # O(1)
         return 3, None  # O(1)
     wid = rec["id"]  # O(1)
-    print(f"{wid} lead {wt}: progress: sl fleet status; run state: sl status --plan {wt}/.superlite; wait: sl fleet wait {wid} (returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send {wid} --text T")  # O(1)
+    print(f"{wid} lead {wt}: progress: sl fleet status; run state: sl status --plan {wt}/.superlite; wait: sl fleet wait {wid} --timeout 0 as a background command (no time limit; returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send {wid} --text T")  # O(1)
     return 0, wid  # O(1)
 
 

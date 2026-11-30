@@ -47,6 +47,7 @@ A remote dispatch write worker gets its pool.json entry, busy on its task, and `
 A worker whose spawner pins GH_CONFIG_DIR (a sealed golden lead) starts with the lead's `--settings <state>/gh-seal-settings.json` and `--plugin-dir <this checkout>` (#1049).
 `spawn --brief F` (every role but lead) refuses with exit 2 before any pane when F lies outside the project, the run folder and the plugin skills folder, or when F (with the plan's Global constraints) or a review spawn's `--note` names an existing path outside the project, the run folder and the plugin skills folder outside fenced code blocks; system folders such as /dev and /usr do not count (#1015). A research worker on this machine may name any existing outside path; a remote one keeps the check; spawn keeps such a worker here (#1158).
 The brief and note checks read quoted text as text (fenced blocks, the standing-note block, a finding's quote) and skip paths missing on this machine (`fleet_io.brief_outside`, #1089, #1107).
+A line outside a fenced block that starts with `Do not touch:` or `Off-limits:` (after an optional bullet, quote mark, number or bold) names a path the worker must not open, so these checks skip that one line (`OFF_LIMITS`, #1219).
 `spawn --brief F` (every role but lead) refuses with exit 2 before any pane when F names the worker's own report file (`<run>/fleet/reports/<label>.md` or `.json`): fleet wait overwrites it with the worker's reply (#1094).
 A session's private state folder (`<superlite home>/sessions/<sid>.d/.superlite`) spawns its workers in the launch folder's git root (`$CLAUDE_PROJECT_DIR`, else the cwd; `state.project`), and its brief check judges paths against that project (#1088).
 A private state folder outside the project gets `Read(//<sd>/**)` (and `Edit(//<sd>/**)` for every role but writer and research) in the worker's one --allowedTools list instead of `--add-dir`, so Claude Code shows no trust dialog for it (#1117).
@@ -145,6 +146,7 @@ def _store_session(sd, wid, name):  # the agent's Claude session id into its fle
         pass  # O(1)
 
 
+OFF_LIMITS = re.compile(r"^\s*(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:do not touch|off-limits)(?:\*\*|__)?\s*:", re.I)  # O(1)
 OUT_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./)[\w.@%+#~-][\w.@%+#~/-]*)")  # O(1)
 SYSTEM_TOP = {"dev", "bin", "sbin", "usr", "etc", "System", "Library", "opt", "Applications", "proc", "sys"}  # O(1)
 
@@ -182,7 +184,7 @@ def outside_paths(text, project, sd, skills=None):  # path tokens of TEXT that e
         if fence is None:  # O(1)
             if s.startswith("```") or s.startswith("~~~"):  # O(1)
                 fence = (s[0], len(s) - len(s.lstrip(s[0])))  # O(1)
-            else:  # O(1)
+            elif not OFF_LIMITS.match(line):  # a Do not touch: / Off-limits: line names paths the worker must not open (#1219) | O(len)
                 keep.append(line)  # O(1)
         elif s.startswith(fence[0] * fence[1]) and not s.strip(fence[0]):  # closing fence: same char, at least as long | O(1)
             fence = None  # O(1)
@@ -235,7 +237,8 @@ def state_rules(argv, sd, role):  # a copy of argv with Read (and, but for write
 def outside_error(what, where, paths, sd):  # the one-line refusal naming at most five outside paths (#1015) | O(1)
     named = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")  # O(1)
     return (f"error: {what} {where} names paths outside the project, the run folder and the plugin skills folder: {named}; "  # O(1)
-            f"a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)")  # O(1)
+            f"a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)"  # O(1)
+            '; a path the worker must not read or write may stay on a line that starts with "Do not touch:" or "Off-limits:", and fenced code blocks are not checked (#1219)')  # O(1)
 
 
 def report_refusal(sd, brief, label, project):  # the refusal when BRIEF names the worker's own report file, which fleet wait overwrites (#1094), else None | O(file)
