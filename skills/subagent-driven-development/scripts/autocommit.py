@@ -29,7 +29,7 @@ TEMP_INDEX = ".superlite/checkpoint.index"
 REF_ROOT = "refs/superlite"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 TRUE, FALSE = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
-TRAILER = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*([^\r\n]+)")
+TRAILER = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*([^\r\n\x00]+)")
 NO_TRAILER_VALUE = "apply: --trailer needs a value: --trailer \"Key: value\""
 
 

@@ -120,6 +120,11 @@ def test_usage_names_trailers(tmp_path):
     assert r.returncode == 2 and "trailers [--trailer" in r.stderr
 
 
+def test_stored_trailers_drop_nul_item(tmp_path):
+    write_config(tmp_path, json.dumps({"trailers": ["A: 1\u0000x", "B: 2"]}))
+    assert autocommit.stored_trailers(tmp_path) == ["B: 2"]
+
+
 def test_with_stored_merges(tmp_path):
     assert autocommit.with_stored(["C: 3"], tmp_path) == ["C: 3"]
     autocommit.set_trailers(["A: 1", "B: 2"], tmp_path)
