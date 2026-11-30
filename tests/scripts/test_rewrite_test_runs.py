@@ -47,7 +47,7 @@ SLFAST = f'bash "{SL}" run_tests --fast'
 
 @pytest.mark.parametrize("cmd,mode,tail", [
     ("pytest", "full", ""),
-    ("pytest -x tests/test_a.py", "fast", " tests/test_a.py"),
+    ("pytest -x tests/test_a.py", "fast", " tests/test_a.py -- -x"),
     ("python -m pytest -q", "full", ""),
     ("python3 -m pytest", "full", ""),
     ("py -3 -m pytest", "full", ""),
@@ -76,7 +76,7 @@ def test_rewrites_raw_runners(proj, cmd, mode, tail):
 
 
 def test_chained_commands_keep_other_work(proj):
-    assert rewritten(run(proj, "cd app && pytest -x")) == f"cd app && {SLFULL} "
+    assert rewritten(run(proj, "cd app && pytest -x")) == f"cd app && {SLFULL} -- -x "
     assert rewritten(run(proj, "npm run build && npm test")) == f"npm run build && {SLFULL} "
     assert rewritten(run(proj, "cd x; go test ./...; echo done"), mode="fast").endswith("; echo done")
     assert rewritten(run(proj, "pytest 2>&1 | tail -5")).endswith("| tail -5")
@@ -334,7 +334,7 @@ def test_quoted_runner_name_not_denied(proj, cmd, agent):
     ("pytest -m 'a or b' tests/x.py", "fast", SLFAST + " tests/x.py -m 'a or b'"),
     ("pytest -mslow tests/x.py", "fast", SLFAST + " tests/x.py -m slow"),
     ("python -m pytest -m integration tests", "full", SLFULL + " -m integration"),
-    ("py -3 -m pytest -x", "full", SLFULL),
+    ("py -3 -m pytest -x", "full", SLFULL + " -- -x"),
 ])
 def test_marker_kept(proj, cmd, mode, want):
     assert rewritten(run(proj, cmd), mode=mode).strip() == want

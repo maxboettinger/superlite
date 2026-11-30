@@ -1,0 +1,18 @@
+- start ab5128546cd30c190bdb16b6ddcd08828c06780a
+- unblocked: dispatched T1 at 10:26:03; waiting on fixes: none
+- tests fast passed=124 failed=29 skipped=0 seconds=3.3
+- tests fast passed=296 failed=2 skipped=0 seconds=6.2
+- tests fast passed=298 failed=0 skipped=0 seconds=7.1
+- commit T1 ba59a5e0bc pytest options pass-through
+- Ruling: T1 also commits tests/scripts/test_rewrite_other_repo_565.py - T1 also commits tests/scripts/test_rewrite_other_repo_565.py: one -x pin the new pass-through rule changes (plan Global constraints allow it)
+- tests fast passed=32 failed=3 skipped=0 seconds=0.8
+- tests fast passed=201 failed=0 skipped=0 seconds=3.3
+- commit T1 1fd192aca5 pytest options pass-through
+- tests full passed=14567 failed=0 skipped=12 seconds=445.8
+- tests fast passed=36 failed=7 skipped=0 seconds=0.8
+- tests fast passed=209 failed=0 skipped=0 seconds=3.1
+- commit T1 a74ec5bc67 pytest options pass-through
+- tests fast passed=43 failed=3 skipped=0 seconds=1.0
+- tests fast passed=212 failed=0 skipped=0 seconds=3.3
+- commit T1 0e4f25420b pytest options pass-through
+- tests full passed=14578 failed=0 skipped=12 seconds=347.8

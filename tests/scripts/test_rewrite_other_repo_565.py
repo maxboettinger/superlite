@@ -81,7 +81,7 @@ def test_runs_in_the_plan_root_still_rewritten(tree):
     assert rewritten(run(p, "pytest", cwd=str(p))).strip() == SLFULL
     assert rewritten(run(p, "pytest tests/test_a.py", cwd=str(p / "tests"))).strip() == f"{SLFAST} tests/test_a.py"
     assert rewritten(run(p, f"pytest {p}/tests/test_a.py")).strip() == f"{SLFAST} {p}/tests/test_a.py"
-    assert rewritten(run(p, f"cd {p} && pytest -x")) == f"cd {p} && {SLFULL} "
+    assert rewritten(run(p, f"cd {p} && pytest -x")) == f"cd {p} && {SLFULL} -- -x "
     assert rewritten(run(p, f"cd {p}/tests && pytest")) == f"cd {p}/tests && {SLFULL} "
     assert rewritten(run(p, "cd tests && pytest", cwd=str(p))) == f"cd tests && {SLFULL} "
 
