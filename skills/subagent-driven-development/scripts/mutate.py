@@ -5,7 +5,9 @@
 
 `start` adds a detached worktree of <sha> at `<project>/.superlite/mutate/NAME` (an old tree of that NAME is
 replaced), copies each --copy file or folder (relative to the project) to the same place in it, and the project's
-`.superlite/test-cmd.json`. `end` removes the tree, the worktrees nested in it and its build output, then prunes.
+`.superlite/test-cmd.json`. It copies no build output: a cloned .build or DerivedData rebuilds everything in a new
+path (#1205), so the tree's first run builds from scratch and run_tests prices its wait for that. `end` removes the
+tree, the worktrees nested in it and its build output, then prunes.
 The project is the git toplevel of the cwd; from inside a mutation tree, the project that tree belongs to.
 Exit 0 done (also `end` of a missing tree), 1 git failed or a tree was not removed, 2 refused (bad NAME, unknown
 commit, a copy that is missing, outside the project, the whole project or under `.superlite/`, no git checkout).
@@ -181,7 +183,7 @@ def _run_start(root, a):  # O(T + C) + spawns
     sl = Path(__file__).resolve().parent / "sl"  # O(d)
     print(f"mutate: tree {rel} at {head[:12]}, copied {len(a.copy)} path(s)")  # O(1)
     print(f"tree: {tree}")  # O(1)
-    print(f"run: cd {shlex.quote(str(tree))} && {shlex.quote(str(sl))} run_tests --fast PATHS")  # O(len)
+    print(f"run: cd {shlex.quote(str(tree))} && {shlex.quote(str(sl))} run_tests --fast PATHS --background")  # O(len)
     print(f"end: {shlex.quote(str(sl))} mutate end {a.name}")  # O(len)
     return 0  # O(1)
 

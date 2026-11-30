@@ -1,0 +1,12 @@
+- start ec513cdeb5980ab2d36531d1f5d3fda0bc9d8339
+- unblocked: dispatched T1 T2 at 13:59:53; waiting on fixes: none
+- tests fast passed=0 failed=3 skipped=0 seconds=0.5
+- tests fast passed=3 failed=5 skipped=0 seconds=4.3
+- tests fast passed=36 failed=0 skipped=0 seconds=4.6
+- tests fast passed=43 failed=0 skipped=0 seconds=9.7
+- commit T1 0588e87c5b cold pricing in predict and run_tests
+- commit T2 5780927239 mutate run line, reviewer rule, docs
+- tests full passed=14952 failed=0 skipped=12 seconds=348.0
+- tests fast passed=4 failed=0 skipped=0 seconds=23.8
+- Ruling: [scope] no build-output clone at sl mutate start (#1205): measured on Swift 6.4.2 and Xcode 27.2, a cloned SwiftPM .build or -derivedDataPath DerivedData in the new tree path rebuilds every object and precompiled module, saving only package resolution (5.1 s against 7.4 s fresh on a 70-file package); run_tests prices the cold build instead, the issue's second branch (lead's ruling).
+- Ruling: [scope] the package-reviewer mutation rule and sl mutate start's run: line now run `run_tests --fast PATHS --background` and then its wait: line, because a foreground cold build (700 to 770 s in #1178) outlasts one harness call and only a background run carries the prediction (lead's ruling).

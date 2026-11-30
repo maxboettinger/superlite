@@ -87,7 +87,7 @@ def test_start_makes_tree_at_sha_with_copies(repo):
     sl = SCRIPTS / "sl"
     assert f"mutate: tree {REL} at {shas[0][:12]}, copied 1 path(s)" in lines
     assert f"tree: {tree}" in lines
-    assert any(ln.startswith(f"run: cd {tree} && ") and ln.endswith(" run_tests --fast PATHS") for ln in lines)
+    assert any(ln.startswith(f"run: cd {tree} && ") and ln.endswith(" run_tests --fast PATHS --background") for ln in lines)
     assert f"end: {sl} mutate end rev-T1" in lines
     assert "replaced" not in cp.stdout
     assert git(x, "status", "--porcelain", "--untracked-files=all") == "?? tests/test_new.py"

@@ -25,7 +25,7 @@ An isolated tree run writes `tree` (relative to the run root), `lacks` (changed 
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
-A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp.
+A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205).
 
 An isolated tree links `.superlite/` to the project's, so a test command finds its scripts there. Before each run, every overlaid file whose bytes changed since the tree's last run gets a fresh mtime (`.superlite/trees/<task>.digests.json`), so a build tool sees the edit (#507).
 With --task Tn whose plan **Tests:** field holds cmd=<command>, the run executes that command instead of the project's runner (a fast run; --fast paths are not passed; with no readable count its exit code is one test).
@@ -562,9 +562,35 @@ def predicted_length(root, mode: str) -> tuple:  # (seconds, source text) the pl
         return None, None  # O(1)
 
 
-def write_run_meta(mine, started: float, mode: str, limit: float, root) -> None:  # <summary>.meta beside the summary: what --wait needs to size its wait | O(L)
+def tree_has_run(tree) -> bool:  # True when the tree's ledger holds a `- tests` line | O(L)
+    try:  # O(1)
+        import finish  # O(1)
+        lines = (Path(tree) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()  # O(L)
+        return any(finish.TESTS.match(ln) for ln in lines)  # O(L)
+    except (OSError, ValueError):  # O(1)
+        return False  # O(1)
+
+
+def mutation_cold_factor(a) -> float:  # factor on the predicted length: above 1 for the first run in a fresh mutation tree on a compiled stack (#1205), else 1.0 | O(m + f)
+    try:  # O(1)
+        if not getattr(a, "mutate", None) or tree_has_run(a.mutate[1]):  # O(L)
+            return 1.0  # O(1)
+        spec = testcmd.resolve(".", ())  # O(m + f)
+        if spec is None or spec.get("python") or not spec.get("isolate"):  # O(1)
+            return 1.0  # O(1)
+        import predict  # O(1)
+        config, _src, _ = testcmd.config_source(Path("."))  # O(m + f)
+        return predict.cold_factor(config if isinstance(config, dict) else None)  # O(S)
+    except Exception:  # noqa: BLE001 | O(1)
+        return 1.0  # O(1)
+
+
+def write_run_meta(mine, started: float, mode: str, limit: float, root, cold: float = 1.0) -> tuple:  # <summary>.meta beside the summary: what --wait needs to size its wait; returns (predicted, source) | O(L)
     predicted, source = predicted_length(root, mode)  # O(L)
+    if predicted is not None and cold > 1:  # the first build in a fresh mutation tree (#1205) | O(1)
+        predicted, source = predicted * cold, f"{source} x {cold:g}, first build in a fresh mutation tree"  # O(1)
     atomic_write(Path(mine).with_suffix(".meta"), json.dumps({"started": started, "mode": mode, "limit": limit, "predicted": predicted, "predicted_from": source}) + "\n")  # O(1)
+    return predicted, source  # O(1)
 
 
 def run_meta(mine):  # the run's .meta as a dict, else None | O(1)
@@ -651,7 +677,10 @@ def start_background(a, argv):  # O(len argv) + one detached spawn
     except OSError:  # O(1)
         pass  # O(1)
     try:  # the meta lets --wait size its default wait | O(L)
-        write_run_meta(mine, ptr["started"], ptr["mode"], a.limit, Path("."))  # O(L)
+        cold = mutation_cold_factor(a)  # O(m + f)
+        predicted, source = write_run_meta(mine, ptr["started"], ptr["mode"], a.limit, Path("."), cold)  # O(L)
+        if cold > 1 and predicted is not None:  # O(1)
+            print(f"run_tests: first run in a fresh mutation tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
     except OSError:  # O(1)
         pass  # O(1)
     print(f"summary: {mine}")  # O(1)
