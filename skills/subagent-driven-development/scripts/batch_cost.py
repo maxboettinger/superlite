@@ -183,7 +183,8 @@ def build_row(root, batch, end) -> dict:  # O(m + T + w)
         for k in TOKENS:  # O(1)
             total_tokens[k] += (v.get("tokens") or {}).get(k, 0)  # O(1)
     total = {"n": sum(v.get("n", 0) for v in workers.values()), "tokens": total_tokens,
-             "cost_usd": round(sum(v.get("cost_usd", 0.0) for v in workers.values()), 6)}  # O(w)
+             "cost_usd": round(sum(v.get("cost_usd", 0.0) for v in workers.values()), 6),
+             "unmeasured": sum(v.get("unmeasured", 0) for v in workers.values())}  # O(w)
     arm = {"experiment": None, "arm": None}  # O(1)
     try:  # the batch's experiment and arm; a failure never breaks the row | O(f)
         import experiment  # O(1)
