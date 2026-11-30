@@ -8,15 +8,18 @@ a remote scores its room minus its live workers minus a margin (`remote_margin` 
 A failure here never raises: it means local.
 A research worker whose brief names a path from the lead brief's research line (`backlog_brief.research_reads`) stays local; without the brief, every research worker of such a lead does (#1111).
 A brief that names git-ignored files (its `Output:` path, or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
+A write worker stays local when test-cmd.json sets `"lock": false`, and a remote is chosen for it only after `command -v` finds the first word of test, test_file and setup there (cached in `<sd>/probe.json`) (#1265).
 A project keeps machines out of its fleet with `.superlite/placement.json` `{"exclude": ["<label>", ...]}` (the project's and, from a linked worktree, the main checkout's; a malformed file keeps every worker local) (#1096).
 """
 # Complexity notation:
-# w = workers, m = machines, k = keys of a json file
+# w = workers, m = machines, k = keys of a json file, n = probe words
 import contextlib  # O(1)
 import fcntl  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
+import secrets  # O(1)
+import shlex  # O(1)
 import socket  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
@@ -39,6 +42,13 @@ GIT_TIMEOUT_S = 10  # O(1) seconds for git check-ignore
 OUTPUT = re.compile(r"^\s*(?:[-*]\s+)?\**Output:\**\s*`?([^`\s]+)", re.M)  # O(1)
 NAMED = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:~/|/|\.{1,2}/)?[\w.@%+#~-]+(?:/[\w.@%+#~-]+)+)")  # O(1)
 UNKNOWN = {"local": {"state": "unknown", "room": None}}  # O(1)
+WRITE_ROLES = ("implementer", "fixer", "package-reviewer")  # O(1) roles that run the test command
+PROBE_KEYS = ("test", "test_file", "setup")  # O(1) the test-cmd.json commands whose first word a remote needs
+PROBE_TTL = 3600.0  # O(1) seconds a probe answer is reused
+PROBE_ERROR_TTL = 600.0  # O(1) seconds a failed probe is reused
+PROBE_S = 20  # O(1) seconds for the answer of the remote probe
+PROBE_POLL_S = 1.0  # O(1) seconds between two reads of that answer
+LOCK_LINE = 'placement: {role} worker stays local: test-cmd.json sets "lock": false, so its test command runs through another machine and may not start on a remote one (#1265)'  # O(1)
 
 
 def _machine_cfg(key):  # O(k): an argv list of machine.json or None
@@ -331,7 +341,89 @@ def local_only(sd, project, brief):  # O(len + c): paths a brief names that a re
         return [str(brief)]  # O(1)
 
 
-def choose(sd, role, project, now=None, brief=None):  # O(w + m)
+def test_cmd(sd, project):  # O(k): the run folder's test-cmd.json, else the project's; {} when unreadable or not an object
+    p = Path(sd) / "test-cmd.json"  # O(1)
+    return _json(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
+
+
+def probe_words(sd, project):  # O(k): the first words of the test commands that a remote machine has to provide itself
+    cfg, words = test_cmd(sd, project), set()  # O(k)
+    mapped = (project, sd, Path(__file__).resolve().parents[3])  # O(1) folders a remote worker gets under another path
+    roots = {r for f in mapped for r in (Path(os.path.abspath(f)), Path(f).resolve())}  # O(1)
+    for key in PROBE_KEYS:  # O(1)
+        v = cfg.get(key)  # O(1)
+        if not isinstance(v, str) or not v:  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            lex = shlex.shlex(v, posix=True, punctuation_chars=True)  # O(1)
+            lex.whitespace_split = True  # O(1)
+            toks = list(lex)  # O(k)
+        except ValueError:  # O(1) an unbalanced quote
+            toks = v.split()  # O(k)
+        word = next((t for t in toks if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t)), "")  # O(k)
+        if not re.fullmatch(r"[\w.@%+~/-]+", word):  # O(len)
+            continue  # O(1)
+        if "/" in word:  # O(len)
+            if not word.startswith(("/", "~/")):  # O(1) relative to the tree
+                continue  # O(1)
+            full = os.path.expanduser(word)  # O(len)
+            if any(p == r or r in p.parents for p in (Path(os.path.abspath(full)), Path(full).resolve()) for r in roots):  # O(len)
+                continue  # O(1)
+        words.add(word)  # O(1)
+    return sorted(words)  # O(n log n)
+
+
+def _probe_remote(label, words):  # O(n + B): the words `command -v` does not find on the machine; raises when it cannot tell
+    import fleet_remote as fr  # noqa: PLC0415 | O(1)
+    import fleet_remote_worker as rw  # noqa: PLC0415 | O(1) imports this module at its top
+    plugin = fr.plugin(label, rw.SUPERLITE_ROOT)  # O(1)
+    out = f"{plugin}/.superlite/probe/{secrets.token_hex(6)}.out"  # O(1)
+    checks = []  # O(1)
+    for w in words:  # O(n)
+        sh = '"$HOME"/' + shlex.quote(w[2:]) if w.startswith("~/") else shlex.quote(w)  # O(len)
+        checks.append(f"command -v {sh} >/dev/null 2>&1 || echo {shlex.quote(w)}")  # O(len)
+    ws = rw.run_script(label, plugin, "; ".join(checks), out, "sl:probe")  # O(n)
+    try:  # O(1)
+        end = time.monotonic() + PROBE_S  # O(1)
+        while (got := rw.script_result(label, out)) is None:  # O(PROBE_S / PROBE_POLL_S) reads
+            if time.monotonic() >= end:  # O(1)
+                raise TimeoutError(f"no answer within {PROBE_S} s")  # O(1)
+            time.sleep(PROBE_POLL_S)  # O(1)
+    finally:  # O(1)
+        rw.close_script(label, ws)  # O(1)
+    code, text = got  # O(1)
+    if code != 0:  # O(1)
+        raise RuntimeError(f"exit {code}")  # O(1)
+    lines = set(text.split("\n"))  # O(B)
+    return [w for w in words if w in lines]  # O(n)
+
+
+def probe(sd, label, words, now=None):  # O(k + n): "" when the test command can start on the machine, else why not
+    now = time.time() if now is None else now  # O(1)
+    cache = Path(sd) / "probe.json"  # O(1)
+    e = _json(cache).get(label)  # O(k)
+    fresh = (isinstance(e, dict) and e.get("words") == words and isinstance(e.get("at"), (int, float))  # O(n)
+             and 0 <= now - e["at"] < (PROBE_ERROR_TTL if e.get("error") else PROBE_TTL))  # O(1)
+    if not fresh:  # O(1)
+        missing, error = [], ""  # O(1)
+        try:  # O(1)
+            missing = _probe_remote(label, words)  # O(n + B)
+        except Exception as x:  # O(1) any failure fails this machine only
+            error = str(x) or type(x).__name__  # O(1)
+        e = {"words": list(words), "missing": missing, "error": error, "at": now}  # O(n)
+        try:  # O(1)
+            with _lock(sd):  # two parallel rounds must not drop an entry | O(1) plus wait
+                _write(cache, {**_json(cache), label: e})  # O(k)
+        except OSError:  # O(1)
+            pass  # O(1)
+    if e.get("error"):  # O(1)
+        return f"the test command check failed there ({e['error']})"  # O(1)
+    if e.get("missing"):  # O(1)
+        return f"its test command cannot start there (command not found: {', '.join(e['missing'])})"  # O(n)
+    return ""  # O(1)
+
+
+def choose(sd, role, project, now=None, brief=None):  # O(w + m log m + m * probe)
     try:  # O(1)
         if role not in ROLES or not enabled(sd) or _swift(project):  # O(entries)
             return None  # O(1)
@@ -348,11 +440,18 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m)
                 named = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")  # O(1)
                 print(f"placement: {role} worker stays local: its brief names git-ignored {named}, which a remote tree neither carries nor brings back (#1177)", file=sys.stderr)  # O(1)
                 return None  # O(1)
+        words = []  # O(1)
+        if role in WRITE_ROLES:  # O(1)
+            if test_cmd(sd, project).get("lock") is False:  # O(k)
+                print(LOCK_LINE.format(role=role), file=sys.stderr)  # O(1)
+                return None  # O(1)
+            words = probe_words(sd, project)  # O(k)
         now = time.time() if now is None else now  # O(1)
         rm, live, skips = room(sd, now=now), _live(sd), _skips(sd)  # O(w + m)
         saved = {m.get("label") for m in hc.machines() if m.get("enabled")} if len(rm) > 1 else set()  # O(m)
         loc = rm.get("local", {}).get("room")  # O(1)
-        best, best_score = None, (loc if isinstance(loc, (int, float)) else 0) - live.get(None, 0)  # local's score; a tie keeps local | O(1)
+        local_score = (loc if isinstance(loc, (int, float)) else 0) - live.get(None, 0)  # a tie keeps local | O(1)
+        cands = []  # O(1)
         margin = _margin()  # O(k)
         for label, info in rm.items():  # O(m)
             if label == "local" or label not in saved or info.get("state") != "ready" or not isinstance(info.get("room"), (int, float)):  # O(1)
@@ -363,8 +462,13 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m)
             if isinstance(until, (int, float)) and until > now:  # O(1)
                 continue  # O(1)
             score = info["room"] - live.get(label, 0) - margin  # O(1)
-            if score > 0 and score > best_score:  # O(1)
-                best, best_score = label, score  # O(1)
-        return best  # O(1)
+            if score > 0 and score > local_score:  # O(1)
+                cands.append((score, label))  # O(1)
+        for _score, label in sorted(cands, key=lambda c: -c[0]):  # O(m log m) stable: ties keep room order
+            why = probe(sd, label, words, now) if words else ""  # O(probe)
+            if not why:  # O(1)
+                return label  # O(1)
+            print(f"placement: {role} worker skips {label}: {why} (#1265)", file=sys.stderr)  # O(1)
+        return None  # O(1)
     except Exception:  # O(1) placement never blocks a spawn
         return None  # O(1)
