@@ -19,6 +19,8 @@ also runs standalone. Stdlib only. Incidents are read straight from the JSONL fo
 
 Plan conventions read here (per task section `### Tn ...`):
   **Owns:** a.py, tests/test_a.py          **Consumes:** f(x) -> y (T1)
+      a backticked path may hold spaces (`90 - Utils/a.js`)
+  **Also-touches:** b.swift                 code files the by-declaration check searches too, listed after Owns
   **Produces:** pkg.mod.f(a: int, b=1) -> str  ·  Class.method(ref: str) -> list[str]
       a default naming a constant (`tid=TID`) must be a name in the code too (a literal or a call there is a mismatch); any other non-literal default is not compared
       a class item `pkg.errors.ParseError(Exception)` lists its bases, a dotted base (`errors.Base`) matched by its last name, checked against the class's MRO; a class without a signature of its own is checked by existence and bases only
@@ -68,7 +70,7 @@ PASS_STATUSES = {"pass", "passed", "ok"}  # O(1)
 SKIP_DIRS = {".git", ".superlite", ".venv", "venv", "node_modules", "__pycache__", "tests",  # O(1)
              "test", "build", "dist", ".pytest_cache"}  # O(1)
 TASK_RE = re.compile(r"^#{2,4}\s+([A-Z]{1,3}\d+[a-z]?)\b(.*)$")  # O(1)
-LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([A-Za-z][A-Za-z .]*?):?\*\*:?\s*(.*)$")  # O(1)
+LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([A-Za-z][A-Za-z .-]*?):?\*\*:?\s*(.*)$")  # O(1)
 EDGE_RE = re.compile(r"\b([A-Z]{1,3}\d+[a-z]?)(?:\[[^\]]*\])?\s*-->\s*(?:\|[^|]*\|\s*)?([A-Z]{1,3}\d+[a-z]?)\b")  # O(1)
 HTTP_LINE_RE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/\S*)\s*(.*)$")  # O(1)
 TEST_PATH_RE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.py$)")  # O(1)
@@ -76,17 +78,22 @@ _DECL_GENERIC = r"(class|interface|enum|fun|func|def|function|struct|record|trai
 _JS_DECL = r"(class|function|interface|type|enum|const|let|var)\s+{name}\b"  # O(1)
 _JS_METHOD = (r"^\s*(?:(?:public|private|protected|static|async|readonly|get|set|abstract|override|declare)\s+)*"  # O(1)
               r"\*?\s*#?{name}\s*[?!]?\s*(?:<(?:[^()]|\([^()]*\))*>\s*)?\((?:[^()]|\([^()]*\))*\)\s*[{:]")  # a method head: `)` then `{` or `: T`; wrapped params are joined by find_declaration | O(1)
-JS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".jsx")  # O(1)
+_JS_PROPERTY = r"^\s*(?:(?:readonly|static|public|private|protected|declare|override|abstract)\s+)*#?{name}\s*[?!]?\s*:"  # an object-literal or interface property; `case x:` is none | O(1)
+_JS_EXPORT = r"\b(?:module\.)?exports\.{name}\s*=(?!=)"  # a CommonJS export | O(1)
+TS_EXTS = (".ts", ".tsx", ".cts", ".mts")  # only these read a property as a declaration: `items: []` in a .js literal is a value | O(1)
+JS_EXTS = TS_EXTS + (".js", ".mjs", ".jsx", ".cjs")  # O(1)
 JS_GENERATOR_RE = re.compile(r"\s*(?:\*[A-Za-z_$#]|#[A-Za-z_$])")  # O(1)
 DECL_PATTERNS = {  # extension -> declaration regex with a {name} slot | O(1)
     ".swift": r"(struct|class|enum|actor|protocol|func|typealias|let|var|extension|case)\s+(?:\w+\.)*{name}\b"  # O(1)
               r"|\bcase\s+(?:\w+\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*(?:=\s*[^,]*)?,\s*)+{name}\b",  # a later name of `case a, b((Int, Int)), c = 1` | O(1)
-    **{e: _JS_DECL + "|" + _JS_METHOD for e in JS_EXTS},  # O(1)
+    **{e: "|".join((_JS_DECL, _JS_METHOD, _JS_EXPORT) + ((_JS_PROPERTY,) if e in TS_EXTS else ())) for e in JS_EXTS},  # O(1)
     ".go": r"(func(\s*\([^)]*\))?|type|var|const)\s+{name}\b",  # O(1)
     ".rs": r"(fn|struct|enum|trait|type|const|static|mod)\s+{name}\b",  # O(1)
     **{e: _DECL_GENERIC for e in (".kt", ".java", ".cs", ".rb", ".php")},  # O(1)
 }  # O(1)
 SWIFT_INIT_RE = r"(?<![\w.])init[?!]?\s*[(<]"  # `init(`, `init?(`, `init!(`, `init<T>(`; `self.init(` is a call, not a declaration | O(1)
+SWIFT_SUBSCRIPT_RE = r"(?<![\w.])subscript\s*[(<]"  # like init: no keyword before the name; `self.subscript(` is a call | O(1)
+SWIFT_BARE_RES = {"init": SWIFT_INIT_RE, "subscript": SWIFT_SUBSCRIPT_RE}  # O(1)
 NAME_RE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")  # leading dotted identifier | O(1)
 NAME_END_RE = re.compile(r"$|[(:<]| ->")  # what may follow an unquoted symbol name; anything else is prose | O(1)
 SIG_END_RE = re.compile(r"\s*(?:[(<]|:(?!//)(?=\s*\S)|->)")  # what follows a name in a signature: `(`, `<`, `: Type` or `->`; not a URL or a lone `label:` | O(1)
@@ -121,11 +128,20 @@ class Task:  # O(1)
     fields: dict[str, list[str]] = field(default_factory=dict)  # label -> value lines | O(1)
 
     def owns(self) -> list[str]:  # O(o*m*k) total
+        return self._paths("owns")  # O(o*m*k)
+
+    def also_touches(self) -> list[str]:  # O(o*m*k + o^2) total
+        owned = set(self.owns())  # O(o*m*k)
+        return [path for path in self._paths("also-touches") if path not in owned]  # O(o)
+
+    def _paths(self, label: str) -> list[str]:  # O(o*m*k) total
         out: list[str] = []  # O(1)
-        for line in self.fields.get("owns", []):  # O(o) iterations
+        for line in self.fields.get(label, []):  # O(o) iterations
             for tok in split_top(line, ",·"):  # O(m) tokens per field line
-                tok = re.sub(r"\s*\(.*\)\s*$", "", tok.strip().strip("`").strip())  # O(m)
-                if tok and " " not in tok and ("." in tok or "/" in tok):  # O(m)
+                ticked = re.fullmatch(r"`([^`]+)`(?:\s*\(.*\))?", tok.strip())  # a wholly backticked path may hold spaces | O(m)
+                tok = ticked.group(1) if ticked else tok.strip().strip("`")  # O(m)
+                tok = re.sub(r"\s*\(.*\)\s*$", "", tok.strip())  # O(m)
+                if tok and (ticked or " " not in tok) and ("." in tok or "/" in tok):  # O(m)
                     out.extend(expand_braces(tok))  # O(k*m) brace expansion
         return out  # O(1)
 
@@ -926,8 +942,15 @@ def test_owns(plan: Plan, tid: str) -> list[str]:  # O(o*m) total
     return [o for o in plan.tasks[tid].owns() if is_test_path(o) and (Path(o).suffix in DECL_PATTERNS or o.endswith(".py"))]  # O(o)
 
 
-def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m) total
+def also_code(plan: Plan, tid: str, *, tests: bool = False) -> list[str]:  # O(o*m*k) total
+    """Also-touches files the declaration search reads, the test files with `tests`, else the sources."""  # O(1)
+    return [o for o in plan.tasks[tid].also_touches() if is_test_path(o) == tests and Path(o).suffix in DECL_PATTERNS]  # O(o)
+
+
+def by_declaration(plan: Plan, tid: str) -> bool:  # O(o*m*k) total
     owned = code_owns(plan, tid)  # O(o*m)
+    if not owned and plan.tasks[tid].fields.get("owns"):  # Owns name no code: Also-touches code is never the Python path | O(1)
+        owned = also_code(plan, tid)  # O(o*m*k)
     return bool(owned) and not any(o.endswith(".py") for o in owned)  # O(o)
 
 
@@ -938,7 +961,7 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
         f = root / rel  # O(1)
         if not pat or (is_test_path(rel) and not tests) or not f.is_file():  # O(d)
             continue  # O(1)
-        rx = re.compile(SWIFT_INIT_RE if name == "init" and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init has no keyword before its name | O(m)
+        rx = re.compile(SWIFT_BARE_RES[name] if name in SWIFT_BARE_RES and f.suffix == ".swift" else pat.replace("{name}", re.escape(name)))  # a Swift init or subscript has no keyword before its name | O(m)
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()  # O(B)
         i = 0  # O(1)
         while i < len(lines):  # O(B) iterations over all lines, joined ones included
@@ -967,9 +990,9 @@ def find_declaration(root: Path, files: list[str], name: str, *, tests: bool = F
 
 
 def check_declarations(plan: Plan, root: Path, p: Planned) -> list[Mismatch]:  # O(F*B) total
-    files = code_owns(plan, p.task)  # O(o*m)
+    files = code_owns(plan, p.task) + also_code(plan, p.task)  # O(o*m*k)
     leaf = p.parts[-1]  # O(m)
-    tfiles = test_owns(plan, p.task)  # O(o*m)
+    tfiles = test_owns(plan, p.task) + also_code(plan, p.task, tests=True)  # O(o*m*k)
     hit = find_declaration(root, files, leaf) or find_declaration(root, tfiles, leaf, tests=True)  # O(F*B)
     if hit:  # O(1)
         return []  # O(1)
@@ -983,7 +1006,8 @@ def check_interfaces(plan: Plan, root: Path, task_ids: list[str] | None) -> tupl
     AMBIGUOUS_ITEMS.clear()  # O(1)
     DOCS_NOTES.clear()  # O(1)
     DOCS_NOTES.extend(tid for tid, t in plan.tasks.items() if (task_ids is None or tid in task_ids)  # O(n*o)
-                      and t.owns() and t.produces() and not code_owns(plan, tid))  # O(o*m)
+                      and t.fields.get("owns") and t.produces()  # O(p*m)
+                      and not (code_owns(plan, tid) or also_code(plan, tid)))  # O(o*m*k)
     items = [p for p in planned_items(plan, task_ids) if p.task not in DOCS_NOTES]  # O(P)
     decl = [p for p in items if by_declaration(plan, p.task)]  # O(P*o)
     if decl:  # O(1)
