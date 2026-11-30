@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Account choice for fleet workers from `claude-profile usage --json` and `list --json`.
 
-CLI: `sl accounts [--tier MODEL]` prints one headroom line per account of `claude-profile usage --json`."""
+CLI: `sl accounts [--tier MODEL]` prints one headroom line per account of `claude-profile usage --json`.
+
+#1182: a usage reading that failed with `not signed in` is confirmed by `claude auth status --json` (`logged_in`); a
+signed-out account is skipped and named, and takes no stored reading."""
 
 # Complexity notation:
 # a = accounts in the usage report, l = limits per account, e = entries of the allowed list
@@ -21,6 +24,7 @@ from history import home  # $SUPERLITE_HOME | O(1)
 
 FIVE_HOUR_MAX = 90  # O(1) 5-hour (`session`) percent at or above this skips the account
 WEEKLY_MAX = 100  # O(1) weekly percent at or above this skips the account
+SIGNED_OUT_ERROR = "not signed in"  # O(1) start of claude-profile's usage error for an account without a login (#1182)
 
 
 def _run(sub, env):  # O(1) plus subprocess time
@@ -118,6 +122,24 @@ def _load():  # O(file)
     return last if isinstance(last, dict) else {}  # O(1)
 
 
+def logged_in(cdir, env=None):  # `claude auth status --json` loggedIn for a config dir; None when unknown (#1182) | O(1) plus subprocess time
+    if os.environ.get("SUPERLITE_AUTH_STATUS_LIVE") == "0":  # O(1)
+        return None  # O(1)
+    e = os.environ if env is None else env  # O(1)
+    child = dict(e)  # O(env)
+    if is_default_dir(cdir, e):  # O(1)
+        child.pop("CLAUDE_CONFIG_DIR", None)  # O(1)
+    else:  # O(1)
+        child["CLAUDE_CONFIG_DIR"] = os.path.expanduser(cdir)  # O(1)
+    try:  # O(1)
+        r = subprocess.run([e.get("SUPERLITE_CLAUDE_BIN") or "claude", "auth", "status", "--json"], capture_output=True, text=True, timeout=10, check=False, env=child)  # O(1) plus subprocess time
+        data = json.loads(r.stdout)  # O(out)
+    except (OSError, subprocess.TimeoutExpired, ValueError):  # O(1)
+        return None  # O(1)
+    val = data.get("loggedIn") if isinstance(data, dict) else None  # O(1)
+    return val if isinstance(val, bool) else None  # O(1)
+
+
 def with_fallback(report, env=None, now=None):  # O(a*l) plus one `list` call when an account has no recent reading
     """The usage report with each failed reading replaced, one stderr line per replacement (#917).
 
@@ -125,7 +147,9 @@ def with_fallback(report, env=None, now=None):  # O(a*l) plus one `list` call wh
     that is no usable dict is rebuilt from the whole store. Else the account the
     coordinator's own session runs on (its CLAUDE_CONFIG_DIR, `current`) counts as usable without limits (`unknown` set),
     unless `claude-profile list` says it is signed out; `pick_account` ranks it after every account with a reading.
-    Any other failed account keeps its error."""
+    Any other failed account keeps its error. A failed account whose error starts `not signed in` first runs
+    `claude auth status --json`: loggedIn false marks it `signed_out`, with no stored reading, own account included (#1182);
+    true or unreadable keeps the fallback above."""
     now = time.time() if now is None else now  # O(1)
     if not isinstance(report, dict) or not isinstance(report.get("accounts"), list):  # O(1)
         rebuilt = [(n, _stored(v, now)) for n, v in sorted(_load().items())]  # O(a*l)
@@ -149,6 +173,15 @@ def with_fallback(report, env=None, now=None):  # O(a*l) plus one `list` call wh
             out.append(a)  # O(1)
             continue  # O(1)
         name, err = a["name"], a["error"]  # O(1)
+        if isinstance(err, str) and err.strip().lower().startswith(SIGNED_OUT_ERROR):  # O(1)
+            if listing is None:  # O(1) one listing call for the whole report
+                listing = read_listing(env)  # O(1) plus subprocess time
+                own = aliases(listing, ["current"], env).get("current")  # O(a)
+            cdir = account_dir(listing, name, env)  # O(a)
+            if cdir is not None and logged_in(cdir, env) is False:  # O(1) plus subprocess time
+                out.append({**a, "signed_out": True})  # O(1)
+                print("%s: signed out (claude auth status: not logged in; usage: %s); skipped, its stored reading is not used" % (name, err), file=sys.stderr)  # O(1)
+                continue  # O(1)
         got = _stored(last.get(name), now)  # O(l)
         if got:  # O(1)
             out.append(got[0])  # O(1)
@@ -200,6 +233,8 @@ def _scoped(a, tier):  # O(l)
 
 def _skip(a, tier=None):  # O(l)
     """Reason this account is unusable, or None."""
+    if a.get("signed_out"):  # O(1) the login is gone (#1182)
+        return "signed out: %s" % a["error"]  # O(1)
     if a.get("error"):  # O(1) a failed reading, not a full account (#917)
         return "usage unreadable: %s" % a["error"]  # O(1)
     five = _five(a)  # O(l)

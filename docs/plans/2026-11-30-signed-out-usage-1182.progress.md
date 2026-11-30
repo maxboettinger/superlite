@@ -1,0 +1,15 @@
+- start 95079fc3ad29a5a04c5c3d7a8cbe50a8969ac04e
+- unblocked: dispatched T1 at 10:13:33; waiting on fixes: none
+- tests fast passed=0 failed=13 skipped=0 seconds=0.6
+- tests fast passed=62 failed=0 skipped=0 seconds=2.3
+- commit T1 98eef9373f signed-out usage error skips the account
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=62 failed=0 skipped=0 seconds=1.7
+- commit T2 55f40ac8d6 docs name the signed-out skip
+Ruling: T2 (docs only, three one-clause edits) gets no package review of its own; the final review reads it against T1's code - why: the seam is quoted strings fixed in Global constraints - cost if wrong: a doc wording slip found at final review instead
+- tests full passed=14535 failed=3 skipped=12 seconds=378.2
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=316 failed=2 skipped=0 seconds=3.8
+- tests fast passed=318 failed=0 skipped=0 seconds=3.6
+- commit T2 dc35f913cf docs name the signed-out skip
+- tests full passed=14538 failed=0 skipped=12 seconds=392.4
