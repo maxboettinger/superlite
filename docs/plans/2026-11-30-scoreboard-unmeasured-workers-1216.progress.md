@@ -1,0 +1,7 @@
+- start c99d3b4007a286cefcce5c639794e09d5f6f8edf
+- unblocked: dispatched T1 at 14:52:29; waiting on fixes: none
+- tests fast passed=0 failed=9 skipped=0 seconds=0.6
+- tests fast passed=64 failed=0 skipped=0 seconds=4.2
+- commit T1 a5f2a8d4df unmeasured worker cost in rows and scoreboard
+- tests fast passed=96 failed=0 skipped=0 seconds=5.4
+- tests full passed=14990 failed=0 skipped=12 seconds=396.3
