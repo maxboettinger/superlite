@@ -1583,7 +1583,7 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
             return _unknown(ctx, src)  # O(1)
         for a in (_loose(cand) if (_is_glob(cand) or "{" in cand) else [cand]):  # O(MAX_BRACE * p)
             if _is_glob(a):  # the part before the first glob: in the project, refuse; holds it, unknown | O(p)
-                pre = re.split(r"[*?\[{]", a, 1)[0].rsplit("/", 1)[0] or "/"  # O(p)
+                pre = re.split(r"[*?\[{]", a, maxsplit=1)[0].rsplit("/", 1)[0] or "/"  # O(p)
                 lit = a  # O(1)
             else:  # O(1)
                 pre, lit = a, a  # O(1)
