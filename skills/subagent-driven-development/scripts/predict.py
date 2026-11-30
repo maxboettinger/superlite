@@ -69,6 +69,25 @@ def _load_json(path: Path, what: str) -> dict:  # O(S) read+parse
         raise PredictError(f"{what} is not valid JSON ({path}): {exc}") from exc  # O(1)
 
 
+def _factor(v):  # a cold factor counts when it is a number (no bool) of at least 1 | O(1)
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 1 else None  # O(1)
+
+
+def cold_factor(config: dict | None = None, coef: dict | None = None) -> float:  # O(S) when coef is read
+    """The factor on a warm run's predicted length for the first run in a fresh mutation tree on a compiled stack (#1205): no compiled output survives a copy into a new path, so that run builds from scratch. test-cmd.json's cold_factor wins, then the predictor file's tests.cold_factor, then the default."""
+    got = _factor((config or {}).get("cold_factor")) if isinstance(config, dict) else None  # O(1)
+    if got is not None:  # O(1)
+        return got  # O(1)
+    if coef is None:  # O(1)
+        try:  # O(S)
+            coef = _load_json(CONFIG_DIR / "predictor.json", "predictor file")  # O(S)
+        except Exception:  # noqa: BLE001 | O(1)
+            coef = {}  # O(1)
+    tests = coef.get("tests") if isinstance(coef, dict) else None  # O(1)
+    got = _factor(tests.get("cold_factor")) if isinstance(tests, dict) else None  # O(1)
+    return got if got is not None else float(TEST_COST_DEFAULTS["cold_factor"])  # O(1)
+
+
 def load_models(path=None) -> dict:  # O(S + M)
     data = _load_json(Path(path) if path else CONFIG_DIR / "models.json", "models file")  # O(S)
     mult = data.get("cache_write_multipliers", {"5m": 1.25, "1h": 2.0})  # O(1)
@@ -87,7 +106,7 @@ _HIST_CACHE: dict = {}  # O(1)
 LIVE_ENV = "SUPERLITE_FORECAST_LIVE"  # "0" turns the live inputs off | O(1)
 LIVE_TTL = 10.0  # seconds a read of the live inputs is reused | O(1)
 _LIVE_CACHE: dict = {}  # O(1)
-TEST_COST_DEFAULTS = {"runs": {"fast": 3, "slow": 3, "build": 1}, "included_run_min": 0.5, "included_full_min": 1.0, "case_s": 0.2, "case_min_cases": 20}  # O(1)
+TEST_COST_DEFAULTS = {"runs": {"fast": 3, "slow": 3, "build": 1}, "included_run_min": 0.5, "included_full_min": 1.0, "case_s": 0.2, "case_min_cases": 20, "cold_factor": 2.2}  # O(1)
 REVIEW_DEFAULTS = {"words": ["security", "auth"], "rounds": 2.0, "round_min": 2.5, "model": "opus", "cost_factor": 1.0}  # #787 review rounds of a flagged package | O(1)
 _PY_CASE = r"^\s*(?:async\s+)?def\s+(test\w*)\s*\("  # O(1)
 _JS_CASE = r"^\s*(?:it|test)(?:\.\w+)?\s*\("  # O(1)
