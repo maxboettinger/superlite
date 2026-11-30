@@ -15,6 +15,7 @@ A batch's task message has one Verify Tn line per member, each with its own --ta
 `wait` honours `--timeout` as ms, a bare number under 1000 read as seconds (`540s`, `9m`, `1500ms` work); it returns each
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
 `(reported: Wk <json>)` naming this call's finishers. `--timeout 0` waits without a limit (run it as a background command).
+After a TIMEOUT line, one `lead Wn <worktree>: ...` line (status.lead_progress) per lead still pending (#1220).
 `--wave` returns once every pending worker and `--tests PATH` run (a background `run_tests` summary) finished, or right after the first failure (a status outside DONE, DONE_WITH_CONCERNS, APPROVED, GREEN, findings, a partial APPROVED, a RED or DIED run); `--any` and `--wave` exclude each other.
 A `--tests PATH` record run (`run_tests --task Tn --record`) is GREEN when it copied or removed a file, whatever its counts or error, and prints the reference lines of `run_tests --wait`; a RED run names its snapshot images (#1197, #1203).
 
@@ -1327,6 +1328,24 @@ def of_run(sd, w):  # True when worker record W belongs to run SD, or names no r
     return r is None or r.resolve() == Path(sd).resolve()  # O(1)
 
 
+def _lead_lines(sd, pending):  # print each pending lead's progress line after a TIMEOUT line (#1220); a load or progress error drops only its lines | O(w)
+    try:  # O(1)
+        workers = fs.load(sd)["workers"]  # O(w)
+    except (OSError, ValueError):  # O(1)
+        return  # O(1)
+    import status  # lazy: no import cycle  # O(1)
+    for wid in pending:  # O(w)
+        w = workers.get(wid) or {}  # O(1)
+        if w.get("role") != "lead":  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            line = status.lead_progress(wid, w)  # O(t + L + a + w)
+        except Exception:  # O(1)
+            continue  # O(1)
+        if line is not None:  # O(1)
+            print(line)  # O(1)
+
+
 def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(timeout/poll * (w + m))
     sd = Path(sd)  # O(1)
     clock = clock or now_ms  # O(1)
@@ -1491,6 +1510,7 @@ def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, te
             break  # O(1)
         if timeout_ms and clock() - start >= timeout_ms:  # a 0 timeout waits without a limit | O(1)
             print("TIMEOUT " + rest + _reported(results))  # O(w)
+            _lead_lines(sd, pending)  # O(w)
             break  # O(1)
         sleep(poll_s)  # O(poll_s)
     return results  # O(1)

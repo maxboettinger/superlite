@@ -110,7 +110,7 @@ def test_start_writes_brief_and_sends(env, capsys):
     assert env.calls["send"] == [(env.sd, "W2", str(brief), "lead-b")]
     b = env.b
     assert (f"W2 lead {b}: progress: sl fleet status; run state: sl status --plan {b}/.superlite; wait: sl fleet wait W2 "
-            "(returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send W2 --text T") in capsys.readouterr().out
+            "--timeout 0 as a background command (no time limit; returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send W2 --text T") in capsys.readouterr().out
 
 
 def test_start_with_brief_sends_it_unchanged(env, tmp_path):
