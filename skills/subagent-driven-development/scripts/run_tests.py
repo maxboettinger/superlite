@@ -25,6 +25,7 @@ An isolated tree run writes `tree` (relative to the run root), `lacks` (changed 
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
+A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp.
 
 An isolated tree links `.superlite/` to the project's, so a test command finds its scripts there. Before each run, every overlaid file whose bytes changed since the tree's last run gets a fresh mtime (`.superlite/trees/<task>.digests.json`), so a build tool sees the edit (#507).
 With --task Tn whose plan **Tests:** field holds cmd=<command>, the run executes that command instead of the project's runner (a fast run; --fast paths are not passed; with no readable count its exit code is one test).
@@ -118,6 +119,7 @@ import commit_task as ct  # noqa: E402  # O(1) module load
 import state  # noqa: E402  # O(1) module load
 import next_tasks as nt  # noqa: E402  # O(1) module load
 import trees  # noqa: E402  # O(1) module load
+import mutate  # noqa: E402  # O(1) module load
 
 
 DEFAULT_SUMMARY = ".superlite/test-summary.json"  # O(1)
@@ -1641,8 +1643,39 @@ def stamp_unit(snap):  # stamp the unit layer green from a snapshot; an error ne
         print(f"run_tests: unit layer not stamped: {e}", file=sys.stderr)  # O(1)
 
 
-def main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident append
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
+def enter_mutation_tree(project, tree):  # state and test command of a run in a mutation tree live in the tree's .superlite/ (#1178) | O(file)
+    sd = tree / ".superlite"  # O(1)
+    sd.mkdir(exist_ok=True)  # O(1)
+    src, dst = project / testcmd.CONFIG, tree / testcmd.CONFIG  # O(1)
+    if src.is_file() and not dst.exists():  # the tree's own file stays; the seed record is never copied | O(1)
+        dst.write_bytes(src.read_bytes())  # O(file)
+    os.environ["SUPERLITE_STATE_DIR"] = str(sd)  # state.default_dir(), the setup marker, telemetry and children follow | O(1)
+    rel = tree.relative_to(project).as_posix()  # O(d)
+    print(f"run_tests: mutation tree {rel}: runs in place, no worker tree; state in {rel}/.superlite", file=sys.stderr)  # O(1)
+
+
+def link_mutation_modules(project, tree):  # the project's node_modules in a mutation tree, before the install guard looks | O(F log F)
+    try:  # O(1)
+        spec = testcmd.resolve(".", ())  # O(m + f)
+        if spec and not spec.get("python"):  # O(1)
+            link_node_modules(project, tree, spec)  # O(F log F)
+    except Exception:  # noqa: BLE001  # the run itself names a bad config | O(1)
+        pass  # O(1)
+
+
+def main(argv=None):  # a mutation tree's SUPERLITE_STATE_DIR lasts for this call only: an in-process caller keeps its env (#1178) | O(main)
+    had = os.environ.get("SUPERLITE_STATE_DIR")  # O(1)
+    try:  # O(1)
+        return run_main(argv)  # O(main)
+    finally:  # O(1)
+        if had is None:  # O(1)
+            os.environ.pop("SUPERLITE_STATE_DIR", None)  # O(1)
+        else:  # O(1)
+            os.environ["SUPERLITE_STATE_DIR"] = had  # O(1)
+
+
+def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident append
+    ap =argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     mode = ap.add_mutually_exclusive_group()  # O(1)
     mode.add_argument("--fast", nargs="+", metavar="PATH",  # O(1)
                       help="run only these test paths (comma or space separated)")  # O(1)
@@ -1684,6 +1717,12 @@ def main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident app
     argv = argv[:argv.index("--")] if "--" in argv else argv  # O(len argv)
     a = ap.parse_args(argv)  # O(1)
     a.passthrough = tail  # O(1)
+    a.mutate = mutate.tree_of(Path.cwd())  # (project, tree) in a reviewer's mutation tree, before any default is resolved (#1178) | O(d)
+    if a.mutate:  # O(1)
+        if a.task:  # refused before any state or tree work | O(1)
+            print(f"run_tests: a mutation tree runs in place: drop --task {a.task}", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        enter_mutation_tree(*a.mutate)  # O(file)
     if None in (a.log, a.ledger, a.summary):  # resolve only when a default is needed (#1131) | O(1)
         sd = state.default_dir()  # the state folder the defaults name | O(d)
         a.log = a.log if a.log is not None else str(sd / Path(ct.DEFAULT_LOG).name)  # O(1)
@@ -1726,6 +1765,8 @@ def main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident app
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root | O(d)
     if root is not None and root != cwd:  # O(1)
         to_root(a, argv, cwd, root)  # O(len argv + p)
+    if a.mutate and a.wait_path is None:  # O(1)
+        link_mutation_modules(*a.mutate)  # O(F log F)
     if a.base_skips:  # O(1)
         return base_skips(a)  # O(X) + the base run
     if a.scope is not None and not a.record:  # O(1)
@@ -2838,7 +2879,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         global WARNING  # O(1)
         note = f"skipped --fast paths in no test target: {', '.join(unmapped)} (#1119)"  # O(p)
         WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
-    a.unit_snap = None if tspec else unit_snapshot(a, label)  # before the runner touches anything | O(n * size)
+    in_place = getattr(a, "mutate", None)  # a mutation tree is the run's own tree: no worker tree, no suite stamp (#1178) | O(1)
+    a.unit_snap = None if tspec or in_place else unit_snapshot(a, label)  # before the runner touches anything | O(n * size)
     try:  # a test name no Swift target declares is refused, never widened | O(m + f)
         spec = tspec or fast_spec(paths)  # .superlite/test-cmd.json, else marker files | O(m + f)
     except (testcmd.UnknownTestName, RunFolderError) as e:  # O(1)
@@ -2891,11 +2933,12 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         DROPPED = dropped_note(spec)  # O(1)
         print(f"run_tests: {DROPPED}; the whole command runs: {spec['command']}", file=sys.stderr)  # O(1)
     whole = bool(DROPPED) and not a.marker and not getattr(a, "passthrough", None) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
-    if label == "full" and not a.task and not tspec and not getattr(a, "destination", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
+    if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
         hit = stamp_hit(a, spec, label)  # O(d + n)
         if hit is not None:  # O(1)
             return hit  # O(1)
-    refused = free_disk(a, {k for k in (a.task, worker_tree_name(worker=a.worker)) if k})  # before any tree or build | O(T + c)
+    worker = None if in_place else worker_tree_name(worker=a.worker)  # O(env)
+    refused = free_disk(a, {k for k in (a.task, worker) if k})  # before any tree or build | O(T + c)
     if refused:  # O(1)
         return usage_error(a, label, refused)  # O(summary size)
     if RECORDING and (spec["python"] or not spec.get("isolate", False)):  # O(1)
@@ -2903,7 +2946,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     if not spec["python"]:  # O(1)
         with contextlib.ExitStack() as stack:  # the tree is busy from before prepare to the end of the run (#574) | O(1)
             tree = None  # O(1)
-            key = a.task or (worker_tree_name(worker=a.worker) if paths and spec.get("isolate", False) else None)  # a fleet worker's --fast run without --task gets worker-<Wn> (#479) | O(env)
+            key = a.task or (worker if paths and spec.get("isolate", False) else None)  # a fleet worker's --fast run without --task gets worker-<Wn> (#479) | O(env)
             if key and spec.get("isolate", False):  # compiled stack: test own files only, in an isolated tree | O(1)
                 plan, tried = task_plan(a)  # --plan (a file or a run folder), else the first existing of stable.json's plan and the default | O(S)
                 if not a.task:  # a worker has no task of its own: no plan just means no unfinished tasks to hold back | O(1)
@@ -2941,16 +2984,17 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     dropped = trees.drop_references(Path(tree), paths, info[a.task]["owns"]) if paths else []  # O(p * files)
                     if dropped:  # O(1)
                         print(f"run_tests: record: dropped {len(dropped)} old reference file(s) in {a.task}'s tree", file=sys.stderr)  # O(1)
-            if tree:  # the build output lives in the tree and goes with it (#574) | O(len)
-                built = with_derived_data(spec["command"], tree)  # O(len)
-                if built != spec["command"] or (spec.get("setup") and with_derived_data(spec["setup"], tree) != spec["setup"]):  # O(len)
-                    spec = {**spec, "command": built, "setup": with_derived_data(spec["setup"], tree) if spec.get("setup") else spec.get("setup")}  # setup builds there too | O(len)
-                    print(f"run_tests: build output in {trees.derived_data_path(tree)} (removed with the tree)", file=sys.stderr)  # O(1)
+            home = tree or (in_place[1] if in_place else None)  # the tree the run builds in: an isolated one, or the mutation tree itself | O(1)
+            if home:  # the build output lives in the tree and goes with it (#574) | O(len)
+                built = with_derived_data(spec["command"], home)  # O(len)
+                if built != spec["command"] or (spec.get("setup") and with_derived_data(spec["setup"], home) != spec["setup"]):  # O(len)
+                    spec = {**spec, "command": built, "setup": with_derived_data(spec["setup"], home) if spec.get("setup") else spec.get("setup")}  # setup builds there too | O(len)
+                    print(f"run_tests: build output in {trees.derived_data_path(home)} (removed with the tree)", file=sys.stderr)  # O(1)
                 else:  # a wrapped build the rewrite cannot reach: warn once per command | O(len + files)
-                    warning = wrapped_build_warning(spec["command"], tree, Path.cwd(), spec.get("language"))  # O(len + files)
+                    warning = wrapped_build_warning(spec["command"], home, Path.cwd(), spec.get("language"))  # O(len + files)
                     if warning:  # O(1)
                         warn_once(spec["command"], warning)  # O(warned)
-                spec = {**spec, "env": {"SUPERLITE_DERIVED_DATA_PATH": str(trees.derived_data_path(tree)), **(spec.get("env") or {})}}  # O(env)
+                spec = {**spec, "env": {"SUPERLITE_DERIVED_DATA_PATH": str(trees.derived_data_path(home)), **(spec.get("env") or {})}}  # O(env)
             if tree:  # the run names the tree it tests and the changed files that tree lacks (#818) | O(f log f)
                 try:  # O(1)
                     lacks = outside_tree(".", overlay_now)  # O(f log f)
