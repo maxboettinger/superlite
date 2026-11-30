@@ -1,0 +1,18 @@
+- start c99d3b4007a286cefcce5c639794e09d5f6f8edf
+- unblocked: dispatched T1 at 14:55:02; waiting on fixes: T2 T3
+- tests fast passed=33 failed=14 skipped=0 seconds=0.8
+- unblocked: dispatched T2 at 14:55:22; waiting on fixes: none
+- tests fast passed=78 failed=0 skipped=0 seconds=0.7
+- tests fast passed=15 failed=4 skipped=0 seconds=0.3
+- tests fast passed=110 failed=0 skipped=1 seconds=2.5
+- commit T1 5a4d69b7d1 off-limits brief lines
+- commit T2 a04187893e lead wait hint and TIMEOUT progress
+- tests fast passed=2 failed=3 skipped=0 seconds=0.3
+- tests fast passed=188 failed=0 skipped=1 seconds=1.9
+- tests fast passed=588 failed=1 skipped=0 seconds=5.3
+- tests fast passed=589 failed=0 skipped=0 seconds=5.3
+- commit T3 618984ffcf docs name the shipped behaviour
+- Ruling: review-T1,T2 Not run (live fleet spawn --role lead hint check) ruled out - a live lead spawn starts an agent and a worktree; the exact hint is pinned by test_fleet_plan_lead_906 and test_fleet_wait_brief_paths_1220 - cost if wrong: a hint typo ships, caught at the next lead spawn
+- tests fast passed=10 failed=0 skipped=0 seconds=0.6
+- tests fast passed=4 failed=0 skipped=0 seconds=22.8
+- tests full passed=15012 failed=0 skipped=12 seconds=395.9
