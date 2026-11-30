@@ -98,7 +98,7 @@ flowchart TB
 
 ## Freeze, rulings, finish
 
-Green: freeze. Archive `incidents.jsonl`, `progress.md` by the plan. Run `"$SL" fleet stop --all` (no-op off fleet), `"$SL" trees clean` (`--module-cache-hours 24`: module cache too), delete what you created (simulators, build folders, `-derivedDataPath` folders in your session scratchpad), then `"$SL" finish --plan $PLAN` (`--trailer "Key: value"` per attribution line): it commits the archives; run its `stamp:` line next, commit nothing after; never report DONE with uncommitted work; print its rulings in your closing message under "Rulings I made" with cost, and its last block (report summary) before any merge or PR option; full: `<plan>.build-report.md`. Then `superlite:finishing-a-development-branch`.
+Green: freeze. Archive `incidents.jsonl`, `progress.md` by the plan. Run `"$SL" fleet stop --all` (no-op off fleet), `"$SL" trees clean` (`--module-cache-hours 24`: module cache too), delete what you created (simulators, build folders, `-derivedDataPath` folders in your session scratchpad), then `"$SL" finish --plan $PLAN` (attribution: `autocommit trailers --trailer`): it commits the archives; run its `stamp:` line next, commit nothing after; never report DONE with uncommitted work; print its rulings in your closing message under "Rulings I made" with cost, and its last block (report summary) before any merge or PR option; full: `<plan>.build-report.md`. Then `superlite:finishing-a-development-branch`.
 
 ## Stop conditions
 

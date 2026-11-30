@@ -265,11 +265,13 @@ BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final re
               "worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes "
               "scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs "
               "only when an issue's acceptance asks for a running-app check; copy this sentence into every worker brief.")  # O(1)
-FINISH_ORDER = ("Finish order (#1175): commit every task (autocommit off: `{sl} autocommit apply --plan .superlite` first, one "
-                "`--trailer \"Key: value\"` per attribution line your harness requires), then `{sl} finish --plan .superlite` "
-                "with the same trailers (it commits the plan, its build report and the ledger copy it archives), then the run its "
-                "`stamp:` line names, on that clean tree, then ship; commit nothing after the stamped full run (a test stamp covers "
-                "only HEAD's exact tree), and never report DONE with uncommitted work or tasks that are only checkpoints.")  # O(1)
+FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution lines once, at the start: `{sl} autocommit trailers "
+                "--plan .superlite --trailer \"Key: value\"`, one `--trailer` per attribution line your harness requires; commit_task, "
+                "autocommit apply and finish end every commit with them; autocommit off: `{sl} autocommit apply --plan .superlite` "
+                "first), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
+                "archives), then the run its `stamp:` line names, on that clean tree, then ship; commit nothing after the stamped "
+                "full run (a test stamp covers only HEAD's exact tree), and never report DONE with uncommitted work or tasks that "
+                "are only checkpoints.")  # O(1)
 PLAN_STOP = ("this is the plan phase: a build lead on a cheaper model (run config lead.build_model) runs your plan; it reads the plan, "
              ".superlite/notes.md and the batch record, never your transcript, so write every ruling the build needs into the plan. "
              "Dispatch no implementer, review and ship nothing. Once `{sl} plan_tools lint --plan <plan> --spec <plan> --stable` passes, "
