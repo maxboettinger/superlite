@@ -1306,7 +1306,7 @@ def test_result(path):  # the finished background test run PATH as a wait result
         for line in run_tests.record_lines(refs) if refs else []:  # O(1)
             print(line)  # O(1)
         images = data.get("snapshot_artifacts")  # O(1)
-        if images and not green:  # O(1)
+        if images and not green and refs is None:  # a record run prints no image line (lead's ruling, #1203) | O(1)
             print(f"tests {path} snapshot images: {images['path']} ({images['files']} file{'' if images['files'] == 1 else 's'})")  # O(1)
     return {"id": "tests", "task": str(path), "status": status, "report": str(path), "source": "tests", "findings": 0}  # O(1)
 

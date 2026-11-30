@@ -41,6 +41,13 @@ def test_record_nothing_is_red(tmp_path, capsys):
     assert out[1:] == ["run_tests: record: copied 0, removed 0, not copied 0"]
 
 
+def test_red_record_run_prints_no_image_line(tmp_path, capsys):
+    path, result, out = record(tmp_path, capsys, error="record: nothing recorded", snapshot_artifacts=IMAGES)
+    assert result["status"] == "RED"
+    assert out[1:] == ["run_tests: record: copied 0, removed 0, not copied 0"]
+    assert not any("snapshot images" in line for line in out)
+
+
 def test_record_without_references_is_red(tmp_path, capsys):
     _, result, out = finished(tmp_path, capsys, mode="record", passed=2, failed=0, skipped=0)
     assert result["status"] == "RED"
