@@ -5,13 +5,14 @@
     autocommit.py apply [--no-squash] [--trailer "Key: value"]...   real commits on the current branch, one per task
                                         (--no-squash: one per checkpoint; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
+    autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
     autocommit.py clean      delete refs/superlite/* and the checkpoint state
 
 Default is OFF: commit_task then records a shadow checkpoint commit (never on HEAD, the
 branch or the user's index) under refs/superlite/<run>/<Tn> and the work stays uncommitted
 in the tree. `on` (or SUPERLITE_AUTOCOMMIT=1, which overrides the file) makes commit_task
 commit on the current branch as before. Library: `held_files(root)` lists the checkpointed files a hook can skip (read-only). State: .superlite/autocommit.json and
-.superlite/checkpoints.json. Stdlib only; commits use the user's git identity, trailers only from `apply --trailer`.
+.superlite/checkpoints.json. Stdlib only; commits use the user's git identity, trailers from the stored lines (`trailers`) plus `apply --trailer`.
 """
 import functools
 import json
@@ -133,16 +134,50 @@ def is_on():
         return True
     if env in FALSE and env:
         return False
-    try:
-        return bool(json.loads(Path(CONFIG).read_text(encoding="utf-8")).get("autocommit"))
-    except (OSError, ValueError, AttributeError):
-        return False
+    return bool(read_config().get("autocommit"))  # O(file)
 
 
-def set_on(value):
-    p = Path(CONFIG)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"autocommit": bool(value)}) + "\n", encoding="utf-8")
+def read_config(root="."):  # O(file)
+    """The CONFIG object under `root`; {} when it is missing, unreadable or no object."""
+    try:  # O(1)
+        data = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply to parse, corrupt like the rest | O(1)
+        return {}  # O(1)
+    return data if isinstance(data, dict) else {}  # O(1)
+
+
+def write_config(data, root="."):  # O(file)
+    p = Path(root) / CONFIG  # O(1)
+    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+    p.write_text(json.dumps(data) + "\n", encoding="utf-8")  # O(file)
+
+
+def set_on(value):  # O(file)
+    old = read_config()  # O(file)
+    write_config({"autocommit": bool(value), **({"trailers": old["trailers"]} if "trailers" in old else {})})  # O(file)
+
+
+def stored_trailers(root: str | Path = ".") -> list[str]:  # O(file)
+    """The run's stored trailer lines (`Key: value`), the invalid items left out; [] without a list."""
+    items = read_config(root).get("trailers")  # O(file)
+    if not isinstance(items, list):  # O(1)
+        return []  # O(1)
+    found = (TRAILER.fullmatch(item.strip()) for item in items if isinstance(item, str))  # O(t)
+    return [f"{m.group(1)}: {m.group(2)}" for m in found if m]  # O(t)
+
+
+def with_stored(trailers: list[str], root: str | Path = ".") -> list[str]:  # O(file + t*s)
+    """The stored lines, then each of `trailers` not already stored (repeats among `trailers` stay, B96)."""
+    stored = stored_trailers(root)  # O(file)
+    return stored + [line for line in trailers if line not in stored]  # O(t*s)
+
+
+def set_trailers(lines: list[str], root: str | Path = ".") -> None:  # O(file)
+    """Replace the stored trailer lines (an empty list drops them); the autocommit switch stays."""
+    data = {"autocommit": bool(read_config(root).get("autocommit"))}  # O(file)
+    if lines:  # O(1)
+        data["trailers"] = list(lines)  # O(t)
+    write_config(data, root)  # O(file)
 
 
 def load_state():
@@ -558,6 +593,28 @@ def apply_options(args):
     return squash, trailers, ""
 
 
+def trailers_line(root="."):  # O(file)
+    return "trailers: " + ("; ".join(stored_trailers(root)) or "none")  # O(file)
+
+
+def trailers_command(args):  # O(a + file)
+    """`trailers`: store the given lines, `--clear` them or show them; return "" or the error (nothing written then)."""
+    clear = "--clear" in args  # O(a)
+    squash, lines, error = apply_options([a for a in args if a != "--clear"])  # O(a)
+    if not error and not squash:  # `apply`'s own option | O(1)
+        error = "trailers: unknown option --no-squash"  # O(1)
+    if not error and clear and lines:  # O(1)
+        error = "trailers: --clear takes no --trailer"  # O(1)
+    if error:  # O(1)
+        return "trailers: " + error.removeprefix("apply: ").removeprefix("trailers: ")  # O(1)
+    if clear or lines:  # O(1)
+        set_trailers(lines)  # O(file)
+        print("trailers cleared" if clear else "trailers stored: " + "; ".join(lines))  # O(t)
+    else:  # O(1)
+        print(trailers_line())  # O(file)
+    return ""  # O(1)
+
+
 def apply(squash=True, trailers=()):
     st = load_state()
     if not st or not st.get("entries"):
@@ -607,7 +664,7 @@ def apply(squash=True, trailers=()):
             continue
         todo.append((e, tree))
         ptree = tree
-    messages = hook_pass(todo, list(trailers)) if todo else []
+    messages = hook_pass(todo, with_stored(list(trailers))) if todo else []  # O(file + t*s) plus hooks
     done = []
     for (e, tree), msg in zip(todo, messages):
         parent = git("commit-tree", tree, "-F", "-", *(["-p", parent] if parent else []), input=msg).stdout.strip()
@@ -648,10 +705,11 @@ def listing():
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash] "
-             "[--trailer \"Key: value\"]...|clean [--plan P]")
+             "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|clean [--plan P]")
     if any(a == "--trailer" and (i + 1 == len(argv) or argv[i + 1].startswith("--"))
            for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value; O(a)
-        print(NO_TRAILER_VALUE, file=sys.stderr)
+        named = "trailers:" if split_plan(argv)[0][:1] == ["trailers"] else "apply:"  # O(a)
+        print(named + NO_TRAILER_VALUE.removeprefix("apply:"), file=sys.stderr)  # O(1)
         print(usage, file=sys.stderr)
         return 2
     rest, plan = split_plan(argv)
@@ -668,7 +726,14 @@ def main(argv=None):
         print(f"autocommit {cmd}")
     elif cmd == "status":
         print(f"autocommit: {'on (commit each task on your branch)' if is_on() else 'off (hidden checkpoints, work stays uncommitted)'}")
+        print(trailers_line())  # O(file)
         print(listing())
+    elif cmd == "trailers":  # O(1)
+        error = trailers_command(rest[1:])  # O(a + file)
+        if error:  # O(1)
+            print(error, file=sys.stderr)  # O(1)
+            print(usage, file=sys.stderr)  # O(1)
+            return 2  # O(1)
     elif cmd == "apply":
         squash, trailers, error = apply_options(rest[1:])
         if error:

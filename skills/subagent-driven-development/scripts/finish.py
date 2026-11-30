@@ -17,7 +17,7 @@ The output ends with the takeover hint (only when another live session owns the 
 Before the takeover hint, `moved_lines` adds one `WARNING:` line per ref of the default branch (local, then `origin/`) that changed files this run owns since the branch left it (#493; warn only, never fails finish).
 Idle test trees of the run and orphaned DerivedData are dropped afterwards (#614).
 The archives it copies into the plans folder are committed with the plan and its build report (only those paths; hooks run; each
-`--trailer` ends the message), not in checkpoint mode. It says when a `maxapp ship` stamp needs one more run and warns about
+stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It says when a `maxapp ship` stamp needs one more run and warns about
 other uncommitted work (#1175).
 Deterministic: the same files give the same text. Stdlib only.
 """
@@ -713,10 +713,13 @@ def archive_files(root, plan_path, kept):  # O(F) kept plus the plan and its bui
 
 def commit_archives(root: Path, files: list[str], subject: str, trailers: list[str]) -> tuple[str, str]:  # O(files + repo) + spawns
     """-> ("committed", sha), ("unchanged", "") or ("failed", reason). Commits only `files`; the project's commit hooks run."""
-    message = subject + ("\n\n" + "\n".join(trailers) if trailers else "")  # O(t)
     try:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import autocommit  # O(1)
+        import state  # O(1)
         import worktree  # O(1)
+        trailers = autocommit.with_stored(trailers, state.git_root(root) or root)  # the run's stored lines first, from the checkout's top, where `autocommit trailers --plan` writes them (#1218) | O(d + file + t*s)
+        message = subject + ("\n\n" + "\n".join(trailers) if trailers else "")  # O(t)
         rc, out, err = worktree.git(root, "add", "--", *files)  # O(files) + spawn
         if not rc:  # O(1)
             rc, out, err = worktree.git(root, "diff", "--cached", "--quiet", "--", *files)  # O(files) + spawn
