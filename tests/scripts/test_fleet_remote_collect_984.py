@@ -322,3 +322,34 @@ def test_grant_folder_becomes_file(env):
     assert fleet_io.recollect(env.sd, "W2") == 0
     assert (env.proj / "docs").read_text() == "flat\n"
     assert not saved_dir(env).exists()
+
+
+def test_grant_through_folder_claim(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n", "extra/x.txt": "x\n", "other.txt": "o\n"})
+    stop(env)
+    claim(env, "extra/")
+    assert fleet_io.recollect(env.sd, "W2") == 0
+    assert (env.proj / "extra" / "x.txt").read_text() == "x\n"
+    assert not (env.proj / "other.txt").exists()
+    assert "granted: extra/x.txt" in capsys.readouterr().out
+
+
+def test_grant_never_suggests_claim_for_spaced_path(env, capsys):
+    collect_saved(env, {"src/a.py": "two\n", "a b.txt": "s\n", "other.txt": "o\n"})
+    stop(env)
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    out = capsys.readouterr().out
+    assert f"W2 T1 has a space in its path, which a --claim ruling cannot name: a b.txt; claim its folder (commit_task T1 --claim <dir>/ --ruling TEXT, then sl fleet collect W2) or copy it from {saved_dir(env)}/new/a b.txt by hand\n" in out
+    assert "still outside the task: other.txt; commit_task T1 --claim other.txt " in out
+    assert "--claim a b.txt" not in out
+
+
+def test_grant_deleted_spaced_path_says_delete_it(env, capsys):
+    (env.proj / "docs" / "o ld.md").write_text("old\n")
+    git(env.proj, "add", "-A"); git(env.proj, "commit", "-q", "-m", "spaced")
+    env.start = git(env.proj, "rev-parse", "HEAD")
+    collect_change(env, lambda host: (host / "docs" / "o ld.md").unlink() or git(host, "add", "-A"))
+    assert fleet_io.recollect(env.sd, "W2") == 3
+    out = capsys.readouterr().out
+    assert "W2 T1 has a space in its path, which a --claim ruling cannot name: docs/o ld.md; claim its folder (commit_task T1 --claim <dir>/ --ruling TEXT, then sl fleet collect W2) or delete it by hand\n" in out
+    assert "copy it from" not in out

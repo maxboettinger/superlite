@@ -27,6 +27,7 @@ import fleet_remote as fr  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import fleet_io as fio  # noqa: E402 | O(1)
+import next_tasks  # noqa: E402 | O(1)
 import remote_apply  # noqa: E402 | O(1)
 
 
@@ -204,11 +205,11 @@ def _in_way(project, p, gone):  # a directory at p, or a file where one of its f
     return any((Path(project) / q).is_file() and q.as_posix() not in gone for q in Path(p).parents)  # O(depth)
 
 
-def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one saved set; writes only without a conflict | O(f * b)
+def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one saved set, unclaimed with its manifest entries unless conflicts; writes only without a conflict | O(f * b)
     man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))  # O(f)
-    claimed = set(fio.claimed_files(Path(sd) / "progress.md", man["tasks"]))  # O(c)
+    claimed = fio.claimed_files(Path(sd) / "progress.md", man["tasks"])  # files, dir/ entries and globs | O(c)
     files = man["files"]  # O(1)
-    mine = [p for p in files if p in claimed]  # O(f)
+    mine = [p for p in files if next_tasks.owns_match(p, claimed)]  # matched as remote_apply.apply matches them | O(f * c * len)
     writes, conflicts = [], []  # O(1)
     for p in mine:  # O(f)
         m = files[p]  # O(1)
@@ -231,7 +232,7 @@ def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one
         else:  # O(1)
             conflicts.append(p)  # O(1)
     if conflicts:  # O(1)
-        return [], [p for p in files if p not in claimed], conflicts, man["label"]  # O(f)
+        return [], [p for p in files if p not in mine], conflicts, man["label"]  # O(f * f)
     for p, w in sorted(writes, key=lambda x: bool(x[1]) and x[1][1] is not None):  # deletions first: a file may become a folder | O(f log f)
         if w:  # O(1)
             _put(*w)  # O(b)
@@ -244,7 +245,7 @@ def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one
         (d / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")  # O(f)
     else:  # O(1)
         shutil.rmtree(d, ignore_errors=True)  # O(f)
-    return [p for p, _ in writes], list(files), [], man["label"]  # O(f)
+    return [p for p, _ in writes], files, [], man["label"]  # O(f)
 
 
 def grant(sd, wid):  # apply the saved files the ledger now claims: 0 done, 3 a conflict or nothing applied while files remain | O(s * f * b)
@@ -268,7 +269,12 @@ def grant(sd, wid):  # apply the saved files the ledger now claims: 0 done, 3 a 
             applied = True  # O(1)
         if left:  # O(1)
             first = label.split(",")[0]  # O(1)
-            print(f"{wid} {label} still outside the task: {', '.join(left)}; commit_task {first} --claim {left[0]} --ruling TEXT, then sl fleet collect {wid}")  # O(f)
+            spaced = [p for p in left if any(c.isspace() for c in p)]  # commit_task's ALSO_LINE takes no spaces | O(f * len)
+            for p in spaced:  # O(f)
+                print(f"{wid} {label} has a space in its path, which a --claim ruling cannot name: {p}; claim its folder (commit_task {first} --claim <dir>/ --ruling TEXT, then sl fleet collect {wid}) or " + (f"copy it from {d}/new/{p}" if left[p]["new"] else "delete it") + " by hand")  # O(1)
+            claimable = [p for p in left if p not in spaced]  # O(f * f)
+            if claimable:  # O(1)
+                print(f"{wid} {label} still outside the task: {', '.join(claimable)}; commit_task {first} --claim {claimable[0]} --ruling TEXT, then sl fleet collect {wid}")  # O(f)
             remain = True  # O(1)
     return 3 if failed or (remain and not applied) else 0  # judged over all sets, whatever their order | O(1)
 
