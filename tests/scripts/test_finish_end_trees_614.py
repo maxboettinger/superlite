@@ -73,7 +73,11 @@ def test_finish_stdout_unchanged(tmp_path, monkeypatch, capsys):
     fake(monkeypatch, ["T1"])
     finish.main(["--plan", str(plan)])
     with_trees = capsys.readouterr()
-    assert with_trees.out == plain.out
+    runs = [o.out.splitlines() for o in (plain, with_trees)]
+    assert all(any(ln.startswith("archived:") for ln in run) for run in runs)
+    # #1175: the first run commits the archives, the second finds them committed
+    first, second = ([ln for ln in run if not ln.startswith("archived:")] for run in runs)
+    assert second == first
     assert "finish: removed 1 test tree(s)" in with_trees.err
 
 
