@@ -154,3 +154,8 @@ def test_python_path_unchanged(tmp_path):
     found = messages(plan, tmp_path)
     assert len(found) == 1 and found[0].startswith("T1 Produces: ") and "int" in found[0], found
     assert pt_review.DECLARED_NOTES == []
+
+
+def test_quoted_property_with_lower_case_type_declares():
+    assert pt_review.symbol_names("`count: number`", (".ts",)) == ["count"]
+    assert pt_review.symbol_names("`stored: pinned`", (".swift",)) == []

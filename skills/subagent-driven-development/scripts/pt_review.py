@@ -422,21 +422,21 @@ def _is_value(t: str, exts: tuple[str, ...], labelled: bool) -> bool:  # a liter
     return False  # O(1)
 
 
-def _value_slot(slot: str, exts: tuple[str, ...]) -> bool:  # one argument slot, or a `name: tail` tail, that passes a value | O(m)
+def _value_slot(slot: str, exts: tuple[str, ...], labelled: bool = False) -> bool:  # one argument slot, or a `name: tail` tail, that passes a value | O(m)
     eq = _top_scan(slot, "=")  # O(m)
     if eq:  # a top-level `= default` is dropped | O(1)
         slot = slot[:eq[0]]  # O(m)
     colons = _top_scan(slot, ":")  # O(m)
     if colons:  # the part after the last colon is the type; an empty one is a selector label | O(1)
         return _is_value(slot[colons[-1] + 1:], exts, True)  # O(m)
-    return _is_value(slot, exts, False)  # O(m)
+    return _is_value(slot, exts, labelled)  # O(m)
 
 
 def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...], quoted: bool) -> bool:  # O(m) total
     """True when the span is an expression or passes a value (call with a value argument, `name: value`): a use."""
     if rest[sig.end() - 1:sig.end()] == ":":  # `name: tail`; unquoted, prose may follow the type, so its lead decides | O(1)
         tail = rest[sig.end():]  # O(m)
-        return _value_slot(tail, exts) if quoted else _is_value(tail, exts, True)  # O(m)
+        return _value_slot(tail, exts, True) if quoted else _is_value(tail, exts, True)  # O(m)
     p = name_end  # O(1)
     while p < len(rest) and rest[p] == " ":  # O(m)
         p += 1  # O(1)
