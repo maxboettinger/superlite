@@ -5,15 +5,19 @@ The worker runs in its own tree on the host (`fleet_remote.push`) and loads supe
 (`claude --plugin-dir`); every Herdr call for it runs inside `herdr_client.on(machine)`. Its worker record carries `machine`
 and `remote` (label, tree, sd, name, plugin, project, offset, tr); stop records and transcripts are mirrored by `fleet_remote.sync`.
 A worker of a sealed spawner (GH_CONFIG_DIR pinned) also starts with `--settings <tree>/.superlite/gh-seal-settings.json`, carried in its start commit, whose env clears the GitHub token variables and points GH_CONFIG_DIR at a folder the host does not have (#1049).
+A remote worker also gets the run's current test-cmd.json and stable.json (mapped to its tree) on every send, pushed only when they changed since the last push (#1177).
 """
 # Complexity notation:
 # w = workers, a = agents of a machine, p = path pairs, l = length of a message
+import contextlib  # O(1)
+import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+import tempfile  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
 
@@ -43,6 +47,7 @@ STATUS_MSG = "timed out waiting for agent status"  # herdr's error for a first p
 SIGNED_OUT = "account_signed_out"  # the error code of a prompt the host's account answered with a sign-in or /login line | O(1)
 SNAPSHOT_MS = 30000  # the stop hook's snapshot bound: a write worker's stop record can lag this much longer | O(1)
 SYNC_POLL_S = 2  # seconds between two mirror syncs of the brief-taken check (each sync is a remote read) | O(1)
+CONFIG_FILES = ("test-cmd.json", "stable.json")  # the run files a remote worker reads from its tree's .superlite, re-synced on every send (#1177) | O(1)
 SUPERLITE_ROOT = str(Path(__file__).resolve().parents[3])  # the checkout whose commit the host loads | O(1)
 
 
@@ -95,6 +100,80 @@ def _briefs_sent(sd, wid, listing):  # record what a push shipped, after it succ
     (d / "briefs-sent.json").write_text(json.dumps(listing, indent=1), encoding="utf-8")  # O(f)
 
 
+def config_delta(sd, wid, mapped):  # (name -> mapped bytes of each config file whose sha differs from <sd>/remote/<wid>/config-sent.json, name -> sha of every present config file); a missing record counts every file (#1177) | O(b)
+    try:  # O(1)
+        sent = json.loads((Path(sd) / "remote" / wid / "config-sent.json").read_text(encoding="utf-8"))  # O(1)
+        if not isinstance(sent, dict):  # O(1)
+            sent = {}  # O(1)
+    except (OSError, ValueError):  # O(1)
+        sent = {}  # O(1)
+    changed, shas = {}, {}  # O(1)
+    for name in CONFIG_FILES:  # O(1)
+        p = Path(sd) / name  # O(1)
+        if not p.is_file():  # O(1)
+            continue  # O(1)
+        data = mapped(p.read_bytes())  # O(b)
+        shas[name] = hashlib.sha256(data).hexdigest()  # O(b)
+        if sent.get(name) != shas[name]:  # O(1)
+            changed[name] = data  # O(b)
+    return changed, shas  # O(1)
+
+
+def _config_sent(sd, wid, shas):  # record what a push or start commit shipped, after it succeeded (#1177) | O(1)
+    d = Path(sd) / "remote" / wid  # O(1)
+    d.mkdir(parents=True, exist_ok=True)  # O(1)
+    (d / "config-sent.json").write_text(json.dumps(shas, indent=1), encoding="utf-8")  # O(1)
+
+
+def _git_out(project, *args):  # the finished git call in project; a git that cannot run or times out is an OSError (#1177) | O(output)
+    try:  # O(1)
+        return subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_S)  # O(output)
+    except (OSError, subprocess.SubprocessError) as e:  # O(1)
+        raise OSError(f"cannot find the git dir of {project}: {e}") from None  # O(1)
+
+
+@contextlib.contextmanager
+def staged(project, files):  # a temporary folder whose .git file names the project's git dir and which holds FILES (rel posix path -> bytes); yields it, gone after the block (#1177) | O(b)
+    p = _git_out(project, "rev-parse", "--absolute-git-dir")  # O(1)
+    if p.returncode:  # O(1)
+        raise OSError(f"cannot find the git dir of {project}: {p.stderr.strip()}")  # O(1)
+    link = None  # (HEAD, common dir) when the project's config sets core.worktree (a submodule) | O(1)
+    if _git_out(project, "config", "--get", "core.worktree").returncode == 0:  # O(1)
+        q = _git_out(project, "rev-parse", "--path-format=absolute", "--git-common-dir", "HEAD")  # O(1)
+        if q.returncode:  # O(1)
+            raise OSError(f"cannot find the git dir of {project}: {q.stderr.strip()}")  # O(1)
+        common, head = q.stdout.strip().splitlines()  # O(1)
+        link = (head, common)  # O(1)
+    with tempfile.TemporaryDirectory(prefix="sl-sync-") as tmp:  # O(1)
+        root = Path(tmp)  # O(1)
+        if link is None:  # O(1)
+            (root / ".git").write_text(f"gitdir: {p.stdout.strip()}\n", encoding="utf-8")  # O(1)
+        else:  # a .git file would send git to core.worktree, the project's unmapped files; git ignores it in a git dir with a commondir | O(1)
+            (root / ".git").mkdir()  # O(1)
+            (root / ".git" / "HEAD").write_text(f"{link[0]}\n", encoding="utf-8")  # O(1)
+            (root / ".git" / "commondir").write_text(f"{link[1]}\n", encoding="utf-8")  # O(1)
+        for rel, data in files.items():  # O(files)
+            dst = root / rel  # O(1)
+            dst.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+            dst.write_bytes(data)  # O(b)
+        yield root  # O(1)
+
+
+def sync_config(sd, wid, rec, project, mapped):  # push the config files whose mapped bytes changed since the last push, from a staging folder; the files pushed (#1177) | O(b) plus a remote call
+    changed, shas = config_delta(sd, wid, mapped)  # O(b)
+    if not changed:  # O(1)
+        return []  # O(1)
+    files = {f".superlite/{n}": b for n, b in changed.items()}  # O(1)
+    try:  # O(1)
+        with staged(project, files) as root:  # O(b)
+            fr.push(rec["label"], str(root), rec["name"], None, sorted(files))  # O(files)
+    except fr.RemoteError as e:  # O(1)
+        raise OSError(str(e)) from None  # O(1)
+    _config_sent(sd, wid, shas)  # O(1)
+    print(f"{wid}: {', '.join(sorted(files))} re-synced to {rec['label']} (#1177)", file=sys.stderr)  # O(1)
+    return sorted(files)  # O(1)
+
+
 def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=None):  # O(w + f) plus remote and herdr calls
     sd, project = Path(sd), Path(project)  # O(1)
     if role not in ROLES:  # O(1)
@@ -127,7 +206,7 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
             blobs[f".superlite/{prime}"] = mapped((sd / prime).read_bytes())  # O(b)
         if plan:  # O(1)
             blobs[f".superlite/{Path(plan).name}"] = mapped(Path(plan).read_bytes())  # O(b)
-        for extra in ("test-cmd.json", "stable.json"):  # O(1)
+        for extra in CONFIG_FILES:  # O(1)
             if (sd / extra).is_file():  # O(1)
                 blobs[f".superlite/{extra}"] = mapped((sd / extra).read_bytes())  # O(b)
         if brief:  # the mapped brief rides in the start commit | O(1)
@@ -151,6 +230,7 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
         if pushed != tree:  # the mapped prime names the predicted tree | O(1)
             raise fr.RemoteError(f"tree of {name_} is {pushed}, expected {tree}")  # O(1)
         _briefs_sent(sd, wid, listing)  # what the start commit holds (#1090) | O(f)
+        _config_sent(sd, wid, {n: hashlib.sha256(blobs[f".superlite/{n}"]).hexdigest() for n in CONFIG_FILES if f".superlite/{n}" in blobs})  # O(b)
     except (fr.RemoteError, RuntimeError, OSError, ValueError, KeyError) as e:  # a git failure or timeout is a BLOCKED line | O(1)
         _drop(label, project, sd, wid)  # O(1)
         _blocked(label, str(e) if not isinstance(e, KeyError) else f"no task {e} in the plan")  # O(1)
@@ -425,6 +505,7 @@ def send_brief(sd, wid, brief, label=""):  # O(w + l) plus remote and herdr call
         raise OSError(str(e)) from None  # O(1)
     if listing is not None:  # O(1)
         _briefs_sent(sd, wid, listing)  # O(f)
+    sync_config(sd, wid, rec, project, _mapper(sd, project, rec["tree"], rec["plugin"], None))  # O(b)
     msg = mapped(fleet_report.brief_message(role, str(path)))  # O(l)
     label = label or path.stem  # O(1)
     sent = fio.now_ms()  # O(1)
@@ -508,6 +589,7 @@ def send_task(sd, wid, plan, tasks, sl_path):  # O(w + n + k*s) plus herdr calls
         except fr.RemoteError as e:  # O(1)
             raise OSError(str(e)) from None  # O(1)
         _briefs_sent(sd, wid, listing)  # O(f)
+    sync_config(sd, wid, rec, project, mapped)  # O(b)
     label, sent = ",".join(tasks), fio.now_ms()  # O(k)
     with hc.on(rec["label"]):  # O(1)
         _prompt(fs.name_of(sd, wid, w), msg, w.get("account") or "")  # O(l)

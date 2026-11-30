@@ -7,6 +7,7 @@ a remote scores its room minus its live workers minus a margin (`remote_margin` 
 `skip(sd, label, why)` keeps a machine out of placement for some minutes; `set_mode(sd, "local"|"spread")` is the `placement` key of fleet.json.
 A failure here never raises: it means local.
 A research worker whose brief names a path from the lead brief's research line (`backlog_brief.research_reads`) stays local; without the brief, every research worker of such a lead does (#1111).
+A brief that names git-ignored files (its `Output:` path, or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
 A project keeps machines out of its fleet with `.superlite/placement.json` `{"exclude": ["<label>", ...]}` (the project's and, from a linked worktree, the main checkout's; a malformed file keeps every worker local) (#1096).
 """
 # Complexity notation:
@@ -15,6 +16,7 @@ import contextlib  # O(1)
 import fcntl  # O(1)
 import json  # O(1)
 import os  # O(1)
+import re  # O(1)
 import socket  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
@@ -33,6 +35,9 @@ LIVE = ("ready", "busy", "starting")  # O(1)
 ROLES = ("implementer", "fixer", "package-reviewer", "final-reviewer", "research")  # O(1) roles that may run remote
 PAIR_MINUTES = 15.0  # O(1) a signed-out (machine, account) pair stays out this long
 MODES = ("spread", "local")  # O(1)
+GIT_TIMEOUT_S = 10  # O(1) seconds for git check-ignore
+OUTPUT = re.compile(r"^\s*(?:[-*]\s+)?\**Output:\**\s*`?([^`\s]+)", re.M)  # O(1)
+NAMED = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:~/|/|\.{1,2}/)?[\w.@%+#~-]+(?:/[\w.@%+#~-]+)+)")  # O(1)
 UNKNOWN = {"local": {"state": "unknown", "room": None}}  # O(1)
 
 
@@ -265,6 +270,67 @@ def research_local(sd, project, brief=None):  # O(len + t * r): True when a rese
     return False  # O(1)
 
 
+def _unfenced(text):  # O(len): TEXT without fenced code blocks
+    keep, fence = [], None  # O(1)
+    for line in text.splitlines(keepends=True):  # O(len)
+        s = line.strip()  # O(1)
+        if fence is None:  # O(1)
+            if s.startswith("```") or s.startswith("~~~"):  # O(1)
+                fence = (s[0], len(s) - len(s.lstrip(s[0])))  # O(1)
+            else:  # O(1)
+                keep.append(line)  # O(1)
+        elif s.startswith(fence[0] * fence[1]) and not s.strip(fence[0]):  # O(1)
+            fence = None  # O(1)
+    return "".join(keep)  # O(len)
+
+
+def _resolve(tok, project):  # O(len)
+    p = os.path.expanduser(tok)  # O(len)
+    return Path(p if os.path.isabs(p) else os.path.join(str(project), p)).resolve()  # O(len)
+
+
+def local_only(sd, project, brief):  # O(len + c): paths a brief names that a remote tree neither carries nor brings back (#1177)
+    try:  # O(1)
+        text = Path(brief).read_text(encoding="utf-8", errors="replace")  # O(len)
+    except OSError:  # O(1)
+        return [str(brief)]  # O(1)
+    try:  # O(1)
+        b = Path(brief).resolve()  # O(1)
+        own = {b} | ({b.with_name("review-packet-tests.md").resolve()} if b.name == "review-packet.md" else set())  # O(1)
+        toks = [m.group(1).rstrip(".,;:)`*") for m in OUTPUT.finditer(text)]  # O(len)
+        for m in NAMED.finditer(_unfenced(text)):  # O(len)
+            tok = m.group(1).rstrip(".")  # O(1)
+            if tok and os.path.isfile(_resolve(tok, project)):  # O(1)
+                toks.append(tok)  # O(1)
+        proj, sdr, cands = Path(project).resolve(), Path(sd).resolve(), []  # O(1)
+        for tok in toks:  # O(c)
+            if not tok:  # O(1)
+                continue  # O(1)
+            p = _resolve(tok, project)  # O(len)
+            if p not in own and p not in cands:  # O(c)
+                cands.append(p)  # O(1)
+        inside = [p for p in cands if p == proj or proj in p.parents]  # O(c)
+        ignored = None  # O(1)
+        if inside:  # O(1)
+            rels = [p.relative_to(proj).as_posix() for p in inside]  # O(c)
+            try:  # O(1)
+                r = subprocess.run(["git", "-C", str(proj), "check-ignore", "--stdin", "-z"], input="\0".join(rels) + "\0", capture_output=True, text=True, timeout=GIT_TIMEOUT_S)  # O(1) bounded
+                ignored = {x for x in r.stdout.split("\0") if x} if r.returncode == 0 else (set() if r.returncode == 1 else set(rels))  # O(c)
+            except (OSError, subprocess.SubprocessError):  # O(1)
+                ignored = set(rels)  # O(c)
+        out = []  # O(1)
+        for p in cands:  # O(c)
+            if p in inside:  # O(c)
+                rel = p.relative_to(proj).as_posix()  # O(1)
+                if rel in ignored:  # O(1)
+                    out.append(rel)  # O(1)
+            elif sdr == p or sdr in p.parents:  # O(1)
+                out.append(str(p))  # O(1)
+        return out  # O(1)
+    except Exception:  # O(1) never raises: a failure keeps the worker local
+        return [str(brief)]  # O(1)
+
+
 def choose(sd, role, project, now=None, brief=None):  # O(w + m)
     try:  # O(1)
         if role not in ROLES or not enabled(sd) or _swift(project):  # O(entries)
@@ -276,6 +342,12 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m)
         if role == "research" and research_local(sd, project, brief):  # O(len + t * r)
             print("placement: research worker stays local: its brief may name a read-only reference path from the lead brief's research line, which only this machine has (#1111)", file=sys.stderr)  # O(1)
             return None  # O(1)
+        if brief is not None:  # O(1)
+            paths = local_only(sd, project, brief)  # O(len + c)
+            if paths:  # O(1)
+                named = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")  # O(1)
+                print(f"placement: {role} worker stays local: its brief names git-ignored {named}, which a remote tree neither carries nor brings back (#1177)", file=sys.stderr)  # O(1)
+                return None  # O(1)
         now = time.time() if now is None else now  # O(1)
         rm, live, skips = room(sd, now=now), _live(sd), _skips(sd)  # O(w + m)
         saved = {m.get("label") for m in hc.machines() if m.get("enabled")} if len(rm) > 1 else set()  # O(m)
