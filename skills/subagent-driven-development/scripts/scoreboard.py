@@ -28,6 +28,12 @@ def _num(v):  # O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # O(1)
 
 
+def workers_unmeasured(row: dict) -> bool:  # O(1)
+    """True when the row's worker cost was not measured, so it stays out of totals and means (#1216, #1233)."""
+    workers = row.get("workers_total") if isinstance(row.get("workers_total"), dict) else {}  # O(1)
+    return (_num(workers.get("unmeasured")) or 0) > 0 or ((_num(workers.get("n")) or 0) > 0 and not _num(workers.get("cost_usd")))  # O(1)
+
+
 def metrics(row: dict) -> dict:  # O(1)
     lead = row["lead"]  # O(1) KeyError = malformed row
     grade = row.get("grade") if isinstance(row.get("grade"), dict) else {}  # O(1)
@@ -36,8 +42,7 @@ def metrics(row: dict) -> dict:  # O(1)
     tasks = _num(grade.get("tasks"))  # O(1)
     first = _num(grade.get("first_time_pass"))  # O(1)
     wcost = _num(workers.get("cost_usd"))  # O(1)
-    unmeasured = (_num(workers.get("unmeasured")) or 0) > 0 or ((_num(workers.get("n")) or 0) > 0 and not wcost)  # O(1)
-    return {"lead_usd": lead_usd, "total_usd": None if unmeasured else lead_usd + (wcost or 0.0),
+    return {"lead_usd": lead_usd, "total_usd": None if workers_unmeasured(row) else lead_usd + (wcost or 0.0),
             "lead_turns": _num(lead.get("turns")), "points": _num(grade.get("points")),
             "first_pass": first / tasks if tasks and first is not None else None}  # O(1)
 

@@ -137,6 +137,27 @@ def test_missing_fields_rows():
     report.experiment_text(rep)
 
 
+def test_experiment_unmeasured_row_out_of_cost_mean():
+    a = row("B1", "default", 4.0)
+    b = row("B2", "default", 10.0, workers_total={"n": 3, "cost_usd": 5.0, "unmeasured": 1, "tokens": dict(TOK)})
+    rep = report.experiment_report([a, b], exp(min_per_arm=1))
+    s = rep["arms"]["default"]
+    assert s["n"] == 2 and s["n_cost"] == 1 and s["cost_usd"] == 4.0
+    assert s["tokens"]["cache_read"] == 200
+    assert "default: 2 batches, $4.00 per batch (1 unmeasured), 10.0 min" in report.experiment_text(rep)
+
+
+def test_experiment_all_unmeasured_arm_has_no_cost_data():
+    cheap = arm_rows("cheap", CHEAP)
+    for r in cheap:
+        r["workers_total"] = {"n": 2, "cost_usd": 0.0}
+    rep = report.experiment_report(arm_rows("default", DEFAULT) + cheap, exp())
+    assert rep["arms"]["cheap"]["cost_usd"] is None and rep["arms"]["cheap"]["n_cost"] == 0
+    assert rep["diffs"]["cheap"]["cost_usd"] is None
+    assert rep["verdict"] == "no winner: cheap or default has no cost data"
+    assert "cheap: 6 batches, cost n/a (6 unmeasured), " in report.experiment_text(rep)
+
+
 def test_batches_text_config_and_arm():
     r = row("B1", "cheap", 2.0, config="cheap-1a2b3c4d")
     assert report.batches_text([r]).splitlines()[0].endswith("| config cheap-1a2b3c4d | experiment e1 arm cheap")
