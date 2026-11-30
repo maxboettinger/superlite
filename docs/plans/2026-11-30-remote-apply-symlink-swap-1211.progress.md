@@ -1,0 +1,23 @@
+- start c99d3b4007a286cefcce5c639794e09d5f6f8edf
+- unblocked: dispatched T1 at 14:51:43; waiting on fixes: none
+- tests fast passed=1 failed=4 skipped=0 seconds=1.2
+- tests fast passed=21 failed=0 skipped=0 seconds=3.8
+- commit T1 904fbe6a92 safe file, symlink and folder swaps in apply
+- tests fast passed=5 failed=4 skipped=0 seconds=2.2
+- tests fast passed=25 failed=0 skipped=0 seconds=5.0
+- tests fast passed=235 failed=0 skipped=0 seconds=61.5
+- commit T1 71c3da16db safe file, symlink and folder swaps in apply
+- tests full passed=14990 failed=0 skipped=12 seconds=387.6
+- tests fast passed=25 failed=1 skipped=0 seconds=10.3
+- tests fast passed=26 failed=0 skipped=0 seconds=5.6
+- commit T1 221c18a781 safe file, symlink and folder swaps in apply
+Ruling: F-T1-1's fixer note (a symlink inside a deleted link's target gives a false conflict in _in_way) is no defect - apply computes blocked = new is not None and not beyond and _in_way(...), so a path behind a link in gone never reaches _in_way - cost if wrong: one false conflict that writes nothing
+- tests full passed=14991 failed=0 skipped=12 seconds=409.5
+- tests fast passed=26 failed=1 skipped=0 seconds=6.0
+- tests fast passed=27 failed=0 skipped=0 seconds=5.6
+- commit T1 c741b4fcea safe file, symlink and folder swaps in apply
+- tests full passed=14992 failed=0 skipped=12 seconds=414.7
+- tests fast passed=11 failed=1 skipped=0 seconds=2.9
+- tests fast passed=28 failed=0 skipped=0 seconds=5.4
+- commit T1 ff47dbdf3c safe file, symlink and folder swaps in apply
+- tests full passed=14993 failed=0 skipped=12 seconds=314.8
