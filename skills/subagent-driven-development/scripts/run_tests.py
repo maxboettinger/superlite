@@ -70,6 +70,7 @@ A `--full` run holds a machine-wide lock per toolchain (`<superlite home>/locks/
 A run in an isolated tree builds there: an `xcodebuild` word in the command (not `-list`, not one that already has `-derivedDataPath`) gets `-derivedDataPath <tree>/.build/DerivedData`, so the build output (module cache included) goes with the tree (#574); the tree is marked busy while the run lasts.
 Before each run (the run process, not the `--background` parent) the disk is checked (`trees.disk_gate`): below the floor the run stops (exit 2, red summary `disk: ...`, no tree made), below the warn level it prints a `disk: WARNING` line. Each run also removes the trees nothing needs (committed tasks, stopped workers' trees; never its own or a busy one) and orphaned DerivedData of removed trees. An `ENOSPC` anywhere ends the run with one `run_tests: disk full (ENOSPC): ...` line, exit 2, no traceback.
 A tree run exports `SUPERLITE_DERIVED_DATA_PATH=<tree>/.build/DerivedData` to the test command and its setup (a test-cmd.json `env` entry of that name wins), so a project script can pass it to xcodebuild (#614).
+It also empties `<tree>/.build/snapshot-artifacts` and exports it as `SNAPSHOT_ARTIFACTS` and `TEST_RUNNER_SNAPSHOT_ARTIFACTS` (a test-cmd.json `env` entry or `--env` wins) for failed-snapshot images; when it holds files the summary has `snapshot_artifacts` (`path`, `files`), and a red run (also `--wait`, never a record run) prints `run_tests: failed-snapshot images: <path> (N files)` (#1203).
 A full run (no --task, no --destination, no Tests cmd=) of a `maxapp test` or `maxapp test --ios` command whose tree a green `maxapp test` stamp covers (suite_stamp.green_base, also when only not_code paths changed since) returns that result without a run (never when the run has pass-through args: the stamped run did not check them, #1199): one stderr line names the commit, tree, test count and changed paths, the summary carries a `stamp` key (#639). A maxapp test, build or smoke command takes the `xcode` full-suite lock, and a maxapp command gets no -derivedDataPath and no warning for it, because maxapp builds in its own pool (#627).
 
 A Swift project with an Xcode project whose command has no xcodebuild word to rewrite and names no script reading that variable prints one `run_tests: WARNING` line per command (remembered in `.superlite/derived-data-warned.json`) (#614).
@@ -93,6 +94,7 @@ import os  # O(1)
 import posixpath  # O(1)
 import re  # O(1)
 import shlex  # O(1)
+import shutil  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
@@ -142,6 +144,7 @@ AFFECTED = None  # the --affected selection of this run (base, changed, selected
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
+ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
@@ -698,6 +701,22 @@ def wait_shown(data, summary):  # --wait's stdout JSON: no per-file counts, no k
     return {**{k: v for k, v in data.items() if k not in drop}, "summary": summary}  # O(keys)
 
 
+def snapshot_artifacts_path(home) -> Path:  # where a tree run's failed-snapshot images go (#1203) | O(1)
+    return Path(home) / ".build" / "snapshot-artifacts"  # O(1)
+
+
+def snapshot_artifacts(folder) -> dict | None:  # the summary entry of a folder holding at least one regular file, else None | O(files)
+    count = sum(1 for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink())  # O(files)
+    return {"path": str(folder), "files": count} if count else None  # O(1)
+
+
+def artifacts_line(data: dict) -> str | None:  # the stderr line naming a summary's failed-snapshot images | O(1)
+    found = data.get("snapshot_artifacts")  # O(1)
+    if not found:  # O(1)
+        return None  # O(1)
+    return f"run_tests: failed-snapshot images: {found['path']} ({found['files']} file{'' if found['files'] == 1 else 's'})"  # O(1)
+
+
 def summary_line(data):  # the last line of --wait: counts, mode and error | O(1)
     head = f"tests ({data['mode']})" if data.get("mode") else "tests"  # O(1)
     if data.get("paths_dropped"):  # the command took no paths and ran whole (#708) | O(1)
@@ -885,6 +904,8 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
         for line in record_lines(refs):  # O(1)
             print(line, file=sys.stderr)  # O(1)
         green = record_green(refs)  # O(1)
+    elif not green and artifacts_line(data):  # a red run names its failed-snapshot images (#1203) | O(1)
+        print(artifacts_line(data), file=sys.stderr)  # O(1)
     return 0 if green else 1  # O(1)
 
 
@@ -1053,6 +1074,9 @@ def write_summary(path, mode, counts, failures, seconds, error=None, files=None,
             drift = []  # O(1)
         if drift:  # O(1)
             data["drift"] = drift  # O(1)
+    images = snapshot_artifacts(ARTIFACTS) if ARTIFACTS else None  # O(files)
+    if images:  # O(1)
+        data["snapshot_artifacts"] = images  # O(1)
     if BUNDLES:  # the result bundles this run named (#818) | O(b)
         base = Path.cwd().resolve()  # O(1)
         shown = []  # O(1)
@@ -1779,10 +1803,11 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
     RECORDING = False  # O(1)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
+    ARTIFACTS = None  # O(1)
     BUNDLES = []  # O(1)
     AFFECTED = None  # O(1)
     DROPPED = ""  # O(1)
@@ -2862,7 +2887,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
 
 
 def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
-    global DROPPED, TESTED  # O(1)
+    global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
     label = "fast" if paths or a.marker or selects_tests(getattr(a, "passthrough", None) or []) else "full"  # O(n)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
@@ -3026,7 +3051,12 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     warning = wrapped_build_warning(spec["command"], home, Path.cwd(), spec.get("language"))  # O(len + files)
                     if warning:  # O(1)
                         warn_once(spec["command"], warning)  # O(warned)
-                spec = {**spec, "env": {"SUPERLITE_DERIVED_DATA_PATH": str(trees.derived_data_path(home)), **(spec.get("env") or {})}}  # O(env)
+                ARTIFACTS = snapshot_artifacts_path(home)  # only this run's images (#1203) | O(1)
+                shutil.rmtree(ARTIFACTS, ignore_errors=True)  # O(files)
+                ARTIFACTS.mkdir(parents=True, exist_ok=True)  # O(1)
+                spec = {**spec, "env": {"SUPERLITE_DERIVED_DATA_PATH": str(trees.derived_data_path(home)),  # O(env)
+                                        "SNAPSHOT_ARTIFACTS": str(ARTIFACTS), "TEST_RUNNER_SNAPSHOT_ARTIFACTS": str(ARTIFACTS),  # O(1)
+                                        **(spec.get("env") or {})}}  # O(env)
             if tree:  # the run names the tree it tests and the changed files that tree lacks (#818) | O(f log f)
                 try:  # O(1)
                     lacks = outside_tree(".", overlay_now)  # O(f log f)
@@ -3040,11 +3070,14 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             with full_run_gate(a, "full" if whole else label, lock_toolchain(spec), spec.get("lock", True)) as gate:  # O(wait / LOCK_POLL)
                 rc = run_other(a, spec, paths, label, cwd=tree, gate=gate)  # O(X + o)
             try:  # one line naming the tree and the result bundle of this run (#818) | O(summary size)
-                tail = tested_tail(json.loads(Path(a.summary).read_text(encoding="utf-8")))  # O(summary size)
+                written = json.loads(Path(a.summary).read_text(encoding="utf-8"))  # O(summary size)
+                tail = tested_tail(written)  # O(summary size)
             except (OSError, ValueError):  # O(1)
-                tail = ""  # O(1)
+                written, tail = {}, ""  # O(1)
             if tail:  # O(1)
                 print(f"run_tests: {'tested ' if tree else ''}{tail}", file=sys.stderr)  # O(len)
+            if rc != 0 and not RECORDING and artifacts_line(written):  # a red run names its failed-snapshot images (#1203) | O(1)
+                print(artifacts_line(written), file=sys.stderr)  # O(1)
             if tree and rc == 1:  # a red tree run names the changed files the tree lacks (#517) | O(f)
                 try:  # O(1)
                     out = outside_tree(".", overlay_now)  # O(f log f)

@@ -102,7 +102,7 @@ def test_passthrough_appended_to_command(tmp_path):
 
 def test_passthrough_makes_run_fast(tmp_path):
     project(tmp_path)
-    assert run(tmp_path, "--full", "--", "-x").returncode == 0
+    assert run(tmp_path, "--full", "--", "-k", "x").returncode == 0
     assert summary(tmp_path)["mode"] == "fast"
 
 
