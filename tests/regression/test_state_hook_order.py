@@ -24,8 +24,8 @@ _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 SID = "hook-order-1"
 SNIPPET = r'''input="$1"; . "$2"; superlite_state; printf '%s' "$SL_SD"'''
-# a `cd` call (the resolved-path subshell) leaves a line on stderr
-ENV_SNIPPET = (r'''cd() { echo "cd $*" >&2; builtin cd "$@"; }; input="$1"; . "$2"; superlite_state; '''
+# a `cd` call (the resolved-path subshell) leaves a line on stderr, through fd 3: the hook runs it under `2>/dev/null`
+ENV_SNIPPET = (r'''exec 3>&2; cd() { echo "cd $*" >&3; builtin cd "$@"; }; input="$1"; . "$2"; superlite_state; '''
                r'''printf '%s|%s' "$SL_SD" "$SL_ENV"''')
 
 
@@ -115,6 +115,22 @@ def hooked(monkeypatch, cwd, home, env_sd=None, sid=None):
     return sd, env, r.stderr, py
 
 
+def test_drive_letter_paths_compare_without_case():
+    """_sl_same on pure strings: a drive-letter cwd ignores letter case (WindowsPath, as state.py), a POSIX one does not;
+    the resolved (/c/...) paths of Git Bash follow SL_CWD; the caller's nocasematch setting stays."""
+    script = r'''. "$1"
+same() { _sl_same "$@"; printf '%s ' "$?"; shopt -q nocasematch && printf 'leaked '; }
+same C:/Run C:/run C:/x/repos '' ''
+same /Run /run /x/repos '' ''
+same C:/a C:/b C:/x/repos C:/R/.git c:/r/.git
+same C:/x/Repos/t C:/other C:/x/repos '' ''
+SL_CWD=C:/Run; same /c/Run /c/run /c/x/repos '' ''
+SL_CWD=/Run; same /Run /run /x/repos '' ''
+shopt -s nocasematch; _sl_same C:/a C:/a '' '' ''; shopt -q nocasematch && printf kept'''
+    r = subprocess.run([BASH, "-c", script, "_", str(HOOK)], capture_output=True, text=True, timeout=60)
+    assert r.stdout == "0 1 0 0 0 1 kept", r.stderr
+
+
 def _private(tmp_path):
     home = fp.checkout(tmp_path / "h") / "home"
     sd = home / "sessions" / f"{SID}.d" / ".superlite"
@@ -130,7 +146,9 @@ def test_hook_keeps_the_env(tmp_path, monkeypatch, layout):
     sh, env, err, py = hooked(monkeypatch, cwd, home[0] if home else tmp_path / "home", env_sd=sd)
     assert env == sh == str(sd)
     assert py == sd
-    if layout is not fp._symlinked_run:  # only paths that differ logically are resolved, in a subshell
+    if layout is fp._symlinked_run:  # only paths that differ logically are resolved, in a subshell
+        assert "cd -P" in err  # the positive control: the detector sees the spawn
+    else:
         assert err == ""
 
 

@@ -121,13 +121,22 @@ _sl_real() {
 }
 
 # _sl_same TOP PROJ REPOS MINE THEIRS: 0 when the paths show one project: TOP is PROJ or a direct child of REPOS, or
-# the common dir MINE is THEIRS or below it.
+# the common dir MINE is THEIRS or below it. Letter case is ignored when TOP or the cwd (SL_CWD: Git Bash resolves to
+# /c/...) is a drive-letter path, as state.py's WindowsPath does.
 _sl_same() {
-  [ "$1" != "$2" ] || return 0
-  [ "${1%/*}" != "$3" ] || return 0
-  [ -n "$4" ] && [ -n "$5" ] || return 1
-  case "$4" in "$5"|"${5%/}"/*) return 0 ;; esac
-  return 1
+  local rc=1 nc=""
+  case "$1" in [A-Za-z]:/*) nc=1 ;; esac
+  case "${SL_CWD:-}" in [A-Za-z]:/*) nc=1 ;; esac
+  if [ -n "$nc" ]; then
+    if shopt -q nocasematch; then nc=""; else shopt -s nocasematch; fi   # nc stays set only when restored below
+  fi
+  if [[ $1 == "$2" || ${1%/*} == "$3" ]]; then
+    rc=0
+  elif [ -n "$4" ] && [ -n "$5" ]; then
+    case "$4" in "$5"|"${5%/}"/*) rc=0 ;; esac
+  fi
+  [ -z "$nc" ] || shopt -u nocasematch
+  return "$rc"
 }
 
 # _sl_foreign SD: SL_FOREIGN := the cwd's checkout top when it is another project than the state folder SD
