@@ -16,6 +16,8 @@ def test_gate_args_clause():
     text = row("run_tests")
     assert "gate options alone" in text
     assert "#1199" in text
+    assert "only when the runner is pytest" in text
+    assert "pytest exit 1 with no failing test" in text
     assert "makes the run a narrowed fast run)" not in text
 
 
