@@ -101,6 +101,25 @@ def test_record_absolute_fast_path_under_root(tmp_path):
     assert not (tmp_path / SNAP / "iOS" / "old.png").exists()
 
 
+def test_record_keeps_uncommitted_references_when_overlay_not_staged(tmp_path):
+    plan = setup(tmp_path)
+    changed = tmp_path / SNAP / "macOS" / "m.png"
+    fresh = changed.with_name("fresh.png")
+    changed.write_text("uncommitted change", encoding="utf-8")
+    fresh.write_text("uncommitted new", encoding="utf-8")
+    # a required clean filter that fails its first call in a task tree: the overlay's `git add` fails, the run goes on
+    flag = (tmp_path / ".superlite" / "filter-failed").as_posix()
+    git(tmp_path, "config", "filter.once.clean", f'case "$PWD" in */trees/*) [ -e "{flag}" ] || {{ : > "{flag}"; exit 1; }};; esac; cat')
+    git(tmp_path, "config", "filter.once.smudge", "cat")
+    git(tmp_path, "config", "filter.once.required", "true")
+    (tmp_path / ".git" / "info" / "attributes").write_text("*.png filter=once\n", encoding="utf-8")
+    cp = rec(tmp_path, plan)
+    assert "tree index not updated" in cp.both, cp.both
+    assert cp.returncode == 0 and "Traceback" not in cp.both, cp.both
+    assert changed.read_text() == "uncommitted change" and fresh.read_text() == "uncommitted new"
+    assert "not copied 0" in cp.both, cp.both
+
+
 def test_record_kept_line_names_folder(tmp_path):
     plan = setup(tmp_path)
     cp = rec(tmp_path, plan)
