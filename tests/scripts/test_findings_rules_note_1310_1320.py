@@ -114,6 +114,16 @@ def test_route_note_outside_path_exits_2(run, capsys, tmp_path):
     assert sorted(sd.glob("briefs/fix-*.md")) == []
 
 
+def test_route_note_not_utf8_exits_2(run, capsys):
+    root, sd, plan, report = run
+    note = root / "notes.md"
+    note.write_bytes(b"\xff\xfe")
+    r = report("FR1", [f("src/a.py", 1, 1)])
+    assert findings.main(["route", "--plan", str(plan), "--note", str(note), r]) == 2
+    assert capsys.readouterr().err.startswith(f"error: cannot read note {note.resolve()}: ")
+    assert sorted(sd.glob("briefs/fix-*.md")) == []
+
+
 def test_route_empty_note_no_section(run):
     root, sd, plan, report = run
     note = root / "notes.md"
