@@ -16,7 +16,7 @@ top-level entries of the main checkout it lacks (`.env`, `.venv/`; names only, n
 (hooks/inline-worktree-guard then lets edits in the main checkout pass) and appends `Ruling: in place - TEXT` to the
 state folder's progress.md; no marker: nothing changes, exit 0 (#148).
 `scratch` (#816) builds the run's start SHA (checkpoints.json `base`, else the merge-base with the default branch; `--rev REV` overrides) in a detached tree `.superlite/trees/scratch-<pid>`, runs COMMAND there (the arguments after `--`, through `sh`) with xcodebuild pointed at the tree's `.build/DerivedData` and the run root's shared `.build/SourcePackages` (also in SUPERLITE_SCRATCH_TREE, SUPERLITE_RUN_ROOT, SUPERLITE_SCRATCH_SHA, SUPERLITE_DERIVED_DATA_PATH, SUPERLITE_SOURCE_PACKAGES), and removes the tree on every path (exit, error, SIGTERM, SIGHUP, Ctrl-C); idle leftover scratch trees are dropped first. Stderr lines name the tree, its SHA and the removal. Exit: the command's (128 + signal when killed), 2 refused (no command, no repository or commit, unknown revision), 1 tree not prepared.
-Other open runs of the repository (#493): `ensure` prints stderr lines only. With a plan in the run folder, one `WARNING: OVERLAP:` line per other run whose files the plan's Owns share; without one, one line per other run naming its files. Warn only.
+Other open runs of the repository (#493): `ensure` prints stderr lines only. With a plan in the run folder, one `WARNING: OVERLAP:` line per other run whose files the plan's Owns share; without one, one line per other run naming its files. Warn only. A worktree below any `.superlite` folder (task, worker, scratch or mutation tree) is never another run, nor, seen from such a tree, the run holding it (#1324).
 Stdlib only; another run's plan is read through plan_tools.
 """
 # Complexity notation: n = length of the topic, w = registered worktrees, e = lines of info/exclude, i = ignored entries,
@@ -223,10 +223,15 @@ def _batches(main):  # O(f + b)
         return []  # O(1)
 
 
-def open_runs(top, here=None):  # O(w*plan + b) + spawn
+def _not_a_run(path, me):  # O(d) #1324: below any .superlite folder (task, worker, scratch or mutation tree; its linked .superlite shows its owner's plan)
+    return any(a.name == ".superlite" for a in path.parents)  # O(d)
+
+
+def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
     """-> the other open runs of the repository of `top`: [{label, path, files}] sorted by path; [] on any failure."""
     try:  # O(1)
         me = Path(here if here is not None else top).resolve()  # O(1)
+        owner = next((a.parent for a in me.parents if a.name == ".superlite"), None)  # the checkout holding the tree `me` lies in | O(d)
         rc, out, _ = git(top, "worktree", "list", "--porcelain")  # O(w) + spawn
         if rc:  # O(1)
             return []  # O(1)
@@ -237,7 +242,7 @@ def open_runs(top, here=None):  # O(w*plan + b) + spawn
             path = Path(lines[0][9:]).resolve() if lines[0].startswith("worktree ") else None  # O(1)
             if i == 0:  # O(1)
                 main = path  # O(1)
-            if path is None or "bare" in lines or path == me or not path.is_dir():  # O(1)
+            if path is None or "bare" in lines or path == me or path == owner or _not_a_run(path, me) or not path.is_dir():  # O(d)
                 continue  # O(1)
             plan = run_plan(path)  # O(f)
             if plan is None:  # O(1)
@@ -249,7 +254,7 @@ def open_runs(top, here=None):  # O(w*plan + b) + spawn
             if not wt or state in ("planned", "shipped") or not Path(str(wt)).is_dir():  # O(1)
                 continue  # O(1)
             path = Path(str(wt)).resolve()  # O(1)
-            if path == me:  # O(1)
+            if path == me or path == owner or _not_a_run(path, me):  # O(d)
                 continue  # O(1)
             run = runs.setdefault(path, {"label": "", "path": path.as_posix(), "files": set()})  # O(1)
             run["label"] = f"{b.get('id', '?')} ({state})"  # O(1)
