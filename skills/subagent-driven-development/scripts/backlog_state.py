@@ -270,6 +270,8 @@ def skip_issue(data: dict, n: "int | str") -> str:
     hit = skip_pick(data, n)  # O(batches * issues)
     if hit is None:
         msg = f"skipped {ref(n)} (in no batch)"
+    elif hit["state"] == "shipped" and any(o.get("number") == n for o in data.get("outside", [])):  # O(outside) re-pinned, then left out (#1298)
+        msg = f"skipped {ref(n)} (left out; shipped in {hit['id']})"  # O(1) the shipped batch stays as it is
     else:
         if hit["state"] not in ("planned", "parked"):
             raise ValueError(f"{ref(n)} is in {hit['id']}, which is {hit['state']}")

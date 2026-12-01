@@ -155,3 +155,19 @@ def test_cmd_skip_stops_the_lead_of_an_emptied_parked_batch_behind_a_shipped_one
     assert "B8 lead W8 stopped" in capsys.readouterr().out.splitlines()
     assert stopped == ["W8"] and released == [("o/r", "B8")]
     assert [x["id"] for x in bs.load(bs.path(tmp_path))["batches"]] == ["B7"]
+
+
+def test_cmd_skip_drops_a_left_out_repinned_issue_only_a_shipped_batch_holds_1298(tmp_path, monkeypatch, capsys):
+    stopped = []
+    monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
+    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: stopped.extend(ids)))
+    (tmp_path / ".superlite").mkdir()
+    shipped = b("B7", ["a.py"], "shipped", issues=[5], lead="W7")
+    left = {"number": 5, "title": "Five", "reason": "not planned (triage)", "pinned": True}
+    bs.update(bs.path(tmp_path), lambda d: d.update(batches=[shipped], outside=[left]))
+    assert backlog.main(["skip", "5"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["skipped #5 (left out; shipped in B7)"]
+    d = bs.load(bs.path(tmp_path))
+    assert d["batches"] == [shipped] and d["outside"] == [] and d["skipped"] == [5]
+    assert stopped == []
