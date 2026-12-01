@@ -3,6 +3,7 @@ import re
 
 import pytest
 
+from backlog_fixtures import batch
 from test_backlog_cli import ISSUES, bk, briefed, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 import backlog_brief as bb  # noqa: E402
 from test_backlog_jira_208 import jk  # noqa: F401  jk is the acli fixture
@@ -43,7 +44,7 @@ def test_issues_takes_github_numbers(bk, capsys, no_acli):
     assert d["outside"] == [] and d["titles"] == {"1": "One", "2": "Two"}
 
 
-DIRECT = re.compile(r"repos/\{owner\}/\{repo\}/issues/(\d+)")
+DIRECT = re.compile(r"repos/(?:\{owner\}/\{repo\}|o/r)/issues/(\d+)")
 GONE = "gh: Not Found (HTTP 404)"
 
 
@@ -79,7 +80,7 @@ def test_pinned_issue_missing_from_the_list_is_read_by_number_776(bk, capsys, mo
     rc, out = cli(capsys, "plan", "--issues", "4")
     assert rc == 0 and "B1 | #4 | planned" in out and "not found" not in out
     assert nums(bk) == [4] and "body 4" in brief(bk)
-    assert ["api", "repos/{owner}/{repo}/issues/4", "--jq", bl.ISSUE_JQ] in bk.gh
+    assert ["api", "repos/o/r/issues/4", "--jq", bl.ISSUE_JQ] in bk.gh
     assert load(bk)["titles"] == {"4": "Four"}
 
 
@@ -139,7 +140,7 @@ def test_add_reads_a_fresh_issue_by_number_776(bk, capsys, monkeypatch, no_acli)
 
 def test_pinned_issues_reads_only_missing_numbers_776(monkeypatch):
     reads = []
-    monkeypatch.setattr(bl, "read_issue", lambda n: reads.append(n) or (None, "closed"))
+    monkeypatch.setattr(bl, "read_issue", lambda n, repo="": reads.append(n) or (None, "closed"))
     gone = []
     assert bl.pinned_issues(ISSUES, [2, 9, 1], gone) == [ISSUES[1], ISSUES[0]]
     assert reads == [9] and gone == [(9, "closed")]
@@ -318,3 +319,17 @@ def test_pinned_plan_writes_one_line_built_by_the_brief_622(bk, capsys, no_acli,
     assert len(pins) == 1 and lines[pins[0]] == bb.pinned_line("48888dd", "1.5.125") and lines[pins[0] + 1].startswith("Rules: ")
     assert not hasattr(bi, "pinned_rule") and not hasattr(bi, "insert_before_rules")
     assert "extra" not in inspect.signature(bl._triage).parameters
+
+
+@pytest.mark.parametrize("opened", [[], [batch("B8", ["c.py"], issues=[1])]], ids=["no_open_batch", "next_to_an_open_batch"])
+def test_pinned_shipped_issue_triage_leaves_out_stays_listed_1298(bk, capsys, monkeypatch, no_acli, opened):
+    for k in ("SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_PARENT_DIR", "SUPERLITE_FLEET_WORKER", "SUPERLITE_STATE_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    seed(bk, batches=[batch("B7", ["a.py"], "shipped", issues=[5]), *opened])
+    lagging(bk, monkeypatch, {5: rest(5, "Five"), 6: rest(6, "Six")})
+    bk.batches = [{**BATCH, "topic": "six", "issues": [6], "files": ["b.py"]}]
+    rc, out = cli(capsys, "plan", "--issues", "5,6", "--add")
+    assert rc == 0 and "already shipped?: #5 in B7: planned anyway (pinned)" in out
+    assert [(o["number"], o["reason"]) for o in load(bk)["outside"]] == [(5, "not planned (triage)")]
+    assert "not planned (triage): #5" in out.splitlines()
+    assert "not planned (triage): #5" in cli(capsys, "status")[1].splitlines()

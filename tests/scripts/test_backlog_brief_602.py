@@ -24,8 +24,8 @@ def test_lead_brief_without_append_only_is_unchanged():
 
 
 def test_owned_files_mark_append_only():
-    t = bb.lead_brief(B, {**CTX, "owned": [{"id": "B9", "state": "running", "files": ["a.md", "z.py"], "append_only": ["a.md"]}]})
-    assert "Files other open batches own: B9 (running) a.md (append-only), z.py." in t
+    t = bb.lead_brief(B, {**CTX, "owned": [{"id": "B9", "state": "planned", "files": ["a.md", "z.py"], "append_only": ["a.md"]}]})
+    assert "Files later, unstarted batches list (yours to edit when your issues need it; name each such file in .superlite/notes.md): B9 (planned) a.md (append-only), z.py." in t
 
 
 def test_triage_rules_name_append_only():

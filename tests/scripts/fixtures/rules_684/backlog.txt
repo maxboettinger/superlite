@@ -10,7 +10,8 @@ A batch's `append_only` (in the triage proposal) lists the files of its `files` 
 A branch already on origin is synced by merging `origin/<branch>` then `origin/<default>`, never rebased; an unpushed one rebases.
 A denied merge (the permission check or the auto-mode classifier refuses the Bash call, no exit code) is not retried: run no `release` and end with `Status: BLOCKED merge denied: main runs sl backlog ship B merge --from-main`.
 A file still invalid after the cut is sent back to you once to rewrite; the next invalid one parks the batch with `invalid question.json: <errors>`.
-A file your issues need that no open batch lists (a shared root doc such as CLAUDE.md, AGENTS.md or README.md too) is yours: edit it and name it in notes.md; one another open batch lists goes into notes.md as a follow-up, never dropped.
+Your brief lists the files your batch may touch, the files other started batches (running, needs_decision, parked) hold (`Files other started batches hold`) and the files later, unstarted (planned) batches list (`Files later, unstarted batches list`).
+A file your issues need that no other started batch holds (a shared root doc such as CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list) is yours: edit it and name it in notes.md, and the later batch picks the change up from main (#1294); one another started batch holds goes into notes.md as a follow-up, never dropped.
 A fix outside those files, or one that needs a decision, stays a `Follow-up:` line (#602).
 A lead never runs one, nor any other step that installs a tool, changes global git or system config or writes to an outside service: at the start, before the build, it writes one `Left undone: main runs this: <command>` line into `.superlite/notes.md` per such step it cannot see done and builds around it, so main sees it on the shipped line (#674).
 A lead runs with `--permission-mode auto`, allowed tools `Bash(maxapp ship *)` and `Bash(<abs sl> backlog ship *)`, and AskUserQuestion disallowed (spike S3).
@@ -98,7 +99,6 @@ When the last lead ends and no batch is planned, running or needs_decision, `wai
 With no batch open its last line is `next: sl backlog plan`.
 Write a plan with `--plan` (superlite plan flow), build it with your own fleet, review it, then ship.
 You are a lead: a fleet worker of main's run for one batch, in your own worktree, with its own run and fleet.
-Your brief lists the files your batch may touch and the files other open batches own.
 `"$SL" backlog --help` lists every subcommand.
 `"$SL" backlog decide --print`, ask with AskUserQuestion (at most 4 per call), answers file `.superlite/backlog-answers.json`, `"$SL" backlog decide --file F`.
 `"$SL" backlog notes B` does the same.

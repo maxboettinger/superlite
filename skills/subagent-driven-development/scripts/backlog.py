@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R; a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073)."""
+"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R; a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306)."""
 # Complexity notation: i = open issues, b = batches, q = questions
 import argparse  # O(1)
 import copy  # O(1)
@@ -156,10 +156,37 @@ def pin_list(text: str) -> tuple:
     raise ValueError(f"not a GitHub issue number or Jira key: {items[0]}")  # O(1)
 
 
-def read_issue(n: int) -> tuple:
+SLUG_PART = re.compile(r"[A-Za-z0-9_.-]+")  # O(1)
+ORIGIN_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?/|(?:[^@/:]*@)?([^/:]+):(?!//))(.+)", re.I)  # O(1) scheme://[user@]host[:port]/path, or scp's [user@]host:path
+
+
+def origin_slug(root: Path) -> str | None:
+    """owner/name of origin when it is a github.com remote, else None (#1306)."""
+    try:  # O(1)
+        r = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=10)  # O(1)
+    except (OSError, ValueError, subprocess.SubprocessError):  # O(1) ValueError: a URL that does not decode
+        return None  # O(1)
+    url = r.stdout.strip() if r.returncode == 0 else ""  # O(1)
+    m = ORIGIN_RE.fullmatch(url)  # O(len)
+    if not m or (m.group(1) or m.group(2)).lower() != "github.com" or url.lower().startswith("file:"):  # O(1)
+        return None  # O(1)
+    path = m.group(3)  # O(1)
+    path = path[:-1] if path.endswith("/") else path  # O(1)
+    path = path[:-4] if path.endswith(".git") else path  # O(1)
+    parts = path.split("/")  # O(len)
+    if len(parts) != 2 or any(not SLUG_PART.fullmatch(x) or x in (".", "..") for x in parts):  # O(1)
+        return None  # O(1)
+    return path  # O(1)
+
+
+def _issue_path(repo: str, n: int) -> str:
+    return f"repos/{repo or '{owner}/{repo}'}/issues/{n}"  # O(1)
+
+
+def read_issue(n: int, repo: str = "") -> tuple:
     """(issue, None) for open issue n read by number, else (None, reason) (#776)."""
     try:  # O(1)
-        r = _gh(["api", f"repos/{{owner}}/{{repo}}/issues/{n}", "--jq", ISSUE_JQ])  # O(network)
+        r = _gh(["api", _issue_path(repo, n), "--jq", ISSUE_JQ])  # O(network)
     except RuntimeError as e:  # O(1)
         return None, " ".join(str(e).split(" failed: ", 1)[-1].split())[:120] or "gh failed"  # O(1)
     if not isinstance(r, dict) or r.get("number") != n:  # O(1)
@@ -209,14 +236,14 @@ def newest_known(issues: list, data: dict, subjects: list[str]) -> int:
     return max(seen, default=0)  # O(seen)
 
 
-def probe_new(top: int, limit: int = PROBE_LIMIT) -> tuple[list, list[str]]:
+def probe_new(top: int, limit: int = PROBE_LIMIT, repo: str = "") -> tuple[list, list[str]]:
     """Open issues top+1 .. top+limit read by number, shaped like the listing, and the lines to print (#1148).
     Stops at the first 404; a pull request or a closed issue goes on."""
     found: list = []  # O(1)
     lines: list[str] = []  # O(1)
     for n in range(top + 1, top + limit + 1):  # O(limit)
         try:  # O(1)
-            r = _gh(["api", f"repos/{{owner}}/{{repo}}/issues/{n}", "--jq", ISSUE_JQ])  # O(network)
+            r = _gh(["api", _issue_path(repo, n), "--jq", ISSUE_JQ])  # O(network)
         except RuntimeError as e:  # O(1)
             if "HTTP 404" in str(e):  # O(1)
                 return found, lines  # O(1)
@@ -233,14 +260,14 @@ def probe_new(top: int, limit: int = PROBE_LIMIT) -> tuple[list, list[str]]:
     return found, lines  # O(1)
 
 
-def pinned_issues(issues: list, nums: list, missing: list | None = None) -> list:
+def pinned_issues(issues: list, nums: list, missing: list | None = None, repo: str = "") -> list:
     """The issues of nums in nums order; one the list misses is read by number (#776). A miss is added to
     missing as (number, reason); without missing the first miss raises."""
     by = {i["number"]: i for i in issues}  # O(i)
     gone = []  # O(1)
     for n in nums:  # O(nums)
         if n not in by:  # O(1)
-            got, why = read_issue(n)  # O(network)
+            got, why = read_issue(n, repo)  # O(network)
             if got:  # O(1)
                 by[n] = got  # O(1)
             else:  # O(1)
@@ -449,8 +476,20 @@ def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_m
         text = ""
     prop = bc.proposal_from(text)
     if prop is None:
+        why = bc.proposal_error(text)  # O(len)
+        if why:  # O(1)
+            return None, [f"BLOCKED: proposal block is not valid JSON: {why}; repair it in {rp} and run sl backlog plan --proposal {rp}"]  # O(1)
         return None, ["BLOCKED: no proposal block in the triage report"]
     return prop, None
+
+
+def _plan_flags(a) -> str:
+    """The flags of this plan that a repairing plan --proposal run needs again, shell-quoted; "" for a plain plan (#1316)."""
+    out = [x for n in ("issues", "jql") if getattr(a, n, None) is not None for x in (f"--{n}", shlex.quote(getattr(a, n)))]  # O(len)
+    if getattr(a, "max_batches", None) is not None:  # O(1)
+        out += ["--max-batches", str(a.max_batches)]  # O(1)
+    out += [f"--{n}" for n in ("add", "reset", "github") if getattr(a, n, False)]  # O(1)
+    return " ".join(out)  # O(len)
 
 
 def _read_proposal(f: str):
@@ -464,6 +503,9 @@ def _read_proposal(f: str):
     except (ValueError, RecursionError):
         o = bc.proposal_from(text)  # O(len)
     if not isinstance(o, dict):
+        why = bc.proposal_error(text)  # O(len)
+        if why:  # O(1)
+            return None, f"BLOCKED: proposal {f} is not valid JSON: {why}"  # O(1)
         return None, f"BLOCKED: proposal {f} holds no JSON object"
     return o, None
 
@@ -540,6 +582,13 @@ def parked_next(data: dict) -> str | None:
             f"or sl backlog plan --reset drops {'it' if one else 'them'} and plans every open issue again")  # O(b)
 
 
+def _drop_shipped(data: dict, pin: "list | None") -> list:
+    """The outside entries without the issues of shipped batches; a pinned one stays, marked so left_out_lines lists it (#1298)."""
+    done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
+    kept = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done or o.get("number") in (pin or [])]  # O(outside * pin)
+    return [{**o, "pinned": True} if isinstance(o, dict) and o.get("number") in done else o for o in kept]  # O(outside)
+
+
 def cmd_plan(a) -> int:
     import backlog_checks as bc  # O(1)
     import backlog_intake as bi  # O(1)
@@ -611,7 +660,9 @@ def cmd_plan(a) -> int:
     cap = cap or MAX_BATCHES  # O(1)
     jira = jql is not None or keys is not None
     notes: list = []  # O(1)
-    info = _gh(["repo", "view", "--json", "nameWithOwner,visibility,defaultBranchRef"])
+    slug = origin_slug(root)  # O(1)
+    info = _gh(["repo", "view", *([slug] if slug else []), "--json", "nameWithOwner,visibility,defaultBranchRef"])
+    repo = (info.get("nameWithOwner") if isinstance(info, dict) else None) or ""  # O(1)
     br = info.get("defaultBranchRef") if isinstance(info, dict) else None  # O(1)
     ref = br["name"] if isinstance(br, dict) and isinstance(br.get("name"), str) and br["name"] else "HEAD"  # O(1)
     subjects = [] if jira else _subjects(root, ref)  # O(2000) Jira reads its subjects after the issues
@@ -626,10 +677,10 @@ def cmd_plan(a) -> int:
         pin = [k for k in pin if k not in gone] if gone else pin  # O(pin)
         keys = [k for k in keys if k not in gone] if gone else keys  # O(keys)
     else:
-        issues = _gh(["api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq", ISSUES_JQ])
+        issues = _gh(["api", "--paginate", f"repos/{repo or '{owner}/{repo}'}/issues?state=open&per_page=100", "--jq", ISSUES_JQ])
         if pin is not None:  # O(1)
             gone = []  # O(1)
-            issues = pinned_issues(issues, pin, gone)  # O(i)
+            issues = pinned_issues(issues, pin, gone, repo)  # O(i)
             if gone and len(gone) == len(pin):  # O(1)
                 print(f"BLOCKED: GitHub issue #{gone[0][0]} not found among the open issues nor read by number ({gone[0][1]})")  # O(1)
                 return 3  # O(1)
@@ -640,7 +691,7 @@ def cmd_plan(a) -> int:
                 lost = {g[0] for g in gone}  # O(gone)
                 pin = [n for n in pin if n not in lost]  # O(pin)
     if not jira and pin is None and proposal is None:  # O(1) a plain GitHub plan reads issues past the lagging list by number (#1148)
-        found, plines = probe_new(newest_known(issues, d, subjects))  # O(PROBE_LIMIT * network)
+        found, plines = probe_new(newest_known(issues, d, subjects), repo=repo)  # O(PROBE_LIMIT * network)
         listed = {i["number"] for i in issues}  # O(i)
         issues = issues + [f for f in found if f["number"] not in listed]  # O(i)
         notes += plines  # O(PROBE_LIMIT)
@@ -691,6 +742,9 @@ def cmd_plan(a) -> int:
         prop, err = _triage(sd, root, trusted, info["nameWithOwner"], a.tier, a.timeout_min, carry, cap, **({"open_": open_batches(d)} if add else {}), **({"pinned": {"head": head, "version": version}} if pin is not None else {}))  # O(i)
         if err:
             print("\n".join(err))
+            flags = _plan_flags(a) if err[0].startswith("BLOCKED: proposal block is not valid JSON") else ""  # O(len)
+            if flags:  # O(1) without them the repair command plans something else or is refused
+                print(f"keep this plan's flags on that command: {flags}")  # O(len)
             return 3
     if isinstance(prop.get("batches"), list) and not prop["batches"] and str(prop.get("status", "DONE")).startswith("DONE"):  # O(1)
         reasons = bc.left_out_reasons(prop, {t["number"] for t in trusted})  # O(q)
@@ -756,8 +810,7 @@ def cmd_plan(a) -> int:
             was = open_batches(data)  # O(b)
             data["titles"] = {**(data.get("titles") or {}), **{str(t["number"]): t["title"] for t in trusted}}  # O(i)
             data["outside"] = outside + [o for o in data["outside"] if not (isinstance(o, dict) and o.get("number") in pin)]  # O(outside * pin)
-            done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
-            data["outside"] = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done]  # O(outside)
+            data["outside"] = _drop_shipped(data, pin)  # O(b * issues + outside * pin)
             new = _renumber(copy.deepcopy(batches), data["batches"])  # O(b)
             shown["dlines"] = _dlines(dlines, before, new, proposed)  # O(b)
             data["batches"] += new  # O(b)
@@ -774,8 +827,7 @@ def cmd_plan(a) -> int:
         data["titles"] = {str(t["number"]): t["title"] for t in trusted}
         data["outside"] = outside + ([o for o in data["outside"] if isinstance(o, dict) and isinstance(o.get("number"), (int, str))
                                      and o["number"] not in pin and isinstance(o["number"], str) == pin_jira] if pin else [])  # O(outside * pin)
-        done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
-        data["outside"] = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done]  # O(outside)
+        data["outside"] = _drop_shipped(data, pin)  # O(b * issues + outside * pin)
         if not add_flag:  # O(1) --add keeps the ship approval (#584)
             data["approved_ship"] = None
         prev = data.get("source")  # O(1)
@@ -1053,7 +1105,7 @@ def cmd_skip(a) -> int:
     seen = {}  # O(1)
 
     def fn(bs, d):
-        hit = next((b for b in d.get("batches", []) if a.issue in b.get("issues", [])), None)  # O(b * issues)
+        hit = bs.skip_pick(d, a.issue)  # O(b * issues)
         msg = bs.skip_issue(d, a.issue)  # O(b)
         if hit is not None and hit["state"] == "parked" and hit.get("lead") and not any(b["id"] == hit["id"] for b in d["batches"]):  # O(b)
             seen.update(bid=hit["id"], lead=hit["lead"], repo=d.get("repo", ""))  # O(1)
@@ -1186,7 +1238,7 @@ def cmd_status(a) -> int:
     import backlog_state as bs  # O(1)
     refresh_open(_root())  # O(b * network)
     d = bs.load(bs.path(_root()))  # O(size)
-    lines = bs.status_lines(d, all_=getattr(a, "all", False))  # O(b)
+    lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
     lines += owed_lines(d, bs)  # O(b)
     if any(b["state"] in ("planned", "running", "needs_decision") for b in d["batches"]) or disk_low(_root()):  # O(b) machine line while leads run or start, or the disk is low, before any next: line
         lines.append(machine_line(_root()))  # O(1)

@@ -50,7 +50,7 @@ def _status(monkeypatch, tmp_path, capsys, states):
     monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
     monkeypatch.setattr(backlog, "refresh_open", lambda r: {})
     monkeypatch.setattr(backlog_state, "load", lambda p: {"batches": [{"id": f"B{i}", "state": s} for i, s in enumerate(states)]})
-    monkeypatch.setattr(backlog_state, "status_lines", lambda d, all_=False: ["B0 row"])
+    monkeypatch.setattr(backlog_state, "status_lines", lambda d, all_=False, sd=None: ["B0 row"])
     assert backlog.cmd_status(argparse.Namespace(all=False)) == 0
     return capsys.readouterr().out.splitlines()
 

@@ -4,7 +4,8 @@
 An `outside[]` entry with a non-empty string `reason` is a left-out issue (the plan did not take it): it never becomes an
 Admit question and `status_lines` prints it grouped by reason. An entry without one is an outside-author issue.
 A parked batch's unanswered plan questions are open questions like a planned batch's (#1073).
-`status_lines` collapses the shipped batches of earlier plan rounds into one `earlier rounds: N shipped` line; `status --all` lists them (#406)."""
+`status_lines` collapses the shipped batches of earlier plan rounds into one `earlier rounds: N shipped` line; `status --all` lists them (#406).
+A running batch's row names a lead that wrote question.json or stopped; the stop check needs the fleet folder `sd` (#1308)."""
 import fcntl
 import json
 import os
@@ -166,11 +167,12 @@ def ref(n) -> str:
 
 
 def left_out_lines(data: dict) -> list:
-    """One `<reason>: refs` line per reason; an issue already in a batch is not listed (#483); rounds above 1 show as `(N rounds)`; cap hints close the list."""
+    """One `<reason>: refs` line per reason; an issue already in a batch is not listed (#483), except a pinned entry whose batches all shipped (#1298); rounds above 1 show as `(N rounds)`; cap hints close the list."""
     held = {i for b in data.get("batches", []) for i in b.get("issues", [])}  # O(batches * issues)
+    busy = {i for b in data.get("batches", []) if b.get("state") != "shipped" for i in b.get("issues", [])}  # O(batches * issues)
     groups = {}
     for o in data.get("outside", []):  # O(outside)
-        if _left_out(o) and o.get("number") not in held:  # O(1)
+        if _left_out(o) and o.get("number") not in (busy if o.get("pinned") else held):  # O(1)
             r = o.get("rounds")
             tag = f" ({r} rounds)" if isinstance(r, int) and not isinstance(r, bool) and r > 1 else ""  # O(1)
             groups.setdefault(_title(o["reason"]), []).append(ref(o["number"]) + tag)  # O(1)
@@ -258,10 +260,18 @@ def waits_for(data: dict, b: dict) -> str:
     return f"{dep}: {why}" if why else dep  # O(1)
 
 
+def skip_pick(data: dict, n: "int | str") -> "dict | None":
+    """The batch a skip takes n out of: the first unshipped one holding it, else the shipped one (a re-pinned issue has both, #1298)."""
+    held = [b for b in data.get("batches", []) if n in b.get("issues", [])]  # O(batches * issues)
+    return next((b for b in held if b["state"] != "shipped"), held[0] if held else None)  # O(batches)
+
+
 def skip_issue(data: dict, n: "int | str") -> str:
-    hit = next((b for b in data.get("batches", []) if n in b.get("issues", [])), None)  # O(batches * issues)
+    hit = skip_pick(data, n)  # O(batches * issues)
     if hit is None:
         msg = f"skipped {ref(n)} (in no batch)"
+    elif hit["state"] == "shipped" and any(o.get("number") == n for o in data.get("outside", [])):  # O(outside) re-pinned, then left out (#1298)
+        msg = f"skipped {ref(n)} (left out; shipped in {hit['id']})"  # O(1) the shipped batch stays as it is
     else:
         if hit["state"] not in ("planned", "parked"):
             raise ValueError(f"{ref(n)} is in {hit['id']}, which is {hit['state']}")
@@ -371,7 +381,27 @@ def step_lines(rows: list) -> list:
     return out
 
 
-def status_lines(data: dict, all_: bool = False) -> list:
+def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that wrote question.json or stopped (#1308) | O(m + w)
+    lead, since = b.get("lead"), b.get("since", 0)  # O(1)
+    who = f"lead {lead}" if lead else "lead"  # O(1)
+    if b.get("worktree"):  # O(1)
+        try:  # O(1)
+            if (Path(b["worktree"]) / ".superlite" / "question.json").stat().st_mtime * 1000 >= since:  # O(1)
+                return f"{who} stopped with question.json: run sl backlog wait"  # O(1)
+        except (OSError, TypeError):  # O(1)
+            pass  # O(1)
+    if sd is not None and lead:  # O(1)
+        try:  # O(1)
+            import fleet_io  # O(1)
+            rec = fleet_io.latest_stop(sd, lead, since)  # O(m + w)
+            if rec is not None and not fleet_io.waiting_bg(rec):  # O(1)
+                return f"{who} stopped: run sl backlog wait"  # O(1)
+        except (OSError, ValueError, KeyError, TypeError):  # O(1)
+            pass  # O(1)
+    return "sl backlog wait"  # O(1)
+
+
+def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list:
     bs = data.get("batches", [])
     run = sum(1 for b in bs if b["state"] in ACTIVE)
     ship = data.get("approved_ship")
@@ -397,7 +427,7 @@ def status_lines(data: dict, all_: bool = False) -> list:
             hold = f"clash {h}" if any(o["id"] == h for o in active) else f"start, or after {h}"  # O(batches)
             nxt = f"waits {dep}" if dep else "decide" if _unanswered(b) else hold if h else "start"
         elif s == "running":
-            nxt = "sl backlog wait"
+            nxt = _lead_hint(b, sd)  # O(m + w)
         elif s == "needs_decision":
             nxt = f"sl backlog decide --print --batch {b['id']}"
         elif s == "parked":

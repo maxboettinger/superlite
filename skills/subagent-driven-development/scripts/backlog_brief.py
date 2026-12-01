@@ -18,9 +18,12 @@ LIMIT = 120  # O(1) characters kept of one untrusted text
 NOTE_LIMIT = 400  # O(1) characters kept of one lead note line
 SUMMARY_LINES = 10  # O(1)
 STANDING: dict = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
-ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no open batch lists it (a shared root doc such as "
-                 "CLAUDE.md, AGENTS.md or README.md too), edit it and name it in .superlite/notes.md; if another open batch lists it, "
-                 "write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
+ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no other started batch holds it (a shared root doc such as "
+                 "CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list), edit it and name it in "
+                 ".superlite/notes.md; if another started batch holds it, write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
+STARTED_LINE = "Files other started batches hold: "  # O(1)
+LATER_LINE = ("Files later, unstarted batches list (yours to edit when your issues need it; "
+              "name each such file in .superlite/notes.md): ")  # O(1)
 NOTE_HEAD = ("Standing note from main (sl backlog note): follow it, and copy it into every brief and task message "
              "you give a worker:")  # O(1)
 REF_CAP = (50 * 1024 * 1024, 5000)  # O(1) bytes and files copied per note
@@ -396,8 +399,12 @@ def lead_brief(batch, ctx):  # O(i + f + a)
         out.append(APPEND_LINE + ", ".join(app) + ".")  # O(f)
     if "owned" in ctx:  # O(1)
         rest = [o for o in ctx["owned"] or [] if o.get("id") != bid]  # O(b)
-        out.append("Files other open batches own: " + ("; ".join(f"{clean(o.get('id', ''))} ({clean(o.get('state', ''))}) {_files(o)}"
-                                                                 for o in rest) + "." if rest else "none."))  # O(b * f)
+        later = [o for o in rest if o.get("state") == "planned"]  # O(b)
+        started = [o for o in rest if o.get("state") != "planned"]  # O(b)
+        out.append(STARTED_LINE + ("; ".join(f"{clean(o.get('id', ''))} ({clean(o.get('state', ''))}) {_files(o)}"
+                                             for o in started) + "." if started else "none."))  # O(b * f)
+        if later:  # O(1)
+            out.append(LATER_LINE + "; ".join(f"{clean(o.get('id', ''))} ({clean(o.get('state', ''))}) {_files(o)}" for o in later) + ".")  # O(b * f)
     out.append(ROOT_DOC_RULE)  # O(1)
     out.append("Tracker: change no issue state yourself (merge and main close and move issues); the one exception is a comment with "
                "evidence (a duplicate's link, a measurement) when your issue or a standing note asks for one.")  # O(1)
