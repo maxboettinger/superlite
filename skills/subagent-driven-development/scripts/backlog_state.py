@@ -167,11 +167,12 @@ def ref(n) -> str:
 
 
 def left_out_lines(data: dict) -> list:
-    """One `<reason>: refs` line per reason; an issue already in a batch is not listed (#483); rounds above 1 show as `(N rounds)`; cap hints close the list."""
+    """One `<reason>: refs` line per reason; an issue already in a batch is not listed (#483), except a pinned entry whose batches all shipped (#1298); rounds above 1 show as `(N rounds)`; cap hints close the list."""
     held = {i for b in data.get("batches", []) for i in b.get("issues", [])}  # O(batches * issues)
+    busy = {i for b in data.get("batches", []) if b.get("state") != "shipped" for i in b.get("issues", [])}  # O(batches * issues)
     groups = {}
     for o in data.get("outside", []):  # O(outside)
-        if _left_out(o) and o.get("number") not in held:  # O(1)
+        if _left_out(o) and o.get("number") not in (busy if o.get("pinned") else held):  # O(1)
             r = o.get("rounds")
             tag = f" ({r} rounds)" if isinstance(r, int) and not isinstance(r, bool) and r > 1 else ""  # O(1)
             groups.setdefault(_title(o["reason"]), []).append(ref(o["number"]) + tag)  # O(1)
