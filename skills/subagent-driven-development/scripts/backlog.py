@@ -157,19 +157,20 @@ def pin_list(text: str) -> tuple:
 
 
 SLUG_PART = re.compile(r"[A-Za-z0-9_.-]+")  # O(1)
+ORIGIN_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?/|(?:[^@/:]*@)?([^/:]+):(?!//))(.+)", re.I)  # O(1) scheme://[user@]host[:port]/path, or scp's [user@]host:path
 
 
 def origin_slug(root: Path) -> str | None:
     """owner/name of origin when it is a github.com remote, else None (#1306)."""
     try:  # O(1)
         r = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=10)  # O(1)
-    except (OSError, subprocess.SubprocessError):  # O(1)
+    except (OSError, ValueError, subprocess.SubprocessError):  # O(1) ValueError: a URL that does not decode
         return None  # O(1)
     url = r.stdout.strip() if r.returncode == 0 else ""  # O(1)
-    m = re.fullmatch(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]*@)?([^/:]+)[:/](.+)", url, re.I)  # O(len)
-    if not m or m.group(1).lower() != "github.com" or url.lower().startswith("file:"):  # O(1)
+    m = ORIGIN_RE.fullmatch(url)  # O(len)
+    if not m or (m.group(1) or m.group(2)).lower() != "github.com" or url.lower().startswith("file:"):  # O(1)
         return None  # O(1)
-    path = m.group(2)  # O(1)
+    path = m.group(3)  # O(1)
     path = path[:-1] if path.endswith("/") else path  # O(1)
     path = path[:-4] if path.endswith(".git") else path  # O(1)
     parts = path.split("/")  # O(len)
@@ -482,6 +483,15 @@ def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_m
     return prop, None
 
 
+def _plan_flags(a) -> str:
+    """The flags of this plan that a repairing plan --proposal run needs again, shell-quoted; "" for a plain plan (#1316)."""
+    out = [x for n in ("issues", "jql") if getattr(a, n, None) is not None for x in (f"--{n}", shlex.quote(getattr(a, n)))]  # O(len)
+    if getattr(a, "max_batches", None) is not None:  # O(1)
+        out += ["--max-batches", str(a.max_batches)]  # O(1)
+    out += [f"--{n}" for n in ("add", "reset", "github") if getattr(a, n, False)]  # O(1)
+    return " ".join(out)  # O(len)
+
+
 def _read_proposal(f: str):
     import backlog_checks as bc  # O(1)
     try:  # O(1)
@@ -725,6 +735,9 @@ def cmd_plan(a) -> int:
         prop, err = _triage(sd, root, trusted, info["nameWithOwner"], a.tier, a.timeout_min, carry, cap, **({"open_": open_batches(d)} if add else {}), **({"pinned": {"head": head, "version": version}} if pin is not None else {}))  # O(i)
         if err:
             print("\n".join(err))
+            flags = _plan_flags(a) if err[0].startswith("BLOCKED: proposal block is not valid JSON") else ""  # O(len)
+            if flags:  # O(1) without them the repair command plans something else or is refused
+                print(f"keep this plan's flags on that command: {flags}")  # O(len)
             return 3
     if isinstance(prop.get("batches"), list) and not prop["batches"] and str(prop.get("status", "DONE")).startswith("DONE"):  # O(1)
         reasons = bc.left_out_reasons(prop, {t["number"] for t in trusted})  # O(q)

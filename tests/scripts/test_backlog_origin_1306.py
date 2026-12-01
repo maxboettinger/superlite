@@ -46,6 +46,22 @@ def test_origin_slug_rejects_odd_names(tmp_path, url):
     assert bl.origin_slug(repo_with(tmp_path, url)) is None
 
 
+@pytest.mark.parametrize("url", ["ssh://git@github.com:22/me/fork.git", "https://github.com:443/me/fork"])
+def test_origin_slug_drops_a_url_port(tmp_path, url):
+    assert bl.origin_slug(repo_with(tmp_path, url)) == "me/fork"
+
+
+def test_origin_slug_relative_path_is_no_remote_host(tmp_path):
+    assert bl.origin_slug(repo_with(tmp_path, "github.com/me/fork")) is None
+
+
+def test_origin_slug_undecodable_url_is_none(tmp_path):
+    root = repo_with(tmp_path)
+    cfg = root / ".git" / "config"
+    cfg.write_bytes(cfg.read_bytes() + b'[remote "origin"]\n\turl = git@github.com:me/f\xff.git\n')
+    assert bl.origin_slug(root) is None
+
+
 def fork_gh(bk, monkeypatch, read=None):
     def gh(args):
         bk.gh.append(args)
@@ -70,6 +86,7 @@ def test_plan_views_origin_repo(bk, capsys, monkeypatch, tmp_path):
     cli(capsys, "plan")
     assert bk.gh[0][:3] == ["repo", "view", "me/fork"] and bk.gh[0][3] == "--json"
     assert ["api", "--paginate", "repos/me/fork/issues?state=open&per_page=100"] == bk.gh[1][:3]
+    assert ["api", "repos/me/fork/issues/4", "--jq", bl.ISSUE_JQ] in bk.gh  # the plain plan's probe reads origin too
 
 
 def test_plan_pin_reads_by_number_on_origin(bk, capsys, monkeypatch, tmp_path):
