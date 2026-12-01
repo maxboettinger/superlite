@@ -18,7 +18,8 @@ checkpoint's changes since the run's base, `moved_base`, #908). `prepare` resets
 (modified, new or deleted in the main tree). Untracked build output in the tree is never removed by `prepare`.
 Cleanup (GitHub #574): `busy` marks a tree in use (`<key>.busy.<pid>`), `reap` drops the trees of committed tasks and
 stopped workers that are not busy, `clean_idle` drops every tree nothing runs in, `sweep_scratch_builds` removes Xcode
-build folders in a removed worktree's Claude Code session scratchpads (#614), `sweep_derived_data` removes orphaned DerivedData of removed trees, `disk_gate`
+build folders in a removed worktree's Claude Code session scratchpads (#614), `sweep_derived_data` removes orphaned DerivedData of removed trees and mutation trees (#1326), `evict_module_cache`
+removes the least recently written module cache entries until a number of bytes is free, `module_cache_due` allows one automatic walk of the module cache per 10 minutes across processes, `disk_shortfall` is the gap to the warn level, `disk_gate`
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
@@ -583,10 +584,10 @@ def _size(path):  # bytes of every file below path | O(files)
     return total  # O(1)
 
 
-def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<key> belongs to, else None | O(len path)
+def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<key> or .superlite/mutate/<name> belongs to, else None | O(len path)
     parts = Path(workspace).parts  # O(len path)
     for i in range(len(parts) - 2):  # O(len path) iterations
-        if parts[i] == ".superlite" and parts[i + 1] == "trees":  # O(1)
+        if parts[i] == ".superlite" and parts[i + 1] in ("trees", "mutate"):  # O(1) a mutation tree builds there too (#1326)
             return Path(*parts[:i + 3])  # O(1)
     return None  # O(1)
 
@@ -653,6 +654,61 @@ def prune_module_cache(hours, home=None):  # remove ModuleCache.noindex entries 
     return n, freed  # O(1)
 
 
+PRUNE_STAMP = ".superlite-module-cache-walk"  # O(1) in the DerivedData home; its mtime is the last automatic walk
+PRUNE_EVERY = 600  # O(1) seconds between two automatic walks of the module cache, across processes
+
+
+def module_cache_due(home=None, every=PRUNE_EVERY):  # True when no automatic walk ran for `every` seconds; stamps this one | O(1)
+    base = derived_data_home(home)  # O(1)
+    stamp = base / PRUNE_STAMP  # O(1)
+    try:  # O(1)
+        if time.time() - stamp.stat().st_mtime < every:  # O(1)
+            return False  # O(1)
+    except OSError:  # O(1) no stamp yet
+        pass  # O(1)
+    try:  # O(1)
+        if base.is_dir():  # O(1) never creates the DerivedData home
+            stamp.touch()  # O(1)
+    except OSError:  # O(1) an unwritable home: every run walks, as before
+        pass  # O(1)
+    return True  # O(1)
+
+
+def evict_module_cache(need, keep_hours, home=None):  # remove the least recently written entries until need bytes are freed, never one written in the last keep_hours -> (entries, bytes) | O(files + entries log entries)
+    mc = derived_data_home(home) / "ModuleCache.noindex"  # O(1)
+    n = freed = 0  # O(1)
+    if need <= 0:  # O(1)
+        return 0, 0  # O(1)
+    try:  # O(1)
+        entries = sorted(mc.iterdir())  # O(entries)
+    except OSError:  # O(1)
+        return 0, 0  # O(1)
+    cutoff = time.time() - keep_hours * 3600  # O(1)
+    aged = []  # O(1)
+    for e in entries:  # O(entries) iterations
+        try:  # O(1)
+            newest = _newest_mtime(e)  # O(files)
+        except OSError:  # O(1)
+            continue  # O(1)
+        if newest < cutoff:  # O(1)
+            aged.append((newest, e.name, e))  # O(1)
+    for _newest, _name, e in sorted(aged):  # O(entries log entries), oldest first
+        if freed >= need:  # O(1)
+            break  # O(1)
+        try:  # O(1)
+            size = _size(e) if e.is_dir() and not e.is_symlink() else e.lstat().st_size  # O(files)
+            if e.is_dir() and not e.is_symlink():  # O(1)
+                shutil.rmtree(e, ignore_errors=True)  # O(files)
+            else:  # O(1)
+                e.unlink(missing_ok=True)  # O(1)
+        except OSError:  # O(1)
+            continue  # O(1)
+        if not e.exists():  # O(1)
+            n += 1  # O(1)
+            freed += size  # O(1)
+    return n, freed  # O(1)
+
+
 def free_gb(path):  # O(1)
     return shutil.disk_usage(path).free / GIB  # O(1)
 
@@ -666,6 +722,15 @@ def _env_gb(name, default):  # O(1)
 
 def disk_levels():  # -> (floor GB, warn GB) | O(1)
     return _env_gb("SUPERLITE_DISK_FLOOR_GB", 20), _env_gb("SUPERLITE_DISK_WARN_GB", 50)  # O(1)
+
+
+def disk_shortfall(path):  # bytes missing to the warn level, 0 at or above it | O(1)
+    _floor, warn = disk_levels()  # O(1)
+    try:  # O(1)
+        free = free_gb(Path(path).resolve())  # O(len path)
+    except OSError:  # O(1)
+        return 0  # O(1)
+    return max(0, int((warn - free) * GIB)) if warn > 0 else 0  # O(1)
 
 
 def disk_gate(path):  # -> ("ok" | "warn" | "refuse", one line) | O(1)
