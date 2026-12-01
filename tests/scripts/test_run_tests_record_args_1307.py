@@ -90,3 +90,18 @@ def test_record_drops_stale_in_written_folder(tmp_path):
     cp = rec(tmp_path, plan)
     assert cp.returncode == 0, cp.both
     assert not (tmp_path / SNAP / "iOS" / "old.png").exists()
+
+
+def test_record_absolute_fast_path_under_root(tmp_path):
+    plan = setup(tmp_path)
+    cp = run(RUN_TESTS, "--task", "T1", "--plan", plan, "--record", "--fast", str(tmp_path / FAST), cwd=tmp_path)
+    assert cp.returncode == 0, cp.both
+    assert "Traceback" not in cp.both
+    assert (tmp_path / SNAP / "iOS" / "new.png").read_text() == "new"
+    assert not (tmp_path / SNAP / "iOS" / "old.png").exists()
+
+
+def test_record_kept_line_names_folder(tmp_path):
+    plan = setup(tmp_path)
+    cp = rec(tmp_path, plan)
+    assert "wrote nothing into" in cp.both and "macOS" in cp.both, cp.both

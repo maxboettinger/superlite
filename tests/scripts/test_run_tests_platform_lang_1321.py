@@ -56,3 +56,8 @@ def test_unknown_language_xcodebuild_still_warns(tmp_path):
 ])
 def test_platform_warning_applies(spec, command, dests, want):
     assert run_tests.platform_warning_applies(spec, command, dests) is want
+
+
+@pytest.mark.parametrize("language", ["", "unknown"])
+def test_unnamed_language_make_test_still_warns(language):
+    assert run_tests.platform_warning_applies({"language": language}, "make test", []) is True

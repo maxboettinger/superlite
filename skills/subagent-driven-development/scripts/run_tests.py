@@ -2407,7 +2407,7 @@ def built_platforms(root, command, dests):  # O(d + repo) the platforms a full r
 
 
 def platform_warning_applies(spec, command, dests):  # O(len) whether the declared-platforms warning fits this full run: a Swift run, or a command that builds for Apple platforms (#1321)
-    if spec.get("language") == "swift" or dests:  # O(1)
+    if spec.get("language") in (None, "", "unknown", "swift") or dests:  # a language the project names other than swift is no Apple build by itself | O(1)
         return True  # O(1)
     return bool(XCODEBUILD.search(command) or testcmd.SWIFT_TEST_WORD.search(command) or suite_stamp.maxapp_test(command) or testcmd.is_remote_command(command))  # O(len)
 
@@ -3027,6 +3027,8 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
 def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
+    if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
+        paths = [rel_under_root(p) for p in paths]  # O(p)
     label = "fast" if paths or a.marker or passthrough_selects(a) else "full"  # O(n)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
@@ -3304,12 +3306,21 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
     return 0 if done else 1  # O(1)
 
 
+def rel_under_root(p):  # O(len) an absolute path below the working folder as a root-relative one, else p unchanged
+    head, sep, tail = p.partition("::")  # O(len)
+    try:  # O(1)
+        return Path(head).resolve().relative_to(Path.cwd().resolve()).as_posix() + sep + tail if Path(head).is_absolute() else p  # O(len)
+    except ValueError:  # O(1)
+        return p  # O(1)
+
+
 def keep_unwritten(tree):  # O(dropped * files) + spawn: restore the dropped references whose folder the run never wrote a file in; their paths
     stamp, gone = REF_DROP["at"], REF_DROP["paths"]  # O(1)
     keep = [p for p in gone if not any(f.is_file() and f.stat().st_mtime >= stamp for f in (Path(tree) / Path(p).parent).glob("*"))]  # O(dropped * files)
     if keep:  # O(1)
         trees.git(tree, "checkout", "--", *keep)  # O(dropped) + spawn
-        print(f"run_tests: record: kept {len(keep)} old reference file(s) in folders the run did not write", file=sys.stderr)  # O(1)
+        folders = list(dict.fromkeys(Path(p).parent.as_posix() for p in keep))  # O(dropped)
+        print(f"run_tests: record kept {len(keep)} dropped reference(s) in folders the run wrote nothing into: {', '.join(folders[:3])}", file=sys.stderr)  # O(dropped)
     return keep  # O(1)
 
 
