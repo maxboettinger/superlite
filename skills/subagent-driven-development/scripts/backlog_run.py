@@ -231,7 +231,7 @@ def _gone(p, sd, b: dict, states: dict) -> list:
             by.setdefault(m, []).append(wid)  # O(1)
     for m, wids in by.items():  # O(m)
         try:  # O(1)
-            import fleet_placement
+            import fleet_placement  # O(1) lazy
             out.append(fleet_placement.skip_gone(lsd, m, wids))  # O(k)
         except Exception:  # O(1)
             pass  # O(1)
@@ -1143,7 +1143,7 @@ def retry_refusal(line: str) -> bool:  # a start refusal that a later start can 
     return any(x in line for x in ("waiting for disk:", "is still running", "no free slot", " waits for ", "shares files with running")) or line.endswith(", or --over-limit")  # O(len)
 
 
-def parked_lines(p, skip=()) -> list:  # O(b + len): one line per parked batch with the way back (#1313)
+def parked_lines(p, skip=()) -> list[str]:  # O(b + len): one line per parked batch with the way back (#1313)
     out = []  # O(1)
     for b in bs.load(p)["batches"]:  # O(b)
         if b.get("state") != "parked" or b["id"] in skip:  # O(1)
