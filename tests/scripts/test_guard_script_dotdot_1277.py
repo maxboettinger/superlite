@@ -115,3 +115,9 @@ def test_write_through_dotdot_counts_for_a_plain_run_in_a_linked_project(P, tmp_
     link = str(tmp_path / "lp")
     os.symlink(P, link)
     assert run(write + "bash .superlite/o/h.sh", link) is not None
+
+
+def test_link_made_in_the_call_before_dotdot_still_judges_the_lexical_place_idle(P):
+    (Path(P) / S / "x.sh").write_text("echo y > .superlite/orchestrator.json\n")
+    v = judge("ln -s ../o/u {S}/h; bash {S}/h/../x.sh".format(S=S), P, P, "idle")
+    assert v is not None and v.rel.endswith("orchestrator.json"), v
