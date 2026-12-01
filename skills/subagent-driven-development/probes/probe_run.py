@@ -13,6 +13,7 @@
     probe_run.py --plan PLAN_OR_.superlite_FOLDER [same options]
         --plan fills --root, --adapter, --out and --log from the run folder (explicit options win) and
         reads the Probe entries' `raises=` names; --raises adds names for a hand-written adapter.
+        With no adapter and no --adapter it prints `probe_run: no adapter, nothing probed` and exits 0 (#1280); a missing --adapter is exit 2.
         A raised exception whose class (or a base) matches a name is a rejection, like EXPECTED_ERRORS.
 
 Results file (--out, default <root>/.superlite/probes/probe-results.json):
@@ -87,6 +88,7 @@ if str(HERE) not in sys.path:  # O(len sys.path)
 import dismiss  # noqa: E402 | dismissal records, beside this file  # O(1)
 
 IS_WIN = sys.platform == "win32"  # O(1)
+NO_ADAPTER = "probe_run: no adapter, nothing probed"  # O(1) printed, exit 0, when no adapter exists and none was named (#1280)
 SANDBOX_DROP = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_GLOBAL")  # O(1) credential variables the worker and a run= adapter never pass on
 ENTRY_TIMEOUT = {"call": 2.0, "run": 5.0, "request": 10.0, "raw": 10.0}  # O(1)
 RUN_TIMEOUT_MAX = 60.0  # O(1)
@@ -1302,6 +1304,9 @@ def run_main(a) -> int:  # O(checkout + _run_main) total; one git checkout per -
         if n not in a.raises_all:  # O(k)
             a.raises_all.append(n)  # O(1)
     if not adapter.is_file():  # O(1)
+        if not a.adapter:  # O(1)
+            print(NO_ADAPTER)  # O(1)
+            return 0  # O(1)
         print(f"probe_run: adapter not found: {adapter}", file=sys.stderr)  # O(1)
         return 2  # O(1)
     if stale_adapter(adapter):  # the plan's Probe entry changed after the adapter was built: probing it tests the wrong target | O(adapter + plan bytes)
