@@ -75,7 +75,6 @@ def py(code):
 
 
 @pytest.mark.parametrize("code", [
-    "import os as o\no.symlink('a.sh', 'b')",
     "from os import symlink as s\ns('a.sh', 'b')",
     "from os import link as l\nl('a.sh', 'b')",
     "import os\nf = os.link\nf('a.sh', 'b')",
@@ -92,7 +91,6 @@ def test_unreadable_link_is_unknown(code):
 
 
 @pytest.mark.parametrize("hidden", [
-    "import os as o; o.symlink('x', 'y')",
     "from os import link as l; l('x', 'y')",
     "f = os.link; f('x', 'y')",
     "os.system('cp -a x y')",

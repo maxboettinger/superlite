@@ -34,7 +34,7 @@ _PS_CMDLETS = frozenset({
     "rename-item",
 }) | frozenset(_PS_ALIAS)
 COMMANDS: frozenset[str] = frozenset(
-    {"git", "cpio", "ruby", "php", "perl", "unzip", "python", "python3", "python2", "py", "pypy", "pypy3"}
+    {"git", "cpio", "pax", "ruby", "php", "perl", "unzip", "python", "python3", "python2", "py", "pypy", "pypy3"}
     | _TARS | _NODE | _SEVENZ | _PS_CMDLETS
 )
 RUN_TESTS_CAPTURE_HINT = (
@@ -634,6 +634,37 @@ def _cpio(args: list[str]) -> list[str]:  # O(len(args))
                 if ch in "ip":  # O(1)
                     return ["?"]  # O(1)
     return []  # O(1)
+
+
+_PAX_VALUE = frozenset("bfopsxBEGTU")  # O(1) | pax option letters that take a value
+
+
+def _pax(args: list[str]) -> list[str]:  # O(sum of len(args)) | -r (read, copy) writes names the guard cannot see; -w writes its -f archive (#1263)
+    write, archive, take = False, "-", ""  # O(1)
+    for a in args:  # O(len(args))
+        if take:  # O(1)
+            if take == "f":  # O(1)
+                archive = a  # O(1)
+            take = ""  # O(1)
+            continue  # O(1)
+        if a == "--":  # O(1)
+            break  # O(1)
+        if guard_files._unknown(a, True):  # it may be -r  # O(len(a))
+            return ["?"]  # O(1)
+        if not a.startswith("-"):  # O(1)
+            continue  # O(1)
+        for i, ch in enumerate(a[1:], 1):  # O(len(a))
+            if ch == "r":  # O(1)
+                return _why("pax read mode extracts names the archive holds")  # O(1)
+            if ch == "w":  # O(1)
+                write = True  # O(1)
+            elif ch in _PAX_VALUE:  # the rest of the cluster, or the next word  # O(1)
+                if i + 1 == len(a):  # O(1)
+                    take = ch  # O(1)
+                elif ch == "f":  # O(1)
+                    archive = a[i + 1:]  # O(len(a))
+                break  # O(1)
+    return [archive] if write and archive != "-" else []  # O(1)
 
 
 # ---------------------------------------------------------------- interpreter code
@@ -2335,7 +2366,34 @@ def temp_root(text: str | None) -> str | None:  # O(len(text)) | tempfile's temp
     return root if root.startswith("/") and "\x00" not in root else None  # O(1)
 
 
+_PLAIN_IMPORT = re.compile(r"(?m)(?:^|[;:])[ \t]*import[ \t]+([^\n;]*)")  # O(1) | the modules a plain import statement names
+_MODULE_AS = re.compile(r"\s*([\w.]+)\s+as\s+(\w+)\s*")  # O(1)
+
+
+def _unaliased(code: str) -> str:  # O(len(code) * aliases) | Python code with `X.` written `M.` for each `import M as X`; strings and comments stay (#1263)
+    if not re.search(r"\bas\b", code):  # O(len(code))
+        return code  # O(1)
+    masked = _mask(code)  # O(len(code))
+    scan = code if masked is None else masked  # the same offsets  # O(1)
+    names: dict[str, str] = {}  # O(1)
+    for m in _PLAIN_IMPORT.finditer(scan.replace("\\\n", "  ")):  # O(len(code))
+        for part in m.group(1).split(","):  # O(len(m))
+            found = _MODULE_AS.fullmatch(part)  # O(len(part))
+            if found and found.group(1) != found.group(2):  # O(1)
+                names.setdefault(found.group(2), found.group(1))  # O(1)
+    if not names:  # O(1)
+        return code  # O(1)
+    out: list[str] = []  # O(1)
+    last = 0  # O(1)
+    for m in re.finditer(r"(?<![\w.])(" + "|".join(names) + r")(?=\s*\.)", scan):  # O(len(code) * aliases)
+        out += [code[last:m.start()], names[m.group(1)]]  # O(len(code)) in all
+        last = m.end()  # O(1)
+    return "".join(out) + code[last:]  # O(len(code))
+
+
 def _code(code: str, lang: str, root: str | None = None, file: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
+    if lang == "py":  # `o.remove` after `import os as o` is read as `os.remove`  # O(1)
+        code = _unaliased(code)  # O(len(code) * aliases)
     prev, prev_t, prev_c, prev_s = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0]  # O(1)
     _SRC[0] = code  # O(1)
     _TEMP[0] = root  # O(1)
@@ -2558,6 +2616,8 @@ def _targets(words: list[str], cwd: str | None = None, env=None, top: str | None
         return _sevenz(args)  # O(len(args))
     if cmd == "cpio":  # O(1)
         return _cpio(args)  # O(len(args))
+    if cmd == "pax":  # O(1)
+        return _pax(args)  # O(len(args))
     if cmd in _PS_CMDLETS:  # O(1)
         return _ps(cmd, args)  # O(len(args))
     found = _eval_code(cmd, args)  # O(len(args))
