@@ -2122,31 +2122,56 @@ def _a_perl_open(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | open
 _RENAMES = frozenset(("rename", "renames", "replace", "move"))  # O(1) | the calls whose source is written too
 
 
-_TEMP_NAME = r"(?:tempfile\.)?"  # O(1)
-_BIND_END = r"\s*(?:[-+*/%|&^@<>]{1,2})?=(?!=)|\s*:="  # O(1)
+def _temp_call(value, name: str) -> bool:  # O(1) | is the node a call of `name` or `tempfile.name`?
+    if not isinstance(value, ast.Call):  # O(1)
+        return False  # O(1)
+    f = value.func  # O(1)
+    if isinstance(f, ast.Attribute):  # O(1)
+        return f.attr == name and isinstance(f.value, ast.Name) and f.value.id == "tempfile"  # O(1)
+    return isinstance(f, ast.Name) and f.id == name  # O(1)
 
 
-def _binds(code: str, name: str) -> int:  # O(len(code)) | how many statements of the code bind name (an assignment, a tuple target, a for, a with-as, a walrus)
-    n = re.escape(name)  # O(len(name))
-    ends = {m.end() for m in re.finditer(r"(?<![\w.])" + n + r"\b(?:\s*,\s*\w+)*(?:" + _BIND_END + ")", code)}  # O(len(code))
-    ends |= {m.end() for m in re.finditer(r"(?<![\w.])\w+(?:\s*,\s*\w+)*\s*,\s*" + n + r"\b(?:\s*,\s*\w+)*(?:" + _BIND_END + ")", code)}  # O(len(code))
-    ends |= {m.end() for m in re.finditer(r"\b(?:for|as)\s+[\w\s,()]*?\b" + n + r"\b", code)}  # O(len(code))
-    return len(ends)  # O(1)
-
-
-def _fresh(code: str) -> set[str]:  # O(len(code)) | the source texts of a rename that a tempfile call made: a name bound once by mkstemp or mktemp, and `F.name` of a NamedTemporaryFile bound once (#1276)
-    out: set[str] = set()  # O(1)
-    for m in re.finditer(r"(?<![\w.])\w+\s*,\s*(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"mkstemp\s*\(", code):  # fd, NAME = mkstemp(...)  # O(len(code))
-        out.add(m.group(1))  # O(1)
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"(mkstemp|mktemp)\s*\(", code):  # NAME = mkstemp(...)[1], NAME = mktemp(...)  # O(len(code))
-        if m.group(2) == "mktemp" or re.match(r"\s*\[\s*1\s*\]", code[_scan_close(code, m.end() - 1) + 1:]):  # O(len(code))
-            out.add(m.group(1))  # O(1)
+@functools.lru_cache(maxsize=8)  # one parse per code text, however many renames it holds  # O(1)
+def _bindings(code: str) -> tuple[dict[str, int] | None, frozenset[str]]:  # O(|tree|) | (how often each name is a store target, None for unreadable code; the source texts a tempfile call made: a name bound once by mkstemp or mktemp, and `F.name` of a NamedTemporaryFile bound once) (#1276)
+    try:  # O(1)
+        tree = ast.parse(code)  # O(len(code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # nothing is exempt  # O(1)
+        return None, frozenset()  # O(1)
+    stores: dict[str, int] = {}  # assignment, tuple, for, with-as, walrus targets  # O(1)
+    others: set[str] = set()  # parameters, imports, definitions, except and match names  # O(1)
+    temps: set[str] = set()  # O(1)
     files: set[str] = set()  # O(1)
-    for m in re.finditer(r"\bwith\b[^\n]*?" + _TEMP_NAME + r"NamedTemporaryFile\s*\([^\n]*?\)\s+as\s+(\w+)", code):  # O(len(code))
-        files.add(m.group(1))  # O(1)
-    for m in re.finditer(r"(?<![\w.])(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"NamedTemporaryFile\s*\(", code):  # O(len(code))
-        files.add(m.group(1))  # O(1)
-    return {x for x in out if _binds(code, x) == 1} | {x + ".name" for x in files if _binds(code, x) == 1}  # O(len(code))
+    renamed: set[str] = set()  # the F of an `F.name = ...`  # O(1)
+    for x in ast.walk(tree):  # O(|tree|)
+        if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):  # O(1)
+            stores[x.id] = stores.get(x.id, 0) + 1  # O(1)
+        elif isinstance(x, ast.Attribute) and x.attr == "name" and isinstance(x.ctx, ast.Store) and isinstance(x.value, ast.Name):  # O(1)
+            renamed.add(x.value.id)  # O(1)
+        elif isinstance(x, ast.arg):  # O(1)
+            others.add(x.arg)  # O(1)
+        elif isinstance(x, ast.alias):  # O(1)
+            others.add(x.asname or x.name.split(".")[0])  # O(len(name))
+        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)) or type(x).__name__ in ("MatchAs", "MatchStar"):  # O(1)
+            others.add(x.name or "")  # O(1)
+        elif type(x).__name__ == "MatchMapping":  # O(1)
+            others.add(x.rest or "")  # O(1)
+        if isinstance(x, ast.Assign) and len(x.targets) == 1:  # O(1)
+            t, v = x.targets[0], x.value  # O(1)
+            if isinstance(t, ast.Tuple) and len(t.elts) == 2 and all(isinstance(e, ast.Name) for e in t.elts) and _temp_call(v, "mkstemp"):  # fd, NAME = mkstemp(...)  # O(1)
+                temps.add(t.elts[1].id)  # O(1)
+            elif isinstance(t, ast.Name):  # NAME = mkstemp(...)[1], NAME = mktemp(...), F = NamedTemporaryFile(...)  # O(1)
+                if _temp_call(v, "mktemp") or (isinstance(v, ast.Subscript) and _temp_call(v.value, "mkstemp") and isinstance(v.slice, ast.Constant) and v.slice.value == 1):  # O(1)
+                    temps.add(t.id)  # O(1)
+                elif _temp_call(v, "NamedTemporaryFile"):  # O(1)
+                    files.add(t.id)  # O(1)
+        elif isinstance(x, ast.withitem) and isinstance(x.optional_vars, ast.Name) and _temp_call(x.context_expr, "NamedTemporaryFile"):  # O(1)
+            files.add(x.optional_vars.id)  # O(1)
+    once = lambda n: stores.get(n) == 1 and n not in others  # O(1)
+    return stores, frozenset([n for n in temps if once(n)] + [n + ".name" for n in files if once(n) and n not in renamed])  # O(names)
+
+
+def _fresh(code: str) -> frozenset[str]:  # O(len(code)) once per code | the source texts of a rename that a tempfile call made
+    return _bindings(code)[1]  # O(1)
 
 
 def _a_py_dest(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | a copy or link writes its destination; a rename or move its source too: literal, partial, or `?` unless a tempfile made it (#1263, #1276)
@@ -2304,6 +2329,15 @@ def _str_name(code: str, pos: int) -> bool:  # O(len(code)) | is the receiver en
 
 
 _PATH_CALL = r"(?:pathlib\.)?(?:Path|PurePath|PosixPath|WindowsPath)\s*\("  # O(1)
+_LAST_NAME = re.compile(r"(?<![\w.)\]])([A-Za-z_]\w*)$")  # O(1)
+
+
+@functools.lru_cache(maxsize=8)  # O(1)
+def _assigns(code: str) -> dict[str, list[tuple[str | None, int]]]:  # O(len(code)) once per code | each assigned name's (augmented operator, where the right side starts)
+    found: dict[str, list[tuple[str | None, int]]] = {}  # O(1)
+    for m in _ASSIGN.finditer(code):  # O(len(code))
+        found.setdefault(m.group(1), []).append((m.group(2), m.end()))  # O(1)
+    return found  # O(1)
 
 
 def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the receiver ending at pos is a Path(...) call, or a name bound once to one, the text of that call's arguments, else None (#1276)
@@ -2311,12 +2345,13 @@ def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the rec
     while j > 0 and code[j - 1] in " \t\r\n":  # O(len(code))
         j -= 1  # O(1)
     call = None  # O(1)
-    nm = re.search(r"(?<![\w.)\]])([A-Za-z_]\w*)$", code[:j])  # O(len(code))
+    nm = _LAST_NAME.search(code, max(0, j - 200), j)  # O(1)
     if nm:  # O(1)
-        binds = [m for m in _ASSIGN.finditer(code) if m.group(1) == nm.group(1)]  # O(len(code))
-        if len(binds) == 1 and not binds[0].group(2) and _binds(code, nm.group(1)) == 1:  # O(len(code))
-            call = code[binds[0].end():_stmt_end(code, binds[0].end())].strip()  # O(len(code))
-    else:  # O(1)
+        binds = _assigns(code).get(nm.group(1), [])  # O(1)
+        stores = _bindings(code)[0]  # O(1)
+        if len(binds) == 1 and not binds[0][0] and (stores is None or stores.get(nm.group(1)) == 1):  # O(1)
+            call = code[binds[0][1]:_stmt_end(code, binds[0][1])].strip()  # O(len(statement))
+    elif code[j - 1:j] == ")":  # O(1)
         for m in reversed(list(re.finditer(r"(?<![\w.])" + _PATH_CALL, code[:j]))):  # O(len(code))
             if _scan_close(code, m.end() - 1) == j - 1:  # O(len(code))
                 call = code[m.start():j]  # O(1)
@@ -2580,6 +2615,7 @@ _FROM_NAME = re.compile(r"\s*(\w+)(?:\s+as\s+(\w+))?\s*")  # O(1)
 _LITERAL_IMPORT = re.compile(r"""(?<![\w.])(__import__|(?:importlib\s*\.\s*)?import_module)\s*\(\s*[uUrR]?(['"])([^\W\d]\w*(?:\.\w+)*)\2\s*,?\s*\)""")  # O(1) | a dynamic import with one literal argument
 _DYN_IMPORT = re.compile(r"(?<!\w)(?<!\bdef )(?:__import__|import_module)\s*\(")  # O(1) | a dynamic import call
 _BUILTIN_IMPORT = re.compile(r"(?<![\w.])__import__\s*\(")  # O(1)
+_ALIAS_CAP = 200  # the longest dotted name an alias may stand for  # O(1)
 
 
 def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python code with a literal dynamic import written as its module and, before `.` or `(`, each alias written as what it names (`import M as X`, `from M import f as X`, `X = M.f`; also a call inside a string: code may run it), and whether one X names two targets; strings and comments otherwise stay (#1263, #1276)
@@ -2625,6 +2661,8 @@ def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python
         full = names.get(head, head) + rest  # chains resolve in source order  # O(len(full))
         if full == name:  # O(len(name))
             continue  # O(1)
+        if len(full) > _ALIAS_CAP:  # each link of a chain makes the target longer, and every use is written out: unknown  # O(1)
+            return code, True  # O(1)
         clash = clash or name in plain or names.setdefault(name, full) != full  # O(len(full))
     if not names:  # O(1)
         return code, clash  # O(1)

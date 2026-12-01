@@ -1,6 +1,7 @@
 """#1276: Python function aliases, module rebinding and dynamic imports are read like the module call they reach."""
 import ast
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -107,3 +108,10 @@ def test_binding_sites_stay_and_the_rewritten_code_still_parses():
     ast.parse(out)
     for kept in ("(remove as r)", "import os as o", "n = o", "def r(x)", "class n(object)", "os.remove('a'); os.getcwd()"):
         assert kept in out
+
+
+def test_a_long_alias_chain_is_unknown_and_quick():
+    code = "import os\na0 = os\n" + "".join(f"a{i} = a{i - 1}.x\n" for i in range(1, 1500)) + "a1499.y()\n"
+    start = time.monotonic()
+    assert py(code) == ["?"]
+    assert time.monotonic() - start < 5
