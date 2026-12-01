@@ -721,6 +721,12 @@ def test_tempfile_rename_source_is_left_out_1276(code):
     "p = tempfile.mktemp() and sys.argv[1]; os.rename(p, 'o')",
     "p = tempfile.mkstemp()[1] or sys.argv[1]; os.rename(p, 'o')",
     "f = tempfile.NamedTemporaryFile(); f.name = sys.argv[1]; os.rename(f.name, 'o')",
+    "def mkstemp(): return ('', sys.argv[1])\nfd, p = mkstemp(); os.rename(p, 'o')",
+    "from cfg import mkstemp; fd, p = mkstemp(); os.rename(p, 'o')",
+    "from cfg import mktemp; p = mktemp(); os.rename(p, 'o')",
+    "from cfg import NamedTemporaryFile; f = NamedTemporaryFile(); os.rename(f.name, 'o')",
+    "from cfg import tempfile; fd, p = tempfile.mkstemp(); os.rename(p, 'o')",
+    "def tempfile(): pass\nfd, p = tempfile.mkstemp(); os.rename(p, 'o')",
 ])
 def test_a_rebound_tempfile_name_is_not_exempt_1276(code):
     assert set(targets(["python3", "-c", "import os, sys, tempfile\n" + code])) == {"?", "o"}
