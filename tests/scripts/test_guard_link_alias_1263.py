@@ -274,3 +274,167 @@ def test_copytree_keyword_in_third_place_is_not_positional_symlinks():
 def test_unknown_move_source_is_unknown(P):
     v = run(pyc("import shutil; shutil.move(x, '{S}/b')"), P)
     assert v is not None and v.rel == "?", v
+
+
+# #1286: a shell mv, or a cp/rsync that keeps links, run from interpreter code keeps the link's alias
+
+
+def copies(argv):
+    guard_tools.targets(argv)
+    return guard_tools.copies()
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d {S}/e')",
+    "import os; os.system('ln -s {P}/src {S}/d; mv {S}/d {S}/e')",
+    "import os; os.system('ln -s {P}/src {S}/d'); os.system('mv {S}/d {S}/e')",
+    "import os, subprocess; os.symlink('{P}/src', '{S}/d'); subprocess.run(['mv', '{S}/d', '{S}/e'])",
+    "import os, subprocess; os.symlink('{P}/src', '{S}/d'); subprocess.run(['mv', 'd', 'e'], cwd='{S}')",
+    "import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d {S}/b'); os.rename('{S}/b', '{S}/e')",
+    "import os; os.symlink('{P}/src', '{S}/d'); os.rename('{S}/d', '{S}/b'); os.system('mv {S}/b {S}/e')",
+])
+def test_shell_move_run_from_code_keeps_a_code_link_alias(P, code):
+    v = run(pyc(code) + "; echo y > {S}/e/a.py", P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code, write", [
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d {S}/a')", "{S}/a/d/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv -t {S}/a {S}/d')", "{S}/a/d/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/a/d'); os.system('mv {S}/a {S}/f')", "{S}/f/d/a.py"),
+])
+def test_shell_move_into_a_folder_or_of_a_folder_keeps_a_code_link_alias(P, code, write):
+    v = run(pyc(code) + "; echo y > " + write, P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+def test_write_in_the_same_code_after_a_shell_move_is_judged_at_its_source(P):
+    v = run(pyc("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d {S}/e'); open('{S}/e/a.py', 'w')"), P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("cmd", [
+    "ruby -e \"File.symlink('{P}/src', '{S}/d'); system('mv {S}/d {S}/e')\"",
+    "ruby -e 'File.symlink(\"{P}/src\", \"{S}/d\"); `mv {S}/d {S}/e`'",
+    "perl -e \"symlink('{P}/src', '{S}/d'); system('mv {S}/d {S}/e')\"",
+    "node -e \"require('fs').symlinkSync('{P}/src', '{S}/d'); require('child_process').execSync('mv {S}/d {S}/e')\"",
+])
+def test_shell_move_run_from_other_languages_keeps_a_code_link_alias(P, cmd):
+    v = run(cmd + "; echo y > {S}/e/a.py", P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.symlink('{P}/src', '../a/d'); os.system('mv {P}/{S}/a/d {P}/{S}/a/e')",
+    "import os; os.symlink('{P}/src', '{P}/{S}/a/d'); os.system('mv ../a/d ../a/e')",
+])
+def test_shell_move_and_link_spelled_with_leading_dotdot_keep_the_alias(P, code):
+    v = run("cd {P}/{S}/a; " + pyc(code) + "; echo y > {P}/{S}/a/e/a.py", P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.system('mv {S}/a {S}/f')",
+    "import subprocess; subprocess.run(['mv', '{S}/a', '{S}/f'])",
+])
+def test_shell_move_run_from_code_of_a_folder_holding_a_shell_link_is_an_alias(P, code):
+    v = run("ln -s \"{P}/src\" {S}/a/d; " + pyc(code) + "; echo y > {S}/f/d/a.py", P)
+    assert v is not None, v
+
+
+@pytest.mark.parametrize("cmd", [
+    pyc("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d {S}/e')") + "; echo y > {S}/z.txt",
+    pyc("import os; os.system('mv {S}/x {S}/y')") + "; echo y > {S}/y/a.py",
+    pyc("import os; os.system('mv {S}/d {S}/e'); os.symlink('{P}/src', '{S}/d')") + "; echo y > {S}/e/a.py",
+    "ln -s \"{P}/src\" {S}/l; " + pyc("import os; os.system('mv {S}/a {S}/f')") + "; echo y > {S}/f/b/x.txt",
+])
+def test_shell_moves_run_from_code_that_carry_no_link_pass(P, cmd):
+    assert run(cmd, P) is None
+
+
+@pytest.mark.parametrize("code, want", [
+    ("import os; os.symlink('/p/src', '/t/l'); os.system('mv /t/l /u')",
+     [("/p/src", "/t/l", True), ("/p/src", "/u", True), ("/p/src", "/u/l", True)]),
+    ("import os; os.system('ln -s /p/src /t/l; mv /t/l /u')",
+     [("/p/src", "/t/l", True), ("/p/src", "/u", True), ("/p/src", "/u/l", True)]),
+    ("import subprocess; subprocess.run(['ln', '-s', '/p/src', 'l'], cwd='/t'); subprocess.run(['mv', 'l', 'n'], cwd='/t')",
+     [("/p/src", "/t/l", True), ("/p/src", "/t/n", True), ("/p/src", "/t/n/l", True)]),
+    ("import os; os.system('mv /t/l /t/n'); os.symlink('/p/src', '/t/l')", [("/p/src", "/t/l", True)]),
+])
+def test_links_report_the_new_name_of_a_code_link_a_shell_move_took(code, want):
+    assert links(code) == want
+
+
+@pytest.mark.parametrize("argv, want", [
+    (["python3", "-c", "import os; os.system('mv a b')"], [("a", "b", True)]),
+    (["python3", "-c", "import os; os.system('mv a b d')"], [("a", "d", True), ("b", "d", True)]),
+    (["python3", "-c", "import os; os.system('mv -t d a b')"], [("a", "d", True), ("b", "d", True)]),
+    (["python3", "-c", "import subprocess; subprocess.run(['mv', 'a', 'b'], cwd='/w')"], [("/w/a", "/w/b", True)]),
+    (["python3", "-c", "import os; os.system('cp -a a b; cp a c; cp -R d e; rsync -a f g; rsync f h')"],
+     [("a", "b", True), ("d", "e", True), ("f", "g", True)]),
+    (["python3", "-c", "import os; os.system('cd /w && mv a /x/b')"], [("?", "/x/b", True)]),
+    (["ruby", "-e", "system('mv a b')"], [("a", "b", True)]),
+    (["perl", "-e", "`mv a b`"], [("a", "b", True)]),
+    (["git", "-c", "alias.m=!mv a b", "m"], []),
+])
+def test_copies_report_shell_moves_and_link_keeping_copies_run_from_code(argv, want):
+    assert copies(argv) == want
+
+
+@pytest.mark.parametrize("code, write", [
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {P}/{S}/d {P}/{S}/e')", "{S}/e/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('cd /tmp && mv {P}/{S}/d {P}/{S}/e')", "{S}/e/a.py"),
+    ("import os, subprocess; os.symlink('{P}/src', '{S}/d'); subprocess.run(['mv', 'd', 'e'], cwd='{P}/{S}')", "{S}/e/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/a/d'); os.system('mv {P}/{S}/a {P}/{S}/f')", "{S}/f/d/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.rename('{P}/{S}/d', '{P}/{S}/e')", "{S}/e/a.py"),
+])
+def test_absolute_move_of_a_link_made_by_a_relative_path_keeps_its_alias(P, code, write):
+    v = run(pyc(code) + "; echo y > " + write, P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code, write", [
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/d* {S}/e')", "{S}/e/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/a/d'); os.system('mv {S}/a/* {S}/f')", "{S}/f/d/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/a/d'); os.system('mv {S}/[a] {S}/f')", "{S}/f/d/a.py"),
+    ("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {P}/{S}/d* {P}/{S}/e')", "{S}/e/a.py"),
+    ("import os; os.symlink('{P}/src', '{P}/{S}/d'); os.system('mv {S}/d* {S}/e')", "{S}/e/a.py"),
+])
+def test_shell_glob_move_run_from_code_keeps_a_code_link_alias(P, code, write):
+    v = run(pyc(code) + "; echo y > " + write, P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+def test_move_spelled_in_another_case_keeps_a_code_link_alias(P):
+    v = run(pyc("import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/D {S}/e')") + "; echo y > {S}/e/a.py", P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {P}/{S}/x {P}/{S}/y')",
+    "import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {P}/{S}/a/b {P}/{S}/y')",
+    "import os; os.symlink('{P}/src', '{S}/d'); os.system('mv {S}/x* {S}/y')",
+    "import os; os.symlink('{P}/src', '{S}/a/d'); os.system('mv {S}/a/*.log {S}/y')",
+])
+def test_absolute_and_glob_moves_of_paths_holding_no_link_pass(P, code):
+    assert run(pyc(code) + "; echo y > {S}/y/a.py", P) is None
+
+
+@pytest.mark.parametrize("move", [
+    "mv {S}/a/* {S}/g",
+    "mv {S}/a/* {S}/g/",
+    "mv {S}/a/d* {S}/g",
+    "python3 -c \"import os; os.system('mv {S}/a/* {S}/g')\"",
+    "python3 -c \"import subprocess; subprocess.run('mv {S}/a/* {S}/g', shell=True)\"",
+])
+def test_glob_move_of_a_link_made_by_the_outer_shell_keeps_its_alias(P, move):
+    v = run('ln -s "{P}/src" {S}/a/d; ' + move + "; echo y > {S}/g/d/a.py", P)
+    assert v is not None and v.rel == "?", v  # the moved link has an unknown source
+
+
+@pytest.mark.parametrize("cmd", [
+    'mkdir -p {S}/bb; ln -s "{P}/src" {S}/a/d; mv {S}/b* {S}/g; echo y > {S}/g/x.txt',
+    'ln -s "{P}/src" {S}/l; mv {S}/a/* {S}/g; echo y > {S}/g/b/x.txt',
+])
+def test_glob_move_matching_no_link_of_the_call_passes(P, cmd):
+    assert run(cmd, P) is None
