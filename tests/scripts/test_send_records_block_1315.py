@@ -64,6 +64,7 @@ def run_folder(tmp_path, monkeypatch):
     sd = tmp_path / ".superlite"; sd.mkdir()
     (sd / "pool.json").write_text(json.dumps({"agents": []}))
     (sd / "progress.md").write_text("")
+    (sd / "stable.json").write_text(json.dumps({"stable": ["T1", "T2"]}))  # the lint baseline: a run folder lint reads
     monkeypatch.setattr(dispatch, "disk_check", lambda sd_: "ok")
     monkeypatch.setattr(dispatch, "reap_trees", lambda *a, **k: [])
     import orchestrator
@@ -81,7 +82,7 @@ def test_dispatch_cli_records_offered_tasks(tmp_path, monkeypatch, calls, capsys
     firsts = [ln.split()[0] for ln in capsys.readouterr().out.splitlines() if ln.startswith("T")]
     offered = [t for first in firsts for t in first.split(",") if t != "T0"]
     assert sorted(offered) == ["T1", "T2"]
-    assert calls == [("record", sd, str(plan.resolve()), offered)]
+    assert calls == [("record", plan_tools.stable_root(str(plan.resolve())) / ".superlite", str(plan.resolve()), offered)]
 
 
 def test_dispatch_cli_leaves_synthetic_wave0_out(tmp_path, monkeypatch, calls, capsys):
@@ -89,7 +90,18 @@ def test_dispatch_cli_leaves_synthetic_wave0_out(tmp_path, monkeypatch, calls, c
     monkeypatch.setattr(dispatch, "run", lambda *a, **k: ([("T0", "wave0 tier=haiku"), ("T1,T2", "fresh tier=sonnet")], {}))
     assert dispatch.main(argv(plan, sd)) == 0
     assert "T0 wave0" in capsys.readouterr().out
-    assert calls == [("record", sd, str(plan.resolve()), ["T1", "T2"])]
+    assert calls == [("record", plan_tools.stable_root(str(plan.resolve())) / ".superlite", str(plan.resolve()), ["T1", "T2"])]
+
+
+def test_dispatch_cli_outside_a_run_writes_nothing(tmp_path, monkeypatch, calls):
+    plan, sd = run_folder(tmp_path, monkeypatch)
+    (sd / "stable.json").unlink()
+    ledger_dir = tmp_path / "elsewhere"; ledger_dir.mkdir()
+    (ledger_dir / "progress.md").write_text("")
+    args = ["--plan", str(plan), "--pool", str(sd / "pool.json"), "--ledger", str(ledger_dir / "progress.md"), "--batch", "1"]
+    assert dispatch.main(args) == 0
+    assert calls == []
+    assert not list(tmp_path.rglob("sent.json*"))
 
 
 def test_dispatch_run_records_nothing(tmp_path, monkeypatch, calls):
