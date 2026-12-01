@@ -1,8 +1,12 @@
 """#1311: a spawn whose worker record vanished ends in one BLOCKED line, no traceback."""
+import os
 from pathlib import Path
+import pytest
 from test_fleet import world, SCRIPTS  # noqa: F401
 import fleet  # noqa: E402
 import fleet_state  # noqa: E402
+
+REAL = os.environ.get("SUPERLITE_REAL") == "1"
 
 
 def test_gone_record_is_one_blocked_line(world, monkeypatch, capsys):
@@ -48,6 +52,7 @@ def _gone_line(sd, tail):
             f"this fleet file (#1311): run sl fleet status --plan {sd.resolve()}, then rerun the spawn{tail}\n")
 
 
+@pytest.mark.skipif(REAL, reason="scripted prompt and close_pane calls need the in-process fake")
 def test_record_gone_during_failed_start_still_closes_pane(world, monkeypatch, capsys):
     fleet.main(["on"])
     capsys.readouterr()
@@ -60,6 +65,7 @@ def test_record_gone_during_failed_start_still_closes_pane(world, monkeypatch, c
     assert ("close_pane", "w6:p1") in world.fh.calls
 
 
+@pytest.mark.skipif(REAL, reason="scripted prompt and close_pane calls need the in-process fake")
 def test_record_gone_before_brief_send_closes_pane(world, monkeypatch, capsys):
     fleet.main(["on"])
     brief = world.sd / "b.md"
