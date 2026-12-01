@@ -644,7 +644,7 @@ def _pax(args: list[str]) -> list[str]:  # O(sum of len(args)) | -r (read, copy)
     for a in args:  # O(len(args))
         if take:  # O(1)
             if take == "f":  # O(1)
-                archive = a  # O(1)
+                archive = "?" if guard_files._unknown(a, True) else a  # O(len(a))
             take = ""  # O(1)
             continue  # O(1)
         if a == "--":  # O(1)
@@ -1537,7 +1537,7 @@ def _keeps_links(name: str, call: str) -> bool:  # O(len(call)) | does this copy
     kw = re.search(r"(?<![\w.])" + key + r"\s*=(?!=)\s*", call)  # O(len(call))
     if not kw:  # the defaults: copytree follows links, so do copy, copy2 and copyfile; a third positional argument of copytree is symlinks  # O(1)
         third = _third_arg(call) if name == "copytree" else None  # O(len(call))
-        return third is not None and not re.fullmatch(r"(?:False|0)", third)  # O(len(third))
+        return third is not None and not re.match(r"\s*\w+\s*=(?!=)", third) and not re.fullmatch(r"(?:False|0)", third)  # O(len(third))
     return not re.match(r"(?:" + follows + r")\s*(?:[,)]|$)", call[kw.end():])  # O(len(call))
 
 

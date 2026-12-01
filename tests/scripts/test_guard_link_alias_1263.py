@@ -261,3 +261,12 @@ def test_positional_symlinks_false_copytree_follows_the_link():
 def test_relative_folder_source_matches_an_absolute_link_below_it():
     got = links("import os, shutil; os.symlink('/p/src', '/p/s/l'); shutil.move('s', 't')")
     assert ("/p/src", "t/l", True) in got
+
+
+def test_pax_archive_given_as_its_own_unknown_word_is_unknown():
+    assert guard_tools.targets(["pax", "-w", "-f", "$o", "src"]) == ["?"]
+
+
+def test_copytree_keyword_in_third_place_is_not_positional_symlinks():
+    got = links("import os, shutil; os.makedirs('s/d'); os.symlink('/p/src', 's/d/l'); shutil.copytree('s/d', 's/e', dirs_exist_ok=True)")
+    assert got == [("/p/src", "s/d/l", True)]
