@@ -1598,7 +1598,7 @@ def has_xcode_project(root):  # an .xcodeproj or .xcworkspace in root or one or 
 
 
 def wrapped_build_warning(command, tree, root, language):  # the warning line for a wrapped xcodebuild the tree path cannot reach, else None | O(len + files)
-    if language != "swift" or not has_xcode_project(root) or "SUPERLITE_DERIVED_DATA_PATH" in command or suite_stamp.maxapp_platforms(command) is not None:  # a maxapp command builds in the pool, with no -derivedDataPath (#627)  # O(entries)
+    if language != "swift" or not has_xcode_project(root) or "SUPERLITE_DERIVED_DATA_PATH" in command or suite_stamp.maxapp_test(command):  # a maxapp test command builds in the pool, with no -derivedDataPath, whatever options follow (#627, #1281)  # O(entries)
         return None  # O(1)
     try:  # O(1)
         words = shlex.split(command)  # O(len)
