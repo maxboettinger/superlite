@@ -50,5 +50,10 @@ def test_no_json():
     assert bc.proposal_error("") is None
 
 
+def test_unfenced_text_counts_only_from_a_brace():
+    assert bc.proposal_error('BLOCKED: I found no issues to put in "batches".') is None
+    assert bc.proposal_error('\n  {"batches": [').startswith("Expecting value: line 2")
+
+
 def test_recursion_gives_none():
     assert bc.proposal_error("```json\n" + "[" * 100000 + ' "batches": None\n```') is None

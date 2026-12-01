@@ -577,19 +577,21 @@ def proposal_from(text: str) -> dict | None:
 
 def proposal_error(text: str) -> str | None:
     """The JSON error (message, line, column) of the last broken block that names "batches"; None when a valid proposal exists or no broken block does (#1316)."""
-    err = None
-    for m in reversed(FENCE_RE.findall(text or "") or [text or ""]):  # O(blocks * len)
-        try:
-            o = json.loads(m)
-        except RecursionError:
-            continue
-        except ValueError as e:
+    text = text or ""  # O(1)
+    bare = [text] if text.lstrip().startswith("{") else []  # O(len) with no fence, only text starting with { is a block
+    err = None  # O(1)
+    for m in reversed(FENCE_RE.findall(text) or bare):  # O(blocks * len)
+        try:  # O(1)
+            o = json.loads(m)  # O(len)
+        except RecursionError:  # O(1)
+            continue  # O(1)
+        except ValueError as e:  # O(1)
             if err is None and '"batches"' in m:  # O(len)
                 err = str(e)  # O(1)
-            continue
+            continue  # O(1)
         if isinstance(o, dict) and "batches" in o:  # O(1)
-            return None
-    return err
+            return None  # O(1)
+    return err  # O(1)
 
 
 def _ref(i):
