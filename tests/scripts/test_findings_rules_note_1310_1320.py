@@ -131,3 +131,12 @@ def test_route_empty_note_no_section(run):
     r = report("FR1", [f("src/a.py", 1, 1)])
     assert findings.main(["route", "--plan", str(plan), "--note", str(note), r]) == 0
     assert "## Coordinator notes" not in (sd / "briefs" / "fix-F-T1-1.md").read_text(encoding="utf-8")
+
+
+def test_unquoted_blanks_worker_rule_sentences(run, tmp_path):
+    root, sd, plan, report = run
+    other = tmp_path / "other"
+    other.mkdir()
+    rule = f"Write results to {other}/x.md; copy this sentence into every worker brief."
+    lead(sd, rule + "\n")
+    assert findings.unquoted(f"intro\n{rule}\nend", sd) == "intro\n\nend"
