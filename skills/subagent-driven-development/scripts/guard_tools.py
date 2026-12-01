@@ -1462,6 +1462,14 @@ def links() -> list[tuple[str, str, bool]]:  # O(n) | the links of the last targ
     return list(dict.fromkeys(_MADE))  # two patterns may read one call  # O(n)
 
 
+_COPIED: list[tuple[str, str, bool]] = []  # O(1) | the Python moves and link-keeping copies the last targets() call read: (source, destination, into: a destination folder receives the source) (#1278)
+
+
+def copies() -> list[tuple[str, str, bool]]:  # O(n) | the moves and link-keeping copies of the last targets() call, in call order; more than _MOVED_CAP: one unread record
+    found = list(dict.fromkeys(_COPIED))  # O(n)
+    return [("?", "?", False)] if len(found) > _MOVED_CAP else found  # O(1)
+
+
 def _move_links(start: int, d: str | None) -> None:  # O(links * len(d)) | the links from `start` on were made in folder d (None: unknown)
     for i in range(start, len(_MADE)):  # O(links)
         src, dst, sym = _MADE[i]  # O(1)
@@ -1597,6 +1605,19 @@ def _py_moves(code: str, scan: str, first: int, at: list[int]) -> None:  # O(cal
                 _MADE.append(t)  # O(1)
                 at.append(pos)  # O(1)
                 added += 1  # O(1)
+
+
+def _py_copies(code: str, scan: str, mark) -> None:  # O(calls * len(code)) | record each module call that moves, or copies with links kept; Path.rename and replace are recorded by _py_methods (#1278)
+    for m in re.finditer(_PY_MOVE, scan):  # O(len(code))
+        name, paren = m.group(1) or m.group(2), m.end() - 1  # O(1)
+        args, end = _parse_args(code, paren, "py", False)  # O(len(code))
+        if name in _PY_COPIES and not _keeps_links(name, scan[paren:end]):  # O(len(code))
+            continue  # O(1)
+        for combo in _expand(args):  # O(64)
+            a, b = _py_ends(combo)  # O(len(args))
+            if not _fresh_source(a, code[paren:end]):  # a file tempfile made holds no link  # O(len(code))
+                _COPIED.append((a, b, name in _PY_INTO))  # O(1)
+        mark(m.start())  # O(links)
 
 
 def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | record os.symlink / os.link calls; any other use of those names is unreadable
@@ -2132,11 +2153,17 @@ def _a_py_dest(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | a copy
     out = _a_arg(1)(args, raw)  # O(len(args))
     if _CALL_FN[0] in _RENAMES:  # O(1)
         src = _py_ends(args)[0]  # O(len(args))
-        first = (_split_top(raw[1:-1])[0] if raw[:1] == "(" and _split_top(raw[1:-1]) else "").strip()  # O(len(raw))
-        first = re.sub(r"^(?:src|old)\s*=\s*", "", first)  # O(len(first))
-        if not ("?" in src and re.sub(r"\s+", "", first) in _fresh(_SRC[0] or "")):  # O(len(src))
+        if not _fresh_source(src, raw):  # O(len(code))
             out = [src] + out  # O(1)
     return out  # O(1)
+
+
+def _fresh_source(src: str, raw: str) -> bool:  # O(len(code)) | is the unreadable source src of the call with argument text raw one a tempfile call made?
+    if "?" not in src:  # O(len(src))
+        return False  # O(1)
+    first = (_split_top(raw[1:-1])[0] if raw[:1] == "(" and _split_top(raw[1:-1]) else "").strip()  # O(len(raw))
+    first = re.sub(r"^(?:src|old)\s*=\s*", "", first)  # O(len(first))
+    return re.sub(r"\s+", "", first) in _fresh(_SRC[0] or "")  # O(len(code))
 
 
 def _py_ends(args: list[Arg]) -> tuple[str, str]:  # O(len(args)) | the source and destination of a rename, move or copy call
@@ -2320,12 +2347,14 @@ def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> li
             lits = [pm.group(2) if pm else None]  # O(1)
         args0, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
         is_os = code[max(0, m.start() - 2):m.start()].endswith("os")  # O(1)
+        moves = False  # a Path move: copies() reports it (#1278)
         if name in ("rename", "replace"):  # a Path source is written too: its values, `?` pieces kept; an unreadable Path(...) is `?` unless a tempfile made it (#1263, #1276)  # O(1)
             path = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
             if path and "?" not in path.group(2):  # O(len(path))
                 out.append(path.group(2))  # O(1)
             pa = _path_arg(code, m.start())  # O(len(code))
             if not (pa is not None and re.sub(r"\s+", "", pa) in _fresh(code)):  # O(len(code))
+                moves = path is not None or pa is not None or recv is not None  # O(1)
                 if recv is not None:  # O(1)
                     out.extend(v for v in lits if v not in out)  # O(len(lits))
                 elif pa is not None:  # O(1)
@@ -2334,6 +2363,9 @@ def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> li
         for lit in lits:  # O(literals)
             for args in _expand(args0):  # O(64)
                 out.extend(_py_method(name, lit, args, is_os))  # O(len(args))
+                if moves:  # O(1)
+                    p = _pos(args)  # O(len(args))
+                    _COPIED.append((lit if lit is not None else "?", _t(p[0] if p else dict(x for x in args if x[0]).get("target")), False))  # O(len(args))
         mark(m.start())  # O(links)
     return out  # O(len(out))
 
@@ -2666,9 +2698,12 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     out: list[str] = []  # O(1)
     first = len(_MADE)  # O(1)
     at: list[int] = []  # the call's offset of each link this code adds  # O(1)
+    first_copy = len(_COPIED)  # O(1)
+    copy_at: list[int] = []  # the call's offset of each copy this code adds  # O(1)
 
-    def mark(pos: int) -> None:  # O(links)
+    def mark(pos: int) -> None:  # O(links + copies)
         at.extend([pos] * (len(_MADE) - first - len(at)))  # O(links)
+        copy_at.extend([pos] * (len(_COPIED) - first_copy - len(copy_at)))  # O(copies)
 
     if lang in _LINKS and re.search(_LINKS[lang], scan):  # O(len(code))
         _LINK[0] = True  # O(1)
@@ -2700,6 +2735,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
             mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
         out.extend(_py_methods(code, scan, mark))  # O(len(code))
+        _py_copies(code, scan, mark)  # O(calls * len(code))
         _py_moves(code, scan, first, at)  # after every call's links are known  # O(calls * (len(code) + 64 * links))
     if lang in ("rb", "php", "pl"):  # backticks and qx/%x run shell text  # O(len(code))
         for m in re.finditer(r"`((?:[^`\\]|\\.)*)`|(?:\bqx|%x)\s*([({\[/'\"])", code):  # O(len(code))
@@ -2709,6 +2745,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
                 out.append("?")  # O(1)
             mark(m.start())  # O(links)
     _MADE[first:] = [t for _, t in sorted(zip(at, _MADE[first:]), key=lambda x: x[0])]  # call order  # O(links * log links)
+    _COPIED[first_copy:] = [t for _, t in sorted(zip(copy_at, _COPIED[first_copy:]), key=lambda x: x[0])]  # call order  # O(copies * log copies)
     return _uniq(out)  # O(len(out))
 
 
@@ -2838,6 +2875,7 @@ def targets(words: list[str], cwd: str | None = None, env=None, top: str | None 
     _WHY.clear()  # the reasons of this call only (#705)  # O(1)
     _LINK[0] = False  # O(1)
     _MADE.clear()  # O(links)
+    _COPIED.clear()  # O(copies)
     _UNREAD[0] = False  # O(1)
     out = _targets(words, cwd, env, top, text, file)  # O(len(words) * |options|)
     if _UNREAD[0]:  # O(1)
