@@ -1289,10 +1289,13 @@ def _run_script(operand, lang, argv, c, st, ctx, depth):  # O(n) | verdict for a
         places = [(_clean(raw), False)]  # O(1)
         if ".." in raw.split("/") and "?" not in raw.split("/") and "\0" not in raw:  # O(p)
             if _after_alias(raw, ctx):  # a `..` after a link this call made: the kernel's place is unknown (#1277) | O(p)
-                return _unknown(ctx, operand)  # O(1)
-            kernel = _land(raw)  # O(p) syscalls
-            if kernel != _real(places[0][0]):  # O(p)
-                places.append((kernel, True))  # O(1)
+                u = _unknown(ctx, operand)  # O(1)
+                if u is not None:  # O(1)
+                    vs.append(u)  # O(1)
+            else:  # O(1)
+                kernel = _land(raw)  # O(p) syscalls
+                if kernel != _real(places[0][0]):  # O(p)
+                    places.append((kernel, True))  # O(1)
         for full, kern in places:  # O(1)
             if full in seen:  # O(1)
                 continue  # O(1)
