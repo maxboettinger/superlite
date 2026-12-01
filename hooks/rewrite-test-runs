@@ -325,7 +325,9 @@ re_null="(^|[^0-9])(>>?|$ph2>?)$sp*(/dev/null|[Nn][Uu][Ll])([^[:alnum:]_./]|\$)|
 # first flag, placeholder or quote (two words or a path, no glob characters) count as a known runner. In a linked
 # worktree without its own file, the main checkout's is used (as testcmd.py does): the worktree's `.git` file names
 # `<main>/.git/worktrees/<name>`.
-pp=(); tcj=""
+pp=(); pw=(); pk=(); pi=(); tcj=""
+re_pre="(^|[[:space:];&|(\"'])"
+re_inner="$re_pre$re_env$re_uv$re_core($sp|\$|[;&|)'\"])"
 test_cmd_file() {
   local g
   REPLY="$sd/test-cmd.json"
@@ -341,7 +343,7 @@ test_cmd_file() {
   return 0
 }
 load_project_runner() {
-  local w words key re f n p
+  local w words key re f n p raw rest wrap known tok
   test_cmd_file; f="$REPLY"
   [ -n "$f" ] || return 0
   read -r -d '' tcj < "$f"
@@ -354,7 +356,26 @@ load_project_runner() {
       case "$w" in -*|*"{"*|*=*|*'"'*|*"'"*|*'$'*|*'\'*|*'*'*|*'?'*|*'['*) break ;; esac
       p="${p:+$p }$w"; n=$((n+1))
     done
-    if [ "$n" -ge 2 ] || { [ "$n" = 1 ] && [[ $p == */* ]]; }; then pp+=("$p"); fi
+    if [ "$n" -ge 2 ] || { [ "$n" = 1 ] && [[ $p == */* ]]; }; then
+      # A wrapper (`maxapp remote`, `uv run`, ...: last word remote, exec or run) counts only for what it wraps: a known
+      # runner in the rest of the configured command, else the first plain word there (`./scripts/ci.sh`).
+      raw="${BASH_REMATCH[1]}"; rest="${raw#"$p"}"; wrap=0; known=0; tok=""
+      case "${p##* }" in remote|exec|run) wrap=1 ;; esac
+      if [ "$wrap" = 1 ]; then
+        if [[ " $rest " =~ $re_inner ]]; then known=1
+        else
+          read -r -a words <<< "$rest"
+          for w in "${words[@]}"; do
+            w="${w#[\"\']}"
+            case "$w" in -*|"") continue ;; esac
+            [[ $w =~ ^[0-9]+$ ]] && continue
+            tok="$w"; break
+          done
+          [ -n "$tok" ] || wrap=0
+        fi
+      fi
+      pp+=("$p"); pw+=("$wrap"); pk+=("$known"); pi+=("$tok")
+    fi
   done
 }
 # isolate_stack: 0 when test-cmd.json names a compiled stack whose runs need their own tree (an explicit
@@ -429,6 +450,26 @@ project_hit() {
   done
   return 1
 }
+# proj_hit TEXT MODE FULL: project_hit, but a wrapper runner counts only when FULL (the unblanked text) holds what it wraps.
+proj_hit() {
+  local i p t pat rem
+  for ((i=0; i<${#pp[@]}; i++)); do
+    p="${pp[$i]}"
+    if [ "$2" = seg ]; then
+      t="${1#"${1%%[![:space:]]*}"}"
+      [[ "$t " == "$p "* ]] || continue
+    else
+      pat=$'*[[:space:];&|(!]'"$p"$'[[:space:];&|)]*'
+      [[ " $1 " == $pat ]] || continue
+    fi
+    [ "${pw[$i]}" = 1 ] || return 0
+    rem="$3"
+    case "$rem" in *"$p"*) rem="${rem#*"$p"}" ;; esac
+    if [ "${pk[$i]}" = 1 ]; then [[ " $rem " =~ $re_inner ]] && return 0
+    else [[ " $rem " == *"${pi[$i]}"* ]] && return 0; fi
+  done
+  return 1
+}
 # hidden_hit SEG: 0 when a runner's own stdout is hidden. The unquoted text (an unterminated quote runs to the end) holding the
 # redirect counts when SEG starts with a known or project runner; a quoted piece (split on ; && || |) counts when it starts with a known runner.
 hidden_hit() {
@@ -442,7 +483,7 @@ hidden_hit() {
   bare="$bare$rest"
   if [[ $bare =~ $re_null ]]; then
     [[ $1 =~ $re_known ]] && return 0
-    [ "${#pp[@]}" -gt 0 ] && project_hit "$1" seg && return 0
+    proj_hit "$1" seg "$1" && return 0
   fi
   for qt in "${qs[@]}"; do
     pc="${qt//;/$'\n'}"; pc="${pc//&&/$'\n'}"; pc="${pc//||/$'\n'}"; pc="${pc//|/$'\n'}"
@@ -452,14 +493,26 @@ hidden_hit() {
   done
   return 1
 }
-# hidden_rest TEXT: a quote spans a separator, so the command passes unchanged; the segments after the cut still
-# get the hidden-output check (`remote-run exec 'a && npx vitest run >/dev/null'`).
+# hidden_rest TEXT ACC: a quote spans a separator, so the command passes unchanged; ACC is the cut first segment plus its
+# separator. Segments are rejoined until both quote counts are even again and judged as one command, so the bare part and the
+# quoted pieces count together (`maxapp remote 'bun install && bun test' >/dev/null`); the segments after it get the
+# per-segment hidden-output check (`remote-run exec 'a && npx vitest run >/dev/null'`).
 hidden_rest() {
-  local rest="$1" seg last=0
+  local rest="$1" acc="$2" seg sep="" last=0 qa qb
   while :; do
-    if [[ $rest =~ $re_seg ]]; then seg="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[3]}"
+    sep=""
+    if [[ $rest =~ $re_seg ]]; then seg="${BASH_REMATCH[1]}"; sep="${BASH_REMATCH[2]}"; rest="${BASH_REMATCH[3]}"
     else seg="$rest"; last=1; fi
     dir_step "$seg"
+    if [ -n "$acc" ]; then
+      acc="$acc$seg"
+      qa="${acc//[^\"]/}"; qb="${acc//[^\']/}"
+      if [ "$last" = 0 ] && { [ $(( ${#qa} % 2 )) = 1 ] || [ $(( ${#qb} % 2 )) = 1 ]; }; then acc="$acc$sep"; continue; fi
+      seg="$acc"; acc=""
+    else
+      qa="${seg//[^\"]/}"; qb="${seg//[^\']/}"
+      if [ "$last" = 0 ] && { [ $(( ${#qa} % 2 )) = 1 ] || [ $(( ${#qb} % 2 )) = 1 ]; }; then acc="$seg$sep"; continue; fi
+    fi
     if ! seg_out "$seg" && [[ $seg =~ $re_null ]]; then hidden_hit "$seg" && deny; fi
     [ "$last" = 1 ] && break
   done
@@ -678,7 +731,7 @@ if [ "$hid" = 1 ]; then
     done
     if [ "$any_out" = 0 ]; then
       [[ $unq =~ $re_in_loop ]] && deny
-      [ "${#pp[@]}" -gt 0 ] && project_hit "$unq" loop && deny
+      proj_hit "$unq" loop "$cmd" && deny
     fi
   fi
 fi
@@ -697,7 +750,7 @@ while :; do
     if [ "$hid" = 1 ] && [[ $seg =~ $re_null ]]; then   # a known runner with stdout sent to /dev/null
       hidden_hit "$seg" && deny
     fi
-    if [ $(( ${#q} % 2 )) = 1 ] || [ $(( ${#q2} % 2 )) = 1 ]; then [ "$hid" = 1 ] && hidden_rest "$rest"; exit 0; fi   # quote spans a separator
+    if [ $(( ${#q} % 2 )) = 1 ] || [ $(( ${#q2} % 2 )) = 1 ]; then [ "$hid" = 1 ] && hidden_rest "$rest" "$seg$sep"; exit 0; fi   # quote spans a separator
     if [[ $seg =~ $re_test ]] && ! [[ $seg =~ $re_co ]]; then
       mk=""; work="$seg"; is_py=0
       [[ $seg =~ $re_test ]]   # the re_co test above replaced BASH_REMATCH
