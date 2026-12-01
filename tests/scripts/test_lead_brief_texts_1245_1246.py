@@ -23,3 +23,8 @@ def test_finish_order_names_stamp_none():
 def test_backlog_brief_keeps_ship_bump_rule():
     src = Path(bb.__file__).read_text(encoding="utf-8")
     assert "Do not rebase, bump or ship" in src
+
+
+def test_sdd_freeze_names_stamp_none():
+    skill = (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
+    assert "run its `stamp:` line next (`stamp: none (...)`: no run), commit nothing after" in skill
