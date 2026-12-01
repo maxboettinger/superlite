@@ -475,6 +475,9 @@ def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_m
         text = ""
     prop = bc.proposal_from(text)
     if prop is None:
+        why = bc.proposal_error(text)  # O(len)
+        if why:  # O(1)
+            return None, [f"BLOCKED: proposal block is not valid JSON: {why}; repair it in {rp} and run sl backlog plan --proposal {rp}"]  # O(1)
         return None, ["BLOCKED: no proposal block in the triage report"]
     return prop, None
 
@@ -490,6 +493,9 @@ def _read_proposal(f: str):
     except (ValueError, RecursionError):
         o = bc.proposal_from(text)  # O(len)
     if not isinstance(o, dict):
+        why = bc.proposal_error(text)  # O(len)
+        if why:  # O(1)
+            return None, f"BLOCKED: proposal {f} is not valid JSON: {why}"  # O(1)
         return None, f"BLOCKED: proposal {f} holds no JSON object"
     return o, None
 
@@ -1214,7 +1220,7 @@ def cmd_status(a) -> int:
     import backlog_state as bs  # O(1)
     refresh_open(_root())  # O(b * network)
     d = bs.load(bs.path(_root()))  # O(size)
-    lines = bs.status_lines(d, all_=getattr(a, "all", False))  # O(b)
+    lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
     lines += owed_lines(d, bs)  # O(b)
     if any(b["state"] in ("planned", "running", "needs_decision") for b in d["batches"]) or disk_low(_root()):  # O(b) machine line while leads run or start, or the disk is low, before any next: line
         lines.append(machine_line(_root()))  # O(1)
