@@ -259,8 +259,14 @@ def waits_for(data: dict, b: dict) -> str:
     return f"{dep}: {why}" if why else dep  # O(1)
 
 
+def skip_pick(data: dict, n: "int | str") -> "dict | None":
+    """The batch a skip takes n out of: the first unshipped one holding it, else the shipped one (a re-pinned issue has both, #1298)."""
+    held = [b for b in data.get("batches", []) if n in b.get("issues", [])]  # O(batches * issues)
+    return next((b for b in held if b["state"] != "shipped"), held[0] if held else None)  # O(batches)
+
+
 def skip_issue(data: dict, n: "int | str") -> str:
-    hit = next((b for b in data.get("batches", []) if n in b.get("issues", [])), None)  # O(batches * issues)
+    hit = skip_pick(data, n)  # O(batches * issues)
     if hit is None:
         msg = f"skipped {ref(n)} (in no batch)"
     else:

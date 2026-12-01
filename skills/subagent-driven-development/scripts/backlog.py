@@ -1100,7 +1100,7 @@ def cmd_skip(a) -> int:
     seen = {}  # O(1)
 
     def fn(bs, d):
-        hit = next((b for b in d.get("batches", []) if a.issue in b.get("issues", [])), None)  # O(b * issues)
+        hit = bs.skip_pick(d, a.issue)  # O(b * issues)
         msg = bs.skip_issue(d, a.issue)  # O(b)
         if hit is not None and hit["state"] == "parked" and hit.get("lead") and not any(b["id"] == hit["id"] for b in d["batches"]):  # O(b)
             seen.update(bid=hit["id"], lead=hit["lead"], repo=d.get("repo", ""))  # O(1)

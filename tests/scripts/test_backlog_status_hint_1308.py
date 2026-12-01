@@ -2,12 +2,14 @@
 import json
 import os
 import sys
+import types
 
 import pytest
 from backlog_fixtures import APPROVED, batch as b
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+import backlog  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import fleet_io  # noqa: E402
 
@@ -124,3 +126,32 @@ def test_only_running_rows_get_the_hint(tmp_path, stops):
     d["batches"][0]["state"] = "needs_decision"
     assert row_next(bs.status_lines(d, sd=tmp_path)) == "sl backlog decide --print --batch B2"
     assert stops["calls"] == []
+
+
+def repinned(state, **kw):
+    """#5 shipped in B7 and, planned again as a pin (#1298), held by B8 too."""
+    return {**bs.default(), "repo": "o/r",
+            "batches": [b("B7", ["a.py"], "shipped", issues=[5]), b("B8", ["b.py"], state, **{"issues": [5, 6], **kw})]}
+
+
+def test_skip_takes_a_repinned_issue_out_of_the_unshipped_batch_1298():
+    d = repinned("planned")
+    shipped = dict(d["batches"][0])
+    assert bs.skip_issue(d, 5) == "skipped #5 (B8 keeps #6)"
+    assert d["batches"][0] == shipped
+    assert d["batches"][1]["issues"] == [6] and d["skipped"] == [5]
+
+
+def test_cmd_skip_stops_the_lead_of_an_emptied_parked_batch_behind_a_shipped_one_1298(tmp_path, monkeypatch, capsys):
+    stopped, released = [], []
+    monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
+    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: stopped.extend(ids)))
+    monkeypatch.setitem(sys.modules, "ship_lock", types.SimpleNamespace(lock_path=lambda repo: repo,
+                                                                        release=lambda p, bid: released.append((p, bid))))
+    (tmp_path / ".superlite").mkdir()
+    bs.update(bs.path(tmp_path), lambda d: d.update(repinned("parked", issues=[5], lead="W8")))
+    assert backlog.main(["skip", "5"]) == 0
+    assert "B8 lead W8 stopped" in capsys.readouterr().out.splitlines()
+    assert stopped == ["W8"] and released == [("o/r", "B8")]
+    assert [x["id"] for x in bs.load(bs.path(tmp_path))["batches"]] == ["B7"]
