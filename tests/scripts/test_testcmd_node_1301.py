@@ -89,6 +89,20 @@ def test_red_exit_with_green_block_is_one_failure():
     assert testcmd.parse_output(SPEC_GREEN, 1)["failed"] == 1
 
 
+VITEST_RED = lines(" FAIL  src/a.test.ts > adds", "      Tests  3 failed | 15 passed (18)")
+
+
+def test_vitest_total_is_not_replaced_by_a_node_block():
+    for text in (VITEST_RED + SPEC_GREEN, SPEC_GREEN + VITEST_RED):
+        r = testcmd.parse_output(text, 1)
+        assert triple(r) == (16, 3, 2) and r["names"] == ["src/a.test.ts > adds"]
+
+
+def test_red_node_block_adds_to_a_green_jest_total():
+    r = testcmd.parse_output(lines("Tests:       15 passed, 15 total") + SPEC_RED, 1)
+    assert (r["passed"], r["failed"]) == (16, 1) and r["names"] == ["breaks"]
+
+
 def test_block_needs_tests_pass_and_fail():
     r = testcmd.parse_output("# tests 3\nok 1 - a\n", 0)
     assert r["passed"] == 1  # the generic count: one `ok N` line

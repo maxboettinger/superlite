@@ -29,7 +29,8 @@ def saved(root):
 
 @pytest.mark.parametrize("command", [
     "uv run pytest -q", LONG, "pytest -k 'a or b'", "pytest", ".venv/bin/py.test -x --maxfail 2",
-    "uv run --with pytest pytest -q", "pytest --maxfail=2 -m 'not slow'",
+    "uv run --with pytest pytest -q", "pytest --maxfail=2 -m 'not slow'", "pytest -c pytest.ini",
+    "pytest --cov=src", "pytest --cov -q",
 ])
 def test_pytest_test_file_cases(command):
     assert testcmd.pytest_test_file(command) == command + " {files}"
@@ -40,6 +41,10 @@ def test_pytest_test_file_cases(command):
     "pytest {files}", "pytest {names}", "pytest {only_testing}", "pytest > log", "pytest; echo", "pytest &",
     "(pytest)", "pytest -q # all", "pytest -k", "pytest\necho done", "uv run pytest tests/pytest",
     "maxapp remote -- pytest", "pytest -k 'a", "",
+    # a shell's -c script: appended words become $0, $1 and never reach pytest
+    "sh -c pytest", "bash -lc .venv/bin/pytest", "bash -c 'cd sub/dir && .venv/bin/pytest'",
+    # a trailing option with an optional value would take the first path as that value
+    "pytest --cov", "uv run pytest -q --cov", "pytest --debug", "pytest --cache-show",
 ])
 def test_pytest_test_file_none(command):
     assert testcmd.pytest_test_file(command) is None
