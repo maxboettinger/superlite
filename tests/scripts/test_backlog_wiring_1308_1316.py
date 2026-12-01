@@ -1,9 +1,8 @@
 """backlog status passes the state dir; triage and proposal reads name a JSON error (#1308, #1316)."""
+import json
 import os
+import shlex
 import sys
-import types
-
-import pytest
 
 from test_backlog_cli import bk, cli, load, bl, bs, BATCH  # noqa: F401  bk is the CLI fixture
 
@@ -49,6 +48,43 @@ def test_triage_blocked_names_error(bk):
     assert prop is None and len(err) == 1
     assert err[0].startswith("BLOCKED: proposal block is not valid JSON: ") and PATH_FIX in err[0]
     assert err[0].endswith(f"repair it in {rp} and run sl backlog plan --proposal {rp}")
+
+
+def broken_worker(bk):
+    """The triage worker writes the broken block; the report path."""
+    rp = bk.sd / "fleet" / "reports" / "triage.md"
+
+    def wait(sd, ids, ms):
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text("Status: DONE\n" + BROKEN)
+        return [{"id": ids[0], "status": "DONE"}]
+    sys.modules["fleet_io"].wait = wait
+    return rp
+
+
+def test_added_plan_repair_command_works_with_the_named_flags(bk, capsys):
+    bk.batches = [{**BATCH, "issues": [1]}]
+    assert cli(capsys, "plan")[0] == 0
+    rp = broken_worker(bk)
+    rc, out = cli(capsys, "plan", "--issues", "#2", "--add")
+    lines = out.splitlines()
+    assert rc == 3 and lines[-2].endswith(f"run sl backlog plan --proposal {rp}")
+    assert lines[-1] == "keep this plan's flags on that command: --issues '#2' --add"
+    rp.write_text("Status: DONE\n```json\n" + json.dumps({"batches": [{**BATCH, "id": "B2", "issues": [2]}]}) + "\n```")
+    rc, out = cli(capsys, "plan", "--proposal", str(rp), *shlex.split(lines[-1].split(": ", 1)[1]))
+    assert rc == 0 and [b["issues"] for b in load(bk)["batches"]] == [[1], [2]]
+
+
+def test_reset_plan_repair_names_every_flag(bk, capsys):
+    broken_worker(bk)
+    rc, out = cli(capsys, "plan", "--reset", "--max-batches", "3", "--github")
+    assert rc == 3 and out.splitlines()[-1] == "keep this plan's flags on that command: --max-batches 3 --reset --github"
+
+
+def test_plain_plan_repair_adds_no_flag_line(bk, capsys):
+    rp = broken_worker(bk)
+    rc, out = cli(capsys, "plan")
+    assert rc == 3 and out.splitlines()[-1].endswith(f"run sl backlog plan --proposal {rp}")
 
 
 def test_triage_without_block_keeps_message(bk):
