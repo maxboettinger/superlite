@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn reviewer findings into fixer briefs: one brief per owning task, at the highest tier of its findings.
 
-    findings.py route --plan P [--also [Tn=]FILE ...] REPORT.json ...      (as `sl findings route --plan P ...`)
+    findings.py route --plan P [--also [Tn=]FILE ...] [--note FILE] REPORT.json ...      (as `sl findings route --plan P ...`)
 
 Reads the report JSON files `fleet wait` wrote (`<sd>/fleet/reports/<id>.json`), groups every finding by the plan task that
 owns its file, numbers them `F-<Tn>-<n>` (continuing after the ids already
@@ -17,8 +17,11 @@ is running, the finding joins the `task=coordinator` group (ids `F-C-<n>`): a br
 
 `--also FILE` adds a file the fix may edit beyond its findings (the call must write one task brief; `--also Tn=FILE` names the
 task's brief): the brief lists it and carries its `commit_task --claim` line. Every brief copies the standing note of
-`<sd>/briefs/lead.md`, carries the format rule, and in another superlite checkout names that worktree's `sl` for the tools it
-touches; a task brief says a hidden checkpoint leaves files modified in `git status`.
+`<sd>/briefs/lead.md`, then the "copy this sentence into every worker brief." sentences of `<sd>/briefs/lead-build.md`
+(else lead.md), carries the format rule, and in another superlite checkout names that worktree's `sl` for the tools it
+touches; a task brief says a hidden checkpoint leaves files modified in `git status`. `--note FILE` appends FILE's text as
+`## Coordinator notes` to every brief (an empty file adds nothing); a missing file, or one naming paths outside the project, the
+run folder and the plugin skills folder, exits 2 before any brief is written.
 
 A finding of an `FR...` report needs a `quote` (the line it rests on): `screen` checks it against the file (a moved quote
 corrects the line), drops one that is not there (`UNVERIFIED ...` on stderr), merges findings with one fingerprint at the
@@ -30,7 +33,7 @@ Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the pr
     findings.py rounds --plan P [--out FILE]          the ledger as markdown, one section per round
 
 No findings: `findings: none`; all dropped by the screen: `findings: none routed (u unverified, d dismissed)`. An unreadable report or plan prints `error: ...` to stderr and exits 2.
-Library: route, screen, standing_note, main. Stdlib only.
+Library: route, screen, standing_note, worker_rules, with_note, main. Stdlib only.
 """
 # Complexity notation:
 #   r = reports, k = findings overall, n = plan tasks, o = owned paths overall, f = files in <sd>/fixes and <sd>/briefs
@@ -227,6 +230,38 @@ def standing_note(sd: Path) -> list[str]:  # O(file)
                 out.append(nxt)  # O(1)
             return out  # O(1)
     return []  # O(1)
+
+
+RULE_PHRASE = "copy this sentence into every worker brief."  # the lead brief's mark of a sentence every worker gets (#1310) | O(1)
+NOTES_HEAD = "## Coordinator notes\n\nThese notes add to the fix brief above; fix only the findings it lists all the same."  # O(1)
+
+
+def worker_rules(sd: Path) -> list[str]:  # O(file)
+    """The sentences ending in RULE_PHRASE of `<sd>/briefs/lead-build.md`, else lead.md; standing-note lines and duplicates skipped."""
+    briefs = Path(sd) / "briefs"  # O(1)
+    path = briefs / "lead-build.md"  # O(1)
+    try:  # O(1)
+        rows = (path if path.is_file() else briefs / "lead.md").read_text(encoding="utf-8").splitlines()  # O(file)
+    except (OSError, UnicodeError):  # O(1)
+        return []  # O(1)
+    import backlog_brief as bb  # lazy, as standing_note above | O(1)
+    out, in_note = {}, False  # a dict keeps file order and drops duplicates | O(1)
+    for ln in rows:  # O(file) iterations
+        if ln == bb.NOTE_HEAD or (in_note and ln.startswith("    ")):  # O(len)
+            in_note = True  # O(1)
+            continue  # O(1)
+        in_note = False  # O(1)
+        end = ln.find(RULE_PHRASE)  # O(len)
+        while end >= 0:  # O(hits) iterations
+            cut = ln.rfind(". ", 0, end)  # O(len)
+            out[ln[cut + 2 if cut >= 0 else 0:end + len(RULE_PHRASE)].strip()] = None  # O(len)
+            end = ln.find(RULE_PHRASE, end + len(RULE_PHRASE))  # O(len)
+    return list(out)  # O(s)
+
+
+def with_note(text: str, note: str | None) -> str:  # TEXT with NOTE as `## Coordinator notes`; an empty note adds nothing | O(len)
+    body = (note or "").strip()  # O(len)
+    return f"{text}\n{NOTES_HEAD}\n\n{body}\n" if body else text  # O(len)
 
 
 QUOTE_SPAN = re.compile(r" quote: `.*`(?=(?: fp: \S+)?$)", re.M)  # a finding's quote span, up to its fp or the line end | O(1)
@@ -455,7 +490,7 @@ def _row(f: dict, rnd: int, state: str) -> dict:  # one ledger row | O(1)
 
 
 def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str] | None = None,  # O(r + k log k + n*o + f)
-          superlite_root: str | None = None, notes: list[str] | None = None) -> list[str]:
+          superlite_root: str | None = None, notes: list[str] | None = None, coord_note: str | None = None) -> list[str]:
     """Write one fixer brief per owning task; return the `fixer ...` lines in plan task order."""
     sd = Path(sd).resolve()  # O(d)
     root = Path(state.project(sd))  # the project root, as fleet.py takes it | O(d)
@@ -505,7 +540,8 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
             raise AlsoError(f"--also {v} needs one task brief; this call writes {len(briefed)} ({names}): pass --also Tn={v}")  # O(1)
         if ef not in extras.setdefault(tid, []):  # O(e)
             extras[tid].append(ef)  # O(1)
-    note = standing_note(sd)  # O(file)
+    standing, rules = standing_note(sd), worker_rules(sd)  # O(file)
+    note = [*standing, *([""] if standing and rules else []), *rules]  # the block every brief copies | O(note)
     try:  # a corrections error leaves the briefs without the section | O(1)
         corr = corrections.section(root)  # O(b)
     except Exception:  # O(1)
@@ -527,7 +563,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])  # O(k_t)
         text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr) if t  # O(k_t)
                 else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr))  # O(k_t)
-        brief.write_text(text, encoding="utf-8")  # O(k_t) I/O
+        brief.write_text(with_note(text, coord_note), encoding="utf-8")  # O(k_t) I/O
         files = ",".join(sorted({*found, *ex}))  # O(k_t log k_t)
         for f in items:  # O(k_t) iterations
             ledger.append(_row(f, rnd, "routed") | {"repeat": f.get("repeat", ""), "quote": f.get("quote", "")})  # O(1)
@@ -608,6 +644,7 @@ def main(argv=None) -> int:  # O(d + route)
     r = sub.add_parser("route", help="write one fixer brief per owning task and print the fixer lines")  # O(1)
     r.add_argument("--plan", required=True)  # O(1)
     r.add_argument("--also", action="append", default=[], metavar="[Tn=]FILE", help="an extra file the fix may edit (repeatable)")  # O(1)
+    r.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to every fix brief; inline text is not accepted")  # O(1)
     r.add_argument("--send", action="store_true", help="start one fixer worker per brief (fleet on only)")  # O(1)
     r.add_argument("reports", nargs="+", metavar="REPORT.json")  # O(1)
     d = sub.add_parser("dismiss", help="record a finding fingerprint as not a defect")  # O(1)
@@ -635,9 +672,22 @@ def main(argv=None) -> int:  # O(d + route)
     if a.send and not fs.is_on(state.resolve(a.plan)):  # O(w)
         print("error: --send needs the fleet on (sl fleet on --plan PLAN); without the fleet start each brief with the Agent tool", file=sys.stderr)  # O(1)
         return 2  # O(1)
+    note = None  # O(1)
+    if a.note is not None:  # before any brief | O(1)
+        if not Path(a.note).is_file():  # O(1)
+            print(f"error: note not found: {Path(a.note).resolve()}; --note takes the path of a notes file, not inline text: write the notes to a file (for example under .superlite/briefs/) and pass its path", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        note = Path(a.note).read_text(encoding="utf-8")  # O(file)
+        import fleet  # lazy: fleet imports this module | O(1)
+        import fleet_io  # lazy: it imports herdr_client | O(1)
+        sd = state.resolve(a.plan)  # O(d)
+        bad = fleet_io.brief_outside(note, state.project(sd), sd)  # O(file)
+        if bad:  # O(1)
+            print(fleet.outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)  # O(1)
+            return 2  # O(1)
     try:  # O(1)
         said = []  # O(1)
-        lines = route(state.resolve(a.plan), Path(a.plan), a.reports, sl_path, also=a.also, notes=said)  # O(route)
+        lines = route(state.resolve(a.plan), Path(a.plan), a.reports, sl_path, also=a.also, notes=said, coord_note=note)  # O(route)
     except ReportError as exc:  # O(1)
         print(f"error: cannot read report {exc}", file=sys.stderr)  # O(1)
         return 2  # O(1)
