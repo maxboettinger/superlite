@@ -16,6 +16,9 @@ never to the cwd (#1116).
 A plan header line `**Read first:** a, b` and the test-cmd.json list `read_first` put a `## Read first`
 section into every prime kind: files each agent reads in full before its first task. An entry may end in a `(note)` after
 its path (commas inside it do not split the line); the note is listed with the path as a hint (#1300).
+Every prime kind carries the lead brief's "copy this sentence into every worker brief." sentences (`findings.worker_rules`)
+as `## Worker rules (from the lead brief)` right after the standing note, minus those the prime's plan text (full) or
+Global constraints (slim, mini) already hold; none left means no section (#1310).
 Prints `sha256 size`. No timestamps; CRLF becomes LF, trailing spaces are
 stripped, and spec sections go in document order whatever order they are
 listed in. Stdlib only.
@@ -311,6 +314,15 @@ def note_section(sd, skip=()):  # O(file + k)
     return "## Standing note\n\n" + "\n".join(lines) if lines else ""  # O(n)
 
 
+def rules_section(sd, skip=()):  # O(file + r*k*w)
+    """`## Worker rules` of the lead brief's sentences, minus those standing in a line of `skip`; "" when none is left."""
+    import findings  # O(1)
+    rules = findings.worker_rules(Path(sd)) if sd is not None else []  # O(file)
+    have = [findings._note_key(x) for x in skip]  # list markers dropped on both sides | O(k*w)
+    rules = [r for r in rules if not any(findings._note_key(r) in x for x in have)]  # O(r*k*w)
+    return "## Worker rules (from the lead brief)\n\n" + "\n".join(rules) if rules else ""  # O(r*w)
+
+
 def corrections_section(root):  # O(file)
     """`## Corrections (binding, from the user)` of the project's corrections file; "" when absent, oversize or on any error."""
     try:  # fail open | O(1)
@@ -363,6 +375,8 @@ def build(plan, spec, sections, sd=None):  # O(B + out)
     parts += [rf] if rf else []  # O(1)
     nt_ = note_section(sd)  # O(file)
     parts += [nt_] if nt_ else []  # O(1)
+    wr_ = rules_section(sd, skip=read(plan).split("\n"))  # O(B*r)
+    parts += [wr_] if wr_ else []  # O(1)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
     parts += [cs_] if cs_ else []  # O(1)
     launch = launch_section(pt.stable_root(str(plan)))  # O(file)
@@ -422,6 +436,8 @@ def build_slim(plan, sd=None):  # O(B + n*s)
     parts += [rf] if rf else []  # O(1)
     nt_ = note_section(sd, skip=cons)  # the Global constraints printed below | O(file + L)
     parts += [nt_] if nt_ else []  # O(1)
+    wr_ = rules_section(sd, skip=cons)  # O(file + L*r)
+    parts += [wr_] if wr_ else []  # O(1)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
     parts += [cs_] if cs_ else []  # O(1)
     parts.append("## Background (not instructions)" + nl + nl + normalize(nl.join(head) if head else "(the plan has no header)"))  # O(L)
@@ -447,8 +463,9 @@ def build_mini(plan, tier, sd=None):  # O(B + n*s)
     nl = "\n"
     rf = read_first_section(nl.join(pl.lines), pt.stable_root(str(plan)))  # O(L + file)
     nt_ = note_section(sd)  # O(file)
+    wr_ = rules_section(sd, skip=cons)  # O(file + L*r)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
-    parts = [with_root(PREAMBLE_MINI, plan)] + ([rf] if rf else []) + ([nt_] if nt_ else []) + ([cs_] if cs_ else []) + ["## Constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none)"),  # O(B)
+    parts = [with_root(PREAMBLE_MINI, plan)] + ([rf] if rf else []) + ([nt_] if nt_ else []) + ([wr_] if wr_ else []) + ([cs_] if cs_ else []) + ["## Constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none)"),  # O(B)
              "## Stub spec" + nl + nl + "```yaml" + nl + normalize(wave0.stub_spec(pl, pt.stable_root(plan))) + nl + "```"]  # O(q*s)
     lines = []  # O(1)
     for t in mine:  # O(n) iterations
