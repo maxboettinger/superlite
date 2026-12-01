@@ -185,6 +185,11 @@ def skip(sd, label, why, minutes=10.0, now=None):  # O(k): a sign-in reason skip
               f"sign {name} in there once (claude, then /login)", file=sys.stderr)  # O(1)
 
 
+def skip_gone(sd, label, wids, now=None, minutes=10.0):  # O(k): skip a machine whose worker panes vanished before their reports (#1292); the notice line
+    skip(sd, label, "panes of " + " ".join(wids) + " vanished", minutes=minutes, now=now)  # O(k)
+    return f"placement: {label} skipped for {int(minutes)} min: panes of {' '.join(wids)} vanished before their reports"  # O(w)
+
+
 def _swift(project):  # O(entries)
     p = Path(project)  # O(1)
     try:  # O(1)
