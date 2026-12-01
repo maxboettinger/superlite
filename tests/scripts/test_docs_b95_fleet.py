@@ -24,8 +24,14 @@ def test_commands_section():
 def test_batch_leads_section():
     has(section("Batch leads (backlog mode)"), "--add", "overlap:", "--note FILE", "note:", "parked",
         "tell B --text T", "--approve-ship --source prompt", '"by"', "followups=N", "undone=M",
-        "--autocompact", "Files other open batches own")
+        "--autocompact", "Files other started batches hold", "Files later, unstarted batches list")
 
 
 def test_troubleshooting_trust_dialog():
     has(section("Troubleshooting"), "Yes, I trust this folder", "lead")
+
+
+def test_gone_spawn_closes_every_pane():
+    text = section("Commands")
+    assert "a lead's or remote worker's pane is closed too" in text
+    assert "pane stays open" not in text
