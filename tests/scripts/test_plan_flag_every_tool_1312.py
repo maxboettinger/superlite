@@ -4,7 +4,8 @@ The walk drives every tool and every subcommand the doc-contract parser capture 
 `<tool> [sub ...] --help --plan x` in one child Python, with ArgumentParser.parse_known_args
 recorded. A leaf rejects --plan when the last parser called received it and has no --plan
 option (a tool that strips it first, as autocommit.split_plan callers do, passes). --help
-makes every run exit before any work. A leaf that never reaches argparse is not walked.
+ends each parse before the tool acts; a tool that acts before parsing (backlog start) writes
+only into the child's temporary HOME and cwd. A leaf that never reaches argparse is not walked.
 """
 from __future__ import annotations
 
