@@ -113,7 +113,9 @@ def test_fallback_spawn_after_unsent_remote_brief_keeps_bounds(world, monkeypatc
     brief = world.sd / "b.md"; brief.write_text("do it\n")
     seen = []
     def fake_spawn(sd, plan, tier, proj, **k):
-        seen.append(k.get("bounds")); return {"id": "W%d" % len(seen)}
+        seen.append(k.get("bounds")); wid = "W%d" % len(seen)
+        fs.add_worker(sd, wid, "p%d" % len(seen), "claude1", "research", "sonnet")
+        return {"id": wid, "pane_id": "p%d" % len(seen)}
     def send(sd, wid, *a, **k):
         if wid == "W1":
             raise OSError("not taken")

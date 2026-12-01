@@ -5,6 +5,7 @@ import pytest
 from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
+import fleet_state  # noqa: E402
 import fleet_remote_worker as frw  # noqa: E402
 import fleet_roles  # noqa: E402
 
@@ -159,7 +160,9 @@ def test_retry_after_failed_remote_send_passes_web(world, monkeypatch):
 
     def spawn(*a, **k):
         seen.append(k)
-        return {"id": f"W{len(seen)}"}
+        wid = f"W{len(seen)}"
+        fleet_state.add_worker(world.sd, wid, "p%d" % len(seen), "claude1", "research", "sonnet")
+        return {"id": wid, "pane_id": "p%d" % len(seen)}
 
     def send(sd, wid, *a, **k):
         if wid == "W1":
