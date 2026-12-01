@@ -43,7 +43,7 @@ def test_issues_takes_github_numbers(bk, capsys, no_acli):
     assert d["outside"] == [] and d["titles"] == {"1": "One", "2": "Two"}
 
 
-DIRECT = re.compile(r"repos/\{owner\}/\{repo\}/issues/(\d+)")
+DIRECT = re.compile(r"repos/(?:\{owner\}/\{repo\}|o/r)/issues/(\d+)")
 GONE = "gh: Not Found (HTTP 404)"
 
 
@@ -79,7 +79,7 @@ def test_pinned_issue_missing_from_the_list_is_read_by_number_776(bk, capsys, mo
     rc, out = cli(capsys, "plan", "--issues", "4")
     assert rc == 0 and "B1 | #4 | planned" in out and "not found" not in out
     assert nums(bk) == [4] and "body 4" in brief(bk)
-    assert ["api", "repos/{owner}/{repo}/issues/4", "--jq", bl.ISSUE_JQ] in bk.gh
+    assert ["api", "repos/o/r/issues/4", "--jq", bl.ISSUE_JQ] in bk.gh
     assert load(bk)["titles"] == {"4": "Four"}
 
 
@@ -139,7 +139,7 @@ def test_add_reads_a_fresh_issue_by_number_776(bk, capsys, monkeypatch, no_acli)
 
 def test_pinned_issues_reads_only_missing_numbers_776(monkeypatch):
     reads = []
-    monkeypatch.setattr(bl, "read_issue", lambda n: reads.append(n) or (None, "closed"))
+    monkeypatch.setattr(bl, "read_issue", lambda n, repo="": reads.append(n) or (None, "closed"))
     gone = []
     assert bl.pinned_issues(ISSUES, [2, 9, 1], gone) == [ISSUES[1], ISSUES[0]]
     assert reads == [9] and gone == [(9, "closed")]
