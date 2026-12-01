@@ -118,6 +118,41 @@ def locked(sd):  # O(1) plus wait for the lock
                 return  # O(1)
 
 
+@contextlib.contextmanager  # O(1)
+def claim(sid):  # O(1) plus wait for the lock
+    """Hold the session's claim lock: one run at a time picks the session's folder and turns fleet on. Order: claim, then locked(sd).
+
+    Yields False when the lock cannot be taken (a read-only home): the caller then moves no fleet into a session folder."""
+    import state  # O(1)
+    p = state.home() / "sessions" / f"{sid}.fleet.lock"  # O(1)
+    lf = None  # O(1)
+    try:  # O(1)
+        p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+        lf = open(p, "a")  # O(1)
+        os.utime(p)  # O(1)
+        fcntl.flock(lf, fcntl.LOCK_EX)  # O(1) blocks until free
+        held = True  # O(1)
+    except OSError:  # O(1)
+        held = False  # O(1)
+    try:  # O(1)
+        yield held  # O(1)
+    finally:  # O(1)
+        if lf is not None:  # O(1)
+            lf.close()  # O(1) releases the lock
+
+
+class Gone(KeyError):  # O(1)
+    """A worker record that vanished from the fleet file."""
+
+    def __init__(self, wid, file):  # O(1)
+        super().__init__(wid)  # O(1)
+        self.wid = wid  # O(1)
+        self.file = Path(file)  # O(1)
+
+    def __str__(self):  # O(1)
+        return f"{self.wid} has no record in {self.file} any more"  # O(1)
+
+
 def save(sd, data):  # O(w), atomic
     p = path(sd)  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -204,8 +239,13 @@ def _blocked(src, sd):  # O(w)
     return any(w.get("role") == "lead" and w.get("state") != "stopped" for w in load(src)["workers"].values())  # O(w)
 
 
-def _adopt(sd, sid, check=None):  # O(w)
+def _adopt(sd, sid, check=None, claimed=False):  # O(w)
     """Move the plain fleet file of the run `sd` into a new session folder and link the run to it; the folder, or None on a failure (the run keeps its file)."""
+    with contextlib.nullcontext(True) if claimed else claim(sid) as held:  # O(1)
+        return _adopt_held(sd, sid, check) if held else None  # O(w)
+
+
+def _adopt_held(sd, sid, check):  # O(w)
     h = new_home(sid).resolve()  # O(n)
     with locked(sd):  # O(1)
         if check is not None and not check():  # O(w)
@@ -278,16 +318,17 @@ def _result(origin, target, held, lines):  # O(w)
 def set_on(sd, label, accounts):  # O(w)
     import state  # O(1)
     sid = state.session_id()  # O(1)
-    if sid is not None and not ((Path(sd) / "fleet.json").is_symlink() and path(sd).exists()):  # O(1)
-        _adopt(sd, sid)  # O(w) a run without a live linked fleet gets one in its session folder
-    with locked(sd):  # O(1)
-        data = load(sd)  # O(w)
-        data.update({"on": True, "label": label, "accounts": list(accounts)})  # O(a)
-        data.pop("owner_session", None)  # O(1)
-        data.pop("owner_pid", None)  # O(1)
-        data.pop("moved_to", None)  # O(1)
-        data.update(owner())  # O(1)
-        save(sd, data)  # O(w)
+    with claim(sid) if sid is not None else contextlib.nullcontext() as held:  # O(1)
+        if held and not((Path(sd) / "fleet.json").is_symlink() and path(sd).exists()):  # O(1)
+            _adopt(sd, sid, claimed=True)  # O(w) a run without a live linked fleet gets one in its session folder
+        with locked(sd):  # O(1)
+            data = load(sd)  # O(w)
+            data.update({"on": True, "label": label, "accounts": list(accounts)})  # O(a)
+            data.pop("owner_session", None)  # O(1)
+            data.pop("owner_pid", None)  # O(1)
+            data.pop("moved_to", None)  # O(1)
+            data.update(owner())  # O(1)
+            save(sd, data)  # O(w)
     remember(sd)  # O(1)
     prune((path(sd).parent,))  # O(f)
     return data  # O(1)
@@ -386,7 +427,7 @@ def set_state(sd, wid, state, task=None):  # O(w)
     with locked(sd):  # O(1)
         data = load(sd)  # O(w)
         if wid not in data["workers"]:  # O(1)
-            raise KeyError(wid)  # O(1)
+            raise Gone(wid, path(sd))  # O(1)
         w = data["workers"][wid]  # O(1)
         w["state"] = state  # O(1)
         w["task"] = task  # O(1)
