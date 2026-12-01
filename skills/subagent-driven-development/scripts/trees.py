@@ -25,7 +25,7 @@ SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .supe
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
 deletes each listed one (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `present_simulators` keeps the entries a device still matches.
-Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396);
+Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396; for a `File::test` selector only those named `<test>.*`);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
 Stdlib only.
 """
@@ -188,12 +188,13 @@ def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/_
     gone = []  # O(1)
     files = [x.partition("::")[0] for x in tests]  # a File::test selector records its file | O(tests)
     recorded = {Path(x).as_posix() for x in files}  # O(tests)
-    for t in files:  # O(tests) iterations
+    for sel, t in zip(tests, files):  # O(tests) iterations
         tp = Path(t)  # O(1)
+        prefix = sel.split("::")[-1].removesuffix("()") + "." if "::" in sel else ""  # a selector drops only its test's references, <testName>.<n or name>.<ext> | O(len)
         snaps = Path(tree) / tp.parent / "__Snapshots__"  # O(1)
         for f in sorted(snaps.rglob("*")) if snaps.is_dir() else []:  # O(files) iterations
             segs = f.relative_to(snaps).parts[:-1]  # folders between __Snapshots__ and the file | O(depth)
-            if tp.stem not in segs or not f.is_file():  # the stem must be a folder | O(depth)
+            if tp.stem not in segs or not f.name.startswith(prefix) or not f.is_file():  # the stem must be a folder | O(depth)
                 continue  # O(1)
             others = [(tp.parent / (s + tp.suffix)).as_posix() for s in segs if s != tp.stem]  # segments that may name another test file | O(depth)
             if any((Path(tree) / o).is_file() and o not in recorded for o in others):  # another test file's folder, not recorded | O(depth)

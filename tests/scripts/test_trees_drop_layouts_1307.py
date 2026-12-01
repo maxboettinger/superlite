@@ -1,6 +1,7 @@
 """trees.drop_references drops reference layouts with the test stem as a folder segment (#1307)."""
 from __future__ import annotations
 
+import subprocess
 import sys
 
 import pytest
@@ -59,15 +60,41 @@ def test_drops_when_both_recorded(tree):
 
 def test_selector_keeps_other_test_file_folder(tree):
     other = make(tree, SNAP + "ListTests/CardTests/d.png")
-    make(tree, SNAP + "CardTests/a.png")
-    assert trees.drop_references(tree, [CARD + "::testCard"], ["Tests/**/*"]) == [SNAP + "CardTests/a.png"]
+    make(tree, SNAP + "CardTests/testCard.1.png")
+    assert trees.drop_references(tree, [CARD + "::testCard"], ["Tests/**/*"]) == [SNAP + "CardTests/testCard.1.png"]
     assert other.exists()
 
 
 def test_drops_when_both_recorded_by_selector(tree):
-    make(tree, SNAP + "ListTests/CardTests/d.png")
+    make(tree, SNAP + "ListTests/CardTests/testList.1.png")
     got = trees.drop_references(tree, [CARD + "::testCard", LIST + "::Suite::testList"], ["Tests/**/*"])
-    assert got == [SNAP + "ListTests/CardTests/d.png"]
+    assert got == [SNAP + "ListTests/CardTests/testList.1.png"]
+
+
+def test_selector_record_keeps_sibling_references(tmp_path, monkeypatch):
+    for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+        monkeypatch.delenv(k, raising=False)
+    a, b = SNAP + "CardTests/testA.1.png", SNAP + "CardTests/testB.1.png"
+    longer, stale = SNAP + "CardTests/testAB.1.png", SNAP + "CardTests/testA.2.png"
+    for p in (CARD, a, b, longer, stale):
+        make(tmp_path, p)
+    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
+    (tmp_path / ".git" / "info").mkdir(exist_ok=True)
+    (tmp_path / ".git" / "info" / "exclude").write_text(".superlite/\n")
+    for args in (["add", "."], ["commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
+    run = trees.prepare(tmp_path, "T1", ["Tests/**/*"])
+
+    assert trees.drop_references(run, [CARD + "::testA()"], ["Tests/**/*"]) == [a, stale]
+    assert (run / b).exists() and (run / longer).exists()
+    (run / a).write_text("new")  # the selected test records its reference again
+    trees.sync_back(tmp_path, run, ["Tests/**/*"])
+
+    assert (tmp_path / a).read_text() == "new"
+    assert (tmp_path / b).read_text() == "png"
+    assert (tmp_path / longer).exists()
+    assert not (tmp_path / stale).exists()
 
 
 def test_keeps_unowned(tree):
