@@ -251,6 +251,7 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
               "state_dir": str(sd / "remote" / wid)}
     try:  # O(1)
         pane = fleet.open_pane(sd, wid, tree, env, record, machine=label)  # O(w + p)
+        fleet._inflight(sd, wid, pane, machine=label, project=project)  # a Gone from here on closes this pane and drops the tree (#1341) | O(1)
     except hc.HerdrError as e:  # O(1)
         _drop(label, project, sd, wid)  # O(1)
         fleet._blocked(sd, wid, account, f"startup: {e.message or e.code}")  # O(1)
@@ -277,12 +278,14 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
             fleet._store_session(sd, wid, name)  # O(w)
     except hc.HerdrError as e:  # O(1)
         fs.set_state(sd, wid, "blocked")  # O(w)
+        fleet._INFLIGHT.clear()  # O(1)
         with hc.on(label), _quiet():  # O(1)
             hc.close_pane(pane)  # O(1)
         _drop(label, project, sd, wid)  # O(1)
         fleet._blocked(sd, wid, account, f"startup: {e.code}: {e.message}")  # O(1)
     fs.set_state(sd, wid, "ready")  # O(w)
     fleet._launch_line(sd, wid, launch["agent"], launch["model"], account, pane)  # O(1)
+    fleet._INFLIGHT.clear()  # O(1)
     print(f"{wid} account={account} pane={pane} agent={launch['agent']} role={role} machine={label}")  # O(1)
     return {"id": wid, "account": account, "pane_id": pane, "agent": launch["agent"], "model": launch["model"], "role": role, "machine": label}  # O(1)
 
@@ -381,6 +384,7 @@ def _raise_signed_out(account):  # the one HerdrError of an account whose login 
 
 def _signed_out(sd, wid, label, account, pane, project):  # the pane closes, the tree goes, the spawn is BLOCKED | O(1)
     fs.set_state(sd, wid, "blocked")  # O(w)
+    fleet._INFLIGHT.clear()  # O(1)
     with _quiet():  # O(1)
         hc.close_pane(pane)  # O(1)
     _drop(label, project, sd, wid)  # O(1)
