@@ -6,7 +6,7 @@
                                         (--no-squash: one per checkpoint; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
     autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
-    autocommit.py clean      delete refs/superlite/* and the checkpoint state
+    autocommit.py clean      delete this run's checkpoint refs (those checkpoints.json records) and the state
 
 Default is OFF: commit_task then records a shadow checkpoint commit (never on HEAD, the
 branch or the user's index) under refs/superlite/<run>/<Tn> and the work stays uncommitted
@@ -15,6 +15,7 @@ commit on the current branch as before. Library: `held_files(root)` lists the ch
 .superlite/checkpoints.json. Stdlib only; commits use the user's git identity, trailers from the stored lines (`trailers`) plus `apply --trailer`.
 """
 import functools
+import hashlib
 import json
 import os
 import re
@@ -393,6 +394,14 @@ def checkpoint(tid, title, files, plan):
     return record(tid, title, files, plan)[0]
 
 
+def run_id(plan):  # O(1) plus one git call
+    """`<plan stem>-<YYYYMMDD>-<8 hex>`: the hex hashes this checkout's root and the plan path, so checkouts never share refs."""
+    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or os.getcwd()  # O(1)
+    key = f"{Path(top).resolve()}\0{plan_key(plan) or ''}"  # O(1)
+    stem = Path(plan).stem if plan else "run"  # O(1)
+    return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"  # O(1)
+
+
 def record(tid, title, files, plan):
     """Shadow-commit `files` on top of the previous checkpoint (HEAD for the first); return (sha, reused).
 
@@ -404,9 +413,8 @@ def record(tid, title, files, plan):
     the parent (moved away in an earlier checkpoint) has nothing left to stage."""
     st = load_state()
     if not st or plan_key(st.get("plan")) != plan_key(plan):
-        stem = Path(plan).stem if plan else "run"
         h = head_sha()
-        st = {"plan": plan_key(plan), "run": f"{stem}-{date.today():%Y%m%d}", "base": h, "head": h,
+        st = {"plan": plan_key(plan), "run": run_id(plan), "base": h, "head": h,
               "branch": git("symbolic-ref", "-q", "HEAD", check=False).stdout.strip(),
               "entries": []}
     parent = st["entries"][-1]["sha"] if st["entries"] else base_of(st)
@@ -686,9 +694,20 @@ def apply(squash=True, trailers=()):
     return 0
 
 
+def own_refs(st):  # O(r)
+    """[(ref, sha)] below refs/superlite/<run>/ whose sha one of the state's entries recorded; no run: []."""
+    run = (st or {}).get("run")  # O(1)
+    if not run:  # O(1)
+        return []  # O(1)
+    shas = {e.get("sha") for e in st.get("entries", [])}  # O(e)
+    out = git("for-each-ref", "--format=%(refname) %(objectname)", f"{REF_ROOT}/{run}/", check=False).stdout  # O(r)
+    pairs = [tuple(line.split()) for line in out.splitlines() if len(line.split()) == 2]  # O(r)
+    return [(r, sha) for r, sha in pairs if sha in shas]  # O(r)
+
+
 def clean():
-    for r in refs():
-        git("update-ref", "-d", r, check=False)
+    for r, sha in own_refs(load_state()):  # O(r)
+        git("update-ref", "-d", r, sha, check=False)  # O(1)
     Path(STATE).unlink(missing_ok=True)
     print("checkpoints removed")
 
