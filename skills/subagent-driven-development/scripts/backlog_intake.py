@@ -95,9 +95,9 @@ def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: l
         elif it.get("reopened"):  # O(1)
             kept.append(it)
         elif n in shipped and n in pin:  # O(pin)
-            b = shipped[n]
+            b = shipped[n]  # O(1)
             pr = f" (PR #{_clean(b['pr'])})" if b.get("pr") else ""  # O(1)
-            kept.append(it)
+            kept.append(it)  # O(1)
             lines.append(f"already shipped?: {r} in {_clean(b.get('id'))}{pr}: planned anyway (pinned); sl backlog skip {p} drops it")  # O(1)
         elif n in shipped:  # O(1)
             b = shipped[n]
