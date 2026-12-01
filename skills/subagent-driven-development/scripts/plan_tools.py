@@ -3526,6 +3526,34 @@ def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive dige
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
 
+def _sent_records(path: Path) -> dict:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
+    try:  # O(1)
+        data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    return data if isinstance(data, dict) else {}  # O(1)
+
+
+def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O(C+L + ids*block + S) | the block and interface of each task as sent (#1315); never raises
+    try:  # O(1)
+        plan = Plan.load(plan_path)  # O(C+L)
+        new = {t: {"block": block_hash(plan.by_id[t]), "interface": task_interface(plan.by_id[t])} for t in task_ids if t in plan.by_id}  # O(ids*block)
+        sl_dir = Path(sl_dir)  # O(1)
+        sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close; read, merge and replace as one step
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            tmp.write_text(json.dumps({**_sent_records(out), **new}, indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+    except (OSError, ValueError, PlanError) as e:  # a failed record never fails a send | O(1)
+        print(f"record_sent: {e}", file=sys.stderr)  # O(1)
+
+
 def log_refusal(sl_dir: Path, tool: str, target: str) -> None:  # O(len) | append the `rule-block` row the guards write; never raises
     try:  # O(1)
         sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -3671,6 +3699,12 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     old_if = old.get("interfaces") or {}  # O(1)
     old_blocks = old.get("blocks") or {}  # O(1)
     sent = dispatched_tasks(sl_dir)  # O(c)
+    records = _sent_records(sl_dir / "sent.json")  # O(S)
+    old_if, old_blocks = dict(old_if), dict(old_blocks)  # O(n) copies: `old` stays as read
+    for t in sent:  # a dispatched task is compared with the block as sent, not as last linted (#1315) | O(sent)
+        rec = records.get(t)  # O(1)
+        if isinstance(rec, dict) and "block" in rec and "interface" in rec:  # O(1)
+            old_blocks[t], old_if[t] = rec["block"], rec["interface"]  # O(1)
     frozen_ids = set(sent)  # the freeze keys on dispatch; a task only listed stable was never sent | O(c)
     frozen: list[str] = []  # O(1)
     for t in sorted(frozen_ids, key=nkey):  # O(n log n)
