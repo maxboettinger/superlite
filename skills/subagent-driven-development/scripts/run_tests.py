@@ -19,7 +19,7 @@ A red pytest id in the output is placed at its file with its message and line wh
 A red Swift (xcodebuild) run reports each failure at its file and line (`failure_sites`, #499); a counted `--fast` run limited to Swift files covers them, so a later green run closes those files' located failures and an uncounted run closes none.
 When a run prints no test count and exits 0, the stop names the runner's own "no tests" line (`; runner: <line>`).
 Every run keeps its full output (pytest with `-rP`, so a passing test's prints show) in `<summary stem>.output.log` beside the summary (newest 20 kept); the summary's `output` names it, a foreground run prints `run_tests: output <path>` and `--wait` prints `output: <path>` right before its summary line (#501). `--wait`'s stdout JSON leaves out `files` and the keys its stderr lines print (`WAIT_STDERR_KEYS`: output, warning, tree, lacks, drift, result_bundles, references (#1176)); the summary file its `summary` key names keeps them (#1085).
-`--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
+`--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). `-- ARGS` go to the test command (#1307), and a dropped reference in a folder the run wrote no file in is restored (`kept`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
 A no-result stop keeps its command, exit and output in `.superlite/no-result-*.log` (newest 20) and its incident carries them as `target`, `command`, `exit`, `log`.
 An isolated tree run writes `tree` (relative to the run root), `lacks` (changed files of the run root the tree lacks) and `drift` (files that changed while it ran) to the summary, and a run whose command or output names an `.xcresult` result bundle writes `result_bundles` (a tree run warns about one outside its tree, except a `maxapp` command); `--wait`, `fleet wait --tests` and one stderr line `run_tests: tested <tree; lacks; drift; bundle>` (`run_tests: result bundle <path>` without a tree) repeat them (#818).
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
@@ -142,6 +142,7 @@ STAMP = None  # the stamp a full run was answered from; write_summary records it
 WARNING = ""  # the platform warning of this full run; write_summary records it, main clears it | O(1)
 AFFECTED = None  # the --affected selection of this run (base, changed, selected, reasons, untested); write_summary records it, main clears it | O(1)
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
+REF_DROP = {"at": 0.0, "paths": []}  # the references a record run dropped from its tree and when; record_finish keeps the ones it never rewrote | O(1)
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
 ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
@@ -1869,7 +1870,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
             print(f"run_tests: --env needs K=V, got {item}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         a.cli_env[key] = val  # O(1)
-    if tail and (a.record or a.wait_path is not None):  # O(1)
+    if tail and ((a.record and not a.task) or a.wait_path is not None):  # O(1)
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
@@ -2360,6 +2361,12 @@ def built_platforms(root, command, dests):  # O(d + repo) the platforms a full r
     return plats  # O(1)
 
 
+def platform_warning_applies(spec, command, dests):  # O(len) whether the declared-platforms warning fits this full run: a Swift run, or a command that builds for Apple platforms (#1321)
+    if spec.get("language") == "swift" or dests:  # O(1)
+        return True  # O(1)
+    return bool(XCODEBUILD.search(command) or testcmd.SWIFT_TEST_WORD.search(command) or suite_stamp.maxapp_test(command) or testcmd.is_remote_command(command))  # O(len)
+
+
 def platform_warning(declared, built):  # O(d + b) the warning text for declared platforms a full run did not build, else ""
     missing = [p for p in declared if p not in built]  # O(d * b)
     if not missing:  # O(1)
@@ -2495,7 +2502,7 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
             marker.write_text("ok\n", encoding="utf-8")  # O(1)
         global WARNING  # O(1)
-        if label == "full":  # a full run names the declared platforms it did not build (#598) | O(entries)
+        if label == "full" and platform_warning_applies(spec, spec["command"], dests):  # a full run names the declared platforms it did not build (#598) | O(entries)
             declared = testcmd.declared_platforms(root)  # O(entries)
             built = built_platforms(root, spec["command"], dests)  # O(d)
             plat = platform_warning(declared, built)  # O(d)
@@ -3123,6 +3130,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     return usage_error(a, label, tree_gone)  # O(summary size)
                 if RECORDING:  # the old references of the --fast test files go, so a dropped test's reference goes too | O(p * files)
                     dropped = trees.drop_references(Path(tree), paths, info[a.task]["owns"]) if paths else []  # O(p * files)
+                    REF_DROP.update(at=time.time(), paths=dropped)  # O(1)
                     if dropped:  # O(1)
                         print(f"run_tests: record: dropped {len(dropped)} old reference file(s) in {a.task}'s tree", file=sys.stderr)  # O(1)
             home = tree or (in_place[1] if in_place else None)  # the tree the run builds in: an isolated one, or the mutation tree itself | O(1)
@@ -3228,6 +3236,7 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
     data = read_summary(Path(a.summary)) or {}  # O(summary size)
     real = [f for f in data.get("failures") or [] if not str(f).startswith("-::") and not str(f).partition("::")[2].startswith("build error:")]  # a failure of a test, not of the run (exit code, build error, also one located in a file) | O(k)
     counted = (data.get("passed", 0) + data.get("skipped", 0) + len(real)) > 0 and not data.get("error")  # a run that counted a test | O(k)
+    keep_unwritten(tree)  # O(dropped * files) + spawn
     refs = trees.sync_back(Path.cwd(), Path(tree), owns, counted)  # O(files)
     data["mode"], data["references"] = "record", refs  # O(1)
     done = record_green(refs)  # O(1)
@@ -3239,10 +3248,20 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
         print(line, file=sys.stderr)  # O(1)
     if done:  # O(1)
         again = f"--fast {shlex.join(a.fast)}" if a.fast else "--full"  # --fast takes at least one path | O(p)
-        print(f"next: {Path(__file__).resolve().with_name('sl')} run_tests {again} --task {a.task} to test against the new references", file=sys.stderr)  # O(p)
+        more = f" -- {shlex.join(a.passthrough)}" if a.passthrough else ""  # the pass-through the record run took | O(t)
+        print(f"next: {Path(__file__).resolve().with_name('sl')} run_tests {again} --task {a.task} to test against the new references{more}", file=sys.stderr)  # O(p)
     else:  # O(1)
         print(f"run_tests: {data['error']}", file=sys.stderr)  # O(1)
     return 0 if done else 1  # O(1)
+
+
+def keep_unwritten(tree):  # O(dropped * files) + spawn: restore the dropped references whose folder the run never wrote a file in; their paths
+    stamp, gone = REF_DROP["at"], REF_DROP["paths"]  # O(1)
+    keep = [p for p in gone if not any(f.is_file() and f.stat().st_mtime >= stamp for f in (Path(tree) / Path(p).parent).glob("*"))]  # O(dropped * files)
+    if keep:  # O(1)
+        trees.git(tree, "checkout", "--", *keep)  # O(dropped) + spawn
+        print(f"run_tests: record: kept {len(keep)} old reference file(s) in folders the run did not write", file=sys.stderr)  # O(1)
+    return keep  # O(1)
 
 
 def record_green(refs):  # a record run is green when it copied or removed a file, whatever its error (#1176) | O(1)
