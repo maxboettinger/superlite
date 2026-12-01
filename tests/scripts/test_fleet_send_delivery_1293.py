@@ -120,6 +120,15 @@ def test_delivery_stop_record_means_queued_and_read_failures_mean_unknown(world)
     assert io.delivery(world.sd, "W2", "sl-proj-w2", "hello", world.clock.t[0]) == "unknown"
 
 
+def test_delivery_busy_worker_with_a_stop_record_is_unknown_not_queued(world):
+    setup(world, state="working")
+    stop_record(world, world.clock.t[0] + 1)
+    assert io.delivery(world.sd, "W1", "sl-proj-w1", "hello", world.clock.t[0], True) == "unknown"
+    world.fh.agent_state = lambda name: "idle"
+    assert io.delivery(world.sd, "W1", "sl-proj-w1", "hello", world.clock.t[0], True) == "unknown"
+    assert io.delivery(world.sd, "W1", "sl-proj-w1", "hello", world.clock.t[0], False) == "queued"
+
+
 def test_delivery_reads_twice_with_a_pause(world, monkeypatch):
     setup(world)
     states, slept = ["idle", "working"], []

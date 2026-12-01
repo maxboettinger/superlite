@@ -788,7 +788,7 @@ def delivery(sd, wid, name, msg, sent, was_busy=False):  # whether a timed-out s
         if again:  # O(1)
             sleep(DELIVERY_MS / 1000)  # O(1)
         if latest_stop(sd, wid, sent) is not None:  # O(m + w)
-            return "queued"  # O(1)
+            return "unknown" if was_busy else "queued"  # a busy worker's stop record may end the earlier turn | O(1)
         try:  # O(1)
             now = hc.agent_state(name)  # O(1)
         except hc.HerdrError:  # O(1)
