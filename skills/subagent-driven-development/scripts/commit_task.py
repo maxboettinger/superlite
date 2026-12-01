@@ -8,7 +8,7 @@
 
 A checkpointed task's test tree (.superlite/trees/Tn) is dropped unless a run uses it (#614).
 Several ids commit in order in one process (one plan parse, one exclude check). Output:
-the SHA for one task; `Tn <sha>` per task for several (each followed by `Tn: probe files committed: F ... (a background probe_run wrote them; a false positive: sl probe_run --dismiss ID --plan P)` when its new checkpoint took generated `tests/regression/test_probe_*.py` or `_probe_adapter.py` files); `Tn: no change since its last checkpoint <sha>` for a task
+the SHA for one task; `Tn <sha>` per task for several (each followed by `Tn: probe files committed: F ... (a background probe_run wrote them; only if ruled no defect: sl probe_run --dismiss ID --plan P; a test for a fixed defect stays)` when its new checkpoint took generated `tests/regression/test_probe_*.py` or `_probe_adapter.py` files); `Tn: no change since its last checkpoint <sha>` for a task
 re-run with no change since its own checkpoint (no new commit, no probe or seam check). A task that is not checkpointed prints `Tn FAILED: <reason>`
 (one task or several) and the call exits non-zero. Each committed
 task's agent in the pool (`current: Tn`) gets `current` cleared, `busy: false`, and Tn in
@@ -1313,7 +1313,7 @@ def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for al
                 if tid in a.probe_files:  # O(1)
                     pf = a.probe_files[tid]  # O(1)
                     tests = [Path(f).stem for f in pf if Path(f).name != "_probe_adapter.py"]  # O(m)
-                    hint = f"; a false positive: sl probe_run --dismiss {tests[0]} --plan {plan_arg}" if tests else ""  # O(1)
+                    hint = f"; only if ruled no defect: sl probe_run --dismiss {tests[0]} --plan {plan_arg}; a test for a fixed defect stays" if tests else ""  # O(1) (#1323)
                     print(f"{tid}: probe files committed: {' '.join(pf)} (a background probe_run wrote them{hint})")  # O(m)
         else:  # a task that is not checkpointed always says so, one task or several (#179) | O(1)
             print(f"{tid} FAILED: {a.failed.get(tid, 'not checkpointed')}")  # O(1)

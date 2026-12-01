@@ -39,7 +39,9 @@ def test_probe_files_line(tmp_path):
     sha, line = r.stdout.splitlines()
     assert len(sha) == 40
     assert line == (f"T1: probe files committed: {ADAPTER} {DEEP} (a background probe_run wrote them; "
-                    "a false positive: sl probe_run --dismiss test_probe_deep_1 --plan plan.md)")
+                    "only if ruled no defect: sl probe_run --dismiss test_probe_deep_1 --plan plan.md; "
+                    "a test for a fixed defect stays)")
+    assert "false positive" not in r.stdout
 
 
 def test_no_line_without_probe_files(tmp_path):
@@ -70,3 +72,9 @@ def test_unchanged_recheckpoint_no_line(tmp_path):
     r = checkpoint(repo, "T1")
     assert r.returncode == 0
     assert "no change since" in r.stdout and "probe files" not in r.stdout
+
+
+def test_no_false_positive_wording_left():
+    src = (SCRIPTS / "commit_task.py").read_text(encoding="utf-8")
+    assert "a false positive: sl probe_run" not in src
+    assert "only if ruled no defect: sl probe_run --dismiss ID --plan P; a test for a fixed defect stays" in src
