@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -140,7 +141,7 @@ def test_interpreter_writers():
     assert py("os.unlink('a')") == ["a"]
     assert py("Path('a').unlink()") == ["a"]
     assert py("Path('a').rename('b')") == ["a", "b"]
-    assert py("shutil.move(a, 'b')") == ["b"]
+    assert py("shutil.move(a, 'b')") == ["?", "b"]
     assert py("shutil.move('a', b)") == ["a", "?"]
     assert py("print(open('f').read()); x = s.replace('a','b')") == []
     assert py("print(1)") == []
@@ -433,10 +434,10 @@ def test_str_replace_on_a_name_bound_to_strings_is_no_move():
     assert py("s = f'{a}/x'\nu = s.replace('a', 'b')") == []
     assert py("s = os.path.join('a', b)\nu = s.replace('a', 'b')") == []
     # a Path, a for-loop name or an unknown binding keeps the move reading
-    assert py("p = Path('/tmp/t')\np.replace('b')") == ["b"]
-    assert py("p = 'a' / Path('q')\np.replace('b')") == ["b"]
-    assert py("s = 'a'\ns = Path(s)\ns.replace('b')") == ["b"]
-    assert py("for p in ('a',): p.replace('b')") == ["b"]
+    assert py("p = Path('/tmp/t')\np.replace('b')") == ["/tmp/t", "b"]
+    assert py("p = 'a' / Path('q')\np.replace('b')") == ["a/q", "b"]
+    assert py("s = 'a'\ns = Path(s)\ns.replace('b')") == ["a", "b"]
+    assert py("for p in ('a',): p.replace('b')") == ["a", "b"]
 
 
 # --- #478: Python string literals and comments are data; helper parameters take their call literals ---------------
@@ -681,3 +682,58 @@ def test_read_only_command_words_stay_live_where_their_output_is_consumed():
               "echo git config alias.f x | sh; git f"):
         assert targets(f, text=t) != [], t
     assert targets(["git", "lfs", "env"], text='git lfs env | grep "git config filter"') == []
+
+
+@pytest.mark.parametrize("code, want", [
+    ("import os; src = input(); os.rename(src, 'out.txt')", {"?", "out.txt"}),
+    ("import shutil; shutil.move(a, 'b')", {"?", "b"}),
+    ("import os; os.replace(p, 'b')", {"?", "b"}),
+    ("import os, tempfile; fd, p = tempfile.mkstemp(); p = input(); os.replace(p, 'b')", {"?", "b"}),
+    ("from pathlib import Path; p = Path('src/a.py'); p.rename('/tmp/x')", {"src/a.py", "/tmp/x"}),
+    ("from pathlib import Path; p = Path('src/a.py'); p.replace('/tmp/x')", {"src/a.py", "/tmp/x"}),
+    ("from pathlib import Path; q = Path(input()); q.rename('/tmp/x')", {"?", "/tmp/x"}),
+])
+def test_rename_sources_1276(code, want):
+    assert set(targets(["python3", "-c", code])) == want
+
+
+@pytest.mark.parametrize("code", [
+    "import os, tempfile; fd, p = tempfile.mkstemp(dir='.superlite/scratch'); os.write(fd, b'x'); os.close(fd); os.replace(p, '.superlite/scratch/out.json')",
+    "import os, tempfile; p = tempfile.mkstemp()[1]; os.rename(p, '.superlite/scratch/o')",
+    "from tempfile import mkstemp; import os; fd, tmp = mkstemp(); os.replace(tmp, '.superlite/scratch/o')",
+    "import os, tempfile\nwith tempfile.NamedTemporaryFile('w', delete=False, dir='.superlite/scratch') as f:\n    f.write('x')\nos.replace(f.name, '.superlite/scratch/out.json')",
+    "import os, tempfile; f = tempfile.NamedTemporaryFile(delete=False); f.close(); os.replace(f.name, '.superlite/scratch/o')",
+    "import shutil, tempfile; fd, p = tempfile.mkstemp(); shutil.move(p, '.superlite/scratch/o')",
+    "import tempfile; from pathlib import Path; fd, p = tempfile.mkstemp(); Path(p).replace('.superlite/scratch/o')",
+])
+def test_tempfile_rename_source_is_left_out_1276(code):
+    assert "?" not in targets(["python3", "-c", code])
+
+
+@pytest.mark.parametrize("code", [
+    "def f(p): os.rename(p, 'o')\nfd, p = tempfile.mkstemp()\nf(sys.argv[1])",
+    "fd, p = tempfile.mkstemp(); g = lambda p: os.rename(p, 'o'); g(sys.argv[1])",
+    "fd, p = tempfile.mkstemp(); [p] = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); (p, q) = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); p, *q = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); p: str = sys.argv[1]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); from cfg import p; os.rename(p, 'o')",
+    "p = tempfile.mktemp() and sys.argv[1]; os.rename(p, 'o')",
+    "p = tempfile.mkstemp()[1] or sys.argv[1]; os.rename(p, 'o')",
+    "f = tempfile.NamedTemporaryFile(); f.name = sys.argv[1]; os.rename(f.name, 'o')",
+    "def mkstemp(): return ('', sys.argv[1])\nfd, p = mkstemp(); os.rename(p, 'o')",
+    "from cfg import mkstemp; fd, p = mkstemp(); os.rename(p, 'o')",
+    "from cfg import mktemp; p = mktemp(); os.rename(p, 'o')",
+    "from cfg import NamedTemporaryFile; f = NamedTemporaryFile(); os.rename(f.name, 'o')",
+    "from cfg import tempfile; fd, p = tempfile.mkstemp(); os.rename(p, 'o')",
+    "def tempfile(): pass\nfd, p = tempfile.mkstemp(); os.rename(p, 'o')",
+])
+def test_a_rebound_tempfile_name_is_not_exempt_1276(code):
+    assert set(targets(["python3", "-c", "import os, sys, tempfile\n" + code])) == {"?", "o"}
+
+
+def test_many_renames_are_judged_in_linear_time_1276():
+    code = "from pathlib import Path\n" + "".join(f"q{i} = Path(input())\nq{i}.rename('o')\nos.rename(v{i}, 'o')\n" for i in range(1500))
+    start = time.monotonic()
+    assert set(targets(["python3", "-c", code])) == {"?", "o"}
+    assert time.monotonic() - start < 8
