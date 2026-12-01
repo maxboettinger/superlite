@@ -2101,11 +2101,40 @@ def _a_perl_open(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | open
 _RENAMES = frozenset(("rename", "renames", "replace", "move"))  # O(1) | the calls whose source is written too
 
 
-def _a_py_dest(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | a copy or link writes its destination; a rename or move its literal source too (#1263)
+_TEMP_NAME = r"(?:tempfile\.)?"  # O(1)
+_BIND_END = r"\s*(?:[-+*/%|&^@<>]{1,2})?=(?!=)|\s*:="  # O(1)
+
+
+def _binds(code: str, name: str) -> int:  # O(len(code)) | how many statements of the code bind name (an assignment, a tuple target, a for, a with-as, a walrus)
+    n = re.escape(name)  # O(len(name))
+    ends = {m.end() for m in re.finditer(r"(?<![\w.])" + n + r"\b(?:\s*,\s*\w+)*(?:" + _BIND_END + ")", code)}  # O(len(code))
+    ends |= {m.end() for m in re.finditer(r"(?<![\w.])\w+(?:\s*,\s*\w+)*\s*,\s*" + n + r"\b(?:\s*,\s*\w+)*(?:" + _BIND_END + ")", code)}  # O(len(code))
+    ends |= {m.end() for m in re.finditer(r"\b(?:for|as)\s+[\w\s,()]*?\b" + n + r"\b", code)}  # O(len(code))
+    return len(ends)  # O(1)
+
+
+def _fresh(code: str) -> set[str]:  # O(len(code)) | the source texts of a rename that a tempfile call made: a name bound once by mkstemp or mktemp, and `F.name` of a NamedTemporaryFile bound once (#1276)
+    out: set[str] = set()  # O(1)
+    for m in re.finditer(r"(?<![\w.])\w+\s*,\s*(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"mkstemp\s*\(", code):  # fd, NAME = mkstemp(...)  # O(len(code))
+        out.add(m.group(1))  # O(1)
+    for m in re.finditer(r"(?<![\w.])(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"(mkstemp|mktemp)\s*\(", code):  # NAME = mkstemp(...)[1], NAME = mktemp(...)  # O(len(code))
+        if m.group(2) == "mktemp" or re.match(r"\s*\[\s*1\s*\]", code[_scan_close(code, m.end() - 1) + 1:]):  # O(len(code))
+            out.add(m.group(1))  # O(1)
+    files: set[str] = set()  # O(1)
+    for m in re.finditer(r"\bwith\b[^\n]*?" + _TEMP_NAME + r"NamedTemporaryFile\s*\([^\n]*?\)\s+as\s+(\w+)", code):  # O(len(code))
+        files.add(m.group(1))  # O(1)
+    for m in re.finditer(r"(?<![\w.])(\w+)\s*=(?!=)\s*" + _TEMP_NAME + r"NamedTemporaryFile\s*\(", code):  # O(len(code))
+        files.add(m.group(1))  # O(1)
+    return {x for x in out if _binds(code, x) == 1} | {x + ".name" for x in files if _binds(code, x) == 1}  # O(len(code))
+
+
+def _a_py_dest(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | a copy or link writes its destination; a rename or move its source too: literal, partial, or `?` unless a tempfile made it (#1263, #1276)
     out = _a_arg(1)(args, raw)  # O(len(args))
     if _CALL_FN[0] in _RENAMES:  # O(1)
         src = _py_ends(args)[0]  # O(len(args))
-        if "?" not in src:  # an unknown source is left out: atomic writes from mkstemp pass  # O(len(src))
+        first = (_split_top(raw[1:-1])[0] if raw[:1] == "(" and _split_top(raw[1:-1]) else "").strip()  # O(len(raw))
+        first = re.sub(r"^(?:src|old)\s*=\s*", "", first)  # O(len(first))
+        if not ("?" in src and re.sub(r"\s+", "", first) in _fresh(_SRC[0] or "")):  # O(len(src))
             out = [src] + out  # O(1)
     return out  # O(1)
 
@@ -2247,6 +2276,30 @@ def _str_name(code: str, pos: int) -> bool:  # O(len(code)) | is the receiver en
     return True  # O(1)
 
 
+_PATH_CALL = r"(?:pathlib\.)?(?:Path|PurePath|PosixPath|WindowsPath)\s*\("  # O(1)
+
+
+def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the receiver ending at pos is a Path(...) call, or a name bound once to one, the text of that call's arguments, else None (#1276)
+    j = pos  # O(1)
+    while j > 0 and code[j - 1] in " \t\r\n":  # O(len(code))
+        j -= 1  # O(1)
+    call = None  # O(1)
+    nm = re.search(r"(?<![\w.)\]])([A-Za-z_]\w*)$", code[:j])  # O(len(code))
+    if nm:  # O(1)
+        binds = [m for m in _ASSIGN.finditer(code) if m.group(1) == nm.group(1)]  # O(len(code))
+        if len(binds) == 1 and not binds[0].group(2) and _binds(code, nm.group(1)) == 1:  # O(len(code))
+            call = code[binds[0].end():_stmt_end(code, binds[0].end())].strip()  # O(len(code))
+    else:  # O(1)
+        for m in reversed(list(re.finditer(r"(?<![\w.])" + _PATH_CALL, code[:j]))):  # O(len(code))
+            if _scan_close(code, m.end() - 1) == j - 1:  # O(len(code))
+                call = code[m.start():j]  # O(1)
+                break  # O(1)
+    m = re.match(_PATH_CALL, call or "")  # O(1)
+    if not m or _scan_close(call, m.end() - 1) != len(call) - 1:  # O(len(call))
+        return None  # O(1)
+    return call[m.end():-1].strip()  # O(len(call))
+
+
 def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> list[str]:  # O(len(code))
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
@@ -2267,10 +2320,17 @@ def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> li
             lits = [pm.group(2) if pm else None]  # O(1)
         args0, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
         is_os = code[max(0, m.start() - 2):m.start()].endswith("os")  # O(1)
-        if name in ("rename", "replace"):  # a literal Path('a') source is written too (#1263)  # O(1)
+        if name in ("rename", "replace"):  # a Path source is written too: its values, `?` pieces kept; an unreadable Path(...) is `?` unless a tempfile made it (#1263, #1276)  # O(1)
             path = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
             if path and "?" not in path.group(2):  # O(len(path))
                 out.append(path.group(2))  # O(1)
+            pa = _path_arg(code, m.start())  # O(len(code))
+            if not (pa is not None and re.sub(r"\s+", "", pa) in _fresh(code)):  # O(len(code))
+                if recv is not None:  # O(1)
+                    out.extend(v for v in lits if v not in out)  # O(len(lits))
+                elif pa is not None:  # O(1)
+                    lits = ["?"]  # O(1)
+                    out.append("?")  # O(1)
         for lit in lits:  # O(literals)
             for args in _expand(args0):  # O(64)
                 out.extend(_py_method(name, lit, args, is_os))  # O(len(args))

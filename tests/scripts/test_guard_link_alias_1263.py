@@ -200,7 +200,6 @@ def test_unknown_move_source_after_a_code_link_is_unknown(P):
     pyc("import os; os.rename('{S}/x', '{S}/y')") + "; echo y > {S}/y/a.py",
     pyc("import os; os.symlink('{P}/src', '{S}/l'); os.rename('{S}/x', '{S}/y')") + "; echo y > {S}/y/a.py",
     pyc("import os, shutil; os.makedirs('{S}/d'); os.symlink('{P}/src', '{S}/d/l'); shutil.copytree('{S}/d', '{S}/e')") + "; echo y > {S}/e/l/a.py",
-    pyc("import shutil; shutil.move(x, '{S}/b')"),
 ])
 def test_plain_moves_and_copies_pass(P, cmd):
     assert run(cmd, P) is None
@@ -270,3 +269,8 @@ def test_pax_archive_given_as_its_own_unknown_word_is_unknown():
 def test_copytree_keyword_in_third_place_is_not_positional_symlinks():
     got = links("import os, shutil; os.makedirs('s/d'); os.symlink('/p/src', 's/d/l'); shutil.copytree('s/d', 's/e', dirs_exist_ok=True)")
     assert got == [("/p/src", "s/d/l", True)]
+
+
+def test_unknown_move_source_is_unknown(P):
+    v = run(pyc("import shutil; shutil.move(x, '{S}/b')"), P)
+    assert v is not None and v.rel == "?", v
