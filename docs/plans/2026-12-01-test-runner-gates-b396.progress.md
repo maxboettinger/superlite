@@ -1,0 +1,53 @@
+- start 4c07fbbdfaeb91f595f1b3bbb91caafc58bad9a2
+- unblocked: dispatched T1 T2 T3 at 13:49:28; waiting on fixes: T6
+- tests fast passed=4 failed=4 skipped=0 seconds=0.7
+- tests fast passed=4 failed=10 skipped=0 seconds=5.7
+- tests fast passed=17 failed=19 skipped=0 seconds=2.8
+- tests fast passed=66 failed=0 skipped=0 seconds=4.3
+- tests fast passed=27 failed=5 skipped=0 seconds=12.3
+- tests fast passed=31 failed=1 skipped=0 seconds=11.2
+- tests fast passed=64 failed=1 skipped=0 seconds=21.7
+- tests fast passed=65 failed=0 skipped=0 seconds=27.5
+- commit T1 c7f2ca12ae testcmd check key
+- commit T2 6e7aa03ec9 trees drop layouts
+- commit T3 dfb9bb0c6c run_tests record args, kept references, platform warning gate
+- tests fast passed=24 failed=0 skipped=0 seconds=8.7
+- tests fast passed=6 failed=40 skipped=0 seconds=0.9
+- tests fast passed=3 failed=9 skipped=0 seconds=2.5
+- tests fast passed=12 failed=0 skipped=0 seconds=5.0
+- tests fast passed=139 failed=2 skipped=0 seconds=4.7
+- tests fast passed=46 failed=0 skipped=0 seconds=1.1
+- tests fast passed=141 failed=0 skipped=0 seconds=9.0
+- tests fast passed=61 failed=0 skipped=0 seconds=30.9
+- tests fast passed=34 failed=0 skipped=0 seconds=8.8
+- commit T2 947d31429e trees drop layouts
+- commit T4 9bf382c5d5 testcmd node counts and pytest test_file
+- commit T5 03aae4719a run_tests runs check
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=30 failed=0 skipped=0 seconds=8.5
+- tests fast passed=94 failed=0 skipped=0 seconds=27.8
+- tests fast passed=153 failed=0 skipped=0 seconds=4.1
+- tests fast passed=173 failed=0 skipped=0 seconds=6.0
+- tests fast passed=230 failed=0 skipped=0 seconds=5.9
+- commit T6 719cedf9c3 docs rows
+- commit T4 fe05620859 testcmd node counts and pytest test_file
+- commit T3 141bd27053 run_tests record args, kept references, platform warning gate
+- tests full passed=16321 failed=0 skipped=12 seconds=353.7
+- tests fast passed=8 failed=2 skipped=0 seconds=5.1
+- tests fast passed=8 failed=2 skipped=0 seconds=4.4
+- tests fast passed=44 failed=0 skipped=0 seconds=13.0
+- commit T3 075974247a run_tests record args, kept references, platform warning gate
+- tests fast passed=20 failed=4 skipped=0 seconds=1.1
+- tests fast passed=39 failed=1 skipped=0 seconds=4.1
+- tests fast passed=40 failed=0 skipped=0 seconds=2.0
+- Ruling: T1 also commits docs/config.md - coordinator ruling: the fix needs this file (findings route --also)
+- commit T1 de73500ea0 testcmd check key
+- tests full passed=16329 failed=0 skipped=12 seconds=354.2
+- tests fast passed=10 failed=1 skipped=0 seconds=0.5
+- tests fast passed=23 failed=0 skipped=0 seconds=4.3
+- commit T2 407113e3a2 trees drop layouts
+- tests full passed=16330 failed=0 skipped=12 seconds=343.4
+- tests fast passed=1 failed=0 skipped=0 seconds=0.1
+- commit T6 0229ea87c2 docs rows
+- Ruling: [scope] #1299: SKILL.md not edited; run_tests --full runs check itself and a red check is a red suite line - keeps the batch off headless and evals layers - cost if wrong: one doc line later
