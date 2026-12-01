@@ -7,7 +7,8 @@
 replaced), copies each --copy file or folder (relative to the project) to the same place in it, and the project's
 `.superlite/test-cmd.json`. It copies no build output: a cloned .build or DerivedData rebuilds everything in a new
 path (#1205), so the tree's first run builds from scratch and run_tests prices its wait for that. `end` removes the
-tree, the worktrees nested in it and its build output, then prunes.
+tree, the worktrees nested in it and its build output, then prunes, and removes the folders Xcode kept for removed trees in the
+shared DerivedData home (`trees.sweep_derived_data`, #1326).
 The project is the git toplevel of the cwd; from inside a mutation tree, the project that tree belongs to.
 Exit 0 done (also `end` of a missing tree), 1 git failed or a tree was not removed, 2 refused (bad NAME, unknown
 commit, a copy that is missing, outside the project, the whole project or under `.superlite/`, no git checkout).
@@ -198,6 +199,14 @@ def _run_end(root, name):  # O(T) + spawns
         print(f"mutate: {rel} not removed: {why}", file=sys.stderr)  # O(1)
         return 1  # O(1)
     print(f"mutate: removed {rel}" if old else f"mutate: no tree {rel}")  # O(1)
+    if old:  # O(1) the folder Xcode keeps for the tree in the shared DerivedData home goes too (#1326)
+        try:  # O(1) best effort
+            import trees  # O(1) lazy
+            n, freed = trees.sweep_derived_data()  # O(folders + files)
+            if n:  # O(1)
+                print(f"mutate: removed {n} orphaned DerivedData folder(s), {freed / 1024 ** 3:.1f} GB")  # O(1)
+        except Exception:  # noqa: BLE001  # O(1)
+            pass  # O(1)
     return 0  # O(1)
 
 
