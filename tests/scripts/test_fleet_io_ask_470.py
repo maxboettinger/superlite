@@ -99,6 +99,8 @@ def test_screen_without_status_is_asked_once(world, tmp_path, capsys):
     io.wait(world.sd, ["W1"], 2 * io.SETTLE_MS)
     assert "W1 T3 ASKED" in capsys.readouterr().out and len(prompts(world)) == 2
     setw(world, "W2", state="busy", task="T4", sent=1)
+    with (world.sd / "metrics.jsonl").open("a") as f:  # W2 reported its old T4: the same label may go again (#1293)
+        f.write(json.dumps({"ev": "stop", "t": 2, "agent_id": "W2", "type": "x", "transcript": "", "last": ""}) + "\n")
     io.send(world.sd, world.plan, "W2", ["T4"], "/sl/sl", "/sl")
     world.fh.screen = "Status: DONE"; world.fh.states = [{"sl-proj-w2": "idle"}]
     out = io.wait(world.sd, ["W2"], 2 * io.SETTLE_MS)
@@ -140,6 +142,7 @@ def test_send_brief_full(world, tmp_path, capsys, monkeypatch):
     p = world.sd / "packet.md"; p.write_text("x\n"); P = str(world.plan)
     assert io.main(["send", "W2", "--brief", str(p), "--full", "--plan", P]) == 0
     assert prompts(world)[-1][2] == f"final-reviewer|{p.resolve()}|True"
+    (world.sd / "metrics.jsonl").write_text(json.dumps({"ev": "stop", "t": world.clock.t[0] + 1, "agent_id": "W2", "type": "x", "transcript": "", "last": ""}) + "\n")  # W2 reported: the same label may go again (#1293)
     assert io.main(["send", "W2", "--brief", str(p), "--plan", P]) == 0
     assert prompts(world)[-1][2].endswith("|False")
     n = len(prompts(world)); capsys.readouterr()

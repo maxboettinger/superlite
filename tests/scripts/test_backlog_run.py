@@ -160,7 +160,7 @@ def test_wait_reports_a_batch_its_lead_parked_once_and_stops_the_lead(bk, capsys
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 parked: release --park: tui red\n")
     assert ("stop", ["W1"]) in bk.calls and ("release", "B1") in bk.calls
     bk.states.clear()
-    assert run(capsys, "wait", "--timeout", "0") == (0, "no running batch\n")
+    assert run(capsys, "wait", "--timeout", "0") == (0, "no running batch\nB1 is parked: release --park: tui red; sl backlog start B1 resumes it\n")
 
 def test_start_never_spawns_a_second_lead_while_the_first_pane_lives(bk, capsys):
     running(bk); bs.update(bs.path(bk.root), lambda d: bs.batch(d, "B1").update({"state": "parked", "reason": "x"}))

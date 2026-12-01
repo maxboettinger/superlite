@@ -23,9 +23,9 @@ def busy_done(w, tmp_path, wid="W1", task="T3"):
 
 
 def test_parse_timeout_units():
-    for v, ms in [("540000", 540000), ("580", 580000), ("580s", 580000), ("9m", 540000), ("1500ms", 1500), ("0", 0), ("1000", 1000)]:
+    for v, ms in [("540000", 540000), ("580", 580000), ("580s", 580000), ("9m", 540000), ("1500ms", 1500), ("0", 0)]:
         assert io.parse_timeout(v) == ms
-    for v in ["abc", "-5", "5h", ""]:
+    for v in ["abc", "-5", "5h", "", "1000", "59999"]:
         with pytest.raises(ValueError):
             io.parse_timeout(v)
 

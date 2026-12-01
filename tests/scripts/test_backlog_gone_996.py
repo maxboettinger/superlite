@@ -55,7 +55,8 @@ def test_remote_worker_missing_on_its_machine_is_named(bk, capsys, monkeypatch):
     assert run(capsys, "wait", "--timeout", "0") == (0, "TIMEOUT\n")
     assert get(bk, "B1")["gone_seen"] == {"W2": 5000}
     later(monkeypatch)
-    assert run(capsys, "wait", "--timeout", "0") == (0, "B1 worker panes gone: W2; lead W1 told\n")
+    assert run(capsys, "wait", "--timeout", "0") == (0, "B1 worker panes gone: W2; lead W1 told\n"
+                                                        "placement: m1 skipped for 10 min: panes of W2 vanished before their reports\n")
 
 
 def test_unreachable_machine_never_names_its_worker(bk, capsys, monkeypatch):

@@ -130,7 +130,7 @@ def calls(monkeypatch):
 
 
 def test_main_repeat_plan(runs, calls):
-    assert io.main(["wait", "--any", "--timeout", "1000", "--plan", str(runs.a), "--plan", str(runs.b)]) == 0
+    assert io.main(["wait", "--any", "--timeout", "1000ms", "--plan", str(runs.a), "--plan", str(runs.b)]) == 0
     assert len(calls) == 1
     sds, ids, tmo, kw = calls[0]
     assert sds == [runs.a, runs.b] and ids is None and tmo == 1000 and kw["any_"] is True

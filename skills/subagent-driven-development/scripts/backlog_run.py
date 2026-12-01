@@ -72,7 +72,9 @@ CLEANUP_TIMEOUT = 600  # O(1)
 IDLE_MIN = 10  # O(1) minutes of silence before an idle lead is re-prompted (run config lead.idle_minutes overrides; 0 is off)
 IDLE = ("superlite: backlog wait saw no stop event, no command running and no session-file write from you for {minutes} min. "
         "Go on with the batch where you left off; never end a turn while your workers run, and end your turn only with a Status line "
-        "(Status: DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED), or write .superlite/question.json and end with Status: NEEDS_DECISION.")  # O(1)
+        "(Status: DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED), or write .superlite/question.json and end with Status: NEEDS_DECISION. "
+        "If every task is committed and your full suite is green, nothing is left to build: go on to the finish your brief names "
+        "(the final review, sl finish --plan .superlite, the full run its stamp: line names, then sl backlog ship {bid} lock, bump and merge).")  # O(1)
 SHELLS = ("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh")  # O(1)
 GONE_MS = 30000  # O(1)
 GONE = ("superlite: the Herdr panes of your fleet workers {ids} are gone (a crash?), so their tasks will never report. "
@@ -221,7 +223,19 @@ def _gone(p, sd, b: dict, states: dict) -> list:
         return []  # O(1)
     ids = " ".join(due)  # O(w)
     rc = fleet_io.main(["send", b["lead"], "--text", GONE.format(ids=ids, sl=HERE / "sl"), "--plan", str(sd)])  # O(w)
-    return [f"{bid} worker panes gone: {ids}; lead {b['lead']} " + ("not told (send failed)" if rc else "told")]  # O(1)
+    out = [f"{bid} worker panes gone: {ids}; lead {b['lead']} " + ("not told (send failed)" if rc else "told")]  # O(1)
+    by = {}  # O(1)
+    for wid in due:  # O(w)
+        m = cands[wid].get("machine")  # O(1)
+        if m:  # O(1)
+            by.setdefault(m, []).append(wid)  # O(1)
+    for m, wids in by.items():  # O(m)
+        try:  # O(1)
+            import fleet_placement  # O(1) lazy
+            out.append(fleet_placement.skip_gone(lsd, m, wids))  # O(k)
+        except Exception:  # O(1)
+            pass  # O(1)
+    return out  # O(1)
 
 
 def _lead_pid(sid: str, wt: Path):
@@ -302,7 +316,7 @@ def _idle(p, sd, data: dict, b: dict, states: dict) -> list:
         _park(p, sd, data.get("repo", ""), b, f"idle {m} min after an idle re-prompt (no child process, no session-file write, no stop event)", out)  # O(size)
         return out  # O(1)
     bs.update(p, lambda d: bs.batch(d, bid).update({"idle_reprompted": True, "idle_at": _now_ms()}))  # O(size)
-    if fleet_io.main(["send", b["lead"], "--text", IDLE.format(minutes=m), "--plan", str(sd)]):  # O(w)
+    if fleet_io.main(["send", b["lead"], "--text", IDLE.format(minutes=m, bid=bid), "--plan", str(sd)]):  # O(w)
         _park(p, sd, data.get("repo", ""), b, f"idle {m} min: re-prompt not delivered", out)  # O(size)
         return out  # O(1)
     return [f"{bid} idle {m} min: re-prompted"]  # O(1)
@@ -1129,8 +1143,25 @@ def retry_refusal(line: str) -> bool:  # a start refusal that a later start can 
     return any(x in line for x in ("waiting for disk:", "is still running", "no free slot", " waits for ", "shares files with running")) or line.endswith(", or --over-limit")  # O(len)
 
 
+def parked_lines(p, skip=()) -> list[str]:  # O(b + len): one line per parked batch with the way back (#1313)
+    out = []  # O(1)
+    for b in bs.load(p)["batches"]:  # O(b)
+        if b.get("state") != "parked" or b["id"] in skip:  # O(1)
+            continue  # O(1)
+        bid = b["id"]  # O(1)
+        r = _cut(_flat(b.get("reason") or "-"), bid)  # O(len)
+        out.append(f"{bid} is parked: {r}" + ("" if f"sl backlog start {bid}" in r else f"; sl backlog start {bid} resumes it"))  # O(len)
+    return out  # O(b)
+
+
+def _with_parked(p, ends, lines=()) -> list:  # O(b + lines): run end lines plus the parked batches no round line named
+    if not ends:  # O(1)
+        return ends  # O(1)
+    return ends + parked_lines(p, skip=tuple(m.group(1) for m in (re.match(r"(B\d+) parked:", x) for x in lines) if m))  # O(b + lines)
+
+
 def _no_running(root, sd, p, extra=()):  # O(w)
-    print("\n".join(["no running batch", *extra, *run_end(root, sd, p)]), flush=True)  # O(w)
+    print("\n".join(["no running batch", *parked_lines(p), *extra, *run_end(root, sd, p)]), flush=True)  # O(w)
     return 0  # O(1)
 
 
@@ -1143,7 +1174,7 @@ def cmd_wait(a) -> int:
         pass  # O(1)
     sd, p = root / ".superlite", bs.path(root)  # O(1)
     if not any(b["state"] == "running" or (b["state"] == "parked" and b.get("lead")) for b in bs.load(p)["batches"]):  # O(b)
-        print("\n".join(["no running batch", *run_end(root, sd, p)]))  # O(w)
+        print("\n".join(["no running batch", *parked_lines(p), *run_end(root, sd, p)]))  # O(w)
         return 0  # O(1)
     window = getattr(a, "window", 0) or 0  # O(1)
     deadline = time.monotonic() + a.timeout  # O(1)
@@ -1153,21 +1184,21 @@ def cmd_wait(a) -> int:
         if lines:  # O(1)
             mline = machine_park_line(lines)  # O(lines)
             if window <= 0 or any(urgent(x) for x in lines):  # O(lines)
-                print("\n".join(([mline] if mline else []) + lines + run_end(root, sd, p)))  # O(lines)
+                print("\n".join(([mline] if mline else []) + lines + _with_parked(p, run_end(root, sd, p), lines)))  # O(lines)
                 return 0  # O(1)
             print("\n".join(([mline] if mline else []) + lines), flush=True)  # O(lines)
             if first is None:  # O(1)
                 first = time.monotonic()  # O(1)
         if not any(b["state"] == "running" for b in bs.load(p)["batches"]):  # O(b)
             if first is not None:  # O(1)
-                ends = run_end(root, sd, p)  # O(w)
+                ends = _with_parked(p, run_end(root, sd, p))  # O(w)
                 if ends:  # O(1)
                     print("\n".join(ends))  # O(w)
                 return 0  # O(1)
-            print("\n".join(["no running batch", *run_end(root, sd, p)]))  # O(w)
+            print("\n".join(["no running batch", *parked_lines(p), *run_end(root, sd, p)]))  # O(w)
             return 0  # O(1)
         if first is not None and (time.monotonic() - first >= window or time.monotonic() >= deadline):  # O(1)
-            ends = run_end(root, sd, p)  # O(w)
+            ends = _with_parked(p, run_end(root, sd, p))  # O(w)
             if ends:  # O(1)
                 print("\n".join(ends))  # O(w)
             return 0  # O(1)
@@ -1228,7 +1259,7 @@ def cmd_run(a) -> int:
         lines = _round(root, sd, p, {})  # O(b * m)
         if lines:  # O(1)
             mline = machine_park_line(lines)  # O(lines)
-            end = run_end(root, sd, p) if any(urgent(x) for x in lines) else []  # O(w)
+            end = _with_parked(p, run_end(root, sd, p), lines) if any(urgent(x) for x in lines) else []  # O(w)
             print("\n".join(([mline] if mline else []) + lines + end), flush=True)  # O(lines)
             if end or any(urgent(x) for x in lines):  # O(lines)
                 return 0  # O(1)
