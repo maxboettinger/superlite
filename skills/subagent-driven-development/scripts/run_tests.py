@@ -142,6 +142,7 @@ STAMP = None  # the stamp a full run was answered from; write_summary records it
 WARNING = ""  # the platform warning of this full run; write_summary records it, main clears it | O(1)
 AFFECTED = None  # the --affected selection of this run (base, changed, selected, reasons, untested); write_summary records it, main clears it | O(1)
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
+CHECK = None  # the check command result of this full run ({"command", "exit", "seconds"}); write_summary records it, main clears it | O(1)
 REF_DROP = {"at": 0.0, "paths": []}  # the references a record run dropped from its tree and when; record_finish keeps the ones it never rewrote | O(1)
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
@@ -1115,6 +1116,8 @@ def write_summary(path, mode, counts, failures, seconds, error=None, files=None,
         data["warning"] = WARNING  # O(1)
     if DROPPED:  # the --fast paths the command could not take (#708) | O(1)
         data["paths_dropped"] = DROPPED  # O(1)
+    if CHECK:  # the project check run after the tests (#1299) | O(1)
+        data["check"] = CHECK  # O(1)
     if STAMP:  # the maxapp test stamp that answered this full run (#639) | O(1)
         data["stamp"] = STAMP  # O(1)
     if started is not None:  # the packet closes only incidents logged before this run started (#101) | O(1)
@@ -1635,6 +1638,39 @@ def warn_once(command, line):  # print the line unless the command was warned ab
         pass  # O(1)
 
 
+def check_due(a, spec, label):  # O(1) whether this run runs the project's check: a full run of the whole tree, no task, no plan cmd, no record, no mutation tree (#1299)
+    return bool(spec and spec.get("check") and label == "full" and not a.task and spec.get("source") != "plan" and not RECORDING and not getattr(a, "mutate", None))  # O(1)
+
+
+def run_check(a, spec, cwd, env, gate, counts, failures):  # O(o) + the run: run spec["check"]; a non-zero exit or a timeout adds one failure and 1 to failed; returns its output (#1299)
+    global CHECK  # O(1)
+    cmd = spec["check"]  # O(1)
+    t0 = time.monotonic()  # O(1)
+    try:  # O(1)
+        r = (gate.run if gate else run_captured)(cmd, limit=a.limit, shell=True, env=env, cwd=cwd)  # O(o) + the run
+        rc, out = r.returncode, (r.stdout or "") + (r.stderr or "")  # O(o)
+        why = f"exit {rc}"  # O(1)
+    except LimitHit as e:  # O(1)
+        rc, out, why = 124, e.text, f"timed out after {e.seconds:g}s"  # O(1)
+    seconds = round(time.monotonic() - t0, 1)  # O(1)
+    CHECK = {"command": cmd, "exit": rc, "seconds": seconds}  # O(1)
+    print(f"run_tests: check exit {rc} in {seconds}s: {cmd}", file=sys.stderr)  # O(1)
+    if rc:  # O(1)
+        last = next((ln.strip() for ln in reversed(strip_ansi(out).splitlines()) if ln.strip()), "no output")  # O(o)
+        counts["failed"] += 1  # O(1)
+        failures.append(("-", 0, f"check failed ({why}) from `{cmd}`: {last[:200]}"))  # O(1)
+    block = f"\n--- check: {cmd}\n{out}"  # O(o)
+    try:  # the check output follows the test output in the same log | O(o)
+        if OUTPUT and Path(OUTPUT).is_file():  # O(1)
+            with open(OUTPUT, "a", encoding="utf-8") as fh:  # O(o)
+                fh.write(block)  # O(o)
+        else:  # O(1)
+            save_output(a, cmd, rc, block.lstrip("\n"))  # O(o)
+    except OSError:  # O(1)
+        pass  # O(1)
+    return out  # O(1)
+
+
 def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `maxapp test` stamp covers (no run), else None
     global STAMP  # O(1)
     if label != "full" or spec.get("python"):  # O(1)
@@ -1649,7 +1685,15 @@ def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `
           f"{base['tests']} tests on {', '.join(base['platforms'])}){changed}; no run", file=sys.stderr)  # O(1)
     STAMP = {k: base[k] for k in ("commit", "tree", "platforms", "changed")}  # O(1)
     counts = {"passed": base["tests"], "failed": 0, "skipped": 0, "skipped_tests": []}  # O(1)
-    return finish_run(a, label, counts, [], {}, 0.0, 0)  # O(k + F + B)
+    failures = []  # O(1)
+    if check_due(a, spec, label):  # the stamp covers the tests only (#1299) | O(1)
+        root = Path.cwd().resolve()  # O(1)
+        try:  # O(m + f)
+            folder = run_folder(testcmd.config_source(root)[0], spec["command"], root)  # O(m + f)
+        except RunFolderError:  # O(1)
+            folder = ""  # O(1)
+        run_check(a, spec, str(root / folder) if folder else None, child_env({**(spec.get("env") or {}), **(getattr(a, "cli_env", None) or {})}), None, counts, failures)  # O(o) + the run
+    return finish_run(a, label, counts, failures, {}, 0.0, 0)  # O(k + F + B)
 
 
 def free_disk(a, keep):  # O(T) + drops: reap, then gate; a removal or a low level sweeps DerivedData and gates again. The refusal line, else None
@@ -1874,7 +1918,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
     RECORDING = False  # O(1)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
@@ -1883,6 +1927,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
     AFFECTED = None  # O(1)
     DROPPED = ""  # O(1)
     STAMP = None  # O(1)
+    CHECK = None  # O(1)
     WARNING = ""  # O(1)
     CURRENT_TASK = a.task or None  # O(1)
     a.limit = a.limit if a.limit > 0 else None  # <= 0 means no limit | O(1)
@@ -2685,6 +2730,8 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             hint = f"this worktree lacks {behind[0]} commit{'s' if behind[0] != 1 else ''} of {behind[1]}; run `git merge {behind[1]}` before trusting this red run"  # O(1)
             WARNING = f"{WARNING}; {hint}" if WARNING else hint  # O(1)
             print(f"run_tests: WARNING: {hint}", file=sys.stderr)  # O(1)
+    if check_due(a, spec, label):  # the tests reached a verdict: the project check runs too (#1299) | O(1)
+        run_check(a, spec, workdir, env, gate, counts, failures)  # O(o) + the run
     return finish_run(a, label, counts, failures, files, seconds, r.returncode, covered=covered if report is None else None)  # O(k + F)
 
 
@@ -3229,6 +3276,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             return 1 if r.returncode == 5 else 2  # O(1)
         counts, failures, files = parsed or parse_junit(xml_path)  # O(X + T*d)
         gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1) | O(o)
+        if check_due(a, spec, label):  # O(1)
+            run_check(a, spec, None, py_env, gate, counts, failures)  # O(o) + the run
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
 
 
