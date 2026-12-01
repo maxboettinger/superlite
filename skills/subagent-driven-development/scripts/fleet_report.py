@@ -117,6 +117,11 @@ def _red_tasks(text: str) -> dict:  # O(s)
     return out  # O(1)
 
 
+def _none(s: str) -> bool:  # O(len s)
+    """True for a none word with its trailing punctuation or markup (`None.`, `(none).`, `n/a.`, `**none.**`); a longer text is not one."""
+    return s.replace("**", "").replace("`", "").strip().rstrip(".;:!").strip().lower() in NONE_WORDS  # O(len s)
+
+
 def _file_entry(part: str) -> str:  # O(p)
     """A files entry: its first backticked span, else its first token without a trailing `:,;`."""
     part = part.strip()  # O(p)
@@ -165,7 +170,7 @@ def _labelled(text: str) -> dict:  # O(s)
     for _, value, items in files:  # O(s)
         for part in value.split(",") + items if value else items:  # O(s)
             entry = _file_entry(part)  # O(p)
-            if entry and entry.lower() not in NONE_WORDS and entry not in seen:  # O(1)
+            if entry and not _none(entry) and entry not in seen:  # O(1)
                 seen.add(entry)  # O(1)
                 out_files.append(entry)  # O(1)
     first = lambda block: block[1] or (block[2][0] if block[2] else "")  # O(1)
@@ -174,7 +179,7 @@ def _labelled(text: str) -> dict:  # O(s)
     for _, value, items in concerns:  # O(s)
         for part in ([value] if value else []) + items:  # O(s)
             part = part.replace("**", "").strip()  # O(p)
-            if part and part.lower() not in NONE_WORDS:  # O(1)
+            if part and not _none(part):  # O(1)
                 out_concerns.append(part)  # O(1)
     return {"files": out_files, "tests": "; ".join(out_tests), "summary": first(summaries[0]) if summaries else "", "concerns": out_concerns, "findings": findings}  # O(1)
 
@@ -205,7 +210,9 @@ def _from_json(text: str) -> dict | None:  # O(s)
             or not all(_finding_ok(f) for f in findings)):  # one bad finding breaks the block
         return None  # O(1)
     concerns = obj.get("concerns")  # O(1)
-    if not (isinstance(concerns, list) and concerns and all(isinstance(x, str) for x in concerns)):  # else the labelled lines | O(f)
+    if isinstance(concerns, list) and concerns and all(isinstance(x, str) for x in concerns):  # O(f)
+        concerns = [c for c in concerns if not _none(c)]  # a none word is no concern | O(f)
+    else:  # else the labelled lines | O(s)
         concerns = _labelled(text)["concerns"]  # O(s)
     return {"status": status, "files": files, "tests": tests, "red": red or _red_line(text), "reds": {**_red_tasks(text), **json_reds}, "findings": findings, "summary": summary, "concerns": concerns, "valid": True}  # O(1)
 
