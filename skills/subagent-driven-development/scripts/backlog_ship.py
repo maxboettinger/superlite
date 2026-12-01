@@ -579,7 +579,7 @@ def _merge(a, ctx):  # O(1)
         _set(root, bid, pr=n, merged=True, open_issues=left, **items)  # O(batches)
         if b.get("version"):  # O(1) patch tag at ship; a failed tag never changes the exit
             import release_tag  # O(1)
-            sha = _run(["gh", "pr", "view", str(n), "--json", "mergeCommit", "-q", ".mergeCommit.oid"], root)[1].strip()  # O(1)
+            sha = _run(["gh", "pr", "view", str(n), "-R", ctx["repo"], "--json", "mergeCommit", "-q", ".mergeCommit.oid"], root)[1].strip()  # O(1)
             if re.fullmatch(r"[0-9a-f]{7,40}", sha):  # O(1)
                 ctx.setdefault("pre", []).append(release_tag.tag(root, b["version"], sha))  # O(1)
             else:  # O(1)
