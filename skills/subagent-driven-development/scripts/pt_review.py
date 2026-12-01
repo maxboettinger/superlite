@@ -106,6 +106,7 @@ LIST_GLUE_RE = re.compile(r"[,;&]|\b(?:and|or)\b")  # what joins the spans of a 
 CASE_ITEM_RE = re.compile(r"([A-Za-z_]\w*)\s*(?:\(.*\))?\s*(?:=.*)?")  # one element of a `case` list: `a`, `b(Int)`, `c = 1` | O(1)
 DECL_PREFIX_RE = re.compile(r"(?:(?:public|private|internal|fileprivate|open|final|static|export|default|async|abstract|override|mutating|indirect|lazy|convenience|required"  # O(1)
                             r"|struct|class|enum|actor|protocol|typealias|extension|interface|trait|func|fn|def|fun|function|type|let|var|const|case|record|mod)\s+)+")  # leading modifiers and declaration keywords | O(1)
+NON_NAME_WORDS = frozenset({"throws", "rethrows", "readonly", "suspend"})  # keywords outside DECL_PREFIX_RE that never name a symbol after a keyword prefix (`async throws`, `public readonly`) (#1319) | O(1)
 FILE_SUFFIXES = {e.lstrip(".") for e in DECL_PATTERNS} | {"py", "md", "json", "yml", "yaml", "toml", "txt"}  # a name ending in one is a file name | O(1)
 STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')  # O(1)
 DOCS_NOTES: list[str] = []  # tasks with Produces but no code files in the last check_interfaces call | O(1)
@@ -469,6 +470,8 @@ def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...]
 def _span_names(s: str, quoted: bool, exts: tuple[str, ...] = ()) -> list[str]:  # O(m) total
     """The names one backticked span (quoted) or one unquoted item declares; see symbol_names."""
     s = s.strip()  # O(m)
+    if DECL_PREFIX_RE.fullmatch(s + " "):  # a span made only of modifiers and declaration keywords (`async let`, `static func`) declares nothing (#1319) | O(m)
+        return []  # O(1)
     kw = DECL_PREFIX_RE.match(s)  # O(m)
     rest = s[kw.end():] if kw else s  # O(m)
     if kw and kw.group(0).split()[-1] == "case":  # a case list declares every name in it, and must parse whole | O(m)
@@ -476,6 +479,8 @@ def _span_names(s: str, quoted: bool, exts: tuple[str, ...] = ()) -> list[str]: 
         return [c.group(1) for c in items] if items and all(items) else []  # O(m)
     m = NAME_RE.match(rest)  # O(m)
     if not m:  # O(1)
+        return []  # O(1)
+    if kw and m.group(0) in NON_NAME_WORDS and re.fullmatch(r"\s*(?:->.*)?", rest[m.end():]):  # an effect or modifier keyword ending the span or before a return arrow names nothing; `func suspend()` has a tail (#1319) | O(m)
         return []  # O(1)
     sig = SIG_END_RE.match(rest, m.end())  # O(1)
     if quoted:  # a bare backticked word is prose | O(1)
@@ -515,7 +520,8 @@ def symbol_names(item: str, exts: tuple[str, ...] = ()) -> list[str]:  # O(m) to
     gives every case. A bare name (`xcodebuild`, `NSHomeDirectory`, `Foo.bar`) is prose. The unquoted item's leading
     name is read next to the backticked spans; there a keyword-led name must look like a symbol (capitalised, or
     followed by `(` or `:`) so `class hierarchy` stays prose. A backticked call with nothing typed (`NSHomeDirectory()`,
-    `urls(for:in:)`) declares only in the item's leading list of spans; after prose it is a use (#102)."""
+    `urls(for:in:)`) declares only in the item's leading list of spans; after prose it is a use (#102). A span made only of keywords
+    (`async let`, `static func`, `async throws`) declares nothing (#1319)."""
     text = item.strip()  # O(m)
     if re.match(r"behaviou?r:", text, re.I):  # a behaviour item states a rule, it declares nothing | O(m)
         return []  # O(1)
