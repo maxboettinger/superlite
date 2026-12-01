@@ -91,3 +91,27 @@ def test_unreadable_folder_before_dotdot_is_unknown(P):
 ])
 def test_runs_without_a_different_kernel_place_pass(P, cmd):
     assert run(cmd, P) is None
+
+
+OKDOC = "<<'EOF'\necho hi\nEOF\n"
+
+
+def test_cat_append_through_dotdot_does_not_take_the_lexical_files_text(P):
+    cmd = "cat > {S}/x.sh " + OKDOC + "cat > {S}/ok.sh " + OKDOC + "cat {S}/ok.sh >> {S}/g/../x.sh; bash .superlite/o/x.sh"
+    assert run(cmd, P) is not None
+
+
+@pytest.mark.parametrize("copy", ["cat {S}/g/../x.sh > {S}/run.sh", "cp {S}/g/../x.sh {S}/run.sh"])
+def test_text_copied_through_dotdot_is_the_kernel_files_text(P, copy):
+    v = run("cat > {S}/x.sh " + OKDOC + copy + "; bash {S}/run.sh", P)
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("write", [
+    "cat > {S}/g/../h.sh <<'EOF'\necho y > src/a.py\nEOF\n",
+    "printf x > {S}/g/../h.sh; ",
+])
+def test_write_through_dotdot_counts_for_a_plain_run_in_a_linked_project(P, tmp_path, write):
+    link = str(tmp_path / "lp")
+    os.symlink(P, link)
+    assert run(write + "bash .superlite/o/h.sh", link) is not None

@@ -1318,7 +1318,10 @@ def _after_alias(raw, ctx):  # O(p * a) syscalls | does a prefix of raw before a
 
 def _run_place(full, kern, operand, lang, argv, c, st, ctx, depth):  # O(n) | the verdict for a script run at one place: recorded text, an unknown write, a copy, or the file on disk
     scripts = st.shared["scripts"]  # O(1)
-    key = full if full in scripts else next((k for k in scripts if kern and "\0" not in k and _real(k) == _real(full)), None)  # O(s * p)
+    real = _real(full) if "\0" not in full else full  # O(p) syscalls
+    key = next((k for k in (full, real) if k in scripts), None)  # a text recorded at the file's real path is its text, however the run spells it  # O(1)
+    if key is None and kern:  # O(1)
+        key = next((k for k in scripts if "\0" not in k and _real(k) == real), None)  # O(s * p)
     if key is not None:  # O(1)
         if lang is None and guard_files.script_lang(scripts[key])[0] in CODE:  # run by its path: the shebang names the language | O(len)
             return _code_run(guard_files.script_lang(scripts[key])[0], scripts[key], argv, full, c, st, ctx)  # O(len)
@@ -1327,7 +1330,7 @@ def _run_place(full, kern, operand, lang, argv, c, st, ctx, depth):  # O(n) | th
         st2 = st.fork_for(c)  # O(v)
         st2.nested = True  # O(1)
         return _walk_text(scripts[key], st2, ctx, depth + 1)  # O(n)
-    if full.lower() in {k.lower() for k in st.shared["wrote"]}:  # O(s)
+    if {full.lower(), real.lower()} & {k.lower() for k in st.shared["wrote"]}:  # O(s)
         return _unknown(ctx, operand)  # O(1)
     if _copied(full, st):  # O(c)
         return _unknown(ctx, f"{operand}: a copy in this call may have written it; copy it by its literal name to have its text judged")  # O(1)
@@ -2362,7 +2365,7 @@ def _copy_text(w, wd, c, st, old, heredocs=None):  # O(w * d) | a cp/mv of one r
         into = len(srcs) > 1 or dest.endswith("/") or os.path.isdir(da) or da in st.made or any(k.startswith(da + "/") for k in (*st.shared["scripts"], *st.shared["wrote"]))  # a folder made earlier in this call, or one with files below | O(s)
         for s in srcs:  # O(w)
             full = _clean(kd + "/" + s.rstrip("/").rsplit("/", 1)[-1]) if into else kd  # O(p)
-            text = _source_text(absp(s), st, old, heredocs) if safe and len(srcs) == 1 else None  # O(p)
+            text = _source_text(_kplace(_winpath(s) if s.startswith("/") else d + "/" + s), st, old, heredocs) if safe and len(srcs) == 1 else None  # cp reads where the kernel lands (#1277) | O(p)
             _record_text(full, text, st)  # O(1)
 
 
@@ -2524,15 +2527,16 @@ def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | recor
         if d is None or "$" in t or "`" in t:  # O(1)
             continue  # O(1)
         absp = lambda x: _clean(_winpath(x) if x.startswith("/") else d + "/" + x)  # O(p)
+        kabs = lambda x: _kplace(_winpath(x) if x.startswith("/") else d + "/" + x)  # where the kernel reads and writes it (#1277) | O(p)
         key = absp(t)  # O(p)
-        kkey = _kplace(_winpath(t) if t.startswith("/") else d + "/" + t)  # O(p)
+        kkey = kabs(t)  # O(p)
         text = None  # O(1)
         if name == "cat":  # O(1)
             old = set(before) | set(scr0)  # O(s)
-            kl = {key.lower(), _clean(os.path.realpath(key)).lower()} if "\0" not in key else {key.lower()}  # O(p)
+            kl = {key.lower(), _clean(os.path.realpath(key)).lower(), kkey.lower()} if "\0" not in key else {key.lower()}  # O(p)
             parts = []  # O(w)
             for x in ops:  # O(w)
-                sa = absp(x)  # O(p)
+                sa = kabs(x)  # O(p)
                 if sa.lower() in kl or ("\0" not in sa and _clean(os.path.realpath(sa)).lower() in kl):  # the destination is a source | O(p)
                     parts = None  # O(1)
                     break  # O(1)
@@ -2551,7 +2555,7 @@ def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | recor
                 except UnicodeError:  # O(1)
                     text = None  # O(1)
         if text is not None and r.op == ">>":  # an append: only onto text recorded for the destination | O(1)
-            text = scr0[key] + text if key in scr0 else None  # O(len)
+            text = scr0[kkey] + text if kkey in scr0 else None  # O(len)
         if text is not None:  # O(1)
             _record_text(kkey, text, st, other=False)  # O(s)
 
