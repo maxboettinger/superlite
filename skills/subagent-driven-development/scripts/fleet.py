@@ -43,6 +43,7 @@ While the budget is paused (spend above the cap), every `spawn` that names a `--
 `spawn` (not `--for-dispatch`, which dispatch gates itself) refuses on a nearly full disk: `BLOCKED: fleet spawn: disk: ...`, exit 3; below the warn level it warns on stderr (#614). A local spawn from a launchd session other than Aqua, in a project that drives a Mac app, prints one `fleet: warning: launchd session ...` stderr line (#798).
 `sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session; `status` names it after a worker found dead (#577).
 `spawn --for-review|--package ... --note FILE` appends FILE to the generated review brief under `## Coordinator notes` (#604).
+That brief copies the lead's standing note, then the lead brief's "copy this sentence into every worker brief." sentences, before those notes (#1310).
 `spawn --role writer --brief F` needs an `Output: <file>` line in F: the writer may write only that file, inside the project or the run folder (#604).
 A remote dispatch write worker gets its pool.json entry, busy on its task, and `--for-dispatch` re-adds a lost one and drops a taskless one first, so a task is never sent twice (#1057).
 A worker whose spawner pins GH_CONFIG_DIR (a sealed golden lead) starts with the lead's `--settings <state>/gh-seal-settings.json` and `--plugin-dir <this checkout>` (#1049).
@@ -1100,6 +1101,9 @@ def for_review(sd, plan, project, tasks, package=None, over=False, machine_wait=
     standing = findings.standing_note(sd)  # O(file)
     if standing:  # the lead's standing note, once, after the constraints (#738) | O(1)
         body = body.rstrip("\n") + "\n\n" + "\n".join(standing) + "\n"  # O(B)
+    rules = findings.worker_rules(sd)  # O(file)
+    if rules:  # the lead brief's sentences for every worker brief, before the notes (#1310) | O(1)
+        body = body.rstrip("\n") + "\n\n" + "\n".join(rules) + "\n"  # O(B)
     if note and note.strip():  # O(len)
         body = body.rstrip("\n") + "\n\n## Coordinator notes\n\nThese notes add to the review above; review every task and file it lists all the same.\n\n" + note.strip() + "\n"  # O(B)
     f.write_text(body, encoding="utf-8")  # O(B)
@@ -1878,7 +1882,11 @@ def main(argv=None):  # O(w) plus command cost
             if not Path(a.note).is_file():  # O(1)
                 print(f"error: note not found: {Path(a.note).resolve()}; --note takes the path of a notes file, not inline text: write the notes to a file (for example under .superlite/briefs/) and pass its path", file=sys.stderr)  # O(1)
                 return 2  # O(1)
-            note = Path(a.note).read_text(encoding="utf-8")  # O(file)
+            try:  # O(1)
+                note = Path(a.note).read_text(encoding="utf-8")  # O(file)
+            except (OSError, UnicodeError) as e:  # O(1)
+                print(f"error: cannot read note {Path(a.note).resolve()}: {e}", file=sys.stderr)  # O(1)
+                return 2  # O(1)
             bad = importlib.import_module("fleet_io").brief_outside(note, state.project(sd), sd)  # O(file)
             if bad:  # O(1)
                 print(outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)  # O(1)

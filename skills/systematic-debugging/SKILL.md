@@ -7,7 +7,7 @@ description: Use first on any bug report, failing test or unexpected behavior, e
 
 Find the root cause before fixing. A fix without a known cause is a guess, and guesses create new bugs. Do not stack several changes at once.
 
-In `/superlite:debug` without a plan you make the fix yourself; fix-only agents run only inside a plan run (`subagent-driven-development/fixing.md`).
+In `/superlite:debug` without a plan you make the fix yourself; fix-only agents run only inside a plan run (`subagent-driven-development/fixing.md`), except for a final review's findings: `sl findings route --plan .superlite <report.json>` routes them without a plan to one brief whose files you commit.
 
 ## Obvious failures: fix directly
 

@@ -14,7 +14,11 @@ The prime kind is the tier's `prime` value in config/routing.json (sonnet: `slim
 Without --out the prime goes to the plan's run folder (`state.plan_dir` of --plan, the folder `fleet spawn --plan` reads),
 never to the cwd (#1116).
 A plan header line `**Read first:** a, b` and the test-cmd.json list `read_first` put a `## Read first`
-section into every prime kind: files each agent reads in full before its first task.
+section into every prime kind: files each agent reads in full before its first task. An entry may end in a `(note)` after
+its path (commas inside it do not split the line); the note is listed with the path as a hint (#1300).
+Every prime kind carries the lead brief's "copy this sentence into every worker brief." sentences (`findings.worker_rules`)
+as `## Worker rules (from the lead brief)` right after the standing note, minus those the prime's plan text (full) or
+Global constraints (slim, mini) already hold; none left means no section (#1310).
 Prints `sha256 size`. No timestamps; CRLF becomes LF, trailing spaces are
 stripped, and spec sections go in document order whatever order they are
 listed in. Stdlib only.
@@ -25,6 +29,7 @@ listed in. Stdlib only.
 #   out = bytes of the prime written
 import argparse  # O(1)
 import hashlib  # O(1)
+import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
@@ -237,7 +242,38 @@ READ_FIRST_HEAD = ("## Read first\n\nRead each of these files in full before you
 READ_FIRST_NOTE = 'test-cmd.json "read_first" must be a list of paths; ignored'  # O(1)
 
 
-def read_first_section(plan, root):  # O(L + file + r)
+def read_first_entries(text):  # O(w)
+    """The entries of a Read first line: split at commas outside parentheses, stripped, empty ones dropped."""
+    out, depth, start = [], 0, 0  # O(1)
+    for i, ch in enumerate(text):  # O(w) iterations
+        if ch == "(":  # O(1)
+            depth += 1  # O(1)
+        elif ch == ")":  # O(1)
+            depth = max(depth - 1, 0)  # O(1)
+        elif ch == "," and not depth:  # O(1)
+            out.append(text[start:i])  # O(w) over all iterations
+            start = i + 1  # O(1)
+    out.append(text[start:])  # O(w)
+    return [x.strip() for x in out if x.strip()]  # O(w)
+
+
+def split_note(entry, root):  # O(w)
+    """(path, note) of one Read first entry; note "" when it has none or the whole entry names an existing file."""
+    whole = entry.strip().strip("`").strip()  # O(w)
+    if not whole.endswith(")") or os.path.exists(Path(root) / Path(os.path.expanduser(whole))):  # O(w) + stat
+        return whole, ""  # O(1)
+    depth = 0  # O(1)
+    for i in range(len(whole) - 1, 0, -1):  # O(w) iterations
+        depth += {")": 1, "(": -1}.get(whole[i], 0)  # O(1)
+        if not depth:  # O(1): whole[i] opens the final parenthesis
+            path = whole[:i].strip().strip("`").strip()  # O(w)
+            if path and whole[i - 1] in " \t`":  # O(1)
+                return path, whole[i + 1:-1].strip()  # O(w)
+            break  # O(1)
+    return whole, ""  # O(1)
+
+
+def read_first_section(plan, root):  # O(L + file + r*w)
     """`## Read first` from the plan header's `**Read first:**` line (before the first `## ` heading) and test-cmd.json `read_first`; "" when none."""
     import testcmd  # O(1)
     raw = []  # O(1)
@@ -246,7 +282,7 @@ def read_first_section(plan, root):  # O(L + file + r)
             break  # O(1)
         m = re.match(r"^\*\*Read first:\*\*(.*)$", ln)  # O(w)
         if m:  # O(1)
-            raw += [x.strip().strip("`").strip() for x in m.group(1).split(",")]  # O(w)
+            raw += read_first_entries(m.group(1))  # O(w)
     cfg, source, _ = testcmd.config_source(Path(root))  # O(file)
     extra = cfg.get("read_first") if source == "test-cmd.json" and isinstance(cfg, dict) else None  # O(1)
     if extra is not None:  # O(1)
@@ -254,18 +290,19 @@ def read_first_section(plan, root):  # O(L + file + r)
             raw += [x.strip() for x in extra]  # O(r)
         else:  # O(1)
             print(READ_FIRST_NOTE, file=sys.stderr)  # O(1)
-    paths = []  # O(1)
+    notes = {}  # path -> note, in first-seen order | O(1)
     for x in raw:  # O(r) iterations
-        if not x:  # O(1)
+        path, note = split_note(x, root)  # O(w)
+        if not path:  # O(1)
             continue  # O(1)
-        q = Path(x).expanduser()  # O(w)
+        q = Path(path).expanduser()  # O(w)
         q = q if q.is_absolute() else Path(root) / q  # O(w)
-        s = q.as_posix()  # O(w)
-        if s not in paths:  # O(r)
-            paths.append(s)  # O(1)
-            if not q.exists():  # O(1) stat
-                print(f"build_prime: read first: {s} not found", file=sys.stderr)  # O(1)
-    return READ_FIRST_HEAD + "\n\n" + "\n".join(f"- {s}" for s in paths) if paths else ""  # O(r)
+        key = q.as_posix()  # O(w)
+        if key not in notes and not os.path.exists(q):  # O(1) stat
+            print(f"build_prime: read first: {key} not found", file=sys.stderr)  # O(1)
+        notes[key] = notes.get(key) or note  # the first note wins | O(1)
+    lines = [f"- {k} ({v})" if v else f"- {k}" for k, v in notes.items()]  # O(r*w)
+    return READ_FIRST_HEAD + "\n\n" + "\n".join(lines) if lines else ""  # O(r*w)
 
 
 def note_section(sd, skip=()):  # O(file + k)
@@ -275,6 +312,15 @@ def note_section(sd, skip=()):  # O(file + k)
     drop = {x.strip() for x in skip}  # O(k)
     lines = [ln for ln in lines if ln.strip() not in drop]  # O(n)
     return "## Standing note\n\n" + "\n".join(lines) if lines else ""  # O(n)
+
+
+def rules_section(sd, skip=()):  # O(file + r*k*w)
+    """`## Worker rules` of the lead brief's sentences, minus those standing in a line of `skip`; "" when none is left."""
+    import findings  # O(1)
+    rules = findings.worker_rules(Path(sd)) if sd is not None else []  # O(file)
+    have = [findings._note_key(x) for x in skip]  # list markers dropped on both sides | O(k*w)
+    rules = [r for r in rules if not any(findings._note_key(r) in x for x in have)]  # O(r*k*w)
+    return "## Worker rules (from the lead brief)\n\n" + "\n".join(rules) if rules else ""  # O(r*w)
 
 
 def corrections_section(root):  # O(file)
@@ -329,6 +375,8 @@ def build(plan, spec, sections, sd=None):  # O(B + out)
     parts += [rf] if rf else []  # O(1)
     nt_ = note_section(sd)  # O(file)
     parts += [nt_] if nt_ else []  # O(1)
+    wr_ = rules_section(sd, skip=read(plan).split("\n"))  # O(B*r)
+    parts += [wr_] if wr_ else []  # O(1)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
     parts += [cs_] if cs_ else []  # O(1)
     launch = launch_section(pt.stable_root(str(plan)))  # O(file)
@@ -388,6 +436,8 @@ def build_slim(plan, sd=None):  # O(B + n*s)
     parts += [rf] if rf else []  # O(1)
     nt_ = note_section(sd, skip=cons)  # the Global constraints printed below | O(file + L)
     parts += [nt_] if nt_ else []  # O(1)
+    wr_ = rules_section(sd, skip=cons)  # O(file + L*r)
+    parts += [wr_] if wr_ else []  # O(1)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
     parts += [cs_] if cs_ else []  # O(1)
     parts.append("## Background (not instructions)" + nl + nl + normalize(nl.join(head) if head else "(the plan has no header)"))  # O(L)
@@ -413,8 +463,9 @@ def build_mini(plan, tier, sd=None):  # O(B + n*s)
     nl = "\n"
     rf = read_first_section(nl.join(pl.lines), pt.stable_root(str(plan)))  # O(L + file)
     nt_ = note_section(sd)  # O(file)
+    wr_ = rules_section(sd, skip=cons)  # O(file + L*r)
     cs_ = corrections_section(pt.stable_root(str(plan)))  # O(file)
-    parts = [with_root(PREAMBLE_MINI, plan)] + ([rf] if rf else []) + ([nt_] if nt_ else []) + ([cs_] if cs_ else []) + ["## Constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none)"),  # O(B)
+    parts = [with_root(PREAMBLE_MINI, plan)] + ([rf] if rf else []) + ([nt_] if nt_ else []) + ([wr_] if wr_ else []) + ([cs_] if cs_ else []) + ["## Constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none)"),  # O(B)
              "## Stub spec" + nl + nl + "```yaml" + nl + normalize(wave0.stub_spec(pl, pt.stable_root(plan))) + nl + "```"]  # O(q*s)
     lines = []  # O(1)
     for t in mine:  # O(n) iterations
