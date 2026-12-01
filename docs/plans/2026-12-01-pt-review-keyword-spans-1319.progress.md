@@ -1,0 +1,13 @@
+- start 4ca43744e7e212099c65a299837f3c0fee30e9a5
+- unblocked: dispatched T1 at 16:03:03; waiting on fixes: none
+- tests fast passed=6 failed=32 skipped=0 seconds=0.7
+- tests fast passed=430 failed=0 skipped=0 seconds=14.7
+- commit T1 5763f3995e keyword-only spans give no names
+- tests fast passed=430 failed=0 skipped=0 seconds=13.7
+- Ruling: adjacent fix: a keyword-led span whose name is throws, rethrows, readonly or suspend (async throws, public readonly) declares nothing (NON_NAME_WORDS) - same #1319 defect class the package review found - cost if wrong: such a span goes unchecked, never a false mismatch
+- tests fast passed=42 failed=0 skipped=0 seconds=0.3
+- Ruling: re-ruled F-T1-1 - the NON_NAME_WORDS guard fires only when the keyword ends the span or only a return arrow follows it (async throws, async throws -> Data, public readonly); func suspend(), var readonly: Bool, def readonly(self), public readonly() keep their names; a lone var suspend becomes prose - cost if wrong: that rare span goes unchecked
+- tests fast passed=46 failed=6 skipped=0 seconds=0.3
+- tests fast passed=444 failed=0 skipped=0 seconds=13.9
+- commit T1 9894478f08 keyword-only spans give no names
+- tests full passed=16495 failed=0 skipped=12 seconds=446.3
