@@ -56,6 +56,12 @@ def test_unknown_inner_uses_configured_command(proj):
     assert r.returncode == 0 and r.stderr == "", (r.returncode, r.stderr)
 
 
+@pytest.mark.parametrize("inner", ["'./scripts/ci.sh'", '"./scripts/ci.sh"'])
+def test_quoted_single_word_inner_run_unquoted_denied(proj, inner):
+    configure(proj, f"maxapp remote {inner}")
+    denied(run(proj, "maxapp remote ./scripts/ci.sh >/dev/null"))
+
+
 def test_plain_runner_unchanged(proj):
     configure(proj, "./scripts/test.sh -q")
     denied(run(proj, "./scripts/test.sh >/dev/null"))

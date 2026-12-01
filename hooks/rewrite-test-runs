@@ -366,7 +366,7 @@ load_project_runner() {
         else
           read -r -a words <<< "$rest"
           for w in "${words[@]}"; do
-            w="${w#[\"\']}"
+            w="${w#\\}"; w="${w#[\"\']}"; w="${w%[\"\']}"; w="${w%\\}"   # quotes, or JSON's \"
             case "$w" in -*|"") continue ;; esac
             [[ $w =~ ^[0-9]+$ ]] && continue
             tok="$w"; break
