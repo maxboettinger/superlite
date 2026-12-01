@@ -4,6 +4,7 @@
 `done --pr N [--version X]` runs in the main session: it records a batch main shipped by hand (PR merged); the batch may be planned, with no lead or worktree (#585, #586). It only cleans up (never runs `maxapp ship`; the worktree goes by `git worktree remove`, the branch by `-d`, or `-D` when it is the PR head, #587).
 `lock` and `merge --from-main` merge a branch already on origin (`origin/<branch>`, then `origin/<default>`) and rebase an unpushed one (#587); a merge conflict keeps the lock (lock) or runs `git merge --abort` (--from-main).
 `--wait` alone waits until the lock is free; the lock is served first come first served and the WAIT line names the queue place (#588). A `maxapp ship` timeout with a healthy PR (open, not DIRTY, no red check) is a RERUN that does not count as a run, up to 30 times (#588).
+A check run with a conclusion but a status other than COMPLETED is stuck: merge stops instead (exit 3), parks the batch, releases the lock and names the check and its rerun command (#1291).
 A lock rerun after a resolved CONFLICT compares the tree before the first sync (batch key `sync_before_tree`, #1074); `merge` reruns `maxapp ship` once after 15 s on a transient GitHub error (#1075).
 `lock` refuses uncommitted work before it takes the lock, and a sync that fails without a conflict is BLOCKED and records no base tree (#1134).
 `merge --from-main` runs in the main session: it ships a parked batch (lock as main, rebase, second bump, maxapp ship, then done's bookkeeping).
@@ -480,8 +481,24 @@ def _from_main(a, root, data, b):  # O(wait)
     return _merge(a, ctx)  # O(1)
 
 
+def _stuck(items, repo):  # O(checks * len(url))
+    """-> 'stuck check: <names>; rerun: <commands>' for check runs with a conclusion but a status other than COMPLETED, else ''."""
+    names, reruns = [], {}  # O(1)
+    for i in items:  # O(checks)
+        status, conclusion = str(i.get("status") or "").upper(), str(i.get("conclusion") or "").upper()  # O(1)
+        if not status or status == "COMPLETED" or not conclusion:  # O(1)
+            continue  # O(1)
+        name, url = i.get("name") or i.get("context") or "check", str(i.get("detailsUrl") or i.get("targetUrl") or "")  # O(1)
+        names.append(f"{name} (status {status}, conclusion {conclusion})")  # O(1)
+        m = re.search(r"/actions/runs/(\d+)", url)  # O(len(url))
+        reruns[f"gh run rerun {m.group(1)} -R {repo}" if m else f"{name} at {url}" if url else f"{name} on GitHub"] = None  # O(1) dict dedupes in rollup order
+    if not names:  # O(1)
+        return ""  # O(1)
+    return f"stuck check{'s' if len(names) > 1 else ''}: {', '.join(names)}; rerun: {', '.join(reruns)}"  # O(checks)
+
+
 def _pr_wait(ctx):  # O(output)
-    """-> 'PR #12 BEHIND, 2 checks pending' when the PR of the batch branch is open, not DIRTY and has no red check, else ''."""
+    """-> (healthy, stuck): healthy is 'PR #12 BEHIND, 2 checks pending' when the PR of the batch branch is open, not DIRTY and has no red check; stuck is 'PR #12 stuck check: ...' when it is open with a stuck check; each else ''."""
     b, wt = ctx["batch"], ctx["wt"]  # O(1)
     cmd = ["gh", "pr", "view"] + ([b["branch"]] if b.get("branch") else []) + ["-R", ctx["repo"], "--json", "number,state,mergeStateStatus,statusCheckRollup"]  # O(1)
     rc, out = _run(cmd, wt, timeout=60)  # O(output)
@@ -490,12 +507,13 @@ def _pr_wait(ctx):  # O(output)
         items = [i for i in d.get("statusCheckRollup") or [] if isinstance(i, dict)]  # O(checks)
         merge, n = str(d.get("mergeStateStatus") or ""), d["number"]  # O(1)
         vals = [str(i.get("conclusion") or i.get("state") or "").upper() for i in items]  # O(checks)
-        healthy = rc == 0 and d.get("state") == "OPEN" and merge != "DIRTY" and not any(v in BAD_CONCLUSIONS for v in vals)  # O(checks)
+        is_open = rc == 0 and d.get("state") == "OPEN"  # O(1)
+        healthy = is_open and merge != "DIRTY" and not any(v in BAD_CONCLUSIONS for v in vals)  # O(checks)
+        stuck = _stuck(items, ctx["repo"]) if is_open else ""  # O(checks * len(url))
     except (ValueError, KeyError, AttributeError, TypeError):  # O(1) unreadable counts as a run
-        return ""  # O(1)
-    if not healthy:  # O(1)
-        return ""  # O(1)
-    return f"PR #{n} {merge}, {sum(1 for v in vals if v in ('', 'PENDING', 'EXPECTED'))} checks pending"  # O(checks)
+        return "", ""  # O(1)
+    text = f"PR #{n} {merge}, {sum(1 for v in vals if v in ('', 'PENDING', 'EXPECTED'))} checks pending" if healthy else ""  # O(checks)
+    return text, f"PR #{n} {stuck}" if stuck else ""  # O(1)
 
 
 def _merge(a, ctx):  # O(1)
@@ -580,7 +598,13 @@ def _merge(a, ctx):  # O(1)
     if rc == 4:  # O(1)
         runs = (b.get("ship_runs") or 0) + 1  # O(1)
         again = "merge --from-main" if ctx.get("main") else "merge"  # O(1)
-        waits, text = (b.get("ship_waits") or 0), _pr_wait(ctx)  # O(1)
+        waits, (text, stuck) = (b.get("ship_waits") or 0), _pr_wait(ctx)  # O(output)
+        if stuck:  # O(1) a stuck check never finishes: neither a wait nor a run
+            if ctx.get("main"):  # O(1)
+                return _give_up(ctx, 3, f"BLOCKED: {stuck}")  # O(batches)
+            _set(root, bid, state="parked", reason=f"BLOCKED: {stuck}", parked_at=_now_ms())  # O(batches)
+            ship_lock.release(ctx["lock"], bid)  # O(1)
+            return _out(3, "\n".join(ctx.get("pre", []) + [f"BLOCKED: {stuck}; lock released, {bid} parked: main runs the rerun, then sl backlog ship {bid} merge --from-main"]))  # O(lines)
         if text and waits < MAX_WAITS:  # O(1) a healthy slow PR is not a failed run
             _set(root, bid, ship_waits=waits + 1)  # O(batches)
             return _out(4, "\n".join(ctx.get("pre", []) + [f"RERUN: sl backlog ship {bid} {again} ({text}; healthy wait {waits + 1} of {MAX_WAITS}, not counted)"]))  # O(1)
