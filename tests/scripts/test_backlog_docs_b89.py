@@ -13,7 +13,7 @@ CMDS = {
     "4. ": "A rule for every lead: `\"$SL\" backlog start --note FILE` puts FILE's text into every lead brief from then on (an empty file clears it); start names the leads already running, which you tell yourself.",
     "7. ": "Skip also takes an issue out of a parked batch (an emptied one is dropped, its lead stopped, its worktree kept).",
 }
-BULLET = "- Your brief lists the files your batch may touch and the files other open batches own. A file your issues need that no open batch lists (a shared root doc such as CLAUDE.md, AGENTS.md or README.md too) is yours: edit it and name it in notes.md; one another open batch lists goes into notes.md as a follow-up, never dropped. A standing note from main in your brief binds you and goes into every brief and task message you give a worker."
+BULLET = "- Your brief lists the files your batch may touch, the files other started batches (running, needs_decision, parked) hold (`Files other started batches hold`) and the files later, unstarted (planned) batches list (`Files later, unstarted batches list`). A file your issues need that no other started batch holds (a shared root doc such as CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list) is yours: edit it and name it in notes.md, and the later batch picks the change up from main (#1294); one another started batch holds goes into notes.md as a follow-up, never dropped. A standing note from main in your brief binds you and goes into every brief and task message you give a worker."
 
 
 def section(text, a, b):

@@ -25,10 +25,11 @@ def test_standing_is_the_default(monkeypatch):
 def test_owned_line():
     t = bb.lead_brief(B, {**CTX, "owned": OWNED}).splitlines()
     i = next(k for k, x in enumerate(t) if x.startswith("Files this batch may touch"))
-    assert t[i + 1] == "Files other open batches own: B2 (planned) b.py, c.py; B3 (running) d.py."
+    assert t[i + 1] == "Files other started batches hold: B3 (running) d.py."
+    assert t[i + 2].startswith(bb.LATER_LINE + "B2 (planned) b.py, c.py.")
     t = bb.lead_brief(B, {**CTX, "owned": OWNED[:1]})
-    assert "Files other open batches own: none.\n" in t
-    assert "Files other open batches own" not in bb.lead_brief(B, CTX)
+    assert "Files other started batches hold: none.\n" in t
+    assert "Files other started batches hold" not in bb.lead_brief(B, CTX)
 
 
 def test_root_doc_rule_always():
@@ -36,7 +37,7 @@ def test_root_doc_rule_always():
     i = next(k for k, x in enumerate(t) if x.startswith("Files this batch may touch"))
     assert t[i + 1] == bb.ROOT_DOC_RULE
     t = bb.lead_brief(B, {**CTX, "owned": OWNED}).splitlines()
-    assert t[i + 2] == bb.ROOT_DOC_RULE
+    assert t[i + 3] == bb.ROOT_DOC_RULE
 
 
 def test_note_control_characters():
