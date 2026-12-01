@@ -34,7 +34,7 @@ _PS_CMDLETS = frozenset({
     "rename-item",
 }) | frozenset(_PS_ALIAS)
 COMMANDS: frozenset[str] = frozenset(
-    {"git", "cpio", "ruby", "php", "perl", "unzip", "python", "python3", "python2", "py", "pypy", "pypy3"}
+    {"git", "cpio", "pax", "ruby", "php", "perl", "unzip", "python", "python3", "python2", "py", "pypy", "pypy3"}
     | _TARS | _NODE | _SEVENZ | _PS_CMDLETS
 )
 RUN_TESTS_CAPTURE_HINT = (
@@ -634,6 +634,37 @@ def _cpio(args: list[str]) -> list[str]:  # O(len(args))
                 if ch in "ip":  # O(1)
                     return ["?"]  # O(1)
     return []  # O(1)
+
+
+_PAX_VALUE = frozenset("bfopsxBEGTU")  # O(1) | pax option letters that take a value
+
+
+def _pax(args: list[str]) -> list[str]:  # O(sum of len(args)) | -r (read, copy) writes names the guard cannot see; -w writes its -f archive (#1263)
+    write, archive, take = False, "-", ""  # O(1)
+    for a in args:  # O(len(args))
+        if take:  # O(1)
+            if take == "f":  # O(1)
+                archive = "?" if guard_files._unknown(a, True) else a  # O(len(a))
+            take = ""  # O(1)
+            continue  # O(1)
+        if a == "--":  # O(1)
+            break  # O(1)
+        if guard_files._unknown(a, True):  # it may be -r  # O(len(a))
+            return ["?"]  # O(1)
+        if not a.startswith("-"):  # O(1)
+            continue  # O(1)
+        for i, ch in enumerate(a[1:], 1):  # O(len(a))
+            if ch == "r":  # O(1)
+                return _why("pax read mode extracts names the archive holds")  # O(1)
+            if ch == "w":  # O(1)
+                write = True  # O(1)
+            elif ch in _PAX_VALUE:  # the rest of the cluster, or the next word  # O(1)
+                if i + 1 == len(a):  # O(1)
+                    take = ch  # O(1)
+                elif ch == "f":  # O(1)
+                    archive = a[i + 1:]  # O(len(a))
+                break  # O(1)
+    return [archive] if write and archive != "-" else []  # O(1)
 
 
 # ---------------------------------------------------------------- interpreter code
@@ -1478,6 +1509,96 @@ def _path_link(name: str, lit: str | None, args: list[Arg]) -> None:  # O(len(ar
     _MADE.append((here, other, False) if name == "link_to" else (other, here, name == "symlink_to"))  # O(1)
 
 
+_PY_COPIES = frozenset(("copy", "copy2", "copyfile", "copytree"))  # O(1) | they keep a symbolic link only when told, a hard link never
+_PY_INTO = frozenset(("move", "copy", "copy2"))  # O(1) | a destination folder receives the source under its own name
+_MOVED_CAP = 256  # links moves may add in one code text; more: unreadable | O(1)
+
+
+def _third_arg(call: str) -> str | None:  # O(len(call)) | the text of the third top-level argument of a call's argument text "(a, b, c)", else None
+    depth, parts, cur = 0, [], ""  # O(1)
+    for ch in call[1:]:  # O(len(call))
+        if ch in "([{":  # O(1)
+            depth += 1  # O(1)
+        elif ch in ")]}":  # O(1)
+            depth -= 1  # O(1)
+            if depth < 0:  # O(1)
+                break  # O(1)
+        if ch == "," and depth == 0:  # O(1)
+            parts.append(cur)  # O(1)
+            cur = ""  # O(1)
+        else:  # O(1)
+            cur += ch  # O(1)
+    parts.append(cur)  # O(1)
+    return parts[2].strip() if len(parts) > 2 and parts[2].strip() else None  # O(1)
+
+
+def _keeps_links(name: str, call: str) -> bool:  # O(len(call)) | does this copy call (its argument text) copy a symbolic link as a link?
+    key, follows = ("symlinks", "False|0") if name == "copytree" else ("follow_symlinks", "True|1")  # O(1)
+    kw = re.search(r"(?<![\w.])" + key + r"\s*=(?!=)\s*", call)  # O(len(call))
+    if not kw:  # the defaults: copytree follows links, so do copy, copy2 and copyfile; a third positional argument of copytree is symlinks  # O(1)
+        third = _third_arg(call) if name == "copytree" else None  # O(len(call))
+        return third is not None and not re.match(r"\s*\w+\s*=(?!=)", third) and not re.fullmatch(r"(?:False|0)", third)  # O(len(third))
+    return not re.match(r"(?:" + follows + r")\s*(?:[,)]|$)", call[kw.end():])  # O(len(call))
+
+
+def _renamed(made: list[tuple[str, str, bool]], name: str, a: str, b: str) -> list[tuple[str, str, bool]]:  # O(links * (len(a) + len(b) + len(d))) | the links `made` again under their new names after `name` takes a to b
+    copy = name in _PY_COPIES  # O(1)
+    kept = [t for t in made if t[2] or not copy]  # O(links)
+    if "?" in a or "?" in b:  # O(len(a) + len(b))
+        return [("?", b, sym) for _, _, sym in kept]  # O(links)
+    old = posixpath.normpath(a.replace(os.sep, "/"))  # O(len(a))
+    base = posixpath.basename(old)  # O(len(a))
+    into = _join(b, base) if name in _PY_INTO and base not in ("", ".", "..") else None  # O(len(a) + len(b))
+    out: list[tuple[str, str, bool]] = []  # O(1)
+    for src, dst, sym in kept:  # O(links)
+        d = posixpath.normpath(dst.replace(os.sep, "/"))  # O(len(d))
+        if d == old or (not _is_abs(old) and _is_abs(d) and d.endswith("/" + old)):  # O(len(d))
+            out.append((src, b, sym))  # O(1)
+            if into is not None:  # O(1)
+                out.append((src, into, sym))  # O(1)
+        elif d.startswith(old.rstrip("/") + "/") or (not _is_abs(old) and _is_abs(d) and ("/" + old.rstrip("/") + "/") in d):  # a link below the folder  # O(len(d))
+            cut = d.find("/" + old.rstrip("/") + "/") + 1 if not d.startswith(old.rstrip("/") + "/") else 0  # O(len(d))
+            rest = d[cut + len(old.rstrip("/")) + 1:]  # O(len(d))
+            out.append((src, _join(b, rest), sym))  # O(len(b) + len(rest))
+            if into is not None:  # O(1)
+                out.append((src, _join(into, rest), sym))  # O(len(into) + len(rest))
+    return out  # O(len(out))
+
+
+def _py_moves(code: str, scan: str, first: int, at: list[int]) -> None:  # O(calls * (len(code) + 64 * links)) | a link this code made, then renamed, moved or copied as a link, is made again at its new name (#1263)
+    if len(_MADE) == first:  # O(1)
+        return  # O(1)
+    calls = [(m.start(), m.group(1) or m.group(2), m.end() - 1, None) for m in re.finditer(_PY_MOVE, scan)]  # O(len(code))
+    for m in re.finditer(r"\.\s*(rename|replace)\s*\(", scan):  # O(len(code))
+        path = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
+        if path:  # O(1)
+            calls.append((m.start(), "Path." + m.group(1), m.end() - 1, path.group(2)))  # O(1)
+    added = 0  # O(1)
+    for pos, name, paren, recv in sorted(calls, key=lambda c: c[0]):  # a later move sees an earlier one's names  # O(calls * log calls)
+        args, end = _parse_args(code, paren, "py", False)  # O(len(code))
+        if name in _PY_COPIES and not _keeps_links(name, scan[paren:end]):  # O(len(code))
+            continue  # O(1)
+        links = list(zip(at, _MADE[first:]))  # O(links)
+        made = list(dict.fromkeys(t for o, t in links if o < pos))  # only links made before this call  # O(links)
+        seen = {t for o, t in links if o <= pos}  # O(links)
+        for combo in _expand(args):  # O(64)
+            if recv is None:  # O(1)
+                a, b = _py_ends(combo)  # O(len(args))
+            else:  # Path(a).rename(b)  # O(1)
+                p = _pos(combo)  # O(len(args))
+                a, b = recv, _t(p[0] if p else dict(x for x in combo if x[0]).get("target"))  # O(len(args))
+            for t in _renamed(made, name, a, b):  # O(links)
+                if t in seen:  # O(1)
+                    continue  # O(1)
+                if added >= _MOVED_CAP:  # O(1)
+                    _UNREAD[0] = True  # O(1)
+                    return  # O(1)
+                seen.add(t)  # O(1)
+                _MADE.append(t)  # O(1)
+                at.append(pos)  # O(1)
+                added += 1  # O(1)
+
+
 def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | record os.symlink / os.link calls; any other use of those names is unreadable
     read: set[int] = set()  # where the name of a read call ends  # O(1)
     for m in re.finditer(_PY_LINK_CALL, scan):  # O(len(code))
@@ -1977,6 +2098,26 @@ def _a_perl_open(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | open
     return ["?"] if p and None in p else []  # O(1)
 
 
+_RENAMES = frozenset(("rename", "renames", "replace", "move"))  # O(1) | the calls whose source is written too
+
+
+def _a_py_dest(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | a copy or link writes its destination; a rename or move its literal source too (#1263)
+    out = _a_arg(1)(args, raw)  # O(len(args))
+    if _CALL_FN[0] in _RENAMES:  # O(1)
+        src = _py_ends(args)[0]  # O(len(args))
+        if "?" not in src:  # an unknown source is left out: atomic writes from mkstemp pass  # O(len(src))
+            out = [src] + out  # O(1)
+    return out  # O(1)
+
+
+def _py_ends(args: list[Arg]) -> tuple[str, str]:  # O(len(args)) | the source and destination of a rename, move or copy call
+    p = _pos(args)  # O(len(args))
+    kw = {k: v for k, v in args if k}  # O(len(args))
+    src = p[0] if p else kw.get("src", kw.get("old"))  # O(1)
+    dst = p[1] if len(p) > 1 else kw.get("dst", kw.get("new"))  # O(1)
+    return _t(src), _t(dst)  # O(1)
+
+
 _PYP = r"(?<![\w.])(?:(?:shutil|os|os\.path|pathlib)\.)?"
 _NODE_FS = (r"(?:(?<![\w$.])|\b(?:fs|fsp|promises|fse|fsExtra)\.|"
             r"require\(\s*['\"](?:node:)?(?:fs|fs/promises|fs-extra)['\"]\s*\)\.)")
@@ -1988,7 +2129,7 @@ _CALLS: dict[str, list[tuple[str, object]]] = {
         (r"(?<![\w.])open\s*\(", _a_open(0, 1)),
         (r"(?<![\w$])(?:\w+\.)*(?:ZipFile|TarFile)\s*\(", _a_open(0, 1)),
         (r"\bos\.open\s*\(", _a_osopen),
-        (_PYP + r"(?:copy|copy2|copyfile|copytree|move|rename|renames|replace|link|symlink)\s*\(", _a_arg(1)),
+        (_PYP + r"(?:copy|copy2|copyfile|copytree|move|rename|renames|replace|link|symlink)\s*\(", _a_py_dest),
         (r"(?<![\w])(?:\w+\.)*(?:copyfile|copy2|copytree)\s*\(", _a_arg(1)),
         (_PYP + r"(?:remove|removedirs|unlink|rmdir|rmtree|truncate)\s*\(", _a_arg(0)),
         (r"(?<![\w.])(?:os\.)?(?:system|popen)\s*\(", _a_sh),
@@ -2064,6 +2205,7 @@ _TEXT = {  # O(1) | comments and strings; the string a require() names is kept
 }
 _PATH_LINKS = ("symlink_to", "hardlink_to", "link_to")  # O(1)
 _PY_PATH = r"(?:Path|PurePath|PosixPath|WindowsPath)\(\s*(['\"])((?:(?!\1).)*)\1\s*\)\s*$"
+_PY_MOVE = _PYP + r"(rename|renames|replace|move|copy)\s*\(|(?<![\w])(?:\w+\.)*(copyfile|copy2|copytree)\s*\("  # O(1) | the calls that give a link a new name
 
 
 def _receiver(code: str, pos: int) -> list[str] | None:  # O(300 * len(code)) | the values of the Path expression ending at pos
@@ -2125,6 +2267,10 @@ def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> li
             lits = [pm.group(2) if pm else None]  # O(1)
         args0, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
         is_os = code[max(0, m.start() - 2):m.start()].endswith("os")  # O(1)
+        if name in ("rename", "replace"):  # a literal Path('a') source is written too (#1263)  # O(1)
+            path = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
+            if path and "?" not in path.group(2):  # O(len(path))
+                out.append(path.group(2))  # O(1)
         for lit in lits:  # O(literals)
             for args in _expand(args0):  # O(64)
                 out.extend(_py_method(name, lit, args, is_os))  # O(len(args))
@@ -2335,7 +2481,41 @@ def temp_root(text: str | None) -> str | None:  # O(len(text)) | tempfile's temp
     return root if root.startswith("/") and "\x00" not in root else None  # O(1)
 
 
+_PLAIN_IMPORT = re.compile(r"(?m)(?:^|[;:])[ \t]*import[ \t]+([^\n;]*)")  # O(1) | the modules a plain import statement names
+_MODULE_AS = re.compile(r"\s*([\w.]+)\s+as\s+(\w+)\s*")  # O(1)
+
+
+def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) * aliases) | Python code with `X.` written `M.` for each `import M as X` (also a call inside a string: code may run it), and whether one X names two modules; strings and comments otherwise stay (#1263)
+    if not re.search(r"\bas\b", code):  # O(len(code))
+        return code, False  # O(1)
+    masked = _mask(code)  # O(len(code))
+    scan = code if masked is None else masked  # the same offsets  # O(1)
+    names: dict[str, str] = {}  # O(1)
+    clash = False  # O(1)
+    for m in _PLAIN_IMPORT.finditer(scan.replace("\\\n", "  ")):  # O(len(code))
+        for part in m.group(1).split(","):  # O(len(m))
+            found = _MODULE_AS.fullmatch(part)  # O(len(part))
+            if found and found.group(1) != found.group(2):  # O(1)
+                clash = clash or names.setdefault(found.group(2), found.group(1)) != found.group(1)  # O(1)
+    if not names:  # O(1)
+        return code, False  # O(1)
+    alt = "|".join(names)  # O(aliases)
+    hits = {m.start(): m for m in re.finditer(r"(?<![\w.])(" + alt + r")(?=\s*\.\s*\w+\s*\()", code)}  # a call in a string  # O(len(code) * aliases)
+    hits.update((m.start(), m) for m in re.finditer(r"(?<![\w.])(" + alt + r")(?=\s*\.)", scan))  # O(len(code) * aliases)
+    out: list[str] = []  # O(1)
+    last = 0  # O(1)
+    for at in sorted(hits):  # O(hits * log hits)
+        m = hits[at]  # O(1)
+        out += [code[last:m.start()], names[m.group(1)]]  # O(len(code)) in all
+        last = m.end()  # O(1)
+    return "".join(out) + code[last:], clash  # O(len(code))
+
+
 def _code(code: str, lang: str, root: str | None = None, file: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
+    if lang == "py":  # `o.remove` after `import os as o` is read as `os.remove`  # O(1)
+        code, clash = _unaliased(code)  # O(len(code) * aliases)
+        if clash:  # one name for two modules: which one a call reaches is unknown  # O(1)
+            return ["?"]  # O(1)
     prev, prev_t, prev_c, prev_s = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0]  # O(1)
     _SRC[0] = code  # O(1)
     _TEMP[0] = root  # O(1)
@@ -2398,6 +2578,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
             mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
         out.extend(_py_methods(code, scan, mark))  # O(len(code))
+        _py_moves(code, scan, first, at)  # after every call's links are known  # O(calls * (len(code) + 64 * links))
     if lang in ("rb", "php", "pl"):  # backticks and qx/%x run shell text  # O(len(code))
         for m in re.finditer(r"`((?:[^`\\]|\\.)*)`|(?:\bqx|%x)\s*([({\[/'\"])", code):  # O(len(code))
             if m.group(1) is not None:  # O(1)
@@ -2558,6 +2739,8 @@ def _targets(words: list[str], cwd: str | None = None, env=None, top: str | None
         return _sevenz(args)  # O(len(args))
     if cmd == "cpio":  # O(1)
         return _cpio(args)  # O(len(args))
+    if cmd == "pax":  # O(1)
+        return _pax(args)  # O(len(args))
     if cmd in _PS_CMDLETS:  # O(1)
         return _ps(cmd, args)  # O(len(args))
     found = _eval_code(cmd, args)  # O(len(args))

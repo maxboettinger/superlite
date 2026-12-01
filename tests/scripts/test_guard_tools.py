@@ -38,8 +38,8 @@ def test_review_149_items():
     ]
     # 2: move APIs imported by name
     dst = [".superlite/orchestrator.json"]
-    assert targets(["python3", "-c", "from shutil import move; move('/tmp/s', '.superlite/orchestrator.json')"]) == dst
-    assert targets(["python3", "-c", "from os import replace; replace('/tmp/s', '.superlite/orchestrator.json')"]) == dst
+    assert targets(["python3", "-c", "from shutil import move; move('/tmp/s', '.superlite/orchestrator.json')"]) == ["/tmp/s"] + dst
+    assert targets(["python3", "-c", "from os import replace; replace('/tmp/s', '.superlite/orchestrator.json')"]) == ["/tmp/s"] + dst
     assert targets(["python3", "-c", "from shutil import copyfile; copyfile('/tmp/s', '.superlite/orchestrator.json')"]) == dst
     assert targets(["python3", "-c", "x.replace('a', 'b')"]) == []
     # 6-8: a no-value option that is a prefix of a value option takes no value, the member lands in the shell's directory
@@ -132,16 +132,16 @@ def test_interpreter_writers():
     assert py("import shutil; shutil.copy('a', 'b')") == ["b"]
     assert py("shutil.copy2('a', 'b')") == ["b"]
     assert py("shutil.copyfile('a', 'b')") == ["b"]
-    assert py("shutil.move('a', 'b')") == ["b"]
+    assert py("shutil.move('a', 'b')") == ["a", "b"]
     assert py("shutil.copytree('a', 'b')") == ["b"]
-    assert py("import os; os.rename('a', 'b')") == ["b"]
-    assert py("os.replace('a', 'b')") == ["b"]
+    assert py("import os; os.rename('a', 'b')") == ["a", "b"]
+    assert py("os.replace('a', 'b')") == ["a", "b"]
     assert py("os.remove('a')") == ["a"]
     assert py("os.unlink('a')") == ["a"]
     assert py("Path('a').unlink()") == ["a"]
-    assert py("Path('a').rename('b')") == ["b"]
+    assert py("Path('a').rename('b')") == ["a", "b"]
     assert py("shutil.move(a, 'b')") == ["b"]
-    assert py("shutil.move('a', b)") == ["?"]
+    assert py("shutil.move('a', b)") == ["a", "?"]
     assert py("print(open('f').read()); x = s.replace('a','b')") == []
     assert py("print(1)") == []
     assert targets(["python3", "-Bc", "open('p','w')"]) == ["p"]
