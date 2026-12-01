@@ -448,7 +448,12 @@ def main(argv=None):  # O(c + L + n + e + R*a*(F + o))
     if paused:  # nothing on stdout | O(1)
         print(f"dispatch: BLOCKED: {paused}", file=sys.stderr)  # O(1)
         return 3  # O(1)
-    render(*run(plan, a.pool, a.ledger, a.committed, a.running, a.cap, batch, gate=False))  # see run
+    lines, evict = run(plan, a.pool, a.ledger, a.committed, a.running, a.cap, batch, gate=False)  # see run
+    render(lines, evict)  # O(R + a)
+    known = nt.parse_plan(plan)  # O(L)
+    offered = [t for tasks, _ in lines for t in tasks.split(",") if t in known]  # a synthesized T0 is no plan task | O(R)
+    if offered:  # O(1)
+        pt.record_sent(Path(a.ledger).parent, plan, offered)  # the blocks as offered, for lint --stable (#1315) | O(L)
     try:  # the budget line when it changed (needs .superlite/metrics.jsonl) | O(compute)
         import budget  # O(1)
         budget.maybe_print(plan, str(Path(a.pool).parent))  # O(compute)
