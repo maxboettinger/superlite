@@ -25,7 +25,7 @@ SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .supe
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
 deletes each listed one (argv list, never a shell; `simctl_argv` is `xcrun simctl` or SUPERLITE_SIMCTL),
 `simulator_devices` lists the devices, `present_simulators` keeps the entries a device still matches.
-Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree;
+Reference re-record (#1176): `drop_references` removes the owned snapshot files of `--fast` test files in a tree (files below the test's `__Snapshots__` folder whose folder path holds the test stem, B396);
 `sync_back` copies what a run changed in the tree, inside the task's Owns, back to the run root and refuses files the root changed meanwhile.
 Stdlib only.
 """
@@ -184,14 +184,21 @@ def own_changes(root, base, owns):  # O(f * o) + two spawns
     return copy, delete  # O(1)
 
 
-def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/__Snapshots__/<stem>/; sorted paths | O(tests * files * o)
+def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/__Snapshots__ with the test stem as a folder segment; sorted paths | O(tests * files * o)
     gone = []  # O(1)
+    recorded = {Path(x).as_posix() for x in tests}  # O(tests)
     for t in tests:  # O(tests) iterations
         tp = Path(t)  # O(1)
-        folder = Path(tree) / tp.parent / "__Snapshots__" / tp.stem  # O(1)
-        for f in sorted(folder.rglob("*")) if folder.is_dir() else []:  # O(files) iterations
+        snaps = Path(tree) / tp.parent / "__Snapshots__"  # O(1)
+        for f in sorted(snaps.rglob("*")) if snaps.is_dir() else []:  # O(files) iterations
+            segs = f.relative_to(snaps).parts[:-1]  # folders between __Snapshots__ and the file | O(depth)
+            if tp.stem not in segs or not f.is_file():  # the stem must be a folder | O(depth)
+                continue  # O(1)
+            others = [(tp.parent / (s + tp.suffix)).as_posix() for s in segs if s != tp.stem]  # segments that may name another test file | O(depth)
+            if any((Path(tree) / o).is_file() and o not in recorded for o in others):  # another test file's folder, not recorded | O(depth)
+                continue  # O(1)
             rel = f.relative_to(tree).as_posix()  # O(1)
-            if f.is_file() and nt.owns_match(rel, owns):  # O(o)
+            if nt.owns_match(rel, owns):  # O(o)
                 f.unlink()  # O(1)
                 gone.append(rel)  # O(1)
     return sorted(set(gone))  # O(n log n)
