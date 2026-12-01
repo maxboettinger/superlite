@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402  # O(1) module load
 
 CONFIG = ".superlite/test-cmd.json"  # O(1)
-SIDE_KEYS = ("pythonpath", "related")  # keys read from the file itself, not the command config (#712) | O(1)
+SIDE_KEYS = ("pythonpath", "related", "check")  # keys read from the file itself, not the command config (#712) | O(1)
 SEEDED = ".superlite/test-cmd.seeded"  # the bytes the lead start copied into a lead worktree (#638) | O(1)
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "target", "bin", "obj", "dist", "build", "__pycache__", ".superlite"}  # O(1)
 WALK_LIMIT = 400  # O(1)
@@ -1621,6 +1621,14 @@ def check_command(cfg: dict, origin: str, root: Path, notes: list | None = None)
     return ""  # O(1)
 
 
+def side_check(root: Path) -> dict:  # {"check": value} from the project's own test-cmd.json when it holds one, else {}; read as pythonpath/related are (F-T1-1) | O(file)
+    try:  # O(1)
+        d = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    return {"check": d["check"]} if isinstance(d, dict) and "check" in d else {}  # O(1)
+
+
 def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
     """-> {"language", "python": bool, "command": str|None, "junit": str, "env": {}, "setup": str, "check": str, "source"} or None."""
     root = Path(root)  # O(1)
@@ -1629,7 +1637,8 @@ def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
         return None  # O(1)
     lang = cfg.get("language") or "unknown"  # O(1)
     iso = cfg["isolate"] if isinstance(cfg.get("isolate"), bool) else lang in ISOLATE_LANGS  # explicit config wins | O(1)
-    check = check_command(cfg, origin, root, notes)  # O(1)
+    side = {} if "check" in cfg else side_check(root)  # no command config carries check: the file's own side key (F-T1-1) | O(file)
+    check = check_command(side or cfg, CONFIG if side else origin, root, notes)  # O(1)
     if cfg.get("test") is None and cfg.get("language") == "python":  # O(1)
         return {"language": "python", "python": True, "command": None, "junit": "", "env": {}, "setup": "", "source": src, "origin": origin, "isolate": iso, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "check": check, "paths_dropped": False}  # O(1)
     files = " ".join(f'"{p}"' if " " in p else p for p in paths)  # O(p)

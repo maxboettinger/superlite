@@ -63,3 +63,5 @@ Without a usable room command the cap falls back to `fixed cap 2: <why>` (for ex
 ## Test command check
 
 `.superlite/test-cmd.json` may set `"check": "<command>"` (typecheck, lint): `sl run_tests --full` runs it after the tests and a non-zero exit makes the run red (#1299). `sl testcmd --propose` fills it from package.json scripts `typecheck`, `lint` or `ci`.
+
+A file holding only `check` (and the side keys `pythonpath`, `related`), no `test`, keeps the built-in pytest runner or the detected command and still runs the check.

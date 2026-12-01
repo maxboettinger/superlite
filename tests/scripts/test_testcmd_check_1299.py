@@ -115,3 +115,22 @@ def test_write_writes_check(tmp_path):
     assert cp.returncode == 0, cp.both
     assert json.loads((tmp_path / ".superlite" / "test-cmd.json").read_text(encoding="utf-8"))["check"] == "npm run lint"
     assert testcmd.resolve(tmp_path)["check"] == "npm run lint"
+
+
+def test_check_only_file_keeps_builtin_pytest_and_check(tmp_path, capsys):
+    """F-T1-1: "check" is a side key: a file holding only check keeps the detected runner."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    config(tmp_path, {"check": "ruff check ."})
+    spec = testcmd.resolve(tmp_path)
+    assert spec["python"] is True and spec["check"] == "ruff check ."
+    assert "ignored" not in capsys.readouterr().err
+
+
+def test_check_only_file_non_string_is_noted(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    config(tmp_path, {"check": 5})
+    notes = []
+    assert testcmd.resolve(tmp_path, notes=notes)["check"] == ""
+    assert any('"check" must be a command string' in n for n in notes)
