@@ -15,6 +15,9 @@ task on a tie); with no commit in the ledger at all, to the last task not runnin
 is running, the finding joins the `task=coordinator` group (ids `F-C-<n>`): a brief whose fixer does not commit
 (`commit: held for the coordinator`); the coordinator commits those files once the running tasks are done.
 
+A run without a plan (`--plan` names a run folder holding no plan file) gets one `task=coordinator` brief for every finding,
+whose fixer never commits (the coordinator commits); `--also FILE` adds a file to it, and `--also Tn=FILE` is refused.
+
 `--also FILE` adds a file the fix may edit beyond its findings (the call must write one task brief; `--also Tn=FILE` names the
 task's brief): the brief lists it and carries its `commit_task --claim` line. Every brief copies the standing note of
 `<sd>/briefs/lead.md`, then the "copy this sentence into every worker brief." sentences of `<sd>/briefs/lead-build.md`
@@ -33,7 +36,7 @@ Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the pr
     findings.py rounds --plan P [--out FILE]          the ledger as markdown, one section per round
 
 No findings: `findings: none`; all dropped by the screen: `findings: none routed (u unverified, d dismissed)`. An unreadable report or plan prints `error: ...` to stderr and exits 2.
-Library: route, screen, standing_note, worker_rules, with_note, main. Stdlib only.
+Library: route, plan_free, screen, standing_note, worker_rules, with_note, main. Stdlib only.
 """
 # Complexity notation:
 #   r = reports, k = findings overall, n = plan tasks, o = owned paths overall, f = files in <sd>/fixes and <sd>/briefs
@@ -214,6 +217,11 @@ def last_n(sd: Path, tid: str) -> int:  # O(f)
     return top  # O(1)
 
 
+def plan_free(plan: Path) -> bool:  # O(file)
+    """True when PLAN is a run folder with no plan file (#1303)."""
+    return Path(plan).is_dir() and pt.run_plan(state.plan_dir(plan)) is None  # O(file)
+
+
 def standing_note(sd: Path) -> list[str]:  # O(file)
     """The standing-note line of `<sd>/briefs/lead.md` and the four-space lines right after it; [] when absent or unreadable."""
     import backlog_brief as bb  # lazy, as fleet_io below | O(1)
@@ -304,7 +312,7 @@ def worker_name(fid: str) -> str:  # the run_tests --worker name of a fixer brie
     return ("fix-" + re.sub(r"[^A-Za-z0-9_-]", "-", fid))[:64]  # O(s)
 
 
-def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | None = None, cmd: str | None = None, coordinator: bool = False, worker: str | None = None) -> list[str]:  # O(1)
+def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | None = None, cmd: str | None = None, coordinator: bool = False, worker: str | None = None, plan_free: bool = False) -> list[str]:  # O(1)
     """The Per finding and Verify paragraphs every fixer brief holds."""
     tail = "then run the printed `wait:` line in the foreground (never as a background command) and end your turn only after it reports."  # O(1)
     if task_id and plan_file and cmd:  # O(1)
@@ -321,7 +329,9 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
            "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`.",  # O(1)
            "",  # O(1)
            verify]  # O(1)
-    if coordinator:  # O(1)
+    if plan_free:  # O(1)
+        out.append("No `--task` here: this run has no plan, so the project's test command runs these files.")  # O(1)
+    elif coordinator:  # O(1)
         out.append("No `--task` here: the tasks owning these files are in progress, so the project's test command runs these files "  # O(1)
                    "(a task's **Tests:** cmd= does not apply).")  # O(1)
     return out + ["The `--background` run prints a `next:` cue and, as its last line, the `wait:` line; give that wait's Bash call a timeout of "  # O(1)
@@ -409,19 +419,26 @@ def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, not
     return "\n".join(lines) + "\n"  # O(k)
 
 
-def coordinator_text(sl_path: str, plan: Path, items: list[dict], tier: int, running: list[str], note=(), wt=None, checkpoints=CURRENT, root: Path | None = None, corr=None) -> str:  # O(k)
+def coordinator_text(sl_path: str, plan: Path, items: list[dict], tier: int, running: list[str], note=(), wt=None, checkpoints=CURRENT, root: Path | None = None, corr=None, extras=(), plan_free: bool = False) -> str:  # O(k + e)
     ids = ", ".join(i["id"] for i in items)  # O(k)
     held = ", ".join(running) or "-"  # O(n)
     lines = [f"# Fix {ids} · tier {tier} · coordinator commit",  # O(1)
              *head_lines(sl_path, plan, note, wt, root),  # O(1)
-             f"Task: none · running: {held}",  # O(1)
+             "Task: none · run without a plan" if plan_free else f"Task: none · running: {held}",  # O(1)
              checkpoint_line(commit_task.autocommit.load_state() if checkpoints is CURRENT else checkpoints, None),  # O(e)
              TREE_RULE]  # O(1)
+    if extras:  # O(1)
+        lines.append(f"Extra files (findings route --also; the fix may edit them too): {', '.join(extras)}")  # O(e)
     lines += ["", *note] if note else []  # O(note)
     lines += ["", *corr_lines(corr)] if corr else [""]  # O(1)
     lines.append("Findings:")  # O(1)
     lines += [finding_line(i) for i in items]  # O(k)
-    lines += shared_lines(sl_path, coordinator=True, worker=worker_name(items[0]["id"]))  # O(1)
+    lines += shared_lines(sl_path, coordinator=True, worker=worker_name(items[0]["id"]), plan_free=plan_free)  # O(1)
+    if plan_free:  # O(1)
+        lines.append("Commit: none by you: this run has no plan, so no task commits these files. Do not run commit_task; "  # O(1)
+                     "end your report with `commit: held for the coordinator` instead of the commit id. "  # O(1)
+                     "The coordinator commits these files.")  # O(1)
+        return "\n".join(lines) + "\n"  # O(k)
     lines.append(f"Commit: none by you: no committed task is free ({held} in progress). Do not run commit_task; "  # O(1)
                  "end your report with `commit: held for the coordinator` instead of the commit id. "  # O(1)
                  "The coordinator commits these files once those tasks are done.")  # O(1)
@@ -495,10 +512,11 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     sd = Path(sd).resolve()  # O(d)
     root = Path(state.project(sd))  # the project root, as fleet.py takes it | O(d)
     plan = Path(plan).resolve()  # O(d)
-    tasks = pt.Plan.load(str(plan)).tasks  # O(C+L)
-    if not tasks:  # O(1)
+    free_run = plan_free(plan)  # O(file)
+    tasks = [] if free_run else pt.Plan.load(str(plan)).tasks  # O(C+L)
+    if not tasks and not free_run:  # O(1)
         raise pt.PlanError(f"plan has no tasks: {plan}")  # O(1)
-    plan_file = pt.resolve_plan(str(plan)).resolve()  # run_tests reads cmd= only from a plan file | O(d)
+    plan_file = None if free_run else pt.resolve_plan(str(plan)).resolve()  # run_tests reads cmd= only from a plan file | O(d)
     cps = run_checkpoints(plan)  # O(d + file)
     committed = commit_task.committed_tasks(sd / "progress.md")  # O(c)
     running = running_tasks(sd)  # O(file)
@@ -530,7 +548,11 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     extras = {}  # task id -> extra files | O(1)
     for v in (also or []) if any(groups.values()) else []:  # O(a) iterations
         m = ALSO_RE.match(v)  # O(len)
-        if m:  # O(1)
+        if free_run:  # every finding is the coordinator's, so every plain file joins its brief | O(1)
+            if m:  # O(1)
+                raise AlsoError(f"--also {v}: this run has no plan, so no task brief; pass --also FILE")  # O(1)
+            tid, ef = "C", rel(v, root)  # O(len)
+        elif m:  # O(1)
             tid, ef = m.group(1), rel(m.group(2), root)  # O(len)
             if tid not in briefed:  # O(1)
                 raise AlsoError(f"--also {v}: {tid} gets no brief in this call ({names})")  # O(1)
@@ -562,7 +584,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         found = [f["file"] for f in items]  # O(k_t)
         wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])  # O(k_t)
         text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr) if t  # O(k_t)
-                else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr))  # O(k_t)
+                else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr, ex, free_run))  # O(k_t)
         brief.write_text(with_note(text, coord_note), encoding="utf-8")  # O(k_t) I/O
         files = ",".join(sorted({*found, *ex}))  # O(k_t log k_t)
         for f in items:  # O(k_t) iterations
