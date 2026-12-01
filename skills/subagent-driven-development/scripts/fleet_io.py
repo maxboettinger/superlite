@@ -12,7 +12,7 @@ A batch's task message has one Verify Tn line per member, each with its own --ta
 `task_message` adds the `Also edit:` line (task.also_line) and keeps those files out of `Do not touch`; the `Batch:` line asks for per-task red runs.
 `report_contract` gives a batch implementer (task label with a comma) fleet_report.WORK_BATCH, and `_ask` uses `report_contract`; `red_gap` reads a report's `reds[tid]` before `red`.
 
-`wait` honours `--timeout` as ms, a bare number under 1000 read as seconds (`540s`, `9m`, `1500ms` work); it returns each
+`wait` honours `--timeout` as ms, a bare number under 1000 read as seconds, a bare 1000 to 59999 refused as ambiguous #1314 (`540s`, `9m`, `1500ms` work); it returns each
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
 `(reported: Wk <json>)` naming this call's finishers. `--timeout 0` waits without a limit (run it as a background command).
 Several --plan runs (#1251): one call waits on each run's busy workers; each line a run prints starts "<run folder>: ", BUSY and TIMEOUT name <run folder>:Wn; worker ids need one --plan.
@@ -95,11 +95,16 @@ WORKTREE_REST = "Every other command (task, incident, run_tests, commit_task) st
 TIMEOUT_RE = re.compile(r"^(\d+)(ms|s|m)?$")  # a --timeout value: digits and an optional unit | O(1)
 
 
-def parse_timeout(v):  # ms of a --timeout value: "540000", "1500ms", "580s", "9m"; a bare 1..999 is seconds; ValueError otherwise | O(len)
+VANISH_MS = 30000  # O(1) ms a remote worker's name stays missing from its reachable machine before placement skips the machine (#1292)
+
+
+def parse_timeout(v):  # ms of a --timeout value: "540000", "1500ms", "580s", "9m"; a bare 1..999 is seconds; a bare 1000..59999 is refused as ambiguous (#1314); ValueError otherwise | O(len)
     m = TIMEOUT_RE.match(str(v).strip())  # O(len)
     if not m:  # O(1)
         raise ValueError(f"--timeout {v} is no time (use ms, or 580s, 9m)")  # O(1)
     n, unit = int(m.group(1)), m.group(2)  # O(1)
+    if unit is None and 1000 <= n < 60000:  # 1800 meant 1.8 s to the old reading: the caller writes 1800s or 1800000 (#1314) | O(1)
+        raise ValueError(f"--timeout {v} is ambiguous (a bare 1000 to 59999 is refused): write {v}s for {v} seconds or {int(v) * 1000} for the same in ms (#1314)")  # O(1)
     if unit == "m":  # O(1)
         return n * 60000  # O(1)
     if unit == "s" or (unit is None and 0 < n < 1000):  # O(1)
@@ -315,6 +320,10 @@ def _red_names_failure(red):  # a red-run line counts a failure (N failed with s
     return bool(FAIL_WORD.search(red))  # O(len)
 
 
+def _test_file(o):  # a file a test runner runs: prose and fixture data under Tests/ need no red run (#1296) | O(len)
+    return testcmd.is_test_path(o) and not testcmd.is_non_test(o) and not any(d in testcmd.DATA_DIRS for d in o.replace("\\", "/").lower().split("/")[:-1])  # O(len)
+
+
 def red_gap(sd, tid, owns):  # why TID's newest implementer report proves no red run, else None (no report: None) | O(r*B + o)
     best = None  # (mtime, file name, report) | O(1)
     for p in (Path(sd) / "fleet" / "reports").glob("*.json"):  # O(r) iterations
@@ -336,7 +345,7 @@ def red_gap(sd, tid, owns):  # why TID's newest implementer report proves no red
     if not red:  # O(1)
         return "its report names no red run"  # O(1)
     if red.lower().startswith("none"):  # O(1)
-        tests = [o for o in owns if testcmd.is_test_path(str(o))]  # O(o)
+        tests = [o for o in owns if _test_file(str(o))]  # O(o)
         return f"its report says `{red}`, but it owns test files ({', '.join(tests[:3])})" if tests else None  # O(o)
     return None if _red_names_failure(red) else f"its red run `{red[:120]}` names no failing test"  # O(len)
 
@@ -1471,6 +1480,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
         self.skipped, self.held = {}, {}  # wid -> t of a stop record that ended an earlier turn; wid -> (t, ms first seen) of one that ended a notification turn | O(1)
         self.probed = {}  # wid -> ms its agent was last probed for existence | O(1)
         self.idle_bg = set()  # workers whose IDLE-BG line this call printed | O(1)
+        self.vanished, self.vanish_told = {}, set()  # wid -> ms its remote name was first missing from its machine's listing; workers whose machine was skipped (#1292) | O(1)
 
     def step(self, states, listed, clock, results):  # one poll of this run's pending workers; finished ones go to RESULTS | O(w * (w + m))
         sd, pending, changed, seen, kinds = self.sd, self.pending, self.changed, self.seen, self.kinds  # O(1)
@@ -1496,6 +1506,19 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
             st = states.get(fs.name_of(sd, wid, w))  # herdr lists agents by name, not by worker id | O(1)
             rec = latest_stop(sd, wid, int(w.get("sent") or 0), stops)  # O(m)
             label = (w.get("task") or wid).split(",")[0]  # O(1)
+            if rec is None and w.get("machine"):  # a pane missing from a reachable machine for VANISH_MS: placement skips that machine (#1292); None is unreachable, never counted | O(1)
+                nm = fs.name_of(sd, wid, w)  # O(1)
+                if nm not in states:  # O(1)
+                    first = self.vanished.setdefault(wid, now)  # O(1)
+                    if now - first >= VANISH_MS and wid not in self.vanish_told:  # O(1)
+                        self.vanish_told.add(wid)  # O(1)
+                        try:  # O(1)
+                            import fleet_placement
+                            print(fleet_placement.skip_gone(run_of(w) or sd, w["machine"], [wid]), file=sys.stderr)  # O(k)
+                        except Exception:  # O(1)
+                            pass  # O(1)
+                else:  # O(1)
+                    self.vanished.pop(wid, None)  # O(1)
             if rec is not None and rec.get("transcript"):  # O(1)
                 if skipped.get(wid) == rec["t"]:  # a stop record that ended an earlier turn: not read again | O(1)
                     rec = None  # O(1)
@@ -1716,8 +1739,8 @@ def main(argv=None):  # O(wait)
             return 2  # O(1)
         try:  # O(1)
             t_ms = parse_timeout(a.timeout)  # O(len)
-        except ValueError:  # O(1)
-            print(f"error: --timeout {a.timeout} is no time (use ms, or 580s, 9m)", file=sys.stderr)  # O(1)
+        except ValueError as e:  # O(1)
+            print(f"error: {e}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         if str(a.timeout).strip().isdigit() and 0 < int(a.timeout) < 1000:  # O(1)
             print(f"note: --timeout {a.timeout} read as {a.timeout} s (--timeout is in ms)", file=sys.stderr)  # O(1)

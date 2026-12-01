@@ -73,7 +73,7 @@ def test_wait_any_returns_first(cw, tmp_path, capsys):
 def test_wait_any_cli_flag(world, monkeypatch):
     seen = {}
     monkeypatch.setattr(io, "wait", lambda *a, **k: seen.update(k))
-    assert io.main(["wait", "--any", "--timeout", "5000"]) == 0
+    assert io.main(["wait", "--any", "--timeout", "5000ms"]) == 0
     assert seen["any_"] is True
 
 
