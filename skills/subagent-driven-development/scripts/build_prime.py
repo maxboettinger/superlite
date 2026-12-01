@@ -14,7 +14,8 @@ The prime kind is the tier's `prime` value in config/routing.json (sonnet: `slim
 Without --out the prime goes to the plan's run folder (`state.plan_dir` of --plan, the folder `fleet spawn --plan` reads),
 never to the cwd (#1116).
 A plan header line `**Read first:** a, b` and the test-cmd.json list `read_first` put a `## Read first`
-section into every prime kind: files each agent reads in full before its first task.
+section into every prime kind: files each agent reads in full before its first task. An entry may end in a `(note)` after
+its path (commas inside it do not split the line); the note is listed with the path as a hint (#1300).
 Prints `sha256 size`. No timestamps; CRLF becomes LF, trailing spaces are
 stripped, and spec sections go in document order whatever order they are
 listed in. Stdlib only.
@@ -25,6 +26,7 @@ listed in. Stdlib only.
 #   out = bytes of the prime written
 import argparse  # O(1)
 import hashlib  # O(1)
+import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
@@ -237,7 +239,38 @@ READ_FIRST_HEAD = ("## Read first\n\nRead each of these files in full before you
 READ_FIRST_NOTE = 'test-cmd.json "read_first" must be a list of paths; ignored'  # O(1)
 
 
-def read_first_section(plan, root):  # O(L + file + r)
+def read_first_entries(text):  # O(w)
+    """The entries of a Read first line: split at commas outside parentheses, stripped, empty ones dropped."""
+    out, depth, start = [], 0, 0  # O(1)
+    for i, ch in enumerate(text):  # O(w) iterations
+        if ch == "(":  # O(1)
+            depth += 1  # O(1)
+        elif ch == ")":  # O(1)
+            depth = max(depth - 1, 0)  # O(1)
+        elif ch == "," and not depth:  # O(1)
+            out.append(text[start:i])  # O(w) over all iterations
+            start = i + 1  # O(1)
+    out.append(text[start:])  # O(w)
+    return [x.strip() for x in out if x.strip()]  # O(w)
+
+
+def split_note(entry, root):  # O(w)
+    """(path, note) of one Read first entry; note "" when it has none or the whole entry names an existing file."""
+    whole = entry.strip().strip("`").strip()  # O(w)
+    if not whole.endswith(")") or os.path.exists(Path(root) / Path(os.path.expanduser(whole))):  # O(w) + stat
+        return whole, ""  # O(1)
+    depth = 0  # O(1)
+    for i in range(len(whole) - 1, 0, -1):  # O(w) iterations
+        depth += {")": 1, "(": -1}.get(whole[i], 0)  # O(1)
+        if not depth:  # O(1): whole[i] opens the final parenthesis
+            path = whole[:i].strip().strip("`").strip()  # O(w)
+            if path and whole[i - 1] in " \t`":  # O(1)
+                return path, whole[i + 1:-1].strip()  # O(w)
+            break  # O(1)
+    return whole, ""  # O(1)
+
+
+def read_first_section(plan, root):  # O(L + file + r*w)
     """`## Read first` from the plan header's `**Read first:**` line (before the first `## ` heading) and test-cmd.json `read_first`; "" when none."""
     import testcmd  # O(1)
     raw = []  # O(1)
@@ -246,7 +279,7 @@ def read_first_section(plan, root):  # O(L + file + r)
             break  # O(1)
         m = re.match(r"^\*\*Read first:\*\*(.*)$", ln)  # O(w)
         if m:  # O(1)
-            raw += [x.strip().strip("`").strip() for x in m.group(1).split(",")]  # O(w)
+            raw += read_first_entries(m.group(1))  # O(w)
     cfg, source, _ = testcmd.config_source(Path(root))  # O(file)
     extra = cfg.get("read_first") if source == "test-cmd.json" and isinstance(cfg, dict) else None  # O(1)
     if extra is not None:  # O(1)
@@ -254,18 +287,19 @@ def read_first_section(plan, root):  # O(L + file + r)
             raw += [x.strip() for x in extra]  # O(r)
         else:  # O(1)
             print(READ_FIRST_NOTE, file=sys.stderr)  # O(1)
-    paths = []  # O(1)
+    notes = {}  # path -> note, in first-seen order | O(1)
     for x in raw:  # O(r) iterations
-        if not x:  # O(1)
+        path, note = split_note(x, root)  # O(w)
+        if not path:  # O(1)
             continue  # O(1)
-        q = Path(x).expanduser()  # O(w)
+        q = Path(path).expanduser()  # O(w)
         q = q if q.is_absolute() else Path(root) / q  # O(w)
-        s = q.as_posix()  # O(w)
-        if s not in paths:  # O(r)
-            paths.append(s)  # O(1)
-            if not q.exists():  # O(1) stat
-                print(f"build_prime: read first: {s} not found", file=sys.stderr)  # O(1)
-    return READ_FIRST_HEAD + "\n\n" + "\n".join(f"- {s}" for s in paths) if paths else ""  # O(r)
+        key = q.as_posix()  # O(w)
+        if key not in notes and not os.path.exists(q):  # O(1) stat
+            print(f"build_prime: read first: {key} not found", file=sys.stderr)  # O(1)
+        notes[key] = notes.get(key) or note  # the first note wins | O(1)
+    lines = [f"- {k} ({v})" if v else f"- {k}" for k, v in notes.items()]  # O(r*w)
+    return READ_FIRST_HEAD + "\n\n" + "\n".join(lines) if lines else ""  # O(r*w)
 
 
 def note_section(sd, skip=()):  # O(file + k)
