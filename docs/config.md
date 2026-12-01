@@ -59,3 +59,9 @@ Without a usable room command the cap falls back to `fixed cap 2: <why>` (for ex
 - `SUPERLITE_FLEET_ACCOUNTS`: comma list of accounts `fleet on` allows when `--accounts` is absent (e.g. `claude1,claude3`; an entry may also be a config dir path such as `~/.claude-account1`, which works without `claude-profile`); else every account `claude-profile list --json` returns, else `current`.
 - `SUPERLITE_FLEET_WORKER`: set by `fleet spawn` on a worker pane to its id (`W1`); the hooks treat the session as a fleet worker. Do not set it by hand.
 - `SUPERLITE_FLEET_AGENT`: set by `fleet spawn` on a worker pane to its agent type (e.g. `superlite:implementer`); recorded in the worker's stop record.
+
+## Test command check
+
+`.superlite/test-cmd.json` may set `"check": "<command>"` (typecheck, lint): `sl run_tests --full` runs it after the tests and a non-zero exit makes the run red (#1299). `sl testcmd --propose` fills it from package.json scripts `typecheck`, `lint` or `ci`.
+
+A file holding only `check` (and the side keys `pythonpath`, `related`), no `test`, keeps the built-in pytest runner or the detected command and still runs the check.

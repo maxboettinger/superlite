@@ -19,7 +19,7 @@ A red pytest id in the output is placed at its file with its message and line wh
 A red Swift (xcodebuild) run reports each failure at its file and line (`failure_sites`, #499); a counted `--fast` run limited to Swift files covers them, so a later green run closes those files' located failures and an uncounted run closes none.
 When a run prints no test count and exits 0, the stop names the runner's own "no tests" line (`; runner: <line>`).
 Every run keeps its full output (pytest with `-rP`, so a passing test's prints show) in `<summary stem>.output.log` beside the summary (newest 20 kept); the summary's `output` names it, a foreground run prints `run_tests: output <path>` and `--wait` prints `output: <path>` right before its summary line (#501). `--wait`'s stdout JSON leaves out `files` and the keys its stderr lines print (`WAIT_STDERR_KEYS`: output, warning, tree, lacks, drift, result_bundles, references (#1176)); the summary file its `summary` key names keeps them (#1085).
-`--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
+`--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). `-- ARGS` go to the test command (#1307), and a dropped reference in a folder the run wrote no file in is restored (`kept`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
 A no-result stop keeps its command, exit and output in `.superlite/no-result-*.log` (newest 20) and its incident carries them as `target`, `command`, `exit`, `log`.
 An isolated tree run writes `tree` (relative to the run root), `lacks` (changed files of the run root the tree lacks) and `drift` (files that changed while it ran) to the summary, and a run whose command or output names an `.xcresult` result bundle writes `result_bundles` (a tree run warns about one outside its tree, except a `maxapp` command); `--wait`, `fleet wait --tests` and one stderr line `run_tests: tested <tree; lacks; drift; bundle>` (`run_tests: result bundle <path>` without a tree) repeat them (#818).
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
@@ -142,6 +142,8 @@ STAMP = None  # the stamp a full run was answered from; write_summary records it
 WARNING = ""  # the platform warning of this full run; write_summary records it, main clears it | O(1)
 AFFECTED = None  # the --affected selection of this run (base, changed, selected, reasons, untested); write_summary records it, main clears it | O(1)
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
+CHECK = None  # the check command result of this full run ({"command", "exit", "seconds"}); write_summary records it, main clears it | O(1)
+REF_DROP = {"at": 0.0, "paths": []}  # the references a record run dropped from its tree and when; record_finish keeps the ones it never rewrote | O(1)
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
 ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
@@ -1114,6 +1116,8 @@ def write_summary(path, mode, counts, failures, seconds, error=None, files=None,
         data["warning"] = WARNING  # O(1)
     if DROPPED:  # the --fast paths the command could not take (#708) | O(1)
         data["paths_dropped"] = DROPPED  # O(1)
+    if CHECK:  # the project check run after the tests (#1299) | O(1)
+        data["check"] = CHECK  # O(1)
     if STAMP:  # the maxapp test stamp that answered this full run (#639) | O(1)
         data["stamp"] = STAMP  # O(1)
     if started is not None:  # the packet closes only incidents logged before this run started (#101) | O(1)
@@ -1634,6 +1638,39 @@ def warn_once(command, line):  # print the line unless the command was warned ab
         pass  # O(1)
 
 
+def check_due(a, spec, label):  # O(1) whether this run runs the project's check: a full run of the whole tree, no task, no plan cmd, no record, no mutation tree (#1299)
+    return bool(spec and spec.get("check") and label == "full" and not a.task and spec.get("source") != "plan" and not RECORDING and not getattr(a, "mutate", None))  # O(1)
+
+
+def run_check(a, spec, cwd, env, gate, counts, failures):  # O(o) + the run: run spec["check"]; a non-zero exit or a timeout adds one failure and 1 to failed; returns its output (#1299)
+    global CHECK  # O(1)
+    cmd = spec["check"]  # O(1)
+    t0 = time.monotonic()  # O(1)
+    try:  # O(1)
+        r = (gate.run if gate else run_captured)(cmd, limit=a.limit, shell=True, env=env, cwd=cwd)  # O(o) + the run
+        rc, out = r.returncode, (r.stdout or "") + (r.stderr or "")  # O(o)
+        why = f"exit {rc}"  # O(1)
+    except LimitHit as e:  # O(1)
+        rc, out, why = 124, e.text, f"timed out after {e.seconds:g}s"  # O(1)
+    seconds = round(time.monotonic() - t0, 1)  # O(1)
+    CHECK = {"command": cmd, "exit": rc, "seconds": seconds}  # O(1)
+    print(f"run_tests: check exit {rc} in {seconds}s: {cmd}", file=sys.stderr)  # O(1)
+    if rc:  # O(1)
+        last = next((ln.strip() for ln in reversed(strip_ansi(out).splitlines()) if ln.strip()), "no output")  # O(o)
+        counts["failed"] += 1  # O(1)
+        failures.append(("-", 0, f"check failed ({why}) from `{cmd}`: {last[:200]}"))  # O(1)
+    block = f"\n--- check: {cmd}\n{out}"  # O(o)
+    try:  # the check output follows the test output in the same log | O(o)
+        if OUTPUT and Path(OUTPUT).is_file():  # O(1)
+            with open(OUTPUT, "a", encoding="utf-8") as fh:  # O(o)
+                fh.write(block)  # O(o)
+        else:  # O(1)
+            save_output(a, cmd, rc, block.lstrip("\n"))  # O(o)
+    except OSError:  # O(1)
+        pass  # O(1)
+    return out  # O(1)
+
+
 def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `maxapp test` stamp covers (no run), else None
     global STAMP  # O(1)
     if label != "full" or spec.get("python"):  # O(1)
@@ -1648,7 +1685,15 @@ def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `
           f"{base['tests']} tests on {', '.join(base['platforms'])}){changed}; no run", file=sys.stderr)  # O(1)
     STAMP = {k: base[k] for k in ("commit", "tree", "platforms", "changed")}  # O(1)
     counts = {"passed": base["tests"], "failed": 0, "skipped": 0, "skipped_tests": []}  # O(1)
-    return finish_run(a, label, counts, [], {}, 0.0, 0)  # O(k + F + B)
+    failures = []  # O(1)
+    if check_due(a, spec, label):  # the stamp covers the tests only (#1299) | O(1)
+        root = Path.cwd().resolve()  # O(1)
+        try:  # O(m + f)
+            folder = run_folder(testcmd.config_source(root)[0], spec["command"], root)  # O(m + f)
+        except RunFolderError:  # O(1)
+            folder = ""  # O(1)
+        run_check(a, spec, str(root / folder) if folder else None, child_env({**(spec.get("env") or {}), **(getattr(a, "cli_env", None) or {})}), None, counts, failures)  # O(o) + the run
+    return finish_run(a, label, counts, failures, {}, 0.0, 0)  # O(k + F + B)
 
 
 def free_disk(a, keep):  # O(T) + drops: reap, then gate; a removal or a low level sweeps DerivedData and gates again. The refusal line, else None
@@ -1869,11 +1914,11 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
             print(f"run_tests: --env needs K=V, got {item}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         a.cli_env[key] = val  # O(1)
-    if tail and (a.record or a.wait_path is not None):  # O(1)
+    if tail and ((a.record and not a.task) or a.wait_path is not None):  # O(1)
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
     RECORDING = False  # O(1)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
@@ -1882,6 +1927,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
     AFFECTED = None  # O(1)
     DROPPED = ""  # O(1)
     STAMP = None  # O(1)
+    CHECK = None  # O(1)
     WARNING = ""  # O(1)
     CURRENT_TASK = a.task or None  # O(1)
     a.limit = a.limit if a.limit > 0 else None  # <= 0 means no limit | O(1)
@@ -2360,6 +2406,12 @@ def built_platforms(root, command, dests):  # O(d + repo) the platforms a full r
     return plats  # O(1)
 
 
+def platform_warning_applies(spec, command, dests):  # O(len) whether the declared-platforms warning fits this full run: a Swift run, or a command that builds for Apple platforms (#1321)
+    if spec.get("language") in (None, "", "unknown", "swift") or dests:  # a language the project names other than swift is no Apple build by itself | O(1)
+        return True  # O(1)
+    return bool(XCODEBUILD.search(command) or testcmd.SWIFT_TEST_WORD.search(command) or suite_stamp.maxapp_test(command) or testcmd.is_remote_command(command))  # O(len)
+
+
 def platform_warning(declared, built):  # O(d + b) the warning text for declared platforms a full run did not build, else ""
     missing = [p for p in declared if p not in built]  # O(d * b)
     if not missing:  # O(1)
@@ -2495,7 +2547,7 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
             marker.write_text("ok\n", encoding="utf-8")  # O(1)
         global WARNING  # O(1)
-        if label == "full":  # a full run names the declared platforms it did not build (#598) | O(entries)
+        if label == "full" and platform_warning_applies(spec, spec["command"], dests):  # a full run names the declared platforms it did not build (#598) | O(entries)
             declared = testcmd.declared_platforms(root)  # O(entries)
             built = built_platforms(root, spec["command"], dests)  # O(d)
             plat = platform_warning(declared, built)  # O(d)
@@ -2678,6 +2730,8 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             hint = f"this worktree lacks {behind[0]} commit{'s' if behind[0] != 1 else ''} of {behind[1]}; run `git merge {behind[1]}` before trusting this red run"  # O(1)
             WARNING = f"{WARNING}; {hint}" if WARNING else hint  # O(1)
             print(f"run_tests: WARNING: {hint}", file=sys.stderr)  # O(1)
+    if check_due(a, spec, label):  # the tests reached a verdict: the project check runs too (#1299) | O(1)
+        run_check(a, spec, workdir, env, gate, counts, failures)  # O(o) + the run
     return finish_run(a, label, counts, failures, files, seconds, r.returncode, covered=covered if report is None else None)  # O(k + F)
 
 
@@ -2973,6 +3027,8 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
 def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
+    if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
+        paths = [rel_under_root(p) for p in paths]  # O(p)
     label = "fast" if paths or a.marker or passthrough_selects(a) else "full"  # O(n)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
@@ -3123,6 +3179,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     return usage_error(a, label, tree_gone)  # O(summary size)
                 if RECORDING:  # the old references of the --fast test files go, so a dropped test's reference goes too | O(p * files)
                     dropped = trees.drop_references(Path(tree), paths, info[a.task]["owns"]) if paths else []  # O(p * files)
+                    REF_DROP.update(at=time.time(), paths=dropped)  # O(1)
                     if dropped:  # O(1)
                         print(f"run_tests: record: dropped {len(dropped)} old reference file(s) in {a.task}'s tree", file=sys.stderr)  # O(1)
             home = tree or (in_place[1] if in_place else None)  # the tree the run builds in: an isolated one, or the mutation tree itself | O(1)
@@ -3201,26 +3258,28 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             t0 = time.monotonic()  # O(1)
             r = gate.run(cmd, limit=a.limit, env=py_env)  # no SUPERLITE_FLEET_* in the pytest run (#219) | O(env)
             seconds = time.monotonic() - t0 - gate.waited  # the admission wait is not test time | O(1)
-        save_output(a, shlex.join(cmd), r.returncode, r.stdout + r.stderr)  # O(o)
-        if r.returncode == 4:  # pytest's usage error (#1173) | O(1)
-            return usage_error(a, label, pytest_usage_reason(r.stdout + r.stderr, Path.cwd()))  # O(o + summary size)
-        has_xml = xml_path.exists() and xml_path.stat().st_size > 0  # O(1)
-        parsed = collection_report(xml_path) if r.returncode == 2 and has_xml else None  # a collection error stops pytest with exit 2 (#196) | O(X + T*d)
-        if parsed is None and (r.returncode not in (0, 1) or not has_xml):  # O(1)
-            tail = (r.stdout + r.stderr).strip().splitlines()[-5:]  # O(O)
-            cause = nothing_collected(strip_ansi(r.stdout + r.stderr), paths, a.marker, Path(".")) if r.returncode == 5 else None  # O(O + file)
-            sig = signal_name(r.returncode) if parsed is None else None  # O(1)
-            reason = f"pytest collected nothing (exit 5): {cause}" if cause else killed_reason(sig, r.returncode) if sig else f"pytest produced no results (exit {r.returncode}): " + (" | ".join(tail) or "no output")  # O(1)
-            print(reason, file=sys.stderr)  # O(1)
-            write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0,  # O(1)
-                                             "skipped_tests": []}, [], seconds,  # O(1)
-                          error=reason)  # O(1)
-            publish_summary(a)  # O(summary size)
-            record_no_result(a, reason, shlex.join(cmd), r.returncode, (r.stdout + r.stderr).splitlines(), cause=cause, sig=sig, kind=f"killed by {sig}" if sig else "pytest produced no results")  # O(O + c)
-            print(f"0 0 0 {seconds:.1f}")  # O(1)
-            return 1 if r.returncode == 5 else 2  # O(1)
-        counts, failures, files = parsed or parse_junit(xml_path)  # O(X + T*d)
-        gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1) | O(o)
+            save_output(a, shlex.join(cmd), r.returncode, r.stdout + r.stderr)  # O(o)
+            if r.returncode == 4:  # pytest's usage error (#1173) | O(1)
+                return usage_error(a, label, pytest_usage_reason(r.stdout + r.stderr, Path.cwd()))  # O(o + summary size)
+            has_xml = xml_path.exists() and xml_path.stat().st_size > 0  # O(1)
+            parsed = collection_report(xml_path) if r.returncode == 2 and has_xml else None  # a collection error stops pytest with exit 2 (#196) | O(X + T*d)
+            if parsed is None and (r.returncode not in (0, 1) or not has_xml):  # O(1)
+                tail = (r.stdout + r.stderr).strip().splitlines()[-5:]  # O(O)
+                cause = nothing_collected(strip_ansi(r.stdout + r.stderr), paths, a.marker, Path(".")) if r.returncode == 5 else None  # O(O + file)
+                sig = signal_name(r.returncode) if parsed is None else None  # O(1)
+                reason = f"pytest collected nothing (exit 5): {cause}" if cause else killed_reason(sig, r.returncode) if sig else f"pytest produced no results (exit {r.returncode}): " + (" | ".join(tail) or "no output")  # O(1)
+                print(reason, file=sys.stderr)  # O(1)
+                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0,  # O(1)
+                                                 "skipped_tests": []}, [], seconds,  # O(1)
+                              error=reason)  # O(1)
+                publish_summary(a)  # O(summary size)
+                record_no_result(a, reason, shlex.join(cmd), r.returncode, (r.stdout + r.stderr).splitlines(), cause=cause, sig=sig, kind=f"killed by {sig}" if sig else "pytest produced no results")  # O(O + c)
+                print(f"0 0 0 {seconds:.1f}")  # O(1)
+                return 1 if r.returncode == 5 else 2  # O(1)
+            counts, failures, files = parsed or parse_junit(xml_path)  # O(X + T*d)
+            gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1) | O(o)
+            if check_due(a, spec, label):  # inside the gate: the check holds the full-suite lock too (#1299) | O(1)
+                run_check(a, spec, None, py_env, gate, counts, failures)  # O(o) + the run
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
 
 
@@ -3228,6 +3287,7 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
     data = read_summary(Path(a.summary)) or {}  # O(summary size)
     real = [f for f in data.get("failures") or [] if not str(f).startswith("-::") and not str(f).partition("::")[2].startswith("build error:")]  # a failure of a test, not of the run (exit code, build error, also one located in a file) | O(k)
     counted = (data.get("passed", 0) + data.get("skipped", 0) + len(real)) > 0 and not data.get("error")  # a run that counted a test | O(k)
+    keep_unwritten(tree)  # O(dropped * (files + size))
     refs = trees.sync_back(Path.cwd(), Path(tree), owns, counted)  # O(files)
     data["mode"], data["references"] = "record", refs  # O(1)
     done = record_green(refs)  # O(1)
@@ -3239,10 +3299,32 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
         print(line, file=sys.stderr)  # O(1)
     if done:  # O(1)
         again = f"--fast {shlex.join(a.fast)}" if a.fast else "--full"  # --fast takes at least one path | O(p)
-        print(f"next: {Path(__file__).resolve().with_name('sl')} run_tests {again} --task {a.task} to test against the new references", file=sys.stderr)  # O(p)
+        more = f" -- {shlex.join(a.passthrough)}" if a.passthrough else ""  # the pass-through the record run took | O(t)
+        print(f"next: {Path(__file__).resolve().with_name('sl')} run_tests {again} --task {a.task} to test against the new references{more}", file=sys.stderr)  # O(p)
     else:  # O(1)
         print(f"run_tests: {data['error']}", file=sys.stderr)  # O(1)
     return 0 if done else 1  # O(1)
+
+
+def rel_under_root(p):  # O(len) an absolute path below the working folder as a root-relative one, else p unchanged
+    head, sep, tail = p.partition("::")  # O(len)
+    try:  # O(1)
+        return Path(head).resolve().relative_to(Path.cwd().resolve()).as_posix() + sep + tail if Path(head).is_absolute() else p  # O(len)
+    except ValueError:  # O(1)
+        return p  # O(1)
+
+
+def keep_unwritten(tree):  # O(dropped * (files + size)): restore the dropped references whose folder the run never wrote a file in; their paths
+    stamp, gone = REF_DROP["at"], REF_DROP["paths"]  # O(1)
+    keep = [p for p in gone if not any(f.is_file() and f.stat().st_mtime >= stamp for f in (Path(tree) / Path(p).parent).glob("*"))]  # O(dropped * files)
+    if keep:  # O(1)
+        for p in keep:  # the run root's copy, not the tree index: an unstaged overlay leaves the index at base | O(dropped)
+            if (Path.cwd() / p).is_file():  # one deleted in the root during the run stays gone | O(1)
+                (Path(tree) / p).parent.mkdir(parents=True, exist_ok=True)  # the run may have removed the folder | O(depth)
+                shutil.copy2(Path.cwd() / p, Path(tree) / p)  # O(size)
+        folders = list(dict.fromkeys(Path(p).parent.as_posix() for p in keep))  # O(dropped)
+        print(f"run_tests: record kept {len(keep)} dropped reference(s) in folders the run wrote nothing into: {', '.join(folders[:3])}", file=sys.stderr)  # O(dropped)
+    return keep  # O(1)
 
 
 def record_green(refs):  # a record run is green when it copied or removed a file, whatever its error (#1176) | O(1)

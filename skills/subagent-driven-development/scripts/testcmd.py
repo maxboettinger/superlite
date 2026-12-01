@@ -13,10 +13,11 @@ after the run; `related` is a template with `{src}` for source->test mapping); (
 when the project has no file of its own; (b) detection from the project's own marker files: package.json scripts.test (npm test; the JUnit flag when
 vitest is a dependency, jest-junit's reporter when jest-junit is), go.mod, Cargo.toml, Package.swift, *.sln / *.csproj, then Python
 (pyproject.toml, pytest.ini, setup.cfg, tox.ini, conftest.py, or test_*.py files); (c) otherwise None.
+`check` in (a) is a command for the project's non-test checks (lint, typecheck), returned as spec["check"], `""` when unset; anything but a string is ignored with a note.
 `not_code` in (a) is a list of globs of paths that are not code (read by not_code_globs, returned as spec["not_code"]).
 `cwd` in (a) is the folder, relative to the project root (`.` is the root), that run_tests runs `setup` and the test command in (run_tests.run_folder checks it; unset: the `.maxapp` package folder, else the root); resolve returns it as written as spec["cwd"], `""` when unset, so `sl testcmd` prints it.
 `{only_testing}` expands (to `--only <Target>/<Suite>` pairs in a `maxapp test` command) to one shell-quoted -only-testing:<Target>/<Suite> per suite the test files declare (XCTest and Swift Testing); the target comes from Xcode target membership and Package.swift test targets, else the folder name; a path in no test target runs the unfiltered `test` command.
-Library: remote_at, is_remote_command, remote_test_file (the maxapp remote form of test_file for a maxapp remote test, #1147), remote_fetch (a shell command with `--fetch <path>` after its `maxapp remote` words, #1169), remote_note, resolve, unfiltered_paths (the --fast paths resolve would widen to the unfiltered `test` command, so run_tests can skip them, #1119), file_slot_note (a {file} typo for {files} in a config's test or test_file, said once per process), propose, config_target, write_config, resolve_related, swift_types, swift_suites (comments and string contents blanked first by strip_swift), swift_target_map, owning_test_target, only_testing, is_test_path, select_affected (the test files a change touches, by changed file, name, related template, Swift module, test-map and mention; a shared-setup change selects everything), pytest_testpaths, task_command, verify_paths, unrunnable, parse_output (best-effort counts and failing names without JUnit), xcsift_summary (the `summary` object's int `passed_tests`, `failed_tests` and `skipped_tests` and the `failed_tests` entries of xcsift's JSON, when no raw xcodebuild lines were printed; summed over every summary block in the output, a block that counted tests keeps only errors with a line, #1076). Stdlib only.
+Library: remote_at, is_remote_command, remote_test_file (the maxapp remote form of test_file for a maxapp remote test, #1147), remote_fetch (a shell command with `--fetch <path>` after its `maxapp remote` words, #1169), pytest_test_file (the `<test> {files}` that --write derives for a plain pytest command, #1302), remote_note, resolve, unfiltered_paths (the --fast paths resolve would widen to the unfiltered `test` command, so run_tests can skip them, #1119), file_slot_note (a {file} typo for {files} in a config's test or test_file, said once per process), propose, config_target, write_config, resolve_related, swift_types, swift_suites (comments and string contents blanked first by strip_swift), swift_target_map, owning_test_target, only_testing, is_test_path, propose_check (the check command from package.json scripts: typecheck and lint, else ci), select_affected (the test files a change touches, by changed file, name, related template, Swift module, test-map and mention; a shared-setup change selects everything), pytest_testpaths, task_command, verify_paths, unrunnable, parse_output (best-effort counts and failing names without JUnit), xcsift_summary (the `summary` object's int `passed_tests`, `failed_tests` and `skipped_tests` and the `failed_tests` entries of xcsift's JSON, when no raw xcodebuild lines were printed; summed over every summary block in the output, a block that counted tests keeps only errors with a line, #1076). Stdlib only.
 """
 # Complexity notation:
 #   m = marker files checked, f = files walked for the Python test-file scan (bounded), o = output lines
@@ -38,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402  # O(1) module load
 
 CONFIG = ".superlite/test-cmd.json"  # O(1)
-SIDE_KEYS = ("pythonpath", "related")  # keys read from the file itself, not the command config (#712) | O(1)
+SIDE_KEYS = ("pythonpath", "related", "check")  # keys read from the file itself, not the command config (#712) | O(1)
 SEEDED = ".superlite/test-cmd.seeded"  # the bytes the lead start copied into a lead worktree (#638) | O(1)
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "target", "bin", "obj", "dist", "build", "__pycache__", ".superlite"}  # O(1)
 WALK_LIMIT = 400  # O(1)
@@ -155,6 +156,7 @@ def seed_note(root) -> str:  # one line when the main checkout's test-cmd.json a
 
 
 _SAID_FILE: set = set()  # (root, origin, key, value) already noted in this process | O(1)
+_SAID_CHECK: set = set()  # the same marks for a non-string "check" | O(1)
 FILE_TYPO = re.compile(r"(?<!\$)\{file\}")  # {file} but not the shell's ${file} | O(1)
 
 
@@ -831,8 +833,24 @@ def _language_for(root: Path, det) -> str | None:  # O(entries)
     return "swift" if _has_swift_markers(root) else None  # O(entries)
 
 
+def propose_check(root: Path) -> str:  # npm run typecheck and lint, else npm run ci, from package.json scripts; "" when none | O(file)
+    pkg = _pkg(Path(root))  # O(file)
+    scripts = pkg.get("scripts") if isinstance(pkg, dict) else None  # O(1)
+    if not isinstance(scripts, dict):  # O(1)
+        return ""  # O(1)
+    names = [n for n in ("typecheck", "lint") if scripts.get(n)] or [n for n in ("ci",) if scripts.get(n)]  # O(1)
+    return " && ".join(f"npm run {n}" for n in names)  # O(1)
+
+
 def propose(root: Path):  # {"config", "from"} for the project's own test command, or None | O(m + f)
-    root = Path(root)  # O(1)
+    prop = _propose_test(Path(root))  # O(m + f)
+    check = propose_check(root) if prop else ""  # O(file)
+    if check:  # O(1)
+        prop["config"]["check"] = check  # O(1)
+    return prop  # O(1)
+
+
+def _propose_test(root: Path):  # the proposal without "check" | O(m + f)
     cfg, source, _ = config_source(root)  # O(m + f)
     if source == "test-cmd.json":  # O(1)
         return None  # O(1)
@@ -993,6 +1011,37 @@ def remote_test_file(test, test_file):  # the maxapp remote form of test_file fo
     steps = [p.strip() for p in parts[0::2][:-1]]  # O(len)
     setup = " && ".join(steps) + " && " if ops and all(o == "&&" for o in ops) else ""  # O(len)
     return shlex.join([*words[:i], words[i], "remote", *kept, "--kind", "file", setup + test_file])  # O(len)
+
+
+PYTEST_VALUE_OPTS = frozenset("-k -m -n -p -o -c -W -r --maxfail --tb --durations --deselect --ignore --ignore-glob --rootdir --basetemp --confcutdir --junitxml --log-level --timeout --dist".split())  # O(1)
+PATH_SLOTS = ("{files}", "{names}", "{only_testing}")  # O(1)
+
+
+def pytest_test_file(test: str) -> str | None:  # `<test> {files}` for a plain pytest command that names no tests, else None (#1302) | O(len)
+    if "\n" in test.strip() or any(slot in test for slot in PATH_SLOTS):  # O(len)
+        return None  # O(1)
+    try:  # O(1)
+        lex = shlex.shlex(test, posix=True, punctuation_chars=True)  # O(1)
+        lex.whitespace_split = True  # O(1)
+        lex.commenters = ""  # a `#` stays a word: paths appended after a comment would be lost | O(1)
+        words = list(lex)  # O(len)
+    except ValueError:  # O(1)
+        return None  # O(1)
+    if any(w and not set(w) - set("();<>|&") for w in words):  # a shell operator word | O(len)
+        return None  # O(1)
+    if any(posixpath.basename(a) == "maxapp" and b == "remote" for a, b in zip(words, words[1:])):  # O(w)
+        return None  # O(1)
+    start = next((i for i, w in enumerate(words) if posixpath.basename(w.replace("\\", "/")) in ("pytest", "py.test") and words[i - 1:i] != ["--with"]  # O(w)
+                  and not re.fullmatch(r"-[a-z]*c", "".join(words[max(i - 1, 0):i]))), None)  # a shell's -c script: appended words become $0, $1, never test paths | O(w)
+    if start is None:  # O(1)
+        return None  # O(1)
+    rest = iter(words[start + 1:])  # O(w)
+    for w in rest:  # O(w)
+        if not w.startswith("-") or (w in PYTEST_VALUE_OPTS and next(rest, None) is None):  # a test path, or an option that would take {files} as its value | O(1)
+            return None  # O(1)
+    if words[-1] in ("--cov", "--debug", "--cache-show"):  # an optional value: a trailing one would take the first path | O(1)
+        return None  # O(1)
+    return f"{test.rstrip()} {{files}}"  # O(len)
 
 
 def remote_fetch(command, path):  # the shell command with `--fetch path` right after its `maxapp remote` words, as written; None when it has none or they cannot be located (#1169) | O(len * m)
@@ -1555,16 +1604,43 @@ def select_affected(root: str, changed: list[str]) -> dict:  # tests a change to
     return {"full": False, "selected": sorted(reasons), "reasons": dict(sorted(reasons.items())), "untested": untested}  # O(r log r)
 
 
+def check_command(cfg: dict, origin: str, root: Path, notes: list | None = None) -> str:  # the config's "check" command; a non-string is ignored with a note | O(1)
+    value = cfg.get("check")  # O(1)
+    if value is None:  # O(1)
+        return ""  # O(1)
+    if isinstance(value, str):  # O(1)
+        return value  # O(1)
+    note = f'{origin}: "check" must be a command string; ignored'  # O(1)
+    if notes is not None:  # O(1)
+        notes.append(note)  # O(1)
+        return ""  # O(1)
+    mark = (str(Path(root).resolve()), origin, "check", repr(value))  # O(len)
+    if mark not in _SAID_CHECK:  # O(1)
+        _SAID_CHECK.add(mark)  # O(1)
+        print(f"testcmd: {note}", file=sys.stderr)  # O(1)
+    return ""  # O(1)
+
+
+def side_check(root: Path) -> dict:  # {"check": value} from the project's own test-cmd.json when it holds one, else {}; read as pythonpath/related are (F-T1-1) | O(file)
+    try:  # O(1)
+        d = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    return {"check": d["check"]} if isinstance(d, dict) and "check" in d else {}  # O(1)
+
+
 def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
-    """-> {"language", "python": bool, "command": str|None, "junit": str, "env": {}, "setup": str, "source"} or None."""
+    """-> {"language", "python": bool, "command": str|None, "junit": str, "env": {}, "setup": str, "check": str, "source"} or None."""
     root = Path(root)  # O(1)
     cfg, src, origin = config_source(root)  # O(m + f)
     if cfg is None:  # O(1)
         return None  # O(1)
     lang = cfg.get("language") or "unknown"  # O(1)
     iso = cfg["isolate"] if isinstance(cfg.get("isolate"), bool) else lang in ISOLATE_LANGS  # explicit config wins | O(1)
+    side = {} if "check" in cfg else side_check(root)  # no command config carries check: the file's own side key (F-T1-1) | O(file)
+    check = check_command(side or cfg, CONFIG if side else origin, root, notes)  # O(1)
     if cfg.get("test") is None and cfg.get("language") == "python":  # O(1)
-        return {"language": "python", "python": True, "command": None, "junit": "", "env": {}, "setup": "", "source": src, "origin": origin, "isolate": iso, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "paths_dropped": False}  # O(1)
+        return {"language": "python", "python": True, "command": None, "junit": "", "env": {}, "setup": "", "source": src, "origin": origin, "isolate": iso, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "check": check, "paths_dropped": False}  # O(1)
     files = " ".join(f'"{p}"' if " " in p else p for p in paths)  # O(p)
     template = cfg.get("test_file") or cfg["test"]  # O(1)
     dropped = bool(paths) and not any(sl in template for sl in ("{files}", "{names}", "{only_testing}"))  # the command cannot take the paths | O(1)
@@ -1596,7 +1672,7 @@ def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
                 ids = " ".join("--only " + shlex.quote(t.split(":", 1)[1]) for t in shlex.split(ids))  # O(p)
             command = command.replace("{only_testing}", ids)  # O(p)
     return {"language": lang, "isolate": iso, "python": False, "command": command, "junit": cfg.get("junit") or "",  # O(1)
-            "env": cfg.get("env") or {}, "setup": cfg.get("setup") or "", "source": src, "origin": origin, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "paths_dropped": dropped}  # O(1)
+            "env": cfg.get("env") or {}, "setup": cfg.get("setup") or "", "source": src, "origin": origin, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "check": check, "paths_dropped": dropped}  # O(1)
 
 
 def unfiltered_paths(root, paths: list[str]) -> list[str]:  # the paths resolve would widen to the unfiltered `test` command; prints nothing (#1119) | O(p*files)
@@ -1936,6 +2012,39 @@ def _parse_unittest(lines: list[str], rc: int) -> tuple[int, int, int, list[str]
     return passed, failed, skipped, names, reasons  # O(1)
 
 
+NODE_LINE = re.compile(r"^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) (\d+(?:\.\d+)?)$")  # a node --test summary line: column 0, one space | O(1)
+NODE_TAP_FAIL = re.compile(r"^\s*not ok \d+ - (.+)$")  # O(1)
+NODE_SPEC_FAIL = re.compile(r"^\s*✖ (.+) \(\d+(?:\.\d+)?ms\)$")  # O(1)
+
+
+def _parse_node(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict] | None:  # O(o)
+    """Counts summed over every node --test summary block (spec or TAP) holding tests, pass and fail, or None (#1301)."""
+    blocks: list[dict] = []  # O(1)
+    block: dict = {}  # O(1)
+    prefix = ""  # O(1)
+    for ln in [*lines, ""]:  # the empty line closes the last block | O(o)
+        m = NODE_LINE.match(ln)  # O(w)
+        if block and (not m or m.group(1) != prefix or m.group(2) in block):  # O(1)
+            if {"tests", "pass", "fail"} <= set(block):  # O(1)
+                blocks.append(block)  # O(1)
+            block = {}  # O(1)
+        if m:  # O(1)
+            prefix = m.group(1)  # O(1)
+            block[m.group(2)] = int(float(m.group(3)))  # O(1)
+    if not blocks:  # O(1)
+        return None  # O(1)
+    total = lambda *keys: sum(b.get(k, 0) for b in blocks for k in keys)  # O(blocks)
+    names: list[str] = []  # O(1)
+    for ln in lines if rc else []:  # names are failures: only a red exit collects them | O(o)
+        tap = NODE_TAP_FAIL.match(ln)  # O(w)
+        if tap and re.search(r" # (?:SKIP|TODO)\b", tap.group(1), re.I):  # O(w)
+            continue  # O(1)
+        m = tap or NODE_SPEC_FAIL.match(ln)  # O(w)
+        if m and m.group(1)[:120] not in names and len(names) < 50:  # O(1)
+            names.append(m.group(1)[:120])  # O(1)
+    return total("pass"), total("fail", "cancelled"), total("skipped", "todo"), names, {}  # O(blocks)
+
+
 def parse_output(text: str, rc: int) -> dict:  # O(o)
     """Best-effort counts and failing test names from a runner's plain output (no JUnit).
 
@@ -1954,6 +2063,9 @@ def parse_output(text: str, rc: int) -> dict:  # O(o)
     py = _parse_pytest(lines, rc)  # O(o)
     py = _parse_unittest(lines, rc) if py is None else py  # python -m unittest, summed over chained runs (#1092) | O(o)
     skipped_names = _pytest_skipped(lines) if py is not None else []  # O(o)
+    node = _parse_node(lines, rc) if py is None else None  # O(o)
+    summary = [ln for ln in lines if re.match(r"\s*Tests:?\s+\d", ln)]  # vitest `Tests  3 failed | 15 passed (18)`, jest `Tests: 3 failed, 15 passed, 18 total` | O(o)
+    py = node if py is None and not summary else py  # node --test summary blocks replace the generic count (#1301) | O(1)
     for ln in lines if rc and py is None else []:  # names are failures: only a red exit collects them | O(o)
         for pat in NAME_PATTERNS:  # O(1)
             m = re.match(pat, ln)  # O(w)
@@ -1963,12 +2075,14 @@ def parse_output(text: str, rc: int) -> dict:  # O(o)
                 names.append(m.group(1)[:120])  # O(1)
                 break  # O(1)
     blob = "\n".join(lines)  # O(o)
-    summary = [ln for ln in lines if re.match(r"\s*Tests:?\s+\d", ln)]  # vitest `Tests  3 failed | 15 passed (18)`, jest `Tests: 3 failed, 15 passed, 18 total` | O(o)
-    if py is not None:  # pytest: the last summary line and the short summary ids | O(1)
+    if py is not None:  # pytest, unittest or node: the runner's own summary | O(1)
         passed, failed, skipped, names, reasons = py  # O(1)
     elif summary:  # the runner's own total wins over per-file and per-test lines | O(1)
         part = lambda word: sum(int(x) for x in re.findall(rf"(\d+)\s+{word}\b", summary[-1]))  # O(w)
         passed, failed, skipped = part("passed"), part("failed"), part("skipped") + part("todo") + part("pending")  # O(w)
+        if node is not None:  # vitest or jest chained with node --test: neither total hides the other (#1301) | O(1)
+            passed, failed, skipped = passed + node[0], failed + node[1], skipped + node[2]  # O(1)
+            names = (names + [n for n in node[3] if n not in names])[:50]  # O(1)
     else:  # O(1)
         count = lambda word: sum(int(x) for x in re.findall(rf"(?<![=:])\b(\d+)\s+{word}\b", blob)) + sum(int(x) for x in re.findall(rf"\b{word}\s*[=:]\s*(\d+)", blob, re.I))  # "7 passed", "passed=7", "Passed: 7" | O(o)
         passed = count("passed") + count("passing")  # vitest, jest, cargo, dotnet, mocha, key=value | O(o)
@@ -2039,6 +2153,10 @@ def main(argv=None):  # O(m + f)
         if form:  # O(1)
             cfg["test_file"] = form  # O(1)
             print(f'testcmd: "test" runs through maxapp remote, so "test_file" does too: {form}', file=sys.stderr)  # O(1)
+        derived = pytest_test_file(a.test) if a.test and not cfg.get("test_file") else None  # O(len)
+        if derived:  # O(1)
+            cfg["test_file"] = derived  # O(1)
+            print(f'testcmd: "test_file" derived from the pytest "test", so --fast PATHS runs only them: {derived}', file=sys.stderr)  # O(1)
         if not cfg.get("test"):  # O(1)
             print("testcmd: nothing to write: no project test script, Makefile test target or marker file found; pass --test CMD", file=sys.stderr)  # O(1)
             return 1  # O(1)
@@ -2046,6 +2164,8 @@ def main(argv=None):  # O(m + f)
         order.update({k: v for k, v in cfg.items() if k not in order})  # O(1)
         path = write_config(root, order, target)  # O(file)
         print(f"wrote {path.as_posix()}: {order['test']}")  # O(1)
+        if not order.get("test_file") and not any(slot in order["test"] for slot in PATH_SLOTS):  # O(len)
+            print("""testcmd: WARNING: "test" has no {files} and no "test_file", so run_tests --fast PATHS runs the whole command; pass --test-file '<command> {files}'""", file=sys.stderr)  # O(1)
         _, src, origin = config_source(root)  # O(m + f)
         if src == "test-cmd.json":  # O(1)
             reads = origin if os.path.isabs(origin) else (Path(root) / origin).resolve().as_posix()  # O(1)
