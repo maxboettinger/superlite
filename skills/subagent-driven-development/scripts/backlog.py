@@ -582,6 +582,13 @@ def parked_next(data: dict) -> str | None:
             f"or sl backlog plan --reset drops {'it' if one else 'them'} and plans every open issue again")  # O(b)
 
 
+def _drop_shipped(data: dict, pin: "list | None") -> list:
+    """The outside entries without the issues of shipped batches; a pinned one stays, marked so left_out_lines lists it (#1298)."""
+    done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
+    kept = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done or o.get("number") in (pin or [])]  # O(outside * pin)
+    return [{**o, "pinned": True} if isinstance(o, dict) and o.get("number") in done else o for o in kept]  # O(outside)
+
+
 def cmd_plan(a) -> int:
     import backlog_checks as bc  # O(1)
     import backlog_intake as bi  # O(1)
@@ -803,8 +810,7 @@ def cmd_plan(a) -> int:
             was = open_batches(data)  # O(b)
             data["titles"] = {**(data.get("titles") or {}), **{str(t["number"]): t["title"] for t in trusted}}  # O(i)
             data["outside"] = outside + [o for o in data["outside"] if not (isinstance(o, dict) and o.get("number") in pin)]  # O(outside * pin)
-            done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
-            data["outside"] = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done]  # O(outside)
+            data["outside"] = _drop_shipped(data, pin)  # O(b * issues + outside * pin)
             new = _renumber(copy.deepcopy(batches), data["batches"])  # O(b)
             shown["dlines"] = _dlines(dlines, before, new, proposed)  # O(b)
             data["batches"] += new  # O(b)
@@ -821,8 +827,7 @@ def cmd_plan(a) -> int:
         data["titles"] = {str(t["number"]): t["title"] for t in trusted}
         data["outside"] = outside + ([o for o in data["outside"] if isinstance(o, dict) and isinstance(o.get("number"), (int, str))
                                      and o["number"] not in pin and isinstance(o["number"], str) == pin_jira] if pin else [])  # O(outside * pin)
-        done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
-        data["outside"] = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done]  # O(outside)
+        data["outside"] = _drop_shipped(data, pin)  # O(b * issues + outside * pin)
         if not add_flag:  # O(1) --add keeps the ship approval (#584)
             data["approved_ship"] = None
         prev = data.get("source")  # O(1)

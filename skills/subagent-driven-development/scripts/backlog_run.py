@@ -451,13 +451,19 @@ def _summaries(sd, data: dict, batch: dict, backlog_brief) -> tuple:  # (picked 
     return list(picked), rest  # O(b)
 
 
-def _write_brief(sd, data: dict, batch: dict, wt: Path, branch: str, brc: dict, phase: str, summaries: tuple) -> Path:  # O(size) + spawns
+def _owned(sd, starting) -> list:  # the open batches' files as stored now; the ids this start round still starts count as running | O(size)
+    import backlog
+    rows = backlog.open_batches(bs.load(Path(sd) / "backlog.json"))  # O(size)
+    return [{**o, "state": "running"} if o["id"] in starting else o for o in rows]  # O(b * ids)
+
+
+def _write_brief(sd, data: dict, batch: dict, wt: Path, branch: str, brc: dict, phase: str, summaries: tuple, starting: tuple = ()) -> Path:  # O(size) + spawns
     import backlog_brief
     picked, rest = summaries  # O(1)
     ctx = {"sl": str(HERE / "sl"), "backlog_md": str(HERE.parent / "backlog.md"), "repo": data.get("repo", ""),
            "approved": data.get("approved_ship"), "titles": data.get("titles", {}), "summaries": picked,
            "resume": batch["state"] == "parked" and bool(batch.get("worktree")), "worktree": str(wt),
-           "text": brc["lead"].get("text")}  # O(1)
+           "text": brc["lead"].get("text"), "owned": _owned(sd, starting)}  # O(size)
     if (data.get("sealed") or {}).get("issue_dir"):  # O(1)
         ctx["issue_dir"] = data["sealed"]["issue_dir"]  # O(1)
     if rest:  # O(1)
@@ -583,7 +589,7 @@ def cmd_start(a) -> int:
                 print(f"{bid} plan {batch['plan']} does not run ({'; '.join(perrs)}); starting a planning lead", file=sys.stderr)  # O(1)
                 phase, replan = "plan", True  # O(1)
         lrc = run_config.build_lead(brc) if phase == "build" else brc  # O(k)
-        brief = _write_brief(sd, data, batch, wt, branch, lrc, phase, _summaries(sd, data, batch, backlog_brief))  # O(size) + spawns
+        brief = _write_brief(sd, data, batch, wt, branch, lrc, phase, _summaries(sd, data, batch, backlog_brief), tuple(ids[ids.index(bid):]))  # O(size) + spawns; earlier ids that started are stored as running
         if not fleet_on and not fleet_state.is_on(sd):  # O(w)
             fleet.main(["on", "--plan", str(sd)])  # O(w)
         fleet_on = True  # O(1)

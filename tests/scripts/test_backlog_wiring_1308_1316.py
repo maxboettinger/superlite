@@ -4,7 +4,10 @@ import os
 import shlex
 import sys
 
+from backlog_fixtures import batch
 from test_backlog_cli import bk, cli, load, bl, bs, BATCH  # noqa: F401  bk is the CLI fixture
+from test_backlog_run import bk as run_bk, br, put, run  # noqa: F401  run_bk is the backlog_run fixture
+import backlog_brief as real_bb
 
 BROKEN = '```json\n{"batches": [{"id": "B1", "files": ["\\.github/x.yml"]}]}\n```'
 PATH_FIX = "Invalid \\escape: line"
@@ -103,3 +106,34 @@ def test_read_proposal_no_object_keeps_message(tmp_path):
     f = tmp_path / "p.json"
     f.write_text("[]")
     assert bl._read_proposal(str(f)) == (None, f"BLOCKED: proposal {f} holds no JSON object")
+
+
+def test_briefs_of_one_start_round_list_each_other_as_started(run_bk, capsys, monkeypatch, tmp_path):
+    """A start --cap 2 round and a later build handover never list a starting batch as unstarted (#1294)."""
+    monkeypatch.setitem(sys.modules, "backlog_brief", real_bb)  # the fixture's stub writes no file lines
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "run-configs.json").write_text(json.dumps({"configs": {"default": {"lead": {"build_model": "sonnet", "build_effort": "high"}}}}))
+    put(run_bk, batch("B1", ["a.py"]), batch("B2", ["b.py"]), batch("B3", ["c.py"]))
+    # the snapshot the start route takes before cmd_start: every batch still planned
+    monkeypatch.setattr(real_bb, "STANDING", {"note": "", "owned": bl.open_batches(bs.load(bs.path(run_bk.root)))})
+    assert run(capsys, "start", "--cap", "2")[0] == 0
+
+    def check(bid, other, name="lead.md"):
+        wt = run_bk.root / ".claude" / "worktrees" / f"superlite-{bid.lower()}-t"
+        lines = (wt / ".superlite" / "briefs" / name).read_text().splitlines()
+        started = next(x for x in lines if x.startswith(real_bb.STARTED_LINE))
+        later = next(x for x in lines if x.startswith(real_bb.LATER_LINE))
+        assert f"{other} (running) " in started and "B3" not in started
+        assert later == real_bb.LATER_LINE + "B3 (planned) c.py."
+
+    check("B1", "B2")
+    check("B2", "B1")
+
+    wt = run_bk.root / ".claude" / "worktrees" / "superlite-b1-t"
+    (wt / ".superlite" / "run-config.json").write_text(json.dumps(br.run_config.resolve(None, run_bk.root)))
+    monkeypatch.setattr(br, "plan_errors", lambda w, p: [])
+    run_bk.states["sl-m-W1"] = "done"
+    run_bk.stops["W1"] = {"t": 6000, "last": "Status: DONE planned: docs/plans/p.md"}
+    assert "B1 building lead=W3" in run(capsys, "wait", "--timeout", "0")[1]
+    check("B1", "B2", "lead-build.md")
