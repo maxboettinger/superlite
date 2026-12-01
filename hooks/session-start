@@ -4,6 +4,7 @@
 # SessionStart hook for the superlite plugin (Claude Code)
 
 set -euo pipefail  # O(1)
+PWD="${PWD-}"  # a deleted launch folder with no inherited PWD leaves it unset: set -u must not end the hook | O(1)
 
 # The hook's session id goes to Bash as SUPERLITE_SESSION_ID (CLAUDE_ENV_FILE is sourced before each Bash command),
 # so `sl` binds state under the same id the hooks read, also after /clear starts a new session.
@@ -159,9 +160,10 @@ content="${content}"$'
 '"Project state: ${state}."  # O(s)
 
 # Name the running copy: the physical plugin root (pwd -P) and its version, so no one searches for another copy.
+cwd_gone=""  # set when the hook cannot return to the launch folder (deleted): it then sits in the plugin root | O(1)
 if cd -P -- "$PLUGIN_ROOT" 2>/dev/null; then  # O(1)
   root="$PWD"  # O(1)
-  cd -- "$OLDPWD"  # O(1)
+  { [ -n "${OLDPWD:-}" ] && cd -- "$OLDPWD" 2>/dev/null; } || cwd_gone=1  # O(1)
 else  # O(1)
   root="$PLUGIN_ROOT"  # O(1)
 fi  # O(1)
@@ -177,7 +179,7 @@ content="${content}"$'
 # Project corrections (docs/superlite/corrections.md, relative to the hook's folder): its "- " lines, unless the file is over
 # 2,048 characters, then the line that tells the session to record a user correction. Builtins only; any failure adds nothing.
 ctext=""  # O(1)
-if [ -f docs/superlite/corrections.md ] && IFS= read -r -d '' ctext < docs/superlite/corrections.md 2>/dev/null || [ -n "$ctext" ]; then  # read -d '' returns 1 at EOF | O(c)
+if [ -z "$cwd_gone" ] && [ -f docs/superlite/corrections.md ] && IFS= read -r -d '' ctext < docs/superlite/corrections.md 2>/dev/null || [ -n "$ctext" ]; then  # read -d '' returns 1 at EOF | O(c)
   clines=""  # O(1)
   clc="${LC_ALL-unset}"  # O(1)
   LC_ALL=C  # the size limit counts bytes, as the readers do | O(1)
@@ -199,7 +201,7 @@ content="${content}"$'\n\n''When the user corrects you in a way later runs need,
 
 # After a compaction a session with a run (main or a batch lead; a worker left above) is told how to go on and shown the
 # run state (compact_text.py: `sl status` lines, capped). Off with SUPERLITE_NO_AUTOCOMPACT=1; any failure adds nothing.
-if [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
+if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
   if superlite_state 2>/dev/null && superlite_has_run; then  # O(1)
     superlite_tools  # O(1)
     more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" 2>/dev/null) || more=""  # O(state) + one process
