@@ -186,8 +186,9 @@ def own_changes(root, base, owns):  # O(f * o) + two spawns
 
 def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/__Snapshots__ with the test stem as a folder segment; sorted paths | O(tests * files * o)
     gone = []  # O(1)
-    recorded = {Path(x).as_posix() for x in tests}  # O(tests)
-    for t in tests:  # O(tests) iterations
+    files = [x.partition("::")[0] for x in tests]  # a File::test selector records its file | O(tests)
+    recorded = {Path(x).as_posix() for x in files}  # O(tests)
+    for t in files:  # O(tests) iterations
         tp = Path(t)  # O(1)
         snaps = Path(tree) / tp.parent / "__Snapshots__"  # O(1)
         for f in sorted(snaps.rglob("*")) if snaps.is_dir() else []:  # O(files) iterations

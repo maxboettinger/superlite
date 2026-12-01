@@ -57,6 +57,19 @@ def test_drops_when_both_recorded(tree):
     assert trees.drop_references(tree, [CARD, LIST], ["Tests/**/*"]) == [SNAP + "ListTests/CardTests/d.png"]
 
 
+def test_selector_keeps_other_test_file_folder(tree):
+    other = make(tree, SNAP + "ListTests/CardTests/d.png")
+    make(tree, SNAP + "CardTests/a.png")
+    assert trees.drop_references(tree, [CARD + "::testCard"], ["Tests/**/*"]) == [SNAP + "CardTests/a.png"]
+    assert other.exists()
+
+
+def test_drops_when_both_recorded_by_selector(tree):
+    make(tree, SNAP + "ListTests/CardTests/d.png")
+    got = trees.drop_references(tree, [CARD + "::testCard", LIST + "::Suite::testList"], ["Tests/**/*"])
+    assert got == [SNAP + "ListTests/CardTests/d.png"]
+
+
 def test_keeps_unowned(tree):
     f = make(tree, SNAP + "CardTests/a.png")
     assert trees.drop_references(tree, [CARD], [CARD]) == []
