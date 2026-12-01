@@ -140,3 +140,11 @@ def test_review_brief_without_lead_md_unchanged(rw):  # noqa: F811
     lead(rw.sd, "# Lead\nno rule here\n")
     assert review(rw) == plain
     assert "worker brief" not in plain
+
+
+def test_unreadable_note_is_refused_without_traceback(rw, capsys):  # noqa: F811
+    note = rw.sd / "notes.txt"
+    note.write_bytes(b"\xff\xfe bad")
+    assert fleet.main(["spawn", "--for-review", "T3", "--plan", str(rw.plan), "--note", str(note)]) == 2
+    assert f"error: cannot read note {note.resolve()}: " in capsys.readouterr().err
+    assert not (rw.sd / "briefs" / "review-T3.md").exists()
