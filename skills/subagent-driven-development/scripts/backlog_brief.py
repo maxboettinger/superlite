@@ -27,6 +27,8 @@ REF_CAP = (50 * 1024 * 1024, 5000)  # O(1) bytes and files copied per note
 REF_SKIP = {".git", "node_modules", ".build", "DerivedData", ".venv", "venv", "__pycache__"}  # O(1)
 REF_COPIED = "Standing note: {n} outside path(s) copied into {ref}/; the note above names the copies, read-only references (#1067)."  # O(1)
 REF_SKIPPED = "Standing note: not copied, so a worker cannot read them; keep them out of worker briefs: {items} (#1067)."  # O(1)
+REF_SHARED = "Standing note: shared machine-wide paths, kept as written and never copied (a lock file, socket, FIFO or device, or a path the note passes to lockf or flock), so every worktree uses the same one; copy the note's lines as they are: {items} (#1279)."  # O(1)
+LOCK_WORDS = {"lockf", "flock"}  # O(1)
 REF_READ = "Standing note: a research worker may read these outside paths read-only; name them in its brief; fleet spawn keeps a research worker whose brief names one on this machine, since a remote machine lacks them: {items} (#1089, #1132)."  # O(1)
 REF_READ_1089 = "Standing note: a research worker may read these outside paths read-only; name them in its brief and spawn it with --machine local, since a remote machine lacks them: {items} (#1089)."  # O(1) parsing only: the line a lead brief written before #1132 holds
 
@@ -74,13 +76,31 @@ def _ref_files(p, limit=None):  # regular non-symlink files of path P as relativ
     out = []  # O(1)
     for d, dirs, files in os.walk(p, followlinks=False, onerror=_raise):  # O(files)
         dirs[:] = [x for x in dirs if x not in REF_SKIP and not os.path.islink(os.path.join(d, x))]  # O(dirs)
-        out += [os.path.relpath(os.path.join(d, f), p) for f in files if not os.path.islink(os.path.join(d, f))]  # O(files)
+        out += [os.path.relpath(os.path.join(d, f), p) for f in files if os.path.isfile(os.path.join(d, f)) and not os.path.islink(os.path.join(d, f))]  # regular files only (#1279) | O(files)
         if limit is not None and len(out) > limit:  # O(1)
             return out[:limit + 1]  # one past the limit is enough to be over the cap | O(limit)
     return out  # O(files)
 
 
-def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies (#1067) | O(note + copied files)
+def lock_args(note):  # the paths NOTE passes to lockf or flock, options and numbers skipped (#1279) | O(note)
+    import fleet  # noqa: E402 | O(1)
+    found = set()  # O(1)
+    for line in note.splitlines():  # O(lines)
+        words = [x.strip("`'\"()[]{}<>,;:") for x in line.split()]  # O(len)
+        for i, word in enumerate(words):  # O(len)
+            if os.path.basename(word) not in LOCK_WORDS:  # O(1)
+                continue  # O(1)
+            for nxt in words[i + 1:]:  # O(len)
+                if nxt.startswith("-") or re.fullmatch(r"\d*\.?\d+", nxt):  # flock -w takes fractions | O(len)
+                    continue  # an option or a number | O(1)
+                m = fleet.OUT_TOKEN.match(nxt)  # O(len)
+                if m:  # O(1)
+                    found.add(m.group(1).rstrip("./"))  # O(1)
+                break  # the first other word ends the scan | O(1)
+    return found  # O(1)
+
+
+def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279) | O(note + copied files)
     wt = Path(wt)  # O(1)
     if not wt.is_dir():  # O(1)
         return note, []  # O(1)
@@ -89,7 +109,8 @@ def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite
     ref = sd / "briefs" / "ref"  # O(1)
     home = os.path.normpath(os.path.expanduser("~"))  # O(1)
     wtr = wt.resolve()  # O(1)
-    mapped, skipped, copied, readable = {}, [], [], []  # O(1)
+    mapped, skipped, copied, readable, shared = {}, [], [], [], []  # O(1)
+    shared_args = lock_args(note)  # O(note)
     nbytes = nfiles = 0  # O(1)
     for tok in fleet.outside_paths(note, wt, sd):  # O(t)
         p = os.path.expanduser(tok)  # O(len)
@@ -98,6 +119,9 @@ def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite
         p = os.path.normpath(p)  # O(len)
         if p.startswith("//"):  # O(1)
             p = "/" + p.lstrip("/")  # O(len)
+        if tok in shared_args or os.path.basename(p).lower().endswith(".lock") or (os.path.exists(p) and not os.path.isfile(p) and not os.path.isdir(p)):  # O(1)
+            shared.append(tok)  # a shared machine-wide path stays as written (#1279) | O(1)
+            continue  # O(1)
         dest = ref / (p[len(home):].lstrip("/") if p.startswith(home + "/") else p.lstrip("/"))  # O(len)
         if any(p == c or p.startswith(c.rstrip("/") + "/") for c in copied) and dest.exists():  # O(t)
             mapped[tok] = dest  # O(1)
@@ -141,11 +165,16 @@ def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite
         lines.append(REF_COPIED.format(n=len(mapped), ref=ref))  # O(1)
     if skipped:  # O(1)
         lines.append(REF_SKIPPED.format(items="; ".join(f"{t} ({why})" for t, why in skipped)))  # O(t)
+    if shared:  # O(1)
+        lines.append(REF_SHARED.format(items="; ".join(shared)))  # O(t)
     if readable:  # O(1)
         lines.append(REF_READ.format(items="; ".join(readable)))  # O(t)
     return note, lines  # O(1)
 
 
+LATE_NOTES = ("After the merge: a step that runs after merge printed shipped (a release gate, a tag, a store build, a field check) reports its outcome, "
+              "or a `Left undone:` line, with `{sl} backlog ship {bid} notes --add \"<line>\"` before your Status line (one note line per --add); "
+              "main sees it on the shipped wait line and in .superlite/backlog/{bid}.notes.md (#1282).")  # O(1)
 OPEN_HEAD = "Open batches (planned, parked or running; their issues are not yours): "  # O(1)
 OPEN_TAIL = ("Keep your batches off these files where the issues allow; plan names each file a new batch shares with one, "
              "and start holds a batch that shares a file with a running one until that one ships.")  # O(1)
@@ -458,6 +487,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
                    "After `lock`, rerun the full suite only when it prints `LAYERS:` or `TREE: changed ... run the full suite`; "
                    "`TREE: unchanged` or a not-code-only change ships the tested tree. "
                    + NOTES_RULE + prbody)  # O(1)
+        out.append(LATE_NOTES.format(sl=sl, bid=bid))  # O(1)
     else:  # O(1)
         out.append("Ship: NOT approved. Do not rebase, bump or ship; build and review, write .superlite/notes.md, "
                    "end with Status: BLOCKED (ship not approved).")  # O(1)
