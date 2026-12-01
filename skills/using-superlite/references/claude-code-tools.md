@@ -9,7 +9,7 @@ Claude Code is the reference harness: superlite's skills speak its vocabulary, s
 | Skill says | Claude Code |
 |---|---|
 | Load a skill | `Skill` tool (`superlite:<name>`) |
-| Dispatch an agent | `Agent` with `subagent_type` (`superlite:implementer`, `superlite:implementer-haiku`, `superlite:package-reviewer`, `superlite:final-reviewer`, `superlite:fixer-sonnet`, `superlite:fixer-sonnet-high`, `superlite:fixer-opus`, `Explore`, `general-purpose`), `model` and `effort` |
+| Dispatch an agent | `Agent` with `subagent_type` (`superlite:implementer`, `superlite:implementer-haiku`, `superlite:package-reviewer`, `superlite:final-reviewer`, `superlite:fixer-sonnet`, `superlite:fixer-sonnet-high`, `superlite:fixer-opus`, `Explore`, `general-purpose`), `model` and `effort`; fleet on (`sl fleet status`): the `superlite:*` types above and the helpers `superlite:researcher`, `superlite:checker` and `superlite:writer` run as fleet workers (the hook blocks their `Agent` call): a helper is `sl fleet spawn --role R --brief F --plan P` (R: `research`, `checker` or `writer`; P: the plan, or `.superlite` before one exists), the rest follow `../../subagent-driven-development/fleet.md`; `Explore` stays `Agent` |
 | Continue an agent | `SendMessage` to that agent |
 | Ask the user | `AskUserQuestion` (up to 4 questions per call) |
 | Plan or todo list | the harness's plan/todo tools (one item per wave) |

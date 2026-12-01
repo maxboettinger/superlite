@@ -5,7 +5,7 @@ description: Use when the user asks to build a feature or component, add functio
 
 # Brainstorming
 
-Turn a request into an approved design with as little ceremony as the request allows. Intent comes first: know what the user wants to accomplish and what success looks like before you pick an approach. Who orchestrates is chosen first: a human orchestrator approves the plan once, before it runs; an AI orchestrator asks only major decisions and important uncertainties, once, while planning. After that only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
+Turn a request into an approved design with as little ceremony as it allows. Intent comes first: know what the user wants to accomplish and what success looks like before you pick an approach. Who orchestrates is chosen first: a human orchestrator approves the plan once, before it runs; an AI orchestrator asks only major decisions and important uncertainties, once, while planning. After that only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
 
 ## 1. Size the request, in one line
 
@@ -20,7 +20,7 @@ Hidden complexity found mid-task upgrades the size: say so and step up. A reques
 
 ## 2. Explore and ask, once
 
-Read the relevant code and recent commits first (broad sweeps: an Explore agent, effort low). Never ask what the repo or the request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`.
+Read the relevant code and recent commits first (broad sweeps: an Explore agent, effort low). Never ask what the repo or the request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`. Fleet on (`sl fleet status`): a researcher, checker or writer is `sl fleet spawn --role research|checker|writer --brief F --plan .superlite`; Explore stays in-process.
 
 **Coverage pass** (architectural work, before any question): Read `coverage.md` in this skill's folder and follow it. It gives each decision category one `## Coverage` row: settled, ruled, n/a, spike or open. All 14 rows, none merged or dropped: scope and success criteria; domain and data model; persistence and migration; interfaces and contracts; UI states; concurrency and state ownership; error handling and recovery; security and privacy (untrusted input); performance and limits (sizes, timeouts); observability; testing strategy; compatibility; rollout (release order, rollback); research unknowns. A ruled row's basis is the decision itself (a number, a step), not "none needed". Research unknowns become spike tasks, never questions; the open rows are the questions. `**Coverage:** off` in the spec, or from the user, skips the pass.
 
@@ -66,6 +66,5 @@ Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then go stra
 | "Too simple to need a design" | Trivial is exempt. Bounded gets a short design and a yes. |
 | "Let me ask one thing first" (again) | Batch everything into one `AskUserQuestion`. |
 | "I'll start while they read the design" | The approval is the gate. Present, then stop. |
-| "I know this kind of app, so it's bounded" | Bounded means the flow exists in this repo. A new project is architectural. |
-| "Let me offer three approaches" | Recommend one. Mention an alternative only if it is real. |
+| "I know this kind of app, so it's bounded" | A new project is architectural. |
 | "They are away, so I will ask anyway" | Unattended means rule and record, not wait. |
