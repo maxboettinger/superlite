@@ -321,7 +321,16 @@ def test_write_in_the_same_code_after_a_shell_move_is_judged_at_its_source(P):
 ])
 def test_shell_move_run_from_other_languages_keeps_a_code_link_alias(P, cmd):
     v = run(cmd + "; echo y > {S}/e/a.py", P)
-    assert v is not None, v
+    assert v is not None and v.rel.startswith("src"), v
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.symlink('{P}/src', '../a/d'); os.system('mv {P}/{S}/a/d {P}/{S}/a/e')",
+    "import os; os.symlink('{P}/src', '{P}/{S}/a/d'); os.system('mv ../a/d ../a/e')",
+])
+def test_shell_move_and_link_spelled_with_leading_dotdot_keep_the_alias(P, code):
+    v = run("cd {P}/{S}/a; " + pyc(code) + "; echo y > {P}/{S}/a/e/a.py", P)
+    assert v is not None and v.rel.startswith("src"), v
 
 
 @pytest.mark.parametrize("code", [
