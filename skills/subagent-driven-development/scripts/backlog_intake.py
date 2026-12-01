@@ -55,7 +55,7 @@ def merged_refs(lines: list[str], jira: bool) -> dict:
 
 
 def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: list) -> tuple[list[dict], list[dict], list[str]]:
-    """(kept, dropped, lines): trusted issues that are not shipped, the merged-subject ones dropped, and one line per decision."""
+    """(kept, dropped, lines): trusted issues that are not shipped or are pinned (#1298), the shipped and merged-subject ones dropped, and one line per decision."""
     shipped: dict = {}
     for b in batches:  # O(batches * issues)
         if b.get("state") == "shipped":
@@ -76,7 +76,7 @@ def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: l
         it = {k: v for k, v in raw.items() if k != "busy"}  # O(1)
         n = it["number"]
         r, p = _ref(n), _plain(n)  # O(1)
-        gone = not it.get("reopened") and (n in shipped or (n in merged and n not in pin))  # O(pin)
+        gone = not it.get("reopened") and (n in shipped or n in merged) and n not in pin  # O(pin)
         if busy and not gone:  # O(1)
             lab = _clean(bip.label(busy))  # O(1)
             if n not in pin:  # O(pin)
@@ -94,6 +94,11 @@ def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: l
                 lines.append(f"reopened: {r} named by merged {merged[n]}: planned again")  # O(1)
         elif it.get("reopened"):  # O(1)
             kept.append(it)
+        elif n in shipped and n in pin:  # O(pin)
+            b = shipped[n]
+            pr = f" (PR #{_clean(b['pr'])})" if b.get("pr") else ""  # O(1)
+            kept.append(it)
+            lines.append(f"already shipped?: {r} in {_clean(b.get('id'))}{pr}: planned anyway (pinned); sl backlog skip {p} drops it")  # O(1)
         elif n in shipped:  # O(1)
             b = shipped[n]
             pr = f" (PR #{_clean(b['pr'])})" if b.get("pr") else ""  # O(1)
