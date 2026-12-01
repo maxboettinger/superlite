@@ -212,11 +212,11 @@ def last_n(sd: Path, tid: str) -> int:  # O(f)
 
 
 def standing_note(sd: Path) -> list[str]:  # O(file)
-    """The standing-note line of `<sd>/briefs/lead.md` and the four-space lines right after it; [] when absent."""
+    """The standing-note line of `<sd>/briefs/lead.md` and the four-space lines right after it; [] when absent or unreadable."""
     import backlog_brief as bb  # lazy, as fleet_io below | O(1)
     try:  # O(1)
         rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8").splitlines()  # O(file)
-    except OSError:  # O(1)
+    except (OSError, UnicodeError):  # O(1)
         return []  # O(1)
     for i, ln in enumerate(rows):  # O(file) iterations
         if ln == bb.NOTE_HEAD:  # O(len)
@@ -234,14 +234,25 @@ FINDING_TEXT = re.compile(r"^(- \S+ .+?:\d+ - ).*( \(tier \d+, from [^()\n]*\)(?
 ROUND_TEXT = re.compile(r"^(- \S+ .+?:\S+ - ).*( \(tier [^()\n]*\) fp \S+: \S*)$", re.M)  # a rounds line around its problem text | O(1)
 
 
-def unquoted(text: str) -> str:  # TEXT with the standing-note block, each finding's problem, fix and quote text and each rounds line's problem blanked, line count kept (#1089, #1243) | O(len)
+NOTE_MARK = re.compile(r"^(?:[>*+-]\s+)+")  # leading list or quote markers of a copied note line | O(1)
+
+
+def _note_key(ln: str) -> str:  # LN trimmed, leading list or quote markers dropped | O(len)
+    return NOTE_MARK.sub("", ln.strip()).strip()  # O(len)
+
+
+def unquoted(text: str, sd: Path | None = None) -> str:  # TEXT with the standing-note block, each finding's problem, fix and quote text and each rounds line's problem blanked, line count kept; with SD, every line equal to a line of its standing note too, wherever copied (#1089, #1243, #1264) | O(len)
     import backlog_brief as bb  # lazy, as standing_note above | O(1)
+    keys = {k for k in map(_note_key, standing_note(sd)) if k and not k.startswith(("```", "~~~"))} if sd is not None else set()  # a fence line stays: blanking one would hide the paths after it from the check | O(file)
     out, in_note = [], False  # O(1)
     for ln in text.split("\n"):  # O(len) iterations
         if ln.strip() == bb.NOTE_HEAD:  # O(len)
             in_note = True  # O(1)
             out.append("")  # O(1)
         elif in_note and ln.startswith("    "):  # O(1)
+            out.append("")  # O(1)
+        elif _note_key(ln) in keys:  # O(len)
+            in_note = False  # O(1)
             out.append("")  # O(1)
         else:  # O(1)
             in_note = False  # O(1)
