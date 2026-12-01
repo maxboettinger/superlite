@@ -593,6 +593,7 @@ def send_task(sd, wid, plan, tasks, sl_path):  # O(w + n + k*s) plus herdr calls
     label, sent = ",".join(tasks), fio.now_ms()  # O(k)
     with hc.on(rec["label"]):  # O(1)
         _prompt(fs.name_of(sd, wid, w), msg, w.get("account") or "")  # O(l)
+        pt.record_sent(sd, str(plan), tasks)  # the blocks as sent, for lint --stable (#1315) | O(L)
         fio._busy(sd, wid, label, sent)  # O(w)
         fio.pane_label(sd, wid, fio.pane_title(sd, wid, label))  # O(w)
     print(f"{wid} {label} sent")  # O(1)

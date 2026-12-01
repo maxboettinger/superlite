@@ -1691,8 +1691,9 @@ def signature_types(sig: dict) -> list[str]:  # O(s) the capitalised type names 
     seen: list[str] = []  # O(1)
     parts = [a.split(":", 1)[1] for a in split_top_level(sig["args"]) if ":" in a]  # O(s)
     for text in parts + [sig.get("ret") or ""]:  # O(parts) iterations
-        for name in re.findall(r"\b[A-Z]\w*", text):  # O(s) iterations
-            if name not in seen:  # O(types)
+        for chain in re.findall(r"(?<![\w.])[A-Za-z_]\w*(?:\.\w+)*", text):  # O(s) iterations, a dotted chain is one type (#1317)
+            name = next((p for p in chain.split(".") if "A" <= p[0] <= "Z"), None)  # O(s)
+            if name and name not in seen:  # O(types)
                 seen.append(name)  # O(types)
     return seen  # O(1)
 
@@ -2267,6 +2268,19 @@ def tsconfig_allows(root: Path, pkgs: dict[str, dict]) -> dict[str, dict]:  # O(
     return found  # O(P)
 
 
+TS_NAMED_IMPORT = re.compile(r"""^\s*import\s+(?:type\s+)?(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]""", re.M)  # O(1)
+TS_EXPORT_LIST = re.compile(r"^\s*export\s+(?:type\s+)?\{([^{}]*)\}", re.M)  # O(1)
+TS_EXPORT_STAR = re.compile(r"""^\s*export\s+(?:type\s+)?\*\s*from\s*['"]([^'"]+)['"]""", re.M)  # O(1)
+
+
+def _ts_spec_package(spec: str) -> str:  # O(s) the package a module specifier names
+    return "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])  # O(s)
+
+
+def _ts_bound(names: str) -> set[str]:  # O(s) the names an import or export list binds (`A as X` binds X)
+    return {words[-1] for part in names.split(",") if (words := part.split())}  # O(s)
+
+
 def ts_import_issues(plan: Plan, root: Path) -> list[str]:  # O(files*s + pairs*types*pkgs) | a seam name declared in a workspace package the consumer's package does not depend on (#404)
     pkgs = ts_packages(root)  # O(F + M*s)
     if not pkgs:  # O(1)
@@ -2295,17 +2309,33 @@ def ts_import_issues(plan: Plan, root: Path) -> list[str]:  # O(files*s + pairs*
     texts = {name: "\n".join(c) for name, c in chunks.items()}  # O(size)
     warns: list[str] = []  # O(1)
     seen: set[tuple[str, str, tuple[str, ...]]] = set()  # O(1)
+    def may_import(importer: str, m: str) -> bool:  # O(deps + links)
+        return m == importer or m in pkgs[importer]["deps"] or m in links.get(importer, {}).get("names", ())  # O(deps + links)
+
+    def origin_unclear(importer: str, ty: str, mods: set[str]) -> bool:  # O(size) | a signature type whose origin is not clear and unreachable (#1318)
+        if len(mods) >= 2:  # O(1)
+            return True  # O(1)
+        for names, spec in TS_NAMED_IMPORT.findall(texts.get(importer, "")):  # O(size) iterations
+            src = _ts_spec_package(spec)  # O(s)
+            if ty in _ts_bound(names) and (spec.startswith(".") or src not in mods or may_import(importer, src)):  # O(s)
+                return True  # O(1)
+        return any(any(ty in _ts_bound(names) for names in TS_EXPORT_LIST.findall(x))  # O(P*size)
+                   or any(_ts_spec_package(spec) in mods for spec in TS_EXPORT_STAR.findall(x))  # O(size)
+                   for name, x in texts.items() if may_import(importer, name))  # O(P*size)
+
     for t, sig, pid, psig in pairs:  # O(pairs) iterations
         groups = [(psig["name"], set(owned.get(pid, [])))]  # O(1)
         for ty in signature_types(psig):  # O(types) iterations
             rx = re.compile(r"^\s*export\s+(default\s+)?(declare\s+)?(abstract\s+)?(class|interface|type|enum|const\s+enum|function)\s+" + re.escape(ty) + r"\b", re.M)  # O(s)
             groups.append((ty, {n for n, x in texts.items() if rx.search(x)} | by_type.get(ty, set())))  # O(P*size)
-        for what, mods in groups:  # O(types) iterations
+        for i, (what, mods) in enumerate(groups):  # O(types) iterations
             for importer in owned.get(t.id, []):  # O(o) iterations
                 deps = pkgs[importer]["deps"]  # O(1)
                 key = (t.id, importer, tuple(sorted(mods)))  # O(m)
-                if not mods or key in seen or any(m == importer or m in deps or m in links.get(importer, {}).get("names", ()) for m in mods):  # O(m)
+                if not mods or key in seen or any(may_import(importer, m) for m in mods):  # O(m)
                     continue  # O(m)
+                if i and origin_unclear(importer, what, mods):  # group 0 is the producer's own name | O(P*size)
+                    continue  # O(1)
                 seen.add(key)  # O(1)
                 order = ", ".join(getattr(deps, "order", sorted(deps))) or "none"  # O(deps)
                 warns.append(f"WARNING: IMPORT: {t.id} consumes {sig['item']} from {pid}, but {what} is declared in {', '.join(sorted(mods))}, "  # O(s)
@@ -3496,6 +3526,34 @@ def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive dige
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
 
+def _sent_records(path: Path) -> dict:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
+    try:  # O(1)
+        data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    return data if isinstance(data, dict) else {}  # O(1)
+
+
+def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O(C+L + ids*block + S) | the block and interface of each task as sent (#1315); never raises
+    try:  # O(1)
+        plan = Plan.load(plan_path)  # O(C+L)
+        new = {t: {"block": block_hash(plan.by_id[t]), "interface": task_interface(plan.by_id[t])} for t in task_ids if t in plan.by_id}  # O(ids*block)
+        sl_dir = Path(sl_dir)  # O(1)
+        sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close; read, merge and replace as one step
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            tmp.write_text(json.dumps({**_sent_records(out), **new}, indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+    except (OSError, ValueError, PlanError) as e:  # a failed record never fails a send | O(1)
+        print(f"record_sent: {e}", file=sys.stderr)  # O(1)
+
+
 def log_refusal(sl_dir: Path, tool: str, target: str) -> None:  # O(len) | append the `rule-block` row the guards write; never raises
     try:  # O(1)
         sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -3641,6 +3699,12 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     old_if = old.get("interfaces") or {}  # O(1)
     old_blocks = old.get("blocks") or {}  # O(1)
     sent = dispatched_tasks(sl_dir)  # O(c)
+    records = _sent_records(sl_dir / "sent.json")  # O(S)
+    old_if, old_blocks = dict(old_if), dict(old_blocks)  # O(n) copies: `old` stays as read
+    for t in sent:  # a dispatched task is compared with the block as sent, not as last linted (#1315) | O(sent)
+        rec = records.get(t)  # O(1)
+        if isinstance(rec, dict) and "block" in rec and "interface" in rec:  # O(1)
+            old_blocks[t], old_if[t] = rec["block"], rec["interface"]  # O(1)
     frozen_ids = set(sent)  # the freeze keys on dispatch; a task only listed stable was never sent | O(c)
     frozen: list[str] = []  # O(1)
     for t in sorted(frozen_ids, key=nkey):  # O(n log n)
