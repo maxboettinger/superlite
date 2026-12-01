@@ -74,7 +74,7 @@ It also empties `<tree>/.build/snapshot-artifacts` and exports it as `SNAPSHOT_A
 A full run (no --task, no --destination, no Tests cmd=) of a `maxapp test` or `maxapp test --ios` command whose tree a green `maxapp test` stamp covers (suite_stamp.green_base, also when only not_code paths changed since) returns that result without a run (never when the run has pass-through args: the stamped run did not check them, #1199): one stderr line names the commit, tree, test count and changed paths, the summary carries a `stamp` key (#639). A maxapp test, build or smoke command takes the `xcode` full-suite lock, and a maxapp command gets no -derivedDataPath and no warning for it, because maxapp builds in its own pool (#627).
 
 A Swift project with an Xcode project whose command has no xcodebuild word to rewrite and names no script reading that variable prints one `run_tests: WARNING` line per command (remembered in `.superlite/derived-data-warned.json`) (#614).
-When the disk is below the warn level the run also removes module cache entries (`ModuleCache.noindex` under the DerivedData home) untouched for 24 h and prints `module cache: removed N entries` (#614); still below the warn level, it evicts the least recently written entries, never one written in the last 2 h, until the level is reached, and prints `module cache: evicted N least recently written entries` (#1326). At most one run per 10 minutes on the machine walks the module cache (a stamp file in the DerivedData home); the others skip both steps.
+When the disk is below the warn level the run also removes module cache entries (`ModuleCache.noindex` under the DerivedData home) untouched for 24 h and prints `module cache: removed N entries` (#614); still below the warn level, it evicts the least recently written entries, never one written in the last 2 h, until the level is reached on the volume the cache is on, and prints `module cache: evicted N least recently written entries` (#1326); an eviction that freed no disk space (snapshots hold it) pauses eviction for an hour. One run per 10 minutes and DerivedData home walks the module cache (a stamp file there, locked during the walk); the others skip both steps, except below the floor, where every run waits for the running walk and walks itself.
 A full run's platform warning (#598) reads the platforms a `maxapp test` command builds (#1076).
 Stdlib only.
 """
@@ -1666,14 +1666,14 @@ def free_disk(a, keep):  # O(T) + drops: reap, then gate; a removal or a low lev
             folders, size = trees.sweep_derived_data()  # O(folders + files)
             if folders:  # O(1)
                 print(f"run_tests: removed {folders} orphaned DerivedData folder(s), {size / 1024 ** 3:.1f} GB", file=sys.stderr)  # O(1)
-            if level != "ok" and trees.module_cache_due():  # O(1) one walk per 10 minutes across processes (#1326)
-                n, freed = trees.prune_module_cache(MODULE_CACHE_HOURS)  # O(files)
-                print(f"run_tests: module cache: removed {n} entries older than {MODULE_CACHE_HOURS} h, {freed / 1024 ** 3:.1f} GB", file=sys.stderr)  # O(1)
-                need = trees.disk_shortfall(Path("."))  # O(1)
-                if need > 0:  # O(1) parallel builds fill the cache faster than entries age (#1326)
-                    n, freed = trees.evict_module_cache(need, MODULE_CACHE_KEEP_HOURS)  # O(files)
-                    if n:  # O(1)
-                        print(f"run_tests: module cache: evicted {n} least recently written entries, {freed / 1024 ** 3:.1f} GB, to reach the warn level", file=sys.stderr)  # O(1)
+            if level != "ok":  # O(1)
+                with trees.module_cache_turn(force=level == "refuse") as due:  # one walk per 10 minutes across processes; below the floor every run waits and walks (#1326) | O(1)
+                    if due:  # O(1)
+                        n, freed = trees.prune_module_cache(MODULE_CACHE_HOURS)  # O(files)
+                        print(f"run_tests: module cache: removed {n} entries older than {MODULE_CACHE_HOURS} h, {freed / 1024 ** 3:.1f} GB", file=sys.stderr)  # O(1)
+                        n, freed = trees.relieve_module_cache(MODULE_CACHE_KEEP_HOURS)  # parallel builds fill the cache faster than entries age (#1326) | O(files)
+                        if n:  # O(1)
+                            print(f"run_tests: module cache: evicted {n} least recently written entries, {freed / 1024 ** 3:.1f} GB, to reach the warn level", file=sys.stderr)  # O(1)
         except Exception:  # noqa: BLE001  # O(1)
             pass  # O(1)
         level, line = trees.disk_gate(Path("."))  # only this result refuses or warns | O(1)

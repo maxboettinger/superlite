@@ -19,7 +19,7 @@ checkpoint's changes since the run's base, `moved_base`, #908). `prepare` resets
 Cleanup (GitHub #574): `busy` marks a tree in use (`<key>.busy.<pid>`), `reap` drops the trees of committed tasks and
 stopped workers that are not busy, `clean_idle` drops every tree nothing runs in, `sweep_scratch_builds` removes Xcode
 build folders in a removed worktree's Claude Code session scratchpads (#614), `sweep_derived_data` removes orphaned DerivedData of removed trees and mutation trees (#1326), `evict_module_cache`
-removes the least recently written module cache entries until a number of bytes is free, `module_cache_due` allows one automatic walk of the module cache per 10 minutes across processes, `disk_shortfall` is the gap to the warn level, `disk_gate`
+removes the least recently written module cache entries until a number of bytes is free, `relieve_module_cache` does that toward the warn level of the cache's own volume and pauses after an eviction that freed no space, `module_cache_turn` gives one process per 10 minutes and DerivedData home the automatic walk of the module cache, `disk_shortfall` is the gap to the warn level, `disk_gate`
 refuses on a nearly full disk (`disk_levels` gives its two levels). Thresholds come from SUPERLITE_DISK_FLOOR_GB (20), SUPERLITE_DISK_WARN_GB (50) and
 SUPERLITE_DERIVED_DATA_HOME, read at call time. Nothing is removed outside .superlite/trees and the DerivedData home.
 Simulators (#672): `listed_simulators` reads a worktree's .superlite/simulators.txt, `remove_simulators` shuts down and
@@ -584,6 +584,9 @@ def _size(path):  # bytes of every file below path | O(files)
     return total  # O(1)
 
 
+TRASH = ".superlite-trash"  # O(1) suffix of a DerivedData folder renamed for removal
+
+
 def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<key> or .superlite/mutate/<name> belongs to, else None | O(len path)
     parts = Path(workspace).parts  # O(len path)
     for i in range(len(parts) - 2):  # O(len path) iterations
@@ -600,19 +603,28 @@ def sweep_derived_data(home=None):  # remove DerivedData folders of trees that a
     except OSError:  # O(1)
         return 0, 0  # O(1)
     for d in entries:  # O(folders) iterations
-        if d.name == "ModuleCache.noindex" or not d.is_dir():  # O(1)
+        if d.name == "ModuleCache.noindex" or d.is_symlink() or not d.is_dir():  # O(1)
             continue  # O(1)
-        try:  # O(1)
-            with open(d / "info.plist", "rb") as fh:  # O(1)
-                ws = plistlib.load(fh).get("WorkspacePath")  # O(file)
-        except (OSError, ValueError, plistlib.InvalidFileException):  # O(1)
-            continue  # O(1)
-        tree = _orphan_tree(ws) if isinstance(ws, str) else None  # O(len path)
-        if tree is None or tree.exists():  # O(1)
-            continue  # O(1)
-        size = _size(d)  # O(files)
-        shutil.rmtree(d, ignore_errors=True)  # O(files)
-        if not d.exists():  # O(1)
+        doomed = d  # O(1) a folder a sweep renamed and did not finish removing goes as it is
+        if not d.name.endswith(TRASH):  # O(1)
+            try:  # O(1)
+                with open(d / "info.plist", "rb") as fh:  # O(1)
+                    ws = plistlib.load(fh).get("WorkspacePath")  # O(file)
+            except (OSError, ValueError, plistlib.InvalidFileException):  # O(1)
+                continue  # O(1)
+            tree = _orphan_tree(ws) if isinstance(ws, str) else None  # O(len path)
+            if tree is None or tree.exists():  # O(1)
+                continue  # O(1)
+            doomed = d.with_name(d.name + TRASH)  # O(1)
+            try:  # the rename is atomic: a tree made again at this path builds in a new folder, and a removal cut short stays sweepable (#1326) | O(1)
+                if doomed.exists():  # O(1)
+                    shutil.rmtree(doomed, ignore_errors=True)  # O(files)
+                d.rename(doomed)  # O(1)
+            except OSError:  # O(1)
+                continue  # O(1)
+        size = _size(doomed)  # O(files)
+        shutil.rmtree(doomed, ignore_errors=True)  # O(files)
+        if not doomed.exists():  # O(1)
             n += 1  # O(1)
             freed += size  # O(1)
     return n, freed  # O(1)
@@ -654,24 +666,77 @@ def prune_module_cache(hours, home=None):  # remove ModuleCache.noindex entries 
     return n, freed  # O(1)
 
 
-PRUNE_STAMP = ".superlite-module-cache-walk"  # O(1) in the DerivedData home; its mtime is the last automatic walk
-PRUNE_EVERY = 600  # O(1) seconds between two automatic walks of the module cache, across processes
+PRUNE_STAMP = ".superlite-module-cache-walk"  # O(1) in the DerivedData home; its mtime is the last automatic walk, its lock the running one
+PRUNE_EVERY = 600  # O(1) seconds between two automatic walks of the module cache in one DerivedData home, across processes
+JUST_WALKED = 60  # O(1) seconds after a walk in which even a forced turn does not walk again
+NO_GAIN_STAMP = ".superlite-module-cache-no-gain"  # O(1) in the DerivedData home; an eviction that freed no disk space
+NO_GAIN_PAUSE = 3600  # O(1) seconds without eviction after one that freed no disk space
 
 
-def module_cache_due(home=None, every=PRUNE_EVERY):  # True when no automatic walk ran for `every` seconds; stamps this one | O(1)
+def _fresh(path, seconds):  # the file was written within the last seconds; a time in the future does not count | O(1)
+    try:  # O(1)
+        age = time.time() - path.stat().st_mtime  # O(1)
+    except OSError:  # O(1)
+        return False  # O(1)
+    return 0 <= age < seconds  # O(1)
+
+
+def _stamp(path):  # set the file's mtime to now; best effort | O(1)
+    try:  # O(1)
+        os.utime(path)  # O(1)
+    except OSError:  # O(1)
+        pass  # O(1)
+
+
+@contextlib.contextmanager  # O(1)
+def module_cache_turn(home=None, every=PRUNE_EVERY, force=False):  # yields True to the one process that may walk the module cache now; force waits for a running walk and ignores the interval | O(1)
     base = derived_data_home(home)  # O(1)
     stamp = base / PRUNE_STAMP  # O(1)
+    if not force and _fresh(stamp, every):  # O(1)
+        yield False  # O(1)
+        return  # O(1)
+    if not base.is_dir():  # O(1) nothing to lock and never created here: the walk finds nothing
+        yield True  # O(1)
+        return  # O(1)
+    fh = None  # O(1)
+    existed = stamp.exists()  # O(1) opening it below creates it with the time of now
     try:  # O(1)
-        if time.time() - stamp.stat().st_mtime < every:  # O(1)
-            return False  # O(1)
-    except OSError:  # O(1) no stamp yet
-        pass  # O(1)
+        import fcntl  # O(1) lazy
+        fh = open(stamp, "a")  # O(1)
+        fcntl.flock(fh, fcntl.LOCK_EX if force else fcntl.LOCK_EX | fcntl.LOCK_NB)  # O(1); force: O(the running walk)
+    except (OSError, ImportError):  # O(1)
+        busy = fh is not None  # O(1) the lock is held: another process walks now
+        if fh is not None:  # O(1)
+            fh.close()  # O(1)
+        yield not busy  # O(1) an unwritable home or no flock: every run walks, as before
+        return  # O(1)
     try:  # O(1)
-        if base.is_dir():  # O(1) never creates the DerivedData home
-            stamp.touch()  # O(1)
-    except OSError:  # O(1) an unwritable home: every run walks, as before
+        if existed and _fresh(stamp, JUST_WALKED if force else every):  # O(1) a walk ended between the first look and the lock, or while this run waited for it
+            yield False  # O(1)
+            return  # O(1)
+        _stamp(stamp)  # O(1)
+        yield True  # O(the walk)
+        _stamp(stamp)  # O(1) the interval counts from the end of a long walk
+    finally:  # O(1)
+        fh.close()  # O(1)
+
+
+def relieve_module_cache(keep_hours, home=None):  # evict toward the warn level of the volume the cache is on; pauses after an eviction that freed no space -> (entries, bytes) | O(files)
+    base = derived_data_home(home)  # O(1)
+    need = disk_shortfall(base)  # O(1) another volume's shortfall is not this cache's to relieve
+    if need <= 0 or _fresh(base / NO_GAIN_STAMP, NO_GAIN_PAUSE):  # O(1)
+        return 0, 0  # O(1)
+    try:  # O(1)
+        before = shutil.disk_usage(base).free  # O(1)
+    except OSError:  # O(1)
+        return 0, 0  # O(1)
+    n, freed = evict_module_cache(need, keep_hours, home)  # O(files)
+    try:  # O(1)
+        if freed >= GIB and shutil.disk_usage(base).free - before < freed / 2:  # O(1) snapshots or other writers hold the space
+            (base / NO_GAIN_STAMP).touch()  # O(1)
+    except OSError:  # O(1)
         pass  # O(1)
-    return True  # O(1)
+    return n, freed  # O(1)
 
 
 def evict_module_cache(need, keep_hours, home=None):  # remove the least recently written entries until need bytes are freed, never one written in the last keep_hours -> (entries, bytes) | O(files + entries log entries)

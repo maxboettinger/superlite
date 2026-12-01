@@ -100,18 +100,103 @@ def test_evict_never_removes_an_entry_written_inside_the_keep_window(tmp_path, m
     assert trees.evict_module_cache(10 ** 9, 2, home=tmp_path / "none") == (0, 0)
 
 
-def test_module_cache_walk_is_due_once_per_interval(tmp_path, monkeypatch):
+def aged(path, seconds):
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def turn(**kw):
+    with trees.module_cache_turn(**kw) as due:
+        return due
+
+
+def test_one_module_cache_walk_per_interval(tmp_path, monkeypatch):
     home = tmp_path / "dd"
     monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
-    assert trees.module_cache_due() is True and not home.exists()
+    assert turn() is True and not home.exists()
     home.mkdir()
-    assert trees.module_cache_due() is True
-    assert trees.module_cache_due() is False
+    assert turn() is True
+    assert turn() is False
     stamp = home / trees.PRUNE_STAMP
-    t = time.time() - trees.PRUNE_EVERY - 5
-    os.utime(stamp, (t, t))
-    assert trees.module_cache_due() is True
-    assert trees.module_cache_due() is False
+    aged(stamp, trees.PRUNE_EVERY + 5)
+    assert turn() is True
+    assert turn() is False
+    aged(stamp, -86400)
+    assert turn() is True, "a stamp dated in the future must not block the walk"
+
+
+def test_a_running_walk_keeps_the_turn(tmp_path, monkeypatch):
+    import fcntl
+    home = tmp_path / "dd"
+    home.mkdir()
+    monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
+    stamp = home / trees.PRUNE_STAMP
+    stamp.touch()
+    aged(stamp, trees.PRUNE_EVERY + 5)
+    with open(stamp, "a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert turn() is False
+    assert turn() is True
+
+
+def test_a_forced_turn_ignores_the_interval_but_not_a_walk_that_just_ended(tmp_path, monkeypatch):
+    home = tmp_path / "dd"
+    home.mkdir()
+    monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
+    stamp = home / trees.PRUNE_STAMP
+    stamp.touch()
+    aged(stamp, trees.JUST_WALKED + 30)
+    assert turn() is False
+    assert turn(force=True) is True
+    assert turn(force=True) is False
+
+
+def test_sweep_finishes_a_removal_that_was_cut_short(tmp_path, monkeypatch):
+    home = tmp_path / "dd"
+    monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
+    gone = tmp_path / "p" / ".superlite" / "mutate" / "rev-T1" / "Kit"
+    half = home / ("Kit-aaa" + trees.TRASH)
+    (half / "Build").mkdir(parents=True)
+    (half / "Build" / "x.o").write_bytes(b"x" * 500)
+    stale = make_dd(home, "Kit-bbb" + trees.TRASH, gone)
+    orphan = make_dd(home, "Kit-bbb", gone, size=700)
+    n, freed = trees.sweep_derived_data()
+    assert n == 2 and freed >= 1200  # the stale copy of Kit-bbb goes with the folder that takes its name
+    assert not half.exists() and not stale.exists() and not orphan.exists()
+    assert [p.name for p in home.iterdir()] == []
+
+
+def test_relieve_evicts_toward_the_warn_level_of_the_caches_volume(tmp_path, monkeypatch):
+    home = tmp_path / "dd"
+    monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
+    monkeypatch.setenv("SUPERLITE_DISK_WARN_GB", "50")
+    old, fresh = entry(home, "OLD", 5), entry(home, "FRESH", 1)
+    seen = []
+    monkeypatch.setattr(trees.shutil, "disk_usage", lambda p: seen.append(Path(p)) or U(1000 * GiB, 0, 80 * GiB))
+    assert trees.relieve_module_cache(2) == (0, 0) and old.exists()
+    assert seen and all(p == home.resolve() or p == home for p in seen), seen
+    monkeypatch.setattr(trees.shutil, "disk_usage", lambda p: U(1000 * GiB, 0, 41 * GiB))
+    assert trees.relieve_module_cache(2) == (1, 10)
+    assert not old.exists() and fresh.exists() and not (home / trees.NO_GAIN_STAMP).exists()
+    assert trees.relieve_module_cache(2, home=tmp_path / "none") == (0, 0)
+
+
+def test_an_eviction_that_frees_no_space_pauses_eviction(tmp_path, monkeypatch):
+    home = tmp_path / "dd"
+    monkeypatch.setenv("SUPERLITE_DERIVED_DATA_HOME", str(home))
+    monkeypatch.setenv("SUPERLITE_DISK_WARN_GB", "50")
+    monkeypatch.setattr(trees.shutil, "disk_usage", lambda p: U(1000 * GiB, 0, 41 * GiB))
+    big = entry(home, "BIG", 5)
+    with open(big / "a.pcm", "r+b") as fh:
+        fh.truncate(2 * GiB)
+    aged(big / "a.pcm", 5 * 3600)
+    aged(big, 5 * 3600)
+    assert trees.relieve_module_cache(2) == (1, 2 * GiB)
+    assert (home / trees.NO_GAIN_STAMP).exists()
+    later = entry(home, "LATER", 5)
+    assert trees.relieve_module_cache(2) == (0, 0) and later.exists()
+    aged(home / trees.NO_GAIN_STAMP, trees.NO_GAIN_PAUSE + 5)
+    assert trees.relieve_module_cache(2) == (1, 10) and not later.exists()
 
 
 def test_disk_shortfall_is_the_gap_to_the_warn_level(tmp_path, monkeypatch):
