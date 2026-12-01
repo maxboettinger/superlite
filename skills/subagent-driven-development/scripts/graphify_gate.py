@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Decide whether Graphify should be used for this repo. Prints one JSON object."""
+"""Decide whether Graphify should be used for this repo. Prints one JSON object.
+--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)."""
 # Complexity notation:
 #   F = files tracked by git, N = total bytes of tracked files, P = directories on PATH,
 #   e = length of SUPERLITE_ALLOW_INSTALL
@@ -65,7 +66,8 @@ def exclude_output(root):  # O(e) + spawns
 
 
 def main():  # O(F + N) + process spawn
-    ap = argparse.ArgumentParser()  # O(1)
+    ap = argparse.ArgumentParser(epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan")  # accepted and ignored (#1312) | O(1)
     ap.add_argument("--root", default=".")  # O(1)
     ap.add_argument("--min-files", type=int, default=50)  # O(1)
     ap.add_argument("--min-loc", type=int, default=10000)  # O(1)
