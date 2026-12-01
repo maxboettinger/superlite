@@ -131,6 +131,19 @@ class Verdict:  # O(1)
     word: str = field(default="", compare=False)  # for an unknown target: the word the guard could not resolve | O(1)
     cmd: str = field(default="", compare=False)  # the command (segment text) the verdict came from | O(1)
     why: str = field(default="", compare=False)  # why the target is no housekeeping, when that was asked | O(1)
+    also: tuple = field(default=(), compare=False)  # the verdicts for the other places the same target names (#1262): housekeeping must pass each | O(1)
+
+
+def _both(vs):  # O(v^2) | one verdict for a target judged at several places: protected wins, else the first; the rest go to `also`
+    vs = [v for v in vs if v is not None]  # O(v)
+    if not vs:  # O(1)
+        return None  # O(1)
+    first = next((v for v in vs if v.kind == "protected"), vs[0])  # O(v)
+    for v in vs:  # O(v)
+        for x in (v, *v.also):  # O(v)
+            if x != first and x not in first.also:  # O(v)
+                first.also += (x,)  # O(v)
+    return first  # O(1)
 
 
 def inline_owns(sd):  # O(plan) | (realpath of the plan's root, Owns) when the run's plan holds exactly one local task, else None
@@ -223,7 +236,7 @@ def _render_files(sd):  # O(f) | the root-relative files of <sd>/render-edits.js
 
 
 class _Unknown(Exception):  # O(1)
-    """The command cannot be judged (a NUL in a path, the step or time budget spent): the whole command is unknown."""
+    """The command cannot be judged (a NUL in a path, a `..` after an unreadable folder, the step or time budget spent): the whole command is unknown."""
 
 
 def _tick(ctx):  # O(1) | one step of the walk; past the budget the whole command is unknown
@@ -237,6 +250,37 @@ def _real(p):  # O(p) syscalls | os.path.realpath; a path the OS cannot take (a 
         return os.path.realpath(p)  # O(p)
     except ValueError:  # O(1)
         raise _Unknown("path") from None  # O(1)
+
+
+def _land(p):  # O(p) syscalls | where the kernel lands: each existing link before a `..` is followed first (#1262); a folder before the last `..` that cannot be read makes the command unknown
+    parts = p.split("/")  # O(p)
+    if ".." in parts:  # O(p)
+        last = max(i for i, x in enumerate(parts) if x == "..")  # O(p)
+        try:  # O(1)
+            os.stat("/".join(parts[:last]) or "/")  # O(p)
+        except (FileNotFoundError, NotADirectoryError):  # nothing there to follow: the `..` folds as written | O(1)
+            pass  # O(1)
+        except OSError:  # no search right, a link loop | O(1)
+            raise _Unknown("unread") from None  # O(1)
+        except ValueError:  # O(1)
+            raise _Unknown("path") from None  # O(1)
+    return _real(p)  # O(p)
+
+
+def _lands(p):  # O(p) syscalls | the real paths a write to p is judged at: the kernel's place, and where `..` folds lexically (#1262)
+    return tuple(dict.fromkeys((_land(p), _real(_clean(p)))))  # O(p)
+
+
+def _places(t, base):  # O(p) syscalls | the paths the operand t names from base, its last component not followed: lexical, and after a `..` where the kernel lands too (#1262); () when base is needed and unknown
+    if base is None and not t.startswith("/"):  # O(1)
+        return ()  # O(1)
+    raw = _winpath(t) if t.startswith("/") else base + "/" + t  # O(p)
+    lex = _clean(raw)  # O(p)
+    parts = raw.rstrip("/").split("/")  # O(p)
+    if ".." not in parts or "?" in parts or "\0" in raw:  # O(p)
+        return (lex,)  # O(1)
+    kernel = _land(raw) if parts[-1] == ".." else _land("/".join(parts[:-1]) or "/").rstrip("/") + "/" + parts[-1]  # O(p) syscalls
+    return tuple(dict.fromkeys((lex, kernel)))  # O(p)
 
 
 class _State:  # O(1)
@@ -373,12 +417,12 @@ def _owned(real, ctx):  # O(owns) | does the inline task own the real path, take
 
 def _judge_path(path, base, ctx, name=None, stays=True):  # O(p + depth) | the policy's verdict for one path from directory base; a path below a link this call made is judged at its source too
     v = _judge_path0(path, base, ctx, name, stays)  # O(p + depth)
-    if v is not None or not ctx.aliases:  # O(1)
+    if not ctx.aliases or (v is not None and (v.kind == "protected" or ".." not in path.split("/"))):  # O(p)
         return v  # O(1)
-    return _via_alias(path, base, ctx, name, stays)  # O(p + depth)
+    return _both((v, _via_alias(path, base, ctx, name, stays)))  # after a `..` a blocked disk place does not stand for the place through a link (#1262) | O(p + depth)
 
 
-def _via_alias(path, base, ctx, name, stays):  # O(p * depth) | the verdict for the path rewritten from a link's destination to its source (#1242); at most 8 rewrites, then unknown
+def _via_alias(path, base, ctx, name, stays):  # O(p * depth * ups) | the verdict for the path rewritten from a link's destination to its source (#1242), one `..` at a time (#1262)
     p = _winpath(path)  # O(p)
     if p == "" or p.startswith("/dev/") or "\0" in p:  # O(p)
         return None  # O(1)
@@ -386,25 +430,49 @@ def _via_alias(path, base, ctx, name, stays):  # O(p * depth) | the verdict for 
         if base is None:  # O(1)
             return None  # O(1)
         p = base + "/" + p  # O(p)
-    full = _clean(p)  # O(p)
-    for form in (full, _real(full)):  # O(p) syscalls
-        parts = form.split("/")  # O(p)
-        for k in range(len(parts), 0, -1):  # the longest link destination first | O(p)
-            key = ("/".join(parts[:k]) or "/").lower()  # O(p)
+    parts = [x for x in p.split("/") if x not in ("", ".")]  # O(p)
+    climbed = ".." in parts  # O(p)
+    found = []  # a path with a `..` is judged at every place it names (#1262)
+    while True:  # one round per `..`
+        up = parts.index("..") if ".." in parts else len(parts)  # O(p)
+        head = "/" + "/".join(parts[:up])  # O(p)
+        v = _alias_hit(path, p, (head, _real(head)), parts[up:], ctx, name, stays)  # O(p * depth)
+        if v is not False:  # O(1)
+            if not climbed:  # O(1)
+                return v  # O(1)
+            found.append(v)  # O(1)
+        if up == len(parts):  # O(1)
+            break  # O(1)
+        parts = [x for x in _real(head).split("/") if x][:-1] + parts[up + 1:]  # the `..` climbs from where the head really is | O(p)
+    if climbed:  # and where `..` folds lexically | O(1)
+        v = _alias_hit(path, p, (_clean(p), _real(_clean(p))), [], ctx, name, stays)  # O(p * depth)
+        if v is not False:  # O(1)
+            found.append(v)  # O(1)
+    return _both(found)  # O(v^2)
+
+
+def _alias_hit(path, p, forms, tail, ctx, name, stays):  # O(p * depth) | the verdict through the longest link destination that leads a form, tail appended; False when none does; at most 8 rewrites, then unknown
+    for form in forms:  # O(1)
+        fp = form.split("/")  # O(p)
+        for k in range(len(fp), 0, -1):  # the longest link destination first | O(p)
+            key = ("/".join(fp[:k]) or "/").lower()  # O(p)
             if key not in ctx.aliases:  # O(1)
                 continue  # O(1)
-            rest = "/".join(parts[k:])  # O(p)
+            rest = "/".join([x for x in fp[k:] if x] + tail)  # O(p)
             if not rest and not p.endswith(("/", "/.")) and (key in ctx.own or ctx.cmd in ("rm", "unlink", "rmdir")):  # the link-making command's own name, or its removal; a trailing slash follows the link into its source | O(1)
                 continue  # O(1)
             src = ctx.aliases[key]  # O(1)
             if src is None or ctx.hops >= 8:  # an unknown source, or a chain too long | O(1)
                 return _unknown(ctx, path)  # O(1)
+            _tick(ctx)  # chains whose paths climb branch at every `..`: the budget bounds them | O(1)
             ctx.hops += 1  # O(1)
             try:  # O(1)
-                return _judge_path(src + "/" + rest if rest else src, None, ctx, name, stays)  # O(p + depth)
+                tail_ = "/" + rest if rest else ""  # O(p)
+                # a source with a `..` is read as written and folded: whether it is a folder, so `name` lands inside it, may differ (#1262)
+                return _both([_judge_path(s + tail_, None, ctx, name, stays) for s in dict.fromkeys((src, _clean(src)))])  # O(p + depth)
             finally:  # O(1)
                 ctx.hops -= 1  # O(1)
-    return None  # O(1)
+    return False  # O(1)
 
 
 def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the policy's verdict for one path from directory base
@@ -419,24 +487,34 @@ def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the 
         prefix = "/".join(parts[:k]) or ("/" if p.startswith("/") else "")  # O(p)
         if not prefix or (base is None and not prefix.startswith("/")) or ".." in parts[k:] or ("/".join(parts[:k + 1]) in ctx.fresh and _may_climb("/".join(parts[k + 1:]))):  # O(MAX_BRACE * p)
             return _unknown(ctx, path)  # O(1)
-        real = _real(_clean(prefix if prefix.startswith("/") else base + "/" + prefix))  # O(p) syscalls
-        rel = _rel(real, ctx.projreal)  # O(p)
-        if real.lower() in ctx.cache_dirs:  # an unknown name in the Python cache folder may be the cache | O(p)
-            return Verdict(real, real, "protected")  # O(1)
-        if rel is None:  # outside: allowed unless the folder holds the project, where the unknown part may lead in | O(p)
-            holds = (ctx.projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/")  # O(p)
-            return _unknown(ctx, path) if holds else None  # O(1)
-        if ctx.mentions:  # the unknown part may be a protected name | O(1)
-            return _unknown(ctx, path)  # O(1)
-        if rel == "" and k == len(parts) - 1:  # the project's whole tree | O(1)
-            return Verdict(".", ctx.projn, ctx.kind) if ctx.enforce else None  # O(1)
+        through = False  # does a form lie inside the project, below its whole tree? | O(1)
+        for real in _lands(prefix if prefix.startswith("/") else base + "/" + prefix):  # O(p) syscalls
+            rel = _rel(real, ctx.projreal)  # O(p)
+            if real.lower() in ctx.cache_dirs:  # an unknown name in the Python cache folder may be the cache | O(p)
+                return Verdict(real, real, "protected")  # O(1)
+            if rel is None:  # outside: allowed unless the folder holds the project, where the unknown part may lead in | O(p)
+                if _holds(real, ctx.projreal):  # O(p)
+                    return _unknown(ctx, path)  # O(1)
+                continue  # O(1)
+            if ctx.mentions:  # the unknown part may be a protected name | O(1)
+                return _unknown(ctx, path)  # O(1)
+            if rel == "" and k == len(parts) - 1:  # the project's whole tree | O(1)
+                if ctx.enforce:  # O(1)
+                    return Verdict(".", ctx.projn, ctx.kind)  # O(1)
+                continue  # O(1)
+            through = True  # O(1)
+        if not through:  # O(1)
+            return None  # O(1)
     if name is not None and p not in (".", "./") and (p.endswith("/") or _isdir(p, base)):  # a folder: the file lands inside | O(p)
         if name == "?" and ctx.mode == "human":  # an unknown file in the run folder (rsync dir/, tar -C, unzip -d) may be the human gate | O(p + depth)
             folder = p.rstrip("/") or "/"  # O(p)
-            fb = _real(_clean(folder if folder.startswith("/") else base + "/" + folder)) if (base is not None or folder.startswith("/")) else None  # O(p)
-            fr = _rel(fb, ctx.projreal) if fb is not None else _clean(folder).lstrip("/") if base is None else None  # O(p)
-            if fr is not None and fr.lower().rstrip("/") == ".superlite":  # O(p)
-                return Verdict(fr + "/?", ctx.projn + "/" + fr + "/?", "protected")  # O(p)
+            if base is not None or folder.startswith("/"):  # O(1)
+                frs = [_rel(r, ctx.projreal) for r in _lands(folder if folder.startswith("/") else base + "/" + folder)]  # O(p) syscalls
+            else:  # O(1)
+                frs = [_clean(folder).lstrip("/")]  # O(p)
+            for fr in frs:  # O(1)
+                if fr is not None and fr.lower().rstrip("/") == ".superlite":  # O(p)
+                    return Verdict(fr + "/?", ctx.projn + "/" + fr + "/?", "protected")  # O(p)
         p = p.rstrip("/") + "/" + name  # O(p)
     elif p.endswith("/") and len(p) > 1:  # O(1)
         p = p.rstrip("/")  # O(p)
@@ -452,8 +530,12 @@ def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the 
         if not _allowed("x/" + p, ctx.mode):  # passed on the STAYS exception alone: judge it from the project root (links, protected names, hard links) | O(p)
             return _judge_path(p, ctx.projn, ctx, name, stays)  # O(p + depth)
         return None  # O(1)
-    full = _clean(p if p.startswith("/") else base + "/" + p)  # O(p)
-    real = _real(full)  # O(p) syscalls
+    raw = p if p.startswith("/") else base + "/" + p  # O(p)
+    full = _clean(raw)  # O(p)
+    return _both([_judge_real(full, real, ctx) for real in _lands(raw)])  # O(p + depth) syscalls
+
+
+def _judge_real(full, real, ctx):  # O(p + depth) | the policy's verdict for one real path a write to the cleaned path full may reach
     if real.lower() in ctx.prot_abs or full.lower() in ctx.prot_abs:  # a run file of a state folder, even outside the project | O(1)
         return Verdict(real, real, "protected")  # O(1)
     if real.lower() in ctx.caches:  # the Python cache the hook trusts: a fake interpreter there would pass everything | O(p)
@@ -755,7 +837,7 @@ def _glob_check(t, inn, st, ctx, name=None, protect_only=False):  # O(d * p) | a
             continue  # O(1)
         if k is not None:  # a part at or after the first glob that may be `..`: the path may climb out of where the glob points (#1230) | O(p)
             up = [i for i in range(k, len(parts)) if parts[i] == ".." or (parts[i].startswith(".") and _is_glob(parts[i]) and fnmatchcase("..", parts[i]))]  # O(p)
-            if up and not (up == [k] == [len(parts) - 1] and parts[k] != ".." and (base is not None or p.startswith("/")) and _apart(_real(_clean(("/".join(parts[:k]) or ".") if p.startswith("/") else base + "/" + "/".join(parts[:k]))), ctx.projreal)):  # a lone last dot glob stays outside when its folder is outside the project and the folder's parent (`..`) is apart from it | O(p)
+            if up and not (up == [k] == [len(parts) - 1] and parts[k] != ".." and (base is not None or p.startswith("/")) and all(_apart(r, ctx.projreal) for r in _lands(("/".join(parts[:k]) or ".") if p.startswith("/") else base + "/" + "/".join(parts[:k])))):  # a lone last dot glob stays outside when its folder is outside the project and the folder's parent (`..`) is apart from it | O(p)
                 v = _unknown(ctx, t)  # O(1)
                 if v is not None and (found is None or v.kind == "protected"):  # O(1)
                     found = v  # O(1)
@@ -823,8 +905,7 @@ def _check(t, inn, st, ctx, name=None, flag="", quoted=False, redir=False):  # O
         return _unknown(ctx, word)  # O(1)
     found = None  # O(1)
     for base in inn:  # O(d)
-        if base is not None or t.startswith("/"):  # a later mkdir or cd into this path is not sure | O(p)
-            w = _clean(_winpath(t) if t.startswith("/") else base + "/" + t)  # O(p)
+        for w in _places(t, base):  # after a `..`, the kernel's place is written too (#1262); a later mkdir or cd into this path is not sure | O(p)
             st.shared["written"].add(w)  # O(1)
             if ctx.cmd != "mkdir":  # a mkdir folder is real, not a link | O(1)
                 st.shared["wrote"].update((w, _clean(os.path.realpath(w))) if "\0" not in w else (w,))  # O(p)
@@ -1613,8 +1694,8 @@ def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written
         for base in inn:  # O(d)
             if (base is None and not pre.startswith("/")) or not pre:  # O(1)
                 continue  # O(1)
-            real = _real(_clean(pre if pre.startswith("/") else base + "/" + pre))  # O(p) syscalls
-            if _rel(real, ctx.projreal) is None and not ("?" in parts and _holds(real, ctx.projreal)):  # O(p)
+            reals = _lands(pre if pre.startswith("/") else base + "/" + pre)  # O(p) syscalls
+            if any(_rel(r, ctx.projreal) is None and not ("?" in parts and _holds(r, ctx.projreal)) for r in reals):  # O(p)
                 out.append((e, base, "?" in parts))  # O(1)
     return out  # O(d * t)
 
@@ -1643,11 +1724,13 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
                 lit = a  # O(1)
             else:  # O(1)
                 pre, lit = a, a  # O(1)
-            real = _real(_clean(pre if pre.startswith("/") else base + "/" + pre))  # O(p) syscalls
-            rel = _rel(real, ctx.projreal)  # O(p)
-            if rel is None:  # O(1)
-                if (ctx.projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/"):  # O(p)
+            for real in _lands(pre if pre.startswith("/") else base + "/" + pre):  # O(p) syscalls
+                rel = _rel(real, ctx.projreal)  # O(p)
+                if rel is not None:  # O(1)
+                    break  # O(1)
+                if _holds(real, ctx.projreal):  # O(p)
                     return _unknown(ctx, src)  # O(1)
+            else:  # outside in every form | O(1)
                 continue  # O(1)
             v = _judge_path(a if not _is_glob(a) else pre, base, ctx)  # O(p + depth)
             kind = "protected" if v is not None and v.kind == "protected" else ctx.kind  # O(1)
@@ -1784,7 +1867,16 @@ def _raw(t, d):  # O(p) | the literal target joined to its folder, a trailing sl
     return _clean(_winpath(t) if t.startswith("/") else d + "/" + t).rstrip("/") or "/"  # O(p)
 
 
-def _housekeeping(v, ctx, folders, write=False, wrote=(), raw=None, same=()):  # O(p) + git | (ok, why): may the coordinator remove (folders: a folder too) or write this literal target as housekeeping in an active run? (False, "") when the rule does not apply
+def _housekeeping(v, ctx, folders, write=False, wrote=(), raw=None, same=()):  # O(v * (p + git)) | (ok, why): housekeeping for every place the target names (#1262): all pass, or the first refusal
+    for x in (v, *getattr(v, "also", ())):  # O(v)
+        ok, why = _housekeeping_at(x, ctx, folders, write, wrote, raw, same)  # O(p) + git
+        if not ok:  # O(1)
+            v.rel, v.abs = x.rel, x.abs  # the block names the refused place | O(1)
+            break  # O(1)
+    return ok, why  # O(1)
+
+
+def _housekeeping_at(v, ctx, folders, write, wrote, raw, same):  # O(p) + git | (ok, why): may the coordinator remove (folders: a folder too) or write this literal target as housekeeping in an active run? (False, "") when the rule does not apply
     try:  # O(1)
         if ctx.mode != "active" or v.rel in ("?", ".") or "?" in v.abs:  # O(1)
             return False, ""  # O(1)
@@ -1880,12 +1972,18 @@ def _housekeeping(v, ctx, folders, write=False, wrote=(), raw=None, same=()):  #
         return False, "git could not tell"  # O(1)
 
 
-def _alias_set(key, src, ctx):  # O(p) | remember that the path key is a link to src (None: unknown), by its own name and its real path
-    for k in {key.lower(), _real(key).lower()}:  # O(p) syscalls
-        if k not in ctx.aliases or ctx.aliases[k] != src:  # O(1)
-            ctx.aliases[k] = src  # O(1)
+def _alias_set(key, src, ctx, raw=None):  # O(p) | remember that the path key is a link to src (None: unknown), by its own name, its real path and the kernel's place of raw (#1262)
+    keys = (key.lower(), _real(key).lower())  # O(p) syscalls
+    kernel = _land(raw).lower() if raw is not None else keys[0]  # O(p) syscalls
+    for k in dict.fromkeys((*keys, kernel)):  # O(1)
+        to, clash = src, k not in keys and k in ctx.aliases and ctx.aliases[k] != src  # O(1)
+        if clash:  # the kernel's place already names another link: either source may be meant, and the earlier one is not replaced | O(1)
+            to = None  # O(1)
+        if k not in ctx.aliases or ctx.aliases[k] != to:  # O(1)
+            ctx.aliases[k] = to  # O(1)
             ctx.alias_n += 1  # O(1)
-        ctx.own.add(k)  # O(1)
+        if not clash:  # O(1)
+            ctx.own.add(k)  # O(1)
 
 
 def _alias_record(made, folder, c, st, ctx, exact=False):  # O(links * d * p) | the links this command makes: (source, destination, symbolic); a destination that may be a folder gives both readings (#1242)
@@ -1899,22 +1997,24 @@ def _alias_record(made, folder, c, st, ctx, exact=False):  # O(links * d * p) | 
         for base in c.inn:  # O(d)
             if base is None and not d0.startswith("/"):  # O(1)
                 continue  # O(1)
-            dl = _clean(d0 if d0.startswith("/") else base + "/" + d0)  # O(p)
+            dr = d0 if d0.startswith("/") else base + "/" + d0  # as written: its `..` kept, for the kernel's place (#1262) | O(p)
+            dl = _clean(dr)  # O(p)
             if not known:  # an unknown source: anything below the destination is unknown | O(1)
-                _alias_set(dl, None, ctx)  # O(p)
+                _alias_set(dl, None, ctx, dr)  # O(p)
                 continue  # O(1)
-            only = folder or d0.endswith("/") or os.path.isdir(dl)  # a folder for sure: the link is destination/<name> | O(1)
-            locs = [dl] if exact else [dl + "/" + s0.rstrip("/").rsplit("/", 1)[-1]] + ([] if only else [dl])  # O(p)
-            for loc in locs:  # O(1)
-                if s0.startswith("/"):  # O(1)
-                    sp = _clean(s0)  # O(p)
+            only = folder or d0.endswith("/") or (os.path.isdir(dr) and os.path.isdir(dl))  # a folder for sure, for the kernel and lexically: the link is destination/<name> | O(1)
+            nm = s0.rstrip("/").rsplit("/", 1)[-1]  # O(p)
+            locs = [(dl, dr)] if exact else [(dl + "/" + nm, dr + "/" + nm)] + ([] if only else [(dl, dr)])  # O(p)
+            for loc, raw in locs:  # O(1)
+                if s0.startswith("/"):  # a source keeps its `..`: it is judged where the kernel lands | O(1)
+                    sp = s0  # O(1)
                 elif symbolic:  # a relative symbolic source is read from the link's folder | O(1)
-                    sp = _clean(loc.rsplit("/", 1)[0] + "/" + s0)  # O(p)
+                    sp = raw.rsplit("/", 1)[0] + "/" + s0  # O(p)
                 elif base is not None:  # a hard link's, from the shell's | O(1)
-                    sp = _clean(base + "/" + s0)  # O(p)
+                    sp = base + "/" + s0  # O(p)
                 else:  # O(1)
                     sp = None  # O(1)
-                _alias_set(loc, sp, ctx)  # O(p)
+                _alias_set(loc, sp, ctx, raw)  # O(p)
 
 
 def _code_links(c, st, ctx):  # O(links * d * p) | verdict for the links the code of this call made: ln's gates for each (source, destination)
@@ -2107,8 +2207,7 @@ def _copy_alias(w, wd, tg, c, st, ctx, base):  # O(a * w * d * p) | a cp/rsync t
         for base_dir in c.inn:  # O(d)
             if base_dir is None and not s0.startswith("/"):  # O(1)
                 continue  # O(1)
-            sa = _clean(s0 if s0.startswith("/") else base_dir + "/" + s0)  # O(p)
-            for f in {sa.lower(), _real(sa).lower()}:  # O(p) syscalls
+            for f in {x.lower() for sa in _places(s0, base_dir) for x in (sa, _real(sa))}:  # O(p) syscalls
                 if any(k == f or k.startswith(f.rstrip("/") + "/") or f.startswith(k.rstrip("/") + "/") for k in ctx.aliases):  # O(a)
                     hit = True  # O(1)
     if not hit:  # O(1)
@@ -2144,25 +2243,25 @@ def _link_copy(w, wd, c, st, base):  # O(w * d * MAX_TREE) | may this cp/rsync c
         for d in c.inn:  # O(d)
             if d is None:  # O(1)
                 return True  # O(1)
-            sa = _clean(_winpath(s) if s.startswith("/") else d + "/" + s)  # O(p)
-            keys = {sa.lower(), _clean(os.path.realpath(sa)).lower()}  # O(p)
-            if any(k in wrote or any(x.startswith(k.rstrip("/") + "/") for x in wrote) for k in keys) or _copied(sa, st):  # a source this call wrote earlier | O(s)
-                return True  # O(s)
-            if os.path.islink(sa):  # O(1)
-                return True  # O(1)
-            if os.path.isdir(sa):  # a symlink anywhere below, or too many entries to look through | O(MAX_TREE)
-                try:  # O(MAX_TREE)
-                    n, todo = 0, [sa]  # O(1)
-                    while todo:  # O(MAX_TREE)
-                        with os.scandir(todo.pop()) as it:  # O(1)
-                            for e in it:  # O(entries)
-                                n += 1  # O(1)
-                                if n > MAX_TREE or e.is_symlink():  # O(1)
-                                    return True  # O(1)
-                                if e.is_dir(follow_symlinks=False):  # O(1)
-                                    todo.append(e.path)  # O(1)
-                except OSError:  # any doubt counts  # O(1)
+            for sa in _places(s, d):  # O(1)
+                keys = {sa.lower(), _clean(os.path.realpath(sa)).lower()}  # O(p)
+                if any(k in wrote or any(x.startswith(k.rstrip("/") + "/") for x in wrote) for k in keys) or _copied(sa, st):  # a source this call wrote earlier | O(s)
+                    return True  # O(s)
+                if os.path.islink(sa):  # O(1)
                     return True  # O(1)
+                if os.path.isdir(sa):  # a symlink anywhere below, or too many entries to look through | O(MAX_TREE)
+                    try:  # O(MAX_TREE)
+                        n, todo = 0, [sa]  # O(1)
+                        while todo:  # O(MAX_TREE)
+                            with os.scandir(todo.pop()) as it:  # O(1)
+                                for e in it:  # O(entries)
+                                    n += 1  # O(1)
+                                    if n > MAX_TREE or e.is_symlink():  # O(1)
+                                        return True  # O(1)
+                                    if e.is_dir(follow_symlinks=False):  # O(1)
+                                        todo.append(e.path)  # O(1)
+                    except OSError:  # any doubt counts  # O(1)
+                        return True  # O(1)
     return False  # O(1)
 
 
@@ -3007,8 +3106,8 @@ def judge(command, cwd, project, mode, sds=(), transcript=None):  # O(s * n * d)
                     rv.why = "a path another command of this call writes too"  # O(1)
                     return rv  # O(1)
         return v  # O(1)
-    except _Unknown as e:  # a NUL in a path, or the step or time budget spent: blocks when the guard enforces | O(1)
-        return _unknown(ctx, "a path with a NUL" if e.args == ("path",) else "step or time budget")  # O(1)
+    except _Unknown as e:  # a NUL in a path, a `..` after an unreadable folder, or the step or time budget spent: blocks when the guard enforces | O(1)
+        return _unknown(ctx, {"path": "a path with a NUL", "unread": "a `..` after a folder the guard cannot read"}.get(e.args[0], "step or time budget"))  # O(1)
 
 
 MESSAGES = {  # O(1)
