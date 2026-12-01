@@ -68,7 +68,7 @@ def test_took_brief_examples(world, monkeypatch):
 def test_fresh_one_turn_resent_once_then_taken(world, monkeypatch, capsys):
     patch_worker(world, "W1", one_turn=True)
     prompts, answers = [], [False, True]
-    monkeypatch.setattr(io, "_prompt", lambda name, msg: prompts.append(name))
+    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: prompts.append(name))
     monkeypatch.setattr(io, "took_brief", lambda sd, wid, name, sent: answers.pop(0))
     assert io.send_brief(world.sd, "W1", str(brief(world)), "R1") == "R1"
     assert len(prompts) == 2
@@ -80,7 +80,7 @@ def test_fresh_one_turn_resent_once_then_taken(world, monkeypatch, capsys):
 
 def test_fresh_one_turn_never_taken_raises(world, monkeypatch, capsys):
     patch_worker(world, "W1", one_turn=True)
-    monkeypatch.setattr(io, "_prompt", lambda name, msg: None)
+    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: None)
     monkeypatch.setattr(io, "took_brief", lambda *a: False)
     with pytest.raises(world.fh.HerdrError) as ei:
         io.send_brief(world.sd, "W1", str(brief(world)), "R1")
@@ -91,7 +91,7 @@ def test_fresh_one_turn_never_taken_raises(world, monkeypatch, capsys):
 
 def test_primed_or_resent_worker_not_checked(world, monkeypatch):
     prompts = []
-    monkeypatch.setattr(io, "_prompt", lambda name, msg: prompts.append(name))
+    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: prompts.append(name))
 
     def boom(*a):
         raise AssertionError("took_brief called")

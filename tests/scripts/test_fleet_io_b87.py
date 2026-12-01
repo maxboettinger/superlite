@@ -49,7 +49,7 @@ def test_send_slow_reply_that_landed_not_resent(world):
 
 
 def test_send_brief_slow_twice_propagates(world):
-    records = script(world, SLOW, SLOW, state=None)
+    records = script(world, SLOW, SLOW, state="idle")
     with pytest.raises(world.fh.HerdrError):
         io.send(world.sd, world.plan, "W1", ["T3"], "/sl/sl", "/sl")
     assert len(records) == 2 and worker(world)["state"] == "ready"
