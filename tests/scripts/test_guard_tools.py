@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -707,3 +708,26 @@ def test_rename_sources_1276(code, want):
 ])
 def test_tempfile_rename_source_is_left_out_1276(code):
     assert "?" not in targets(["python3", "-c", code])
+
+
+@pytest.mark.parametrize("code", [
+    "def f(p): os.rename(p, 'o')\nfd, p = tempfile.mkstemp()\nf(sys.argv[1])",
+    "fd, p = tempfile.mkstemp(); g = lambda p: os.rename(p, 'o'); g(sys.argv[1])",
+    "fd, p = tempfile.mkstemp(); [p] = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); (p, q) = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); p, *q = sys.argv[1:]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); p: str = sys.argv[1]; os.rename(p, 'o')",
+    "fd, p = tempfile.mkstemp(); from cfg import p; os.rename(p, 'o')",
+    "p = tempfile.mktemp() and sys.argv[1]; os.rename(p, 'o')",
+    "p = tempfile.mkstemp()[1] or sys.argv[1]; os.rename(p, 'o')",
+    "f = tempfile.NamedTemporaryFile(); f.name = sys.argv[1]; os.rename(f.name, 'o')",
+])
+def test_a_rebound_tempfile_name_is_not_exempt_1276(code):
+    assert set(targets(["python3", "-c", "import os, sys, tempfile\n" + code])) == {"?", "o"}
+
+
+def test_many_renames_are_judged_in_linear_time_1276():
+    code = "from pathlib import Path\n" + "".join(f"q{i} = Path(input())\nq{i}.rename('o')\nos.rename(v{i}, 'o')\n" for i in range(1500))
+    start = time.monotonic()
+    assert set(targets(["python3", "-c", code])) == {"?", "o"}
+    assert time.monotonic() - start < 8
