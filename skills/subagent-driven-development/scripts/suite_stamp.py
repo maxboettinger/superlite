@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""suite_stamp: reads the green-test stamp a `maxapp test` run leaves in the git common dir (`maxapp/test/<tree id>.<platform>`, lines tree=, platform=, commit=, tests=; counts only when tree= and platform= match and tests is an integer above 0; for maxapp test --ios a stamp holding only= (a run narrowed to named suites) counts as none; superlite reads it and never writes it), finds the commit whose tree a stamp covers (green_base: HEAD first, else the first stamped first-parent ancestor when every path changed since is not code), tells for the ship sync whether the tree changed in code or only in not-code paths (sync_change), and matches paths against the not_code globs; plain maxapp test follows the .maxapp test_full at the git top: an iOS part there needs the iOS stamp too (whole for iOS, only= holding the same suites for iOS=<list>), and a malformed test_full counts as none (#627, #639, #718, #720)."""
+"""suite_stamp: reads the green-test stamp a `maxapp test` run leaves in the git common dir (`maxapp/test/<tree id>.<platform>`, lines tree=, platform=, commit=, tests=; counts only when tree= and platform= match and tests is an integer above 0; for maxapp test --ios a stamp holding only= (a run narrowed to named suites) counts as none; superlite reads it and never writes it), finds the commit whose tree a stamp covers (green_base: HEAD first, else the first stamped first-parent ancestor when every path changed since is not code), tells for the ship sync whether the tree changed in code or only in not-code paths (sync_change), and matches paths against the not_code globs; plain maxapp test follows the .maxapp test_full at the git top: an iOS part there needs the iOS stamp too (whole for iOS, only= holding the same suites for iOS=<list>), and a malformed test_full counts as none; maxapp_test tells any `maxapp test` command, whatever options follow (#1281) (#627, #639, #718, #720)."""
 # Complexity notation: n = changed paths, d = ancestor depth, g = globs
 import re  # O(1)
 import shlex  # O(1)
@@ -19,6 +19,14 @@ def maxapp_platforms(command: str) -> "list[str] | None":
     if words[2:] == ["--ios"]:  # O(1)
         return ["macOS", "iOS"]  # O(1)
     return None  # O(1)
+
+
+def maxapp_test(command: str) -> bool:
+    try:  # O(1)
+        words = shlex.split(command)  # O(len)
+    except ValueError:  # O(1)
+        return False  # O(1)
+    return len(words) >= 2 and Path(words[0]).name == "maxapp" and words[1] == "test"  # O(1)
 
 
 def _glob_re(g: str) -> "re.Pattern":
