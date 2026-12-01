@@ -26,7 +26,10 @@ def env(tmp_path, monkeypatch):
 
     def spawn(sd, wt, **kw):
         calls["spawn"].append((sd, wt, kw))
-        return {"id": "W2", "lead_sd": str(b / ".superlite")}
+        d = json.loads((a / ".superlite" / "fleet.json").read_text())
+        d["workers"]["W2"] = {"state": "ready", "role": "lead", "pane_id": "w9:p2"}
+        (a / ".superlite" / "fleet.json").write_text(json.dumps(d))
+        return {"id": "W2", "pane_id": "w9:p2", "lead_sd": str(b / ".superlite")}
 
     monkeypatch.setattr(fl, "spawn_lead", spawn)
     monkeypatch.setattr(fleet_io, "send_brief", lambda *a: calls["send"].append(a))

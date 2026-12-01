@@ -190,3 +190,71 @@ def test_sealed_worker_without_a_plugin_manifest_loads_the_installed_plugin(worl
     fleet.spawn(world.sd, world.plan, "sonnet", world.proj, env={"HOME": "/u", "GH_CONFIG_DIR": str(gh)})
     argv = next(c[2] for c in world.fh.calls if c[0] == "start_agent")
     assert "--settings" in argv and "--plugin-dir" not in argv
+
+
+# (#1341)
+@pytest.fixture
+def clean_inflight():
+    fleet._INFLIGHT.clear()
+    yield
+    fleet._INFLIGHT.clear()
+
+
+def test_lead_start_whose_record_vanishes_leaves_its_pane_in_flight(world, tmp_path, monkeypatch, capsys, clean_inflight):
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    fleet.main(["on"])
+    wt = tmp_path / "wt"; wt.mkdir()
+    def read_screen(name, lines=40, source="visible"):
+        with fleet.fs.locked(world.sd):
+            d = fleet.fs.load(world.sd); d["workers"].pop("W1", None); fleet.fs.save(world.sd, d)
+        return "READY\n"
+    monkeypatch.setattr(world.fh, "read_screen", read_screen)
+    with pytest.raises(fleet.fs.Gone):
+        fl.spawn_lead(world.sd, wt, "opus", env={"HOME": "/u"})
+    assert fleet._INFLIGHT == {"sd": world.sd, "wid": "W1", "pane": "w6:p1"}
+    capsys.readouterr()
+    assert fleet._stopped_line(None, 0, "fleet spawn: x") == 3
+    assert capsys.readouterr().out.endswith("; W1 pane closed\n")
+    assert ("close_pane", "w6:p1") in world.fh.calls
+
+
+def test_lead_start_clears_inflight(world, tmp_path, monkeypatch, clean_inflight):
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    fleet.main(["on"])
+    wt = tmp_path / "wt"; wt.mkdir()
+    fl.spawn_lead(world.sd, wt, "opus", env={"HOME": "/u"})
+    assert fleet._INFLIGHT == {}
+
+
+def test_failed_lead_start_clears_inflight(world, tmp_path, monkeypatch, clean_inflight):
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    fleet.main(["on"])
+    wt = tmp_path / "wt"; wt.mkdir()
+    world.fh.start_error = "boom"
+    with pytest.raises(SystemExit) as e:
+        fl.spawn_lead(world.sd, wt, "opus", env={"HOME": "/u"})
+    assert e.value.code == 3 and fleet._INFLIGHT == {}
+
+
+def test_plan_lead_brief_send_with_vanished_record_raises_gone(tmp_path, monkeypatch, clean_inflight):
+    import fleet_io, machine_load, trees
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        (d / ".git").mkdir(parents=True)
+    (a / ".superlite").mkdir()
+    sd = a / ".superlite"
+    (sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {}}))
+    plan = b / "docs" / "plans" / "p.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("%% taskgraph\n# p\n")
+    stops = []
+    monkeypatch.setattr(fl, "spawn_lead", lambda *a, **k: {"id": "W2", "pane_id": "w6:p9", "lead_sd": str(b / ".superlite")})
+    def send(*a, **k): raise KeyError("W2")
+    monkeypatch.setattr(fleet_io, "send_brief", send)
+    monkeypatch.setattr(fleet, "stop", lambda *a, **k: stops.append(a))
+    monkeypatch.setattr(machine_load, "gate", lambda *a, **k: None)
+    monkeypatch.setattr(trees, "disk_gate", lambda p: ("ok", "disk: fine"))
+    with pytest.raises(fleet.fs.Gone):
+        fl.start_plan_lead(sd, str(plan))
+    assert fleet._INFLIGHT == {"sd": sd, "wid": "W2", "pane": "w6:p9"}
+    assert stops == []
