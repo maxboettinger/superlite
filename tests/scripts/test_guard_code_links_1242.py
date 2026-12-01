@@ -62,11 +62,15 @@ def test_issue_code_link_then_write_blocks(P, T):
 
 @pytest.mark.parametrize("cmd", [
     "python3 -c \"import os; os.symlink(input(), '{T}/l')\"",
-    "python3 -c \"from os import symlink as s; s('{P}/src', '{T}/l')\"",
 ])
 def test_unreadable_code_link_is_unknown(P, T, cmd):
     v = run(cmd.format(P=P, T=T), P)
     assert v is not None and v.rel == "?", v
+
+
+def test_aliased_code_link_into_project_is_refused_at_its_source(P, T):
+    v = run(f"python3 -c \"from os import symlink as s; s('{P}/src', '{T}/l')\"", P)
+    assert v is not None and v.rel.startswith("src"), v
 
 
 @pytest.mark.parametrize("cmd", [

@@ -42,7 +42,7 @@ def test_code_link_is_reported(words, want):
     (["python3", "-c", "import os; os.symlink('src', 'l')"], [("src", "l", True)]),
     (["python3", "-c", "import subprocess; subprocess.run(['ln', '-s', 'src', 'l'], cwd='/t')"], [("src", "/t/l", True)]),
     (["python3", "-c", "import subprocess; subprocess.run(['ln', 'a.py', 'h'], cwd='/t')"], [("/t/a.py", "/t/h", False)]),
-    (["python3", "-c", "from os import symlink as s; s('/p/src', '/t/l')"], [("?", "?", True)]),
+    (["python3", "-c", "from os import symlink as s; s('/p/src', '/t/l')"], [("/p/src", "/t/l", True), ("?", "?", True)]),
     (["python3", "-c", "import os; os.symlink('/p/a', '/t/a'); os.symlink('/p/b', '/t/b')"],
      [("/p/a", "/t/a", True), ("/p/b", "/t/b", True)]),
 ])
@@ -102,7 +102,7 @@ def test_a_readable_link_does_not_hide_an_unreadable_one(hidden):
 
 def test_an_exempt_link_does_not_hide_an_unreadable_one():
     got = py("import os, shutil\nshutil.copytree('a', 'b', symlinks=True)\nf = os.link\nf('x', 'y')")
-    assert got == [UNKNOWN]
+    assert got == [("x", "y", False), UNKNOWN]
 
 
 L = ".superlite/scratch/l"
@@ -195,8 +195,8 @@ def test_link_attribute_read_is_no_link(code):
     "from os import symlink as s; s('/p/src', '/t/l')",
     "import os; l = os.symlink; l('/p/src', '/t/l')",
 ])
-def test_aliased_link_function_stays_unknown(code):
-    assert made(["python3", "-c", code]) == [("?", "?", True)]
+def test_aliased_link_function_is_read_and_its_binding_stays_unknown(code):
+    assert made(["python3", "-c", code]) == [("/p/src", "/t/l", True), ("?", "?", True)]
 
 
 # ---- F-T2-1: a multi-line parenthesised import list
