@@ -1,0 +1,8 @@
+- start 57c0600f73fca5e0c5ab6883587204ce87e4b751
+- unblocked: dispatched T1 at 01:04:17; waiting on fixes: none
+- tests fast passed=2 failed=5 skipped=0 seconds=0.6
+- tests fast passed=59 failed=0 skipped=0 seconds=1.2
+- commit T1 2be6e1e0c2 note lines read as text
+- tests fast passed=157 failed=0 skipped=0 seconds=3.7
+- commit T1 0d326a656b note lines read as text
+- tests full passed=15808 failed=0 skipped=12 seconds=354.6

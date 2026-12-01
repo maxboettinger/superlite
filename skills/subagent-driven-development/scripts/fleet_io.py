@@ -1213,7 +1213,7 @@ def local_path(tok, project):  # TOK as fleet.outside_paths resolves it: expandu
 
 
 def brief_outside(text, project, sd, role=""):  # outside paths TEXT names that exist on this machine, quoted text read as text; research may name the lead brief's research-line paths (#1089) | O(len + t)
-    out = [t for t in _fleet().outside_paths(findings.unquoted(text), project, sd) if os.path.exists(local_path(t, project))]  # O(len + t)
+    out = [t for t in _fleet().outside_paths(findings.unquoted(text, sd), project, sd) if os.path.exists(local_path(t, project))]  # O(len + t)
     if role == "research" and out:  # O(1)
         import backlog_brief as bb  # noqa: E402 | lazy | O(1)
         reads = [Path(x).resolve() for x in getattr(bb, "research_reads", lambda _sd: [])(Path(sd))]  # research_reads is T2's; absent means no reads | O(r)
