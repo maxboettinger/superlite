@@ -1,0 +1,49 @@
+- start 11fdecf7d48692cd91b0ef9ddf4dbd7f139d5b92
+- unblocked: dispatched T1 T2 T3 at 14:50:48; waiting on fixes: none
+- tests fast passed=3 failed=21 skipped=0 seconds=1.3
+- tests fast passed=1 failed=6 skipped=0 seconds=1.4
+- tests fast passed=128 failed=0 skipped=0 seconds=1.3
+- tests fast passed=23 failed=1 skipped=0 seconds=0.3
+- tests fast passed=128 failed=0 skipped=0 seconds=2.3
+- tests fast passed=6 failed=25 skipped=0 seconds=0.7
+- tests fast passed=189 failed=5 skipped=1 seconds=16.3
+- tests fast passed=63 failed=1 skipped=0 seconds=2.2
+- tests fast passed=279 failed=0 skipped=0 seconds=15.0
+- tests fast passed=771 failed=5 skipped=1 seconds=38.2
+- tests fast passed=44 failed=0 skipped=0 seconds=1.2
+- Ruling: T1 also commits tests/scripts/test_fleet_brief_taken_909.py - T1 may update the pinned _prompt fakes (judge=None) and B87's unreadable-state case (state idle): unknown delivery no longer resends (#1293)
+- Ruling: T1 also commits tests/scripts/test_plan_folder_668.py - T1 may update the pinned _prompt fakes (judge=None) and B87's unreadable-state case (state idle): unknown delivery no longer resends (#1293)
+- Ruling: T1 also commits tests/scripts/test_fleet_io_b87.py - T1 may update the pinned _prompt fakes (judge=None) and B87's unreadable-state case (state idle): unknown delivery no longer resends (#1293)
+- commit T2 0732102efd none words
+- commit T3 db2af553c6 parked lines and gone skip
+- tests fast passed=68 failed=0 skipped=0 seconds=3.0
+- tests fast passed=63 failed=1 skipped=0 seconds=4.0
+- commit T1 93ab0655b9 send guard and delivery
+- tests fast passed=8 failed=1 skipped=0 seconds=0.9
+- tests fast passed=20 failed=0 skipped=0 seconds=0.6
+- tests fast passed=3 failed=7 skipped=0 seconds=0.6
+- tests fast passed=9 failed=0 skipped=0 seconds=0.8
+- tests fast passed=203 failed=1 skipped=1 seconds=2.5
+- Ruling: T3 also commits tests/scripts/test_backlog_gone_996.py - final-review fix outside every Owns
+- commit T3 e826a94d2e parked lines and gone skip
+- tests fast passed=42 failed=1 skipped=0 seconds=4.4
+- Ruling: T4 also commits tests/scripts/test_fleet_wait_runs_1251.py - T4 updates two tests that pass a bare --timeout in the refused 1000-59999 range to the ms form (#1314, Max's decision)
+- Ruling: T4 also commits tests/scripts/test_fleet_io_notify.py - T4 updates two tests that pass a bare --timeout in the refused 1000-59999 range to the ms form (#1314, Max's decision)
+- tests fast passed=47 failed=0 skipped=0 seconds=0.6
+- commit T4 eba1d4ccdb timeout red gap wait skip
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=149 failed=0 skipped=1 seconds=2.4
+- commit T5 3beb47c455 fleet docs
+- tests fast passed=0 failed=1 skipped=0 seconds=0.3
+- tests fast passed=601 failed=1 skipped=0 seconds=7.3
+- tests fast passed=602 failed=0 skipped=0 seconds=7.6
+- commit T5 9b6058bfa7 fleet docs
+- tests full passed=16409 failed=0 skipped=12 seconds=338.6
+- tests fast passed=4 failed=1 skipped=0 seconds=0.4
+- tests fast passed=5 failed=0 skipped=0 seconds=0.5
+- commit T3 daa3cff976 parked lines and gone skip
+Ruling: F-T1-1: delivery counts a stop record newer than sent as queued only on a worker not busy before; on a busy one it is unknown - an earlier turn's stop would otherwise make a resend look delivered and fleet wait take the old reply - cost if wrong: a busy worker's timed-out text send that did land stays pending until its stop record
+- tests fast passed=31 failed=1 skipped=0 seconds=1.1
+- tests fast passed=32 failed=0 skipped=0 seconds=0.9
+- commit T1 855c3c1f4f send guard and delivery
