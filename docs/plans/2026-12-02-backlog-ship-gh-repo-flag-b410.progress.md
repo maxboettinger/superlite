@@ -1,0 +1,13 @@
+- start 776d8bbd645ca452b2c83c1f1c35ace462d451b1
+- unblocked: dispatched T1 at 00:50:34; waiting on fixes: none
+- tests fast passed=7 failed=2 skipped=0 seconds=1.3
+- tests fast passed=40 failed=0 skipped=0 seconds=1.0
+- commit T1 2e8ca6a4cd merge commit read names the repo
+- tests fast passed=40 failed=0 skipped=0 seconds=0.9
+- tests full passed=16739 failed=2 skipped=12 seconds=353.8
+- tests fast passed=19 failed=0 skipped=0 seconds=1.4
+- Ruling: T1 also commits tests/scripts/test_release_tag.py - final-review fix outside every Owns
+- commit T1 5750fe8a06 merge commit read names the repo
+- Ruling: T1 also commits tests/scripts/test_release_tag.py - suite-red fix: test_release_tag.py pinned the pre-#1342 argv without -R; no started batch holds it
+- Ruling: B410 also edits tests/scripts/test_release_tag.py (no started batch holds it): its two merge-tag tests pinned the pre-#1342 merge-commit argv without -R - the full suite went red on them - cost if wrong: none, test-only
+- tests full passed=16741 failed=0 skipped=12 seconds=379.8
