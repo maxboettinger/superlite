@@ -11,7 +11,8 @@
 `packet` reads probe failures from `.superlite/probes/probe-results.json` and the test
 summary from `.superlite/test-summary.json` (written by run_tests.py) by default. A
 `contract --seam` run logs to `.superlite/incidents.jsonl` by default: each mismatch is an
-`exception` incident, a pass is a `verified` entry.
+`exception` incident, a pass is a `verified` entry. A seam run retries a failed or hung
+part 3 run once, alone, under the seam lock before it logs (#1420).
 
 `plan_tools.py` dispatches `adapter|packet|contract` to `main(argv)` here; the module
 also runs standalone. Stdlib only. Incidents are read straight from the JSONL format
@@ -43,6 +44,7 @@ from __future__ import annotations  # O(1)
 
 import argparse  # O(1)
 import ast  # O(1)
+import contextlib  # O(1)
 import http.client  # O(1)
 import io  # O(1)
 import json  # O(1)
@@ -54,7 +56,7 @@ import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
 import types  # O(1)
-from collections.abc import Sequence, Set as AbstractSet  # O(1)
+from collections.abc import Generator, Sequence, Set as AbstractSet  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from pathlib import Path  # O(1)
 
@@ -62,11 +64,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402 | O(1)
 import autocommit  # noqa: E402 | O(1)
 import pyroots  # noqa: E402 | O(1)
+import state  # noqa: E402 | O(1)
 
 IMPORT_ROOTS: list[str] = []  # set once per command by main | O(1)
 
 CATEGORIES = ("deep", "numeric", "encoding", "protocol", "file", "state")  # O(1)
 CHARS_PER_TOKEN = 1.9  # 20k tokens ~ 38k chars (plan section 5) | O(1)
+SEAM_LOCK = "seam-rerun.lock"  # machine-wide: part 3 runs share it, a retry holds it alone (#1420) | O(1)
 RESOLVED = {"fixed", "resolved", "closed", "wontfix", "accepted"}  # O(1)
 PASS_STATUSES = {"pass", "passed", "ok"}  # O(1)
 SKIP_DIRS = {".git", ".superlite", ".venv", "venv", "node_modules", "__pycache__", "tests",  # O(1)
@@ -1846,7 +1850,40 @@ def _part3_location(root: Path, files: list[str], out: str) -> tuple[str, int]: 
                 (files[0], 1))  # O(1)
 
 
-def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[list[Mismatch], list[str]]:  # O(X) + 1 test subprocess total
+def seam_lock_path() -> Path:  # O(1)
+    return state.home() / "locks" / SEAM_LOCK  # O(1)
+
+
+@contextlib.contextmanager
+def seam_lock(exclusive: bool, wait: float) -> Generator[bool]:  # O(wait / 0.1) lock attempts
+    """Hold the seam lock, shared or alone; yields False when it stayed busy for `wait` seconds or cannot be used."""
+    fh = None  # O(1)
+    held = False  # O(1)
+    try:  # O(1)
+        try:  # O(1)
+            import fcntl  # noqa: PLC0415 | O(1) POSIX only: elsewhere the run goes on without the lock
+            path = seam_lock_path()  # O(1)
+            path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+            fh = open(path, "a", encoding="utf-8")  # noqa: SIM115 | O(1)
+            flags = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB  # O(1)
+            deadline = time.monotonic() + wait  # O(1)
+            while not held:  # O(wait / 0.1) iterations
+                try:  # O(1)
+                    fcntl.flock(fh, flags)  # O(1)
+                    held = True  # O(1)
+                except BlockingIOError:  # O(1)
+                    if time.monotonic() >= deadline:  # O(1)
+                        break  # O(1)
+                    time.sleep(0.1)  # O(1)
+        except (ImportError, OSError):  # O(1)
+            held = False  # O(1)
+        yield held  # O(1)
+    finally:  # O(1)
+        if fh is not None:  # O(1)
+            fh.close()  # O(1) closing releases the lock
+
+
+def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[list[Mismatch], list[str]]:  # O(X) + at most 2 test subprocesses total
     files = [o for o in consumer.owns() if o.endswith(".py") and TEST_PATH_RE.search(o) and (root / o).is_file()]  # O(1)
     if not files:  # O(1)
         return [], [f"part3 skipped: {consumer.id} owns no existing Python test files"]  # O(1)
@@ -1861,48 +1898,71 @@ def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[li
             return [], [f"part3 skipped: {e}"]  # O(1)
         cmd = [*base, "-q", "-x", "--no-header", "-p", "no:cacheprovider", *files]  # O(1)
     import run_tests  # noqa: PLC0415 | O(1)
-    try:  # O(1)
-        with tempfile.TemporaryDirectory() as tmp:  # O(report files)
-            env = project_env(root, SUPERLITE_REAL="1")  # O(env)
-            if own:  # as run_tests does: a literal {junit} would write a file of that name into the project | O(1)
-                junit = str(Path(tmp) / "junit.xml")  # O(1)
-                spec = run_tests.project_spec(root)  # O(m + f)
-                env = {k: v for k, v in project_env(root).items() if not k.startswith(run_tests.FLEET_PREFIX)}  # O(env)
-                env.update({k: str(v).replace("{junit}", junit) for k, v in (spec.get("env") or {}).items()})  # O(env)
-                env["SUPERLITE_REAL"] = "1"  # last: the seam swap is never turned off by config | O(1)
-                cmd = own.replace("{junit}", junit)  # O(m)
-                setup = (spec.get("setup") or "").strip()  # O(1)
-                marker = run_tests.setup_marker(None if root.resolve() == Path.cwd().resolve() else root)  # O(1)
-                if setup and not marker.exists():  # once per run directory | O(1)
-                    try:  # captured to files as run_tests does: a server the setup leaves running holds no pipe | O(1)
-                        done = run_tests.run_captured(setup.replace("{junit}", junit), limit=timeout, shell=True, cwd=root, env=env)  # O(X) + setup process
-                    except run_tests.LimitHit:  # O(1)
-                        return [], [f"part3 skipped: {consumer.id} test-cmd.json setup hung (> {timeout:.0f}s)"]  # O(1)
-                    if done.returncode != 0:  # O(1)
-                        sout = (done.stdout or "") + (done.stderr or "")  # O(X)
-                        slast = next((ln.strip() for ln in reversed(sout.splitlines()) if ln.strip()), "no output")  # O(X)
-                        return [], [f"part3 skipped: {consumer.id} test-cmd.json setup failed (exit {done.returncode}): {slast}"]  # O(1)
-                    marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-                    marker.write_text("ok\n", encoding="utf-8")  # O(1)
-            if own:  # captured to files as run_tests --task does: a server the cmd= leaves running holds no pipe | O(1)
-                proc = run_tests.run_captured(cmd, limit=timeout, shell=True, cwd=root, env=env)  # O(X) + test process spawn + tree kill on timeout
-            else:  # O(1)
-                proc = pyrun.run_tree(cmd, shell=False, cwd=root, env=env,  # O(X) + test process spawn + tree kill on timeout
-                                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)  # O(1)
-    except (subprocess.TimeoutExpired, run_tests.LimitHit):  # O(1)
+    with tempfile.TemporaryDirectory() as tmp:  # O(report files)
+        env = project_env(root, SUPERLITE_REAL="1")  # O(env)
+        if own:  # as run_tests does: a literal {junit} would write a file of that name into the project | O(1)
+            junit = str(Path(tmp) / "junit.xml")  # O(1)
+            spec = run_tests.project_spec(root)  # O(m + f)
+            env = {k: v for k, v in project_env(root).items() if not k.startswith(run_tests.FLEET_PREFIX)}  # O(env)
+            env.update({k: str(v).replace("{junit}", junit) for k, v in (spec.get("env") or {}).items()})  # O(env)
+            env["SUPERLITE_REAL"] = "1"  # last: the seam swap is never turned off by config | O(1)
+            cmd = own.replace("{junit}", junit)  # O(m)
+            setup = (spec.get("setup") or "").strip()  # O(1)
+            marker = run_tests.setup_marker(None if root.resolve() == Path.cwd().resolve() else root)  # O(1)
+            if setup and not marker.exists():  # once per run directory | O(1)
+                try:  # captured to files as run_tests does: a server the setup leaves running holds no pipe | O(1)
+                    done = run_tests.run_captured(setup.replace("{junit}", junit), limit=timeout, shell=True, cwd=root, env=env)  # O(X) + setup process
+                except run_tests.LimitHit:  # O(1)
+                    return [], [f"part3 skipped: {consumer.id} test-cmd.json setup hung (> {timeout:.0f}s)"]  # O(1)
+                if done.returncode != 0:  # O(1)
+                    sout = (done.stdout or "") + (done.stderr or "")  # O(X)
+                    slast = next((ln.strip() for ln in reversed(sout.splitlines()) if ln.strip()), "no output")  # O(X)
+                    return [], [f"part3 skipped: {consumer.id} test-cmd.json setup failed (exit {done.returncode}): {slast}"]  # O(1)
+                marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+                marker.write_text("ok\n", encoding="utf-8")  # O(1)
+
+        def attempt() -> tuple[subprocess.CompletedProcess[str] | None, str]:  # O(X) + 1 test subprocess; None = hung
+            try:  # O(1)
+                if own:  # captured to files as run_tests --task does: a server the cmd= leaves running holds no pipe | O(1)
+                    proc = run_tests.run_captured(cmd, limit=timeout, shell=True, cwd=root, env=env)  # O(X) + test process spawn + tree kill on timeout
+                else:  # O(1)
+                    proc = pyrun.run_tree(cmd, shell=False, cwd=root, env=env,  # O(X) + test process spawn + tree kill on timeout
+                                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)  # O(1)
+            except (subprocess.TimeoutExpired, run_tests.LimitHit):  # O(1)
+                return None, ""  # O(1)
+            out = proc.stdout + proc.stderr  # O(X)
+            last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "tests failed" if own else "pytest failed")  # O(X)
+            return proc, last.strip()  # O(1)
+
+        notes: list[str] = []  # O(1)
+
+        def locked(exclusive: bool) -> tuple[subprocess.CompletedProcess[str] | None, str]:  # O(attempt) + the lock wait
+            with seam_lock(exclusive, timeout) as held:  # O(wait)
+                if not held:  # O(1)
+                    notes.append(f"part3: seam rerun lock busy for {timeout:.0f}s; {consumer.id} tests ran without it (#1420)")  # O(1)
+                return attempt()  # O(attempt)
+
+        proc, last = locked(False)  # O(attempt)
+        if proc is None or proc.returncode not in (0, 5):  # failed or hung: once more, alone (#1420) | O(1)
+            first = (f"hung on the first run (> {timeout:.0f}s)" if proc is None  # O(1)
+                     else f"failed on the first run ({last})")  # O(m)
+            proc, last = locked(True)  # O(attempt)
+            if proc is not None and proc.returncode == 0:  # O(1)
+                notes.append(f"part3: {consumer.id} tests {first}; passed when rerun alone (#1420)")  # O(1)
+            elif proc is None or proc.returncode != 5:  # O(1)
+                notes.append(f"part3: {consumer.id} tests failed twice, the second run alone (#1420)")  # O(1)
+    if proc is None:  # O(1)
         return [Mismatch(3, files[0], 1, f"{consumer.id} tests hung (> {timeout:.0f}s) with SUPERLITE_REAL=1",  # O(1)
-                         consumer.id)], []  # O(1)
+                         consumer.id)], notes  # O(1)
     if proc.returncode == 0:  # O(1)
-        return [], []  # O(1)
+        return [], notes  # O(1)
     if proc.returncode == 5:  # O(1)
         what = (f"{consumer.id} cmd= collected no tests (exit 5)" if own  # O(1)
                 else f"pytest collected no tests in {', '.join(files)}")  # O(files)
-        return [], [f"part3 skipped: {what}"]  # O(1)
-    out = proc.stdout + proc.stderr  # O(X)
-    last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "tests failed" if own else "pytest failed")  # O(X)
-    file, line = _part3_location(root, files, out)  # O(X*files)
+        return [], [*notes, f"part3 skipped: {what}"]  # O(files)
+    file, line = _part3_location(root, files, proc.stdout + proc.stderr)  # O(X*files)
     return [Mismatch(3, file, line, f"{consumer.id} tests fail with the real producer "  # O(1)
-                                    f"(SUPERLITE_REAL=1): {last.strip()}", consumer.id)], []  # O(1)
+                                    f"(SUPERLITE_REAL=1): {last}", consumer.id)], notes  # O(1)
 
 
 # --------------------------------------------------------------------------- contract command
