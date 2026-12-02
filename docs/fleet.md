@@ -154,6 +154,7 @@ From the 2026-11-05 spike. Run in a scratch project with Herdr running.
 - Decisions: `NEEDS_DECISION` is a report status; every lead's brief line lists it, and `fleet wait` ends the lead's line with ` question=<worktree>/.superlite/question.json` when that file exists. It is no wave-OK status, so `fleet wait --wave` and `--any` return on it. Main asks the user and answers with `sl fleet send Wn --text "<answer>"`.
 - `fleet stop Wn` stops the lead's own workers first, then the lead; `fleet restore` resumes it like any lead.
 - A plan lead's generated brief ends its run with `sl orchestrator end --plan .superlite` as the last command before DONE, so the records reach the main checkout's `.superlite/runs/` before the worktree goes (#1418). `fleet stop` archives a finished run left open (a build report since the run's start) and only names the end command for an unfinished one.
+- A backlog batch lead's run is ended (`orchestrator end`) by the ship path: `merge` right before `maxapp ship`, `ship B done` and a drop before their cleanup; a RED merge that archived tells the lead to reopen with `sl orchestrator set ai --plan .superlite` (#1452).
 
 ## Batch leads (backlog mode)
 

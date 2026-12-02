@@ -260,7 +260,9 @@ CONFLICT_RULE = ("Merge conflicts: before you report a conflict risk with the de
                  "clean merge, so there is no risk to report; exit 1 lists the conflicting files: name them.")  # O(1)
 CI_RULE = ("PR checks: a check `merge` reports red (exit 6 RED, lock held) is fixed in this batch with fixers, also a failing test your "
            "files do not seem to touch (reproduce it with `{sl} run_tests` first), then run merge again; never ask main to rerun a red "
-           "check. When its fix needs a file another started batch holds or a new decision, park the batch "
+           "check. `merge` ends this run (`{sl} orchestrator end`) right before `maxapp ship`, so its records reach the main checkout's "
+           ".superlite/runs/ before the worktree goes (#1452); run no `orchestrator end` yourself; after a merge that did not ship, "
+           "reopen the run with `{sl} orchestrator set ai --plan .superlite` before you dispatch fixers. When its fix needs a file another started batch holds or a new decision, park the batch "
            "(`{sl} backlog ship {bid} release --park \"<check>: <cause>\"`) and end with Status: BLOCKED and that reason. A rerun is only "
            "for a check infrastructure cancelled or crashed (a cancelled run, a lost runner, a timeout or startup failure before its "
            "tests ran): check the runner queue yourself (`gh run list --status queued`), rerun it (`gh run rerun <run id> --failed`), "
