@@ -342,6 +342,47 @@ test_cmd_file() {
   [ -f "${g%/.git/worktrees/*}/.superlite/test-cmd.json" ] && REPLY="${g%/.git/worktrees/*}/.superlite/test-cmd.json"
   return 0
 }
+# tok_words RAW: into REPLY the words that name the configured test inside a wrapper's rest (raw JSON text, quotes dropped): the
+# last piece (split on `&&` and `;`) that holds a word; after flags, digits, NAME=value and a shell with a flag, its first word
+# (alone when it holds `/`) and the plain words after it, up to a flag, `|`, a redirect or a word with { $ * ? [ or a backslash.
+tok_words() {
+  local t pc piece="" w kept="" started=0 pre
+  local -a parts words
+  t="$1"
+  # a quote in the rest starts the wrapped command: what stands before it is the wrapper's own option and value (`--host mxn`)
+  # (only when every plain word before it directly follows a flag; otherwise the unquoted command stays)
+  case "$t" in *[\'\"]*)
+    pre="${t%%[\'\"]*}"; pre="${pre%\\}"
+    read -r -a words <<< "$pre"
+    kept="ok"; started=0
+    for w in "${words[@]}"; do
+      case "$w" in -*) started=1 ;; *) if [ "$started" = 1 ]; then started=0; else kept=""; break; fi ;; esac
+    done
+    [ -n "$kept" ] && t="${t#"$pre"}"
+    kept=""; started=0
+    ;;
+  esac
+  t="${t//\\\"/}"; t="${t//\"/}"; t="${t//\'/}"; t="${t//&&/;}"
+  IFS=';' read -r -a parts <<< "$t"
+  for pc in "${parts[@]}"; do
+    case "$pc" in *[![:space:]]*) piece="$pc" ;; esac
+  done
+  read -r -a words <<< "$piece"
+  for w in "${words[@]}"; do
+    if [ "$started" = 0 ]; then
+      case "$w" in -*) continue ;; esac
+      [[ $w =~ ^[0-9]+$ ]] && continue
+      [[ $w =~ ^[A-Za-z_][A-Za-z_0-9]*= ]] && continue
+      case "$w" in bash|sh|zsh) continue ;; esac
+      started=1; kept="$w"
+      case "$w" in */*) break ;; esac
+      continue
+    fi
+    case "$w" in -*|"|"*|*">"*|*"<"*|*"{"*|*'$'*|*'*'*|*'?'*|*'['*|*'\'*) break ;; esac
+    kept="$kept $w"
+  done
+  REPLY="$kept"
+}
 load_project_runner() {
   local w words key re f n p raw rest wrap known tok
   test_cmd_file; f="$REPLY"
@@ -358,19 +399,13 @@ load_project_runner() {
     done
     if [ "$n" -ge 2 ] || { [ "$n" = 1 ] && [[ $p == */* ]]; }; then
       # A wrapper (`maxapp remote`, `uv run`, ...: last word remote, exec or run) counts only for what it wraps: a known
-      # runner in the rest of the configured command, else the first plain word there (`./scripts/ci.sh`).
+      # runner in the rest of the configured command, else the words of its last piece up to the first flag (`bun run verify`, `./scripts/ci.sh`).
       raw="${BASH_REMATCH[1]}"; rest="${raw#"$p"}"; wrap=0; known=0; tok=""
       case "${p##* }" in remote|exec|run) wrap=1 ;; esac
       if [ "$wrap" = 1 ]; then
         if [[ " $rest " =~ $re_inner ]]; then known=1
         else
-          read -r -a words <<< "$rest"
-          for w in "${words[@]}"; do
-            w="${w#\\}"; w="${w#[\"\']}"; w="${w%[\"\']}"; w="${w%\\}"   # quotes, or JSON's \"
-            case "$w" in -*|"") continue ;; esac
-            [[ $w =~ ^[0-9]+$ ]] && continue
-            tok="$w"; break
-          done
+          tok_words "$rest"; tok="$REPLY"
           [ -n "$tok" ] || wrap=0
         fi
       fi
@@ -466,7 +501,15 @@ proj_hit() {
     rem="$3"
     case "$rem" in *"$p"*) rem="${rem#*"$p"}" ;; esac
     if [ "${pk[$i]}" = 1 ]; then [[ " $rem " =~ $re_inner ]] && return 0
-    else [[ " $rem " == *"${pi[$i]}"* ]] && return 0; fi
+    else
+      # the words need a boundary behind them: `verify:docs` is not `verify`
+      rem="${rem//\\\"/}"; rem="${rem//\"/}"; rem="${rem//\'/}"   # quotes, or JSON's \" (the configured words are unquoted too)
+      rem=" $rem "
+      while [[ $rem == *"${pi[$i]}"* ]]; do
+        rem="${rem#*"${pi[$i]}"}"
+        case "$rem" in [[:space:]]*|[[:cntrl:]]*|"'"*|'"'*|";"*|"&"*|"|"*|")"*|">"*|"<"*) return 0 ;; esac
+      done
+    fi
   done
   return 1
 }

@@ -3282,11 +3282,13 @@ def _flat(s, limit=120):  # O(len) | one line, no control characters
     return re.sub(r"[\x00-\x1f\x7f]", "", s)[:limit].strip()  # O(len)
 
 
-def _incident(sd, kind, tool, target, rule=None, cwd=None):  # O(1) | append one incident line; never raises
+def _incident(sd, kind, tool, target, rule=None, cwd=None, command=None):  # O(1) | append one incident line; never raises
     try:  # O(1)
         row = {"kind": kind, "agent": "coordinator", "tool": tool, "target": _flat(target, 400 if rule else 120)}  # O(len)
         if rule:  # a rule-block row names the rule and the directory | O(1)
             row.update(rule=rule, cwd=cwd)  # O(1)
+        if command:  # a named target also names the refused command (#1378) | O(len)
+            row["command"] = _flat(command, 400)  # O(len)
         with open(os.path.join(sd, "incidents.jsonl"), "a", encoding="utf-8") as f:  # O(1)
             f.write(json.dumps(row) + "\n")  # O(len)
     except (OSError, TypeError, ValueError):  # O(1)
@@ -3386,7 +3388,7 @@ def main(argv=None):  # O(s * n * d) | hook entry: 2 blocks, 0 passes and every 
         return 0  # O(1)
     named = v.rel not in ("?", ".")  # O(1)
     target = v.rel if named and not v.word else f"unresolved {_flat(v.word)} in: {cmd}" if v.word else cmd  # the word first: the incident cuts the rest | O(len)
-    _incident(sd, "rule-block", tool, target, rule=v.kind, cwd=cwd or project)  # O(len)
+    _incident(sd, "rule-block", tool, target, rule=v.kind, cwd=cwd or project, command=(v.cmd or cmd) if named and not v.word else None)  # O(len)
     for line in MESSAGES[v.kind]:  # O(1)
         _err(line.replace("{scratch}", _scratch_hint(project, sd)))  # the scratch folder line (#690) names its folder | O(len)
     if v.cmd:  # the one command of the chain that was refused | O(1)

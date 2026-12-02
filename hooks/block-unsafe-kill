@@ -5,6 +5,7 @@
 # Killing your own PIDs is allowed.
 # Fleet workers (SUPERLITE_FLEET_WORKER set, role not lead) also never run git checkout, restore or stash,
 # behind git's global options too (-C <dir> ...): rule worker-git (#889).
+# They also never run a ps or pgrep form that prints other processes' arguments: rule worker-ps (#1376).
 #
 # Only a command word is read (#666): the command string is split into simple commands the way the
 # shell does (quotes, escapes, comments, redirects, heredocs, substitutions) and each command word is
@@ -58,11 +59,13 @@ t=$SUBST
 cmd=${t%%\"*}
 [ -n "$cmd" ] || exit 0
 
-WORKERGIT=0
-[[ -n ${SUPERLITE_FLEET_WORKER-} && ${SUPERLITE_FLEET_ROLE-} != lead ]] && WORKERGIT=1
+WORKER=0
+[[ -n ${SUPERLITE_FLEET_WORKER-} && ${SUPERLITE_FLEET_ROLE-} != lead ]] && WORKER=1
 
-# Fast path: no kill word anywhere (a \u escape could hide one); a fleet worker's git word goes on too.
-if [[ $cmd != *kill* && $cmd != *stop-process* && $cmd != *spps* && $cmd != *\\u* ]] && { ((!WORKERGIT)) || [[ $cmd != *git* ]]; }; then
+# Fast path: no kill word anywhere (a \u escape could hide one); a fleet worker's git, ps or pgrep word goes on too.
+# The text is still JSON-escaped here: a newline is the two characters \n.
+re_ps='(^|[^a-z0-9_]|\\[nrtbf])(ps|pgrep)([^a-z0-9_]|$)'
+if [[ $cmd != *kill* && $cmd != *stop-process* && $cmd != *spps* && $cmd != *\\u* ]] && { ((!WORKER)) || { [[ $cmd != *git* ]] && ! [[ $cmd =~ $re_ps ]]; }; }; then
   exit 0
 fi
 
@@ -120,6 +123,130 @@ block_git() {
   tel_gate block worker-git "$TOOLN" "$cmd"
   echo "Blocked: fleet workers never run git checkout, git restore or git stash (also behind -C <dir> and other git options): the run root is shared with other workers and the coordinator, and a dirty git status is its normal state. Leave files you did not change alone; to undo your own edit, edit the file back." >&2
   exit 2
+}
+
+block_ps() {
+  tel_gate block worker-ps "$TOOLN" "$cmd"
+  echo "Blocked: fleet workers never print other processes' arguments: they can hold credentials, and the output goes into your transcript. Name the columns: ps -o pid,comm (every process: ps -eo pid,comm; one: ps -o pid,comm -p <PID>), without args, command, cmd, -O or a format option such as -f or u. To find a PID: pgrep -f <pattern>, which prints PIDs only (not -a, not -l with -f)." >&2
+  exit 2
+}
+
+# ps_cols TEXT: one -o / --format column list; sets PS_BAD when it names args, command or cmd (or holds %a).
+ps_cols() {
+  local x=$1 t
+  local -a toks
+  PS_COLS=$((PS_COLS + 1))
+  [[ $x == *%a* ]] && PS_BAD=1
+  subst "$x" , ' '
+  read -r -a toks <<< "$SUBST"
+  for t in ${toks[@]+"${toks[@]}"}; do
+    t=${t%%=*}
+    t=${t%%:*}
+    case $t in
+      [aA][rR][gG][sS] | [cC][oO][mM][mM][aA][nN][dD] | [cC][mM][dD]) PS_BAD=1 ;;
+    esac
+  done
+}
+
+# ps_scan WORDS: the words after ps. Returns 0 when the call prints other processes' arguments.
+ps_scan() {
+  local -a a=("$@")
+  local n=$# i=0 w rest k ch v dash ofmt val
+  PS_COLS=0
+  PS_BAD=0
+  local fmt=0
+  while ((i < n)); do
+    w=${a[i]}
+    i=$((i + 1))
+    dash=0
+    case $w in
+      --help* | --version | -V) return 1 ;;
+      --format)
+        ((i < n)) && ps_cols "${a[i]}"
+        i=$((i + 1))
+        continue ;;
+      --format=*)
+        ps_cols "${w#--format=}"
+        continue ;;
+      -- | --*=*) continue ;;
+      --*)
+        if ((i < n)) && [[ ${a[i]} != -* ]]; then i=$((i + 1)); fi
+        continue ;;
+      -?*)
+        rest=${w:1}
+        dash=1 ;;
+      \$* | [0-9]*) continue ;;
+      *) rest=$w ;;
+    esac
+    # BSD e and macOS -E print each process's environment; the dash -e (every process) is harmless
+    if ((dash)); then ofmt=fFjlvME; val=CGgpqstUuk; else ofmt=ujlsvXfe; val=pqtUk; fi
+    k=0
+    while ((k < ${#rest})); do
+      ch=${rest:k:1}
+      k=$((k + 1))
+      if [[ $ch == o ]]; then
+        v=${rest:k}
+        if [[ -z $v ]]; then
+          ((i < n)) && v=${a[i]}
+          i=$((i + 1))
+        fi
+        ps_cols "$v"
+        break
+      elif [[ $ch == O ]]; then
+        PS_BAD=1
+      elif [[ $ofmt == *"$ch"* ]]; then
+        fmt=1
+      elif [[ $val == *"$ch"* ]]; then
+        if [[ -z ${rest:k} ]] && ((i < n)) && [[ ${a[i]} != -* ]]; then i=$((i + 1)); fi
+        break
+      fi
+    done
+  done
+  ((PS_COLS > 0 && !PS_BAD && !fmt)) && return 1
+  return 0
+}
+
+# pgrep_scan WORDS: returns 0 when pgrep lists the matched processes' arguments (-a, --list-full, -l with -f).
+pgrep_scan() {
+  local -a a=("$@")
+  local n=$# i=0 w rest k ch lf=0 ff=0
+  while ((i < n)); do
+    w=${a[i]}
+    i=$((i + 1))
+    case $w in
+      --list-full) return 0 ;;
+      --) break ;;
+      --* | -) continue ;;
+      -?*) ;;
+      *) continue ;;
+    esac
+    rest=${w:1}
+    k=0
+    while ((k < ${#rest})); do
+      ch=${rest:k:1}
+      k=$((k + 1))
+      case $ch in
+        a) return 0 ;;
+        l) lf=$((lf | 1)) ;;
+        f) lf=$((lf | 2)) ;;
+        [dGgPstUuFr])
+          [[ -z ${rest:k} ]] && i=$((i + 1))
+          break ;;
+      esac
+    done
+  done
+  ((lf == 3)) && return 0
+  return 1
+}
+
+# Case-sensitive option letters: nocasematch is off only inside the scan.
+ps_check() {
+  local r
+  shopt -u nocasematch
+  "$1" "${@:2}"
+  r=$?
+  shopt -s nocasematch
+  return $r
 }
 
 QT=()
@@ -203,7 +330,7 @@ judge_words() {
       pkill | killall)
         block ;;
       git)
-        ((WORKERGIT)) || return 0
+        ((WORKER)) || return 0
         j=$((i + 1))
         while ((j < n)); do
           t=${a[j]}
@@ -298,7 +425,16 @@ judge_words() {
         PGP=1
         return 0 ;;
       ps)
-        [[ $MODE == ps ]] && PGP=1
+        if [[ $MODE == ps ]]; then
+          PGP=1
+        elif ((WORKER)); then
+          ps_check ps_scan "${a[@]:i+1}" && block_ps
+        fi
+        return 0 ;;
+      pgrep)
+        if [[ $MODE != ps ]] && ((WORKER)); then
+          ps_check pgrep_scan "${a[@]:i+1}" && block_ps
+        fi
         return 0 ;;
       kill | stop-process | spps)
         found=""
