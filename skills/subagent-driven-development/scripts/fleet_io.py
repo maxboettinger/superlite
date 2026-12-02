@@ -5,7 +5,7 @@
     fleet_io.py send WID --brief FILE [--label L] [--full] [--plan P]
     fleet_io.py send WID --text TEXT [--plan P]    (task ids, --brief and --text are exclusive: two of them exit 2)
     fleet_io.py keys WID KEY [KEY ...]
-    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [--plan P ...] [WID ...]
+    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [--pid N ...] [--plan P ...] [WID ...]
     fleet_io.py stopped WID --sd DIR [--t MS] [--bg]  (the worker stop hook: relabel the pane)
 
 A batch's task message has one Verify Tn line per member, each with its own --task, and a Batch line: one run per task (#556).
@@ -18,6 +18,7 @@ report once (`claim`): a worker another wait collected prints `Wn T3 already col
 Several --plan runs (#1251): one call waits on each run's busy workers; each line a run prints starts "<run folder>: ", BUSY and TIMEOUT name <run folder>:Wn; worker ids need one --plan.
 After a TIMEOUT line, one `lead Wn <worktree>: ...` line (status.lead_progress) per lead still pending (#1220).
 `--wave` returns once every pending worker and `--tests PATH` run (a background `run_tests` summary) finished, or right after the first failure (a status outside DONE, DONE_WITH_CONCERNS, APPROVED, GREEN, findings, a partial APPROVED, a RED or DIED run); `--any` and `--wave` exclude each other.
+`--pid N` (repeatable, POSIX) also waits until process N is gone and prints one `pid N exited` line; its exit code is unknown, since `fleet wait` is not its parent (EXITED lets a wave go on); a pid shows as `pid:N` in BUSY and TIMEOUT (#1385).
 A `--tests PATH` record run (`run_tests --task Tn --record`) is GREEN when it copied or removed a file, whatever its counts or error, and prints the reference lines of `run_tests --wait`; a RED run names its snapshot images (#1197, #1203).
 
 `send`/`keys` to a stopped or dead worker exit 2 naming a fresh `sl fleet spawn`; an `agent_not_found` reply marks the worker dead; `send --brief` remembers the brief
@@ -30,7 +31,7 @@ rest. A stop record ends the wait in any Herdr state when it holds a status; one
 pane is UNKNOWN plus the last pane lines. A stop record whose transcript reads empty, or without the status its cut `last` line holds, is re-read for READ_MS (10 s), then reported UNKNOWN (transcript unread); the cut line is never the report. Its exit code is always 0. A report is written as `<id>.md` (the text) and `<id>.json` (`fleet_report.parse`);
 a one-turn worker (fixer, reviewer, research, layer) is stopped once its status is final.
 A turn that ends without a status (stop record, or a done/idle screen) is asked once per send for its report (`W1 T3 ASKED`, `asked` in fleet.json); the next miss is UNKNOWN; a stop whose last line is a sign-in error (`fleet_remote_account.signed_out_stop`) is BLOCKED-UI with the signed-out suffix and marks a local worker's account, never asked (#1108). Leads are never asked.
-A report with concerns adds ` concerns=N` to the wait line; a report with `Not run:` lines adds ` not_run=N` (a DONE becomes DONE_WITH_CONCERNS, an APPROVED partial; research and writer reports are exempt). `send WID --brief FILE --full` asks a final-reviewer worker for a full review (exit 2 for another role or without --brief).
+A report with concerns adds ` concerns=N` to the wait line; a report with `Not run:` lines adds ` not_run=N` (a DONE becomes DONE_WITH_CONCERNS, an APPROVED partial; research and writer reports are exempt). A research DONE_WITH_CONCERNS without concerns gets a second line, `<wid> <label> DONE_WITH_CONCERNS without concerns: read <report .md>`. `send WID --brief FILE --full` asks a final-reviewer worker for a full review (exit 2 for another role or without --brief).
 `send --brief` resends the brief once when Herdr reports agent_prompt_stalled; a second stall is the error.
 `send`, `send --brief` and `send --text` resend once after a stall, and after a slow Herdr reply ("timed out waiting for app response") unless the worker already shows `working`.
 A lead's stop records written by its own child sessions (a transcript outside the lead's worktree project folder) never count as the lead's stop.
@@ -1052,6 +1053,8 @@ def report_contract(wrec):  # the contract a worker's texts end with | O(size of
         return fleet_report.WORK_BATCH  # O(1)
     if role == "package-reviewer":  # O(1)
         return fleet_report.WORK + " " + fleet_report.NOT_RUN  # O(1)
+    if role == "research":  # O(1)
+        return fleet_report.RESEARCH_WORK  # O(1)
     return fleet_report.WORK  # O(1)
 
 
@@ -1266,6 +1269,8 @@ def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False):  # " parti
     qp = Path(w["lead_sd"]) / "question.json" if w.get("role") == "lead" and rep["status"] == "NEEDS_DECISION" and w.get("lead_sd") else None  # O(1)
     question = str(qp.resolve()) if qp is not None and qp.is_file() else None  # O(1)
     print(f"{wid} {label} {rep['status']} findings={n}" + (f" concerns={nc}" if nc else "") + (f" not_run={len(unrun)}" if unrun else "") + (" partial" if part else "") + f" {jp}" + (" (screen)" if source == "screen" else "") + (" (turn ended without a report)" if tail is not None else "") + (" (transcript unread)" if cut is not None else "") + (f" question={question}" if question else ""))  # O(1)
+    if w.get("role") == "research" and rep["status"] == "DONE_WITH_CONCERNS" and nc == 0 and not unrun:  # O(1)
+        print(f"{wid} {label} DONE_WITH_CONCERNS without concerns: read {mp}")  # O(1)
     _tel_finish(sd, wid, w, rep, label)  # O(T + w)
     _ready(sd, wid, label)  # O(w)
     pane_label(sd, wid, pane_title(sd, wid, label, "reported, waiting for coordinator"))  # before the worker may be stopped | O(w)
@@ -1494,10 +1499,10 @@ def _probe_dead(sd, wid, w, now, probed):  # True when herdr says an unlisted lo
 
 
 def _reported(results):  # the suffix naming the finishers of this call | O(r)
-    return " (reported: " + ", ".join((f"{r['run']}:" if "run" in r else "") + f"{r['id']} {r['report']}" for r in results) + ")" if results else ""  # O(r)
+    return " (reported: " + ", ".join((f"{r['run']}:" if "run" in r else "") + (f"{r['id']} {r['report']}" if r["report"] else r["task"]) for r in results) + ")" if results else ""  # O(r)
 
 
-WAVE_OK = ("DONE", "DONE_WITH_CONCERNS", "APPROVED", "GREEN")  # statuses that let a wave go on | O(1)
+WAVE_OK = ("DONE", "DONE_WITH_CONCERNS", "APPROVED", "GREEN", "EXITED")  # statuses that let a wave go on | O(1)
 
 
 def wave_failure(r):  # a result that ends a wave: a status outside WAVE_OK, findings, or a partial review | O(1)
@@ -1529,6 +1534,18 @@ def test_result(path):  # the finished background test run PATH as a wait result
         if images and not green and refs is None:  # a record run prints no image line (lead's ruling, #1203) | O(1)
             print(f"tests {path} snapshot images: {images['path']} ({images['files']} file{'' if images['files'] == 1 else 's'})")  # O(1)
     return {"id": "tests", "task": str(path), "status": status, "report": str(path), "source": "tests", "findings": 0}  # O(1)
+
+
+def pid_result(pid):  # the exited process PID as a wait result (and its line), else None while it runs | O(1)
+    import full_queue  # O(1)
+    if full_queue.pid_alive(pid):  # O(1)
+        return None  # O(1)
+    print(f"pid {pid} exited (exit code unknown: fleet wait is not its parent; read its output)")  # O(1)
+    return {"id": "pid", "task": f"pid:{pid}", "status": "EXITED", "report": "", "source": "pid", "findings": 0}  # O(1)
+
+
+def _posix():  # tests swap it: signal 0 probes a process only on POSIX | O(1)
+    return os.name != "nt"  # O(1)
 
 
 def run_of(w):  # the run folder a worker record belongs to, None when the record names none (#1164) | O(1)
@@ -1747,7 +1764,7 @@ def _prefixed(run):  # RUN not None: each line printed inside starts "<RUN>: ", 
             print(f"{run}: {line}")  # O(1)
 
 
-def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(timeout/poll * r * (w + m))
+def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None):  # O(timeout/poll * r * (w + m))
     distinct = {}  # resolved run folder -> the path as given | O(1)
     for sd in sds:  # O(r)
         distinct.setdefault(Path(sd).resolve(), Path(sd))  # O(1)
@@ -1758,8 +1775,9 @@ def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=Fal
     runs = [_Run(sd, ids) for sd in (distinct if many else distinct.values())]  # O(r * w)
     results = []  # O(1)
     tp = [Path(t).absolute() for t in tests or []]  # test summaries still awaited | O(t)
+    pp = list(dict.fromkeys(pids or []))  # processes still awaited, each once | O(p)
     start = clock()  # O(1)
-    while any(r.pending for r in runs) or tp:  # O(timeout/poll) iterations
+    while any(r.pending for r in runs) or tp or pp:  # O(timeout/poll) iterations
         listed = True  # O(1)
         try:  # O(1)
             states = hc.agent_states()  # one call per poll for all runs | O(w)
@@ -1777,10 +1795,15 @@ def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=Fal
             if r is not None:  # O(1)
                 results.append(r)  # O(1)
                 tp.remove(tpath)  # O(t)
+        for pid in list(pp):  # O(p) iterations
+            r = pid_result(pid)  # O(1)
+            if r is not None:  # O(1)
+                results.append(r)  # O(1)
+                pp.remove(pid)  # O(p)
         busy = [f"{run.sd}:{wid}" if many else wid for run in runs for wid in run.pending]  # O(w)
-        if not busy and not tp:  # O(1)
+        if not busy and not tp and not pp:  # O(1)
             break  # O(1)
-        rest = " ".join(busy + [f"tests:{t}" for t in tp])  # O(w + t)
+        rest = " ".join(busy + [f"tests:{t}" for t in tp] + [f"pid:{p}" for p in pp])  # O(w + t + p)
         if (any_ and results) or (wave and any(wave_failure(r) for r in results)):  # the first finisher (any_) or failure (wave) ends the round; the rest stay busy | O(r)
             print("BUSY " + rest + _reported(results))  # O(w)
             break  # O(1)
@@ -1794,8 +1817,8 @@ def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=Fal
     return results  # O(1)
 
 
-def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None):  # O(wait_runs)
-    return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests)  # O(wait_runs)
+def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None):  # O(wait_runs)
+    return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests, pids=pids)  # O(wait_runs)
 
 
 def main(argv=None):  # O(wait)
@@ -1828,6 +1851,7 @@ def main(argv=None):  # O(wait)
     wp.add_argument("--any", action="store_true")  # O(1)
     wp.add_argument("--wave", action="store_true")  # O(1)
     wp.add_argument("--tests", action="append")  # O(1)
+    wp.add_argument("--pid", action="append", type=int, metavar="N", help="also wait until process N is gone (POSIX; repeatable)")  # O(1)
     wp.add_argument("ids", nargs="*")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     if a.cmd == "stopped":  # the hook calls this: it never fails | O(w)
@@ -1839,6 +1863,12 @@ def main(argv=None):  # O(wait)
     if a.cmd == "wait":  # before any state or herdr call | O(len)
         if a.any and a.wave:  # O(1)
             print("error: --any and --wave exclude each other", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        if a.pid and any(p <= 0 for p in a.pid):  # O(p)
+            print("error: --pid takes a process id above 0", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        if a.pid and not _posix():  # O(1)
+            print("error: --pid needs a POSIX system", file=sys.stderr)  # O(1)
             return 2  # O(1)
         try:  # O(1)
             t_ms = parse_timeout(a.timeout)  # O(len)
@@ -1874,7 +1904,7 @@ def main(argv=None):  # O(wait)
             print(f"{a.wid} keys sent")  # O(1)
         elif a.cmd == "wait":  # O(1)
             run, where = (wait_runs, sds) if many else (wait, sd)  # O(1)
-            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests)  # O(wait)
+            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid)  # O(wait)
         elif a.text is not None:  # O(1)
             send_text(sd, a.wid, a.text)  # O(w + len text)
         elif a.brief:  # O(1)

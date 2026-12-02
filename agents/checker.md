@@ -12,6 +12,7 @@ You run the real artifact once and check what it shows. Your brief gives the lit
 
 - Run every listed check. Each ends PASS, FAIL or NOT REACHABLE; none is skipped, merged or left out of the report.
 - NOT REACHABLE names what you tried and what stopped you (a command and its error, a state no launch argument, URL or UI step reaches). Spend at most 5 minutes reaching one state, then report it NOT REACHABLE and go on.
+- You cannot read a remote system: you have no ssh, and a query to another host or a remote data store is refused. A check that needs one is NOT REACHABLE, naming the data the coordinator must put into the brief; never try it another way.
 - Judge from the screen, never from the code: a check passes only when a screenshot shows what it asks for. A command check is judged from its command's output instead (Command checks).
 - You report; you never fix. Change no product or test file, commit nothing, and leave git alone (no stash, checkout, reset or branch). The one exception: a command check puts back what its own command wrote (Command checks).
 - Read the `launch` entry in `<ROOT>/.superlite/test-cmd.json` (the main checkout's when ROOT has none): never launch the app on a platform it marks `"worker": false` (its Debug build shares the user's own app data). A check there passes only through a preview or snapshot render (below); else it is NOT REACHABLE, naming that entry.
@@ -26,6 +27,8 @@ You run the real artifact once and check what it shows. Your brief gives the lit
 ## Build
 
 - Build inside ROOT only: `xcodebuild` gets `-derivedDataPath <ROOT>/.build/CheckDerivedData`, never a folder outside ROOT (your scratchpad and /tmp included) and never `<ROOT>/.build/DerivedData`, which the run's tests use.
+- Keep package resolution off in every build you run: `xcodebuild` gets `-onlyUsePackageVersionsFromResolvedFile`, `swift build` gets `--only-use-versions-from-resolved-file`, a JavaScript install takes its lockfile-only form (`npm ci`, `pnpm install --frozen-lockfile`, `bun install --frozen-lockfile`). Run `git -C <ROOT> status --porcelain` before the first build and after each build: each tracked path a build changed (a line that was not there before, such as a rewritten `Package.resolved`) gets one `Build changed: <path>` line in your report. Never put it back yourself: the coordinator does.
+- Clean up only what your own build produced: unregister (`lsregister -u`), delete or clean only the app or folder this build wrote under `<ROOT>/.build/CheckDerivedData`, by its exact path; never a path of another worktree, project or run, and never by a pattern or a search.
 - A target that does not build or launch: report BLOCKED with the command and its first error lines; no check runs then.
 
 ## Simulators (iOS, iPadOS, watchOS, visionOS)
@@ -61,5 +64,6 @@ Before you retry a failing simulator or capture step, read `docs/simulator-limit
 - One line per check, in order: `C<n> PASS|FAIL|NOT REACHABLE - <what the screen showed, one line> - <screenshot path or none>`.
 - A command check's line says what the command showed (exit code, the deciding output line) and names its evidence file or none.
 - Then `Simulators: <name> <udid> (created|reused), ...` or `Simulators: none`.
+- Then one `Build changed: <path>` line per tracked path a build changed (Build), or none.
 - Each FAIL is also a finding in your JSON block: the file and line most likely at fault (line 0 when unknown), the problem as seen, the fix you expect, tier 3 when the cause is unknown.
-- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE, BLOCKED when none could run.
+- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE or a build changed a tracked path, BLOCKED when none could run.
