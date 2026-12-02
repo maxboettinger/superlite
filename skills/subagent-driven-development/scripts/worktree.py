@@ -16,7 +16,7 @@ top-level entries of the main checkout it lacks (`.env`, `.venv/`; names only, n
 (hooks/inline-worktree-guard then lets edits in the main checkout pass) and appends `Ruling: in place - TEXT` to the
 state folder's progress.md; no marker: nothing changes, exit 0 (#148).
 `scratch` (#816) builds the run's start SHA (checkpoints.json `base`, else the merge-base with the default branch; `--rev REV` overrides) in a detached tree `.superlite/trees/scratch-<pid>`, runs COMMAND there (the arguments after `--`, through `sh`) with xcodebuild pointed at the tree's `.build/DerivedData` and the run root's shared `.build/SourcePackages` (also in SUPERLITE_SCRATCH_TREE, SUPERLITE_RUN_ROOT, SUPERLITE_SCRATCH_SHA, SUPERLITE_DERIVED_DATA_PATH, SUPERLITE_SOURCE_PACKAGES), and removes the tree on every path (exit, error, SIGTERM, SIGHUP, Ctrl-C); idle leftover scratch trees are dropped first. Stderr lines name the tree, its SHA and the removal. Exit: the command's (128 + signal when killed), 2 refused (no command, no repository or commit, unknown revision), 1 tree not prepared.
-Other open runs of the repository (#493): `ensure` prints stderr lines only. With a plan in the run folder, one `WARNING: OVERLAP:` line per other run whose files the plan's Owns share; without one, one line per other run naming its files. Warn only. A worktree below any `.superlite` folder (task, worker, scratch or mutation tree) is never another run, nor, seen from such a tree, the run holding it (#1324).
+Other open runs of the repository (#493): `ensure` prints stderr lines only. With a plan in the run folder, one `WARNING: OVERLAP:` line per other run whose files the plan's Owns share; without one, one line per other run naming its files. Warn only. A worktree found only through its stable.json plan is no run when idle: no commit beyond the default branch, no change outside `.superlite/`, no live session, no starting or busy worker (#1421). A worktree below any `.superlite` folder (task, worker, scratch or mutation tree) is never another run, nor, seen from such a tree, the run holding it (#1324).
 Stdlib only; another run's plan is read through plan_tools.
 """
 # Complexity notation: n = length of the topic, w = registered worktrees, e = lines of info/exclude, i = ignored entries,
@@ -235,8 +235,50 @@ def make_run_folder(path):  # O(1) + spawns #1381
     return sd  # O(1)
 
 
+def default_ref(top):  # O(1) + spawns #1421
+    """-> the default branch ref of the repository of `top` (origin/HEAD, origin/main, main, master), None when none resolves or on any failure."""
+    try:  # O(1)
+        import finish  # noqa: E402  # O(1) lazy
+        return finish._default_ref(git, top)  # O(1) + spawns
+    except Exception:  # O(1)
+        return None  # O(1)
+
+
+def idle_run(path, ref):  # O(w + d) + spawns #1421
+    """-> True when the worktree `path` is idle: `ref` resolves, HEAD has no commit beyond it, `git status` shows no change outside `.superlite/`,
+    no live session owns its `.superlite` (a binding without a recorded pid counts as live) and no fleet worker is starting or busy. Any doubt gives False."""
+    try:  # O(1)
+        if not ref:  # O(1)
+            return False  # O(1)
+        import state  # noqa: E402  # O(1) lazy
+        import orchestrator  # noqa: E402  # O(1) lazy
+        import fleet_state  # noqa: E402  # O(1) lazy
+        sd = Path(path) / ".superlite"  # O(1)
+        other = state.live_owner(sd)  # O(d)
+        if other:  # O(1)
+            if orchestrator.alive_owner(sd) is not None:  # O(d)
+                return False  # O(1)
+            try:  # O(1)
+                lines = state._binding(other).read_text(encoding="utf-8").splitlines()  # O(1)
+            except OSError:  # O(1)
+                return False  # O(1)
+            pid_text = lines[1].strip() if len(lines) > 1 else ""  # O(1)
+            if os.name == "nt" or not pid_text.isascii() or not pid_text.isdigit() or int(pid_text) <= 0:  # no usable pid (or Windows, no probe): unknown is live | O(1)
+                return False  # O(1)
+        if any(fleet_state.workers(sd, s) for s in ("starting", "busy")):  # O(w)
+            return False  # O(w)
+        rc, out, _ = git(path, "rev-list", "--count", f"{ref}..HEAD")  # O(1) + spawn
+        if rc or out != "0":  # O(1)
+            return False  # O(1)
+        rc, out, _ = git(path, "status", "--porcelain", "--", ".", ":(exclude).superlite")  # O(files) + spawn
+        return rc == 0 and not out  # O(1)
+    except Exception:  # O(1)
+        return False  # O(1)
+
+
 def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
-    """-> the other open runs of the repository of `top`: [{label, path, files}] sorted by path; [] on any failure."""
+    """-> the other open runs of the repository of `top`: [{label, path, files}] sorted by path; [] on any failure.
+    A stable.json run no live batch names is dropped when `idle_run` holds (#1421)."""
     try:  # O(1)
         me = Path(here if here is not None else top).resolve()  # O(1)
         owner = next((a.parent for a in me.parents if a.name == ".superlite"), None)  # the checkout holding the tree `me` lies in | O(d)
@@ -257,6 +299,7 @@ def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
                 continue  # O(1)
             branch = next((ln[18:] for ln in lines if ln.startswith("branch refs/heads/")), path.name)  # O(1)
             runs[path] = {"label": branch, "path": path.as_posix(), "files": set(_plan_owns(plan))}  # O(plan)
+        named = set()  # paths a counted batch names | O(1)
         for b in _batches(main) if main is not None else []:  # O(b)
             wt, state = b.get("worktree"), b.get("state")  # O(1)
             if not wt or state in ("planned", "shipped") or not Path(str(wt)).is_dir():  # O(1)
@@ -264,9 +307,14 @@ def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
             path = Path(str(wt)).resolve()  # O(1)
             if path == me or path == owner or _not_a_run(path, me):  # O(d)
                 continue  # O(1)
+            named.add(path)  # O(1)
             run = runs.setdefault(path, {"label": "", "path": path.as_posix(), "files": set()})  # O(1)
             run["label"] = f"{b.get('id', '?')} ({state})"  # O(1)
             run["files"].update(str(f) for f in b.get("files") or [] if isinstance(f, str))  # O(k)
+        ref = default_ref(top) if any(p not in named for p in runs) else None  # O(1) + spawns
+        for p in [p for p in runs if p not in named]:  # O(w)
+            if idle_run(p, ref):  # O(w + d) + spawns
+                del runs[p]  # O(1)
         return [{"label": r["label"], "path": r["path"], "files": sorted(r["files"])} for _, r in sorted(runs.items(), key=lambda kv: kv[1]["path"]) if r["files"]]  # O(w*k log k)
     except Exception:  # O(1) warn only
         return []  # O(1)
