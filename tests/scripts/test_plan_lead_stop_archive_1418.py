@@ -91,3 +91,21 @@ def test_plan_brief_names_orchestrator_end_step():
               "`sl fleet stop` archives", "`/x/sl orchestrator set ai --plan .superlite`"):
         assert s in t
     assert t.index("`/x/sl orchestrator set ai --plan .superlite`", t.index("orchestrator end")) > t.index("orchestrator end")
+
+
+def test_live_owner_keeps_run_open(world, lead, monkeypatch, capsys):
+    monkeypatch.setattr(orchestrator, "alive_owner", lambda sd: ("s1", 4242))
+    monkeypatch.setattr(fl, "_sleep", lambda s: None, raising=False)
+    assert fleet.stop(world.sd, ["W1"]) == ["W1"]
+    assert not lead.runs.exists() and (lead.sd / "stable.json").is_file()
+    assert "kept open: its session s1 still runs (pid 4242)" in capsys.readouterr().err
+
+
+def test_owner_gone_after_wait_archives(world, lead, monkeypatch, capsys):
+    owners, waits = [("s1", 4242)], []
+    monkeypatch.setattr(orchestrator, "alive_owner", lambda sd: owners.pop() if owners else None)
+    monkeypatch.setattr(fl, "_sleep", waits.append, raising=False)
+    fleet.stop(world.sd, ["W1"])
+    assert waits == [0.25]  # it waited for the owner, then archived
+    assert len(list(lead.runs.iterdir())) == 1
+    assert "W1 lead run archived:" in capsys.readouterr().err

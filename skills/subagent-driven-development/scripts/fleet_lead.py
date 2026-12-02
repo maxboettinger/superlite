@@ -23,6 +23,8 @@ NoShell = fleet.NoShell  # moved to fleet.py: workers retry in a fresh pane too 
 
 
 DEFAULT_WINDOW = 400000  # O(1) the window /superlite:setup offers
+OWNER_WAIT_S = 5.0  # O(1) how long a stopped lead's session may take to end before its run is kept open (#1418)
+_sleep = time.sleep  # O(1) tests replace it
 GH_TOKENS = fleet.GH_TOKENS  # O(1) the seal helpers live in fleet.py beside PASS_THROUGH (#1049)
 GH_SEAL_FILE = fleet.GH_SEAL_FILE  # O(1)
 PLUGIN_ROOT = fleet.PLUGIN_ROOT  # O(1)
@@ -288,7 +290,8 @@ def plan_brief(plan, worktree, sl):  # O(1) the first message of a lead started 
 
 def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead's run, None when there is none (#1418)
     """A plan lead's run (record `w` with `plan` and `lead_sd`) that holds a build report written since the run started is
-    archived with `orchestrator.end`; an open run is kept and the line names the end command; no run: None."""
+    archived with `orchestrator.end`; an open run, or one whose session still runs after OWNER_WAIT_S, is kept and the line
+    names the end command; no run: None."""
     plan, lsd = w.get("plan"), w.get("lead_sd")  # O(1)
     if not plan or not lsd or not Path(lsd).is_dir():  # O(1)
         return None  # O(1)
@@ -302,6 +305,14 @@ def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead'
     except OSError:  # O(1)
         finished = False  # O(1)
     if finished:  # O(files)
+        owner = orchestrator.alive_owner(lsd)  # O(d)
+        for _ in range(int(OWNER_WAIT_S / 0.25)):  # the closed lead's process may still be ending | O(1)
+            if not owner:  # O(1)
+                break  # O(1)
+            _sleep(0.25)  # O(1)
+            owner = orchestrator.alive_owner(lsd)  # O(d)
+        if owner:  # never move the files of a run its session still works in | O(1)
+            return f"lead run {lsd} kept open: its session {owner[0]} still runs (pid {owner[1]}); sl orchestrator end --plan {lsd} archives it once that session ended"  # O(1)
         line = orchestrator.end(lsd, str(plan))  # O(files)
         return None if "nothing to end" in line else f"lead run archived: {line}"  # O(1)
     if (lsd / "orchestrator.json").exists() or (lsd / "stable.json").exists():  # O(1)
