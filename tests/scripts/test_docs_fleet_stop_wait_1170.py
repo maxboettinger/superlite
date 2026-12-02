@@ -64,4 +64,4 @@ def test_documented_rules_match_the_code():
     assert 'env.get("SUPERLITE_FLEET_PARENT_DIR") or env.get("SUPERLITE_STATE_DIR") or w.get("state_dir")' in io
     assert "NOTE_MS = 3000" in io
     assert "t_ms + 999 if t_ms % 1000 == 0" in io
-    assert "fio.stop_turn(" in fleet and "_ended_stop(sd, x, w)" in fleet  # fleet status and fleet report
+    assert "fio.stop_turn(" in fleet and "_ended_stop(sd, x, w, states)" in fleet  # fleet status and fleet report

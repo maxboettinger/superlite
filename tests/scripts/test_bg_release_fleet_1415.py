@@ -24,8 +24,9 @@ def listing(monkeypatch):
 
     def agent_states():
         box["calls"] += 1
-        if box["err"]:
-            raise box["err"]
+        err = box["err"]
+        if isinstance(err, BaseException):
+            raise err
         return box["states"]
     monkeypatch.setattr(fio, "now_ms", lambda: NOW)
     monkeypatch.setattr(fleet.hc, "agent_states", agent_states, raising=False)
