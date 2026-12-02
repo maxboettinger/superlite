@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn reviewer findings into fixer briefs: one brief per owning task, at the highest tier of its findings.
 
-    findings.py route --plan P [--also [Tn=]FILE ...] [--note FILE] REPORT.json ...      (as `sl findings route --plan P ...`)
+    findings.py route --plan P [--also [Tn=]FILE ...] [--task Tn[=FILE] ...] [--note FILE] REPORT.json ...      (as `sl findings route --plan P ...`)
 
 Reads the report JSON files `fleet wait` wrote (`<sd>/fleet/reports/<id>.json`), groups every finding by the plan task that
 owns its file, numbers them `F-<Tn>-<n>` (continuing after the ids already
@@ -17,6 +17,9 @@ is running, the finding joins the `task=coordinator` group (ids `F-C-<n>`): a br
 
 A run without a plan (`--plan` names a run folder holding no plan file) gets one `task=coordinator` brief for every finding,
 whose fixer never commits (the coordinator commits); `--also FILE` adds a file to it, and `--also Tn=FILE` is refused.
+
+`--task Tn` routes every finding of the call to task Tn and `--task Tn=FILE` those in FILE, ahead of the owner rules (a task in progress,
+an unknown task, a run without a plan or a second task for the same scope exits 2; a file outside Tn's Owns gets its `--claim` line).
 
 `--also FILE` adds a file the fix may edit beyond its findings (the call must write one task brief; `--also Tn=FILE` names the
 task's brief): the brief lists it and carries its `commit_task --claim` line. Every brief copies the standing note of
@@ -71,11 +74,16 @@ FORMAT_RULE = ("Format only the files you changed: pass their paths to the proje
                "a format command that takes no paths is the coordinator's, once at the final-review gate.")  # O(1)
 CHECKPOINT_RULE = ("commit_task stores a hidden checkpoint under `refs/superlite/` (not a commit on the branch), so your files stay "  # O(1)
                    "modified in `git status` after it: that is normal, not a concern to report.")  # O(1)
+TASK_RULING = "coordinator ruling: findings route --task names this task"  # the --claim ruling for a --task file outside the task's Owns | O(1)
 ALSO_RE = re.compile(r"^([A-Z]{1,3}\d+[A-Za-z]?)=(.+)$")  # an --also value `Tn=FILE` | O(1)
 
 
 class AlsoError(ValueError):  # O(1)
     """An --also value that names no brief this call writes, or a bare file when the call writes not exactly one."""
+
+
+class TaskError(ValueError):  # O(1)
+    """A --task value that is malformed, names no task, a task in progress, or a scope another --task already took."""
 
 
 TASK_ID = re.compile(r"^[A-Z]{1,3}\d+[A-Za-z]?$")  # O(1)
@@ -276,7 +284,7 @@ def with_note(text: str, note: str | None) -> str:  # TEXT with NOTE as `## Coor
 
 QUOTE_SPAN = re.compile(r" quote: `.*`(?=(?: fp: \S+)?$)", re.M)  # a finding's quote span, up to its fp or the line end | O(1)
 FINDING_TEXT = re.compile(r"^(- \S+ .+?:\d+ - ).*( \(tier \d+, from [^()\n]*\)(?: quote: ``)?(?: fp: \S+)?)$", re.M)  # a finding line around its problem and fix text, after QUOTE_SPAN | O(1)
-ROUND_TEXT = re.compile(r"^(- \S+ .+?:\S+ - ).*( \(tier [^()\n]*\) fp \S+: \S*)$", re.M)  # a rounds line around its problem text | O(1)
+ROUND_TEXT = re.compile(r"^(- \S+ .+?:\S+ - ).*( \(tier [^()\n]*\) fp \S+: .*)$", re.M)  # a rounds line around its problem text | O(1)
 
 
 NOTE_MARK = re.compile(r"^(?:[>*+-]\s+)+")  # leading list or quote markers of a copied note line | O(1)
@@ -392,7 +400,7 @@ def corr_lines(corr) -> list[str]:  # the corrections block after the standing n
     return [corr, ""] if corr else []  # O(1)
 
 
-def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, note=(), wt=None, extras=(), checkpoints=CURRENT, plan_file: Path | None = None, root: Path | None = None, corr=None) -> str:  # O(k + o)
+def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, note=(), wt=None, extras=(), checkpoints=CURRENT, plan_file: Path | None = None, root: Path | None = None, corr=None, forced=()) -> str:  # O(k + o)
     ids = ", ".join(i["id"] for i in items)  # O(k)
     owns = task.owns  # O(o)
     outside = sorted({i["file"] for i in items if not nt.owns_match(i["file"], owns)})  # files no Owns of this task lists | O(k)
@@ -415,7 +423,7 @@ def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, not
         lines.append(CHECKPOINT_RULE)  # O(1)
     for f in outside:  # O(k) iterations
         lines.append(f"Before committing {f} (outside {task.id}'s Owns): "  # O(1)
-                     f"`{sl_path} commit_task {task.id} --claim {shlex.quote(f)} --ruling \"{RULING}\" --plan {plan}`")  # O(1)
+                     f"`{sl_path} commit_task {task.id} --claim {shlex.quote(f)} --ruling \"{TASK_RULING if f in forced else RULING}\" --plan {plan}`")  # O(1)
     for f in extra_outside:  # O(e) iterations
         lines.append(f"Before committing {f} (outside {task.id}'s Owns): "  # O(1)
                      f"`{sl_path} commit_task {task.id} --claim {shlex.quote(f)} --ruling \"{ALSO_RULING}\" --plan {plan}`")  # O(1)
@@ -510,7 +518,7 @@ def _row(f: dict, rnd: int, state: str) -> dict:  # one ledger row | O(1)
 
 
 def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str] | None = None,  # O(r + k log k + n*o + f)
-          superlite_root: str | None = None, notes: list[str] | None = None, coord_note: str | None = None) -> list[str]:
+          superlite_root: str | None = None, notes: list[str] | None = None, coord_note: str | None = None, task: list[str] | None = None) -> list[str]:
     """Write one fixer brief per owning task; return the `fixer ...` lines in plan task order."""
     sd = Path(sd).resolve()  # O(d)
     root = Path(state.project(sd))  # the project root, as fleet.py takes it | O(d)
@@ -524,7 +532,12 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     committed = commit_task.committed_tasks(sd / "progress.md")  # O(c)
     running = running_tasks(sd)  # O(file)
     held = [t.id for t in tasks if t.id in running]  # plan order | O(n)
+    every, per = None, {}  # --task: the task for every finding, and file -> task | O(1)
     def target(path):  # a task id, or "C" for the coordinator | O(n*o)
+        if path in per:  # O(1)
+            return per[path]  # O(1)
+        if every:  # O(1)
+            return every  # O(1)
         owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # O(n*o)
         if owners:  # O(1)
             free = [t for t in owners if t.id not in running]  # O(n)
@@ -542,6 +555,31 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     rows = fc.load(sd)  # O(r)
     rnd = fc.next_round(rows)  # O(r)
     found, said, bad = _screen(collect(reports, root), root, rows)  # O(k*(L+s) + r)
+    for v in task or []:  # O(t) iterations
+        m = ALSO_RE.match(v)  # O(len)
+        if m:  # O(1)
+            tid, fl = m.group(1), rel(m.group(2), root)  # O(len)
+        elif TASK_ID.match(v):  # O(1)
+            tid, fl = v, None  # O(1)
+        else:  # O(1)
+            raise TaskError(f"--task {v}: write Tn or Tn=FILE")  # O(1)
+        if free_run:  # O(1)
+            raise TaskError(f"--task {v}: this run has no plan, so no task brief")  # O(1)
+        if tid not in groups:  # O(1)
+            raise TaskError(f"--task {v}: no such task in the plan ({', '.join(t.id for t in tasks)})")  # O(n)
+        if tid in running:  # O(1)
+            raise TaskError(f"--task {v}: {tid} is in progress; route after its commit")  # O(1)
+        if fl is None:  # O(1)
+            if every not in (None, tid):  # O(1)
+                raise TaskError(f"--task {v}: every finding already goes to {every}")  # O(1)
+            every = tid  # O(1)
+        else:  # O(1)
+            if per.get(fl, tid) != tid:  # O(1)
+                raise TaskError(f"--task {v}: {fl} already goes to {per[fl]}")  # O(1)
+            per[fl] = tid  # O(1)
+    for fl in per if found else []:  # O(t) iterations
+        if all(f["file"] != fl for f in found):  # O(k)
+            raise TaskError(f"--task {per[fl]}={fl}: no finding of this call is in {fl}")  # O(k)
     for f in found:  # O(k) iterations
         groups[target(f["file"])].append(f)  # O(n*o)
     import fleet_io  # lazy: it imports herdr_client | O(1)
@@ -586,7 +624,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         ex = extras.get(tid, [])  # O(1)
         found = [f["file"] for f in items]  # O(k_t)
         wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])  # O(k_t)
-        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr) if t  # O(k_t)
+        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every]) if t  # O(k_t)
                 else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr, ex, free_run))  # O(k_t)
         brief.write_text(with_note(text, coord_note), encoding="utf-8")  # O(k_t) I/O
         files = ",".join(sorted({*found, *ex}))  # O(k_t log k_t)
@@ -628,13 +666,20 @@ def dismiss(sd: Path, fp: str, ruling: str) -> tuple[int, str]:  # O(r)
     return 0, f"dismissed {fp}"  # O(1)
 
 
-def rounds_text(rows: list[dict]) -> str:  # the ledger as markdown, one section per round | O(r log r)
+def _state(r: dict, root: Path | None) -> str:  # a row's state; a routed finding whose quote left its file shows as fixed | O(L*q + s)
+    if root is None or r.get("state") != "routed" or not r.get("quote"):  # O(1)
+        return str(r.get("state"))  # O(1)
+    why = fc.verify(root, r)["reason"]  # O(L*q + s)
+    return {"quote not in file": "fixed (quote gone)", "file not found": "fixed (file gone)"}.get(why, str(r.get("state")))  # O(1)
+
+
+def rounds_text(rows: list[dict], root: Path | None = None) -> str:  # the ledger as markdown, one section per round | O(r log r + r*(L*q + s))
     if not rows:  # O(1)
         return "rounds: none"  # O(1)
     out = []  # O(1)
     for rn in sorted({int(r.get("round") or 0) for r in rows}):  # O(r log r)
         out += [f"## Round {rn}", ""]  # O(1)
-        out += [f"- {r.get('id') or '-'} {r.get('file')}:{r.get('line')} - {r.get('problem')} (tier {r.get('tier')}) fp {r.get('fp')}: {r.get('state')}"  # O(1)
+        out += [f"- {r.get('id') or '-'} {r.get('file')}:{r.get('line')} - {r.get('problem')} (tier {r.get('tier')}) fp {r.get('fp')}: {_state(r, root)}"  # O(1)
                 for r in rows if int(r.get("round") or 0) == rn]  # O(r)
         out.append("")  # O(1)
     return "\n".join(out).rstrip() + "\n"  # O(r)
@@ -669,6 +714,7 @@ def main(argv=None) -> int:  # O(d + route)
     r = sub.add_parser("route", help="write one fixer brief per owning task and print the fixer lines")  # O(1)
     r.add_argument("--plan", required=True)  # O(1)
     r.add_argument("--also", action="append", default=[], metavar="[Tn=]FILE", help="an extra file the fix may edit (repeatable)")  # O(1)
+    r.add_argument("--task", action="append", default=[], metavar="Tn[=FILE]", help="route every finding (or those in FILE) to task Tn (repeatable)")  # O(1)
     r.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to every fix brief; inline text is not accepted")  # O(1)
     r.add_argument("--send", action="store_true", help="start one fixer worker per brief (fleet on only)")  # O(1)
     r.add_argument("reports", nargs="+", metavar="REPORT.json")  # O(1)
@@ -688,7 +734,8 @@ def main(argv=None) -> int:  # O(d + route)
         print(msg, file=sys.stderr if code else sys.stdout)  # O(1)
         return code  # O(1)
     if a.cmd == "rounds":  # O(1)
-        text = rounds_text(fc.load(state.resolve(a.plan)))  # O(r log r)
+        sd = state.resolve(a.plan)  # O(d)
+        text = rounds_text(fc.load(sd), Path(state.project(sd)))  # O(r log r)
         if a.out:  # O(1)
             Path(a.out).write_text(text, encoding="utf-8")  # O(r) I/O
         print(text, end="" if text.endswith("\n") else "\n")  # O(r)
@@ -716,11 +763,11 @@ def main(argv=None) -> int:  # O(d + route)
             return 2  # O(1)
     try:  # O(1)
         said = []  # O(1)
-        lines = route(state.resolve(a.plan), Path(a.plan), a.reports, sl_path, also=a.also, notes=said, coord_note=note)  # O(route)
+        lines = route(state.resolve(a.plan), Path(a.plan), a.reports, sl_path, also=a.also, notes=said, coord_note=note, task=a.task)  # O(route)
     except ReportError as exc:  # O(1)
         print(f"error: cannot read report {exc}", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    except AlsoError as exc:  # O(1)
+    except (AlsoError, TaskError) as exc:  # O(1)
         print(f"error: {exc}", file=sys.stderr)  # O(1)
         return 2  # O(1)
     except pt.PlanError as exc:  # O(1)
