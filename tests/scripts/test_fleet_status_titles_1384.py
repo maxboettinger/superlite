@@ -49,3 +49,12 @@ def test_status_without_titles_is_unchanged(env, monkeypatch, capsys):
 def test_docs_row_names_titles():
     rows = [l for l in (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines() if l.startswith("| `fleet` |")]
     assert rows and "status --titles" in rows[0]
+
+
+def test_docs_status_row_and_review_gap_row():
+    rows = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines()
+    st = [l for l in rows if l.startswith("| `status` |")][0]
+    assert "backlog: <counts>; next: sl backlog status --plan <sd>" in st
+    assert "commits after the last final review (<sha7>)" in st
+    rg = [l for l in rows if l.startswith("| `review_gap` |")]
+    assert rg and "final-review.json" in rg[0] and "send_brief" in rg[0]
