@@ -20,6 +20,7 @@ Read `.superlite/review-packet.md` whole, to its last line `End of packet (N lin
 - `OUTDATED:` and `OUTDATED incident:` lines in section 4 are failures whose code changed after that run; the full suite decides, so they are not open and not a finding on their own.
 - A `Tests shard:` line in the packet head names `<packet stem>-tests.md`, the full diffs of every changed test file; it carries the truncated marker, so you may read it in full like any truncated file.
 - Plan lint's `WARNING: IMPORT:` covers SwiftPM target dependencies, import-linter contracts and workspace `package.json` dependencies, and is not in the packet: an excerpt that shows such a cross-target use is a finding, tier 2.
+- A refused command, read or search is an answer: never retry it another way. Give the verdict from what you read, add one `Not run: <command> - refused: <the reason given>` line per refused call after your `Checked:` lines, and end with status DONE_WITH_CONCERNS when your message asks for a status line.
 
 Output, at most 300 words, starting directly with:
 `Verdict: APPROVED`, `Verdict: APPROVED (partial: lines A-B not read)` or `Verdict: CHANGES_REQUESTED`
