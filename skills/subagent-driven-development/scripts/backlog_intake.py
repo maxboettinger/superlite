@@ -54,6 +54,15 @@ def merged_refs(lines: list[str], jira: bool) -> dict:
     return out
 
 
+def not_own(hits: list, batches: list) -> list:
+    """The hits that no batch of this backlog owns: its branch or worktree is not one of the batches'."""
+    own_br = {b["branch"] for b in batches if isinstance(b.get("branch"), str) and b["branch"]}  # O(batches)
+    own_wt = {os.path.realpath(b["worktree"]) for b in batches if isinstance(b.get("worktree"), str) and b["worktree"]}  # O(batches)
+    return [h for h in hits if not (  # O(hits)
+        (h.get("kind") == "branch" and h.get("name") in own_br)
+        or (h.get("kind") == "worktree" and (os.path.realpath(h.get("name", "")) in own_wt or h.get("branch") in own_br)))]
+
+
 def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: list) -> tuple[list[dict], list[dict], list[str]]:
     """(kept, dropped, lines): trusted issues that are not shipped or are pinned (#1298), the shipped and merged-subject ones dropped, and one line per decision."""
     shipped: dict = {}
@@ -61,18 +70,9 @@ def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: l
         if b.get("state") == "shipped":
             for n in b.get("issues") or []:  # O(issues)
                 shipped.setdefault(n, b)  # O(1)
-    own_br: set = set()
-    own_wt: set = set()
-    for b in batches:  # O(batches)
-        if isinstance(b.get("branch"), str) and b["branch"]:  # O(1)
-            own_br.add(b["branch"])  # O(1)
-        if isinstance(b.get("worktree"), str) and b["worktree"]:  # O(1)
-            own_wt.add(os.path.realpath(b["worktree"]))  # O(1)
     kept, dropped, lines = [], [], []
     for raw in trusted:  # O(trusted * busy)
-        busy = [h for h in raw.get("busy") or [] if not (  # O(busy)
-            (h.get("kind") == "branch" and h.get("name") in own_br)
-            or (h.get("kind") == "worktree" and (os.path.realpath(h.get("name", "")) in own_wt or h.get("branch") in own_br)))]
+        busy = not_own(raw.get("busy") or [], batches)  # O(busy)
         it = {k: v for k, v in raw.items() if k != "busy"}  # O(1)
         n = it["number"]
         r, p = _ref(n), _plain(n)  # O(1)

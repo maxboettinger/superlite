@@ -30,7 +30,7 @@ def test_unskip_not_skipped():
 FULL = {"id": "B1", "state": "running", "lead": "W1", "agent": "sl-m-W1", "branch": "superlite/b1-t", "pr": 7,
         "version": "1.0", "since": 5, "ship_runs": 2, "questions": 3, "merged": False, "reason": "x",
         "reprompted": True, "question_reprompted": True, "gone_seen": {"a": 1}, "gone_workers": ["W2"],
-        "open_issues": [1], "followups": ["f"], "undone": ["u"], "cleaned": True, "parked_by": "main", "parked_at": 1,
+        "open_issues": [1], "followups": ["f"], "undone": ["u"], "undone_done": ["u"], "cleaned": True, "parked_by": "main", "parked_at": 1,
         "issues": [1, 2], "files": ["a"], "depends": ["B0"], "decisions": [{"questions": []}], "answers": {"q": "a"},
         "answered_by": {"q": "main"}}
 
@@ -92,7 +92,7 @@ def test_reset_clears_run_fields_keeps_decisions(env):
     for k in ("since", "ship_runs", "questions"):
         assert b[k] == 0
     assert b["merged"] is False and b["reason"] == ""
-    for k in ("reprompted", "question_reprompted", "gone_seen", "gone_workers", "open_issues", "followups", "undone",
+    for k in ("reprompted", "question_reprompted", "gone_seen", "gone_workers", "open_issues", "followups", "undone", "undone_done",
               "cleaned", "parked_by", "parked_at"):
         assert k not in b
     for k in ("issues", "files", "depends", "decisions", "answers", "answered_by"):

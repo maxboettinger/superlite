@@ -51,7 +51,7 @@ def test_machine_line_levels_off(monkeypatch, tmp_path):
 
 def _status(monkeypatch, tmp_path, capsys, batches):
     monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
-    monkeypatch.setattr(backlog, "refresh_open", lambda r: {})
+    monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     backlog_state.update(backlog_state.path(tmp_path), lambda d: d["batches"].extend(batches))
     assert backlog.cmd_status(argparse.Namespace(all=False)) == 0
     return capsys.readouterr().out.splitlines()
@@ -115,7 +115,7 @@ def test_status_owed_all_present_does_not_write(monkeypatch, tmp_path, capsys):
     _levels(monkeypatch, 90.0)
     monkeypatch.setattr(trees, "present_simulators", lambda s: [U1, U2], raising=False)
     monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
-    monkeypatch.setattr(backlog, "refresh_open", lambda r: {})
+    monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     backlog_state.update(backlog_state.path(tmp_path), lambda d: d["batches"].append(_shipped("B7", _owed(U1, U2))))
     calls = []
     monkeypatch.setattr(backlog_state, "update", lambda *a, **k: calls.append(a))

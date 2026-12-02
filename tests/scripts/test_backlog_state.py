@@ -45,7 +45,7 @@ def test_questions_and_answers():
 def test_status_lines_one_screen():
     d = data(b("B1", ["a.py"], "shipped", pr=201, version="1.5.8", lead="W1"), b("B2", ["b.py"], "needs_decision", lead="W2"),
              b("B3", ["c.py"], depends=["B2"]), b("B4", ["d.py"], "parked", reason="tui layer red"), approved_ship=APPROVED)
-    assert bs.status_lines(d) == ["backlog o/r: 4 batches, 1 running, 1 shipped, ship approved (AskUserQuestion 2026-11-05T10:00:00Z)",
+    assert bs.status_lines(d) == ["backlog o/r: 4 batches, 0 running, 1 needs_decision, 1 parked, 1 shipped, ship approved (AskUserQuestion 2026-11-05T10:00:00Z)",
         "batch | issues | state | lead | PR | next", "B1 | #1 | shipped | W1 | #201 | 1.5.8",
         "B2 | #2 | needs_decision | W2 | - | sl backlog decide --print --batch B2", "B3 | #3 | planned | - | - | waits B2",
         "B4 | #4 | parked | - | - | tui layer red"]

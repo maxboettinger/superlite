@@ -53,10 +53,10 @@ def stops(monkeypatch):
 
 def test_fresh_question_names_lead(tmp_path, stops):
     question(tmp_path, 2.0)
-    assert row_next(bs.status_lines(data(worktree=str(tmp_path)))) == QUESTION
+    assert row_next(bs.status_lines(data(worktree=str(tmp_path)))) == "lead W2 wrote question.json, still running: sl backlog wait"
 
 
-def test_fresh_question_wins_over_stop_record(tmp_path, stops):
+def test_fresh_question_with_stop_record(tmp_path, stops):
     question(tmp_path, 2.0)
     stops["rec"] = {"t": 3000, "agent_id": "W2"}
     assert row_next(bs.status_lines(data(worktree=str(tmp_path)), sd=tmp_path)) == QUESTION
@@ -110,7 +110,7 @@ def test_no_worktree_key(tmp_path, stops, monkeypatch):
 def test_no_lead_id(tmp_path, stops):
     question(tmp_path, 2.0)
     lines = bs.status_lines(data(worktree=str(tmp_path), lead=""), sd=tmp_path)
-    assert row_next(lines) == "lead stopped with question.json: run sl backlog wait"
+    assert row_next(lines) == "lead wrote question.json, still running: sl backlog wait"
     assert stops["calls"] == []
 
 

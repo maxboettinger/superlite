@@ -438,33 +438,54 @@ def step_lines(rows: list) -> list:
     return out
 
 
-def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that wrote question.json or stopped (#1308) | O(m + w)
+def _question_state(b: dict):  # (fresh, answered) of the lead's question.json; unreadable or empty counts as unanswered | O(q)
+    try:  # O(1)
+        f = Path(b["worktree"]) / ".superlite" / "question.json"  # O(1)
+        fresh = f.stat().st_mtime * 1000 >= b.get("since", 0)  # O(1)
+    except (OSError, TypeError, KeyError):  # O(1)
+        return False, False  # O(1)
+    try:  # O(1)
+        qs = [q.get("question") for q in json.loads(f.read_text(encoding="utf-8")).get("questions") or []]  # O(q)
+        done = bool(qs) and all(isinstance(q, str) and (b.get("answers") or {}).get(q) for q in qs)  # O(q)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):  # O(1)
+        done = False  # O(1)
+    return fresh, done  # O(1)
+
+
+def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that wrote an unanswered question.json or stopped (#1308, #1377) | O(m + w)
     lead, since = b.get("lead"), b.get("since", 0)  # O(1)
     who = f"lead {lead}" if lead else "lead"  # O(1)
-    if b.get("worktree"):  # O(1)
-        try:  # O(1)
-            if (Path(b["worktree"]) / ".superlite" / "question.json").stat().st_mtime * 1000 >= since:  # O(1)
-                return f"{who} stopped with question.json: run sl backlog wait"  # O(1)
-        except (OSError, TypeError):  # O(1)
-            pass  # O(1)
+    fresh, answered = _question_state(b)  # O(q)
+    fresh = fresh and not answered  # O(1)
+    stop = False  # O(1)
     if sd is not None and lead:  # O(1)
         try:  # O(1)
             import fleet_io  # O(1)
             rec = fleet_io.latest_stop(sd, lead, since)  # O(m + w)
-            if rec is not None and not fleet_io.waiting_bg(rec):  # O(1)
-                return f"{who} stopped: run sl backlog wait"  # O(1)
-        except (OSError, ValueError, KeyError, TypeError):  # O(1)
+            stop = rec is not None and not fleet_io.waiting_bg(rec)  # O(1)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):  # O(1)
             pass  # O(1)
-    return "sl backlog wait"  # O(1)
+    if fresh and stop:  # O(1)
+        return f"{who} stopped with question.json: run sl backlog wait"  # O(1)
+    if fresh:  # O(1)
+        return f"{who} wrote question.json, still running: sl backlog wait"  # O(1)
+    return f"{who} stopped: run sl backlog wait" if stop else "sl backlog wait"  # O(1)
+
+
+def _undone_ids(b: dict) -> list:  # ids B.dN of the left-undone steps not marked done and not filed | O(undone)
+    gone = b.get("undone_done") or []  # O(1)
+    filed = b.get("filed") or {}  # O(1)
+    return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in filed]  # O(undone)
 
 
 def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list:
     bs = data.get("batches", [])
-    run = sum(1 for b in bs if b["state"] in ACTIVE)
     ship = data.get("approved_ship")
     sh = f"ship approved ({ship['by']} {ship['time']})" if ship else "ship not approved"
     repo = f" {data['repo']}" if data.get("repo") else ""
-    head = f"backlog{repo}: {len(bs)} batches, {run} running, {sum(1 for b in bs if b['state'] == 'shipped')} shipped, {sh}"
+    cnt = lambda st: sum(1 for b in bs if b["state"] == st)  # O(batches)
+    mid = "".join(f", {cnt(st)} {st}" for st in ("needs_decision", "parked") if cnt(st))  # O(batches)
+    head = f"backlog{repo}: {len(bs)} batches, {cnt('running')} running{mid}, {cnt('shipped')} shipped, {sh}"
     nl = note_line(data)
     if not bs:
         return [head] + left_out_lines(data) + ([nl] if nl else [])
@@ -493,7 +514,7 @@ def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list
                 left = ", ".join(a for a in b["after"] if not _shipped(data, a))  # O(after * batches)
                 nxt = (f"after {left}; " if left else "resumes next start; ") + nxt  # O(len)
         else:
-            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={len(b[k])}" for k in ("followups", "undone", "unverified") if b.get(k)) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
+            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={n}" for k, n in (("followups", len(b.get("followups") or [])), ("undone", len(_undone_ids(b))), ("unverified", len(b.get("unverified") or []))) if n) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
         issues = " ".join(ref(i) for i in b.get("issues", []))
         nxt += " cleanup owed" if s == "shipped" and owed(b) else ""  # O(1)
         lines.append(f"{b['id']} | {issues} | {s} | {b.get('lead') or '-'} | {'#%s' % b['pr'] if b.get('pr') else '-'} | {nxt}")
@@ -508,6 +529,9 @@ def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list
         w = waits_for(data, b) if b["state"] == "planned" else ""  # O(depends * batches)
         if ": " in w:  # O(1)
             lines.append(f"{b['id']} waits for {w}")  # O(1)
+    todo = [i for b in rows if b["state"] == "shipped" and in_round(data, b) for i in _undone_ids(b)]  # O(batches * (round + undone))
+    if todo:  # O(1)
+        lines.append("undone: " + " ".join(todo[:5]) + (f" (+{len(todo) - 5} more)" if len(todo) > 5 else "") + ": sl backlog owed --done <id> marks a step done")  # O(1)
     lines.extend(step_lines(rows))  # O(batches * steps)
     lines.extend(left_out_lines(data))
     if nl:

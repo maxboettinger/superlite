@@ -22,13 +22,13 @@ def fake_open(monkeypatch, fn):
     if not REAL:
         monkeypatch.setattr(backlog_tracker, "open_now", fn, raising=False)
     else:  # the real open_now runs; only its two outside reads are faked
-        monkeypatch.setattr(backlog_tracker, "_gh_closed", lambda repo, nums, root: set(nums) - set(fn(repo, nums, root)))
-        monkeypatch.setattr(backlog_tracker, "_jira_done", lambda keys: set(keys) - set(fn("", keys, None)))
+        monkeypatch.setattr(backlog_tracker, "_gh_closed", lambda repo, nums, root, failed=None: set(nums) - set(fn(repo, nums, root)))
+        monkeypatch.setattr(backlog_tracker, "_jira_done", lambda keys, failed=None: set(keys) - set(fn("", keys, None)))
 
 def test_status_drops_closed_markers_and_keeps_failed_reads(bk, capsys, monkeypatch):
     seed(bk, [shipped("B1", [5, 6], [5, 6])])
     calls = []
-    def f(repo, issues, root):
+    def f(repo, issues, root, failed=None):
         calls.append((repo, list(issues)))
         return [5]
     fake_open(monkeypatch, f)
@@ -41,13 +41,13 @@ def test_status_all_refreshes_earlier_rounds(bk, capsys, monkeypatch):
     seed(bk, [shipped("B1", [1], [1]), shipped("B2", [2], [2])])
     data = load(bk); data["round"] = ["B2"]
     bs.update(bs.path(bk.root), lambda d: d.update(round=["B2"]))
-    fake_open(monkeypatch, lambda repo, issues, root: [])
+    fake_open(monkeypatch, lambda repo, issues, root, failed=None: [])
     cli(capsys, "status", "--all")
     assert [b["open_issues"] for b in load(bk)["batches"]] == [[], []]
 
 def test_refresh_skips_a_list_changed_meanwhile(bk, monkeypatch):
     seed(bk, [shipped("B1", [5, 6], [5, 6])])
-    def f(repo, issues, root):
+    def f(repo, issues, root, failed=None):
         bs.update(bs.path(bk.root), lambda d: d["batches"][0].update(open_issues=[7]))
         return []
     fake_open(monkeypatch, f)
@@ -62,7 +62,7 @@ def test_refresh_without_markers_imports_nothing(bk, monkeypatch):
 
 def test_refresh_returns_changed_batches(bk, monkeypatch):
     seed(bk, [shipped("B1", [5, "PIX-9"], [5, "PIX-9"])])
-    fake_open(monkeypatch, lambda repo, issues, root: [])
+    fake_open(monkeypatch, lambda repo, issues, root, failed=None: [])
     assert bl.refresh_open(bk.root) == {"B1": []}
 
 def parked(bid, wt=None):

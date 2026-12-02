@@ -39,11 +39,11 @@ The room command is an argv list in `~/.superlite/machine.json` under `room`, ru
 - `leads_per_machine`: 12; live leads on the machine (herdr agents named `sl-*-lead`); herdr unreachable drops this limit.
 - `lead_weekly_max`: none; percent (0 to 100); an account at or above it in the weekly usage counts as not usable; a lead and every worker a lead starts skip an account at or above it while another is usable.
 
-The cap is the smallest of these limits, each a total lead count: running leads plus `room // lead_units`; `leads_per_repo`; running leads plus what `leads_per_machine` leaves; and, when no account is usable, the running leads. The line names the limit that decided first, then the room and the accounts. A key that is not valid falls back to its default and the line says `machine.json <key> invalid, default <v>`. Examples:
+The cap is the smallest of these limits, each a total lead count: running leads plus `room // lead_units`; `leads_per_repo`; running leads plus what `leads_per_machine` leaves; and, when no account is usable, the running leads. The line names the limit that decided first, then the room and the accounts. When the room, the machine or the accounts decide and leads run, the line opens with `= <n> running (+ <m> needs_decision) + <k>`: the running leads plus the new ones the limit allows. A key that is not valid falls back to its default and the line says `machine.json <key> invalid, default <v>`. Examples:
 
 - `cap: 6 (6 per repository; room 30 cores, 2 per lead; accounts ok)`
-- `cap: 2 (room 0 cores: two full suites run; accounts ok)`
-- `cap: 1 (no account usable: a1: weekly_all 95% >= lead_weekly_max 90%; room 12 cores, 2 per lead)`
+- `cap: 2 (= 2 running + 0; room 0 cores: two full suites run; accounts ok)`
+- `cap: 1 (= 1 running + 0; no account usable: a1: weekly_all 95% >= lead_weekly_max 90%; room 12 cores, 2 per lead)`
 
 Without a usable room command the cap falls back to `fixed cap 2: <why>` (for example `machine.json names no room command`, `room command exited 3`). Usage data missing reads `accounts unknown (no usage data)` and sets no limit. Planned batches that another planned batch holds by a shared file count in `<n> held by overlap`.
 

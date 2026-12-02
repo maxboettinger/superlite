@@ -48,19 +48,19 @@ def test_fixed_cap():
 
 def test_machine_bound():
     assert bc.decide(1, {"room": 40, "unit": "cores"}, "", D, 11, OK, 0) == (
-        2, "cap: 2 (11 of 12 leads on the machine; room 40 cores, 2 per lead; accounts ok)")
+        2, "cap: 2 (= 1 running + 1; 11 of 12 leads on the machine; room 40 cores, 2 per lead; accounts ok)")
 
 
 def test_no_account_usable():
     cfg = {**D, "lead_weekly_max": 90}
     acc = ("none", ["a1: weekly_all 95% >= lead_weekly_max 90%"])
     assert bc.decide(1, {"room": 12, "unit": "cores"}, "", cfg, 2, acc, 0) == (
-        1, "cap: 1 (no account usable: a1: weekly_all 95% >= lead_weekly_max 90%; room 12 cores, 2 per lead)")
+        1, "cap: 1 (= 1 running + 0; no account usable: a1: weekly_all 95% >= lead_weekly_max 90%; room 12 cores, 2 per lead)")
 
 
 def test_room_zero_reason():
     r = {"room": 0, "unit": "cores", "reason": "two full suites run"}
-    assert bc.decide(2, r, "", D, 4, OK, 0) == (2, "cap: 2 (room 0 cores: two full suites run; accounts ok)")
+    assert bc.decide(2, r, "", D, 4, OK, 0) == (2, "cap: 2 (= 2 running + 0; room 0 cores: two full suites run; accounts ok)")
 
 
 def test_accounts_unknown():
@@ -237,7 +237,7 @@ def test_lead_cap_room_held(tmp_path, monkeypatch):
     env = {"SUPERLITE_CLAUDE_PROFILE_BIN": str(profile(tmp_path, 40))}
     data = {"batches": [{"id": "B1", "state": "running"}]}
     assert bc.lead_cap(data, tmp_path, held=1, env=env) == (
-        7, "cap: 7 (room 12 cores, 2 per lead; accounts ok; 1 held by overlap)")
+        7, "cap: 7 (= 1 running + 6; room 12 cores, 2 per lead; accounts ok; 1 held by overlap)")
 
 
 def test_lead_cap_invalid_note_in_line(tmp_path, monkeypatch):
