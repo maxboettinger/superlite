@@ -65,6 +65,7 @@ def _run_dir(tmp_path):
     (tmp_path / ".superlite").mkdir()
     (tmp_path / ".superlite" / MODE_FILE).write_text(
         json.dumps({"mode": "ai", "time": "2026-11-10T10:00:00", "by": "user"}), encoding="utf-8")
+    (tmp_path / ".superlite" / "plan.md").write_text("# Plan\n\n### T1 one\n**Owns:** a.py\n", encoding="utf-8")
 
 
 def test_compact_source_adds_continuation_and_state_for_a_run(tmp_path):
