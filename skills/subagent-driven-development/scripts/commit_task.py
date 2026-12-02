@@ -121,14 +121,16 @@ for r in roots:
     sys.path.append(r)
 failures = []
 for rel in files:
-    for r in extra:  # the previous file's own roots go, and the modules loaded from them
-        if r in sys.path:
-            sys.path.remove(r)
-        for k in [k for k, m in sys.modules.items() if (getattr(m, "__file__", None) or "").startswith(r + os.sep)]:
-            del sys.modules[k]
-    extra = [os.path.abspath(os.path.join(root, r)) for r in file_roots.get(rel, [])]
-    for i, r in enumerate(extra):
-        sys.path.insert(i, r)
+    own = [os.path.abspath(os.path.join(root, r)) for r in file_roots.get(rel, [])]
+    if own != extra:  # other roots: the previous file's go, and the modules loaded from them
+        for r in extra:
+            if r in sys.path:
+                sys.path.remove(r)
+            for k in [k for k, m in sys.modules.items() if (getattr(m, "__file__", None) or "").startswith(r + os.sep)]:
+                del sys.modules[k]
+        extra = own
+        for i, r in enumerate(extra):
+            sys.path.insert(i, r)
     path = os.path.join(root, rel)
     parts = rel.replace("\\", "/")[:-3].split("/")
     under = [r for r in sorted(roots + extra, key=len, reverse=True) if os.path.abspath(path).startswith(r + os.sep)]
