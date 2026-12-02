@@ -21,6 +21,8 @@ STANDING: dict = {}  # O(1) set by backlog.py's start route: note text and the o
 ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no other started batch holds it (a shared root doc such as "
                  "CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list), edit it and name it in "
                  ".superlite/notes.md; if another started batch holds it, write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
+ROUTED_LINE = ("Follow-ups from shipped batches that name your files (fix one when the fix stays inside your batch's files and needs no "
+               "new design decision, as a `Ruling: adjacent fix:` line in notes.md; main files the rest): ")  # O(1)
 STARTED_LINE = "Files other started batches hold: "  # O(1)
 LATER_LINE = ("Files later, unstarted batches list (yours to edit when your issues need it; "
               "name each such file in .superlite/notes.md): ")  # O(1)
@@ -419,6 +421,9 @@ def lead_brief(batch, ctx):  # O(i + f + a)
                                              for o in started) + "." if started else "none."))  # O(b * f)
         if later:  # O(1)
             out.append(LATER_LINE + "; ".join(f"{clean(o.get('id', ''))} ({clean(o.get('state', ''))}) {_files(o)}" for o in later) + ".")  # O(b * f)
+    routed = batch.get("routed_followups") or []  # O(1)
+    if routed:  # O(1)
+        out.append(ROUTED_LINE + "; ".join(clean(x, NOTE_LIMIT) for x in routed) + ".")  # O(k)
     out.append(ROOT_DOC_RULE)  # O(1)
     out.append("Tracker: change no issue state yourself (merge and main close and move issues); the one exception is a comment with "
                "evidence (a duplicate's link, a measurement) when your issue or a standing note asks for one.")  # O(1)
