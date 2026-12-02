@@ -33,4 +33,5 @@ def test_passthrough_without_fast_filter_runs(tmp_path):
     root = xcode_repo(tmp_path, CFG)
     cp = rt(root, "--full", "--", "--only", "App")
     assert "already select the tests" not in cp.stderr
-    assert json.loads(cp.stdout.split("\n")[0]) if cp.stdout.startswith("{") else True
+    assert "echo FULL > .superlite/got.txt --only App" in cp.stderr  # the --full command ran with the pass-through
+    assert (root / ".superlite" / "got.txt").read_text(encoding="utf-8").split() == ["FULL", "--only", "App"]
