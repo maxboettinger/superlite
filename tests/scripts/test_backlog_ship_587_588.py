@@ -71,11 +71,11 @@ def test_wait_line_names_queue_place(sh, capsys):
     ship_lock.acquire(sh.lock, B2, None, 9_000)
     b3 = {"batch": "B3", "lead": "W6", "agent": "sl-x-w6", "repo": "o/r"}
     sh.live = {AG, "sl-x-w5", "sl-x-w6"}
-    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again\n")
+    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
     ship_lock.release(sh.lock, "B1")
     assert not ship_lock.acquire(sh.lock, b3, sh.live, 9_500)["acquired"]
     ship_lock.release(sh.lock, "B2")
-    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock free, B3 (W6) is first in the queue, queue place 2 of 2; run sl backlog ship B1 lock again\n")
+    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock free, B3 (W6) is first in the queue, queue place 2 of 2; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
 
 
 def test_healthy_wait_not_counted(sh, capsys):
