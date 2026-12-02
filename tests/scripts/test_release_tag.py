@@ -82,7 +82,7 @@ def _merge(sh, capsys, monkeypatch, tag_result):
     locked(sh, capsys); bs.update(bs.path(sh.root), lambda d: bs.batch(d, "B1").update({"version": "1.5.245"}))
     body = sh.wt / "b.md"; body.write_text("Batch B1.\n"); tags = []
     monkeypatch.setattr(release_tag, "tag", lambda root, v, sha, push=True: (tags.append((v, sha)), tag_result)[1])
-    sh.replies = {"maxapp ship": (0, "merged #12 as abc\n"), "gh pr view 12 --json mergeCommit -q .mergeCommit.oid": (0, "abc1234def\n")}
+    sh.replies = {"maxapp ship": (0, "merged #12 as abc\n"), "gh pr view 12 -R o/r --json mergeCommit -q .mergeCommit.oid": (0, "abc1234def\n")}
     return ship(capsys, "B1", "merge", "--title", "t", "--body-file", str(body)), tags
 
 
@@ -90,7 +90,7 @@ def test_merge_tags(sh, capsys, monkeypatch):
     (rc, out), tags = _merge(sh, capsys, monkeypatch, "tag v1.5.245 pushed")
     assert rc == 0 and "tag v1.5.245 pushed" in out
     assert tags == [("1.5.245", "abc1234def")]
-    assert ["gh", "pr", "view", "12", "--json", "mergeCommit", "-q", ".mergeCommit.oid"] in sh.calls
+    assert ["gh", "pr", "view", "12", "-R", "o/r", "--json", "mergeCommit", "-q", ".mergeCommit.oid"] in sh.calls
 
 
 def test_merge_tag_failure_keeps_exit(sh, capsys, monkeypatch):

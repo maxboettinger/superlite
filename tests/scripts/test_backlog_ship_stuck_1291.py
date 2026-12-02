@@ -1,5 +1,6 @@
 """#1291: sl backlog ship B merge stops on a check run that has a conclusion but is not COMPLETED (stuck) and names its rerun command."""
 import sys
+import types
 import pytest
 from test_backlog_ship import sh, ship, b1, locked  # noqa: F401
 from test_backlog_ship_from_main import fm, go  # noqa: F401
@@ -70,3 +71,40 @@ def test_stuck_check_from_main_parks_and_names_the_rerun(fm, capsys):
     assert rc == 3 and out.endswith(TEXT + "; lock released, B1 parked: run sl backlog ship B1 merge --from-main again\n")
     r = b1(sh)
     assert (r["state"], r["reason"]) == ("parked", TEXT) and ship_lock.holder(sh.lock) is None
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _tagged(monkeypatch):
+    monkeypatch.setitem(sys.modules, "release_tag", types.SimpleNamespace(tag=lambda root, version, sha: f"tag v{version} at {sha}"))
+
+
+def _every_gh_call_names_the_repo(calls):
+    gh = [c for c in calls if c[:1] == ["gh"]]
+    assert gh and all("-R" in c and c[c.index("-R") + 1] == "o/r" for c in gh), gh
+
+
+def test_merge_commit_read_names_the_repo_1342(sh, capsys, monkeypatch):
+    """#1342: the patch tag's merge-commit read names the repository, as every other gh call in backlog ship does."""
+    locked(sh, capsys)
+    _tagged(monkeypatch)
+    bs.update(bs.path(sh.root), lambda d: bs.batch(d, "B1").update({"version": "1.5.8"}))
+    body = sh.wt / "b.md"
+    body.write_text("Batch B1.\n")
+    sh.replies = {"maxapp ship": (0, "merged #201 as abc\n"), "gh pr view 201 -R o/r": (0, SHA + "\n")}
+    rc, out = ship(capsys, "B1", "merge", "--title", "B1: leads", "--body-file", str(body))
+    assert rc == 0 and out.startswith(f"tag v1.5.8 at {SHA}\nB1 shipped PR #201 1.5.8")
+    assert ["gh", "pr", "view", "201", "-R", "o/r", "--json", "mergeCommit", "-q", ".mergeCommit.oid"] in sh.calls
+    _every_gh_call_names_the_repo(sh.calls)
+
+
+def test_from_main_merge_commit_read_names_the_repo_1342(fm, capsys, monkeypatch):
+    """#1342: merge --from-main reads the merge commit from the batch's repository too."""
+    sh = fm
+    _tagged(monkeypatch)
+    sh.replies["gh pr view 301 -R o/r"] = (0, SHA + "\n")
+    rc, out = go(capsys)
+    assert rc == 0 and f"tag v1.5.8 at {SHA}\n" in out
+    assert ["gh", "pr", "view", "301", "-R", "o/r", "--json", "mergeCommit", "-q", ".mergeCommit.oid"] in sh.calls
+    _every_gh_call_names_the_repo(sh.calls)
