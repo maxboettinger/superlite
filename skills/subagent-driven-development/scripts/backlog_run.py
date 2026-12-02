@@ -864,6 +864,121 @@ def remove_worktree(root: Path, wt: Path, branch: str, bid: str, head: str | Non
     return [line]  # O(1)
 
 
+def removes_worktree(text: str, wt: str, root: str) -> bool:  # O(len + targets)
+    """True when the undone step only removes the gone worktree wt (#1369)."""
+    import shlex  # O(1)
+    t = re.sub(r"^main runs this:", "", text.strip(), flags=re.I).replace("`", "")  # O(len)
+    real = os.path.realpath(wt)  # O(len)
+    if os.path.exists(real):  # O(1)
+        return False  # O(1)
+    hit = False  # O(1)
+    for part in re.split(r"&&|;", t):  # O(len)
+        if any(c in part for c in "|&<>$\n"):  # O(len) a pipe, redirect, variable or second line is more work than a removal
+            return False  # O(1)
+        try:  # O(1)
+            a = shlex.split(part)  # O(len)
+        except ValueError:  # O(1)
+            return False  # O(1)
+        if not a:  # O(1)
+            continue  # O(1)
+        base = root  # O(1)
+        if a[0] == "rm":  # O(1)
+            args, flags = a[1:], None  # O(len)
+        elif a[0] == "git":  # O(1)
+            args = a[1:]  # O(len)
+            if args[:1] == ["-C"] and len(args) > 1:  # O(1)
+                base, args = os.path.join(root, os.path.expanduser(args[1])), args[2:]  # O(len)
+            if args[:2] == ["worktree", "prune"] and all(x.startswith("-") for x in args[2:]):  # O(len)
+                continue  # O(1)
+            if args[:2] != ["worktree", "remove"]:  # O(1)
+                return False  # O(1)
+            args, flags = args[2:], ("-f", "--force")  # O(len)
+        else:  # O(1)
+            return False  # O(1)
+        while args and args[0].startswith("-"):  # O(len)
+            if flags and args[0] not in flags:  # O(1)
+                return False  # O(1)
+            args = args[1:]  # O(len)
+        if not args:  # O(1)
+            return False  # O(1)
+        for x in args:  # O(targets)
+            if x.startswith("-") or any(c in x for c in "*?[{"):  # O(len)
+                return False  # O(1)
+            path = os.path.realpath(os.path.join(base, os.path.expanduser(x)))  # O(len)
+            if path == real:  # O(1)
+                hit = True  # O(1)
+            elif not path.startswith(real + os.sep) and (os.sep not in x or os.path.exists(path)):  # O(len) a bare word is prose ("then push")
+                return False  # O(1)
+    return hit  # O(1)
+
+
+def _drop_done_steps(p, root, b, out: list) -> list:  # O(size)
+    """Drop worktree-removal steps already done from the lines, the count and the record (#1369)."""
+    bid, wt, un = b["id"], b.get("worktree"), list(b.get("undone") or [])  # O(k)
+    if not wt or Path(wt).exists():  # O(1)
+        return out  # O(1)
+    done = [t for t in un if removes_worktree(str(t), wt, str(root))]  # O(k * len)
+    if not done:  # O(1)
+        return out  # O(1)
+    keep = [t for t in un if t not in done]  # O(k^2)
+    gone = {f"{bid} left undone: {t}" for t in done}  # O(k)
+    head = re.sub(r" undone=\d+", f" undone={len(keep)}" if keep else "", out[0], count=1)  # O(len)
+    moved = {f"d{old}": f"d{new}" for new, old in enumerate((n for n, t in enumerate(un, 1) if t not in done), 1)}  # O(k^2)
+
+    def drop(d):  # O(b + k)
+        x = bs.batch(d, bid)  # O(b)
+        x["undone"] = keep  # O(1)
+        if x.get("filed"):  # O(1) d<n> keys are positions in undone: renumber them, drop a dropped step's mark
+            x["filed"] = {moved.get(k, k): v for k, v in x["filed"].items() if k in moved or not k.startswith("d")}  # O(k)
+    bs.update(p, drop)  # O(size)
+    return [head] + [x for x in out[1:] if x not in gone]  # O(out)
+
+
+def route_followups(batches: list, bid: str, texts: list) -> list:  # O(texts * files * len)
+    """(batch id, state, file, text) for each follow-up naming a file of a batch not yet shipped (#1389)."""
+    live = [o for o in batches if o.get("id") != bid and o.get("state") != "shipped"]  # O(b)
+    names = [Path(f).name for f in {f for o in batches for f in o.get("files") or []}]  # O(files) every batch counts, the shipping one too
+
+    def named(path, text):  # O(len)
+        return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text) is not None  # O(len)
+
+    def hit(f, text):  # O(files + len)
+        base = Path(f).name  # O(1)
+        return named(f, text) or ("/" in f and names.count(base) == 1 and named(base, text))  # O(files + len)
+
+    out = []  # O(1)
+    for text in texts:  # O(texts)
+        for o in live:  # O(b)
+            f = next((f for f in o.get("files") or [] if hit(f, str(text))), None)  # O(files * len)
+            if f:  # O(1)
+                out.append((o["id"], o["state"], f, text))  # O(1)
+    return out  # O(texts * b)
+
+
+def _route(p, bid: str, texts: list) -> list:  # O(size)
+    """Routing lines for the shipping batch's follow-ups; planned and parked targets store them (#1389)."""
+    if not texts:  # O(1)
+        return []  # O(1)
+    hits = route_followups(bs.load(p)["batches"], bid, texts)  # O(size)
+    lines, store = [], []  # O(1)
+    for tid, state, f, text in hits:  # O(hits)
+        if state in ("planned", "parked"):  # O(1)
+            lines.append(f"{bid} follow-up routed: {tid} ({state}) holds {f}; its lead brief carries it")  # O(1)
+            store.append((tid, f"{bid}: {text}"))  # O(1)
+        else:  # O(1)
+            how = f"works after sl backlog answer {tid} --file F" if state == "needs_decision" else "gives it to its lead"  # O(1)
+            lines.append(f"{bid} follow-up routable: {tid} ({state}) holds {f}; sl backlog tell {tid} --text T {how}")  # O(1)
+
+    def mark(d):  # O(hits * k)
+        for tid, entry in store:  # O(hits)
+            have = bs.batch(d, tid).setdefault("routed_followups", [])  # O(b)
+            if entry not in have:  # O(k)
+                have.append(entry)  # O(1)
+    if store:  # O(1)
+        bs.update(p, mark)  # O(size)
+    return lines  # O(hits)
+
+
 def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> list:  # O(size)
     bid = b["id"]
     bs.update(p, lambda d: bs.batch(d, bid).__setitem__("state", "shipped"))  # O(size)
@@ -886,11 +1001,13 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
     else:  # O(1)
         out = [f"{bid} shipped{pr}{ver} summary={summ}{cnt}"]  # O(1)
     out.extend(f"{bid} follow-up: {t}" for t in fu)  # O(k)
+    out.extend(_route(p, bid, fu))  # O(size)
     out.extend(f"{bid} left undone: {t}" for t in un)  # O(k)
     out.extend(f"{bid} UNVERIFIED: {t}" for t in uv)  # O(k)
     out.extend(f"{bid} late note: {t}" for t in lt)  # O(k)
     if b.get("open_issues"):  # O(k)
         out.append(f"{bid} OPEN " + " ".join(bs.ref(n) for n in b["open_issues"]))  # O(k)
+    out.extend(f"{bid} {t}" for t in b.get("jira_failed") or [])  # O(k)
     if not b.get("cleaned") and b.get("worktree"):  # O(1)
         fail = project_cleanup(root, Path(b["worktree"]), b.get("branch") or "", bid)  # O(cmd)
         if fail:  # O(1)
@@ -899,7 +1016,7 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
     if owed_line:  # O(1)
         out.append(owed_line)  # O(1)
     if not b.get("worktree") or wt is None:  # O(1)
-        return out  # O(1)
+        return _drop_done_steps(p, root, b, out)  # O(size)
     if push:  # O(1)
         rc, msg = _run(["maxapp", "ship", "-C", str(wt)], root)  # O(cmd)
         if rc:  # O(1)
@@ -923,7 +1040,7 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
         else:
             x.pop("cleanup_owed", None)
     bs.update(p, mark)  # O(size)
-    return out
+    return _drop_done_steps(p, root, b, out)  # O(size)
 
 
 def _build_start(p, sd, data, b, wt, plan, fleet_io) -> list:  # the planning lead is done: check the plan, start the build lead | O(size) + spawns

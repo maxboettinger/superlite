@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R (--after B2 resumes it once B2 shipped, #1365); a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306)."""
+"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R (--after B2 resumes it once B2 shipped, #1365); a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306); add B <issues> (main only) adds issues to an unshipped batch (#1389); owed lists the round's unverified items, left-undone steps and follow-ups; owed --filed ID=KEY marks one filed (#1389)."""
 # Complexity notation: i = open issues, b = batches, q = questions
 import argparse  # O(1)
 import copy  # O(1)
@@ -1133,6 +1133,47 @@ def cmd_skip(a) -> int:
     return rc  # O(1)
 
 
+def add_issues(data: dict, bid: str, text: str) -> str:
+    """Add the issues in text (pin_list syntax) to the unshipped batch bid, or raise ValueError/KeyError (#1389)."""
+    import backlog_state as bs  # O(1)
+    b = bs.batch(data, bid)  # O(batches)
+    plain = ",".join(x.lstrip("#") for x in re.split(r"[,\s]+", text or "") if x)  # O(len)
+    replan = f"sl backlog plan --issues {plain} --add plans the issue"  # O(1)
+    if b["state"] == "shipped":  # O(1)
+        raise ValueError(f"{bid} is shipped; {replan}")  # O(1)
+    if b.get("merged"):  # O(1)
+        raise ValueError(f"{bid} already merged PR #{b.get('pr')}; {replan}")  # O(1)
+    is_jira, ids = pin_list(text)  # O(len)
+    if not ids:  # O(1)
+        raise ValueError("no issue to add")  # O(1)
+    source = data.get("source", {}).get("tracker")  # O(1)
+    if source and is_jira != (source == "jira"):  # O(1)
+        kind, reads = ("a Jira key", "GitHub") if is_jira else ("a GitHub number", "Jira")  # O(1)
+        raise ValueError(f"{bs.ref(ids[0])} is {kind}, but this backlog reads {reads}")  # O(1)
+    for n in ids:  # O(ids * (skipped + batches * issues))
+        if n in data.get("skipped", []):  # O(skipped)
+            raise ValueError(f"{bs.ref(n)} is skipped; sl backlog unskip {n} takes it back")  # O(1)
+        held = next((o for o in data["batches"] if o["state"] != "shipped" and n in o.get("issues", [])), None)  # O(batches * issues)
+        if held:  # O(1)
+            raise ValueError(f"{bs.ref(n)} is in {held['id']} ({held['state']})")  # O(1)
+    b["issues"] = b["issues"] + ids  # O(issues)
+    if "outside" in data:  # O(1)
+        data["outside"] = [o for o in data["outside"] if o.get("number") not in ids]  # O(outside * ids)
+    one = len(ids) == 1  # O(1)
+    msg = f"added {' '.join(bs.ref(n) for n in ids)} to {bid} ({b['state']}); "  # O(ids)
+    it = "it" if one else "them"  # O(1)
+    if b["state"] in ("planned", "parked"):  # O(1) the next start writes the brief; tell refuses both
+        return msg + f"its lead brief lists {it}"  # O(1)
+    first = f"sl backlog answer {bid} --file F first, then " if b["state"] == "needs_decision" else ""  # O(1) tell refuses until answered
+    return msg + (f"its merge closes or moves {it}; its lead's brief predates {it}: "
+                  f"{first}sl backlog tell {bid} --text T tells the lead")  # O(1)
+
+
+def cmd_add(a) -> int:
+    """sl backlog add B <issues>, main session only (#1389)."""
+    return _main_only("add", lambda bs, d: add_issues(d, a.batch, a.issues))  # O(b * issues)
+
+
 def cmd_unskip(a) -> int:
     import backlog_undo  # O(1)
     return _main_only("unskip", lambda bs, d: backlog_undo.unskip_issue(d, a.issue))  # O(skipped)
@@ -1262,6 +1303,62 @@ def cmd_status(a) -> int:
     return 0  # O(1)
 
 
+OWED_KINDS = (("u", "unverified", "unverified"), ("d", "undone", "left undone"), ("f", "followups", "follow-up"))  # O(1) id letter, batch key, label
+
+
+def owed_items(data: dict) -> list:
+    """The round's unverified items, left-undone steps and follow-ups, in batch order, each with its filed key or None (#1389)."""
+    import backlog_state as bs  # O(1)
+    return [{"id": f"{b['id']}.{letter}{n}", "batch": b["id"], "kind": kind, "text": text,
+             "filed": (b.get("filed") or {}).get(f"{letter}{n}")}
+            for b in data.get("batches", []) if bs.in_round(data, b)  # O(b * round)
+            for letter, key, kind in OWED_KINDS for n, text in enumerate(b.get(key) or [], 1)]  # O(items)
+
+
+def _mark_filed(bs, data: dict, marks: list) -> str:
+    """Store each ID=KEY mark on its batch's filed dict, or raise ValueError (#1389)."""
+    known = {i["id"]: i for i in owed_items(data)}  # O(items)
+    done = []  # O(1)
+    for mark in marks:  # O(marks * batches)
+        item, sep, key = mark.partition("=")  # O(len)
+        if not sep:  # O(1)
+            raise ValueError("--filed takes ID=KEY, such as B1.f1=#1450")  # O(1)
+        bid, _, rest = item.partition(".")  # O(len)
+        iid = f"{bid.upper()}.{rest.lower()}"  # O(len)
+        if iid not in known:  # O(1)
+            raise ValueError(f"unknown item {item}; sl backlog owed lists the ids")  # O(1)
+        if GH_RE.fullmatch(key):  # O(1)
+            key = "#" + key.lstrip("#")  # O(1)
+        elif KEY_RE.fullmatch(key.upper()):  # O(1)
+            key = key.upper()  # O(1)
+        else:
+            raise ValueError(f"not an issue key: {key}")  # O(1)
+        bs.batch(data, known[iid]["batch"]).setdefault("filed", {})[rest.lower()] = key  # O(batches)
+        done.append(f"filed: {iid} -> {key}")  # O(1)
+    return "\n".join(done)  # O(marks)
+
+
+def cmd_owed(a) -> int:
+    """sl backlog owed [--filed ID=KEY]: what main still owes this round; marking is main only (#1389)."""
+    import backlog_state as bs  # O(1)
+    if a.filed:  # O(1)
+        rc = _main_only("owed --filed", lambda state, d: _mark_filed(state, d, a.filed))  # O(marks * batches)
+        if rc:  # O(1)
+            return rc  # O(1)
+    items = owed_items(bs.load(bs.path(_root())))  # O(size)
+    if not items:  # O(1)
+        print("owed: nothing in this round")  # O(1)
+        return 0  # O(1)
+    todo = [i for i in items if not i["filed"]]  # O(items)
+    filed = [i for i in items if i["filed"]]  # O(items)
+    line = "{id} {kind}: {text}".format_map  # O(1)
+    out = [f"owed: {len(todo)} open, {len(filed)} filed (sl backlog owed --filed ID=KEY marks one)", *map(line, todo)]  # O(items)
+    if filed:  # O(1)
+        out += ["filed:", *(f"{line(i)} -> {i['filed']}" for i in filed)]  # O(items)
+    print("\n".join(out))  # O(items)
+    return 0  # O(1)
+
+
 def _issue_arg(s: str):
     if s.isdigit():  # O(1)
         return int(s)  # O(1)
@@ -1317,6 +1414,9 @@ def main(argv=None) -> int:
                        ("ship", "ship a batch: ship B merge|done|..."),
                        ("notes", "print a batch's full reason, no-change text and notes: notes B")):  # O(1) routed before parsing; listed for --help
         sub.add_parser(name, help=text)  # O(1)
+    ow = sub.add_parser("owed", help="list what main still owes this round (--filed ID=KEY marks one filed, main only)")  # O(1) #1389
+    ow.add_argument("--filed", action="append", metavar="ID=KEY")  # O(1)
+    ow.set_defaults(fn=cmd_owed)  # O(1)
     de = sub.add_parser("decide", help="record the user's answers (--print, --file FILE, --approve-ship --source prompt); FILE needs \"by\": \"user\", \"main\" or {question: \"user\"|\"main\"}")
     de.add_argument("--print", action="store_true")
     de.add_argument("--batch")
@@ -1327,6 +1427,10 @@ def main(argv=None) -> int:
     sk = sub.add_parser("skip", help="keep an issue out of every later plan")
     sk.add_argument("issue", type=_issue_arg)
     sk.set_defaults(fn=cmd_skip)
+    ad = sub.add_parser("add", help="add issues to an unshipped batch: add B <issues> (main only)")  # O(1) #1389
+    ad.add_argument("batch", type=str.upper)  # O(1)
+    ad.add_argument("issues", help="GitHub numbers (362,#433) or Jira keys (PIX-1,PIX-2)")  # O(1)
+    ad.set_defaults(fn=cmd_add)  # O(1)
     us = sub.add_parser("unskip", help="take an issue off the skipped list")  # O(1)
     us.add_argument("issue", type=_issue_arg)  # O(1)
     us.set_defaults(fn=cmd_unskip)  # O(1)
@@ -1342,7 +1446,7 @@ def main(argv=None) -> int:
     nt = sub.add_parser("note", help="store FILE as the standing note every later lead brief carries (an empty file or /dev/null clears it); starts no batch")  # O(1)
     nt.add_argument("file")  # O(1)
     nt.set_defaults(fn=cmd_note)  # O(1)
-    for sp in (st, pl, de, sk, us, pk, rs, nt):  # O(1)
+    for sp in (st, pl, de, sk, ad, ow, us, pk, rs, nt):  # O(1)
         sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)
     try:
