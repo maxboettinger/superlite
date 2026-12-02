@@ -1,0 +1,16 @@
+- start fca95e94f9f32f38fb6345503dae125aab4d0923
+- unblocked: dispatched T1 at 17:43:50; waiting on fixes: none
+- tests fast passed=3 failed=10 skipped=0 seconds=1.1
+- tests fast passed=314 failed=1 skipped=0 seconds=42.1
+Ruling: T1 may add "commands" to the JSON key set in tests/scripts/test_feedback_list_triage_1388.py:167 - B432's test pins the exact group keys and the new key is #1398's deliverable; no started batch holds that file - cost if wrong: one test line
+- Ruling: T1 also commits tests/scripts/test_feedback_list_triage_1388.py - declared before the test run (run_tests --also)
+- tests fast passed=315 failed=0 skipped=0 seconds=42.3
+- commit T1 a510193da0 command in auto feedback and triage
+- Ruling: T1 also commits tests/scripts/test_feedback_list_triage_1388.py - T1 adds commands to the pinned JSON group key set (#1398 deliverable)
+- tests fast passed=280 failed=0 skipped=0 seconds=37.1
+- tests fast passed=316 failed=0 skipped=0 seconds=64.0
+- tests fast passed=316 failed=0 skipped=0 seconds=62.4
+- tests fast passed=134 failed=0 skipped=0 seconds=12.8
+- tests fast passed=316 failed=0 skipped=0 seconds=49.4
+- commit T1 a1b112a6b2 command in auto feedback and triage
+- tests full passed=17377 failed=0 skipped=12 seconds=430.5
