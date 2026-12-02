@@ -272,7 +272,7 @@ def test_block_names_same_call_kill_830():
     r = run("pkill -f server")
     assert r.returncode == 2
     for part in ("helper & pid=$!; ...; kill $pid", "Claude Code: TaskStop", "auto-mode classifier",
-                 "kill <PID>", "caffeinate -w <PID>", "Windows: taskkill /PID <PID>"):
+                 "kill <PID>", "sl fleet wait --pid <PID>", "Windows: taskkill /PID <PID>"):
         assert part in r.stderr, part
     assert "Kill only the PIDs you started" not in r.stderr
 
@@ -346,3 +346,30 @@ def test_docs_name_pgrep_841():
     text = (ROOT / "docs" / "hooks.md").read_text(encoding="utf-8")
     line = next(ln for ln in text.splitlines() if ln.startswith("- `block-unsafe-kill`: always on"))
     assert "`pgrep -f <pattern>`" in line and "(#841)" in line
+
+
+# --- #1439: the way to wait for a process is sl fleet wait --pid, not caffeinate -w
+
+
+def test_block_names_fleet_wait_1439():
+    for tool in ("Bash", "Monitor"):
+        r = run("pkill -f server", tool)
+        assert r.returncode == 2, tool
+        assert "(to wait for its end: sl fleet wait --pid <PID>)" in r.stderr, tool
+        assert "caffeinate" not in r.stderr, tool
+
+
+def test_powershell_block_names_no_posix_wait_1439():
+    r = run("Stop-Process -Name node", "PowerShell")
+    assert r.returncode == 2
+    assert "fleet wait" not in r.stderr and "caffeinate" not in r.stderr
+
+
+def test_fleet_wait_passes_the_hook_1439():
+    assert run("sl fleet wait --pid 4242 --timeout 540000").returncode == 0
+
+
+def test_docs_name_fleet_wait_1439():
+    text = (ROOT / "docs" / "hooks.md").read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if ln.startswith("- `block-unsafe-kill`: always on"))
+    assert "`sl fleet wait --pid <PID>` to wait for one that ends on its own (#1439)" in line
