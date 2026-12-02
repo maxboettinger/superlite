@@ -405,7 +405,7 @@ def lead_line(sd: Path, wid: str, w: dict) -> str:  # O(plan bytes)
 
 
 def lead_lines(sd: Path, fleet: dict) -> list[str]:  # O(w log w + plan bytes)
-    """One line per plan lead (role lead with a spawn plan): ready or busy ones first, then the newest spawned (#1425)."""
+    """One line per plan lead (role lead with a spawn plan): those neither stopped nor blocked first (file order), then the newest spawned (#1425)."""
     ws = [(k, w) for k, w in (fleet.get("workers") or {}).items() if isinstance(w, dict) and w.get("role") == "lead" and w.get("plan")]  # O(w)
     live = [x for x in ws if x[1].get("state") not in ("stopped", "blocked")]  # O(w)
     live_keys = {k for k, _ in live}  # O(w)
