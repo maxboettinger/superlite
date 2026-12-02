@@ -848,8 +848,8 @@ def report_files(sd, tid):  # O(r*B); the `files` of tid's newest fleet report (
     return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []  # O(files)
 
 
-def fresh_report_files(sd, tid, since):  # O(r*B); the `files` of tid's newest fleet report when it is newer than `since` (epoch seconds; None = always), else []
-    best = None  # (mtime, files) | O(1)
+def fresh_report(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> dict[str, Any] | None:  # O(r*B); tid's newest fleet report (of `roles` when given) newer than `since` (epoch seconds; None = always)
+    best = None  # (mtime, report) | O(1)
     for p in (Path(sd) / "fleet" / "reports").glob("*.json") if sd else []:  # O(r) iterations
         try:  # O(1)
             rep = json.loads(p.read_text(encoding="utf-8"))  # O(B)
@@ -858,11 +858,41 @@ def fresh_report_files(sd, tid, since):  # O(r*B); the `files` of tid's newest f
             continue  # O(1)
         if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:  # O(k)
             continue  # O(1)
+        if roles and rep.get("role") and rep["role"] not in roles:  # a report without a role counts | O(1)
+            continue  # O(1)
         if best is None or when > best[0]:  # O(1)
-            best = (when, rep.get("files"))  # O(1)
-    if best is None or not isinstance(best[1], list) or (since is not None and best[0] <= since):  # O(1)
+            best = (when, rep)  # O(1)
+    if best is None or (since is not None and best[0] <= since):  # O(1)
+        return None  # O(1)
+    return best[1]  # O(1)
+
+
+def fresh_report_files(sd, tid, since, roles=None):  # O(r*B); the `files` of fresh_report, [] when none
+    files = (fresh_report(sd, tid, since, roles) or {}).get("files")  # O(r*B)
+    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []  # O(files)
+
+
+def shrunk(sha: str, files: list[str]) -> list[tuple[str, int, int]]:  # O(size of shrunk candidates) + git spawns
+    """(file, old lines, new lines) of each file still present at `sha` that kept at most 30% of 100 or more lines (#1379)."""
+    if not files:  # O(1)
         return []  # O(1)
-    return [_rel(x) for x in best[1] if isinstance(x, str)]  # O(files)
+    diff = git("diff", "--numstat", "-z", "--no-renames", f"{sha}^", sha, "--", *files, check=False)  # O(output) + process spawn
+    out = []  # O(1)
+    for row in diff.stdout.split("\0"):  # O(m) iterations
+        parts = row.split("\t", 2)  # O(len)
+        if len(parts) < 3 or parts[0] == "-":  # binary or empty | O(1)
+            continue  # O(1)
+        added, removed, f = int(parts[0]), int(parts[1]), parts[2]  # O(1)
+        if removed < 70:  # 100 lines losing 70% removes at least 70: no further spawn | O(1)
+            continue  # O(1)
+        if not git("ls-tree", sha, "--", f, check=False).stdout:  # deleted | O(1) + process spawn
+            continue  # O(1)
+        before = subprocess.run(["git", "show", f"{sha}^:{f}"], capture_output=True).stdout  # O(file) + process spawn
+        old = before.count(b"\n") + (1 if before and not before.endswith(b"\n") else 0)  # O(file)
+        new = old - removed + added  # O(1)
+        if old >= 100 and new * 10 <= old * 3:  # O(1)
+            out.append((f, old, new))  # O(1)
+    return out  # O(1)
 
 
 def last_checkpoint(ledger, tid):  # O(c); the sha of the newest `commit tid sha` ledger line, None when there is none or no ledger
@@ -1084,11 +1114,29 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
             for f in edits:  # O(m) iterations
                 a.owned_notes.pop(f, None)  # O(1)
         reason = "; ".join(f"edits {f} owned by {', '.join(owners_of[f])}" for f in edits)  # O(m*n)
-        run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in edits)]  # plan order | O(n*m)
-        every_run = all(any(t in running for t in owners_of[f]) for f in edits)  # O(m*n)
         plan_arg = getattr(a, "plan_arg", a.plan)  # O(1)
-        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, edits))} --ruling TEXT --plan {plan_arg}"  # O(m)
-        if every_run:  # O(1)
+        unlisted = []  # edits tid's own report does not list: left to their owners (#1379) | O(1)
+        if sd_ and fresh_report(sd_, tid, since) is not None:  # no report at all (fleet off): every edit keeps the --also cue | O(r*B)
+            own = set(fresh_report_files(sd_, tid, since, roles=("implementer", "fixer")))  # O(r*B)
+            unlisted = [f for f in edits if f not in own and any(t in done or t in running for t in owners_of[f])]  # an owner that never ran has nothing to commit | O(m*n)
+        listed = [f for f in edits if f not in unlisted]  # O(m^2)
+        groups = {}  # owners -> unlisted files | O(1)
+        for f in unlisted:  # O(m) iterations
+            groups.setdefault(tuple(owners_of[f]), []).append(f)  # O(n)
+        order = list(info)  # O(n)
+        for owners, fs in sorted(groups.items(), key=lambda g: [order.index(t) for t in g[0]]):  # owners in plan order | O(g log g * n)
+            what = f"{', '.join(fs)} {'is' if len(fs) == 1 else 'are'} not in {tid}'s report; leave {'it to its' if len(fs) == 1 else 'them to their'} owner"  # O(m)
+            busy = [t for t in owners if t in running]  # O(n)
+            if busy:  # O(1)
+                note_once(a, f"next: {what}: once {', '.join(busy)} {'is' if len(busy) == 1 else 'are'} done: commit_task {' '.join(owners)} {tid} --plan {plan_arg}")  # O(n)
+            else:  # O(1)
+                note_once(a, f"next: {what}: commit_task {' '.join(owners)} --plan {plan_arg}, then commit_task {tid} --plan {plan_arg}")  # O(n)
+        run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in listed)]  # plan order | O(n*m)
+        every_run = all(any(t in running for t in owners_of[f]) for f in listed)  # O(m*n)
+        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, listed))} --ruling TEXT --plan {plan_arg}"  # O(m)
+        if not listed:  # O(1)
+            pass  # O(1)
+        elif every_run:  # O(1)
             who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"  # O(n)
             note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")  # O(1)
         else:  # O(1)
@@ -1190,6 +1238,12 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")  # O(1) file I/O
     resolve_blocked(a.log, tid, set(mine))  # O(log size)
     if not reused:  # O(1)
+        warned = []  # O(1)
+        for f, old, new in shrunk(sha, mine):  # O(size of shrunk files) + git spawns
+            text = f"{tid}: {f} lost {old - new} of {old} lines ({round((old - new) * 100 / old)}%); check that a write did not truncate it (#1379)"  # O(1)
+            print(text, file=sys.stderr)  # O(1)
+            warned.append((f, 0, text, "unsure", "commit_task", "open"))  # O(1)
+        nt.add_incidents(a.log, warned)  # O(k) one append
         pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))  # O(m log m) stat
         if pf:  # O(1)
             a.probe_files[tid] = pf  # O(1)
