@@ -60,6 +60,7 @@ unit layer green (a configured test command too) (`run_tests: unit layer stamped
 error prints `run_tests: unit layer not stamped: <err>` and never changes the exit code. `--record` never stamps.
 A Swift `--fast` run whose template holds `{only_testing}` maps each test file to `-only-testing:<Target>/<Suite>` (target from the project's target membership: Sources phase files, synchronized folders, Package.swift paths; then folder names); a path outside every test target is named and skipped, never widened to the unfiltered `test` command (#1119, was #398).
 Every test subprocess (pytest, a test-cmd.json command and its setup) gets the environment without `SUPERLITE_FLEET_*` variables (a fleet pane's worker, role and parent dir); a test-cmd.json `env` entry still applies on top.
+`--env K=V` also reaches a `maxapp remote` test command (test, test_file, the --base-skips rerun): `K=V <command>` goes in front of its one quoted remote command word (`export K=V; <command>` before a compound command or one that expands `$K`); one with no command word (the `.maxapp` `ci` key) or several words exits 2 naming that form. A full run with `--env` takes no maxapp test stamp, and `--base-skips` passes `--env` to its base run (#1405).
 A test-cmd.json `{only_testing}` placeholder in a project with no Swift files is refused before the run (exit 2, `test-cmd.json uses {only_testing}, the Xcode (Swift) placeholder, ...`, no incident; `--background` refuses in the parent).
 `--wait` ends with a stderr summary line (`tests (full): P passed, F failed`), looks once more at its deadline, and on a timeout names the live pid and the rerun command; a runner's output goes to temp files, so a child left running cannot hold the run.
 `--limit S` (default 3600; 0 = none) kills a test command's whole process tree after S seconds: exit 2, a red summary `wall-clock limit: test run killed after S s` and a `no-result` incident.
@@ -1962,7 +1963,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
     ap.add_argument("--run-id", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--publish", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--destination", action="append", default=[], metavar="D", help="xcodebuild destination to run (repeatable; `all` = every test-cmd.json destination); default: all on a full run, the first on a fast run")  # O(1)
-    ap.add_argument("--env", action="append", default=[], metavar="K=V", help="set K=V in the test command's environment (repeatable; beats test-cmd.json env)")  # O(1)
+    ap.add_argument("--env", action="append", default=[], metavar="K=V", help="set K=V in the test command's environment (repeatable; beats test-cmd.json env; a maxapp remote command gets it as a prefix of its quoted remote command, #1405)")  # O(1)
     argv = list(sys.argv[1:] if argv is None else argv)  # O(len argv)
     tail = argv[argv.index("--") + 1:] if "--" in argv else []  # args after the first bare -- go to the test command | O(len argv)
     argv = argv[:argv.index("--")] if "--" in argv else argv  # O(len argv)
@@ -2282,6 +2283,7 @@ SHELL_OPS = frozenset("();<>|&")  # O(1)
 
 REMOTE_VALUE_OPTS = testcmd.REMOTE_VALUE_OPTS  # O(1) moved to testcmd (#1147)
 REMOTE_FLAGS = testcmd.REMOTE_FLAGS  # O(1)
+REMOTE_RESERVED = frozenset("! { } [[ ]] case coproc do done elif else esac fi for function if in select then time until while".split())  # O(1) a shell word that cannot take a VAR=1 prefix (#1405)
 _remote_at = testcmd.remote_at  # O(1)
 is_remote_command = testcmd.is_remote_command  # O(1)
 
@@ -2309,6 +2311,58 @@ def remote_junit(command: str, cwd: Path) -> tuple[str, Path | None]:  # a maxap
         print("run_tests: WARNING: cannot add --fetch to the maxapp remote command; its JUnit report stays on the remote host, so its printed output is read", file=sys.stderr)  # O(1)
         return named, None  # O(1)
     return fetched, Path(top) / name  # O(1)
+
+
+def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote command with env as a prefix of its one quoted remote word, and a refusal text ("" when none) (#1405) | O(len^2)
+    if not env or not is_remote_command(command):  # O(len)
+        return command, ""  # O(1)
+    words = shlex.split(command)  # O(len)
+    j = _remote_at(words) + 2  # O(w)
+    while j < len(words):  # O(w)
+        if words[j] in REMOTE_VALUE_OPTS:  # O(1)
+            j += 2  # O(1)
+        elif words[j] in REMOTE_FLAGS:  # O(1)
+            j += 1  # O(1)
+        else:  # O(1)
+            break  # O(1)
+    if j < len(words) and words[j] == "--":  # O(1)
+        j += 1  # O(1)
+    rest = words[j:]  # O(w)
+    names = ", ".join(env)  # O(env)
+    assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())  # O(env)
+
+    def refuse(why):  # O(len)
+        return command, f"--env {names} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests prefixes {assigns} to it, or run maxapp remote [options] '{assigns} <command>' yourself (#1405)"  # O(len)
+
+    if not rest:  # O(1)
+        return refuse("it has no command word, so maxapp runs the .maxapp ci command")  # O(len)
+    if len(rest) > 1:  # O(1)
+        return refuse(f"its command is {len(rest)} words, not one quoted word")  # O(len)
+    word = rest[0]  # O(1)
+    try:  # O(len)
+        compound = "\n" in word or _has_shell_op(word) or not shlex.split(word) or shlex.split(word)[0] in REMOTE_RESERVED  # O(len)
+    except ValueError:  # O(1)
+        compound = True  # O(1)
+    compound = compound or re.search(r"\$(?:\{[#!]?)?(?:" + "|".join(env) + r")(?![A-Za-z0-9_])", word) is not None  # a prefix is set after the word's own $K expands | O(len*env)
+    prefix =f"export {assigns}; " if compound else f"{assigns} "  # O(env)
+    q = shlex.quote(prefix)  # O(len)
+    for p in range(len(command) - 1, 0, -1):  # the start of the command word, scanned from the end | O(len^2)
+        if command[p - 1].isspace() is False or command[p].isspace():  # O(1)
+            continue  # O(1)
+        try:  # O(len)
+            if shlex.split(command[p:]) != [word] or shlex.split(command[:p]) != words[:j]:  # O(len)
+                continue  # O(1)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        new = command[:p] + q[:-1] + command[p + 1:] if command[p] == "'" else command[:p] + q + command[p:]  # O(len)
+        try:  # O(len)
+            ok = shlex.split(new) == words[:j] + [prefix + word]  # O(len)
+        except ValueError:  # O(1)
+            ok = False  # O(1)
+        if ok:  # O(1)
+            return new, ""  # O(1)
+        break  # O(1)
+    return refuse("its command word cannot be rewritten in place")  # O(len)
 
 
 def narrowed_remote(command: str, paths: list[str], tree: Path) -> str | None:  # the remote command with its pytest test paths replaced by paths; None when it cannot be rewritten safely | O(len + w)
@@ -2396,15 +2450,21 @@ def run_base_tests(a, root, tree, paths):  # the project's fast test command for
             if spec is None or spec["python"]:  # the built-in pytest runner | O(1)
                 cmd = testcmd.python_command(tree, [p for p in paths if (tree / p).is_file()], None, str(xml))  # O(p)
                 ran = shlex.join(str(c) for c in cmd)  # O(len)
-                r = run_captured(cmd, limit=a.limit, env=child_env(), cwd=str(tree))  # O(o) + the run
+                r = run_captured(cmd, limit=a.limit, env=child_env(getattr(a, "cli_env", None)), cwd=str(tree))  # O(o) + the run
             else:  # O(1)
                 command = with_derived_data(spec["command"], tree)  # O(len)
                 command, fetch_report = remote_junit(command, tree)  # a remote {junit} is an in-tree report fetched back (#1169) | O(len)
-                ran = command  # O(len)
+                cli = getattr(a, "cli_env", None) or {}  # O(e)
+                final, why = remote_env(root_superlite(command, root).replace("{junit}", str(xml)), cli)  # --env reaches a maxapp remote rerun, its values never path-rewritten (#1405) | O(len^2)
+                if why:  # O(1)
+                    print(f"run_tests: --base-skips: {why}", file=sys.stderr)  # O(1)
+                    return 2  # O(1)
+                ran = remote_env(command, cli)[0]  # O(len^2)
                 env = child_env({**{k: root_superlite(str(v), root, raw=True).replace("{junit}", str(xml)) for k, v in (spec.get("env") or {}).items()},  # O(env)
+                                 **cli,  # O(env)
                                  "SUPERLITE_DERIVED_DATA_PATH": str(trees.derived_data_path(tree))})  # O(1)
                 try:  # O(1)
-                    r = run_captured(root_superlite(command, root).replace("{junit}", str(xml)), limit=a.limit, shell=True, env=env, cwd=str(tree))  # O(o) + the run
+                    r = run_captured(final, limit=a.limit, shell=True, env=env, cwd=str(tree))  # O(o) + the run
                 finally:  # the fetched report is read from the temp junit.xml, the tree copy goes | O(X)
                     if fetch_report is not None and fetch_report.is_file():  # O(1)
                         xml.write_bytes(fetch_report.read_bytes())  # O(X)
@@ -2618,7 +2678,14 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             print(f"run_tests: WARNING: destinations need an xcodebuild command; ran `{spec['command']}` once", file=sys.stderr)  # O(len)
             dests = []  # O(1)
         rcommand, fetch_report = remote_junit(spec["command"], Path(workdir) if workdir else root)  # a remote {junit} is an in-tree report fetched back (#1169) | O(len)
-        runs = [(d, testcmd.with_destination(sub(rcommand), d) or sub(rcommand)) for d in dests] or [(None, sub(rcommand))]  # O(d * len)
+        cli = getattr(a, "cli_env", None) or {}  # O(1)
+        rcommand = sub(rcommand)  # before the --env prefix: a value is never path-rewritten | O(len)
+        prefixed, why = remote_env(rcommand, cli)  # --env reaches a maxapp remote command as a prefix (#1405) | O(len^2)
+        if why:  # O(1)
+            return usage_error(a, label, why)  # O(summary size)
+        if prefixed != rcommand:  # O(1)
+            print(f"run_tests: --env {', '.join(cli)} goes into the maxapp remote command as a prefix (#1405)", file=sys.stderr)  # O(1)
+        runs = [(d, testcmd.with_destination(prefixed, d) or prefixed) for d in dests] or [(None, prefixed)]  # O(d * len)
         gui = gui_session.preflight([c for _, c in runs]) if spec.get("lock") is not False else None  # a macOS xcodebuild test outside the desktop session (#561) | O(d * len)
         if gui:  # O(1)
             return usage_error(a, label, gui)  # O(summary size)
@@ -3264,7 +3331,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     refusal = remote_full_refusal(spec, label, whole, tspec)  # before any setup, tree or test command (#1362) | O(1)
     if refusal:  # O(1)
         return usage_error(a, label, refusal)  # O(summary size)
-    if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not getattr(a, "passthrough", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
+    if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not getattr(a, "passthrough", None) and not spec["python"] and not getattr(a, "cli_env", None):  # a green maxapp test stamp answers a full run (#639) | a stamped result ran without --env (#1405) | O(d + n)
         hit = stamp_hit(a, spec, label)  # O(d + n)
         if hit is not None:  # O(1)
             return hit  # O(1)
