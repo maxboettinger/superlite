@@ -44,6 +44,7 @@ from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import ast  # O(1)
 import http.client  # O(1)
+import io  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -53,6 +54,7 @@ import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
 import types  # O(1)
+from collections.abc import Sequence, Set as AbstractSet  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from pathlib import Path  # O(1)
 
@@ -476,7 +478,7 @@ def _span_names(s: str, quoted: bool, exts: tuple[str, ...] = ()) -> list[str]: 
     rest = s[kw.end():] if kw else s  # O(m)
     if kw and kw.group(0).split()[-1] == "case":  # a case list declares every name in it, and must parse whole | O(m)
         items = [CASE_ITEM_RE.fullmatch(part.strip()) for part in split_top(rest, ",")]  # O(m)
-        return [c.group(1) for c in items] if items and all(items) else []  # O(m)
+        return [c.group(1) for c in items if c] if items and all(items) else []  # O(m)
     m = NAME_RE.match(rest)  # O(m)
     if not m:  # O(1)
         return []  # O(1)
@@ -563,7 +565,8 @@ def planned_items(plan: Plan, task_ids: list[str] | None = None) -> list[Planned
 
 def _params_from_src(args_src: str) -> list[dict]:  # O(m + p) total
     fn = ast.parse(f"def _f({args_src}): pass").body[0]  # O(m)
-    a = fn.args  # type: ignore[attr-defined] | O(m)
+    assert isinstance(fn, ast.FunctionDef)  # the source is one `def` | O(1)
+    a = fn.args  # O(m)
     out: list[dict] = []  # O(m)
 
     def add(arg: ast.arg, kind: str, default: ast.expr | None) -> None:  # O(m) per param
@@ -727,7 +730,7 @@ def compare_sig(p: Planned, real: dict) -> list[str]:  # O(p^2 + p*m) total
     if only and bases is None:  # O(1)
         return [f"{p.qual}: planned base classes ({p.args_src}), but it is not a class"]  # O(m)
     names = _base_names(p.args_src) if bases is not None and p.args_src is not None else None  # O(m)
-    if names and (real.get("params") is None or only or all(n.rsplit(".", 1)[-1] in bases for n in names)):  # O(p * b)
+    if names and bases is not None and (real.get("params") is None or only or all(n.rsplit(".", 1)[-1] in bases for n in names)):  # O(p * b)
         return [f"{p.qual}: base class '{n}' not in its bases ({', '.join(bases)})" for n in names if n.rsplit(".", 1)[-1] not in bases]  # O(p * b)
     if real.get("params") is None:  # existence only | O(1)
         return []  # O(1)
@@ -1712,8 +1715,10 @@ class ServerHandle:  # O(1)
             self.error = "server did not start" + (f": {tail}" if tail else "")  # O(1)
 
     def request(self, method: str, path: str, body) -> tuple[int, bytes]:  # O(response size) + network round trip
-        host = self.info["host"] if self.info["host"] not in ("", "0.0.0.0") else "127.0.0.1"  # O(1)
-        conn = http.client.HTTPConnection(host, self.info["port"], timeout=10)  # O(1)
+        info = self.info  # O(1)
+        assert info is not None  # the caller checked `info` before any request | O(1)
+        host = info["host"] if info["host"] not in ("", "0.0.0.0") else "127.0.0.1"  # O(1)
+        conn = http.client.HTTPConnection(host, info["port"], timeout=10)  # O(1)
         try:  # O(1)
             data = None if body is None else json.dumps(body).encode()  # O(1)
             conn.request(method, path, body=data,  # O(1)
@@ -2476,7 +2481,14 @@ def incident_items(entries: list[dict]) -> list[Item]:  # O(K) total
         if (file, line) in done and is_ruling(newest):  # an `incident resolve` record closes the location, also when repeated | O(1)
             continue  # O(1)
         seen: set[tuple] = set()  # identical entries (same kind, context, resolution, agent) count once | O(1)
-        es = [e for e in es if not ((k := tuple(str(e.get(f, "")) for f in ("kind", "context", "resolution", "agent"))) in seen or seen.add(k))]  # O(entries)
+        kept = []  # O(1)
+        for e in es:  # O(entries)
+            k = tuple(str(e.get(f, "")) for f in ("kind", "context", "resolution", "agent"))  # O(1)
+            if k in seen:  # O(1)
+                continue  # O(1)
+            seen.add(k)  # O(1)
+            kept.append(e)  # O(1)
+        es = kept  # O(1)
         repeated = len(es) >= 2  # O(1)
         if (file, line) in done and all(e.get("agent") == "commit_task" for e in es):  # a resolved tool refusal is not a finding | O(entries)
             continue  # O(1)
@@ -2751,7 +2763,7 @@ def _format_stat(rows: dict[str, tuple[int, int] | None]) -> str:  # O(F log F) 
     return "\n".join(out + [" " + ", ".join(summary)])  # O(F)
 
 
-def untracked_files(root: Path, skip: set[str] = frozenset()) -> list[str]:  # O(F log F) + 1 git spawn total
+def untracked_files(root: Path, skip: AbstractSet[str] = frozenset()) -> list[str]:  # O(F log F) + 1 git spawn total
     """Untracked, not ignored files an inline build added (#130); `.superlite/` and the `skip` paths never count."""
     try:  # O(1)
         r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard"],  # O(F) + git spawn
@@ -2944,7 +2956,7 @@ def changed_diffs(root: Path, base: str | None, files: list[str], ranges: RunRan
     diffs: list[tuple[str, list[str]]] = []  # O(1)
     for f in _excerpt_order(changed, files):  # O(F) iterations
         if f in fresh:  # O(E)
-            lines = (_new_file(root, f, "-U3") or "").splitlines()  # O(file size) + git spawn
+            lines = list((_new_file(root, f, "-U3") or "").splitlines())  # O(file size) + git spawn
             if lines:  # O(1)
                 diffs.append((f, clip_diff_lines(lines)))  # O(m)
             continue  # O(1)
@@ -3000,7 +3012,7 @@ def _allocate(diffs: list[tuple[str, list[str]]], per_file: int, budget: int | N
 
 
 def render_excerpts(changed: list[str], diffs: list[tuple[str, list[str]]], per_file: int = EXCERPT_FILE_LINES,  # O(X * shrink rounds) total
-                    budget: int | None = None, floor: int = EXCERPT_FLOOR_LINES, hot: list[str] = ()) -> str:
+                    budget: int | None = None, floor: int = EXCERPT_FLOOR_LINES, hot: Sequence[str] = ()) -> str:
     """The excerpt section within `budget` chars (None: no limit). The hot-spot files and every changed code file
     (not tests, not markdown) get their first `floor` diff lines before any file gets more (#80); then each file
     fills up to its per-file cap, in excerpt order. A first line `Left out: ...` names changed files whose hunks are
@@ -3022,7 +3034,7 @@ def render_excerpts(changed: list[str], diffs: list[tuple[str, list[str]]], per_
         if skipped:  # O(1)
             out.insert(0, "Left out: " + ", ".join(skipped))  # O(F)
         text = "\n".join(out) or "- none (no changed hunks in the hot-spot files)"  # O(output)
-        if budget is None or len(text) <= budget or b <= 0:  # O(1)
+        if budget is None or b is None or len(text) <= budget or b <= 0:  # O(1)
             return text  # O(1)
         b -= len(text) - budget  # O(1)
 
@@ -3302,8 +3314,9 @@ def _summary_rows(d: dict, root: Path | None, changed: set[str] | None, base_ski
         if root is not None and started is not None and tf:  # O(1)
             if tf not in stale:  # O(1)
                 stale[tf] = outdated_failure(root, tf, started, changed)  # O(B + F*d)
-            if stale[tf]:  # O(1)
-                old.append((str(t), stale[tf]))  # O(1)
+            why = stale[tf]  # O(1)
+            if why:  # O(1)
+                old.append((str(t), why))  # O(1)
                 continue  # O(1)
         cur.append(t)  # O(1)
     total = int(d["failed"]) if isinstance(d.get("failed"), int) else len(failed)  # O(1)
@@ -3334,7 +3347,7 @@ def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S l
     fulls = [r for r in runs if isinstance(r, dict) and r.get("mode") == "full" and not r.get("recorded") and _has_result(r)]  # O(S)
     if not fulls:  # O(1)
         return None, []  # O(1)
-    full = max(fulls, key=lambda r: _started(r) if _started(r) is not None else float("-inf"))  # first of equals | O(S)
+    full = max(fulls, key=lambda r: s if (s := _started(r)) is not None else float("-inf"))  # first of equals | O(S)
     t0 = _started(full)  # O(1)
     pos = next(i for i, r in enumerate(runs) if r is full)  # O(S)
     timed: list[dict] = []  # O(1)
@@ -3342,12 +3355,12 @@ def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S l
     for i, r in enumerate(runs):  # O(S) iterations
         if not isinstance(r, dict) or r is full:  # O(1)
             continue  # O(1)
-        if t0 is not None and _started(r) is not None:  # O(1)
-            if _started(r) > t0:  # O(1)
+        if t0 is not None and (sr := _started(r)) is not None:  # O(1)
+            if sr > t0:  # O(1)
                 timed.append(r)  # O(1)
         elif i < pos and _run_key(r) != _run_key(full):  # O(1)
             (timed if _started(r) is not None else untimed).append(r)  # O(1)
-    timed.sort(key=lambda r: -_started(r))  # O(S log S)
+    timed.sort(key=lambda r: -(_started(r) or 0.0))  # O(S log S)
     newer: list[dict] = []  # O(1)
     keys: set[tuple] = set()  # O(1)
     for r in timed + untimed:  # O(S) iterations
@@ -3430,7 +3443,7 @@ def outdated_incidents(root: Path, entries: list[dict], changed: set[str] | None
         epoch = e.get("epoch")  # O(1)
         if e.get("kind") != "test-failure" or e.get("agent") != "run_tests" or _num(epoch) is None or e.get("file") in ("", "-"):  # O(1)
             continue  # O(1)
-        why = outdated_failure(root, str(e["file"]), float(epoch), changed)  # O(B + F*d)
+        why = outdated_failure(root, str(e["file"]), float(_num(epoch) or 0.0), changed)  # O(B + F*d)
         if why:  # O(1)
             out.append((e, why))  # O(1)
     return out  # O(1)
@@ -3532,12 +3545,12 @@ def packet_inputs(a: argparse.Namespace) -> tuple[bool, Plan, str]:  # O(W + L*m
         raise ToolError("--spec needs --inline")  # O(1)
     if not inline and not a.plan:  # O(1)
         raise ToolError("packet needs --plan, or --inline with --spec")  # O(1)
-    if inline and not Path(spec).is_file():  # O(1)
+    if inline and spec and not Path(spec).is_file():  # O(1)
         raise ToolError(f"spec not found: {spec}")  # O(1)
     if previous and not Path(previous).is_file():  # O(1)
         raise ToolError(f"previous rounds not found: {previous}")  # O(1)
     prev = Path(previous).read_text(encoding="utf-8", errors="replace").strip() if previous else ""  # O(file size)
-    return inline, parse_plan(spec if inline else a.plan), prev  # O(W + L*m + H^2)
+    return inline, parse_plan(spec if inline and spec else a.plan), prev  # O(W + L*m + H^2)
 
 
 def cut_files(text: str) -> set[str]:  # O(len(text)) total
@@ -3891,7 +3904,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     body = "\n".join(x for x in parts if x is not None).rstrip("\n")  # O(output size)
     n_lines = body.count("\n") + 1 + 2  # the blank line and the End line; the N digits add no line | O(output size)
     n_at = next(i for i, x in enumerate(head) if N_TOKEN in x)  # the packet-size line, ahead of the spec, rounds and coverage in `front` | O(head)
-    parts = [x.replace(N_TOKEN, str(n_lines)) if i == n_at else x for i, x in enumerate(parts)]  # that line only: a spec, round or excerpt holding the token stays as is | O(parts)
+    parts = [x.replace(N_TOKEN, str(n_lines)) if i == n_at and x is not None else x for i, x in enumerate(parts)]  # that line only: a spec, round or excerpt holding the token stays as is | O(parts)
     body = "\n".join(x for x in parts if x is not None).rstrip("\n")  # O(output size)
     text = body + f"\n\nEnd of packet ({n_lines} lines)\n"  # O(output size)
     out.parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -3971,7 +3984,8 @@ def main(argv: list[str]) -> int:  # O(1) + dispatched command
 if __name__ == "__main__":  # O(1)
     for stream in (sys.stdout, sys.stderr):  # O(2) iterations
         try:  # O(1)
-            stream.reconfigure(encoding="utf-8")  # O(1)
+            if isinstance(stream, io.TextIOWrapper):  # O(1)
+                stream.reconfigure(encoding="utf-8")  # O(1)
         except (AttributeError, ValueError):  # O(1)
             pass  # O(1)
     sys.exit(main(sys.argv[1:]))  # O(1)

@@ -15,6 +15,7 @@ import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
+from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -67,7 +68,7 @@ def _branch(root: Path) -> str:  # O(1)
     return out[len("origin/"):] if rc == 0 and out.startswith("origin/") and len(out) > 7 else "main"  # O(1)
 
 
-def preflight(root: Path, env: dict) -> list:  # O(files)
+def preflight(root: Path, env: Mapping[str, str]) -> list:  # O(files)
     """Return the reasons a release must not start (empty list: clear)."""
     if env.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return [WORKER_MSG]  # O(1)
