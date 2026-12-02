@@ -152,7 +152,39 @@ BUNDLES = []  # the .xcresult paths this run named; write_summary records them, 
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
 
+GATE_WAIT = re.compile(r"\bwaiting for (?:the build gate|a build slot|this checkout's build lock|a free job slot)\b")  # a line of a command queued at a build gate (#1372) | O(1)
+
+
+def not_started(text):  # O(len text) the build gate wait line a run's output ends on (no later line), else None: the run was still queued (#1372)
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]  # O(len text)
+    return lines[-1] if lines and GATE_WAIT.search(lines[-1]) else None  # O(1)
+
+
+class QueueSpans:  # O(1) per line: the time a command spent queued at a build gate, from output lines fed with the time they arrived (#1372)
+    def __init__(self):  # O(1)
+        self.total, self.opened, self.rest = 0.0, None, ""  # O(1) closed seconds, open span start, an unfinished line
+
+    def feed(self, now, chunk):  # O(len chunk) a wait line opens a span, the next other non-blank line closes it
+        *lines, self.rest = (self.rest + chunk).split("\n")  # O(len chunk)
+        for ln in lines:  # O(lines)
+            if not ln.strip():  # O(1)
+                continue  # O(1)
+            if GATE_WAIT.search(ln):  # O(1)
+                self.opened = now if self.opened is None else self.opened  # O(1)
+            elif self.opened is not None:  # O(1)
+                self.total += now - self.opened  # O(1)
+                self.opened = None  # O(1)
+
+    def closed(self):  # O(1) seconds of closed spans; an open span is not counted
+        return float(self.total)  # O(1)
+
+    def waiting(self):  # O(1) True while a span is open
+        return self.opened is not None  # O(1)
+
+
 class LimitHit(Exception):  # O(1) a test command ran past --limit and its process tree was killed
+    waiting = True  # False when output followed the build gate wait line (#1372) | O(1)
+
     def __init__(self, seconds, text, command=""):  # O(1)
         super().__init__(f"limit {seconds:g} s")  # O(1)
         self.seconds, self.text, self.command = seconds, text, command  # O(1)
@@ -781,6 +813,8 @@ def summary_line(data):  # the last line of --wait: counts, mode and error | O(1
     if data.get("paths_dropped"):  # the command took no paths and ran whole (#708) | O(1)
         head = f"tests (whole command, {data['paths_dropped']})"  # O(1)
     out = f"{head}: {data.get('passed', 0)} passed, {data.get('failed', 0)} failed"  # O(1)
+    if data.get("not_started"):  # a run killed while queued at a build gate (#1372) | O(1)
+        out = f"{head}: not started"  # O(1)
     if data.get("skipped", 0) > 0:  # O(1)
         out += f", {data['skipped']} skipped"  # O(1)
     fails = data.get("failures") or []  # O(1)
@@ -1100,17 +1134,19 @@ def existing_verified(log):  # O(B)
     return seen  # O(1)
 
 
-def write_summary(path, mode, counts, failures, seconds, error=None, files=None, started=None):  # O(k + sk) + file write
+def write_summary(path, mode, counts, failures, seconds, error=None, files=None, started=None, queued=None):  # O(k + sk) + file write; `queued`: the build gate wait line of a run that never started (#1372)
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""  # O(1)
     mode = "record" if RECORDING else mode  # a reference re-record is no test verdict | O(1)
-    data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if error else 0),  # O(1)
+    data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if error and not queued else 0),  # O(1)
             "skipped": counts["skipped"], "seconds": round(seconds, 1), "mode": mode,  # O(1)
             "failures": [f"{f}::{ctx}"[:200] for f, _line, ctx in failures]  # O(k)
-            + ([error[:200]] if error else []),  # O(k) list concat
+            + ([error[:200]] if error and not queued else []),  # O(k) list concat
             "skipped_tests": counts["skipped_tests"],  # O(1)
             "files": {k: list(v) for k, v in (files or {}).items()}}  # O(F)
     if error:  # a crashed run says so, so the packet never reads it as a test run (#81) | O(1)
         data["error"] = error[:400]  # the placeholder refusal is longer than 200 chars | O(1)
+    if queued:  # the command was still queued at a build gate: no test ran (#1372) | O(1)
+        data["not_started"] = queued[:200]  # O(1)
     if CURRENT_TASK:  # a wait on an earlier run of the task finds its newest run (#507) | O(1)
         data["task"] = CURRENT_TASK  # O(1)
     if OUTPUT:  # the full output of this run (#501) | O(1)
@@ -1533,15 +1569,28 @@ def placeholder_line(root, spec):  # the refusal text for a test-cmd.json {only_
     return f'{head} {lang} project has no Swift files: in {where} write the {lang} form {{files}} (e.g. "test_file": "{det["test_file"]}")'  # O(1)
 
 
-def run_captured(cmd, limit=None, **kw):  # run_tree with both outputs in temp files, so a leftover child holding a pipe cannot block the run; LimitHit past `limit` seconds | O(o) + the run
+def run_captured(cmd, limit=None, **kw):  # run_tree with both outputs in temp files, so a leftover child holding a pipe cannot block the run; LimitHit past `limit` seconds, less the time queued at a build gate | O(o) + the run
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:  # O(1)
+        spans, seen = QueueSpans(), {}  # O(1)
+
+        def queued():  # O(new bytes) feed the files' new bytes to the spans, read at offsets so the child's write position stays; seconds closed so far
+            for f in (out, err):  # O(1)
+                if not hasattr(os, "pread"):  # no positional read here: no queue time is left out | O(1)
+                    return 0.0  # O(1)
+                data = os.pread(f.fileno(), 65536, seen.get(f.fileno(), 0))  # O(new bytes)
+                seen[f.fileno()] = seen.get(f.fileno(), 0) + len(data)  # O(1)
+                spans.feed(time.monotonic(), data.decode("utf-8", errors="replace"))  # O(new bytes)
+            return spans.closed()  # O(1)
         try:  # O(1)
-            r = pyrun.run_tree(cmd, stdout=out, stderr=err, timeout=limit, **kw)  # O(1) + the run
+            r = pyrun.run_tree(cmd, stdout=out, stderr=err, timeout=limit, extend=queued, **kw)  # O(1) + the run
         except subprocess.TimeoutExpired:  # the process group is already killed | O(1)
+            queued()  # O(new bytes)
             out.seek(0)  # O(1)
             err.seek(0)  # O(1)
             text = out.read().decode("utf-8", errors="replace") + err.read().decode("utf-8", errors="replace")  # O(o)
-            raise LimitHit(limit, text, cmd if isinstance(cmd, str) else shlex.join(cmd)) from None  # O(o)
+            hit = LimitHit(limit, text, cmd if isinstance(cmd, str) else shlex.join(cmd))  # O(o)
+            hit.waiting = spans.waiting()  # O(1)
+            raise hit from None  # O(1)
         out.seek(0)  # O(1)
         err.seek(0)  # O(1)
         return subprocess.CompletedProcess(cmd, r.returncode, out.read().decode("utf-8", errors="replace"),  # O(o)
@@ -2038,6 +2087,15 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
         return run(a)  # see run
     except LimitHit as e:  # O(1)
         secs = e.seconds  # O(1)
+        line = not_started(e.text) if e.waiting else None  # O(len text)
+        if line:  # killed while queued at a build gate: no test ran, no failure, no incident (#1372) | O(1)
+            reason = f"not started: queued at the build gate when the wall-clock limit ({secs:g} s) stopped the run: {line}"  # O(1)
+            print("run_tests: no test ran: the command was still queued at a build gate; rerun when the gate is free", file=sys.stderr)  # O(1)
+            save_output(a, e.command, -9, e.text)  # O(len text)
+            write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], secs, error=reason, queued=line)  # O(1)
+            publish_summary(a)  # O(summary size)
+            print(f"0 0 0 {secs:.1f}")  # O(1)
+            return 2  # O(1)
         reason = f"wall-clock limit: test run killed after {secs:g} s (run_tests --limit S; 0 = none)"  # O(1)
         print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
         save_output(a, e.command, -9, e.text)  # O(len text)

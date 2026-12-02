@@ -21,8 +21,8 @@ import pytest, else `uv run --no-project --with pytest python -m pytest`, else r
 PytestUnavailable with a clear message (`sl` may have fallen back to a bare
 `uv run --no-project python`, which has no pytest).
 
-run_tree(cmd, timeout, **kw): subprocess.run that, on timeout, kills the whole process
-tree of the child it started (POSIX: new session + killpg; Windows: new process group +
+run_tree(cmd, timeout, extend, **kw): subprocess.run that, on timeout, kills the whole process
+tree of the child it started; `extend()` returns seconds (a build gate's closed queue time) that stay out of the timeout (POSIX: new session + killpg; Windows: new process group +
 `taskkill /T /F /PID <child>`), never by name. Raises subprocess.TimeoutExpired.
 
 spawn_detached(cmd, log): start cmd detached (own session / process group, stdin closed,
@@ -40,6 +40,7 @@ import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import threading  # O(1)
+import time  # O(1)
 from pathlib import Path  # O(1)
 
 
@@ -296,7 +297,7 @@ def kill_tree(proc):  # O(D) + process spawn (taskkill)
         pass  # O(1)
 
 
-def run_tree(cmd, timeout=None, **kw):  # O(a + o) + process spawn; on timeout adds O(D) kill
+def run_tree(cmd, timeout=None, extend=None, **kw):  # O(a + o) + process spawn; on timeout adds O(D) kill; extend() is the seconds that do not count toward timeout (#1372)
     if os.name == "nt":  # O(1)
         kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW  # O(1) hidden console
     else:  # O(1)
@@ -307,7 +308,17 @@ def run_tree(cmd, timeout=None, **kw):  # O(a + o) + process spawn; on timeout a
         kw["stdout"] = kw["stderr"] = subprocess.PIPE  # O(1)
     with subprocess.Popen(cmd, **kw) as proc:  # O(a) + process spawn
         try:  # O(1)
-            out, err = proc.communicate(timeout=timeout)  # O(o) read until exit or timeout
+            if extend is None or timeout is None:  # O(1)
+                out, err = proc.communicate(timeout=timeout)  # O(o) read until exit or timeout
+            else:  # the limit runs on elapsed time less what extend() reports, checked each second | O(timeout) steps
+                begin = time.monotonic()  # O(1)
+                while True:  # O(timeout) steps
+                    try:  # O(1)
+                        out, err = proc.communicate(timeout=1)  # O(o) one second at most
+                        break  # O(1)
+                    except subprocess.TimeoutExpired as e:  # O(1)
+                        if time.monotonic() - begin - extend() >= timeout:  # O(1)
+                            raise subprocess.TimeoutExpired(cmd, timeout, e.output, e.stderr) from None  # O(1)
         except subprocess.TimeoutExpired as e:  # O(1)
             kill_tree(proc)  # O(D) + process spawn (taskkill) on POSIX O(D) signal
             proc.communicate()  # O(o) drain remaining output
