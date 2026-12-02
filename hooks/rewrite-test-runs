@@ -350,7 +350,18 @@ tok_words() {
   local -a parts words
   t="$1"
   # a quote in the rest starts the wrapped command: what stands before it is the wrapper's own option and value (`--host mxn`)
-  case "$t" in *[\'\"]*) pre="${t%%[\'\"]*}"; pre="${pre%\\}"; t="${t#"$pre"}" ;; esac
+  # (only when every plain word before it directly follows a flag; otherwise the unquoted command stays)
+  case "$t" in *[\'\"]*)
+    pre="${t%%[\'\"]*}"; pre="${pre%\\}"
+    read -r -a words <<< "$pre"
+    kept="ok"; started=0
+    for w in "${words[@]}"; do
+      case "$w" in -*) started=1 ;; *) if [ "$started" = 1 ]; then started=0; else kept=""; break; fi ;; esac
+    done
+    [ -n "$kept" ] && t="${t#"$pre"}"
+    kept=""; started=0
+    ;;
+  esac
   t="${t//\\\"/}"; t="${t//\"/}"; t="${t//\'/}"; t="${t//&&/;}"
   IFS=';' read -r -a parts <<< "$t"
   for pc in "${parts[@]}"; do

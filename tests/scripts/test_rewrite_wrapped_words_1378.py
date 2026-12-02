@@ -76,3 +76,10 @@ def test_option_value_before_the_quote_is_not_a_word(proj):
         denied(run(proj, cmd))
     r = run(proj, "maxapp remote --host mxn 'bun install' >/dev/null")
     assert r.returncode == 0 and r.stderr == "", r.stderr
+
+
+def test_quoted_argument_after_the_unquoted_command_keeps_the_command(proj):
+    configure(proj, "maxapp remote --timeout 40 bun run verify --grep \"smoke\"")
+    denied(run(proj, "maxapp remote bun run verify >/dev/null"))
+    configure(proj, "maxapp remote --host mxn 'bun run verify'")
+    denied(run(proj, "maxapp remote --host mxn 'bun run verify' >/dev/null"))
