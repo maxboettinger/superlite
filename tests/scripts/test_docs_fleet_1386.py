@@ -21,3 +21,10 @@ def test_brief_rules_1363():
               "spawn it with --web", "names simulator", "fleet brief check", "--web",
               "research worker: writes", "web: on", "brief rules (#1363):"):
         assert s in FLEET, s
+
+
+def test_send_refusal_optional_flags_and_three_warnings():
+    assert "sl fleet spawn --role research [--tier T] --brief F --plan <sd> [--web] (#1363)" in FLEET
+    assert "Two warnings print" not in FLEET
+    assert "Three warnings print on stderr and the brief still goes out" in FLEET
+    assert "the brief asks for a remote read ('<match>') but a <role> worker cannot read a remote system" in FLEET
