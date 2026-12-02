@@ -82,8 +82,10 @@ def example_issues(plan, frozen=()) -> list:  # O(n*q)
             continue  # O(1)
         if structured(psig["ret"]) and not has_example(plan.by_id[pid], psig) and (cid, psig["name"]) not in seen:  # O(k*s)
             seen.add((cid, psig["name"]))  # O(1)
+            existing = f"or drop this Consumes entry or mark it (existing) when {cid} uses only code that exists before the run)"  # O(1)
             hint = (f" (producer {pid} is dispatched and frozen: add the hard edge \"{pid} -->|hard| {cid}\" to the taskgraph "  # O(1)
-                    f"so {cid} builds against the built {pid}, or drop this Consumes entry)") if pid in frozen else ""  # O(1)
+                    f"so {cid} builds against the built {pid}, {existing}") if pid in frozen else \
+                f" (add e.g. lines under {pid}'s Produces, {existing}"  # O(1)
             issues.append(pt.Issue(f"EXAMPLE: {cid} consumes {psig['name']} but its Produces line has no e.g.{hint}", [cid]))  # O(1)
     return issues  # O(q)
 

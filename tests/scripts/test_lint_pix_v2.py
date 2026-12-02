@@ -55,7 +55,7 @@ def test_prefix_only_for_process_headings(tmp_path):
 
 def test_example_hint_for_frozen_producer(tmp_path):
     p = two(tmp_path)
-    assert "EXAMPLE: T2 consumes lang.parse but its Produces line has no e.g.\n" in lint(p) + "\n"
+    assert "EXAMPLE: T2 consumes lang.parse but its Produces line has no e.g. (add e.g. lines under T1's Produces, or drop this Consumes entry or mark it (existing) when T2 uses only code that exists before the run)\n" in lint(p) + "\n"
     assert "frozen" not in lint(p)
     sl = tmp_path / ".superlite"
     sl.mkdir()
@@ -63,4 +63,4 @@ def test_example_hint_for_frozen_producer(tmp_path):
     out = lint(p)
     assert ("EXAMPLE: T2 consumes lang.parse but its Produces line has no e.g. "
             "(producer T1 is dispatched and frozen: add the hard edge \"T1 -->|hard| T2\" to the taskgraph "
-            "so T2 builds against the built T1, or drop this Consumes entry)") in out
+            "so T2 builds against the built T1, or drop this Consumes entry or mark it (existing) when T2 uses only code that exists before the run)") in out

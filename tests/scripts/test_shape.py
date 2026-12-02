@@ -50,7 +50,7 @@ def test_examples_are_parsed_under_produces():
 
 def test_example_lint_flags_a_consumer_of_structured_data_without_examples(tmp_path):
     out = issues(two(tmp_path))
-    assert "ISSUE: EXAMPLE: T2 consumes lang.parse but its Produces line has no e.g." in out
+    assert "ISSUE: EXAMPLE: T2 consumes lang.parse but its Produces line has no e.g. (add e.g. lines under T1's Produces, or drop this Consumes entry or mark it (existing) when T2 uses only code that exists before the run)" in out
     assert "EXAMPLE" not in issues(two(tmp_path, eg=[EG], name="ok.md"))
 
 
