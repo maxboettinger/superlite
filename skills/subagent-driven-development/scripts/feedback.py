@@ -5,7 +5,9 @@
                                                    log one finding (what, where, expected) and carry on; the text
                                                    comes from TEXT, a file, or stdin (`-`)
     feedback.py list [--project P] [--session S] [--since YYYY-MM-DD] [--host H]...
-                                                   one line per entry (id, kind, date, text), oldest first; triaged ones are marked
+                                                   one line per entry (id, kind, date, text), oldest first; triaged ones are marked;
+                                                   --session also matches a fleet worker's entry by its `owner_session`
+                                                   (the session whose fleet spawned it, #1424)
     feedback.py triage [--host H]... [--all] [--since VERSION] [--json] [--issues FILE | --repo OWNER/NAME]
                                                    untriaged entries of this machine and the listed hosts, duplicates
                                                    grouped, ranked by count, each matched against the open issues;
@@ -343,14 +345,29 @@ def closed_issues(a) -> list:  # O(t) + one gh process (network)
     return []  # O(1)
 
 
+def owner_session(own: str) -> str:  # the session whose fleet spawned this worker, "" when unknown or `own`; never raises | O(1)
+    if not os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
+        return ""  # O(1)
+    run = os.environ.get("SUPERLITE_FLEET_PARENT_DIR") or os.environ.get("SUPERLITE_STATE_DIR")  # O(1)
+    if not run:  # O(1)
+        return ""  # O(1)
+    try:  # O(1)
+        import fleet_state  # lazy: it imports fcntl | O(1)
+        sid = fleet_state.load(run).get("owner_session")  # O(1)
+    except Exception:  # O(1)
+        return ""  # O(1)
+    return sid if isinstance(sid, str) and sid and sid != own else ""  # O(1)
+
+
 def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra) -> dict:  # O(w)
     """One inbox entry for already scrubbed text: id, date, host and the run's context; `extra` adds fields."""
     date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())  # O(1)
     host = socket.gethostname().split(".")[0]  # O(1)
     eid = hashlib.sha1(f"{host}|{date}|{text}|{time.time_ns()}".encode("utf-8")).hexdigest()[:12]  # O(w)
+    session = os.environ.get("SUPERLITE_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""  # O(1)
+    owner = owner_session(session)  # O(1)
     return {"v": 1, "id": eid, "date": date, "host": host, "kind": kind, "text": text, "version": ver or version(),  # O(w)
-            "harness": harness(), "project": project(),
-            "session": os.environ.get("SUPERLITE_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "",
+            "harness": harness(), "project": project(), "session": session, **({"owner_session": owner} if owner else {}),
             "plan": Path(plan).name if plan else "", **extra}
 
 
@@ -439,7 +456,7 @@ def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
         print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
         return 2  # O(1)
     es = [e for e in all_entries(a.host)  # O(i)
-          if (not a.project or e.get("project") == a.project) and (not a.session or e.get("session") == a.session)
+          if (not a.project or e.get("project") == a.project) and (not a.session or a.session in (e.get("session"), e.get("owner_session")))
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
@@ -578,7 +595,7 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("--plan")  # O(1)
     p = sub.add_parser("list", help="list entries of a project, session or date range")  # O(1)
     p.add_argument("--project", help="only entries of this project")  # O(1)
-    p.add_argument("--session", help="only entries of this session")  # O(1)
+    p.add_argument("--session", help="only entries of this session or of its fleet workers (#1424)")  # O(1)
     p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
