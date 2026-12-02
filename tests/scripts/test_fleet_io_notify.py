@@ -42,7 +42,7 @@ def test_blocked_ui_labels(cw):
 
 
 def test_label_failure_never_breaks_send(world, capsys):
-    def boom(args): raise world.fh.HerdrError("no")
+    def boom(args): raise world.fh.HerdrError("exit", "no")
     world.fh.call = boom
     assert io.send(world.sd, world.plan, "W1", ["T3"], "/sl/sl", "/sl") == "T3"
     assert "W1 T3 sent" in capsys.readouterr().out

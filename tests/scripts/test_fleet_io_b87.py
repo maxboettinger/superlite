@@ -11,8 +11,7 @@ SLOW = ("timeout", "timed out waiting for app response after 5000 ms")
 def script(world, *outcomes, state=None):
     class Err(world.fh.HerdrError):
         def __init__(self, code, message=""):
-            super().__init__(f"{code}: {message}")
-            self.code, self.message = code, message
+            super().__init__(code, message)
     records, queue = [], list(outcomes)
 
     def prompt(name, text, until, timeout_ms):

@@ -30,8 +30,7 @@ class FakeHerdr:
         def cm():
             self.calls.append(("on", machine)); yield
         return cm()
-    class HerdrError(Exception):
-        def __init__(self, code="", message=""): super().__init__(message or code); self.code, self.message = code, message
+    HerdrError = io.hc.HerdrError  # the real class, so a fake raise takes what the real one takes: (code, message) (#1355)
 
 def transcript(path, text):
     path.write_text(json.dumps({"type": "user", "message": {"content": "task"}}) + "\n" + json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}) + "\n")

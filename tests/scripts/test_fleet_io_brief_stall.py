@@ -7,9 +7,7 @@ from test_fleet_io import io, world  # noqa: F401
 def stall_cls(world):
     class Stall(world.fh.HerdrError):
         def __init__(self, code, message=""):
-            super().__init__(f"{code}: {message}")
-            self.code = code
-            self.message = message
+            super().__init__(code, message)
     return Stall
 
 

@@ -116,11 +116,16 @@ def test_lead_is_never_asked(world, tmp_path, capsys):
 
 def test_ask_herdr_error_finishes_unknown(world, tmp_path, capsys, monkeypatch):
     sent_t3(world, tmp_path)
+    tried, asks, real_ask = [], [], io._ask
     def boom(name, msg):
-        raise io.hc.HerdrError("nope")
+        tried.append(name)
+        raise io.hc.HerdrError("agent_not_found", "nope")
     monkeypatch.setattr(io, "_prompt", boom)
+    monkeypatch.setattr(io, "_ask", lambda *a, **k: asks.append(real_ask(*a, **k)) or asks[-1])
     out = io.wait(world.sd, ["W1"], 5000)
-    assert [r["status"] for r in out] == ["UNKNOWN"] and "(turn ended without a report)" in capsys.readouterr().out
+    assert tried == ["sl-proj-w1"] and asks == [False]  # the ask was sent once and only _ask's except hc.HerdrError returns False; any other error leaves wait (#1355)
+    assert [r["status"] for r in out] == ["UNKNOWN"] and "(turn ended without a report)" in (o := capsys.readouterr().out) and "ASKED" not in o
+    assert not worker(world).get("asked")
 
 
 def test_concerns_in_wait_line(world, tmp_path, capsys, monkeypatch):
