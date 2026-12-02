@@ -855,6 +855,15 @@ def ann(a):
     if isinstance(a, type):
         return a.__qualname__
     return str(a)
+def where(obj):
+    file, line = None, 0
+    try:
+        obj = inspect.unwrap(obj)
+        file = inspect.getsourcefile(obj)
+        line = inspect.getsourcelines(obj)[1]
+    except (TypeError, OSError, ValueError):
+        pass
+    return file, line
 out = []
 for mod_name, chain in json.loads(sys.argv[1]):
     r = {"ok": False}
@@ -880,11 +889,7 @@ for mod_name, chain in json.loads(sys.argv[1]):
             sig = None
         if sig is None:
             r = {"ok": True, "params": None, "returns": None, "bases": bases, "file": None, "line": 0}
-            try:
-                r["file"] = inspect.getsourcefile(obj)
-                r["line"] = inspect.getsourcelines(obj)[1]
-            except (TypeError, OSError):
-                pass
+            r["file"], r["line"] = where(obj)
             out.append(r)
             continue
         params = list(sig.parameters.values())
@@ -897,11 +902,7 @@ for mod_name, chain in json.loads(sys.argv[1]):
              "default": repr(p.default) if p.default is not p.empty else None, "ann": ann(p.annotation),
              "default_src": srcs.get(p.name) if p.default is not p.empty else None}
             for p in params], "returns": ann(sig.return_annotation), "bases": bases, "file": None, "line": 0}
-        try:
-            r["file"] = inspect.getsourcefile(obj)
-            r["line"] = inspect.getsourcelines(obj)[1]
-        except (TypeError, OSError):
-            pass
+        r["file"], r["line"] = where(obj)
     except BaseException as e:
         r = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
     out.append(r)
@@ -1666,8 +1667,9 @@ try:
     srv, fn = _make_server(spec["target"], spec["args"])
     host, port = srv.server_address[:2]
     try:
+        fn = inspect.unwrap(fn)
         f, line = inspect.getsourcefile(fn), inspect.getsourcelines(fn)[1]
-    except (TypeError, OSError):
+    except (TypeError, OSError, ValueError):
         f, line = None, 0
     print("@@READY@@" + json.dumps({"host": host, "port": port, "file": f, "line": line}), flush=True)
     srv.serve_forever()
