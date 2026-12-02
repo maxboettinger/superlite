@@ -20,6 +20,7 @@ GH_LEAD = ('# Lead brief: B1 (t)\nYou are the lead of batch B1 in o/r. Read /x/b
            'Your run: the worktree you start in, state in .superlite/; pass --plan .superlite to every sl call.\n'
            'First: `/x/sl orchestrator set ai --plan .superlite`, then `/x/sl fleet on --plan .superlite`.\n'
            + bb.CODE_RULE.format(sl="/x/sl") + "\n"
+           + bb.HOST_RULE.format(sl="/x/sl") + "\n" + bb.GATE_RULE.format(sl="/x/sl") + "\n" + bb.CONFLICT_RULE + "\n"
            'Build: superlite:brainstorming (AI orchestrator, no questions), superlite:writing-plans, superlite:subagent-driven-development with fleet on, the final review (UI screenshots go in .superlite/render/, its packet lists them), the test layers. Builds: the verdict is `sl run_tests` (the project\'s test command; a project with `.maxapp` runs `maxapp test`, which a build pool may place on another Mac, and a full run whose tree a green maxapp test stamp covers returns that result without a run); task trees build in <tree>/.build/DerivedData and any build of your own goes under .build/ of the worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs only when an issue\'s acceptance asks for a running-app check; copy this sentence into every worker brief.\n'
            "Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's `Simulators:` line marks its created ones) as one line to .superlite/simulators.txt of your worktree; never list one you did not create; ship cleanup shuts down and deletes each listed one; copy this sentence into every worker brief.\n"
            + bb.WAVE_WAIT.format(sl="/x/sl") + "\n"
@@ -28,9 +29,10 @@ GH_LEAD = ('# Lead brief: B1 (t)\nYou are the lead of batch B1 in o/r. Read /x/b
            "Evals layer red on a case your batch's files do not touch: never stamp it yourself (no `test_layers.py stamp`); "
            "write .superlite/question.json naming the case and its failing graders (options: main stamps it by ruling, "
            "or the batch waits for the case's fix), then end your turn with Status: NEEDS_DECISION.\n"
-           'Acceptance: a step your issue\'s acceptance asks for that you cannot run (the running-app check, the project suite green, a production step) is a decision, never a follow-up: let workers finish, ask "Ship without <step>?" in .superlite/question.json and end with Status: NEEDS_DECISION.\n'
+           + bb.ACCEPT_DEPLOY + "\n"
            + bb.FINISH_ORDER.format(sl='/x/sl') + '\n'
            'Ship: allowed (approved by Max in AskUserQuestion at t). Ship only with `/x/sl backlog ship B1 lock`, then bump, then merge (backlog.md). Run each ship step as one bare command that starts with `/x/sl backlog ship` or `maxapp ship`: no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain; the allow rules match nothing else. After `lock`, rerun the full suite only when it prints `LAYERS:` or `TREE: changed ... run the full suite`; `TREE: unchanged` or a not-code-only change ships the tested tree. ' + bb.NOTES_RULE + 'one `Closes #N` line per issue ("Fixes #1, #2" closes only #1); merge adds a missing one and prints `OPEN #N` for an issue still open after the merge.\n'
+           + bb.CI_RULE.format(sl="/x/sl", bid="B1") + "\n"
            + bb.LATE_NOTES.format(sl="/x/sl", bid="B1") + "\n"
            "End: Status: DONE once merge printed shipped; Status: DONE no-change: <reason> when your issues need no code change (a duplicate: name the issue it duplicates; write no plan, ship nothing; main closes the issues); otherwise Status: BLOCKED with the reason. Then the JSON block.\n")
 
