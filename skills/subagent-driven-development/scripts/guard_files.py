@@ -293,7 +293,7 @@ def _sed_writes(opts, ops):  # O(n*m) | files a sed script writes without -i (w,
     out = []  # O(1)
     for sc in _sed_scripts(opts, ops)[0]:  # O(n)
         for rx in (_SED_W, _SED_SW):  # O(1)
-            out.extend(m.group(m.lastindex).strip() for m in rx.finditer(sc))  # O(m)
+            out.extend(m.group(m.lastindex or 0).strip() for m in rx.finditer(sc))  # O(m)
         if _SED_E.search(sc):  # O(m)
             out.append("?")  # O(1)
     return out  # O(1)

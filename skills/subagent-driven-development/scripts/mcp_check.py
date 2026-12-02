@@ -129,7 +129,7 @@ def probe(definition: dict, cwd=None, timeout: float = CHECK_TIMEOUT_S) -> str |
                 except subprocess.TimeoutExpired:  # O(1)
                     code = "?"  # O(1)
                 return f"exited before answering tools/list (exit {code})"  # O(1)
-            if "error" in msg:  # O(1)
+            if msg is not None and "error" in msg:  # O(1)
                 return f"{method} error: {_err(msg)}"  # O(d)
         return None  # O(1)
     finally:  # O(1)
