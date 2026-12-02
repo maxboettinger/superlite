@@ -832,6 +832,7 @@ def refit(obs: list[dict], models: dict, coef: dict, ridge: float = 0.25) -> tup
     sol = [max(0.0, v) for v in sol] + ([] if fit_slow else [prior[3]])  # O(1)
     new = json.loads(json.dumps(coef))  # O(size of coef) JSON round trip
     new.pop("language", None)  # a project's history scale never goes into a coefficients file | O(1)
+    new.pop("cost_calibration", None)  # nor does the user's history cost calibration | O(1)
     new["time"] = {"base_min": round(sol[0], 4), "per_component_min": round(sol[1], 4),  # O(1)
                    "per_loc_min": round(sol[2] / 100, 6), "slow_tests_min": round(sol[3], 4)}  # O(1)
     new["size_band"] = refit_band(obs, coef)  # O(N log N)

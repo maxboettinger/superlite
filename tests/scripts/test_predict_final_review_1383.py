@@ -102,3 +102,15 @@ def test_history_final_rounds_never_opens_runs_beyond_keep(tmp_path, monkeypatch
     monkeypatch.setattr(predict, "final_review_rounds", lambda p: opened.append(p) or real(p))
     assert predict.history_final_rounds(tmp_path, keep=1) == [2]
     assert opened == [new]
+
+
+def test_refit_never_writes_the_users_cost_calibration(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path))
+    row = {"model": "sonnet", "loc": 100, "components": 1, "tests": "fast", "cost_usd": 5.0, "duration_s": 300.0}
+    (tmp_path / "history.jsonl").write_text("".join(json.dumps(dict(row, task=f"T{i}")) + "\n" for i in range(predict.COST_MIN_ROWS)), encoding="utf-8")
+    assert "cost_calibration" in predict.load_coef()
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps([dict(row, loc=100 * i) for i in range(1, 5)]), encoding="utf-8")
+    out = tmp_path / "predictor.json"
+    assert predict.main(["--refit", str(results), "--out", str(out)]) == 0
+    assert "cost_calibration" not in json.loads(out.read_text(encoding="utf-8"))
