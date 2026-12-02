@@ -7,7 +7,8 @@
     feedback.py list [--project P] [--session S] [--since YYYY-MM-DD] [--host H]...
                                                    one line per entry (id, kind, date, text), oldest first; triaged ones are marked;
                                                    --session also matches a fleet worker's entry by its `owner_session`
-                                                   (the session whose fleet spawned it, #1424)
+                                                   (the session whose fleet spawned it, #1424) or its `root_session`
+                                                   (main's session for a batch lead's worker, #1430)
     feedback.py triage [--host H]... [--all] [--since VERSION] [--json] [--issues FILE | --repo OWNER/NAME]
                                                    untriaged entries of this machine and the listed hosts, duplicates
                                                    grouped, ranked by count, each matched against the open issues;
@@ -359,6 +360,13 @@ def owner_session(own: str) -> str:  # the session whose fleet spawned this work
     return sid if isinstance(sid, str) and sid and sid != own else ""  # O(1)
 
 
+def root_session(own: str, owner: str) -> str:  # main's session for a batch lead's worker (SUPERLITE_FLEET_ROOT_SESSION), "" when unknown or already `own`/`owner` | O(1)
+    if not os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
+        return ""  # O(1)
+    sid = os.environ.get("SUPERLITE_FLEET_ROOT_SESSION", "").strip()  # O(1)
+    return sid if sid and sid not in (own, owner) else ""  # O(1)
+
+
 def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra) -> dict:  # O(w)
     """One inbox entry for already scrubbed text: id, date, host and the run's context; `extra` adds fields."""
     date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())  # O(1)
@@ -366,8 +374,10 @@ def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra) -> d
     eid = hashlib.sha1(f"{host}|{date}|{text}|{time.time_ns()}".encode("utf-8")).hexdigest()[:12]  # O(w)
     session = os.environ.get("SUPERLITE_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""  # O(1)
     owner = owner_session(session)  # O(1)
+    root = root_session(session, owner)  # O(1)
     return {"v": 1, "id": eid, "date": date, "host": host, "kind": kind, "text": text, "version": ver or version(),  # O(w)
             "harness": harness(), "project": project(), "session": session, **({"owner_session": owner} if owner else {}),
+            **({"root_session": root} if root else {}),
             "plan": Path(plan).name if plan else "", **extra}
 
 
@@ -456,7 +466,7 @@ def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
         print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
         return 2  # O(1)
     es = [e for e in all_entries(a.host)  # O(i)
-          if (not a.project or e.get("project") == a.project) and (not a.session or a.session in (e.get("session"), e.get("owner_session")))
+          if (not a.project or e.get("project") == a.project) and (not a.session or a.session in (e.get("session"), e.get("owner_session"), e.get("root_session")))
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
@@ -595,7 +605,7 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("--plan")  # O(1)
     p = sub.add_parser("list", help="list entries of a project, session or date range")  # O(1)
     p.add_argument("--project", help="only entries of this project")  # O(1)
-    p.add_argument("--session", help="only entries of this session or of its fleet workers (#1424)")  # O(1)
+    p.add_argument("--session", help="only entries of this session, of its fleet workers and of its leads' workers (#1424, #1430)")  # O(1)
     p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
