@@ -239,11 +239,12 @@ def _error_target(file, line, context):  # O(w) a commit_task block's target: fi
     return f"{head} {reason[:150]}" if reason else head  # O(1)
 
 
-def read_stops(path):  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+def read_stops(path, commands=False):  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
     """Superlite-side stops from the incident log: the kinds in STOP_KINDS, and an open `exception` of commit_task (a
     commit scope block or a refused commit). `tool` is the entry's `tool` (the hook or command that stopped), else its
     `agent`; hook entries carry no file, so `target` is the entry's `target`, else its file.
-    A rule-block row's `rule` and `cwd` follow the target as ` (rule R, cwd C)`, ` (rule R)` or ` (cwd C)` (#233)."""
+    A rule-block row's `rule` and `cwd` follow the target as ` (rule R, cwd C)`, ` (rule R)` or ` (cwd C)` (#233).
+    With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398)."""
     p = Path(path)  # O(1)
     out = []  # O(1)
     if not p.is_file():  # O(1)
@@ -270,14 +271,15 @@ def read_stops(path):  # O(I*w) the stops of a run: (kind, tool, target) per inc
         extra = [f"{k} {' '.join(str(e[k]).split())}" for k in ("rule", "cwd") if e.get(k)]  # O(w)
         if extra:  # O(1)
             target += " (" + ", ".join(extra) + ")"  # O(w)
-        out.append((kind, str(e.get("tool") or e.get("agent") or "unknown"), target))  # O(1)
+        row = (kind, str(e.get("tool") or e.get("agent") or "unknown"), target)  # O(1)
+        out.append(row + (" ".join(str(e.get("command") or "").split()),) if commands else row)  # O(w)
     return out  # O(1)
 
 
 def stops_line(stops):  # O(I + G log G) None when the run had no stops
     """`superlite stops this run: 2 rule-block (block-coordinator-edits), 1 no-result (run_tests)`: most frequent first."""
     counts = {}  # (kind, tool) -> count, insertion order is log order | O(1)
-    for kind, tool, _target in stops:  # O(I) iterations
+    for kind, tool, *_ in stops:  # O(I) iterations
         counts[(kind, tool)] = counts.get((kind, tool), 0) + 1  # O(1)
     if not counts:  # O(1)
         return None  # O(1)
@@ -303,13 +305,16 @@ def log_auto(stops, run=""):  # O(I*w) one `feedback.add_auto` per stop; the num
         have = {}  # O(1)
     seen = {}  # stops of this call per key | O(1)
     written = 0  # O(1)
-    for kind, tool, target in stops:  # O(I) iterations
+    for s in stops:  # O(I) iterations
         try:  # O(1)
+            kind, tool, target = s[:3]  # O(1)
+            cmd = s[3] if len(s) > 3 else ""  # O(1)
             k = "|".join((tool, kind, target))  # O(w)
             seen[k] = seen.get(k, 0) + 1  # O(1)
             if seen[k] <= int(have.get(k, 0)):  # an earlier finish of this run logged it | O(1)
                 continue  # O(1)
-            if feedback.add_auto(tool, kind, target, version):  # O(w) + locked append
+            extra = {"command": cmd} if cmd else {}  # O(1)
+            if feedback.add_auto(tool, kind, target, version, **extra):  # O(w) + locked append
                 written += 1  # O(1)
             else:  # not written: a later finish tries again | O(1)
                 seen[k] -= 1  # O(1)
@@ -998,7 +1003,7 @@ def main(argv=None):  # O(R*w + I*w)
     elif not plan and orchestrator.plan_file(sd) is None:  # O(d)
         plan = ""  # O(1)
     sys.stdout.write(summary(ledger, log, a.lint_log or str(Path(ledger).with_name("lint-log.jsonl")), plan, end_plan=a.plan or "", archive=True, trailers=trailers))  # O(output)
-    log_auto(read_stops(log), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
+    log_auto(read_stops(log, commands=True), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
     drop_trees(sd)  # the run's trees are not needed after the summary (#614) | O(T + folders)
     return 0  # O(1)
 
