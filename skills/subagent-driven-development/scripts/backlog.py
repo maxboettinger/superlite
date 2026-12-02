@@ -1345,7 +1345,8 @@ def owed_items(data: dict) -> list:
     """The round's unverified items, left-undone steps and follow-ups, in batch order, each with its filed key or None (#1389)."""
     import backlog_state as bs  # O(1)
     return [{"id": f"{b['id']}.{letter}{n}", "batch": b["id"], "kind": kind, "text": text,
-             "filed": (b.get("filed") or {}).get(f"{letter}{n}")}
+             "filed": (b.get("filed") or {}).get(f"{letter}{n}"),
+             "done": letter == "d" and text in (b.get("undone_done") or [])}
             for b in data.get("batches", []) if bs.in_round(data, b)  # O(b * round)
             for letter, key, kind in OWED_KINDS for n, text in enumerate(b.get(key) or [], 1)]  # O(items)
 
@@ -1373,23 +1374,46 @@ def _mark_filed(bs, data: dict, marks: list) -> str:
     return "\n".join(done)  # O(marks)
 
 
+def _mark_done(bs, data: dict, marks: list) -> str:
+    """Record each left-undone step in its batch's undone_done, or raise ValueError (#1377)."""
+    known = {i["id"]: i for i in owed_items(data)}  # O(items)
+    out = []  # O(1)
+    for mark in marks:  # O(marks * batches)
+        bid, _, rest = mark.partition(".")  # O(len)
+        iid = f"{bid.upper()}.{rest.lower()}"  # O(len)
+        if iid not in known:  # O(1)
+            raise ValueError(f"unknown item {mark}; sl backlog owed lists the ids")  # O(1)
+        if known[iid]["kind"] != "left undone":  # O(1)
+            raise ValueError("--done takes a left-undone id such as B1.d1")  # O(1)
+        text = known[iid]["text"]  # O(1)
+        marked = bs.batch(data, known[iid]["batch"]).setdefault("undone_done", [])  # O(batches)
+        if text not in marked:  # O(marked)
+            marked.append(text)  # O(1)
+        out.append(f"done: {iid}: {text}")  # O(1)
+    return "\n".join(out)  # O(marks)
+
+
 def cmd_owed(a) -> int:
-    """sl backlog owed [--filed ID=KEY]: what main still owes this round; marking is main only (#1389)."""
+    """sl backlog owed [--filed ID=KEY] [--done ID]: what main still owes this round; marking is main only (#1389, #1377)."""
     import backlog_state as bs  # O(1)
-    if a.filed:  # O(1)
-        rc = _main_only("owed --filed", lambda state, d: _mark_filed(state, d, a.filed))  # O(marks * batches)
+    if a.filed or a.done:  # O(1)
+        name = "owed --filed" if a.filed else "owed --done"  # O(1)
+        rc = _main_only(name, lambda state, d: "\n".join(m for m in (_mark_filed(state, d, a.filed) if a.filed else "", _mark_done(state, d, a.done) if a.done else "") if m))  # O(marks * batches)
         if rc:  # O(1)
             return rc  # O(1)
     items = owed_items(bs.load(bs.path(_root())))  # O(size)
     if not items:  # O(1)
         print("owed: nothing in this round")  # O(1)
         return 0  # O(1)
-    todo = [i for i in items if not i["filed"]]  # O(items)
+    todo = [i for i in items if not i["filed"] and not i["done"]]  # O(items)
     filed = [i for i in items if i["filed"]]  # O(items)
+    done = [i for i in items if i["done"] and not i["filed"]]  # O(items)
     line = "{id} {kind}: {text}".format_map  # O(1)
-    out = [f"owed: {len(todo)} open, {len(filed)} filed (sl backlog owed --filed ID=KEY marks one)", *map(line, todo)]  # O(items)
+    out = [f"owed: {len(todo)} open, {len(filed)} filed, {len(done)} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)", *map(line, todo)]  # O(items)
     if filed:  # O(1)
         out += ["filed:", *(f"{line(i)} -> {i['filed']}" for i in filed)]  # O(items)
+    if done:  # O(1)
+        out += ["done:", *map(line, done)]  # O(items)
     print("\n".join(out))  # O(items)
     return 0  # O(1)
 
@@ -1449,8 +1473,9 @@ def main(argv=None) -> int:
                        ("ship", "ship a batch: ship B merge|done|..."),
                        ("notes", "print a batch's full reason, no-change text and notes: notes B")):  # O(1) routed before parsing; listed for --help
         sub.add_parser(name, help=text)  # O(1)
-    ow = sub.add_parser("owed", help="list what main still owes this round (--filed ID=KEY marks one filed, main only)")  # O(1) #1389
+    ow = sub.add_parser("owed", help="list what main still owes this round (--filed ID=KEY marks one filed, --done ID marks a left-undone step done, main only)")  # O(1) #1389
     ow.add_argument("--filed", action="append", metavar="ID=KEY")  # O(1)
+    ow.add_argument("--done", action="append", metavar="ID")  # O(1) #1377
     ow.set_defaults(fn=cmd_owed)  # O(1)
     de = sub.add_parser("decide", help="record the user's answers (--print, --file FILE, --approve-ship --source prompt); FILE needs \"by\": \"user\", \"main\" or {question: \"user\"|\"main\"}")
     de.add_argument("--print", action="store_true")

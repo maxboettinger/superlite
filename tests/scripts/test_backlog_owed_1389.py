@@ -6,7 +6,7 @@ from test_backlog_cli import bk, cli, load  # noqa: F401
 import backlog as bl
 import backlog_state as bs
 
-HEAD = "owed: {} open, {} filed (sl backlog owed --filed ID=KEY marks one)\n"
+HEAD = "owed: {} open, {} filed, {} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)\n"
 U1 = "B1.u1 unverified: check b (#3)\n"
 F1 = "B1.f1 follow-up: fix a"
 D1 = "B2.d1 left undone: main runs this: x\n"
@@ -39,19 +39,19 @@ def test_owed_items_orders_kinds():
     d = {"round": ["B1"], "batches": [{"id": "B1", "state": "shipped", "followups": ["fix a"],
                                        "unverified": ["check b (#3)"], "filed": {"f1": "#9"}}]}
     assert bl.owed_items(d) == [
-        {"id": "B1.u1", "batch": "B1", "kind": "unverified", "text": "check b (#3)", "filed": None},
-        {"id": "B1.f1", "batch": "B1", "kind": "follow-up", "text": "fix a", "filed": "#9"}]
+        {"id": "B1.u1", "batch": "B1", "kind": "unverified", "text": "check b (#3)", "filed": None, "done": False},
+        {"id": "B1.f1", "batch": "B1", "kind": "follow-up", "text": "fix a", "filed": "#9", "done": False}]
 
 
 def test_owed_lists_two_batches(bk, capsys):
     two(bk)
-    assert cli(capsys, "owed") == (0, HEAD.format(3, 0) + U1 + F1 + "\n" + D1)
+    assert cli(capsys, "owed") == (0, HEAD.format(3, 0, 0) + U1 + F1 + "\n" + D1)
 
 
 def test_owed_filed_moves_line(bk, capsys):
     two(bk)
     assert cli(capsys, "owed", "--filed", "B1.f1=#1450") == (
-        0, "filed: B1.f1 -> #1450\n" + HEAD.format(2, 1) + U1 + D1 + "filed:\n" + F1 + " -> #1450\n")
+        0, "filed: B1.f1 -> #1450\n" + HEAD.format(2, 1, 0) + U1 + D1 + "filed:\n" + F1 + " -> #1450\n")
     assert bs.batch(load(bk), "B1")["filed"] == {"f1": "#1450"}
     assert cli(capsys, "owed", "--filed", "b2.D1=pix-7", "--filed", "B1.u1=12")[0] == 0
     assert bs.batch(load(bk), "B2")["filed"] == {"d1": "PIX-7"}
@@ -65,7 +65,7 @@ def test_owed_nothing(bk, capsys):
 
 def test_owed_skips_earlier_rounds(bk, capsys):
     seed(bk, data(shipped("B0", followups=["old"]), shipped("B1", followups=["fix a"]), round=["B1"]))
-    assert cli(capsys, "owed") == (0, HEAD.format(1, 0) + F1 + "\n")
+    assert cli(capsys, "owed") == (0, HEAD.format(1, 0, 0) + F1 + "\n")
 
 
 @pytest.mark.parametrize("mark,line", [

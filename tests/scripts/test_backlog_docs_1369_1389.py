@@ -29,3 +29,5 @@ def test_tools_doc_names_add_and_owed():
     text = (ROOT / "docs" / "tools.md").read_text()
     assert "backlog add" in text
     assert "backlog owed" in text
+    for needle in ("owed --done ID", "undone:", "re-check failed: ", "wrote question.json, still running", "= R running + K"):
+        assert needle in text, needle
