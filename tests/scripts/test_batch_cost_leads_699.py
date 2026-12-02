@@ -8,6 +8,8 @@ import metrics  # noqa: E402
 TOK0 = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}
 WAKE0 = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
 Q0 = {"tasks": 0, "first_time_pass": 0, "package_findings": 0, "final_rounds": 0, "final_verdicts": [], "fixer_rounds": 0}
+REAL = os.environ.get("SUPERLITE_REAL") == "1"
+FAKE_ONLY = pytest.mark.skipif(REAL, reason="asserts turns and models only the fake session_usage gives by transcript name; the real seam runs in test_batch_cost_flow_680.py")
 
 
 def _usage(turns, model="opus"):
@@ -26,7 +28,7 @@ def _fake_grade(q, b):
 
 @pytest.fixture
 def bc(monkeypatch):
-    if os.environ.get("SUPERLITE_REAL") != "1":
+    if not REAL:
         w = types.ModuleType("batch_waits")
         w.lead_kind = lambda blocks: "wait"
         w.waits = lambda p: {"wakeups": dict(WAKE0, report=1), "blocked_wait_s": 5.0}
@@ -55,6 +57,7 @@ def _root(tmp_path):
 LEADS = [{"id": "W1", "phase": "plan", "model": "rec-a"}, {"id": "W4", "phase": "build", "model": "rec-b"}]
 
 
+@FAKE_ONLY
 def test_two_leads_summed(bc, tmp_path):
     row = bc.build_row(_root(tmp_path), {"id": "B1", "lead": "W4", "leads": LEADS}, "shipped")
     assert row["lead"]["turns"] == 5 and row["lead"]["cost_usd"] == pytest.approx(0.05)
@@ -64,12 +67,14 @@ def test_two_leads_summed(bc, tmp_path):
     assert isinstance(row["grade"], dict)
 
 
+@FAKE_ONLY
 def test_one_lead_unchanged(bc, tmp_path):
     row = bc.build_row(_root(tmp_path), {"id": "B1", "lead": "W1"}, "shipped")
     assert row["lead"]["turns"] == 2 and row["lead"]["model"] == "opus" and row["lead"]["wall_s"] == 30.0
     assert len(row["leads"]) == 1 and row["leads"][0]["phase"] == "single"
 
 
+@FAKE_ONLY
 def test_report_names_leads(bc, tmp_path):
     import report
     root = _root(tmp_path)

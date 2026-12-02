@@ -1,5 +1,6 @@
 """#614: the backlog worktree cleanup sweeps Xcode build folders from the worktree's session scratchpads."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def sweep(monkeypatch, tmp_path):
 def test_cleanup_sweeps_scratch_builds(sweep, tmp_path, capsys):
     wt = tmp_path / "wt"; wt.mkdir()
     home = tmp_path / "scratch"
-    slug = str(wt).replace("/", "-")
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(wt))  # Claude Code's scratchpad naming: every non-alphanumeric character is "-"
     dd = home / slug / "s" / "scratchpad" / "dd"
     (dd / "Build").mkdir(parents=True); (dd / "Logs").mkdir()
     assert backlog_run.project_cleanup(tmp_path, wt, "b", "B1") is None

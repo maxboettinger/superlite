@@ -109,9 +109,9 @@ def test_brief_cli_prints_not_sent(fleet_world, monkeypatch, capsys):
     f.write_text("do it\n")
 
     def boom(*a, **k):
-        raise fleet_world.fh.HerdrError("brief_not_taken", "brief not taken after one resend")
+        raise fleet.hc.HerdrError("brief_not_taken", "brief not taken after one resend")
     monkeypatch.setattr(fleet_io, "send_brief", boom)
-    monkeypatch.setattr(fleet_io, "hc", fleet_world.fh)
+    monkeypatch.setattr(fleet_io, "hc", fleet.hc)
     capsys.readouterr()
     assert fleet.main(["spawn", "--role", "research", "--brief", str(f), "--label", "R1"]) == 3
     assert "BLOCKED: W1 R1 not sent (brief not taken after one resend)" in capsys.readouterr().out

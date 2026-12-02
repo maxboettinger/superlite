@@ -1,5 +1,5 @@
 # tests/scripts/test_backlog_run.py
-import contextlib, json, os, sys, types
+import contextlib, importlib, json, os, sys, types
 from pathlib import Path
 import pytest
 from backlog_fixtures import APPROVED, Q, batch as b
@@ -37,6 +37,8 @@ def _bk(tmp_path, monkeypatch):
         fakes["backlog_brief"] = types.SimpleNamespace(lead_brief=lambda batch, ctx: f"brief {batch['id']} resume={ctx['resume']}",
                                                       pick_summaries=lambda batch, shipped: ([x["path"] for x in shipped], 0),
                                                       scope_rulings=__import__("backlog_brief").scope_rulings)
+    else:  # the real backlog_brief: backlog.py's start route rebinds its module global STANDING; each test starts without a standing note and teardown undoes the rebinding
+        monkeypatch.setattr(importlib.import_module("backlog_brief"), "STANDING", {})
     before = set(sys.modules)
     for k, v in fakes.items():
         monkeypatch.setitem(sys.modules, k, v)
