@@ -621,6 +621,16 @@ def packet_lines(sl_dir):  # O(S*F + F log F)
         return []  # O(1)
 
 
+def review_lines(sl_dir):  # see review_gap.gap
+    """The commits made after the last final review (#1384); [] without any."""
+    here = str(Path(__file__).resolve().parent)  # O(1)
+    if here not in sys.path:  # O(path entries)
+        sys.path.insert(0, here)  # O(1)
+    import review_gap  # lazy | O(1)
+    text = review_gap.line(Path(sl_dir))  # spawns
+    return [text] if text else []  # O(1)
+
+
 def bulk_close_line(incidents):  # O(I)
     """The `sl incident resolve --kind K` offer with the open kinds and agents, one per (file, line); None for none."""
     last = {(e["file"], e["line"]): e for e in incidents}  # O(I)
@@ -897,6 +907,7 @@ def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, a
     else:  # O(1)
         out.append("tests: none recorded")  # O(1)
     out += packet_lines(sl_dir or Path(ledger).parent)  # O(S*F)
+    out += review_lines(sl_dir or Path(ledger).parent)  # spawns
     out.append("")  # O(1)
     out.append(unblocked_report(ledger, lint_log))  # see unblocked_report
     out.append("")  # O(1)
