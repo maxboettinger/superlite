@@ -43,7 +43,8 @@ def test_session_start_worker_note(sd):
     stdin = json.dumps({"session_id": "s1", "source": "startup", "cwd": str(sd.parent)})
     r = run_hook("session-start", stdin, worker_env(sd), sd.parent); assert r.returncode == 0
     assert "superlite fleet worker W1" in r.stdout and "superlite:implementer" in r.stdout and "/superlite:start" not in r.stdout and json.loads(r.stdout)
-    normal = run_hook("session-start", stdin, {}, sd.parent); assert "fleet worker" not in normal.stdout and "superlite" in normal.stdout
+    normal = run_hook("session-start", stdin, {}, sd.parent)  # #1347: the injected skill says "every role is a fleet worker"
+    assert "You are superlite fleet worker" not in normal.stdout and "superlite" in normal.stdout
 
 def test_hooks_json_registers_worker_stop():
     cfg = json.loads((HOOKS / "hooks.json").read_text())
