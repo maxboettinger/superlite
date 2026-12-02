@@ -1,7 +1,7 @@
 """Texts for the automatic compaction of a superlite session (Claude Code PreCompact and SessionStart(compact) hooks).
 
     compact_text.instructions() -> str          what the compaction summary keeps and drops
-    compact_text.continuation(sl_dir) -> str    what the session reads after compaction: how to go on, and the run state
+    compact_text.continuation(sl_dir, sid=None) -> str    what the session reads after compaction: how to go on, and the run state
 
 The run state is what `sl status` prints for sl_dir, plus `sl backlog status` while a batch is not shipped; each line is
 cut at 300 characters and the block at 3,000. It is read in this process, never changed. If it raises or takes longer
@@ -43,6 +43,7 @@ _GO_ON = (
     "confirmation; ask only when a major decision is open. If a background command, worker or lead is still running, "
     "wait for it; do not start it again."
 )
+_PREFIX = "The context was compacted automatically; the conversation summary may be incomplete. "
 _WITH_STATE = ("The context was compacted automatically; the conversation summary may be incomplete. "
                "Trust the run state below over the summary. ")
 _NO_STATE = ("The context was compacted automatically; the conversation summary may be incomplete. "
@@ -72,11 +73,22 @@ def _state_lines(sd: Path) -> list:  # O(B)
     return list(status.overview(sd, orchestrator.plan_file(sd, None))) + _backlog_lines(sd)  # O(B)
 
 
-def _state(sd: Path) -> str:  # O(B)
-    """The capped run state, or "" when it cannot be read within the limit."""
+def _has_run(sd: Path) -> bool:  # O(B)
+    """True when sd holds a run: a plan, fleet on, or a backlog batch that is not shipped."""
+    import fleet_state  # O(1)
+    import orchestrator  # O(1)
+    return bool(orchestrator.plan_file(sd, None) is not None or fleet_state.is_on(sd) or _backlog_lines(sd))  # O(B)
+
+
+def _state(sd: Path) -> tuple:  # O(B)
+    """(has a run, the capped run state); the state is "" when it cannot be read within the limit."""
     box = {}  # O(1)
 
     def work():  # O(B)
+        try:  # O(1)
+            box["run"] = _has_run(sd)  # O(B)
+        except BaseException:  # unreadable: assume a run, the state read decides | O(1)
+            box["run"] = True  # O(1)
         try:  # O(1)
             box["lines"] = _state_lines(sd)  # O(B)
         except BaseException:  # a corrupt state file or a SystemExit of a tool: no state, never a traceback | O(1)
@@ -85,9 +97,10 @@ def _state(sd: Path) -> str:  # O(B)
     t = threading.Thread(target=work, daemon=True)  # O(1)
     t.start()  # O(1)
     t.join(_STATE_LIMIT_S)  # O(limit)
+    has_run = box.get("run", True)  # O(1)
     lines = box.get("lines")  # O(1)
     if not lines:  # O(1)
-        return ""  # O(1)
+        return has_run, ""  # O(1)
     out, used = [], 0  # O(1)
     for ln in lines:  # O(s) iterations
         ln = " ".join("".join(c for c in str(ln) if c >= " " or c.isspace()).split())  # one line, no control characters: the hook puts it into a JSON string | O(len)
@@ -97,12 +110,22 @@ def _state(sd: Path) -> str:  # O(B)
             break  # O(1)
         out.append(ln)  # O(1)
         used += len(ln) + 1  # O(1)
-    return "\n".join(out)  # O(s)
+    return has_run, "\n".join(out)  # O(s)
 
 
-def continuation(sl_dir: str) -> str:  # O(B)
-    """What a session with a run reads after compaction: how to go on, then the run state when it could be read."""
-    state = _state(Path(sl_dir))  # O(B)
+def continuation(sl_dir: str, sid: str | None = None) -> str:  # O(B)
+    """What a session reads after compaction: how to go on, then the run state when it could be read.
+    A folder owned by another session (or by one when sid is unknown) gives only that fact; a folder with no run says so."""
+    import state as session_state  # O(1)
+    own = session_state.owner(sl_dir)  # O(1)
+    if own is not None and own != sid:  # O(1)
+        return (_PREFIX + f"The run folder {sl_dir} is owned by another session ({own}), not this one: its plan, "
+                "backlog, workers and leads are not this session's. Do not start, continue or ship anything from it; "
+                "follow the summary.")  # O(1)
+    has_run, state = _state(Path(sl_dir))  # O(B)
+    if not has_run:  # O(1)
+        return _PREFIX + (f"No run is on record in {sl_dir} (no plan, fleet off, no open batch): there is no run to "
+                          "continue; follow the summary.")  # O(1)
     if not state:  # O(1)
         return _NO_STATE + _GO_ON  # O(1)
     return _WITH_STATE + _GO_ON + "\n\nRun state:\n" + state  # O(s)
@@ -114,8 +137,13 @@ if __name__ == "__main__":  # O(B) CLI for hooks
         print(instructions(), flush=True)  # O(1)
         sys.exit(0)  # O(1)
     if cmd == "continuation" and len(sys.argv) > 2:  # O(1)
-        print(continuation(sys.argv[2]), flush=True)  # O(B)
-        sys.stdout.flush()  # O(1)
         import os  # O(1)
+        sid = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None  # O(1)
+        if sid:  # the hook's session id decides, so the owner line of `sl status` agrees | O(1)
+            os.environ["SUPERLITE_SESSION_ID"] = sid  # O(1)
+        else:  # O(1)
+            os.environ.pop("SUPERLITE_SESSION_ID", None)  # O(1)
+        print(continuation(sys.argv[2], sid), flush=True)  # O(B)
+        sys.stdout.flush()  # O(1)
         os._exit(0)  # a state read still running past the limit must not hold the hook | O(1)
     sys.exit(2)  # O(1) unknown command

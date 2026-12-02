@@ -1778,6 +1778,7 @@ def main(argv=None):  # O(w) plus command cost
     s = sub.add_parser("status", help="list the workers")  # O(1)
     s.add_argument("--plan")  # O(1)
     s.add_argument("--all", action="store_true")  # O(1) also stopped and blocked workers
+    s.add_argument("--titles", action="store_true")  # O(1) a lead's task title lines under its progress line (#1384)
     s = sub.add_parser("spawn", help="start a worker")  # O(1)
     s.add_argument("--role", default="implementer")  # O(1) checked by fleet_roles, which names the valid roles
     s.add_argument("--web", action="store_true")  # O(1) research only: WebSearch and WebFetch (#1252)
@@ -1913,6 +1914,9 @@ def main(argv=None):  # O(w) plus command cost
             pl = _status.lead_progress(wid, w)  # O(file)
             if pl is not None:  # O(1)
                 print(pl)  # O(1)
+                if a.titles:  # O(1)
+                    for tl in _status.task_title_lines(wid, w):  # O(t)
+                        print(tl)  # O(1)
         for wid in newly:  # O(w)
             print(f"dead: {wid} (its agent is gone); start a fresh one: {respawn_hint(sd, wid, str(sd))}")  # O(w)
         if newly:  # O(1)

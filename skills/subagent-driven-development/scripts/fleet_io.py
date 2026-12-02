@@ -71,6 +71,7 @@ import metrics as mx  # noqa: E402 | O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
 import plan_tools as pt  # noqa: E402 | O(1)
 import pool  # noqa: E402 | O(1)
+import review_gap  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 import task as taskmod  # noqa: E402 | O(1)
 import testcmd  # noqa: E402 | O(1)
@@ -989,6 +990,7 @@ def send_brief(sd, wid, brief, label="", full=False, preface=""):  # O(w + m + l
         if machine_of(sd, wid):  # a remote worker: its own module copies the brief and prompts inside on(machine) | O(w)
             out = _remote_send(sd, wid, label, lambda: _remote().send_brief(sd, wid, brief, label))  # it prints the one `sent` line | O(w + l)
             _tel_dispatch(sd, wid, out if isinstance(out, str) and out else label)  # O(w)
+            _record_review(sd, wid, label)  # O(w) + spawn
             return out  # O(1)
         path = Path(brief).resolve()  # O(1)
         if not path.is_file():  # O(1)
@@ -1012,7 +1014,18 @@ def send_brief(sd, wid, brief, label="", full=False, preface=""):  # O(w + m + l
         pane_label(sd, wid, pane_title(sd, wid, label))  # O(w)
         print(f"{wid} {label} sent")  # O(1)
         _tel_dispatch(sd, wid, label)  # O(w)
+        _record_review(sd, wid, label)  # O(w) + spawn
         return label  # O(1)
+
+
+def _record_review(sd, wid, label):  # O(w) + spawn
+    """Remember the commit a final reviewer was sent to (#1384); an error never fails the send."""
+    try:  # O(1)
+        w = fs.load(sd)["workers"].get(wid, {})  # O(w)
+        if w.get("role") == "final-reviewer":  # O(1)
+            review_gap.record(sd, Path(sd).resolve().parent, label)  # the run checkout, never the reviewer's own worktree | spawn
+    except Exception as e:  # O(1)
+        print(f"{wid}: reviewed commit not recorded: {e}", file=sys.stderr)  # O(1)
 
 
 def lead_brief(wrec):  # the brief file a lead was sent (record's brief, else <lead_sd>/briefs/lead.md), or None | O(1)

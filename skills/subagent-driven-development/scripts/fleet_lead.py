@@ -11,6 +11,7 @@ A sealed lead also starts with `--plugin-dir <the checkout whose scripts spawn i
 import json  # O(1)
 import os  # O(1)
 import sys  # O(1)
+import time  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -133,6 +134,17 @@ def _record_session(main_sd, wid, session):  # O(w)
             fleet.fs.save(main_sd, data)  # O(w)
 
 
+def release_run(lsd):  # O(d) hand the lead's run folder over (#1367): the released owner's session id, or None
+    """None without an owner, or while another session that owns lsd still runs; never raises for those."""
+    import orchestrator  # O(1) lazy
+    import state  # O(1) lazy
+    owner = state.owner(lsd)  # O(1)
+    if owner is None or orchestrator.alive_owner(Path(lsd)):  # O(d)
+        return None  # O(1)
+    state.unbind(lsd, owner)  # O(d)
+    return owner  # O(1)
+
+
 def spawn_lead(main_sd, worktree, model=None, env=None, rc=None, plan=None, ship=True):  # O(a * e + w) plus herdr calls
     base = dict(os.environ) if env is None else env  # O(env)
     rc = rc or run_config.resolve()  # O(f)
@@ -158,6 +170,9 @@ def _spawn_lead(main_sd, worktree, model, base, after, rc, plan=None, ship=True)
     worktree.mkdir(parents=True, exist_ok=True)  # O(1)
     lsd = worktree / ".superlite"  # O(1)
     lsd.mkdir(parents=True, exist_ok=True)  # O(1)
+    released = release_run(lsd)  # the lead's first `orchestrator set` must own it (#1367) | O(d)
+    if released:  # O(1)
+        print(f"lead run {lsd}: released from session {released}", file=sys.stderr)  # O(1)
     wt, lsd_s = str(worktree.resolve()), str(lsd.resolve())  # O(1)
     lead = rc["lead"]  # O(1)
     seal = write_gh_seal(Path(lsd_s), base)  # O(1)
@@ -168,6 +183,7 @@ def _spawn_lead(main_sd, worktree, model, base, after, rc, plan=None, ship=True)
     run_config.write_active(lsd, rc)  # the run's config snapshot, read by the lead's workers | O(f)
     record = {"name": name, "account": account, "agent": "lead", "tier": model, "state": "starting", "task": None, "role": "lead",  # O(1)
               "one_turn": False, "lead_sd": lsd_s, "worktree": wt, "run_config": rc.get("id"), "launch": {"argv": argv, "env": wenv, "cwd": wt}}
+    record["spawned"] = int(time.time() * 1000)  # ms | O(1)
     if plan:  # the plan this lead builds (#906) | O(1)
         record["plan"] = str(Path(plan).resolve())  # O(1)
     try:  # O(1)

@@ -19,6 +19,7 @@ def _sl(tmp_path):
     sl.mkdir()
     (sl / MODE_FILE).write_text(json.dumps({"mode": "ai", "time": "2026-11-10T10:00:00", "by": "user"}),
                                 encoding="utf-8")
+    (sl / "plan.md").write_text("# Plan\n\n### T1 one\n**Owns:** a.py\n", encoding="utf-8")
     return sl
 
 
