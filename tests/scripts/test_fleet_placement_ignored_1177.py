@@ -93,7 +93,10 @@ def test_run_folder_outside_project_counts(env, tmp_path):
 
 
 def test_more_than_three_named(env, capsys):
-    b = setup(env, "".join(f"Output: build/o{i}.md\n" for i in range(1, 5)))
+    (env.proj / "build").mkdir()
+    for i in range(1, 5):
+        (env.proj / "build" / f"o{i}.md").write_text("x")
+    b = setup(env, "Read build/o1.md, build/o2.md, build/o3.md and build/o4.md.\n")
     assert fp.choose(env.sd, "implementer", env.proj, now=1.0, brief=b) is None
     assert LINE("build/o1.md, build/o2.md, build/o3.md and 1 more") in capsys.readouterr().err
 
