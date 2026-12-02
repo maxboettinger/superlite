@@ -83,7 +83,7 @@ def test_screen_fallback_takes_status_but_no_json(world, capsys, stopped):
     world.fh.states = [{"sl-proj-w2": "idle"}]
     io.wait(world.sd, ["W2"], 60000)
     out = capsys.readouterr().out
-    assert "W2 r1 DONE findings=0" in out and out.rstrip().endswith("(screen)") and stopped == ["W2"]
+    assert "W2 r1 DONE findings=0" in out and out.rstrip().endswith("(screen) (no transcript found)") and stopped == ["W2"]
 
 def test_text_answer_marks_busy_so_a_bare_wait_waits(world, tmp_path, capsys):
     io.send(world.sd, world.plan, "W1", ["T3"], "/sl/sl", "/sl")

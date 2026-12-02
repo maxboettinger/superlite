@@ -1,0 +1,12 @@
+- start 40cd71f04d9de3e0097878bee1c59c66f63a9aa3
+- unblocked: dispatched T1 at 22:38:24; waiting on fixes: none
+- tests fast passed=9 failed=9 skipped=0 seconds=1.0
+- tests fast passed=458 failed=0 skipped=1 seconds=7.0
+- commit T1 58bb83a387 transcript from the worker's own run
+- tests fast passed=10 failed=2 skipped=0 seconds=2.5
+- tests fast passed=460 failed=0 skipped=1 seconds=5.2
+- commit T1 1128162897 transcript from the worker's own run
+- tests full passed=17994 failed=0 skipped=12 seconds=461.0
+- Ruling: latest_stop/report_dir read stop_dir(w) (state_dir, else launch env run); env-only falls back to the waiting run - stop hook may write to the cwd's run - cost if wrong: one extra metrics read
+- Ruling: screen wait line ` (screen) (<why>)` - keeps ` (screen)` pins - cost if wrong: one more format change
+- final review round 1: APPROVED

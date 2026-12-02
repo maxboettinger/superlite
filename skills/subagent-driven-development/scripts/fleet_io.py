@@ -39,12 +39,12 @@ A lead's stop records written by its own child sessions (a transcript outside th
 A review brief has a `Red runs (task reports):` section for each task none of whose implementer reports (`fleet/reports/*.json`, also a red an overwriting follow-up kept as `reds_before`) shows a red run (`red_gap`, #1379), so its reviewer proves each new test can fail (#606).
 A review brief has a `Plan contract outside Tn's Produces` section: the other plan lines (table rows, later tasks' lines) that name the task's types (`contract_mentions`), for the reviewer to hold the build against (#606).
 `review_hints` adds the hint `no red run` to a committed task whose report has a red-run gap.
-A worker's report lands in the run that spawned it (the `state_dir` of its record), not the run that waits on it (#986); a run folder that is gone keeps the report in the waiting run.
+A worker's report lands in the run that spawned it (the `state_dir` of its record, else the run its launch env names, #1444), not the run that waits on it (#986); a run folder that is gone keeps the report in the waiting run.
 A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG` (naming the background command when found), until a newer stop record arrives or, for a json-valid report, BG_MS (5 min) passed (#1366); `backlog wait` releases a lead's such stop by the same rule (#1409); a blocked pane, a sign-in error and a dead agent are still reported (#1180).
 A lead whose background stop comes with a `question.json` written after the send is not held: it is NEEDS_DECISION at once, `status_reported` holding what its text said (#1180).
 `stopped --bg` labels the pane `idle with background work` (#1180).
 A lead whose report is UNKNOWN while its `question.json` was written after the send is NEEDS_DECISION, with `status_reported` UNKNOWN in the report json (#1180).
-A done or idle worker is read from its transcript first, before the screen, when the newest turn there began after the send and holds a status (local workers only, #1180, #1366); a screen report that fills SCREEN_LINES starts with CUT_NOTE.
+A done or idle worker is read from its transcript first, before the screen, when the newest turn there began after the send and holds a status (local workers only, #1180, #1366; without a stop record the transcript of its recorded session, #1444); a screen line ends ` (screen) (<why>)`; a screen report that fills SCREEN_LINES starts with CUT_NOTE.
 """
 # Complexity notation:
 # n = tasks in the plan, k = tasks in a message, w = workers, m = lines of metrics.jsonl, T = transcript lines, s = screen bytes
@@ -678,21 +678,50 @@ def own_stop(rec, worker):  # False for a stop record a child session of the wor
     return False  # O(1)
 
 
+def stop_dir(w):  # the folder worker record W's stop hook writes to: its state_dir, else the run its launch env names (#1444) | O(1)
+    own = w.get("state_dir")  # O(1)
+    return Path(own) if own else run_of(w)  # O(1)
+
+
+def session_transcript(w):  # the transcript of a local worker's recorded Claude session, None when it is not on this machine (#1444) | O(p)
+    launch = w.get("launch") or {}  # O(1)
+    sid, cwd = w.get("session"), launch.get("cwd") or w.get("worktree")  # O(1)
+    if w.get("machine") or not sid or not cwd:  # O(1)
+        return None  # O(1)
+    cfg = (launch.get("env") or {}).get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"  # unset at launch = the default account, never this process's (fleet.worker_env) | O(1)
+    root = Path(cfg).expanduser() / "projects"  # O(1)
+    for p in (str(cwd), str(Path(cwd).resolve())):  # O(1)
+        d = project_dir(p)  # O(len)
+        folders = [root / d]  # O(1)
+        if len(d) > 200 and root.is_dir():  # Claude Code cuts a long folder name and adds a suffix | O(1)
+            folders += sorted(x for x in root.iterdir() if x.name.startswith(d[:200]))  # O(p log p)
+        for folder in folders:  # O(p)
+            path = folder / f"{sid}.jsonl"  # O(1)
+            if path.is_file():  # O(1)
+                return path  # O(1)
+    return None  # O(1)
+
+
 def latest_stop(sd, wid, after_ms, stops=None):  # the newest own stop record of WID at or after AFTER_MS; STOPS is a pre-read _stops list | O(m + w)
     try:  # O(1)
         worker = fs.load(Path(sd))["workers"].get(wid)  # read once | O(w)
     except (OSError, ValueError, KeyError):  # O(1)
         worker = None  # O(1)
-    own = (worker or {}).get("state_dir")  # the folder its stop hook writes to (#580) | O(1)
-    if own and Path(own).resolve() != Path(sd).resolve():  # O(1)
-        stops = _stops(own)  # O(m)
-    elif stops is None:  # O(1)
-        stops = _stops(sd)  # O(m)
-    found = None  # O(1)
-    for e in stops:  # O(m) iterations
-        if e.get("agent_id") == wid and e["t"] >= after_ms and (found is None or e["t"] >= found["t"]) and own_stop(e, worker if (worker or {}).get("role") == "lead" else None):  # O(len)
-            found = e  # O(1)
-    return found  # O(1)
+    own = stop_dir(worker or {})  # the folder its stop hook writes to (#580, #1444) | O(1)
+    other = own is not None and own.resolve() != Path(sd).resolve()  # O(1)
+    sources = [_stops(own)] if other else []  # O(m)
+    if not other or not (worker or {}).get("state_dir"):  # a folder only the launch env names falls back to SD (#1444) | O(1)
+        sources.append(None)  # None: SD's own records, read only when needed | O(1)
+    for records in sources:  # O(1) iterations (2)
+        if records is None:  # O(1)
+            records = _stops(sd) if stops is None else stops  # O(m)
+        found = None  # O(1)
+        for e in records:  # O(m) iterations
+            if e.get("agent_id") == wid and e["t"] >= after_ms and (found is None or e["t"] >= found["t"]) and own_stop(e, worker if (worker or {}).get("role") == "lead" else None):  # O(len)
+                found = e  # O(1)
+        if found is not None:  # O(1)
+            return found  # O(1)
+    return None  # O(1)
 
 
 def ready_k(transcript):  # context in thousands after the first turn (READY), from the records before the second turn | O(T)
@@ -1113,18 +1142,26 @@ def _lags(text, last, label):  # the transcript text is behind its stop record: 
     return not text.strip() or fleet_report.parse(last, label)["status"] != "UNKNOWN"  # O(len)
 
 
-def _turn_report(sd, wid, w):  # the report of a local worker's newest transcript turn when it began after the send (2 s slack) and holds a status, else "" (#1180) | O(m + T + w)
+def turn_report(sd, wid, w):  # (the report of a local worker's newest transcript turn, "") or ("", why the screen is read instead) (#1180, #1444) | O(m + T + w + p)
     if w.get("machine"):  # a remote transcript is not on this machine | O(1)
-        return ""  # O(1)
+        return "", f"transcript on {w['machine']}"  # O(1)
     tr = (latest_stop(sd, wid, 0) or {}).get("transcript")  # an older stop record names the session transcript | O(m + w)
+    if not tr or not Path(tr).is_file():  # O(1)
+        tr = session_transcript(w)  # O(p)
     if not tr:  # O(1)
-        return ""  # O(1)
+        return "", "no transcript found"  # O(1)
     began = next((mx._ts(e) for e in reversed(_records(tr)) if _starts_turn(e)), None)  # the newest sender turn | O(T)
-    if began is None or began < (int(w.get("sent") or 0) - 2000) / 1000:  # it answers an earlier send | O(1)
-        return ""  # O(1)
+    if began is None or began < (int(w.get("sent") or 0) - 2000) / 1000:  # it answers an earlier send (2 s slack) | O(1)
+        return "", "transcript turn predates the send"  # O(1)
     text = report_text(tr)  # O(T)
     label = (w.get("task") or wid).split(",")[0]  # O(1)
-    return text if fleet_report.parse(text, label)["status"] != "UNKNOWN" else ""  # O(len)
+    if fleet_report.parse(text, label)["status"] == "UNKNOWN":  # O(len)
+        return "", "transcript turn holds no status"  # O(1)
+    return text, ""  # O(1)
+
+
+def _turn_report(sd, wid, w):  # the text of turn_report, "" when the transcript holds no report | O(turn_report)
+    return turn_report(sd, wid, w)[0]  # O(turn_report)
 
 
 def _usage_since(transcript, since_s):  # tokens, cost and tool calls of the transcript from SINCE_S on, else all None | O(T)
@@ -1173,7 +1210,7 @@ def _tel_finish(sd, wid, w, rep, label):  # the `agent_stop` line of a worker's 
 
 def report_dir(sd, w):  # the report folder of worker record W: its own run's, else the waiting run's SD | O(1)
     home = Path(sd) / "fleet" / "reports"  # O(1)
-    sdir = w.get("state_dir")  # O(1)
+    sdir = stop_dir(w)  # O(1)
     if not sdir:  # O(1)
         return home  # O(1)
     run = Path(sdir)  # O(1)
@@ -1219,7 +1256,7 @@ def _reds_before(jp, w):  # the proven red runs of the implementer report at JP 
     return out  # O(k)
 
 
-def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
+def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False, screen_why=""):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
     rid = label.split(",")[0]  # O(1)
     rep = fleet_report.parse(text, rid, allow_json=source == "transcript")  # a screen holds no trustworthy json block | O(len)
     if _write_remote(w) and rep["status"] in FINAL:  # its snapshot comes home first (a final turn only): the report holds the collected status and concerns | O(w)
@@ -1236,6 +1273,8 @@ def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False):  # p
         extra["status_reported"] = rep["status"]  # O(1)
         rep = {**rep, "status": "NEEDS_DECISION"}  # O(1)
     part = rep["status"] == "APPROVED" and (fleet_report.partial(text) or bool(unrun))  # O(len)
+    if screen_why:  # O(1)
+        extra["screen_why"] = screen_why  # O(1)
     before = _reds_before(jp, w)  # O(len)
     if before:  # O(1)
         extra["reds_before"] = before  # O(1)
@@ -1253,7 +1292,7 @@ def _release(sd, wid, w, rep):  # stop the worker of a finished report: a one-tu
             pass  # O(1)
 
 
-def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False):  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind; BG: as _result | O(len + w)
+def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False, screen_why=""):  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind; BG: as _result; SCREEN_WHY: why a screen report is no transcript report | O(len + w)
     label = w.get("task") or wid  # O(1)
     rid = label.split(",")[0]  # O(1)
     rdir = report_dir(sd, w)  # O(1)
@@ -1263,12 +1302,12 @@ def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False):  # " parti
     else:  # O(1)
         body = CUT_NOTE + "\n\n" + text if source == "screen" and tail is None and len(text.splitlines()) >= SCREEN_LINES else text if tail is None else "UNKNOWN (turn ended without a report)\n\n" + text + "\n\nLast pane lines:\n" + tail  # O(len)
     _write(mp, body)  # O(len)
-    rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp, bg=bg)  # O(len + w)
+    rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp, bg=bg, screen_why=screen_why)  # O(len + w)
     n = len(rep["findings"])  # O(1)
     nc = len(rep.get("concerns") or [])  # O(1)
     qp = Path(w["lead_sd"]) / "question.json" if w.get("role") == "lead" and rep["status"] == "NEEDS_DECISION" and w.get("lead_sd") else None  # O(1)
     question = str(qp.resolve()) if qp is not None and qp.is_file() else None  # O(1)
-    print(f"{wid} {label} {rep['status']} findings={n}" + (f" concerns={nc}" if nc else "") + (f" not_run={len(unrun)}" if unrun else "") + (" partial" if part else "") + f" {jp}" + (" (screen)" if source == "screen" else "") + (" (turn ended without a report)" if tail is not None else "") + (" (transcript unread)" if cut is not None else "") + (f" question={question}" if question else ""))  # O(1)
+    print(f"{wid} {label} {rep['status']} findings={n}" + (f" concerns={nc}" if nc else "") + (f" not_run={len(unrun)}" if unrun else "") + (" partial" if part else "") + f" {jp}" + (" (screen)" if source == "screen" else "") + (f" ({screen_why})" if screen_why else "") + (" (turn ended without a report)" if tail is not None else "") + (" (transcript unread)" if cut is not None else "") + (f" question={question}" if question else ""))  # O(1)
     if w.get("role") == "research" and rep["status"] == "DONE_WITH_CONCERNS" and nc == 0 and not unrun:  # O(1)
         print(f"{wid} {label} DONE_WITH_CONCERNS without concerns: read {mp}")  # O(1)
     _tel_finish(sd, wid, w, rep, label)  # O(T + w)
@@ -1726,7 +1765,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                         results.append(_blocked(sd, wid, w, text))  # O(s + w)
                         pending.remove(wid)  # O(w)
                         continue  # O(1)
-                    late = _turn_report(sd, wid, w)  # the transcript first: a turn whose stop record is missing (#1180), a screen that lost its start (#1366) | O(m + T + w)
+                    late, why = turn_report(sd, wid, w)  # the transcript first: a turn whose stop record is missing (#1180), a screen that lost its start (#1366) | O(m + T + w)
                     unread = fleet_report.parse(text, label, allow_json=False)["status"] == "UNKNOWN"  # O(len)
                     if late:  # O(1)
                         if _take(sd, wid, w):  # O(w)
@@ -1741,7 +1780,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                     if not _take(sd, wid, w):  # O(w)
                         pending.remove(wid)  # O(w)
                         continue  # O(1)
-                    results.append(_finish(sd, wid, w, "", "screen", tail=text) if asked is False else _finish(sd, wid, w, text, "screen"))  # O(s)
+                    results.append(_finish(sd, wid, w, "", "screen", tail=text, screen_why=why) if asked is False else _finish(sd, wid, w, text, "screen", screen_why=why))  # O(s)
                     pending.remove(wid)  # O(w)
             else:  # O(1)
                 changed.pop(wid, None)  # O(1)
