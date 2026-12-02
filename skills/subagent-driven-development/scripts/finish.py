@@ -786,13 +786,36 @@ def dirty_line(root, files):  # O(changes*F) + spawns; warns of uncommitted path
             "commit them before the full run: a dirty tree gets no test stamp (#1175)")
 
 
+CONVENTIONAL_SUBJECT = re.compile(r"^(?:\{type\}|[a-z]+)(?:\([^)]*\))?!?: ")  # O(1)
+COMMITLINT_FILES = (".commitlintrc", *(f".commitlintrc.{x}" for x in ("json", "yaml", "yml", "js", "cjs", "mjs", "ts", "cts")),  # O(1)
+                    *(f"commitlint.config.{x}" for x in ("js", "cjs", "mjs", "ts", "cts")))  # O(1)
+
+
+def archive_subject(plan: str, root: Path, stem: str) -> str:  # O(file) conventional `chore(superlite): archive run <stem>` when the project's commit subjects are conventional, else the plain archive subject (#1375)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import autocommit  # O(1)
+    root = Path(root)  # O(1)
+    conventional = bool(CONVENTIONAL_SUBJECT.match(autocommit.subject_template(plan, str(root))))  # O(file)
+    if not conventional:  # O(1)
+        conventional = any((root / name).is_file() for name in COMMITLINT_FILES)  # O(1)
+    if not conventional:  # O(1)
+        try:  # O(1)
+            pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))  # O(file)
+            conventional = isinstance(pkg, dict) and "commitlint" in pkg  # O(1)
+        except (OSError, ValueError):  # O(1)
+            pass  # O(1)
+    if conventional:  # O(1)
+        return f"chore(superlite): archive run {stem}"  # O(1)
+    return f"Archive run {stem}: plan, build report and ledger"  # O(1)
+
+
 def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes*F) + spawns; commits the archives and says what is left to do
     files = archive_files(root, plan_path, kept)  # O(F)
     listed = f"archived: {', '.join(files)}"  # O(F)
     if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
         return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)",  # O(1)
                 stamp_line(root, "", "checkpoints")]  # O(file)
-    subject = f"Archive run {Path(plan_path).stem}: plan, build report and ledger"  # O(1)
+    subject = archive_subject(plan_path, root, Path(plan_path).stem)  # O(file)
     state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
     if state == "committed":  # O(1)
         out = [f"{listed} (committed {detail[:10]}: they outlive the worktree)", stamp_line(root, detail)]  # O(file)

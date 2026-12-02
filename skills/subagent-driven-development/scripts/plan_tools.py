@@ -311,7 +311,9 @@ class Task:  # O(1)
 
     @property  # O(1)
     def consumes(self) -> list[str]:  # O(k*s)
-        return self._items("consumes")  # O(k*s)
+        # `none ...`, `(existing)`/`(exists)` and `existing ...` name no producing task
+        return [i for i in self._items("consumes")  # O(k*s)
+                if not re.search(r"^none\b|\((?:existing|exists)\)\s*$|^existing\s", strip_ticks(i), re.I)]  # O(s)
 
     @property  # O(1)
     def contract_text(self) -> str:  # O(k*s)
@@ -2752,7 +2754,10 @@ def subject_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*f) #911
         import autocommit  # lazy | O(1)
         tasks = [t.id for t in plan.tasks if t.status != "draft" and t.id != "T0"]  # O(n)
         tpl = autocommit.subject_template(str(plan.path) if plan.path else None, str(root) if root else str(plan.path.parent if plan.path else Path.cwd()))  # O(f)
-        names = ["ticket"] + [n for n in autocommit.template_fields(tpl) if n not in ("tid", "title", "ticket")]  # O(f)
+        infos = autocommit.plan_tasks(str(plan.path)) if plan.path else None  # O(L)
+        rt = str(root) if root else str(plan.path.parent if plan.path else Path.cwd())  # O(1)
+        wants = {i: [n for n in autocommit.template_fields(autocommit.subject_template(str(plan.path) if plan.path else None, rt, (infos or {}).get(i))) if n not in ("tid", "title", "ticket")] for i in tasks}  # each task's own template fields | O(n*f)
+        names = ["ticket"] + list(dict.fromkeys([n for n in autocommit.template_fields(tpl) if n not in ("tid", "title", "ticket")] + [n for w in wants.values() for n in w]))  # O(n*f)
         head, tv = autocommit.field_values(str(plan.path) if plan.path else None, names)  # O(n*f)
     except Exception:  # O(1)
         return []  # O(1)
@@ -2772,13 +2777,24 @@ def subject_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*f) #911
     for n in names[1:]:  # O(f)
         if n in head:  # O(1)
             continue  # O(1)
-        miss = [i for i in tasks if not tv.get(i, {}).get(n)]  # O(n)
+        miss = [i for i in tasks if n in wants.get(i, []) and not tv.get(i, {}).get(n)]  # O(n)
         if miss:  # O(1)
             one = len(miss) == 1  # O(1)
             out.append(f"WARNING: COMMIT: {ids(miss)} {'has' if one else 'have'} no **{n[0].upper() + n[1:]}:** for {{{n}}} "  # O(1)
                        f"in the commit subject template; {'its subject leaves' if one else 'their subjects leave'} it out "  # O(1)
                        "(set it on the task or in the plan header)")  # O(1)
     return out  # O(w)
+
+
+def prime_warnings(plan: Plan) -> list[str]:  # O(L) #1380: Global constraints edited after build_prime wrote the prime
+    try:  # O(1)
+        import build_prime  # lazy | O(1)
+        stale = bool(plan.path) and build_prime.prime_stale(str(plan.path))  # O(L)
+    except Exception:  # O(1)
+        return []  # O(1)
+    if not stale:  # O(1)
+        return []  # O(1)
+    return [f"WARNING: PRIME: Global constraints changed since build_prime wrote prime.md; run build_prime --plan {plan.path} again and tell each primed worker to re-read it (sl task Tn prints the current constraints meanwhile)"]  # O(1)
 
 
 def pythonpath_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*o*d) #712: owned package files commit_task cannot import by their package name
@@ -3022,7 +3038,8 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
                 cands = [c for c in cands if c[0] in refs]  # O(cands*refs)
             if not cands:  # O(1)
                 where = f" from {'/'.join(refs)}" if refs else ""  # O(1)
-                issues.append(Issue(f"{t.id} consumes {sig['name']}{where}, but no Produces line defines it", [t.id]))  # O(1)
+                issues.append(Issue(f"{t.id} consumes {sig['name']}{where}, but no Produces line defines it; name it on a task's "  # O(1)
+                                    "Produces line, mark code that exists before the run (existing), or drop the entry", [t.id]))
                 continue  # O(1)
             ok = False  # O(1)
             for pid, psig in cands:  # O(cands) iterations
@@ -3072,6 +3089,7 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
         warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
+        warnings.extend(prime_warnings(plan))  # O(L)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
     import shape  # lazy: shape imports this module | O(1)
@@ -3147,7 +3165,8 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
             warnings.extend(shape.edge_notes(plan, rep["graph"], rep))  # EDGE: removable edges, with the path after each; rep["graph"] has no draft tasks | O(e*n*(n + e))
             if rep["target_min"] is not None and not rep["target_met"]:  # O(1)
                 miss = (f"MISSED TARGET: predicted {rep['total_min']:.1f} min vs target {rep['target_min']:.1f} min "  # O(1)
-                        f"— critical path {' → '.join(rep['critical_path'])}")  # O(1)
+                        f"— critical path {' → '.join(rep['critical_path'])} "  # O(1)
+                        f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} min; the gantt draws the build only)")  # O(1)
     if miss:  # O(1)
         warnings.append(miss)  # O(1)
 
@@ -3172,18 +3191,18 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
                 issues.append(Issue(f"KIND: {t.id} is not mechanical: {'; '.join(mech_why)}", [t.id]))  # O(1)
 
     # SPEC coverage
+    spec_off = False  # O(1)
     if getattr(args, "spec", None):  # O(1)
         sp = Path(args.spec)  # O(1)
         if not sp.is_file():  # O(1)
             issues.append(Issue(f"spec not found: {args.spec}", scope="plan"))  # O(1)
         else:  # O(1)
             stext = sp.read_text(encoding="utf-8-sig").replace("\r\n", "\n")  # O(S) file read
-            for raw in spec_gaps(stext, plan):  # O(S + C) heading stack and Covers entries live in spec_gaps
-                issues.append(Issue(f"SPEC section {raw!r} has no task", scope="plan"))  # O(1)
-    spec_off = False  # O(1)
-    if getattr(args, "spec", None) and Path(args.spec).is_file():  # the spec may switch the coverage pass off | O(1)
-        coverage = load_coverage()  # O(1)
-        spec_off = coverage.coverage_off(Path(args.spec).read_text(encoding="utf-8-sig").replace("\r\n", "\n"))  # O(S)
+            coverage = load_coverage()  # O(1)
+            spec_off = coverage.coverage_off(plan.text) or coverage.coverage_off(stext)  # plan or spec may switch it off | O(C + S)
+            if not spec_off:  # O(1)
+                for raw in spec_gaps(stext, plan):  # O(S + C) heading stack and Covers entries live in spec_gaps
+                    issues.append(Issue(f"SPEC section {raw!r} has no task", scope="plan"))  # O(1)
     if not spec_off:  # O(1)
         coverage = load_coverage()  # O(1)
         try:  # O(1)

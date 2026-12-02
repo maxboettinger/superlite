@@ -280,8 +280,11 @@ def task_value(info, name):
     return clean_value(next_tasks._field(info["body"], f"(?i:{re.escape(name)})"))
 
 
-def subject_template(plan, root=None):
-    """The commit subject template: the plan header's **Commit:**, else test-cmd.json `commit_subject`, else DEFAULT_SUBJECT."""
+def subject_template(plan, root=None, info=None):
+    """The commit subject template: the task's own **Commit:** (when `info` is given), else the plan header's, else test-cmd.json `commit_subject`, else DEFAULT_SUBJECT."""
+    own = task_value(info, "commit") if info else ""
+    if own:
+        return own
     val = clean_value(header_fields(plan).get("commit", "")) if plan else ""
     if val:
         return val
@@ -356,7 +359,8 @@ def subject(tid, title, plan, root=None):
     if not plan:
         return f"{tid}: {title}"
     tasks = plan_tasks(plan)
-    return render_subject(subject_template(plan, root), tid, title, header_fields(plan), (tasks or {}).get(tid))
+    info = (tasks or {}).get(tid)
+    return render_subject(subject_template(plan, root, info), tid, title, header_fields(plan), info)
 
 
 def entry_subjects(entries, plan, root=None):
@@ -364,8 +368,8 @@ def entry_subjects(entries, plan, root=None):
     tasks = plan_tasks(plan)
     if tasks is None:
         return [e["title"] for e in entries]
-    head, tpl = header_fields(plan), subject_template(plan, root)
-    return [render_subject(tpl, e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]])
+    head = header_fields(plan)
+    return [render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]])
             if e.get("task") in tasks else e["title"] for e in entries]
 
 
@@ -641,9 +645,7 @@ def apply(squash=True, trailers=()):
     plan, note = st["entries"], ""
     groups = squash_entries(st["entries"]) if squash else plan
     hit_file = interleaved_file(plan) if len(groups) != len(plan) else ""
-    if hit_file:
-        note = f"squash skipped: tasks interleave on {hit_file}"
-    elif len(groups) != len(plan):
+    if not hit_file and len(groups) != len(plan):
         ref, ref_tree = build_chain(start, plan, moved)
         if moved:
             ref_final = ref_tree
@@ -654,7 +656,15 @@ def apply(squash=True, trailers=()):
             plan = groups
         else:
             d = git("diff", "--name-only", final, ref_final).stdout.split()
-            note = f"squash skipped: tasks interleave on {d[0] if d else '?'}"
+            hit_file = d[0] if d else "?"
+    if hit_file:  # the squash is skipped: still one commit per task, each from the final tree
+        seen, deduped = set(), []
+        for g in groups:
+            own = [f for f in g["files"] if f not in seen]
+            seen.update(own)
+            deduped.append({**g, "files": own, "sha": st["entries"][-1]["sha"]})
+        plan = deduped
+        note = f"tasks interleave on {hit_file}: each task committed from the final tree"
     parent = start
     chain, final = build_chain(start, plan, moved or plan is not st["entries"])
     edited = edited_since(final, sorted(files))

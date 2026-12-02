@@ -295,7 +295,8 @@ def test_lint_warns_when_predicted_misses_target(tmp_path):
     cp = pt("lint", "--plan", p, "--target-min", 11)
     assert cp.returncode == 0, cp.both
     assert ("MISSED TARGET: predicted 14.0 min vs target 11.0 min — critical path "
-            "T1 → T5 → T6 → T9") in cp.out
+            "T1 → T5 → T6 → T9 (build ") in cp.out
+    assert "min; the gantt draws the build only)" in cp.out
     assert "lint: ok" in cp.out
 
 

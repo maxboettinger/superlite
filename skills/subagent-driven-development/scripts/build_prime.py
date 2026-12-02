@@ -477,6 +477,30 @@ def build_mini(plan, tier, sd=None):  # O(B + n*s)
     return ((nl + nl).join(parts) + nl).encode("utf-8")  # O(out)
 
 
+DIGEST_FILE = "prime-constraints.sha256"  # O(1)
+
+
+def constraints_digest(plan) -> str:  # O(L)
+    """sha256 of the plan's Global constraints lines (`wave0.constraint_lines`), the text a prime carries."""
+    import wave0  # O(1)
+    return hashlib.sha256("\n".join(wave0.constraint_lines(plan)).encode()).hexdigest()  # O(L)
+
+
+def prime_stale(plan_path) -> bool:  # O(L + d)
+    """True when the plan's Global constraints differ from those the last build_prime wrote; False when unknown (#1380)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    try:  # O(1)
+        import plan_tools as pt  # O(1)
+        import state  # O(1)
+        d = state.plan_dir(plan_path)  # O(d)
+        if not (d / "prime.md").is_file() and not (d / "prime-haiku.md").is_file():  # O(1)
+            return False  # O(1)
+        saved = (d / DIGEST_FILE).read_text(encoding="utf-8").strip()  # O(1)
+        return bool(saved) and saved != constraints_digest(pt.Plan.load(str(plan_path)))  # O(L)
+    except Exception:  # an unreadable plan or file is never stale | O(1)
+        return False  # O(1)
+
+
 def main(argv=None):  # O(B + H^2 + out)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1) parser setup
     ap.add_argument("--plan", required=True)  # O(1)
@@ -540,6 +564,12 @@ def main(argv=None):  # O(B + H^2 + out)
     for path, data, label in writes:  # O(1) iterations
         path.write_bytes(data)  # O(out) file write
         print(f"{hashlib.sha256(data).hexdigest()} {len(data)}{label}")  # O(out) sha256
+    try:  # the digest a later `sl task` compares against; a mini-only build leaves prime.md and its digest alone | O(L)
+        if mini:  # O(1)
+            return 0  # O(1)
+        (out.parent / DIGEST_FILE).write_text(constraints_digest(pt.Plan.load(a.plan)) + "\n", encoding="utf-8")  # O(L)
+    except (pt.PlanError, OSError):  # O(1)
+        pass  # O(1)
     return 0  # O(1)
 
 

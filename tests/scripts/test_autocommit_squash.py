@@ -57,9 +57,10 @@ def test_squash_falls_back_on_interleave(tmp_path, monkeypatch):
     cp(repo, monkeypatch, "T1", ["s.py", "a.py"], s_py="3\n", a_py="a\n")
     r = run("autocommit", "apply", cwd=repo)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "squash skipped: tasks interleave on s.py" in r.stdout
-    assert len(subjects(repo, base)) == 3
+    assert "tasks interleave on s.py: each task committed from the final tree" in r.stdout
+    assert subjects(repo, base) == ["T1: parser"]
     assert git(repo, "show", "HEAD:s.py") == "3"
+    assert "apply: skipped" in r.stdout
 
 
 def test_squash_falls_back_on_plan_interleave(tmp_path, monkeypatch):
@@ -70,8 +71,10 @@ def test_squash_falls_back_on_plan_interleave(tmp_path, monkeypatch):
     cp(repo, monkeypatch, "T1", ["a.py"], a_py="a\n")
     r = run("autocommit", "apply", cwd=repo)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "squash skipped: tasks interleave on s.py" in r.stdout
-    assert subjects(repo, base) == ["T1: parser", "T2: lexer", "T1: parser"]
+    assert "tasks interleave on s.py: each task committed from the final tree" in r.stdout
+    assert subjects(repo, base) == ["T1: parser"]
+    assert git(repo, "show", "HEAD:s.py") == "2"
+    assert "apply: skipped" in r.stdout
 
 
 def test_squash_without_overlap(tmp_path, monkeypatch):
