@@ -349,6 +349,10 @@ FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution 
                 "archives), then the run its `stamp:` line names, on that clean tree (none for a `stamp: none (<why>)` line), then ship; commit nothing after the stamped "
                 "full run (a test stamp covers only HEAD's exact tree), and never report DONE with uncommitted work or tasks that "
                 "are only checkpoints.")  # O(1)
+FIX_ROUND = ("Fix round (#1383): after a fix round that follows a final review (findings main sends after your DONE too), append "
+             "`- final review round <n>: <verdict>` to .superlite/progress.md, add ` (superseded)` to each `Ruling:` line the round replaced, "
+             "rerun `{sl} run_tests --full --plan .superlite`, then `{sl} finish --plan .superlite` again (it regenerates the build report "
+             "and recommits it with the ledger copy) before you report; run no `{sl} orchestrator end` before that.")  # O(1)
 PLAN_STOP = ("this is the plan phase: a build lead on a cheaper model (run config lead.build_model) runs your plan; it reads the plan, "
              ".superlite/notes.md and the batch record, never your transcript, so write every ruling the build needs into the plan. "
              "Dispatch no implementer, review and ship nothing. Once `{sl} plan_tools lint --plan <plan> --spec <plan> --stable` passes, "
@@ -532,6 +536,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
         prbody = ("naming each Jira key; merge adds a `Closes #<KEY>` line, which closes nothing on GitHub, and prints "
                   "`OPEN #<KEY>` for each key, which is expected (main moves the Jira issues to Done).")  # O(1)
     out.append(ACCEPT_DEPLOY if ap else ACCEPT_ASK)  # O(1)
+    out.append(FIX_ROUND.format(sl=sl))  # O(1)
     out.append(FINISH_ORDER.format(sl=sl))  # O(1)
     if ap:  # O(1)
         out.append(f"Ship: allowed (approved by {approval_text(ap)}). Ship only with `{sl} backlog ship {bid} lock`, "
