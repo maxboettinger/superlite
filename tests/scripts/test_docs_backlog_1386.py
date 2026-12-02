@@ -1,11 +1,13 @@
 from pathlib import Path
 
+from _fixtures import FIXTURES
+
 ROOT = Path(__file__).resolve().parents[2]
 SDD = ROOT / "skills" / "subagent-driven-development"
 MAIN = (SDD / "backlog-main.md").read_text(encoding="utf-8")
 LEAD = (SDD / "backlog.md").read_text(encoding="utf-8")
 CMD = (ROOT / "commands" / "backlog.md").read_text(encoding="utf-8")
-FIX = (ROOT / "tests" / "scripts" / "fixtures" / "rules_684" / "backlog.txt").read_text(encoding="utf-8")
+FIX = (FIXTURES / "rules_684" / "backlog.txt").read_text(encoding="utf-8")
 FILE_OTHER = "when the user asks, main files each in that repository's tracker (`gh issue create -R <owner>/<repo>`)"
 
 
