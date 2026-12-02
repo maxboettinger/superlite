@@ -59,3 +59,10 @@ def test_lead_cap_counts_needs_decision(tmp_path, monkeypatch):
     data = {"batches": [{"id": "B1", "state": "running"}, {"id": "B2", "state": "needs_decision"}]}
     _, line = bc.lead_cap(data, tmp_path)
     assert line.startswith("cap: 2 (= 1 running + 1 needs_decision + 0; ")
+
+
+def test_no_negative_running_term():
+    r = {"room": -4, "unit": "cores", "reason": "over"}
+    cap, line = bc.decide(2, r, "", D, 20, OK, 0)
+    assert cap == 0
+    assert "running" not in line and "+ -" not in line
