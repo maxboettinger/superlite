@@ -174,6 +174,29 @@ def test_set_from_new_session_resets_start(tmp_path, monkeypatch):
     assert abs(orchestrator.run_start(sd) - time.time()) < 60
 
 
+def _started_by_a(tmp_path, marker):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    old = now_iso(time.time() - 3600)
+    (sd / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": old, "started": old, "session": "sess-a"}))
+    (sd / marker).write_text("{}")
+    return sd, datetime.fromisoformat(old).timestamp()
+
+
+def test_set_after_takeover_keeps_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "sess-b")
+    sd, old = _started_by_a(tmp_path, "stable.json")
+    _set_ai(sd)
+    assert orchestrator.run_start(sd) == old
+
+
+def test_set_without_session_keeps_start_mid_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator.state, "session_id", lambda: None)
+    sd, old = _started_by_a(tmp_path, "pool.json")
+    _set_ai(sd)
+    assert orchestrator.run_start(sd) == old
+
+
 def test_run_start_prefers_started(tmp_path):
     (tmp_path / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": "2026-12-02T10:00:00", "started": "2026-12-01T08:00:00"}))
     assert orchestrator.run_start(tmp_path) == datetime(2026, 12, 1, 8, 0, 0).timestamp()
