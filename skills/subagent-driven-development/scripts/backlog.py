@@ -11,6 +11,7 @@ import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
+from collections.abc import Set as AbstractSet  # O(1)
 from datetime import datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
 
@@ -222,11 +223,13 @@ def newest_known(issues: list, data: dict, subjects: list[str]) -> int:
     data = data if isinstance(data, dict) else {}  # O(1)
     nums(issues)  # O(i)
     nums(data.get("outside"))  # O(outside)
-    for b in data.get("batches") if isinstance(data.get("batches"), list) else []:  # O(b)
+    batches = data.get("batches")  # O(1)
+    for b in batches if isinstance(batches, list) else []:  # O(b)
         many(b.get("issues") if isinstance(b, dict) else None)  # O(issues)
     many(data.get("admitted"))  # O(admitted)
     many(data.get("skipped"))  # O(skipped)
-    for k in data.get("titles") if isinstance(data.get("titles"), dict) else []:  # O(titles)
+    titles = data.get("titles")  # O(1)
+    for k in titles if isinstance(titles, dict) else []:  # O(titles)
         if isinstance(k, str) and k.isascii() and k.isdigit():  # O(1)
             add(int(k))  # O(1)
     for s in subjects if isinstance(subjects, list) else []:  # O(subjects)
@@ -396,7 +399,7 @@ def _renumber(new: list, kept: list) -> list:
     return new
 
 
-def _dlines(lines: list, before: list, new: list, proposed: set = frozenset()) -> list:
+def _dlines(lines: list, before: list, new: list, proposed: AbstractSet = frozenset()) -> list:
     """The prune repair lines with both batch ids renamed to the stored ids; a backlog id stays; a line naming a batch separate merged away is dropped (#742)."""
     ids = dict(zip(before, [b["id"] for b in new]))  # O(b)
     lines = [ln for ln in lines if all(i in ids or i not in proposed for i in re.findall(r"\bB\d+\b", ln.split(":")[1]))]  # O(lines)
@@ -421,7 +424,7 @@ def _subjects(root: Path, ref: str) -> list[str]:
     return r.stdout.splitlines() if r.returncode == 0 else []  # O(2000)
 
 
-def added_lines(data: dict, ids: list, pin: list) -> list[str]:
+def added_lines(data: dict, ids: list, pin: list | None) -> list[str]:
     """What --add prints: the table header and the rows of the added batches, the pinned issues left out, the open-questions line (#583)."""
     import backlog_state as bs  # O(1)
     rows = bs.status_lines(data, all_=True)  # O(b)
@@ -669,13 +672,13 @@ def cmd_plan(a) -> int:
     if jira:
         gone: list = []  # O(1)
         issues = jira_issues(jql, keys, gone if keys else None)  # O(i)
-        if gone and len(gone) == len(keys):  # O(1)
+        if gone and keys is not None and len(gone) == len(keys):  # O(1)
             print(f"BLOCKED: Jira issue {gone[0]} not found")  # O(1)
             return 3  # O(1)
         for k in gone:  # O(keys)
             notes.append(f"not found: {k} (Jira search and read by key); sl backlog plan --issues {k} --add retries it")  # O(1)
-        pin = [k for k in pin if k not in gone] if gone else pin  # O(pin)
-        keys = [k for k in keys if k not in gone] if gone else keys  # O(keys)
+        pin = [k for k in pin if k not in gone] if gone and pin is not None else pin  # O(pin)
+        keys = [k for k in keys if k not in gone] if gone and keys is not None else keys  # O(keys)
     else:
         issues = _gh(["api", "--paginate", f"repos/{repo or '{owner}/{repo}'}/issues?state=open&per_page=100", "--jq", ISSUES_JQ])
         if pin is not None:  # O(1)
@@ -802,14 +805,16 @@ def cmd_plan(a) -> int:
     shown = {}  # O(1)
     made: list = []  # O(1)
 
+    pinned: list = pin or []  # O(1) --add always comes with --issues
+
     def apply(data):
         if add:  # O(1) open batches stay; only a pinned issue now in one of them refuses
-            clash = next(((n, b) for b in data["batches"] if b["state"] != "shipped" for n in pin if n in b.get("issues", [])), None)  # O(b * pin)
+            clash = next(((n, b) for b in data["batches"] if b["state"] != "shipped" for n in pinned if n in b.get("issues", [])), None)  # O(b * pin)
             if clash:  # O(1)
                 raise RuntimeError("backlog changed while " + ("the proposal was checked" if proposal else "triage ran") + f" ({bs.ref(clash[0])} is in {clash[1]['id']} {clash[1]['state']})")
             was = open_batches(data)  # O(b)
             data["titles"] = {**(data.get("titles") or {}), **{str(t["number"]): t["title"] for t in trusted}}  # O(i)
-            data["outside"] = outside + [o for o in data["outside"] if not (isinstance(o, dict) and o.get("number") in pin)]  # O(outside * pin)
+            data["outside"] = outside + [o for o in data["outside"] if not (isinstance(o, dict) and o.get("number") in pinned)]  # O(outside * pin)
             data["outside"] = _drop_shipped(data, pin)  # O(b * issues + outside * pin)
             new = _renumber(copy.deepcopy(batches), data["batches"])  # O(b)
             shown["dlines"] = _dlines(dlines, before, new, proposed)  # O(b)

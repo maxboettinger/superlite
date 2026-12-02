@@ -207,7 +207,7 @@ def _gone(p, sd, b: dict, states: dict) -> list:
     now = _now_ms()  # O(1)
     seen = {}  # O(1)
     cands = {wid: w for wid, w in fleet_state.load(lsd).get("workers", {}).items() if _holds_task(w) and w.get("role") != "layer" and wid not in done}  # O(w)
-    remote = None  # O(1)
+    remote: dict = {}  # O(1) set below whenever a worker has a machine
     if any(w.get("machine") for w in cands.values()):  # one listing per call, asked of the workers' own machines, no sync | O(1)
         import fleet_remote_worker
         remote = fleet_remote_worker.states(lsd, sync=False)  # O(w + a)
@@ -589,6 +589,7 @@ def cmd_start(a) -> int:
                 print(f"{bid} plan {batch['plan']} does not run ({'; '.join(perrs)}); starting a planning lead", file=sys.stderr)  # O(1)
                 phase, replan = "plan", True  # O(1)
         lrc = run_config.build_lead(brc) if phase == "build" else brc  # O(k)
+        assert lrc is not None  # O(1) lead_phase said "build" only because build_lead(brc) is a dict
         brief = _write_brief(sd, data, batch, wt, branch, lrc, phase, _summaries(sd, data, batch, backlog_brief), tuple(ids[ids.index(bid):]))  # O(size) + spawns; earlier ids that started are stored as running
         if not fleet_on and not fleet_state.is_on(sd):  # O(w)
             fleet.main(["on", "--plan", str(sd)])  # O(w)
@@ -1098,7 +1099,7 @@ def run_end(root: Path, sd: Path, p: Path) -> list:
     data = bs.load(p)  # O(size)
     lines = _run_end_lines(root, sd, data)  # O(w)
     nt = data.get("note")  # O(1)
-    if not lines or bs.note_line(data) is None:  # O(1)
+    if not lines or not isinstance(nt, dict) or bs.note_line(data) is None:  # O(1) note_line is None for a non-dict note
         return lines  # O(1)
     cl = lambda v: re.sub(r"[\x00-\x1f\x7f]", " ", str(v))  # O(len)
     n = len(nt["text"].split("\n"))  # O(len)
