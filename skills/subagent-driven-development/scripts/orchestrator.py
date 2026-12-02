@@ -9,7 +9,7 @@
     orchestrator.py takeover [--plan P] [--force]
     orchestrator.py resume [--plan P]
 
-State: `.superlite/orchestrator.json` {mode, approved, by, time}, in the folder `state.resolve` finds: the plan's git toplevel
+State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
 `set`, `approve` and `bind` bind the session (CLAUDE_CODE_SESSION_ID) to that folder, so the hooks find the same state
 whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418): it moves the run markers (stable.json, prime.md,
@@ -157,12 +157,13 @@ def lead_batch(sd: Path) -> str | None:  # O(1)
 
 
 def run_start(sd: Path) -> float | None:  # O(file)
-    """Epoch seconds the run in sd started: orchestrator.json `time` (local), else the UTC stamp opening stable.json's
-    run_id, else None. Never raises."""
-    try:  # O(1)
-        return datetime.fromisoformat(str(json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))["time"])).timestamp()  # O(file)
-    except Exception:  # noqa: BLE001 | O(1)
-        pass  # O(1)
+    """Epoch seconds the run in sd started: orchestrator.json `started` (kept across `set` in one session), else `time`
+    (local), else the UTC stamp opening stable.json's run_id, else None. Never raises."""
+    for key in ("started", "time"):  # O(1)
+        try:  # O(1)
+            return datetime.fromisoformat(str(json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))[key])).timestamp()  # O(file)
+        except Exception:  # noqa: BLE001 | O(1)
+            pass  # O(1)
     try:  # O(1)
         rid = str(json.loads((Path(sd) / "stable.json").read_text(encoding="utf-8"))["run_id"])  # O(file)
         return datetime.strptime(rid[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()  # O(1)
@@ -691,7 +692,11 @@ def main(argv=None):  # O(1)
             print(f"orchestrator: session bound to {state._abs(sd)}")  # O(d)
             return 0  # O(1)
     if a.cmd == "set":  # O(1)
-        write_state(sd, {"mode": a.mode, "approved": a.mode == "ai", "by": a.by, "time": now()})  # O(1)
+        sid = state.session_id()  # O(1)
+        prev = read_state(sd) or {}  # O(file)
+        keep = bool(sid and prev.get("started") and prev.get("session") == sid)  # a second set in the same session keeps the run's first start | O(1)
+        write_state(sd, {"mode": a.mode, "approved": a.mode == "ai", "by": a.by, "time": now(), "session": sid,
+                         "started": prev["started"] if keep else now()})  # O(1)
         if a.mode == "ai" and a.ruling:  # O(1)
             f = sd / "progress.md"  # O(1)
             with f.open("a", encoding="utf-8") as fh:  # O(1)

@@ -134,3 +134,46 @@ def test_lead_batch_ignores_plan_heading(tmp_path):
     assert orchestrator.lead_batch(tmp_path) is None
     lead.write_text("# Lead brief: B441 (lead-run-archive)\n")
     assert orchestrator.lead_batch(tmp_path) == "B441"
+
+
+def _set_ai(sd):
+    assert orchestrator.main(["set", "ai", "--plan", str(sd)]) == 0
+
+
+def test_second_set_same_session_keeps_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "sess-a")
+    main, wt, sd, plan = __import__("test_orchestrator_end_archive_843").make_run(tmp_path)
+    (sd / "stable.json").write_text(json.dumps({"plan": str(plan), "run_id": "20261202T090000Z-ab12cd", "run_session": "sess-a"}))
+    (sd / "prime.md").write_text("p")
+    (sd / "pool.json").write_text("{}")
+    _set_ai(sd)
+    before = time.time() - 60
+    st = json.loads((sd / "orchestrator.json").read_text())
+    st["started"] = now_iso(before)
+    (sd / "orchestrator.json").write_text(json.dumps(st))
+    for p in sd.rglob("*"):
+        os.utime(p, (before + 30, before + 30))
+    os.utime(sd / "orchestrator.json", (before, before))
+    _set_ai(sd)
+    assert orchestrator.run_start(sd) == datetime.fromisoformat(now_iso(before)).timestamp()
+    line = orchestrator.end(sd)
+    dest = Path(dest_of(line))
+    for n in ("stable.json", "prime.md", "pool.json"):
+        assert (dest / n).is_file()
+    assert json.loads((dest / "run.json").read_text())["leftovers"] == []
+    assert not (dest / "leftovers").exists()
+
+
+def test_set_from_new_session_resets_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "sess-b")
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    old = now_iso(time.time() - 30 * 86400)
+    (sd / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": old, "started": old, "session": "sess-a"}))
+    _set_ai(sd)
+    assert abs(orchestrator.run_start(sd) - time.time()) < 60
+
+
+def test_run_start_prefers_started(tmp_path):
+    (tmp_path / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": "2026-12-02T10:00:00", "started": "2026-12-01T08:00:00"}))
+    assert orchestrator.run_start(tmp_path) == datetime(2026, 12, 1, 8, 0, 0).timestamp()
