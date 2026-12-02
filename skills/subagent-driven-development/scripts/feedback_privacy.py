@@ -12,6 +12,7 @@ import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import socket  # O(1)
+from typing import Sequence  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -28,7 +29,7 @@ PATTERNS = [("home path", re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[
 RANK = {"home path": 0, "secret": 1, "e-mail": 2, "host": 3, "project": 4}  # O(1)
 
 
-def private_hits(text: str, names=(), hosts=(), allow=()) -> list:  # O(l*(w*n))
+def private_hits(text: str, names: Sequence[str] = (), hosts: Sequence[str] = (), allow: Sequence[str] = ()) -> list[tuple[int, str, str]]:  # O(l*(w*n))
     """[(line, kind, text as found)] sorted by line then position; one span once (first kind); short names and allowed texts dropped."""
     skip = {a.lower() for a in allow}  # O(a)
     pats = list(PATTERNS)  # O(1)
@@ -47,7 +48,7 @@ def private_hits(text: str, names=(), hosts=(), allow=()) -> list:  # O(l*(w*n))
     return out  # O(1)
 
 
-def private_names(repo) -> tuple:  # O(e*w + n log n)
+def private_names(repo: str | None) -> tuple[list[str], list[str]]:  # O(e*w + n log n)
     """(project names, host names) this machine knows as private, sorted case-insensitively; the repo's owner and name dropped."""
     own = {p.lower() for p in (repo or "").split("/") if p}  # O(1)
     entries = feedback.local_entries()  # O(e*w)
@@ -126,8 +127,10 @@ def cmd_file(a) -> int:  # O(l*w*n) + two gh processes
     except (OSError, ValueError) as e:  # O(1)
         print(f"feedback file: cannot read {a.body_file} ({e})", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    lines = [f'title: {k} "{t}"' for _, k, t in _hits(a, a.title)]  # O(w*n)
-    lines += [f'line {n}: {k} "{t}"' for n, k, t in _hits(a, body)]  # O(l*w*n)
+    names, hosts = private_names(a.repo)  # read once for title and body | O(e*w)
+    allow = allowed(a.allow)  # O(a)
+    lines = [f'title: {k} "{t}"' for _, k, t in private_hits(a.title, names, hosts, allow)]  # O(w*n)
+    lines += [f'line {n}: {k} "{t}"' for n, k, t in private_hits(body, names, hosts, allow)]  # O(l*w*n)
     if lines:  # O(1)
         vis = visibility(a.repo)  # O(1) + spawn
         if not vis:  # O(1)

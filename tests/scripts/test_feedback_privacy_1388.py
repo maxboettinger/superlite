@@ -207,3 +207,23 @@ def test_file_no_repo(home, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(fp.feedback, "_repo", lambda a: None)
     assert fp.cmd_file(ns(repo=None, body_file=draft(tmp_path, "x"))) == 2
     assert "no GitHub repository (pass --repo)" in capsys.readouterr().err
+
+
+def test_signatures_typed_1388():
+    import inspect
+
+    ph = inspect.signature(fp.private_hits)
+    assert ph.return_annotation in ("list[tuple[int, str, str]]", list[tuple[int, str, str]])
+    assert all("Sequence[str]" in str(ph.parameters[n].annotation) for n in ("names", "hosts", "allow"))
+    pn = inspect.signature(fp.private_names)
+    assert "None" in str(pn.parameters["repo"].annotation)
+    assert "tuple[list[str], list[str]]" in str(pn.return_annotation)
+
+
+@POSIX_ONLY
+def test_file_reads_names_once_1388(home, tmp_path, gh, monkeypatch):
+    calls = []
+    real = fp.private_names
+    monkeypatch.setattr(fp, "private_names", lambda r: calls.append(r) or real(r))
+    assert fp.cmd_file(ns(body_file=draft(tmp_path, "all good\n"))) == 0
+    assert len(calls) == 1
