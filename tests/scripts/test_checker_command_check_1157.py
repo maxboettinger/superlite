@@ -77,7 +77,7 @@ def test_checker_md_command_checks():
     text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
     sec = text.split("## Command checks", 1)[1].split("\n## ", 1)[0]
     for part in ("`C<n>: run <command>; see: <what must hold>`", "`make record-fixtures`",
-                 "`git -C <ROOT> status --porcelain`", "NOT REACHABLE", "`git -C <ROOT> checkout HEAD -- <path>`",
+                 "`git -C <ROOT> status --porcelain`", "NOT REACHABLE", "`git -C <ROOT> cat-file --filters HEAD:<path> > <ROOT>/<path>`",
                  "`??`", "`.superlite/check/C<n>-"):
         assert part in sec, part
     assert "Change no product or test file, commit nothing, and leave git alone (no stash, checkout, reset or branch)." in text
@@ -102,3 +102,73 @@ def test_fleet_md_checker_bullet_does_not_claim_guard_sees_make():
     assert "guard blocks" not in checker
     assert checker.startswith("- Checker command check (#1157): a project command that writes tracked files")
     assert "which the coordinator must not run itself" in checker
+
+
+# --- #1449: a fleet checker puts a command check's tracked changes back with a form the worker-git rule allows
+
+KILL_HOOK = ROOT / "hooks" / "block-unsafe-kill"
+RESTORE = "git -C <ROOT> cat-file --filters HEAD:<path> > <ROOT>/<path>"
+
+
+def _sec(name):
+    text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
+    return text.split(name, 1)[1].split("\n## ", 1)[0]
+
+
+def _as_checker(cmd):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_")}
+    env.update(SUPERLITE_FLEET_WORKER="1", SUPERLITE_FLEET_ROLE="checker")
+    raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+    return subprocess.run([BASH, str(KILL_HOOK)], input=raw, capture_output=True, text=True, env=env)
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+
+
+def test_command_checks_name_no_refused_git_1449():
+    sec = _sec("## Command checks")
+    assert "checkout HEAD" not in sec
+    for part in (f"`{RESTORE}`", "`mkdir -p <ROOT>/<folder>`", "`chmod +x <ROOT>/<path>`", "`old mode 100755`",
+                 "Never `git checkout`, `git restore` or `git stash`", "`Not put back: <path>`"):
+        assert part in sec, part
+
+
+def test_restore_forms_pass_the_worker_git_rule_1449(tmp_path):
+    root = str(tmp_path / "proj")
+    for form in (RESTORE, "mkdir -p <ROOT>/<folder>", "chmod +x <ROOT>/<path>", "git -C <ROOT> diff -- <path>"):
+        cmd = form.replace("<ROOT>", root).replace("<path>", "src/a.py").replace("<folder>", "src")
+        r = _as_checker(cmd)
+        assert r.returncode == 0, (cmd, r.stderr)
+    old = _as_checker(f"git -C {root} checkout HEAD -- src/a.py")
+    assert old.returncode == 2 and "never run git checkout" in old.stderr
+
+
+def test_restore_form_puts_the_tree_back_1449(tmp_path):
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "bin").mkdir()
+    (root / "src" / "a.py").write_text("a = 1\n")
+    (root / "bin" / "run.sh").write_text("#!/bin/sh\necho hi\n")
+    (root / "bin" / "run.sh").chmod(0o755)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    (root / "src" / "a.py").write_text("a = 2\n")
+    shutil.rmtree(root / "bin")
+    assert _git(root, "status", "--porcelain") != ""
+    steps = [("mkdir -p <ROOT>/<folder>", "bin", "bin/run.sh"), (RESTORE, "src", "src/a.py"), (RESTORE, "bin", "bin/run.sh")]
+    for form, folder, path in steps:
+        cmd = form.replace("<ROOT>", str(root)).replace("<path>", path).replace("<folder>", folder)
+        assert _as_checker(cmd).returncode == 0, cmd
+        subprocess.run([BASH, "-c", cmd], check=True)
+    assert "old mode 100755" in _git(root, "diff", "--", "bin/run.sh")
+    subprocess.run([BASH, "-c", f"chmod +x {root}/bin/run.sh"], check=True)
+    assert _git(root, "status", "--porcelain") == ""
+    assert (root / "src" / "a.py").read_text() == "a = 1\n"
+
+
+def test_report_names_not_put_back_1449():
+    rep = _sec("## Report")
+    assert "- Then one `Not put back: <path>` line per path a command check could not put back (Command checks), or none." in rep
+    assert "a build changed a tracked path or a command check left a path not put back" in rep

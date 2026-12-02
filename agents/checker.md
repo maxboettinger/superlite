@@ -31,7 +31,7 @@ No human answers a permission dialog in your pane: a command that needs one is r
 - A `C<n>: run <command>; see: <what must hold>` line is a project command the lead may not run itself (a reproduction or verification check that writes tracked files, such as `make record-fixtures`). A brief of only command checks names no target and no build command: skip Build, Simulators, macOS apps, Web apps and Screenshots.
 - Before each one `git -C <ROOT> status --porcelain` must print nothing; otherwise that check is NOT REACHABLE, naming the changed paths: never put back what you did not write.
 - Run the command once from ROOT; judge it from its exit code, its output and what `git -C <ROOT> status --porcelain` and `git -C <ROOT> diff` show afterwards, against `see:`. A written file kept as evidence is copied first to `.superlite/check/C<n>-<file name>` under ROOT.
-- Then put the tree back before the next check: `git -C <ROOT> checkout HEAD -- <path>` for each tracked path the command changed, and delete each untracked path it created (a `??` line), until `git -C <ROOT> status --porcelain` prints nothing again. These are the only git commands you run; ignored output (`.build/`) stays.
+- Then put the tree back before the next check. Each tracked path the command changed or deleted gets HEAD's content back with `git -C <ROOT> cat-file --filters HEAD:<path> > <ROOT>/<path>` (a folder the command deleted first gets `mkdir -p <ROOT>/<folder>`; when `git -C <ROOT> diff -- <path>` then shows `old mode 100755`, run `chmod +x <ROOT>/<path>`), and each untracked path it created (a `??` line) is deleted, until `git -C <ROOT> status --porcelain` prints nothing again. Never `git checkout`, `git restore` or `git stash`: a fleet worker's git rule refuses them. A path still listed after that gets a `Not put back: <path>` line in your report. `status`, `diff` and `cat-file` are the only git commands you run; ignored output (`.build/`) stays.
 
 ## Build
 
@@ -74,5 +74,6 @@ Before you retry a failing simulator or capture step, read `docs/simulator-limit
 - A command check's line says what the command showed (exit code, the deciding output line) and names its evidence file or none.
 - Then `Simulators: <name> <udid> (created|reused), ...` or `Simulators: none`.
 - Then one `Build changed: <path>` line per tracked path a build changed (Build), or none.
+- Then one `Not put back: <path>` line per path a command check could not put back (Command checks), or none.
 - Each FAIL is also a finding in your JSON block: the file and line most likely at fault (line 0 when unknown), the problem as seen, the fix you expect, tier 3 when the cause is unknown.
-- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE or a build changed a tracked path, BLOCKED when none could run.
+- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE, a build changed a tracked path or a command check left a path not put back, BLOCKED when none could run.
