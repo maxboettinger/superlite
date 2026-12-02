@@ -200,3 +200,18 @@ def test_set_without_session_keeps_start_mid_run(tmp_path, monkeypatch):
 def test_run_start_prefers_started(tmp_path):
     (tmp_path / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": "2026-12-02T10:00:00", "started": "2026-12-01T08:00:00"}))
     assert orchestrator.run_start(tmp_path) == datetime(2026, 12, 1, 8, 0, 0).timestamp()
+
+
+def test_set_on_run_without_started_keeps_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "sess-b")
+    main, wt, sd, plan = make_run(tmp_path)
+    before = time.time() - 3600
+    (sd / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": now_iso(before), "session": "sess-a"}))
+    (sd / "stable.json").write_text(json.dumps({"plan": str(plan), "run_id": "20261202T090000Z-ab12cd", "run_session": "sess-a"}))
+    for p in sd.rglob("*"):
+        os.utime(p, (before + 30, before + 30))
+    _set_ai(sd)
+    assert orchestrator.run_start(sd) == datetime.fromisoformat(now_iso(before)).timestamp()
+    dest = Path(dest_of(orchestrator.end(sd)))
+    assert (dest / "stable.json").is_file()
+    assert not (dest / "leftovers" / "stable.json").exists()
