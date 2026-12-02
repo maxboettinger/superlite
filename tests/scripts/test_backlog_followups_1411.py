@@ -16,7 +16,7 @@ NOTHING = "; nothing filed (sl backlog followups --file files the clean drafts a
 TWO = ["Add a --json flag to owed. Main reads it.", "other repository pix: add a flag"]
 BODY = "Add a --json flag to owed. Main reads it.\n\nFollow-up from superlite batch B1 (PR #12, version 1.7.40), owed item B1.f1."
 DRAFT = "--- B1.f1 draft\ntitle: Add a --json flag to owed\nbody:\n" + BODY + "\n"
-LEFT = "B1.f2 left out: other repository pix; the user files it there, then sl backlog owed --drop B1.f2 --reason TEXT\n"
+LEFT = "B1.f2 left out: other repository o/pix; the user files it there, then sl backlog owed --drop B1.f2 --reason TEXT\n"
 REFUSED = ('B1.f1 refused: home path "/Users/someone", project "zebra-app"; file it by hand without them, '
            'then sl backlog owed --filed B1.f1=KEY, or pass --allow TEXT for a false hit\n')
 
