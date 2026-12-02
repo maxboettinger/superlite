@@ -86,6 +86,20 @@ def test_cleanable_counts(tmp_path, monkeypatch):
     assert trees.cleanable(tmp_path) == 1
 
 
+def test_orphaned_derived_data_is_the_one_rule(tmp_path):
+    base = tmp_path / "dd"
+    (base / "ModuleCache.noindex").mkdir(parents=True)
+    (base / "Old-x.superlite-trash").mkdir()
+    (base / "Gone-y").mkdir()
+    with open(base / "Gone-y" / "info.plist", "wb") as fh:
+        plistlib.dump({"WorkspacePath": str(tmp_path / ".superlite" / "trees" / "T9" / "App.xcodeproj")}, fh)
+    (base / "Live-z").mkdir()
+    (tmp_path / ".superlite" / "trees" / "T1").mkdir(parents=True)
+    with open(base / "Live-z" / "info.plist", "wb") as fh:
+        plistlib.dump({"WorkspacePath": str(tmp_path / ".superlite" / "trees" / "T1" / "App.xcodeproj")}, fh)
+    assert [(d.name, t) for d, t in trees._orphaned_derived_data(base)] == [("Gone-y", False), ("Old-x.superlite-trash", True)]
+
+
 def test_nan_floor_does_not_switch_off_the_pinned_gate(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_DISK_FLOOR_MIN_GB", "20")
     monkeypatch.setenv("SUPERLITE_DISK_FLOOR_GB", "nan")
