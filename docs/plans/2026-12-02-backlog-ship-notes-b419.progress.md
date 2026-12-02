@@ -1,0 +1,45 @@
+- start 59f1558b8c2014a58ef1a10f5b42f0d165cfa351
+- unblocked: dispatched T1 T2 T3 T6 at 17:41:13; waiting on fixes: none
+- tests fast passed=1 failed=8 skipped=0 seconds=3.8
+- tests fast passed=1 failed=8 skipped=0 seconds=0.6
+- tests fast passed=0 failed=3 skipped=0 seconds=0.3
+- tests fast passed=22 failed=1 skipped=0 seconds=0.6
+- tests fast passed=50 failed=0 skipped=0 seconds=1.9
+- tests fast passed=0 failed=15 skipped=0 seconds=0.7
+- tests fast passed=23 failed=0 skipped=0 seconds=0.6
+- tests fast passed=720 failed=4 skipped=0 seconds=11.4
+- tests fast passed=26 failed=0 skipped=0 seconds=1.0
+- tests fast passed=723 failed=1 skipped=0 seconds=10.2
+- tests fast passed=724 failed=0 skipped=0 seconds=9.7
+- commit T1 1cd0285e4f ship-side records
+- commit T2 98319c6aef shipped lines: jira and done steps
+- commit T3 b472e31a18 backlog add
+- commit T6 811b599705 docs
+- tests fast passed=0 failed=10 skipped=0 seconds=1.7
+- tests fast passed=0 failed=6 skipped=0 seconds=1.0
+- tests fast passed=36 failed=0 skipped=0 seconds=2.2
+- tests fast passed=64 failed=0 skipped=0 seconds=7.6
+- commit T4 3ef3471728 backlog owed
+- commit T5 bece60cc19 follow-up routing
+Ruling: routed follow-ups in the lead brief use clean(x, NOTE_LIMIT) (400) instead of the 120 cut - a truncated follow-up loses the file or fix it names - cost: longer brief line
+- tests fast passed=31 failed=0 skipped=0 seconds=0.6
+- tests fast passed=9 failed=1 skipped=0 seconds=0.3
+- tests fast passed=37 failed=0 skipped=0 seconds=1.1
+- tests fast passed=66 failed=0 skipped=0 seconds=2.1
+- tests fast passed=51 failed=0 skipped=0 seconds=0.8
+- tests fast passed=27 failed=0 skipped=0 seconds=0.9
+- commit T1 6bcbe8978c ship-side records
+- commit T2 ab002527a5 shipped lines: jira and done steps
+- commit T3 79eefa5816 backlog add
+- commit T5 82c6f1e60b follow-up routing
+Ruling: live check of backlog_run/backlog_brief through a real shipped batch not run - a lead cannot ship a fake batch; the named tests drive _shipped and lead_brief - cost: a seam the fakes miss shows on the first real ship
+Ruling: finding F-T2-1 (filed d-key shift) goes to a sonnet fixer, not opus - known cause in one module (tier 1) - cost: one more round if the remap is wrong
+- tests fast passed=10 failed=1 skipped=0 seconds=0.9
+- tests fast passed=11 failed=0 skipped=0 seconds=0.3
+- commit T2 35797bf230 shipped lines: jira and done steps
+- tests full passed=17367 failed=0 skipped=12 seconds=650.6
+- tests fast passed=4 failed=0 skipped=0 seconds=22.8
+- commit T1 d928152625 ship-side records
+- commit T2 1a30210fb5 shipped lines: jira and done steps
+- commit T3 5073603677 backlog add
+- commit T5 8c0f3a8ae7 follow-up routing
