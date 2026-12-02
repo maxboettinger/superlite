@@ -43,8 +43,9 @@ def test_report_contract_by_role(tmp_path):
     assert io.report_contract({"role": "layer"}) == ""
     assert io.report_contract({"role": "final-reviewer", "brief": str(plan)}) == fleet_report.REVIEW
     assert io.report_contract({}) == fleet_report.WORK
-    for role in ("implementer", "research", "fixer"):
+    for role in ("implementer", "fixer"):
         assert io.report_contract({"role": role, "brief": str(plan)}) == fleet_report.WORK
+    assert io.report_contract({"role": "research", "brief": str(plan)}) == fleet_report.RESEARCH_WORK
 
 
 def test_lead_brief_and_contract_follow_the_phase(tmp_path):

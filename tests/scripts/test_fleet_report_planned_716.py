@@ -56,10 +56,15 @@ def test_unreadable_brief_keeps_work(tmp_path):
     assert fr.brief_message("lead", str(tmp_path)).endswith(fr.LEAD_WORK)
 
 
-@pytest.mark.parametrize("role", ["implementer", "fixer", "research"])
+@pytest.mark.parametrize("role", ["implementer", "fixer"])
 def test_other_roles_keep_work_on_a_plan_brief(tmp_path, role):
     p = brief(tmp_path, "plan")
     assert fr.brief_message(role, p) == f"Read {p} and do what it says. {fr.WORK}"
+
+
+def test_research_keeps_research_work_on_a_plan_brief(tmp_path):
+    p = brief(tmp_path, "plan")
+    assert fr.brief_message("research", p) == f"Read {p} and do what it says. {fr.RESEARCH_WORK}"
 
 
 def test_package_reviewer_keeps_work_plus_not_run_on_a_plan_brief(tmp_path):
