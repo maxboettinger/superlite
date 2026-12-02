@@ -78,4 +78,4 @@ def test_missed_target_names_parts(tmp_path):
     p = make_plan(tmp_path, tasks, [("T1", "T5")], header="**Target-min:** 4")
     rep = sched(p)
     line = next(x for x in lint(p).splitlines() if "MISSED TARGET" in x)
-    assert line.endswith(f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} min; the gantt draws the build only)")
+    assert line.endswith(f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} + final review {rep['final_review_min']:.1f} min; the gantt draws the build only)")
