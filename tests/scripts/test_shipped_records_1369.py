@@ -136,3 +136,10 @@ def test_shipped_drop_renumbers_filed_undone_marks(bk, capsys):
     merged(bk, [rm, other], filed={"d1": "#1", "d2": "#2", "f1": "#3"})
     run(capsys, "wait")
     assert get(bk, "B1")["filed"] == {"d1": "#2", "f1": "#3"}
+
+
+def test_removes_worktree_keeps_brace_targets(tmp_path):
+    wt = gone_wt(tmp_path)
+    (tmp_path / "x").mkdir(); (tmp_path / "x" / "a").mkdir()
+    s = f"main runs this: rm -rf {wt} {tmp_path}/x/{{a,b}}"
+    assert br.removes_worktree(s, str(wt), str(tmp_path)) is False
