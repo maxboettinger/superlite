@@ -153,6 +153,7 @@ From the 2026-11-05 spike. Run in a scratch project with Herdr running.
 - Final review (#1383): that lead line adds `final review round n` once a review with an `FR<n>` label is recorded; `predict` adds a plan-level `final_review` part (in `totals.extra_min`, `totals.parts` and `cost_usd.final_review`) and scales task cost per model by `cost_calibration`, with the rework share as `cost.rework`; `plan_tools` counts `final_review_min` in `total_min`; `report` gives `coverage`, notes a `partial forecast: k of n tasks` and names the biggest cost miss.
 - Decisions: `NEEDS_DECISION` is a report status; every lead's brief line lists it, and `fleet wait` ends the lead's line with ` question=<worktree>/.superlite/question.json` when that file exists. It is no wave-OK status, so `fleet wait --wave` and `--any` return on it. Main asks the user and answers with `sl fleet send Wn --text "<answer>"`.
 - `fleet stop Wn` stops the lead's own workers first, then the lead; `fleet restore` resumes it like any lead.
+- A plan lead's generated brief ends its run with `sl orchestrator end --plan .superlite` as the last command before DONE, so the records reach the main checkout's `.superlite/runs/` before the worktree goes (#1418). `fleet stop` archives a finished run left open (a build report since the run's start) and only names the end command for an unfinished one.
 
 ## Batch leads (backlog mode)
 
