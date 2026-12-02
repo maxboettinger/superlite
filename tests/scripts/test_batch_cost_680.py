@@ -7,6 +7,8 @@ import metrics  # noqa: E402
 TOK0 = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}
 WAKE0 = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
 Q0 = {"tasks": 0, "first_time_pass": 0, "package_findings": 0, "final_rounds": 0, "final_verdicts": [], "fixer_rounds": 0}
+REAL = os.environ.get("SUPERLITE_REAL") == "1"
+FAKE_ONLY = pytest.mark.skipif(REAL, reason="asserts numbers only the fake session_usage and batch_grade.snapshot give; the real seam runs in test_batch_cost_flow_680.py")
 
 
 def _usage(turns, model="opus"):
@@ -28,7 +30,7 @@ def _fake_grade(q, b):
 
 @pytest.fixture
 def bc(monkeypatch):
-    if os.environ.get("SUPERLITE_REAL") != "1":
+    if not REAL:
         w = types.ModuleType("batch_waits")
         w.lead_kind = lambda blocks: "wait"
         w.waits = lambda p: {"wakeups": dict(WAKE0, report=1), "blocked_wait_s": 5.0}
@@ -77,6 +79,7 @@ def test_snapshot_used_when_worktree_gone(bc, tmp_path):
     assert row["tests"]["full"] == 1 and row["grade"]["tasks"] == 2
 
 
+@FAKE_ONLY
 def test_fresh_worktree_wins_and_is_saved(bc, tmp_path):
     root = _root(tmp_path)
     snap = root / ".superlite" / "backlog" / "B1.snapshot.json"
@@ -89,6 +92,7 @@ def test_fresh_worktree_wins_and_is_saved(bc, tmp_path):
     assert bc.save_snapshot(root, "B1", tmp_path / "nope") is None
 
 
+@FAKE_ONLY
 def test_two_lead_transcripts_sum(bc, tmp_path, monkeypatch):
     root = _root(tmp_path, [_stop("a1"), _stop("a1"), _stop("b1"), _stop("child"), _stop("z", "W9")])
     monkeypatch.setattr(bc.fleet_io, "own_stop", lambda rec, worker: "child" not in rec["transcript"])
@@ -137,6 +141,7 @@ def test_row_has_no_paths(bc, tmp_path):
     assert not [v for v in walk(row) if isinstance(v, str) and v.startswith("/")]
 
 
+@FAKE_ONLY
 def test_lead_counts_only_batch_worktree_transcripts(bc, tmp_path):
     wt, other = tmp_path / "wt", tmp_path / "other-wt"
     mine = f"/x/{bc.fleet_io.project_dir(wt)}/a1.jsonl"
