@@ -12,6 +12,7 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 # f = lines of an agent file's frontmatter
 import fnmatch  # O(1)
 import os  # O(1)
+import re  # O(1)
 import sys  # O(1)
 from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
@@ -318,6 +319,76 @@ def main(argv: list[str]) -> int:  # O(n)
     if msg:  # O(1)
         print(msg, file=sys.stderr)  # O(1)
     return code  # O(1)
+
+
+OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # O(1) one Output: label with list marker, bold, quote (#1363)
+WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)  # O(1)
+UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")  # O(1) a simulator UDID is upper case
+BRIEF_RULES = (
+    "brief rules (#1363): the brief file lies in the project, the run folder or the plugin skills folder; it names no existing path outside them, "
+    "except in a fenced code block, on a line that starts with \"Do not touch:\" or \"Off-limits:\", in the copied standing note or as a shared "
+    "machine-wide path the lead brief lists; it never names the worker's report file (<run folder>/fleet/reports/<label>.md or .json); a writer's "
+    "or research worker's one writable file is the brief's Output: <file> line, inside the project or the run folder, fixed when the worker is "
+    "spawned; a research worker has WebSearch and WebFetch only when spawned with --web.")  # O(1)
+
+
+def output_line(text: str) -> tuple[str | None, str | None]:  # O(n)
+    """The brief's first `Output:` line as (path, None), (None, the bad line) when it names no path, (None, None) without a label (#1363)."""
+    for line in text.splitlines():  # O(n)
+        m = OUTPUT_LABEL.match(line)  # O(line)
+        if not m:  # O(1)
+            continue  # O(1)
+        rest = m.group(1).strip()  # O(1)
+        if rest[:1] in ("`", '"', "'"):  # O(1)
+            tok = rest[1:].split(rest[0], 1)[0].strip()  # O(1)
+        else:  # O(1)
+            tok = (rest.split() or [""])[0]  # O(1)
+        tok = tok.rstrip(".,;:")  # O(1)
+        if tok and (("/" in tok and not tok.endswith("/")) or re.search(r"\w\.\w", tok)):  # O(1)
+            return tok, None  # O(1)
+        return None, line.strip()  # O(1)
+    return None, None  # O(1)
+
+
+def argv_rules(argv: list[str]) -> tuple[str | None, bool]:  # O(argv)
+    """(the one Edit path, whether WebSearch is allowed) read from the tokens after each --allowedTools (#1363)."""
+    path, web, on = None, False, False  # O(1)
+    for tok in argv:  # O(argv)
+        if tok == "--allowedTools":  # O(1)
+            on = True  # O(1)
+        elif tok.startswith("--"):  # O(1)
+            on = False  # O(1)
+        elif on:  # O(1)
+            if tok.startswith("Edit(/") and tok.endswith(")") and path is None:  # O(1)
+                path = tok[6:-1]  # O(1)
+            web = web or tok == "WebSearch"  # O(1)
+    return path, web  # O(1)
+
+
+def _udids(text: str) -> list[str]:  # O(n)
+    return list(dict.fromkeys(UDID_RE.findall(text)))  # O(n) first-seen, deduplicated
+
+
+def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
+    """Warnings for a brief that asks for what its worker lacks (#1363)."""
+    out = []  # O(1)
+    m = WEB_ASK.search(text) if role == "research" and not web else None  # O(n)
+    if m:  # O(1)
+        out.append(f"warning: the brief asks for web access ('{m.group(0)}') but the research worker has no WebSearch or WebFetch; spawn it with --web (#1363)")  # O(1)
+    ids = _udids(text) if role == "checker" else []  # O(n)
+    if ids:  # O(1)
+        out.append(f"warning: the brief names simulator {', '.join(ids)}; a checker checks on its own simulator (agents/checker.md), so say in the brief whether "
+                   "the check needs that device's state; the checker is told to name the device it used on its report's first line (#1363)")  # O(1)
+    return out  # O(1)
+
+
+def checker_preface(text: str) -> str:  # O(n)
+    """The line prepended to a checker's brief when the brief names a simulator, else "" (#1363)."""
+    ids = _udids(text)  # O(n)
+    if not ids:  # O(1)
+        return ""  # O(1)
+    return (f"Your brief names simulator {', '.join(ids)}: say on your report's first line which device you checked on and, "
+            "if it is not that one, why (#1363).")  # O(1)
 
 
 if __name__ == "__main__":  # O(1)
