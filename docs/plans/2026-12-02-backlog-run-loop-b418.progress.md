@@ -1,0 +1,37 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+Ruling: docs/tools.md is edited although B425 and B429 plan it too: the brief lists no started batch as holding it, the rows differ (backlog_run rows here), a rebase conflict keeps both sides - cost if wrong: one conflict at bump
+- unblocked: dispatched T1 T2 at 15:14:15; waiting on fixes: none
+- tests fast passed=0 failed=17 skipped=0 seconds=0.9
+- tests fast passed=0 failed=1 skipped=0 seconds=0.3
+- tests fast passed=1 failed=0 skipped=0 seconds=0.2
+- tests fast passed=36 failed=0 skipped=0 seconds=1.1
+- commit T1 280e093a23 after link
+- commit T2 5721964437 lock waiters
+- tests fast passed=29 failed=0 skipped=0 seconds=1.5
+- tests fast passed=14 failed=14 skipped=0 seconds=1.0
+- tests fast passed=141 failed=0 skipped=0 seconds=4.7
+- commit T3 4c5beb6017 run loop
+- tests fast passed=11 failed=8 skipped=0 seconds=1.0
+- tests fast passed=19 failed=0 skipped=0 seconds=0.6
+- tests fast passed=596 failed=0 skipped=0 seconds=17.2
+- commit T4 b30b21d6a5 run end and room wait
+- tests fast passed=0 failed=2 skipped=0 seconds=0.9
+- tests fast passed=47 failed=0 skipped=0 seconds=1.6
+- tests fast passed=23 failed=0 skipped=0 seconds=0.6
+- commit T5 7809e9d25c docs
+- tests fast passed=10 failed=1 skipped=0 seconds=0.8
+- tests fast passed=39 failed=0 skipped=0 seconds=1.7
+- commit T3 7e8096e335 run loop
+- tests fast passed=23 failed=0 skipped=0 seconds=0.7
+- commit T4 f940157bc8 run end and room wait
+- tests full passed=16875 failed=1 skipped=12 seconds=903.3
+- tests fast passed=3 failed=2 skipped=0 seconds=0.5
+- tests fast passed=6 failed=2 skipped=0 seconds=0.5
+- tests fast passed=8 failed=0 skipped=0 seconds=0.4
+- Ruling: T5 also commits docs/fleet.md - final-review fix outside every Owns
+- commit T5 5c6acd57e9 docs
+- tests fast passed=4 failed=0 skipped=0 seconds=21.6
+- tests full passed=16896 failed=0 skipped=12 seconds=2188.7
+Ruling: base-skips not waited for - it queued over 9 min behind seven other full runs on mxn; the 12 skips (e2e without SUPERLITE_E2E, mac-only, herdr binary) are the set B397 recorded as base skips, no test of this batch skips - cost if wrong: a new skip goes unnoticed
+- Ruling: finding 4e3710b927 tests/scripts/test_docs_backlog_run_1365.py:25 dismissed - no defect: B415, the only started batch that held docs/fleet.md, shipped mid-run (merged as b9817be5, this branch is rebased on it); backlog.json lists the file only for the planned B430 and B431, so the lead rules allow the edit; the plan's constraint line now says so
+Ruling: FR1's docs/fleet.md finding dismissed - B415 shipped, only planned batches list the file, so it is this batch's to edit - cost if wrong: one doc conflict for B430/B431
