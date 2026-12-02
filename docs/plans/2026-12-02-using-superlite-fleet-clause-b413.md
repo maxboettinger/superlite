@@ -10,7 +10,7 @@
 
 ## Global constraints
 
-- Files this batch may touch: skills/using-superlite/SKILL.md, plus tests/scripts/test_fleet_hint_wording.py (it pins the old clause; no started batch holds it). Never edit any file B412 holds.
+- Files this batch may touch: skills/using-superlite/SKILL.md, plus tests/scripts/test_fleet_hint_wording.py (it pins the old clause) and tests/scripts/test_fleet_hooks.py (its normal-session check refused any "fleet worker" text, which the injected skill now holds); no started batch holds either. Never edit any file B412 holds.
 - skills/using-superlite/SKILL.md stays under 1500 characters (`len(text) < 1500`: test_fleet_hint_wording.py, test_feedback.py, test_sl_form.py) and keeps every OLD_RULES phrase of test_fleet_hint_wording.py, line 6 of #1034 and "approved review plan".
 - Builds: the verdict is `sl run_tests` (the project's test command; a project with `.maxapp` runs `maxapp test`, which a build pool may place on another Mac, and a full run whose tree a green maxapp test stamp covers returns that result without a run); task trees build in <tree>/.build/DerivedData and any build of your own goes under .build/ of the worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs only when an issue's acceptance asks for a running-app check.
 - Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's `Simulators:` line marks its created ones) as one line to /Users/max/github/superlite/.claude/worktrees/superlite-b413-using-superlite-fleet-clause/.superlite/simulators.txt; never list one you did not create; ship cleanup shuts down and deletes each listed one.
@@ -24,7 +24,8 @@ New clause: "Fleet: `sl fleet on` before the first dispatch; every role is a fle
 Ruling: "every role is a fleet worker" rather than the issue's "every superlite role runs as a fleet worker": the longer form needs 15 more characters of trims in lines whose phrases the OLD_RULES pins and the evals cases hold; inside the skill "role" already means a superlite role (lead's ruling).
 Ruling: "inline starts no worker" becomes "inline starts no implementer": an inline build's final reviewer is a fleet worker (fleet.md, SDD SKILL.md Final review 3), so the old half was wrong too (lead's ruling).
 Ruling: the room comes from the final-reviewer sentence only, the one unpinned wording in the clause's own paragraph; the Orchestrator line's "same batch" and the Graphify sentence stay, since evals cases (ai-asks-once, debug-flow) measured those lines (B13, B286) (lead's ruling).
-Ruling: inline build (one task, two files); the final reviewer still runs as a fleet worker (lead's ruling).
+Ruling: test_session_start_worker_note's normal-session check narrows from any "fleet worker" text to the worker note's `You are superlite fleet worker`: the injected skill now says "every role is a fleet worker", and the check's intent is that no worker note reaches a normal session (lead's ruling).
+Ruling: inline build (one task, three files); the final reviewer still runs as a fleet worker (lead's ruling).
 LAYERS: unit, headless, evals
 
 ## Main diagram
@@ -39,6 +40,7 @@ flowchart LR
 
 - skills/using-superlite/SKILL.md: the Fleet clause and the final-reviewer sentence of line 14 (T1).
 - tests/scripts/test_fleet_hint_wording.py: `test_root_skill_names_fleet_on` pins the new clause and refuses the old halves (T1).
+- tests/scripts/test_fleet_hooks.py: `test_session_start_worker_note` checks a normal session for the worker note's own text (`You are superlite fleet worker`), not any "fleet worker" words (T1).
 
 ## Task graph
 
@@ -51,7 +53,7 @@ flowchart LR
 ## Docs
 
 ### T1 Fleet clause and pin · Complexity 1 (O-1) · Est. context 15k
-**Owns:** skills/using-superlite/SKILL.md, tests/scripts/test_fleet_hint_wording.py
+**Owns:** skills/using-superlite/SKILL.md, tests/scripts/test_fleet_hint_wording.py, tests/scripts/test_fleet_hooks.py
 **Components:** 1
 **LOC owned:** 10
 **Tests:** fast
