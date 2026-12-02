@@ -6,6 +6,7 @@ import pytest
 
 from backlog_fixtures import APPROVED, batch
 from test_backlog_cli import bk, cli, load  # noqa: F401
+import backlog as bl
 import backlog_followups as bf
 import backlog_state as bs
 import feedback_privacy as fp
@@ -121,6 +122,18 @@ def test_unparsable_gh_output_is_not_marked(bk, capsys, monkeypatch):
     monkeypatch.setattr(bf, "create_issue", lambda repo, title, body: "created")
     assert cli(capsys, "followups", "--file") == (
         1, "B1.f1 filed: created; not marked (no issue number in gh's output)\n"
+           "followups: 0 filed, 0 refused, 0 left out, 1 failed\n")
+    assert "filed" not in bs.batch(load(bk), "B1")
+
+
+def test_marking_failure_after_filing_exits_one_with_the_url(bk, capsys, monkeypatch):
+    seed(bk, shipped(["fix a"]))
+
+    def gone(bs_, cur, marks):
+        raise ValueError("B1.f1 left the round")
+    monkeypatch.setattr(bl, "_mark_filed", gone)
+    assert cli(capsys, "followups", "--file") == (
+        1, "B1.f1 filed: https://github.com/o/r/issues/77; not marked: B1.f1 left the round\n"
            "followups: 0 filed, 0 refused, 0 left out, 1 failed\n")
     assert "filed" not in bs.batch(load(bk), "B1")
 
