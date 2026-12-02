@@ -55,6 +55,27 @@ def test_lock_matches_pyproject():
     assert {"pytest", "pytest-xdist"} <= {d["name"] for d in root["dev-dependencies"]["dev"]}
 
 
+def test_dev_group_pins_ty_1356():
+    assert "ty==1.0.0" in _toml("pyproject.toml")["dependency-groups"]["dev"]
+    pkgs = {p["name"]: p for p in _toml("uv.lock")["package"]}
+    assert pkgs["ty"]["version"] == "1.0.0"
+    assert "ty" in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
+
+
+def test_ty_config_1356():
+    data = _toml("pyproject.toml")
+    ty = data["tool"]["ty"]
+    assert ty["environment"]["python-version"] == data["project"]["requires-python"].removeprefix(">=")
+    assert ty["environment"]["python-platform"] == "all"
+    assert ty["src"]["include"] == ["skills", "scripts", "tests", "bench"]
+    assert "rules" not in ty  # ty's default rule set
+    (override,) = ty["overrides"]
+    assert override["include"] == ["tests/**"]
+    assert set(override["rules"].values()) == {"ignore"}
+    kept = {"invalid-syntax", "missing-argument", "unknown-argument", "too-many-positional-arguments", "not-callable", "invalid-raise", "import-not-found", "unresolved-import", "unresolved-reference"}
+    assert not kept & set(override["rules"])
+
+
 def test_full_run_passes_no_path():
     assert testcmd.python_full_args(REPO) == []
 
