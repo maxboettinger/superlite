@@ -564,7 +564,9 @@ def main(argv=None):  # O(B + H^2 + out)
     for path, data, label in writes:  # O(1) iterations
         path.write_bytes(data)  # O(out) file write
         print(f"{hashlib.sha256(data).hexdigest()} {len(data)}{label}")  # O(out) sha256
-    try:  # the digest a later `sl task` compares against | O(L)
+    try:  # the digest a later `sl task` compares against; a mini-only build leaves prime.md and its digest alone | O(L)
+        if mini:  # O(1)
+            return 0  # O(1)
         (out.parent / DIGEST_FILE).write_text(constraints_digest(pt.Plan.load(a.plan)) + "\n", encoding="utf-8")  # O(L)
     except (pt.PlanError, OSError):  # O(1)
         pass  # O(1)

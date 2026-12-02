@@ -63,3 +63,14 @@ def test_task_prints_current_constraints_when_stale(plan, capsys):
     after = capsys.readouterr().out
     assert NOTE in after and "- drop a.py from T2" in after
     assert after.index("## Global constraints") < after.index(NOTE) < after.index("- drop a.py")
+
+
+@pytest.mark.parametrize("flags", [["--tier", "haiku"], ["--prime", "mini"]])
+def test_mini_only_build_keeps_prime_stale(plan, flags):
+    build_prime.main(["--plan", str(plan)])
+    edit(plan)
+    assert build_prime.prime_stale(str(plan)) is True
+    build_prime.main(["--plan", str(plan), *flags])
+    assert build_prime.prime_stale(str(plan)) is True
+    build_prime.main(["--plan", str(plan)])
+    assert build_prime.prime_stale(str(plan)) is False
