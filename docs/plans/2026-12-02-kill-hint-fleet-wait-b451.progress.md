@@ -1,0 +1,8 @@
+- start 97c373b12dd78fa4e191ea7f714ed2dd31104faa
+- unblocked: dispatched T1 at 22:01:10; waiting on fixes: none
+- tests fast passed=30 failed=3 skipped=0 seconds=6.9
+- tests fast passed=33 failed=0 skipped=0 seconds=6.4
+- commit T1 95b32f84b1 kill hint names fleet wait
+- tests fast passed=33 failed=0 skipped=0 seconds=7.2
+- tests fast passed=4 failed=0 skipped=0 seconds=20.5
+- tests full passed=17949 failed=0 skipped=12 seconds=424.8
