@@ -23,7 +23,7 @@ SHA = re.compile(r"^[0-9a-f]{7,40}$")  # O(1)
 UNSAFE = re.compile(r"[;&><$`]")  # O(1)
 
 
-def _git(args: list, cwd: str, data: bytes = None) -> "subprocess.CompletedProcess":  # O(1) git call, 10 s cap
+def _git(args: list, cwd: str, data: bytes | None = None) -> "subprocess.CompletedProcess":  # O(1) git call, 10 s cap
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     return subprocess.run(["git", *args], cwd=cwd, input=data, capture_output=True, timeout=10, env=env)  # O(1)
 

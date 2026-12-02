@@ -118,9 +118,10 @@ UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}  # vm.swapusage
 
 def _swap_darwin(text: str):  # (total, used) bytes from the `vm.swapusage` line, or (None, None) | O(1)
     got = {k: re.search(k + r"\s*=\s*([0-9.]+)([KMGT])", text) for k in ("total", "used")}  # O(1)
-    if not all(got.values()):  # O(1)
+    total, used = got["total"], got["used"]  # O(1)
+    if total is None or used is None:  # O(1)
         return None, None  # O(1)
-    return tuple(int(float(g.group(1)) * UNITS[g.group(2)]) for g in got.values())  # O(1)
+    return tuple(int(float(g.group(1)) * UNITS[g.group(2)]) for g in (total, used))  # O(1)
 
 
 def _compressed_darwin(vm: str):  # bytes the compressor occupies, from `vm_stat`, or None | O(lines)

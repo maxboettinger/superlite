@@ -11,13 +11,16 @@ import subprocess  # O(1)
 
 
 class HerdrError(Exception):  # O(1)
+    delivery: str  # set by the sender after construction, read with getattr and a default | O(1)
+    retried: str  # set by the sender after construction, read with getattr and a default | O(1)
+
     def __init__(self, code, message):  # O(1)
         super().__init__(f"{code}: {message}")  # O(1)
         self.code = code  # O(1)
         self.message = message  # O(1)
 
 
-_MACHINE = contextvars.ContextVar("herdr_machine", default=None)  # the saved Herdr machine every routed call runs on | O(1)
+_MACHINE: contextvars.ContextVar[str | None] = contextvars.ContextVar("herdr_machine", default=None)  # the saved Herdr machine every routed call runs on | O(1)
 
 
 @contextlib.contextmanager  # O(1)

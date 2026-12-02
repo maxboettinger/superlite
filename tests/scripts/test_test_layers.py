@@ -565,7 +565,7 @@ def test_stale_changes_names_each_stale_layers_changed_files(repo, tmp_path, sto
     state = tmp_path / "s" / "test-layers.json"
     changes = tl.stale_changes(repo, state)
     assert list(changes) == ["unit", "headless", "tui", "evals"] == tl.stale_layers(repo, state)
-    assert changes["unit"] == ["hooks/session-start", "hooks/x"]
+    assert changes["unit"] == ["hooks/session-start", "hooks/x", "tests/e2e/harness.py"]
     for layer in tl.LAYERS:
         store_api.record_green(state, layer, tl.layer_hash(layer, repo), tl.layer_digests(layer, repo), checkout=tl.checkout_key(repo))
     assert tl.stale_changes(repo, state) == {}

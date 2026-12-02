@@ -39,9 +39,11 @@ Agents using superlite log its own friction with `sl feedback add` into `~/.supe
 
 | Layer | Runs | Required when a change touches |
 |---|---|---|
-| unit | `sl run_tests --full` | `skills/**/scripts/**`, `hooks/**`, `tests/scripts/**`, `tests/bench/**`, `bench/*.py`, `scripts/*.py`, `pyproject.toml`, `uv.lock` |
+| unit | `sl run_tests --full` | `skills/**/scripts/**`, `hooks/**`, `tests/scripts/**`, `tests/bench/**`, `bench/*.py`, `scripts/*.py`, `skills/**/*.py`, `tests/**/*.py`, `bench/**/*.py`, `pyproject.toml`, `uv.lock` |
 | headless | `python3 scripts/test_layers.py run headless` | `hooks/**`, `skills/**` (not `scripts/`), `agents/**`, `commands/**`, `.claude-plugin/**`, `tests/e2e/harness.py`, `tests/e2e/test_headless.py` |
 | tui | `python3 scripts/test_layers.py run tui` | `hooks/session-start`, `hooks/hooks.json`, `tests/e2e/tui_driver.py`, `tests/e2e/test_tui.py`, and any file whose diff mentions `CLAUDE_CODE_FORK_SUBAGENT` or `agent_summary` |
 | evals | `python3 scripts/test_layers.py run evals` | `skills/*/SKILL.md`, `commands/**`, `agents/**`, `evals/**` |
 
 A change is done only when every layer its paths require ran green since the change, or `python3 scripts/test_layers.py stamp <layer> --ruling "<why>"` recorded why not. The Stop hook enforces it; e2e and evals spend quota, so run them once per change, not per edit; they are the coordinator's step, never an implementer task. Details: [docs/testing.md](docs/testing.md).
+
+Type check: `uv run ty check` (ty pinned in the `dev` group, config in `pyproject.toml` `[tool.ty]`) must pass before finishing; the unit layer runs it through `tests/scripts/test_ty_check_1356.py`. Product code closes a diagnostic with a typing fix; `# ty: ignore[<rule>]  # <reason>` only for a ty false positive; tests ignore only the rules the `[[tool.ty.overrides]]` block lists, each with the pattern it covers.

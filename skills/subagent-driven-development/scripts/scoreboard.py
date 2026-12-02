@@ -30,15 +30,18 @@ def _num(v):  # O(1)
 
 def workers_unmeasured(row: dict) -> bool:  # O(1)
     """True when the row's worker cost was not measured, so it stays out of totals and means (#1216, #1233)."""
-    workers = row.get("workers_total") if isinstance(row.get("workers_total"), dict) else {}  # O(1)
+    raw_workers = row.get("workers_total")  # O(1)
+    workers = raw_workers if isinstance(raw_workers, dict) else {}  # O(1)
     return (_num(workers.get("unmeasured")) or 0) > 0 or ((_num(workers.get("n")) or 0) > 0 and not _num(workers.get("cost_usd")))  # O(1)
 
 
 def metrics(row: dict) -> dict:  # O(1)
     lead = row["lead"]  # O(1) KeyError = malformed row
-    grade = row.get("grade") if isinstance(row.get("grade"), dict) else {}  # O(1)
+    raw_grade = row.get("grade")  # O(1)
+    grade = raw_grade if isinstance(raw_grade, dict) else {}  # O(1)
     lead_usd = float(lead["cost_usd"])  # O(1)
-    workers = row.get("workers_total") if isinstance(row.get("workers_total"), dict) else {}  # O(1)
+    raw_workers = row.get("workers_total")  # O(1)
+    workers = raw_workers if isinstance(raw_workers, dict) else {}  # O(1)
     tasks = _num(grade.get("tasks"))  # O(1)
     first = _num(grade.get("first_time_pass"))  # O(1)
     wcost = _num(workers.get("cost_usd"))  # O(1)

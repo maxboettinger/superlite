@@ -247,7 +247,7 @@ def rulings(name: str) -> dict | None:
                 continue
             if b["name"] == "Write":
                 n = len(SEQ.findall(inp.get("content") or ""))
-                if first is None:
+                if first is None or cur is None:  # both are set together
                     first = cur = n
                 else:
                     added, removed = added + max(0, n - cur), removed + max(0, cur - n)

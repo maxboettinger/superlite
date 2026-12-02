@@ -10,6 +10,7 @@ import json  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import batch_grade  # noqa: E402 | O(1)
@@ -99,7 +100,7 @@ def _effort(worker):  # O(a)
     return None  # O(1)
 
 
-def _one(sd, batch, wid, recorded=None) -> dict:  # O(m + T)
+def _one(sd, batch, wid, recorded=None) -> dict[str, Any]:  # O(m + T)
     try:  # O(1)
         worker = fs.load(sd)["workers"].get(wid) or {}  # O(w)
     except (OSError, ValueError, KeyError, AttributeError):  # O(1)
@@ -143,7 +144,7 @@ def _leads(batch) -> list:  # the batch's lead records, distinct ids in order | 
 
 def _lead(sd, batch) -> dict:  # sum over the distinct lead ids; model and effort of the first | O(l * (m + T))
     parts = [_one(sd, batch, x["id"], x.get("model")) for x in _leads(batch)]  # O(l * (m + T))
-    out = dict(parts[0], tokens=dict.fromkeys(TOKENS, 0), kinds={}, wakeups={})  # O(1)
+    out: dict[str, Any] = dict(parts[0], tokens=dict.fromkeys(TOKENS, 0), kinds={}, wakeups={})  # O(1)
     out["cost_usd"] = round(sum(p["cost_usd"] for p in parts), 6)  # O(l)
     out["turns"] = sum(p["turns"] for p in parts)  # O(l)
     out["wall_s"] = round(sum(p["wall_s"] for p in parts), 3)  # O(l)

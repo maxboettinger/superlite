@@ -58,7 +58,7 @@ def _timeout():  # O(1)
 
 
 def call(text):  # O(E(n))
-    from your_package import evaluate  # O(1) edit: the library entry point
+    from your_package import evaluate  # O(1) edit: the library entry point  # ty: ignore[import-not-found]  # template placeholder: each project's copy names its own package
     return evaluate(text)  # O(E(n))
 
 
@@ -98,7 +98,7 @@ def run(args, stdin):  # O(n + o) + process spawn, in a scratch HOME and working
 
 
 def start_server():  # O(1) + thread spawn
-    from your_package.server import create_server  # O(1) edit: factory that binds ("127.0.0.1", 0)
+    from your_package.server import create_server  # O(1) edit: factory that binds ("127.0.0.1", 0)  # ty: ignore[import-not-found]  # template placeholder: each project's copy names its own package
     import threading  # O(1)
     server = create_server(("127.0.0.1", 0))  # O(1)
     threading.Thread(target=server.serve_forever, daemon=True).start()  # O(1) thread spawn

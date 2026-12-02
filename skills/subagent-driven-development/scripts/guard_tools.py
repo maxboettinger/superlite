@@ -16,6 +16,7 @@ import re
 import shlex
 import tempfile
 import tokenize
+from collections.abc import Callable, Iterable
 
 import guard_files
 import guard_lex
@@ -1033,7 +1034,7 @@ def _td_name_ok(code: str, n: str) -> bool:  # O(len(code)) | NAME.name stands o
                 return False  # O(1)
         elif not (isinstance(up, ast.Attribute) and up.value is node and up.attr in ("name", "cleanup")):  # O(1)
             return False  # O(1)
-        elif up.attr == "cleanup" and not (isinstance(parent.get(id(up)), ast.Call) and parent[id(up)].func is up):  # O(1)
+        elif up.attr == "cleanup" and not (isinstance(cp := parent.get(id(up)), ast.Call) and cp.func is up):  # O(1)
             return False  # O(1)
     return stores == 1  # O(1)
 
@@ -1172,7 +1173,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
                 parts = _split_top(code[m.end() + 1:close])  # O(len(code))
                 raws = [_compose_raw(x, known) for x in parts]  # O(len(parts))
                 if parts and all(r is not None and all(_UNK not in v for v in r) for r in raws):  # O(len(parts))
-                    vals = [v for r in raws for v in r]  # type: ignore[union-attr]  # O(len(parts))
+                    vals = [v for r in raws if r is not None for v in r]  # O(len(parts))
             if vals is None:  # O(1)
                 bad.update(names)  # O(1)
             else:  # O(1)
@@ -1202,7 +1203,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
         if vals is None or None in vals:  # O(1)
             bad.add(name)  # O(1)
         else:  # O(1)
-            lits.setdefault(name, []).extend(v for v in vals if v not in lits.get(name, []))  # O(len(vals))
+            lits.setdefault(name, []).extend(v for v in vals if v is not None and v not in lits.get(name, []))  # O(len(vals))
     for k in [k for k in lits if k.endswith(".name")]:  # NAME.name holds only while NAME is bound once, never set and no setattr  # O(len(lits) * len(scan))
         n = k[:-5]  # O(1)
         e = re.escape(n)  # O(len(n))
@@ -1290,10 +1291,10 @@ def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], 
                     break  # O(1)
                 i += 1  # O(1)
         if val is None and lang != "py" and _NAMES[0]:  # a bare name: the caller may resolve it to the literals it was assigned  # O(n)
-            bare = code[start:i].strip()  # O(n)
-            if bare in _NAMES[0]:  # O(1)
-                val = _Name(bare)  # O(1)
-                val.alts = _NAMES[0][bare]  # O(1)
+            ident = code[start:i].strip()  # O(n)
+            if ident in _NAMES[0]:  # O(1)
+                val = _Name(ident)  # O(1)
+                val.alts = _NAMES[0][ident]  # O(1)
         if val is None and lang == "py":  # a composition of literals and names: the path, or one with a `?` component  # O(n)
             alts = _compose(code[start:i], _NAMES[0])  # O(n)
             if alts and len(alts) == 1:  # O(1)
@@ -1753,7 +1754,9 @@ def _flag_unread(start: int) -> None:  # O(links) | the links from `start` on wi
 def _rb_included(code: str, mark) -> None:  # O(len(code) * calls) | after `include FileUtils`, bare ln / ln_s / symlink calls make links
     scan = _unquoted(code, "rb")  # O(len(code))
     inc = re.search(r"(?<![\w.:])include\b[ \t(]*(?:::)?FileUtils\b", scan)  # O(len(code))
-    for m in re.finditer(_RB_BARE, scan) if inc else ():  # O(len(code))
+    if inc is None:  # O(1)
+        return  # O(1)
+    for m in re.finditer(_RB_BARE, scan):  # O(len(code))
         if m.start() < inc.end() or re.search(r"\bdef\s+$", scan[:m.start()]):  # O(len(code))
             continue  # O(1)
         args, end = _parse_args(code, m.end(), "rb", True)  # O(len(code))
@@ -1850,12 +1853,12 @@ def _py_facts(code: str) -> tuple[dict[str, list[str]], bool]:  # O(|tree|) | (l
         if (isinstance(x, ast.Assign) and len(x.targets) == 1 and isinstance(x.targets[0], ast.Name)
                 and isinstance(x.value, (ast.List, ast.Tuple)) and bound.get(x.targets[0].id) == 1
                 and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in x.value.elts)):  # O(|elts|)
-            lists[x.targets[0].id] = [e.value for e in x.value.elts]  # type: ignore[attr-defined]  # O(|elts|)
+            lists[x.targets[0].id] = [e.value for e in x.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]  # O(|elts|)
     for x in ast.walk(tree):  # every other use is a subprocess call's first argument or a `*` splat in a list  # O(|tree|)
         if isinstance(x, ast.Name) and x.id in lists and isinstance(x.ctx, ast.Load):  # O(1)
             p = parent.get(id(x))  # O(1)
             ok = (isinstance(p, ast.Starred) and isinstance(parent.get(id(p)), (ast.List, ast.Tuple))) or (
-                _sp_call(p, trust) and p.args and p.args[0] is x)  # type: ignore[union-attr]  # O(1)
+                isinstance(p, ast.Call) and _sp_call(p, trust) and p.args and p.args[0] is x)  # O(1)
             if not ok:  # O(1)
                 del lists[x.id]  # O(1)
     for x in ast.walk(tree):  # an attribute name or a string equal to a list name may reach it through a module object  # O(|tree|)
@@ -1931,7 +1934,7 @@ def _cmd_words(raw: str, lang: str) -> tuple[list[str], list[int]] | None:  # O(
                         if sub and not sub[-1]:  # O(1)
                             sub.pop()  # O(1)
                         vals = [None if (not q or q.startswith("*")) else _elem(q, lang) for q in sub]  # O(len(p))
-                        flat = None if any(x is None for x in vals) else vals  # type: ignore[assignment]  # O(len(p))
+                        flat = None if any(x is None for x in vals) else [x for x in vals if x is not None]  # O(len(p))
                     if flat is not None:  # O(1)
                         words.extend(flat)  # O(len(flat))
                         kinds.extend([0] * len(flat))  # O(len(flat))
@@ -1950,7 +1953,7 @@ def _cmd_words(raw: str, lang: str) -> tuple[list[str], list[int]] | None:  # O(
             m = _LIT.match(s)  # O(len(s))
             nxt = s[m.end():].lstrip(" \t") if m else ""  # O(len(s))
             v = _unq(m, lang) if m and (not nxt or nxt[0] in ",);\n") else None  # O(len(s))
-            if v is not None:  # O(1)
+            if v is not None and m:  # O(1)
                 words.append(v)  # O(1)
                 kinds.append(0)  # O(1)
                 s = s[m.end():]  # O(len(s))
@@ -2246,13 +2249,13 @@ def _bindings(code: str) -> tuple[dict[str, int] | None, frozenset[str]]:  # O(|
             if id(x) in good_alias:  # O(1)
                 continue  # O(1)
             others.add(x.asname or x.name.split(".")[0])  # O(len(name))
-        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)) or type(x).__name__ in ("MatchAs", "MatchStar"):  # O(1)
+        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)) or isinstance(x, (ast.MatchAs, ast.MatchStar)):  # O(1)
             others.add(x.name or "")  # O(1)
-        elif type(x).__name__ == "MatchMapping":  # O(1)
+        elif isinstance(x, ast.MatchMapping):  # O(1)
             others.add(x.rest or "")  # O(1)
         if isinstance(x, ast.Assign) and len(x.targets) == 1:  # O(1)
             t, v = x.targets[0], x.value  # O(1)
-            if isinstance(t, ast.Tuple) and len(t.elts) == 2 and all(isinstance(e, ast.Name) for e in t.elts) and _temp_call(v, "mkstemp"):  # fd, NAME = mkstemp(...)  # O(1)
+            if isinstance(t, ast.Tuple) and len(t.elts) == 2 and isinstance(t.elts[0], ast.Name) and isinstance(t.elts[1], ast.Name) and _temp_call(v, "mkstemp"):  # fd, NAME = mkstemp(...)  # O(1)
                 temps[t.elts[1].id] = _temp_call(v, "mkstemp")  # O(1)
             elif isinstance(t, ast.Name):  # NAME = mkstemp(...)[1], NAME = mktemp(...), F = NamedTemporaryFile(...)  # O(1)
                 if _temp_call(v, "mktemp"):  # O(1)
@@ -2303,7 +2306,7 @@ _NODE_FS = (r"(?:(?<![\w$.])|\b(?:fs|fsp|promises|fse|fsExtra)\.|"
 _PHP = r"(?<![\w$>:.])"
 _RB_FU = r"(?<![\w.])(?:FileUtils|Fileutils)(?:\.|::)"
 
-_CALLS: dict[str, list[tuple[str, object]]] = {
+_CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
     "py": [
         (r"(?<![\w.])open\s*\(", _a_open(0, 1)),
         (r"(?<![\w$])(?:\w+\.)*(?:ZipFile|TarFile)\s*\(", _a_open(0, 1)),
@@ -2455,7 +2458,7 @@ def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the rec
                 call = code[m.start():j]  # O(1)
                 break  # O(1)
     m = re.match(_PATH_CALL, call or "")  # O(1)
-    if not m or _scan_close(call, m.end() - 1) != len(call) - 1:  # O(len(call))
+    if call is None or not m or _scan_close(call, m.end() - 1) != len(call) - 1:  # O(len(call))
         return None  # O(1)
     return call[m.end():-1].strip()  # O(len(call))
 
@@ -2489,7 +2492,7 @@ def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> li
             if not (pa is not None and re.sub(r"\s+", "", pa) in _fresh(code)):  # O(len(code))
                 moves = path is not None or pa is not None or recv is not None  # O(1)
                 if recv is not None:  # O(1)
-                    out.extend(v for v in lits if v not in out)  # O(len(lits))
+                    out.extend(v for v in recv if v not in out)  # O(len(recv))
                 elif pa is not None:  # O(1)
                     lits = ["?"]  # O(1)
                     out.append("?")  # O(1)
@@ -2870,7 +2873,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
             args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
             for c in _expand(args):  # O(64)
-                out.extend(action(c, code[pos:end]))  # type: ignore[operator]  # O(len(args))
+                out.extend(action(c, code[pos:end]))  # O(len(args))
             mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
         out.extend(_py_methods(code, scan, mark))  # O(len(code))

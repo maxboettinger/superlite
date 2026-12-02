@@ -13,10 +13,11 @@ import math
 import statistics
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
-import mechanical  # noqa: E402
+import taskmetrics as mechanical  # noqa: E402  (old name `mechanical` is a thin alias module)
 
 RES = harness.RESULTS
 
@@ -128,7 +129,7 @@ def economics(samples: list[dict], fixer: dict, slack: dict | None = None) -> li
         row = {"band": label, "haiku_n": len(hs), "observed": len(obs), "first_time_pass": k,
                "wilson_95_lower": wilson_lower(k, len(obs)), "misses": len(obs) - k}
         if hs and son_s is not None:
-            variants = {}
+            variants: dict[str, dict[str, Any]] = {}
             for prime in ("full", "mini"):
                 h = [x for x in hs if x["source"].startswith("ab:") and x.get("prime", "full") == prime]
                 if not h:
@@ -177,7 +178,7 @@ def economics(samples: list[dict], fixer: dict, slack: dict | None = None) -> li
 
 def misses(samples: list[dict]) -> dict:
     """Haiku tasks that did not pass first time, with reason and rework cost, plus unobserved ones."""
-    recs = []
+    recs: list[dict[str, Any]] = []
     for p in sorted(glob.glob(str(RES / "*.json"))):
         if "recommendation" in p or p.endswith(".meta.json"):
             continue

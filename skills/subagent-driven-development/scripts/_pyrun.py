@@ -311,7 +311,7 @@ def run_tree(cmd, timeout=None, **kw):  # O(a + o) + process spawn; on timeout a
         except subprocess.TimeoutExpired as e:  # O(1)
             kill_tree(proc)  # O(D) + process spawn (taskkill) on POSIX O(D) signal
             proc.communicate()  # O(o) drain remaining output
-            raise subprocess.TimeoutExpired(cmd, timeout, e.output, e.stderr) from None  # O(o)
+            raise subprocess.TimeoutExpired(cmd, e.timeout, e.output, e.stderr) from None  # O(o)
         except BaseException:  # O(1)
             kill_tree(proc)  # O(D) kill
             raise  # O(1)

@@ -312,6 +312,7 @@ def start_plan_lead(sd, plan, brief=None, label="", over=False, machine_wait=100
     if brief:  # O(1)
         bpath = bf  # O(1)
     else:  # O(1)
+        assert planf is not None  # no brief: resolve_plan above set it | O(1)
         planf = Path(planf).resolve()  # O(1)
         bpath = lsd / "briefs" / "lead.md"  # O(1)
         bpath.parent.mkdir(parents=True, exist_ok=True)  # O(1)

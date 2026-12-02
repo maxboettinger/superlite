@@ -20,11 +20,13 @@ of each file, well under a second for a normal run.
 # Complexity notation:
 #   M = metrics lines, A = agents, B = bytes of agent transcripts, n = tasks, e = dependency edges
 import argparse  # O(1)
+import io  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"  # O(1)
 FAMILIES = ("fable", "mythos", "haiku", "sonnet", "opus")  # O(1)
@@ -220,8 +222,9 @@ def transcript_segments(path, tasks_hint: list, tid=TID) -> list:  # O(bytes of 
     for e in read_jsonl(path):  # O(entries)
         msg = e.get("message") or {}  # O(1)
         t = _ts(e)  # O(1)
+        content = msg.get("content")  # O(1)
         if e.get("type") == "user" and not any(isinstance(b, dict) and b.get("type") == "tool_result"  # O(content)
-                                                for b in (msg.get("content") if isinstance(msg.get("content"), list) else [])):
+                                                for b in (content if isinstance(content, list) else [])):
             ids = handover(_text_of(msg.get("content")), tid)  # O(400)
             base = cur.get("prev") if cur is not None and cur.get("poll") else cur  # a poll pauses the segment before it | O(1)
             if ids == []:  # a relevance poll: its own segment, no task's | O(1)
@@ -246,7 +249,7 @@ def transcript_segments(path, tasks_hint: list, tid=TID) -> list:  # O(bytes of 
         w1, w5 = cc.get("ephemeral_1h_input_tokens"), cc.get("ephemeral_5m_input_tokens")  # O(1)
         if w1 is None and w5 is None:  # O(1)
             w5, w1 = u.get("cache_creation_input_tokens") or 0, 0  # O(1)
-        rec = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
+        rec: dict[str, Any] = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
                "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write_5m": w5 or 0, "cache_write_1h": w1 or 0}
         prev = seen.get(mid)  # O(1)
         if prev is not None:
@@ -401,7 +404,7 @@ def coordinator_record(sl_dir, prices=None, agents=None) -> dict | None:  # O(ma
         w1, w5 = cc.get("ephemeral_1h_input_tokens"), cc.get("ephemeral_5m_input_tokens")  # O(1)
         if w1 is None and w5 is None:  # O(1)
             w5, w1 = u.get("cache_creation_input_tokens") or 0, 0  # O(1)
-        rec = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
+        rec: dict[str, Any] = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
                "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write_5m": w5 or 0, "cache_write_1h": w1 or 0,
                "model": msg.get("model") or "", "first": t, "last": t, "dispatch": None}
         if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in DISPATCH_TOOLS  # O(content)
@@ -476,7 +479,7 @@ def session_usage(path, since=None, until=None, kind=None, prices=None, sidechai
         if w1 is None and w5 is None:  # O(1)
             w5, w1 = u.get("cache_creation_input_tokens") or 0, 0  # O(1)
         det = (u.get("output_tokens_details") or {}).get("thinking_tokens")  # O(1)
-        rec = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
+        rec: dict[str, Any] = {"input": u.get("input_tokens") or 0, "output": u.get("output_tokens") or 0,  # O(1)
                "cache_read": u.get("cache_read_input_tokens") or 0, "cache_write": (w5 or 0) + (w1 or 0),
                "w1h": w1 or 0, "thinking": det if isinstance(det, int) else 0, "has_det": isinstance(det, int),
                "model": msg.get("model") or "", "first": t, "last": t, "chars": msg_chars(msg),
@@ -553,7 +556,7 @@ def reconcile(sl_dir, stream_log, prices=None) -> dict:  # O(M + B + log)
     diff = None if truth is None else round(mine - truth, 6)  # O(1)
     return {"metrics_usd": mine, "coordinator_usd": co["cost_usd"] if co else None,  # O(1)
             "coordinator_session_usd": co["session"]["cost_usd"] if co else None, "agents_usd": ag,
-            "stream_usd": truth, "diff_usd": diff, "diff_pct": None if not truth else round(100.0 * diff / truth, 2),
+            "stream_usd": truth, "diff_usd": diff, "diff_pct": None if diff is None or not truth else round(100.0 * diff / truth, 2),
             "higher": None if diff is None else ("metrics" if diff > 0 else "stream" if diff < 0 else "equal")}
 
 
@@ -575,7 +578,7 @@ def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n
         if is_reviewer(a["type"], a["desc"]):  # neither a build nor rework; its cost stays in agents_cost | O(1)
             continue  # O(1)
         fixer = bool(FIXER.search(a["type"] + " " + a["desc"]))  # O(1)
-        segs = a["segments"]  # O(1)
+        segs: list[dict[str, Any]] = a["segments"]  # O(1)
         if not segs:  # no transcript: one segment from launch and stop times | O(1)
             tid = a["hint"][0] if a["hint"] else None  # O(1)
             if tid:  # O(1)
@@ -623,7 +626,7 @@ def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n
         reworked = bool(fixes or misses or notes)  # O(1)
         task = from_plan.get(tid)  # O(1)
         feats = task.explicit_features if task else {}  # O(k*s)
-        row = {"task": tid, "kind": feats.get("kind", "design"), "components": feats.get("components"), "loc": feats.get("loc"),  # O(1)
+        row: dict[str, Any] = {"task": tid, "kind": feats.get("kind", "design"), "components": feats.get("components"), "loc": feats.get("loc"),  # O(1)
                "tests": feats.get("tests"), "model": (last["fam"] if last else None), "agent": last["agent"] if last else None,
                "agent_type": last["type"] if last else None, "agent_model_used": last["fam"] if last else None,
                "dispatches": len(builds), "start_s": round(min(b["start"] for b in builds) - t0, 1) if builds else None,
@@ -639,7 +642,7 @@ def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n
             row["first_time_pass"] = None  # O(1)
         else:  # O(1)
             row["first_time_pass"] = status in ("DONE", "DONE_WITH_CONCERNS") and not (RED.search(last["text"]) and status != "DONE") and not reworked and not retried  # O(1)
-        row["done_s"] = round(max([row["end_s"]] + [f["end"] - t0 for f in fixes]), 1) if builds else None  # O(fixes)
+        row["done_s"] = round(max([row["end_s"] or 0.0] + [f["end"] - t0 for f in fixes]), 1) if builds else None  # O(fixes)
         out.append(row)  # O(1)
     timing(out, plan)  # O(n*(n + e))
     return out  # O(1)
@@ -693,7 +696,8 @@ def main(argv=None):  # O(M + B)
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import state  # O(1)
     a.dir = a.dir or str(state.default_dir())  # O(d)
-    sys.stdout.reconfigure(encoding="utf-8")  # O(1)
+    if isinstance(sys.stdout, io.TextIOWrapper):  # O(1)
+        sys.stdout.reconfigure(encoding="utf-8")  # O(1)
     if a.reconcile:  # O(1)
         print(json.dumps(reconcile(a.dir, a.reconcile), indent=1))  # O(1)
         return 0  # O(1)

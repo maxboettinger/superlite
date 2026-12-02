@@ -33,6 +33,7 @@ import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import NoReturn  # O(1)
 
 DEFAULT_OUT = ".superlite/prime.md"  # O(1)
 MINI_OUT = ".superlite/prime-haiku.md"  # O(1)
@@ -111,7 +112,7 @@ Rules:
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")  # O(1)
 
 
-def die(msg, code=2):  # O(1)
+def die(msg, code=2) -> NoReturn:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     sys.exit(code)  # O(1)
 

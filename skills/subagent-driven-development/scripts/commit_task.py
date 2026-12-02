@@ -83,6 +83,7 @@ import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
 from pathlib import Path, PurePosixPath  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -239,6 +240,8 @@ def _req_name(req):  # O(len req)
 
 
 def _pyproject_deps(root):  # O(pyproject size); (main, optional) normalised names, empty when unreadable
+    if sys.version_info < (3, 11):  # no tomllib (3.10): nothing readable | O(1)
+        return set(), set()  # O(1)
     try:  # O(1)
         import tomllib  # O(1)
         data = tomllib.loads((Path(root) / "pyproject.toml").read_text(encoding="utf-8"))  # O(size)
@@ -448,7 +451,7 @@ def setup_exclude():  # O(x) + process spawn
 
 
 def spawn_background(cmd):  # O(1) + process spawn
-    kw = {}  # O(1)
+    kw: dict[str, Any] = {}  # O(1)
     if os.name == "nt":  # O(1)
         kw["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_GROUP (not DETACHED: it makes NO_WINDOW ignored and console children pop windows) | O(1)
     else:  # O(1)
@@ -857,7 +860,9 @@ def last_checkpoint(ledger, tid):  # O(c); the sha of the newest `commit tid sha
     for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
         m = COMMIT_LINE.match(ln)  # O(1) regex
         if m and m.group(1) == tid:  # O(1)
-            found = re.search(r"commit\s+\S+\s+([0-9a-f]{7,40})", ln).group(1)  # O(len)
+            m2 = re.search(r"commit\s+\S+\s+([0-9a-f]{7,40})", ln)  # O(len)
+            if m2:  # COMMIT_LINE matched this line, so the search does too; keep the old value otherwise | O(1)
+                found = m2.group(1)  # O(1)
     return found  # O(1)
 
 

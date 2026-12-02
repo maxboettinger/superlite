@@ -46,7 +46,7 @@ def config_minutes(config: dict | None) -> tuple[dict, int | None]:  # ({mode: m
     slots = None  # O(1)
     if isinstance(config, dict):  # O(1)
         rm = config.get("run_min")  # O(1)
-        if _num(rm):  # O(1)
+        if rm is not None and _num(rm):  # O(1)
             mins = {"fast": float(rm), "full": float(rm)}  # O(1)
         elif isinstance(rm, dict):  # O(1)
             mins = {m: float(rm[m]) for m in ("fast", "full") if _num(rm.get(m))}  # O(1)

@@ -133,7 +133,7 @@ def is_on():
     env = os.environ.get("SUPERLITE_AUTOCOMMIT", "").strip().lower()
     if env in TRUE:
         return True
-    if env in FALSE and env:
+    if env in FALSE:
         return False
     return bool(read_config().get("autocommit"))  # O(file)
 

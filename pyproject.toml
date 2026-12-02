@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 dev = [
     "pytest>=8",
     "pytest-xdist>=3.8",
+    "ty==1.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -15,3 +16,37 @@ markers = [
     "slow: long-running test; deselect with -m 'not slow'",
     "live: runs a real agent turn and spends quota; select with -m live",
 ]
+
+[tool.ty.environment]
+python-version = "3.10"  # the lower bound of requires-python
+python-platform = "all"  # the scripts run on macOS and Linux and keep Windows branches: check every platform, same result on any host
+extra-paths = [  # folders the code puts on sys.path at runtime; ty does not add an importing file's own folder
+    "skills/subagent-driven-development/scripts",
+    "skills/subagent-driven-development/probes",
+    "scripts",
+    "tests/scripts",
+    "bench",
+    "bench/experiments",
+]
+
+[tool.ty.src]
+include = ["skills", "scripts", "tests", "bench"]
+exclude = [  # fixture trees: planted-bug tasks, reference solutions, hidden tests and sample projects
+    "bench/tasks/**",
+    "bench/reference/**",
+    "bench/ladder10/**",
+    "bench/hidden_tests/**",
+    "tests/scripts/fixtures/**",
+]
+
+[[tool.ty.overrides]]
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]  # tests only; every other rule stays an error there
+missing-union-attribute = "ignore"  # Optional results used unnarrowed: spec_from_file_location, spec.loader, re.match, Popen pipes
+not-subscriptable = "ignore"  # Optional results indexed directly: json reads and helper returns
+missing-attribute = "ignore"  # modules loaded or monkeypatched through importlib and sys.modules, attributes set on test doubles and CompletedProcess
+no-matching-overload = "ignore"  # subprocess.run and Popen with the Optional BASH from shutil.which
+invalid-argument-type = "ignore"  # module_from_spec with an Optional spec, Optional values passed on
+unsupported-operator = "ignore"  # `in` and arithmetic on Optional results
+invalid-assignment = "ignore"  # monkeypatched functions and module attributes replaced by fakes with other signatures

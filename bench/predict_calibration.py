@@ -17,6 +17,7 @@ import json
 import statistics as st
 import sys
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -56,7 +57,9 @@ def load() -> tuple[list[dict], dict]:
         if pp is None or not events:
             continue
         rep = bsa.plan_report(pp)
-        ds = harness.dispatch_stats(events, rd)
+        if rep is None:  # the plan's task graph does not parse
+            continue
+        ds: dict[str, Any] = harness.dispatch_stats(events, rd)
         tasks, _ = harness.mechanical_score(rd, events, ds["dispatches"])
         tl = ds["timeline"]
         if tl["first_implementer_s"] is None or tl["last_build_end_s"] is None:

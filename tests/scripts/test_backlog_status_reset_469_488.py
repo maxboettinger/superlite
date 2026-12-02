@@ -1,4 +1,5 @@
 import os, sys
+from typing import Any
 import pytest
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker  # noqa: E402
@@ -75,7 +76,7 @@ def test_reset_removes_dropped_worktrees(bk, capsys, monkeypatch, tmp_path):
     wt.mkdir()
     seed(bk, [parked("B2", str(wt))])
     seen = []
-    real = getattr(backlog_run, "drop_worktree", None)
+    real: Any = getattr(backlog_run, "drop_worktree", None)
     def drop(root, b):  # REAL: wraps the real drop_worktree, only its git and cleanup calls are faked
         seen.append(b["id"])
         return real(root, b) if REAL else [f"B2 worktree {wt} removed"]

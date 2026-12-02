@@ -23,6 +23,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import taskmetrics as mechanical  # old name `mechanical` is a thin alias module
 
@@ -34,7 +35,7 @@ if os.name == "nt":  # every child (claude, bash, uv, git, pytest) gets a hidden
             kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
             super().__init__(*args, **kwargs)
 
-    subprocess.Popen = _NoWindowPopen
+    subprocess.Popen = _NoWindowPopen  # ty: ignore[invalid-assignment]  # ty types the attribute as the class literal, which no subclass matches
 
 ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(ROOT / "skills" / "subagent-driven-development" / "scripts")
@@ -588,9 +589,9 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         cur = (t - t0) if t is not None else (cur if stamped else float(i))
         tf.append(cur)
 
-    agents: dict[str, dict] = {}
-    agent_of_call: dict[str, str] = {}
-    name_of_agent: dict[str, str] = {}
+    agents: dict[str | None, dict] = {}    # ids come from the stream and may be absent
+    agent_of_call: dict[str | None, str | None] = {}
+    name_of_agent: dict[str | None, str] = {}
     calls: dict[str, dict] = {}           # coordinator Agent tool_use id -> {idx, t, inp}
     msgs: dict[str, dict] = {}            # coordinator SendMessage tool_use id -> message record
     segs: list[dict] = []
@@ -607,13 +608,13 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
     top_assist: list[int] = []
     notifs: list[tuple[int, dict]] = []
 
-    def new_agent(aid: str, call: str, pseudo: bool = False) -> dict:
+    def new_agent(aid: str | None, call: str | None, pseudo: bool = False) -> dict:
         ag = {"id": aid, "call": call, "tasks": 0, "ctx": 0, "open": None, "pseudo": pseudo, "n": 0}
         agents[aid] = ag
         agent_of_call[call] = aid
         return ag
 
-    def open_seg(ag: dict, idx: int, kind: str, text: str, call: str) -> None:
+    def open_seg(ag: dict, idx: int, kind: str, text: str, call: str | None) -> None:
         s = {"agent": ag["id"], "call": call, "kind": kind, "start": tf[idx], "end": None, "first": None,
              "last": None, "key": _task_key(text[:300]) if kind == "build" else None,
              "first_of_agent": ag["n"] == 0, "report": ""}
@@ -836,8 +837,8 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         ctx = str(e.get("context") or "")
         if e.get("kind") == "verified" and _SEAM_OK_ENTRY.match(ctx):
             seam_ok += 1
-        elif e.get("kind") != "verified" and _SEAM_BAD_ENTRY.match(ctx):
-            seam_bad_labels.add(_SEAM_BAD_ENTRY.match(ctx).group(1))
+        elif e.get("kind") != "verified" and (bad := _SEAM_BAD_ENTRY.match(ctx)):
+            seam_bad_labels.add(bad.group(1))
     if seam_ok or seam_bad_labels:
         seam_n, seam_bad = seam_ok + len(seam_bad_labels), len(seam_bad_labels)
     else:
@@ -900,7 +901,7 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         "critical_path_s": r1(crit),
         "critical_path_actual": r1(crit),
         "critical_path_predicted": r1(pred_cp),
-        "tail_after_build_s": r1(last_t - last_build_end) if None not in (last_build_end, last_t) else None,
+        "tail_after_build_s": r1(last_t - last_build_end) if last_t is not None and last_build_end is not None else None,
         "last_build_end_s": r1(last_build_end),
         "incidents": {"count": sum(incidents.values()), "by_kind": incidents},
         "graphify_used": bool(graphify),
@@ -951,7 +952,7 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
     tool_use id (also for SendMessage-resumed agents); an unknown parent becomes its own dispatch."""
     stamps = [t for t in map(_ts, events) if t is not None]
     t0 = min(stamps) if stamps else 0.0
-    seen: set[str] = set()
+    seen: set[str | None] = set()
     coord: list[int] = []
     agent_inputs: dict[str, dict] = {}   # Agent tool_use id -> input
     calls: dict[str, list[dict]] = {}    # dispatch id -> its API calls, in order
@@ -994,7 +995,7 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
             coord.append(_ctx(u))
     order = list(agent_inputs) + [p for p in span if p not in agent_inputs]
     order.sort(key=lambda p: span[p][0] if p in span else float("inf"))
-    dispatches = []
+    dispatches: list[dict[str, Any]] = []
     for did in order:
         inp = agent_inputs.get(did, {})
         cs = calls.get(did, [])
@@ -1156,7 +1157,7 @@ def task_records(run_dir: Path, dispatches: list[dict], events: list[dict] | Non
         return []
     pt = _load_plan_tools()
     secs: dict[str, float] = {}
-    models: dict[str, str] = {}
+    models: dict[str, str | None] = {}
     for d in dispatches:
         m = re.search(r"\b(T\d+)\b", d.get("description") or "")
         if (not m or "implementer" not in (d.get("subagent_type") or "")
@@ -1211,11 +1212,13 @@ def cmd_rescore_tasks(arm: str, rep: str) -> None:
     name = f"{PREFIX}{arm}-{rep}"
     path = RESULTS / f"{name}.json"
     events = read_events(RESULTS / f"{name}.jsonl")
+    score: dict[str, Any]
     if path.is_file():
         score = json.loads(path.read_text(encoding="utf-8"))
         dispatches = score.get("dispatches") or []
     else:
-        score, path = {"run": name}, RESULTS / f"{name}.mechanical.json"
+        score = dict[str, Any](run=name)
+        path = RESULTS / f"{name}.mechanical.json"
         dispatches = dispatch_stats(events, RUNS / name)["dispatches"]
     score["tasks"], score["mechanical"] = mechanical_score(RUNS / name, events, dispatches)
     path.write_text(json.dumps(score, indent=2), encoding="utf-8")
@@ -1250,7 +1253,7 @@ def cmd_score(arm: str, rep: str) -> dict:
     src_loc = count_src_loc(run_dir)
     commits = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=run_dir,
                              capture_output=True, text=True).stdout.strip()
-    score = {
+    score: dict[str, Any] = {
         **meta,
         "cost_usd": round(sum(r.get("total_cost_usd") or 0 for r in res), 2),
         "turns": turns,

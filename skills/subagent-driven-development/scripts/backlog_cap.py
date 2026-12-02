@@ -12,6 +12,7 @@ import os  # O(1)
 import re  # O(1)
 import subprocess  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 import accounts as ac  # O(1)
 import fleet_state  # O(1)
@@ -48,7 +49,8 @@ def _read_json(home):  # O(k): (object, why) of <home>/machine.json; why "" when
 
 def machine_cfg(home):  # O(k)
     """The limits of machine.json with defaults; keys present but invalid are listed in cfg["_invalid"] as notes."""
-    cfg, bad = dict(DEFAULTS), []  # O(1)
+    cfg: dict[str, Any] = dict(DEFAULTS)  # O(1)
+    bad: list = []  # O(1)
     data, _ = _read_json(home)  # O(k)
     for key, default in DEFAULTS.items():  # O(1)
         if not data or key not in data:  # O(1)

@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 FAMILIES = ("haiku", "sonnet", "opus")
 _TID = re.compile(r"\bT(\d+)\b")
@@ -60,7 +61,7 @@ def segments(events: list[dict]) -> list[dict]:
     """Assignments with their tokens, tool calls, times and reported status."""
     stamps = [t for t in map(_ts, events) if t is not None]
     t0 = min(stamps) if stamps else 0.0
-    rel: list[float | None] = []   # time of each event; system events inherit the latest earlier stamp
+    rel: list[float] = []   # time of each event; system events inherit the latest earlier stamp
     last = 0.0
     for i, e in enumerate(events):
         t = _ts(e)
@@ -68,10 +69,10 @@ def segments(events: list[dict]) -> list[dict]:
         rel.append(last)
     starts = [i for i, e in enumerate(events) if e.get("type") == "system" and e.get("subtype") == "task_started"
               and e.get("task_type", "local_agent") == "local_agent"]
-    parents: dict[str, set] = {}   # a resumed agent's events keep the parent id of its first Agent call
+    parents: dict[str | None, set] = {}   # a resumed agent's events keep the parent id of its first Agent call
     for i in starts:
         parents.setdefault(events[i].get("task_id"), set()).add(events[i].get("tool_use_id"))
-    out = []
+    out: list[dict[str, Any]] = []
     for n, i in enumerate(starts):
         s = events[i]
         end = len(events)
@@ -119,7 +120,7 @@ def segments(events: list[dict]) -> list[dict]:
             tok["cache_write_1h"] += w1 or 0
             tok["output"] += max(rec.get("out", 0), int(rec["chars"] / _CPT))
             models[family(rec["model"]) or "?"] = models.get(family(rec["model"]) or "?", 0) + 1
-        fam = max((m for m in models if m != "?"), key=models.get, default=None) \
+        fam = max((m for m in models if m != "?"), key=lambda m: models[m], default=None) \
             or ("haiku" if "haiku" in (s.get("subagent_type") or "") else None)
         first_tool = next((_ts(e) for e in mine if e.get("type") == "assistant" and _ts(e) is not None
                            and any(b.get("type") == "tool_use" for b in (e.get("message") or {}).get("content") or [])), None)
@@ -290,12 +291,12 @@ def task_metrics(events: list[dict], base: list[dict], plan, graph: dict, run_di
         r["rework_s"] = round(rw_s, 1)
         r["rework_cost"] = round(rw_cost, 6)
         reworked = bool(fixes or kind_miss or note_hit)
-        if not real or r["status"] is None:
+        if not real or last is None or r["status"] is None:
             r["first_time_pass"] = None  # not observable: no finished build assignment
         else:
             red = bool(_RED.search(last["text"])) and r["status"] != "DONE"
             r["first_time_pass"] = r["status"] in ("DONE", "DONE_WITH_CONCERNS") and not red and not reworked
-        done = max([r["end_s"]] + [s["end_s"] for s in fixes]) if real else None
+        done = max(s["end_s"] for s in [*real, *fixes]) if real else None
         r["done_s"] = done
 
     # timing graph: actual critical path, slack, start lag
@@ -425,7 +426,7 @@ def mechanical_block(tasks: list[dict], graph: dict, prices: dict, speeds: dict,
                         "agent_type": t.get("agent_type")} for t in tasks if t.get("pool_violation")],
         "haiku_on_critical_path": sum(1 for t in tasks if t.get("haiku_on_critical_path")),
         "haiku_on_critical_path_tasks": [t["task"] for t in tasks if t.get("haiku_on_critical_path")],
-        "tier_sources": sorted({t.get("tier_source") for t in tasks if t.get("tier_source")}),
+        "tier_sources": sorted({t["tier_source"] for t in tasks if t.get("tier_source")}),
         "haiku_agents": len({a for a, ts_ in by_agent.items() if any(t.get("model") == "haiku" for t in tasks if t["task"] in ts_)}),
         "haiku_tasks_per_agent": {a: ts_ for a, ts_ in by_agent.items() if any(t.get("model") == "haiku" for t in tasks if t["task"] in ts_)},
         "agent_tasks": by_agent,   # every non-baseline agent and the tasks it took (lane reuse for any model)

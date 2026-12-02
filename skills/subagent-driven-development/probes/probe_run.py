@@ -81,6 +81,7 @@ import time  # O(1)
 import traceback  # O(1)
 import types  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 if str(HERE) not in sys.path:  # O(len sys.path)
@@ -156,6 +157,8 @@ def load_module(path: Path):  # O(src bytes) total (exec module)
     if name in sys.modules:  # O(1)
         return sys.modules[name]  # O(1)
     spec = importlib.util.spec_from_file_location(name, path)  # O(1)
+    if spec is None or spec.loader is None:  # O(1)
+        raise ImportError(str(path))  # O(1)
     mod = importlib.util.module_from_spec(spec)  # O(1)
     sys.modules[name] = mod  # O(1)
     spec.loader.exec_module(mod)  # O(module size) exec
@@ -206,11 +209,11 @@ def exc_from_text(text: str) -> str:  # O(len text) total
 
 # ----------------------------------------------------------------------------- worker side
 class _WorkerState:  # O(1)
-    adapter = None  # O(1)
-    ctx = None  # O(1)
+    adapter: Any = None  # O(1) | the loaded adapter module
+    ctx: Any = None  # O(1)
     server_starts = 0  # O(1)
-    port = None  # O(1)
-    stop = None  # O(1)
+    port: Any = None  # O(1) | adapter-supplied
+    stop: Any = None  # O(1)
     raises: tuple = ()  # O(1)
     run_kw = False  # O(1)
 
@@ -508,6 +511,8 @@ def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages recei
 
 # ----------------------------------------------------------------------------- parent side
 class Cfg:  # O(1)
+    out_root: Path  # set by main only; readers fall back to root  # O(1)
+
     def __init__(self, root: Path, adapter: Path, probes_dir: Path | None, timeout: float):  # O(1)
         self.root, self.adapter, self.probes_dir, self.timeout = root, adapter, probes_dir, timeout  # O(1)
         self.stats_lock = threading.Lock()  # O(1)
@@ -516,7 +521,7 @@ class Cfg:  # O(1)
         self.server_ports: set[int] = set()  # O(1)
         self.workers_started = 0  # O(1)
         self.raises: list[str] = []  # O(1)
-        self.run_timeout = None  # O(1)
+        self.run_timeout: float | None = None  # O(1)
 
     def in_repo(self, filename: str) -> bool:  # O(parts) + resolve syscall
         try:  # O(1)
@@ -541,6 +546,7 @@ def _pyrun_module():  # O(module size) once per process
     """scripts/_pyrun.py loaded by path under a private name (no sys.path change, no clash)."""  # O(1)
     spec = importlib.util.spec_from_file_location(  # O(1)
         "_superlite_pyrun", HERE.parent / "scripts" / "_pyrun.py")  # O(1)
+    assert spec is not None and spec.loader is not None  # O(1) | a .py path always gets a loader
     pyrun = importlib.util.module_from_spec(spec)  # O(1)
     spec.loader.exec_module(pyrun)  # O(module size)
     return pyrun  # O(1)
@@ -593,6 +599,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
 
     def _read(self):  # O(output lines) total
         try:  # O(1)
+            assert self.p.stdout is not None  # O(1) | PIPE
             for line in self.p.stdout:  # O(lines) iterations
                 try:  # O(1)
                     self.q.put(json.loads(line))  # O(len line) json parse
@@ -629,6 +636,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
                "timeout": timeout}  # O(1)
         t0 = time.perf_counter()  # O(1)
         try:  # O(1)
+            assert self.p.stdin is not None  # O(1) | PIPE
             self.p.stdin.write(json.dumps(msg) + "\n")  # O(len msg) write
             self.p.stdin.flush()  # O(1)
             rep = self.q.get(timeout=timeout)  # O(1) blocks <=timeout
@@ -661,6 +669,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
 
     def warm(self, timeout: float) -> dict:  # O(1) blocks <=timeout + 5s
         try:  # O(1)
+            assert self.p.stdin is not None  # O(1) | PIPE
             self.p.stdin.write(json.dumps({"op": "warm", "timeout": timeout}) + "\n")  # O(1)
             self.p.stdin.flush()  # O(1)
             rep = self.q.get(timeout=timeout + 5)  # O(1) blocks <=timeout + 5s
@@ -677,6 +686,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
     def close(self, kill: bool = False):  # O(1) + wait <=4s + rmtree O(tmp files)
         if not kill:  # O(1)
             try:  # O(1)
+                assert self.p.stdin is not None  # O(1) | PIPE
                 self.p.stdin.write(json.dumps({"op": "quit"}) + "\n")  # O(1)
                 self.p.stdin.flush()  # O(1)
                 self.p.wait(timeout=4)  # O(1) blocks <=4s
@@ -697,7 +707,7 @@ class Pool:  # O(1)
     def __init__(self, cfg: Cfg, size: int):  # O(1)
         self.cfg, self.max = cfg, max(1, size)  # O(1)
         self.idle: queue.Queue = queue.Queue()  # O(1)
-        self.all: list[Worker] = []  # O(1)
+        self.all: list[Worker | types.SimpleNamespace | None] = []  # O(1) | None: reserved slot
         self.lock = threading.Lock()  # O(1)
 
     def acquire(self) -> Worker:  # O(a) a = workers ever spawned, + worker spawn
@@ -763,8 +773,9 @@ def run_timeout_from(start: float) -> float:  # O(1)
 
 def timeout_for(meta: dict, cfg: Cfg) -> float:  # O(1)
     base = ENTRY_TIMEOUT[meta["entry"]]  # O(1)
-    if meta["entry"] == "run" and getattr(cfg, "run_timeout", None):  # O(1)
-        base = cfg.run_timeout  # O(1)
+    run_timeout = getattr(cfg, "run_timeout", None)  # O(1)
+    if meta["entry"] == "run" and run_timeout:  # O(1)
+        base = run_timeout  # O(1)
     cap = getattr(cfg, "timeout", None)  # O(1)
     return min(base, cap) if cap else base  # O(1)
 
@@ -960,7 +971,8 @@ def _write_regression(cfg: Cfg, group: dict, rep: dict) -> str | None:  # O(t lo
     out_root = getattr(cfg, "out_root", cfg.root)  # O(1)
     outdir = out_root / "tests" / "regression"  # O(1)
     existing = sorted(outdir.glob(f"test_probe_{cat}_*.py")) if outdir.is_dir() else []  # O(t log t) glob + sort
-    n = 1 + max([int(re.search(r"_(\d+)\.py$", p.name).group(1)) for p in existing] or [0])  # O(t) regex per existing test
+    numbers = (re.search(r"_(\d+)\.py$", p.name) for p in existing)  # O(1) lazy
+    n = 1 + max([int(m.group(1)) for m in numbers if m] or [0])  # O(t) regex per existing test; a hand-named file has no number
     text = REGRESSION_TEMPLATE.format(  # O(len template + len input) format
         category=cat, kind=group["kind"], key=group["key"].replace('"', "'"),  # O(1)
         orig_size=group.get("size"), probe_id=group["probe"],  # O(1)
@@ -1035,6 +1047,7 @@ def _log_incidents(log: Path, jobs: list[tuple]) -> None:  # O(j + bytes) total,
     try:  # O(1)
         spec = importlib.util.spec_from_file_location(  # O(1) by path, under a private name:
             "_superlite_incident", INCIDENT_SL.parent / "incident.py")  # no sys.path change, no clash
+        assert spec is not None and spec.loader is not None  # O(1) | a .py path always gets a loader
         incident = importlib.util.module_from_spec(spec)  # O(1)
         spec.loader.exec_module(incident)  # O(module size)
         incident.append(str(log), [incident.make_entry(f, line, ctx, agent="probe_run", kind=kind,  # O(j + bytes) one locked append
@@ -1181,7 +1194,10 @@ def checkout_commit(root: Path, sha: str) -> tuple[Path, Path | None]:  # O(tree
     import io  # O(1)
     import tarfile  # O(1)
     with tarfile.open(fileobj=io.BytesIO(arc.stdout)) as tf:  # O(archive bytes) open
-        tf.extractall(tree, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # O(archive bytes) extract
+        if hasattr(tarfile, "data_filter"):  # O(1)
+            tf.extractall(tree, filter="data")  # O(archive bytes) extract
+        else:  # O(1)
+            tf.extractall(tree)  # O(archive bytes) extract
     return tree, None  # O(1)
 
 
@@ -1212,6 +1228,7 @@ def _load_script(name: str, private: str):  # O(module size)
     saved = list(sys.path)  # the scripts put their folder first on sys.path | O(len sys.path)
     try:  # O(1)
         spec = importlib.util.spec_from_file_location(private, HERE.parent / "scripts" / f"{name}.py")  # O(1)
+        assert spec is not None and spec.loader is not None  # O(1) | a .py path always gets a loader
         mod = importlib.util.module_from_spec(spec)  # O(1)
         sys.modules[private] = mod  # its dataclasses look their module up here | O(1)
         spec.loader.exec_module(mod)  # O(module size)

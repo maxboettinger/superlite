@@ -67,7 +67,7 @@ def matches(when: dict, ft: dict) -> bool:  # O(keys)
 NEVER_ON_CRITICAL_PATH = frozenset({"haiku"})  # fixed rule (user ruling), not configurable | O(1)
 
 
-def gate_bar(stats: dict, gate: dict, default: str, band: str) -> float:  # O(1)
+def gate_bar(stats: dict, gate: dict, default: str, band: str | None) -> float:  # O(1)
     fixed = gate.get("min_first_time_pass", 0.8)  # O(1)
     if gate.get("baseline") == "default_tier":  # the default tier's measured rate on the same band is the bar | O(1)
         b = ((stats or {}).get("bands_by_tier") or {}).get(f"{default}|{band}") or {}  # O(1)

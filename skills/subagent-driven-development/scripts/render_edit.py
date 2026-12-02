@@ -16,6 +16,7 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -78,7 +79,7 @@ def _owner(sd, plan, rel):  # O(n*k*s) the id of a task whose Owns names rel, el
 
 
 def _start(root, sd, files, plan):  # O(k*(n + spawn))
-    data = _read(sd) or {"files": {}}  # O(file)
+    data: dict[str, Any] = _read(sd) or {"files": {}}  # O(file)
     new = {}  # O(1)
     if not data["files"]:  # O(1)
         data.pop("started", None)  # O(1) a fresh run, not the stale one

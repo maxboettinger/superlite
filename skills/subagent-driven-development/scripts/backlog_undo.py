@@ -137,7 +137,7 @@ def reset_batch(root: Path, bid: str, discard: bool = False) -> tuple[int, list[
     data = bs.load(p)  # O(size)
     b = next((x for x in data.get("batches", []) if x.get("id") == bid), None)  # O(batches)
     why = _refusal(b, bid)  # O(1)
-    if why:  # O(1)
+    if why or b is None:  # O(1) _refusal names an unknown batch, so b is set past here
         return 2, [why]  # O(1)
     lines = []  # O(1)
     block = _stop_lead(root, b)  # O(w)
