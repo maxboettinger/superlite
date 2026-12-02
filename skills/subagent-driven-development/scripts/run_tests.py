@@ -25,7 +25,7 @@ An isolated tree run writes `tree` (relative to the run root), `lacks` (changed 
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
-A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task Tn` only picks Tn's `**Tests:** cmd=` command, never a task tree, and a path owned by one plan task with a `cmd=` implies it; `--also`, `--record` and `--affected` exit 2, #1387): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205). A --background run that is the first in a task tree or a worker tree whose folder (.superlite/trees/<key>) does not exist yet, on a compiled stack, is priced the same way, named "fresh task tree" or "fresh worker tree" (measured: the same cold build as a mutation tree, #1215).
+A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task Tn` only picks Tn's `**Tests:** cmd=` command, never a task tree, and a path owned by one plan task with a `cmd=` implies it; `--also`, `--record` and `--affected` exit 2, #1387): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in (not for a `maxapp remote` command: those links are removed, #1419), and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205). A --background run that is the first in a task tree or a worker tree whose folder (.superlite/trees/<key>) does not exist yet, on a compiled stack, is priced the same way, named "fresh task tree" or "fresh worker tree" (measured: the same cold build as a mutation tree, #1215).
 
 An isolated tree links `.superlite/` to the project's, so a test command finds its scripts there. Before each run, every overlaid file whose bytes changed since the tree's last run gets a fresh mtime (`.superlite/trees/<task>.digests.json`), so a build tool sees the edit (#507).
 With --task Tn whose plan **Tests:** field holds cmd=<command>, the run executes that command instead of the project's runner (a fast run; --fast paths are not passed; with no readable count its exit code is one test).
@@ -37,7 +37,7 @@ tests all pass becomes a `verified` incident (once per distinct entry). With `--
 `test-failure` incident carries `task`, and a later run closes that task's open ones whose test
 now passes (`resolution` `fixed`, as `sl incident resolve` writes it); a green `--task` run closes that task's `-` failures and re-logs other tasks' open ones there, and a green `--full` run without `--task` closes every run_tests failure (#380); a pytest run that produces
 no results logs one `no-result` incident (so does a non-Python run that prints no test count: `no tests ran:`). A `--fast` path that does not exist (node suffix `::` ignored) is a usage error: exit 2, `test path not found`, no incident; a `--fast` value with spaces is split into paths unless it is one existing path; a missing `.py` path counts too when the test-cmd.json command is pytest; the built-in pytest runner refuses an existing non-`.py` path (exit 2, no incident); an xcsift JSON summary places each failure at its file and line. A pytest exit 4 (pytest's usage error) is a usage error too: exit 2, `pytest usage error (exit 4): <pytest's ERROR: line> (cwd C)`, no incident (#1173). A Node project without `node_modules` is refused the same way
-(exit 2, `node_modules missing in <dir>: run <install> first`, no incident); in an isolated `--task` tree the root's and each workspace package's `node_modules` are symlinked in first (relative link, no setup command), and the guard checks the tree. Appends
+(exit 2, `node_modules missing in <dir>: run <install> first`, no incident); in an isolated `--task` tree the root's and each workspace package's `node_modules` are symlinked in first (relative link, no setup command; a `maxapp remote` command gets no link and loses earlier ones, #1419), and the guard checks the tree. Appends
 a `tests` line to the progress ledger. On every run it also writes
 `.superlite/test-summary.json` (--summary), the file `pt_review packet` reads:
 `{"passed": N, "failed": N, "skipped": N, "seconds": S, "mode": "fast|full",
@@ -1545,7 +1545,31 @@ def package_dirs(tree):  # O(F log F) the tree's package folders (posix, sorted)
     return sorted(out)  # O(F log F)
 
 
-def link_node_modules(root, tree, spec):  # O(F log F) link the root's and each package's node_modules into an isolated task tree; True when any link changed
+def unlink_node_modules(root, tree):  # O(F log F) remove the tree's links to the root's node_modules folders; True when any went (#1419)
+    root, tree = Path(root).resolve(), Path(tree)  # O(1)
+    dirs = {"", *package_dirs(tree)}  # O(F log F)
+    try:  # a link whose folder has no package.json any more | O(1)
+        names = trees.split_z(trees.git(tree, "ls-files", "-co", "--exclude-standard", "-z"))  # O(F)
+    except (RuntimeError, OSError):  # O(1)
+        names = []  # O(1)
+    dirs.update(n.rpartition("/")[0] for n in names if n.rpartition("/")[2] == "node_modules")  # O(F)
+    gone = 0  # O(1)
+    for d in sorted(dirs):  # O(P log P)
+        link = tree / d / "node_modules"  # O(1)
+        try:  # O(1)
+            if link.is_symlink() and os.path.normpath(os.path.join(os.path.realpath(link.parent), os.readlink(link))) == str(root / d / "node_modules"):  # only a link we made | O(d)
+                link.unlink()  # O(1)
+                gone += 1  # O(1)
+        except OSError:  # O(1)
+            continue  # O(1)
+    if gone:  # O(1)
+        print(f"run_tests: removed {gone} node_modules link(s) in {tree.name}: maxapp remote would ship them (#1419)", file=sys.stderr)  # O(1)
+    return gone > 0  # O(1)
+
+
+def link_node_modules(root, tree, spec):  # O(F log F) link the root's and each package's node_modules into an isolated task tree, or remove those links for a maxapp remote command; True when any link changed
+    if is_remote_command(spec.get("command") or ""):  # maxapp remote ships a link, and a `node_modules/` ignore does not match it (#1419) | O(len)
+        return unlink_node_modules(root, tree)  # O(F log F)
     if (spec.get("setup") or "").strip():  # a setup command installs inside the tree itself | O(1)
         return False  # O(1)
     root, tree = Path(root).resolve(), Path(tree)  # O(1)
@@ -1931,9 +1955,9 @@ def enter_mutation_tree(project, tree):  # state and test command of a run in a 
     print(f"run_tests: mutation tree {rel}: runs in place, no worker tree; state in {rel}/.superlite", file=sys.stderr)  # O(1)
 
 
-def link_mutation_modules(project, tree):  # the project's node_modules in a mutation tree, before the install guard looks | O(F log F)
+def link_mutation_modules(project, tree, spec=None):  # the project's node_modules in a mutation tree, before the install guard looks; spec: the command this run executes, else the full one | O(F log F)
     try:  # O(1)
-        spec = testcmd.resolve(".", ())  # O(m + f)
+        spec = spec or testcmd.resolve(".", ())  # O(m + f)
         if spec and not spec.get("python"):  # O(1)
             link_node_modules(project, tree, spec)  # O(F log F)
     except Exception:  # noqa: BLE001  # the run itself names a bad config | O(1)
@@ -2046,7 +2070,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root | O(d)
     if root is not None and root != cwd:  # O(1)
         to_root(a, argv, cwd, root)  # O(len argv + p)
-    if a.mutate and a.wait_path is None:  # O(1)
+    if a.mutate and a.wait_path is None and not a.fast:  # a --fast run links by its own command only, never unlinking under a running test (#1419) | O(1)
         link_mutation_modules(*a.mutate)  # O(F log F)
     if a.command is not None and not a.record:  # O(1)
         print(COMMAND_NEEDS_RECORD, file=sys.stderr)  # O(1)
@@ -2103,6 +2127,8 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
                 return 2  # O(1)
             gone = missing_line(fast, a.cwd, Path.cwd(), spec["python"], pytest=not spec["python"] and is_pytest_command(spec["command"])) if spec and fast else None  # O(p)
             gone = gone or (uncollectable_line(fast) if spec and fast and spec["python"] else None)  # O(p)
+            if a.mutate and spec:  # the guard below looks for the links of this command (#1419) | O(1)
+                link_mutation_modules(*a.mutate, spec)  # O(F log F)
             gone = gone or node_install_line(Path.cwd(), spec)  # O(m + f)
             if gone:  # O(1)
                 print(f"run_tests: {gone}", file=sys.stderr)  # O(1)
@@ -3395,6 +3421,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     gate = placeholder_line(Path("."), spec)  # O(m + f)
     if gate:  # a Swift placeholder in a project without Swift files: exit 2, no incident | O(1)
         return usage_error(a, label, gate)  # O(summary size)
+    if in_place and not spec["python"]:  # links follow the command this run executes (#1419) | O(1)
+        link_node_modules(in_place[0], in_place[1], spec)  # O(F log F)
     node_gone = node_install_line(Path.cwd(), spec)  # O(m + f)
     if node_gone:  # no install yet: a usage error, not a test failure (#269) | O(1)
         return usage_error(a, label, node_gone)  # O(summary size)

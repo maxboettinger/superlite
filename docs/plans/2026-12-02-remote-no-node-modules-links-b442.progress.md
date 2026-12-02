@@ -1,0 +1,11 @@
+- start f3e668f9cb6a18d7824226a9dafa0e8c277eed80
+- unblocked: dispatched T1 at 19:35:28; waiting on fixes: none
+- tests fast passed=1 failed=8 skipped=0 seconds=4.0
+- tests fast passed=9 failed=0 skipped=0 seconds=4.3
+- tests fast passed=8 failed=1 skipped=0 seconds=4.8
+- tests fast passed=443 failed=0 skipped=0 seconds=27.7
+- Ruling: -m EXPR with a remote test and a local test_file in a mutation tree keeps no links - the marker fallback runs pytest only, which needs no node_modules - cost if wrong: a pytest suite that shells out to node in such a tree finds no packages
+- commit T1 8b69da2dd1 remote runs ship no node_modules link
+- tests fast passed=443 failed=0 skipped=0 seconds=19.2
+- tests fast passed=9 failed=0 skipped=0 seconds=5.0
+- tests full passed=17703 failed=0 skipped=12 seconds=530.5
