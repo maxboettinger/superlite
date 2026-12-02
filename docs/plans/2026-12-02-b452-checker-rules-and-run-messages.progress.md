@@ -1,0 +1,26 @@
+- start 40cd71f04d9de3e0097878bee1c59c66f63a9aa3
+- unblocked: dispatched T1 T2 T3 T4 at 22:39:18; waiting on fixes: none
+- tests fast passed=2 failed=5 skipped=0 seconds=1.8
+- tests fast passed=0 failed=5 skipped=0 seconds=0.4
+- tests fast passed=48 failed=1 skipped=0 seconds=5.7
+- tests fast passed=42 failed=2 skipped=0 seconds=0.7
+- tests fast passed=25 failed=0 skipped=0 seconds=1.2
+- tests fast passed=67 failed=0 skipped=0 seconds=0.8
+- tests fast passed=1 failed=3 skipped=0 seconds=0.6
+- tests fast passed=49 failed=0 skipped=0 seconds=4.7
+- tests fast passed=320 failed=0 skipped=0 seconds=38.1
+- commit T1 9d3e7e1e7c checker command shape
+- commit T2 8177e58721 checker simulator note
+- commit T3 79c5633896 stale rounds file
+- commit T4 a5ad36ee11 end names the run
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=92 failed=0 skipped=0 seconds=1.4
+- tests fast passed=26 failed=0 skipped=0 seconds=2.3
+- tests fast passed=23 failed=0 skipped=0 seconds=2.0
+- tests fast passed=320 failed=0 skipped=0 seconds=33.9
+- commit T5 2f2cfea9c6 tools doc lines
+- Ruling: seam T3<->T5 incident at findings.py:676 closed: the plan's Produces note '(folded)' was parsed into the return type; the signature is unchanged (str) - plan wording only - none
+- tests fast passed=4 failed=0 skipped=0 seconds=21.5
+- tests full passed=18000 failed=0 skipped=12 seconds=403.9
+- Ruling: [scope] #1443 orchestrator end: a code trace and a new test show that end without --plan refuses from a linked worktree of the same repository (B4) and never follows a binding into another repository, so the conditional new refusal was not added; the end line now names the run: `; run <folder> (branch <b>, plan <p>)` after `files moved to <dest>` (lead's ruling).
+- final review round 1: APPROVED
