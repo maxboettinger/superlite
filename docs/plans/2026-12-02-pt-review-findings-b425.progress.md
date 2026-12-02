@@ -1,0 +1,10 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+- unblocked: dispatched T1 T2 at 15:11:47; waiting on fixes: none
+- tests fast passed=2 failed=5 skipped=0 seconds=0.7
+- tests fast passed=0 failed=15 skipped=0 seconds=2.3
+- tests fast passed=85 failed=0 skipped=0 seconds=7.3
+- tests fast passed=110 failed=0 skipped=0 seconds=1.5
+- tests fast passed=110 failed=0 skipped=0 seconds=1.5
+- commit T1 781ae0f726 pt_review self and cls
+- commit T2 dcad6fa8d0 findings rounds and route task
+- tests full passed=16852 failed=0 skipped=12 seconds=485.4
