@@ -371,15 +371,17 @@ def _udids(text: str) -> list[str]:  # O(n)
 
 
 def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
-    """Warnings for a brief that asks for what its worker lacks (#1363)."""
+    """Warnings and notes for a brief that asks for what its worker lacks (#1363)."""
     out = []  # O(1)
     m = WEB_ASK.search(text) if role == "research" and not web else None  # O(n)
     if m:  # O(1)
         out.append(f"warning: the brief asks for web access ('{m.group(0)}') but the research worker has no WebSearch or WebFetch; spawn it with --web (#1363)")  # O(1)
     ids = _udids(text) if role == "checker" else []  # O(n)
     if ids:  # O(1)
-        out.append(f"warning: the brief names simulator {', '.join(ids)}; a checker checks on its own simulator (agents/checker.md), so say in the brief whether "
-                   "the check needs that device's state; the checker is told to name the device it used on its report's first line (#1363)")  # O(1)
+        out.append(f"note: the brief names simulator {', '.join(ids)}; informational only, no brief wording turns it off: a checker uses only its own "
+                   "sl-check-<ROOT folder name> simulator, never one with another name (agents/checker.md, Simulators), so a brief can ask for "
+                   "a device type, launch arguments or a URL, not that device or its state; the checker names the device it used on its "
+                   "report's first line (#1363)")  # O(1)
     rm = REMOTE_ASK.search(text) if role in ("research", "checker") else None  # O(n)
     if rm:  # O(1)
         out.append(f"warning: the brief asks for a remote read ('{rm.group(0)}') but a {role} worker cannot read a remote system (no ssh; a query to another "

@@ -76,7 +76,7 @@ def test_send_checker_udid_preface(world, capsys):
     b = _brief(world, f"Check on {UDID}.\n")
     assert io.main(["send", "W1", "--brief", str(b)]) == 0
     assert prompts(world)[-1][2].startswith(f"Your brief names simulator {UDID}: say on your report's first line")
-    assert f"warning: the brief names simulator {UDID}" in capsys.readouterr().err
+    assert f"note: the brief names simulator {UDID}" in capsys.readouterr().err
 
 
 def test_send_prints_every_refusal(world, capsys, tmp_path):
