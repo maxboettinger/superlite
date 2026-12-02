@@ -22,6 +22,12 @@ def test_main_rules_name_the_run_loop():
     assert '`"$SL" backlog run --drain`' in item(8) and "`drained: no lead runs`" in item(8)
 
 
+def test_fleet_doc_names_the_hold_at_any_cap():
+    fleet = (ROOT / "docs/fleet.md").read_text()
+    assert "until a start, a batch needing main or TIMEOUT; it holds the same way at any cap while a startable batch only lacks a free slot, also next to a needs_decision batch (#1365)" in fleet
+    assert "with a planned batch and none running, prints" in fleet
+
+
 def test_tools_row_and_code_agree():
     i = next(i for i, x in enumerate(TOOLS) if x.startswith("| `backlog_run` note and cap 0 (#1113, #1114) |"))
     assert "with a planned batch and no running batch prints" in TOOLS[i]
