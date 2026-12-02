@@ -39,7 +39,7 @@ A review brief has a `Red runs (task reports):` section for each task none of wh
 A review brief has a `Plan contract outside Tn's Produces` section: the other plan lines (table rows, later tasks' lines) that name the task's types (`contract_mentions`), for the reviewer to hold the build against (#606).
 `review_hints` adds the hint `no red run` to a committed task whose report has a red-run gap.
 A worker's report lands in the run that spawned it (the `state_dir` of its record), not the run that waits on it (#986); a run folder that is gone keeps the report in the waiting run.
-A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG` (naming the background command when found), until a newer stop record arrives or, for a json-valid report, BG_MS (5 min) passed (#1366); a blocked pane, a sign-in error and a dead agent are still reported (#1180).
+A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG` (naming the background command when found), until a newer stop record arrives or, for a json-valid report, BG_MS (5 min) passed (#1366); `backlog wait` releases a lead's such stop by the same rule (#1409); a blocked pane, a sign-in error and a dead agent are still reported (#1180).
 A lead whose background stop comes with a `question.json` written after the send is not held: it is NEEDS_DECISION at once, `status_reported` holding what its text said (#1180).
 `stopped --bg` labels the pane `idle with background work` (#1180).
 A lead whose report is UNKNOWN while its `question.json` was written after the send is NEEDS_DECISION, with `status_reported` UNKNOWN in the report json (#1180).
@@ -756,6 +756,11 @@ def pane_label(sd, wid, text, timeout_ms=None):  # rename the worker's Herdr pan
 
 def waiting_bg(rec):  # True for a stop record of a turn that ended while the worker's own background work runs (#1180) | O(1)
     return bool(rec) and rec.get("bg") is True  # O(1)
+
+
+def bg_released(rec, st, now):  # True when a held bg stop is the answer: BG_MS old, a json-valid report, pane not working; fleet wait and backlog wait (#1366, #1409) | O(T)
+    tr = rec.get("transcript") if waiting_bg(rec) else None  # O(1)
+    return bool(tr) and st != "working" and now - int(rec["t"]) >= BG_MS and _rank(report_text(tr)) == 3  # O(T)
 
 
 def stopped(sd, wid, t_ms, bg=False):  # the stop hook: label the pane reported (BG: idle with background work) unless the worker was sent new work after the stop | O(w)
@@ -1627,7 +1632,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                     continue  # O(1)
                 assert rec is not None  # waiting_bg(None) is False | O(1)
                 tr = rec.get("transcript")  # O(1)
-                if tr and st != "working" and now - int(rec["t"]) >= BG_MS and _rank(report_text(tr)) == 3:  # a complete report held this long is the answer (#1366) | O(T)
+                if bg_released(rec, st, now):  # a complete report held this long is the answer (#1366) | O(T)
                     if _take(sd, wid, w):  # O(w)
                         results.append(_finish(sd, wid, w, report_text(tr), "transcript", bg=True))  # O(T + w)
                     pending.remove(wid)  # O(w)
