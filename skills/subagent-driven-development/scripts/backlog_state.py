@@ -118,11 +118,23 @@ def _clash(b: dict, others: list):
     return None
 
 
+def resumable(data: dict, b: dict) -> bool:
+    """A parked batch whose `after` batches all shipped (#1365)."""
+    after = b.get("after")  # O(1)
+    return b.get("state") == "parked" and bool(after) and all(_shipped(data, a) for a in after)  # O(after * batches)
+
+
+def _queued(data: dict) -> list:
+    """Planned and resumable batches, in id order."""
+    qs = (b for b in data.get("batches", []) if b["state"] == "planned" or resumable(data, b))  # O(b * after)
+    return sorted(qs, key=lambda b: _id_key(b["id"]))  # O(b log b)
+
+
 def startable(data: dict, cap: int = 2) -> list:
     bs = data.get("batches", [])
     active = [b for b in bs if b["state"] in ACTIVE]
     room, chosen, out = cap - len(active), [], []
-    for b in sorted((b for b in bs if b["state"] == "planned"), key=lambda b: _id_key(b["id"])):  # O(b log b)
+    for b in _queued(data):  # O(b log b)
         if len(out) >= room:
             break
         if not all(_shipped(data, d) for d in b.get("depends", [])) or _unanswered(b):
@@ -138,7 +150,7 @@ def holds(data: dict) -> dict:
     bs = data.get("batches", [])  # O(1)
     active = [b for b in bs if b["state"] in ACTIVE]  # O(batches)
     chosen, out = [], {}  # O(1)
-    for b in sorted((b for b in bs if b["state"] == "planned"), key=lambda b: _id_key(b["id"])):  # O(b log b)
+    for b in _queued(data):  # O(b log b)
         if not all(_shipped(data, d) for d in b.get("depends", [])) or _unanswered(b):  # O(batches)
             continue  # O(1)
         c = _clash(b, active + chosen)  # O(batches * files)
@@ -286,6 +298,10 @@ def skip_issue(data: dict, n: "int | str") -> str:
                     b["depends_why"].pop(hit["id"], None)  # O(1)
                     if not b["depends_why"]:  # O(1)
                         del b["depends_why"]  # O(1)
+                if "after" in b:  # O(1)
+                    b["after"] = [a for a in b["after"] if a != hit["id"]]  # O(after)
+                    if not b["after"]:  # O(1)
+                        del b["after"]  # O(1)
             keep = f"; its worktree {hit['worktree']} stays" if hit["state"] == "parked" and hit.get("worktree") else ""
             msg = f"skipped {ref(n)} ({hit['id']} dropped{keep})"
     data["outside"] = [o for o in data.get("outside", []) if o.get("number") != n]  # O(outside)
@@ -328,14 +344,55 @@ def note_line(data: dict):
             "(sl backlog note FILE replaces it, an empty file clears it)")
 
 
-def park(data: dict, bid: str, reason: str) -> str:
-    b = batch(data, bid)
-    if b["state"] != "planned":
+def _and(ids: list) -> str:
+    return " and ".join([", ".join(ids[:-1]), ids[-1]] if len(ids) > 1 else ids)  # O(ids)
+
+
+def _waits_on(data: dict, start: str, bid: str) -> bool:
+    """Whether start waits for bid, directly or through `depends` and `after`."""
+    by_id = {b["id"]: b for b in data["batches"]}  # O(batches)
+    seen, todo = set(), [start]  # O(1)
+    while todo:  # O(batches * links)
+        b = by_id.get(todo.pop(), {})  # O(1)
+        for x in [*b.get("depends", []), *b.get("after", [])]:  # O(links)
+            if x == bid:  # O(1)
+                return True  # O(1)
+            if x not in seen:  # O(1)
+                seen.add(x)  # O(1)
+                todo.append(x)  # O(1)
+    return False  # O(1)
+
+
+def park(data: dict, bid: str, reason: str | None = None, after: list | None = None) -> str:
+    """Park a planned batch, or set or drop a parked batch's `after` link (#1365); a refusal changes nothing."""
+    b = batch(data, bid)  # O(batches)
+    parked = b["state"] == "parked"  # O(1)
+    if b["state"] != "planned" and not (parked and (after or b.get("after"))):  # O(1)
         raise ValueError(f"{bid} is {b['state']}; only a planned batch can be parked")
-    if not isinstance(reason, str) or not 1 <= len(reason) <= 200 or re.search(r"[\x00-\x1f\x7f]", reason):
+    after = list(dict.fromkeys(after or []))  # O(after)
+    for a in after:  # O(after * batches * links)
+        if a == bid:  # O(1)
+            raise ValueError(f"{bid} cannot wait for itself")
+        batch(data, a)  # O(batches)
+        if _shipped(data, a):  # O(batches)
+            raise ValueError(f"{a} is already shipped")
+        if _waits_on(data, a, bid):  # O(batches * links)
+            raise ValueError(f"{a} already waits for {bid}")
+    kept = parked and reason is None  # O(1)
+    if reason is None and after and not parked:  # O(1)
+        reason = f"waits for {_and(after)}"  # O(after)
+    if not kept and (not isinstance(reason, str) or not 1 <= len(reason) <= 200 or re.search(r"[\x00-\x1f\x7f]", reason)):  # O(len)
         raise ValueError("reason: 1 to 200 characters, no control characters")
-    b["state"], b["reason"], b["parked_by"] = "parked", reason, "main"
-    return f"{bid} parked: {reason}"
+    old = b.pop("after", None)  # O(1)
+    if not parked:  # O(1)
+        b["state"], b["parked_by"] = "parked", "main"  # O(1)
+    if not kept:  # O(1)
+        b["reason"] = reason  # O(1)
+    msg = f"{bid} parked: {b.get('reason') or '-'}"  # O(len)
+    if after:  # O(1)
+        b["after"] = after  # O(1)
+        return f"{msg}; sl backlog run resumes it once {_and(after)} shipped"  # O(after)
+    return f"{msg}; no longer waits for {_and(old)}" if old else msg  # O(after)
 
 
 def owed(b: dict) -> bool:  # a shipped batch whose worktree cleanup failed and whose folder still exists
@@ -432,6 +489,9 @@ def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list
             nxt = f"sl backlog decide --print --batch {b['id']}"
         elif s == "parked":
             nxt = _word40(b.get("reason") or "-")  # O(len)
+            if b.get("after"):  # O(1)
+                left = ", ".join(a for a in b["after"] if not _shipped(data, a))  # O(after * batches)
+                nxt = (f"after {left}; " if left else "resumes next start; ") + nxt  # O(len)
         else:
             nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={len(b[k])}" for k in ("followups", "undone", "unverified") if b.get(k)) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
         issues = " ".join(ref(i) for i in b.get("issues", []))
