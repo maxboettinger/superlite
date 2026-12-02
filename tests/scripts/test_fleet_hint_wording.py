@@ -23,7 +23,9 @@ OLD_RULES = [
 
 def test_root_skill_names_fleet_on():
     assert "`sl fleet on` before the first dispatch" in TEXT
-    assert "taskgraph implementers only" in TEXT and "inline starts no worker" in TEXT
+    # #1347: with fleet on every superlite role is a fleet worker; an inline build starts no implementer worker
+    assert "every role is a fleet worker" in TEXT and "inline starts no implementer" in TEXT
+    assert "taskgraph implementers only" not in TEXT and "inline starts no worker" not in TEXT
 
 
 def test_root_skill_under_cap():
