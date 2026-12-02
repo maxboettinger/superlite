@@ -5,22 +5,22 @@ description: Use when the user asks to build a feature or component, add functio
 
 # Brainstorming
 
-Turn a request into an approved design with as little ceremony as it allows. Intent comes first: know what the user wants to accomplish and what success looks like before you pick an approach. Who orchestrates is chosen first: a human orchestrator approves the plan once, before it runs; an AI orchestrator asks only major decisions and important uncertainties, once, while planning. After that only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
+Turn a request into an approved design with as little ceremony as it allows. Intent first: know what the user wants and what success looks like before picking an approach. Who orchestrates is chosen first: a human orchestrator approves the plan once, before it runs; an AI orchestrator asks only major decisions and important uncertainties, once, while planning. After that only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
 
 ## 1. Size the request, in one line
 
 Announce it: "This looks bounded, so I'll ask one batch of questions and show a short design here." The user can override.
 
-- **Trivial** (a few tool calls: a typo, a rename, a one-line fix): do it and exit this skill. With a human orchestrator nothing is built, not even a small request, before the human approves a review plan (a one-page form for small ones).
+- **Trivial** (a few tool calls: a typo, a rename, a one-line fix): do it, exit this skill. With a human orchestrator nothing is built, not even a small request, before the human approves a review plan (a one-page form for small ones).
 - **Bounded** (a change to a flow that already exists in the repo): short in-chat design, one approval.
 - **Architectural** (a new project or subsystem, or changes to interfaces others depend on): one combined design and plan doc, one approval.
-- **Spike** ("can we...", "is it possible...", throwaway is fine): say what you will try in 2 sentences and try it. The output is an answer, not code you keep.
+- **Spike** ("can we...", "is it possible...", throwaway is fine): say what you will try in 2 sentences and try it. The output is an answer, not code.
 
-Hidden complexity found mid-task upgrades the size: say so and step up. A request with several independent subsystems: say so first and brainstorm only the first.
+Hidden complexity found mid-task raises the size: say so and step up. Several independent subsystems: say so, brainstorm only the first.
 
 ## 2. Explore and ask, once
 
-Read the relevant code and recent commits first (broad sweeps: an Explore agent, effort low). Never ask what the repo or the request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`. Fleet on (`sl fleet status`): a researcher, checker or writer is `sl fleet spawn --role research|checker|writer --brief F --plan .superlite`; Explore stays in-process.
+Read relevant code and recent commits first (broad sweeps: an Explore agent, effort low). Never ask what repo or request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`. Fleet on (`sl fleet status`): a researcher, checker or writer is `sl fleet spawn --role research|checker|writer --brief F --plan .superlite`; Explore stays in-process.
 
 **Coverage pass** (architectural work, before any question): Read `coverage.md` in this skill's folder and follow it. It gives each decision category one `## Coverage` row: settled, ruled, n/a, spike or open. All 14 rows, none merged or dropped: scope and success criteria; domain and data model; persistence and migration; interfaces and contracts; UI states; concurrency and state ownership; error handling and recovery; security and privacy (untrusted input); performance and limits (sizes, timeouts); observability; testing strategy; compatibility; rollout (release order, rollback); research unknowns. A ruled row's basis is the decision itself (a number, a step), not "none needed". Research unknowns become spike tasks, never questions; the open rows are the questions. `**Coverage:** off` in the spec, or from the user, skips the pass.
 
@@ -30,34 +30,34 @@ With an AI orchestrator (chosen, the user still present) the batch holds only **
 
 ## 3. Design
 
-Write what you understood (the user's words apart from your assumptions), then the design: architecture, components, data flow, error handling and testing, as short as the size allows.
+Write your understanding (user's words apart from your assumptions), then the design: architecture, components, data flow, error handling and testing, as short as size allows.
 
-- **YAGNI.** Cut every feature the user did not ask for or the stated success criteria do not need.
-- **Clear units.** One purpose each, a defined interface, testable alone; you can say what it does, how it is used and what it depends on. If using it means reading its internals, fix the boundary.
+- **YAGNI.** Cut every feature neither the user asked for nor the success criteria need.
+- **Clear units.** One purpose each, a defined interface, testable alone; its job, use and dependencies are sayable. If use needs its internals, fix the boundary.
 - **Fit the codebase.** Follow existing patterns. Fix existing code only where it blocks the work; no unrelated refactors.
 - **UI.** More than one sensible shape: show mockups of the options before the plan (the harness's canvas or artifact tool, else a sketch in chat). Unattended: pick, sketch it, record the `Ruling:`.
-- Name the approach you chose and, when a real alternative exists, why you rejected it, in one sentence. Do not present three approaches by default.
+- Name the approach you chose and, if a real alternative exists, why not it, in one sentence. Do not present three approaches by default.
 
 ## 4. Approve once, then build
 
-**Bounded:** present the design in chat and stop until the user says yes. Then run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and work in the folder it prints. Then implement with `superlite:test-driven-development`. No spec file, no plan doc.
+**Bounded:** present the design in chat; stop until the user says yes. Then run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and work in the folder it prints. Then implement with `superlite:test-driven-development`. No plan doc. Close with a fresh `superlite:final-reviewer`: save the approved design as `.superlite/design.md`, then build its packet with `sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>` (SDD Final review 2-3).
 
 **Architectural:**
 
-1. With an AI orchestrator write ONE doc, `<plans>/YYYY-MM-DD-<topic>.md` (`<plans>` is `docs/superpowers/plans/` when that folder exists, else `docs/plans/`; a location the user named wins): the design above (with the `## Coverage` table), then the plan half from `superlite:writing-plans`, appended. With a human orchestrator write the review plan instead (`<date>-<topic>.review.md`, template `../writing-plans/review-plan.md`); the machine plan comes after the yes. The doc is the first file of the change: run `sl worktree ensure <topic>` (with `--branch <name>` for a project with a branch rule) first and write it in the folder it prints, never into the shared main checkout (a plan header `**Worktree:** none` opts out).
-2. Self-review inline for placeholders, contradictions, scope (one plan, or decompose?), requirements that could be read two ways, and what a builder would still have to guess; fix them in place. No review loop, no subagent.
-3. With a human orchestrator ask in plain text, not AskUserQuestion (the hook verifies the human's typed reply): the review plan's path, a five-line summary and "Reply approve to start, or tell me what to change"; END THE TURN and do nothing until the human replies. Only then run `sl orchestrator approve --review <path>` and write the machine plan from it with `superlite:writing-plans`: task-graph format for the orchestrator, never shown for approval, adding or changing nothing the human approved. With an AI orchestrator skip the approval. Run `sl graphify_gate`; on `needs_install: true` add the Graphify install opt-in (`uv tool install graphifyy`) to that same question. Never install without a yes.
+1. With an AI orchestrator write ONE doc, `<plans>/YYYY-MM-DD-<topic>.md` (`<plans>` is `docs/superpowers/plans/` when that folder exists, else `docs/plans/`; a user-named location wins): the design above (with the `## Coverage` table), then `superlite:writing-plans`' plan half, appended. With a human orchestrator write the review plan instead (`<date>-<topic>.review.md`, template `../writing-plans/review-plan.md`); the machine plan comes after the yes. The doc is the first file of the change: run `sl worktree ensure <topic>` (with `--branch <name>` for a project with a branch rule) first and write it there, never into the shared main checkout (a plan header `**Worktree:** none` opts out).
+2. Self-review inline for placeholders, contradictions, scope (one plan, or decompose?), ambiguous requirements and what a builder would still have to guess; fix them in place. No review loop, no subagent.
+3. With a human orchestrator ask in plain text, not AskUserQuestion (the hook verifies the human's typed reply): the review plan's path, a five-line summary and "Reply approve to start, or tell me what to change"; END THE TURN and do nothing until the human replies. Then run `sl orchestrator approve --review <path>` and write the machine plan from it with `superlite:writing-plans`: task-graph format for the orchestrator, never shown for approval, adding or changing nothing the human approved. With an AI orchestrator skip the approval. Run `sl graphify_gate`; on `needs_install: true` add the Graphify install opt-in (`uv tool install graphifyy`) to that same question. Never install without a yes.
 4. On approval, invoke `superlite:subagent-driven-development` once, in this session (the one coordinator). It runs `lint --stable`, dispatches the stable tasks at once and patches only the FIX tasks.
 
-Until approval only read-only exploration: no scaffolding, no dependency installs, no product code. Approval covers the doc as presented; if the user changes the design, revise and re-present once.
+Until approval only read-only exploration: no scaffolding, no dependency installs, no product code. Approval covers the doc as presented; if the user changes it, revise and re-present once.
 
 ## AI orchestrator
 
-With an AI orchestrator there is no review plan and no approval; questions follow step 2 (major and uncertain only, while planning). Unattended (the user says they are away, "decide yourself", the prompt pre-approves design and plan, or a headless run): skip the questions too. Choose the sensible default for each open question and open coverage row, the plan `detail` included (`full` for algorithmic or risky cores, otherwise `tests`), and record it in the doc (bounded work: in chat) as a line:
+With an AI orchestrator there is no review plan and no approval; questions follow step 2 (major and uncertain only, while planning). Unattended (the user says they are away, "decide yourself", the prompt pre-approves design and plan, or a headless run): skip the questions too. Pick the sensible default for each open question and open coverage row, the plan `detail` included (`full` for algorithmic or risky cores, otherwise `tests`), and record it in the doc (bounded work: in chat) as a line:
 
 `Ruling: <decision> (because <reason>)`
 
-Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then go straight to implementation (bounded: `sl worktree ensure <topic>` first, work in the folder it prints) or to `superlite:subagent-driven-development` (architectural: the doc and everything after go in that worktree, step 4). The closing message lists all rulings. Destructive, outward-facing and security-sensitive actions are deferred, not waited on: take the safe path, record it, keep going.
+Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then go straight to building (bounded: `sl worktree ensure <topic>` first, work in the folder it prints) or to `superlite:subagent-driven-development` (architectural: the doc and everything after go in that worktree, step 4). The closing message lists all rulings. Destructive, outward-facing and security-sensitive actions are deferred, not waited on: take the safe path, record it, keep going.
 
 ## Red flags
 

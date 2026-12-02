@@ -27,6 +27,11 @@ Seen: once, 2026-11-11, superlite 1.5.109, in a lead's pre-plan screenshot step 
 - **Simulators.** `xcrun simctl clone` refuses a watch simulator. Create a per-worktree watch simulator with `xcrun simctl create <name> <watch device type> <watchOS runtime>` instead.
 - **Xcode MCP.** The Xcode MCP server disconnected mid-session. Untried: reconnect the server, then start a new DeviceInteraction session.
 
+## iPad: rotation and rocketsim waits
+
+- **Rotation.** On Xcode 27.2, `xcrun devicectl device orientation set --device <udid> landscapeLeft` rotates a booted headless iPad simulator (seen: the next screenshot is 2420x1668, landscape). An earlier run recorded that the simulator cannot be rotated from the command line; this command does it.
+- **Waits.** `rocketsim wait time --ms N` takes no `--udid` and fails at once with it; call it without one.
+
 ## SwiftUI previews: no command-line renderer
 
 Seen: superlite 1.5.123, in fleet package reviews ([#600](https://github.com/maxboettinger/superlite/issues/600)).

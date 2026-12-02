@@ -212,7 +212,10 @@ TRIAGE_RUN = ("a lead has no deploy, production, migration-run or other remote-h
               "issue's text asks for in its batch's main_steps, one {\"issues\": [<n>], \"runs\": \"main\", \"command\": \"<exact command, "
               "at most 300 characters>\", \"why\": \"<what it is for, at most 200 characters>\"} per step (at most 8; \"runs\": \"user\" only "
               "for a step only the user can do, such as an interactive sign-in), and give a decision option whose choice needs such a step "
-              "\"runs\" and \"command\" keys and name the step in its description; offer no other option a lead cannot carry out; ")  # O(1)
+              "\"runs\" and \"command\" keys and name the step in its description; offer no other option a lead cannot carry out; "
+              "a measurement or verification command that belongs to a batch's own build goal (a perf gate, a baseline record, "
+              "a benchmark or test run) is the lead's work: it stays in the issue for the lead brief, never in main_steps; main_steps "
+              "hold only steps a lead cannot run or that must happen before the lead starts; ")  # O(1)
 STEPS_RULE = ("Steps a lead cannot run (installing a tool, changing global git or system config, writing to an outside service: the "
               "auto-mode classifier denies them) are main's or Max's: never run one; at the start, before the build, write one `Left undone: "
               "main runs this: <command>` line (`Max runs this:` for Max's) into .superlite/notes.md per such step your issues or decisions "
