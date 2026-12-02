@@ -1377,7 +1377,8 @@ def cmd_tell(a) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="backlog_run")  # O(1)
+    ap = argparse.ArgumentParser(prog="backlog_run", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     s = sub.add_parser("start")  # O(1)
     s.add_argument("batch", nargs="*")  # O(1)
@@ -1405,6 +1406,9 @@ def main(argv=None) -> int:
     t = sub.add_parser("tell")  # O(1)
     t.add_argument("batch")  # O(1)
     t.add_argument("--text", required=True)  # O(1)
+    for sp in dict.fromkeys(sub.choices.values()):  # O(1)
+        if "--plan" not in sp._option_string_actions:  # O(1)
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     return {"start": cmd_start, "wait": cmd_wait, "run": cmd_run, "answer": cmd_answer, "tell": cmd_tell}[a.cmd](a)  # O(1)
 
