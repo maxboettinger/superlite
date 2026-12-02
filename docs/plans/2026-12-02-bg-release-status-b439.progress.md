@@ -1,0 +1,14 @@
+- start 97c373b12dd78fa4e191ea7f714ed2dd31104faa
+- unblocked: dispatched T1 T2 at 22:03:31; waiting on fixes: none
+- commit T1 bb2085af07 fleet status and report release
+- commit T2 b9468ee883 backlog status hint release
+- tests fast passed=70 failed=0 skipped=0 seconds=2.6
+- tests full passed=17958 failed=2 skipped=12 seconds=439.5
+- tests fast passed=10 failed=2 skipped=0 seconds=1.2
+- tests fast passed=20 failed=0 skipped=0 seconds=1.1
+- Ruling: T1 also commits tests/scripts/test_docs_fleet_stop_wait_1170.py - final-review fix outside every Owns
+- commit T1 34a53edc24 fleet status and report release
+- tests full passed=17960 failed=0 skipped=12 seconds=410.7
+- Ruling: pane state for the BG_MS release comes from one herdr agent listing per fleet status or fleet report call, read only for a bg stop with a transcript at least BG_MS old - fleet wait reads the same listing once per poll - cost if wrong: one extra herdr call per command
+- Ruling: _lead_hint keeps its signed-out and fresh-question handling - both hints already say run sl backlog wait - cost if wrong: a cosmetic hint difference
+- Ruling: IDLE-BG docs sentences become one Follow-up - docs/fleet.md is B431's, a skills/ doc edit adds the headless layer - cost if wrong: docs lag the code until the follow-up ships
