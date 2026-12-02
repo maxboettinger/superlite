@@ -61,6 +61,7 @@ error prints `run_tests: unit layer not stamped: <err>` and never changes the ex
 A Swift `--fast` run whose template holds `{only_testing}` maps each test file to `-only-testing:<Target>/<Suite>` (target from the project's target membership: Sources phase files, synchronized folders, Package.swift paths; then folder names); a path outside every test target is named and skipped, never widened to the unfiltered `test` command (#1119, was #398).
 Every test subprocess (pytest, a test-cmd.json command and its setup) gets the environment without `SUPERLITE_FLEET_*` variables (a fleet pane's worker, role and parent dir); a test-cmd.json `env` entry still applies on top.
 `--env K=V` also reaches a `maxapp remote` test command (test, test_file, the --base-skips rerun): `K=V <command>` goes in front of its one quoted remote command word (`export K=V; <command>` before a compound command or one that expands `$K`); one with no command word (the `.maxapp` `ci` key) or several words exits 2 naming that form. A full run with `--env` takes no maxapp test stamp, and `--base-skips` passes `--env` to its base run (#1405).
+A full run with `--env` is no suite verdict (#1413): its summary has mode `env` and an `env` key (the keys), it takes no unit stamp, writes no `test-summary-full.json` and no `verified` incident, closes no failure as `the full suite passed`, and its result line ends `; --env K: not the suite verdict`; `--base-skips --env` prefers the env run. `-- ARGS` reach a `maxapp remote` command inside its one quoted word (before an inner pipe, as for a local command); a command with no command word or several words exits 2 naming the form maxapp remote [options] '<command>'.
 A test-cmd.json `{only_testing}` placeholder in a project with no Swift files is refused before the run (exit 2, `test-cmd.json uses {only_testing}, the Xcode (Swift) placeholder, ...`, no incident; `--background` refuses in the parent).
 `--wait` ends with a stderr summary line (`tests (full): P passed, F failed`), looks once more at its deadline, and on a timeout names the live pid and the rerun command; a runner's output goes to temp files, so a child left running cannot hold the run.
 `--limit S` (default 3600; 0 = none) kills a test command's whole process tree after S seconds: exit 2, a red summary `wall-clock limit: test run killed after S s` and a `no-result` incident.
@@ -150,6 +151,8 @@ OUTPUT = ""  # the full-output log of this run; write_summary records it, main c
 TESTED: dict[str, Any] | None = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
 ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
+ENV_MODE = "env"  # the summary mode of a full run given --env: no suite verdict (#1413) | O(1)
+ENV_RUN: list = []  # the caller's --env keys of this run; main sets it | O(1)
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
 
@@ -508,6 +511,17 @@ def to_root(a, argv, cwd, root):  # O(len argv + p) rewrite --fast paths against
     print(f"run_tests: running from {root}", file=sys.stderr)  # O(1)
 
 
+def env_keys(a):  # the keys of the caller's --env list (K=V, key before the first =), order kept, each once; a record run's own entries never count | O(e)
+    if getattr(a, "record", False):  # O(1)
+        return []  # O(1)
+    keys: list[str] = []  # O(1)
+    for item in getattr(a, "env", None) or []:  # O(e)
+        key = item.partition("=")[0]  # O(len)
+        if key not in keys:  # O(e)
+            keys.append(key)  # O(1)
+    return keys  # O(1)
+
+
 def pointer_path(summary):  # O(1)
     p = Path(summary)  # O(1)
     return p.with_name(p.stem + ".latest")  # O(1)
@@ -630,11 +644,12 @@ def cold_tree(a) -> tuple:  # (factor, kind) for the predicted length: factor ab
         return 1.0, None  # O(1)
 
 
-def write_run_meta(mine, started: float, mode: str, limit: float, root, cold: float = 1.0, kind: str = "mutation") -> tuple:  # <summary>.meta beside the summary: what --wait needs to size its wait; returns (predicted, source) | O(L)
+def write_run_meta(mine, started: float, mode: str, limit: float, root, cold: float = 1.0, kind: str = "mutation", env: list | None = None) -> tuple:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
     predicted, source = predicted_length(root, mode)  # O(L)
     if predicted is not None and cold > 1:  # the first build in a fresh mutation, task or worker tree (#1205, #1215) | O(1)
         predicted, source = predicted * cold, f"{source} x {cold:g}, first build in a fresh {kind} tree"  # O(1)
-    atomic_write(Path(mine).with_suffix(".meta"), json.dumps({"started": started, "mode": mode, "limit": limit, "predicted": predicted, "predicted_from": source}) + "\n")  # O(1)
+    meta = {"started": started, "mode": mode, "limit": limit, "predicted": predicted, "predicted_from": source, **({"env": env} if env else {})}  # O(e)
+    atomic_write(Path(mine).with_suffix(".meta"), json.dumps(meta) + "\n")  # O(1)
     return predicted, source  # O(1)
 
 
@@ -713,7 +728,7 @@ def start_background(a, argv):  # O(len argv) + one detached spawn
              "--summary", str(mine), "--publish", str(Path(a.summary).resolve()), "--run-id", run_id,  # O(1) last flag wins
              *(["--", *a.passthrough] if a.passthrough else [])]  # the pass-through stays last, after the child's own flags | O(t)
     ptr = {"id": run_id, "summary": str(mine), "started": time.time(),  # O(1)
-           "mode": "fast" if narrowed(a) else "full"}  # O(1)
+           "mode": "fast" if narrowed(a) else ENV_MODE if env_keys(a) else "full"}  # O(1)
     atomic_write(pointer_path(a.summary), json.dumps(ptr) + "\n")  # O(1)
     if a.task:  # a wait on an earlier run of this task finds its newest run (#507) | O(1)
         atomic_write(task_pointer_path(a.summary, a.task), json.dumps({**ptr, "task": a.task}) + "\n")  # O(1)
@@ -724,7 +739,8 @@ def start_background(a, argv):  # O(len argv) + one detached spawn
     except OSError:  # O(1)
         pass  # O(1)
     try:  # the meta lets --wait size its default wait | O(L)
-        predicted, source = write_run_meta(mine, ptr["started"], ptr["mode"], a.limit, Path("."), cold, kind)  # O(L)
+        env_run = ptr["mode"] == ENV_MODE  # O(1) it is forecast as the full run it is
+        predicted, source = write_run_meta(mine, ptr["started"], "full" if env_run else ptr["mode"], a.limit, Path("."), cold, kind, env_keys(a) if env_run else None)  # O(L)
         if cold > 1 and predicted is not None:  # O(1)
             print(f"run_tests: first run in a fresh {kind} tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
     except OSError:  # O(1)
@@ -814,6 +830,7 @@ def summary_line(data):  # the last line of --wait: counts, mode and error | O(1
     if data.get("paths_dropped"):  # the command took no paths and ran whole (#708) | O(1)
         head = f"tests (whole command, {data['paths_dropped']})"  # O(1)
     out = f"{head}: {data.get('passed', 0)} passed, {data.get('failed', 0)} failed"  # O(1)
+    env = [str(k) for k in data.get("env") or []]  # O(e)
     if data.get("not_started"):  # a run killed while queued at a build gate (#1372) | O(1)
         out = f"{head}: not started"  # O(1)
     if data.get("skipped", 0) > 0:  # O(1)
@@ -822,6 +839,8 @@ def summary_line(data):  # the last line of --wait: counts, mode and error | O(1
     if data.get("failed", 0) > 0 and fails and not data.get("error"):  # failing names help only when the run itself worked | O(1)
         names = [failing_text(f) for f in fails[:3]]  # O(1)
         out += f"; failing: {', '.join(names)}" + (f" (+{len(fails) - 3} more)" if len(fails) > 3 else "")  # O(1)
+    if data.get("mode") == ENV_MODE and env:  # an --env full run is no suite verdict (#1413) | O(1)
+        out += f"; --env {', '.join(env)}: not the suite verdict"  # O(e)
     if data.get("error"):  # O(1)
         out += f"; error: {str(data['error'])[:150]}"  # O(1)
     tail = tested_tail(data)  # O(1)
@@ -952,7 +971,10 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
         if dead is not None and not mine.exists():  # one more look: the child may have written it just before exiting | O(1)
             reason = f"background run ended without a summary (pid {dead}); log {mine.with_suffix('.log')}"  # O(1)
             print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
+            global ENV_RUN  # O(1)
+            ENV_RUN = (run_meta(mine) or {}).get("env") or []  # the dead run's --env keys: it was no suite run either (#1413) | O(1)
             write_summary(mine, "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)  # O(1)
+            ENV_RUN = []  # O(1)
             data = json.loads(mine.read_text(encoding="utf-8"))  # O(1)
             ptr = read_pointer(a.summary)  # O(1) the published summary the packet reads must carry the error too
             if ptr and Path(ptr["summary"]).resolve() == Path(mine).resolve():  # O(1)
@@ -1138,12 +1160,15 @@ def existing_verified(log):  # O(B)
 def write_summary(path, mode, counts, failures, seconds, error=None, files=None, started=None, queued=None):  # O(k + sk) + file write; `queued`: the build gate wait line of a run that never started (#1372)
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""  # O(1)
     mode = "record" if RECORDING else mode  # a reference re-record is no test verdict | O(1)
+    mode = ENV_MODE if mode == "full" and ENV_RUN else mode  # an --env full run is no suite verdict (#1413) | O(1)
     data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if error and not queued else 0),  # O(1)
             "skipped": counts["skipped"], "seconds": round(seconds, 1), "mode": mode,  # O(1)
             "failures": [f"{f}::{ctx}"[:200] for f, _line, ctx in failures]  # O(k)
             + ([error[:200]] if error and not queued else []),  # O(k) list concat
             "skipped_tests": counts["skipped_tests"],  # O(1)
             "files": {k: list(v) for k, v in (files or {}).items()}}  # O(F)
+    if mode == ENV_MODE:  # the keys the caller set (#1413) | O(e)
+        data["env"] = list(ENV_RUN)  # O(e)
     if error:  # a crashed run says so, so the packet never reads it as a test run (#81) | O(1)
         data["error"] = error[:400]  # the placeholder refusal is longer than 200 chars | O(1)
     if queued:  # the command was still queued at a build gate: no test ran (#1372) | O(1)
@@ -1848,7 +1873,7 @@ def usage_error(a, label, reason):  # O(summary size) a usage error: stderr, zer
 
 
 def unit_snapshot(a, label):  # the unit layer's digests before a full run, None when it cannot be stamped | O(n * size) n = repo files
-    if label != "full" or a.task:  # O(1)
+    if label != "full" or a.task or env_keys(a):  # an --env run is no suite verdict (#1413) | O(1)
         return None  # O(1)
     try:  # O(1)
         cwd = Path.cwd().resolve()  # O(1)
@@ -2000,8 +2025,9 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN  # O(1)
     RECORDING = False  # O(1)
+    ENV_RUN = env_keys(a)  # the caller's --env keys: a full run with any is no suite verdict (#1413) | O(e)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
     ARTIFACTS = None  # O(1)
@@ -2228,9 +2254,15 @@ def session_files(root, tree, paths):  # the extra files a narrowed base run col
     return out  # O(1)
 
 
+def full_for_base(runs, env):  # the run --base-skips reads: the first `env` run when --env is given, else the first `full` one, and no error | O(S)
+    want = ENV_MODE if env else "full"  # O(1)
+    return next((d for d in runs if d.get("mode") == want and not d.get("error")), None)  # O(S)
+
+
 def base_skips(a):  # --base-skips: the full run's skipped ids run at the base commit in a scratch tree -> test-summary-base.json | O(X) + the base run
     folder = Path(a.summary).parent  # O(1)
-    full = next((d for d in nt.sibling("pt_review").run_summaries(Path(a.summary)) if d.get("mode") == "full" and not d.get("error")), None)  # the full run the packet's test section shows | O(S log S + S*file)
+    runs = nt.sibling("pt_review").run_summaries(Path(a.summary))  # O(S log S + S*file)
+    full = (full_for_base(runs, True) if env_keys(a) else None) or full_for_base(runs, False)  # an --env rerun prefers the --env run, else the plain full one (#1405) | the full run the packet's test section shows | O(S log S + S*file)
     if full is None:  # O(1)
         print("run_tests: --base-skips needs a full run's summary; run sl run_tests --full first", file=sys.stderr)  # O(1)
         return 2  # O(1)
@@ -2313,9 +2345,7 @@ def remote_junit(command: str, cwd: Path) -> tuple[str, Path | None]:  # a maxap
     return fetched, Path(top) / name  # O(1)
 
 
-def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote command with env as a prefix of its one quoted remote word, and a refusal text ("" when none) (#1405) | O(len^2)
-    if not env or not is_remote_command(command):  # O(len)
-        return command, ""  # O(1)
+def _remote_word(command: str) -> tuple[list[str], int, list[str]]:  # a maxapp remote command's words, the index where its command words start, and those words | O(w)
     words = shlex.split(command)  # O(len)
     j = _remote_at(words) + 2  # O(w)
     while j < len(words):  # O(w)
@@ -2327,7 +2357,77 @@ def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote c
             break  # O(1)
     if j < len(words) and words[j] == "--":  # O(1)
         j += 1  # O(1)
-    rest = words[j:]  # O(w)
+    return words, j, words[j:]  # O(w)
+
+
+def _word_offset(command: str, words: list[str], j: int, word: str) -> int | None:  # where the command word starts in the command text, None when it is not found | O(len^2)
+    for p in range(len(command) - 1, 0, -1):  # the start of the command word, scanned from the end | O(len^2)
+        if command[p - 1].isspace() is False or command[p].isspace():  # O(1)
+            continue  # O(1)
+        try:  # O(len)
+            if shlex.split(command[p:]) != [word] or shlex.split(command[:p]) != words[:j]:  # O(len)
+                continue  # O(1)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        return p  # O(1)
+    return None  # O(1)
+
+
+def remote_args(command: str, args: list[str]) -> tuple[str, str]:  # -- ARGS inside a maxapp remote command's one quoted word (as with_args places them in a local command), and a refusal text ("" when none) (#1413) | O(len^2)
+    if not args or not is_remote_command(command):  # O(len)
+        return with_args(command, args), ""  # O(len)
+    words, j, rest = _remote_word(command)  # O(len)
+    text = shlex.join(args)  # O(len)
+
+    def refuse(why):  # O(len)
+        return command, f"-- {text} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests puts them inside it (#1413)"  # O(len)
+
+    if not rest:  # O(1)
+        return refuse("it has no command word, so maxapp runs the .maxapp ci command")  # O(len)
+    if len(rest) > 1:  # O(1)
+        return refuse(f"its command is {len(rest)} words, not one quoted word")  # O(len)
+    word = rest[0]  # O(1)
+    new_word = with_args(word, args)  # O(len)
+    p = _word_offset(command, words, j, word)  # O(len^2)
+    if p is None:  # O(1)
+        return refuse("its command word cannot be rewritten in place")  # O(len)
+    raw = command[p:].rstrip()  # the word as written | O(len)
+    tail = command[p + len(raw):]  # O(1)
+    want = words[:j] + [new_word]  # O(w)
+
+    def ok(new):  # O(len)
+        try:  # O(len)
+            return shlex.split(new) == want  # O(len)
+        except ValueError:  # O(1)
+            return False  # O(1)
+
+    if raw == f"'{word}'" or not ("$" in raw or "`" in raw):  # nothing for the local shell to expand: quote the whole new word | O(len)
+        new = command[:p] + shlex.quote(new_word) + tail  # O(len)
+        return (new, "") if ok(new) else refuse("its command word cannot be rewritten in place")  # O(len)
+    quote = raw[0] if len(raw) > 1 and raw[0] in "'\"" and raw[-1] == raw[0] else ""  # O(1)
+    i = 0  # O(len) where with_args inserted: after the common prefix of the old and new word
+    while i < len(word) and word[i] == new_word[i]:  # O(len)
+        i += 1  # O(1)
+    k = len(new_word) - len(word)  # O(1)
+    ins = new_word[i:i + k] if new_word[i + k:] == word[i:] else None  # O(len)
+    if ins is not None and new_word == word + ins:  # at the end: the written word stays, the args follow as an adjacent quoted piece | O(len)
+        new = command[:p] + raw + shlex.quote(ins) + tail  # O(len)
+        if ok(new):  # O(len)
+            return new, ""  # O(1)
+    if ins is None or not quote or quote == '"' and ("$" in ins or "`" in ins):  # mid-word: only inside one quoted word, and a double-quoted one would expand them here | O(1)
+        return refuse("its command word cannot be rewritten in place")  # O(len)
+    esc = ins.replace("'", "'\\''") if quote == "'" else ins.replace("\\", "\\\\").replace('"', '\\"')  # O(len)
+    for at in range(len(raw) - 1, 0, -1):  # the insertion point inside the quotes, from the end | O(len^2)
+        new = command[:p] + raw[:at] + esc + raw[at:] + tail  # O(len)
+        if ok(new):  # O(len)
+            return new, ""  # O(1)
+    return refuse("its command word cannot be rewritten in place")  # O(len)
+
+
+def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote command with env as a prefix of its one quoted remote word, and a refusal text ("" when none) (#1405) | O(len^2)
+    if not env or not is_remote_command(command):  # O(len)
+        return command, ""  # O(1)
+    words, j, rest = _remote_word(command)  # O(len)
     names = ", ".join(env)  # O(env)
     assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())  # O(env)
 
@@ -2346,14 +2446,8 @@ def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote c
     compound = compound or re.search(r"\$(?:\{[#!]?)?(?:" + "|".join(env) + r")(?![A-Za-z0-9_])", word) is not None  # a prefix is set after the word's own $K expands | O(len*env)
     prefix =f"export {assigns}; " if compound else f"{assigns} "  # O(env)
     q = shlex.quote(prefix)  # O(len)
-    for p in range(len(command) - 1, 0, -1):  # the start of the command word, scanned from the end | O(len^2)
-        if command[p - 1].isspace() is False or command[p].isspace():  # O(1)
-            continue  # O(1)
-        try:  # O(len)
-            if shlex.split(command[p:]) != [word] or shlex.split(command[:p]) != words[:j]:  # O(len)
-                continue  # O(1)
-        except ValueError:  # O(1)
-            continue  # O(1)
+    p = _word_offset(command, words, j, word)  # O(len^2)
+    if p is not None:  # O(1)
         new = command[:p] + q[:-1] + command[p + 1:] if command[p] == "'" else command[:p] + q + command[p:]  # O(len)
         try:  # O(len)
             ok = shlex.split(new) == words[:j] + [prefix + word]  # O(len)
@@ -2361,7 +2455,6 @@ def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote c
             ok = False  # O(1)
         if ok:  # O(1)
             return new, ""  # O(1)
-        break  # O(1)
     return refuse("its command word cannot be rewritten in place")  # O(len)
 
 
@@ -2638,7 +2731,13 @@ def maxapp_folder(command, base):  # O(len command + file) .maxapp's package fol
 def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command (any language) | O(X + o) + the run
     """Run the resolved non-Python command: JUnit when the runner wrote one, else exit code plus output parsing."""
     if getattr(a, "passthrough", None):  # O(1)
-        spec = {**spec, "command": with_args(spec["command"], a.passthrough)}  # O(len)
+        wrapped, why = remote_args(spec["command"], a.passthrough)  # -- ARGS go inside a maxapp remote command's one word (#1413) | O(len^2)
+        if why:  # O(1)
+            return usage_error(a, label, why)  # O(summary size)
+        if wrapped != spec["command"] and is_remote_command(wrapped):  # O(len)
+            print("run_tests: -- ARGS go inside the maxapp remote command (#1413)", file=sys.stderr)  # O(1)
+        spec = dict(spec)  # O(len)
+        spec["command"] = wrapped  # O(1)
     with tempfile.TemporaryDirectory() as tmp:  # O(1)
         xml_path = Path(tmp) / "junit.xml"  # O(1)
         root = Path.cwd().resolve()  # main chdir'd to the project root | O(1)
@@ -3217,6 +3316,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
         paths = [rel_under_root(p) for p in paths]  # O(p)
     label = "fast" if paths or a.marker or passthrough_selects(a) else "full"  # O(n)
+    if label == "full" and ENV_RUN:  # O(1)
+        print(f"run_tests: --env {', '.join(ENV_RUN)}: not the suite verdict (no unit stamp, no test-summary-full.json) (#1413)", file=sys.stderr)  # O(e)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
     if a.also and not a.task:  # O(1)
@@ -3725,18 +3826,18 @@ def finish_run(a, label, counts, failures, files, seconds, returncode, covered=N
     write_summary(a.summary, label, counts, failures, seconds, files=files, started=getattr(a, "started", None))  # O(k + sk + F)
     publish_summary(a)  # O(summary size)
     items: list[tuple[Any, ...]] = [(f, line, ctx, "test-failure", "open") for f, line, ctx in failures]  # O(k)
-    if label == "full":  # O(1)
+    if label == "full" and not ENV_RUN:  # O(1)
         seen = existing_verified(a.log)  # O(B)
         for f, (ok, bad) in sorted(files.items()):  # O(F log F) sort; O(F) iterations
             ctx = f"run_tests full: {ok} tests pass"  # O(1)
             if ok and not bad and (f, ctx) not in seen:  # O(1) set lookup
                 items.append((f, 0, ctx, "verified", None))  # O(1)
     add_incidents(a.log, items, a.task)  # O(k + F) one append
-    resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full", started=getattr(a, "started", None), covered=covered)  # O(B + I + k) a green run closes stale failures (#180, #380)
+    resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered)  # O(B + I + k) a green run closes stale failures (#180, #380)
 
     summary = (f"{counts['passed']} {counts['failed']} {counts['skipped']} "  # O(1)
                f"{seconds:.1f}")  # O(1)
-    ct.append_ledger(a.ledger, f"- tests {'record' if RECORDING else label} passed={counts['passed']} "  # O(1)
+    ct.append_ledger(a.ledger, f"- tests {'record' if RECORDING else ENV_MODE if label == 'full' and ENV_RUN else label} passed={counts['passed']} "  # O(1)
                      f"failed={counts['failed']} skipped={counts['skipped']} "  # O(1)
                      f"seconds={seconds:.1f}")  # O(1)
     print(summary)  # O(1)
@@ -3744,7 +3845,7 @@ def finish_run(a, label, counts, failures, files, seconds, returncode, covered=N
     if not STAMP and not RECORDING:  # a run answered from a stamp ran nothing; a record run is no verdict | O(1)
         try:  # telemetry never changes the exit | O(1)
             import telemetry  # O(1)
-            telemetry.emit("tests", sd=Path(a.summary).parent, mode=label, passed=counts["passed"], failed=counts["failed"],  # O(s)
+            telemetry.emit("tests", sd=Path(a.summary).parent, mode=ENV_MODE if label == "full" and ENV_RUN else label, passed=counts["passed"], failed=counts["failed"],  # O(s)
                            skipped=counts["skipped"], seconds=round(seconds, 3), task=a.task)
         except BaseException:  # fail open | O(1)
             pass  # O(1)
