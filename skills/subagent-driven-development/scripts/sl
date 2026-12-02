@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Complexity notation:
-#   a = args forwarded to the tool, p = Python candidates tried (at most 5), D = script directories searched (2)
+#   a = args forwarded to the tool, p = Python candidates tried (at most 5), D = script directories searched (2), F = files in them
 # superlite tool launcher: bash on every platform (Git Bash on Windows), no .cmd wrappers.
 #   <skill-dir>/scripts/sl [-C DIR | --root DIR] <tool> [args...]
 # Leading -C DIR / --root DIR / --root=DIR (repeatable, like git -C) runs the tool in DIR; a bad DIR exits 2.
@@ -88,8 +88,21 @@ if [ -z "${script:-}" ]; then  # O(1)
   else  # O(1)
     for py in python3 python; do  # O(1) error path only; skipped silently without python
       if command -v "$py" >/dev/null 2>&1; then  # O(1)
-        guess="$("$py" -c 'import difflib,sys; m=difflib.get_close_matches(sys.argv[1], sys.argv[2].split(), 1); print(m[0] if m else "")' "$tool" "$names" 2>/dev/null)" || guess=""  # O(F) + spawn
-        [ -n "$guess" ] && echo "did you mean '$guess'?" >&2  # O(1)
+        # #1422: a word that a tool declares as a subcommand wins over the tool-name guess
+        hint="$("$py" -c 'import difflib,pathlib,re,sys
+word, names = sys.argv[1], sys.argv[2].split()  # O(F)
+w = "[\x22\x27]" + re.escape(word) + "[\x22\x27]"  # O(len word)
+hits = set()  # O(1)
+for d in sys.argv[3:]:  # O(D)
+    for f in pathlib.Path(d).glob("*.py"):  # O(F)
+        if f.stem.startswith("_") or f.stem in ("fleet_io", "backlog_run"): continue  # O(1) routed helpers
+        s = f.read_text(encoding="utf-8", errors="replace")  # O(size)
+        if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(f.stem)  # O(size)
+cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]  # O(F log F)
+m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]  # O(F)
+if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) + "?")  # O(F)
+' "$tool" "$names" "$here" "$here/../probes" 2>/dev/null)" || hint=""  # O(total source size) + spawn
+        [ -n "$hint" ] && echo "$hint" >&2  # O(1)
         break  # O(1)
       fi  # O(1)
     done  # O(1)
