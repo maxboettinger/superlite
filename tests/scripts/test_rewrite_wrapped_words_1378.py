@@ -68,3 +68,11 @@ def test_the_issue_call_passes_with_a_known_inner_runner(proj):
     for cmd in ("maxapp remote --timeout 30 bun install >/dev/null 2>&1", "maxapp remote 'bun install' >/dev/null 2>&1 && maxapp remote 'bun run typecheck'"):
         r = run(proj, cmd)
         assert r.returncode == 0 and r.stderr == "", (r.returncode, r.stderr)
+
+
+def test_option_value_before_the_quote_is_not_a_word(proj):
+    configure(proj, "maxapp remote --host mxn 'bun run verify'")
+    for cmd in ("maxapp remote --host mxn 'bun run verify' >/dev/null", "maxapp remote 'bun run verify' >/dev/null", "maxapp remote --host mxn 'bun run verify' > /dev/null 2>&1"):
+        denied(run(proj, cmd))
+    r = run(proj, "maxapp remote --host mxn 'bun install' >/dev/null")
+    assert r.returncode == 0 and r.stderr == "", r.stderr

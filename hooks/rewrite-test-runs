@@ -346,9 +346,12 @@ test_cmd_file() {
 # last piece (split on `&&` and `;`) that holds a word; after flags, digits, NAME=value and a shell with a flag, its first word
 # (alone when it holds `/`) and the plain words after it, up to a flag, `|`, a redirect or a word with { $ * ? [ or a backslash.
 tok_words() {
-  local t pc piece="" w kept="" started=0 skip=0
+  local t pc piece="" w kept="" started=0 pre
   local -a parts words
-  t="${1//\\\"/}"; t="${t//\"/}"; t="${t//\'/}"; t="${t//&&/;}"
+  t="$1"
+  # a quote in the rest starts the wrapped command: what stands before it is the wrapper's own option and value (`--host mxn`)
+  case "$t" in *[\'\"]*) pre="${t%%[\'\"]*}"; pre="${pre%\\}"; t="${t#"$pre"}" ;; esac
+  t="${t//\\\"/}"; t="${t//\"/}"; t="${t//\'/}"; t="${t//&&/;}"
   IFS=';' read -r -a parts <<< "$t"
   for pc in "${parts[@]}"; do
     case "$pc" in *[![:space:]]*) piece="$pc" ;; esac
@@ -356,11 +359,10 @@ tok_words() {
   read -r -a words <<< "$piece"
   for w in "${words[@]}"; do
     if [ "$started" = 0 ]; then
-      case "$w" in -*) skip=0; continue ;; esac
-      if [ "$skip" = 1 ]; then skip=0; fi
+      case "$w" in -*) continue ;; esac
       [[ $w =~ ^[0-9]+$ ]] && continue
       [[ $w =~ ^[A-Za-z_][A-Za-z_0-9]*= ]] && continue
-      case "$w" in bash|sh|zsh) skip=1; continue ;; esac
+      case "$w" in bash|sh|zsh) continue ;; esac
       started=1; kept="$w"
       case "$w" in */*) break ;; esac
       continue
@@ -490,6 +492,7 @@ proj_hit() {
     if [ "${pk[$i]}" = 1 ]; then [[ " $rem " =~ $re_inner ]] && return 0
     else
       # the words need a boundary behind them: `verify:docs` is not `verify`
+      rem="${rem//\\\"/}"; rem="${rem//\"/}"; rem="${rem//\'/}"   # quotes, or JSON's \" (the configured words are unquoted too)
       rem=" $rem "
       while [[ $rem == *"${pi[$i]}"* ]]; do
         rem="${rem#*"${pi[$i]}"}"
