@@ -1195,7 +1195,32 @@ BY_LINE = ('answers file: {"answers": {"<question>": "<option label>"}, "by": "u
            '"user" (the user answered), "main" (main ruled) or {"<question>": "user" | "main"}')  # O(1)
 
 
-def refresh_open(root: Path) -> dict:
+def _in_progress_recheck(data: dict, held: set, root: Path, failed: list | None) -> dict:
+    """{number: new reason, or None to drop} for in-progress left-out entries, from one `hits` read; a failed read (worktrees, branches or Jira status) keeps them and adds its reason to `failed`."""
+    import backlog_in_progress as bip  # O(1)
+    import backlog_intake  # O(1)
+    import backlog_state as bs  # O(1)
+    ents = [o for o in data.get("outside", []) if bs._left_out(o) and o["reason"].startswith("not planned (in progress") and o.get("number") not in held]  # O(outside)
+    if not ents or os.environ.get(bip.LIVE_ENV) == "0":  # O(1)
+        return {}  # O(1)
+    found, lines = bip.hits([{"number": o["number"]} for o in ents], any(isinstance(o["number"], str) for o in ents), root)  # O(network)
+    blind = bool(lines)  # O(1)
+    for ln in lines:  # O(lines)
+        text = ln[len("in progress: "):] if ln.startswith("in progress: ") else ln  # O(1)
+        text = text.removesuffix("; worktrees and branches still checked")  # O(1)
+        if failed is not None and text not in failed:  # O(failed)
+            failed.append(text)  # O(1)
+    if blind:  # O(1)
+        return {}  # O(1)
+    out: dict = {}  # O(1)
+    for o in ents:  # O(ents * hits)
+        left = backlog_intake.not_own(found.get(o["number"], []), data["batches"])  # O(hits * b)
+        out[o["number"]] = f"not planned (in progress: {backlog_intake._clean(bip.label(left))})" if left else None  # O(1)
+    return out  # O(ents)
+
+
+def refresh_open(root: Path, failed: list | None = None) -> dict:
+    """Re-reads OPEN markers and left-out entries from the trackers and the in-progress entries from git; each failed read adds one text to `failed`."""
     import backlog_state as bs  # O(1)
     p = bs.path(root)  # O(1)
     data = bs.load(p)  # O(size)
@@ -1206,8 +1231,9 @@ def refresh_open(root: Path) -> dict:
         return {}  # O(1)
     import backlog_tracker  # O(1)
     union = list(dict.fromkeys([i for old in marked.values() for i in old] + left))  # O(issues)
-    still = set(backlog_tracker.open_now(data.get("repo") or "", union, root))  # O(network)
+    still = set(backlog_tracker.open_now(data.get("repo") or "", union, root, failed))  # O(network)
     gone = set(left) - still  # O(left)
+    prog = _in_progress_recheck(data, held, root, failed)  # O(network)
     fresh = {bid: [i for i in old if i in still] for bid, old in marked.items()}  # O(b * issues)
     changed = {}  # O(1)
 
@@ -1218,6 +1244,12 @@ def refresh_open(root: Path) -> dict:
                 changed[b["id"]] = fresh[b["id"]]  # O(1)
         if gone:  # O(1)
             d["outside"] = [o for o in d.get("outside", []) if not (bs._left_out(o) and o.get("number") in gone)]  # O(outside)
+        for o in list(d.get("outside", [])):  # O(outside)
+            if bs._left_out(o) and o["reason"].startswith("not planned (in progress") and o.get("number") in prog:  # O(1)
+                if prog[o["number"]] is None:  # O(1)
+                    d["outside"].remove(o)  # O(outside)
+                else:  # O(1)
+                    o["reason"] = prog[o["number"]]  # O(1)
     bs.update(p, apply)  # O(size)
     return changed  # O(1)
 
@@ -1284,10 +1316,13 @@ def owed_lines(d, bs) -> list:
 
 def cmd_status(a) -> int:
     import backlog_state as bs  # O(1)
-    refresh_open(_root())  # O(b * network)
+    failed: list = []  # O(1)
+    refresh_open(_root(), failed)  # O(b * network)
     d = bs.load(bs.path(_root()))  # O(size)
     lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
     lines += owed_lines(d, bs)  # O(b)
+    if failed:  # O(1)
+        lines.append("re-check failed: " + "; ".join(failed) + "; their markers stay as last read")  # O(failed)
     if any(b["state"] in ("planned", "running", "needs_decision") for b in d["batches"]) or disk_low(_root()):  # O(b) machine line while leads run or start, or the disk is low, before any next: line
         lines.append(machine_line(_root()))  # O(1)
     if all(b["state"] == "shipped" for b in d["batches"]):  # O(b) no batch yet, or every batch shipped (#369)

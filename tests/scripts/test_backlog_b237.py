@@ -38,7 +38,7 @@ def test_start_note_names_characters():
 
 def test_status_drops_closed_left_out(bk, capsys, monkeypatch):
     seed_outside(bk, LEFT)
-    monkeypatch.setattr(backlog_tracker, "open_now", lambda repo, issues, root: [6], raising=False)
+    monkeypatch.setattr(backlog_tracker, "open_now", lambda repo, issues, root, failed=None: [6], raising=False)
     rc, out = cli(capsys, "status")
     assert rc == 0 and "not planned (triage): #6" in out
     assert "not planned (cap)" not in out and "cap:" not in out
@@ -48,7 +48,7 @@ def test_status_drops_closed_left_out(bk, capsys, monkeypatch):
 def test_left_out_and_batches_one_call(bk, monkeypatch):
     seed_outside(bk, [LEFT[0]], [planned("B1", [1], [1])])
     calls = []
-    def f(repo, issues, root):
+    def f(repo, issues, root, failed=None):
         calls.append(list(issues))
         return list(issues)
     monkeypatch.setattr(backlog_tracker, "open_now", f, raising=False)
@@ -58,7 +58,7 @@ def test_left_out_and_batches_one_call(bk, monkeypatch):
 
 def test_unreadable_left_out_kept(bk, monkeypatch):
     seed_outside(bk, LEFT)
-    monkeypatch.setattr(backlog_tracker, "open_now", lambda repo, issues, root: list(issues), raising=False)
+    monkeypatch.setattr(backlog_tracker, "open_now", lambda repo, issues, root, failed=None: list(issues), raising=False)
     bl.refresh_open(bk.root)
     assert load(bk)["outside"] == LEFT
 
@@ -66,7 +66,7 @@ def test_unreadable_left_out_kept(bk, monkeypatch):
 def test_left_out_held_by_batch_not_asked(bk, monkeypatch):
     seed_outside(bk, [LEFT[0]], [planned("B1", [5], [5])])
     calls = []
-    def f(repo, issues, root):
+    def f(repo, issues, root, failed=None):
         calls.append(list(issues))
         return list(issues)
     monkeypatch.setattr(backlog_tracker, "open_now", f, raising=False)

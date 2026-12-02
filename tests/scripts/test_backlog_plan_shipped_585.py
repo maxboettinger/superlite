@@ -126,7 +126,7 @@ def test_status_reads_markers_in_one_call(bk, capsys, monkeypatch):
     bs.update(bs.path(bk.root), seed)
     calls = []
 
-    def fake(repo, issues, root):
+    def fake(repo, issues, root, failed=None):
         calls.append((repo, list(issues)))
         return [6]
     monkeypatch.setattr(backlog_tracker, "open_now", fake)
