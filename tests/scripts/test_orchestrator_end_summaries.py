@@ -30,7 +30,7 @@ def test_end_moves_run_summaries(tmp_path):
 
     assert line.startswith("orchestrator: run ended; 5 files moved to ")
     (dest,) = run_dirs(sd)
-    assert line.endswith(str(dest))
+    assert f"files moved to {dest}; run " in line
     for n in ("pool.json", "test-summary.json", "test-summary-a.json", "test-summary-a.log", "test-summary.latest"):
         assert (dest / n).is_file(), n
         assert not (sd / n).exists(), n

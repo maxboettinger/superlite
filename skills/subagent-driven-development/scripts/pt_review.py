@@ -3630,6 +3630,22 @@ def packet_inputs(a: argparse.Namespace) -> tuple[bool, Plan, str]:  # O(W + L*m
     return inline, parse_plan(spec if inline and spec else a.plan), prev  # O(W + L*m + H^2)
 
 
+def stale_previous(previous: str, sl: Path) -> str:  # O(1)
+    """The warning when the findings ledger changed after the `--previous` rounds file was written, else "" (#1443)."""
+    if not previous:  # O(1)
+        return ""  # O(1)
+    import finding_check  # lazy | O(1)
+    ledger = sl / finding_check.LEDGER  # O(1)
+    try:  # O(1)
+        newer = ledger.stat().st_mtime > Path(previous).stat().st_mtime  # O(1)
+    except OSError:  # no ledger: nothing to compare | O(1)
+        return ""  # O(1)
+    if not newer:  # O(1)
+        return ""  # O(1)
+    return (f"warning: --previous {previous} is older than the findings ledger {ledger} (a findings route or dismiss ran after it was written): "  # O(1)
+            f"write it again with sl findings rounds --plan PLAN --out {previous}, then rebuild the packet (#1443)")  # O(1)
+
+
 def cut_files(text: str) -> set[str]:  # O(len(text)) total
     """Files a rendered excerpt section leaves out (`Left out: ...` line) or truncates (`(truncated: ...; read <file> in full)`)."""
     out: set[str] = set()  # O(1)
@@ -3733,6 +3749,9 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     inline, plan, previous = packet_inputs(a)  # O(W + L*m + H^2)
     root = Path(a.root).resolve()  # O(1)
     sl = root / ".superlite"  # O(1)
+    warning = stale_previous(getattr(a, "previous", None) or "", sl)  # O(1)
+    if warning:  # O(1)
+        print(warning, file=sys.stderr)  # O(1)
     try:  # O(1)
         import render_edit  # lazy | O(1)
         left = render_edit.applied(sl)  # O(a log a)

@@ -274,7 +274,8 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):  # O(1)
             if src.is_file():  # O(1)
                 shutil.copy2(src, dest / name)  # O(size)
-    info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": _branch(checkout), "worktree": str(checkout),
+    branch = _branch(checkout)  # O(1) git
+    info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(),
             "mode": tel.get("mode"), "orchestrator": tel.get("orchestrator"), "fleet": tel.get("fleet")}  # O(1)
     run_archive.write_manifest(dest, info)  # O(1)
@@ -289,7 +290,9 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
             telemetry.emit("run_end", sd=sd, cwd=str(checkout), **tel)  # O(s)
     except BaseException:  # fail open  # noqa: BLE001 | O(1)
         pass  # O(1)
-    return f"orchestrator: run ended; {moved} files moved to {dest}{tail}{more}"  # O(1)
+    parts = ([f"branch {branch}"] if branch else []) + ([f"plan {plan_path.resolve()}"] if plan_path else [])  # O(1)
+    who = f"; run {Path(sd).resolve()}" + (f" ({', '.join(parts)})" if parts else "")  # O(1)
+    return f"orchestrator: run ended; {moved} files moved to {dest}{who}{tail}{more}"  # O(1)
 
 
 foreign_worktree = state.foreign_worktree  # the #199 check and state.resolve share one test (#224) | O(1)

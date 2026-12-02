@@ -673,14 +673,23 @@ def _state(r: dict, root: Path | None) -> str:  # a row's state; a routed findin
     return {"quote not in file": "fixed (quote gone)", "file not found": "fixed (file gone)"}.get(why, str(r.get("state")))  # O(1)
 
 
-def rounds_text(rows: list[dict], root: Path | None = None) -> str:  # the ledger as markdown, one section per round | O(r log r + r*(L*q + s))
+def rounds_text(rows: list[dict], root: Path | None = None) -> str:  # the ledger as markdown, one section per round, one line per fingerprint and round | O(r log r + r*(L*q + s))
     if not rows:  # O(1)
         return "rounds: none"  # O(1)
+    newest = {r["fp"]: r for r in rows if r.get("fp")}  # the last ledger row of each fingerprint | O(r)
     out = []  # O(1)
     for rn in sorted({int(r.get("round") or 0) for r in rows}):  # O(r log r)
         out += [f"## Round {rn}", ""]  # O(1)
-        out += [f"- {r.get('id') or '-'} {r.get('file')}:{r.get('line')} - {r.get('problem')} (tier {r.get('tier')}) fp {r.get('fp')}: {_state(r, root)}"  # O(1)
-                for r in rows if int(r.get("round") or 0) == rn]  # O(r)
+        shown: dict = {}  # fingerprint (or row index without one) -> its newest row; insertion keeps the first row's place | O(1)
+        for i, r in enumerate(rows):  # O(r) iterations
+            if int(r.get("round") or 0) == rn:  # O(1)
+                shown[r.get("fp") or i] = r  # O(1)
+        for r in shown.values():  # O(r) iterations
+            line = f"- {r.get('id') or '-'} {r.get('file')}:{r.get('line')} - {r.get('problem')} (tier {r.get('tier')}) fp {r.get('fp')}: {_state(r, root)}"  # O(L*q + s)
+            last = newest.get(r.get("fp"), r)  # O(1)
+            if last.get("state") == "dismissed" and rn < int(last.get("round") or 0):  # O(1)
+                line += f" (dismissed in round {int(last.get('round') or 0)})"  # O(1)
+            out.append(line)  # O(1)
         out.append("")  # O(1)
     return "\n".join(out).rstrip() + "\n"  # O(r)
 
