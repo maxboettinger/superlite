@@ -73,3 +73,8 @@ def test_testcmd_output_pythonpath_derived(tmp_path):
     other = tmp_path / "other"
     put(other, "pytest.ini", "[pytest]\n")
     assert "pythonpath_derived" not in run_testcmd(other)
+
+
+def test_config_roots_pythonpath_outside_repo_dropped(tmp_path):
+    put(tmp_path, "a/pytest.ini", "[pytest]\npythonpath = /etc ../.. src\n")
+    assert pyroots.config_roots(tmp_path, "a/t/test_x.py") == ["a/src", "a"]

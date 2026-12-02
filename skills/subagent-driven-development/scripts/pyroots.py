@@ -148,7 +148,7 @@ def config_roots(root, rel):  # O(depth) | import roots of a file from the neare
     out: list[str] = []  # O(1)
 
     def add(d):  # O(1)
-        if d and d != "." and not d.startswith("..") and d not in out:  # inside the repo, never the root itself, no duplicates | O(r)
+        if d and d != "." and d != ".." and not d.startswith("../") and not d.startswith("/") and d not in out:  # inside the repo, never the root itself, no duplicates | O(r)
             out.append(d)  # O(1)
     for anc in _ancestors(rel):  # O(depth)
         if (root / anc / "conftest.py").is_file():  # O(1)
