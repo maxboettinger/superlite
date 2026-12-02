@@ -1023,9 +1023,7 @@ def _record_review(sd, wid, label):  # O(w) + spawn
     try:  # O(1)
         w = fs.load(sd)["workers"].get(wid, {})  # O(w)
         if w.get("role") == "final-reviewer":  # O(1)
-            cwd = str((w.get("launch") or {}).get("cwd") or "")  # O(1)
-            root = Path(cwd) if cwd and Path(cwd).is_dir() else Path(sd).resolve().parent  # a remote worker's cwd is no folder here | O(1)
-            review_gap.record(sd, root, label)  # spawn
+            review_gap.record(sd, Path(sd).resolve().parent, label)  # the run checkout, never the reviewer's own worktree | spawn
     except Exception as e:  # O(1)
         print(f"{wid}: reviewed commit not recorded: {e}", file=sys.stderr)  # O(1)
 

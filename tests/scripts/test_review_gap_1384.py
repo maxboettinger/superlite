@@ -79,9 +79,12 @@ def test_send_brief_final_reviewer_records_head(world):
     assert (d["head"], d["root"], d["label"]) == (head, str(world.sd.resolve().parent), "FR1")
 
 def test_send_brief_records_in_the_launch_cwd(world, tmp_path):
-    head = init(tmp_path / "tree")
+    head = init(world.proj); init(tmp_path / "tree")
     send(world, "final-reviewer", tmp_path / "tree")
-    assert json.loads((world.sd / "final-review.json").read_text())["head"] == head
+    d = json.loads((world.sd / "final-review.json").read_text())
+    assert (d["head"], d["root"]) == (head, str(world.sd.resolve().parent))
+    commit(world.proj)
+    assert review_gap.line(world.sd) == f"1 commit after the last final review ({head[:7]})"
 
 def test_send_brief_remote_launch_cwd_records_the_local_head(world, tmp_path):
     head = init(world.proj)
