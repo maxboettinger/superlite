@@ -290,6 +290,21 @@ def test_a_server_found_dead_inside_a_sequence_is_not_blamed_on_the_probe_before
     res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
     ok = next(p for p in res["probes"] if p["id"] == "http/ok")
     assert ok["status"] == "pass" and res["stats"]["server_found_dead"] == 0, (ok, res["stats"])
+    seq = next(p for p in res["probes"] if p["id"] == "http/seq")
+    assert seq["status"] == "crash" and "sequence" in seq["message"], seq
+    assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/seq"], res["failures"]
+
+
+def test_the_regression_test_of_a_server_death_fails_while_the_server_still_dies(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",
+              "--files", "src/fixture_site.py")
+    group = next(g for g in res["failures"] if g["exc"] == "ServerDied")
+    test = proj / group["regression_test"]
+    assert "/crash" in test.read_text(encoding="utf-8")
+    after = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)],
+                           cwd=proj, capture_output=True, text=True)
+    assert after.returncode != 0 and "server stopped after the request" in after.stdout + after.stderr, after.stdout
 
 
 def test_the_first_late_death_of_a_probe_keeps_its_own_size_and_input(tmp_path):
