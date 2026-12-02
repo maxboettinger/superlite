@@ -1,11 +1,13 @@
 """#1341: every spawn path registers its pane in fleet._INFLIGHT; a remote entry closes on its machine."""
 from pathlib import Path
 import pytest
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import world, SCRIPTS, REAL  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_remote_worker  # noqa: E402
 import fleet_state  # noqa: E402
+
+FAKE_ONLY = pytest.mark.skipif(REAL, reason="reads the in-process herdr fake's call list; the real herdr_client's --machine routing runs in test_herdr_client.py")
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +31,7 @@ def _calls(world):
     return world.fh.calls
 
 
+@FAKE_ONLY
 def test_stopped_line_closes_remote_pane_on_its_machine_and_drops_tree(world, monkeypatch, capsys):
     fleet.main(["on"])
     drops = []
@@ -41,6 +44,7 @@ def test_stopped_line_closes_remote_pane_on_its_machine_and_drops_tree(world, mo
     assert drops == [("m1", "/p", world.sd, "W9")]
 
 
+@FAKE_ONLY
 def test_stopped_line_keeps_tree_of_recorded_remote_worker(world, monkeypatch, capsys):
     fleet.main(["on"])
     drops = []
@@ -55,6 +59,7 @@ def test_stopped_line_keeps_tree_of_recorded_remote_worker(world, monkeypatch, c
     assert drops == []
 
 
+@FAKE_ONLY
 def test_stopped_line_local_entry_never_calls_on(world, capsys):
     fleet.main(["on"])
     fleet_state.add_worker(world.sd, "W1", "p1", "claude1", "implementer", "sonnet")
@@ -83,6 +88,7 @@ def test_placed_remote_gone_is_not_started_locally(world, monkeypatch, capsys):
     assert out.endswith("; W1 pane closed\n")
 
 
+@FAKE_ONLY
 def test_remote_brief_send_with_vanished_record_closes_its_pane(world, monkeypatch, capsys):
     fleet.main(["on"])
     brief = world.sd / "b.md"
@@ -100,6 +106,7 @@ def test_remote_brief_send_with_vanished_record_closes_its_pane(world, monkeypat
     assert [d[3] for d in drops] == ["W1"]
 
 
+@FAKE_ONLY
 def test_local_fallback_gone_closes_local_pane_not_on_the_failed_machine(world, monkeypatch, capsys):
     fleet.main(["on"])
     brief = world.sd / "b.md"

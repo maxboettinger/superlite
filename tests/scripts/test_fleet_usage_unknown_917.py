@@ -4,9 +4,11 @@ import json
 import time
 
 import pytest
-from test_fleet import world  # noqa: F401
+from test_fleet import world, REAL  # noqa: F401
 from test_accounts import acc
 import fleet
+
+FAKE_ONLY = pytest.mark.skipif(REAL, reason="reads the in-process herdr fake's call list")
 
 REAL_READ_USAGE = fleet.ac.read_usage  # the world fixture replaces it; these tests run the real fallback
 ERR = "not signed in with a Claude subscription (run {} auth login)"
@@ -41,6 +43,7 @@ def remember(name, minutes_ago, **limits):
     f.write_text(json.dumps(last))
 
 
+@FAKE_ONLY
 def test_every_usage_unreadable_starts_on_the_coordinators_account(world, usage, capsys):
     usage["report"] = {"accounts": [unreadable("claude1", 1), unreadable("claude3", 3)]}
     w = fleet.spawn(world.sd, world.plan, "sonnet", world.proj)

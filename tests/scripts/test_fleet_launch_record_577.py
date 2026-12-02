@@ -2,14 +2,17 @@
 import json, sys, types
 from pathlib import Path
 import pytest
-from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
+from test_fleet import world, FakeHerdr, SCRIPTS, REAL  # noqa: F401
 import fleet  # noqa: E402
+
+FAKE_ONLY = pytest.mark.skipif(REAL, reason="scripts or reads the in-process herdr fake (create_workspace, agent_session, gone agents); the real herdr_client runs against the fake binary")
 
 
 def _workers(world):
     return json.loads((world.sd / "fleet.json").read_text())["workers"]
 
 
+@FAKE_ONLY
 def test_spawn_records_launch(world, monkeypatch):
     seen = {}
     real = world.fh.create_workspace
@@ -23,6 +26,7 @@ def test_spawn_records_launch(world, monkeypatch):
     assert _workers(world)["W1"]["launch"] == {"argv": argv, "env": seen["env"], "cwd": str(world.proj)}
 
 
+@FAKE_ONLY
 def test_spawn_records_session(world):
     world.fh.agent_session = lambda name: "sid-1"
     fleet.main(["on", "--accounts", "claude1,claude3"])
@@ -66,6 +70,7 @@ def test_restore_is_delegated(world, monkeypatch):
     assert calls == [["--plan", str(world.sd)]]
 
 
+@FAKE_ONLY
 def test_status_names_restore_after_dead(world, capsys):
     fleet.main(["on"])
     fleet.spawn(world.sd, world.plan, "sonnet", world.proj)
