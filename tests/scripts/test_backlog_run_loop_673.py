@@ -79,7 +79,8 @@ def test_run_retries_disk_refusal(bk, capsys, clock, monkeypatch):
     assert len(clock) == 2
     put(bk, b("B2", ["b.py"]))
     rc, out = run(capsys, "run", "--timeout", "15", "--poll", "10")
-    assert rc == 0 and out.count("waiting for disk: B2") == 1 and out.splitlines()[-1] == "no running batch"
+    assert rc == 0 and out.count("waiting for disk: B2") == 1
+    assert out.splitlines()[-2:] == ["no running batch", "B2 is planned; sl backlog start B2 or sl backlog run starts it"]
 
 
 def test_run_refuses_in_fleet_worker(bk, capsys, monkeypatch):

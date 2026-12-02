@@ -45,7 +45,7 @@ def test_run_starts_once_room_frees(bk, capsys, clock, monkeypatch):
     assert get(bk, "B2")["state"] == "running" and "no running batch" not in out
 
 
-def test_run_ends_when_a_batch_needs_main(bk, capsys, clock):
+def test_run_holds_at_cap_zero_next_to_a_needs_decision_batch(bk, capsys, clock):
     put(bk, b("B1", ["a.py"], "needs_decision"), b("B2", ["b.py"]))
     rc, out = run(capsys, "run", "--cap", "0", "--timeout", "25", "--poll", "10")
-    assert rc == 0 and "waiting for room" not in out and "no running batch" in out
+    assert rc == 0 and out.splitlines() == [REFUSAL, "waiting for room: cap 0; start retried every 300 s until --timeout; B2 wait; needs_decision: B1 (sl backlog decide --print --batch B1)", "TIMEOUT"]
