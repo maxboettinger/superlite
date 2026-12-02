@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Backlog runner (phase 3): start batch leads, wait for them, answer an escalated lead.
 
-    backlog_run.py start [B ...] [--cap N] [--model opus] [--config NAME]
+    backlog_run.py start [B ...] [--cap N] [--model opus] [--config NAME] [--room-wait S] [--retry 300]
     backlog_run.py wait [--timeout 21600] [--poll 10] [--window 0]
-    backlog_run.py run [--timeout 43200] [--poll 10] [--cap N] [--model M] [--config NAME] [--machine-wait 100] [--over-limit] [--retry 300]
+    backlog_run.py run [--timeout 43200] [--poll 10] [--cap N] [--model M] [--config NAME] [--machine-wait 100] [--over-limit] [--retry 300] [--drain]
     backlog_run.py answer B --file F        (F = {"answers": {question: answer}, "by": "user"|"main"|{question: ...}})
     backlog_run.py tell B --text T          (send main's text to the running lead of B)
 
 A `run end:` output also names a stored standing note and the command that clears it (#777).
-`run` starts, waits and starts again until a batch needs main (needs_decision, parked, a fatal start refusal) or nothing runs; `wait --window S` keeps collecting ends for S seconds after the first (#673). `start` takes several ids: each refusal prints BLOCKED, the others start. A lead that does not start prints `BLOCKED: B lead did not start; ...` after its spawn's own line, sets exit 2 and the batches after it still start (#551). Each lead worktree gets a copy of the main
+`run` starts, waits and starts again until a batch needs main (needs_decision, parked, a fatal start refusal) or nothing runs; while a startable batch only lacks a slot it holds and retries, and `run --drain` starts nothing and ends after the last running lead or on needs_decision (#1365); `wait --window S` keeps collecting ends for S seconds after the first (#673). `start --room-wait S B ...` retries the ids refused only for a free slot every --retry s for up to S s (#1365). `start` takes several ids: each refusal prints BLOCKED, the others start. A lead that does not start prints `BLOCKED: B lead did not start; ...` after its spawn's own line, sets exit 2 and the batches after it still start (#551). Each lead worktree gets a copy of the main
 checkout's `.superlite/test-cmd.json` before its brief, unless it already has one (#334); the copied bytes are recorded in `.superlite/test-cmd.seeded` so an unedited copy follows the main checkout's file, and a lead brief gets one `Test command:` line when the copy and the main file differ (#638). A lead whose stop text holds no
 Status line is re-prompted once (`reprompted`; a planning lead's re-prompt names `DONE planned: <plan path>`), then parked. A running lead with no stop record, no shell child process, no session-file write, no ship lock and no unanswered question for lead.idle_minutes (IDLE_MIN, 10; 0 is off) is re-prompted once (`idle_reprompted`, `idle_at`), then parked after a second idle period (#769). A question.json is cut to the limits (header, label,
 description; each cut is reported as `shortened:`); one still invalid is sent back to the lead once
@@ -20,7 +20,7 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 `answer` takes one answer rule (backlog_answer, #586): a label, a label plus a note, or free text up to 2000 characters. `_shipped` also runs for a batch without lead or worktree (`ship B done` on a planned batch, #585).
 `remove_worktree` is the git-only worktree and branch removal (a PR head gets `-D`, #589); `_shipped(push=False)` uses it, never maxapp. A failed cleanup line carries git's error and the core.bare cause and is stored as the batch's `cleanup_owed`. `start` blocks a batch whose worktree.ensure raises or gives the main checkout.
 `sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind (cmd_plan calls it, #590); every other state prints one `sync:` line and leaves HEAD alone.
-`run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590).
+`run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590). It stays silent while a resumable batch is left and names each parked batch whose from-main ship holds or waits for the ship lock (#1365).
 `start` starts no batch below the free-disk floor (trees.disk_gate, SUPERLITE_DISK_FLOOR_GB): it prints `BLOCKED: waiting for disk: ...` per batch, which keeps its state, and a warn level prints one line (#672). The ship cleanup shuts down and deletes every simulator the lead listed in `.superlite/simulators.txt` and records the ones it could not as the batch's `simulators_owed` (#672).
 `start` lets two batches share a file both list in `append_only` (#602). Exit 0 done, 2 refused, 3 BLOCKED. Fleet modules are imported inside functions so tests can swap them.
 """
@@ -368,7 +368,7 @@ def _pick(data: dict, bids: list, cap: int, live: dict) -> tuple:
             msgs.append(f"{bid} has open decisions (sl backlog decide --print)")  # O(1)
             continue  # O(1)
         if len(active) >= cap:  # O(1)
-            msgs.append(f"no free slot for {bid} (cap {cap})")  # O(1)
+            msgs.append(f"no free slot for {bid} (cap {cap}); sl backlog start {bid} --room-wait S waits for one")  # O(1)
             continue  # O(1)
         if b.get("agent") and b["agent"] in live:  # O(1)
             msgs.append(f"{bid} lead {b.get('lead', '')} is still running (sl backlog wait)")  # O(1)
@@ -485,6 +485,52 @@ def _write_brief(sd, data: dict, batch: dict, wt: Path, branch: str, brc: dict, 
 
 
 def cmd_start(a) -> int:
+    """_start_once; with --room-wait S, retry the ids that only lack a slot (#1365)."""
+    import contextlib
+    import io
+    wait = getattr(a, "room_wait", 0)  # O(1) run's Namespace has none
+    if not wait or wait <= 0:  # O(1)
+        return _start_once(a)  # O(start)
+    if not a.batch:  # O(1)
+        return _refuse("--room-wait needs batch ids; sl backlog run waits for room by itself")  # O(1)
+    prefix = "BLOCKED: no free slot for "  # O(1)
+    cap, deadline = a.cap, time.monotonic() + wait  # O(1)
+    shown, told, code = None, False, 0  # O(1) the last cap: line; the wait line printed; the exit code
+    while True:  # O(wait / retry)
+        a.cap = cap  # O(1) a cap not given is read again each round
+        buf = io.StringIO()  # O(1)
+        try:  # O(1)
+            with contextlib.redirect_stdout(buf):  # O(1)
+                rc = _start_once(a)  # O(start)
+        except BaseException:  # O(1)
+            print(buf.getvalue(), end="", flush=True)  # O(lines)
+            raise  # O(1)
+        out = buf.getvalue().splitlines()  # O(lines)
+        held = [] if rc == 3 else [x for x in out if x.startswith(prefix)]  # O(lines)
+        for x in out:  # O(lines)
+            if x in held or (x.startswith("cap: ") and x.split()[1:2] == shown):  # O(held) the same cap number: no new line
+                continue  # O(1)
+            if x.startswith("cap: "):  # O(1)
+                shown = x.split()[1:2]  # O(1) the number after "cap: "
+            elif x.startswith("BLOCKED:"):  # O(1)
+                code = 2  # O(1) another batch was refused
+            print(x, flush=True)  # O(1)
+        if rc == 3:  # O(1)
+            return 3  # O(1)
+        if not held:  # O(1)
+            return code  # O(1)
+        a.batch = [x[len(prefix):].split()[0] for x in held]  # O(held)
+        left = deadline - time.monotonic()  # O(1)
+        if left <= 0:  # O(1)
+            print("\n".join(held), flush=True)  # O(held)
+            return 2  # O(1)
+        if not told:  # O(1)
+            print(f"waiting for room: {' '.join(a.batch)} (cap {a.cap}); start retried every {a.retry} s for up to {wait:g} s", flush=True)  # O(held)
+            told = True  # O(1)
+        time.sleep(min(a.retry, left))  # O(retry)
+
+
+def _start_once(a) -> int:
     import fleet
     import machine_load
     import fleet_io
@@ -513,7 +559,10 @@ def cmd_start(a) -> int:
         rc = run_config.resolve(a.config, root, {"lead": {"model": a.model}} if a.model else None)  # O(file)
     except run_config.ConfigError as e:  # O(1)
         return _refuse(f"run config: {e}")  # O(1)
-    print(f"run config: {rc['id']} (lead {rc['lead']['model']}, effort {rc['lead']['effort']})", file=sys.stderr)  # O(1)
+    config_line = f"run config: {rc['id']} (lead {rc['lead']['model']}, effort {rc['lead']['effort']})"  # O(1)
+    if config_line != getattr(a, "config_line", None):  # a run prints it once, and again when it changes (#1365) | O(1)
+        print(config_line, file=sys.stderr)  # O(1)
+    a.config_line = config_line  # O(1)
     try:  # O(1)
         live = fleet.hc.agent_states()  # O(w)
     except fleet.hc.HerdrError as e:  # O(1)
@@ -614,6 +663,7 @@ def cmd_start(a) -> int:
                       "since": _now_ms(), "run_config": brc["id"], "reason": "", "ship_runs": 0, "ship_waits": 0, "reprompted": False, "question_reprompted": False, "idle_reprompted": False, "idle_at": 0,
                       "gone_seen": {}, "gone_workers": [], "phase": phase, "plan_returned": False,
                       "leads": list(x.get("leads") or []) + [{"id": rec["id"], "phase": phase, "model": lrc["lead"]["model"]}]})  # O(1)
+            x.pop("after", None)  # O(1)
             if replan:  # O(1)
                 x.pop("plan", None)  # O(1)
             if arm:  # O(1)
@@ -1107,13 +1157,34 @@ def run_end(root: Path, sd: Path, p: Path) -> list:
                     "still goes into every later lead brief; sl backlog note /dev/null clears it"]  # O(len)
 
 
+def ship_lines(data: dict) -> list[str]:
+    """One line per parked batch whose from-main ship holds or waits for the ship lock; [] on any error (#1365)."""
+    try:  # O(1)
+        import ship_lock  # O(1)
+        parked = [b["id"] for b in data["batches"] if b["state"] == "parked"]  # O(b)
+        if not parked:  # O(1)
+            return []  # O(1)
+        path, now = ship_lock.lock_path(data["repo"]), _now_ms()  # O(1)
+        h = ship_lock.holder(path)  # O(1)
+        held = h["batch"] if h and now - h["time"] <= ship_lock.STALE_MS else None  # O(1)
+        queued = {e.get("batch") for e in ship_lock.waiters(path, now)}  # O(q)
+        out = []  # O(1)
+        for bid in parked:  # O(b)
+            how = "holds" if bid == held else "waits for" if bid in queued else None  # O(1)
+            if how:  # O(1)
+                out.append(f"run end: {bid} is parked and a ship of it (merge --from-main) {how} the ship lock; fleet off does not stop it")  # O(1)
+        return out  # O(b)
+    except Exception:  # O(1) a hint only: never break the run end
+        return []  # O(1)
+
+
 def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
     import contextlib
     import io
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return []  # O(1)
     batches = data["batches"]  # O(b)
-    if not batches or any(b["state"] in ("planned", "running", "needs_decision") for b in batches):  # O(b)
+    if not batches or any(b["state"] in ("planned", "running", "needs_decision") or bs.resumable(data, b) for b in batches):  # O(b * after)
         return []  # O(1)
     import fleet
     import fleet_state
@@ -1125,19 +1196,20 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
     except Exception:  # O(1)
         pass  # O(1)
     head = "run end: every batch shipped or parked; "  # O(1)
+    ships = ship_lines(data)  # O(b * q)
     workers = fleet_state.load(sd).get("workers", {})  # O(w)
     num = lambda w: int(re.sub(r"\D", "", w) or 0)  # O(len)
     live = sorted((w for w, v in workers.items() if v.get("state") != "stopped"), key=num)  # O(w log w)
     if live:  # O(1)
-        return [head + f"live workers {' '.join(live)} still run: sl fleet off stops and clears them"]  # O(w)
+        return [head + f"live workers {' '.join(live)} still run: sl fleet off stops and clears them"] + ships  # O(w)
     try:  # O(1)
         with contextlib.redirect_stdout(io.StringIO()):  # O(1)
             rc = fleet.main(["off", "--plan", str(sd)])  # O(w)
     except (Exception, SystemExit) as e:  # O(1)
-        return [head + f"sl fleet off failed ({e}): run it again"]  # O(1)
+        return [head + f"sl fleet off failed ({e}): run it again"] + ships  # O(q)
     if rc:  # O(1)
-        return [head + f"sl fleet off failed ({rc}): run it again"]  # O(1)
-    return [head + f"fleet off (stopped workers cleared: {len(workers)})"]  # O(1)
+        return [head + f"sl fleet off failed ({rc}): run it again"] + ships  # O(q)
+    return [head + f"fleet off (stopped workers cleared: {len(workers)})"] + ships  # O(q)
 
 
 def urgent(line: str) -> bool:  # a line main must see now: a question or a park | O(len)
@@ -1150,15 +1222,49 @@ def retry_refusal(line: str) -> bool:  # a start refusal that a later start can 
     return any(x in line for x in ("waiting for disk:", "is still running", "no free slot", " waits for ", "shares files with running")) or line.endswith(", or --over-limit")  # O(len)
 
 
-def parked_lines(p, skip=()) -> list[str]:  # O(b + len): one line per parked batch with the way back (#1313)
+def parked_lines(p, skip=()) -> list[str]:  # O(b^2 + len): one line per parked batch with the way back (#1313)
     out = []  # O(1)
-    for b in bs.load(p)["batches"]:  # O(b)
+    batches = bs.load(p)["batches"]  # O(size)
+    done = {b["id"] for b in batches if b.get("state") == "shipped"}  # O(b)
+    for b in batches:  # O(b)
         if b.get("state") != "parked" or b["id"] in skip:  # O(1)
             continue  # O(1)
         bid = b["id"]  # O(1)
         r = _cut(_flat(b.get("reason") or "-"), bid)  # O(len)
-        out.append(f"{bid} is parked: {r}" + ("" if f"sl backlog start {bid}" in r else f"; sl backlog start {bid} resumes it"))  # O(len)
+        after = b.get("after")  # O(1)
+        if after:  # O(1)
+            left = [x for x in after if x not in done]  # O(after)
+            way = (f"; sl backlog run resumes it once {' and '.join(left)} shipped, sl backlog start {bid} now" if left
+                   else f"; {' and '.join(after)} shipped: sl backlog run or sl backlog start {bid} resumes it")  # O(after)
+        else:  # O(1)
+            way = "" if f"sl backlog start {bid}" in r else f"; sl backlog start {bid} resumes it"  # O(len)
+        out.append(f"{bid} is parked: {r}{way}")  # O(len)
     return out  # O(b)
+
+
+def planned_lines(p: Path) -> list[str]:  # one line per planned batch: what it waits on, or how it starts (#1365) | O(b^2 * files)
+    data = bs.load(p)  # O(size)
+    active = [x for x in data["batches"] if x["state"] in ACTIVE]  # O(b)
+    out = []  # O(1)
+    for b in [x for x in data["batches"] if x["state"] == "planned"]:  # O(b)
+        bid = b["id"]  # O(1)
+        wait = bs.waits_for(data, b)  # O(depends * b)
+        other = next((o for o in active if bc.serial_files(b, o)), None)  # O(b * files)
+        if wait:  # O(1)
+            why = f": waits for {wait}"  # O(len)
+        elif other:  # O(1)
+            why = f": shares files with {other['state']} {other['id']}"  # O(1)
+        elif _unanswered(b):  # O(q)
+            why = ": open decisions (sl backlog decide --print)"  # O(1)
+        else:  # O(1)
+            why = f"; sl backlog start {bid} or sl backlog run starts it"  # O(1)
+        out.append(f"{bid} is planned{why}")  # O(len)
+    return out  # O(b)
+
+
+def slot_waits(data: dict, cap: int) -> list[str]:  # the startable batches that only lack a slot (#1365) | O(b log b * files)
+    active = sum(1 for b in data["batches"] if b["state"] in ACTIVE)  # O(b)
+    return [] if cap > active else bs.startable(data, active + len(data["batches"]))  # O(b log b * files)
 
 
 def _with_parked(p, ends, lines=()) -> list:  # O(b + lines): run end lines plus the parked batches no round line named
@@ -1167,8 +1273,8 @@ def _with_parked(p, ends, lines=()) -> list:  # O(b + lines): run end lines plus
     return ends + parked_lines(p, skip=tuple(m.group(1) for m in (re.match(r"(B\d+) parked:", x) for x in lines) if m))  # O(b + lines)
 
 
-def _no_running(root, sd, p, extra=()):  # O(w)
-    print("\n".join(["no running batch", *parked_lines(p), *extra, *run_end(root, sd, p)]), flush=True)  # O(w)
+def _no_running(root, sd, p, extra=(), head="no running batch"):  # O(w)
+    print("\n".join([head, *parked_lines(p), *planned_lines(p), *extra, *run_end(root, sd, p)]), flush=True)  # O(w)
     return 0  # O(1)
 
 
@@ -1230,15 +1336,19 @@ def cmd_run(a) -> int:
     import backlog
     sd, p = root / ".superlite", bs.path(root)  # O(1)
     deadline = time.monotonic() + a.timeout  # O(1)
-    due, retry, last, seen = True, False, 0.0, set()  # O(1)
+    drain = a.drain  # start nothing; end after the last lead (#1365) | O(1)
+    due, retry, last, seen = not drain, False, 0.0, set()  # O(1)
     shown = None  # O(1) the cap of the last printed cap: line
-    room, held = False, False  # O(1) the last start round refused at cap 0; the hold line is printed
+    held, config_line = None, None  # O(1) the hold line printed since a batch ran; the printed run config line
+    cap, shipped = a.cap, set()  # O(1) shipped ids as of the last start round
+    shipped_now = lambda: {b["id"] for b in bs.load(p)["batches"] if b["state"] == "shipped"}  # O(size)
     while True:  # O(timeout / poll)
-        if due or (retry and time.monotonic() - last >= a.retry):  # O(1)
+        if not drain and (due or (retry and time.monotonic() - last >= a.retry)):  # O(1)
             backlog.set_standing(root)  # O(b)
             cap = a.cap  # O(1)
             if cap is None:  # O(1) read the cap again for each start round
-                if any(b["state"] == "planned" for b in bs.load(p)["batches"]):  # O(b)
+                data = bs.load(p)  # O(size)
+                if any(b["state"] == "planned" or bs.resumable(data, b) for b in data["batches"]):  # O(b * after)
                     import backlog_cap  # O(1)
                     cap, cap_line = backlog_cap.start_cap(root, a.model, a.config)  # O(b + a*l)
                     if cap != shown:  # O(1)
@@ -1247,18 +1357,17 @@ def cmd_run(a) -> int:
                 else:  # O(1)
                     import backlog_cap  # O(1)
                     cap = backlog_cap.FIXED_CAP  # O(1)
-            ns = argparse.Namespace(batch=[], cap=cap, model=a.model, config=a.config, machine_wait=a.machine_wait, over_limit=a.over_limit)  # O(1)
+            ns = argparse.Namespace(batch=[], cap=cap, model=a.model, config=a.config, machine_wait=a.machine_wait, over_limit=a.over_limit, config_line=config_line)  # O(1)
             buf = io.StringIO()  # O(1)
             with contextlib.redirect_stdout(buf):  # O(1)
                 rc = cmd_start(ns)  # O(start)
             due, last = False, time.monotonic()  # O(1)
+            config_line, shipped = getattr(ns, "config_line", config_line), shipped_now()  # O(size)
             out = [x for x in buf.getvalue().splitlines() if x != "no startable batch"]  # O(lines)
             retry = any(retry_refusal(x) for x in out)  # O(lines)
             show = [x for x in out if not (retry_refusal(x) and x in seen)]  # O(lines)
             seen.update(x for x in out if retry_refusal(x))  # O(lines)
             fatal = any(x.startswith("BLOCKED:") and not retry_refusal(x) for x in out)  # O(lines)
-            room = cap < 1 and any(x.startswith("BLOCKED: no free slot") and f"(cap {cap})" in x for x in out)  # O(lines)
-            held = held and room  # O(1)
             if show or fatal:  # O(1)
                 print("\n".join(show + (run_end(root, sd, p) if fatal else [])), flush=True)  # O(lines)
             if fatal:  # O(1)
@@ -1266,18 +1375,32 @@ def cmd_run(a) -> int:
         lines = _round(root, sd, p, {})  # O(b * m)
         if lines:  # O(1)
             mline = machine_park_line(lines)  # O(lines)
-            end = _with_parked(p, run_end(root, sd, p), lines) if any(urgent(x) for x in lines) else []  # O(w)
+            stop = any(urgent(x) and not (drain and " parked: " in x) for x in lines)  # a drain goes on after a park | O(lines)
+            end = _with_parked(p, run_end(root, sd, p), lines) if stop else []  # O(w)
             print("\n".join(([mline] if mline else []) + lines + end), flush=True)  # O(lines)
-            if end or any(urgent(x) for x in lines):  # O(lines)
+            if stop:  # O(1)
                 return 0  # O(1)
             due = True  # O(1)
             continue  # O(1)
-        if not any(b["state"] == "running" for b in bs.load(p)["batches"]):  # O(b)
-            if not (room and not any(b["state"] in ACTIVE for b in bs.load(p)["batches"])):  # O(b)
-                return _no_running(root, sd, p)  # O(w)
-            if not held:  # O(1)
-                print(f"waiting for room: cap {cap}; start retried every {a.retry} s until --timeout", flush=True)  # O(1)
-                held = True  # O(1)
+        if not drain and shipped_now() != shipped:  # main shipped a batch: start again | O(size)
+            due = True  # O(1)
+            continue  # O(1)
+        data = bs.load(p)  # O(size)
+        if any(b["state"] == "running" for b in data["batches"]):  # O(b)
+            held = None  # O(1)
+        else:  # O(1)
+            ids = [] if drain else slot_waits(data, cap)  # O(b log b * files)
+            if not ids:  # O(1)
+                return _no_running(root, sd, p, head="drained: no lead runs" if drain else "no running batch")  # O(w)
+            hold = f"waiting for room: cap {cap}; start retried every {a.retry} s until --timeout"  # O(1)
+            asks = [b["id"] for b in data["batches"] if b["state"] == "needs_decision"]  # O(b)
+            if asks:  # O(1)
+                how = ", ".join(f"{x} (sl backlog decide --print --batch {x})" for x in asks)  # O(asks)
+                hold += f"; {' '.join(ids)} wait; needs_decision: {how}"  # O(ids)
+            if hold != held:  # O(1)
+                print(hold, flush=True)  # O(1)
+                held = hold  # O(1)
+            retry = True  # O(1)
         if time.monotonic() >= deadline:  # O(1)
             print("TIMEOUT", flush=True)  # O(1)
             return 0  # O(1)
@@ -1388,6 +1511,8 @@ def main(argv=None) -> int:
     s.add_argument("--config", default=None)  # O(1)
     s.add_argument("--machine-wait", type=float, default=100)  # O(1)
     s.add_argument("--over-limit", action="store_true")  # O(1)
+    s.add_argument("--room-wait", type=float, default=0, help="retry the named batches that only lack a free slot for up to S seconds")  # O(1)
+    s.add_argument("--retry", type=int, default=300, help="seconds between --room-wait retries")  # O(1)
     w = sub.add_parser("wait")  # O(1)
     w.add_argument("--timeout", type=int, default=21600)  # O(1)
     w.add_argument("--poll", type=int, default=10)  # O(1)
@@ -1401,6 +1526,7 @@ def main(argv=None) -> int:
     r.add_argument("--machine-wait", type=float, default=100)  # O(1)
     r.add_argument("--over-limit", action="store_true")  # O(1)
     r.add_argument("--retry", type=int, default=300)  # O(1)
+    r.add_argument("--drain", action="store_true", help="start nothing new; report each running lead's end and end with the last one")  # O(1)
     an = sub.add_parser("answer")  # O(1)
     an.add_argument("batch")  # O(1)
     an.add_argument("--file", required=True, help='answers file {"answers": {question: answer}, "by": "user"|"main"|{question: "user"|"main"}}; "by" is required')  # O(1)
