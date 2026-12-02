@@ -7,7 +7,7 @@
     --plan P (anywhere): accepted and ignored (every lead brief passes it to every sl call, #336)
 
 From a linked worktree the tool returns that worktree. Otherwise it returns (or creates)
-`<main root>/.claude/worktrees/superlite-<slug>` on branch `superlite/<slug>`. With `--branch NAME` the branch is NAME as given and the folder `superlite-<slug of NAME>` (reused when it exists). With `--dir NAME` the folder is `<main root>/.claude/worktrees/NAME`, NAME as given, case kept (`[A-Za-z0-9][A-Za-z0-9._-]{0,79}`, else exit 2); the branch rule is unchanged; from a linked worktree `--dir` changes nothing.
+`<main root>/.claude/worktrees/superlite-<slug>` on branch `superlite/<slug>`. With `--branch NAME` the branch is NAME as given and the folder `superlite-<slug of NAME>` (reused when it exists). With `--dir NAME` the folder is `<main root>/.claude/worktrees/NAME`, NAME as given, case kept (`[A-Za-z0-9][A-Za-z0-9._-]{0,79}`, else exit 2); the branch rule is unchanged; from a linked worktree `--dir` changes nothing. Every state but no-repo leaves `<run folder>/.superlite/` in place (made when missing, `.superlite/` added to info/exclude) unless the run folder lies below a `.superlite` folder; a folder it cannot make is one stderr line, exit unchanged (#1381).
 The main checkout's
 branch and files are never changed. No repository, a real bare one, or no commit yet: the start folder.
 Exit 2 when a plain folder sits at the target path, or when the main checkout carries `core.bare=true` (git treats it as bare; `bare_flag(start)` names the cause, #589). A new worktree gets a stderr line naming the ignored
@@ -227,6 +227,14 @@ def _not_a_run(path, me):  # O(d) #1324: below any .superlite folder (task, work
     return any(a.name == ".superlite" for a in path.parents)  # O(d)
 
 
+def make_run_folder(path):  # O(1) + spawns #1381
+    """-> `<path>/.superlite`, made when missing and added to info/exclude; OSError propagates."""
+    sd = Path(path) / ".superlite"  # O(1)
+    sd.mkdir(exist_ok=True)  # O(1)
+    add_exclude(path, ".superlite", ".superlite/x")  # O(e) + spawns
+    return sd  # O(1)
+
+
 def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
     """-> the other open runs of the repository of `top`: [{label, path, files}] sorted by path; [] on any failure."""
     try:  # O(1)
@@ -326,6 +334,8 @@ def inplace(reason, sd):  # O(f + r)
 
 
 SCRATCH_USAGE = "usage: worktree scratch [--rev REV] [--repo DIR] -- COMMAND..."  # O(1)
+SCRATCH_HELP = ("Run COMMAND (the arguments after --; one item is a shell string, several are joined) through sh in a detached scratch tree at the run's start SHA (--rev REV overrides), then remove the tree. "
+                "COMMAND runs with SUPERLITE_RUN_ROOT (the run root), SUPERLITE_SCRATCH_TREE, SUPERLITE_SCRATCH_SHA, SUPERLITE_DERIVED_DATA_PATH and SUPERLITE_SOURCE_PACKAGES set.")  # O(1)
 
 
 def scratch_command(command, tree, packages):  # O(len command) + xcodebuild segments
@@ -465,9 +475,9 @@ def main(argv=None):  # O(w) + spawns
     e.add_argument("--dir", metavar="NAME", default=None, dest="folder")  # O(1)
     i = sub.add_parser("inplace")  # O(1)
     i.add_argument("--reason", required=True)  # O(1)
-    sc = sub.add_parser("scratch")  # O(1)
+    sc = sub.add_parser("scratch", usage=SCRATCH_USAGE[len("usage: "):], description=SCRATCH_HELP)  # O(1)
     sc.add_argument("--rev", default=None)  # O(1)
-    sc.add_argument("--repo", default=".")  # O(1)
+    sc.add_argument("--repo", default=".", metavar="DIR")  # O(1)
     a = ap.parse_args(argv)  # O(args)
     if a.cmd == "scratch":  # O(1)
         if not command:  # O(1)
@@ -505,6 +515,11 @@ def main(argv=None):  # O(w) + spawns
         line = missing_line(missing_ignored(path.parents[len(PARENT.split("/"))], path))  # the main root above <PARENT>/<name> | O(i) + spawn
         if line:  # O(1)
             print(line, file=sys.stderr)  # O(1)
+    if state != "no-repo" and not _not_a_run(path, None):  # O(d) #1381
+        try:  # O(1)
+            make_run_folder(path)  # O(1) + spawns
+        except OSError as ex:  # O(1)
+            print(f"worktree: cannot make {path.as_posix()}/.superlite: {ex.strerror or ex}", file=sys.stderr)  # O(1)
     for line in ensure_lines(path, state):  # O(w*plan)
         print(line, file=sys.stderr)  # O(1)
     print(path.as_posix())  # O(1)
