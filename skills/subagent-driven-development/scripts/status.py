@@ -5,12 +5,16 @@
 
 P is a plan file or a run folder (default: the current run folder). Lines, in order: run folder and owner;
 orchestrator mode; plan and its task count (a backlog main without a plan: one `backlog: ...` line, and no budget or after-a-crash line); tasks (checkpointed, running, held, open); fleet workers;
-budget; last test run; one `full run waiting: ...` line per waiting full run; and `after a crash: sl orchestrator resume ...` while a pool agent or fleet worker is
+budget; last test run; the commits after the last final review when there are any (#1384); one `full run waiting: ...` line per waiting full run; and `after a crash: sl orchestrator resume ...` while a pool agent or fleet worker is
 busy. Exit 0. Stdlib only.
 
 Library for `sl run active` (#671): `busy_ids(sd)` lists the busy pool agent and fleet worker ids of a state folder;
 `active(sd)` builds the run report (kind plan run, backlog main or lead; markers; worktrees of running batches with
 their busy ids; the files hidden checkpoints hold); `active_lines(report)` prints it as text lines.
+
+Library for leads (#906, #1384): `lead_plan(w)` is the run's plan, else the spawn plan when it has tasks, else the newest
+taskgraph plan written in the lead's worktree since the spawn, else the spawn plan; `lead_progress(wid, w)` is one line;
+`task_title_lines(wid, w)` one `N/M <title> (Tn, state)` line per task; `task_states(sd, ids, pool, fleet)` the states.
 """
 # Complexity notation:
 # t = tasks in the plan, a = pool agents, w = fleet workers, L = ledger lines
@@ -147,24 +151,33 @@ def running_map(sd: Path, pool_data: dict, fleet: dict) -> dict:  # O(a + w)
     return run  # O(1)
 
 
-def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict) -> str:  # O(t + L + a + w)
+def task_states(sd: Path, ids: list, pool_data: dict, fleet: dict) -> dict:  # O(t + L + a + w)
+    """{task id: "checkpointed" | "running (W1, ...)" | "held (reason)" | "open"} in the order of ids."""
     import commit_task  # O(1)
     import next_tasks  # O(1)
     ledger = sd / "progress.md"  # O(1)
     done = commit_task.committed_tasks(ledger)  # O(L)
     held = next_tasks.held_tasks(ledger)  # O(L)
     run = running_map(sd, pool_data, fleet)  # O(a + w)
-    groups = {"checkpointed": [], "running": [], "held": [], "open": []}  # O(1)
+    out = {}  # O(1)
     for t in ids:  # O(t) iterations
         if t in done:  # O(1)
-            groups["checkpointed"].append(t)  # O(1)
+            out[t] = "checkpointed"  # O(1)
         elif t in run:  # O(1)
-            seen = list(dict.fromkeys(run[t]))  # O(agents)
-            groups["running"].append(f"{t} ({', '.join(seen)})")  # O(agents)
+            out[t] = f"running ({', '.join(dict.fromkeys(run[t]))})"  # O(agents)
         elif t in held:  # O(1)
-            groups["held"].append(f"{t} ({held[t]})")  # O(1)
+            out[t] = f"held ({held[t]})"  # O(1)
         else:  # O(1)
-            groups["open"].append(t)  # O(1)
+            out[t] = "open"  # O(1)
+    return out  # O(1)
+
+
+def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict) -> str:  # O(t + L + a + w)
+    states = task_states(sd, ids, pool_data, fleet)  # O(t + L + a + w)
+    groups = {"checkpointed": [], "running": [], "held": [], "open": []}  # O(1)
+    for t in ids:  # O(t) iterations
+        kind, sep, detail = states[t].partition(" ")  # O(len)
+        groups[kind].append(t + sep + detail)  # O(len)
     parts = [f"{k} {len(v)}: {', '.join(v)}" for k, v in groups.items() if v]  # O(t)
     return "tasks: " + ("; ".join(parts) if parts else "none")  # O(t)
 
@@ -239,21 +252,82 @@ def waiting_lines(sd: Path, now: float | None = None, alive=None) -> list:  # O(
     return out  # O(n)
 
 
-def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
-    """One progress line for a live lead worker (#906), read from the lead's own run folder; None for any other worker."""
+def _has_tasks(plan: Path) -> bool:  # O(plan)
+    import plan_tools  # O(1)
+    try:  # O(1)
+        return bool(plan_tools.Plan.load(str(plan)).tasks)  # O(plan)
+    except Exception:  # an unreadable plan has none | O(1)
+        return False  # O(1)
+
+
+def _written_plan(wt: Path, since: int) -> Path | None:  # O(plan bytes)
+    """The newest plan with a `%% taskgraph` line under wt's plan folders, modified at or after since (ms)."""
+    found = []  # O(1)
+    for folder in ("docs/plans", "docs/superpowers/plans"):  # O(1) iterations
+        for f in (wt / folder).glob("*.md"):  # O(files)
+            if f.name.endswith((".progress.md", ".build-report.md", ".review.md")):  # O(1)
+                continue  # O(1)
+            try:  # O(1)
+                mtime = f.stat().st_mtime  # O(1)
+                if mtime * 1000 >= since and any(x.strip() == "%% taskgraph" for x in f.read_text(encoding="utf-8").splitlines()):  # O(file)
+                    found.append((mtime, f))  # O(1)
+            except (OSError, UnicodeDecodeError):  # O(1)
+                continue  # O(1)
+    return max(found)[1] if found else None  # O(files)
+
+
+def lead_plan(w: dict) -> Path | None:  # O(plan bytes)
+    """The plan a lead builds: its run's, else the spawn plan with tasks, else one it wrote since the spawn, else the spawn plan."""
+    import plan_tools  # O(1)
+    lsd = Path(w.get("lead_sd") or "")  # O(1)
+    run = plan_tools.run_plan(lsd)  # O(1)
+    if run is not None:  # O(1)
+        return run  # O(1)
+    spawn = Path(str(w["plan"])) if w.get("plan") else None  # O(1)
+    if spawn is not None and not spawn.is_file():  # O(1)
+        spawn = None  # O(1)
+    if spawn is not None and _has_tasks(spawn):  # O(plan)
+        return spawn  # O(1)
+    since = w.get("spawned")  # O(1)
+    written = _written_plan(Path(w.get("worktree") or lsd.parent), since) if isinstance(since, int) else None  # O(plan bytes)
+    return written or spawn  # O(1)
+
+
+def _live_lead(w: dict) -> Path | None:  # O(1) the lead's run folder; None for any other worker
     if w.get("role") != "lead" or w.get("state") not in ("ready", "busy"):  # O(1)
         return None  # O(1)
     lsd = Path(w.get("lead_sd") or "")  # O(1)
-    if not lsd.is_dir():  # O(1)
+    return lsd if lsd.is_dir() else None  # O(1)
+
+
+def task_title_lines(wid: str, w: dict) -> list[str]:  # O(t + L + a + w)
+    """`  N/M <title> (Tn, state)` per task of a live lead's plan; [] for any other worker or without a readable plan."""
+    lsd = _live_lead(w)  # O(1)
+    if lsd is None:  # O(1)
+        return []  # O(1)
+    try:  # O(1)
+        import plan_tools  # O(1)
+        plan = lead_plan(w)  # O(plan bytes)
+        if plan is None:  # O(1)
+            return []  # O(1)
+        tasks = plan_tools.Plan.load(str(plan)).tasks  # O(plan)
+        states = task_states(lsd, [t.id for t in tasks], *clean_state(lsd))  # O(t + L + a + w)
+        return [f"  {i}/{len(tasks)} {t.title} ({t.id}, {states[t.id]})" for i, t in enumerate(tasks, 1)]  # O(t)
+    except Exception:  # no line rather than a traceback | O(1)
+        return []  # O(1)
+
+
+def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
+    """One progress line for a live lead worker (#906), read from the lead's own run folder; None for any other worker."""
+    lsd = _live_lead(w)  # O(1)
+    if lsd is None:  # O(1)
         return None  # O(1)
     wt = w.get("worktree") or lsd.parent  # O(1)
     head = f"lead {wid} {wt}: "  # O(1)
     try:  # O(1)
         import plan_tools  # O(1)
         parts = []  # O(1)
-        plan = plan_tools.run_plan(lsd)  # O(1)
-        if plan is None and w.get("plan") and Path(str(w["plan"])).is_file():  # O(1)
-            plan = Path(str(w["plan"]))  # O(1)
+        plan = lead_plan(w)  # O(plan bytes)
         pool_data, fleet = clean_state(lsd)  # O(a + w)
         if plan is None:  # O(1)
             parts.append("plan: none yet")  # O(1)
@@ -269,6 +343,10 @@ def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
         q = lsd / "question.json"  # O(1)
         is_open = q.is_file() and q.stat().st_mtime * 1000 >= int(w.get("sent") or 0)  # O(1)
         parts.append(f"question: open {q}" if is_open else "question: none")  # O(1)
+        import review_gap  # O(1)
+        review = review_gap.line(lsd)  # spawns
+        if review:  # O(1)
+            parts.append(review)  # O(1)
         return head + "; ".join(parts)  # O(parts)
     except Exception as e:  # O(1)
         return f"{head}progress unreadable ({type(e).__name__})"  # O(1)
@@ -310,6 +388,10 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
     if not backlog:  # O(1)
         out.append(budget_line(sd, plan))  # O(budget)
     out.append(orchestrator.test_run_line(sd))  # O(file)
+    import review_gap  # O(1)
+    review = review_gap.line(sd)  # spawns
+    if review:  # O(1)
+        out.append(review)  # O(1)
     out += waiting_lines(sd)  # O(n log n) notes
     busy = any(a.get("busy") for a in pool_data.get("agents", [])) or any(
         w.get("state") == "busy" for w in (fleet.get("workers") or {}).values())  # O(a + w)
