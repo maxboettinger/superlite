@@ -1202,6 +1202,14 @@ def stop(sd, ids=None, all_=False, keep_workspace=False, every=False):  # O(w) p
         except hc.HerdrError:  # O(1)
             pass  # O(1)
         fs.set_state(sd, wid, "stopped")  # O(w)
+        if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418) | O(files)
+            try:  # O(1)
+                import fleet_lead  # noqa: E402 | O(1) lazy
+                line = fleet_lead.archive_lead_run(live[wid])  # O(files)
+                if line:  # O(1)
+                    print(f"{wid} {line}", file=sys.stderr)  # O(1)
+            except Exception:  # noqa: BLE001 | O(1) never fails the stop
+                pass  # O(1)
         _record_dropped(sd, wid, live[wid])  # O(w)
         _tel_worker_stop(sd, live[wid], "STOPPED")  # O(1)
         if sd.name == ".superlite":  # the worker's tree is no longer needed (#614) | O(tree size)
