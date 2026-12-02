@@ -73,3 +73,14 @@ def test_lead_brief_keeps_long_routed_followup_whole():
     batch = {"id": "B2", "topic": "t", "issues": [7], "files": ["c.py"], "routed_followups": [text]}
     lines = bb.lead_brief(batch, {"sl": "sl", "repo": "o/r", "backlog_md": "backlog.md"}).splitlines()
     assert bb.ROUTED_LINE + text + "." in lines
+
+
+def test_route_basename_counts_shipping_batch_files():
+    bs_ = [{"id": "B1", "state": "shipped", "files": ["a/c.py"]}, {"id": "B2", "state": "planned", "files": ["b/c.py"]}]
+    assert route("fix c.py", bs_) == []
+
+
+def test_shipped_routable_needs_decision_names_answer(bk, capsys):
+    merged(bk, "needs_decision")
+    out = run(capsys, "wait")[1].splitlines()
+    assert "B1 follow-up routable: B2 (needs_decision) holds c.py; sl backlog tell B2 --text T works after sl backlog answer B2 --file F" in out
