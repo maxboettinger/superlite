@@ -309,7 +309,18 @@ def start_on_shell(name, pane, argv):  # one start; a freed pane, or one whose s
     return "; retried once"  # O(1)
 
 
-def worker_env(sd, wid, agent, config_dir, base_env):  # O(1)
+def root_session(base_env):  # main's session when this spawner is a batch lead (its PARENT_DIR fleet file's owner_session), else ""; never raises | O(w)
+    parent = base_env.get("SUPERLITE_FLEET_PARENT_DIR")  # O(1)
+    if not parent:  # O(1)
+        return ""  # O(1)
+    try:  # O(1)
+        sid = fs.load(parent).get("owner_session")  # O(w)
+    except Exception:  # O(1)
+        return ""  # O(1)
+    return sid.strip() if isinstance(sid, str) and sid.strip() else ""  # O(1)
+
+
+def worker_env(sd, wid, agent, config_dir, base_env):  # O(w)
     env = {"SUPERLITE_FLEET_WORKER": wid, "SUPERLITE_FLEET_AGENT": agent,  # O(1)
            "SUPERLITE_STATE_DIR": str(Path(sd).resolve()), "SUPERLITE_FINAL_REVIEW": "off"}
     if not ac.is_default_dir(config_dir, base_env):  # the default dir is chosen by leaving the variable unset | O(1)
@@ -317,6 +328,9 @@ def worker_env(sd, wid, agent, config_dir, base_env):  # O(1)
     for k in PASS_THROUGH:  # O(1)
         if base_env.get(k):  # O(1)
             env[k] = base_env[k]  # O(1)
+    root = root_session(base_env)  # O(w)
+    if root:  # O(1)
+        env["SUPERLITE_FLEET_ROOT_SESSION"] = root  # O(1)
     return env  # O(1)
 
 
