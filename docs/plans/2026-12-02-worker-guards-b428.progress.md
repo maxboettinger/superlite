@@ -1,0 +1,22 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+- unblocked: dispatched T1 T2 T3 at 15:12:22; waiting on fixes: none
+- tests fast passed=41 failed=28 skipped=0 seconds=1.5
+- tests fast passed=43 failed=58 skipped=0 seconds=1.4
+- tests fast passed=1363 failed=198 skipped=0 seconds=4.9
+- tests fast passed=1561 failed=0 skipped=0 seconds=5.4
+- tests fast passed=1 failed=4 skipped=0 seconds=1.0
+- tests fast passed=1525 failed=1 skipped=0 seconds=11.6
+- tests fast passed=140 failed=0 skipped=0 seconds=2.5
+- tests fast passed=130 failed=0 skipped=0 seconds=8.6
+- commit T1 4a133cfb33 Worker ps guard
+- commit T2 9f62aa346d Incident row names the refused command
+- commit T3 ee576a0411 Wrapped command match
+- tests fast passed=1700 failed=0 skipped=0 seconds=9.3
+- commit T1 7ce8e65ff3 Worker ps guard
+- commit T3 df21fa6867 Wrapped command match
+- tests fast passed=4 failed=0 skipped=0 seconds=25.7
+- tests full passed=17011 failed=0 skipped=12 seconds=728.2
+- tests fast passed=70 failed=1 skipped=0 seconds=1.3
+- tests fast passed=1419 failed=0 skipped=0 seconds=2.4
+- commit T3 3f1ca57c3a Wrapped command match
+- tests fast passed=273 failed=0 skipped=0 seconds=5.2
