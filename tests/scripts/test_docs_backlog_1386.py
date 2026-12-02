@@ -43,3 +43,8 @@ def test_acceptance_deploy_ships_without_question():
     assert "(ACCEPT_DEPLOY of the lead brief)" in bullet
     assert "Refs #N" in bullet and "Unverified: <step> (#N)" in bullet
     assert "with ship approved, a step needing a deploy, production data or the user's own device ships without the question" in FIX
+
+
+def test_brief_not_found_gets_no_closing_line():
+    line = next(l for l in MAIN.splitlines() if "Main's helpers:" in l)
+    assert "(a brief that is not found gets no closing line; spawn and `send --brief` print it too)" in line
