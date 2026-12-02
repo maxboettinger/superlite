@@ -1162,10 +1162,11 @@ def add_issues(data: dict, bid: str, text: str) -> str:
     one = len(ids) == 1  # O(1)
     msg = f"added {' '.join(bs.ref(n) for n in ids)} to {bid} ({b['state']}); "  # O(ids)
     it = "it" if one else "them"  # O(1)
-    if b["state"] in ("planned", "parked") and not b.get("lead"):  # O(1) no lead yet: start writes the brief
+    if b["state"] in ("planned", "parked"):  # O(1) the next start writes the brief; tell refuses both
         return msg + f"its lead brief lists {it}"  # O(1)
+    first = f"sl backlog answer {bid} --file F first, then " if b["state"] == "needs_decision" else ""  # O(1) tell refuses until answered
     return msg + (f"its merge closes or moves {it}; its lead's brief predates {it}: "
-                  f"sl backlog tell {bid} --text T tells the lead")  # O(1)
+                  f"{first}sl backlog tell {bid} --text T tells the lead")  # O(1)
 
 
 def cmd_add(a) -> int:

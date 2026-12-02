@@ -104,8 +104,11 @@ def test_help_lists_add(capsys):
     assert "add issues to an unshipped batch" in capsys.readouterr().out
 
 
-def test_add_to_parked_batch_names_the_lead_only_when_it_has_one():
+def test_add_names_only_commands_the_state_accepts():
     d = {"batches": [{"id": "B1", "state": "parked", "lead": None, "issues": [5]}]}
     assert bl.add_issues(d, "B1", "7") == "added #7 to B1 (parked); its lead brief lists it"
-    d["batches"][0]["lead"] = "W1"
-    assert bl.add_issues(d, "B1", "8").endswith("its lead's brief predates it: sl backlog tell B1 --text T tells the lead")
+    d["batches"][0]["lead"] = "W1"  # tell refuses a parked batch; the next start rewrites the brief
+    assert bl.add_issues(d, "B1", "8") == "added #8 to B1 (parked); its lead brief lists it"
+    d["batches"][0]["state"] = "needs_decision"
+    assert bl.add_issues(d, "B1", "9") == ("added #9 to B1 (needs_decision); its merge closes or moves it; its lead's brief predates it: "
+                                           "sl backlog answer B1 --file F first, then sl backlog tell B1 --text T tells the lead")
