@@ -94,8 +94,10 @@ def jira_in_progress(keys: list) -> tuple[dict, str | None]:
     for it in res:  # O(res)
         if not isinstance(it, dict) or it.get("key") not in keys:  # O(keys)
             continue  # O(1)
-        f = it.get("fields") if isinstance(it.get("fields"), dict) else {}  # O(1)
-        st = f.get("status") if isinstance(f.get("status"), dict) else {}  # O(1)
+        raw_fields = it.get("fields")  # O(1)
+        f = raw_fields if isinstance(raw_fields, dict) else {}  # O(1)
+        raw_status = f.get("status")  # O(1)
+        st = raw_status if isinstance(raw_status, dict) else {}  # O(1)
         found[it["key"]] = str(st.get("name") or "In Progress")[:STATUS_MAX]  # O(1)
     return found, None  # O(res)
 
