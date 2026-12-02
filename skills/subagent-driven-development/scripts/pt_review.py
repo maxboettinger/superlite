@@ -719,6 +719,11 @@ def _expand_aliases(ann: str | None, aliases: dict[str, str]) -> str | None:  # 
     return ann  # O(1)
 
 
+def _drop_self(params: list[dict]) -> list[dict]:  # O(p) total
+    """PARAMS without a leading `self` or `cls` (#1370): the introspection drops it for a method, a Produces line may keep it."""  # O(1)
+    return params[1:] if params and params[0].get("name") in ("self", "cls") else params  # O(p)
+
+
 def compare_sig(p: Planned, real: dict) -> list[str]:  # O(p^2 + p*m) total
     """Differences between a planned signature and the real one (empty = match)."""  # O(m)
     if not real.get("ok"):  # O(m)
@@ -737,8 +742,8 @@ def compare_sig(p: Planned, real: dict) -> list[str]:  # O(p^2 + p*m) total
     msgs: list[str] = []  # O(m)
     aliases = real.get("aliases") or {}  # O(1)
     if p.args_src is not None:  # O(m)
-        want = _params_from_src(p.args_src)  # O(m)
-        have = real["params"]  # O(m)
+        want = _drop_self(_params_from_src(p.args_src))  # O(m)
+        have = _drop_self(real["params"])  # O(m)
         wn, hn = [x["name"] for x in want], [x["name"] for x in have]  # O(m)
         for n in wn:  # O(p) iterations
             if n not in hn:  # O(p) list membership
