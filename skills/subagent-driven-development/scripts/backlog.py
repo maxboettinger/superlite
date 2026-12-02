@@ -1266,7 +1266,8 @@ def _issue_arg(s: str):
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     import autocommit  # O(1)
-    argv, _ = autocommit.split_plan(argv)  # --plan P anywhere: accepted and ignored (#336, #1346) | O(len argv)
+    rest, plan = autocommit.split_plan(argv)  # --plan P anywhere: moved to the end for every route's parser (#336, #1346) | O(len argv)
+    argv = rest + (["--plan", plan] if plan else [])  # a valueless --plan is dropped | O(len argv)
     if argv and argv[0] == "start":
         return _start(argv[1:])
     if argv and argv[0] in ROUTED:
