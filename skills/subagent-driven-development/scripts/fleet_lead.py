@@ -23,6 +23,8 @@ NoShell = fleet.NoShell  # moved to fleet.py: workers retry in a fresh pane too 
 
 
 DEFAULT_WINDOW = 400000  # O(1) the window /superlite:setup offers
+OWNER_WAIT_S = 5.0  # O(1) how long a stopped lead's session may take to end before its run is kept open (#1418)
+_sleep = time.sleep  # O(1) tests replace it
 GH_TOKENS = fleet.GH_TOKENS  # O(1) the seal helpers live in fleet.py beside PASS_THROUGH (#1049)
 GH_SEAL_FILE = fleet.GH_SEAL_FILE  # O(1)
 PLUGIN_ROOT = fleet.PLUGIN_ROOT  # O(1)
@@ -280,9 +282,44 @@ def plan_brief(plan, worktree, sl):  # O(1) the first message of a lead started 
         bb.WAVE_WAIT.format(sl=sl),
         'Never ask the user (AskUserQuestion is off): a major decision or an uncertainty goes to .superlite/question.json ({"questions": [...]}, the AskUserQuestion shape, 1 to 4 questions, your recommended option first and labelled "(Recommended)"); let running workers finish, then end your turn with Status: NEEDS_DECISION. Main answers with a message; continue from it. Rule minor and medium choices yourself and write each as one `Ruling: ...` line in .superlite/notes.md.',
         "Commit every task with commit_task on this worktree's branch. Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: main decides the integration after your DONE.",
+        f"Archive: after `{sl} finish` and the run its `stamp:` line names, and before Status: DONE, run `{sl} orchestrator end --plan .superlite` as your last command: it moves this run's records (progress, incidents, metrics, briefs, test summaries, with the plan and its build report) into the main checkout's .superlite/runs/ so they outlive this worktree. If you forget, `sl fleet stop` archives a finished run left open. A fix round main sends after DONE reopens the run first with `{sl} orchestrator set ai --plan .superlite` and ends it the same way.",
         bb.FIX_ROUND.format(sl=sl),
         "End: Status: DONE once every plan task is committed, the final review approved and every test layer the changed paths require ran green; Status: DONE_WITH_CONCERNS with one `Not run: <check> - <why>` line per check you could not run; Status: NEEDS_DECISION as above; otherwise Status: BLOCKED with the reason. Then the JSON block.",
     ]) + "\n"
+
+
+def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead's run, None when there is none (#1418)
+    """A plan lead's run (record `w` with `plan` and `lead_sd`) that holds a build report written since the run started is
+    archived with `orchestrator.end`; an open run, or one whose session still runs after OWNER_WAIT_S, is kept and the line
+    names the end command; no run: None."""
+    plan, lsd = w.get("plan"), w.get("lead_sd")  # O(1)
+    if not plan or not lsd or not Path(lsd).is_dir():  # O(1)
+        return None  # O(1)
+    import orchestrator  # noqa: PLC0415 | O(1)
+    import report  # noqa: PLC0415 | O(1)
+    lsd = Path(lsd)  # O(1)
+    if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933) | O(1)
+        return None  # O(1)
+    start = orchestrator.run_start(lsd)  # O(file)
+    try:  # O(1)
+        rep = report.stored_paths(plan)[0]  # O(1)
+        finished = rep.is_file() and (start is None or rep.stat().st_mtime >= start - 2)  # O(1)
+    except OSError:  # O(1)
+        finished = False  # O(1)
+    if finished:  # O(files)
+        owner = orchestrator.alive_owner(lsd)  # O(d)
+        for _ in range(int(OWNER_WAIT_S / 0.25)):  # the closed lead's process may still be ending | O(1)
+            if not owner:  # O(1)
+                break  # O(1)
+            _sleep(0.25)  # O(1)
+            owner = orchestrator.alive_owner(lsd)  # O(d)
+        if owner:  # never move the files of a run its session still works in | O(1)
+            return f"lead run {lsd} kept open: its session {owner[0]} still runs (pid {owner[1]}); sl orchestrator end --plan {lsd} archives it once that session ended"  # O(1)
+        line = orchestrator.end(lsd, str(plan))  # O(files)
+        return None if "nothing to end" in line else f"lead run archived: {line}"  # O(1)
+    if (lsd / "orchestrator.json").exists() or (lsd / "stable.json").exists():  # O(1)
+        return f"lead run {lsd} kept open: no build report of this run yet; sl orchestrator end --plan {lsd} archives it"  # O(1)
+    return None  # O(1)
 
 
 def _err(msg):  # O(1)

@@ -9,10 +9,10 @@
     orchestrator.py takeover [--plan P] [--force]
     orchestrator.py resume [--plan P]
 
-State: `.superlite/orchestrator.json` {mode, approved, by, time}, in the folder `state.resolve` finds: the plan's git toplevel
+State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
 `set`, `approve` and `bind` bind the session (CLAUDE_CODE_SESSION_ID) to that folder, so the hooks find the same state
-whatever directory the session was launched from. `end` closes a run: it moves the run markers (stable.json, prime.md,
+whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418): it moves the run markers (stable.json, prime.md,
 prime-haiku.md, pool.json) and the gate files (orchestrator.json, human-replies.jsonl) into the main checkout's `.superlite/runs/<time>-<label>/` (with a run.json manifest and copies of the plan and its build report) and
 releases the session's binding, so the coordinator guard stops. `takeover` binds this session to a run folder another
 session owns (`bind --force` plus a one-line message), so `end` and `set` act on it; `end` refuses another live session's folder and names it. `takeover` refuses (exit 2) a run whose owner session still runs (`alive_owner`: its Claude pid answers) unless `--force` (#1047). In human mode `plan_tools lint --stable`, `dispatch`,
@@ -39,7 +39,7 @@ import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
-from datetime import datetime  # O(1)
+from datetime import datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -55,6 +55,7 @@ BLOCK = ("BLOCKED: human orchestrator selected, show the plan, ask for approval,
 RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REPLIES,  # what `end` archives: markers, gate, | O(1)
              "progress.md", "incidents.jsonl", "metrics.jsonl", "lint-log.jsonl", "dispatch-log.jsonl", "chain-rulings.json",  # and the run's logs, so
              "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
+LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
 NO_SESSION = "orchestrator: no session id (CLAUDE_CODE_SESSION_ID); set SUPERLITE_STATE_DIR instead"  # O(1)
 
@@ -152,7 +153,22 @@ def lead_batch(sd: Path) -> str | None:  # O(1)
     except (OSError, IndexError, UnicodeDecodeError):  # O(1)
         return None  # O(1)
     m = re.match(r"#\s*Lead brief:\s*(\S+)", first)  # O(1)
-    return m.group(1) if m else None  # O(1)
+    return m.group(1) if m and m.group(1) != "plan" else None  # a plan lead's heading names a plan, not a batch (#1418) | O(1)
+
+
+def run_start(sd: Path) -> float | None:  # O(file)
+    """Epoch seconds the run in sd started: orchestrator.json `started` (kept across `set` in one session), else `time`
+    (local), else the UTC stamp opening stable.json's run_id, else None. Never raises."""
+    for key in ("started", "time"):  # O(1)
+        try:  # O(1)
+            return datetime.fromisoformat(str(json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))[key])).timestamp()  # O(file)
+        except Exception:  # noqa: BLE001 | O(1)
+            pass  # O(1)
+    try:  # O(1)
+        rid = str(json.loads((Path(sd) / "stable.json").read_text(encoding="utf-8"))["run_id"])  # O(file)
+        return datetime.strptime(rid[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()  # O(1)
+    except Exception:  # noqa: BLE001 | O(1)
+        return None  # O(1)
 
 
 def run_tags(sd: Path, session: str | None = None) -> dict:  # mode, orchestrator and fleet of a run folder; a failing source gives None | O(file)
@@ -238,7 +254,7 @@ def _run_end_fields(sd: Path, plan_path, batch, outcome) -> dict:  # the run_end
 
 
 def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  # O(files)
-    """Archive the run's markers, gate files and logs into the main checkout's `.superlite/runs/<time>-<label>/`
+    """Archive the run's markers, gate files and logs (those written before the run started go to its leftovers/ folder, #1418) into the main checkout's `.superlite/runs/<time>-<label>/`
     (sd/runs outside git) with a run.json manifest and copies of the plan and its build report; release the session; one line."""
     import report  # O(1)
     import run_archive  # O(1)
@@ -248,7 +264,30 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     present += sorted({p.name for pat in ("test-summary-*.json", "test-summary-*.log", "test-summary.latest")  # per-run summaries | O(files)
                        for p in sd.glob(pat)})  # O(files)
     batch = lead_batch(sd)  # O(1)
-    tel = _run_end_fields(sd, plan_path, batch, outcome)  # before stable.json and the logs move | O(M + B + n*(n + e))
+    start = run_start(sd)  # O(file)
+    old_files, old_briefs, dest = [], [], None  # written before the run started: moved aside under leftovers/ (#1418) | O(1)
+    if start is not None and (present or kept):  # O(files)
+        def older(p: Path) -> bool:  # O(1)
+            try:  # O(1)
+                return p.lstat().st_mtime < start - 2  # O(1)
+            except OSError:  # O(1)
+                return False  # O(1)
+        old_files = [f for f in present if f != FILE and older(sd / f)]  # O(files)
+        old_briefs = [f for f in kept if older(sd / "briefs" / f)]  # O(files)
+        present = [f for f in present if f not in old_files]  # O(files)
+        kept = [f for f in kept if f not in old_briefs]  # O(files)
+    if old_files or old_briefs or present or kept:  # something to end | O(1)
+        import run_archive as _ra  # O(1)
+        dest = _ra.new_run(sd, batch or Path(sd).resolve().parent.name)  # O(1)
+        lo = dest / LEFTOVERS  # O(1)
+        for f in old_files:  # O(files)
+            lo.mkdir(exist_ok=True)  # O(1)
+            shutil.move(str(sd / f), str(lo / f))  # O(size)
+        for f in old_briefs:  # O(files)
+            (lo / "briefs").mkdir(parents=True, exist_ok=True)  # O(1)
+            shutil.move(str(sd / "briefs" / f), str(lo / "briefs" / f))  # O(size)
+    leftovers = sorted(old_files + [f"briefs/{f}" for f in old_briefs])  # O(files log files)
+    tel = _run_end_fields(sd, plan_path, batch, outcome)  # before stable.json and the logs move; leftovers already left sd | O(M + B + n*(n + e))
     state.unbind(sd)  # O(d)
     (sd / "inline-flow.json").unlink(missing_ok=True)  # the inline-flow marker ends with the run (#148) | O(1)
     scratch = sd / "scratch"  # the coordinator's scratch folder ends with the run (#690) | O(1)
@@ -258,10 +297,9 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     elif scratch.is_dir():  # O(scratch)
         shutil.rmtree(scratch, ignore_errors=True)  # a locked file must not stop the archive below | O(scratch)
     tail = "; scratch folder removed" if existed and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
-    if not present and not kept:  # O(1)
+    if dest is None:  # O(1)
         return f"orchestrator: nothing to end in {sd}{tail}"  # O(1)
     checkout = Path(sd).resolve().parent  # O(1)
-    dest = run_archive.new_run(sd, batch or checkout.name)  # O(1)
     for f in present:  # O(files)
         shutil.move(str(sd / f), str(dest / f))  # copes with another volume | O(size)
     if kept:  # O(files)
@@ -277,11 +315,15 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     branch = _branch(checkout)  # O(1) git
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(),
+            "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,
             "mode": tel.get("mode"), "orchestrator": tel.get("orchestrator"), "fleet": tel.get("fleet")}  # O(1)
     run_archive.write_manifest(dest, info)  # O(1)
     run_archive.write_manifest(dest, {**info, "files": sorted(p.name for p in dest.iterdir())})  # run.json lists itself | O(files)
     trimmed = run_archive.prune(dest.parent)  # O(runs)
     more = f"; {trimmed} older runs trimmed" if trimmed else ""  # O(1)
+    aside = ""  # O(1)
+    if leftovers:  # O(1)
+        aside = f"; {len(leftovers)} older files moved to {dest / LEFTOVERS} (written before the run started {info['started']})"  # O(1)
     try:  # a lead's run end waits for its batch (#933) | O(size)
         import telemetry  # O(1)
         if batch:  # O(1)
@@ -292,7 +334,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         pass  # O(1)
     parts = ([f"branch {branch}"] if branch else []) + ([f"plan {plan_path.resolve()}"] if plan_path else [])  # O(1)
     who = f"; run {Path(sd).resolve()}" + (f" ({', '.join(parts)})" if parts else "")  # O(1)
-    return f"orchestrator: run ended; {moved} files moved to {dest}{who}{tail}{more}"  # O(1)
+    return f"orchestrator: run ended; {moved} files moved to {dest}{who}{aside}{tail}{more}"  # O(1)
 
 
 foreign_worktree = state.foreign_worktree  # the #199 check and state.resolve share one test (#224) | O(1)
@@ -650,7 +692,13 @@ def main(argv=None):  # O(1)
             print(f"orchestrator: session bound to {state._abs(sd)}")  # O(d)
             return 0  # O(1)
     if a.cmd == "set":  # O(1)
-        write_state(sd, {"mode": a.mode, "approved": a.mode == "ai", "by": a.by, "time": now()})  # O(1)
+        sid = state.session_id()  # O(1)
+        prev = read_state(sd) or {}  # O(file)
+        running = (sd / "stable.json").exists() or (sd / "pool.json").exists()  # a run in progress | O(1)
+        first = prev.get("started") or prev.get("time")  # a run written before `started` existed has only `time` | O(1)
+        keep = bool(first and (running or sid and prev.get("session") == sid))  # a later set of the same session or mid-run (takeover, no session id) keeps the run's first start | O(1)
+        write_state(sd, {"mode": a.mode, "approved": a.mode == "ai", "by": a.by, "time": now(), "session": sid,
+                         "started": first if keep else now()})  # O(1)
         if a.mode == "ai" and a.ruling:  # O(1)
             f = sd / "progress.md"  # O(1)
             with f.open("a", encoding="utf-8") as fh:  # O(1)
