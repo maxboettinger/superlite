@@ -164,7 +164,7 @@ def test_triage_json(tmp_path):
     d = json.loads(r.stdout)
     assert d["entries"] == 4 and d["since"] is None and d["issues_read"] is True
     assert len(d["groups"]) == 4
-    keys = {"rank", "count", "kinds", "versions", "text", "also", "first", "last", "harness", "projects", "hosts", "issue", "ids"}
+    keys = {"rank", "count", "kinds", "versions", "text", "also", "commands", "first", "last", "harness", "projects", "hosts", "issue", "ids"}
     assert all(set(g) == keys for g in d["groups"])
     g3 = next(g for g in d["groups"] if g["ids"] == ["a3"])
     assert g3["kinds"] == ["idea"] and g3["versions"] == ["1.6.10"]

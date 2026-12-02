@@ -23,7 +23,7 @@ Files: `$SUPERLITE_HOME/feedback.jsonl` (default `~/.superlite/`), append-only, 
 line, `#` comments) whose inbox triage reads over ssh (`$SUPERLITE_SSH` replaces the ssh command). Text is scrubbed
 when logged: home paths become `~`, e-mail addresses `<email>`, tokens `<secret>`. Stdlib only.
 
-Library: `add_auto(tool, reason, target, version) -> bool` logs one machine-found stop as an entry of kind `auto` (`finish`
+Library: `add_auto(tool, reason, target, version, command="") -> bool` logs one machine-found stop as an entry of kind `auto` (`finish`
 calls it per distinct stop, #140). Triage lists an auto group (signature = tool + reason, a rule-block adds rule and target pattern) only from
 two entries on, and matches entry ids against the open issues and those closed within 30 days (#182).
 """
@@ -57,6 +57,7 @@ SCRUB = [(re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/\s]+"), "~")
          (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}"), "<secret>"),
          (re.compile(r"(?i)\b(bearer|token|password|api[_-]?key)([\s:=]+)\S{8,}"), r"\1\2<secret>"),
          (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>")]
+ENV_SECRET = re.compile(r"""\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY)[A-Z0-9_]*=)(?!\$)(?:"[^"]*"|'[^']*'|[^\s;|&]+)""")  # O(1)
 STOP = {"the", "and", "for", "with", "this", "that", "from", "when", "again", "its", "was", "are", "not", "but",  # O(1)
         "into", "then", "than", "after", "before", "has", "had", "have", "does", "did", "should"}
 HARNESS_ENV = [("CLAUDECODE", "claude-code")]  # O(1)
@@ -71,6 +72,11 @@ def scrub(text: str) -> str:  # O(w)
     for rx, repl in SCRUB:  # O(1) iterations (7)
         text = rx.sub(repl, text)  # O(w)
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"  # O(w)
+
+
+def scrub_command(command: str) -> str:  # O(w)
+    """`scrub` for a refused command: also hides the value of an upper-case secret variable (`GITHUB_TOKEN=...`)."""
+    return scrub(ENV_SECRET.sub(r"\1<secret>", command))  # O(w)
 
 
 def version() -> str:  # O(size of package.json)
@@ -356,15 +362,17 @@ def _emit(fkind: str, reason) -> None:  # one telemetry line, no text; never rai
         pass  # O(1)
 
 
-def add_auto(tool: str, reason: str, target: str, version: str) -> bool:  # O(w) + locked append
+def add_auto(tool: str, reason: str, target: str, version: str, command: str = "") -> bool:  # O(w) + locked append
     """Log one machine-found stop as an entry of kind `auto`, scrubbed like `add` (home paths, e-mail addresses, tokens).
     Called again with the same tool and reason it writes a second entry: triage groups them. False when the tool is empty
-    or the inbox cannot be written; never raises."""
+    or the inbox cannot be written; never raises. A non-empty `command` (the refused command) is stored as its own field (#1398)."""
     tool, reason, target = scrub(str(tool)), scrub(str(reason)), scrub(str(target))  # O(w)
     if not tool:  # O(1)
         return False  # O(1)
+    command = scrub_command(" ".join(str(command or "").split()))  # O(w)
     text = scrub(f"{tool} {reason}" + (f": {target}" if target else ""))  # O(w)
-    entry = new_entry("auto", text, ver=scrub(str(version)), tool=tool, reason=reason, target=target)  # O(w)
+    entry = new_entry("auto", text, ver=scrub(str(version)), tool=tool, reason=reason, target=target,  # O(w)
+                      **({"command": command} if command else {}))
     try:  # O(1)
         append(home() / "feedback.jsonl", [entry])  # O(w) + fsync
     except OSError:  # O(1)
@@ -443,6 +451,11 @@ def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
     return 0  # O(1)
 
 
+def group_commands(entries: list) -> list[str]:  # O(i*w)
+    """The distinct non-empty refused commands of the entries, scrubbed, in first-seen order (#1398)."""
+    return list(dict.fromkeys(c for c in (scrub_command(str(e.get("command") or "")) for e in entries) if c))  # O(i*w)
+
+
 def _group_json(n: int, g: dict, issues) -> dict:  # O(w*i + t*w)
     es = g["entries"]  # O(1)
     texts = list(dict.fromkeys(scrub(e["text"]) for e in es))  # O(i*w)
@@ -450,7 +463,7 @@ def _group_json(n: int, g: dict, issues) -> dict:  # O(w*i + t*w)
     dates = [str(e.get("date", "?"))[:10] for e in es]  # O(i)
     vals = lambda k: sorted({str(e.get(k) or "?") for e in es})  # O(i log i)
     return {"rank": n, "count": len(es), "kinds": vals("kind"), "versions": sorted(vals("version"), key=lambda v: (version_key(v), v)),  # O(i log i)
-            "text": texts[0], "also": texts[1:3], "first": min(dates), "last": max(dates), "harness": vals("harness"),
+            "text": texts[0], "also": texts[1:3], "commands": group_commands(es), "first": min(dates), "last": max(dates), "harness": vals("harness"),
             "projects": vals("project"), "hosts": vals("host"),
             "issue": {"number": iss.get("number"), "title": iss.get("title", "")} if iss else None, "ids": [e["id"] for e in es]}
 
@@ -506,6 +519,8 @@ def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
             print(f"- issue: maybe #{iss.get('number')} {iss.get('title', '')}" if iss else "- issue: none (new)")  # O(1)
         if len(texts) > 1:  # O(1)
             print("- also: " + "; ".join(f'"{t}"' for t in texts[1:3]))  # O(w)
+        if cs := group_commands(es):  # O(i*w)
+            print("- commands: " + "; ".join(f'"{c}"' for c in cs[:3]) + (f" (+{len(cs) - 3} more)" if len(cs) > 3 else ""))  # O(w)
         print("- ids: " + " ".join(e["id"] for e in es))  # O(i)
     if held:  # O(1)
         print(f"\n## held back: {len(held)} one-off auto entries (an auto group is listed from {AUTO_MIN} entries on)")  # O(1)
