@@ -18,8 +18,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/crash"):
-            self._send(200, {"crashing": True})
             self.server.crash()
+            self._send(200, {"crashing": True})
             return
         self._send(200, {"ok": True, "path": self.path[:50]})
 

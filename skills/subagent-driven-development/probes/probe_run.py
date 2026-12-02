@@ -207,11 +207,17 @@ def exc_from_text(text: str) -> str:  # O(len text) total
     return "Exception"  # O(1)
 
 
+LATE_DEATH = "server found stopped before the next request probe; restarted"  # O(1)
+
+
 # ----------------------------------------------------------------------------- worker side
 class _WorkerState:  # O(1)
     adapter: Any = None  # O(1) | the loaded adapter module
     ctx: Any = None  # O(1)
     server_starts = 0  # O(1)
+    last_input: Any = None  # O(1) | repr of the last passing request probe's input
+    found_dead = False  # O(1) | a request probe found the server stopped at its pre-check
+    dead_input: Any = None  # O(1) | last_input as it was then: the step overwrites last_input before it replies
     port: Any = None  # O(1) | adapter-supplied
     stop: Any = None  # O(1)
     raises: tuple = ()  # O(1)
@@ -302,7 +308,7 @@ def named_raise(e: BaseException, names) -> bool:  # O(mro * k) k = names
     return False  # O(1)
 
 
-def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float):  # O(adapter call + input + output bytes) total
+def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first: bool = True):  # O(adapter call + input + output bytes) total
     """Return (normalized_result, problem|None). problem = dict(status, detail, ...)."""  # O(1)
     ad = st.adapter  # O(1)
     expected = tuple(getattr(ad, "EXPECTED_ERRORS", (ValueError,)))  # O(k) k = expected error types
@@ -310,8 +316,17 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float):  # O(
     try:  # O(1)
         if entry in ("request", "raw") and (st.port is None or not _healthy(st)):  # O(1)
             if st.port is not None:  # O(1)
+                # first item only: a death between the items of a Seq is this probe's, not the previous one's
+                dead = not _healthy(st)  # O(1) + health check
+                if first and dead:  # O(1) | the server died after the previous probe answered
+                    st.found_dead, st.dead_input = True, st.last_input  # O(1)
                 _stop_server(st)  # O(1)
-            _start_server(st)  # O(1)
+                _start_server(st)  # O(1)
+                if dead and not first:  # O(1) | an earlier item of this Seq killed it
+                    return None, {"status": "crash", "exc": "ServerDied", "frames": [],  # O(1)
+                                  "detail": "server stopped during the sequence; restarted"}  # O(1)
+            else:  # O(1)
+                _start_server(st)  # O(1)
         if entry == "call":  # O(1)
             try:  # O(1)
                 r = ad.call(item)  # O(adapter call) + O(len result)
@@ -398,7 +413,7 @@ def _step(st: _WorkerState, msg: dict, modules: dict) -> dict:  # O(items * exec
         items = list(inp) if type(inp).__name__ == "Seq" else [inp]  # O(items)
         results = []  # O(1)
         for item in items:  # O(items) iterations
-            res, problem = _exec_one(st, entry, item, probe.get("expect"), timeout)  # O(exec cost) per item
+            res, problem = _exec_one(st, entry, item, probe.get("expect"), timeout, first=not results)  # O(exec cost) per item
             results.append(res)  # O(1)
             if problem:  # O(1)
                 out.update(problem)  # O(1)
@@ -427,6 +442,12 @@ def _step(st: _WorkerState, msg: dict, modules: dict) -> dict:  # O(items * exec
     if out["status"] not in ("pass", "skip") and inp is not None:  # O(1)
         r = repr(inp)  # O(input size) repr
         out["input"] = r if len(r) <= 200_000 else None  # O(1)
+    if entry in ("request", "raw"):  # O(1)
+        if out["status"] == "pass" and inp is not None:  # O(1)
+            r = repr(inp)  # O(input size) repr
+            st.last_input = r if len(r) <= 200_000 else None  # O(1)
+        else:  # O(1)
+            st.last_input = None  # O(1)
     out["elapsed"] = round(time.perf_counter() - t0, 4)  # O(1)
     return out  # O(1)
 
@@ -502,7 +523,9 @@ def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages recei
         except BaseException as e:  # O(1) | noqa: BLE001
             rep = {"status": "error", "detail": f"worker failure: {type(e).__name__}: {e}"[:200],  # O(1)
                    "size": msg.get("size")}  # O(1)
-        rep["server"] = {"starts": st.server_starts, "port": st.port}  # O(1)
+        rep["server"] = {"starts": st.server_starts, "port": st.port, "found_dead": st.found_dead,  # O(1)
+                         "prev_input": st.dead_input if st.found_dead else None}  # O(1)
+        st.found_dead = False  # O(1)
         send(rep)  # O(len reply) serialize + write
     _stop_server(st)  # O(1)
     shutil.rmtree(tmp, ignore_errors=True)  # O(tmp files) rmtree
@@ -518,6 +541,8 @@ class Cfg:  # O(1)
         self.stats_lock = threading.Lock()  # O(1)
         self.killed_pids: list[int] = []  # O(1)
         self.server_starts: dict[int, int] = {}  # O(1)
+        self.late_inputs: dict[tuple, Any] = {}  # O(1) | (probe id, size) -> repr of the input of a late death
+        self.late_deaths: list = []  # O(1) | (meta, size) of passing request probes whose server was found dead next
         self.server_ports: set[int] = set()  # O(1)
         self.workers_started = 0  # O(1)
         self.raises: list[str] = []  # O(1)
@@ -566,6 +591,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
     def __init__(self, cfg: Cfg):  # O(1)
         self.cfg = cfg  # O(1)
         self.dead = False  # O(1)
+        self.last_request: tuple[dict, Any] | None = None  # O(1) | this worker's previous passing request probe
         self.errf = tempfile.NamedTemporaryFile(prefix="probe-worker-", suffix=".err", delete=False)  # O(1)
         cmd = [project_python(getattr(cfg, "out_root", cfg.root)), "-X", "utf8", str(HERE / "probe_run.py"), "--worker",  # O(1) project interpreter: the project's .venv, not a --commit checkout's
                "--root", str(cfg.root), "--adapter", str(cfg.adapter)]  # O(1)
@@ -662,6 +688,10 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
                 self.cfg.server_starts[self.p.pid] = srv["starts"]  # O(1)
                 if srv["port"]:  # O(1)
                     self.cfg.server_ports.add(srv["port"])  # O(1)
+                if srv.get("found_dead") and self.last_request is not None:  # O(1)
+                    self.cfg.late_deaths.append(self.last_request)  # O(1)
+                    self.cfg.late_inputs[self.last_request[0]["id"], self.last_request[1]] = srv.get("prev_input")  # O(1)
+        self.last_request = (meta, size) if meta["entry"] in ("request", "raw") and rep["status"] == "pass" else None  # O(1)
         if rep["status"] in ("crash", "wrong-status", "leak") and not any(  # O(frames * in_repo)
                 self.cfg.in_repo(f) for f, _ in rep.get("frames", [])):  # O(1)
             rep["frames"] = rep.get("frames", []) + frames_from_text(self._stderr_tail(off))  # O(stderr bytes from off) file read + parse
@@ -830,6 +860,10 @@ def group_key(res: dict, cfg: Cfg) -> tuple[str, tuple[str, int] | None]:  # O(f
 
 
 # ----------------------------------------------------------------------------- regression tests
+DIED_CHECK = '''            if not _alive(ad, port):
+                return "server stopped after the request"
+'''  # O(1) | spliced into the generated test of a ServerDied group only
+
 REGRESSION_TEMPLATE = '''"""Generated by probe_run.py: {category} {kind} ({key}).
 Minimal input shrunk from {orig_size}; probe {probe_id}. Fix the code, keep this test."""
 import importlib.util
@@ -876,6 +910,19 @@ def _server(ad):
     return port, stop
 
 
+def _alive(ad, port):
+    if hasattr(ad, "health"):
+        try:
+            return bool(ad.health())
+        except Exception:
+            return False
+    try:
+        socket.create_connection(("127.0.0.1", port), 1.0).close()
+        return True
+    except OSError:
+        return False
+
+
 def _problem(ad):
     expected = tuple(getattr(ad, "EXPECTED_ERRORS", (ValueError,)))
     stop = None
@@ -896,7 +943,7 @@ def _problem(ad):
                     s.shutdown(socket.SHUT_WR)
                     head = s.recv(64)
                 status = int(head[9:12]) if head[:5] == b"HTTP/" else 0
-            allowed = EXPECT.get("status") if EXPECT else None
+{died_check}            allowed = EXPECT.get("status") if EXPECT else None
             if allowed and status not in allowed:
                 return f"status {{status}} not in {{allowed}}"
             if not allowed and 500 <= status < 600 and status not in (501, 505):
@@ -977,6 +1024,7 @@ def _write_regression(cfg: Cfg, group: dict, rep: dict) -> str | None:  # O(t lo
         category=cat, kind=group["kind"], key=group["key"].replace('"', "'"),  # O(1)
         orig_size=group.get("size"), probe_id=group["probe"],  # O(1)
         entry=meta["entry"], input_text=rep["input"], expect=expect,  # O(1)
+        died_check=DIED_CHECK if group.get("exc") == "ServerDied" else "",  # O(1)
         timeout=timeout_for(meta, cfg), raises=tuple(getattr(cfg, "raises", [])), test_name=f"probe_{cat}_{n}")  # O(1)
     def body(t):  # O(len t)
         return t[t.index("ROOT ="):t.index("def test_")]  # O(len t) two index scans
@@ -1460,6 +1508,11 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
             with cf.ThreadPoolExecutor(max_workers=min(nworkers, len(tasks))) as ex:  # O(1) + thread start
                 done = list(ex.map(lambda m: run_probe(pool, cfg, m), tasks))  # O(p * probe cost / w) wall-clock, probes run in parallel
         done.sort(key=lambda r: order[r["id"]])  # O(p log p)
+        for dmeta, dsize in cfg.late_deaths:  # O(late deaths * p)
+            for r in done:  # O(p)
+                if r["id"] == dmeta["id"] and r["status"] == "pass":  # O(1)
+                    r.update(status="crash", exc="ServerDied", detail=LATE_DEATH, frames=[], size=dsize,  # O(1)
+                             probe_meta=dmeta, prev_pass_size=None, input=cfg.late_inputs.get((dmeta["id"], dsize)))  # O(1)
         results_run_seconds = round(time.time() - t_run, 3)  # O(1)
 
         # group failures by root cause
@@ -1574,6 +1627,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
         "elapsed": round(time.time() - t_start, 3), "run_seconds": results_run_seconds,  # O(1)
         "probes_run": len(done), "run_timeout": timeout_for({"entry": "run"}, cfg),  # O(1)
         "workers_started": cfg.workers_started, "server_starts": sum(cfg.server_starts.values()),  # O(1)
+        "server_found_dead": len(cfg.late_deaths),  # O(1)
         "server_ports": sorted(cfg.server_ports), "killed_pids": cfg.killed_pids,  # O(1)
         "failure_groups": len(results["failures"]), "dismissed_groups": len(results["dismissed"]),  # O(1)
     }  # O(1)

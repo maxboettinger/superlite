@@ -224,7 +224,103 @@ def test_shared_server_restarts_only_on_crash(tmp_path):
     res = run(proj2, "--categories", "http", "--probes", proj2 / "probes_crash", "--workers", "1",
               "--files", "src/fixture_site.py")
     assert res["stats"]["probes_run"] == 20 and res["stats"]["server_starts"] == 2
-    assert len(res["failures"]) == 1 and res["failures"][0]["exc"] == "ServerDied"
+    assert len(res["failures"]) == 1 and res["failures"][0]["exc"] == "ServerDied", (res["failures"], res["stats"])
+
+
+LAGGING_HEALTH = '''
+
+_LAG = {"after_crash": 0}
+_fixture_request = request
+_fixture_start = start_server
+
+
+def start_server():
+    _LAG["after_crash"] = 0
+    return _fixture_start()
+
+
+def request(method, path, body):
+    out = _fixture_request(method, path, body)
+    if path.startswith("/crash"):
+        _LAG["after_crash"] = 1
+    return out
+
+
+def health():
+    """Healthy at the first check after /crash, stopped from the next: the server died just after the runner looked."""
+    if _LAG["after_crash"]:
+        _LAG["after_crash"] += 1
+        return _LAG["after_crash"] == 2
+    return True
+'''
+
+
+def test_a_server_found_dead_before_the_next_request_is_a_crash_of_the_probe_before(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    with open(proj / "adapter.py", "a", encoding="utf-8") as fh:
+        fh.write(LAGGING_HEALTH)
+    res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",
+              "--files", "src/fixture_site.py")
+    assert len(res.get("failures", [])) == 1, (res.get("failures"), res.get("stats", res))
+    group = res["failures"][0]
+    assert group["probes"] == ["http/echo_10"] and group["kind"] == "crash" and group["exc"] == "ServerDied", group
+    assert group.get("regression_test"), group
+    echo10 = next(p for p in res["probes"] if p["id"] == "http/echo_10")
+    assert echo10["status"] == "crash" and "before the next request probe" in echo10["message"], echo10
+    assert res["stats"]["server_found_dead"] == 1 and res["stats"]["server_starts"] == 2, res["stats"]
+    # the regression test replays the request of the probe that killed the server, not of the one that found it dead
+    assert "/crash" in (proj / group["regression_test"]).read_text(encoding="utf-8")
+
+
+LATE_PROBES = '''from pack._common import P, Seq
+
+CATEGORY = "http"
+PROBES = [{probes}]
+'''
+
+
+def test_a_server_found_dead_inside_a_sequence_is_not_blamed_on_the_probe_before(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    probes = proj / "probes_seq"
+    probes.mkdir()
+    (probes / "seq.py").write_text(LATE_PROBES.format(probes=(
+        'P("ok", "request", lambda n, ctx: ("GET", "/echo", None)), '
+        'P("seq", "request", lambda n, ctx: Seq([("GET", "/crash", None), ("GET", "/echo", None)]))')),
+        encoding="utf-8")
+    res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
+    ok = next(p for p in res["probes"] if p["id"] == "http/ok")
+    assert ok["status"] == "pass" and res["stats"]["server_found_dead"] == 0, (ok, res["stats"])
+    seq = next(p for p in res["probes"] if p["id"] == "http/seq")
+    assert seq["status"] == "crash" and "sequence" in seq["message"], seq
+    assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/seq"], res["failures"]
+
+
+def test_the_regression_test_of_a_server_death_fails_while_the_server_still_dies(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",
+              "--files", "src/fixture_site.py")
+    group = next(g for g in res["failures"] if g["exc"] == "ServerDied")
+    test = proj / group["regression_test"]
+    assert "/crash" in test.read_text(encoding="utf-8")
+    after = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)],
+                           cwd=proj, capture_output=True, text=True)
+    assert after.returncode != 0 and "server stopped after the request" in after.stdout + after.stderr, after.stdout
+
+
+def test_the_first_late_death_of_a_probe_keeps_its_own_size_and_input(tmp_path):
+    proj = make_project(tmp_path, "probe_server")
+    with open(proj / "adapter.py", "a", encoding="utf-8") as fh:
+        fh.write(LAGGING_HEALTH)
+    probes = proj / "probes_sizes"
+    probes.mkdir()
+    (probes / "sizes.py").write_text(LATE_PROBES.format(probes=(
+        'P("crash_sizes", "request", lambda n, ctx: ("GET", f"/crash?n={n}", None), sizes=(1, 10, 100))')),
+        encoding="utf-8")
+    res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
+    assert len(res.get("failures", [])) == 1, (res.get("failures"), res.get("stats", res))
+    group = res["failures"][0]
+    assert group["size"] == 1, group
+    assert "/crash?n=1'" in (proj / group["regression_test"]).read_text(encoding="utf-8")
 
 
 def test_incremental_skips_unchanged(tmp_path):
@@ -391,7 +487,7 @@ def test_generated_server_adapter_has_start_server_and_passes_the_probes(tmp_pat
 def test_generated_server_adapter_regression_tests_run_against_the_adapter(tmp_path):
     proj = generated_server_project(tmp_path)
     res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1", "--files", "src/fixture_site.py")
-    assert res["failures"], "the crash probe should produce a failure group"
+    assert res.get("failures"), ("the crash probe should produce a failure group", [p for p in res.get("probes", []) if p["id"] == "http/echo_10"], res.get("stats", res))
     tests = res["failures"][0].get("regression_test")
     assert tests, res["failures"][0]
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(proj / tests)],
