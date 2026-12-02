@@ -211,13 +211,17 @@ def _run_end(root, name):  # O(T) + spawns
 
 
 def main(argv=None):  # O(T + C) + spawns
-    ap = argparse.ArgumentParser(prog="mutate.py", description=__doc__)  # O(1)
+    ap = argparse.ArgumentParser(prog="mutate.py", description=__doc__, epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     sub = ap.add_subparsers(dest="command", required=True)  # O(1)
     sp = sub.add_parser("start")  # O(1)
     sp.add_argument("sha")  # O(1)
     sp.add_argument("--name", required=True)  # O(1)
     sp.add_argument("--copy", action="append", default=[], metavar="PATH")  # O(1)
     sub.add_parser("end").add_argument("name")  # O(1)
+    for sp in dict.fromkeys(sub.choices.values()):  # --plan after the verb is accepted and ignored (#1346) | O(1)
+        if "--plan" not in sp._option_string_actions:  # O(1)
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(len argv)
     try:  # O(1)
         root = _project(os.getcwd())  # O(d) + process spawn
