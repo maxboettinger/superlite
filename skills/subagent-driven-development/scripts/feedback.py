@@ -30,6 +30,7 @@ import re  # O(1)
 import shlex  # O(1)
 import socket  # O(1)
 import subprocess  # O(1)
+import io  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
@@ -482,7 +483,8 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("--host", action="append", help="ssh host whose inbox may hold the ids (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(1)
-    sys.stdout.reconfigure(encoding="utf-8")  # O(1)
+    if isinstance(sys.stdout, io.TextIOWrapper):  # O(1)
+        sys.stdout.reconfigure(encoding="utf-8")  # O(1)
     return {"add": cmd_add, "triage": cmd_triage, "mark": cmd_mark}[a.cmd](a)  # O(1) + the subcommand
 
 
