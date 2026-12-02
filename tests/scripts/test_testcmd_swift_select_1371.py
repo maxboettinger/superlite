@@ -55,3 +55,9 @@ def test_target_folder_maps_to_target(tmp_path, monkeypatch):
 def test_non_target_folder_still_unmapped(tmp_path, monkeypatch):
     root = project(tmp_path, monkeypatch)
     assert testcmd.unfiltered_paths(root, ["Sources/App"]) == ["Sources/App"]
+
+
+def test_brace_on_first_line_of_joined_attribute_line():
+    text = "@Test func a() { #expect(\n  x == 1\n) }\nstruct After {\n  @Test func b() {}\n}\n"
+    assert [(n, f, l) for n, f, l in testcmd.swift_types(text)] == [("After", 4, 6)]
+    assert testcmd.swift_suites(text) == ["a()", "After"]

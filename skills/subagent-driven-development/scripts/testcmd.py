@@ -327,7 +327,7 @@ def _swift_scan(text: str):  # (type entries [name, first, last, marked, xctest,
             stack.append(entry)  # O(1)
         if ln:  # any other non-blank line ends the attribute run | O(1)
             attrs = []  # O(1)
-        for ch in raw:  # O(len)
+        for ch in ln:  # a joined attribute's earlier lines count too | O(len)
             if ch == "{":  # O(1)
                 depth += 1  # O(1)
                 for e in stack:  # O(s)
