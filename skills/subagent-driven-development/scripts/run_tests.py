@@ -12,7 +12,7 @@ A `--fast` path that maps to no test filter (a Swift file in no test target unde
 The test command comes from, in order: the project's `.superlite/test-cmd.json`, the main checkout's, the user-level entry for the detected language (`~/.config/superlite/test-cmd.json`), then detection.
 Every exit path leaves a summary: a usage error, an unknown task, a missing pytest, an unprepared tree or a crash (`run_tests crashed: ...`, exit 2) writes a red zero summary; `--wait` names a background run whose process died (its pid sits in `<summary>.pid`) and the log of one that timed out.
 A foreground full run also keeps its summary as `test-summary-full.json` beside the summary; no later fast, recorded or failed run overwrites it (#593). A `--fast` test file carrying a marker the project's addopts `-m` deselects runs with `-m "<marker> or (<addopts expr>)"` and says so on stderr; an explicit `-m` wins.
-A macOS `xcodebuild test` outside the desktop login session (`launchctl managername` not `Aqua`) stops before any run with an ENV-ERROR (exit 2); `SUPERLITE_GUI_CHECK=0` and `"lock": false` skip the check (#561).
+A macOS `xcodebuild test` outside the desktop login session (`launchctl managername` not `Aqua`) stops before any run with an ENV-ERROR (exit 2); `SUPERLITE_GUI_CHECK=0` and `"lock": false` skip the check (#561). A remote write worker (`SUPERLITE_REMOTE_SNAPSHOT` set) whose test-cmd.json sets `"lock": false` gets exit 2 for a full run, since the lead runs the full suite (#1362).
 xcsift console log lines listed under errors[] never fail a run that exited 0 with no failed test: they surface as one `WARNING` (#1091); `python -m unittest` output (alone or chained with `&&`) is read for its `Ran N tests` counts and failing ids (#1092).
 A red xcodebuild run that never reached its test runner (testmanagerd) is the same ENV-ERROR stop, not a failing test (#561).
 A red pytest id in the output is placed at its file with its message and line when the file exists, else it stays `-::<id>: <message>` (B119).
@@ -1760,6 +1760,15 @@ def pytest_usage_reason(text: str, cwd) -> str:  # O(len text) cwd: the folder t
     return f"pytest usage error (exit 4): {pytest_usage_line(text)} (cwd {cwd})"[:300]  # O(len text)
 
 
+REMOTE_FULL = 'a full run does not start on this remote machine: test-cmd.json sets "lock": false, so its test command runs through another machine; run --fast PATHS (with --task Tn) here, and the lead runs the full suite (#1362)'  # O(1)
+
+
+def remote_full_refusal(spec: dict, label: str, whole: bool, tspec, env=None) -> str:  # REMOTE_FULL for a remote write worker's full run under "lock": false, else "" | O(1)
+    env = os.environ if env is None else env  # O(1)
+    refused = env.get("SUPERLITE_REMOTE_SNAPSHOT") and spec.get("lock") is False and tspec is None and (label == "full" or whole)  # O(1)
+    return REMOTE_FULL if refused else ""  # O(1)
+
+
 def usage_error(a, label, reason):  # O(summary size) a usage error: stderr, zero summary, exit 2
     print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
     write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)  # O(1)
@@ -3137,6 +3146,9 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         DROPPED = dropped_note(spec)  # O(1)
         print(f"run_tests: {DROPPED}; the whole command runs: {spec['command']}", file=sys.stderr)  # O(1)
     whole = bool(DROPPED) and not a.marker and not passthrough_selects(a) and spec["command"] == resolved  # a dropped run of the whole command takes the full-run gate (#714) | O(1)
+    refusal = remote_full_refusal(spec, label, whole, tspec)  # before any setup, tree or test command (#1362) | O(1)
+    if refusal:  # O(1)
+        return usage_error(a, label, refusal)  # O(summary size)
     if label == "full" and not a.task and not tspec and not in_place and not getattr(a, "destination", None) and not getattr(a, "passthrough", None) and not spec["python"]:  # a green maxapp test stamp answers a full run (#639) | O(d + n)
         hit = stamp_hit(a, spec, label)  # O(d + n)
         if hit is not None:  # O(1)
