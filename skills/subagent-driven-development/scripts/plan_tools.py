@@ -2754,7 +2754,10 @@ def subject_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*f) #911
         import autocommit  # lazy | O(1)
         tasks = [t.id for t in plan.tasks if t.status != "draft" and t.id != "T0"]  # O(n)
         tpl = autocommit.subject_template(str(plan.path) if plan.path else None, str(root) if root else str(plan.path.parent if plan.path else Path.cwd()))  # O(f)
-        names = ["ticket"] + [n for n in autocommit.template_fields(tpl) if n not in ("tid", "title", "ticket")]  # O(f)
+        infos = autocommit.plan_tasks(str(plan.path)) if plan.path else None  # O(L)
+        rt = str(root) if root else str(plan.path.parent if plan.path else Path.cwd())  # O(1)
+        wants = {i: [n for n in autocommit.template_fields(autocommit.subject_template(str(plan.path) if plan.path else None, rt, (infos or {}).get(i))) if n not in ("tid", "title", "ticket")] for i in tasks}  # each task's own template fields | O(n*f)
+        names = ["ticket"] + list(dict.fromkeys([n for n in autocommit.template_fields(tpl) if n not in ("tid", "title", "ticket")] + [n for w in wants.values() for n in w]))  # O(n*f)
         head, tv = autocommit.field_values(str(plan.path) if plan.path else None, names)  # O(n*f)
     except Exception:  # O(1)
         return []  # O(1)
@@ -2774,13 +2777,24 @@ def subject_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*f) #911
     for n in names[1:]:  # O(f)
         if n in head:  # O(1)
             continue  # O(1)
-        miss = [i for i in tasks if not tv.get(i, {}).get(n)]  # O(n)
+        miss = [i for i in tasks if n in wants.get(i, []) and not tv.get(i, {}).get(n)]  # O(n)
         if miss:  # O(1)
             one = len(miss) == 1  # O(1)
             out.append(f"WARNING: COMMIT: {ids(miss)} {'has' if one else 'have'} no **{n[0].upper() + n[1:]}:** for {{{n}}} "  # O(1)
                        f"in the commit subject template; {'its subject leaves' if one else 'their subjects leave'} it out "  # O(1)
                        "(set it on the task or in the plan header)")  # O(1)
     return out  # O(w)
+
+
+def prime_warnings(plan: Plan) -> list[str]:  # O(L) #1380: Global constraints edited after build_prime wrote the prime
+    try:  # O(1)
+        import build_prime  # lazy | O(1)
+        stale = bool(plan.path) and build_prime.prime_stale(str(plan.path))  # O(L)
+    except Exception:  # O(1)
+        return []  # O(1)
+    if not stale:  # O(1)
+        return []  # O(1)
+    return [f"WARNING: PRIME: Global constraints changed since build_prime wrote prime.md; run build_prime --plan {plan.path} again and tell each primed worker to re-read it (sl task Tn prints the current constraints meanwhile)"]  # O(1)
 
 
 def pythonpath_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*o*d) #712: owned package files commit_task cannot import by their package name
@@ -3075,6 +3089,7 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
         warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
+        warnings.extend(prime_warnings(plan))  # O(L)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
     import shape  # lazy: shape imports this module | O(1)
