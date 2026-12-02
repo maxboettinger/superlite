@@ -2646,7 +2646,13 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
                 print(f"run_tests: WARNING: {plat}", file=sys.stderr)  # O(1)
         t0, w0 = time.monotonic(), gate.waited if gate else 0.0  # O(1)
         try:  # O(1)
-            results = [(d, (gate.run if gate else run_captured)(c, limit=a.limit, shell=True, env=env, cwd=workdir)) for d, c in runs]  # one run per destination, in order | O(o) + the runs
+            results = []  # O(1)
+            for d, c in runs:  # one run per destination, in order | O(o) + the runs
+                try:  # O(1)
+                    results.append((d, (gate.run if gate else run_captured)(c, limit=a.limit, shell=True, env=env, cwd=workdir)))  # O(o) + the run
+                except LimitHit as hit:  # O(1)
+                    hit.waiting = hit.waiting and not results  # an earlier destination ran: this is a red limit, not "no test ran" | O(1)
+                    raise  # O(1)
         finally:  # the fetched report is read from the temp junit.xml, the tree copy goes | O(X)
             if fetch_report is not None and fetch_report.is_file():  # O(1)
                 xml_path.write_bytes(fetch_report.read_bytes())  # O(X)
@@ -3021,7 +3027,7 @@ def mutation_plan(project):  # O(S) the plan a mutation tree reads: the project'
         named = json.loads((Path(project) / ".superlite" / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(S)
     except (OSError, ValueError, AttributeError):  # O(1)
         named = None  # O(1)
-    return next((str(p) for p in (named, Path(project) / nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
+    return next((str(p) for p in (named and str(Path(project) / named), Path(project) / nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
 
 
 def mutation_task(plan, paths):  # O(L + p * T * o) the one task that owns every path and has a `cmd=`, else None (#1387)
