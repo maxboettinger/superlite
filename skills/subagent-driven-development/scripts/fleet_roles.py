@@ -323,6 +323,7 @@ def main(argv: list[str]) -> int:  # O(n)
 
 OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # O(1) one Output: label with list marker, bold, quote (#1363)
 WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)  # O(1)
+REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNORECASE)  # O(1) a remote read: ssh, not .ssh, sshd or --ssh (#1385)
 UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")  # O(1) a simulator UDID is upper case
 BRIEF_RULES = (
     "brief rules (#1363): the brief file lies in the project, the run folder or the plugin skills folder; it names no existing path outside them, "
@@ -379,6 +380,10 @@ def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
     if ids:  # O(1)
         out.append(f"warning: the brief names simulator {', '.join(ids)}; a checker checks on its own simulator (agents/checker.md), so say in the brief whether "
                    "the check needs that device's state; the checker is told to name the device it used on its report's first line (#1363)")  # O(1)
+    rm = REMOTE_ASK.search(text) if role in ("research", "checker") else None  # O(n)
+    if rm:  # O(1)
+        out.append(f"warning: the brief asks for a remote read ('{rm.group(0)}') but a {role} worker cannot read a remote system (no ssh; a query to another "
+                   "host or a remote data store is refused); fetch the data yourself and put it, or a local file holding it, into the brief (#1385)")  # O(1)
     return out  # O(1)
 
 
