@@ -25,7 +25,7 @@ An isolated tree run writes `tree` (relative to the run root), `lacks` (changed 
 An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
-A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task` exits 2): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205). A --background run that is the first in a task tree or a worker tree whose folder (.superlite/trees/<key>) does not exist yet, on a compiled stack, is priced the same way, named "fresh task tree" or "fresh worker tree" (measured: the same cold build as a mutation tree, #1215).
+A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task Tn` only picks Tn's `**Tests:** cmd=` command, never a task tree, and a path owned by one plan task with a `cmd=` implies it; `--also`, `--record` and `--affected` exit 2, #1387): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in, and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205). A --background run that is the first in a task tree or a worker tree whose folder (.superlite/trees/<key>) does not exist yet, on a compiled stack, is priced the same way, named "fresh task tree" or "fresh worker tree" (measured: the same cold build as a mutation tree, #1215).
 
 An isolated tree links `.superlite/` to the project's, so a test command finds its scripts there. Before each run, every overlaid file whose bytes changed since the tree's last run gets a fresh mtime (`.superlite/trees/<task>.digests.json`), so a build tool sees the edit (#507).
 With --task Tn whose plan **Tests:** field holds cmd=<command>, the run executes that command instead of the project's runner (a fast run; --fast paths are not passed; with no readable count its exit code is one test).
@@ -1918,8 +1918,9 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
     a.passthrough = tail  # O(1)
     a.mutate = mutate.tree_of(Path.cwd())  # (project, tree) in a reviewer's mutation tree, before any default is resolved (#1178) | O(d)
     if a.mutate:  # O(1)
-        if a.task:  # refused before any state or tree work | O(1)
-            print(f"run_tests: a mutation tree runs in place: drop --task {a.task}", file=sys.stderr)  # O(1)
+        bad = next((f for f, given in (("--also", a.also), ("--record", a.record), ("--affected", a.affected)) if given), None)  # a task tree flag has no tree here (#1387) | O(1)
+        if bad:  # refused before any state or tree work | O(1)
+            print(f"run_tests: a mutation tree runs in place: drop {bad}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         enter_mutation_tree(*a.mutate)  # O(file)
     if None in (a.log, a.ledger, a.summary):  # resolve only when a default is needed (#1131) | O(1)
@@ -2954,6 +2955,25 @@ def task_plan(a):  # O(1) (plan path or None, the `tried` text): --plan a file, 
     return plan, ", ".join(x for x in (sp and f"{sp} (.superlite/stable.json)", nt.DEFAULT_PLAN) if x)  # O(1)
 
 
+def mutation_plan(project):  # O(S) the plan a mutation tree reads: the project's stable.json plan, else <project>/.superlite/plan.md, else None (#1387)
+    try:  # O(1)
+        named = json.loads((Path(project) / ".superlite" / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(S)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        named = None  # O(1)
+    return next((str(p) for p in (named, Path(project) / nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
+
+
+def mutation_task(plan, paths):  # O(L + p * T * o) the one task that owns every path and has a `cmd=`, else None (#1387)
+    try:  # an unreadable plan picks no task | O(1)
+        info = nt.parse_plan(plan)  # O(L)
+    except Exception:  # O(1)
+        return None  # O(1)
+    owners = [t for t in info if paths and all(nt.owns_match(p, info[t]["owns"]) for p in paths)]  # O(p * T * o)
+    if len(owners) != 1 or not testcmd.task_command(nt._field(info[owners[0]]["body"], "Tests")):  # O(len body)
+        return None  # O(1)
+    return owners[0]  # O(1)
+
+
 def task_note(a, text):  # O(1) the one stderr line for a --task run that got no cmd= lookup; it joins the summary warning
     global WARNING  # O(1)
     note = f"--task {a.task}: {text}; ran the project's test command, not a **Tests:** cmd="  # O(1)
@@ -3069,6 +3089,13 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         return usage_error(a, label, "--also needs --task Tn")  # O(summary size)
     if a.also:  # the claim is recorded before any runner or tree, so the tree below holds the file | O(c + k)
         also_claims(a)  # O(c + k)
+    mutation = getattr(a, "mutate", None)  # O(1)
+    if mutation:  # the plan of the project, the task the paths belong to (#1387) | O(L + f * o)
+        a.plan = a.plan or mutation_plan(mutation[0])  # O(S)
+        owner = None if a.task or not paths or not a.plan else mutation_task(a.plan, paths)  # O(L + p * T * o)
+        if owner:  # O(1)
+            a.task = owner  # O(1)
+            print(f"run_tests: mutation tree: {', '.join(paths)} belong to {owner}; runs its test command", file=sys.stderr)  # O(p)
     tspec = task_cmd_spec(a)  # the task's own **Tests:** cmd= | O(L + m + f)
     if tspec:  # a fast run of the named command; --fast paths are not handed to it | O(1)
         label = "fast"  # O(1)
@@ -3076,6 +3103,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         if paths:  # O(1)
             print(f"run_tests: --fast paths are not passed to {a.task}'s **Tests:** cmd=", file=sys.stderr)  # O(1)
         paths = []  # O(1)
+    if mutation:  # a mutation tree has no task tree, task ledger or disk check: --task only picked the command (#1387) | O(1)
+        a.task = None  # O(1)
     if a.affected:  # the selected test files become the --fast paths; a setup change runs the whole suite | O(f + tree)
         paths, label, bad = run_affected(a, tspec)  # O(f + tree)
         if bad:  # O(1)

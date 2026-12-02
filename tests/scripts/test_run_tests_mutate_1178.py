@@ -16,6 +16,7 @@ from test_run_tests_plan_fallback import OUT, RUN_TESTS, git  # noqa: E402
 
 RED = "Executed 2 tests, with 1 failure (0 unexpected) in 0.1 (0.1) seconds"
 FILES = ("src/a.py", "src/b.py")
+ROOT_TOOLS = (Path(__file__).resolve().parents[2] / "docs/tools.md").read_text(encoding="utf-8")
 LINE = "run_tests: mutation tree .superlite/mutate/rev-T1: runs in place, no worker tree; state in .superlite/mutate/rev-T1/.superlite"
 
 
@@ -148,17 +149,6 @@ def test_mutate_bare_wait_finds_the_trees_pointer(tmp_path):
     assert waited.returncode == 0, waited.err
     assert str((tree / ".superlite").resolve()) in waited.out
     assert not (x / ".superlite/test-summary.latest").exists()
-
-
-def test_mutate_tree_refuses_task(tmp_path):
-    x, tree, plan = repo(tmp_path)
-    before = project_state(x)
-    cp = go(x, tree, plan, "--fast", "src/b.py", "--task", "T1")
-    assert cp.returncode == 2
-    assert cp.err.strip() == "run_tests: a mutation tree runs in place: drop --task T1"
-    assert not (tree / ".superlite").exists()
-    assert project_state(x) == before
-    assert worktrees(x) == sorted([x.resolve(), tree.resolve()])
 
 
 def test_mutate_tree_from_subfolder(tmp_path):
