@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import fleet_io as real_fio  # noqa: E402
 
 class Herdr(Exception):
     pass
@@ -29,6 +30,7 @@ def _bk(tmp_path, monkeypatch):
              "fleet_state": types.SimpleNamespace(is_on=lambda sd: False, load=lambda sd: ns.fleets.get(str(sd), {"workers": {}}), name_of=lambda sd, wid, w: w.get("name") or wid),
              "fleet_io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, Path(brief).name, label) or label,
                                                waiting_bg=lambda rec: bool(rec) and rec.get("bg") is True,
+                                               bg_released=lambda rec, st, now: real_fio.bg_released(rec, st, now),
                                                latest_stop=lambda sd, wid, after: ns.stops.get(wid) if ns.stops.get(wid, {}).get("t", -1) >= after else None,
                                                main=lambda argv: log("text", argv) or 0),
              "worktree": types.SimpleNamespace(ensure=ensure, PARENT=".claude/worktrees", bare_flag=lambda start: "", BareCheckout=type("BareCheckout", (Exception,), {}), Taken=type("Taken", (Exception,), {}), BadBranch=type("BadBranch", (Exception,), {})), "fleet_lead": types.SimpleNamespace(spawn_lead=spawn_lead),
