@@ -135,7 +135,8 @@ def hosts(given) -> list:  # O(h)
     return [ln for ln in lines if ln]  # O(h)
 
 
-def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
+def remote_read(host: str) -> list | None:  # O(i*w) + one ssh process (network)
+    """The entries of `host`'s inbox, or None (with one stderr line) when the host cannot be read."""
     raw = os.environ.get("SUPERLITE_SSH") or "ssh -o BatchMode=yes -o ConnectTimeout=5"  # O(1)
     ssh = [raw] if os.path.isfile(raw) else shlex.split(raw, posix=os.name != "nt")  # a file path may hold spaces | O(1)
     cmd = ssh + [host, "cat .superlite/feedback.jsonl 2>/dev/null || true"]  # O(1)
@@ -144,11 +145,15 @@ def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
                            stdin=subprocess.DEVNULL, timeout=30)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:  # O(1)
         print(f"feedback: host {host} unreachable ({e}), skipped", file=sys.stderr)  # O(1)
-        return []  # O(1)
+        return None  # O(1)
     if r.returncode != 0:  # O(1)
         print(f"feedback: host {host} unreachable (exit {r.returncode}), skipped", file=sys.stderr)  # O(1)
-        return []  # O(1)
+        return None  # O(1)
     return read_lines(r.stdout)  # O(i*w)
+
+
+def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
+    return remote_read(host) or []  # O(i*w) + spawn
 
 
 def tokens(text: str) -> set:  # O(w)

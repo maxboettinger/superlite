@@ -199,3 +199,24 @@ def test_check_file_help(tmp_path):
         r = run(tmp_path, sub, "--help")
         assert r.returncode == 0
         assert "--allow" in r.stdout
+
+
+def test_list_reads_feedback_hosts_without_host_flag(tmp_path):
+    if os.name == "nt":
+        return
+    home = setup(tmp_path)
+    (home / "feedback-hosts").write_text("# macs\nfar-box\n", encoding="utf-8")
+    remote = entry("r9", "2026-12-01T12:00:00Z", "bug", "remote zulu entry from far box", "proj-a", "s9", "1.6.10")
+    data = tmp_path / "remote.jsonl"
+    data.write_text(json.dumps(remote) + "\n", encoding="utf-8")
+    fake = tmp_path / "fake-ssh"
+    fake.write_text(f"#!/bin/sh\ncat '{data}'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    env = dict(os.environ, SUPERLITE_HOME=str(home), SUPERLITE_SSH=str(fake))
+    r = subprocess.run([sys.executable, str(SCRIPT), "list"], capture_output=True, text=True,
+                       cwd=tmp_path, env=env, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    assert "r9" in ids_listed(r.stdout)
+    row = next(ln for ln in (SCRIPT.parents[3] / "docs" / "tools.md").read_text(encoding="utf-8").splitlines()
+               if ln.startswith("| `feedback` |"))
+    assert "this machine plus the hosts of `feedback-hosts`, or each `--host H`" in row
