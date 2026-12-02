@@ -33,7 +33,7 @@ def test_status_shows_question_hint(bk, capsys, tmp_path):
     cli(capsys, "plan")
     bs.update(bs.path(bk.root), lambda d: bs.batch(d, "B1").update({"state": "running", "lead": "W2", "since": 1000, "worktree": str(wt)}))
     rc, out = cli(capsys, "status")
-    assert "lead W2 stopped with question.json: run sl backlog wait" in out
+    assert "lead W2 wrote question.json, still running: sl backlog wait" in out
 
 
 def triage(bk, report):
