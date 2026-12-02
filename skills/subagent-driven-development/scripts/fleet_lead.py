@@ -82,6 +82,8 @@ def lead_env(main_sd, lead_sd, wid, config_dir, base_env, accounts, ttl=None):  
     env = {"SUPERLITE_FLEET_WORKER": wid, "SUPERLITE_FLEET_AGENT": "lead", "SUPERLITE_FLEET_ROLE": "lead",  # O(1)
            "SUPERLITE_STATE_DIR": str(Path(lead_sd).resolve()), "SUPERLITE_FLEET_PARENT_DIR": str(Path(main_sd).resolve()),
            "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "0"}
+    import trees  # noqa: PLC0415 | O(1)
+    env["SUPERLITE_DISK_FLOOR_MIN_GB"] = f"{trees.floor_of(base_env):g}"  # the floor main started the lead with: the lead cannot lower it (#1374) | O(1)
     if ttl:  # the lead's main-conversation cache TTL, set explicitly | O(1)
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = ttl  # O(1)
     if accounts:  # O(1)
@@ -270,6 +272,9 @@ def plan_brief(plan, worktree, sl):  # O(1) the first message of a lead started 
         "Your run: the worktree you start in, state in .superlite/; pass --plan .superlite to every sl call.",
         f"First: `{sl} orchestrator set ai --plan .superlite`, then `{sl} fleet on --plan .superlite`.",
         bb.CODE_RULE.format(sl=sl),
+        bb.HOST_RULE.format(sl=sl),
+        bb.GATE_RULE.format(sl=sl),
+        bb.CONFLICT_RULE,
         f"Build: run the plan {plan} (a file without a `%% taskgraph` line is no superlite plan: write the plan from it with superlite:writing-plans first, in docs/plans/ of this worktree) with " + bb.BUILD_TAIL,
         f"Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's `Simulators:` line marks its created ones) as one line to {worktree}/.superlite/simulators.txt; never list one you did not create; shut down and delete each listed one before you end your turn with DONE; copy this sentence into every worker brief.",
         bb.WAVE_WAIT.format(sl=sl),

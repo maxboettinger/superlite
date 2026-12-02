@@ -32,6 +32,7 @@ Stdlib only.
 # Complexity notation: f = changed files in the main tree, o = Owns globs, T = trees
 import contextlib  # O(1)
 import json  # O(1)
+import math  # O(1)
 import os  # O(1)
 import plistlib  # O(1)
 import re  # O(1)
@@ -604,26 +605,33 @@ def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<
     return None  # O(1)
 
 
-def sweep_derived_data(home=None):  # remove DerivedData folders of trees that are gone -> (folders, bytes) | O(folders + files)
-    base = derived_data_home(home)  # O(1)
-    n = freed = 0  # O(1)
+def _orphaned_derived_data(base):  # yield (folder, is_trash) for each DerivedData folder a sweep removes: a leftover trash folder or one of a tree that is gone | O(folders)
     try:  # O(1)
         entries = sorted(base.iterdir())  # O(folders)
     except OSError:  # O(1)
-        return 0, 0  # O(1)
+        return  # O(1)
     for d in entries:  # O(folders) iterations
         if d.name == "ModuleCache.noindex" or d.is_symlink() or not d.is_dir():  # O(1)
             continue  # O(1)
-        doomed = d  # O(1) a folder a sweep renamed and did not finish removing goes as it is
-        if not d.name.endswith(TRASH):  # O(1)
-            try:  # O(1)
-                with open(d / "info.plist", "rb") as fh:  # O(1)
-                    ws = plistlib.load(fh).get("WorkspacePath")  # O(file)
-            except (OSError, ValueError, plistlib.InvalidFileException):  # O(1)
-                continue  # O(1)
-            tree = _orphan_tree(ws) if isinstance(ws, str) else None  # O(len path)
-            if tree is None or tree.exists():  # O(1)
-                continue  # O(1)
+        if d.name.endswith(TRASH):  # O(1) a folder a sweep renamed and did not finish removing goes as it is
+            yield d, True  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            with open(d / "info.plist", "rb") as fh:  # O(1)
+                ws = plistlib.load(fh).get("WorkspacePath")  # O(file)
+        except (OSError, ValueError, plistlib.InvalidFileException):  # O(1)
+            continue  # O(1)
+        tree = _orphan_tree(ws) if isinstance(ws, str) else None  # O(len path)
+        if tree is not None and not tree.exists():  # O(1)
+            yield d, False  # O(1)
+
+
+def sweep_derived_data(home=None):  # remove DerivedData folders of trees that are gone -> (folders, bytes) | O(folders + files)
+    base = derived_data_home(home)  # O(1)
+    n = freed = 0  # O(1)
+    for d, is_trash in _orphaned_derived_data(base):  # O(folders) iterations
+        doomed = d  # O(1)
+        if not is_trash:  # O(1)
             doomed = d.with_name(d.name + TRASH)  # O(1)
             try:  # the rename is atomic: a tree made again at this path builds in a new folder, and a removal cut short stays sweepable (#1326) | O(1)
                 if doomed.exists():  # O(1)
@@ -794,8 +802,51 @@ def _env_gb(name, default):  # O(1)
         return float(default)  # O(1)
 
 
-def disk_levels():  # -> (floor GB, warn GB) | O(1)
-    return _env_gb("SUPERLITE_DISK_FLOOR_GB", 20), _env_gb("SUPERLITE_DISK_WARN_GB", 50)  # O(1)
+DEFAULT_FLOOR_GB = 20.0  # O(1)
+_PIN_NOTED = False  # O(1) the ignored-floor line prints once per process
+
+
+def floor_of(env):  # the disk floor an env holds, 20 when unset or unparsable | O(1)
+    try:  # O(1)
+        v = float(env.get("SUPERLITE_DISK_FLOOR_GB", DEFAULT_FLOOR_GB))  # O(1)
+    except ValueError:  # O(1)
+        return DEFAULT_FLOOR_GB  # O(1)
+    return DEFAULT_FLOOR_GB if math.isnan(v) else v  # O(1) nan compares false with everything: it would switch the gate and the pin off
+
+
+def remeasure_s():  # seconds between the low reading and the second one | O(1)
+    try:  # O(1)
+        v = float(os.environ.get("SUPERLITE_DISK_REMEASURE_S", 5.0))  # O(1)
+    except ValueError:  # O(1)
+        return 5.0  # O(1)
+    return v if math.isfinite(v) and v >= 0 else 5.0  # O(1) sleep(inf) raises
+
+
+def disk_levels():  # -> (floor GB, warn GB); a floor below SUPERLITE_DISK_FLOOR_MIN_GB is lifted to it | O(1)
+    floor = floor_of(os.environ)  # O(1)
+    global _PIN_NOTED  # O(1)
+    try:  # O(1)
+        pin = float(os.environ["SUPERLITE_DISK_FLOOR_MIN_GB"])  # O(1)
+    except (KeyError, ValueError):  # O(1)
+        pin = None  # O(1)
+    if pin is not None and "SUPERLITE_DISK_FLOOR_GB" not in os.environ:  # O(1) nothing was set here: the pin is main's floor, higher or lower than the default
+        floor = pin  # O(1)
+    if pin is not None and floor < pin:  # O(1)
+        if not _PIN_NOTED:  # O(1)
+            _PIN_NOTED = True  # O(1)
+            print(f"disk: SUPERLITE_DISK_FLOOR_GB={os.environ.get('SUPERLITE_DISK_FLOOR_GB')} ignored: this fleet session keeps the {pin:g} GB floor it started with; pass a gate by fixing its cause or asking main (#1374)", file=sys.stderr)  # O(1)
+        floor = pin  # O(1)
+    return floor, _env_gb("SUPERLITE_DISK_WARN_GB", 50)  # O(1)
+
+
+def cleanable(root):  # idle trees plus orphaned DerivedData folders sl trees clean would remove; removes nothing | O(trees + folders)
+    n = 0  # O(1)
+    try:  # O(1)
+        keys = [d.name for d in (Path(root) / TREES).iterdir() if d.is_dir()]  # O(T)
+    except OSError:  # O(1)
+        keys = []  # O(1)
+    n += sum(1 for k in keys if not is_busy(root, k))  # O(T)
+    return n + sum(1 for _ in _orphaned_derived_data(derived_data_home()))  # O(folders)
 
 
 def disk_shortfall(path):  # bytes missing to the warn level, 0 at or above it | O(1)
@@ -814,7 +865,15 @@ def disk_gate(path):  # -> ("ok" | "warn" | "refuse", one line) | O(1)
         free = free_gb(shown)  # O(1)
     except OSError:  # O(1)
         return "ok", ""  # O(1)
+    if floor > 0 and free < floor:  # O(1) a transient dip passes: read once more after a pause
+        time.sleep(remeasure_s())  # O(1)
+        try:  # O(1)
+            free = max(free, free_gb(shown))  # O(1)
+        except OSError:  # O(1)
+            pass  # O(1)
     if floor > 0 and free < floor:  # O(1)
+        if cleanable(path) == 0:  # O(T + folders)
+            return "refuse", f"disk: {free:.1f} GB free on {shown}, below the {floor:g} GB floor; sl trees clean has nothing to remove here (no idle trees, no orphaned Xcode DerivedData): free space outside superlite, then rerun"  # O(1)
         return "refuse", f"disk: {free:.1f} GB free on {shown}, below the {floor:g} GB floor; run sl trees clean (trees, orphaned Xcode DerivedData) and free space, then rerun"  # O(1)
     if warn > 0 and free < warn:  # O(1)
         return "warn", f"disk: WARNING: {free:.1f} GB free on {shown}, below {warn:g} GB; run sl trees clean soon"  # O(1)

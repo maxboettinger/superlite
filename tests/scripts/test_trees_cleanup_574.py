@@ -124,6 +124,7 @@ def test_prune_module_cache_removes_entries_older_than_hours(tmp_path, monkeypat
 def test_disk_gate_levels(tmp_path, monkeypatch, free, level):
     monkeypatch.delenv("SUPERLITE_DISK_FLOOR_GB", raising=False)
     monkeypatch.delenv("SUPERLITE_DISK_WARN_GB", raising=False)
+    (tmp_path / ".superlite" / "trees" / "T1").mkdir(parents=True)  # an idle tree: sl trees clean has something to remove (#1374)
     monkeypatch.setattr(trees.shutil, "disk_usage", lambda p: U(1000 * GiB, 0, int(free * GiB)))
     got, line = trees.disk_gate(tmp_path)
     shown = tmp_path.resolve()

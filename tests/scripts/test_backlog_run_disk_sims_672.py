@@ -47,6 +47,7 @@ def log_of(s):
 def lowdisk(monkeypatch, gb):
     monkeypatch.setenv("SUPERLITE_DISK_FLOOR_GB", "20"); monkeypatch.setenv("SUPERLITE_DISK_WARN_GB", "50")
     monkeypatch.setattr(trees, "free_gb", lambda path: gb[0])
+    monkeypatch.setattr(trees, "cleanable", lambda root: 1)  # something to clean keeps the sl trees clean line (#1374)
 
 def gate_spy(monkeypatch, calls):
     import machine_load

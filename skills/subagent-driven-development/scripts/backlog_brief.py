@@ -15,6 +15,8 @@ import backlog_checks as bc  # O(1)
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # O(1) control characters except \t \n \r
 SPACE = re.compile(r"[\r\n\t]+")  # O(1)
 LIMIT = 120  # O(1) characters kept of one untrusted text
+QUESTION_LIMIT = 300  # O(1) characters kept of one decision question in a lead brief (#1368)
+ANSWER_LIMIT = 2000  # O(1) characters kept of one decision answer in a lead brief (#1368)
 NOTE_LIMIT = 400  # O(1) characters kept of one lead note line
 SUMMARY_LINES = 10  # O(1)
 STANDING: dict = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
@@ -242,6 +244,33 @@ SPEC_LEAD = ("An issue that links a spec, plan or design doc (a path or URL in i
 REOPEN_RULE = ("Reopened issues and comments: a reopened issue was fixed once and came back, so plan it and never leave it out as "
                "already fixed or shipped; a comment can narrow or extend what its issue asks (a contract, a regression), so plan "
                "the body and its comments together.")  # O(1)
+HOST_RULE = ("Host bans: a machine your standing note or an issue bans is kept out only by placement config, never by brief text: "
+             "before your first spawn run `{sl} fleet placement exclude <label> --plan .superlite` (`{sl} fleet placement --plan "
+             ".superlite` lists the labels); spawn then never places a worker there and `--machine <label>` exits 2; "
+             "`{sl} fleet placement local --plan .superlite` keeps every worker on this machine.")  # O(1)
+GATE_RULE = ("Gates: a gate that refuses (the disk floor, the machine gate, a lint or test gate) is passed only by fixing its cause or "
+             "by asking main, never by lowering its threshold yourself (SUPERLITE_DISK_FLOOR_GB, SUPERLITE_DISK_WARN_GB, "
+             "SUPERLITE_MACHINE_FLOOR); a disk refusal: run `{sl} trees clean --plan .superlite` and remove your own build output, "
+             "then rerun; still refused: ask main in .superlite/question.json.")  # O(1)
+CONFLICT_RULE = ("Merge conflicts: before you report a conflict risk with the default branch (a concern, a note, a question), run "
+                 "`git fetch origin` and `git merge-tree --write-tree origin/<default branch> HEAD` and report its result: exit 0 is a "
+                 "clean merge, so there is no risk to report; exit 1 lists the conflicting files: name them.")  # O(1)
+CI_RULE = ("PR checks: a check `merge` reports red (exit 6 RED, lock held) is fixed in this batch with fixers, also a failing test your "
+           "files do not seem to touch (reproduce it with `{sl} run_tests` first), then run merge again; never ask main to rerun a red "
+           "check. When its fix needs a file another started batch holds or a new decision, park the batch "
+           "(`{sl} backlog ship {bid} release --park \"<check>: <cause>\"`) and end with Status: BLOCKED and that reason. A rerun is only "
+           "for a check infrastructure cancelled or crashed (a cancelled run, a lost runner, a timeout or startup failure before its "
+           "tests ran): check the runner queue yourself (`gh run list --status queued`), rerun it (`gh run rerun <run id> --failed`), "
+           "then run merge again; when that rerun is denied, the question to main asks only for permission to rerun it, never for main "
+           "to tell you when the runners are quiet.")  # O(1)
+ACCEPT_ASK = ("Acceptance: a step your issue's acceptance asks for that you cannot run (the running-app check, the project suite "
+              "green, a production step) is a decision, never a follow-up: let workers finish, ask \"Ship without <step>?\" in "
+              ".superlite/question.json and end with Status: NEEDS_DECISION.")  # O(1)
+ACCEPT_DEPLOY = ("Acceptance: a step your issue's acceptance asks for that needs a deploy, production data or the user's own device "
+                 "ships without a question, since ship is approved: write `Refs #N` for that issue in .superlite/pr-body.md (never "
+                 "`Closes #N`) and one `Unverified: <step> (#N)` line in .superlite/notes.md. Any other step you cannot run (the "
+                 "running-app check, the project suite green) is a decision, never a follow-up: let workers finish, ask "
+                 "\"Ship without <step>?\" in .superlite/question.json and end with Status: NEEDS_DECISION.")  # O(1)
 
 
 def clean(s, limit=LIMIT):  # O(len(s))
@@ -438,12 +467,12 @@ def lead_brief(batch, ctx):  # O(i + f + a)
     main = [(q, a) for q, a in answers.items() if by.get(q) == "main"]  # O(a)
     if mine:  # O(1)
         out.append("Max's decisions:")  # O(1)
-        out += [f"- {clean(q)}: {clean(a)}" for q, a in mine]  # O(a)
+        out += [f"- {clean(q, QUESTION_LIMIT)}: {clean(a, ANSWER_LIMIT)}" for q, a in mine]  # O(a)
     else:  # O(1)
         out.append("Max's decisions: none")  # O(1)
     if main:  # O(1)
         out.append(MAIN_HEAD)  # O(1)
-        out += [f"- {clean(q)}: {clean(a)}" for q, a in main]  # O(a)
+        out += [f"- {clean(q, QUESTION_LIMIT)}: {clean(a, ANSWER_LIMIT)}" for q, a in main]  # O(a)
     out.append(ATTRIBUTION)  # O(1)
     out.append(STEPS_RULE)  # O(1)
     steps = [x for x in batch.get("main_steps") or [] if isinstance(x, dict) and x.get("runs") in ("main", "user") and isinstance(x.get("command"), str)]  # O(s)
@@ -469,6 +498,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
     out.append("Your run: the worktree you start in, state in .superlite/; pass --plan .superlite to every sl call.")  # O(1)
     out.append(f"First: `{sl} orchestrator set ai --plan .superlite`, then `{sl} fleet on --plan .superlite`.")  # O(1)
     out.append(CODE_RULE.format(sl=sl))  # O(1)
+    out += [HOST_RULE.format(sl=sl), GATE_RULE.format(sl=sl), CONFLICT_RULE]  # O(1)
     lean = lead_variant(batch, ctx) == "lean"  # O(1)
     head = LEAN_BUILD.format(sl=sl) if lean else "Build: superlite:brainstorming (AI orchestrator, no questions), superlite:writing-plans, "  # O(1)
     plan_head = (LEAN_BUILD.format(sl=sl)[:-len("run ")] + "stop: " if lean else
@@ -501,9 +531,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
     if jira:  # O(1)
         prbody = ("naming each Jira key; merge adds a `Closes #<KEY>` line, which closes nothing on GitHub, and prints "
                   "`OPEN #<KEY>` for each key, which is expected (main moves the Jira issues to Done).")  # O(1)
-    out.append("Acceptance: a step your issue's acceptance asks for that you cannot run (the running-app check, the project suite "
-               "green, a production step) is a decision, never a follow-up: let workers finish, ask \"Ship without <step>?\" in "
-               ".superlite/question.json and end with Status: NEEDS_DECISION.")  # O(1)
+    out.append(ACCEPT_DEPLOY if ap else ACCEPT_ASK)  # O(1)
     out.append(FINISH_ORDER.format(sl=sl))  # O(1)
     if ap:  # O(1)
         out.append(f"Ship: allowed (approved by {approval_text(ap)}). Ship only with `{sl} backlog ship {bid} lock`, "
@@ -513,6 +541,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
                    "After `lock`, rerun the full suite only when it prints `LAYERS:` or `TREE: changed ... run the full suite`; "
                    "`TREE: unchanged` or a not-code-only change ships the tested tree. "
                    + NOTES_RULE + prbody)  # O(1)
+        out.append(CI_RULE.format(sl=sl, bid=bid))  # O(1)
         out.append(LATE_NOTES.format(sl=sl, bid=bid))  # O(1)
     else:  # O(1)
         out.append("Ship: NOT approved. Do not rebase, bump or ship; build and review, write .superlite/notes.md, "

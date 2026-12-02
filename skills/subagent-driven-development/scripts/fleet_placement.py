@@ -204,24 +204,32 @@ def _swift(project):  # O(entries)
     return _json(p / ".superlite" / "test-cmd.json").get("language") == "swift"  # O(k)
 
 
-def config_files(project):  # O(1): the project's placement.json, then the main checkout's when project is a linked worktree
+def _run_file(out, sd):  # O(f): OUT plus the run folder's placement.json unless it is already listed
+    if sd is not None:  # O(1)
+        f = Path(sd) / "placement.json"  # O(1)
+        if f.resolve() not in {x.resolve() for x in out}:  # O(f)
+            out.append(f)  # O(1)
+    return out  # O(1)
+
+
+def config_files(project, sd=None):  # O(1): the project's placement.json, then the main checkout's when project is a linked worktree, then the run folder's
     p = Path(project)  # O(1)
     out = [p / ".superlite" / "placement.json"]  # O(1)
     try:  # O(1)
         r = subprocess.run(["git", "-C", str(p), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, timeout=10)  # O(1) bounded
     except (OSError, subprocess.SubprocessError):  # O(1)
-        return out  # O(1)
+        return _run_file(out, sd)  # O(f)
     if r.returncode != 0 or not r.stdout.strip():  # O(1)
-        return out  # O(1)
+        return _run_file(out, sd)  # O(f)
     main = Path(r.stdout.strip()).parent  # O(1)
     if main.resolve() != p.resolve():  # O(1)
         out.append(main / ".superlite" / "placement.json")  # O(1)
-    return out  # O(1)
+    return _run_file(out, sd)  # O(f)
 
 
-def excluded(project):  # O(f * k): (excluded names, config files that exist, first error or None)
+def excluded(project, sd=None):  # O(f * k): (excluded names, config files that exist, first error or None)
     names, files, err = set(), [], None  # O(1)
-    for path in config_files(project):  # O(f)
+    for path in config_files(project, sd):  # O(f)
         if not path.exists():  # O(1)
             continue  # O(1)
         files.append(path)  # O(1)
@@ -244,14 +252,39 @@ def excluded(project):  # O(f * k): (excluded names, config files that exist, fi
     return names, files, err  # O(1)
 
 
+def add_excluded(sd, labels):  # O(k + n): add LABELS to the run folder's placement.json exclude list -> (file, the whole list); ValueError when the file is not usable
+    path = Path(sd) / "placement.json"  # O(1)
+    data = {}  # O(1)
+    if path.exists():  # O(1)
+        try:  # O(1)
+            data = json.loads(path.read_text(encoding="utf-8"))  # O(k)
+        except OSError as e:  # O(1)
+            raise ValueError(f"{path}: unreadable") from e  # O(1)
+        except ValueError as e:  # O(1)
+            raise ValueError(f"{path}: not JSON") from e  # O(1)
+        if not isinstance(data, dict):  # O(1)
+            raise ValueError(f"{path}: not a JSON object")  # O(1)
+    items = data.get("exclude", [])  # O(1)
+    if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):  # O(k)
+        raise ValueError(f"{path}: exclude must be a list of machine names")  # O(1)
+    out = [i.strip().lower() for i in items]  # O(k)
+    for label in labels:  # O(n)
+        name = label.strip().lower()  # O(1)
+        if name and not is_excluded(name, set(out)):  # O(k)
+            out.append(name)  # O(1)
+    Path(sd).mkdir(parents=True, exist_ok=True)  # O(1)
+    _write(path, {**data, "exclude": out})  # O(k)
+    return path, out  # O(1)
+
+
 def is_excluded(label, names):  # O(n)
     return label.strip().lower().split(".")[0] in {n.split(".")[0] for n in names}  # O(n)
 
 
-def machine_refusal(project, machine):  # O(f * k): why an explicit --machine is refused, or None
+def machine_refusal(project, machine, sd=None):  # O(f * k): why an explicit --machine is refused, or None
     if not machine or machine == "local":  # O(1)
         return None  # O(1)
-    names, files, err = excluded(project)  # O(f * k)
+    names, files, err = excluded(project, sd)  # O(f * k)
     if err:  # O(1)
         return f"error: {err}; fix it before a remote spawn (#1096)"  # O(1)
     if is_excluded(machine, names):  # O(n)
@@ -437,7 +470,7 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m log m + m * prob
     try:  # O(1)
         if role not in ROLES or not enabled(sd) or _swift(project):  # O(entries)
             return None  # O(1)
-        names, _files, err = excluded(project)  # O(f * k)
+        names, _files, err = excluded(project, sd)  # O(f * k)
         if err:  # O(1)
             print(f"placement: {err}; every worker of this project stays local (#1096)", file=sys.stderr)  # O(1)
             return None  # O(1)
