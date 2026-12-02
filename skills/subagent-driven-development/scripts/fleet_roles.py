@@ -13,6 +13,7 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 import fnmatch  # O(1)
 import os  # O(1)
 import sys  # O(1)
+from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -124,6 +125,7 @@ def launch(role: str, tier: str | None, cfg: dict, agents_dir: Path = AGENTS, ou
     effort = (over if role == "research" else None) or fm.get("effort") or None  # O(1)
     argv = ["--agent", agent] + (["--model", pin] if pin else []) + (["--effort", effort] if effort else []) + (research_tail(output, web) if role == "research" else TAIL)  # O(1)
     if role == "writer":  # only the one output file is writable; every other write is a dialog the fleet hook refuses | O(1)
+        assert output is not None  # the writer branch above refused a missing output | O(1)
         argv = argv[:-len(TAIL)] + ["--permission-mode", "default", "--allowedTools", "Edit(/" + Path(output).as_posix() + ")",  # O(1)
                                     "--disallowedTools", "AskUserQuestion", "Bash", "NotebookEdit"]
     solo = brief and role == "implementer"  # O(1)
@@ -272,7 +274,7 @@ def research_bash_refusal(command: str) -> str | None:  # O(n * rules)
     return None  # O(1)
 
 
-def research_hook(text: str, env: dict | None = None) -> tuple[int, str]:  # O(n)
+def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int, str]:  # O(n)
     """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, or a
     RESEARCH_GATED tool when `env` (default os.environ) is not a fleet research worker's (#1252)."""
     import json  # O(1)

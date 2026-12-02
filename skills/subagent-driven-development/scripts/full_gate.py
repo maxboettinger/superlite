@@ -116,7 +116,7 @@ def _last_line(text: str) -> str:  # O(o)
 
 
 def run_admitted(prefix: list, cmd: str | list, limit: float | None = None, wait_limit: float | None = None,
-                 env: dict | None = None, cwd: str | None = None, note: Path | None = None) -> subprocess.CompletedProcess:  # O(w + o)
+                 env: dict | None = None, cwd: str | None = None, note: Path | None = None) -> "_Done":  # O(w + o)
     """Run cmd (shell string or argv) behind the prefix. Raises NotAdmitted when the gate exits or cannot start
     before the start marker shows, AdmissionBusy after wait_limit seconds without it (the gate is killed),
     subprocess.TimeoutExpired when limit seconds pass after the marker. `waited` on the result = seconds
@@ -179,7 +179,11 @@ def run_admitted(prefix: list, cmd: str | list, limit: float | None = None, wait
         shutil.rmtree(tmp, ignore_errors=True)  # O(files)
 
 
-def _done(proc, argv, rc, out_f, err_f, waited) -> subprocess.CompletedProcess:  # O(o)
-    r = subprocess.CompletedProcess(argv, rc, _text(out_f), _text(err_f))  # O(o)
+class _Done(subprocess.CompletedProcess):  # O(1) the result of an admitted run, with the seconds it waited for admission
+    waited: float
+
+
+def _done(proc, argv, rc, out_f, err_f, waited) -> _Done:  # O(o)
+    r = _Done(argv, rc, _text(out_f), _text(err_f))  # O(o)
     r.waited = waited  # O(1)
     return r  # O(1)

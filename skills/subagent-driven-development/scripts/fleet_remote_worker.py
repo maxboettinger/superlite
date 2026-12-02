@@ -245,7 +245,7 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
         env["SUPERLITE_REMOTE_SNAPSHOT"] = snap_ref  # O(1)
         env.update(git_ident(project))  # the host may have no git identity (#1112) | O(1)
     remote = {"label": label, "tree": tree, "sd": f"{tree}/.superlite", "name": name_, "plugin": plugin, "project": str(project), "offset": 0, "tr": {},  # O(1)
-              "write": write, "start": start, "snapshot_ref": snap_ref if write else None, "owns": [*owns, *also, "tests/regression/**"] if owns is not None else None}
+              "write": write, "start": start, "snapshot_ref": snap_ref if write else None, "owns": [*owns, *also, "tests/regression/**"] if owns is not None and also is not None else None}
     record = {"name": name, "account": account, "agent": launch["agent"], "tier": tier or launch["model"], "state": "starting", "task": None, "role": role,  # O(1)
               "one_turn": launch["one_turn"], "launch": {"argv": argv, "env": env, "cwd": tree}, "machine": label, "remote": remote,
               "state_dir": str(sd / "remote" / wid)}
