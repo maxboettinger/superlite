@@ -3,6 +3,7 @@
 import copy
 import json
 import re
+from collections.abc import Sequence
 
 ID_RE = re.compile(r"^B[1-9][0-9]{0,5}$")
 TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -488,7 +489,7 @@ def _put_why(b: dict, why: dict) -> None:
             b["depends_why"] = why
 
 
-def prune_depends(batches: list[dict], backlog: list = ()) -> tuple[list[dict], list[str]]:
+def prune_depends(batches: list[dict], backlog: Sequence = ()) -> tuple[list[dict], list[str]]:
     """Keep a dependency only where the batches share a file or the triage gave a why; return (batches, repair lines) (#742)."""
     bs = copy.deepcopy(batches)  # O(n)
     by = {b["id"]: b for b in bs}

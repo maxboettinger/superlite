@@ -27,6 +27,7 @@ import ast  # O(1)
 import configparser  # O(1)
 import hashlib  # O(1)
 import importlib.util  # O(1)
+import io  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -750,8 +751,10 @@ def simulate(times: dict[str, float], graph: dict[str, list[str]], cap: int) -> 
     if ef:  # O(1)
         endt = max(sorted(ef, key=nkey), key=lambda x: ef[x])  # O(n log n) sort + max
         path = [endt]  # O(1)
-        while pred[path[-1]]:  # O(path) iterations
-            path.append(pred[path[-1]])  # O(1)
+        up = pred[endt]  # O(1)
+        while up:  # O(path) iterations
+            path.append(up)  # O(1)
+            up = pred[up]  # O(1)
         path.reverse()  # O(path)
         cp_len = ef[endt]  # O(1)
     else:  # O(1)
@@ -994,6 +997,7 @@ def import_check(path: Path) -> str | None:  # O(module size) + exec
     name = f"_stubcheck_{abs(hash(str(path)))}"  # O(s)
     try:  # O(1)
         spec = importlib.util.spec_from_file_location(name, path)  # O(1) stat I/O
+        assert spec is not None and spec.loader is not None  # a .py path always has a loader | O(1)
         mod = importlib.util.module_from_spec(spec)  # O(1)
         spec.loader.exec_module(mod)  # O(module size) exec
     except Exception as exc:  # noqa: BLE001 | O(1)
@@ -1282,6 +1286,7 @@ def load_coverage():  # O(1) after the first call; the PyPI `coverage` package m
     mod = sys.modules.get("sl_coverage")  # O(1)
     if mod is None:  # O(1)
         spec = importlib.util.spec_from_file_location("sl_coverage", Path(__file__).with_name("coverage.py"))  # O(1)
+        assert spec is not None and spec.loader is not None  # a .py path always has a loader | O(1)
         mod = importlib.util.module_from_spec(spec)  # O(1)
         sys.modules["sl_coverage"] = mod  # O(1)
         spec.loader.exec_module(mod)  # O(size of coverage.py)
@@ -1826,8 +1831,10 @@ def importlinter_config(root: Path) -> dict | None:  # O(files*s) | the first im
             if fname == "pyproject.toml":  # O(1)
                 text = p.read_text(encoding="utf-8")  # O(s)
                 try:  # O(1)
-                    import tomllib  # O(1) | absent before 3.11: the file is skipped
-                except ImportError:  # O(1)
+                    if sys.version_info < (3, 11):  # O(1)
+                        raise ImportError("no tomllib before 3.11")  # O(1)
+                    import tomllib  # O(1)
+                except ImportError:  # O(1) | tomllib is absent: the file is skipped
                     if re.search(r"^\s*\[\[?\s*tool\.importlinter\b", text, re.M):  # O(s)
                         return {"file": fname, "roots": [], "contracts": [], "skipped": f"Python {sys.version_info[0]}.{sys.version_info[1]} has no tomllib"}  # O(1)
                     continue  # O(1)
@@ -1993,8 +2000,10 @@ def sibling_cycle(contract: dict, importer: str, imported: str, graph: dict[str,
     if s1 not in prev:  # O(1)
         return None  # O(1)
     path = [s1]  # O(1)
-    while prev[path[-1]] is not None:  # O(siblings) iterations
-        path.append(prev[path[-1]])  # O(1)
+    up = prev[s1]  # O(1)
+    while up is not None:  # O(siblings) iterations
+        path.append(up)  # O(1)
+        up = prev[up]  # O(1)
     return [s1] + path[::-1]  # O(siblings)
 
 
@@ -2121,7 +2130,7 @@ def py_import_issues(plan: Plan, root: Path) -> list[str]:  # O(files*s + pairs*
                 seen.add(key)  # O(1)
                 first = sorted(mods)[0]  # O(m)
                 c = next(c for c in cfg["contracts"] if contract_blocks(c, importer, first, graph))  # O(contracts*s)
-                cyc = sibling_cycle(c, importer, first, graph) if c["type"] == "acyclic_siblings" else None  # O(M*e)
+                cyc = sibling_cycle(c, importer, first, graph) if c["type"] == "acyclic_siblings" and graph is not None else None  # O(M*e)
                 warns.append(f"WARNING: IMPORT: {t.id} consumes {sig['item']} from {pid}, but {what} is declared in {', '.join(sorted(mods))}, "  # O(s)
                              f"which {importer} may not import (import-linter contract \"{c['name']}\" in {cfg['file']}{'; cycle ' + ' -> '.join(cyc) if cyc else ''})")  # O(s)
     return notes + warns  # O(w)
@@ -3094,7 +3103,7 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
         if c is not None and c > CTX_CEILING:  # O(1)
             what = "Est. context" if src == "stated" else "predicted context"  # O(1)
             issues.append(Issue(f"{t.id}: {what} {c // 1000}k is over the {CTX_CEILING // 1000}k ceiling; split it", [t.id]))  # O(1)
-        if src == "predicted" and t.stated_context:  # O(1)
+        if src == "predicted" and t.stated_context and c is not None:  # O(1)
             if abs(t.stated_context - c) / c > 0.25:  # O(1)
                 warnings.append(f"NOTE: {t.id} states Est. context {t.stated_context // 1000}k but the predictor "  # O(s)
                                 f"says {c // 1000}k (over 25% apart); the predicted value is used")  # O(1)
@@ -3158,9 +3167,9 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
         if re.search(r"\bhaiku\b", feats.get("model") or "", re.I) and kind != "mechanical":  # O(1)
             issues.append(Issue(f"KIND: {t.id} uses Model: haiku but is not Kind: mechanical", [t.id]))  # O(1)
         if kind == "mechanical":  # O(1)
-            why = not_mechanical_reasons(t, focus)  # O(k*s + pkgs)
-            if why:  # O(1)
-                issues.append(Issue(f"KIND: {t.id} is not mechanical: {'; '.join(why)}", [t.id]))  # O(1)
+            mech_why = not_mechanical_reasons(t, focus)  # O(k*s + pkgs)
+            if mech_why:  # O(1)
+                issues.append(Issue(f"KIND: {t.id} is not mechanical: {'; '.join(mech_why)}", [t.id]))  # O(1)
 
     # SPEC coverage
     if getattr(args, "spec", None):  # O(1)
@@ -3341,6 +3350,7 @@ def _ext_task(plan_path: str, tid: str) -> tuple[Plan, Task]:  # O(L + n) the pl
 
 def _ext_paths(plan_path: str, task: Task) -> tuple[Path, Path, Path, str]:  # O(d) root, tree, record file, branch
     import state  # O(1)
+    assert task.repo is not None  # _ext_task only returns tasks with a **Repo:** line | O(1)
     root = repo_root(plan_path, task.repo["root"])  # O(d)
     repos = state.plan_dir(plan_path) / "repos"  # O(d)
     stem = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", Path(plan_path).stem)  # O(s)
@@ -3364,6 +3374,7 @@ def _ext_record(rec_path: Path) -> dict:  # O(r) the saved tree record, {} when 
 
 def ensure_tree(plan_path: str, task: Task) -> dict:  # O(git) make or reuse the task's worktree of the external repository
     root, tree, rec_path, branch = _ext_paths(plan_path, task)  # O(d)
+    assert task.repo is not None  # _ext_paths just read it | O(1)
     if not (root / ".git").exists():  # O(1)
         raise PlanError(f"{task.id}: **Repo:** {task.repo['root']} is not a git checkout ({root})")  # O(1)
     rec = _ext_record(rec_path)  # O(r)
@@ -3387,6 +3398,7 @@ def ensure_tree(plan_path: str, task: Task) -> dict:  # O(git) make or reuse the
 
 def _ext_test(task: Task, info: dict, timeout: float) -> int:  # O(test run) run the task's test command in its tree
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_")}  # O(env)
+    assert task.repo is not None  # callers pass an external-repo task | O(1)
     cmd = _ext_expand(task.repo["test"], Path(info["root"]), Path(info["tree"]))  # O(s)
     posix = os.name == "posix"  # O(1)
     proc = subprocess.Popen(cmd, shell=True, cwd=info["tree"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=posix)  # own process group so a timeout reaches children | O(1)
@@ -3437,6 +3449,7 @@ def _ext_commit(plan_path: str, task: Task, info: dict, rec_path: Path) -> int: 
     sha = _git(tree, "rev-parse", "HEAD").stdout.strip()  # O(git)
     rec_path.write_text(json.dumps({**_ext_record(rec_path), **info, "sha": sha}, indent=1) + "\n", encoding="utf-8")  # O(1)
     print(f"{task.id} {sha[:10]}")  # O(1)
+    assert task.repo is not None  # callers pass an external-repo task | O(1)
     print(f"ship: {_ext_expand(task.repo['ship'], Path(info['root']), tree)}")  # O(s)
     print(f"then: plan_tools external {task.id} --plan {shlex.quote(plan_path)} --done")  # O(s)
     return 0  # O(1)
@@ -3477,6 +3490,7 @@ def cmd_external(args) -> int:  # O(git + test run) the tree, test, commit and d
     print(f"root: {info['root']}")  # O(1)
     print(f"tree: {info['tree']}")  # O(1)
     print(f"branch: {info['branch']}")  # O(1)
+    assert task.repo is not None  # _ext_task only returns tasks with a **Repo:** line | O(1)
     print(f"test: {_ext_expand(task.repo['test'], Path(info['root']), Path(info['tree']))}")  # O(s)
     print(f"ship: {_ext_expand(task.repo['ship'], Path(info['root']), Path(info['tree']))}")  # O(s)
     return 0  # O(1)
@@ -3964,7 +3978,7 @@ def build_parser():  # O(1) total
 
 def _utf8_streams():  # O(1)
     for s in (sys.stdout, sys.stderr):  # O(1)
-        if hasattr(s, "reconfigure"):  # O(1)
+        if isinstance(s, io.TextIOWrapper):  # O(1)
             try:  # O(1)
                 s.reconfigure(encoding="utf-8")  # O(1)
             except Exception:  # noqa: BLE001 | O(1)

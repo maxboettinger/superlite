@@ -31,7 +31,7 @@ import state  # noqa: E402 | O(1)
 import wave0  # noqa: E402 | O(1)
 
 
-def producers_of(plan, task) -> list:  # O(n*q*s)
+def producers_of(plan, task) -> tuple[list[str], list[str]]:  # O(n*q*s)
     """(ids of the tasks that produce what `task` consumes in task order, consumed items nothing produces)."""
     produced = {}  # signature key or item text -> [task id] | O(1)
     for t in plan.tasks:  # O(n) iterations

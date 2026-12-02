@@ -48,7 +48,9 @@ import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+from collections.abc import Sequence  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -339,7 +341,7 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
                   FORMAT_RULE]  # O(1)
 
 
-def head_lines(sl_path: str, plan: Path, note: list[str], wt, root: Path | None = None) -> list[str]:  # the sl, PLAN and worktree-sl lines | O(1)
+def head_lines(sl_path: str, plan: Path, note: Sequence[str], wt, root: Path | None = None) -> list[str]:  # the sl, PLAN and worktree-sl lines | O(1)
     import fleet_io  # lazy: it imports herdr_client | O(1)
     out = [f"sl (type it literally in every command): {sl_path}"]  # O(1)
     if wt:  # O(1)
@@ -357,6 +359,7 @@ def checkpoint_line(st: dict | None, task_id: str | None = None) -> str:  # the 
                 "and revert with `git apply -R` of that patch, never with `git checkout --` in the shared tree.")  # O(1)
     own = next((e for e in reversed(entries) if e["task"] == task_id), None) if task_id else None  # a task's last entry | O(e)
     e = own or entries[-1]  # O(1)
+    assert st is not None  # entries are non-empty only for a dict state | O(1)
     ref = f"{commit_task.autocommit.REF_ROOT}/{st['run']}/{e['task']}"  # O(1)
     what = f"{e['task']}'s checkpoint {e['sha']}" if own else f"newest checkpoint {e['sha']} ({e['task']}"  # O(1)
     what += f" (ref {ref})" if own else f", ref {ref})"  # O(1)
@@ -367,7 +370,7 @@ def checkpoint_line(st: dict | None, task_id: str | None = None) -> str:  # the 
 TREE_RULE = ("Edit only files under Root, by absolute paths; a copy elsewhere (the main checkout, the folder that holds sl) is not yours. "  # O(1)
              "`git status` showing files changed against HEAD is the run's normal state: never revert, restore or stash a file you did not change "  # O(1)
              "(`git checkout`, `git restore` and `git stash` are denied to workers).")  # O(1)
-CURRENT = object()  # checkpoints default: the current checkout's state | O(1)
+CURRENT: Any = object()  # checkpoints default: the current checkout's state | O(1)
 
 
 def run_checkpoints(plan: Path):  # the checkpoint state commit_task writes for this plan's checkout, or None | O(d + file)

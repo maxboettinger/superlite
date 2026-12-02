@@ -144,12 +144,13 @@ def green_base(root, command: str, not_code: "list[str]", depth: int = 50) -> "d
             if not any(f.exists() for f in files):  # O(1) not stamped: try the next ancestor
                 continue  # O(1)
             counts = [_read_stamp(f, tree, p, ios_whole if p == "iOS" else mac_whole, suites if p == "iOS" else None) for f, p in zip(files, platforms)]  # O(1)
-            if any(n is None for n in counts):  # O(1) the first stamped commit is the base
+            known = [n for n in counts if n is not None]  # O(1)
+            if len(known) != len(counts):  # O(1) a missing count: the first stamped commit is the base
                 return None  # O(1)
             changed = _changed(root, c)  # O(n)
             if not all(is_not_code(p, not_code) for p in changed):  # O(n * g)
                 return None  # O(1)
-            return {"commit": c, "tree": tree, "tests": sum(counts), "platforms": platforms,
+            return {"commit": c, "tree": tree, "tests": sum(known), "platforms": platforms,
                     "stamps": [str(f) for f in files], "changed": changed}  # O(1)
     except (subprocess.CalledProcessError, OSError, ValueError):  # O(1)
         return None  # O(1)
