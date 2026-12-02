@@ -88,7 +88,9 @@ def test_lead_brief_keeps_the_lock_and_a_copied_note_passes_the_check(w):
     (w.wt / ".superlite" / "briefs" / "lead.md").write_text(t)
     sd = w.wt / ".superlite"
     assert fleet_io.brief_outside(f"# Task\nRun tests under lockf -k {lock}.\n", w.wt, sd) == []
-    assert fleet_io.brief_outside(f"Use {lock}.\n", w.wt, sd) == [str(lock)]
+    assert fleet_io.brief_outside(f"Use {lock}.\n", w.wt, sd) == []  # #1364: a path on the lead brief's shared-paths line passes anywhere
+    other = w.tmp / "y-xctest.lock"; other.write_text("")
+    assert fleet_io.brief_outside(f"Use {other}.\n", w.wt, sd) == [str(other)]
 
 
 def test_fifo_inside_a_copied_folder_is_skipped(w):

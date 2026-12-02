@@ -1,0 +1,32 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+- unblocked: dispatched T1 T2 at 15:14:59; waiting on fixes: none
+- tests fast passed=0 failed=4 skipped=0 seconds=0.6
+- tests fast passed=0 failed=34 skipped=0 seconds=0.5
+- tests fast passed=35 failed=0 skipped=0 seconds=0.9
+- tests fast passed=34 failed=0 skipped=0 seconds=0.3
+- commit T1 d5353736a4 roles helpers
+- commit T2 e52486f168 shared paths reader
+- tests fast passed=38 failed=0 skipped=0 seconds=0.4
+- tests fast passed=44 failed=13 skipped=0 seconds=1.5
+- tests fast passed=121 failed=0 skipped=1 seconds=2.2
+- tests fast passed=25 failed=1 skipped=0 seconds=0.7
+- tests fast passed=20 failed=6 skipped=0 seconds=0.8
+- tests fast passed=58 failed=0 skipped=0 seconds=1.6
+- commit T3 a5f8a58844 spawn side
+- commit T4 7d0ac081b5 send side
+- tests fast passed=9 failed=1 skipped=0 seconds=0.7
+- tests fast passed=1850 failed=1 skipped=1 seconds=189.7
+- tests fast passed=145 failed=1 skipped=0 seconds=5.3
+- tests fast passed=1851 failed=0 skipped=1 seconds=166.1
+- commit T3 1ffd2ebf8b spawn side
+- commit T4 e2f2d30731 send side
+Ruling: live fleet spawn/send with the worktree's sl not run by the T3/T4 reviewer - the argv grant and the send refusal are unit-tested end to end through fleet.main and fleet_io.main, and B377's live probe proved the Edit(//abs) grant - cost if wrong: a launch-flag regression ships unseen
+- tests full passed=16898 failed=2 skipped=12 seconds=721.8
+- tests fast passed=11 failed=1 skipped=0 seconds=0.7
+- tests fast passed=15 failed=0 skipped=0 seconds=0.9
+- tests fast passed=11 failed=1 skipped=0 seconds=1.2
+- tests fast passed=11 failed=1 skipped=0 seconds=1.3
+- tests fast passed=11 failed=1 skipped=0 seconds=0.9
+- commit T4 9945b78255 send side
+- Ruling: T4 also commits tests/scripts/test_note_lock_refs_1279.py - #1364 makes a lead-brief shared lock path pass anywhere; the #1279 pin of its refusal in prose is updated
+- tests full passed=16901 failed=0 skipped=12 seconds=2101.9

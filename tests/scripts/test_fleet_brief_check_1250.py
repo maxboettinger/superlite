@@ -5,6 +5,7 @@ from test_fleet import world  # noqa: F401
 from test_plan_tools import make_plan  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
+import fleet_roles  # noqa: E402
 
 
 def _brief(world, text, name="R1.md"):
@@ -64,7 +65,7 @@ def test_check_prints_every_line(world, capsys, tmp_path):
     b = _brief(world, f"Read {x} and write {world.sd}/fleet/reports/R7.md.\n")
     code, out, err = run(capsys, ["brief", "check", str(b), "--label", "R7", "--plan", str(world.sd)])
     lines = err.splitlines()
-    assert code == 2 and len(lines) == 2
+    assert code == 2 and len(lines) == 3 and lines[2] == fleet_roles.BRIEF_RULES
     assert "names paths outside the project" in lines[0] and str(x) in lines[0]
     assert "report" in lines[1] or "reports" in lines[1]
 
@@ -93,7 +94,7 @@ def test_check_lead_not_checked(world, capsys, tmp_path):
 def test_check_writer_needs_output_line(world, capsys):
     b = _brief(world, "Write something.\n")
     code, out, err = run(capsys, ["brief", "check", str(b), "--role", "writer", "--plan", str(world.sd)])
-    assert code == 2 and err == f"error: writer brief {b.resolve()} names no Output: <file> line\n"
+    assert code == 2 and err == f"error: writer brief {b.resolve()} names no Output: <file> line\n{fleet_roles.BRIEF_RULES}\n"
 
 
 def test_check_unknown_role(world, capsys):
