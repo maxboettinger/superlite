@@ -126,7 +126,10 @@ def test_the_predictor_counts_a_duplicated_row_once(tmp_path, monkeypatch):
     shipped = predict.load_coef()
     rows = [_row(i, dur=60.0 + i, loc=40 + 10 * (i % 8)) for i in range(30)]
     _hist(home, rows + [dict(r, run=r["run"] + "b") for r in rows])
-    assert predict.load_coef() == shipped  # 30 distinct rows, under the 31-row minimum: no refit
+    coef = predict.load_coef()
+    calibration = coef.pop("cost_calibration")
+    assert coef == shipped  # 30 distinct rows, under the 31-row minimum: no refit
+    assert calibration["haiku"]["rows"] == 30  # 60 written lines, 30 distinct
     _hist(home, rows + [_row(30, dur=95.0, loc=70)] + [dict(r, run=r["run"] + "b") for r in rows])
     assert predict.load_coef()["fit"]["n"] == 31
 
