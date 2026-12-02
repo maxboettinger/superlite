@@ -4,7 +4,7 @@
     status.py [--plan P]
 
 P is a plan file or a run folder (default: the current run folder). Lines, in order: run folder and owner;
-orchestrator mode; plan and its task count; tasks (checkpointed, running, held, open); fleet workers;
+orchestrator mode; plan and its task count (a backlog main without a plan: one `backlog: ...` line, and no budget or after-a-crash line); tasks (checkpointed, running, held, open); fleet workers;
 budget; last test run; one `full run waiting: ...` line per waiting full run; and `after a crash: sl orchestrator resume ...` while a pool agent or fleet worker is
 busy. Exit 0. Stdlib only.
 
@@ -274,13 +274,28 @@ def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
         return f"{head}progress unreadable ({type(e).__name__})"  # O(1)
 
 
+def backlog_line(sd: Path) -> str:  # O(batches^2 * files)
+    """One line for a backlog main's `<sd>/backlog.json` (#1367); an unreadable file names the exception class."""
+    import backlog_state  # O(1)
+    try:  # O(1)
+        p = Path(sd) / "backlog.json"  # O(1)
+        json.loads(p.read_text(encoding="utf-8"))  # load() hides a broken file behind its default | O(size)
+        head = backlog_state.status_lines(backlog_state.load(p))[0]  # O(batches^2 * files)
+        return f"backlog: {head.split(': ', 1)[1]}; next: sl backlog status --plan {sd}"  # O(len)
+    except (Exception, SystemExit) as e:  # O(1)
+        return f"backlog: unreadable ({type(e).__name__})"  # O(1)
+
+
 def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
     import orchestrator  # O(1)
     import plan_tools  # O(1)
     sd = Path(sd)  # O(1)
     pool_data, fleet = clean_state(sd)  # O(a + w)
     out = [f"run: {sd}; owner: {owner_text(sd)}", orchestrator.summary_line(sd)]  # O(file)
-    if plan is None:  # O(1)
+    backlog = plan is None and (sd / "backlog.json").is_file()  # a backlog main has no plan of its own (#1367) | O(1)
+    if backlog:  # O(1)
+        out.append(backlog_line(sd))  # O(batches^2 * files)
+    elif plan is None:  # O(1)
         out.append("plan: none found (pass --plan <plan.md>)")  # O(1)
     else:  # O(1)
         try:  # O(1)
@@ -291,11 +306,14 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
         if tasks is not None:  # O(1)
             out.append(f"plan: {plan}: {len(tasks)} tasks")  # O(1)
             out.append(tasks_line(sd, [t.id for t in tasks], pool_data, fleet))  # O(t + L + a + w)
-    out += [fleet_line(fleet), budget_line(sd, plan), orchestrator.test_run_line(sd)]  # O(w + budget)
+    out.append(fleet_line(fleet))  # O(w)
+    if not backlog:  # O(1)
+        out.append(budget_line(sd, plan))  # O(budget)
+    out.append(orchestrator.test_run_line(sd))  # O(file)
     out += waiting_lines(sd)  # O(n log n) notes
     busy = any(a.get("busy") for a in pool_data.get("agents", [])) or any(
         w.get("state") == "busy" for w in (fleet.get("workers") or {}).values())  # O(a + w)
-    if busy:  # O(1)
+    if busy and not backlog:  # O(1)
         out.append(f"after a crash: sl orchestrator resume --plan {sd}")  # O(1)
     return out  # O(1)
 
