@@ -790,7 +790,9 @@ def summary_line(data):  # the last line of --wait: counts, mode and error | O(1
     if data.get("error"):  # O(1)
         out += f"; error: {str(data['error'])[:150]}"  # O(1)
     tail = tested_tail(data)  # O(1)
-    return f"{out}; {tail}" if tail else out  # O(1)
+    out = f"{out}; {tail}" if tail else out  # O(1)
+    own = data.get("lacks_own")  # O(1)
+    return f"{out}; WARNING: {lacks_own_note(own['task'], own['files'])}" if own else out  # O(f)
 
 
 BUNDLE_HEADS = ("Test session results, code coverage, and logs:", "Writing result bundle at path:")  # the xcodebuild lines before a bundle path | O(1)
@@ -1129,6 +1131,8 @@ def write_summary(path, mode, counts, failures, seconds, error=None, files=None,
         data["tree"] = TESTED["tree"]  # O(1)
         if TESTED["lacks"]:  # O(1)
             data["lacks"] = TESTED["lacks"]  # O(1)
+        if TESTED.get("lacks_own"):  # own files the tree lacks (#1372) | O(1)
+            data["lacks_own"] = TESTED["lacks_own"]  # O(1)
         try:  # O(1)
             drift = tree_drift(".", TESTED["path"], TESTED["overlay"])  # O(f * size)
         except (OSError, ValueError):  # O(1)
@@ -1739,6 +1743,19 @@ def drop_unfiltered(paths):  # O(p*files) (kept paths, dropped paths): a --fast 
     except Exception:  # a crash in resolve never breaks today's run | O(1)
         gone = set()  # O(1)
     return [p for p in paths if p not in gone], [p for p in paths if p in gone]  # O(p)
+
+
+def passthrough_only(passthrough):  # O(n) the pass-through test selector (`--only X`, `--only=X`, `-only-testing:X`) as written, None for none (#1371)
+    for i, w in enumerate(passthrough or []):  # O(n)
+        if w == "--only":  # O(1)
+            return f"--only {passthrough[i + 1]}" if i + 1 < len(passthrough) else w  # O(1)
+        if w.startswith(("--only=", "-only-testing:")):  # O(1)
+            return w  # O(1)
+    return None  # O(1)
+
+
+def passthrough_only_reason(only):  # O(1) the refusal text for a pass-through selector next to --fast paths (#1371)
+    return f"pass-through `{only}` conflicts with the --fast filter: the --fast paths already select the tests; pass the target as a --fast path (--fast Tests/<Target> or --fast <Target>) instead of `{only}` (#1371)"  # O(1)
 
 
 def unfiltered_reason(dropped):  # O(p) the refusal text for --fast paths left with nothing to run (#1119)
@@ -3088,6 +3105,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             print(f"run_tests: --fast {p} is in no test target, so it maps to no test filter; skipped, never widened to the whole suite (#1119)", file=sys.stderr)  # O(1)
         if unmapped and not paths:  # O(1)
             return usage_error(a, label, unfiltered_reason(unmapped))  # O(summary size)
+    if paths and not tspec and passthrough_only(getattr(a, "passthrough", None)):  # the --fast filter and a pass-through selector would disagree (#1371) | O(n)
+        return usage_error(a, label, passthrough_only_reason(passthrough_only(a.passthrough)))  # O(summary size)
     if unmapped:  # the summary names what was skipped | O(p)
         global WARNING  # O(1)
         note = f"skipped --fast paths in no test target: {', '.join(unmapped)} (#1119)"  # O(p)
@@ -3154,6 +3173,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         if hit is not None:  # O(1)
             return hit  # O(1)
     worker = None if in_place else worker_tree_name(worker=a.worker)  # O(env)
+    if worker and a.worker and worker != f"worker-{a.worker}":  # the fleet worker id won over --worker (#1372) | O(1)
+        print(f"run_tests: --worker {a.worker} ignored: fleet worker {os.environ.get('SUPERLITE_FLEET_WORKER')} tests in tree {worker}", file=sys.stderr)  # O(1)
     refused = free_disk(a, {k for k in (a.task, worker) if k})  # before any tree or build | O(T + c)
     if refused:  # O(1)
         return usage_error(a, label, refused)  # O(summary size)
@@ -3227,6 +3248,14 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                 except ValueError:  # O(1)
                     shown = str(tree)  # O(1)
                 TESTED = {"tree": shown, "lacks": lacks, "path": str(tree), "overlay": overlay_now}  # O(1)
+                if lacks and not a.task and key == worker:  # a worker tree without its task: its own files may be missing (#1372) | O(f * o)
+                    own_task, own = caller_owns(info, None, a.worker, fleet_label(), paths)  # O(T * o)
+                    mine = [f for f in lacks if nt.owns_match(f, own)]  # O(f * o)
+                    if mine and own_task:  # O(1)
+                        TESTED["lacks_own"] = {"task": own_task, "files": mine}  # O(1)
+                        note = lacks_own_note(own_task, mine)  # O(f)
+                        print(f"run_tests: WARNING: {note}", file=sys.stderr)  # O(1)
+                        WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
             with full_run_gate(a, "full" if whole else label, lock_toolchain(spec), spec.get("lock", True)) as gate:  # O(wait / LOCK_POLL)
                 rc = run_other(a, spec, paths, label, cwd=tree, gate=gate)  # O(X + o)
             try:  # one line naming the tree and the result bundle of this run (#818) | O(summary size)
@@ -3455,6 +3484,31 @@ def worker_tree_name(env=None, worker=None):  # O(1) `worker-<Wn>` for a fleet w
     if not re.fullmatch(r"[A-Za-z0-9_-]+", wid) or env.get("SUPERLITE_FLEET_ROLE") == "lead" or agent in ("", "lead"):  # O(1)
         return f"worker-{worker}" if worker and WORKER_NAME.fullmatch(worker) else None  # O(1)
     return f"worker-{wid}"  # O(1)
+
+
+def fleet_label(env=None, sd=".superlite"):  # O(w) the task label of this fleet worker in fleet.json (read only), None for none (#1372)
+    env = os.environ if env is None else env  # O(1)
+    wid = env.get("SUPERLITE_FLEET_WORKER") or ""  # O(1)
+    try:  # an unreadable fleet.json names no label | O(1)
+        w = (json.loads((Path(sd) / "fleet.json").read_text(encoding="utf-8")).get("workers") or {}).get(wid) or {}  # O(w)
+        label = w.get("label") or w.get("task")  # O(1)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        return None  # O(1)
+    return label if isinstance(label, str) and label else None  # O(1)
+
+
+def caller_owns(info, task, worker, fleet_label, paths):  # O(T * o) (first task id or None, sorted own files + paths): the files the caller is on the hook for (#1372)
+    ids = [task] if task else [t.strip() for t in (fleet_label or "").split(",") if t.strip() in info]  # O(len)
+    if not ids and worker in info:  # a --worker that names a plan task | O(1)
+        ids = [worker]  # O(1)
+    ids = [t for t in ids if t in info]  # O(T)
+    owned = [o for t in ids for o in info[t]["owns"]]  # O(T * o)
+    return (ids[0] if ids else None), sorted(set(owned) | set(paths))  # O(f log f)
+
+
+def lacks_own_note(task, files):  # O(f) the summary-line warning for own files a tree run lacks (#1372)
+    shown = ", ".join(files[:3]) + (f" +{len(files) - 3} more" if len(files) > 3 else "")  # O(1)
+    return f"tested without your changes to {len(files)} file{'' if len(files) == 1 else 's'} ({shown}); rerun with --task {task}"  # O(1)
 
 
 def busy_held(sd, me, paths):  # O(w + p * w) the paths another busy fixer's or reviewer's brief names, {path: [worker ids]}; a path me's own brief names is not held
