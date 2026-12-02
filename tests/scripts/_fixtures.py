@@ -13,7 +13,8 @@ HOST_VARS = ("CLAUDE_CODE_SESSION_ID", "SUPERLITE_SESSION_ID", "SUPERLITE_STATE_
              "SUPERLITE_PROJECT_DIR",  # the SessionStart hook exports this one (#1116)
              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_FORK_SUBAGENT",  # the budget's agent-summary note reads these
              "SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_AGENT",  # the SessionStart hook injects the worker note on these
-             "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_PARENT_DIR")  # a batch lead pane exports these
+             "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_PARENT_DIR",  # a batch lead pane exports these
+             "SUPERLITE_DISK_FLOOR_MIN_GB")  # a lead's floor pin (#1374) would lift the tests' floor 0
 
 # On first import, before any ENV snapshot (test_run_scripts imports this first): a host session id there would send a
 # subprocess's default state (ledger, checkpoints, pool.json, gate) to the host session's bound .superlite.
@@ -45,7 +46,7 @@ FIXTURES = _make()
 # carries them: no disk floor or warn level (a 2 GB CI sandbox or a full Mac refused dispatch and run_tests), and a git
 # identity on a host without one. The identity sits in a global config that includes the host's own global files, so a
 # repository's own user.name (test_autocommit asserts it) still wins; a host with an identity keeps its config untouched.
-DISK_FREE = {"SUPERLITE_DISK_FLOOR_GB": "0", "SUPERLITE_DISK_WARN_GB": "0"}  # a test env that drops SUPERLITE_* adds these back
+DISK_FREE = {"SUPERLITE_DISK_FLOOR_GB": "0", "SUPERLITE_DISK_WARN_GB": "0", "SUPERLITE_DISK_REMEASURE_S": "0"}  # a test env that drops SUPERLITE_* adds these back
 os.environ.update(DISK_FREE)
 
 
