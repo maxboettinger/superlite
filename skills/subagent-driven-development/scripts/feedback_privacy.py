@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Privacy check for feedback drafts (#1388): names text a public issue must not hold, and files a draft only when clean.
 
-Private text: home paths, secrets, e-mail addresses, and the names this machine knows as private (project names of the
-inbox, host names of the inbox, of `feedback-hosts` and of this machine; the repository's own owner and name excluded).
+Private text: home paths, secrets, e-mail addresses, and the names known as private (project and host names of this
+machine's inbox and of the `feedback-hosts` inboxes, the `feedback-hosts` names with their short form before the first
+dot, and this machine's name; the repository's own owner and name excluded). A host that cannot be read is named.
 `feedback-allow` in `$SUPERLITE_HOME` (one text per line, `#` comments) and `--allow TEXT` drop false hits.
 `cmd_check` and `cmd_file` back `sl feedback check` and `sl feedback file`; feedback.py imports this module lazily.
 """
 # Complexity notation:
-#   w = width of the text, l = lines, n = names (projects and hosts), e = inbox entries
+#   w = width of the text, l = lines, n = names (projects and hosts), e = inbox entries, h = feedback-hosts lines
 import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
@@ -16,7 +17,7 @@ from typing import Sequence  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
-import feedback  # home, local_entries, hosts, _repo | O(1)
+import feedback  # home, local_entries, hosts, remote_read, _repo | O(1)
 
 MIN_NAME = 3  # a shorter name is no hit: too many false ones | O(1)
 # (kind, pattern); the order is the tie order of two hits at one position (copies of feedback.SCRUB entries 1-5 and 7)
@@ -39,22 +40,36 @@ def private_hits(text: str, names: Sequence[str] = (), hosts: Sequence[str] = ()
                 pats.append((kind, re.compile(r"(?<![A-Za-z0-9])" + re.escape(nm) + r"(?![A-Za-z0-9])", re.I)))  # O(w)
     out = []  # O(1)
     for ln, line in enumerate(text.splitlines(), 1):  # O(l) iterations
-        found = sorted(((m.start(), RANK[k], m.end(), k, m.group(0)) for k, rx in pats for m in rx.finditer(line)))  # O(n*w)
+        found = sorted(((m.start(), RANK[k], -m.end(), k, m.group(0)) for k, rx in pats for m in rx.finditer(line)))  # longer first | O(n*w)
         end = 0  # O(1)
-        for start, _, stop, kind, hit in found:  # O(hits) iterations
+        for start, _, neg_stop, kind, hit in found:  # O(hits) iterations
             if start >= end and hit.lower() not in skip:  # O(1)
                 out.append((ln, kind, hit))  # O(1)
-                end = stop  # O(1)
+                end = -neg_stop  # O(1)
     return out  # O(1)
 
 
-def private_names(repo: str | None) -> tuple[list[str], list[str]]:  # O(e*w + n log n)
-    """(project names, host names) this machine knows as private, sorted case-insensitively; the repo's owner and name dropped."""
+NOT_READ: list[str] = []  # the feedback-hosts lines the last private_names call could not read | O(1)
+
+
+def private_names(repo: str | None) -> tuple[list[str], list[str]]:  # O(e*w + n log n) + h ssh processes
+    """(project names, host names) known as private, from this machine and the feedback-hosts inboxes, sorted
+    case-insensitively; the repo's owner and name dropped. Hosts that cannot be read are left in NOT_READ."""
     own = {p.lower() for p in (repo or "").split("/") if p}  # O(1)
     entries = feedback.local_entries()  # O(e*w)
+    listed = feedback.hosts(None)  # O(h)
+    NOT_READ.clear()  # O(h)
+    for host in listed:  # O(h) iterations
+        got = feedback.remote_read(host)  # O(e*w) + spawn (network)
+        if got is None:  # O(1)
+            NOT_READ.append(host)  # O(1)
+        else:  # O(1)
+            entries += got  # O(e)
     projects = {str(e["project"]) for e in entries if e.get("project") and str(e["project"]).lower() not in own}  # O(e)
     names = {str(e["host"]) for e in entries if e.get("host")}  # O(e)
-    names |= {h.rsplit("@", 1)[-1] for h in feedback.hosts(None)}  # O(h)
+    full = {h.rsplit("@", 1)[-1] for h in listed}  # O(h)
+    short = {h.split(".")[0] for h in full}  # O(h)
+    names |= full | {s for s in short if not s.isdigit()}  # an IP address has no short name | O(h)
     names.add(socket.gethostname().split(".")[0])  # O(1)
     key = str.lower  # O(1)
     return sorted(projects, key=key), sorted((h for h in names if h), key=key)  # O(n log n)
@@ -72,11 +87,6 @@ def allowed(given) -> list:  # O(a)
     return out  # O(1)
 
 
-def _hits(a, text: str) -> list:  # O(l*w*n)
-    names, hosts = private_names(a.repo)  # O(e*w)
-    return private_hits(text, names, hosts, allowed(a.allow))  # O(l*w*n)
-
-
 def _read(path: str) -> str:  # O(w)
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")  # O(w)
 
@@ -85,6 +95,8 @@ def cmd_check(a) -> int:  # O(f*l*w*n)
     if not a.repo:  # O(1)
         feedback._repo(a)  # sets a.repo | O(1) + spawns
     bad, total, failed = 0, 0, False  # O(1)
+    names, hosts = private_names(a.repo)  # read once for all files | O(e*w) + h ssh processes
+    allow = allowed(a.allow)  # O(a)
     for path in a.files:  # O(f) iterations
         try:  # O(1)
             text = _read(path)  # O(w)
@@ -92,7 +104,7 @@ def cmd_check(a) -> int:  # O(f*l*w*n)
             print(f"feedback check: cannot read {path} ({e})", file=sys.stderr)  # O(1)
             failed = True  # O(1)
             continue  # O(1)
-        for ln, kind, hit in _hits(a, text):  # O(hits) iterations
+        for ln, kind, hit in private_hits(text, names, hosts, allow):  # O(l*w*n)
             print(f'{path}:{ln}: {kind} "{hit}"')  # O(1)
             bad += 1  # O(1)
         total += 1  # O(1)
@@ -101,7 +113,8 @@ def cmd_check(a) -> int:  # O(f*l*w*n)
         return 2  # O(1)
     if failed:  # O(1)
         return 2  # O(1)
-    print(f"feedback check: clean ({total} files)")  # O(1)
+    unread = f"; not read: {', '.join(NOT_READ)} (their names were not checked)" if NOT_READ else ""  # O(h)
+    print(f"feedback check: clean ({total} files){unread}")  # O(1)
     return 0  # O(1)
 
 
@@ -127,7 +140,9 @@ def cmd_file(a) -> int:  # O(l*w*n) + two gh processes
     except (OSError, ValueError) as e:  # O(1)
         print(f"feedback file: cannot read {a.body_file} ({e})", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    names, hosts = private_names(a.repo)  # read once for title and body | O(e*w)
+    names, hosts = private_names(a.repo)  # read once for title and body | O(e*w) + h ssh processes
+    for host in NOT_READ:  # O(h) iterations
+        print(f"feedback file: warning: inbox of {host} not read, its names were not checked", file=sys.stderr)  # O(1)
     allow = allowed(a.allow)  # O(a)
     lines = [f'title: {k} "{t}"' for _, k, t in private_hits(a.title, names, hosts, allow)]  # O(w*n)
     lines += [f'line {n}: {k} "{t}"' for n, k, t in private_hits(body, names, hosts, allow)]  # O(l*w*n)

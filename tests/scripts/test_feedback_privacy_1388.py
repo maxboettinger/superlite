@@ -72,6 +72,7 @@ def home(tmp_path, monkeypatch):
     h.mkdir()
     monkeypatch.setenv("SUPERLITE_HOME", str(h))
     monkeypatch.setattr(socket, "gethostname", lambda: "near-box.local")
+    monkeypatch.setenv("SUPERLITE_SSH", "no-such-ssh-program")  # a listed host is unreachable, never the network
     return h
 
 
@@ -227,3 +228,49 @@ def test_file_reads_names_once_1388(home, tmp_path, gh, monkeypatch):
     monkeypatch.setattr(fp, "private_names", lambda r: calls.append(r) or real(r))
     assert fp.cmd_file(ns(body_file=draft(tmp_path, "all good\n"))) == 0
     assert len(calls) == 1
+
+
+def remote_ssh(tmp_path, monkeypatch, home, lines):
+    """feedback-hosts holds `lines`; the fake ssh serves one entry for far-box and fails for every other host."""
+    row = json.dumps({"id": "r1", "text": "t", "project": "zebra-app", "host": "build-box"})
+    fake = tmp_path / "fake-ssh"
+    fake.write_text(f"#!/bin/sh\ncase \"$1\" in far-box*) echo '{row}';; *) exit 255;; esac\n", encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("SUPERLITE_SSH", str(fake))
+    (home / "feedback-hosts").write_text(lines, encoding="utf-8")
+
+
+@POSIX_ONLY
+def test_check_remote_only_project_is_a_hit_1388(home, tmp_path, capsys, monkeypatch):
+    remote_ssh(tmp_path, monkeypatch, home, "far-box\n")
+    assert fp.cmd_check(ns(files=[draft(tmp_path, "zebra-app on build-box")])) == 2
+    out = capsys.readouterr().out
+    assert 'project "zebra-app"' in out and 'host "build-box"' in out
+
+
+@POSIX_ONLY
+def test_check_names_unread_hosts_1388(home, tmp_path, capsys, monkeypatch):
+    remote_ssh(tmp_path, monkeypatch, home, "far-box\ngone-box\nlost-box\n")
+    files = [draft(tmp_path, "fine"), draft(tmp_path, "fine too", "b.md")]
+    assert fp.cmd_check(ns(files=files)) == 0
+    got = capsys.readouterr()
+    assert "feedback check: clean (2 files); not read: gone-box, lost-box (their names were not checked)" in got.out
+    assert got.err.count("host gone-box unreachable") == 1  # one ssh per host, not per file
+
+
+@POSIX_ONLY
+def test_file_warns_unread_host_1388(home, tmp_path, gh, capsys, monkeypatch):
+    remote_ssh(tmp_path, monkeypatch, home, "gone-box\n")
+    assert fp.cmd_file(ns(body_file=draft(tmp_path, "all good\n"))) == 0
+    assert "feedback file: warning: inbox of gone-box not read, its names were not checked" in capsys.readouterr().err
+    assert "issue create" in gh.read_text()
+
+
+def test_private_names_short_form_of_full_host_1388(home):
+    (home / "feedback-hosts").write_text("user@far-box.example.org\n192.0.2.7\n", encoding="utf-8")
+    assert fp.private_names(None)[1] == ["192.0.2.7", "far-box", "far-box.example.org", "near-box"]
+
+
+def test_longer_host_name_wins_at_same_start_1388():
+    got = fp.private_hits("on far-box.example.org now", [], ["far-box", "far-box.example.org"])
+    assert got == [(1, "host", "far-box.example.org")]
