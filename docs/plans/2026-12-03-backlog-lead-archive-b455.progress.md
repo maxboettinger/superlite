@@ -1,0 +1,22 @@
+- start a5a69a4b5db97c5fd0874416ca578a3d91d84d65
+- unblocked: dispatched T1 at 00:38:29; waiting on fixes: T2
+- tests fast passed=1 failed=9 skipped=0 seconds=1.5
+- tests fast passed=149 failed=5 skipped=0 seconds=8.8
+- tests fast passed=154 failed=0 skipped=0 seconds=8.4
+- commit T1 8be103f028 archive batch lead run at ship
+- tests fast passed=10 failed=3 skipped=0 seconds=1.3
+- tests fast passed=1242 failed=1 skipped=0 seconds=24.6
+- tests fast passed=1242 failed=1 skipped=0 seconds=23.6
+- tests fast passed=1243 failed=0 skipped=0 seconds=23.0
+- commit T2 7fd1487f75 brief text and docs
+- tests fast passed=56 failed=0 skipped=0 seconds=2.7
+- tests fast passed=1459 failed=3 skipped=0 seconds=34.1
+- tests fast passed=28 failed=4 skipped=0 seconds=2.0
+- tests fast passed=2546 failed=1 skipped=0 seconds=74.9
+- tests fast passed=23 failed=3 skipped=0 seconds=2.7
+- tests fast passed=2828 failed=0 skipped=0 seconds=82.0
+- commit T1 a670a010d4 archive batch lead run at ship
+- tests full passed=18109 failed=0 skipped=12 seconds=365.6
+Ruling: merge ends the batch lead's run right before maxapp ship; a merge that did not ship asks the lead to reopen with orchestrator set ai - maxapp ship merges and removes the worktree in one call - cost if wrong: a RED fix round needs one extra command
+Ruling: _shipped and drop_worktree archive before cleanup, guarded by lead.md naming the batch and not the main checkout - covers ship B done, main's merge and drops - cost if wrong: an extra empty-archive check per ship
+- final review round 1: APPROVED
