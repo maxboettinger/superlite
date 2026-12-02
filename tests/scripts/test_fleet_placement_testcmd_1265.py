@@ -226,4 +226,65 @@ def test_probe_remote_timeout_and_exit(monkeypatch):
 
 def test_fleet_md_bullet():
     lines = (REPO / "docs" / "fleet.md").read_text(encoding="utf-8").splitlines()
-    assert len([x for x in lines if all(s in x for s in ("(#1265)", '"lock": false', "probe.json"))]) == 1
+    assert len([x for x in lines if all(s in x for s in ("(#1265)", '"lock": false', "probe.json", "(#1362)"))]) == 1
+
+
+@pytest.mark.parametrize("role", ["implementer", "fixer", "package-reviewer"])
+def test_lock_false_probes_test_file_only(env, monkeypatch, capsys, role):
+    calls = _fake(monkeypatch)
+    _cmd(env.sd, {"test": "maxapp remote x", "test_file": "uv run pytest {files}", "lock": False})
+    workers(env, None, None, None, None, None)
+    assert fp.choose(env.sd, role, env.proj, now=1.0) == "box"
+    assert calls == [("box", ["uv"])]
+    assert fp.LOCK_LINE.format(role=role) not in capsys.readouterr().err
+
+
+def test_lock_false_setup_probed(env, monkeypatch):
+    calls = _fake(monkeypatch)
+    _cmd(env.sd, {"test": "maxapp remote x", "test_file": "uv run pytest {files}", "setup": "npm ci", "lock": False})
+    workers(env, None, None, None, None, None)
+    assert fp.choose(env.sd, "implementer", env.proj, now=1.0) == "box"
+    assert calls == [("box", ["npm", "uv"])]
+
+
+def test_lock_false_wrapper_test_file_stays_local(env, monkeypatch, capsys):
+    _fake(monkeypatch, ["maxapp"])
+    _cmd(env.sd, {"test": "maxapp remote x", "test_file": "maxapp remote y {files}", "lock": False})
+    workers(env, None, None, None, None, None)
+    assert fp.choose(env.sd, "implementer", env.proj, now=1.0) is None
+    err = capsys.readouterr().err
+    skip = "placement: implementer worker skips box: its test command cannot start there (command not found: maxapp) (#1265)"
+    assert skip in err
+    assert fp.LOCK_LINE.format(role="implementer") in err[err.index(skip):]
+
+
+@pytest.mark.parametrize("tf", [None, "", "  ", ["uv"]], ids=["missing", "empty", "blank", "list"])
+def test_lock_false_blank_test_file_stays_local(env, monkeypatch, capsys, tf):
+    calls = _fake(monkeypatch)
+    _cmd(env.sd, {"test": "maxapp remote x", "lock": False, **({} if tf is None else {"test_file": tf})})
+    workers(env, None, None, None, None, None)
+    assert fp.choose(env.sd, "implementer", env.proj, now=1.0) is None
+    assert fp.LOCK_LINE.format(role="implementer") in capsys.readouterr().err
+    assert calls == []
+
+
+def test_lock_false_no_candidate_no_line(env, monkeypatch, capsys):
+    calls = _fake(monkeypatch)
+    _cmd(env.sd, {"test": "maxapp remote x", "test_file": "uv run pytest {files}", "lock": False})
+    assert fp.choose(env.sd, "implementer", env.proj, now=1.0) is None
+    assert calls == []
+    assert fp.LOCK_LINE.format(role="implementer") not in capsys.readouterr().err
+
+
+def test_lock_false_relative_test_file_no_probe(env, monkeypatch):
+    calls = _fake(monkeypatch)
+    _cmd(env.sd, {"test": "maxapp remote x", "test_file": "./scripts/t.sh {files}", "lock": False})
+    workers(env, None, None, None, None, None)
+    assert fp.choose(env.sd, "implementer", env.proj, now=1.0) == "box"
+    assert calls == []
+
+
+def test_probe_words_keys(env):
+    _cmd(env.sd, {"test": "maxapp x", "test_file": "uv run {files}"})
+    assert fp.probe_words(env.sd, env.proj, keys=fp.LOCK_KEYS) == ["uv"]
+    assert fp.probe_words(env.sd, env.proj) == ["maxapp", "uv"]
