@@ -8,7 +8,7 @@ a remote scores its room minus its live workers minus a margin (`remote_margin` 
 A failure here never raises: it means local.
 A research worker whose brief names a path from the lead brief's research line (`backlog_brief.research_reads`) stays local; without the brief, every research worker of such a lead does (#1111).
 A brief that names git-ignored files (its `Output:` path, or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
-A write worker stays local when test-cmd.json sets `"lock": false`, and a remote is chosen for it only after `command -v` finds the first word of test, test_file and setup there (cached in `<sd>/probe.json`) (#1265).
+A write worker under `"lock": false` is probed for the first words of test_file and setup only and stays local (LOCK_LINE) without a test_file or when every remote lacks a word (#1362); otherwise a remote is chosen for it only after `command -v` finds the first word of test, test_file and setup there (cached in `<sd>/probe.json`) (#1265).
 A project keeps machines out of its fleet with `.superlite/placement.json` `{"exclude": ["<label>", ...]}` (the project's and, from a linked worktree, the main checkout's; a malformed file keeps every worker local) (#1096).
 """
 # Complexity notation:
@@ -45,6 +45,7 @@ NAMED = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:~/|/|\.{1,2}/)?[\w.@%
 UNKNOWN = {"local": {"state": "unknown", "room": None}}  # O(1)
 WRITE_ROLES = ("implementer", "fixer", "package-reviewer")  # O(1) roles that run the test command
 PROBE_KEYS = ("test", "test_file", "setup")  # O(1) the test-cmd.json commands whose first word a remote needs
+LOCK_KEYS = ("test_file", "setup")  # O(1) the commands a write worker runs when test-cmd.json's `test` goes through another machine (#1362)
 PROBE_TTL = 3600.0  # O(1) seconds a probe answer is reused
 PROBE_ERROR_TTL = 600.0  # O(1) seconds a failed probe is reused
 PROBE_S = 20  # O(1) seconds for the answer of the remote probe
@@ -354,11 +355,11 @@ def test_cmd(sd, project):  # O(k): the run folder's test-cmd.json, else the pro
     return _json(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
 
 
-def probe_words(sd, project):  # O(k): the first words of the test commands that a remote machine has to provide itself
+def probe_words(sd, project, keys=PROBE_KEYS):  # O(k): the first words of the test commands that a remote machine has to provide itself
     cfg, words = test_cmd(sd, project), set()  # O(k)
     mapped = (project, sd, Path(__file__).resolve().parents[3])  # O(1) folders a remote worker gets under another path
     roots = {r for f in mapped for r in (Path(os.path.abspath(f)), Path(f).resolve())}  # O(1)
-    for key in PROBE_KEYS:  # O(1)
+    for key in keys:  # O(1)
         v = cfg.get(key)  # O(1)
         if not isinstance(v, str) or not v:  # O(1)
             continue  # O(1)
@@ -449,12 +450,15 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m log m + m * prob
                 named = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")  # O(1)
                 print(f"placement: {role} worker stays local: its brief names git-ignored {named}, which a remote tree neither carries nor brings back (#1177)", file=sys.stderr)  # O(1)
                 return None  # O(1)
-        words = []  # O(1)
+        words, lock_off = [], False  # O(1)
         if role in WRITE_ROLES:  # O(1)
-            if test_cmd(sd, project).get("lock") is False:  # O(k)
+            cfg = test_cmd(sd, project)  # O(k)
+            lock_off = cfg.get("lock") is False  # O(1)
+            tf = cfg.get("test_file")  # O(1)
+            if lock_off and not (isinstance(tf, str) and tf.strip()):  # O(1)
                 print(LOCK_LINE.format(role=role), file=sys.stderr)  # O(1)
                 return None  # O(1)
-            words = probe_words(sd, project)  # O(k)
+            words = probe_words(sd, project, LOCK_KEYS if lock_off else PROBE_KEYS)  # O(k)
         now = time.time() if now is None else now  # O(1)
         rm, live, skips = room(sd, now=now), _live(sd), _skips(sd)  # O(w + m)
         saved = {m.get("label") for m in hc.machines() if m.get("enabled")} if len(rm) > 1 else set()  # O(m)
@@ -473,11 +477,15 @@ def choose(sd, role, project, now=None, brief=None):  # O(w + m log m + m * prob
             score = info["room"] - live.get(label, 0) - margin  # O(1)
             if score > 0 and score > local_score:  # O(1)
                 cands.append((score, label))  # O(1)
+        skipped = 0  # O(1)
         for _score, label in sorted(cands, key=lambda c: -c[0]):  # O(m log m) stable: ties keep room order
             why = probe(sd, label, words, now) if words else ""  # O(probe)
             if not why:  # O(1)
                 return label  # O(1)
+            skipped += 1  # O(1)
             print(f"placement: {role} worker skips {label}: {why} (#1265)", file=sys.stderr)  # O(1)
+        if lock_off and skipped:  # O(1)
+            print(LOCK_LINE.format(role=role), file=sys.stderr)  # O(1)
         return None  # O(1)
     except Exception:  # O(1) placement never blocks a spawn
         return None  # O(1)
