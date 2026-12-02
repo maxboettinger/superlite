@@ -1,0 +1,8 @@
+- start 31b2e610d4e6cc41686781cdfbd86a059fb84aaf
+- unblocked: dispatched T1 at 23:31:50; waiting on fixes: none
+- commit T1 1c2af0dfe9 checker restore form
+- tests fast passed=11 failed=0 skipped=0 seconds=1.0
+- tests fast passed=4 failed=0 skipped=0 seconds=20.1
+- tests full passed=18064 failed=1 skipped=12 seconds=366.9
+- commit T1 b60e3a46cd checker restore form
+- tests full passed=18065 failed=0 skipped=12 seconds=382.7
