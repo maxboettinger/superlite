@@ -7,7 +7,7 @@ a remote scores its room minus its live workers minus a margin (`remote_margin` 
 `skip(sd, label, why)` keeps a machine out of placement for some minutes; `set_mode(sd, "local"|"spread")` is the `placement` key of fleet.json.
 A failure here never raises: it means local.
 A research worker whose brief names a path from the lead brief's research line (`backlog_brief.research_reads`) stays local; without the brief, every research worker of such a lead does (#1111).
-A brief that names git-ignored files (its `Output:` path, or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
+A brief that names git-ignored files (its `Output:` path, read as spawn reads it with `fleet_roles.output_line`, the first labelled line (#1400), or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
 A write worker under `"lock": false` is probed for the first words of test_file and setup only and stays local (LOCK_LINE) without a test_file or when every remote lacks a word (#1362); otherwise a remote is chosen for it only after `command -v` finds the first word of test, test_file and setup there (cached in `<sd>/probe.json`) (#1265).
 A project keeps machines out of its fleet with `.superlite/placement.json` `{"exclude": ["<label>", ...]}` (the project's and, from a linked worktree, the main checkout's; a malformed file keeps every worker local) (#1096).
 """
@@ -29,6 +29,7 @@ from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import fleet_roles  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
@@ -40,7 +41,6 @@ ROLES = ("implementer", "fixer", "package-reviewer", "final-reviewer", "research
 PAIR_MINUTES = 15.0  # O(1) a signed-out (machine, account) pair stays out this long
 MODES = ("spread", "local")  # O(1)
 GIT_TIMEOUT_S = 10  # O(1) seconds for git check-ignore
-OUTPUT = re.compile(r"^\s*(?:[-*]\s+)?\**Output:\**\s*`?([^`\s]+)", re.M)  # O(1)
 NAMED = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:~/|/|\.{1,2}/)?[\w.@%+#~-]+(?:/[\w.@%+#~-]+)+)")  # O(1)
 UNKNOWN = {"local": {"state": "unknown", "room": None}}  # O(1)
 WRITE_ROLES = ("implementer", "fixer", "package-reviewer")  # O(1) roles that run the test command
@@ -316,7 +316,7 @@ def local_only(sd, project, brief):  # O(len + c): paths a brief names that a re
     try:  # O(1)
         b = Path(brief).resolve()  # O(1)
         own = {b} | ({b.with_name("review-packet-tests.md").resolve()} if b.name == "review-packet.md" else set())  # O(1)
-        toks = [m.group(1).rstrip(".,;:)`*") for m in OUTPUT.finditer(text)]  # O(len)
+        toks = [fleet_roles.output_line(text)[0] or ""]  # the path spawn reads | O(len)
         for m in NAMED.finditer(_unfenced(text)):  # O(len)
             tok = m.group(1).rstrip(".")  # O(1)
             if tok and os.path.isfile(_resolve(tok, project)):  # O(1)
