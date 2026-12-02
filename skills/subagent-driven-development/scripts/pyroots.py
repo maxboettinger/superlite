@@ -10,6 +10,7 @@ holding `__init__.py` is a package, never a root, and nothing is searched below 
 # Complexity notation:
 #   d = directories walked (depth <= 8), p = Produces names in the plan
 import ast  # O(1)
+import configparser  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -142,8 +143,34 @@ def _top_names(path):  # O(file) | level-0 imported top names, or None when unre
     return sorted(out - set(sys.stdlib_module_names))  # O(n log n)
 
 
+def config_roots(root, rel):  # O(depth) | import roots of a file from the nearest conftest.py folders and pytest.ini folder below the repo root, nearest first
+    root = Path(root)  # O(1)
+    out: list[str] = []  # O(1)
+
+    def add(d):  # O(1)
+        if d and d != "." and not d.startswith("..") and d not in out:  # inside the repo, never the root itself, no duplicates | O(r)
+            out.append(d)  # O(1)
+    for anc in _ancestors(rel):  # O(depth)
+        if (root / anc / "conftest.py").is_file():  # O(1)
+            add(anc)  # O(1)
+        ini = root / anc / "pytest.ini"  # O(1)
+        if ini.is_file():  # the first pytest.ini ends the walk | O(1)
+            cp = configparser.ConfigParser(interpolation=None)  # O(1)
+            try:  # O(1)
+                cp.read_string(ini.read_text(encoding="utf-8", errors="replace"))  # O(file)
+                entries = cp.get("pytest", "pythonpath", fallback="").split()  # O(file)
+            except (OSError, configparser.Error):  # O(1)
+                entries = []  # O(1)
+            for e in entries:  # O(entries)
+                add(os.path.normpath((PurePosixPath(anc) / e).as_posix()).replace(os.sep, "/"))  # O(len)
+            add(anc)  # O(1)
+            break  # O(1)
+    return out  # O(depth)
+
+
 def owned_hint(root, rel, roots, packages=frozenset()):  # O(d) | directory a task's own python file needs on the path
     root = Path(root)  # O(1)
+    roots = [*roots, *config_roots(root, rel)]  # a nested pytest.ini or conftest.py folder is a root of its own files (#1387) | O(depth)
     if not rel.endswith(".py") or any(rel == r or rel.startswith(r.rstrip("/") + "/") for r in roots):  # O(r)
         return None  # O(r)
     if (root / rel).is_file():  # O(1)

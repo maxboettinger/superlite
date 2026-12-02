@@ -112,6 +112,8 @@ root = os.path.abspath(sys.argv[1])
 roots = sorted((os.path.abspath(os.path.join(root, r)) for r in json.loads(sys.argv[2])), key=len, reverse=True)
 files = sys.argv[3:]
 scripts = set(json.loads(os.environ.get("SUPERLITE_IMPORT_SCRIPTS") or "[]"))
+file_roots = json.loads(os.environ.get("SUPERLITE_IMPORT_FILE_ROOTS") or "{}")
+extra = []
 sys.path.insert(0, root)
 if os.path.isdir(os.path.join(root, "src")):
     sys.path.insert(1, os.path.join(root, "src"))
@@ -119,9 +121,17 @@ for r in roots:
     sys.path.append(r)
 failures = []
 for rel in files:
+    for r in extra:  # the previous file's own roots go, and the modules loaded from them
+        if r in sys.path:
+            sys.path.remove(r)
+        for k in [k for k, m in sys.modules.items() if (getattr(m, "__file__", None) or "").startswith(r + os.sep)]:
+            del sys.modules[k]
+    extra = [os.path.abspath(os.path.join(root, r)) for r in file_roots.get(rel, [])]
+    for i, r in enumerate(extra):
+        sys.path.insert(i, r)
     path = os.path.join(root, rel)
     parts = rel.replace("\\", "/")[:-3].split("/")
-    under = [r for r in roots if os.path.abspath(path).startswith(r + os.sep)]
+    under = [r for r in sorted(roots + extra, key=len, reverse=True) if os.path.abspath(path).startswith(r + os.sep)]
     if under:
         parts = os.path.relpath(path, under[0])[:-3].replace("\\", "/").split("/")
     elif parts[0] == "src" and os.path.isdir(os.path.join(root, "src")):
@@ -358,10 +368,11 @@ def import_errors(files, roots=None, root=".", notes=None, stubs=None):  # O(m_p
         if notes is not None:  # O(1)
             notes.extend(("env", f, 0, f"import check not run under {shown}: {why} (environment gap, not blocking)") for f in files)  # O(m)
         return []  # O(1)
+    per_file = {f: c for f in files if (c := pyroots.config_roots(root, f))}  # O(m * depth)
     try:  # O(1)
         r = subprocess.run([*cmd, "-I", "-c", IMPORT_DRIVER, str(root), json.dumps(list(roots or [])), *files],  # O(output) + process spawn
                            capture_output=True, text=True, encoding="utf-8", timeout=secs,  # O(1)
-                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "SUPERLITE_IMPORT_SCRIPTS": json.dumps(scripts)})  # O(1)
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "SUPERLITE_IMPORT_SCRIPTS": json.dumps(scripts), "SUPERLITE_IMPORT_FILE_ROOTS": json.dumps(per_file)})  # O(1)
     except OSError as e:  # a venv interpreter that cannot start (not executable, wrong platform): a block, not a traceback | O(1)
         return [(files[0], 0, f"import check crashed under {shown}: {e}"[:300])]  # O(1)
     except subprocess.TimeoutExpired as e:  # a top-level import that blocks: a check result naming the file, not a crash | O(output)
