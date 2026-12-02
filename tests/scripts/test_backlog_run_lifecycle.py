@@ -16,7 +16,7 @@ def test_start_takes_several_ids_and_reports_each_refusal(bk, capsys):
 def test_start_counts_batches_of_the_same_call_against_the_cap(bk, capsys):
     put(bk, b("B1", ["a.py"]), b("B2", ["b.py"]), b("B3", ["c.py"]))
     rc, out = run(capsys, "start", "B1", "B2", "B3", "--cap", "2")
-    assert rc == 2 and out.splitlines()[0] == "BLOCKED: no free slot for B3 (cap 2)"
+    assert rc == 2 and out.splitlines()[0] == "BLOCKED: no free slot for B3 (cap 2); sl backlog start B3 --room-wait S waits for one"
     assert get(bk, "B1")["state"] == get(bk, "B2")["state"] == "running" and get(bk, "B3")["state"] == "planned"
     put(bk, b("B5", ["e.py"]))
     n = sum(1 for c in bk.calls if c[0] == "spawn")
