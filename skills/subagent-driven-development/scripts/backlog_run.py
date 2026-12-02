@@ -508,10 +508,10 @@ def cmd_start(a) -> int:
         out = buf.getvalue().splitlines()  # O(lines)
         held = [] if rc == 3 else [x for x in out if x.startswith(prefix)]  # O(lines)
         for x in out:  # O(lines)
-            if x in held or x == shown:  # O(held)
+            if x in held or (x.startswith("cap: ") and x.split()[1:2] == shown):  # O(held) the same cap number: no new line
                 continue  # O(1)
             if x.startswith("cap: "):  # O(1)
-                shown = x  # O(1)
+                shown = x.split()[1:2]  # O(1) the number after "cap: "
             elif x.startswith("BLOCKED:"):  # O(1)
                 code = 2  # O(1) another batch was refused
             print(x, flush=True)  # O(1)
