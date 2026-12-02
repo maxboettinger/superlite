@@ -1,0 +1,43 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+- unblocked: dispatched T1 T3 at 15:19:33; waiting on fixes: none
+- tests fast passed=3 failed=2 skipped=0 seconds=0.8
+- tests fast passed=97 failed=0 skipped=0 seconds=3.7
+- tests fast passed=2 failed=5 skipped=0 seconds=2.4
+- tests fast passed=67 failed=0 skipped=0 seconds=17.9
+- commit T1 007dcdc613 Swift suites and target folders
+- commit T3 b8dafacd2a passthrough only and lacks-own warning
+- tests fast passed=2 failed=7 skipped=0 seconds=2.3
+- tests fast passed=13 failed=6 skipped=0 seconds=7.2
+- tests fast passed=95 failed=0 skipped=0 seconds=6.6
+- tests fast passed=2 failed=0 skipped=0 seconds=7.9
+- tests fast passed=62 failed=0 skipped=0 seconds=31.0
+- tests fast passed=1 failed=1 skipped=0 seconds=3.6
+- tests fast passed=8 failed=0 skipped=0 seconds=4.0
+- commit T2 e1a365bb4b nested pytest roots
+- commit T4 248ab7cf84 mutation tree task command
+- tests fast passed=12 failed=2 skipped=0 seconds=0.6
+- tests fast passed=1 failed=5 skipped=0 seconds=8.7
+- tests fast passed=88 failed=0 skipped=0 seconds=2.9
+- tests fast passed=48 failed=0 skipped=0 seconds=27.1
+- commit T5 580b21dc50 build gate queue
+- commit T1 13d18aed08 Swift suites and target folders
+- commit T2 dc89ece012 nested pytest roots
+- tests fast passed=174 failed=0 skipped=0 seconds=76.5
+- tests fast passed=2 failed=1 skipped=0 seconds=3.9
+- tests fast passed=3 failed=0 skipped=0 seconds=1.2
+- tests fast passed=7 failed=0 skipped=0 seconds=12.3
+- tests fast passed=21 failed=1 skipped=0 seconds=20.2
+- tests fast passed=13 failed=0 skipped=0 seconds=12.4
+- commit T5 e603eb6b2e build gate queue
+- commit T3 8c6264823d passthrough only and lacks-own warning
+- tests full passed=16871 failed=0 skipped=12 seconds=1953.3
+- tests fast passed=4 failed=0 skipped=0 seconds=1.6
+- tests fast passed=0 failed=2 skipped=0 seconds=3.6
+- tests fast passed=2 failed=2 skipped=0 seconds=1.3
+- tests fast passed=16 failed=0 skipped=0 seconds=15.8
+- tests fast passed=18 failed=0 skipped=0 seconds=1.9
+- commit T3 c3d241e087 passthrough only and lacks-own warning
+- commit T2 dc7f098114 nested pytest roots
+- Ruling: finding c279146569 skills/subagent-driven-development/scripts/testcmd.py:307 dismissed - F-T1-1 no defect: _swift_scan counts parentheses on strip_swift output, which blanks string contents and comments; probe @Suite("a ( b") and a // ( comment before two structs returns both (lead's ruling)
+- Ruling: F-T1-1 dismissed, no defect: _swift_scan counts parentheses on strip_swift output (strings and comments blanked); lead's probe returned both later suites - cost if wrong: a Swift file with a paren in an attribute string loses later suites from --fast selection
+- Ruling: no second final review round: the four FR1 fixes are small (commit_task purge guard, pyroots package-folder walk, run_tests limit flag and plan path), each with a red-first regression test; the lead read the diffs - cost if wrong: a defect in a fix ships unreviewed
