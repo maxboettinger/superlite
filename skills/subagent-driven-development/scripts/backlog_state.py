@@ -452,6 +452,18 @@ def _question_state(b: dict):  # (fresh, answered) of the lead's question.json; 
     return fresh, done  # O(1)
 
 
+def _lead_released(rec: dict, agent: str | None) -> bool:  # fleet_io.bg_released for a lead's bg stop; herdr is read only for an old one with a transcript (#1415) | O(a + T)
+    import fleet_io  # O(1)
+    if not rec.get("transcript") or fleet_io.now_ms() - int(rec["t"]) < fleet_io.BG_MS:  # O(1)
+        return False  # O(1)
+    import herdr_client  # O(1)
+    try:  # O(1)
+        st = herdr_client.agent_states().get(agent)  # O(a)
+    except herdr_client.HerdrError:  # O(1)
+        st = None  # unreachable counts as not working | O(1)
+    return fleet_io.bg_released(rec, st, fleet_io.now_ms())  # O(T)
+
+
 def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that wrote an unanswered question.json or stopped (#1308, #1377) | O(m + w)
     lead, since = b.get("lead"), b.get("since", 0)  # O(1)
     who = f"lead {lead}" if lead else "lead"  # O(1)
@@ -462,7 +474,7 @@ def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that w
         try:  # O(1)
             import fleet_io  # O(1)
             rec = fleet_io.latest_stop(sd, lead, since)  # O(m + w)
-            stop = rec is not None and not fleet_io.waiting_bg(rec)  # O(1)
+            stop = rec is not None and (not fleet_io.waiting_bg(rec) or _lead_released(rec, b.get("agent")))  # O(a + T)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):  # O(1)
             pass  # O(1)
     if fresh and stop:  # O(1)

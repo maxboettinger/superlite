@@ -1452,7 +1452,13 @@ def _is_dropped(w):  # stopped before its report was collected; a later send mak
     return bool(w.get("state") == "stopped" and w.get("dropped") and w.get("dropped_sent") == w.get("sent"))  # O(1)
 
 
-def _ended_stop(sd, wid, w):  # the stop record of a busy worker's turn that ended since its send, else None | O(m + w)
+def _pane_state(sd, wid, w, cache):  # the pane's herdr state from one agent listing per command in CACHE; None when herdr is unreachable or lacks the agent (#1415) | O(a)
+    if "v" not in cache:  # O(1)
+        cache["v"] = _hc_call("agent_states") or {}  # O(a)
+    return cache["v"].get(fs.name_of(sd, wid, w))  # O(1)
+
+
+def _ended_stop(sd, wid, w, states=None):  # the stop record of a busy worker's turn that ended since its send, else None | O(m + w)
     if (w.get("state") != "busy" and not _is_dropped(w)) or w.get("role") == "layer":  # a turn that ended before the stop stays readable (#1366) | O(1)
         return None  # O(1)
     import fleet_io as fio  # noqa: E402 | O(1) lazy
@@ -1460,25 +1466,33 @@ def _ended_stop(sd, wid, w):  # the stop record of a busy worker's turn that end
     kind = fio.stop_turn(rec["transcript"], rec["t"]) if rec and rec.get("transcript") else "answer"  # O(T)
     if kind == "after" or (kind == "note" and fio.now_ms() - rec["t"] < fio.NOTE_MS):  # a stop of an earlier turn is no answer (#1165) | O(1)
         return None  # O(1)
-    return None if _held_bg(rec, w) else rec  # a turn that ended on background work is no answer (#1196) | O(1)
+    cache = states if states is not None else {}  # O(1)
+    return None if _held_bg(rec, w, lambda: _pane_state(sd, wid, w, cache)) else rec  # a turn that ended on background work is no answer, unless released (#1196, #1415) | O(T)
 
 
-def _held_bg(rec, w=None):  # a bg stop that waits on the worker's own background work: not signed out, not a lead's fresh question | O(1)
+def _held_bg(rec, w=None, st=None):  # a bg stop that waits on the worker's own background work: not signed out, not a lead's fresh question | O(1)
     import fleet_io as fio  # noqa: E402 | O(1) lazy
     import fleet_remote_account  # noqa: E402 | O(1) lazy
-    return bool(fio.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec) and not (w is not None and fio._asks_main(w)))  # O(1)
+    if not (fio.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec) and not (w is not None and fio._asks_main(w))):  # O(1)
+        return False  # O(1)
+    if st is not None and rec.get("transcript"):  # O(1)
+        now = fio.now_ms()  # O(1)
+        if now - int(rec["t"]) >= fio.BG_MS and fio.bg_released(rec, st(), now):  # herdr is read only for an old stop (#1415) | O(T)
+            return False  # O(1)
+    return True  # O(1)
 
 
 def _report(sd, ids):  # print each worker's last report or a report by label; read-only | O(ids * file)
     rd = sd / "fleet" / "reports"  # O(1)
     ws = fs.workers(sd)  # O(w)
     bad = False  # O(1)
+    states = {}  # one herdr listing for the whole command (#1415) | O(1)
     for x in ids:  # O(ids)
         label = x  # O(1)
         rd = sd / "fleet" / "reports"  # O(1)
         if x in ws:  # O(1)
             w = ws[x]  # O(1)
-            rec = _ended_stop(sd, x, w)  # O(m + w)
+            rec = _ended_stop(sd, x, w, states)  # O(m + w)
             if rec is not None:  # a turn that ended and nobody collected: read it, change nothing | O(1)
                 import fleet_io as fio  # noqa: E402 | O(1) lazy
                 tr = rec.get("transcript")  # O(1)
@@ -1900,7 +1914,7 @@ def main(argv=None):  # O(w) plus command cost
             print(wl)  # O(1)
         import fleet_io as fio  # noqa: E402 | O(1) lazy
         pooled = {x["id"]: x for x in pool.load(sd / "pool.json").get("agents") or []}  # O(w)
-        newly, ended = [], []  # O(1)
+        newly, ended, states = [], [], {}  # STATES: one herdr listing for the whole status (#1415) | O(1)
         for wid, w in fs.workers(sd).items():  # probe: a gone agent is dead, an unreachable herdr changes nothing | O(w)
             if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and agent_gone(fs.name_of(sd, wid, w)):  # O(1)
                 mark_dead(sd, wid)  # O(w)
@@ -1918,7 +1932,7 @@ def main(argv=None):  # O(w) plus command cost
                 bk = fio.baseline_k(sd, wid)  # O(file)
                 tail = f" context_k={pooled[wid].get('context_k', '-')} baseline_k={'-' if bk is None else bk}"  # O(1)
             shown = "dead" if w.get("dead") and w.get("state") == "stopped" else w.get("state")  # O(1)
-            if shown == "busy" and _ended_stop(sd, wid, w) is not None:  # O(m + w)
+            if shown == "busy" and _ended_stop(sd, wid, w, states) is not None:  # O(m + w)
                 shown = "reported"  # O(1)
                 ended.append(wid)  # O(1)
             print(f"{wid} {shown} account={w.get('account')} pane={w.get('pane_id')} task={w.get('task') or '-'}" + (f" role={role}" if role and role != "implementer" else "") + tail + (waits.get(wid, "") if shown == "busy" else ""))  # O(1)
