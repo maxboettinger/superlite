@@ -109,3 +109,19 @@ def test_named_protected_block_unchanged(P, tmp_path, monkeypatch, capsys):
     code, err, _ = _main(P, tmp_path, monkeypatch, capsys, "echo x > .superlite/orchestrator.json")
     assert code == 2 and "never written directly" in err
     assert "Why protected" not in err and "Unresolved word" not in err and "Blocked command" not in err
+
+
+def test_protected_without_name_in_command_lists_every_name(P, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(guard_judge, "judge", lambda *a, **k: guard_judge.Verdict("?", "?", "protected", "$X"))
+    code, err, _ = _main(P, tmp_path, monkeypatch, capsys, 'rm "$X"')
+    assert code == 2
+    assert ("Why protected: the command names a protected file (orchestrator.json, human-replies.jsonl, backlog.json, render-edits.json); "
+            "the target the guard cannot resolve may be one of them.") in err.splitlines()
+
+
+def test_protected_captured_word_gets_the_capture_hint(P, tmp_path, monkeypatch, capsys):
+    cmd = 'B=$(sl findings route --plan P r.json | tail -1); echo x > "$B"; cat .superlite/orchestrator.json'
+    code, err, _ = _main(P, tmp_path, monkeypatch, capsys, cmd)
+    lines = err.splitlines()
+    assert code == 2 and any(x.startswith("Why protected:") for x in lines)
+    assert lines[lines.index("Unresolved word: $B") - 1] == guard_judge.guard_tools.ROUTE_CAPTURE_HINT
