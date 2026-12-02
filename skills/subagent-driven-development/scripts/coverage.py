@@ -144,7 +144,9 @@ def skeleton(root: Path | None = None, source: Path | None = None) -> str:  # O(
 
 
 def main(argv: list[str] | None = None) -> int:  # O(L + K*R)
-    ap = argparse.ArgumentParser(prog="coverage", description="Decision coverage table and check.")  # O(1)
+    ap = argparse.ArgumentParser(prog="coverage", description="Decision coverage table and check.",
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("--root", default=None)  # O(1)
     ap.add_argument("rest", nargs="*")  # O(1)
     a = ap.parse_args(argv)  # O(len argv)

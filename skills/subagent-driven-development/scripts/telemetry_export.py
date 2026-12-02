@@ -216,7 +216,8 @@ def main(a) -> int:  # O(R log R)
 
 
 if __name__ == "__main__":  # O(1)
-    ap = argparse.ArgumentParser(prog="telemetry_export")  # O(1)
+    ap = argparse.ArgumentParser(prog="telemetry_export", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("--since", required=True)  # O(1)
     ap.add_argument("--root", action="append", default=[])  # O(1)
     ap.add_argument("--out")  # O(1)

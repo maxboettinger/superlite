@@ -257,7 +257,8 @@ def _ship_lock(root: Path):  # O(1)
 
 
 def main(argv: list) -> int:  # O(release)
-    ap = argparse.ArgumentParser(prog="release.py", add_help=True)  # O(1)
+    ap = argparse.ArgumentParser(prog="release.py", add_help=True, epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("level", choices=["patch", "minor", "major"])  # O(1)
     ap.add_argument("--dry-run", action="store_true")  # O(1)
     ap.add_argument("--no-golden", action="store_true")  # O(1)
