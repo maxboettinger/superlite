@@ -7,7 +7,7 @@ than 2 hours. An unreadable, broken or symlinked lock is read as holder `?` (nev
 Waiters: `<lock>.queue` (JSON list of {batch, lead, agent, time, seen}) serves them first come first served (#588):
 a free lock goes to the queue head only; a waiter whose agent Herdr no longer lists and that is unseen for 2 minutes, or any waiter unseen for 10 minutes, is dropped; a broken
 queue file reads empty; `release` also drops the batch's entry.
-Library: lock_path, acquire, release, holder. Stdlib only.
+Library: lock_path, acquire, release, holder, waiters. Stdlib only.
 """
 import contextlib  # O(1)
 import fcntl  # O(1)
@@ -157,3 +157,14 @@ def holder(p):  # O(1)
         return None  # O(1)
     with _guard(p):  # O(1)
         return _read(p)  # O(1)
+
+
+def waiters(p, now_ms):  # O(q)
+    """The queue as it reads now, pruned but not written: [] when the lock folder is missing."""
+    p = Path(p)  # O(1)
+    if not p.parent.exists():  # O(1)
+        return []  # O(1)
+    with _guard(p):  # O(q)
+        h = _read(p)  # O(1)
+        live_holder = h is not None and not _stale(h, None, now_ms)  # O(1)
+        return _prune(_qread(p), h["batch"] if live_holder else None, None, now_ms)  # O(q)
