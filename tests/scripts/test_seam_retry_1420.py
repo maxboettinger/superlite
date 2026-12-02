@@ -157,3 +157,51 @@ def test_bare_pytest_rerun_is_retried(proj: Path, capsys):
     out = capsys.readouterr().out
     assert "passed when rerun alone (#1420)" in out, out
     assert log_kinds(proj) == ["verified"]
+
+
+def test_a_retry_without_the_exclusive_lock_does_not_say_it_ran_alone(proj: Path, capsys):
+    consumer(proj, fail_until=1)
+    lock = pt_review.seam_lock_path()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_SH)  # another seam check's first run: shares, but blocks the exclusive retry
+        assert contract(proj, "--timeout", "2") == 0
+    out = capsys.readouterr().out
+    assert "note: part3: seam rerun lock busy for 2s; T3 tests ran without it (#1420)" in out, out
+    assert "note: part3: T3 tests failed on the first run (call 1: broken under load); passed on a retry (#1420)" in out, out
+    assert "rerun alone" not in out, out
+
+
+def test_a_platform_without_fcntl_prints_no_busy_note(proj: Path, capsys, monkeypatch):
+    consumer(proj, fail_until=1)
+    pt_review.seam_lock_path().parent.mkdir(parents=True, exist_ok=True)  # flaky.py opens the lock file itself
+    monkeypatch.setitem(sys.modules, "fcntl", None)  # `import fcntl` raises ImportError, as on Windows
+    assert contract(proj) == 0
+    out = capsys.readouterr().out
+    assert "seam rerun lock" not in out, out
+    assert "passed on a retry (#1420)" in out and "rerun alone" not in out, out
+
+
+def test_an_unusable_lock_is_named_with_its_reason(proj: Path, capsys, monkeypatch):
+    consumer(proj, fail_until=0)
+
+    def refuse(*_args):
+        raise OSError("no locks available")
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    assert contract(proj) == 0
+    out = capsys.readouterr().out
+    assert "note: part3: seam rerun lock unusable (no locks available); T3 tests ran without it (#1420)" in out, out
+    assert "lock busy" not in out, out
+
+
+def test_a_failed_retry_without_the_exclusive_lock_does_not_say_it_ran_alone(proj: Path, capsys):
+    consumer(proj, fail_until=2)
+    lock = pt_review.seam_lock_path()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_SH)  # blocks only the exclusive retry
+        assert contract(proj, "--timeout", "2") == 1
+    out = capsys.readouterr().out
+    assert "note: part3: T3 tests failed twice (#1420)" in out, out
+    assert "run alone" not in out, out

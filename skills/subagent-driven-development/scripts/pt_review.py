@@ -1855,10 +1855,11 @@ def seam_lock_path() -> Path:  # O(1)
 
 
 @contextlib.contextmanager
-def seam_lock(exclusive: bool, wait: float) -> Generator[bool]:  # O(wait / 0.1) lock attempts
-    """Hold the seam lock, shared or alone; yields False when it stayed busy for `wait` seconds or cannot be used."""
+def seam_lock(exclusive: bool, wait: float, why: list[str] | None = None) -> Generator[bool | None]:  # O(wait / 0.1) lock attempts
+    """Hold the seam lock, shared or alone. Yields True when held, False when it stayed busy for `wait` seconds,
+    None when it cannot be used: no fcntl, or an OSError, whose text is appended to `why`."""
     fh = None  # O(1)
-    held = False  # O(1)
+    held: bool | None = False  # O(1)
     try:  # O(1)
         try:  # O(1)
             import fcntl  # noqa: PLC0415 | O(1) POSIX only: elsewhere the run goes on without the lock
@@ -1875,8 +1876,12 @@ def seam_lock(exclusive: bool, wait: float) -> Generator[bool]:  # O(wait / 0.1)
                     if time.monotonic() >= deadline:  # O(1)
                         break  # O(1)
                     time.sleep(0.1)  # O(1)
-        except (ImportError, OSError):  # O(1)
-            held = False  # O(1)
+        except ImportError:  # O(1)
+            held = None  # O(1)
+        except OSError as e:  # O(1)
+            held = None  # O(1)
+            if why is not None:  # O(1)
+                why.append(e.strerror or str(e))  # O(1)
         yield held  # O(1)
     finally:  # O(1)
         if fh is not None:  # O(1)
@@ -1936,21 +1941,26 @@ def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[li
 
         notes: list[str] = []  # O(1)
 
-        def locked(exclusive: bool) -> tuple[subprocess.CompletedProcess[str] | None, str]:  # O(attempt) + the lock wait
-            with seam_lock(exclusive, timeout) as held:  # O(wait)
-                if not held:  # O(1)
+        def locked(exclusive: bool) -> tuple[subprocess.CompletedProcess[str] | None, str, bool]:  # O(attempt) + the lock wait; True = lock held
+            why: list[str] = []  # O(1)
+            with seam_lock(exclusive, timeout, why) as held:  # O(wait)
+                if held is False:  # O(1)
                     notes.append(f"part3: seam rerun lock busy for {timeout:.0f}s; {consumer.id} tests ran without it (#1420)")  # O(1)
-                return attempt()  # O(attempt)
+                elif why:  # O(1) an unusable lock; a platform without fcntl says nothing
+                    notes.append(f"part3: seam rerun lock unusable ({why[0]}); {consumer.id} tests ran without it (#1420)")  # O(1)
+                return (*attempt(), held is True)  # O(attempt)
 
-        proc, last = locked(False)  # O(attempt)
+        proc, last, _ = locked(False)  # O(attempt)
         if proc is None or proc.returncode not in (0, 5):  # failed or hung: once more, alone (#1420) | O(1)
             first = (f"hung on the first run (> {timeout:.0f}s)" if proc is None  # O(1)
                      else f"failed on the first run ({last})")  # O(m)
-            proc, last = locked(True)  # O(attempt)
+            proc, last, alone = locked(True)  # O(attempt)
             if proc is not None and proc.returncode == 0:  # O(1)
-                notes.append(f"part3: {consumer.id} tests {first}; passed when rerun alone (#1420)")  # O(1)
+                how = "when rerun alone" if alone else "on a retry"  # O(1)
+                notes.append(f"part3: {consumer.id} tests {first}; passed {how} (#1420)")  # O(1)
             elif proc is None or proc.returncode != 5:  # O(1)
-                notes.append(f"part3: {consumer.id} tests failed twice, the second run alone (#1420)")  # O(1)
+                ran = ", the second run alone" if alone else ""  # O(1)
+                notes.append(f"part3: {consumer.id} tests failed twice{ran} (#1420)")  # O(1)
     if proc is None:  # O(1)
         return [Mismatch(3, files[0], 1, f"{consumer.id} tests hung (> {timeout:.0f}s) with SUPERLITE_REAL=1",  # O(1)
                          consumer.id)], notes  # O(1)
