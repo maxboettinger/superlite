@@ -3,6 +3,7 @@ import json  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
 from dataclasses import dataclass, field  # O(1)
+from collections.abc import Sequence  # O(1)
 from pathlib import Path  # O(1)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # O(1)
@@ -60,7 +61,7 @@ def parse_stream(lines: list, stderr: str = "") -> Session:  # O(n)
     return s  # O(1)
 
 
-def run_headless(prompt: str, *, cwd: Path, model: str = "haiku", allowed_tools: list = (),  # O(1)
+def run_headless(prompt: str, *, cwd: Path, model: str = "haiku", allowed_tools: Sequence[str] = (),  # O(1)
                  settings: dict | None = None, env: dict | None = None, max_turns: int = 6,  # O(1)
                  timeout: int = 300) -> Session:  # O(1)
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",  # O(1)

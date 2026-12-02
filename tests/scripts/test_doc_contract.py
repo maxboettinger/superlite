@@ -221,11 +221,12 @@ def _scan(trees: dict) -> tuple[int, list[tuple[str, str, str]]]:
 
 
 def _allowlist() -> list[tuple[str, str, str]]:
-    entries = []
+    entries: list[tuple[str, str, str]] = []
     for raw in ALLOWLIST.read_text(encoding="utf-8").splitlines():
         if raw.strip() and not raw.lstrip().startswith("#"):
             parts = [p.strip() for p in raw.split(" | ", 2)]
-            entries.append((parts + ["", "", ""])[:3] if len(parts) < 3 else tuple(parts))
+            a, b, c = (parts + ["", "", ""])[:3]
+            entries.append((a, b, c))
     return entries
 
 

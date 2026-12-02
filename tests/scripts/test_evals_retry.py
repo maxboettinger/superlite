@@ -100,7 +100,8 @@ def test_evals_sh_retries_once_and_turns_green(tmp_path):
 
 
 def test_evals_sh_no_retry_paths(tmp_path):
-    r, calls = run_sh(tmp_path / "a", [f"1|{ALL}"]) if (tmp_path / "a").mkdir() is None else None
+    (tmp_path / "a").mkdir()
+    r, calls = run_sh(tmp_path / "a", [f"1|{ALL}"])
     assert r.returncode == 1 and len(calls) == 1
     (tmp_path / "b").mkdir()
     r, calls = run_sh(tmp_path / "b", ["2"])

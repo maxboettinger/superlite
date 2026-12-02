@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -110,7 +111,7 @@ def test_plan_raises_reads_every_probe_entry(tmp_path):
 
 
 def test_named_raise_matches_bases_and_dotted_names():
-    ns = {"__name__": "a"}
+    ns: dict[str, Any] = {"__name__": "a"}
     exec("class DomainError(Exception):\n    pass\n\n\nclass BadInput(DomainError):\n    pass\n", ns)
     e = ns["BadInput"]("x")
     for names in (["BadInput"], ["DomainError"], ["a.BadInput"], ["a.DomainError"], ["Other", "BadInput"]):

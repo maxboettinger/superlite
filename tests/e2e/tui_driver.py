@@ -5,6 +5,7 @@ import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
 import time  # O(1)
+from collections.abc import Sequence  # O(1)
 from pathlib import Path  # O(1)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # O(1)
@@ -31,7 +32,7 @@ def summary_counts(log: str) -> dict:  # O(n)
 
 
 class TuiSession:  # O(1)
-    def __init__(self, cwd: Path, *, model: str = "haiku", allowed_tools: list = (), env: dict = None, ready_timeout: int = 90):  # O(1)
+    def __init__(self, cwd: Path, *, model: str = "haiku", allowed_tools: Sequence[str] = (), env: dict | None = None, ready_timeout: int = 90):  # O(1)
         self.cwd = Path(cwd)  # O(1)
         self.model = model  # O(1)
         self.allowed_tools = list(allowed_tools)  # O(1)
