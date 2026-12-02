@@ -433,7 +433,7 @@ def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
     es = [e for e in all_entries(a.host)  # O(i)
           if (not a.project or e.get("project") == a.project) and (not a.session or e.get("session") == a.session)
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
-    es.sort(key=lambda e: str(e.get("date", "")))  # O(i log i)
+    es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
     print(f"feedback list: {len(es)} entries")  # O(1)
     for e in es:  # O(i) iterations

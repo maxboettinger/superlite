@@ -64,6 +64,13 @@ def test_list_project(tmp_path):
     assert lines[2] == "a3  idea  2026-12-01  gamma add a json output for triage"
 
 
+def test_list_same_date_sorted_by_id(tmp_path):
+    same = "2026-12-01T10:00:00Z"
+    setup(tmp_path, [entry("b2", same, "bug", "second", "p", "s", "1.0.0"),
+                     entry("b1", same, "bug", "first", "p", "s", "1.0.0")])
+    assert ids_listed(run(tmp_path, "list").stdout) == ["b1", "b2"]
+
+
 def test_list_session(tmp_path):
     setup(tmp_path)
     assert ids_listed(run(tmp_path, "list", "--session", "s2").stdout) == ["a2", "a3"]
