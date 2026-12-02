@@ -15,6 +15,8 @@ their busy ids; the files hidden checkpoints hold); `active_lines(report)` print
 Library for leads (#906, #1384): `lead_plan(w)` is the run's plan, else the spawn plan when it has tasks, else the newest
 taskgraph plan written in the lead's worktree since the spawn, else the spawn plan; `lead_progress(wid, w)` is one line;
 `task_title_lines(wid, w)` one `N/M <title> (Tn, state)` line per task; `task_states(sd, ids, pool, fleet)` the states.
+`lead_lines(sd, fleet)` (#1425): one `lead Wn <state>: last status ...; report ...; worktree ...; plan ...` line per plan lead, last in `sl status`;
+without a plan or backlog, a main running plan leads prints no `plan: none found`, budget or after-a-crash line.
 """
 # Complexity notation:
 # t = tasks in the plan, a = pool agents, w = fleet workers, L = ledger lines
@@ -352,6 +354,66 @@ def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
         return f"{head}progress unreadable ({type(e).__name__})"  # O(1)
 
 
+def last_report(sd: Path, wid: str, w: dict) -> tuple[str, Path | None]:  # O(report)
+    """(status, path) of the worker's last collected report json; ("none", None) without one of its own (id of another worker, broken json, no string status)."""
+    import fleet_io  # O(1)
+    label = str(w.get("last_task") or w.get("task") or wid).split(",")[0]  # O(len)
+    p = fleet_io.report_dir(sd, w) / f"{label}.json"  # O(1)
+    try:  # O(1)
+        d = json.loads(p.read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError):  # O(1)
+        return "none", None  # O(1)
+    if not isinstance(d, dict) or d.get("id") != wid or not isinstance(d.get("status"), str):  # O(1)
+        return "none", None  # O(1)
+    return d["status"], p  # O(1)
+
+
+def _plan_text(w: dict, live: bool) -> str:  # O(plan bytes)
+    """The plan of a lead as shown: relative to its worktree when inside, ` (gone)` when missing, `none found` for no file."""
+    lsd = Path(str(w["lead_sd"])) if w.get("lead_sd") else None  # O(1)
+    spawn = Path(str(w["plan"])) if w.get("plan") else None  # O(1)
+    plan = spawn if not live and spawn is not None and spawn.is_file() and _has_tasks(spawn) else None  # O(plan)
+    if plan is None and lsd is not None and lsd.is_dir():  # O(1)
+        plan = lead_plan(w)  # O(plan bytes)
+    plan = plan or spawn  # O(1)
+    if plan is None or plan.is_dir():  # O(1)
+        return "none found"  # O(1)
+    text = str(plan)  # O(1)
+    base = w.get("worktree") or (lsd.parent if lsd is not None else None)  # O(1)
+    try:  # O(1)
+        if base:  # O(1)
+            text = str(plan.resolve().relative_to(Path(str(base)).resolve()))  # O(len)
+    except ValueError:  # O(1)
+        pass  # O(1)
+    return text if plan.exists() else text + " (gone)"  # O(1)
+
+
+def lead_line(sd: Path, wid: str, w: dict) -> str:  # O(plan bytes)
+    """`lead Wn <state>: last status <status>; report <json>; worktree <path>; plan <path>` of one plan lead; never raises (#1425)."""
+    try:  # O(1)
+        import fleet  # O(1)
+        state = "dead" if w.get("state") == "stopped" and w.get("dead") else str(w.get("state"))  # O(1)
+        word, rep = last_report(sd, wid, w)  # O(report)
+        if fleet._is_dropped(w):  # O(1)
+            word += " (its last turn was not collected)"  # O(1)
+        plan = _plan_text(w, w.get("state") != "stopped")  # O(plan bytes)
+        lsd = Path(str(w["lead_sd"])) if w.get("lead_sd") else None  # O(1)
+        tree = w.get("worktree") or (str(lsd.parent) if lsd is not None else "none")  # O(1)
+        return f"lead {wid} {state}: last status {word}; report {rep or 'none'}; worktree {tree}; plan {plan}"  # O(len)
+    except Exception as e:  # O(1)
+        return f"lead {wid} {w.get('state')}: unreadable ({type(e).__name__})"  # O(1)
+
+
+def lead_lines(sd: Path, fleet: dict) -> list[str]:  # O(w log w + plan bytes)
+    """One line per plan lead (role lead with a spawn plan): those neither stopped nor blocked first (file order), then the newest spawned (#1425)."""
+    ws = [(k, w) for k, w in (fleet.get("workers") or {}).items() if isinstance(w, dict) and w.get("role") == "lead" and w.get("plan")]  # O(w)
+    live = [x for x in ws if x[1].get("state") not in ("stopped", "blocked")]  # O(w)
+    live_keys = {k for k, _ in live}  # O(w)
+    rest = [x for x in ws if x[0] not in live_keys]  # O(w)
+    rest.sort(key=lambda x: x[1]["spawned"] if isinstance(x[1].get("spawned"), int) else 0, reverse=True)  # O(w log w)
+    return [lead_line(Path(sd), k, w) for k, w in live + rest]  # O(w * plan bytes)
+
+
 def backlog_line(sd: Path) -> str:  # O(batches^2 * files)
     """One line for a backlog main's `<sd>/backlog.json` (#1367); an unreadable file names the exception class."""
     import backlog_state  # O(1)
@@ -371,10 +433,13 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
     pool_data, fleet = clean_state(sd)  # O(a + w)
     out = [f"run: {sd}; owner: {owner_text(sd)}", orchestrator.summary_line(sd)]  # O(file)
     backlog = plan is None and (sd / "backlog.json").is_file()  # a backlog main has no plan of its own (#1367) | O(1)
+    leads = lead_lines(sd, fleet)  # O(w log w + plan bytes)
+    only_leads = plan is None and not backlog and bool(leads)  # a main that only runs plan leads has no plan or budget (#1425) | O(1)
     if backlog:  # O(1)
         out.append(backlog_line(sd))  # O(batches^2 * files)
     elif plan is None:  # O(1)
-        out.append("plan: none found (pass --plan <plan.md>)")  # O(1)
+        if not only_leads:  # O(1)
+            out.append("plan: none found (pass --plan <plan.md>)")  # O(1)
     else:  # O(1)
         try:  # O(1)
             tasks = plan_tools.Plan.load(str(plan)).tasks  # O(plan)
@@ -385,7 +450,7 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
             out.append(f"plan: {plan}: {len(tasks)} tasks")  # O(1)
             out.append(tasks_line(sd, [t.id for t in tasks], pool_data, fleet))  # O(t + L + a + w)
     out.append(fleet_line(fleet))  # O(w)
-    if not backlog:  # O(1)
+    if not backlog and not only_leads:  # O(1)
         out.append(budget_line(sd, plan))  # O(budget)
     out.append(orchestrator.test_run_line(sd))  # O(file)
     import review_gap  # O(1)
@@ -395,8 +460,9 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
     out += waiting_lines(sd)  # O(n log n) notes
     busy = any(a.get("busy") for a in pool_data.get("agents", [])) or any(
         w.get("state") == "busy" for w in (fleet.get("workers") or {}).values())  # O(a + w)
-    if busy and not backlog:  # O(1)
+    if busy and not backlog and not only_leads:  # O(1)
         out.append(f"after a crash: sl orchestrator resume --plan {sd}")  # O(1)
+    out += leads  # O(w)
     return out  # O(1)
 
 
