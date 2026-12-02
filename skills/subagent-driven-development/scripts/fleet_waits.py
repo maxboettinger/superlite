@@ -13,17 +13,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 
 LABEL_MAX = 40  # a label is cut to this many characters | O(1)
+BG_MAX: int = 80  # a background command is cut to this many characters | O(1)
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")  # O(1)
+QUOTE = re.compile(r"""'\\''|'"'"'""")  # a single quote inside '...': the POSIX form and Claude Code's | O(1)
+EVAL = re.compile(rf"\beval '((?:[^']|{QUOTE.pattern})*)'")  # the quoted text of a first eval '...' | O(1)
 INTERP = re.compile(r"^(python[\d.]*|bash|sh|node)$")  # programs that run a script named in their arguments | O(1)
 BUILD = ("xcodebuild", "gradle", "gradlew")  # a build tool that is a command by itself | O(1)
 SUBCMD = ("maxapp", "swift", "cargo", "go")  # a tool whose `test` or `build` is the command | O(1)
 NODEPM = ("npm", "pnpm", "yarn", "bun")  # a package manager whose `test` is the command | O(1)
 
 
-def _cut(text):  # at most LABEL_MAX characters, ended at a word when possible | O(n)
-    if len(text) <= LABEL_MAX:  # O(1)
+def _cut(text, limit=LABEL_MAX):  # at most `limit` characters, ended at a word when possible | O(n)
+    if len(text) <= limit:  # O(1)
         return text  # O(1)
-    head = text[:LABEL_MAX]  # O(1)
-    if text[LABEL_MAX] != " " and " " in head:  # O(1)
+    head = text[:limit]  # O(1)
+    if text[limit] != " " and " " in head:  # O(1)
         head = head.rsplit(" ", 1)[0]  # O(n)
     return head.rstrip()  # O(n)
 
@@ -114,6 +118,59 @@ def _ps():  # one `ps` listing as (pid, ppid, seconds, args) | O(p)
         if secs is not None:  # O(1)
             rows.append((int(parts[0]), int(parts[1]), secs, parts[3]))  # O(1)
     return rows  # O(p)
+
+
+def _base(args):  # basename of the first word, a login shell's leading `-` dropped | O(n)
+    words = args.split(None, 1)  # O(n)
+    return words[0].rsplit("/", 1)[-1].lstrip("-") if words else ""  # O(n)
+
+
+def _runs_command(args):  # a shell started with -c (or a short-option word ending in c) | O(n)
+    if _base(args) not in SHELLS:  # O(n)
+        return False  # O(1)
+    return any(w.startswith("-") and not w.startswith("--") and w.endswith("c") for w in args.split()[1:])  # O(n)
+
+
+def _below(pid, kids):  # every strict descendant as (pid, seconds, args) | O(p)
+    out, todo, seen = [], [pid], {pid}  # O(1)
+    while todo:  # O(p)
+        for row in kids.get(todo.pop(), []):  # O(kids)
+            if row[0] not in seen:  # O(1)
+                seen.add(row[0])  # O(1)
+                todo.append(row[0])  # O(1)
+                out.append(row)  # O(1)
+    return out  # O(p)
+
+
+def bg_leaf(root: int, procs: list[tuple[int, int, int, str]]) -> str | None:  # the command of the longest-running shell below root, or None | O(p^2 + n)
+    kids = {}  # O(1)
+    for pid, ppid, secs, args in procs:  # O(p)
+        kids.setdefault(ppid, []).append((pid, secs, args))  # O(1)
+    shells = []  # O(1)
+    for pid, secs, args in _below(root, kids):  # O(p) iterations
+        if not _runs_command(args):  # O(n)
+            continue  # O(1)
+        under = _below(pid, kids)  # O(p)
+        if not any(_base(a) == "claude" for _, _, a in under):  # O(p)
+            shells.append((-secs, pid, args, under))  # O(1)
+    if not shells:  # O(1)
+        return None  # O(1)
+    _, _, args, under = min(shells, key=lambda s: s[:2])  # O(p)
+    quoted = EVAL.search(args)  # O(n)
+    if quoted:  # O(1)
+        text = QUOTE.sub("'", quoted.group(1))  # O(n)
+    else:  # O(1)
+        leaves = [r for r in under if not kids.get(r[0])]  # O(p)
+        text = min(leaves, key=lambda r: (-r[1], r[0]))[2] if leaves else args  # O(p)
+    return _cut(text, BG_MAX)  # O(n)
+
+
+def bg_command(pane_id: str) -> str | None:  # bg_leaf of the pane's shell; any failure gives None | O(p^2)
+    try:  # O(1)
+        info = hc._pick(hc.call(["pane", "process-info", "--pane", pane_id]), "process_info")  # O(1)
+        return bg_leaf(int(info["shell_pid"]), _ps())  # O(p^2)
+    except (hc.HerdrError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):  # O(1)
+        return None  # O(1)
 
 
 def suffixes(sd, workers):  # {worker: " waits on <label> <time>"} for busy local workers; any failure gives {} | O(w + p)
