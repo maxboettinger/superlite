@@ -8,7 +8,7 @@ from pathlib import Path  # O(1)
 POLL_S = 1  # O(1)
 STOP_WAIT_S = 10  # O(1)
 CLEARED = ("reprompted", "question_reprompted", "gone_seen", "gone_workers", "open_issues", "followups", "undone",
-           "cleaned", "parked_by", "parked_at", "after", "jira_failed", "filed", "undone_done")  # O(1)
+           "cleaned", "parked_by", "parked_at", "after", "jira_failed", "filed", "undone_done", "dropped")  # O(1)
 START = "sl backlog start {b} starts a fresh lead in a fresh worktree"  # O(1)
 
 

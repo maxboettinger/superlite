@@ -472,10 +472,10 @@ def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that w
     return f"{who} stopped: run sl backlog wait" if stop else "sl backlog wait"  # O(1)
 
 
-def _undone_ids(b: dict) -> list:  # ids B.dN of the left-undone steps not marked done and not filed | O(undone)
+def _undone_ids(b: dict) -> list:  # ids B.dN of the left-undone steps not marked done, filed or dropped | O(undone)
     gone = b.get("undone_done") or []  # O(1)
-    filed = b.get("filed") or {}  # O(1)
-    return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in filed]  # O(undone)
+    closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}  # O(undone)
+    return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in closed]  # O(undone)
 
 
 def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list:
