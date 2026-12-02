@@ -97,3 +97,20 @@ def test_closed_queue_span_not_counted(tmp_path):
     r = run(RUN_TESTS, "--full", "--limit", "3", cwd=tmp_path)
     assert r.returncode == 0, r.both
     assert summary(tmp_path).get("error") is None
+
+
+def test_queue_reader_takes_all_new_bytes(monkeypatch):
+    """One extend() call reads every new byte (not the first 64 KiB only), so a span closes when its next line arrives."""
+    ticks = iter(range(100, 200))
+    monkeypatch.setattr(run_tests.time, "monotonic", lambda: float(next(ticks)))
+    seen = []
+
+    def fake_run_tree(cmd, stdout=None, stderr=None, timeout=None, extend=lambda: 0.0, **kw):
+        stdout.write((SLOT + "\n" + "a" * 70000 + "\n").encode())
+        stdout.flush()
+        seen.append(extend())
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(run_tests.pyrun, "run_tree", fake_run_tree)
+    run_tests.run_captured(["x"], limit=5)
+    assert seen[0] > 0
