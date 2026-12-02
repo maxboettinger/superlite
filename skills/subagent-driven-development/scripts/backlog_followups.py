@@ -29,6 +29,14 @@ def other_repository(text: str) -> str | None:
     return m.group(1) if m else None  # O(1)
 
 
+def other_slug(text: str, repo: str) -> str:
+    """text with a bare other-repository name prefixed by repo's owner (#1386); for printed lines only."""
+    m, (owner, slash, _) = OTHER_RE.match(text), repo.partition("/")  # O(w)
+    if not m or not slash or not re.fullmatch(r"[\w.-]+", m.group(1)) or text.startswith("//", m.end()):  # O(w) a URL or phrase stays
+        return text  # O(1)
+    return f"{text[:m.start(1)]}{owner}/{text[m.start(1):]}"  # O(w)
+
+
 def draft(item: dict, b: dict) -> dict:
     """{"id", "title", "body"} of one follow-up; the footer names the batch, PR and version."""
     pr, version = str(b.get("pr") or "").lstrip("#"), b.get("version")  # O(1)
@@ -76,7 +84,9 @@ def cmd_followups(a: argparse.Namespace) -> int:
     for item in items:  # O(i)
         iid, other = item["id"], other_repository(item["text"])  # O(w)
         if other:  # O(1)
-            print(f"{iid} left out: other repository {other}; the user files it there, then sl backlog owed --drop {iid} --reason TEXT")  # O(1)
+            owned = other_slug(item["text"], repo) != item["text"]  # O(w) on the full text: a URL shows after the colon
+            named = f"{repo.partition('/')[0]}/{other}" if owned else other  # O(w)
+            print(f"{iid} left out: other repository {named}; the user files it there, then sl backlog owed --drop {iid} --reason TEXT")  # O(1)
             left += 1  # O(1)
             continue  # O(1)
         hits = fp.private_hits(item["text"], names, hosts, allow)  # O(w*n)
