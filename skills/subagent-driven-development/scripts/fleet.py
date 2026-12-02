@@ -1815,7 +1815,7 @@ def main(argv=None):  # O(w) plus command cost
     s.add_argument("id")  # O(1)
     s.add_argument("--plan")  # O(1)
     for n, h in (("send", "send tasks, a brief or text to a worker"), ("keys", "send keys to a worker's pane"),  # O(1) delegated before parsing: these feed --help only
-                 ("wait", "wait for busy workers to report"), ("brief", "check a brief the way spawn does"), ("run", "run a test layer in a shell pane"),  # O(1)
+                 ("wait", "wait for busy workers to report (--pid N: also for a background process)"), ("brief", "check a brief the way spawn does"), ("run", "run a test layer in a shell pane"),  # O(1)
                  ("restore", "re-launch every worker after a Herdr restart"),  # O(1)
                  ("resume", "continue a stopped one-turn worker's session")):  # O(1)
         sub.add_parser(n, help=h)  # O(1)
