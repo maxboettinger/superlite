@@ -84,7 +84,7 @@ def test_red_gap_reads_batch_labels_and_the_newest_implementer_report(world):
     assert io.red_gap(world.sd, "T1", OWNS) is None
     report(world, "T1", "T1", "tests (fast): 0 passed, 1 failed", age=60)
     report(world, "T2", "T2,T1", "", age=0)
-    assert io.red_gap(world.sd, "T1", OWNS) == "its report names no red run"
+    assert io.red_gap(world.sd, "T1", OWNS) is None  # an older implementer report proved a red run (#1379)
     assert io.red_gap(world.sd, "T2", []) == "its report names no red run"
     (world.sd / "fleet" / "reports" / "T3.json").write_text("{broken", encoding="utf-8")
     assert io.red_gap(world.sd, "T3", []) is None

@@ -206,3 +206,47 @@ def test_ended_stop_next_plain_stop_counts(world, tmp_path):
         f.write(json.dumps({"ev": "stop", "t": s + 2500, "agent_id": "W1", "type": "x", "transcript": str(tr), "last": "x"}) + "\n")
     got = fleet._ended_stop(world.sd, "W1", worker(world))
     assert got is not None and got["t"] == s + 2500 and "bg" not in got
+
+
+def bg_turn(world, tmp_path, text, age_ms):  # a bg stop record AGE_MS before now
+    s, tr, items = turn(world, tmp_path, text, bg=True); world.fh.states = [{"sl-proj-w1": "idle"}]
+    world.clock.t[0] = s + 1500 + age_ms
+    return s
+
+
+def test_bg_complete_report_collected_after_bg_ms(world, tmp_path):
+    bg_turn(world, tmp_path, REPORT, io.BG_MS + 1000)
+    out = io.wait(world.sd, ["W1"], 30000)
+    assert [(r["status"], r["source"]) for r in out] == [("DONE", "transcript")] and worker(world)["state"] != "busy"
+
+
+def test_bg_complete_report_held_before_bg_ms(world, tmp_path, capsys):
+    bg_turn(world, tmp_path, REPORT, 1000)
+    assert io.wait(world.sd, ["W1"], 30000) == []
+    out = capsys.readouterr().out
+    assert out.count("W1 T3 IDLE-BG") == 1 and "TIMEOUT W1" in out
+
+
+def test_bg_status_without_json_held(world, tmp_path, capsys):
+    bg_turn(world, tmp_path, PAUSED, io.BG_MS + 1000)
+    assert io.wait(world.sd, ["W1"], 30000) == []
+    assert "W1 T3 IDLE-BG" in capsys.readouterr().out and worker(world)["state"] == "busy"
+
+
+def test_idle_bg_line_names_command(world, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(io, "_bg_command", lambda *a: "cat > notes.txt")
+    bg_turn(world, tmp_path, PAUSED, 1000)
+    io.wait(world.sd, ["W1"], 30000)
+    assert "W1 T3 IDLE-BG (its turn ended while its own background work runs: cat > notes.txt; waiting for that work's notification, or 5 min for a complete report)\n" in capsys.readouterr().out
+
+
+def test_idle_bg_line_without_command(world, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(io, "_bg_command", lambda *a: None)
+    bg_turn(world, tmp_path, PAUSED, 1000)
+    io.wait(world.sd, ["W1"], 30000)
+    assert "W1 T3 IDLE-BG (its turn ended while its own background work runs; waiting for that work's notification, or 5 min for a complete report)\n" in capsys.readouterr().out
+
+
+def test_bg_complete_report_held_while_working(world, tmp_path):  # Herdr shows the notification turn running: no collection
+    bg_turn(world, tmp_path, REPORT, io.BG_MS + 1000); world.fh.states = [{"sl-proj-w1": "working"}]
+    assert io.wait(world.sd, ["W1"], 30000) == [] and worker(world)["state"] == "busy"

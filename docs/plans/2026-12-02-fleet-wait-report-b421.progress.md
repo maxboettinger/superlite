@@ -1,0 +1,50 @@
+- start 7a60ed19825b2ac62fdaa2058e69388df06b2e56
+- unblocked: dispatched T1 T2 T3 T4 at 17:19:09; waiting on fixes: T5
+- tests fast passed=0 failed=9 skipped=0 seconds=0.8
+- tests fast passed=0 failed=10 skipped=0 seconds=6.4
+- tests fast passed=3 failed=9 skipped=0 seconds=1.8
+- tests fast passed=27 failed=10 skipped=0 seconds=1.5
+- tests fast passed=9 failed=0 skipped=0 seconds=0.7
+- tests fast passed=10 failed=0 skipped=0 seconds=5.0
+- tests fast passed=57 failed=0 skipped=0 seconds=2.8
+- tests fast passed=27 failed=0 skipped=0 seconds=0.9
+- tests fast passed=30 failed=0 skipped=0 seconds=21.6
+- Ruling: T3 cue split by role: --also only for files Tn's own implementer/fixer report lists; files reaching edits through another role's report (a package reviewer's review-T1,T2,T3) or rest get the leave-it-to-its-owner cue; which files fail stays as today (B274) - because the rest filter already drops done/running owners' files, so the issue's case is a reviewer report naming Tn - cost if wrong: one cue wording
+- tests fast passed=12 failed=2 skipped=0 seconds=5.1
+- tests fast passed=1724 failed=2 skipped=1 seconds=144.2
+- tests fast passed=23 failed=2 skipped=0 seconds=6.0
+- tests fast passed=80 failed=0 skipped=0 seconds=43.2
+- tests fast passed=37 failed=0 skipped=0 seconds=2.3
+- tests fast passed=55 failed=0 skipped=0 seconds=25.6
+- tests fast passed=4129 failed=4 skipped=1 seconds=373.7
+- tests fast passed=104 failed=0 skipped=0 seconds=11.6
+- commit T1 3534f40347 wait and red runs
+- commit T2 9e53504faf report stop spawn
+- commit T3 885143c559 commit cue and shrink
+- commit T4 45604942c7 bg command name
+- tests fast passed=0 failed=2 skipped=0 seconds=0.7
+- tests fast passed=98 failed=1 skipped=1 seconds=1.9
+- tests fast passed=18 failed=0 skipped=0 seconds=0.6
+- tests fast passed=11 failed=0 skipped=0 seconds=0.4
+- tests fast passed=115 failed=0 skipped=0 seconds=3.6
+- commit T1 ac70405801 wait and red runs
+- Ruling: T1 also commits tests/scripts/test_review_brief_606.py - red_gap now counts any implementer report (#1379); the 606 test pinned newest-only
+- commit T2 5da420b29e report stop spawn
+- Ruling: T2 also commits tests/scripts/test_fleet_report_home_986.py - planned #1366 output: report by label finds the worker run, spawn prints the report line
+- Ruling: T2 also commits tests/scripts/test_fleet_placement_spawn.py - planned #1366 output: report by label finds the worker run, spawn prints the report line
+- commit T5 7d3c0e6491 fleet docs
+- tests fast passed=0 failed=2 skipped=0 seconds=0.6
+- tests fast passed=29 failed=0 skipped=0 seconds=5.4
+- Ruling: the leave-it-to-its-owner cue covers only an unlisted edit whose owner is done or running; an owner that never ran keeps today's --also cue (only Tn can have written its file) - review-T3 finding - cost if wrong: none
+- commit T4 365efe5522 bg command name
+- commit T5 0873d18842 fleet docs
+- commit T3 8fd20cc915 commit cue and shrink
+- tests full passed=17250 failed=2 skipped=12 seconds=547.2
+- commit T4 ae05198fa7 bg command name
+- commit T5 6a717ff5e5 fleet docs
+- Ruling: commit_task.fresh_report takes roles: tuple[str, ...] | None = None and returns dict[str, Any] | None (contract change from the T3 cue ruling; the plan said dict | None) - cost if wrong: none
+- tests full passed=17252 failed=0 skipped=12 seconds=481.4
+- Ruling: dismiss FR1 commit_task.py:1119 (guard should require an implementer/fixer report) - a fresh report of any role naming Tn means fleet is on; a reviewer-only report listing an owner's file is exactly #1379's case, and requiring an own report would bring back the --also cue there - cost if wrong: a reviewer-only case points to the owner first
+- commit T1 e34b5b6366 wait and red runs
+- commit T2 767abdd6c5 report stop spawn
+- tests full passed=17257 failed=0 skipped=12 seconds=460.2

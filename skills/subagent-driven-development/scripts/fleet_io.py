@@ -35,15 +35,15 @@ A report with concerns adds ` concerns=N` to the wait line; a report with `Not r
 `send`, `send --brief` and `send --text` resend once after a stall, and after a slow Herdr reply ("timed out waiting for app response") unless the worker already shows `working`.
 A lead's stop records written by its own child sessions (a transcript outside the lead's worktree project folder) never count as the lead's stop.
 `send --text` to a lead whose newest own stop said only READY resends its own brief (the record's `brief`, else `<lead_sd>/briefs/lead.md`) instead of the text; every text ends with the worker's report contract (`report_contract`: a lead whose brief holds the plan-phase End line gets `fleet_report.PLANNED`) (#732).
-A review brief has a `Red runs (task reports):` section for each task whose newest implementer report (`fleet/reports/*.json`) shows no red run (`red_gap`), so its reviewer proves each new test can fail (#606).
+A review brief has a `Red runs (task reports):` section for each task none of whose implementer reports (`fleet/reports/*.json`, also a red an overwriting follow-up kept as `reds_before`) shows a red run (`red_gap`, #1379), so its reviewer proves each new test can fail (#606).
 A review brief has a `Plan contract outside Tn's Produces` section: the other plan lines (table rows, later tasks' lines) that name the task's types (`contract_mentions`), for the reviewer to hold the build against (#606).
 `review_hints` adds the hint `no red run` to a committed task whose report has a red-run gap.
 A worker's report lands in the run that spawned it (the `state_dir` of its record), not the run that waits on it (#986); a run folder that is gone keeps the report in the waiting run.
-A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG`, until a newer stop record arrives; a blocked pane, a sign-in error and a dead agent are still reported (#1180).
+A stop record with `bg: true` (the turn ended while the worker's own background work runs) is held, printed once per wait as `Wn T3 IDLE-BG` (naming the background command when found), until a newer stop record arrives or, for a json-valid report, BG_MS (5 min) passed (#1366); a blocked pane, a sign-in error and a dead agent are still reported (#1180).
 A lead whose background stop comes with a `question.json` written after the send is not held: it is NEEDS_DECISION at once, `status_reported` holding what its text said (#1180).
 `stopped --bg` labels the pane `idle with background work` (#1180).
 A lead whose report is UNKNOWN while its `question.json` was written after the send is NEEDS_DECISION, with `status_reported` UNKNOWN in the report json (#1180).
-A done or idle worker without a stop record for the send, on a screen without a status, is read from its transcript when the newest turn there began after the send and holds a status (local workers only, #1180).
+A done or idle worker is read from its transcript first, before the screen, when the newest turn there began after the send and holds a status (local workers only, #1180, #1366); a screen report that fills SCREEN_LINES starts with CUT_NOTE.
 """
 # Complexity notation:
 # n = tasks in the plan, k = tasks in a message, w = workers, m = lines of metrics.jsonl, T = transcript lines, s = screen bytes
@@ -84,6 +84,9 @@ DELIVERY_MS = 3000  # the pause between the two state reads that judge a timed-o
 PROBE_MS = 10000  # an unlisted busy worker is probed for existence at most this often | O(1)
 TOOK_MS = 10000  # a fresh one-turn worker is given this long to start or finish a turn after its brief | O(1)
 NOTE_MS = 3000  # a stop record that ended a task-notification turn is held this long before it counts as the answer (#1165) | O(1)
+BG_MS = 300000  # a complete report held as IDLE-BG is collected this long after its bg stop record (#1366) | O(1)
+SCREEN_LINES = 80  # pane lines a done or idle worker's screen report reads; a screen that fills them may have lost its start | O(1)
+CUT_NOTE = f"cut: screen capture, start may be missing (last {SCREEN_LINES} pane lines; the transcript held no report)"  # O(1)
 READ_MS = 10000  # a transcript that lags its stop record is re-read this long before the report is UNKNOWN | O(1)
 ASK = ("Your last turn ended without your report. If your work is not done, finish it first: run any wait in the foreground and do not end your turn to wait. "  # O(1)
        "Then end your reply with your report.")  # O(1)
@@ -324,7 +327,16 @@ def _test_file(o):  # a file a test runner runs: prose and fixture data under Te
     return testcmd.is_test_path(o) and not testcmd.is_non_test(o) and not any(d in testcmd.DATA_DIRS for d in o.replace("\\", "/").lower().split("/")[:-1])  # O(len)
 
 
-def red_gap(sd, tid, owns):  # why TID's newest implementer report proves no red run, else None (no report: None) | O(r*B + o)
+def _own_red(rep, tid):  # TID's red run line of one report: its reds[tid], else red | O(len)
+    reds = rep.get("reds")  # a batch report's red run per task id; older reports have none | O(1)
+    return str(reds[tid] if isinstance(reds, dict) and isinstance(reds.get(tid), str) else rep.get("red") or "").strip()  # O(len)
+
+
+def _proven(red):  # a red-run line that names a failure and is no `none ...` | O(len)
+    return bool(red) and not red.lower().startswith("none") and _red_names_failure(red)  # O(len)
+
+
+def red_gap(sd, tid, owns):  # why TID's implementer reports prove no red run (any report with a proven red, or a reds_before one, counts), else None; the newest's gap (no report: None) | O(r*B + o)
     best = None  # (mtime, file name, report) | O(1)
     for p in (Path(sd) / "fleet" / "reports").glob("*.json"):  # O(r) iterations
         try:  # O(1)
@@ -334,20 +346,24 @@ def red_gap(sd, tid, owns):  # why TID's newest implementer report proves no red
             continue  # O(1)
         if not isinstance(rep, dict) or rep.get("role") != "implementer":  # O(1)
             continue  # O(1)
+        before = rep.get("reds_before")  # reds an overwritten report proved (#1379), read before the label filter: a follow-up's label may omit TID | O(1)
+        if isinstance(before, dict) and isinstance(before.get(tid), str) and _proven(before[tid].strip()):  # O(len)
+            return None  # O(1)
         if tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:  # O(k)
             continue  # O(1)
+        if _proven(_own_red(rep, tid)):  # O(len)
+            return None  # O(1)
         if best is None or (when, p.name) >= best[:2]:  # O(1)
             best = (when, p.name, rep)  # O(1)
     if best is None:  # O(1)
         return None  # O(1)
-    reds = best[2].get("reds")  # a batch report's red run per task id; older reports have none | O(1)
-    red = str(reds[tid] if isinstance(reds, dict) and isinstance(reds.get(tid), str) else best[2].get("red") or "").strip()  # O(len)
+    red = _own_red(best[2], tid)  # O(len)
     if not red:  # O(1)
         return "its report names no red run"  # O(1)
     if red.lower().startswith("none"):  # O(1)
         tests = [o for o in owns if _test_file(str(o))]  # O(o)
         return f"its report says `{red}`, but it owns test files ({', '.join(tests[:3])})" if tests else None  # O(o)
-    return None if _red_names_failure(red) else f"its red run `{red[:120]}` names no failing test"  # O(len)
+    return f"its red run `{red[:120]}` names no failing test"  # O(len)
 
 
 def _type_names(task):  # the type names TASK defines: the classes of its Produces and the stems of its non-test owned files | O(k*s)
@@ -572,7 +588,7 @@ def _blocks_text(e):  # the text blocks of a message joined; None for a message 
 
 
 def _starts_turn(e):  # a message from the task sender: not a tool result, hook feedback, meta or task-notification message | O(len)
-    if e.get("type") != "user" or e.get("isMeta"):  # O(1)
+    if e.get("type") != "user" or e.get("isMeta") or e.get("isCompactSummary"):  # a compaction summary is no sender turn | O(1)
         return False  # O(1)
     origin = e.get("origin")  # O(1)
     if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):  # O(1)
@@ -1147,11 +1163,39 @@ def report_dir(sd, w):  # the report folder of worker record W: its own run's, e
     return run / "fleet" / "reports"  # O(1)
 
 
+def _bg_command(sd, wid, w):  # the command of the worker's own background shell, None for a remote worker, no pane or no such process (#1366) | O(p)
+    if w.get("machine") or not w.get("pane_id"):  # O(1)
+        return None  # O(1)
+    try:  # O(1)
+        import fleet_waits  # noqa: E402 | lazy | O(1)
+        return fleet_waits.bg_command(w["pane_id"]) or None  # O(p)
+    except Exception:  # O(1)
+        return None  # O(1)
+
+
 def _asks_main(w):  # True for a lead whose question.json was written at or after its send (#1180) | O(1)
     if w.get("role") != "lead" or not w.get("lead_sd"):  # O(1)
         return False  # O(1)
     q = Path(w["lead_sd"]) / "question.json"  # O(1)
     return q.is_file() and q.stat().st_mtime * 1000 >= int(w.get("sent") or 0)  # O(1)
+
+
+def _reds_before(jp, w):  # the proven red runs of the implementer report at JP that a new implementer report overwrites, with those it carried already (#1379) | O(len)
+    if (w.get("role") or "implementer") != "implementer":  # O(1)
+        return {}  # O(1)
+    try:  # O(1)
+        old = json.loads(Path(jp).read_text(encoding="utf-8"))  # O(len)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    if not isinstance(old, dict) or old.get("role") != "implementer":  # O(1)
+        return {}  # O(1)
+    carried = old.get("reds_before")  # O(1)
+    out = dict(carried) if isinstance(carried, dict) else {}  # O(k)
+    for i in [x.strip() for x in str(old.get("label") or "").split(",")]:  # O(k)
+        red = _own_red(old, i)  # O(len)
+        if _proven(red):  # O(len)
+            out[i] = red  # O(1)
+    return out  # O(k)
 
 
 def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
@@ -1171,6 +1215,9 @@ def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False):  # p
         extra["status_reported"] = rep["status"]  # O(1)
         rep = {**rep, "status": "NEEDS_DECISION"}  # O(1)
     part = rep["status"] == "APPROVED" and (fleet_report.partial(text) or bool(unrun))  # O(len)
+    before = _reds_before(jp, w)  # O(len)
+    if before:  # O(1)
+        extra["reds_before"] = before  # O(1)
     _write(jp, json.dumps({**rep, **extra, **({"partial": True} if part else {}), "id": wid, "label": label, "role": w.get("role") or "implementer", "source": source, "report": str(mp)}, indent=2) + "\n")  # O(len)
     return rep, unrun, part  # O(1)
 
@@ -1193,7 +1240,7 @@ def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False):  # " parti
     if cut is not None:  # O(1)
         body = f"UNKNOWN (transcript empty or behind its stop record after {READ_MS // 1000} s: {cut[0]})\n\n" + (text + "\n\n" if text.strip() else "") + "Stop record line (cut at 160 chars, not the report):\n" + cut[1] + "\n\nLast pane lines:\n" + (tail or "")  # O(len)
     else:  # O(1)
-        body = text if tail is None else "UNKNOWN (turn ended without a report)\n\n" + text + "\n\nLast pane lines:\n" + tail  # O(len)
+        body = CUT_NOTE + "\n\n" + text if source == "screen" and tail is None and len(text.splitlines()) >= SCREEN_LINES else text if tail is None else "UNKNOWN (turn ended without a report)\n\n" + text + "\n\nLast pane lines:\n" + tail  # O(len)
     _write(mp, body)  # O(len)
     rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp, bg=bg)  # O(len + w)
     n = len(rep["findings"])  # O(1)
@@ -1578,9 +1625,17 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                         results.append(_finish(sd, wid, w, report_text(tr) if tr else rec.get("last", ""), "transcript", bg=True))  # O(T + w)
                     pending.remove(wid)  # O(w)
                     continue  # O(1)
+                assert rec is not None  # waiting_bg(None) is False | O(1)
+                tr = rec.get("transcript")  # O(1)
+                if tr and st != "working" and now - int(rec["t"]) >= BG_MS and _rank(report_text(tr)) == 3:  # a complete report held this long is the answer (#1366) | O(T)
+                    if _take(sd, wid, w):  # O(w)
+                        results.append(_finish(sd, wid, w, report_text(tr), "transcript", bg=True))  # O(T + w)
+                    pending.remove(wid)  # O(w)
+                    continue  # O(1)
                 if wid not in idle_bg:  # O(1)
                     idle_bg.add(wid)  # O(1)
-                    print(f"{wid} {w.get('task') or wid} IDLE-BG (its turn ended while its own background work runs; waiting for that work's notification)")  # O(1)
+                    cmd = _bg_command(sd, wid, w)  # O(1)
+                    print(f"{wid} {w.get('task') or wid} IDLE-BG (its turn ended while its own background work runs{': ' + cmd if cmd else ''}; waiting for that work's notification, or {BG_MS // 60000} min for a complete report)")  # O(1)
                 if listed and st is None and _probe_dead(sd, wid, w, now, probed):  # listed workers exist | O(1)
                     results.append(_dead(sd, wid, w))  # O(w)
                     pending.remove(wid)  # O(w)
@@ -1629,15 +1684,15 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                 if now - changed[wid] >= SETTLE_MS:  # O(1)
                     try:  # O(1)
                         with _on(w.get("machine")):  # O(1)
-                            text = hc.read_screen(fs.name_of(sd, wid, w), 80, "recent")  # O(s)
+                            text = hc.read_screen(fs.name_of(sd, wid, w), SCREEN_LINES, "recent")  # O(s)
                     except hc.HerdrError as e:  # O(1)
                         text = f"(no screen: {e})"  # O(1)
                     if accounts.sign_in_screen(text):  # a signed-out account: never DONE, never an ask typed into the code prompt | O(s)
                         results.append(_blocked(sd, wid, w, text))  # O(s + w)
                         pending.remove(wid)  # O(w)
                         continue  # O(1)
+                    late = _turn_report(sd, wid, w)  # the transcript first: a turn whose stop record is missing (#1180), a screen that lost its start (#1366) | O(m + T + w)
                     unread = fleet_report.parse(text, label, allow_json=False)["status"] == "UNKNOWN"  # O(len)
-                    late = _turn_report(sd, wid, w) if unread else ""  # a turn whose stop record is missing (#1180) | O(m + T + w)
                     if late:  # O(1)
                         if _take(sd, wid, w):  # O(w)
                             results.append(_finish(sd, wid, w, late, "transcript"))  # O(len + w)
@@ -1773,7 +1828,7 @@ def main(argv=None):  # O(wait)
             print(f"error: {e}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         if str(a.timeout).strip().isdigit() and 0 < int(a.timeout) < 1000:  # O(1)
-            print(f"note: --timeout {a.timeout} read as {a.timeout} s (--timeout is in ms)", file=sys.stderr)  # O(1)
+            print(f"note: --timeout {a.timeout} read as {a.timeout} s; bare values of 60000 and more are ms", file=sys.stderr)  # O(1)
         if t_ms == 0:  # O(1)
             print("note: --timeout 0 waits without a limit; run it as a background command (a foreground Bash call ends at 600000 ms)", file=sys.stderr)  # O(1)
     if a.cmd == "wait":  # O(p * d)

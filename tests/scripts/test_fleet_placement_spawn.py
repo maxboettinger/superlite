@@ -79,7 +79,7 @@ def test_machine_local_forces_local(pl, capsys):
 def test_placement_off_unchanged(pl, tmp_path, monkeypatch, capsys):
     (tmp_path / "home" / "machine.json").write_text("{}")
     assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 0
-    assert pl.asked == [] and pl.remote == [] and capsys.readouterr().out.strip() == "W1 local"
+    assert pl.asked == [] and pl.remote == [] and capsys.readouterr().out.strip() == f"W1 local\nW1 b report: {fio.report_dir(pl.sd.resolve(), {}) / 'b.json'}"
 
 
 def test_local_pick_is_local(pl, capsys):
