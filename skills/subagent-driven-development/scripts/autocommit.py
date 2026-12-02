@@ -641,9 +641,7 @@ def apply(squash=True, trailers=()):
     plan, note = st["entries"], ""
     groups = squash_entries(st["entries"]) if squash else plan
     hit_file = interleaved_file(plan) if len(groups) != len(plan) else ""
-    if hit_file:
-        note = f"squash skipped: tasks interleave on {hit_file}"
-    elif len(groups) != len(plan):
+    if not hit_file and len(groups) != len(plan):
         ref, ref_tree = build_chain(start, plan, moved)
         if moved:
             ref_final = ref_tree
@@ -654,7 +652,15 @@ def apply(squash=True, trailers=()):
             plan = groups
         else:
             d = git("diff", "--name-only", final, ref_final).stdout.split()
-            note = f"squash skipped: tasks interleave on {d[0] if d else '?'}"
+            hit_file = d[0] if d else "?"
+    if hit_file:  # the squash is skipped: still one commit per task, each from the final tree
+        seen, deduped = set(), []
+        for g in groups:
+            own = [f for f in g["files"] if f not in seen]
+            seen.update(own)
+            deduped.append({**g, "files": own, "sha": st["entries"][-1]["sha"]})
+        plan = deduped
+        note = f"tasks interleave on {hit_file}: each task committed from the final tree"
     parent = start
     chain, final = build_chain(start, plan, moved or plan is not st["entries"])
     edited = edited_since(final, sorted(files))
