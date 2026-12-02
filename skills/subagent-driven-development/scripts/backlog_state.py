@@ -529,7 +529,7 @@ def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list
         w = waits_for(data, b) if b["state"] == "planned" else ""  # O(depends * batches)
         if ": " in w:  # O(1)
             lines.append(f"{b['id']} waits for {w}")  # O(1)
-    todo = [i for b in rows if b["state"] == "shipped" for i in _undone_ids(b)]  # O(batches * undone)
+    todo = [i for b in rows if b["state"] == "shipped" and in_round(data, b) for i in _undone_ids(b)]  # O(batches * (round + undone))
     if todo:  # O(1)
         lines.append("undone: " + " ".join(todo[:5]) + (f" (+{len(todo) - 5} more)" if len(todo) > 5 else "") + ": sl backlog owed --done <id> marks a step done")  # O(1)
     lines.extend(step_lines(rows))  # O(batches * steps)

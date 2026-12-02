@@ -115,3 +115,10 @@ def test_undone_all_done_no_marker():
 def test_undone_line_caps_ids():
     lines = bs.status_lines(doc([shipped("B3", list("wxyz")), shipped("B4", list("abc"))]))
     assert "undone: B3.d1 B3.d2 B3.d3 B3.d4 B4.d1 (+2 more): sl backlog owed --done <id> marks a step done" in lines
+
+
+def test_undone_line_all_skips_earlier_round_ids():
+    lines = bs.status_lines(doc([shipped("B3", ["a"]), shipped("B4", ["b"])], round=["B4"]), all_=True)
+    assert next(x for x in lines if x.startswith("B3 | ")).endswith("| 1.5.9 undone=1")
+    assert f"undone: B4.d1: sl backlog owed --done <id> {UNDONE}" in lines
+    assert not [x for x in lines if x.startswith("undone:") and "B3.d1" in x]
