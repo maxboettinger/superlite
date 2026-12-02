@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R (--after B2 resumes it once B2 shipped, #1365); a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306); add B <issues> (main only) adds issues to an unshipped batch (#1389); owed lists the round's unverified items, left-undone steps and follow-ups; owed --filed ID=KEY marks one filed (#1389)."""
+"""sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R (--after B2 resumes it once B2 shipped, #1365); a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306); add B <issues> (main only) adds issues to an unshipped batch (#1389); owed lists the round's unverified items, left-undone steps and follow-ups; owed --filed ID=KEY marks one filed (#1389); followups drafts each open follow-up as an issue (privacy lint, --file files and marks it, #1411); owed --drop ID --reason R closes an item without an issue and --filed takes several ID=KEY pairs (#1411)."""
 # Complexity notation: i = open issues, b = batches, q = questions
 import argparse  # O(1)
 import copy  # O(1)
@@ -1346,7 +1346,8 @@ def owed_items(data: dict) -> list:
     import backlog_state as bs  # O(1)
     return [{"id": f"{b['id']}.{letter}{n}", "batch": b["id"], "kind": kind, "text": text,
              "filed": (b.get("filed") or {}).get(f"{letter}{n}"),
-             "done": letter == "d" and text in (b.get("undone_done") or [])}
+             "done": letter == "d" and text in (b.get("undone_done") or []),
+             **({"dropped": b["dropped"][f"{letter}{n}"]} if f"{letter}{n}" in (b.get("dropped") or {}) else {})}  # O(1) #1411
             for b in data.get("batches", []) if bs.in_round(data, b)  # O(b * round)
             for letter, key, kind in OWED_KINDS for n, text in enumerate(b.get(key) or [], 1)]  # O(items)
 
@@ -1393,27 +1394,58 @@ def _mark_done(bs, data: dict, marks: list) -> str:
     return "\n".join(out)  # O(marks)
 
 
+def _mark_dropped(bs, data: dict, ids: list, reason: str) -> str:
+    """Store the reason for each ID on its batch's dropped dict, or raise ValueError (#1411)."""
+    known = {i["id"]: i for i in owed_items(data)}  # O(items)
+    out = []  # O(1)
+    for mark in ids:  # O(ids * batches)
+        bid, _, rest = mark.partition(".")  # O(len)
+        iid = f"{bid.upper()}.{rest.lower()}"  # O(len)
+        if iid not in known:  # O(1)
+            raise ValueError(f"unknown item {mark}; sl backlog owed lists the ids")  # O(1)
+        bs.batch(data, known[iid]["batch"]).setdefault("dropped", {})[rest.lower()] = reason  # O(batches)
+        out.append(f"dropped: {iid}: {reason}")  # O(1)
+    return "\n".join(out)  # O(ids)
+
+
+def cmd_followups(a: argparse.Namespace) -> int:
+    """sl backlog followups [--file] [--allow TEXT]: see backlog_followups (#1411)."""
+    import backlog_followups  # O(1)
+    return backlog_followups.cmd_followups(a)  # O(items)
+
+
 def cmd_owed(a) -> int:
-    """sl backlog owed [--filed ID=KEY] [--done ID]: what main still owes this round; marking is main only (#1389, #1377)."""
+    """sl backlog owed [--filed ID=KEY] [--done ID] [--drop ID --reason TEXT]: what main still owes this round; marking is main only (#1389, #1377, #1411)."""
     import backlog_state as bs  # O(1)
-    if a.filed or a.done:  # O(1)
-        name = "owed --filed" if a.filed else "owed --done"  # O(1)
-        rc = _main_only(name, lambda state, d: "\n".join(m for m in (_mark_filed(state, d, a.filed) if a.filed else "", _mark_done(state, d, a.done) if a.done else "") if m))  # O(marks * batches)
+    reason = " ".join((a.reason or "").split())  # O(len)
+    bad = ("--reason goes with --drop" if a.reason is not None and not a.drop  # O(1)
+           else "--drop needs --reason TEXT" if a.drop and not reason  # O(1)
+           else "--reason takes 1 to 300 characters" if len(reason) > 300 else "")  # O(1)
+    if bad:  # O(1)
+        print(f"refused: {bad}")  # O(1)
+        return 2  # O(1)
+    if a.filed or a.done or a.drop:  # O(1)
+        name = "owed --filed" if a.filed else "owed --done" if a.done else "owed --drop"  # O(1)
+        rc = _main_only(name, lambda state, d: "\n".join(m for m in (_mark_filed(state, d, a.filed) if a.filed else "", _mark_done(state, d, a.done) if a.done else "", _mark_dropped(state, d, a.drop, reason) if a.drop else "") if m))  # O(marks * batches)
         if rc:  # O(1)
             return rc  # O(1)
     items = owed_items(bs.load(bs.path(_root())))  # O(size)
     if not items:  # O(1)
         print("owed: nothing in this round")  # O(1)
         return 0  # O(1)
-    todo = [i for i in items if not i["filed"] and not i["done"]]  # O(items)
+    todo = [i for i in items if not i["filed"] and not i["done"] and "dropped" not in i]  # O(items)
     filed = [i for i in items if i["filed"]]  # O(items)
     done = [i for i in items if i["done"] and not i["filed"]]  # O(items)
+    dropped = [i for i in items if "dropped" in i and not i["filed"] and not i["done"]]  # O(items)
     line = "{id} {kind}: {text}".format_map  # O(1)
-    out = [f"owed: {len(todo)} open, {len(filed)} filed, {len(done)} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)", *map(line, todo)]  # O(items)
+    count = f", {len(dropped)} dropped" if dropped else ""  # O(1)
+    out = [f"owed: {len(todo)} open, {len(filed)} filed, {len(done)} done{count} (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)", *map(line, todo)]  # O(items)
     if filed:  # O(1)
         out += ["filed:", *(f"{line(i)} -> {i['filed']}" for i in filed)]  # O(items)
     if done:  # O(1)
         out += ["done:", *map(line, done)]  # O(items)
+    if dropped:  # O(1)
+        out += ["dropped:", *(f"{line(i)} -> dropped: {i['dropped']}" for i in dropped)]  # O(items)
     print("\n".join(out))  # O(items)
     return 0  # O(1)
 
@@ -1473,10 +1505,16 @@ def main(argv=None) -> int:
                        ("ship", "ship a batch: ship B merge|done|..."),
                        ("notes", "print a batch's full reason, no-change text and notes: notes B")):  # O(1) routed before parsing; listed for --help
         sub.add_parser(name, help=text)  # O(1)
-    ow = sub.add_parser("owed", help="list what main still owes this round (--filed ID=KEY marks one filed, --done ID marks a left-undone step done, main only)")  # O(1) #1389
-    ow.add_argument("--filed", action="append", metavar="ID=KEY")  # O(1)
+    ow = sub.add_parser("owed", help="list what main still owes this round (--filed ID=KEY marks one filed, --done ID marks a left-undone step done, --drop ID --reason TEXT closes one without an issue, main only)")  # O(1) #1389
+    ow.add_argument("--filed", action="extend", nargs="+", metavar="ID=KEY")  # O(1)
+    ow.add_argument("--drop", action="extend", nargs="+", metavar="ID")  # O(1) #1411
+    ow.add_argument("--reason", metavar="TEXT")  # O(1) #1411
     ow.add_argument("--done", action="append", metavar="ID")  # O(1) #1377
     ow.set_defaults(fn=cmd_owed)  # O(1)
+    fu = sub.add_parser("followups", help="draft each open follow-up of this round as an issue; --file files the clean drafts and marks each filed (main only)")  # O(1) #1411
+    fu.add_argument("--file", action="store_true")  # O(1)
+    fu.add_argument("--allow", action="append", metavar="TEXT", help="a text the privacy lint does not count (repeatable)")  # O(1)
+    fu.set_defaults(fn=cmd_followups)  # O(1)
     de = sub.add_parser("decide", help="record the user's answers (--print, --file FILE, --approve-ship --source prompt); FILE needs \"by\": \"user\", \"main\" or {question: \"user\"|\"main\"}")
     de.add_argument("--print", action="store_true")
     de.add_argument("--batch")
@@ -1506,7 +1544,7 @@ def main(argv=None) -> int:
     nt = sub.add_parser("note", help="store FILE as the standing note every later lead brief carries (an empty file or /dev/null clears it); starts no batch")  # O(1)
     nt.add_argument("file")  # O(1)
     nt.set_defaults(fn=cmd_note)  # O(1)
-    for sp in (st, pl, de, sk, ad, ow, us, pk, rs, nt):  # O(1)
+    for sp in (st, pl, de, sk, ad, ow, fu, us, pk, rs, nt):  # O(1)
         sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)
     try:
