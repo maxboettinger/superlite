@@ -139,7 +139,7 @@ def live_leads():  # O(g)
         return None  # O(1)
 
 
-def decide(active, room, room_why, cfg, live, accounts, held):  # O(1)
+def decide(active, room, room_why, cfg, live, accounts, held, asking=0):  # O(1)
     """(cap, line) from the readings; pure. Each limit is a total lead count, as `--cap`."""
     limits = []  # (name, cap, part) in tie order: accounts, room, repo, machine | O(1)
     state, why = accounts  # O(1)
@@ -162,6 +162,9 @@ def decide(active, room, room_why, cfg, live, accounts, held):  # O(1)
     cap = max(0, min(c for _, c, _ in limits))  # O(1)
     name, _, first = next(x for x in limits if max(0, x[1]) == cap)  # O(1)
     parts = [first]  # O(1)
+    if active > 0 and name in ("room", "machine", "accounts") and not (name == "room" and room is None):  # the running-lead term | O(1)
+        run = "%d running" % (active - asking) + (" + %d needs_decision" % asking if asking else "")  # O(1)
+        parts.insert(0, "= %s + %d" % (run, cap - active))  # O(1)
     room_part = next(p for n, _, p in limits if n == "room")  # O(1)
     if name != "room":  # O(1)
         parts.append(room_part)  # O(1)
@@ -181,7 +184,8 @@ def lead_cap(data, root, held=0, tier=None, env=None):  # O(b + a*l) plus the ro
     active = sum(1 for b in data.get("batches", []) if b.get("state") in ACTIVE)  # O(b)
     live = os.environ.get("SUPERLITE_LEAD_CAP_LIVE") != "0"  # O(1)
     accounts = account_state(root, tier, cfg["lead_weekly_max"], env) if live else ("unknown", [])  # O(a*l)
-    return decide(active, room, room_why, cfg, live_leads() if live else None, accounts, held)  # O(1)
+    asking = sum(1 for b in data.get("batches", []) if b.get("state") == "needs_decision")  # O(b)
+    return decide(active, room, room_why, cfg, live_leads() if live else None, accounts, held, asking)  # O(1)
 
 
 def start_cap(root, model=None, config=None):  # O(b + a*l) plus the room, usage and herdr calls
