@@ -116,7 +116,7 @@ def _incident(sd, lead, text):  # O(1)
 
 
 FOLLOW = re.compile(r"(?i)^\s*(?:[-*]\s+)?(?:\*\*)?(?:B\d+\s+)?follow[- ]?ups?\b[^:\n]{0,30}:(?:\*\*)?\s*(\S.*)")  # O(1)
-ITEM_START = re.compile(r"(?i)^\s*(?:[-*]\s+)?(?:\*\*)?(?:B\d+\s+)?(?:ruling|follow[- ]?ups?|left undone|unverified|kind)\b")  # O(1)
+ITEM_START = re.compile(r"(?i)^(?:[-*]\s|\s*(?:[-*]\s+)?(?:\*\*)?(?:B\d+\s+)?(?:ruling|follow[- ]?ups?|left undone|unverified|kind)\b[^:\n]{0,30}:)")  # O(1)
 UNDONE = re.compile(r"(?i)^\s*(?:[-*]\s*)?left undone\s*:\s*(\S.*)")  # O(1)
 UNVERIFIED = re.compile(r"(?i)^\s*(?:[-*]\s*)?unverified\s*:\s*(\S.*)")  # O(1)
 SCOPE = re.compile(r"(?i)^\s*(?:[-*]\s*)?(?:\*\*)?ruling\s*:(?:\*\*)?\s*\[scope\]\s*(\S.*)")  # O(1)

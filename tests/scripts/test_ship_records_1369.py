@@ -30,6 +30,13 @@ def test_blank_line_ends_continuation():
     assert bsh.note_items("Follow-up: a\nRuling: b\nmore\n")["followups"] == ["a"]
 
 
+def test_wrapped_keyword_without_colon_stays_and_sibling_bullet_ends():
+    """A wrapped line without `keyword:` stays; an unindented list marker ends the item (#1369)."""
+    assert bsh.note_items("Follow-up: a\nruling out b\nunverified in prod\n")["followups"] == ["a ruling out b unverified in prod"]
+    assert bsh.note_items("- Follow-up: a\n  - sub b\n- other\n* more\n")["followups"] == ["a - sub b"]
+    assert bsh.note_items("Follow-up: a\nRuling (lead's): b\n")["followups"] == ["a"]
+
+
 def test_jira_report_cases():
     assert bsh.jira_report([], ["PIX-3"], ()) == ["jira PIX-3: no step failed, but it is not Done"]
     assert bsh.jira_report(["jira PIX-2: transition failed: boom"], ["PIX-2", 7], ()) == ["jira PIX-2: transition failed: boom"]
