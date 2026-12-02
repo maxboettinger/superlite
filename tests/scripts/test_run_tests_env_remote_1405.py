@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import run_tests  # noqa: E402
+from _fixtures import DISK_FREE  # noqa: E402
 
 PYTEST = f"{sys.executable} -m pytest tests -q -rs --no-fold-skipped -p no:cacheprovider"
 NEEDS_K = '''import os
@@ -76,6 +77,7 @@ def with_base_run(repo):
 
 def rt(repo, log, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "FAKE_K")}
+    env.update(DISK_FREE)
     env["PATH"] = f"{log.parent / 'bin'}{os.pathsep}{env.get('PATH', '')}"
     env["FAKE_LOG"] = str(log)
     return subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), *args], cwd=repo, capture_output=True, text=True, timeout=180, env=env)
@@ -207,6 +209,8 @@ def test_full_run_with_env_takes_no_stamp_hit(tmp_path, monkeypatch):
     monkeypatch.setattr(run_tests, "stamp_hit", hit)
     for key in [k for k in os.environ if k.startswith("SUPERLITE_") or k == "FAKE_K"]:
         monkeypatch.delenv(key)
+    for k, v in DISK_FREE.items():
+        monkeypatch.setenv(k, v)
     monkeypatch.chdir(repo)
     assert run_tests.main(["--full"]) == 7
     assert calls == ["full"]
