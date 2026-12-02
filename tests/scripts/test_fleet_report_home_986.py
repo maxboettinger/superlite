@@ -66,5 +66,5 @@ def test_fleet_report_reads_worker_run(tmp_path, capsys):
     (B / "fleet" / "reports").mkdir(parents=True); (B / "fleet/reports/T1.md").write_text("hello")
     assert fleet_mod._report(Path(A), ["W1"]) == 0
     assert capsys.readouterr().out.strip() == "hello"
-    assert fleet_mod._report(Path(A), ["T1"]) == 1
-    assert "error: unknown worker or report label T1" in capsys.readouterr().err
+    assert fleet_mod._report(Path(A), ["T1"]) == 0
+    assert capsys.readouterr().out.strip() == "hello"
