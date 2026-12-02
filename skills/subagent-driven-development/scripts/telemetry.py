@@ -377,7 +377,8 @@ def _date(text):  # argparse type: YYYY-MM-DD | O(1)
 
 
 def main(argv=None) -> int:  # O(1) plus the subcommand
-    ap = argparse.ArgumentParser(prog="telemetry")  # O(1)
+    ap = argparse.ArgumentParser(prog="telemetry",
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     st = sub.add_parser("agent-stop")  # O(1)
     st.add_argument("--transcript", required=True)  # O(1)
@@ -389,6 +390,10 @@ def main(argv=None) -> int:  # O(1) plus the subcommand
     ex.add_argument("--since", required=True, type=_date)  # O(1)
     ex.add_argument("--root", action="append", default=[])  # O(1)
     ex.add_argument("--out")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    for sp in dict.fromkeys(sub.choices.values()):  # O(s)
+        if "--plan" not in sp._option_string_actions:  # O(1)
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     if argv is None:  # O(1)
         argv = sys.argv[1:]  # O(1)
     if argv and argv[0] == "agent-stop":  # a hook's call: even a bad argument exits 0, silently | O(1)

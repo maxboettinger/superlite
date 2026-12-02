@@ -476,9 +476,11 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("--all", action="store_true", help="include triaged entries")  # O(1)
     p.add_argument("--issues", help="JSON file of open issues (number, title) instead of gh")  # O(1)
     p.add_argument("--repo", help="OWNER/NAME for gh (default: origin of superlite's checkout, else of the working folder)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     p = sub.add_parser("mark", help="record entries as triaged")  # O(1)
     p.add_argument("ids", nargs="+")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox may hold the ids (default: feedback-hosts)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     sys.stdout.reconfigure(encoding="utf-8")  # O(1)
     return {"add": cmd_add, "triage": cmd_triage, "mark": cmd_mark}[a.cmd](a)  # O(1) + the subcommand
