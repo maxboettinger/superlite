@@ -24,7 +24,7 @@ A lean build-lifecycle plugin: 8 skills in `skills/`, 3 agents in `agents/`, and
 Agents using superlite log its own friction with `sl feedback add` into `~/.superlite/feedback.jsonl`, one inbox per machine (`skills/subagent-driven-development/scripts/feedback.py`).
 
 - Session start here: run `bash skills/subagent-driven-development/scripts/sl feedback triage`. Untriaged entries: offer a triage before other work.
-- Triage: draft one issue per new group (or a comment on the matched issue), sorted by count. The repo is public: drop hostnames and the project names and paths that are not superlite's own. Get one approval for the batch, file it with `gh`, then `sl feedback mark <ids>`.
+- Triage: draft one issue per new group (or a comment on the matched issue), sorted by count. The repo is public: drop hostnames and the project names and paths that are not superlite's own. Check each draft with `sl feedback check <draft>`. Get one approval for the batch, file each with `sl feedback file TITLE --body-file <draft>`, which refuses private text for a public repo, then `sl feedback mark <ids>`.
 - "Improve the plugin" with nothing more specific: the inbox (triage) first, then open issues, then `docs/feedback/`.
 - Other machines: one ssh host per line in `~/.superlite/feedback-hosts`; triage reads them, skipping hosts it cannot reach.
 

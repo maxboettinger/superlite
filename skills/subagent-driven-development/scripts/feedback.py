@@ -4,9 +4,16 @@
     feedback.py add [TEXT | --file PATH|-] [--kind K] [--plan P]
                                                    log one finding (what, where, expected) and carry on; the text
                                                    comes from TEXT, a file, or stdin (`-`)
-    feedback.py triage [--host H]... [--all] [--issues FILE | --repo OWNER/NAME]
+    feedback.py list [--project P] [--session S] [--since YYYY-MM-DD] [--host H]...
+                                                   one line per entry (id, kind, date, text), oldest first; triaged ones are marked
+    feedback.py triage [--host H]... [--all] [--since VERSION] [--json] [--issues FILE | --repo OWNER/NAME]
                                                    untriaged entries of this machine and the listed hosts, duplicates
-                                                   grouped, ranked by count, each matched against the open issues
+                                                   grouped, ranked by count, each matched against the open issues;
+                                                   --since keeps entries of that superlite version on (numeric compare), --json prints one object
+    feedback.py check FILE... [--repo OWNER/NAME] [--allow W]...
+                                                   name private text (project, host, home path) in a draft
+    feedback.py file TITLE --body-file FILE [--repo OWNER/NAME] [--allow W]...
+                                                   check the draft, then file it with gh; refused for a public repo when private text is named
     feedback.py mark ID... [--host H]...           record entries as triaged (filed, merged or dropped); each argument
                                                    splits on whitespace, an id in no inbox (this machine, the triaged
                                                    file, then the hosts) is exit 2 and nothing is written
@@ -128,7 +135,8 @@ def hosts(given) -> list:  # O(h)
     return [ln for ln in lines if ln]  # O(h)
 
 
-def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
+def remote_read(host: str) -> list | None:  # O(i*w) + one ssh process (network)
+    """The entries of `host`'s inbox, or None (with one stderr line) when the host cannot be read."""
     raw = os.environ.get("SUPERLITE_SSH") or "ssh -o BatchMode=yes -o ConnectTimeout=5"  # O(1)
     ssh = [raw] if os.path.isfile(raw) else shlex.split(raw, posix=os.name != "nt")  # a file path may hold spaces | O(1)
     cmd = ssh + [host, "cat .superlite/feedback.jsonl 2>/dev/null || true"]  # O(1)
@@ -137,11 +145,15 @@ def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
                            stdin=subprocess.DEVNULL, timeout=30)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:  # O(1)
         print(f"feedback: host {host} unreachable ({e}), skipped", file=sys.stderr)  # O(1)
-        return []  # O(1)
+        return None  # O(1)
     if r.returncode != 0:  # O(1)
         print(f"feedback: host {host} unreachable (exit {r.returncode}), skipped", file=sys.stderr)  # O(1)
-        return []  # O(1)
+        return None  # O(1)
     return read_lines(r.stdout)  # O(i*w)
+
+
+def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
+    return remote_read(host) or []  # O(i*w) + spawn
 
 
 def tokens(text: str) -> set:  # O(w)
@@ -391,25 +403,91 @@ def _vals(entries, key) -> str:  # O(i)
     return ", ".join(sorted({str(e.get(key) or "?") for e in entries})) or "?"  # O(i log i)
 
 
-def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
-    seen, entries = set(), []  # O(1)
-    for e in local_entries() + [e for h in hosts(a.host) for e in remote_entries(h)]:  # O(i) iterations
+VERSION_RX = re.compile(r"v?(\d+(?:\.\d+)*)")  # O(1)
+
+
+def version_key(v: str) -> tuple:  # O(len v)
+    """The numeric parts of a version (`v1.7.22-dev` -> (1, 7, 22)); () when it has none (`unknown`)."""
+    m = VERSION_RX.match(str(v).strip())  # O(len v)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()  # O(len v)
+
+
+def _padded(k: tuple) -> tuple:  # O(1)
+    return k + (0,) * (3 - len(k))  # `1.6` equals `1.6.0` | O(1)
+
+
+def all_entries(host_args) -> list:  # O(i*w) + h ssh processes
+    """Entries of this machine and the hosts, each id once."""
+    seen, out = set(), []  # O(1)
+    for e in local_entries() + [e for h in hosts(host_args) for e in remote_entries(h)]:  # O(i) iterations
         if e["id"] not in seen:  # O(1)
             seen.add(e["id"])  # O(1)
-            entries.append(e)  # O(1)
+            out.append(e)  # O(1)
+    return out  # O(1)
+
+
+def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
+    if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):  # O(1)
+        print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
+        return 2  # O(1)
+    es = [e for e in all_entries(a.host)  # O(i)
+          if (not a.project or e.get("project") == a.project) and (not a.session or e.get("session") == a.session)
+          and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
+    es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
+    done = triaged()  # O(x)
+    print(f"feedback list: {len(es)} entries")  # O(1)
+    for e in es:  # O(i) iterations
+        text = scrub(e["text"])  # O(w)
+        text = text if len(text) <= 100 else text[:99] + "…"  # O(w)
+        print(f"{e['id']}  {e.get('kind', '?')}  {str(e.get('date', '?'))[:10]}  {text}" + ("  (triaged)" if e["id"] in done else ""))  # O(w)
+    return 0  # O(1)
+
+
+def _group_json(n: int, g: dict, issues) -> dict:  # O(w*i + t*w)
+    es = g["entries"]  # O(1)
+    texts = list(dict.fromkeys(scrub(e["text"]) for e in es))  # O(i*w)
+    iss = match_issue(set().union(*(tokens(t) for t in texts)), issues or [])  # O(t*w)
+    dates = [str(e.get("date", "?"))[:10] for e in es]  # O(i)
+    vals = lambda k: sorted({str(e.get(k) or "?") for e in es})  # O(i log i)
+    return {"rank": n, "count": len(es), "kinds": vals("kind"), "versions": sorted(vals("version"), key=lambda v: (version_key(v), v)),  # O(i log i)
+            "text": texts[0], "also": texts[1:3], "first": min(dates), "last": max(dates), "harness": vals("harness"),
+            "projects": vals("project"), "hosts": vals("host"),
+            "issue": {"number": iss.get("number"), "title": iss.get("title", "")} if iss else None, "ids": [e["id"] for e in es]}
+
+
+def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
+    since = None  # O(1)
+    if a.since:  # O(1)
+        since = version_key(a.since)  # O(1)
+        if not since:  # O(1)
+            print("error: --since takes a version such as 1.6.8", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+    entries = all_entries(a.host)  # O(i*w) + spawns
     done = set() if a.all else triaged()  # O(x)
     entries = [e for e in entries if e["id"] not in done]  # O(i)
+    if since:  # entries of an unknown version stay: they cannot be placed | O(1)
+        entries = [e for e in entries if not version_key(e.get("version", "")) or _padded(version_key(e["version"])) >= _padded(since)]  # O(i)
     total = len(entries)  # O(1)
     if not entries:  # O(1)
-        print(f"feedback triage: 0 {'' if a.all else 'untriaged '}entries, 0 groups")  # O(1)
+        if a.json:  # O(1)
+            print(json.dumps({"entries": 0, "since": a.since, "issues_read": False, "groups": [], "filed": [], "held": []}, ensure_ascii=False))  # O(1)
+        else:  # O(1)
+            print(f"feedback triage: 0 {'' if a.all else 'untriaged '}entries" + (f" since {a.since}" if a.since else "") + ", 0 groups")  # O(1)
         return 0  # O(1)
     issues = open_issues(a)  # O(t) + spawn
     known = (issues or []) + (closed_issues(a) if issues is not None else [])  # open and recently closed: an id in either is filed | O(t) + spawn
     by_id = filed(entries, known) if known else {}  # O(i*t*w)
     entries = [e for e in entries if e["id"] not in by_id]  # O(i)
     groups, held = split_groups(entries)  # O(i*g*w)
-    print(f"feedback triage: {total} {'' if a.all else 'untriaged '}entries, {len(groups) + len({by_id[k] for k in by_id})} groups"  # O(1)
-          + (f", {len(held)} held back" if held else ""))  # O(1)
+    if a.json:  # O(1)
+        out = {"entries": total, "since": a.since, "issues_read": issues is not None,  # O(i*g*w)
+               "groups": [_group_json(n, g, issues) for n, g in enumerate(groups, 1)],
+               "filed": [{"issue": num, "ids": [k for k in by_id if by_id[k] == num]} for num in sorted(set(by_id.values()))],
+               "held": [e["id"] for e in held]}
+        print(json.dumps(out, ensure_ascii=False))  # O(i*w)
+        return 0  # O(1)
+    print(f"feedback triage: {total} {'' if a.all else 'untriaged '}entries" + (f" since {a.since}" if a.since else "")  # O(1)
+          + f", {len(groups) + len({by_id[k] for k in by_id})} groups" + (f", {len(held)} held back" if held else ""))
     if by_id:  # O(1)
         for num in sorted(set(by_id.values())):  # O(t) iterations
             ids = [k for k in by_id if by_id[k] == num]  # O(i)
@@ -432,8 +510,9 @@ def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
     if held:  # O(1)
         print(f"\n## held back: {len(held)} one-off auto entries (an auto group is listed from {AUTO_MIN} entries on)")  # O(1)
         print("- ids: " + " ".join(e["id"] for e in held))  # O(i)
-    print("\nnext: draft one issue per new group (a comment on a matched one), ask Max to approve the batch, "  # O(1)
-          "file it with gh, then `sl feedback mark <ids>` for every group filed, merged or dropped")
+    print("\nnext: draft one issue per new group (a comment on a matched one), check drafts with `sl feedback check <draft>`, "  # O(1)
+          "ask Max to approve the batch, file each with `sl feedback file TITLE --body-file <draft>` (it refuses private text "
+          "for a public repo), then `sl feedback mark <ids>` for every group filed, merged or dropped")
     return 0  # O(1)
 
 
@@ -464,6 +543,16 @@ def cmd_mark(a) -> int:  # O(x + n + i) + h ssh processes only when an id is unk
     return 0  # O(1)
 
 
+def cmd_check(a) -> int:  # O(privacy check)
+    import feedback_privacy  # lazy: --help and the other commands never load it | O(1)
+    return feedback_privacy.cmd_check(a)  # O(privacy check)
+
+
+def cmd_file(a) -> int:  # O(privacy check) + one gh process
+    import feedback_privacy  # O(1)
+    return feedback_privacy.cmd_file(a)  # O(privacy check) + spawn
+
+
 def main(argv=None) -> int:  # O(1) + the subcommand
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
@@ -472,7 +561,15 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("--file", help="read the text from PATH, or from stdin with -")  # O(1)
     p.add_argument("--kind", choices=KINDS, default="other")  # O(1)
     p.add_argument("--plan")  # O(1)
+    p = sub.add_parser("list", help="list entries of a project, session or date range")  # O(1)
+    p.add_argument("--project", help="only entries of this project")  # O(1)
+    p.add_argument("--session", help="only entries of this session")  # O(1)
+    p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
+    p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     p = sub.add_parser("triage", help="group and rank untriaged entries")  # O(1)
+    p.add_argument("--since", help="only entries of this superlite version on (numeric, such as 1.6.8)")  # O(1)
+    p.add_argument("--json", action="store_true", help="print one JSON object instead of text")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--all", action="store_true", help="include triaged entries")  # O(1)
     p.add_argument("--issues", help="JSON file of open issues (number, title) instead of gh")  # O(1)
@@ -482,10 +579,21 @@ def main(argv=None) -> int:  # O(1) + the subcommand
     p.add_argument("ids", nargs="+")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox may hold the ids (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    p = sub.add_parser("check", help="name private text in draft files")  # O(1)
+    p.add_argument("files", nargs="+")  # O(1)
+    p.add_argument("--repo", help="OWNER/NAME the draft is for")  # O(1)
+    p.add_argument("--allow", action="append", help="word that may stay (repeatable)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    p = sub.add_parser("file", help="check a draft, then file it with gh")  # O(1)
+    p.add_argument("title")  # O(1)
+    p.add_argument("--body-file", required=True, help="the draft issue body")  # O(1)
+    p.add_argument("--repo", help="OWNER/NAME to file in")  # O(1)
+    p.add_argument("--allow", action="append", help="word that may stay (repeatable)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     if isinstance(sys.stdout, io.TextIOWrapper):  # O(1)
         sys.stdout.reconfigure(encoding="utf-8")  # O(1)
-    return {"add": cmd_add, "triage": cmd_triage, "mark": cmd_mark}[a.cmd](a)  # O(1) + the subcommand
+    return {"add": cmd_add, "list": cmd_list, "triage": cmd_triage, "mark": cmd_mark, "check": cmd_check, "file": cmd_file}[a.cmd](a)  # O(1) + the subcommand
 
 
 if __name__ == "__main__":  # O(1)
