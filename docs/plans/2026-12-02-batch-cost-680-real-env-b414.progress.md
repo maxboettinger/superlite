@@ -1,0 +1,5 @@
+- start 388da1e9c0abe377378f8d76933496ad80b3e2ae
+- red: SUPERLITE_REAL=1 pytest tests/scripts/test_batch_cost_680.py: 3 failed, 5 passed in 0.37s
+- tests fast passed=8 failed=0 skipped=0 seconds=0.3
+- commit T1 547181384c fake-only tests skip in the seam check
+- tests full passed=16828 failed=0 skipped=12 seconds=383.4
