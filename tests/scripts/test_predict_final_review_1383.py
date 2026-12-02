@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import pytest
@@ -84,3 +85,20 @@ def test_read_live_takes_the_history_mean(tmp_path, monkeypatch):
     assert predict._read_live(tmp_path, predict.load_coef(str(SHIPPED)))["final_review"] == {"rounds": 1.4, "runs": 5}
     monkeypatch.setattr(predict, "history_final_rounds", lambda root, keep=30, max_rounds=8: [1, 2])
     assert "final_review" not in predict._read_live(tmp_path, predict.load_coef(str(SHIPPED)))
+
+
+def test_final_review_off_ignores_live_history():
+    fr = predict.final_review({"final_review": {"rounds": 0}, "live": {"final_review": {"rounds": 1.5, "runs": 12}}})
+    assert fr == {"rounds": 0.0, "round_min": 2.5, "min": 0.0, "usd": 0.0, "source": "prior"}
+
+
+def test_history_final_rounds_never_opens_runs_beyond_keep(tmp_path, monkeypatch):
+    runs = tmp_path / ".superlite" / "runs"
+    old = metrics_file(runs / "old" / "metrics.jsonl", [ev("launch", "W1")])
+    new = metrics_file(runs / "new" / "metrics.jsonl", [ev("launch", "W1"), ev("launch", "W2")])
+    os.utime(old, (1000, 1000))
+    os.utime(new, (2000, 2000))
+    opened, real = [], predict.final_review_rounds
+    monkeypatch.setattr(predict, "final_review_rounds", lambda p: opened.append(p) or real(p))
+    assert predict.history_final_rounds(tmp_path, keep=1) == [2]
+    assert opened == [new]

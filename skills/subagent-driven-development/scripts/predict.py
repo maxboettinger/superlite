@@ -283,7 +283,7 @@ def final_review(coef: dict) -> dict:  # the expected final-review rounds, minut
     cfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
     rounds, source = float(cfg["rounds"]), "prior"  # O(1)
     hist = (coef.get("live") or {}).get("final_review")  # O(1)
-    if hist:  # O(1)
+    if hist and rounds > 0:  # a configured 0 is the off switch | O(1)
         rounds, source = float(hist["rounds"]), f"history ({hist['runs']} runs)"  # O(1)
     return {"rounds": rounds, "round_min": float(cfg["round_min"]), "min": round(rounds * float(cfg["round_min"]), 3),
             "usd": round(rounds * float(cfg["usd_round"]), 6), "source": source}  # O(1)
@@ -307,19 +307,21 @@ def final_review_rounds(metrics_path: Path) -> int:  # distinct final-reviewer a
 
 def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> list[int]:  # O(checkouts * runs * lines)
     import predict_live  # O(1)
-    runs = []  # (mtime, rounds) | O(1)
+    found = []  # (mtime, path) | O(1)
     for co in predict_live.checkouts(root):  # O(c) iterations
         for m in glob.glob(str(co / ".superlite" / "runs" / "*" / "metrics.jsonl")):  # O(runs) iterations
             try:  # O(1)
-                mt = os.path.getmtime(m)  # O(1)
+                found.append((os.path.getmtime(m), m))  # O(1)
             except OSError:  # O(1)
                 continue  # O(1)
-            n = final_review_rounds(Path(m))  # O(lines)
-            for r in glob.glob(str(Path(m).parent / "remote" / "*" / "metrics.jsonl")):  # O(remotes) iterations
-                n += final_review_rounds(Path(r))  # O(lines)
-            runs.append((mt, n))  # O(1)
-    runs.sort(key=lambda x: x[0], reverse=True)  # O(R log R)
-    return [n for _, n in runs[:max(keep, 0)] if 0 < n <= max_rounds]  # O(keep)
+    found.sort(reverse=True)  # newest first | O(R log R)
+    counts = []  # rounds of the newest `keep` runs only | O(1)
+    for _, m in found[:max(keep, 0)]:  # O(keep) iterations
+        n = final_review_rounds(Path(m))  # O(lines)
+        for r in glob.glob(str(Path(m).parent / "remote" / "*" / "metrics.jsonl")):  # O(remotes) iterations
+            n += final_review_rounds(Path(r))  # O(lines)
+        counts.append(n)  # O(1)
+    return [n for n in counts if 0 < n <= max_rounds]  # O(keep)
 
 
 def ledger_case_seconds(paths: list, keep: int = 50, min_cases: int = 20) -> list:  # O(L)
