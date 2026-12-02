@@ -162,7 +162,8 @@ def _root(given) -> Path:  # O(1) + one git process
 
 
 def main(argv=None) -> int:  # O(b) + git processes
-    ap = argparse.ArgumentParser(prog="corrections", description="Project corrections the user gave superlite.")  # O(1)
+    ap = argparse.ArgumentParser(prog="corrections", description="Project corrections the user gave superlite.",
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--root", default=None, help="project folder (default: the git top level, else here)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     pa = sub.add_parser("add")  # O(1)
@@ -172,6 +173,10 @@ def main(argv=None) -> int:  # O(b) + git processes
     pr.add_argument("n", type=int)  # O(1)
     for sp in (pa, pr, sub.choices["list"]):  # --root also after the verb | O(1)
         sp.add_argument("--root", dest="root_after", default=None)  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
+    for sp in dict.fromkeys(sub.choices.values()):  # --plan after the verb is accepted and ignored (#1346) | O(1)
+        if "--plan" not in sp._option_string_actions:  # O(1)
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     try:  # O(1)
         a = ap.parse_args(argv)  # O(1)
     except SystemExit as e:  # O(1)

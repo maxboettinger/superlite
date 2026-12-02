@@ -184,10 +184,15 @@ def apply(root, start, stop, allowed):  # O(p * b)
 
 
 def main(argv=None):  # O(f + b)
-    ap = argparse.ArgumentParser(prog="remote_apply.py")  # O(1)
+    ap = argparse.ArgumentParser(prog="remote_apply.py",
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     sp = sub.add_parser("snapshot")  # O(1)
     sp.add_argument("--ref", required=True)  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    for sp in dict.fromkeys(sub.choices.values()):  # O(s)
+        if "--plan" not in sp._option_string_actions:  # O(1)
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     try:  # O(1)
         print(snapshot(os.getcwd(), a.ref))  # O(f + b)

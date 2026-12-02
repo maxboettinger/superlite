@@ -105,7 +105,8 @@ def board(rows: list, window: int = 15) -> dict:  # O(r)
 
 
 def main(argv=None) -> int:  # O(r)
-    ap = argparse.ArgumentParser(prog="scoreboard.py")  # O(1)
+    ap = argparse.ArgumentParser(prog="scoreboard.py", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("--root")  # O(1)
     ap.add_argument("--window", type=int, default=15)  # O(1)
     ap.add_argument("--json", action="store_true")  # O(1)

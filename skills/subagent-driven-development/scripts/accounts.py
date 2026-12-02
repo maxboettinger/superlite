@@ -350,7 +350,9 @@ def aliases(listing, entries, env=None):  # O(a*e)
 
 def main(argv=None):  # O(a*l)
     """`sl accounts`: one line per account, `<name> ok 5h=..% weekly=..%` or `<name> skip <reason>`; 3 without usage data."""
-    ap = argparse.ArgumentParser(prog="sl accounts")  # O(1)
+    ap = argparse.ArgumentParser(prog="sl accounts",
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("--tier", metavar="MODEL", default=None)  # O(1) adds that model's scoped weekly cap
     args = ap.parse_args(argv)  # O(a)
     usage = read_usage()  # O(1) plus subprocess time

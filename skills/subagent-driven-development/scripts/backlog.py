@@ -1265,6 +1265,9 @@ def _issue_arg(s: str):
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    import autocommit  # O(1)
+    rest, plan = autocommit.split_plan(argv)  # --plan P anywhere: moved to the end for every route's parser (#336, #1346) | O(len argv)
+    argv = rest + (["--plan", plan] if plan else [])  # a valueless --plan is dropped | O(len argv)
     if argv and argv[0] == "start":
         return _start(argv[1:])
     if argv and argv[0] in ROUTED:
@@ -1279,7 +1282,8 @@ def main(argv=None) -> int:
             return 2  # O(1)
         import backlog_ship  # O(1)
         return backlog_ship.main([argv[1], "notes"] + argv[2:])  # O(1)
-    ap = argparse.ArgumentParser(prog="sl backlog")
+    ap = argparse.ArgumentParser(prog="sl backlog", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("status", help="batches, questions and the next step")  # O(1)
     st.add_argument("--all", action="store_true", help="list every batch, also the shipped batches of earlier plan rounds (#406)")  # O(1)
@@ -1330,6 +1334,8 @@ def main(argv=None) -> int:
     nt = sub.add_parser("note", help="store FILE as the standing note every later lead brief carries (an empty file or /dev/null clears it); starts no batch")  # O(1)
     nt.add_argument("file")  # O(1)
     nt.set_defaults(fn=cmd_note)  # O(1)
+    for sp in (st, pl, de, sk, us, pk, rs, nt):  # O(1)
+        sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)
     try:
         return a.fn(a)
