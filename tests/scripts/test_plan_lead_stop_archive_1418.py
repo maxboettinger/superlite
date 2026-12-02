@@ -15,7 +15,7 @@ import orchestrator  # noqa: E402
 @pytest.fixture
 def lead(world, tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-    main, wt, sd, plan = make_run(tmp_path)
+    main, wt, sd, plan = make_run(tmp_path, brief="# Lead brief: plan p.md\n")
     (sd / "stable.json").write_text(json.dumps({"plan": str(plan)}))
     (sd / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": datetime.now().isoformat(timespec="seconds")}))
 
@@ -52,6 +52,14 @@ def test_stop_keeps_open_run_and_says_so(world, lead, capsys):
 
 def test_stop_ignores_backlog_lead(world, lead, capsys):
     lead.record(plan=None)
+    fleet.stop(world.sd, ["W1"])
+    assert not lead.runs.exists() and (lead.sd / "stable.json").is_file()
+    assert "lead run" not in capsys.readouterr().err
+
+
+def test_stop_ignores_batch_lead_with_plan(world, lead, capsys):
+    (lead.sd / "briefs").mkdir(exist_ok=True)
+    (lead.sd / "briefs" / "lead.md").write_text("# Lead brief: B441 (lead-run-archive)\n")
     fleet.stop(world.sd, ["W1"])
     assert not lead.runs.exists() and (lead.sd / "stable.json").is_file()
     assert "lead run" not in capsys.readouterr().err

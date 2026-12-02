@@ -298,6 +298,8 @@ def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead'
     import orchestrator  # noqa: PLC0415 | O(1)
     import report  # noqa: PLC0415 | O(1)
     lsd = Path(lsd)  # O(1)
+    if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933) | O(1)
+        return None  # O(1)
     start = orchestrator.run_start(lsd)  # O(file)
     try:  # O(1)
         rep = report.stored_paths(plan)[0]  # O(1)
