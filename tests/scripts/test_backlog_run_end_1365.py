@@ -97,3 +97,13 @@ def test_run_never_waits_inside_a_start(bk, capsys, clock):
     bput(bk, b("B2", ["b.py"]))
     rc, out = run(capsys, "run", "--cap", "0", "--timeout", "0", "--poll", "10")
     assert out.splitlines()[-1] == "TIMEOUT" and clock == []
+
+
+def test_start_room_wait_prints_the_cap_line_once_per_cap_number(bk, capsys, clock, monkeypatch):
+    import backlog_cap
+    caps = iter([(0, "cap: 0 (room 0, load 5)"), (0, "cap: 0 (room 0, load 6)")])
+    monkeypatch.setattr(backlog_cap, "start_cap", lambda *a, **k: next(caps, (1, "cap: 1 (room 2)")))
+    bput(bk, b("B1", ["a.py"], "parked", reason="r"))
+    rc = br.main(["start", "B1", "--room-wait", "60", "--retry", "10"])
+    lines = capsys.readouterr().out.splitlines()
+    assert rc == 0 and [x for x in lines if x.startswith("cap: ")] == ["cap: 0 (room 0, load 5)", "cap: 1 (room 2)"]
