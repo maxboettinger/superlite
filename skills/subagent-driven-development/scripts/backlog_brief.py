@@ -50,6 +50,19 @@ def research_reads(sd):  # the outside paths the lead brief's REF_READ or REF_RE
     return []  # O(1)
 
 
+def shared_paths(sd):  # the shared machine-wide paths the lead brief's REF_SHARED line lists (#1364) | O(brief)
+    try:  # O(1)
+        rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8").splitlines()  # O(brief)
+    except (OSError, UnicodeDecodeError):  # O(1)
+        return []  # O(1)
+    head, tail = REF_SHARED.split("{items}")  # O(1)
+    for ln in rows:  # O(rows)
+        if ln.startswith(head) and ln.endswith(tail) and len(ln) >= len(head) + len(tail):  # O(len)
+            items = (t.strip().removesuffix(".") for t in ln[len(head):len(ln) - len(tail)].split("; "))  # O(len)
+            return [t for t in items if t]  # O(t)
+    return []  # O(1)
+
+
 def _raise(e):  # os.walk onerror: an unreadable folder fails the copy instead of being skipped | O(1)
     raise e  # O(1)
 
@@ -281,8 +294,9 @@ QUESTION_CAP = ("Question cap: rank your open questions by what the answer saves
                 "where main and the user can veto them.")  # O(1)
 CODE_RULE = ("Code questions go to a researcher worker, one pointed brief per question (the question, the files or symbols to start "
              "from, the answer you need): `{sl} fleet spawn --role research --brief <abs file> --label R<n> --wait --timeout 540000 "
-             "--plan .superlite` (several at once: spawn each with --brief, then one wave wait); read a file yourself only when you "
-             "are about to rule on it.")  # O(1)
+             "--plan .superlite` (several at once: spawn each with --brief, then one wave wait); a research brief's one writable file is its "
+             "`Output: <abs file>` line (the path as the first word after the label), and `--web` gives the worker WebSearch and "
+             "WebFetch; read a file yourself only when you are about to rule on it.")  # O(1)
 WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave with `{sl} fleet wait --wave --timeout 540000 --plan "
              ".superlite` in the foreground (it returns when every busy worker reported, or at the first failure; add `--tests "
              "<summary path>` for a `run_tests --background` run, so one wait covers both; on TIMEOUT run it again), never as a "
