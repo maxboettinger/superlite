@@ -1126,6 +1126,7 @@ def for_review(sd, plan, project, tasks, package=None, over=False, machine_wait=
         stop(sd, [w["id"]])  # close the reviewer just spawned, so a rerun does not leave two | O(w)
         print(f"BLOCKED: {w['id']} {label} not sent ({getattr(e, 'message', '') or getattr(e, 'code', '') or e})")  # O(1)
         return 3  # O(1)
+    _report_line(sd, w["id"], label)  # O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         data["workers"][w["id"]]["review"] = tasks  # O(1)
@@ -1182,6 +1183,7 @@ def stop(sd, ids=None, all_=False, keep_workspace=False, every=False):  # O(w) p
         if live[wid].get("machine"):  # a remote worker: exit, close and tree drop run on its machine | O(1)
             import fleet_remote_worker as frw  # noqa: E402 | O(1) lazy
             frw.stop(sd, wid)  # O(1) plus remote calls
+            _record_dropped(sd, wid, live[wid])  # O(w)
             if pdata is not None:  # O(1)
                 pool.remove(pdata, wid)  # O(w)
             _close_machine_workspace(sd, live[wid]["machine"])  # O(w)
@@ -1200,6 +1202,7 @@ def stop(sd, ids=None, all_=False, keep_workspace=False, every=False):  # O(w) p
         except hc.HerdrError:  # O(1)
             pass  # O(1)
         fs.set_state(sd, wid, "stopped")  # O(w)
+        _record_dropped(sd, wid, live[wid])  # O(w)
         _tel_worker_stop(sd, live[wid], "STOPPED")  # O(1)
         if sd.name == ".superlite":  # the worker's tree is no longer needed (#614) | O(tree size)
             try:  # O(1)
@@ -1221,6 +1224,29 @@ def stop(sd, ids=None, all_=False, keep_workspace=False, every=False):  # O(w) p
             except hc.HerdrError:  # O(1)
                 pass  # O(1)
     return targets  # O(1)
+
+
+def _record_dropped(sd, wid, before):  # the task a stop left uncollected, kept on the record; a stop with no task clears an older one (#1366) | O(w)
+    with fs.locked(sd):  # O(1) plus wait
+        data = fs.load(sd)  # O(w)
+        w = data["workers"].get(wid)  # O(1)
+        if w is None:  # O(1)
+            return  # O(1)
+        collected = before.get("sent") and w.get("collected") == before.get("sent")  # a wait took the report while the agent exited | O(1)
+        if before.get("task") and not collected:  # O(1)
+            w.update({"dropped": before["task"], "dropped_sent": before.get("sent")})  # O(1)
+        else:  # O(1)
+            w.pop("dropped", None)  # O(1)
+            w.pop("dropped_sent", None)  # O(1)
+        fs.save(sd, data)  # O(w)
+
+
+def _dropped_where(sd, wid, w) -> str:  # where a dropped report can still be read: the last stop record's transcript, else the session | O(m + w)
+    import fleet_io as fio  # noqa: E402 | O(1) lazy
+    rec = fio.latest_stop(sd, wid, 0)  # O(m + w)
+    if rec and rec.get("transcript"):  # O(1)
+        return f"transcript: {rec['transcript']}"  # O(1)
+    return f"session {w['session']}" if w.get("session") else "no transcript recorded"  # O(1)
 
 
 def _tel_fleet(sd, on, accounts):  # the `fleet` event of on and off; never raises | O(1)
@@ -1422,8 +1448,12 @@ def respawn_hint(sd, wid, plan=None):  # the `sl fleet spawn` line that starts a
     return " ".join(parts)  # O(1)
 
 
+def _is_dropped(w):  # stopped before its report was collected; a later send makes the record stale (#1366) | O(1)
+    return bool(w.get("state") == "stopped" and w.get("dropped") and w.get("dropped_sent") == w.get("sent"))  # O(1)
+
+
 def _ended_stop(sd, wid, w):  # the stop record of a busy worker's turn that ended since its send, else None | O(m + w)
-    if w.get("state") != "busy" or w.get("role") == "layer":  # O(1)
+    if (w.get("state") != "busy" and not _is_dropped(w)) or w.get("role") == "layer":  # a turn that ended before the stop stays readable (#1366) | O(1)
         return None  # O(1)
     import fleet_io as fio  # noqa: E402 | O(1) lazy
     rec = fio.latest_stop(sd, wid, int(w.get("sent") or 0))  # O(m + w)
@@ -1453,10 +1483,15 @@ def _report(sd, ids):  # print each worker's last report or a report by label; r
                 import fleet_io as fio  # noqa: E402 | O(1) lazy
                 tr = rec.get("transcript")  # O(1)
                 t = (fio.report_text(tr) if tr else "") or ("" if tr else rec.get("last", ""))  # O(T)
-                print(f"{x} {w.get('task') or x}: turn ended, not collected yet; read-only, collect with sl fleet wait {x}", file=sys.stderr)  # O(1)
+                how = "before the stop; read-only" if w.get("state") == "stopped" else f"yet; read-only, collect with sl fleet wait {x}"  # a wait cannot collect a stopped worker | O(1)
+                print(f"{x} {w.get('task') or w.get('dropped') or x}: turn ended, not collected {how}", file=sys.stderr)  # O(1)
                 if len(ids) > 1:  # O(1)
                     print(f"== {x} {tr or 'stop record'}")  # O(1)
                 print(t, end="" if t.endswith("\n") else "\n")  # O(len)
+                continue  # O(1)
+            if _is_dropped(w):  # last_task is an older label's report | O(1)
+                print(f"error: {x} {w['dropped']} was stopped before its report was collected; {_dropped_where(sd, x, w)}", file=sys.stderr)  # O(m + w)
+                bad = True  # O(1)
                 continue  # O(1)
             if w.get("state") == "busy":  # O(1)
                 print(f"error: {x} is busy on {w.get('task')}; run sl fleet wait {x} first", file=sys.stderr)  # O(1)
@@ -1473,6 +1508,12 @@ def _report(sd, ids):  # print each worker's last report or a report by label; r
             label = w["last_task"]  # O(1)
             import fleet_io as fio  # noqa: E402 | O(1) lazy
             rd = fio.report_dir(sd, w)  # O(1)
+        else:  # a label: the report sits in the run of the worker that held it (#1366) | O(w)
+            held = [v for v in ws.values() if x in (str(v.get("task") or "").split(",")[0], str(v.get("last_task") or "").split(",")[0])]  # O(w)
+            name = x.split(",")[0]  # O(1)
+            if held and not any((rd / f"{name}{ext}").is_file() for ext in (".md", ".json")):  # this run's own report wins; labels repeat across runs | O(1)
+                import fleet_io as fio  # noqa: E402 | O(1) lazy
+                rd = fio.report_dir(sd, max(held, key=lambda v: (fio.of_run(sd, v), int(v.get("sent") or 0))))  # O(w)
         key = label.split(",")[0]  # O(1)
         f = next((q for q in (rd / f"{key}.md", rd / f"{key}.json") if q.is_file()), None)  # O(1)
         if f is None:  # O(1)
@@ -1554,6 +1595,12 @@ def _bounds(a):  # the --max-workers and --min-swap-free-mb values as a dict, or
     if a.max_workers is None and a.min_swap_free_mb is None:  # O(1)
         return None  # O(1)
     return {"max_workers": a.max_workers, "min_swap_free_mb": a.min_swap_free_mb}  # O(1)
+
+
+def _report_line(sd, wid, label):  # where the report of the brief just sent lands (#1366) | O(w)
+    import fleet_io as fio  # noqa: E402 | O(1) lazy
+    record = fs.workers(sd).get(wid) or {}  # O(w)
+    print(f"{wid} {label} report: {fio.report_dir(sd, record) / (label.split(',')[0] + '.json')}")  # O(1)
 
 
 def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `spawn`: its exit code | O(R * (spawn + send))
@@ -1672,6 +1719,7 @@ def _spawn_cmd(a, sd, note, output, tmo, restore):  # the gate-to-send work of `
                 _unavailable(sd, a.machine, f"{w['id']} not sent: {why}")  # O(k)
                 placed = False  # O(1)
                 w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=True, **bkw, **web)  # O(w)
+        _report_line(sd, w["id"], label)  # O(w)
         if a.wait:  # O(1)
             restore()  # the signal handlers end with the start phase | O(1)
             fio.wait(sd, [w["id"]], tmo)  # O(wait)
@@ -1998,6 +2046,9 @@ def main(argv=None):  # O(w) plus command cost
     elif a.cmd == "stop":  # O(w)
         for wid in stop(sd, a.ids, a.all):  # O(w)
             print(f"stopped {wid}")  # O(1)
+            w = fs.workers(sd).get(wid) or {}  # O(w)
+            if w.get("dropped"):  # O(1)
+                print(f"{wid} {w['dropped']}: stopped before its report was collected; {_dropped_where(sd, wid, w)}", file=sys.stderr)  # O(m + w)
     return 0  # O(1)
 
 
