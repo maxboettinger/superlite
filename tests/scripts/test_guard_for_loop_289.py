@@ -190,10 +190,11 @@ def test_incident_word_survives_cut(P, tmp_path, monkeypatch, capsys):
     assert code == 2 and t.startswith("unresolved $Q/x in: echo aaa") and "$Q/x" in t[:200]
 
 
-def test_protected_unknown_names_no_target(P, tmp_path, monkeypatch, capsys):
+def test_protected_unknown_names_its_word(P, tmp_path, monkeypatch, capsys):
     code, err, rows = _main(P, tmp_path, monkeypatch, capsys, 'rm "$X"; cat .superlite/orchestrator.json')
     assert code == 2 and "never written directly" in err
-    assert "Unresolved word" not in err and "Blocked command" not in err
+    assert "Unresolved word: $X" in err
+    assert err.splitlines()[-1] == 'Blocked command: rm "$X"; cat .superlite/orchestrator.json'
     assert rows[-1]["target"].startswith("unresolved $X in: ")
 
 
