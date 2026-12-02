@@ -144,17 +144,32 @@ def collect(plan_path, sl_dir) -> dict:  # O(M + B + n*(n + e))
     per: list[dict[str, Any]] = []  # O(n)
     for r in rows:  # O(n)
         p = (ptasks.get(r["task"]) or {}).get("pred_min")  # O(1)
+        pc = (ptasks.get(r["task"]) or {}).get("cost_usd")  # O(1)
+        usd = r["cost_usd"] + (r["rework_cost"] or 0)  # O(1)
         per.append({"task": r["task"], "model": r["model"], "pred_min": p, "actual_min": round(mins(r), 3),
-                    "delta": delta(p, mins(r)), "cost_usd": round(r["cost_usd"] + (r["rework_cost"] or 0), 6),
+                    "delta": delta(p, mins(r)), "cost_usd": round(usd, 6), "pred_cost": pc, "cost_delta": delta(pc, usd),
                     "first_time_pass": r["first_time_pass"]})  # O(1)
     per.sort(key=lambda x: (x["delta"]["abs"] is None, -abs(x["delta"]["abs"] or 0.0), x["task"]))  # biggest misses first | O(n log n)
+    covered = [r for r in rows if (ptasks.get(r["task"]) or {}).get("pred_min") is not None]  # only forecast tasks compare (#1383) | O(n)
+    k, n = len(covered), len(rows)  # O(1)
+    full = k == n  # O(1)
+    if 0 < k < n:  # O(1)
+        note += f"; partial forecast: {k} of {n} tasks (only those compared; wall-clock and agents not compared)"  # O(1)
+    sel = covered or rows  # O(1)
+    costs = [ptasks[r["task"]].get("cost_usd") for r in covered]  # O(n)
+    pmin = round(sum(ptasks[r["task"]]["pred_min"] for r in covered), 3) if covered else None  # O(n)
+    if covered and None not in costs:  # O(n)
+        pcost = round(sum(costs), 6)  # O(n)
+    else:  # O(1)
+        pcost = (proj or {}).get("cost_usd") if full else None  # O(1)
     return {
         "projection_note": note,
+        "coverage": {"covered": k, "tasks": n},
         "headline": {
-            "wall_min": {"projected": (proj or {}).get("wall_min"), "actual": wall},
-            "cost_usd_agents": {"projected": (proj or {}).get("cost_usd"), "actual": round(agents_usd + rework_usd, 6)},
-            "task_min": {"projected": (proj or {}).get("sum_task_min"), "actual": round(sum(mins(r) for r in rows), 3)},
-            "agents": {"projected": (proj or {}).get("agents"), "actual": len(agents)},
+            "wall_min": {"projected": (proj or {}).get("wall_min") if full else None, "actual": wall},
+            "cost_usd_agents": {"projected": pcost, "actual": round(sum(r["cost_usd"] + (r["rework_cost"] or 0) for r in sel), 6)},  # O(n)
+            "task_min": {"projected": pmin, "actual": round(sum(mins(r) for r in sel), 3)},  # O(n)
+            "agents": {"projected": (proj or {}).get("agents") if full else None, "actual": len(agents)},
         },
         "cost_split": {"agents_usd": round(agents_usd, 6), "rework_usd": round(rework_usd, 6), "coordinator_usd": coord_usd,
                        "coordinator_session_usd": co["session"]["cost_usd"] if co else None,
@@ -181,8 +196,26 @@ def _delta(d, unit="", fmt="+.1f") -> str:  # O(1)
     return f"{format(d['abs'], fmt)}{unit} ({format(d['pct'], '+.0f') + '%' if d['pct'] is not None else 'n/a'})"  # O(1)
 
 
+def _partial(c) -> tuple[int, int] | None:  # (k, n) when the forecast covers only some tasks; old saved reports lack coverage | O(1)
+    cov = c.get("coverage") or {}  # O(1)
+    k, n = cov.get("covered", 0), cov.get("tasks", 0)  # O(1)
+    return (k, n) if 0 < k < n else None  # O(1)
+
+
+def _cost_miss(c) -> dict | None:  # the task with the largest cost difference | O(n)
+    rows = [t for t in c["tasks"] if (t.get("cost_delta") or {}).get("abs") is not None]  # O(n)
+    return max(rows, key=lambda t: abs(t["cost_delta"]["abs"])) if rows else None  # O(n)
+
+
+def _usd_diff(v) -> str:  # O(1)
+    return f"{'-' if v < 0 else '+'}${abs(v):.2f}"  # O(1)
+
+
 def takeaway(c) -> str:  # O(n)
     h, parts = c["headline"], []  # O(1)
+    part = _partial(c)  # O(1)
+    if part:  # O(1)
+        parts.append(f"partial forecast {part[0]} of {part[1]}")  # O(1)
     w = delta(h["wall_min"]["projected"], h["wall_min"]["actual"])["pct"]  # O(1)
     k = delta(h["cost_usd_agents"]["projected"], h["cost_usd_agents"]["actual"])["pct"]  # O(1)
     if w is not None:  # O(1)
@@ -192,6 +225,9 @@ def takeaway(c) -> str:  # O(n)
     miss = next((t for t in c["tasks"] if t["delta"]["abs"] is not None), None)  # O(n)
     if miss:  # O(1)
         parts.append(f"biggest miss {miss['task']}")  # O(1)
+    cm = _cost_miss(c)  # O(n)
+    if cm:  # O(1)
+        parts.append(f"biggest cost miss {cm['task']} ({_usd_diff(cm['cost_delta']['abs'])})")  # O(1)
     return "; ".join(parts) if parts else "no projection to compare against"  # O(1)
 
 
@@ -258,6 +294,14 @@ def summary(c, path) -> str:  # O(n)
     miss = next((r for r in c["tasks"] if r["delta"]["abs"] is not None), None)  # O(n)
     if miss:  # O(1)
         out.append(f"  biggest miss {miss['task']}: predicted {_num(miss['pred_min'], '.1f')} actual {miss['actual_min']:.1f} min {_delta(miss['delta'])}")  # O(1)
+    cm = _cost_miss(c)  # O(n)
+    if cm:  # O(1)
+        pct = cm["cost_delta"]["pct"]  # O(1)
+        out.append(f"  biggest cost miss {cm['task']}: predicted ${cm['pred_cost']:.2f} actual ${cm['cost_usd']:.2f} "
+                   f"({_usd_diff(cm['cost_delta']['abs'])}, {'n/a' if pct is None else format(pct, '+.0f') + '%'})")  # O(1)
+    part = _partial(c)  # O(1)
+    if part:  # O(1)
+        out.append(f"  partial forecast: {part[0]} of {part[1]} tasks; wall-clock and agents not compared")  # O(1)
     out += ["  takeaway: " + takeaway(c), f"Full report: {path}"]  # O(1)
     return "\n".join(out) + "\n"  # O(1)
 

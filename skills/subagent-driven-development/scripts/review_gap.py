@@ -1,6 +1,7 @@
 """The commit the last final reviewer saw, and the commits made after it (#1384)."""
 import json  # O(1)
 import os  # O(1)
+import re  # O(1)
 import subprocess  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
@@ -25,6 +26,16 @@ def record(sd: Path, root: Path, label: str = "") -> str | None:  # spawn + O(1)
     data = {"head": head, "root": str(root), "label": label, "t": int(time.time())}  # O(1)
     (Path(sd) / RECORD).write_text(json.dumps(data) + "\n", encoding="utf-8")  # O(1)
     return head  # O(1)
+
+
+def round_of(sd: Path) -> int | None:  # O(file)
+    """The final-review round from the recorded FR<n> label (#1383); None without a record or such a label."""
+    try:  # O(1)
+        label = json.loads((Path(sd) / RECORD).read_text(encoding="utf-8"))["label"]  # O(file)
+        m = re.search(r"FR(\d+)", label)  # O(len)
+    except (OSError, ValueError, KeyError, TypeError):  # O(1)
+        return None  # O(1)
+    return int(m.group(1)) if m else None  # O(1)
 
 
 def gap(sd: Path) -> dict | None:  # spawns + O(history)

@@ -30,6 +30,7 @@ GH_LEAD = ('# Lead brief: B1 (t)\nYou are the lead of batch B1 in o/r. Read /x/b
            "write .superlite/question.json naming the case and its failing graders (options: main stamps it by ruling, "
            "or the batch waits for the case's fix), then end your turn with Status: NEEDS_DECISION.\n"
            + bb.ACCEPT_DEPLOY + "\n"
+           + bb.FIX_ROUND.format(sl='/x/sl') + '\n'
            + bb.FINISH_ORDER.format(sl='/x/sl') + '\n'
            'Ship: allowed (approved by Max in AskUserQuestion at t). Ship only with `/x/sl backlog ship B1 lock`, then bump, then merge (backlog.md). Run each ship step as one bare command that starts with `/x/sl backlog ship` or `maxapp ship`: no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain; the allow rules match nothing else. After `lock`, rerun the full suite only when it prints `LAYERS:` or `TREE: changed ... run the full suite`; `TREE: unchanged` or a not-code-only change ships the tested tree. ' + bb.NOTES_RULE + 'one `Closes #N` line per issue ("Fixes #1, #2" closes only #1); merge adds a missing one and prints `OPEN #N` for an issue still open after the merge.\n'
            + bb.CI_RULE.format(sl="/x/sl", bid="B1") + "\n"

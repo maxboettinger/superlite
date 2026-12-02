@@ -217,10 +217,10 @@ def test_schedule_critical_path(tmp_path):
     assert rep["critical_path_min"] == pytest.approx(5.0)
     assert rep["peak_width"] == 2
     assert rep["build_min"] == pytest.approx(5.0)
-    assert rep["total_min"] == pytest.approx(8.5)
-    text = pt("schedule", "--plan", p, "--target-min", 11).out
+    assert rep["total_min"] == pytest.approx(11.625)  # 5 build + 3.5 tail + 3.125 final review
+    text = pt("schedule", "--plan", p, "--target-min", 12).out
     assert text.splitlines()[0] == ("critical path: T1 → T7 (5.0 min) · peak width 2 · predicted build 5.0 min "
-                                    "· predicted total ≈ 8.5 min (target ✓)")
+                                    "· predicted total ≈ 11.6 min (target ✓)")
 
 
 def test_schedule_respects_cap_and_longest_first(tmp_path):
@@ -246,7 +246,7 @@ def test_schedule_waits_for_dependencies(tmp_path):
 def test_schedule_insert_replaces_previous(tmp_path):
     p = make_plan(tmp_path, [{"id": "T1", "time": 3}, {"id": "T2", "time": 2}], [("T1", "T2")])
     for _ in range(2):
-        cp = pt("schedule", "--plan", p, "--insert", "--target-min", 11)
+        cp = pt("schedule", "--plan", p, "--insert", "--target-min", 12)
         assert cp.returncode == 0, cp.both
     text = p.read_text(encoding="utf-8")
     assert text.count("%% schedule") == 1
@@ -264,8 +264,8 @@ def test_schedule_insert_replaces_previous(tmp_path):
 def test_schedule_target_from_header_and_flag_override(tmp_path):
     p = make_plan(tmp_path, [{"id": "T1", "time": 3}], header="**Target:** 4 min")
     assert sched(p)["target_min"] == 4.0
-    assert sched(p)["target_met"] is False  # 3.0 + 3.5 tail
-    assert sched(p, "--target-min", 7)["target_met"] is True
+    assert sched(p)["target_met"] is False  # 3.0 + 3.5 tail + 3.125 final review
+    assert sched(p, "--target-min", 10)["target_met"] is True
 
 
 def test_schedule_uses_predictor_without_stated_time(tmp_path):
@@ -278,7 +278,7 @@ def test_schedule_uses_predictor_without_stated_time(tmp_path):
 # ----------------------------------------------------------------- lint
 
 def test_lint_clean_fixture():
-    cp = pt("lint", "--plan", FIXTURES / "minisheet.md")
+    cp = pt("lint", "--plan", FIXTURES / "minisheet.md", "--target-min", 15)
     assert cp.returncode == 0, cp.both
     assert "MISSED TARGET" not in cp.out
     assert "lint: ok" in cp.out
@@ -294,7 +294,7 @@ def test_lint_warns_when_predicted_misses_target(tmp_path):
     p = chain_plan(tmp_path)
     cp = pt("lint", "--plan", p, "--target-min", 11)
     assert cp.returncode == 0, cp.both
-    assert ("MISSED TARGET: predicted 14.0 min vs target 11.0 min — critical path "
+    assert ("MISSED TARGET: predicted 17.1 min vs target 11.0 min — critical path "
             "T1 → T5 → T6 → T9 (build ") in cp.out
     assert "min; the gantt draws the build only)" in cp.out
     assert "lint: ok" in cp.out
@@ -442,7 +442,7 @@ def test_predict_totals(tmp_path):
     t = out["totals"]
     assert t["tasks"] == 4
     assert t["sum_task_min"] == pytest.approx(sum(v["est_time_min"] for v in out["tasks"].values()), abs=0.01)
-    assert t["cost_usd"]["total"] == pytest.approx(sum(v["cost"]["total"] for v in out["tasks"].values()), abs=1e-4)
+    assert t["cost_usd"]["total"] == pytest.approx(sum(v["cost"]["total"] for v in out["tasks"].values()) + t["cost_usd"]["final_review"], abs=1e-4)
 
 
 def test_predict_uses_price_file(tmp_path):
@@ -537,7 +537,7 @@ def test_schedule_target_accepts_both_header_forms(tmp_path):
     assert sched(p2)["target_min"] == 4.0
     assert sched(p3)["target_met"] is True
     cp = pt("lint", "--plan", p1)
-    assert cp.returncode == 0 and "MISSED TARGET: predicted 6.5 min vs target 4.0 min" in cp.out
+    assert cp.returncode == 0 and "MISSED TARGET: predicted 9.6 min vs target 4.0 min" in cp.out
 
 
 SKILL_FIELDS = {"components": 1, "loc": 120, "tests": "slow", "model": "sonnet"}

@@ -44,4 +44,4 @@ def test_effective_times_passes_plan_and_fills_extra(tmp_path):
 def test_forecast_cost_includes_review(tmp_path):
     cp = pt("lint", "--stable", "--plan", flagged(tmp_path), cwd=tmp_path)
     line = next(ln for ln in cp.out.splitlines() if "predicted:" in ln)
-    assert "$0.43" in line, cp.both
+    assert "$1.06" in line, cp.both

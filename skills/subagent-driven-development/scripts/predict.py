@@ -22,6 +22,8 @@ files; counted statically per language) times the ledgers' seconds per case set 
 exceed the project's fast-run figure (`suite`). With `plan=`, a task of a package whose Review Focus line names `security`
 or `auth` adds `review.rounds` review/fix rounds (`review`, priced on `review.model`). Both fold into est_time_min, only the review term adds
 cost (cost.total); the suite term adds time only. `extra_min` names their minutes so lint SIZE can leave them out.
+Final review (#1383): every plan's forecast adds the expected final-review rounds (`final_review`: the history mean of archived runs' metrics.jsonl, else a prior) to its time and cost as `totals.parts`.
+Cost calibration (#1383): with COST_MIN_ROWS history rows of a model, its task cost is scaled by the median actual / predicted and gains the measured `rework` share (`cost_calibration`).
 Slow tests (#1121): a `Tests: slow` task's minutes beyond its fast twin (the same features with `Tests: fast`, no suite term) are `slow_min`; they join `extra_min`, since splitting does not shrink them.
 """
 
@@ -52,6 +54,9 @@ if str(SCRIPT_DIR) not in sys.path:  # O(1)
     sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
 
 import plan_tools  # noqa: E402  (plan_tools imports this module lazily, so no cycle) | O(1)
+
+
+FINAL_REVIEW_DEFAULTS = {"rounds": 1.25, "round_min": 2.5, "usd_round": 0.5, "history_runs": 30, "history_min_runs": 5, "max_rounds": 8}  # O(1)
 
 
 class PredictError(Exception):  # O(1)
@@ -104,6 +109,9 @@ HISTORY_MIN_ROWS = 30  # rows with loc and duration needed before history replac
 SLOW_MIN_ROWS = 8  # slow-test rows needed before a refit moves slow_tests_min off its prior | O(1)
 LANG_MIN_ROWS = 20  # history rows of one language needed before its time scale applies | O(1)
 LANG_CLAMP = (0.5, 3.0)  # bounds of a language's time scale | O(1)
+COST_MIN_ROWS = 20  # history rows of one model with a cost needed before its cost calibration applies | O(1)
+COST_CLAMP = (0.5, 6.0)  # bounds of a model's cost scale | O(1)
+REWORK_CLAMP = (0.0, 2.0)  # bounds of a model's rework share | O(1)
 _HIST_CACHE: dict = {}  # O(1)
 LIVE_ENV = "SUPERLITE_FORECAST_LIVE"  # "0" turns the live inputs off | O(1)
 LIVE_TTL = 10.0  # seconds a read of the live inputs is reused | O(1)
@@ -148,6 +156,35 @@ def language_scales(obs: list, models: dict, coef: dict) -> dict:  # O(R*M)
     return {k: (len(v), round(min(hi, max(lo, statistics.median(v))), 3)) for k, v in sorted(ratios.items()) if len(v) >= LANG_MIN_ROWS}  # O(R log R)
 
 
+def feats_peak(loc: float, coef: dict) -> int:  # context_from without docs and reads | O(1)
+    c = coef["context"]  # O(1)
+    return int(round(c["prefix"] + (c["base"] + c["per_loc"] * loc) * c["margin"]))  # O(1)
+
+
+def cost_scales(rows: list, models: dict, coef: dict) -> dict:  # O(R*M + R log R)
+    """{model: {"rows", "scale", "rework"}} for models with at least COST_MIN_ROWS rows: the median actual / predicted
+    cost and the rework share of the cost, both clamped. The prediction is recomputed from each row's features."""
+    seen: dict[str, list] = {}  # model -> (ratio, cost, rework) | O(1)
+    for r in rows:  # O(R)
+        loc, usd = r.get("loc"), r.get("cost_usd")  # O(1)
+        if not (isinstance(loc, (int, float)) and isinstance(usd, (int, float)) and usd > 0 and r.get("model")):  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            model = resolve_model(r["model"], models, coef)  # O(M)
+        except PredictError:  # O(1)
+            continue  # O(1)
+        comp = r.get("components")  # O(1)
+        feats = {"components": comp if isinstance(comp, (int, float)) and comp > 0 else 1, "loc": loc, "tests": r.get("tests") or "fast"}  # O(1)
+        pred = cost_from(feats, feats_peak(loc, coef), model, models, coef)["usd"]["total"]  # O(1)
+        if pred > 0:  # O(1)
+            rw = r.get("rework_cost")  # O(1)
+            seen.setdefault(model, []).append((usd / pred, usd, rw if isinstance(rw, (int, float)) and rw > 0 else 0))  # O(1)
+    clamp = lambda v, b: round(min(b[1], max(b[0], v)), 3)  # noqa: E731 | O(1)
+    return {m: {"rows": len(v), "scale": clamp(statistics.median(x[0] for x in v), COST_CLAMP),  # O(R log R)
+                "rework": clamp(sum(x[2] for x in v) / sum(x[1] for x in v), REWORK_CLAMP)}  # O(R)
+            for m, v in sorted(seen.items()) if len(v) >= COST_MIN_ROWS}  # O(M log M)
+
+
 def project_language() -> str:  # O(d + entries)
     """The language of the project the tools run in: the folder holding `.superlite/` above the cwd, else the cwd."""
     import history  # O(1)
@@ -184,15 +221,18 @@ def _history_coef(coef: dict) -> dict:  # O(R) with enough history
         if key is None:  # O(1)
             return coef  # O(1)
         if key not in _HIST_CACHE:  # O(R)
-            obs = history_observations(history.read_rows(hp))  # O(R)
+            rows = history.read_rows(hp)  # O(R)
+            obs = history_observations(rows)  # O(R)
             fitted = None  # O(1)
             models = load_models()  # O(S)
             if len(obs) >= int(os.environ.get("SUPERLITE_HISTORY_MIN", HISTORY_MIN_ROWS)):  # O(1)
                 fitted, _ = refit(obs, models, coef)  # O(R*M)
                 fitted["fit"]["source"] = "history"  # O(1)
-            _HIST_CACHE[key] = (fitted, language_scales(obs, models, fitted or coef))  # O(R*M)
-        fitted, scales = _HIST_CACHE[key]  # O(1)
+            _HIST_CACHE[key] = (fitted, language_scales(obs, models, fitted or coef), cost_scales(rows, models, fitted or coef))  # O(R*M)
+        fitted, scales, calibration = _HIST_CACHE[key]  # O(1)
         out = json.loads(json.dumps(fitted or coef))  # a copy: the cached fit stays unscaled | O(size of coef)
+        if calibration:  # O(1)
+            out["cost_calibration"] = json.loads(json.dumps(calibration))  # a copy of the cached value | O(M)
         lang = project_language()  # O(d + entries)
         if lang in scales:  # O(1)
             rows, scale = scales[lang]  # O(1)
@@ -228,7 +268,60 @@ def _read_live(root: Path, coef: dict) -> dict:  # O(reads)
             tests["case_s"], tests["case_source"] = round(statistics.median(secs), 4), "history"  # O(k log k)
     except Exception:  # noqa: BLE001 | O(1)
         pass  # O(1)
-    return {"tests": tests, "contention": predict_live.contention(root, coef.get("contention") or {}, tests.get("slots")), "root": str(root)}  # O(sessions)
+    out = {"tests": tests, "contention": predict_live.contention(root, coef.get("contention") or {}, tests.get("slots")), "root": str(root)}  # O(sessions)
+    try:  # the mean final-review rounds of archived runs; any failure leaves it out | O(runs)
+        fcfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
+        rounds = history_final_rounds(root, int(fcfg["history_runs"]), int(fcfg["max_rounds"]))  # O(runs)
+        if len(rounds) >= max(int(fcfg["history_min_runs"]), 1):  # O(1)
+            out["final_review"] = {"rounds": round(statistics.mean(rounds), 3), "runs": len(rounds)}  # O(k)
+    except Exception:  # noqa: BLE001 | O(1)
+        pass  # O(1)
+    return out  # O(1)
+
+
+def final_review(coef: dict) -> dict:  # the expected final-review rounds, minutes and dollars of one plan | O(1)
+    cfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
+    rounds, source = float(cfg["rounds"]), "prior"  # O(1)
+    hist = (coef.get("live") or {}).get("final_review")  # O(1)
+    if hist and rounds > 0:  # a configured 0 is the off switch | O(1)
+        rounds, source = float(hist["rounds"]), f"history ({hist['runs']} runs)"  # O(1)
+    return {"rounds": rounds, "round_min": float(cfg["round_min"]), "min": round(rounds * float(cfg["round_min"]), 3),
+            "usd": round(rounds * float(cfg["usd_round"]), 6), "source": source}  # O(1)
+
+
+def final_review_rounds(metrics_path: Path) -> int:  # distinct final-reviewer agents launched or stopped | O(lines)
+    agents = set()  # O(1)
+    try:  # O(lines)
+        with open(metrics_path, encoding="utf-8", errors="replace") as f:  # O(1)
+            for line in f:  # O(lines) iterations
+                try:  # O(1)
+                    e = json.loads(line)  # O(line)
+                except ValueError:  # O(1)
+                    continue  # O(1)
+                if isinstance(e, dict) and e.get("ev") in ("launch", "stop") and str(e.get("type") or "").endswith("final-reviewer"):  # O(1)
+                    agents.add(str(e.get("agent_id")))  # O(1)
+    except OSError:  # O(1)
+        return 0  # O(1)
+    return len(agents)  # O(1)
+
+
+def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> list[int]:  # O(checkouts * runs * lines)
+    import predict_live  # O(1)
+    found = []  # (mtime, path) | O(1)
+    for co in predict_live.checkouts(root):  # O(c) iterations
+        for m in glob.glob(str(co / ".superlite" / "runs" / "*" / "metrics.jsonl")):  # O(runs) iterations
+            try:  # O(1)
+                found.append((os.path.getmtime(m), m))  # O(1)
+            except OSError:  # O(1)
+                continue  # O(1)
+    found.sort(reverse=True)  # newest first | O(R log R)
+    counts = []  # rounds of the newest `keep` runs only | O(1)
+    for _, m in found[:max(keep, 0)]:  # O(keep) iterations
+        n = final_review_rounds(Path(m))  # O(lines)
+        for r in glob.glob(str(Path(m).parent / "remote" / "*" / "metrics.jsonl")):  # O(remotes) iterations
+            n += final_review_rounds(Path(r))  # O(lines)
+        counts.append(n)  # O(1)
+    return [n for n in counts if 0 < n <= max_rounds]  # O(keep)
 
 
 def ledger_case_seconds(paths: list, keep: int = 50, min_cases: int = 20) -> list:  # O(L)
@@ -366,6 +459,8 @@ def apply_live(coef: dict, live: dict) -> dict:  # O(size of coef)
     band, sched = out.setdefault("size_band", {"low_min": 1.5, "high_min": 6.0}), out.setdefault("schedule", {"tail_min": 3.5})  # O(1)
     base = {"tail_min": sched.get("tail_min", 3.5), "high_min": band.get("high_min", 6.0)}  # O(1)
     out["live"] = {"tests": live.get("tests") or {}, "contention": live.get("contention") or {}, "base": base}  # O(1)
+    if live.get("final_review"):  # O(1)
+        out["live"]["final_review"] = live["final_review"]  # O(1)
     if live.get("root"):  # O(1)
         out["live"]["root"] = live["root"]  # O(1)
     task_min = round(test_extra_min({"tests": "fast"}, out), 3)  # O(1)
@@ -516,6 +611,13 @@ def predict_task(task, models: dict, coef: dict, plan=None) -> dict:  # O(M) via
     minutes = time_from(feats, model, models, coef)  # O(1)
     peak = context_from(task, feats, coef)  # O(1)
     cost = cost_from(feats, peak, model, models, coef)  # O(1)
+    cal = (coef.get("cost_calibration") or {}).get(model)  # O(1)
+    if cal:  # history scales the cost, not the tokens or minutes (#1383) | O(1)
+        usd_cal = {k: round(cost["usd"][k] * cal["scale"], 6) for k in ("input", "output", "cache_write", "cache_read")}  # O(1)
+        scaled = cost["usd"]["total"] * cal["scale"]  # O(1)
+        usd_cal["rework"] = round(scaled * cal["rework"], 6)  # O(1)
+        usd_cal["total"] = round(scaled + scaled * cal["rework"], 6)  # O(1)
+        cost["usd"] = usd_cal  # O(1)
     extra = 0.0  # minutes of the suite and review terms | O(1)
     suite = None  # O(1)
     no_suite = {k: v for k, v in feats.items() if k != "suite_run_min"}  # O(1)
@@ -564,6 +666,8 @@ def predict_task(task, models: dict, coef: dict, plan=None) -> dict:  # O(M) via
     }  # O(1)
     if "live" in coef:  # O(1)
         out["test_min"] = round(test_extra_min(feats, coef), 3)  # O(1)
+    if cal:  # O(1)
+        out["cost_calibration"] = cal  # O(1)
     if slow_min > 0:  # O(1)
         out["slow_min"] = slow_min  # O(1)
     if suite:  # O(1)
@@ -585,8 +689,9 @@ def predict_plan(plan, models: dict, coef: dict) -> dict:  # O(n)
         minutes += p["est_time_min"]  # O(1)
         for k in ("input", "output", "cache_write", "cache_read", "total"):  # O(1) iterations (5 cost keys)
             totals[k] += p["cost"][k]  # O(1)
-        if "review" in p["cost"]:  # O(1)
-            totals["review"] = totals.get("review", 0.0) + p["cost"]["review"]  # O(1)
+        for k in ("review", "rework"):  # O(1) iterations
+            if k in p["cost"]:  # O(1)
+                totals[k] = totals.get(k, 0.0) + p["cost"][k]  # O(1)
     out = {  # O(1)
         "tasks": tasks,  # O(1)
         "totals": {  # O(1)
@@ -595,11 +700,18 @@ def predict_plan(plan, models: dict, coef: dict) -> dict:  # O(n)
             "cost_usd": {k: round(v, 6) for k, v in totals.items()},  # O(1)
         },  # O(1)
     }  # O(1)
+    fr = final_review(coef)  # O(1)
+    out["final_review"] = fr  # O(1)
+    out["totals"]["extra_min"], out["totals"]["parts"] = fr["min"], {"final_review": fr["min"]}  # O(1)
+    out["totals"]["cost_usd"]["final_review"] = fr["usd"]  # O(1)
+    out["totals"]["cost_usd"]["total"] = round(out["totals"]["cost_usd"]["total"] + fr["usd"], 6)  # O(1)
+    if coef.get("cost_calibration"):  # O(1)
+        out["cost_calibration"] = coef["cost_calibration"]  # O(1)
     if coef.get("language"):  # the history time scale in force, so a scaled forecast says so | O(1)
         out["language"] = coef["language"]  # O(1)
     lv = coef.get("live")  # O(1)
     if lv:  # the live inputs in force, so the forecast names them | O(1)
-        out["live"] = {k: lv[k] for k in ("tests", "contention", "task_test_min", "tail_add_min") if k in lv}  # O(1)
+        out["live"] = {k: lv[k] for k in ("tests", "contention", "task_test_min", "tail_add_min", "final_review") if k in lv}  # O(1)
     return out  # O(1)
 
 
@@ -720,6 +832,7 @@ def refit(obs: list[dict], models: dict, coef: dict, ridge: float = 0.25) -> tup
     sol = [max(0.0, v) for v in sol] + ([] if fit_slow else [prior[3]])  # O(1)
     new = json.loads(json.dumps(coef))  # O(size of coef) JSON round trip
     new.pop("language", None)  # a project's history scale never goes into a coefficients file | O(1)
+    new.pop("cost_calibration", None)  # nor does the user's history cost calibration | O(1)
     new["time"] = {"base_min": round(sol[0], 4), "per_component_min": round(sol[1], 4),  # O(1)
                    "per_loc_min": round(sol[2] / 100, 6), "slow_tests_min": round(sol[3], 4)}  # O(1)
     new["size_band"] = refit_band(obs, coef)  # O(N log N)
