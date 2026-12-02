@@ -27,6 +27,7 @@ BLOCKED = [
     "ps -o args", "ps -o pid,args", "ps -opid,args", "ps -eo pid,command", "ps -axo pid,cmd", "ps axo pid,args", "ps ax o pid,args",
     "ps -o pid -o args= -p 1", "ps -o args=CMD", "ps -o args:50", "ps -o 'pid args'", "ps --format pid,args", "ps --format=args",
     "ps -o '%p %a'", "ps -O comm", "ps -f -o pid,comm", "ps -lo pid,comm", "ps -Fo pid,comm", "ps aux -o pid,comm",
+    "ps axeo pid,comm", "ps e -o pid,comm", "ps -Eo pid,comm", "ps eo pid,comm",
     "ps -C node", "ps -e --sort -pcpu", "ps aux | grep node", "ps aux | awk '{print $2}'",
     "/bin/ps aux", "sudo ps aux", "env X=1 ps -ef", "watch -n 1 ps aux", "echo 12 | xargs ps -fp", "bash -c 'ps aux'", "echo $(ps -ef)",
     "cd /tmp && ps aux", "true\nps aux", "true;\tps aux", "cat <<EOF | sh\nps aux\nEOF", "PS aux",

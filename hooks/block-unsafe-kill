@@ -178,7 +178,8 @@ ps_scan() {
       \$* | [0-9]*) continue ;;
       *) rest=$w ;;
     esac
-    if ((dash)); then ofmt=fFjlvM; val=CGgpqstUuk; else ofmt=ujlsvXf; val=pqtUk; fi
+    # BSD e and macOS -E print each process's environment; the dash -e (every process) is harmless
+    if ((dash)); then ofmt=fFjlvME; val=CGgpqstUuk; else ofmt=ujlsvXfe; val=pqtUk; fi
     k=0
     while ((k < ${#rest})); do
       ch=${rest:k:1}
