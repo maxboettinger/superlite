@@ -12,17 +12,26 @@ spec = (B / "task" / "SPEC.md").read_text(encoding="utf-8")
 
 def section(n):  # "## n. ..." up to the next "## "
     m = re.search(rf"^## {n}\..*?(?=^## )", spec, re.S | re.M)
+    assert m  # n names a section SPEC.md has
     return m.group(0)
 
 
 ref_src = (B / "reference" / "tests" / "test_units.py").read_text(encoding="utf-8")
 tree = ast.parse(ref_src)
-imports = "\n".join(ast.get_source_segment(ref_src, n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom)))
+
+
+def source(n):
+    s = ast.get_source_segment(ref_src, n)
+    assert s is not None  # n was parsed from ref_src, so it has a position
+    return s
+
+
+imports = "\n".join(source(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom)))
 
 
 def ref_tests(module):
-    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and module in ast.get_source_segment(ref_src, n)]
-    return imports + "\n\n" + "\n\n".join(ast.get_source_segment(ref_src, n) for n in fns), len(fns)
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and module in source(n)]
+    return imports + "\n\n" + "\n\n".join(source(n) for n in fns), len(fns)
 
 
 MODULES = {"templates": 4, "markdown": 3}

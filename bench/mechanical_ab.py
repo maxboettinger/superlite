@@ -295,7 +295,7 @@ def execute(job: dict) -> dict:
         tok = {"in": sum(u.get("inputTokens", 0) for u in mu.values()), "out": sum(u.get("outputTokens", 0) for u in mu.values()),
                "cache_read": sum(u.get("cacheReadInputTokens", 0) for u in mu.values()),
                "cache_write": sum(u.get("cacheCreationInputTokens", 0) for u in mu.values())}
-        stamps = [mechanical._ts(e) for e in events if mechanical._ts(e) is not None]
+        stamps = [t for t in map(mechanical._ts, events) if t is not None]
         first_tool = next((mechanical._ts(e) for e in events if e.get("type") == "assistant" and mechanical._ts(e) is not None and any(
             b.get("type") == "tool_use" for b in (e.get("message") or {}).get("content") or [])), None)
         rec["first_tool_s"] = round(first_tool - min(stamps), 1) if first_tool is not None and stamps else None  # launch -> first tool call
