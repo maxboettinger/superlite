@@ -185,7 +185,7 @@ def _acquire(a, ctx, owner, again):  # O(wait)
         if a.wait >= 0 and waited >= a.wait:  # O(1) a bare --wait (-1) waits until the lock is free
             place = f"queue place {r['place']} of {r['queued']}"  # O(1)
             who = f"held by {h['batch']} ({h['lead']}), {place}" if h else f"free, {f['batch']} ({f['lead']}) is first in the queue, {place}"  # O(1)
-            return _out(4, f"WAIT: ship lock {who}; run sl backlog ship {bid} {again} again")  # O(1)
+            return _out(4, f"WAIT: ship lock {who}; run sl backlog ship {bid} {again} again, or add --wait to queue until free")  # O(1)
         _sleep(15); waited += 15  # O(1)
     if r["took_over"]:  # O(1)
         h = r["holder"]  # O(1)
