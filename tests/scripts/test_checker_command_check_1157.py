@@ -171,4 +171,4 @@ def test_restore_form_puts_the_tree_back_1449(tmp_path):
 def test_report_names_not_put_back_1449():
     rep = _sec("## Report")
     assert "- Then one `Not put back: <path>` line per path a command check could not put back (Command checks), or none." in rep
-    assert "a build changed a tracked path or a command check left a path not put back" in rep
+    assert "DONE_WITH_CONCERNS when any is NOT REACHABLE, a command check left a path not put back or a build changed a tracked path," in rep

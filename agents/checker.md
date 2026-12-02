@@ -76,4 +76,4 @@ Before you retry a failing simulator or capture step, read `docs/simulator-limit
 - Then one `Build changed: <path>` line per tracked path a build changed (Build), or none.
 - Then one `Not put back: <path>` line per path a command check could not put back (Command checks), or none.
 - Each FAIL is also a finding in your JSON block: the file and line most likely at fault (line 0 when unknown), the problem as seen, the fix you expect, tier 3 when the cause is unknown.
-- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE, a build changed a tracked path or a command check left a path not put back, BLOCKED when none could run.
+- Status: DONE when every check ran (PASS or FAIL), DONE_WITH_CONCERNS when any is NOT REACHABLE, a command check left a path not put back or a build changed a tracked path, BLOCKED when none could run.
