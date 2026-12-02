@@ -143,7 +143,7 @@ def test_predict_plan_totals_include_review(tmp_path):
     pl = plan_of(FOCUS, block("T1", owns="src/auth/login.py"), block("T2", owns="src/plain.py"), tmp_path=tmp_path)
     out = predict.predict_plan(pl, models, coef)
     t1, t2 = out["tasks"]["T1"], out["tasks"]["T2"]
-    assert out["totals"]["cost_usd"]["total"] == round(t1["cost"]["total"] + t2["cost"]["total"], 6)
+    assert out["totals"]["cost_usd"]["total"] == round(t1["cost"]["total"] + t2["cost"]["total"] + out["final_review"]["usd"], 6)
     assert out["totals"]["cost_usd"]["review"] == t1["review"]["usd"]
     solo = plan_of(block("T2", owns="src/plain.py"), tmp_path=tmp_path)
     assert "review" not in predict.predict_plan(solo, models, coef)["totals"]["cost_usd"]

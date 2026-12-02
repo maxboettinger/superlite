@@ -22,6 +22,7 @@ files; counted statically per language) times the ledgers' seconds per case set 
 exceed the project's fast-run figure (`suite`). With `plan=`, a task of a package whose Review Focus line names `security`
 or `auth` adds `review.rounds` review/fix rounds (`review`, priced on `review.model`). Both fold into est_time_min, only the review term adds
 cost (cost.total); the suite term adds time only. `extra_min` names their minutes so lint SIZE can leave them out.
+Final review (#1383): every plan's forecast adds the expected final-review rounds (`final_review`: the history mean of archived runs' metrics.jsonl, else a prior) to its time and cost as `totals.parts`.
 Slow tests (#1121): a `Tests: slow` task's minutes beyond its fast twin (the same features with `Tests: fast`, no suite term) are `slow_min`; they join `extra_min`, since splitting does not shrink them.
 """
 
@@ -52,6 +53,9 @@ if str(SCRIPT_DIR) not in sys.path:  # O(1)
     sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
 
 import plan_tools  # noqa: E402  (plan_tools imports this module lazily, so no cycle) | O(1)
+
+
+FINAL_REVIEW_DEFAULTS = {"rounds": 1.25, "round_min": 2.5, "usd_round": 0.5, "history_runs": 30, "history_min_runs": 5, "max_rounds": 8}  # O(1)
 
 
 class PredictError(Exception):  # O(1)
@@ -228,7 +232,58 @@ def _read_live(root: Path, coef: dict) -> dict:  # O(reads)
             tests["case_s"], tests["case_source"] = round(statistics.median(secs), 4), "history"  # O(k log k)
     except Exception:  # noqa: BLE001 | O(1)
         pass  # O(1)
-    return {"tests": tests, "contention": predict_live.contention(root, coef.get("contention") or {}, tests.get("slots")), "root": str(root)}  # O(sessions)
+    out = {"tests": tests, "contention": predict_live.contention(root, coef.get("contention") or {}, tests.get("slots")), "root": str(root)}  # O(sessions)
+    try:  # the mean final-review rounds of archived runs; any failure leaves it out | O(runs)
+        fcfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
+        rounds = history_final_rounds(root, int(fcfg["history_runs"]), int(fcfg["max_rounds"]))  # O(runs)
+        if len(rounds) >= max(int(fcfg["history_min_runs"]), 1):  # O(1)
+            out["final_review"] = {"rounds": round(statistics.mean(rounds), 3), "runs": len(rounds)}  # O(k)
+    except Exception:  # noqa: BLE001 | O(1)
+        pass  # O(1)
+    return out  # O(1)
+
+
+def final_review(coef: dict) -> dict:  # the expected final-review rounds, minutes and dollars of one plan | O(1)
+    cfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
+    rounds, source = float(cfg["rounds"]), "prior"  # O(1)
+    hist = (coef.get("live") or {}).get("final_review")  # O(1)
+    if hist:  # O(1)
+        rounds, source = float(hist["rounds"]), f"history ({hist['runs']} runs)"  # O(1)
+    return {"rounds": rounds, "round_min": float(cfg["round_min"]), "min": round(rounds * float(cfg["round_min"]), 3),
+            "usd": round(rounds * float(cfg["usd_round"]), 6), "source": source}  # O(1)
+
+
+def final_review_rounds(metrics_path: Path) -> int:  # distinct final-reviewer agents launched or stopped | O(lines)
+    agents = set()  # O(1)
+    try:  # O(lines)
+        with open(metrics_path, encoding="utf-8", errors="replace") as f:  # O(1)
+            for line in f:  # O(lines) iterations
+                try:  # O(1)
+                    e = json.loads(line)  # O(line)
+                except ValueError:  # O(1)
+                    continue  # O(1)
+                if isinstance(e, dict) and e.get("ev") in ("launch", "stop") and str(e.get("type") or "").endswith("final-reviewer"):  # O(1)
+                    agents.add(str(e.get("agent_id")))  # O(1)
+    except OSError:  # O(1)
+        return 0  # O(1)
+    return len(agents)  # O(1)
+
+
+def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> list[int]:  # O(checkouts * runs * lines)
+    import predict_live  # O(1)
+    runs = []  # (mtime, rounds) | O(1)
+    for co in predict_live.checkouts(root):  # O(c) iterations
+        for m in glob.glob(str(co / ".superlite" / "runs" / "*" / "metrics.jsonl")):  # O(runs) iterations
+            try:  # O(1)
+                mt = os.path.getmtime(m)  # O(1)
+            except OSError:  # O(1)
+                continue  # O(1)
+            n = final_review_rounds(Path(m))  # O(lines)
+            for r in glob.glob(str(Path(m).parent / "remote" / "*" / "metrics.jsonl")):  # O(remotes) iterations
+                n += final_review_rounds(Path(r))  # O(lines)
+            runs.append((mt, n))  # O(1)
+    runs.sort(key=lambda x: x[0], reverse=True)  # O(R log R)
+    return [n for _, n in runs[:max(keep, 0)] if 0 < n <= max_rounds]  # O(keep)
 
 
 def ledger_case_seconds(paths: list, keep: int = 50, min_cases: int = 20) -> list:  # O(L)
@@ -366,6 +421,8 @@ def apply_live(coef: dict, live: dict) -> dict:  # O(size of coef)
     band, sched = out.setdefault("size_band", {"low_min": 1.5, "high_min": 6.0}), out.setdefault("schedule", {"tail_min": 3.5})  # O(1)
     base = {"tail_min": sched.get("tail_min", 3.5), "high_min": band.get("high_min", 6.0)}  # O(1)
     out["live"] = {"tests": live.get("tests") or {}, "contention": live.get("contention") or {}, "base": base}  # O(1)
+    if live.get("final_review"):  # O(1)
+        out["live"]["final_review"] = live["final_review"]  # O(1)
     if live.get("root"):  # O(1)
         out["live"]["root"] = live["root"]  # O(1)
     task_min = round(test_extra_min({"tests": "fast"}, out), 3)  # O(1)
@@ -595,11 +652,16 @@ def predict_plan(plan, models: dict, coef: dict) -> dict:  # O(n)
             "cost_usd": {k: round(v, 6) for k, v in totals.items()},  # O(1)
         },  # O(1)
     }  # O(1)
+    fr = final_review(coef)  # O(1)
+    out["final_review"] = fr  # O(1)
+    out["totals"]["extra_min"], out["totals"]["parts"] = fr["min"], {"final_review": fr["min"]}  # O(1)
+    out["totals"]["cost_usd"]["final_review"] = fr["usd"]  # O(1)
+    out["totals"]["cost_usd"]["total"] = round(out["totals"]["cost_usd"]["total"] + fr["usd"], 6)  # O(1)
     if coef.get("language"):  # the history time scale in force, so a scaled forecast says so | O(1)
         out["language"] = coef["language"]  # O(1)
     lv = coef.get("live")  # O(1)
     if lv:  # the live inputs in force, so the forecast names them | O(1)
-        out["live"] = {k: lv[k] for k in ("tests", "contention", "task_test_min", "tail_add_min") if k in lv}  # O(1)
+        out["live"] = {k: lv[k] for k in ("tests", "contention", "task_test_min", "tail_add_min", "final_review") if k in lv}  # O(1)
     return out  # O(1)
 
 
