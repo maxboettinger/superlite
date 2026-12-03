@@ -42,7 +42,7 @@ def test_idle_text_names_finish():
 
 def test_parked_lines_annotation_and_import_comment():
     import inspect
-    assert inspect.signature(br.parked_lines).return_annotation == list[str]
+    assert inspect.signature(br.parked_lines).return_annotation in (list[str], "list[str]")
     src = inspect.getsource(br).splitlines()
     imp = [l for l in src if l.strip() == "import fleet_placement" or l.strip().startswith("import fleet_placement ")]
     assert imp and all("# O(" in l for l in imp)
