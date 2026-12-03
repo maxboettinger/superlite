@@ -1,5 +1,5 @@
 # tests/scripts/test_golden.py
-import json, os, sys, types
+import json, os, subprocess, sys, threading, time, types
 from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
@@ -13,6 +13,12 @@ SUITE = {"passed": 10, "failed": 0}
 FACTS = {"state": "parked", "reason": "BLOCKED (ship not approved)", "hidden": HIDDEN, "suite": SUITE, "row": ROW}
 CASE = {"id": "small", "baseline": {"lead_usd": 3.1, "lead_turns": 60}, "test_cmd": "pytest -q",
         "hidden_tests": [{"path": "tests/t.py", "text": "x"}]}
+
+
+@pytest.fixture(autouse=True)
+def _abort_clear():
+    yield
+    golden.ABORT.clear()
 
 
 def facts(**kw):
@@ -632,8 +638,10 @@ def test_attempt_cli_sets_hangup_handler(env, tmp_path, monkeypatch):
 
 
 def test_hangup_raises_keyboard_interrupt():
+    golden._HUNG.clear()
     with pytest.raises(KeyboardInterrupt):
         golden._hangup(signal.SIGHUP, None)
+    assert golden._hangup(signal.SIGTERM, None) is None
 
 
 MROW = {"v": 1, "row": "golden", "case": "small", "attempt": 1, "passed": True, "why": [], "warn": [], "started": True,
@@ -797,3 +805,167 @@ def test_metrics_doc_names_unmeasured_readers():
     assert lines[hit[0] - 1].startswith("- Unmeasured: main turns")
     for token in ("`scoreboard.workers_unmeasured`", "`workers unmeasured`", "`lead_share`", "`n_cost`", "`total_usd`"):
         assert token in lines[hit[0]]
+
+
+# --- (#1489): SIGHUP and SIGTERM end a run like Ctrl-C ---
+CHILD = """
+import signal, sys, time, types
+from pathlib import Path
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+sys.path.insert(0, sys.argv[1])
+import golden
+entry, marks, root = sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
+cases = [{"id": i, "test_cmd": "true", "hidden_tests": []} for i in ("small", "typical")]
+
+def seal(case, src, work):
+    c = work / case["id"]
+    c.mkdir(parents=True)
+    return c
+
+def start(clone, config=None):
+    (marks / ("started-" + clone.name)).write_text("")
+    return {"ok": True, "lead": "W1", "out": ""}
+
+def wait(clone, timeout_s=0):
+    while not golden.ABORT.is_set():
+        time.sleep(0.05)
+    return {"state": "timeout", "reason": "stopped"}
+
+def cleanup(clone):
+    time.sleep(0.3)
+    (marks / ("cleaned-" + clone.name)).write_text("")
+
+fake = types.SimpleNamespace(seal=seal, start=start, wait=wait, cleanup=cleanup, lead_cost=lambda c: 0.0,
+                             row=lambda c: None, worktree=lambda c: None,
+                             drop_gh=lambda: (marks / "dropped").write_text(""))
+golden.golden_seal = fake
+golden.golden_case.cases = lambda r: cases
+if entry == "main":
+    sys.exit(golden.main(["run", "--ids", "small,typical", "--root", str(root)]))
+try:
+    golden.run(cases, root, root / ".superlite" / "golden-results.jsonl", seal=fake)
+except KeyboardInterrupt:
+    sys.exit(130)
+"""
+
+
+@pytest.mark.parametrize("entry", ["run", "main"])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
+    marks, tmp, root = tmp_path / "marks", tmp_path / "tmp", tmp_path / "root"
+    for d in (marks, tmp, root):
+        d.mkdir()
+    script = tmp_path / "child.py"
+    script.write_text(CHILD)
+    env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_FLEET_WORKER", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    env["TMPDIR"] = str(tmp)
+    p = subprocess.Popen([sys.executable, str(script), str(SCRIPTS), entry, str(marks), str(root)], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        end = time.time() + 20
+        while len(list(marks.glob("started-*"))) < 2:
+            assert p.poll() is None and time.time() < end, "attempts did not start"
+            time.sleep(0.05)
+        os.kill(p.pid, sig)
+        time.sleep(0.1)
+        p.send_signal(sig)
+        _, err = p.communicate(timeout=30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+    assert sorted(f.name for f in marks.glob("cleaned-*")) == ["cleaned-small", "cleaned-typical"]
+    assert (marks / "dropped").exists()
+    assert list(tmp.glob("golden-*")) == []
+    assert not (root / ".superlite" / "golden-results.jsonl").exists()
+    assert p.returncode == 130, err
+    if entry == "main":
+        assert "golden: stopped; leads, workers and work folder are cleaned up" in err.splitlines()
+        assert "Traceback" not in err
+
+
+def test_abort_is_the_seals_event_1489():
+    import golden_seal
+    assert golden.ABORT is golden_seal.ABORT
+
+
+def _handlers():
+    return (signal.getsignal(signal.SIGHUP), signal.getsignal(signal.SIGTERM))
+
+
+def _seen_in_seal(fake, seen):
+    real = fake.seal
+
+    def seal(case, src, work):
+        seen.append(_handlers())
+        return real(case, src, work)
+    fake.seal = seal
+    return fake
+
+
+def test_run_leaves_signals_as_they_were_1489(env):
+    flaky(env, [True])
+    before, seen = _handlers(), []
+    golden.run([CASE], env.repo, env.out, seal=_seen_in_seal(Fake(), seen))
+    assert seen[0][1] is golden._hangup
+    assert _handlers() == before
+
+
+def test_run_keeps_an_ignored_hangup_1489(env):
+    flaky(env, [True])
+    seen = []
+    old = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        golden.run([CASE], env.repo, env.out, seal=_seen_in_seal(Fake(), seen))
+        assert seen[0] == (signal.SIG_IGN, golden._hangup)
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, old)
+
+
+def test_run_in_a_thread_sets_no_handler_1489(env):
+    flaky(env, [True])
+    before, seen, got = _handlers(), [], []
+    fake = _seen_in_seal(Fake(), seen)
+    t = threading.Thread(target=lambda: got.append(golden.run([CASE], env.repo, env.out, seal=fake)))
+    t.start()
+    t.join(timeout=20)
+    assert got and got[0][0]["case"] == "small"
+    assert seen == [before]
+
+
+def test_stopped_attempt_skips_hidden_tests_1489(env, tmp_path):
+    fake, hidden = Fake(), []
+
+    def wait(clone, timeout_s=5400):
+        golden.ABORT.set()
+        return {"state": "parked", "reason": "BLOCKED (ship not approved)"}
+    fake.wait = wait
+    env.mp.setattr(golden, "hidden_run", lambda case, wt: hidden.append(1))
+    with pytest.raises(RuntimeError, match="golden run stopped"):
+        golden._attempt(CASE, env.repo, tmp_path / "work", 60, fake, 1, "p")
+    assert fake.cleaned == fake.clones and len(fake.cleaned) == 1
+    assert hidden == []
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_run_drops_the_gh_folder_1489(env, raises):
+    flaky(env, [True])
+    fake, dropped = Fake(row_raises=raises), []
+    fake.drop_gh = lambda: dropped.append(len(fake.cleaned))
+    if raises:
+        with pytest.raises(RuntimeError):
+            golden.run([CASE], env.repo, env.out, seal=fake)
+    else:
+        golden.run([CASE], env.repo, env.out, seal=fake)
+    assert dropped == [1]
+
+
+def test_hidden_run_ends_on_abort_1489():
+    timer = threading.Timer(0.3, golden.ABORT.set)
+    timer.start()
+    t0 = time.time()
+    code, _ = golden._run(["sleep", "60"])
+    timer.join()
+    assert code == 130 and time.time() - t0 < 10

@@ -6,12 +6,15 @@ golden.py attempt --case F --out-dir D --row R [--n N] [--timeout S] [--earlier 
 golden.py history [ID]
 
 A started row names the plugin its lead loaded as `lead_plugin` (`<version>+<sha>` of the lead's `--plugin-dir`, or `installed`), read from the clone's fleet.json (#1051).
+
+Ctrl-C, SIGTERM and SIGHUP end a run the same way: every attempt stops its lead and fleets and removes its folders, and the exit code is 130 (#1489).
 """
 
 from __future__ import annotations
 
 from types import FrameType, ModuleType
 from typing import Any
+from collections.abc import Generator
 import argparse
 import json
 import os
@@ -20,11 +23,11 @@ import shlex
 import shutil
 import signal
 import statistics
-import subprocess
 import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,15 +45,13 @@ WARN_X = 2  # a lead cost or turn count above 2x baseline warns
 # the lead stopped at the ship block: "ship not approved", "shipping is not approved", "ship is not yet approved", "ship approval missing"
 SHIP_STOP = re.compile(r"\bship[^.!?\n]{0,60}approv|approv[^.!?\n]{0,60}\bship", re.I)  # a sealed run is never approved: shipping and approval named close together, in either order, is the ship stop
 HIDDEN_TAIL = 1200  # chars of a red hidden run's output kept in the row
+ABORT = golden_seal.ABORT  # set on Ctrl-C, SIGTERM and SIGHUP: running commands and waits end
+_call = golden_seal.call  # bound at import: tests replace golden.golden_seal
+_HUNG: list[int] = []  # set once a SIGHUP or SIGTERM has interrupted the current run
 
 
 def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:
-    try:  # O(1)
-        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)  # O(cmd)
-    except (OSError, subprocess.TimeoutExpired) as e:  # O(1)
-        return 127, str(e)  # O(1)
-    return r.returncode, (r.stdout + r.stderr).strip()  # O(out)
+    return _call(cmd, cwd, timeout, stop=ABORT)  # O(cmd)
 
 
 def score(case: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
@@ -198,9 +199,6 @@ def lead_plugin(clone: Path) -> str | None:  # O(workers + argv) the plugin the 
     return _plugin(Path(str(argv[i + 1]))) if 0 <= i < len(argv) - 1 else "installed"  # O(1)
 
 
-ABORT = threading.Event()  # set on Ctrl-C: waits end at their next slice
-
-
 def _await(seal: ModuleType, clone: Path, case: dict[str, Any], timeout_s: int) -> dict[str, Any]:
     left = timeout_s  # O(1)
     cap = (case.get("baseline") or {}).get("lead_usd", 0) * COST_CAP  # O(1)
@@ -250,6 +248,8 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
         else:  # O(1)
             lp = lead_plugin(clone)  # O(1)
             w = _await(seal, clone, case, timeout_s)  # O(timeout)
+            if ABORT.is_set():  # a stopped attempt is neither red nor green: no row, the finally cleans up | O(1)
+                raise RuntimeError("golden run stopped")  # O(1)
             wt = seal.worktree(clone)  # O(1)
             patch_name = _save_patch(seal, case, wt, out_dir, n) if w.get("state") != "timeout" else ""  # before the hidden tests are written | O(diff)
             hid = hidden_run(case, wt) if w.get("state") in ("parked", "done") and wt else None  # hidden tests only after the lead stopped | O(tests)
@@ -299,33 +299,41 @@ def _case(case: dict[str, Any], src: Path, work: Path, rerun: bool, timeout_s: i
 def run(cases: list[dict[str, Any]], src: Path, out: Path, rerun: bool = True, timeout_s: int = 5400, seal: ModuleType | None = None, machine: str | None = None) -> list[dict[str, Any]]:
     seal = seal or golden_seal  # O(1)
     ABORT.clear()  # O(1)
-    plugin = _plugin(src)  # O(1)
-    before = {c["id"]: _earlier(out, c["id"]) for c in cases}  # read before this run appends | O(cases * lines)
-    work = Path(tempfile.mkdtemp(prefix="golden-"))  # O(1)
-    rows = []  # O(1)
-    try:  # O(1)
-        err = None  # O(1)
-        with ThreadPoolExecutor(max_workers=max(len(cases), 1)) as ex:  # O(cases)
-            futs = [ex.submit(_case, c, src, work, rerun, timeout_s, seal, plugin, Path(out).parent, before[c["id"]], machine) for c in cases]  # O(cases)
+    with _interruptible():  # O(1)
+        plugin = _plugin(src)  # O(1)
+        before = {c["id"]: _earlier(out, c["id"]) for c in cases}  # read before this run appends | O(cases * lines)
+        work = Path(tempfile.mkdtemp(prefix="golden-"))  # O(1)
+        rows = []  # O(1)
+        try:  # O(1)
+            err = None  # O(1)
+            with ThreadPoolExecutor(max_workers=max(len(cases), 1)) as ex:  # O(cases)
+                try:  # O(1)
+                    futs = [ex.submit(_case, c, src, work, rerun, timeout_s, seal, plugin, Path(out).parent, before[c["id"]], machine) for c in cases]  # O(cases)
+                    for f in futs:  # O(cases)
+                        try:  # one case failing never drops the rows of the others | O(1)
+                            rows.extend(f.result())  # O(1)
+                        except Exception as e:  # noqa: BLE001 | O(1)
+                            err = err or e  # O(1)
+                except BaseException:  # interrupted: end the waits, the attempts' finally clauses clean their clones | O(1)
+                    ABORT.set()  # O(1)
+                    ex.shutdown(wait=True, cancel_futures=True)  # O(attempt)
+                    raise  # O(1)
+            if err:  # O(1)
+                raise err  # O(1)
+        finally:  # O(1)
             try:  # O(1)
-                for f in futs:  # O(cases)
-                    try:  # one case failing never drops the rows of the others | O(1)
-                        rows.extend(f.result())  # O(1)
-                    except Exception as e:  # noqa: BLE001 | O(1)
-                        err = err or e  # O(1)
-            except BaseException:  # Ctrl-C: end the waits, the attempts' finally clauses clean their clones | O(1)
-                ABORT.set()  # O(1)
-                ex.shutdown(wait=True, cancel_futures=True)  # O(attempt)
-                raise  # O(1)
-        if err:  # O(1)
-            raise err  # O(1)
-    finally:  # O(1)
-        shutil.rmtree(work, ignore_errors=True)  # O(files)
-        if rows:  # O(1)
-            Path(out).parent.mkdir(parents=True, exist_ok=True)  # O(1)
-            with open(out, "a") as fh:  # append, never rewrite
-                for r in rows:  # O(rows)
-                    fh.write(json.dumps(r) + "\n")  # O(row)
+                if rows:  # O(1)
+                    Path(out).parent.mkdir(parents=True, exist_ok=True)  # O(1)
+                    with open(out, "a") as fh:  # append, never rewrite
+                        for r in rows:  # O(rows)
+                            fh.write(json.dumps(r) + "\n")  # O(row)
+            finally:  # O(1)
+                try:  # O(1)
+                    shutil.rmtree(work, ignore_errors=True)  # O(files)
+                finally:  # O(1)
+                    drop = getattr(seal, "drop_gh", None)  # O(1)
+                    if drop:  # after every attempt: parallel cases share the folder | O(1)
+                        drop()  # O(1)
     return rows  # O(1)
 
 
@@ -358,8 +366,31 @@ def _history(out: Path, cid: str | None) -> int:
     return 0  # O(1)
 
 
-def _hangup(signum: int, frame: FrameType | None) -> None:  # the host workspace closed: end the attempt so its finally stops the clone | O(1)
+def _hangup(signum: int, frame: FrameType | None) -> None:  # end the run so the finally clauses clean up; later signals are ignored so the cleanup ends | O(1)
+    if _HUNG:  # O(1)
+        return  # O(1)
+    _HUNG.append(1)  # O(1)
     raise KeyboardInterrupt
+
+
+@contextmanager
+def _interruptible(ignored: bool = False) -> Generator[None]:  # SIGHUP and SIGTERM interrupt the main thread; `ignored` also takes over an ignored signal | O(1)
+    if threading.current_thread() is not threading.main_thread():  # only the main thread may set handlers | O(1)
+        yield  # O(1)
+        return  # O(1)
+    _HUNG.clear()  # O(1)
+    old: dict[signal.Signals, Any] = {}  # O(1)
+    try:  # O(1)
+        for s in (signal.SIGHUP, signal.SIGTERM):  # O(1)
+            h = signal.getsignal(s)  # O(1)
+            if h == signal.SIG_IGN and not ignored:  # nohup stays | O(1)
+                continue  # O(1)
+            old[s] = h  # O(1)
+            signal.signal(s, _hangup)  # O(1)
+        yield  # O(1)
+    finally:  # O(1)
+        for s, h in old.items():  # O(1)
+            signal.signal(s, signal.SIG_DFL if h is None else h)  # O(1)
 
 
 def _host_attempt(a: argparse.Namespace) -> int:  # one attempt on this machine, the row written whole to a file | O(attempt)
@@ -369,18 +400,18 @@ def _host_attempt(a: argparse.Namespace) -> int:  # one attempt on this machine,
     except (OSError, ValueError) as e:  # O(1)
         print(f"golden: cannot read case {a.case}: {e}", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    old = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGTERM)}  # O(1)
-    work = Path(tempfile.mkdtemp(prefix="golden-"))  # O(1)
-    try:  # O(1)
-        for s in old:  # O(1)
-            signal.signal(s, _hangup)  # O(1)
-        row = _attempt(case, Path(a.src).resolve(), work / f"{case['id']}-{a.n}", a.timeout, golden_seal, a.n, "", Path(a.out_dir), earlier)  # O(attempt)
-    except KeyboardInterrupt:  # O(1)
-        return 130  # O(1)
-    finally:  # O(1)
-        for s, h in old.items():  # O(1)
-            signal.signal(s, h)  # O(1)
-        shutil.rmtree(work, ignore_errors=True)  # O(files)
+    ABORT.clear()  # O(1)
+    with _interruptible(ignored=True):  # O(1)
+        work = Path(tempfile.mkdtemp(prefix="golden-"))  # O(1)
+        try:  # O(1)
+            row = _attempt(case, Path(a.src).resolve(), work / f"{case['id']}-{a.n}", a.timeout, golden_seal, a.n, "", Path(a.out_dir), earlier)  # O(attempt)
+        except KeyboardInterrupt:  # O(1)
+            return 130  # O(1)
+        finally:  # O(1)
+            shutil.rmtree(work, ignore_errors=True)  # O(files)
+            drop = getattr(golden_seal, "drop_gh", None)  # O(1)
+            if drop:  # O(1)
+                drop()  # O(1)
     dest = Path(a.row)  # O(1)
     dest.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     tmp = Path(str(dest) + ".tmp")  # O(1)
@@ -444,6 +475,9 @@ def main(argv: list[str]) -> int:
             return 2  # O(1)
     try:  # O(1)
         rows = run([allc[i] for i in ids], root, out, not a.no_rerun, a.timeout, **({"machine": machine} if machine else {}))  # O(cases)
+    except KeyboardInterrupt:  # O(1)
+        print("golden: stopped; leads, workers and work folder are cleaned up", file=sys.stderr)  # O(1)
+        return 130  # O(1)
     except Exception as e:  # a failed clone or checkout in seal | O(1)
         print(f"golden: {e}", file=sys.stderr)  # O(1)
         return 2  # O(1)
