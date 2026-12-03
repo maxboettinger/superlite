@@ -19,7 +19,7 @@ WARN = f"import warning pkg/errors.py:2 {NOTE}"
 def stub_tree(tmp_path, message):
     write(tmp_path, "pkg/__init__.py", "")
     write(tmp_path, "pkg/reader.py", f"def register_read():\n    raise NotImplementedError({message})\n")
-    write(tmp_path, "pkg/errors.py", "from pkg.reader import register_read\nregister_read()\n")
+    write(tmp_path, "pkg/errors.py", "from pkg.reader import register_read\n_ = register_read()\n")
 
 
 def run_check(tmp_path, message, stubs):
@@ -78,7 +78,7 @@ def stub_repo(tmp_path, t1_owns, t5_owns):
 
 def test_commit_other_pending_stub_commits(tmp_path):
     repo = stub_repo(tmp_path, ["pkg/errors.py"], ["pkg/reader.py"])
-    write(repo, "pkg/errors.py", "from pkg.reader import register_read\nregister_read()\n")
+    write(repo, "pkg/errors.py", "from pkg.reader import register_read\n_ = register_read()\n")
     r = commit(repo, "T1")
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(r.stdout.strip()) == 40  # the commit sha
@@ -87,7 +87,7 @@ def test_commit_other_pending_stub_commits(tmp_path):
 
 def test_commit_committed_stub_blocks(tmp_path):
     repo = stub_repo(tmp_path, ["pkg/errors.py"], ["pkg/reader.py"])
-    write(repo, "pkg/errors.py", "from pkg.reader import register_read\nregister_read()\n")
+    write(repo, "pkg/errors.py", "from pkg.reader import register_read\n_ = register_read()\n")
     led = repo / ".superlite" / "progress.md"
     led.parent.mkdir(exist_ok=True)
     led.write_text("# Progress ledger\n\n- commit T5 abcdef1234 t5\n", encoding="utf-8")
@@ -100,7 +100,7 @@ def test_commit_committed_stub_blocks(tmp_path):
 
 def test_commit_own_stub_blocks(tmp_path):
     repo = stub_repo(tmp_path, ["pkg/errors.py"], ["pkg/reader.py", "pkg/user.py"])
-    write(repo, "pkg/user.py", "from pkg.reader import register_read\nregister_read()\n")
+    write(repo, "pkg/user.py", "from pkg.reader import register_read\n_ = register_read()\n")
     r = commit(repo, "T5")
     assert r.returncode == 1, r.stdout + r.stderr
     assert "T5 FAILED" in r.stdout + r.stderr
