@@ -11,7 +11,8 @@ The file is `docs/superlite/corrections.md` in the project. Inside a git work tr
 (`git commit -- <file>`); on the default branch of a checkout with a remote it stays uncommitted and the
 printed line names the next step (#1468). A file over 2,048 bytes (edited by hand) is ignored by every reader. Stdlib only.
 
-Library: `section(root) -> str | None` is the text the primes, briefs, packet and session start embed.
+Library: `section(root) -> str | None` is the text the primes, briefs, packet and session start embed; in a linked
+worktree it also gives the main checkout's lines its own file lacks (#1479).
 """
 # Complexity notation:
 #   b = bytes of the corrections file (at most 2048), n = lines in it
@@ -19,6 +20,7 @@ from __future__ import annotations  # O(1)
 
 import argparse  # O(1)
 import os  # O(1)
+import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
@@ -52,9 +54,39 @@ def lines(root: Path) -> list[str]:  # O(b)
     return [ln[2:] for ln in text.split("\n") if ln.startswith("- ")]  # O(b)
 
 
+def main_checkout(root: Path) -> Path | None:  # O(1), file reads only
+    """The main checkout of a linked worktree, from root's `.git` file (`gitdir: <m>/.git/worktrees/<name>`); else None."""
+    try:  # O(1)
+        r = Path(root)  # O(1)
+        g = r / ".git"  # O(1)
+        if not g.is_file():  # O(1)
+            return None  # O(1)
+        first = g.read_bytes()[:4096].decode("utf-8").split("\n", 1)[0].strip()  # O(1)
+        if not first.startswith("gitdir:"):  # O(1)
+            return None  # O(1)
+        m = re.match(r"^(.+)/\.git/worktrees/[^/]+$", first[len("gitdir:"):].strip().rstrip("/"))  # O(1)
+        if m is None:  # O(1)
+            return None  # O(1)
+        main = Path(m.group(1))  # O(1)
+        if not main.is_absolute():  # O(1)
+            main = r / main  # O(1)
+        if not (main / ".git").is_dir() or main.resolve() == r.resolve():  # O(1)
+            return None  # O(1)
+        return main  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return None  # O(1)
+
+
 def section(root: Path) -> str | None:  # O(b)
     try:  # fail open | O(1)
         got = lines(root)  # O(b)
+        main = main_checkout(root)  # O(1)
+        if main is not None:  # the main checkout's lines this file lacks | O(b)
+            seen = {_key(ln) for ln in got}  # O(n)
+            for ln in lines(main):  # O(n)
+                if _key(ln) not in seen:  # O(1)
+                    seen.add(_key(ln))  # O(1)
+                    got.append(ln)  # O(1)
     except Exception:  # O(1)
         return None  # O(1)
     if not got:  # O(1)
