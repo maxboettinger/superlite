@@ -26,6 +26,8 @@ Stdlib only.
 """
 # Complexity notation:
 #   R = history rows, n = tasks of the run, w = width of a row
+from __future__ import annotations  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import math  # O(1)
@@ -37,6 +39,9 @@ from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
+if TYPE_CHECKING:  # O(1)
+    import plan_tools as pt  # O(1)
+
 MARKERS = [("tsconfig.json", "typescript"), ("package.json", "javascript"), ("go.mod", "go"), ("Cargo.toml", "rust"),  # O(1)
            ("pyproject.toml", "python"), ("setup.py", "python"), ("requirements.txt", "python"), ("pom.xml", "java"),
            ("build.gradle", "java"), ("Gemfile", "ruby"), ("Package.swift", "swift")]
@@ -47,7 +52,7 @@ def home() -> Path:  # O(1)
     return Path(os.environ.get("SUPERLITE_HOME") or Path.home() / ".superlite")  # O(1)
 
 
-def detect_language(root=".") -> str:  # O(entries of root)
+def detect_language(root: str | Path = ".") -> str:  # O(entries of root)
     root = Path(root)  # O(1)
     for name, lang in MARKERS:  # O(markers)
         if (root / name).exists():  # O(1)
@@ -62,21 +67,21 @@ def detect_language(root=".") -> str:  # O(entries of root)
     return "unknown"  # O(1)
 
 
-def band_of(kind, loc, tests) -> str:  # O(1)
+def band_of(kind: str | None, loc: int | None, tests: str | None) -> str:  # O(1)
     """kind/loc band/tests: `mechanical/le150/fast`. loc bands: le60, le150, le300, gt300, unk."""
     lb = "unk" if loc is None else ("le60" if loc <= 60 else "le150" if loc <= 150 else "le300" if loc <= 300 else "gt300")  # O(1)
     return f"{kind or 'design'}/{lb}/{tests or 'fast'}"  # O(1)
 
 
-def row_key(row) -> str:  # O(w) the content key: date, language, task, duration, tokens in and out, model
+def row_key(row: dict[str, Any]) -> str:  # O(w) the content key: date, language, task, duration, tokens in and out, model
     tk = row.get("tokens") if isinstance(row, dict) else None  # O(1)
     tk = tk if isinstance(tk, dict) else {}  # O(1)
     parts = [row.get(k) for k in ("date", "language", "task", "duration_s")] + [tk.get("in"), tk.get("out"), row.get("model")]  # O(1)
     return json.dumps(parts, sort_keys=True, default=str)  # O(w)
 
 
-def unique_rows(rows: list) -> list:  # O(R*w) the first row of each content key, in order
-    seen: set = set()  # O(1)
+def unique_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(R*w) the first row of each content key, in order
+    seen: set[str] = set()  # O(1)
     out = []  # O(1)
     for r in rows:  # O(R)
         k = row_key(r)  # O(w)
@@ -86,7 +91,7 @@ def unique_rows(rows: list) -> list:  # O(R*w) the first row of each content key
     return out  # O(R)
 
 
-def read_rows(path=None) -> list:  # O(R*w)
+def read_rows(path: str | Path | None = None) -> list[dict[str, Any]]:  # O(R*w)
     p = Path(path) if path else home() / "history.jsonl"  # O(1)
     out = []  # O(1)
     if p.is_file():  # O(1)
@@ -100,7 +105,7 @@ def read_rows(path=None) -> list:  # O(R*w)
     return unique_rows(out)  # O(R*w)
 
 
-def append_rows(rows: list, path=None) -> Path:  # O(n*w)
+def append_rows(rows: list[dict[str, Any]], path: str | Path | None = None) -> Path:  # O(n*w)
     p = Path(path) if path else home() / "history.jsonl"  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     with p.open("a", encoding="utf-8") as fh:  # O(1)
@@ -109,7 +114,7 @@ def append_rows(rows: list, path=None) -> Path:  # O(n*w)
     return p  # O(1)
 
 
-def _stat(rows: list) -> dict:  # O(n log n)
+def _stat(rows: list[dict[str, Any]]) -> dict[str, Any]:  # O(n log n)
     durs = sorted(r["duration_s"] for r in rows if isinstance(r.get("duration_s"), (int, float)))  # O(n log n)
     costs = [r["cost_usd"] for r in rows if isinstance(r.get("cost_usd"), (int, float))]  # O(n)
     ftp = [r["first_time_pass"] for r in rows if r.get("first_time_pass") is not None]  # O(n)
@@ -119,10 +124,10 @@ def _stat(rows: list) -> dict:  # O(n log n)
             "mean_cost": round(sum(costs) / len(costs), 6) if costs else None}
 
 
-def derive(rows: list) -> dict:  # O(R log R)
-    bands: dict[str, list] = {}  # O(1)
-    tiers: dict[str, list] = {}  # O(1)
-    both: dict[str, list] = {}  # O(1)
+def derive(rows: list[dict[str, Any]]) -> dict[str, Any]:  # O(R log R)
+    bands: dict[str, list[dict[str, Any]]] = {}  # O(1)
+    tiers: dict[str, list[dict[str, Any]]] = {}  # O(1)
+    both: dict[str, list[dict[str, Any]]] = {}  # O(1)
     for r in rows:  # O(R)
         b = r.get("band") or band_of(r.get("kind"), r.get("loc"), r.get("tests"))  # O(1)
         t = r.get("tier") or "unknown"  # O(1)
@@ -134,7 +139,7 @@ def derive(rows: list) -> dict:  # O(R log R)
             "bands_by_tier": {k: _stat(v) for k, v in sorted(both.items())}}
 
 
-def write_stats(rows: list, path) -> dict:  # O(R log R)
+def write_stats(rows: list[dict[str, Any]], path: str | Path) -> dict[str, Any]:  # O(R log R)
     st = derive(rows)  # O(R log R)
     full = dict(st, updated=datetime.now().isoformat(timespec="seconds"))  # O(1)
     p = Path(path)  # O(1)
@@ -143,7 +148,7 @@ def write_stats(rows: list, path) -> dict:  # O(R log R)
     return st  # O(1)
 
 
-def load_stats(path=None) -> dict:  # O(file)
+def load_stats(path: str | Path | None = None) -> dict[str, Any]:  # O(file)
     for p in ([Path(path)] if path else [home() / "stats.json"]):  # O(1)
         try:  # O(1)
             return json.loads(p.read_text(encoding="utf-8"))  # O(file)
@@ -152,12 +157,12 @@ def load_stats(path=None) -> dict:  # O(file)
     return {}  # O(1)
 
 
-def project_stats(sl_dir) -> dict:  # O(file)
+def project_stats(sl_dir: str | Path) -> dict[str, Any]:  # O(file)
     """The run's own stats first, else the global ones: what lint and dispatch cite."""
     return load_stats(Path(sl_dir) / "stats.json") or load_stats()  # O(file)
 
 
-def predicted_flags(plan, args=None) -> dict:  # O(n*(n + e))
+def predicted_flags(plan: pt.Plan, args: argparse.Namespace | None = None) -> dict[str, dict[str, Any]]:  # O(n*(n + e))
     """{task: {critical_path, slack_min, pred_min}} from the predicted schedule (unlimited lanes, CPM)."""
     import plan_tools as pt  # O(1)
     args = args or pt.build_parser().parse_args(["schedule", "--plan", "x"])  # O(1)
@@ -169,7 +174,7 @@ def predicted_flags(plan, args=None) -> dict:  # O(n*(n + e))
         for t in order:  # O(n)
             es[t] = max([es.get(d, 0.0) + times.get(d, 0.0) for d in graph[t]] or [0.0])  # O(deg)
     total = max((es[t] + times.get(t, 0.0) for t in order), default=0.0)  # O(n)
-    succ: dict[str, list] = {t: [] for t in order}  # O(n)
+    succ: dict[str, list[str]] = {t: [] for t in order}  # O(n)
     for t in order:  # O(n)
         for d in graph[t]:  # O(deg)
             succ.setdefault(d, []).append(t)  # O(1)
@@ -184,7 +189,7 @@ def predicted_flags(plan, args=None) -> dict:  # O(n*(n + e))
     return out  # O(n^2)
 
 
-def plan_document(plan_path):  # O(d) a plan file as given; a run folder resolves to the plan its run names (#668)
+def plan_document(plan_path: str | Path) -> str | Path:  # O(d) a plan file as given; a run folder resolves to the plan its run names (#668)
     """-> the plan path; a folder without a plan raises plan_tools.PlanError, a path that is no folder is returned unchanged."""
     if not Path(plan_path).is_dir():  # O(1)
         return plan_path  # O(1)
@@ -197,7 +202,7 @@ def plan_document(plan_path):  # O(d) a plan file as given; a run folder resolve
     return found  # O(1)
 
 
-def run_rows(plan_path, sl_dir=None, run_id=None) -> list:  # O(M + B + n*r)
+def run_rows(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: str | None = None) -> list[dict[str, Any]]:  # O(M + B + n*r)
     """Rows for this run from metrics.jsonl, the plan, routing and the prime files."""
     import state  # O(1)
     sl_dir = state.default_dir() if sl_dir is None else sl_dir  # O(d)
@@ -240,7 +245,7 @@ def run_rows(plan_path, sl_dir=None, run_id=None) -> list:  # O(M + B + n*r)
     return rows  # O(n)
 
 
-def record_run(plan_path, sl_dir=None, run_id=None) -> list:  # O(R + n*w)
+def record_run(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: str | None = None) -> list[dict[str, Any]]:  # O(R + n*w)
     """Append this run's rows (global and project) and refresh both stats files."""
     import state  # O(1)
     sl_dir = state.default_dir() if sl_dir is None else sl_dir  # O(d)
@@ -260,7 +265,7 @@ def record_run(plan_path, sl_dir=None, run_id=None) -> list:  # O(R + n*w)
     return rows  # O(1)
 
 
-def import_file(path) -> list:  # O(n)
+def import_file(path: str | Path) -> list[dict[str, Any]]:  # O(n)
     """Rows from a bench score file (`tasks` records as bench/mechanical.py writes them)."""
     p = Path(path)  # O(1)
     try:  # O(1)
@@ -290,7 +295,7 @@ def import_file(path) -> list:  # O(n)
     return rows  # O(n)
 
 
-def main(argv=None):  # O(R log R)
+def main(argv: list[str] | None = None) -> int:  # O(R log R)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     w = sub.add_parser("write")  # O(1)

@@ -11,6 +11,9 @@ line carries `backfill: true`, sorted by `t`. Free text of the sources (`desc`, 
 """
 # Complexity notation:
 #   R = rows of the ledgers, A = run archives, F = files of one archive
+from __future__ import annotations  # O(1)
+from collections.abc import Iterable, Iterator  # O(1)
+from typing import Any  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import re  # O(1)
@@ -25,7 +28,7 @@ import telemetry  # noqa: E402 | O(1)
 TASK_RE = re.compile(r"^\s*([A-Z]{1,3}\d+[A-Za-z]?)\b")  # a task id at the start of a launch description, as the live writer reads it; the rest is never read | O(1)
 
 
-def _rows(path):  # the JSON objects of a JSONL file; bad lines skipped | O(R)
+def _rows(path: str | Path) -> list[dict[str, Any]]:  # the JSON objects of a JSONL file; bad lines skipped | O(R)
     try:  # O(1)
         text = Path(path).read_text(encoding="utf-8", errors="replace")  # O(size)
     except OSError:  # O(1)
@@ -41,7 +44,7 @@ def _rows(path):  # the JSON objects of a JSONL file; bad lines skipped | O(R)
     return out  # O(R)
 
 
-def _json(path):  # a JSON object file, {} when missing or bad | O(size)
+def _json(path: str | Path) -> dict[str, Any]:  # a JSON object file, {} when missing or bad | O(size)
     try:  # O(1)
         data = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
     except (OSError, ValueError):  # O(1)
@@ -49,15 +52,15 @@ def _json(path):  # a JSON object file, {} when missing or bad | O(size)
     return data if isinstance(data, dict) else {}  # O(1)
 
 
-def _utc(dt):  # a datetime as UTC; a naive one is local time | O(1)
+def _utc(dt: datetime) -> datetime:  # a datetime as UTC; a naive one is local time | O(1)
     return (dt.astimezone() if dt.tzinfo is None else dt).astimezone(timezone.utc)  # O(1)
 
 
-def _stamp(dt) -> str:  # O(1)
+def _stamp(dt: datetime) -> str:  # O(1)
     return _utc(dt).strftime("%Y-%m-%dT%H:%M:%S.") + f"{_utc(dt).microsecond // 1000:03d}Z"  # O(1)
 
 
-def _when(v):  # epoch seconds or ms, ISO text or YYYY-MM-DD, as a UTC datetime; None when unreadable | O(1)
+def _when(v: object) -> datetime | None:  # epoch seconds or ms, ISO text or YYYY-MM-DD, as a UTC datetime; None when unreadable | O(1)
     try:  # O(1)
         if isinstance(v, bool):  # O(1)
             return None  # O(1)
@@ -72,7 +75,7 @@ def _when(v):  # epoch seconds or ms, ISO text or YYYY-MM-DD, as a UTC datetime;
     return None  # O(1)
 
 
-def _line(kind, when, **fields) -> dict:  # one validated-shape line, or a dict the caller drops | O(k)
+def _line(kind: str, when: datetime, **fields: object) -> dict[str, Any]:  # one validated-shape line, or a dict the caller drops | O(k)
     line = {"v": 1, "t": _stamp(when), "kind": kind}  # O(1)
     for k in telemetry.COMMON[3:]:  # O(1)
         line[k] = fields.pop(k, None)  # O(1)
@@ -82,15 +85,15 @@ def _line(kind, when, **fields) -> dict:  # one validated-shape line, or a dict 
     return line  # O(1)
 
 
-def _num(v):  # a number or None | O(1)
+def _num(v: object) -> int | float | None:  # a number or None | O(1)
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # O(1)
 
 
-def _str(v):  # a short string or None | O(1)
+def _str(v: object) -> str | None:  # a short string or None | O(1)
     return v if isinstance(v, str) and v else None  # O(1)
 
 
-def _history(home):  # O(R)
+def _history(home: str | Path) -> Iterator[dict[str, Any]]:  # O(R)
     for row in _rows(Path(home) / "history.jsonl"):  # O(R)
         when = _when(row.get("date"))  # O(1)
         if when is None:  # O(1)
@@ -102,24 +105,25 @@ def _history(home):  # O(R)
                     cost_usd=_num(row.get("cost_usd")), tool_calls=_num(row.get("tool_calls")))  # O(1)
 
 
-def _feedback(home):  # O(R)
+def _feedback(home: str | Path) -> Iterator[dict[str, Any]]:  # O(R)
     for e in _rows(Path(home) / "feedback.jsonl"):  # O(R)
         when = _when(e.get("date"))  # O(1)
         if when is not None:  # O(1)
             yield _line("feedback", when, fkind=_str(e.get("kind")))  # reason and text are free text | O(1)
 
 
-def _batches(root):  # O(R)
+def _batches(root: str | Path) -> Iterator[dict[str, Any]]:  # O(R)
     for row in _rows(Path(root) / ".superlite" / "batch-costs.jsonl"):  # O(R)
         when = _when(row.get("t"))  # O(1)
         if when is None:  # O(1)
             continue  # O(1)
-        lead = row.get("lead") if isinstance(row.get("lead"), dict) else {}  # O(1)
+        raw_lead = row.get("lead")  # O(1)
+        lead: dict[str, Any] = raw_lead if isinstance(raw_lead, dict) else {}  # O(1)
         yield _line("batch", when, repo_root=str(root), batch=_str(row.get("batch")), state=_str(row.get("end")),
                     lead_model=_str(lead.get("model")), pr=row.get("pr") if isinstance(row.get("pr"), (int, str)) else None)  # O(1)
 
 
-def _archive(d):  # the lines of one run archive | O(F + R)
+def _archive(d: Path) -> Iterator[dict[str, Any]]:  # the lines of one run archive | O(F + R)
     man, rep = _json(d / "run.json"), _json(d / "build-report.json")  # O(size)
     run = _str(man.get("run_id")) or d.name  # O(1)
     root = str(d.parent.parent.parent)  # <root>/.superlite/runs/<archive> | O(1)
@@ -139,15 +143,18 @@ def _archive(d):  # the lines of one run archive | O(F + R)
         yield _line("run_start", start, run=run, repo_root=root, plan=Path(plan).name if isinstance(plan, str) and plan else None,
                     tasks=tasks, branch=_str(man.get("branch")), mode=mode, orchestrator=orch, fleet=fleet)  # O(1)
     end = ended or (_when(log[-1]["time"]) if log else None) or start  # O(1)
-    head = rep.get("headline") if isinstance(rep.get("headline"), dict) else {}  # O(1)
-    qual = rep.get("quality") if isinstance(rep.get("quality"), dict) else {}  # O(1)
+    raw_head = rep.get("headline")  # O(1)
+    head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}  # O(1)
+    raw_qual = rep.get("quality")  # O(1)
+    qual: dict[str, Any] = raw_qual if isinstance(raw_qual, dict) else {}  # O(1)
     raw_tests = qual.get("tests")  # O(1)
     tests = raw_tests if isinstance(raw_tests, dict) else {}  # O(1)
 
-    def pick(group, key):  # O(1)
+    def pick(group: str, key: str) -> int | float | None:  # O(1)
         g = head.get(group)  # O(1)
         return _num(g.get(key)) if isinstance(g, dict) else None  # O(1)
-    cp = rep.get("critical_path") if isinstance(rep.get("critical_path"), dict) else {}  # O(1)
+    raw_cp = rep.get("critical_path")  # O(1)
+    cp: dict[str, Any] = raw_cp if isinstance(raw_cp, dict) else {}  # O(1)
     wall = pick("wall_min", "actual")  # O(1)
     if end is not None:  # O(1)
         yield _line("run_end", end, run=run, repo_root=root, outcome="done", wall_s=round(wall * 60, 3) if wall is not None else None,
@@ -174,7 +181,7 @@ def _archive(d):  # the lines of one run archive | O(F + R)
                     skipped=_num(s.get("skipped")), seconds=_num(s.get("seconds")), task=_str(s.get("task")))  # O(1)
 
 
-def rebuild(since, roots, home) -> list[dict]:  # every line of the ledgers from `since` on, sorted by t | O(R log R)
+def rebuild(since: date, roots: Iterable[str | Path], home: str | Path) -> list[dict[str, Any]]:  # every line of the ledgers from `since` on, sorted by t | O(R log R)
     floor = _stamp(datetime(since.year, since.month, since.day, tzinfo=timezone.utc))  # O(1)
     lines = list(_history(home)) + list(_feedback(home))  # O(R)
     for root in roots:  # O(roots)
@@ -191,7 +198,7 @@ def rebuild(since, roots, home) -> list[dict]:  # every line of the ledgers from
     return lines  # O(R)
 
 
-def _default_root():  # the current git top level's main checkout, else the working folder | O(1) + one git process
+def _default_root() -> Path:  # the current git top level's main checkout, else the working folder | O(1) + one git process
     try:  # O(1)
         r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)  # O(1)
     except OSError:  # O(1)
@@ -200,7 +207,7 @@ def _default_root():  # the current git top level's main checkout, else the work
     return common.parent if common is not None and common.name == ".git" else Path.cwd()  # O(1)
 
 
-def main(a) -> int:  # O(R log R)
+def main(a: argparse.Namespace) -> int:  # O(R log R)
     try:  # O(1)
         since = datetime.strptime(str(a.since), "%Y-%m-%d").date()  # O(1)
     except ValueError:  # O(1)

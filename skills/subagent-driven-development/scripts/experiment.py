@@ -19,6 +19,8 @@ Stdlib only.
 """
 # Complexity notation:
 #   L = lines of the plan, f = bytes of an experiment file
+from __future__ import annotations  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -30,6 +32,9 @@ from pathlib import Path  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from history import home  # $SUPERLITE_HOME | O(1)
 from incident import _lock, _unlock  # the cross-platform file lock | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from typing_extensions import Self  # O(1)
 
 NAME = "experiment.json"  # O(1)
 ARMS_NAME = "experiments.json"  # O(1)
@@ -44,7 +49,7 @@ def global_path() -> Path:  # O(1)
     return home() / NAME  # O(1)
 
 
-def load(path) -> dict | None:  # O(f)
+def load(path: str | Path) -> dict[str, Any] | None:  # O(f)
     try:  # O(1)
         data = json.loads(Path(path).read_text(encoding="utf-8"))  # O(f)
     except (OSError, ValueError):  # O(1)
@@ -52,7 +57,7 @@ def load(path) -> dict | None:  # O(f)
     return data if isinstance(data, dict) else None  # O(1)
 
 
-def _write(path, data) -> None:  # O(f)
+def _write(path: str | Path, data: dict[str, Any]) -> None:  # O(f)
     path = Path(path)  # O(1)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")  # O(1)
@@ -60,13 +65,13 @@ def _write(path, data) -> None:  # O(f)
     os.replace(tmp, path)  # atomic | O(1)
 
 
-def for_plan(plan, sl_dir) -> dict | None:  # O(f)
+def for_plan(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(f)
     """The claim in sl_dir when it was made for this plan, else None."""
     c = load(Path(sl_dir) / NAME)  # O(f)
     return c if c and c.get("plan") == str(Path(plan).resolve()) else None  # O(1)
 
 
-def claim(plan, sl_dir) -> dict | None:  # O(L + f)
+def claim(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(L + f)
     """This plan's claim: kept when it has one, else one run of the global experiment when the run has not
     dispatched yet (no agents in sl_dir/pool.json), the plan has at least min_tasks tasks and runs are left. None
     otherwise (also for an unreadable plan)."""
@@ -98,11 +103,11 @@ def claim(plan, sl_dir) -> dict | None:  # O(L + f)
             _unlock(f)  # O(1)
 
 
-def _arms_path(root) -> Path:  # O(1)
+def _arms_path(root: str | Path) -> Path:  # O(1)
     return Path(root) / ".superlite" / ARMS_NAME  # O(1)
 
 
-def _read_arms(root) -> dict:  # O(f)
+def _read_arms(root: str | Path) -> dict[str, Any]:  # O(f)
     """The arms store; a missing file is empty, an unreadable one raises ExperimentError."""
     p = _arms_path(root)  # O(1)
     try:  # O(1)
@@ -122,32 +127,31 @@ def _read_arms(root) -> dict:  # O(f)
 
 
 class _Locked:  # O(1)
-    def __init__(self, root):  # O(1)
+    def __init__(self, root: str | Path) -> None:  # O(1)
         p = _arms_path(root)  # O(1)
         p.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
         self.f = open(p.with_name(ARMS_NAME + ".lock"), "a+", encoding="utf-8")  # O(1)
 
-    def __enter__(self):  # O(1)
+    def __enter__(self) -> Self:  # O(1)
         _lock(self.f)  # O(1) + wait
         return self  # O(1)
 
-    def __exit__(self, *exc):  # O(1)
+    def __exit__(self, *exc: object) -> None:  # O(1)
         _unlock(self.f)  # O(1)
         self.f.close()  # O(1)
 
 
-def _flat(cfg) -> dict:  # O(k)
+def _flat(cfg: dict[str, Any]) -> dict[str, Any]:  # O(k)
     return {f"{s}.{k}": v for s in SECTIONS for k, v in (cfg.get(s) or {}).items()}  # O(k)
 
 
-def config_diff(a: dict, b: dict) -> list:  # O(k log k)
+def config_diff(a: dict[str, Any], b: dict[str, Any]) -> list[str]:  # O(k log k)
     """Sorted dotted keys (`lead.model`) whose value differs between two resolved run configs."""
     fa, fb = _flat(a), _flat(b)  # O(k)
     return sorted(k for k in set(fa) | set(fb) if fa.get(k) != fb.get(k))  # O(k log k)
 
 
-def set_arms(root, exp_id: str, arms: list, batches: int = 10, margin: float = 10.0, min_per_arm: int = 5,  # O(f + L)
-             force: bool = False, seed: int | None = None) -> dict:
+def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, margin: float = 10.0, min_per_arm: int = 5, force: bool = False, seed: int | None = None) -> dict[str, Any]:  # O(f + L)
     """Start experiment exp_id over the named run configs. Refuses (ExperimentError) a corrupt store, a second active or
     reused id, fewer than two distinct arms, an unknown or identical config and more than one differing factor."""
     import run_config  # O(1)
@@ -190,7 +194,7 @@ def set_arms(root, exp_id: str, arms: list, batches: int = 10, margin: float = 1
         return exp  # O(1)
 
 
-def assign(root, batch: str) -> dict | None:  # O(f)
+def assign(root: str | Path, batch: str) -> dict[str, Any] | None:  # O(f)
     """The arm of this batch in the active experiment (the next slot, kept for a batch asked twice); None without one.
     The last slot ends the experiment."""
     with _Locked(root):  # O(1)
@@ -213,7 +217,7 @@ def assign(root, batch: str) -> dict | None:  # O(f)
         return {"experiment": exp["id"], "arm": arm, "config": arm}  # O(1)
 
 
-def assignment(root, batch: str) -> dict | None:  # O(f)
+def assignment(root: str | Path, batch: str) -> dict[str, Any] | None:  # O(f)
     """Read-only: the experiment and arm that batch was assigned to, else None (also for an unreadable store)."""
     try:  # O(1)
         store = _read_arms(root)  # O(f)
@@ -225,13 +229,13 @@ def assignment(root, batch: str) -> dict | None:  # O(f)
     return None  # O(1)
 
 
-def load_arms(root, exp_id: str) -> dict | None:  # O(f)
+def load_arms(root: str | Path, exp_id: str) -> dict[str, Any] | None:  # O(f)
     """The stored record of exp_id, else None."""
     exp = _read_arms(root)["experiments"].get(exp_id)  # O(f)
     return exp if isinstance(exp, dict) else None  # O(1)
 
 
-def _rows_file(path) -> list:  # O(r)
+def _rows_file(path: str | Path) -> list[dict[str, Any]]:  # O(r)
     text = Path(path).read_text(encoding="utf-8", errors="replace")  # O(r)
     try:  # O(1)
         data = json.loads(text)  # O(r)
@@ -250,7 +254,7 @@ def _rows_file(path) -> list:  # O(r)
     return out  # O(1)
 
 
-def _report(a, root) -> int:  # O(f + r)
+def _report(a: argparse.Namespace, root: Path) -> int:  # O(f + r)
     import report  # O(1)
     if a.rows:  # O(1)
         try:  # O(1)
@@ -280,7 +284,7 @@ def _report(a, root) -> int:  # O(f + r)
     return 0  # O(1)
 
 
-def _arms_main(a) -> int:  # O(f + L)
+def _arms_main(a: argparse.Namespace) -> int:  # O(f + L)
     from backlog_state import main_root  # O(1)
     try:  # O(1)
         root = Path(a.root) if a.root else main_root(Path.cwd())  # O(1)
@@ -308,7 +312,7 @@ def _arms_main(a) -> int:  # O(f + L)
     return 0  # O(1)
 
 
-def main(argv=None) -> int:  # O(f)
+def main(argv: list[str] | None = None) -> int:  # O(f)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)

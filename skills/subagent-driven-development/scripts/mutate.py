@@ -16,6 +16,9 @@ Messages of 1 and 2: `mutate: <reason>` on stderr. Stdlib only.
 """
 # Complexity notation:
 #   d = folders above a path, T = files in a tree, w = registered worktrees, C = bytes under the --copy paths
+from __future__ import annotations  # O(1)
+from collections.abc import Callable, Sequence  # O(1)
+from types import TracebackType  # O(1)
 import argparse  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -40,7 +43,7 @@ class Refused(Exception):  # bad input, nothing was changed: exit 2 | O(1)
     pass  # O(1)
 
 
-def _git(root, *args):  # O(output) + process spawn
+def _git(root: str | Path, *args: str) -> str:  # O(output) + process spawn
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,  # O(output) + process spawn
                        encoding="utf-8", errors="replace")  # O(1)
     if r.returncode != 0:  # O(1)
@@ -49,7 +52,7 @@ def _git(root, *args):  # O(output) + process spawn
     return r.stdout  # O(1)
 
 
-def tree_of(path):  # -> (project, tree) when path lies in a mutation tree, else None | O(d) stats
+def tree_of(path: str | Path) -> tuple[Path, Path] | None:  # -> (project, tree) when path lies in a mutation tree, else None | O(d) stats
     p = Path(path).resolve()  # O(d)
     for d in (p, *p.parents):  # O(d) iterations
         if (d / ".git").exists():  # O(1) the first checkout up decides
@@ -59,12 +62,12 @@ def tree_of(path):  # -> (project, tree) when path lies in a mutation tree, else
     return None  # O(1)
 
 
-def _check_name(name):  # O(len name)
+def _check_name(name: str) -> None:  # O(len name)
     if not NAME.fullmatch(name):  # O(len name)
         raise Refused(f"NAME must be 1 to 64 of [A-Za-z0-9_-], got {name}")  # O(1)
 
 
-def _copy_place(root, path):  # the root-relative place of one --copy path; refuses what must not be copied | O(d)
+def _copy_place(root: Path, path: str) -> Path:  # the root-relative place of one --copy path; refuses what must not be copied | O(d)
     src = root / path  # O(1) an absolute path replaces root
     if not src.exists():  # O(1)
         raise Refused(f"--copy {path}: not found")  # O(1)
@@ -82,14 +85,14 @@ def _copy_place(root, path):  # the root-relative place of one --copy path; refu
     return at.relative_to(root)  # O(d)
 
 
-def _registered(root, tree):  # registered worktrees at or under the tree, deepest first | O(w log w) + process spawn
+def _registered(root: Path, tree: Path) -> list[Path]:  # registered worktrees at or under the tree, deepest first | O(w log w) + process spawn
     base = tree.parent.resolve() / tree.name  # O(d) git lists real paths
     listed = _git(root, "worktree", "list", "--porcelain").splitlines()  # O(w) + process spawn
     paths = (Path(ln[len("worktree "):]).resolve() for ln in listed if ln.startswith("worktree "))  # O(w * d)
     return sorted((p for p in paths if p == base or base in p.parents), key=lambda p: len(p.parts), reverse=True)  # O(w log w)
 
 
-def _writable(func, path, excinfo):  # rmtree onerror: make the entry and its folder writable, retry once | O(1)
+def _writable(func: Callable[..., object], path: str, excinfo: tuple[type[BaseException], BaseException, TracebackType]) -> None:  # rmtree onerror: make the entry and its folder writable, retry once | O(1)
     for p in (os.path.dirname(path), path):  # O(1) iterations
         if not os.path.islink(p):  # O(1) chmod would follow the link out of the tree
             try:  # O(1)
@@ -101,7 +104,7 @@ def _writable(func, path, excinfo):  # rmtree onerror: make the entry and its fo
     func(path)  # O(1)
 
 
-def _remove(root, tree):  # remove the tree and every worktree in it; "" when gone, else why not | O(T) + w spawns
+def _remove(root: Path, tree: Path) -> str:  # remove the tree and every worktree in it; "" when gone, else why not | O(T) + w spawns
     for p in _registered(root, tree):  # O(w) iterations, nested ones first
         try:  # O(1)
             _git(root, "worktree", "remove", "--force", str(p))  # O(T) + process spawn
@@ -131,7 +134,7 @@ def _remove(root, tree):  # remove the tree and every worktree in it; "" when go
     return f"still a registered worktree: {left[0]}" if left else ""  # O(1)
 
 
-def start(root, sha, name, copies):  # -> the new tree; cwd must be inside root | O(T + C) + spawns
+def start(root: str | Path, sha: str, name: str, copies: Sequence[str]) -> Path:  # -> the new tree; cwd must be inside root | O(T + C) + spawns
     root = Path(root).resolve()  # O(d)
     _check_name(name)  # O(len name)
     try:  # O(1)
@@ -158,13 +161,13 @@ def start(root, sha, name, copies):  # -> the new tree; cwd must be inside root 
     return tree  # O(1)
 
 
-def end(root, name):  # True when no folder and no registered worktree of this NAME is left | O(T) + spawns
+def end(root: str | Path, name: str) -> bool:  # True when no folder and no registered worktree of this NAME is left | O(T) + spawns
     root = Path(root).resolve()  # O(d)
     _check_name(name)  # O(len name)
     return not _remove(root, root / MUTATE / name)  # O(T) + spawns
 
 
-def _project(cwd):  # O(d) + process spawn
+def _project(cwd: str | Path) -> Path:  # O(d) + process spawn
     found = tree_of(cwd)  # O(d)
     if found:  # O(1)
         return found[0]  # O(1)
@@ -174,7 +177,7 @@ def _project(cwd):  # O(d) + process spawn
         raise Refused("not in a git checkout") from None  # O(1)
 
 
-def _run_start(root, a):  # O(T + C) + spawns
+def _run_start(root: Path, a: argparse.Namespace) -> int:  # O(T + C) + spawns
     rel = (MUTATE / a.name).as_posix()  # O(1)
     old = os.path.lexists(root / MUTATE / a.name)  # O(1)
     tree = start(root, a.sha, a.name, a.copy)  # O(T + C) + spawns
@@ -189,7 +192,7 @@ def _run_start(root, a):  # O(T + C) + spawns
     return 0  # O(1)
 
 
-def _run_end(root, name):  # O(T) + spawns
+def _run_end(root: Path, name: str) -> int:  # O(T) + spawns
     _check_name(name)  # O(len name)
     rel = (MUTATE / name).as_posix()  # O(1)
     tree = root / MUTATE / name  # O(1)
@@ -210,7 +213,7 @@ def _run_end(root, name):  # O(T) + spawns
     return 0  # O(1)
 
 
-def main(argv=None):  # O(T + C) + spawns
+def main(argv: list[str] | None = None) -> int:  # O(T + C) + spawns
     ap = argparse.ArgumentParser(prog="mutate.py", description=__doc__, epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     sub = ap.add_subparsers(dest="command", required=True)  # O(1)

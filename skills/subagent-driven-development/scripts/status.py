@@ -21,6 +21,9 @@ without a plan or backlog, a main running plan leads prints no `plan: none found
 """
 # Complexity notation:
 # t = tasks in the plan, a = pool agents, w = fleet workers, L = ledger lines
+from __future__ import annotations  # O(1)
+from collections.abc import Callable  # O(1)
+from typing import Any  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -39,7 +42,7 @@ def owner_text(sd: Path) -> str:  # O(1)
     return "this session" if own == state.session_id() else f"session {own}"  # O(1)
 
 
-def clean_state(sd: Path) -> tuple:  # O(a + w)
+def clean_state(sd: Path) -> tuple[dict[str, Any], dict[str, Any]]:  # O(a + w)
     """(pool data, fleet data) with only well-formed entries: a corrupt or oddly shaped file never raises."""
     import fleet_state  # O(1)
     import pool  # O(1)
@@ -63,7 +66,7 @@ def busy_ids(sd: Path) -> list[str]:  # O(a + w)
     return list(dict.fromkeys(ids))  # O(a + w)
 
 
-def _active_batches(p: Path) -> list:  # O(b)
+def _active_batches(p: Path) -> list[dict[str, Any]]:  # O(b)
     """The running or needs_decision batches (dicts) of the backlog.json at p; missing or corrupt: none."""
     import backlog_state  # O(1)
     batches = backlog_state.load(p).get("batches")  # O(size)
@@ -71,7 +74,7 @@ def _active_batches(p: Path) -> list:  # O(b)
         if isinstance(batches, list) else []  # O(b)
 
 
-def active(sd: Path) -> dict:  # O(a + w + b + files)
+def active(sd: Path) -> dict[str, Any]:  # O(a + w + b + files)
     """The run report of state folder sd (keys: active, kind, state_dir, markers, batch, worktrees,
     checkpoint_files, edited_after_checkpoint)."""
     import autocommit  # O(1)
@@ -112,13 +115,14 @@ def active(sd: Path) -> dict:  # O(a + w + b + files)
             "edited_after_checkpoint": held["edited"]}  # O(1)
 
 
-def _count_lines(label: str, files: list) -> str:  # O(n)
+def _count_lines(label: str, files: list[str]) -> str:  # O(n)
     more = f" (+{len(files) - 10} more)" if len(files) > 10 else ""  # O(1)
     return f"{label}: {len(files)}: {', '.join(files[:10])}{more}"  # O(1)
 
 
-def active_lines(report: dict) -> list[str]:  # O(worktrees + files)
+def active_lines(report: dict[str, Any]) -> list[str]:  # O(worktrees + files)
     """The text lines of an `active` report."""
+    out: list[str]  # O(1)
     if not report["active"]:  # O(1)
         out = [f"run active: none in {report['state_dir']}"]  # O(1)
     else:  # O(1)
@@ -138,7 +142,7 @@ def active_lines(report: dict) -> list[str]:  # O(worktrees + files)
     return out  # O(1)
 
 
-def running_map(sd: Path, pool_data: dict, fleet: dict) -> dict:  # O(a + w)
+def running_map(sd: Path, pool_data: dict[str, Any], fleet: dict[str, Any]) -> dict[str, list[str]]:  # O(a + w)
     """{task id: [agent ids]} for busy pool agents and busy fleet workers."""
     import pool  # O(1)
     run = {}  # O(1)
@@ -154,7 +158,7 @@ def running_map(sd: Path, pool_data: dict, fleet: dict) -> dict:  # O(a + w)
     return run  # O(1)
 
 
-def task_states(sd: Path, ids: list, pool_data: dict, fleet: dict) -> dict:  # O(t + L + a + w)
+def task_states(sd: Path, ids: list[str], pool_data: dict[str, Any], fleet: dict[str, Any]) -> dict[str, str]:  # O(t + L + a + w)
     """{task id: "checkpointed" | "running (W1, ...)" | "held (reason)" | "open"} in the order of ids."""
     import commit_task  # O(1)
     import next_tasks  # O(1)
@@ -175,7 +179,7 @@ def task_states(sd: Path, ids: list, pool_data: dict, fleet: dict) -> dict:  # O
     return out  # O(1)
 
 
-def compact_ids(ids: list, keep: int) -> str:  # O(keep)
+def compact_ids(ids: list[str], keep: int) -> str:  # O(keep)
     """The first keep ids, then `+N more`."""
     more = [f"+{len(ids) - keep} more"] if len(ids) > keep else []  # O(1)
     return ", ".join(ids[:keep] + more)  # O(keep)
@@ -189,7 +193,7 @@ def _short_reason(reason: str) -> str:  # O(len)
     return reason[:cut if cut > 0 else 40].rstrip() + "..."  # O(1)
 
 
-def held_summary(held: dict, keep: int = 3) -> str:  # O(h log h)
+def held_summary(held: dict[str, str], keep: int = 3) -> str:  # O(h log h)
     """`<reason> <count>, ... (ids)` of {task id: reason} in plan order: at most keep reasons and keep ids."""
     counts = {}  # O(1)
     for reason in held.values():  # O(h) iterations
@@ -202,7 +206,7 @@ def held_summary(held: dict, keep: int = 3) -> str:  # O(h log h)
     return f"{', '.join(parts)} ({compact_ids(list(held), keep)})"  # O(h)
 
 
-def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict, full: bool = True) -> str:  # O(t + L + a + w)
+def tasks_line(sd: Path, ids: list[str], pool_data: dict[str, Any], fleet: dict[str, Any], full: bool = True) -> str:  # O(t + L + a + w)
     states = task_states(sd, ids, pool_data, fleet)  # O(t + L + a + w)
     groups = {"checkpointed": [], "running": [], "held": [], "open": []}  # O(1)
     for t in ids:  # O(t) iterations
@@ -219,10 +223,11 @@ def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict, full: bool = T
     return "tasks: " + ("; ".join(parts) if parts else "none")  # O(t)
 
 
-def fleet_line(fleet: dict) -> str:  # O(w)
+def fleet_line(fleet: dict[str, Any]) -> str:  # O(w)
     if not fleet.get("on"):  # O(1)
         return "fleet: off"  # O(1)
-    live, stopped = [], []  # O(1)
+    live: list[str] = []  # O(1)
+    stopped: list[str] = []  # O(1)
     for wid, w in (fleet.get("workers") or {}).items():  # O(w) iterations
         if w.get("state") == "stopped":  # O(1)
             stopped.append(wid)  # O(1)
@@ -234,7 +239,7 @@ def fleet_line(fleet: dict) -> str:  # O(w)
     return line + (f"; stopped: {', '.join(stopped)}" if stopped else "")  # O(w)
 
 
-def budget_line(sd: Path, plan) -> str:  # O(budget)
+def budget_line(sd: Path, plan: str | Path | None) -> str:  # O(budget)
     import budget  # O(1)
     if plan is None:  # O(1)
         return "budget: no plan"  # O(1)
@@ -258,7 +263,7 @@ def pid_alive(pid: int) -> bool:  # O(1)
     return True  # O(1)
 
 
-def waiting_line(d: dict, now: float) -> str:  # O(1)
+def waiting_line(d: dict[str, Any], now: float) -> str:  # O(1)
     mins = max(0, int((now - float(d.get("since") or 0)) // 60))  # O(1)
     if d.get("admission"):  # O(1)
         return f"full run waiting: {mins} min for the admission command {d['admission']}"  # O(1)
@@ -273,7 +278,7 @@ def waiting_line(d: dict, now: float) -> str:  # O(1)
     return out  # O(1)
 
 
-def waiting_lines(sd: Path, now: float | None = None, alive=None) -> list:  # O(n) notes
+def waiting_lines(sd: Path, now: float | None = None, alive: Callable[[int], bool] | None = None) -> list[str]:  # O(n) notes
     """One line per waiting full run: the `.lockwait` notes of sd whose waiting pid is alive."""
     now = time.time() if now is None else now  # O(1)
     alive = alive or pid_alive  # O(1)
@@ -313,7 +318,7 @@ def _written_plan(wt: Path, since: int) -> Path | None:  # O(plan bytes)
     return max(found)[1] if found else None  # O(files)
 
 
-def lead_plan(w: dict) -> Path | None:  # O(plan bytes)
+def lead_plan(w: dict[str, Any]) -> Path | None:  # O(plan bytes)
     """The plan a lead builds: its run's, else the spawn plan with tasks, else one it wrote since the spawn, else the spawn plan."""
     import plan_tools  # O(1)
     lsd = Path(w.get("lead_sd") or "")  # O(1)
@@ -330,14 +335,14 @@ def lead_plan(w: dict) -> Path | None:  # O(plan bytes)
     return written or spawn  # O(1)
 
 
-def _live_lead(w: dict) -> Path | None:  # O(1) the lead's run folder; None for any other worker
+def _live_lead(w: dict[str, Any]) -> Path | None:  # O(1) the lead's run folder; None for any other worker
     if w.get("role") != "lead" or w.get("state") not in ("ready", "busy"):  # O(1)
         return None  # O(1)
     lsd = Path(w.get("lead_sd") or "")  # O(1)
     return lsd if lsd.is_dir() else None  # O(1)
 
 
-def task_title_lines(wid: str, w: dict) -> list[str]:  # O(t + L + a + w)
+def task_title_lines(wid: str, w: dict[str, Any]) -> list[str]:  # O(t + L + a + w)
     """`  N/M <title> (Tn, state)` per task of a live lead's plan; [] for any other worker or without a readable plan."""
     lsd = _live_lead(w)  # O(1)
     if lsd is None:  # O(1)
@@ -354,7 +359,7 @@ def task_title_lines(wid: str, w: dict) -> list[str]:  # O(t + L + a + w)
         return []  # O(1)
 
 
-def lead_progress(wid: str, w: dict, full: bool = False) -> str | None:  # O(t + L + a + w)
+def lead_progress(wid: str, w: dict[str, Any], full: bool = False) -> str | None:  # O(t + L + a + w)
     """One progress line for a live lead worker (#906), read from the lead's own run folder; None for any other worker."""
     lsd = _live_lead(w)  # O(1)
     if lsd is None:  # O(1)
@@ -392,7 +397,7 @@ def lead_progress(wid: str, w: dict, full: bool = False) -> str | None:  # O(t +
         return f"{head}progress unreadable ({type(e).__name__})"  # O(1)
 
 
-def last_report(sd: Path, wid: str, w: dict) -> tuple[str, Path | None]:  # O(report)
+def last_report(sd: Path, wid: str, w: dict[str, Any]) -> tuple[str, Path | None]:  # O(report)
     """(status, path) of the worker's last collected report json; ("none", None) without one of its own (id of another worker, broken json, no string status)."""
     import fleet_io  # O(1)
     label = str(w.get("last_task") or w.get("task") or wid).split(",")[0]  # O(len)
@@ -403,10 +408,11 @@ def last_report(sd: Path, wid: str, w: dict) -> tuple[str, Path | None]:  # O(re
         return "none", None  # O(1)
     if not isinstance(d, dict) or d.get("id") != wid or not isinstance(d.get("status"), str):  # O(1)
         return "none", None  # O(1)
-    return d["status"], p  # O(1)
+    status: str = d["status"]  # O(1)
+    return status, p  # O(1)
 
 
-def _plan_text(w: dict, live: bool) -> str:  # O(plan bytes)
+def _plan_text(w: dict[str, Any], live: bool) -> str:  # O(plan bytes)
     """The plan of a lead as shown: relative to its worktree when inside, ` (gone)` when missing, `none found` for no file."""
     lsd = Path(str(w["lead_sd"])) if w.get("lead_sd") else None  # O(1)
     spawn = Path(str(w["plan"])) if w.get("plan") else None  # O(1)
@@ -426,7 +432,7 @@ def _plan_text(w: dict, live: bool) -> str:  # O(plan bytes)
     return text if plan.exists() else text + " (gone)"  # O(1)
 
 
-def lead_line(sd: Path, wid: str, w: dict) -> str:  # O(plan bytes)
+def lead_line(sd: Path, wid: str, w: dict[str, Any]) -> str:  # O(plan bytes)
     """`lead Wn <state>: last status <status>; report <json>; worktree <path>; plan <path>` of one plan lead; never raises (#1425)."""
     try:  # O(1)
         import fleet  # O(1)
@@ -442,7 +448,7 @@ def lead_line(sd: Path, wid: str, w: dict) -> str:  # O(plan bytes)
         return f"lead {wid} {w.get('state')}: unreadable ({type(e).__name__})"  # O(1)
 
 
-def lead_lines(sd: Path, fleet: dict) -> list[str]:  # O(w log w + plan bytes)
+def lead_lines(sd: Path, fleet: dict[str, Any]) -> list[str]:  # O(w log w + plan bytes)
     """One line per plan lead (role lead with a spawn plan): those neither stopped nor blocked first (file order), then the newest spawned (#1425)."""
     ws = [(k, w) for k, w in (fleet.get("workers") or {}).items() if isinstance(w, dict) and w.get("role") == "lead" and w.get("plan")]  # O(w)
     live = [x for x in ws if x[1].get("state") not in ("stopped", "blocked")]  # O(w)
@@ -464,7 +470,7 @@ def backlog_line(sd: Path) -> str:  # O(batches^2 * files)
         return f"backlog: unreadable ({type(e).__name__})"  # O(1)
 
 
-def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
+def overview(sd: Path, plan: str | Path | None) -> list[str]:  # O(t + L + a + w)
     import orchestrator  # O(1)
     import plan_tools  # O(1)
     sd = Path(sd)  # O(1)
@@ -504,7 +510,7 @@ def overview(sd: Path, plan) -> list:  # O(t + L + a + w)
     return out  # O(1)
 
 
-def main(argv: list | None = None) -> int:  # O(overview)
+def main(argv: list[str] | None = None) -> int:  # O(overview)
     import orchestrator  # O(1)
     ap = argparse.ArgumentParser(prog="status.py")  # O(1)
     ap.add_argument("--plan", default=None)  # O(1)
