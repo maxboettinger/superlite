@@ -12,7 +12,7 @@ import commit_task  # noqa: E402
 
 CLI = "import argparse\n\n\ndef main():\n    argparse.ArgumentParser().parse_args()\n    return 0\n"
 MAIN = "import sys\n\nfrom tool.cli import main\n\nsys.exit(main())\n"
-BLOCK = "import time\n\ntime.sleep(60)\n"
+BLOCK = "import time\n\n_ = time.sleep(60)\n"
 FAST = {"SUPERLITE_IMPORT_TIMEOUT": "2"}
 TIMEOUT = 'TimeoutExpired: import did not finish in 2 s (top-level code that blocks: move it under if __name__ == "__main__":)'
 

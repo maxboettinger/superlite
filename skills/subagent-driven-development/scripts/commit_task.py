@@ -40,7 +40,7 @@ task owns are left uncommitted; when its owner is committed and not running and 
 checkpoint, `left uncommitted (owned by T2, changed after its checkpoint; run commit_task T2): F` says so. A changed file another task owns that Tn's fresh fleet report lists (or that nothing but Tn can have written) fails `Tn FAILED: edits F owned by Tm` with a `next: ... --also F --ruling` line (#907). A file another task claims (`--also` or `--claim` ruling) prints nothing when its claimer is in this call or the file equals the newest checkpoint, else `left uncommitted (claimed by T2, changed after its checkpoint; run commit_task T2): F` (claimer committed, not running) or `left uncommitted (claimed by T2; commit_task T2 commits it once T2 is done): F`. Each stderr note
 prints once per call, not once per task). A file this task owns that a running sibling (busy in pool.json, outside this call) also owns and that
 differs from the newest checkpoint is held out: one `left uncommitted (shared with running T2; commit_task T1 again once it is done): F` note per task;
-a task left with nothing fails `nothing to commit; held for running T2: F`; --also files and the Wave 0 task are never held, py_compile plus an import check on each touched .py file (a file under a `fixtures/` folder is a data script and is skipped, noted `import check skipped (fixture): F`; a `__main__.py` is compiled but not imported, noted `import check skipped (__main__ runs the program): F`; an import that blocks fails `import F:0 TimeoutExpired: import did not finish in N s ...` naming the file, `SUPERLITE_IMPORT_TIMEOUT` (seconds) overrides the 120 s limit; a ModuleNotFoundError for a package found in the repo outside the import roots names the `"pythonpath"` fix; #1068: the check runs under the project's environment, a declared main dependency missing there is the non-blocking note `import warning F:L ... (declared dependency not installed under CMD; environment gap, not blocking)`, a uv environment that never starts the check is `import check not run under CMD: WHY (environment gap, not blocking)`, and a standalone script whose top-level code runs the program is never imported, noted `import check skipped (script: top-level code runs the program): F`; #1174: an import that reaches another pending task's `NotImplementedError: Tn...` stub is the non-blocking note `import warning F:L <error> (import reaches Tn's stub, not blocking)`), commit
+a task left with nothing fails `nothing to commit; held for running T2: F`; --also files and the Wave 0 task are never held, py_compile plus an import check on each touched .py file (a file under a `fixtures/` folder is a data script and is skipped, noted `import check skipped (fixture): F`; a `__main__.py` is compiled but not imported, noted `import check skipped (__main__ runs the program): F`; an import that blocks fails `import F:0 TimeoutExpired: import did not finish in N s ...` naming the file, `SUPERLITE_IMPORT_TIMEOUT` (seconds) overrides the 120 s limit; a ModuleNotFoundError for a package found in the repo outside the import roots names the `"pythonpath"` fix; #1068: the check runs under the project's environment, a declared main dependency missing there is the non-blocking note `import warning F:L ... (declared dependency not installed under CMD; environment gap, not blocking)`, a uv environment that never starts the check is `import check not run under CMD: WHY (environment gap, not blocking)`, and a standalone script whose top-level code runs the program is never imported, noted `import check skipped (script: top-level code runs the program): F; #1457: a file whose module-level code starts work (subprocess, os.system and its family, concurrent.futures, threading.Thread, multiprocessing pools, asyncio.run) or calls anything but a setup call outside if __name__ == "__main__" is compiled only, never imported, noted import check skipped (compiled only: <reason>): F`; so is a file whose import would run a work starter (its package `__init__.py` or a project file it imports at module level, at any depth, whose module-level code calls one; a top-level call statement there does not count), noted `compiled only: imports G (<reason>)`; #1174: an import that reaches another pending task's `NotImplementedError: Tn...` stub is the non-blocking note `import warning F:L <error> (import reaches Tn's stub, not blocking)`), commit
 with the task title, append the SHA to the progress ledger, then launch in the
 background `sl probe_run --commit SHA [--plan P]` and, for every seam of the task graph
 (`sl plan_tools taskgraph --format full`) that involves this task and whose both
@@ -84,7 +84,7 @@ import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
-from collections.abc import Collection, Iterable, Mapping, Sequence  # O(1)
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence  # O(1)
 from pathlib import Path, PurePosixPath  # O(1)
 from typing import Any  # O(1)
 
@@ -308,9 +308,9 @@ def runs_on_import(path: str | Path) -> bool:  # O(file size) parse and walk; Tr
     body) reads sys.argv, parses arguments, exits or raises SystemExit."""
     try:  # O(1)
         tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
-    except (OSError, SyntaxError, ValueError):  # O(1)
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
         return False  # O(1)
-    argv_name = any(isinstance(n, ast.ImportFrom) and n.module == "sys" and any(a.name == "argv" and not a.asname for a in n.names)  # O(nodes)
+    argv_name =any(isinstance(n, ast.ImportFrom) and n.module == "sys" and any(a.name == "argv" and not a.asname for a in n.names)  # O(nodes)
                     for n in ast.walk(tree))  # O(nodes)
 
     def hit(n: ast.AST) -> bool:  # O(1)
@@ -350,7 +350,219 @@ def runs_on_import(path: str | Path) -> bool:  # O(file size) parse and walk; Tr
             return any(walk_stmt(x) for x in st.orelse)  # O(nodes)
         return hit(st) or walk(st)  # O(nodes)
 
-    return walk_stmt(tree)  # O(nodes)
+    try:  # O(1)
+        return walk_stmt(tree)  # O(nodes)
+    except (RecursionError, MemoryError):  # too deeply nested to walk: starts_work, which reads iteratively, decides | O(1)
+        return False  # O(1)
+
+
+_WORK_NAMES = {"os.system", "os.popen", "os.fork", "os.forkpty", "os.startfile", "pty.spawn", "asyncio.run", "asyncio.create_subprocess_exec",
+               "asyncio.create_subprocess_shell", "threading.Thread", "threading.Timer", "_thread.start_new_thread", "_thread.start_new"}  # O(1)
+_WORK_LAST = {"ThreadPoolExecutor", "ProcessPoolExecutor", "Popen", "run_until_complete", "run_forever"}  # O(1)
+_SETUP_NAMES = {"sys.setrecursionlimit", "sys.set_int_max_str_digits", "csv.field_size_limit", "atexit.register", "faulthandler.enable",
+                "mimetypes.add_type", "mimetypes.init", "locale.setlocale", "random.seed", "codecs.register", "copyreg.pickle"}  # O(1)
+_SETUP_PREFIX = ("sys.path.", "os.environ.", "logging.", "warnings.")  # O(1)
+_CONTAINER_METHODS = {"append", "extend", "insert", "update", "add", "setdefault", "discard", "remove", "pop", "clear", "sort"}  # O(1)
+
+
+def _aliases(tree: ast.Module) -> dict[str, str]:  # O(nodes)
+    alias = {}  # name bound by an import -> dotted target | O(imports)
+    for n in _import_time_nodes(tree, alias):  # the code that runs at import; it reads alias as filled so far (t.TYPE_CHECKING) | O(nodes)
+        if isinstance(n, ast.Import):  # O(1)
+            for a in n.names:  # O(1)
+                alias[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]  # O(1)
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:  # O(1)
+            for a in n.names:  # O(1)
+                if a.name != "*":  # O(1)
+                    alias[a.asname or a.name] = f"{n.module}.{a.name}"  # O(1)
+    return alias  # O(1)
+
+
+def _dotted(func: ast.expr, alias: dict[str, str]) -> str:  # dotted name of a Name or Attribute chain over a Name, else the last attribute | O(depth)
+    parts = []  # O(1)
+    while isinstance(func, ast.Attribute):  # O(depth)
+        parts.append(func.attr)  # O(1)
+        func = func.value  # O(1)
+    if isinstance(func, ast.Name):  # O(1)
+        return ".".join([alias.get(func.id, func.id), *reversed(parts)])  # O(depth)
+    return parts[0] if parts else ""  # O(1)
+
+
+def _import_time_nodes(tree: ast.AST, alias: dict[str, str]) -> Iterator[ast.AST]:  # O(nodes)
+    """The nodes of the module-level code that runs on import, pre-order in source order. An explicit stack: a generated
+    module nests deeper than the recursion limit."""
+    stack = [tree]  # O(1)
+    while stack:  # O(nodes)
+        node = stack.pop()  # O(1)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
+            # decorators and default values run at import, the body does not; a keyword-only argument may have none
+            run = [e for e in [*getattr(node, "decorator_list", []), *node.args.defaults, *node.args.kw_defaults] if e is not None]  # O(exprs)
+        elif isinstance(node, ast.If) and (_is_main_guard(node.test) or _dotted(node.test, alias) == "typing.TYPE_CHECKING"):  # O(depth)
+            run = node.orelse  # the body never runs at import | O(1)
+        else:
+            yield node  # O(1)
+            run = list(ast.iter_child_nodes(node))  # O(children)
+        stack.extend(reversed(run))  # O(children)
+
+
+def starts_work(path: str | Path) -> str | None:  # O(file size) parse and walk; a reason when the module-level code starts work or makes a non-setup call, else None (#1457)
+    """Why importing the file would run work (a process, thread, pool or event loop, or an unguarded top-level call that is no
+    setup call), or None. Module-level code only: def bodies, lambda bodies, `if __name__ == "__main__":` and
+    `if TYPE_CHECKING:` bodies are never read. A file too deeply nested to parse reads like a syntax error: None."""
+    try:  # O(1)
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
+        return None  # O(1)
+    alias = _aliases(tree)  # O(nodes)
+
+    def resolve(func: ast.expr) -> str:  # O(depth)
+        return _dotted(func, alias)  # O(depth)
+
+    calls, stmts = [], []  # Call nodes, and Expr statement values, of the module-level code | O(nodes)
+    loggers = set()  # names assigned from logging.getLogger(...) | O(assignments)
+    contexts = set()  # names assigned from multiprocessing.get_context(...) | O(assignments)
+    named = {"logging.getLogger": loggers, "multiprocessing.get_context": contexts}  # O(1)
+    for node in _import_time_nodes(tree, alias):  # O(nodes)
+        if isinstance(node, ast.Call):  # O(1)
+            calls.append(node)  # O(1)
+        elif isinstance(node, ast.Expr):  # O(1)
+            stmts.append(node.value)  # O(1)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call) and (made := resolve(node.value.func)) in named:  # O(depth)
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]  # O(1)
+            named[made].update(t.id for t in targets if isinstance(t, ast.Name))  # O(targets)
+
+    def sets_up_logging(func: ast.expr) -> bool:  # the callee chain, looking through Calls, starts at logging, warnings or a logger | O(depth)
+        parts = []  # O(1)
+        while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
+            if isinstance(func, ast.Attribute):  # O(1)
+                parts.append(func.attr)  # O(1)
+                func = func.value  # O(1)
+            else:
+                func = func.func  # O(1)
+        if not isinstance(func, ast.Name) or not parts:  # O(1)
+            return False  # O(1)
+        return func.id in loggers or ".".join([alias.get(func.id, func.id), *reversed(parts)]).startswith(("logging.", "warnings."))  # O(depth)
+
+    def call_root(func: ast.expr) -> str | None:  # the innermost callee of a chain that passes through Calls, else None | O(depth)
+        root = None  # O(1)
+        while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
+            if isinstance(func, ast.Call):  # O(1)
+                root = func = func.func  # O(1)
+            else:
+                func = func.value  # O(1)
+        return None if root is None else resolve(root)  # O(depth)
+
+    for c in sorted(calls, key=lambda c: (c.lineno, c.col_offset)):  # rule 1: source order | O(n log n)
+        name = resolve(c.func)  # O(depth)
+        last = name.rsplit(".", 1)[-1]  # O(1)
+        root = call_root(c.func)  # O(depth)
+        f = c.func  # O(1)
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in contexts:  # a context held in a name | O(1)
+            root = "multiprocessing.get_context"  # O(1)
+        if root and root.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}:  # O(1)
+            return f"top-level code starts work: {root}().{last} at line {c.lineno}"  # O(1)
+        if (name.startswith(("subprocess.", "concurrent.futures.", "os.exec", "os.spawn", "os.posix_spawn")) or name in _WORK_NAMES
+                or (name.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}) or last in _WORK_LAST):  # O(1)
+            return f"top-level code starts work: {name} at line {c.lineno}"  # O(1)
+    for value in sorted(stmts, key=lambda v: (v.lineno, v.col_offset)):  # rule 2: an unguarded call that is no setup call | O(n log n)
+        queue = [value]  # breadth first, the outermost call first, lambda bodies skipped | O(1)
+        call = None  # O(1)
+        while queue and call is None:  # O(nodes)
+            n = queue.pop(0)  # O(1)
+            if isinstance(n, ast.Lambda):  # O(1)
+                continue  # O(1)
+            if isinstance(n, ast.Call):  # O(1)
+                call = n  # O(1)
+                break  # O(1)
+            queue.extend(ast.iter_child_nodes(n))  # O(children)
+        if call is None:  # O(1)
+            continue  # O(1)
+        name = resolve(call.func)  # O(depth)
+        f = call.func  # O(1)
+        if (name in _SETUP_NAMES or name.startswith(_SETUP_PREFIX) or sets_up_logging(f)  # O(depth)
+                or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in alias and f.attr in _CONTAINER_METHODS)):  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            shown = ast.unparse(f)[:60]  # recursive | O(nodes)
+        except RecursionError:  # O(1)
+            shown = name  # O(1)
+        return f'top-level call {shown} at line {call.lineno} outside if __name__ == "__main__"'  # O(1)
+    return None  # O(1)
+
+
+def _module_imports(path: str | Path) -> list[tuple[int, list[str], list[str]]]:  # O(file size) parse and walk; (level, module parts, imported names) per module-level import, in source order
+    try:  # O(1)
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
+        return []  # O(1)
+    found: list[tuple[int, list[str], list[str]]] = []  # O(1)
+    for node in _import_time_nodes(tree, _aliases(tree)):  # the same code starts_work reads | O(nodes)
+        if isinstance(node, ast.Import):  # O(1)
+            found.extend((0, a.name.split("."), []) for a in node.names)  # O(names)
+        elif isinstance(node, ast.ImportFrom):  # O(1)
+            found.append((node.level, node.module.split(".") if node.module else [], [a.name for a in node.names if a.name != "*"]))  # O(names)
+    return found  # O(1)
+
+
+def _import_files(root: Path, cur: str, statement: tuple[int, list[str], list[str]], shared: Sequence[PurePosixPath]) -> list[str]:  # O(depth * (bases + names)) lookups; the project files one import statement of `cur` runs
+    level, parts, names = statement  # O(1)
+    folder = PurePosixPath(cur).parent  # O(depth)
+    stems = [*(parts[:i] for i in range(1, len(parts) + 1)), *([*parts, n] for n in names)]  # each package, the module, each submodule | O(parts + names)
+    if level:  # relative: the file's own folder, level - 1 folders up | O(1)
+        if level - 1 > len(folder.parts):  # above root | O(1)
+            return []  # O(1)
+        for _ in range(level - 1):  # O(level)
+            folder = folder.parent  # O(1)
+        bases = [folder]  # O(1)
+    else:
+        package_base = folder  # O(1)
+        while package_base.parts and (root / package_base / "__init__.py").is_file():  # O(depth)
+            package_base = package_base.parent  # O(1)
+        # every base that has the name, in the import driver's search order: which one Python takes is not guessed
+        bases = [b for b in dict.fromkeys([*shared, package_base, folder])  # O(bases); none left: stdlib or site-packages
+                 if (root / b / (parts[0] + ".py")).is_file() or (root / b / parts[0]).is_dir()]  # O(1)
+    out = []  # O(1)
+    for base in bases:  # O(bases)
+        for stem in stems:  # a plain folder adds nothing itself | O(parts + names)
+            target = base.joinpath(*stem)  # O(depth)
+            for f in (target / "__init__.py", target.parent / (target.name + ".py")):  # a package wins over a module | O(1)
+                if (root / f).is_file():  # O(1)
+                    out.append(f.as_posix())  # O(depth)
+                    break  # O(1)
+    return out  # O(1)
+
+
+def imports_work(rel: str | PurePosixPath, root: str | Path, roots: Sequence[str] = (), cache: dict[Any, Any] | None = None) -> str | None:  # O(files in the closure * file size); each file parsed once per cache
+    """`imports F (<starts_work reason>)` for the first project file F that importing rel would run and whose module-level code
+    calls a work starter (a top-level call statement there does not count), or None. Breadth first in source order: rel's
+    package `__init__.py` files, its module-level imports, then theirs; never rel."""
+    root = Path(root)  # O(1)
+    cache = {} if cache is None else cache  # path -> starts_work reason; ("imports", path) -> its import statements | O(1)
+    rel = PurePosixPath(rel).as_posix()  # O(len)
+    listed = sorted((os.path.normpath(r).replace(os.sep, "/") for r in roots), key=len, reverse=True)  # O(r log r)
+    src = ["src"] if (root / "src").is_dir() else []  # O(1)
+    order = [*pyroots.config_roots(root, rel), ".", *src, *listed]  # IMPORT_DRIVER's sys.path order | O(r)
+    shared = [PurePosixPath(b) for b in order if b != ".." and not b.startswith(("../", "/"))]  # inside root only | O(r)
+
+    def imported(cur: str) -> list[str]:  # O(statements * depth)
+        key = ("imports", cur)  # O(1)
+        if key not in cache:  # O(1)
+            cache[key] = _module_imports(root / cur)  # O(size)
+        return [f for st in cache[key] for f in _import_files(Path(root), cur, st, shared)]  # O(statements)
+
+    packages = [(p / "__init__.py").as_posix() for p in reversed(PurePosixPath(rel).parents) if p.parts]  # outermost first | O(depth)
+    queue = [*(f for f in packages if (root / f).is_file()), *imported(rel)]  # O(depth + statements)
+    seen = {rel}  # O(1)
+    for cur in queue:  # grows while read: breadth first | O(files)
+        if cur in seen:  # O(1)
+            continue  # O(1)
+        seen.add(cur)  # O(1)
+        if cur not in cache:  # O(1)
+            cache[cur] = starts_work(root / cur)  # O(size)
+        if cache[cur] is not None and cache[cur].startswith("top-level code starts work: "):  # rule 1 only; a rule 2 call is walked through | O(1)
+            return f"imports {cur} ({cache[cur]})"  # O(1)
+        queue.extend(imported(cur))  # O(statements)
+    return None  # O(1)
 
 
 def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root: str | Path = ".", notes: list[tuple[str, str, int, str]] | None = None, stubs: Collection[str] | None = None) -> list[tuple[str, int, str]]:  # O(m_py * import cost) + 1 process spawn (batched)
@@ -358,8 +570,24 @@ def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root
     Files no import can name are skipped, and so is a script whose top-level code runs the program (#1068); a missing
     optional dependency is a warning; a missing declared main dependency, or a uv environment that never started the
     check, is a non-blocking environment gap (#1068); the #1140 environment note goes to notes as ("venv", "", 0, note). All go to notes.
+    A file whose module-level code starts work (starts_work, #1457) is never imported: a ("skip", F, 0, "compiled only: <reason>") note.
+    Neither is a file whose import would run a work starter (its package `__init__.py` or a project file it imports at module
+    level, at any depth, whose module-level code calls one; a top-level call statement there does not count; imports_work):
+    the same note, naming that file.
     A `NotImplementedError: <id>` whose id is in stubs (another task's planned placeholder, #1174) is a ("stub", ...) note."""
     if not files:  # O(1)
+        return []  # O(1)
+    scripts = [f for f in files if runs_on_import(Path(root) / f)]  # O(total size)
+    work = {f: why for f in files if f not in scripts and (why := starts_work(Path(root) / f))}  # compiled only, never imported (#1457) | O(total size)
+    if notes is not None:  # O(1)
+        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in work.items())  # O(m)
+    files = [f for f in files if f not in work]  # O(m)
+    cache = {}  # shared, so each project file is parsed once per call | O(1)
+    reached = {f: why for f in files if f not in scripts and (why := imports_work(f, root, roots or (), cache))}  # its import would run a work file | O(closure size)
+    if notes is not None:  # O(1)
+        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in reached.items())  # O(m)
+    files = [f for f in files if f not in reached]  # O(m)
+    if not files:  # no process starts for a batch of work files | O(1)
         return []  # O(1)
     cmd, venv_note = _pyrun.project_env(root)  # O(d + P) file lookups, never run
     if venv_note and notes is not None:  # the main checkout's environment, or the tree's own (#1140) | O(1)
@@ -367,7 +595,6 @@ def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root
     uv = len(cmd) > 1  # the uv run command | O(1)
     shown = " ".join(cmd) if uv else os.path.abspath(cmd[0])  # O(a)
     secs = import_timeout()  # O(1)
-    scripts = [f for f in files if runs_on_import(Path(root) / f)]  # O(total size)
 
     def gap(why: str) -> list[tuple[str, int, str]]:  # O(m) one env note per file, nothing blocks
         if notes is not None:  # O(1)

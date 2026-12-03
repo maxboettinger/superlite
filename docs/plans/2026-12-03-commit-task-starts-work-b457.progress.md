@@ -1,0 +1,60 @@
+- start eaf3fbd06efb0af9f10da41e79b442aa7746686f
+- unblocked: dispatched T1 at 03:12:09; waiting on fixes: none
+- tests fast passed=1 failed=33 skipped=0 seconds=1.2
+- tests fast passed=97 failed=2 skipped=0 seconds=4.6
+- tests fast passed=98 failed=1 skipped=0 seconds=7.7
+- tests fast passed=99 failed=0 skipped=0 seconds=9.4
+- commit T1 5077bce305 compile only for work starters
+- Ruling: time.sleep is no setup call; test_commit_task_import_839 BLOCK becomes `_ = time.sleep(60)` (an assignment still blocks at import) - a setup list holding a blocking call would import scripts that sleep - one fixture line
+- Ruling: marker scripts in the 1457 tests write an absolute tmp path - the red run left MARKER in the run root - none
+- tests fast passed=100 failed=0 skipped=0 seconds=10.7
+- commit T1 0d34be8944 compile only for work starters
+- Ruling: T1 also commits tests/scripts/test_commit_task_import_839.py - the 839 blocking fixture becomes an assignment so the timeout path stays tested once a top-level time.sleep statement is compiled only (#1457)
+- tests full passed=18173 failed=9 skipped=12 seconds=507.9
+- Ruling: test_commit_task_stub_1174 fixtures call register_read() as an assignment (`_ = register_read()`) - a bare top-level call statement is compiled only since #1457, an assignment still reaches the stub - one fixture text per case
+- tests fast passed=1 failed=9 skipped=0 seconds=1.3
+- tests fast passed=45 failed=0 skipped=0 seconds=1.8
+- Ruling: T1 also commits tests/scripts/test_commit_task_stub_1174.py - coordinator ruling: findings route --task names this task
+- commit T1 e6e5f4c895 compile only for work starters
+- tests full passed=18182 failed=0 skipped=12 seconds=466.0
+- Ruling: finding 8c9930272f tests/scripts/test_commit_task_import_839.py:15 dismissed - lead's ruling (logged before FR1): time.sleep is no setup call; a top-level time.sleep statement is compiled only like any non-setup call, and the 839 fixture keeps its import-time block through an assignment; the plan's 'unchanged' constraint is superseded by that ruling
+- Ruling: finding 16b6663891 tests/scripts/test_commit_task_stub_1174.py:90 dismissed - lead's ruling: a bare top-level call statement is compiled only since #1457 (the issue's safe default), so a module whose bare call reaches a stub is no longer imported; the 1174 cases keep their intent through an assignment that still runs at import; the file is held by no started batch and is named in notes.md
+- commit T1 78b13e7399 compile only for work starters
+- tests full passed=18189 failed=0 skipped=12 seconds=484.7
+- final review round 1: CHANGES_REQUESTED (3 findings: 2 dismissed by ruling, 1 fixed)
+- Ruling: [scope] a checked file whose import would run a work file (its package __init__.py or a project file in its module-level import closure, any depth, in the batch or not) is compiled only too (imports_work) - the issue expects such a file never to be executed by the check (FR1) - replaces the plan ruling that a checked module's own imports still run - cost: a module importing a flagged file loses its import check (superseded)
+- final review round 2: CHANGES_REQUESTED (1 finding: decorators and defaults run at import)
+- Ruling: decorators and default values of def and lambda count as module-level code for starts_work (they run at import) - FR2 - replaces the plan text that skipped them - cost: none known
+- tests fast passed=42 failed=4 skipped=0 seconds=0.9
+- tests fast passed=46 failed=0 skipped=0 seconds=0.7
+- commit T1 ec45706202 compile only for work starters
+- tests full passed=18193 failed=0 skipped=12 seconds=647.5
+- final review round 3: CHANGES_REQUESTED (4 findings, all accepted: chained logging setup, recursion guard, regular package beats a plain folder, TYPE_CHECKING imports)
+- commit T1 e4256bbb7e compile only for work starters
+- Ruling: adjacent fix: runs_on_import (#1068) returns False on RecursionError or MemoryError so a deep touched file reaches the iterative starts_work - a fixer found the pre-existing crash - none
+- commit T1 da415ead65 compile only for work starters
+- tests full passed=18205 failed=0 skipped=12 seconds=437.2
+- final review round 4: CHANGES_REQUESTED (1 finding accepted: a multiprocessing pool built through get_context)
+- commit T1 efcc17ed0e compile only for work starters
+- tests full passed=18208 failed=0 skipped=12 seconds=415.8
+- final review round 5: CHANGES_REQUESTED (1 finding accepted: rule 2 must not pass through the import closure)
+- Ruling: imports_work passes on only rule 1 (work starter) reasons from the import closure; a top-level call statement in an imported file does not count (FR5) - replaces the FR1 ruling's rule 2 reach - cost: an imported script whose bare main() call starts work through a def body still runs
+- commit T1 40807c404f compile only for work starters
+- tests full passed=18211 failed=0 skipped=12 seconds=401.6
+- final review round 6: CHANGES_REQUESTED (2 findings accepted: a multiprocessing context held in a name, import resolution in every base)
+- Ruling: imports_work resolves each import in every base in the driver order and adds every hit - picking one base missed a work file another base holds (FR3, FR6) - cost: a name that resolves in several bases may over-flag
+- Ruling: starts_work and imports_work are a static best effort: importlib.import_module, __import__, getattr, exec and modules or callables rebound to other names (besides a logger or a multiprocessing context) are out of scope; a later finding about one becomes a Follow-up, not a fix round - static analysis cannot be total - cost: such a dynamic script can still run during a commit
+- commit T1 a7c3b197da compile only for work starters
+- tests full passed=18216 failed=0 skipped=12 seconds=473.1
+- final review round 7: CHANGES_REQUESTED (1 finding accepted: aliases from function-local imports)
+- tests fast passed=69 failed=2 skipped=0 seconds=3.7
+- tests fast passed=71 failed=0 skipped=0 seconds=3.5
+- commit T1 e7507ef25e compile only for work starters
+- tests full passed=18218 failed=0 skipped=12 seconds=620.4
+- final review round 8: APPROVED
+- Ruling: test_experiment_scripts_are_compiled_only uses fixtures of the incident-time e4 and e2_e6 shapes, not the live scripts, which main guarded since (B467 #1474) - found by the merge check before ship - none
+- commit T1 48554f2939 compile only for work starters
+- tests full passed=18442 failed=1 skipped=12 seconds=427.7
+- Ruling: the #1457 functions get type annotations after the ship rebase (main's ruff canonical set from B416 requires ANN) - red ruff test on the rebased tree - none
+- commit T1 3265e50523 compile only for work starters
+- tests full passed=18443 failed=0 skipped=12 seconds=461.7
