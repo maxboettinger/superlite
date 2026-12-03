@@ -9,6 +9,8 @@ else 15 percent; 0 = off) and the memory pressure is not critical (`warn` alone 
 superlite. `gate` waits up to `wait_s` for room and returns None to go ahead, else the busy line, which names the largest
 process outside the agent trees.
 """
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -16,6 +18,10 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Mapping  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from history import home  # $SUPERLITE_HOME | O(1)
@@ -24,7 +30,7 @@ AGENTS = ("claude", "codex", "gemini", "opencode", "droid", "cursor-agent", "qwe
 DEFAULT_EACH = 1 << 30  # assumed size of one agent when none runs | O(1)
 
 
-def _ps() -> list:  # O(p)
+def _ps() -> list[tuple[int, int, int, str]]:  # O(p)
     try:  # O(1)
         r = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,comm="], capture_output=True, text=True, errors="replace", timeout=10)  # O(p)
     except (OSError, subprocess.SubprocessError):  # O(1)
@@ -44,7 +50,7 @@ def _ps() -> list:  # O(p)
 RUNTIMES = ("node", "bun", "deno")  # script runtimes whose comm hides the agent CLI | O(1)
 
 
-def _args(procs: list) -> dict:  # one extra ps call, only for runtime processes | O(p)
+def _args(procs: list[tuple[int, int, int, str]]) -> dict[int, str]:  # one extra ps call, only for runtime processes | O(p)
     pids = [p[0] for p in procs if os.path.basename(p[3]) in RUNTIMES]  # O(p)
     if not pids:  # O(1)
         return {}  # O(1)
@@ -60,7 +66,7 @@ def _args(procs: list) -> dict:  # one extra ps call, only for runtime processes
     return out  # O(p)
 
 
-def _named(procs: list, args_by_pid: dict) -> list:  # O(p)
+def _named(procs: list[tuple[int, int, int, str]], args_by_pid: dict[int, str]) -> list[tuple[int, int, int, str]]:  # O(p)
     out = []  # O(1)
     for pid, ppid, rss, comm in procs:  # O(p)
         words = args_by_pid.get(pid, "").split()  # O(1)
@@ -78,7 +84,7 @@ def _named(procs: list, args_by_pid: dict) -> list:  # O(p)
     return out  # O(p)
 
 
-def _roots(procs: list) -> dict:  # pid -> the outermost agent above it (itself included), for each pid inside an agent tree | O(p * depth)
+def _roots(procs: list[tuple[int, int, int, str]]) -> dict[int, int]:  # pid -> the outermost agent above it (itself included), for each pid inside an agent tree | O(p * depth)
     info = {p[0]: p for p in procs}  # O(p)
     out = {}  # O(1)
     for pid, *_ in procs:  # O(p)
@@ -93,7 +99,7 @@ def _roots(procs: list) -> dict:  # pid -> the outermost agent above it (itself 
     return out  # O(p)
 
 
-def _sums(procs: list, roots: dict) -> list:  # O(p)
+def _sums(procs: list[tuple[int, int, int, str]], roots: dict[int, int]) -> list[int]:  # O(p)
     sums = {}  # O(1)
     for pid, _, rss, _ in procs:  # O(p)
         if pid in roots:  # O(1)
@@ -101,11 +107,11 @@ def _sums(procs: list, roots: dict) -> list:  # O(p)
     return [sums[k] for k in sorted(sums)]  # O(roots)
 
 
-def agent_trees(procs: list) -> list:  # O(p * depth)
+def agent_trees(procs: list[tuple[int, int, int, str]]) -> list[int]:  # O(p * depth)
     return _sums(procs, _roots(procs))  # O(p * depth)
 
 
-def _other(procs: list, roots: dict):  # (name, rss) of the largest process outside every agent tree, or None (#916) | O(p)
+def _other(procs: list[tuple[int, int, int, str]], roots: dict[int, int]) -> tuple[str, int] | None:  # (name, rss) of the largest process outside every agent tree, or None (#916) | O(p)
     rest = [p for p in procs if p[0] not in roots]  # O(p)
     if not rest:  # O(1)
         return None  # O(1)
@@ -116,7 +122,7 @@ def _other(procs: list, roots: dict):  # (name, rss) of the largest process outs
 UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}  # vm.swapusage units | O(1)
 
 
-def _swap_darwin(text: str):  # (total, used) bytes from the `vm.swapusage` line, or (None, None) | O(1)
+def _swap_darwin(text: str) -> tuple[int, ...] | tuple[None, None]:  # (total, used) bytes from the `vm.swapusage` line, or (None, None) | O(1)
     got = {k: re.search(k + r"\s*=\s*([0-9.]+)([KMGT])", text) for k in ("total", "used")}  # O(1)
     total, used = got["total"], got["used"]  # O(1)
     if total is None or used is None:  # O(1)
@@ -124,13 +130,13 @@ def _swap_darwin(text: str):  # (total, used) bytes from the `vm.swapusage` line
     return tuple(int(float(g.group(1)) * UNITS[g.group(2)]) for g in (total, used))  # O(1)
 
 
-def _compressed_darwin(vm: str):  # bytes the compressor occupies, from `vm_stat`, or None | O(lines)
+def _compressed_darwin(vm: str) -> int | None:  # bytes the compressor occupies, from `vm_stat`, or None | O(lines)
     page = re.search(r"page size of (\d+) bytes", vm)  # O(1)
     occ = re.search(r"Pages occupied by compressor:\s*(\d+)", vm)  # O(1)
     return int(page.group(1)) * int(occ.group(1)) if page and occ else None  # O(1)
 
 
-def _darwin(text: str, vm: str = ""):  # O(1)
+def _darwin(text: str, vm: str = "") -> dict[str, Any] | None:  # O(1)
     words = text.split()  # O(1)
     try:  # O(1)
         total, level, pr = (int(x) for x in words[:3])  # O(1)
@@ -141,7 +147,7 @@ def _darwin(text: str, vm: str = ""):  # O(1)
             "swap_total": swap_total, "swap_used": swap_used, "compressed": _compressed_darwin(vm)}  # O(1)
 
 
-def _linux(meminfo: str, psi: str):  # O(lines)
+def _linux(meminfo: str, psi: str) -> dict[str, Any] | None:  # O(lines)
     kb = {}  # O(1)
     for line in meminfo.splitlines():  # O(lines)
         k, _, v = line.partition(":")  # O(1)
@@ -166,7 +172,7 @@ def _linux(meminfo: str, psi: str):  # O(lines)
             "compressed": None}  # O(1)
 
 
-def memory():  # O(1)
+def memory() -> dict[str, Any] | None:  # O(1)
     try:  # O(1)
         if sys.platform == "darwin":  # O(1)
             r = subprocess.run(["sysctl", "-n", "hw.memsize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage"],
@@ -187,7 +193,7 @@ def memory():  # O(1)
     return None  # O(1)
 
 
-def measure(procs=None, mem=None) -> dict:  # O(p)
+def measure(procs: list[tuple[int, int, int, str]] | None = None, mem: dict[str, Any] | None = None) -> dict[str, Any]:  # O(p)
     procs = _ps() if procs is None else procs  # O(p)
     roots = _roots(procs)  # O(p * depth)
     trees = _sums(procs, roots)  # O(p)
@@ -199,7 +205,7 @@ def measure(procs=None, mem=None) -> dict:  # O(p)
             "other": _other(procs, roots)}  # O(p)
 
 
-def limit() -> tuple:  # O(1)
+def limit() -> tuple[int, str]:  # O(1)
     env = os.environ.get("SUPERLITE_MACHINE_LIMIT")  # O(1)
     if env is not None and env.strip().isdigit():  # O(1)
         return int(env), "SUPERLITE_MACHINE_LIMIT"  # O(1)
@@ -210,7 +216,7 @@ def limit() -> tuple:  # O(1)
         return 0, "default"  # O(1)
 
 
-def floor() -> tuple:  # O(1)
+def floor() -> tuple[float, str]:  # O(1)
     env = os.environ.get("SUPERLITE_MACHINE_FLOOR")  # O(1)
     try:  # O(1)
         if env is not None and 0 <= float(env) <= 100:  # O(1)
@@ -231,13 +237,13 @@ def enabled() -> bool:  # O(1)
     return floor()[0] > 0 or limit()[0] > 0  # O(1)
 
 
-def _fleet(m: dict) -> str:  # O(1)
+def _fleet(m: dict[str, Any]) -> str:  # O(1)
     n = m["agents"]  # O(1)
     gb = f"{m['each'] / 2**30:.1f}"  # O(1)
     return f"no agents, {gb} GB assumed" if n == 0 else f"{n} agent{'' if n == 1 else 's'}, about {gb} GB each"  # O(1)
 
 
-def _extra(m: dict) -> list:  # the swap and compressor parts that are known (#902) | O(1)
+def _extra(m: dict[str, Any]) -> list[str]:  # the swap and compressor parts that are known (#902) | O(1)
     out = []  # O(1)
     st, su = m.get("swap_total"), m.get("swap_used")  # O(1)
     if st is not None and su is not None:  # O(1)
@@ -247,11 +253,11 @@ def _extra(m: dict) -> list:  # the swap and compressor parts that are known (#9
     return out  # O(1)
 
 
-def figures(m: dict) -> str:  # the figures a refusal rests on, no percentage (#902) | O(1)
+def figures(m: dict[str, Any]) -> str:  # the figures a refusal rests on, no percentage (#902) | O(1)
     return ", ".join([f"pressure {m.get('pressure') or 'unknown'}"] + _extra(m))  # O(1)
 
 
-def describe(m: dict, floor_pct: float) -> str:  # O(1)
+def describe(m: dict[str, Any], floor_pct: float) -> str:  # O(1)
     fleet = _fleet(m)  # O(1)
     if m["total"] is None or m["free"] is None:  # O(1)
         return f"memory unknown ({fleet})"  # O(1)
@@ -259,7 +265,7 @@ def describe(m: dict, floor_pct: float) -> str:  # O(1)
     return "".join([f"memory {pr}{m['free'] * 100 // m['total']}% free, floor {floor_pct:g}%"] + [", " + x for x in _extra(m)] + [f" ({fleet})"])  # O(1)
 
 
-def cause(m: dict, floor_pct: float, lim: int):  # why a new agent is refused: count, critical, floor, or None (#902) | O(1)
+def cause(m: dict[str, Any], floor_pct: float, lim: int) -> str | None:  # why a new agent is refused: count, critical, floor, or None (#902) | O(1)
     if lim and m["agents"] >= lim:  # O(1)
         return "count"  # O(1)
     if floor_pct <= 0 or m["total"] is None or m["free"] is None:  # O(1)
@@ -269,16 +275,16 @@ def cause(m: dict, floor_pct: float, lim: int):  # why a new agent is refused: c
     return None if (m["free"] - m["each"]) * 100 >= floor_pct * m["total"] else "floor"  # O(1)
 
 
-def room(m: dict, floor_pct: float, lim: int) -> bool:  # O(1)
+def room(m: dict[str, Any], floor_pct: float, lim: int) -> bool:  # O(1)
     return cause(m, floor_pct, lim) is None  # O(1)
 
 
-def _line(m: dict, flo: float, lim: int, src: str) -> str:  # O(1)
+def _line(m: dict[str, Any], flo: float, lim: int, src: str) -> str:  # O(1)
     s = describe(m, flo)  # O(1)
     return s + (f"; {m['agents']} agents of limit {lim} from {src}" if lim else "")  # O(1)
 
 
-def _bound_text(bounds) -> str:  # the given bounds as flags (#902) | O(1)
+def _bound_text(bounds: Mapping[str, int | None] | None) -> str:  # the given bounds as flags (#902) | O(1)
     b = bounds or {}  # O(1)
     parts = []  # O(1)
     if b.get("max_workers") is not None:  # O(1)
@@ -288,7 +294,7 @@ def _bound_text(bounds) -> str:  # the given bounds as flags (#902) | O(1)
     return " and ".join(parts)  # O(1)
 
 
-def bounded_cause(m: dict, bounds: dict, run_workers):  # why `--over-limit` with bounds still refuses, or None (#902) | O(1)
+def bounded_cause(m: dict[str, Any], bounds: Mapping[str, int | None], run_workers: int | None) -> str | None:  # why `--over-limit` with bounds still refuses, or None (#902) | O(1)
     if m.get("pressure") == "critical":  # O(1)
         return "critical"  # O(1)
     mb, st, su = bounds.get("min_swap_free_mb"), m.get("swap_total"), m.get("swap_used")  # O(1)
@@ -317,7 +323,7 @@ def _alive(pid: int) -> bool:  # O(1)
     return True  # O(1)
 
 
-def review_waiting(own_pid=None, now=None):  # what a live review spawn waits for, or None; dead waiters' files go (#902) | O(files)
+def review_waiting(own_pid: int | None = None, now: float | None = None) -> str | None:  # what a live review spawn waits for, or None; dead waiters' files go (#902) | O(files)
     now = time.time() if now is None else now  # O(1)
     for f in sorted(_wait_dir().glob("*.json")):  # O(files)
         try:  # O(1)
@@ -340,7 +346,7 @@ def _register(what: str) -> Path:  # O(1)
     return f  # O(1)
 
 
-def refusal(m: dict, floor_pct: float, lim: int, src: str, why: str, bounds=None, run_workers=None, waiter=None) -> str:  # the figures that drive the refusal; the percentage only when the floor refused (#902) | O(1)
+def refusal(m: dict[str, Any], floor_pct: float, lim: int, src: str, why: str, bounds: Mapping[str, int | None] | None = None, run_workers: int | None = None, waiter: str | None = None) -> str:  # the figures that drive the refusal; the percentage only when the floor refused (#902) | O(1)
     head = f"memory {m['free'] * 100 // m['total']}% free, floor {floor_pct:g}%, " if why == "floor" else "memory "  # O(1)
     mb, mw = (bounds or {}).get("min_swap_free_mb"), (bounds or {}).get("max_workers")  # O(1)
     extra = {"count": f"; {m['agents']} agents of limit {lim} from {src}", "swap": f"; swap free under --min-swap-free-mb {mb}",
@@ -355,7 +361,7 @@ PHRASES = {"count": "agent count at the limit", "critical": "pressure critical",
            "review": "a review spawn waits first"}  # O(1)
 
 
-def gave_up(causes: list, el: int, m: dict, bounds=None, run_workers=None, waiter=None) -> str:  # what the gate saw and what would change it (#902) | O(k)
+def gave_up(causes: list[str], el: int, m: dict[str, Any], bounds: Mapping[str, int | None] | None = None, run_workers: int | None = None, waiter: str | None = None) -> str:  # what the gate saw and what would change it (#902) | O(k)
     k = len(causes)  # O(1)
     seen = list(dict.fromkeys(causes))  # first-seen order | O(k)
     ph = {**PHRASES, "swap": f"swap free under {(bounds or {}).get('min_swap_free_mb')} MB",
@@ -377,7 +383,7 @@ def gave_up(causes: list, el: int, m: dict, bounds=None, run_workers=None, waite
     return f"gave up after {k} check{'' if k == 1 else 's'} in {el} s: {what}; {room_part}"  # O(1)
 
 
-def gate(what: str, wait_s: float, over: bool = False, poll_s: float = 10.0, rank: int = 1, bounds=None, run_workers=None):  # O(wait_s / poll_s * p)
+def gate(what: str, wait_s: float, over: bool = False, poll_s: float = 10.0, rank: int = 1, bounds: Mapping[str, int | None] | None = None, run_workers: int | Callable[[], int | None] | None = None) -> str | None:  # O(wait_s / poll_s * p)
     has_b = bool(bounds) and any(v is not None for v in bounds.values())  # O(1)
     if not enabled() and not has_b:  # O(1)
         return None  # O(1)
@@ -388,16 +394,18 @@ def gate(what: str, wait_s: float, over: bool = False, poll_s: float = 10.0, ran
             (_wait_dir() / f"{os.getpid()}.json").unlink(missing_ok=True)  # O(1)
 
 
-def _count(run_workers):  # the run's live workers now; a callable is read again, one that raises counts as None | O(w)
+def _count(run_workers: int | Callable[[], int | None] | None) -> int | None:  # the run's live workers now; a callable is read again, one that raises counts as None | O(w)
     if not callable(run_workers):  # O(1)
         return run_workers  # O(1)
     try:  # O(1)
-        return run_workers()  # O(w)
+        read: Any = run_workers  # O(1)
+        count: int | None = read()  # O(w)
+        return count  # O(1)
     except Exception:  # O(1)
         return None  # O(1)
 
 
-def _gate(what, wait_s, over, poll_s, rank, bounds, run_workers, register):  # O(wait_s / poll_s * p)
+def _gate(what: str, wait_s: float, over: bool, poll_s: float, rank: int, bounds: Mapping[str, int | None] | None, run_workers: int | Callable[[], int | None] | None, register: Callable[[], object]) -> str | None:  # O(wait_s / poll_s * p)
     flo, _ = floor()  # O(1)
     lim, src = limit()  # O(1)
     t0 = time.monotonic()  # O(1)
@@ -413,7 +421,7 @@ def _gate(what, wait_s, over, poll_s, rank, bounds, run_workers, register):  # O
             if plain:  # O(1)
                 print(f"machine limit overridden (--over-limit): {_line(m, flo, lim, src)}", file=sys.stderr)  # O(1)
             return None  # O(1)
-        why = bounded_cause(m, bounds, rw) if over else plain  # O(1)
+        why = bounded_cause(m, bounds, rw) if over and bounds is not None else plain  # O(1)
         if why is None and rank == 1:  # O(1)
             waiter = review_waiting(os.getpid())  # O(files)
             why = "review" if waiter else None  # O(1)
