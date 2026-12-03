@@ -104,10 +104,12 @@ def test_collection_error_keeps_the_task_incidents_open(tmp_path):
     assert not [e for e in incidents(tmp_path) if e.get("resolution") == "fixed"], incidents(tmp_path)
 
 
-def test_plain_interrupt_stays_no_result(tmp_path):
-    """Exit 2 without a collection error (pytest.exit, Ctrl-C) is no full result: still a no-result stop, never green."""
+def test_plain_interrupt_is_red(tmp_path):
+    """Exit 2 without a collection error (pytest.exit, Ctrl-C) after a counted test is red and names the interrupt (#1491)."""
     write(tmp_path, "import pytest\n\n\ndef test_a():\n    pass\n\n\ndef test_b():\n    pytest.exit('halt', returncode=2)\n")
     r = rt(tmp_path, "--fast", "tests/test_x.py")
-    assert r.returncode == 2, r.stdout + r.stderr
-    assert "error" in summary(tmp_path)
-    assert [e["kind"] for e in incidents(tmp_path)] == ["no-result"]
+    assert r.returncode == 1, r.stdout + r.stderr
+    s = summary(tmp_path)
+    assert (s["passed"], s["failed"]) == (1, 1) and "error" not in s, s
+    assert any("pytest interrupted (exit 2)" in f for f in s["failures"]), s
+    assert [e["kind"] for e in incidents(tmp_path)] == ["test-failure"]
