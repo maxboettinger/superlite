@@ -40,7 +40,7 @@ def test_safe_edit_block_in_fixers_and_reviewer():
         lines = read(f).splitlines()
         for b in SAFE_EDITS:
             assert lines.count(b) == 1, (f, b[:30])
-        i = next(n for n, l in enumerate(lines) if l.startswith("- Format only the files you changed"))
+        i = next(n for n, l in enumerate(lines) if l.startswith("- Formatting: only when the project names a format command"))
         assert lines[i + 1:i + 5] == SAFE_EDITS, f
 
 def test_safe_edit_rules_name_the_hazards():

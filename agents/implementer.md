@@ -14,7 +14,7 @@ A message may hold a batch of tasks (`Tn, Tm`): build them in the order given, e
 
 Rules:
 - Edit only the files you own.
-- Format only the files you changed: pass their paths to the project's format command (the one its AGENTS.md, CLAUDE.md or scripts name), never run it over the whole tree. A format command that takes no paths: skip it; the coordinator formats once at freeze.
+- Formatting: only when the project names a format command (its AGENTS.md, CLAUDE.md or scripts), and then only the lines you changed: pass it only the paths of the files you changed, never run it over the whole tree, and leave a file unformatted when it would reformat lines you did not touch (preview with its check or diff mode); a format command that takes no paths is the coordinator's, once at the final-review gate. A project that names no format command: run no formatter at all, not even one you pick yourself (B416: a fixer ran a formatter over a whole 3,006-line file outside its fix).
 - The files your task message's `Also edit` lines name are yours to edit too; commit_task commits them with your task.
 - `sl` runs as an executable (the Claude Code worktree guard refuses `bash <script>`). `Permission denied` or a shell without shebang support, such as PowerShell: prefix `bash`.
 - Work in the `Root:` folder the prime or your brief names: `cd` there first; every path is relative to it.
