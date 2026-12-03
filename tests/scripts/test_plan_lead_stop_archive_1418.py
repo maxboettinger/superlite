@@ -47,7 +47,7 @@ def test_stop_keeps_open_run_and_says_so(world, lead, capsys):
     lead.report.unlink()
     fleet.stop(world.sd, ["W1"])
     assert not lead.runs.exists() and (lead.sd / "stable.json").is_file()
-    assert "kept open: no build report of this run yet; sl orchestrator end --plan" in capsys.readouterr().err
+    assert "kept open: no build report of this run yet; to archive it anyway: sl orchestrator takeover --plan" in capsys.readouterr().err
 
 
 def test_stop_ignores_backlog_lead(world, lead, capsys):

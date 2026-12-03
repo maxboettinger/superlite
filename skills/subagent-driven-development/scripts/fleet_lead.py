@@ -296,8 +296,8 @@ def plan_brief(plan: str | Path, worktree: str | Path, sl: str | Path) -> str:  
 
 
 def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # O(files): the line to print for a stopped plan lead's run, None when there is none (#1418)
-    """A plan lead's run (record `w` with `plan` and `lead_sd`) that holds a build report written since the run started is
-    archived with `orchestrator.end`; an open run, or one whose session still runs after OWNER_WAIT_S, is kept and the line
+    """A plan lead's run (record `w` with `plan` and `lead_sd`) whose built plan (`status.lead_plan`, else the spawn plan) holds
+    a build report written since the run started is archived with `orchestrator.end`; an open run, or one whose session still runs after OWNER_WAIT_S, is kept and the line
     names the end command; no run: None."""
     plan, lsd = w.get("plan"), w.get("lead_sd")  # O(1)
     if not plan or not lsd or not Path(lsd).is_dir():  # O(1)
@@ -308,12 +308,31 @@ def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # O(files): the line 
     if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933): its ship path archives it (#1452) | O(1)
         return None  # O(1)
     start = orchestrator.run_start(lsd)  # O(file)
+    cands: list[Path] = []  # the plan the lead built first, then the spawn plan (#1471) | O(1)
     try:  # O(1)
-        rep = report.stored_paths(plan)[0]  # O(1)
-        finished = rep.is_file() and (start is None or rep.stat().st_mtime >= start - 2)  # O(1)
-    except OSError:  # O(1)
-        finished = False  # O(1)
-    if finished:  # O(files)
+        import status  # noqa: PLC0415 | O(1)
+        built = status.lead_plan(dict(w))  # before orchestrator.end moves stable.json | O(plan bytes)
+        if built is not None:  # O(1)
+            cands.append(Path(built))  # O(1)
+    except Exception:  # noqa: BLE001 | O(1)
+        pass  # O(1)
+    if Path(plan) not in cands:  # O(1)
+        cands.append(Path(plan))  # O(1)
+    chosen = None  # O(1)
+    seen = set()  # O(1)
+    for cand in cands:  # O(1) iterations
+        try:  # O(1)
+            key = cand.resolve()  # O(1)
+            if key in seen:  # O(1)
+                continue  # O(1)
+            seen.add(key)  # O(1)
+            rep = report.stored_paths(cand)[0]  # O(1)
+            if rep.is_file() and (start is None or rep.stat().st_mtime >= start - 2):  # O(1)
+                chosen = cand  # O(1)
+                break  # O(1)
+        except OSError:  # O(1)
+            continue  # O(1)
+    if chosen is not None:  # O(files)
         owner = orchestrator.alive_owner(lsd)  # O(d)
         for _ in range(int(OWNER_WAIT_S / 0.25)):  # the closed lead's process may still be ending | O(1)
             if not owner:  # O(1)
@@ -321,11 +340,15 @@ def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # O(files): the line 
             _sleep(0.25)  # O(1)
             owner = orchestrator.alive_owner(lsd)  # O(d)
         if owner:  # never move the files of a run its session still works in | O(1)
-            return f"lead run {lsd} kept open: its session {owner[0]} still runs (pid {owner[1]}); sl orchestrator end --plan {lsd} archives it once that session ended"  # O(1)
-        line = orchestrator.end(lsd, str(plan))  # O(files)
+            return f"lead run {lsd} kept open: its session {owner[0]} still runs (pid {owner[1]}); once that session ended: sl orchestrator takeover --plan {lsd}, then sl orchestrator end --plan {lsd}"  # O(1)
+        line = orchestrator.end(lsd, str(chosen))  # O(files)
+        try:  # the dead lead's session file goes with its run | O(1)
+            release_run(lsd)  # O(d)
+        except Exception:  # noqa: BLE001 | O(1)
+            pass  # O(1)
         return None if "nothing to end" in line else f"lead run archived: {line}"  # O(1)
     if (lsd / "orchestrator.json").exists() or (lsd / "stable.json").exists():  # O(1)
-        return f"lead run {lsd} kept open: no build report of this run yet; sl orchestrator end --plan {lsd} archives it"  # O(1)
+        return f"lead run {lsd} kept open: no build report of this run yet; to archive it anyway: sl orchestrator takeover --plan {lsd}, then sl orchestrator end --plan {lsd}"  # O(1)
     return None  # O(1)
 
 
