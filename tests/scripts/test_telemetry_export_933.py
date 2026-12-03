@@ -4,6 +4,7 @@ import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -211,4 +212,4 @@ def test_dispatch_task_anchored_like_live_writer(root):
 
 
 def test_rebuild_annotation_list_of_dict():
-    assert telemetry_export.rebuild.__annotations__["return"] in (list[dict], "list[dict]")
+    assert telemetry_export.rebuild.__annotations__["return"] in (list[dict], "list[dict]", list[dict[str, Any]], "list[dict[str, Any]]")
