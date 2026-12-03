@@ -157,6 +157,7 @@ def _store_session(sd: str | Path, wid: str, name: str) -> None:  # the agent's 
 
 OFF_LIMITS = re.compile(r"^\s*(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:do not touch|off-limits)(?:\*\*|__)?\s*:", re.I)  # O(1)
 OUT_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./)[\w.@%+#~-][\w.@%+#~/-]*)")  # O(1)
+COPY_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./|\./|\.superlite/)[\w.@%+#~-][\w.@%+#~/-]*)")  # O(1) OUT_TOKEN plus ./ and .superlite/ (#1472)
 SYSTEM_TOP = {"dev", "bin", "sbin", "usr", "etc", "System", "Library", "opt", "Applications", "proc", "sys"}  # O(1)
 
 
@@ -179,15 +180,7 @@ def main_checkout(project: str | Path) -> Path | None:  # the main checkout's ro
         return None  # O(1)
 
 
-def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists) | O(len + t)
-    if skills is None:  # O(1)
-        import fleet_roles  # noqa: E402 | O(1)
-        skills = fleet_roles.SKILLS  # O(1)
-    if state.private(sd):  # a private folder is judged against the launch project (#1088) | O(d)
-        project = state.project(sd)  # O(d)
-    bases = [Path(b).resolve() for b in (project, sd, skills)]  # O(1)
-    root = main_checkout(project)  # the main checkout's root itself passes (#1067) | O(1)
-    out: list[str] = []  # O(1)
+def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not touch: / Off-limits: lines | O(len)
     keep, fence = [], None  # O(1)
     for line in text.splitlines(keepends=True):  # fenced code blocks (diffs, logs) are content, not input paths | O(len)
         s = line.strip()  # O(1)
@@ -198,7 +191,63 @@ def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | 
                 keep.append(line)  # O(1)
         elif s.startswith(fence[0] * fence[1]) and not s.strip(fence[0]):  # closing fence: same char, at least as long | O(1)
             fence = None  # O(1)
-    text = "".join(keep)  # O(len)
+    return "".join(keep)  # O(len)
+
+
+def missing_copies(text: str, sd: str | Path, project: str | Path, output: str | Path | None = None) -> list[str]:  # path tokens of TEXT under <sd>/briefs/ that do not exist, the Output: file excepted, first-seen (#1472) | O(len + t)
+    import findings  # noqa: E402 | O(1) lazy
+    import fleet_roles  # noqa: E402 | O(1) lazy
+    kept = _plain_text(findings.unquoted(text, Path(sd))).splitlines()  # O(len)
+    text = "\n".join(line for line in kept if not fleet_roles.OUTPUT_LABEL.match(line))  # O(len)
+    briefs = (Path(sd) / "briefs").resolve()  # O(1)
+    skip = None if output is None else Path(project, output).resolve()  # O(1)
+    out: list[str] = []  # O(1)
+    for m in COPY_TOKEN.finditer(text):  # O(t)
+        if text[m.end():m.end() + 1] in ("<", "{", "*", "$"):  # a template, not a path | O(1)
+            continue  # O(1)
+        tok = m.group(1).rstrip("./")  # O(len)
+        if not tok or tok in out:  # O(t)
+            continue  # O(1)
+        real = Path(project, os.path.expanduser(tok)).resolve()  # O(len)
+        if briefs in real.parents and not real.exists() and real != skip:  # O(d)
+            out.append(tok)  # O(1)
+    return out  # O(1)
+
+
+def _warn_missing(text: str, sd: str | Path, output: str | Path | None = None) -> None:  # one stderr warning per missing run-folder copy; never raises (#1472) | O(len + t)
+    try:  # O(1)
+        for tok in missing_copies(text, sd, state.project(sd), output):  # O(len + t)
+            print(f"warning: the brief names {tok}, which does not exist under {sd}/briefs/: create the copy before the worker needs it, or drop the path (#1472)", file=sys.stderr)  # O(1)
+    except Exception:  # noqa: BLE001 | a warning must not fail the command | O(1)
+        pass  # O(1)
+
+
+def checkout_hint(paths: Sequence[str], sd: str | Path) -> str:  # per other git checkout the refused PATHS lie in, how to brief a worker there; "" without one (#1472) | O(p * d)
+    try:  # O(1)
+        import fleet_io as fio  # noqa: E402 | O(1) lazy
+        project = state.project(sd)  # O(d)
+        own = {Path(r).resolve() for r in (project, state.git_root(project), main_checkout(project)) if r is not None}  # O(d)
+        found: dict[Path, list[str]] = {}  # O(1)
+        for tok in paths:  # O(p)
+            root = state.git_root(fio.local_path(tok, project))  # O(d)
+            if root is not None and root.resolve() not in own:  # O(1)
+                found.setdefault(root, []).append(tok)  # O(1)
+        return "".join(f"; {', '.join(toks)} {'lies' if len(toks) == 1 else 'lie'} in the git checkout {r}: brief a worker there with sl fleet on --plan {r}/.superlite, "  # O(p)
+                       f"the brief under {r}/.superlite/briefs/ and sl fleet spawn --plan {r}/.superlite (#1472)" for r, toks in found.items())  # O(p)
+    except Exception:  # noqa: BLE001 | the refusal stays as it was | O(1)
+        return ""  # O(1)
+
+
+def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists) | O(len + t)
+    if skills is None:  # O(1)
+        import fleet_roles  # noqa: E402 | O(1)
+        skills = fleet_roles.SKILLS  # O(1)
+    if state.private(sd):  # a private folder is judged against the launch project (#1088) | O(d)
+        project = state.project(sd)  # O(d)
+    bases = [Path(b).resolve() for b in (project, sd, skills)]  # O(1)
+    root = main_checkout(project)  # the main checkout's root itself passes (#1067) | O(1)
+    out: list[str] = []  # O(1)
+    text = _plain_text(text)  # O(len)
     for m in OUT_TOKEN.finditer(text):  # O(t)
         tok = m.group(1).rstrip("./")  # O(len)
         if not tok or tok in out:  # O(t)
@@ -249,7 +298,8 @@ def outside_error(what: str, where: object, paths: Sequence[str], sd: str | Path
     named = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")  # O(1)
     return (f"error: {what} {where} names paths outside the project, the run folder and the plugin skills folder: {named}; "  # O(1)
             f"a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)"  # O(1)
-            '; a path the worker must not read or write may stay on a line that starts with "Do not touch:" or "Off-limits:", and fenced code blocks are not checked (#1219)')  # O(1)
+            '; a path the worker must not read or write may stay on a line that starts with "Do not touch:" or "Off-limits:", and fenced code blocks are not checked (#1219)'  # O(1)
+            + checkout_hint(paths, sd))  # O(p * d)
 
 
 def report_refusal(sd: str | Path, brief: str | Path, label: str, project: str | Path) -> str | None:  # the refusal when BRIEF names the worker's own report file, which fleet wait overwrites (#1094), else None | O(file)
@@ -1432,8 +1482,14 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
         if not probs[0].startswith("error: brief not found:"):  # O(1)
             print(fleet_roles.BRIEF_RULES, file=sys.stderr)  # O(1)
         return 2  # O(1)
-    for line in fleet_roles.brief_warnings(Path(a.file).read_text(encoding="utf-8", errors="replace"), a.role, a.web):  # O(file)
+    text = Path(a.file).read_text(encoding="utf-8", errors="replace")  # O(file)
+    for line in fleet_roles.brief_warnings(text, a.role, a.web):  # O(file)
         print(line, file=sys.stderr)  # O(1)
+    sd = _sd(a)  # O(d)
+    output = None  # O(1)
+    if a.role in ("writer", "research"):  # the brief passed above | O(file)
+        output = (writer_output if a.role == "writer" else research_output)(a.file, state.project(sd), sd)  # O(file)
+    _warn_missing(text, sd, output)  # O(len + t)
     print(f"brief ok: {Path(a.file).resolve()} (role {a.role})")  # O(1)
     return 0  # O(1)
 
@@ -2099,6 +2155,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             btext = Path(a.brief).read_text(encoding="utf-8", errors="replace")  # O(file)
             for line in fr_.brief_warnings(btext, a.role, a.web):  # O(file)
                 print(line, file=sys.stderr)  # O(1)
+            _warn_missing(btext, sd, output)  # O(len + t)
         tmo = 540000  # O(1)
         if a.brief or (is_lead and a.wait):  # before any pane: a missing brief or a bad timeout spawns nothing | O(1)
             if a.brief and not is_lead:  # O(file)
