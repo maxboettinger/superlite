@@ -57,10 +57,10 @@
  "quality": {
   "tests": {
    "mode": "full",
-   "passed": 18269,
-   "failed": 3,
+   "passed": 18272,
+   "failed": 0,
    "skipped": 12,
-   "seconds": 763.4,
+   "seconds": 597.4,
    "recorded": false
   },
   "tests_newer": null,
@@ -68,7 +68,7 @@
   "first_time_pass": 4,
   "first_time_n": 6,
   "rework_dispatches": 2,
-  "open_incidents": 4
+  "open_incidents": 0
  },
  "tasks": [
   {

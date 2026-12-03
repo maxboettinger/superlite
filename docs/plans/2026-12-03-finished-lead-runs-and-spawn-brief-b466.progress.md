@@ -26,3 +26,4 @@ Ruling: T6 (docs only) gets no package review; the final reviewer reads its diff
 - commit T6 2e466f4e28 docs
 - final review round 1: CHANGES_REQUESTED (2 findings, both red suite lines: ty unsound-return in fleet._plain_text, docs/fleet.md anchor order; plus the lead's stale #1418 clause in docs/fleet.md); fixed by F-T3-1 and F-T6-1
 Ruling: no second final review round: the round-1 fixes are a type annotation and a docs line move plus one clause, each proven by the test that was red - lead's ruling - cost if wrong: a docs wording slip reaches main
+- tests full passed=18272 failed=0 skipped=12 seconds=597.4
