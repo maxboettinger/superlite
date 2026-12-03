@@ -68,8 +68,8 @@ def test_task_brief_says_checkpoints_are_hidden_and_formats_own_files(run, monke
     text = brief(sd, "fix-F-T1-1.md")
     assert findings.FORMAT_RULE in text and findings.CHECKPOINT_RULE in text
     assert text.index(findings.CHECKPOINT_RULE) > text.index("Commit: `/sl/sl commit_task T1")
-    for s in ("only the files you changed", "pass their paths", "never run it over the whole tree", "takes no paths",
-              "the coordinator's, once at the final-review gate"):
+    for s in ("only when the project names a format command", "the files you changed", "never run it over the whole tree",
+              "takes no paths", "the coordinator's, once at the final-review gate", "run no formatter at all"):
         assert s in findings.FORMAT_RULE
     for s in ("hidden checkpoint", "refs/superlite/", "stay modified in `git status`", "normal"):
         assert s in findings.CHECKPOINT_RULE
