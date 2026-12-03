@@ -510,3 +510,42 @@ def test_docs_name_the_preflight_validate_1253():
     assert ("preflight (with `claude plugin validate --strict .`, before any golden batch, #1253), scoreboard, golden batches, "
             "bump, validate, tag, push") in tools
     assert "Order: preflight (with claude plugin validate --strict .), scoreboard, golden" in " ".join(release.__doc__.split())
+
+
+@pytest.mark.parametrize("dry", [False, True])
+def test_golden_interrupt_exit_130_1489(fx, monkeypatch, capsys, dry):
+    import ship_lock
+
+    def stopped(cases, src, out, rerun=True, timeout_s=5400, seal=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(release.golden, "run", stopped)
+    try:
+        code = go(fx, "minor", *(["--dry-run"] if dry else []))
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt left release.main")
+    assert code == 130
+    cap = capsys.readouterr()
+    assert "golden run stopped: its leads and workers are stopped, nothing is released" in cap.err
+    assert cap.out == ""
+    assert _no_publish(fx)
+    assert not ship_lock.holder(release._ship_lock(Path(fx["root"])))
+
+
+def test_help_names_the_golden_cost_1489(monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "400")
+    assert release.main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert "still runs the paid golden cases (minor 2, major 3 lead runs, a red one once more); add --no-golden to skip them" in out
+    assert "skip the paid golden cases; only with --dry-run" in out
+
+
+def test_docs_name_the_stop_1489():
+    root = Path(release.__file__).resolve().parents[3]
+    rel, tools = (root / "docs/release.md").read_text(), (root / "docs/tools.md").read_text()
+    assert "- 130: stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run; nothing is released" in rel
+    assert "`--dry-run` runs the paid golden batches too (`--no-golden` skips them)" in rel
+    assert "- Ctrl-C, SIGTERM and SIGHUP end a run (exit 130, #1489)" in rel
+    assert "130 stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run" in tools
+    assert "Ctrl-C, SIGTERM and SIGHUP stop the leads and their workers, remove the copies and exit 130 (#1489)" in tools
+    assert "130 stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run" in " ".join(release.__doc__.split())
