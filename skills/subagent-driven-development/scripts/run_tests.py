@@ -45,6 +45,7 @@ a `tests` line to the progress ledger. On every run it also writes
 "files": {"file": [passed, failed], ...}, "started": EPOCH}` (the background pointer also records `"mode"`)
 (a run where pytest produced nothing records failed=1 and the reason, also as `"error"`). Exit 0 when nothing failed, 1 when a
 test failed or none ran, 2 when pytest could not run.
+A test command that exits nonzero while its JUnit report or output holds no failed test is red (#1491): one failure names the cause from pytest's own markers (`pytest interrupted (exit N): ...`, `pytest collection error`, `pytest internal error`, `pytest usage error`), else `exit code N from `cmd`: <last line>`; such a run writes no `verified` incident and takes no stamp. The built-in runner's exit 2 or 3 is such a red result when its report counted a test, else a no-result stop.
 
 --background starts a detached run of the same command, prints `summary: <path>`, a `next:` line (run the wait line now, in the foreground; do not end your turn until it reports) and, last, the `wait:` line, and exits 0
 at once. Each background run gets its own summary file (`test-summary-<id>.json` next to
@@ -160,6 +161,7 @@ ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary r
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
 ENV_MODE = "env"  # the summary mode of a full run given --env: no suite verdict (#1413) | O(1)
 ENV_RUN: list[str] = []  # the caller's --env keys of this run; main sets it | O(1)
+EXIT_CAUSE = ""  # the cause of a nonzero exit with no failed test; such a run writes no verified incident; main resets it (#1491) | O(1)
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
 
@@ -397,6 +399,7 @@ class Gate:  # O(1) where a full run's commands run: through the admission comma
     def run(self, cmd: str | list[str], limit: float | None = None, shell: bool = False, env: Mapping[str, str] | None = None, cwd: str | Path | None = None) -> subprocess.CompletedProcess[Any]:  # O(o) + the run; LimitHit past `limit` seconds
         if self.prefix:  # O(1)
             assert self.a is not None and self.stack is not None  # a prefix is set only with an argparse namespace and an exit stack (full_run_gate) | O(1)
+            Path(self.a.summary).parent.mkdir(parents=True, exist_ok=True)  # the .lockwait note needs it in a project with no state folder yet | O(1)
             try:  # O(1)
                 r = full_gate.run_admitted(self.prefix, cmd, limit, self.a.lock_wait, {**(env if env is not None else os.environ), LOCK_ENV: str(os.getpid())}, str(cwd) if cwd else None,  # O(o)
                                            Path(self.a.summary).with_suffix(".lockwait"))  # O(1)
@@ -1098,6 +1101,9 @@ def parse_junit(xml_path: str | Path) -> tuple[Counts, list[Failure], FileCounts
     counts = {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}  # O(1)
     failures, files = [], {}  # O(1)
     for case in root.iter("testcase"):  # O(T) iterations
+        bare = not (case.get("name") or case.get("classname") or case.get("file"))  # a test a KeyboardInterrupt cut off | O(1)
+        if bare or (case.get("classname"), case.get("name")) == ("pytest", "internal"):  # pytest's session records are no tests (#1491) | O(1)
+            continue  # O(1)
         f = case_file(case)  # O(d) stats per testcase (uncached; repeated in failure_line)
         ok_bad = files.setdefault(f, [0, 0])  # O(1)
         bad = case.find("failure")  # O(1)
@@ -1409,6 +1415,48 @@ def gate_exit_red(a: argparse.Namespace, returncode: int, counts: Counts, failur
     m = re.search(r"^.*(?:FAIL Required test coverage|Required test coverage of .* not reached).*$", strip_ansi(text), re.M)  # O(o)
     failures.append(("-", 0, m.group(0).strip()[:200] if m else "exit 1 from pytest (a pass-through gate failed)"))  # O(1)
     counts["failed"] += 1  # O(1)
+
+
+BANNER = re.compile(r"^!{3,} (.+?) !{3,}\s*$", re.M)  # pytest's session banner | O(1)
+
+
+def exit_cause(rc: int, text: str, command: str) -> str:  # O(len text) why a command exited nonzero, from pytest's own output markers (they survive a maxapp remote wrapper), else the exit code; at most 200 characters
+    out = strip_ansi(text)  # O(len text)
+    internal = [x.strip() for x in re.findall(r"^INTERNALERROR>(.*)$", out, re.M) if x.strip()]  # O(len text)
+    banners = BANNER.findall(out)  # O(len text)
+    usage = re.search(r"^ERROR: .*$", out, re.M) if rc == 4 else None  # O(len text)
+    if internal:  # O(1)
+        cause = f"pytest internal error (exit {rc}): {internal[-1]}"  # O(1)
+    elif banners:  # O(1)
+        what = banners[-1]  # O(1)
+        collect = re.match(r"Interrupted: (\d+ errors? during collection)", what)  # O(len)
+        if collect:  # O(1)
+            cause = f"pytest collection error (exit {rc}): {collect.group(1)}"  # O(1)
+        else:  # O(1)
+            at = re.search(r"^(.+?:\d+): KeyboardInterrupt\s*$", out, re.M) if what == "KeyboardInterrupt" else None  # O(len text)
+            where = f" at {at.group(1).removeprefix(str(Path.cwd()) + os.sep)}" if at else ""  # O(len)
+            cause = f"pytest interrupted (exit {rc}): {what}{where}"  # O(len)
+    elif usage:  # O(1)
+        cause = f"pytest usage error (exit {rc}): {usage.group(0).strip()}"  # O(len)
+    else:  # O(1)
+        last = next((ln for ln in reversed(out.splitlines()) if ln.strip()), "no output")  # O(len text)
+        cause = f"exit code {rc} from `{command}`: {last}"  # O(len)
+    return cause[:200]  # O(1)
+
+
+def exit_red(rc: int, counts: Counts, failures: list[Failure], text: str, command: str, synthesized: bool = False) -> str | None:  # O(len text) a nonzero exit with no failed test is one red failure naming its cause (#1491), for every runner: a green report never outweighs the exit code. synthesized: the counted failure is the output parser's stand-in, so the run is marked and its counts stay
+    global EXIT_CAUSE  # O(1)
+    if not rc:  # O(1)
+        return None  # O(1)
+    cause = exit_cause(rc, text, command)  # O(len text)
+    if counts["failed"]:  # the failures stand; a pytest run cut off after them still verifies nothing | O(1)
+        if synthesized or rc in (2, 3) and cause.startswith(("pytest interrupted", "pytest internal error")):  # O(1)
+            EXIT_CAUSE = cause  # O(1)
+        return None  # O(1)
+    EXIT_CAUSE = cause  # O(1)
+    failures.append(("-", 0, EXIT_CAUSE))  # O(1)
+    counts["failed"] = 1  # O(1)
+    return EXIT_CAUSE  # O(1)
 
 
 def uncollectable_paths(paths: Iterable[str]) -> list[str]:  # O(p) existing files that are not .py: pytest cannot collect them
@@ -2064,8 +2112,9 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE  # O(1)
     RECORDING = False  # O(1)
+    EXIT_CAUSE = ""  # O(1)
     ENV_RUN = env_keys(a)  # the caller's --env keys: a full run with any is no suite verdict (#1413) | O(e)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
@@ -3002,8 +3051,11 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 failures += [("-", 0, f"destination {dests[0]}: exit {r.returncode}")]  # O(1)
             if is_pytest_command(spec["command"]):  # O(len command)
                 gate_exit_red(a, r.returncode, counts, failures, text)  # O(o)
-            if r.returncode and not failures:  # a red exit with no names: name the command | O(1)
-                failures = [("-", 0, f"exit code {r.returncode} from `{spec['command']}`: {last}"[:200])]  # O(1)
+            named = len(failures)  # O(1)
+            if r.returncode and not failures and counts["failed"]:  # counted but unnamed failures: name the command | O(1)
+                failures.append(("-", 0, exit_cause(r.returncode, text, spec["command"])))  # O(len text)
+            if exit_red(r.returncode, counts, failures, text, spec["command"], bool(p.get("synthesized"))) and named:  # also marks a run cut off after its failures, or with no failed test (#1491) | O(len text)
+                failures.pop()  # a named cause stands alone | O(1)
             if r.returncode and p["error"] and not p.get("errors") and ("-", 0, f"build error: {p['error']}"[:160]) not in failures:  # a compile error leads the failures, once (the xcsift branch may have added it) | O(k)
                 failures.insert(0, ("-", 0, f"build error: {p['error']}"[:160]))  # O(1)
             tail_set = {x.strip() for x in p["tail"]}  # O(40)
@@ -3034,6 +3086,8 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 return 1  # O(1)
         elif is_pytest_command(spec["command"]):  # a JUnit-writing pytest command: a pass-through gate that fails pytest is red here too (F-T1-3) | O(len command)
             gate_exit_red(a, r.returncode, counts, failures, text)  # O(o)
+        if report is not None:  # a JUnit report with no failed test over a nonzero exit (#1491) | O(1)
+            exit_red(r.returncode, counts, failures, text, spec["command"])  # O(o)
     if label == "full" and spec.get("lock") is False and r.returncode:  # a red remote run in a worktree behind the main checkout may only lack its fix (#638) | O(1)
         behind = behind_main()  # O(1)
         if behind:  # O(1)
@@ -3630,6 +3684,12 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 return usage_error(a, label, pytest_usage_reason(r.stdout + r.stderr, Path.cwd()))  # O(o + summary size)
             has_xml = xml_path.exists() and xml_path.stat().st_size > 0  # O(1)
             parsed = collection_report(xml_path) if r.returncode == 2 and has_xml else None  # a collection error stops pytest with exit 2 (#196) | O(X + T*d)
+            if parsed is None and r.returncode in (2, 3) and has_xml:  # an interrupt or internal error after counted tests is a red result (#1491) | O(1)
+                try:  # a cut-off report stays no result | O(1)
+                    partial = parse_junit(xml_path)  # O(X + T*d)
+                    parsed = partial if any(partial[0][k] for k in ("passed", "failed", "skipped")) else None  # O(1)
+                except ET.ParseError:  # O(1)
+                    parsed = None  # O(1)
             if parsed is None and (r.returncode not in (0, 1) or not has_xml):  # O(1)
                 tail = (r.stdout + r.stderr).strip().splitlines()[-5:]  # O(O)
                 cause = nothing_collected(strip_ansi(r.stdout + r.stderr), paths, a.marker, Path(".")) if r.returncode == 5 else None  # O(O + file)
@@ -3645,6 +3705,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 return 1 if r.returncode == 5 else 2  # O(1)
             counts, failures, files = parsed or parse_junit(xml_path)  # O(X + T*d)
             gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1) | O(o)
+            exit_red(r.returncode, counts, failures, r.stdout + r.stderr, shlex.join(cmd))  # O(o)
             if check_due(a, spec, label):  # inside the gate: the check holds the full-suite lock too (#1299) | O(1)
                 run_check(a, spec, None, py_env, gate, counts, failures)  # O(o) + the run
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
@@ -3885,14 +3946,15 @@ def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list
     write_summary(a.summary, label, counts, failures, seconds, files=files, started=getattr(a, "started", None))  # O(k + sk + F)
     publish_summary(a)  # O(summary size)
     items: list[tuple[Any, ...]] = [(f, line, ctx, "test-failure", "open") for f, line, ctx in failures]  # O(k)
-    if label == "full" and not ENV_RUN:  # O(1)
+    if label == "full" and not ENV_RUN and not EXIT_CAUSE:  # an exit-red run verifies nothing (#1491) | O(1)
         seen = existing_verified(a.log)  # O(B)
         for f, (ok, bad) in sorted(files.items()):  # O(F log F) sort; O(F) iterations
             ctx = f"run_tests full: {ok} tests pass"  # O(1)
             if ok and not bad and (f, ctx) not in seen:  # O(1) set lookup
                 items.append((f, 0, ctx, "verified", None))  # O(1)
     add_incidents(a.log, items, a.task)  # O(k + F) one append
-    resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered)  # O(B + I + k) a green run closes stale failures (#180, #380)
+    if not EXIT_CAUSE:  # a cut-off run closes nothing: a test it never reached is not passing (#1491) | O(1)
+        resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered)  # O(B + I + k) a green run closes stale failures (#180, #380)
 
     summary = (f"{counts['passed']} {counts['failed']} {counts['skipped']} "  # O(1)
                f"{seconds:.1f}")  # O(1)

@@ -1438,6 +1438,8 @@ def merge_parsed(parts: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:  # 
         extra["errors"] = errors  # O(1)
     if skipped_names:  # likewise only when a part named a skipped test | O(1)
         extra["skipped_names"] = skipped_names[:50]  # O(1)
+    if any(p.get("synthesized") for _, p in parts):  # one destination that went red with no failed test marks the merged result (#1491) | O(parts)
+        extra["synthesized"] = True  # O(1)
     return {"passed": sum(p.get("passed", 0) for _, p in parts), "failed": sum(p.get("failed", 0) for _, p in parts), "skipped": sum(p.get("skipped", 0) for _, p in parts),  # O(parts)
             "names": names[:50], "tail": tail, "empty": empty, "counted": counted, "error": error, "marker": marker, **extra}  # O(1)
 
@@ -1784,7 +1786,7 @@ def _parse_xcode(lines: list[str], rc: int) -> dict[str, Any] | None:  # Swift T
     if not seen and (par_pass or par_fail):  # parallel run: distinct tests, a failure beats a pass | O(t)
         fails = list(dict.fromkeys(n for n in par_fail))  # O(t)
         passed = len([n for n in par_pass if n not in par_fail])  # O(t)
-        return {"passed": passed, "failed": len(fails) or (1 if rc else 0), "skipped": 0, "names": fails[:50], "tail": lines[-40:], "empty": "", "counted": True, "reasons": {}, "skipped_names": [], **_error_marker(lines)}  # O(t)
+        return {"passed": passed, "failed": len(fails) or (1 if rc else 0), "skipped": 0, "names": fails[:50], "tail": lines[-40:], "empty": "", "counted": True, "reasons": {}, "skipped_names": [], **_error_marker(lines), **_synthesized(len(fails), rc)}  # O(t)
     if not seen and not st_passed and not st_names:  # O(1)
         return None  # O(1)
     if not top_seen:  # O(1)
@@ -1799,7 +1801,11 @@ def _parse_xcode(lines: list[str], rc: int) -> dict[str, Any] | None:  # Swift T
         fail = len(st_names) + xc_failed  # O(1)
         passed = max(st_total + xc_total - fail - skipped, 0)  # O(1)
     return {"passed": passed, "failed": fail or (1 if rc else 0), "skipped": skipped,  # O(1)
-            "names": (st_names + [f"{n} (crashed)" for n in gone] + names)[:50], "tail": lines[-40:], "empty": "", "counted": True, "reasons": {}, "skipped_names": (list(st_skipped) + xc_skip_names)[:50], **_error_marker(lines)}  # O(t)
+            "names": (st_names + [f"{n} (crashed)" for n in gone] + names)[:50], "tail": lines[-40:], "empty": "", "counted": True, "reasons": {}, "skipped_names": (list(st_skipped) + xc_skip_names)[:50], **_error_marker(lines), **_synthesized(fail, rc)}  # O(t)
+
+
+def _synthesized(failed: int, rc: int) -> dict[str, bool]:  # the key only when a red exit's one failure counts no failed test (#1491): an exact-shape caller stays valid | O(1)
+    return {"synthesized": True} if rc and not failed else {}  # O(1)
 
 
 def _error_marker(lines: list[str]) -> dict[str, Any]:  # first compiler error line and the last ** ... ** marker | O(o)
@@ -1974,6 +1980,7 @@ def xcsift_summary(lines: list[str], rc: int) -> dict[str, Any] | None:  # count
             n_err += max((_int_key(sm, "errors") or 0) - dropped, 0)  # O(1)
             n_link += _int_key(sm, "linker_errors") or 0  # O(1)
     counted = bool(passed or failed or skipped)  # O(1)
+    synth = _synthesized(failed, rc)  # O(1)
     if not failed and (rc or bare_failed):  # O(1)
         failed = 1  # O(1)
     mk = _error_marker(lines)  # O(o)
@@ -1984,7 +1991,7 @@ def xcsift_summary(lines: list[str], rc: int) -> dict[str, Any] | None:  # count
     else:  # O(1)
         error = mk["error"]  # O(1)
     empty = "" if counted or errors or n_err > 0 or n_link > 0 else "xcsift summary: 0 passed, 0 failed tests"  # O(1)
-    return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "reasons": reasons, "sites": sites, "counted": counted, "empty": empty, "format": "xcsift", "error": error, "errors": errors, "marker": mk["marker"], "skipped_names": [], "tail": lines[-40:], **({"log_lines": n_log, "log_line": log_first} if n_log else {})}  # O(1)
+    return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "reasons": reasons, "sites": sites, "counted": counted, "empty": empty, "format": "xcsift", "error": error, "errors": errors, "marker": mk["marker"], "skipped_names": [], "tail": lines[-40:], **({"log_lines": n_log, "log_line": log_first} if n_log else {}), **synth}  # O(1)
 
 
 def _parse_unittest(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict[str, Any]] | None:  # O(o)
@@ -2117,10 +2124,11 @@ def parse_output(text: str, rc: int) -> dict[str, Any]:  # O(o)
         failed = max(count("failed") + count("failing"), len(names) if rc else 0)  # O(o)
         skipped = sum(int(x) for x in re.findall(r"(\d+)\s+(?:skipped|pending)", blob))  # O(o)
     counted = bool(passed or failed or skipped)  # O(1)
+    synth = _synthesized(failed, rc)  # O(1)
     if rc and not failed:  # a red exit with nothing parsed is one failure, not counted | O(1)
         failed = 1  # O(1)
     empty = "" if counted else next((ln.strip() for ln in lines if re.search(r"\bno tests? (?:files? )?(?:found|ran|to run)|\b0 tests? (?:ran|run|found)|^Ran 0 tests? in |\bno matching tests?(?: cases?)?\b", ln, re.I)), "")  # the runner's own "no tests" line | O(o)
-    return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "tail": lines[-40:], "empty": empty, "counted": counted, "reasons": reasons, "skipped_names": skipped_names, **_error_marker(lines)}  # O(1)
+    return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "tail": lines[-40:], "empty": empty, "counted": counted, "reasons": reasons, "skipped_names": skipped_names, **_error_marker(lines), **synth}  # O(1)
 
 
 def pythonpath_derived(root: str | Path) -> list[str]:  # every folder below the root holding a pytest.ini, sorted (#1387) | O(dirs)
