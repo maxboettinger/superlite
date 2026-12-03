@@ -19,7 +19,7 @@ A block's or group's heredoc, here-string or pipe reaches every command inside i
 A variable's value is used only when bash would not split it (default IFS or the IFS the command sets) and a value with a
 glob is judged as a glob in every mode; `~+`, `~-` and `~` follow PWD, OLDPWD and HOME, `~user` is unknown, and PWD is the
 directory the current command runs in.
-`rm -r` and `rmdir` also pass a folder that holds only untracked, unowned single-link files; every block prints a `Refused command:` line naming the innermost command it came from.
+`rm -r` and `rmdir` also pass a folder git tracks nothing in and no task owns, itself or below (a symlink or hard link below is removed, never followed; `_tree_why` names what still blocks); every block prints a `Refused command:` line naming the innermost command it came from.
 `NAME=(words)` is an array assignment: its words run nothing, its substitutions and redirects are judged, NAME is unknown.
 A loop is walked again while its variables change (still changing after MAX_DIRS rounds: those variables are unknown), and
 a name first assigned in a block or after `&&`/`||` is one possible value, not the value, once that block or chain ends;
@@ -1792,7 +1792,7 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
     return None  # O(1)
 
 
-def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MAX_TREE entries, a symlink, a hard link, a run or git name; "" when ok, any doubt is a reason
+def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MAX_TREE entries, a run or git name, no plain file; a link below is removed, never followed; "" when ok, any doubt is a reason
     try:  # O(1)
         n, todo = 0, [top]  # O(1)
         while todo:  # O(MAX_TREE)
@@ -1802,22 +1802,20 @@ def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MA
                     rel = os.path.relpath(e.path, top).replace(os.sep, "/")  # O(p)
                     if n > MAX_TREE:  # O(1)
                         return f"more than {MAX_TREE} entries"  # O(1)
-                    if e.is_symlink():  # O(1)
-                        return f"symlink {rel}"  # O(1)
                     if e.name in (".git", ".superlite") or e.name.lower() in NAMES:  # O(1)
                         return "holds .git, .superlite or a run file"  # O(1)
+                    if e.is_symlink() or (not e.is_dir(follow_symlinks=False) and e.stat(follow_symlinks=False).st_nlink != 1):  # rm drops this name only (#1458) | O(1)
+                        continue  # O(1)
                     if e.is_dir(follow_symlinks=False):  # O(1)
                         todo.append(e.path)  # O(1)
                     elif not e.is_file(follow_symlinks=False):  # O(1)
                         return f"not a plain file {rel}"  # O(1)
-                    elif e.stat(follow_symlinks=False).st_nlink != 1:  # O(1)
-                        return f"hard link {rel}"  # O(1)
         return ""  # O(1)
     except OSError:  # O(1)
         return "unreadable folder"  # O(1)
 
 
-def _tree_ok(top):  # O(MAX_TREE) | a folder of only plain single-link files and folders, no run or git folder; any doubt is False
+def _tree_ok(top):  # O(MAX_TREE) | a folder of plain files, folders and links (removed, never followed), no run or git name; any doubt is False
     return not _tree_why(top)  # O(MAX_TREE)
 
 
