@@ -254,7 +254,7 @@ def _recheckpoint(sd: Path, wid: str, rec: dict[str, Any], out: dict[str, Any], 
     env = {**os.environ, "SUPERLITE_FLEET_WORKER": wid, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}  # O(1)
     script = str(Path(__file__).resolve().parent / "commit_task.py")  # O(1)
 
-    def call(*args: str) -> subprocess.CompletedProcess:  # O(RECHECKPOINT_S)
+    def call(*args: str) -> subprocess.CompletedProcess[str]:  # O(RECHECKPOINT_S)
         return subprocess.run([sys.executable, script, *args, "--plan", str(sd)], cwd=project, env=env, capture_output=True, text=True, timeout=RECHECKPOINT_S)  # O(RECHECKPOINT_S)
 
     def fail(reason: str) -> dict[str, Any]:  # O(1)
