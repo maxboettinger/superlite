@@ -46,6 +46,7 @@ import statistics  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Iterable  # O(1)
 from typing import Any  # O(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # O(1)
@@ -67,7 +68,7 @@ class PredictError(Exception):  # O(1)
 # Config
 # --------------------------------------------------------------------------
 
-def _load_json(path: Path, what: str) -> dict:  # O(S) read+parse
+def _load_json(path: Path, what: str) -> dict[str, Any]:  # O(S) read+parse
     try:  # O(1)
         return json.loads(Path(path).read_text(encoding="utf-8-sig"))  # O(S) read + JSON parse
     except FileNotFoundError as exc:  # O(1)
@@ -76,11 +77,11 @@ def _load_json(path: Path, what: str) -> dict:  # O(S) read+parse
         raise PredictError(f"{what} is not valid JSON ({path}): {exc}") from exc  # O(1)
 
 
-def _factor(v):  # a cold factor counts when it is a number (no bool) of at least 1 | O(1)
+def _factor(v: object) -> float | None:  # a cold factor counts when it is a number (no bool) of at least 1 | O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 1 else None  # O(1)
 
 
-def cold_factor(config: dict | None = None, coef: dict | None = None) -> float:  # O(S) when coef is read
+def cold_factor(config: dict[str, Any] | None = None, coef: dict[str, Any] | None = None) -> float:  # O(S) when coef is read
     """The factor on a warm run's predicted length for the first run in a fresh mutation, task or worker tree on a compiled stack (#1205, #1215): no compiled output survives a copy into a new path, so that run builds from scratch. test-cmd.json's cold_factor wins, then the predictor file's tests.cold_factor, then the default."""
     got = _factor((config or {}).get("cold_factor")) if isinstance(config, dict) else None  # O(1)
     if got is not None:  # O(1)
@@ -95,7 +96,7 @@ def cold_factor(config: dict | None = None, coef: dict | None = None) -> float: 
     return got if got is not None else float(TEST_COST_DEFAULTS["cold_factor"])  # O(1)
 
 
-def load_models(path=None) -> dict:  # O(S + M)
+def load_models(path: str | Path | None = None) -> dict[str, Any]:  # O(S + M)
     data = _load_json(Path(path) if path else CONFIG_DIR / "models.json", "models file")  # O(S)
     mult = data.get("cache_write_multipliers", {"5m": 1.25, "1h": 2.0})  # O(1)
     for m in data.get("models", {}).values():  # O(M) iterations
@@ -112,10 +113,10 @@ LANG_CLAMP = (0.5, 3.0)  # bounds of a language's time scale | O(1)
 COST_MIN_ROWS = 20  # history rows of one model with a cost needed before its cost calibration applies | O(1)
 COST_CLAMP = (0.5, 6.0)  # bounds of a model's cost scale | O(1)
 REWORK_CLAMP = (0.0, 2.0)  # bounds of a model's rework share | O(1)
-_HIST_CACHE: dict = {}  # O(1)
+_HIST_CACHE: dict[tuple[str, int, int], tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any]]] = {}  # O(1)
 LIVE_ENV = "SUPERLITE_FORECAST_LIVE"  # "0" turns the live inputs off | O(1)
 LIVE_TTL = 10.0  # seconds a read of the live inputs is reused | O(1)
-_LIVE_CACHE: dict = {}  # O(1)
+_LIVE_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}  # O(1)
 TEST_COST_DEFAULTS: dict[str, Any] = {"runs": {"fast": 3, "slow": 3, "build": 1}, "included_run_min": 0.5, "included_full_min": 1.0, "case_s": 0.2, "case_min_cases": 20, "cold_factor": 2.2}  # O(1)
 REVIEW_DEFAULTS: dict[str, Any] = {"words": ["security", "auth"], "rounds": 2.0, "round_min": 2.5, "model": "opus", "cost_factor": 1.0}  # #787 review rounds of a flagged package | O(1)
 _PY_CASE = r"^\s*(?:async\s+)?def\s+(test\w*)\s*\("  # O(1)
@@ -123,13 +124,13 @@ _JS_CASE = r"^\s*(?:it|test)(?:\.\w+)?\s*\("  # O(1)
 CASE_RES = {".py": _PY_CASE, ".swift": r"^\s*(?:@Test\b|(?:override\s+)?func\s+test\w*\s*\()", ".go": r"^func\s+Test\w*\s*\(",  # O(1)
             ".rs": r"#\[(?:tokio::)?test\]", ".kt": r"@Test\b", ".java": r"@Test\b", ".rb": r"^\s*(?:it\s+['\"]|def\s+test_)"}  # O(1)
 CASE_RES.update({e: _JS_CASE for e in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")})  # O(1)
-_CASE_CACHE: dict = {}  # (path, mtime_ns, size) -> case count | O(1)
+_CASE_CACHE: dict[tuple[str, int, int], int] = {}  # (path, mtime_ns, size) -> case count | O(1)
 PROSE_DEFAULTS: dict[str, Any] = {"extensions": [".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc"], "time_factor": 2.0, "calls_factor": 3.0}  # O(1)
 
 
-def history_observations(rows: list) -> list:  # O(R)
+def history_observations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(R)
     """Refit observations from history rows (aggregates only): loc, components, tests and duration."""
-    obs = []  # O(1)
+    obs: list[dict[str, Any]] = []  # O(1)
     for r in rows:  # O(R)
         loc, secs = r.get("loc"), r.get("duration_s")  # O(1)
         if isinstance(loc, (int, float)) and isinstance(secs, (int, float)) and secs > 0:  # O(1)
@@ -138,10 +139,10 @@ def history_observations(rows: list) -> list:  # O(R)
     return obs  # O(R)
 
 
-def language_scales(obs: list, models: dict, coef: dict) -> dict:  # O(R*M)
+def language_scales(obs: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:  # O(R*M)
     """{language: (rows, scale)}: the median actual / predicted per language with at least LANG_MIN_ROWS rows, clamped.
     The prediction is recomputed from each row's features under coef (unscaled), never the row's stored pred_min."""
-    ratios: dict[str, list] = {}  # O(1)
+    ratios: dict[str, list[float]] = {}  # O(1)
     for o in obs:  # O(R)
         if o.get("language") in (None, "unknown"):  # O(1)
             continue  # O(1)
@@ -156,15 +157,15 @@ def language_scales(obs: list, models: dict, coef: dict) -> dict:  # O(R*M)
     return {k: (len(v), round(min(hi, max(lo, statistics.median(v))), 3)) for k, v in sorted(ratios.items()) if len(v) >= LANG_MIN_ROWS}  # O(R log R)
 
 
-def feats_peak(loc: float, coef: dict) -> int:  # context_from without docs and reads | O(1)
+def feats_peak(loc: float, coef: dict[str, Any]) -> int:  # context_from without docs and reads | O(1)
     c = coef["context"]  # O(1)
     return int(round(c["prefix"] + (c["base"] + c["per_loc"] * loc) * c["margin"]))  # O(1)
 
 
-def cost_scales(rows: list, models: dict, coef: dict) -> dict:  # O(R*M + R log R)
+def cost_scales(rows: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:  # O(R*M + R log R)
     """{model: {"rows", "scale", "rework"}} for models with at least COST_MIN_ROWS rows: the median actual / predicted
     cost and the rework share of the cost, both clamped. The prediction is recomputed from each row's features."""
-    seen: dict[str, list] = {}  # model -> (ratio, cost, rework) | O(1)
+    seen: dict[str, list[tuple[float, float, float]]] = {}  # model -> (ratio, cost, rework) | O(1)
     for r in rows:  # O(R)
         loc, usd = r.get("loc"), r.get("cost_usd")  # O(1)
         if not (isinstance(loc, (int, float)) and isinstance(usd, (int, float)) and usd > 0 and r.get("model")):  # O(1)
@@ -192,7 +193,7 @@ def project_language() -> str:  # O(d + entries)
     return history.detect_language(run_tests.project_root(Path.cwd()) or Path.cwd())  # O(d + entries)
 
 
-def load_coef(path=None) -> dict:  # O(S) shipped; O(R) with enough history
+def load_coef(path: str | Path | None = None) -> dict[str, Any]:  # O(S) shipped; O(R) with enough history
     """Shipped coefficients; with no explicit path and at least HISTORY_MIN_ROWS usable history rows
     (`$SUPERLITE_HOME/history.jsonl`) the refit from history instead (deterministic: same rows, same fit).
     With no explicit path, the project's language scale from history (language_scales) goes to time.language_scale."""
@@ -202,7 +203,7 @@ def load_coef(path=None) -> dict:  # O(S) shipped; O(R) with enough history
     return _with_live(_history_coef(coef))  # O(S) + live read
 
 
-def _with_live(coef: dict) -> dict:  # O(size of coef) plus the live read, cached
+def _with_live(coef: dict[str, Any]) -> dict[str, Any]:  # O(size of coef) plus the live read, cached
     """coef with the live inputs applied; any failure, or SUPERLITE_FORECAST_LIVE=0, keeps coef."""
     if os.environ.get(LIVE_ENV) == "0":  # O(1)
         return coef  # O(1)
@@ -213,7 +214,7 @@ def _with_live(coef: dict) -> dict:  # O(size of coef) plus the live read, cache
         return coef  # O(1)
 
 
-def _history_coef(coef: dict) -> dict:  # O(R) with enough history
+def _history_coef(coef: dict[str, Any]) -> dict[str, Any]:  # O(R) with enough history
     try:  # history never breaks a prediction | O(1)
         import history  # O(1)
         hp = history.home() / "history.jsonl"  # O(1)
@@ -243,7 +244,7 @@ def _history_coef(coef: dict) -> dict:  # O(R) with enough history
         return coef  # O(1)
 
 
-def live_inputs(coef: dict) -> dict | None:  # O(1) cached; else the reads of predict_live
+def live_inputs(coef: dict[str, Any]) -> dict[str, Any] | None:  # O(1) cached; else the reads of predict_live
     """The project's test minutes and the contention, read once per LIVE_TTL seconds."""
     import run_tests  # O(1)
     import state  # O(1)
@@ -257,7 +258,7 @@ def live_inputs(coef: dict) -> dict | None:  # O(1) cached; else the reads of pr
     return live  # O(1)
 
 
-def _read_live(root: Path, coef: dict) -> dict:  # O(reads)
+def _read_live(root: Path, coef: dict[str, Any]) -> dict[str, Any]:  # O(reads)
     import predict_live  # O(1)
     tests = predict_live.project_tests(root, coef.get("tests") or {})  # O(ledgers)
     cfg = dict(TEST_COST_DEFAULTS, **(coef.get("tests") or {}))  # O(1)
@@ -279,7 +280,7 @@ def _read_live(root: Path, coef: dict) -> dict:  # O(reads)
     return out  # O(1)
 
 
-def final_review(coef: dict) -> dict:  # the expected final-review rounds, minutes and dollars of one plan | O(1)
+def final_review(coef: dict[str, Any]) -> dict[str, Any]:  # the expected final-review rounds, minutes and dollars of one plan | O(1)
     cfg = dict(FINAL_REVIEW_DEFAULTS, **(coef.get("final_review") or {}))  # O(1)
     rounds, source = float(cfg["rounds"]), "prior"  # O(1)
     hist = (coef.get("live") or {}).get("final_review")  # O(1)
@@ -324,10 +325,10 @@ def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> lis
     return [n for n in counts if 0 < n <= max_rounds]  # O(keep)
 
 
-def ledger_case_seconds(paths: list, keep: int = 50, min_cases: int = 20) -> list:  # O(L)
+def ledger_case_seconds(paths: Iterable[str | Path], keep: int = 50, min_cases: int = 20) -> list[float]:  # O(L)
     """Seconds per case of the newest `- tests fast` ledger lines with at least min_cases cases (passed + failed)."""
     import finish  # O(1)
-    out: list = []  # O(1)
+    out: list[float] = []  # O(1)
     for p in paths:  # O(f) iterations
         try:  # O(1)
             lines = Path(p).read_text(encoding="utf-8", errors="replace").splitlines()  # O(file)
@@ -359,18 +360,18 @@ def count_cases(path: Path) -> int:  # O(file), cached on path, mtime_ns and siz
         return 0  # O(1)
 
 
-def suite_cases(task, root) -> tuple:  # O(tokens + files)
+def suite_cases(task: plan_tools.Task, root: str | Path) -> tuple[list[str], int]:  # O(tokens + files)
     """(files, cases): the existing test files a task's runs rerun (relative paths) and their case count."""
     root = Path(root).resolve()  # O(d)
     if str(SCRIPT_DIR) not in sys.path:  # O(1)
         sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
     import testcmd  # lazy | O(1)
 
-    def under(rel: str):  # an existing regular file below root, else None | O(d)
+    def under(rel: str) -> Path | None:  # an existing regular file below root, else None | O(d)
         f = (root / rel).resolve()  # O(d)
         return f if f.is_file() and (f == root or root in f.parents) else None  # O(d)
 
-    files: list = []  # O(1)
+    files: list[str] = []  # O(1)
     cases = 0  # O(1)
     cmd = testcmd.task_command(task.field_text("tests"))  # O(len)
     if cmd:  # O(1)
@@ -378,7 +379,7 @@ def suite_cases(task, root) -> tuple:  # O(tokens + files)
             toks = shlex.split(cmd)  # O(len)
         except ValueError:  # O(1)
             return [], 0  # O(1)
-        words: set | None = None  # O(1)
+        words: set[str] | None = None  # O(1)
         skip = set()  # O(1)
         for i, tk in enumerate(toks):  # O(tokens) iterations
             if tk == "-k" and i + 1 < len(toks):  # O(1)
@@ -416,7 +417,7 @@ def suite_cases(task, root) -> tuple:  # O(tokens + files)
     return files, cases  # O(1)
 
 
-def suite_info(task, coef: dict) -> dict | None:  # O(files) with live inputs, else None
+def suite_info(task: plan_tools.Task, coef: dict[str, Any]) -> dict[str, Any] | None:  # O(files) with live inputs, else None
     """{files, cases, case_s, run_min} of the task's existing test cases; None without live inputs, a root or cases."""
     lv = coef.get("live") or {}  # O(1)
     if not lv.get("root"):  # O(1)
@@ -433,11 +434,11 @@ def suite_info(task, coef: dict) -> dict | None:  # O(files) with live inputs, e
     return {"files": files, "cases": cases, "case_s": case_s, "run_min": round(cases * case_s / 60.0, 3)}  # O(1)
 
 
-def _num_or_none(v):  # O(1)
+def _num_or_none(v: object) -> float | None:  # O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # O(1)
 
 
-def test_extra_min(feats: dict, coef: dict) -> float:  # O(1)
+def test_extra_min(feats: dict[str, Any], coef: dict[str, Any]) -> float:  # O(1)
     """Minutes the task's test runs add beyond what the time coefficients already hold (0 without live inputs)."""
     lv = coef.get("live") or {}  # O(1)
     fast = _num_or_none((lv.get("tests") or {}).get("fast_min"))  # O(1)
@@ -453,7 +454,7 @@ def test_extra_min(feats: dict, coef: dict) -> float:  # O(1)
     return max(0.0, runs * run_min * factor - runs * cfg["included_run_min"] - slow)  # O(1)
 
 
-def apply_live(coef: dict, live: dict) -> dict:  # O(size of coef)
+def apply_live(coef: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:  # O(size of coef)
     """A copy of coef with the live inputs: a `live` block, size_band.high_min and schedule.tail_min raised."""
     out = json.loads(json.dumps(coef))  # O(size of coef)
     band, sched = out.setdefault("size_band", {"low_min": 1.5, "high_min": 6.0}), out.setdefault("schedule", {"tail_min": 3.5})  # O(1)
@@ -476,7 +477,7 @@ def apply_live(coef: dict, live: dict) -> dict:  # O(size of coef)
     return out  # O(1)
 
 
-def strip_live(coef: dict) -> dict:  # O(size of coef)
+def strip_live(coef: dict[str, Any]) -> dict[str, Any]:  # O(size of coef)
     """A copy of coef without the live block, the band and tail back to their base values."""
     out = json.loads(json.dumps(coef))  # O(size of coef)
     lv = out.pop("live", None)  # O(1)
@@ -488,7 +489,7 @@ def strip_live(coef: dict) -> dict:  # O(size of coef)
     return out  # O(1)
 
 
-def is_prose(task, coef: dict) -> bool:  # O(owns)
+def is_prose(task: plan_tools.Task, coef: dict[str, Any]) -> bool:  # O(owns)
     """Kind: prose, or every owned file has a prose extension; Kind: mechanical never."""
     kind = str(task.field_text("kind") or "").lower()  # O(1)
     if "mechanical" in kind:  # O(1)
@@ -500,14 +501,14 @@ def is_prose(task, coef: dict) -> bool:  # O(owns)
     return bool(owns) and all(str(o).strip().lower().endswith(exts) for o in owns)  # O(owns)
 
 
-def resolve_model(name: str | None, models: dict, coef: dict) -> str:  # O(M)
+def resolve_model(name: str | None, models: dict[str, Any], coef: dict[str, Any]) -> str:  # O(M)
     table = models["models"]  # O(1)
     wanted = (name or coef.get("default_model", "sonnet")).lower()  # O(1)
     if wanted in table:  # O(1)
-        return wanted  # O(1)
+        return str(wanted)  # O(1)
     for key in table:  # O(M) iterations
         if key in wanted:  # O(1) substring test on short names
-            return key  # O(1)
+            return str(key)  # O(1)
     raise PredictError(f"unknown model {name!r}; known: {', '.join(table)}")  # O(M) join
 
 
@@ -515,20 +516,21 @@ def resolve_model(name: str | None, models: dict, coef: dict) -> str:  # O(M)
 # Prediction
 # --------------------------------------------------------------------------
 
-def speed_scale(model: str, models: dict, coef: dict) -> float:  # O(1)
+def speed_scale(model: str, models: dict[str, Any], coef: dict[str, Any]) -> float:  # O(1)
     ref = models["models"][coef.get("reference_model", "sonnet")]["output_tps"]  # O(1)
-    return ref / models["models"][model]["output_tps"]  # O(1)
+    return float(ref / models["models"][model]["output_tps"])  # O(1)
 
 
-def time_from(feats: dict, model: str, models: dict, coef: dict) -> float:  # O(1)
+def time_from(feats: dict[str, Any], model: str, models: dict[str, Any], coef: dict[str, Any]) -> float:  # O(1)
     t = coef["time"]  # O(1)
-    return (t["base_min"] + t["per_component_min"] * feats["components"]  # O(1)
+    total: float = (t["base_min"] + t["per_component_min"] * feats["components"]  # O(1)
             + (t["slow_tests_min"] if feats["tests"] == "slow" else 0.0)  # O(1)
             + t["per_loc_min"] * feats["loc"] * speed_scale(model, models, coef)) * t.get("language_scale", 1.0) \
         * (float((coef.get("prose") or PROSE_DEFAULTS)["time_factor"]) if feats.get("prose") else 1.0) + test_extra_min(feats, coef)  # O(1)
+    return total  # O(1)
 
 
-def context_from(task, feats: dict, coef: dict) -> int:  # O(1)
+def context_from(task: plan_tools.Task, feats: dict[str, Any], coef: dict[str, Any]) -> int:  # O(1)
     c = coef["context"]  # O(1)
     docs = feats.get("docs_chars")  # O(1)
     if docs is None:  # O(1)
@@ -540,7 +542,7 @@ def context_from(task, feats: dict, coef: dict) -> int:  # O(1)
     return int(round(c["prefix"] + var * c["margin"]))  # O(1)
 
 
-def cost_from(feats: dict, peak: int, model: str, models: dict, coef: dict) -> dict:  # O(1)
+def cost_from(feats: dict[str, Any], peak: int, model: str, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:  # O(1)
     c, price = coef["cost"], models["models"][model]  # O(1)
     prefix = coef["context"]["prefix"]  # O(1)
     calls = c["calls_base"] + c["calls_per_100_loc"] * feats["loc"] / 100  # O(1)
@@ -562,7 +564,7 @@ def cost_from(feats: dict, peak: int, model: str, models: dict, coef: dict) -> d
     return {"usd": {k: round(v, 6) for k, v in cost.items()}, "tokens": {k: int(round(v)) for k, v in tokens.items()}}  # O(1)
 
 
-def task_features(task, coef: dict) -> tuple[dict, str]:  # O(1)
+def task_features(task: plan_tools.Task, coef: dict[str, Any]) -> tuple[dict[str, Any], str]:  # O(1)
     raw = task.features  # O(1)
     d = coef["defaults"]  # O(1)
     feats = {  # O(1)
@@ -583,7 +585,7 @@ def task_features(task, coef: dict) -> tuple[dict, str]:  # O(1)
     return feats, source  # O(1)
 
 
-def _section_name(plan, task) -> str:  # the task's `## ` section, `Package:` and a trailing (...) stripped; "" when none | O(L)
+def _section_name(plan: plan_tools.Plan, task: plan_tools.Task) -> str:  # the task's `## ` section, `Package:` and a trailing (...) stripped; "" when none | O(L)
     name = ""  # O(1)
     for i, ln in enumerate(plan.lines[: task.line + 1]):  # O(L) iterations
         if not plan.fenced[i] and re.match(r"^## (?!#)", ln):  # O(s)
@@ -591,7 +593,7 @@ def _section_name(plan, task) -> str:  # the task's `## ` section, `Package:` an
     return name  # O(1)
 
 
-def security_review(task, plan, coef: dict) -> list:  # O(L + owns)
+def security_review(task: plan_tools.Task, plan: plan_tools.Plan | None, coef: dict[str, Any]) -> list[str]:  # O(L + owns)
     """Why a task's package is security-flagged: Review Focus lines of its package naming a `review.words` word."""
     cfg = dict(REVIEW_DEFAULTS, **(coef.get("review") or {}))  # O(1)
     if plan is None or float(cfg["rounds"]) <= 0:  # O(1)
@@ -605,7 +607,7 @@ def security_review(task, plan, coef: dict) -> list:  # O(L + owns)
     return [f"Review Focus {pkg}: {', '.join(sorted(cases & words))}" for pkg, cases in focus.items() if pkg in parts and cases & words]  # O(pkgs)
 
 
-def predict_task(task, models: dict, coef: dict, plan=None) -> dict:  # O(M) via resolve_model, else O(L) with a plan
+def predict_task(task: plan_tools.Task, models: dict[str, Any], coef: dict[str, Any], plan: plan_tools.Plan | None = None) -> dict[str, Any]:  # O(M) via resolve_model, else O(L) with a plan
     feats, source = task_features(task, coef)  # O(1)
     model = resolve_model(feats["model"], models, coef)  # O(M)
     minutes = time_from(feats, model, models, coef)  # O(1)
@@ -632,6 +634,7 @@ def predict_task(task, models: dict, coef: dict, plan=None) -> dict:  # O(M) via
             suite = dict(info, extra_min=gain)  # O(1)
             extra += gain  # O(1)
     review: dict[str, Any] | None = None  # O(1)
+    usd = 0.0  # O(1)
     why = []  # O(1)
     try:  # a failure reading the plan leaves the review term at 0 | O(L)
         why = security_review(task, plan, coef)  # O(L)
@@ -679,7 +682,7 @@ def predict_task(task, models: dict, coef: dict, plan=None) -> dict:  # O(M) via
     return out  # O(1)
 
 
-def predict_plan(plan, models: dict, coef: dict) -> dict:  # O(n)
+def predict_plan(plan: plan_tools.Plan, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:  # O(n)
     tasks = {}  # O(1)
     totals = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0, "total": 0.0}  # O(1)
     minutes = 0.0  # O(1)
@@ -719,7 +722,7 @@ def predict_plan(plan, models: dict, coef: dict) -> dict:  # O(n)
 # Refit
 # --------------------------------------------------------------------------
 
-def _record_list(data) -> list:  # O(R)
+def _record_list(data: object) -> list[Any]:  # O(R)
     if isinstance(data, list):  # O(1)
         return data  # O(1)
     if isinstance(data, dict):  # O(1)
@@ -732,14 +735,14 @@ def _record_list(data) -> list:  # O(R)
     return []  # O(1)
 
 
-def _num(rec: dict, *names):  # O(1)
+def _num(rec: dict[str, Any], *names: str) -> float | None:  # O(1)
     for n in names:  # O(1) iterations (<= 4 names)
         if n in rec and isinstance(rec[n], (int, float)):  # O(1)
             return float(rec[n])  # O(1)
     return None  # O(1)
 
 
-def load_observations(paths: list[str]) -> list[dict]:  # O(S) total input + glob
+def load_observations(paths: list[str]) -> list[dict[str, Any]]:  # O(S) total input + glob
     obs = []  # O(1)
     for pattern in paths:  # O(P) iterations
         files = sorted(glob.glob(pattern)) or [pattern]  # O(F log F) glob + sort
@@ -781,8 +784,8 @@ def _solve(a: list[list[float]], b: list[float]) -> list[float]:  # O(k^3) = O(1
     return [m[i][n] / m[i][i] for i in range(n)]  # O(k)
 
 
-def mean_abs_error(obs: list[dict], models: dict, coef: dict) -> float:  # O(N*M)
-    errs = []  # O(1)
+def mean_abs_error(obs: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any]) -> float:  # O(N*M)
+    errs: list[float] = []  # O(1)
     for o in obs:  # O(N) iterations
         feats = {"components": o["components"], "loc": o["loc"], "tests": "slow" if o["slow"] else "fast"}  # O(1)
         model = resolve_model(o["model"], models, coef)  # O(M)
@@ -798,7 +801,7 @@ def _percentile(xs: list[float], q: float) -> float:  # O(N log N)
     return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)  # O(1)
 
 
-def refit_band(obs: list[dict], coef: dict) -> dict:  # O(N log N)
+def refit_band(obs: list[dict[str, Any]], coef: dict[str, Any]) -> dict[str, Any]:  # O(N log N)
     """high_min = p90 of observed actual task minutes, clamped to [4, 8], rounded to 0.5;
     low_min = 2.5 x the median agent start overhead when the results carry one, else unchanged."""
     band = dict(coef.get("size_band") or {"low_min": 1.5, "high_min": 6.0})  # O(1)
@@ -811,7 +814,7 @@ def refit_band(obs: list[dict], coef: dict) -> dict:  # O(N log N)
     return band  # O(1)
 
 
-def refit(obs: list[dict], models: dict, coef: dict, ridge: float = 0.25) -> tuple[dict, dict]:  # O(N*M + N*k^2)
+def refit(obs: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any], ridge: float = 0.25) -> tuple[dict[str, Any], dict[str, Any]]:  # O(N*M + N*k^2)
     if len(obs) < 4:  # O(1)
         raise PredictError(f"need at least 4 usable observations to refit, got {len(obs)}")  # O(1)
     coef = strip_live(coef)  # no live value is ever written | O(size of coef)
@@ -846,7 +849,7 @@ def refit(obs: list[dict], models: dict, coef: dict, ridge: float = 0.25) -> tup
 # CLI
 # --------------------------------------------------------------------------
 
-def main(argv=None) -> int:  # O(S + n*M + N*M) plus file I/O
+def main(argv: list[str] | None = None) -> int:  # O(S + n*M + N*M) plus file I/O
     for s in (sys.stdout, sys.stderr):  # O(1) iterations (2 streams)
         if isinstance(s, io.TextIOWrapper):  # O(1)
             s.reconfigure(encoding="utf-8")  # O(1)
@@ -876,7 +879,8 @@ def main(argv=None) -> int:  # O(S + n*M + N*M) plus file I/O
         return 0  # O(1)
     except (PredictError, plan_tools.PlanError) as exc:  # O(1)
         print(f"error: {exc}", file=sys.stderr)  # O(1)
-        return getattr(exc, "code", 2)  # O(1)
+        code: int = getattr(exc, "code", 2)  # O(1)
+        return code  # O(1)
 
 
 if __name__ == "__main__":  # O(1)

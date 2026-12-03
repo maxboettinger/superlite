@@ -21,6 +21,8 @@ Library: remote_at, is_remote_command, remote_test_file (the maxapp remote form 
 """
 # Complexity notation:
 #   m = marker files checked, f = files walked for the Python test-file scan (bounded), o = output lines
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import bisect  # O(1)
 import configparser  # O(1)
@@ -33,6 +35,7 @@ import shlex  # O(1)
 import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+from collections.abc import Iterable, Sequence  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 
@@ -50,7 +53,7 @@ MAXAPP_TEST = re.compile(r"(?:^|[\s/])maxapp\s+test(?=\s|$)")  # O(1)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # O(1)
 
 
-def read_config(root: Path):  # O(file)
+def read_config(root: Path) -> dict[str, Any] | None:  # O(file)
     p = root / CONFIG  # O(1)
     try:  # O(1)
         d = json.loads(p.read_text(encoding="utf-8"))  # O(file)
@@ -67,7 +70,7 @@ def read_config(root: Path):  # O(file)
     return None  # O(1)
 
 
-def _main_checkout_root(root: Path):  # the main checkout's folder when root is a linked worktree, else None | O(1)
+def _main_checkout_root(root: Path) -> Path | None:  # the main checkout's folder when root is a linked worktree, else None | O(1)
     try:  # O(1)
         out = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=10)  # O(1)
         if out.returncode != 0 or not out.stdout.strip():  # O(1)
@@ -80,7 +83,7 @@ def _main_checkout_root(root: Path):  # the main checkout's folder when root is 
     return common.parent  # O(1)
 
 
-def main_checkout_config(root: Path):  # config of the main checkout when root is a linked worktree | O(file)
+def main_checkout_config(root: Path) -> dict[str, Any] | None:  # config of the main checkout when root is a linked worktree | O(file)
     main = _main_checkout_root(root)  # O(1)
     return read_config(main) if main else None  # O(file)
 
@@ -95,7 +98,7 @@ def shown(path: Path) -> str:  # the path with the home folder as ~ | O(1)
     return "~" + s[len(home):] if s == home or s.startswith(home + os.sep) else s  # O(1)
 
 
-def read_user_config(language: str):  # the user-level entry for a language, or None | O(file)
+def read_user_config(language: str) -> dict[str, Any] | None:  # the user-level entry for a language, or None | O(file)
     p = user_config_path()  # O(1)
     try:  # O(1)
         d = json.loads(p.read_text(encoding="utf-8"))  # O(file)
@@ -116,7 +119,7 @@ def read_user_config(language: str):  # the user-level entry for a language, or 
     return {**entry, "language": language}  # O(1)
 
 
-def record_seed(wt) -> bool:  # remember the seeded bytes so config_source can tell an unedited copy | O(file)
+def record_seed(wt: str | Path) -> bool:  # remember the seeded bytes so config_source can tell an unedited copy | O(file)
     wt = Path(wt)  # O(1)
     src = wt / CONFIG  # O(1)
     if not src.is_file():  # O(1)
@@ -132,7 +135,7 @@ def record_seed(wt) -> bool:  # remember the seeded bytes so config_source can t
     return True  # O(1)
 
 
-def _seed_state(root: Path):  # -> (none | same | follows | own, main test-cmd path or None) | O(file)
+def _seed_state(root: Path) -> tuple[str, Path | None]:  # -> (none | same | follows | own, main test-cmd path or None) | O(file)
     copy = Path(root) / CONFIG  # O(1)
     main = _main_checkout_root(Path(root)) if copy.is_file() else None  # O(1)
     if main is None or not (main / CONFIG).is_file():  # O(1)
@@ -147,21 +150,21 @@ def _seed_state(root: Path):  # -> (none | same | follows | own, main test-cmd p
     return ("follows" if rec is not None and rec == mine else "own"), main / CONFIG  # O(1)
 
 
-def seed_note(root) -> str:  # one line when the main checkout's test-cmd.json and this worktree's copy are in play together | O(file)
+def seed_note(root: str | Path) -> str:  # one line when the main checkout's test-cmd.json and this worktree's copy are in play together | O(file)
     state, mp = _seed_state(Path(root))  # O(file)
     if state == "own" and read_config(Path(root)) is not None:  # O(file)
         return f"this worktree's .superlite/test-cmd.json differs from the main checkout's {mp} and is the one that runs; delete it to follow the main checkout's"  # O(1)
-    if state == "follows" and read_config(mp.parent.parent) is not None:  # O(file)
+    if state == "follows" and mp is not None and read_config(mp.parent.parent) is not None:  # O(file)
         return f"the main checkout's {mp} changed since it was seeded here, so runs follow it; if this branch predates that change, merge the default branch first: the new command may need its fixes"  # O(1)
     return ""  # O(1)
 
 
-_SAID_FILE: set = set()  # (root, origin, key, value) already noted in this process | O(1)
-_SAID_CHECK: set = set()  # the same marks for a non-string "check" | O(1)
+_SAID_FILE: set[tuple[str, str, str, str]] = set()  # (root, origin, key, value) already noted in this process | O(1)
+_SAID_CHECK: set[tuple[str, str, str, str]] = set()  # the same marks for a non-string "check" | O(1)
 FILE_TYPO = re.compile(r"(?<!\$)\{file\}")  # {file} but not the shell's ${file} | O(1)
 
 
-def file_slot_note(cfg: dict, origin: str, root: Path) -> None:  # one stderr note per config key that holds {file} | O(1)
+def file_slot_note(cfg: dict[str, Any], origin: str, root: Path) -> None:  # one stderr note per config key that holds {file} | O(1)
     for key in ("test", "test_file"):  # O(1)
         value = cfg.get(key)  # O(1)
         if not isinstance(value, str) or not FILE_TYPO.search(value):  # O(len)
@@ -173,26 +176,26 @@ def file_slot_note(cfg: dict, origin: str, root: Path) -> None:  # one stderr no
         print(f'testcmd: {origin}: "{key}" holds {{file}}; the placeholder for --fast paths is {{files}}', file=sys.stderr)  # O(1)
 
 
-def config_source(root: Path):  # -> (config | None, source, origin): project file, main checkout's, user entry, detection | O(m + f)
+def config_source(root: Path) -> tuple[dict[str, Any] | None, str, str]:  # -> (config | None, source, origin): project file, main checkout's, user entry, detection | O(m + f)
     cfg, src, origin = _config_source(root)  # O(m + f)
     if cfg is not None and src in ("test-cmd.json", "user"):  # O(1)
         file_slot_note(cfg, origin, root)  # O(1)
     return cfg, src, origin  # O(1)
 
 
-def _config_source(root: Path):  # O(m + f)
+def _config_source(root: Path) -> tuple[dict[str, Any] | None, str, str]:  # O(m + f)
     root = Path(root)  # O(1)
     cfg = read_config(root)  # O(file)
     if cfg is not None:  # O(1)
         if (root / SEEDED).is_file():  # git is spawned only when a seed record exists | O(1)
             state, mp = _seed_state(root)  # O(file)
-            mcfg = read_config(mp.parent.parent) if state == "follows" else None  # O(file)
+            mcfg = read_config(mp.parent.parent) if state == "follows" and mp is not None else None  # O(file)
             if mcfg is not None:  # an unedited seeded copy follows the main checkout's file | O(1)
                 return mcfg, "test-cmd.json", str(mp)  # O(1)
         return cfg, "test-cmd.json", CONFIG  # O(1)
     main = _main_checkout_root(root)  # O(1)
     cfg = read_config(main) if main else None  # O(file)
-    if cfg is not None:  # O(1)
+    if cfg is not None and main is not None:  # O(1)
         return cfg, "test-cmd.json", str(main / CONFIG)  # O(1)
     mx = detect_maxapp(root)  # a .maxapp is the project's own declaration, ahead of the user entry | O(file)
     if mx is not None:  # O(1)
@@ -207,7 +210,7 @@ def _config_source(root: Path):  # O(m + f)
     return (det, "markers", "detection") if det is not None else (None, "markers", "none")  # O(1)
 
 
-def names_filter(paths) -> str:  # basenames without suffix joined by | | O(p)
+def names_filter(paths: Iterable[str]) -> str:  # basenames without suffix joined by | | O(p)
     return "|".join(Path(p).stem for p in paths)  # O(p)
 
 
@@ -224,7 +227,7 @@ def strip_swift(text: str) -> str:  # blank comments and string contents, keep l
             if out[k] not in "\r\n":  # O(1)
                 out[k] = " "  # O(1)
 
-    def string_at(i: int):  # (first content index, content end, index after the literal) or None for code | O(n)
+    def string_at(i: int) -> tuple[int, int, int] | None:  # (first content index, content end, index after the literal) or None for code | O(n)
         h = i  # O(1)
         while h < n and text[h] == "#":  # O(h)
             h += 1  # O(1)
@@ -291,11 +294,11 @@ def strip_swift(text: str) -> str:  # blank comments and string contents, keep l
     return "".join(out)  # O(n)
 
 
-def _swift_scan(text: str):  # (type entries [name, first, last, marked, xctest, top level, rest of line, opened, depth], free @Test funcs [name, line], stripped lines), 1-based, by brace depth | O(n)
+def _swift_scan(text: str) -> tuple[list[list[Any]], list[list[Any]], list[str]]:  # (type entries [name, first, last, marked, xctest, top level, rest of line, opened, depth], free @Test funcs [name, line], stripped lines), 1-based, by brace depth | O(n)
     lines = strip_swift(text).splitlines()  # O(n)
-    types: list[list] = []  # O(1)
-    frees: list[list] = []  # O(1)
-    stack: list[list] = []  # type entries still open, innermost last | O(1)
+    types: list[list[Any]] = []  # O(1)
+    frees: list[list[Any]] = []  # O(1)
+    stack: list[list[Any]] = []  # type entries still open, innermost last | O(1)
     attrs: list[str] = []  # attribute lines seen right before a declaration | O(1)
     depth = 0  # O(1)
     logical: list[tuple[int, str, str]] = []  # (index of the last physical line, its text, the joined stripped text) | O(1)
@@ -365,7 +368,7 @@ PLIST_DATA = re.compile(r"<[0-9a-fA-F\s]*>")  # O(1)
 PLIST_ESC = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}  # O(1)
 
 
-def parse_plist(text: str):  # OpenStep (old-style ASCII) plist -> dict | list | str; ValueError when malformed | O(n)
+def parse_plist(text: str) -> dict[str, Any] | list[Any] | str:  # OpenStep (old-style ASCII) plist -> dict | list | str; ValueError when malformed | O(n)
     n = len(text)  # O(1)
     pos = [0]  # O(1)
 
@@ -386,7 +389,8 @@ def parse_plist(text: str):  # OpenStep (old-style ASCII) plist -> dict | list |
                 return  # O(1)
 
     def string() -> str:  # quoted string at pos | O(n)
-        i, out = pos[0] + 1, []  # O(1)
+        i = pos[0] + 1  # O(1)
+        out: list[str] = []  # O(1)
         while i < n:  # O(n)
             c = text[i]  # O(1)
             if c == '"':  # O(1)
@@ -420,14 +424,14 @@ def parse_plist(text: str):  # OpenStep (old-style ASCII) plist -> dict | list |
             raise ValueError(f"expected {ch!r} at {pos[0]}")  # O(1)
         pos[0] += 1  # O(1)
 
-    def value():  # O(n)
+    def value() -> dict[str, Any] | list[Any] | str:  # O(n)
         skip()  # O(n)
         if pos[0] >= n:  # O(1)
             raise ValueError("unexpected end")  # O(1)
         c = text[pos[0]]  # O(1)
         if c == "{":  # O(1)
             pos[0] += 1  # O(1)
-            d: dict = {}  # O(1)
+            d: dict[str, Any] = {}  # O(1)
             while True:  # O(n)
                 skip()  # O(n)
                 if pos[0] >= n:  # O(1)
@@ -441,7 +445,7 @@ def parse_plist(text: str):  # OpenStep (old-style ASCII) plist -> dict | list |
                 expect(";")  # O(n)
         if c == "(":  # O(1)
             pos[0] += 1  # O(1)
-            arr: list = []  # O(1)
+            arr: list[Any] = []  # O(1)
             while True:  # O(n)
                 skip()  # O(n)
                 if pos[0] >= n:  # O(1)
@@ -476,14 +480,14 @@ TEST_PRODUCTS = {"com.apple.product-type.bundle.unit-test", "com.apple.product-t
 NO_SCAN = SKIP_DIRS | {"Pods", "Carthage", "DerivedData"}  # O(1)
 
 
-def _ids(v) -> list[str]:  # the string members of a plist array, else none | O(len)
+def _ids(v: object) -> list[str]:  # the string members of a plist array, else none | O(len)
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []  # O(len)
 
 
-def pbx_members(pbxproj: Path, root: Path):  # (test target names, file -> targets, folder -> targets) of one project, root-relative | O(objects)
+def pbx_members(pbxproj: Path, root: Path) -> tuple[set[str], dict[str, set[str]], dict[str, set[str]]]:  # (test target names, file -> targets, folder -> targets) of one project, root-relative | O(objects)
     data = parse_plist(pbxproj.read_text(encoding="utf-8", errors="replace"))  # O(file)
     objs = data.get("objects") if isinstance(data, dict) else None  # O(1)
-    if not isinstance(objs, dict):  # O(1)
+    if not isinstance(data, dict) or not isinstance(objs, dict):  # O(1)
         return set(), {}, {}  # O(1)
     proj = objs.get(data.get("rootObject")) if isinstance(data.get("rootObject"), str) else None  # O(1)
     proj = proj if isinstance(proj, dict) else {}  # O(1)
@@ -497,7 +501,7 @@ def pbx_members(pbxproj: Path, root: Path):  # (test target names, file -> targe
             for c in _ids(o.get("children")):  # O(children)
                 parent.setdefault(c, oid)  # O(1)
 
-    def abs_path(oid: str, seen: tuple):  # absolute path of an object through its group chain, else None | O(depth)
+    def abs_path(oid: str, seen: tuple[str, ...]) -> str | None:  # absolute path of an object through its group chain, else None | O(depth)
         o = objs.get(oid)  # O(1)
         if not isinstance(o, dict) or oid in seen:  # dangling id or parent cycle | O(depth)
             return None  # O(1)
@@ -513,7 +517,7 @@ def pbx_members(pbxproj: Path, root: Path):  # (test target names, file -> targe
             return os.path.normpath(p)  # O(len)
         return None  # O(1)
 
-    def rel(oid) -> str | None:  # root-relative posix path, None outside root | O(depth)
+    def rel(oid: object) -> str | None:  # root-relative posix path, None outside root | O(depth)
         a = abs_path(oid, ()) if isinstance(oid, str) else None  # O(depth)
         if a is None:  # O(1)
             return None  # O(1)
@@ -553,7 +557,7 @@ ARG_NAME = re.compile(r'\bname\s*:\s*"')  # O(1)
 ARG_PATH = re.compile(r'\bpath\s*:\s*"')  # O(1)
 
 
-def package_test_targets(text: str):  # [(name, folder relative to the package)] of the .testTarget(...) calls | O(n)
+def package_test_targets(text: str) -> list[tuple[str, str]]:  # [(name, folder relative to the package)] of the .testTarget(...) calls | O(n)
     code = strip_swift(text)  # comments and string contents blanked, same length | O(n)
     out: list[tuple[str, str]] = []  # O(1)
     for m in TEST_TARGET_CALL.finditer(code):  # O(calls)
@@ -570,7 +574,7 @@ def package_test_targets(text: str):  # [(name, folder relative to the package)]
         start = m.end()  # O(1)
         flat = "".join(top)  # O(n)
 
-        def arg(pat):  # the string literal after `label:` at the call's own level, from the original text | O(n)
+        def arg(pat: re.Pattern[str]) -> str | None:  # the string literal after `label:` at the call's own level, from the original text | O(n)
             a = pat.search(flat)  # O(n)
             if not a:  # O(1)
                 return None  # O(1)
@@ -583,7 +587,7 @@ def package_test_targets(text: str):  # [(name, folder relative to the package)]
     return out  # O(1)
 
 
-def swift_target_map(root: Path) -> dict:  # {"tests": names, "files": file -> targets, "dirs": folder -> targets}, root-relative | O(files)
+def swift_target_map(root: Path) -> dict[str, Any]:  # {"tests": names, "files": file -> targets, "dirs": folder -> targets}, root-relative | O(files)
     root = Path(root)  # O(1)
     tests: set[str] = set()  # O(1)
     files: dict[str, set[str]] = {}  # O(1)
@@ -622,10 +626,11 @@ def swift_target_map(root: Path) -> dict:  # {"tests": names, "files": file -> t
 
 
 def swift_test_targets(root: Path) -> set[str]:  # test target names of Xcode projects and Swift packages | O(files)
-    return swift_target_map(root)["tests"]  # O(files)
+    tests: set[str] = swift_target_map(root)["tests"]  # O(files)
+    return tests  # O(1)
 
 
-def owning_test_target(path: str, targets: set[str], members: dict | None = None, is_dir: bool = False):  # test target a Swift path belongs to, else None; a folder path counts every part as a folder | O(depth)
+def owning_test_target(path: str, targets: set[str], members: dict[str, Any] | None = None, is_dir: bool = False) -> str | None:  # test target a Swift path belongs to, else None; a folder path counts every part as a folder | O(depth)
     p = path.replace("\\", "/").rstrip("/")  # O(len)
     dirs = p.split("/") if is_dir else p.split("/")[:-1]  # O(len)
     if members is not None:  # target membership first | O(depth)
@@ -646,7 +651,7 @@ def owning_test_target(path: str, targets: set[str], members: dict | None = None
 
 
 class UnknownTestName(ValueError):  # test names no Swift test target declares | O(1)
-    def __init__(self, names):  # O(n)
+    def __init__(self, names: Iterable[str]) -> None:  # O(n)
         self.names = list(names)  # O(n)
         super().__init__(f"test name not found: {', '.join(self.names)} (no Swift test target declares that suite)")  # O(n)
 
@@ -654,11 +659,11 @@ class UnknownTestName(ValueError):  # test names no Swift test target declares |
 TEST_NAME = re.compile(r"[A-Za-z_]\w*(?:/[A-Za-z_]\w*(?:\(\))?){0,2}")  # O(1)
 
 
-def is_test_name(arg: str, root) -> bool:  # a Swift test name (Suite, Suite/test, Target/Suite), not an existing path | O(1)
+def is_test_name(arg: str, root: str | Path) -> bool:  # a Swift test name (Suite, Suite/test, Target/Suite), not an existing path | O(1)
     return bool(TEST_NAME.fullmatch(arg)) and not (Path(root) / arg).exists()  # O(1)
 
 
-def suite_index(root, members: dict | None = None) -> dict:  # suite name -> sorted test targets, from the Swift files in test targets | O(files)
+def suite_index(root: str | Path, members: dict[str, Any] | None = None) -> dict[str, Any]:  # suite name -> sorted test targets, from the Swift files in test targets | O(files)
     root = Path(root)  # O(1)
     members = members if members is not None else swift_target_map(root)  # O(files)
     found: dict[str, set[str]] = {}  # O(1)
@@ -682,7 +687,7 @@ def suite_index(root, members: dict | None = None) -> dict:  # suite name -> sor
     return {k: sorted(v) for k, v in found.items()}  # O(s)
 
 
-def name_ids(root, names: list[str]) -> list[str]:  # Target/Suite[/test] ids of test names; UnknownTestName when none declares one | O(n*files)
+def name_ids(root: str | Path, names: list[str]) -> list[str]:  # Target/Suite[/test] ids of test names; UnknownTestName when none declares one | O(n*files)
     members = swift_target_map(Path(root))  # O(files)
     index = suite_index(root, members)  # O(files)
     out: list[str] = []  # O(1)
@@ -702,7 +707,7 @@ def name_ids(root, names: list[str]) -> list[str]:  # Target/Suite[/test] ids of
     return out  # O(out)
 
 
-def swift_names(root, paths: list[str]) -> list[str] | None:  # names for a swift test --filter; None when a path is in no test target | O(p*files)
+def swift_names(root: str | Path, paths: list[str]) -> list[str] | None:  # names for a swift test --filter; None when a path is in no test target | O(p*files)
     root = Path(root)  # O(1)
     out: list[str] = []  # O(1)
     members = None  # O(1)
@@ -735,7 +740,7 @@ def swift_names(root, paths: list[str]) -> list[str] | None:  # names for a swif
     return out  # O(out)
 
 
-def xcode_only_testing(root: Path, paths: list[str], notes: list | None = None):  # -> (shell-quoted -only-testing ids, None) or (None, first unmapped path) | O(p + files)
+def xcode_only_testing(root: Path, paths: list[str], notes: list[str] | None = None) -> tuple[str | None, str | None]:  # -> (shell-quoted -only-testing ids, None) or (None, first unmapped path) | O(p + files)
     root = Path(root)  # O(1)
     members = swift_target_map(root)  # O(files)
     ids: list[str] = []  # O(1)
@@ -771,7 +776,7 @@ def xcode_only_testing(root: Path, paths: list[str], notes: list | None = None):
     return " ".join(ids), None  # O(ids)
 
 
-def only_testing(paths, root=".", notes: list | None = None):  # shell-quoted Target/Suite ids; None when a path is in no test target | O(p*n)
+def only_testing(paths: Sequence[str], root: str | Path = ".", notes: list[str] | None = None) -> str | None:  # shell-quoted Target/Suite ids; None when a path is in no test target | O(p*n)
     if not paths:  # O(1)
         return ""  # O(1)
     said: list[str] = notes if notes is not None else []  # O(1)
@@ -784,7 +789,7 @@ def only_testing(paths, root=".", notes: list | None = None):  # shell-quoted Ta
     return ids  # O(1)
 
 
-def missing_reason(root) -> str:  # why no test command resolved, with a hint for Xcode projects and the setup proposal | O(entries)
+def missing_reason(root: str | Path) -> str:  # why no test command resolved, with a hint for Xcode projects and the setup proposal | O(entries)
     root = Path(root)  # O(1)
     names = [q.name for q in root.iterdir()] if root.is_dir() else []  # O(entries)
     prop = propose(root)  # O(m + f)
@@ -802,7 +807,7 @@ SCRIPT_DIRS = ("scripts", "script", "bin")  # O(1)
 MAKE_TEST = re.compile(r"^test\s*:(?!=)", re.M)  # O(1)
 
 
-def _find_script(root: Path):  # root-relative path of the project's own test script, else None | O(entries)
+def _find_script(root: Path) -> tuple[str, Path] | None:  # root-relative path of the project's own test script, else None | O(entries)
     try:  # O(1)
         folders = {q.name.lower(): q for q in root.iterdir() if q.is_dir()}  # O(entries)
     except OSError:  # O(1)
@@ -839,9 +844,10 @@ def _has_swift_markers(root: Path) -> bool:  # an Xcode project here or a Packag
     return False  # O(1)
 
 
-def _language_for(root: Path, det) -> str | None:  # O(entries)
+def _language_for(root: Path, det: dict[str, Any] | None) -> str | None:  # O(entries)
     if det is not None and det.get("language"):  # O(1)
-        return det["language"]  # O(1)
+        lang: str = det["language"]  # O(1)
+        return lang  # O(1)
     return "swift" if _has_swift_markers(root) else None  # O(entries)
 
 
@@ -854,15 +860,15 @@ def propose_check(root: Path) -> str:  # npm run typecheck and lint, else npm ru
     return " && ".join(f"npm run {n}" for n in names)  # O(1)
 
 
-def propose(root: Path):  # {"config", "from"} for the project's own test command, or None | O(m + f)
+def propose(root: Path) -> dict[str, Any] | None:  # {"config", "from"} for the project's own test command, or None | O(m + f)
     prop = _propose_test(Path(root))  # O(m + f)
     check = propose_check(root) if prop else ""  # O(file)
-    if check:  # O(1)
+    if prop and check:  # O(1)
         prop["config"]["check"] = check  # O(1)
     return prop  # O(1)
 
 
-def _propose_test(root: Path):  # the proposal without "check" | O(m + f)
+def _propose_test(root: Path) -> dict[str, Any] | None:  # the proposal without "check" | O(m + f)
     cfg, source, _ = config_source(root)  # O(m + f)
     if source == "test-cmd.json":  # O(1)
         return None  # O(1)
@@ -911,7 +917,7 @@ def config_target(root: Path, shared: bool = False, plan: str | None = None) -> 
     return Path(root).resolve() / CONFIG  # O(1)
 
 
-def write_config(root: Path, config: dict, target: Path | None = None) -> Path:  # O(file)
+def write_config(root: Path, config: dict[str, Any], target: Path | None = None) -> Path:  # O(file)
     target = target or config_target(root)  # O(1)
     if target.exists():  # O(1)
         raise FileExistsError(str(target))  # O(1)
@@ -920,7 +926,7 @@ def write_config(root: Path, config: dict, target: Path | None = None) -> Path: 
     return target  # O(1)
 
 
-def _pkg(root: Path):  # O(file)
+def _pkg(root: Path) -> dict[str, Any] | None:  # O(file)
     try:  # O(1)
         return json.loads((root / "package.json").read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -940,7 +946,7 @@ def _has_pytest_files(root: Path) -> bool:  # O(f)
     return False  # O(1)
 
 
-def read_maxapp(root: Path) -> dict:  # the key=value pairs of .maxapp; # comments and blank lines skipped, never sourced | O(file)
+def read_maxapp(root: Path) -> dict[str, Any]:  # the key=value pairs of .maxapp; # comments and blank lines skipped, never sourced | O(file)
     out: dict[str, str] = {}  # O(1)
     try:  # O(1)
         text = (Path(root) / MAXAPP_FILE).read_text(encoding="utf-8", errors="replace")  # O(file)
@@ -955,7 +961,7 @@ def read_maxapp(root: Path) -> dict:  # the key=value pairs of .maxapp; # commen
     return out  # O(lines)
 
 
-def detect_maxapp(root: Path):  # `maxapp test` when .maxapp holds package and package_scheme and maxapp is on PATH, else None | O(file)
+def detect_maxapp(root: Path) -> dict[str, Any] | None:  # `maxapp test` when .maxapp holds package and package_scheme and maxapp is on PATH, else None | O(file)
     kv = read_maxapp(root)  # O(file)
     if not (kv.get("package") and kv.get("package_scheme")) or shutil.which("maxapp") is None:  # O(PATH)
         return None  # O(1)
@@ -970,7 +976,7 @@ REMOTE_VALUE_OPTS = frozenset(("--host", "--timeout", "--kind", "--fetch"))  # O
 REMOTE_FLAGS = frozenset(("--no-cache",))  # O(1)
 
 
-def remote_at(words):  # O(w) index of `maxapp` in a `maxapp remote` command's words (after NAME=value words), else -1
+def remote_at(words: list[str]) -> int:  # O(w) index of `maxapp` in a `maxapp remote` command's words (after NAME=value words), else -1
     i = 0  # O(1)
     while i < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]):  # O(w)
         i += 1  # O(1)
@@ -986,7 +992,7 @@ def is_remote_command(command: str) -> bool:  # True for a `maxapp remote ...` c
         return False  # O(1)
 
 
-def remote_test_file(test, test_file):  # the maxapp remote form of test_file for a maxapp remote test, else None (#1147) | O(len)
+def remote_test_file(test: object, test_file: object) -> str | None:  # the maxapp remote form of test_file for a maxapp remote test, else None (#1147) | O(len)
     if not (isinstance(test, str) and isinstance(test_file, str) and test and test_file):  # O(1)
         return None  # O(1)
     if is_remote_command(test_file):  # O(len)
@@ -1056,7 +1062,7 @@ def pytest_test_file(test: str) -> str | None:  # `<test> {files}` for a plain p
     return f"{test.rstrip()} {{files}}"  # O(len)
 
 
-def remote_fetch(command, path):  # the shell command with `--fetch path` right after its `maxapp remote` words, as written; None when it has none or they cannot be located (#1169) | O(len * m)
+def remote_fetch(command: str, path: str) -> str | None:  # the shell command with `--fetch path` right after its `maxapp remote` words, as written; None when it has none or they cannot be located (#1169) | O(len * m)
     try:  # O(1)
         words = shlex.split(command)  # O(len)
     except ValueError:  # O(1)
@@ -1079,7 +1085,7 @@ def remote_fetch(command, path):  # the shell command with `--fetch path` right 
     return None  # O(1)
 
 
-def remote_note(root) -> str:  # words an existing config's remote test with a local test_file (#1147) | O(m + f)
+def remote_note(root: str | Path) -> str:  # words an existing config's remote test with a local test_file (#1147) | O(m + f)
     cfg, src, origin = config_source(Path(root))  # O(m + f)
     if not isinstance(cfg, dict) or src not in ("test-cmd.json", "user"):  # O(1)
         return ""  # O(1)
@@ -1089,7 +1095,7 @@ def remote_note(root) -> str:  # words an existing config's remote test with a l
     return f'{origin}: "test" runs through maxapp remote but "test_file" runs on this machine, so run_tests --fast runs here; to run it there too, set "test_file" to: {form}'  # O(1)
 
 
-def not_code_globs(cfg) -> list[str]:  # the config's "not_code" globs; anything but a list of strings is ignored with a note | O(g)
+def not_code_globs(cfg: dict[str, Any] | None) -> list[str]:  # the config's "not_code" globs; anything but a list of strings is ignored with a note | O(g)
     v = cfg.get("not_code") if isinstance(cfg, dict) else None  # O(1)
     if v is None:  # O(1)
         return []  # O(1)
@@ -1099,7 +1105,7 @@ def not_code_globs(cfg) -> list[str]:  # the config's "not_code" globs; anything
     return []  # O(1)
 
 
-def detect(root: Path):  # O(m + f)
+def detect(root: Path) -> dict[str, Any] | None:  # O(m + f)
     """{"language","test","test_file","junit","setup"} from marker files, or None. `python` returns the pytest marker."""
     pkg = _pkg(root)  # O(file)
     if pkg and (pkg.get("scripts") or {}).get("test"):  # O(1)
@@ -1160,7 +1166,7 @@ def _toml_testpaths(path: Path) -> bool:  # O(file)
     return bool(m and re.search(r"^\s*testpaths\s*=", m.group(1), re.M))  # O(block)
 
 
-def python_full_args(root: Path) -> list:  # O(file)
+def python_full_args(root: Path) -> list[str]:  # O(file)
     """Extra pytest args for a Python full run: none when testpaths is configured, `tests` when it exists, else ignore bench."""
     root = Path(root)  # O(1)
     if ((root / "pytest.ini").exists() and _ini_testpaths(root / "pytest.ini", "pytest")  # O(file)
@@ -1175,13 +1181,13 @@ def python_full_args(root: Path) -> list:  # O(file)
     return []  # O(1)
 
 
-def python_command(root: Path, paths: list, marker: str | None = None, junit: str = "{junit}") -> list:  # the default pytest argv run_tests runs; PytestUnavailable when no runner | O(file + P)
+def python_command(root: Path, paths: list[str], marker: str | None = None, junit: str = "{junit}") -> list[str]:  # the default pytest argv run_tests runs; PytestUnavailable when no runner | O(file + P)
     """pytest prefix, the paths (else the full-run args), `-m marker`, the report flags and `--junitxml=junit`."""
     return [*pyrun.pytest_cmd(), *(paths or python_full_args(root)), *(["-m", marker] if marker else []), "-q", "-rP", "-p", "no:cacheprovider",  # O(file + P)
             "-o", "junit_family=xunit1", f"--junitxml={junit}"]  # O(1)
 
 
-def _raw_config(root: Path):  # O(file)
+def _raw_config(root: Path) -> dict[str, Any] | None:  # O(file)
     try:  # O(1)
         d = json.loads((root / CONFIG).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -1205,7 +1211,7 @@ def has_related(root: str) -> bool:  # O(file)
     return isinstance(r, str) and "{src}" in r  # O(1)
 
 
-def resolve_related(root: str, src: str) -> list:  # O(file)
+def resolve_related(root: str, src: str) -> list[str]:  # O(file)
     """Map one source path to existing related test paths. Raises FileNotFoundError if none."""
     root_p = Path(root)  # O(1)
     src = src.replace("\\", "/")  # O(len)
@@ -1243,7 +1249,7 @@ def task_command(tests_field: str) -> str | None:  # O(len)
     m = CMD_RE.search(tests_field or "")  # O(len)
     if not m:  # O(1)
         return None  # O(1)
-    c = m.group(1).strip()  # O(len)
+    c: str = m.group(1).strip()  # O(len)
     if len(c) >= 2 and c[0] == "`" and c[-1] == "`":  # O(1)
         c = c[1:-1].strip()  # O(len)
     return c or None  # O(1)
@@ -1258,7 +1264,7 @@ def verify_paths(owns: list[str]) -> list[str]:  # O(o*depth)
     return in_tests or [o for o in code if is_test_path(o)] or code  # O(o)
 
 
-def unrunnable(spec: dict | None, paths: list[str]) -> list[str]:  # O(p)
+def unrunnable(spec: dict[str, Any] | None, paths: list[str]) -> list[str]:  # O(p)
     """The test-code paths the resolved command's runner cannot run, in order."""
     if not spec:  # O(1)
         return []  # O(1)
@@ -1281,7 +1287,7 @@ def _in_quotes(prefix: str) -> bool:  # True when prefix ends inside an open ' o
     return bool(q)  # O(1)
 
 
-def lock_enabled(cfg) -> bool:  # False only for an explicit "lock": false; a non-boolean is ignored with a note | O(1)
+def lock_enabled(cfg: dict[str, Any] | None) -> bool:  # False only for an explicit "lock": false; a non-boolean is ignored with a note | O(1)
     if not isinstance(cfg, dict) or "lock" not in cfg:  # O(1)
         return True  # O(1)
     if isinstance(cfg["lock"], bool):  # O(1)
@@ -1290,7 +1296,7 @@ def lock_enabled(cfg) -> bool:  # False only for an explicit "lock": false; a no
     return True  # O(1)
 
 
-def destinations(cfg) -> list[str]:  # the config's xcodebuild destinations; anything but a list of strings is ignored with a note | O(d)
+def destinations(cfg: dict[str, Any] | None) -> list[str]:  # the config's xcodebuild destinations; anything but a list of strings is ignored with a note | O(d)
     if not isinstance(cfg, dict) or "destinations" not in cfg:  # O(1)
         return []  # O(1)
     value = cfg["destinations"]  # O(1)
@@ -1352,12 +1358,12 @@ def destination_platform(dest: str) -> str | None:  # iOS, macOS, tvOS, watchOS,
     m = re.search(r"platform=([^,]+)", dest)  # O(len)
     if not m:  # O(1)
         return None  # O(1)
-    name = m.group(1).strip()  # O(1)
+    name: str = m.group(1).strip()  # O(1)
     if name == "macOS" and re.search(r"variant=Mac Catalyst", dest):  # O(len)
         return "macCatalyst"  # O(1)
     if name == "macOS" or name == "macCatalyst":  # O(1)
         return name  # O(1)
-    first = name.split()[0] if name.split() else ""  # "iOS Simulator" -> iOS | O(1)
+    first: str = name.split()[0] if name.split() else ""  # "iOS Simulator" -> iOS | O(1)
     first = "visionOS" if first == "xrOS" else first  # O(1)
     return first if first in PLATFORM_NAMES else None  # O(1)
 
@@ -1376,7 +1382,7 @@ def command_platforms(command: str) -> list[str]:  # platforms a test command bu
     return found  # O(1)
 
 
-def declared_platforms(root) -> list[str]:  # platforms in `platforms: [...]` of Package.swift files at the root and one or two folder levels below | O(entries)
+def declared_platforms(root: str | Path) -> list[str]:  # platforms in `platforms: [...]` of Package.swift files at the root and one or two folder levels below | O(entries)
     root = Path(root)  # O(1)
     files: list[Path] = [root / "Package.swift"]  # O(1)
     level = [root]  # O(1)
@@ -1405,7 +1411,7 @@ def declared_platforms(root) -> list[str]:  # platforms in `platforms: [...]` of
     return sorted(found)  # O(1)
 
 
-def merge_parsed(parts: list[tuple[str, dict]]) -> dict:  # one parse_output-shaped result from the per-destination ones | O(parts*o)
+def merge_parsed(parts: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:  # one parse_output-shaped result from the per-destination ones | O(parts*o)
     names: list[str] = []  # O(1)
     for _, p in parts:  # O(parts)
         names += [n for n in p.get("names", []) if n not in names]  # O(names)
@@ -1500,7 +1506,7 @@ def _under(path: str, folder: str) -> bool:  # path is folder or below it; folde
     return path == f or path.startswith(f + "/") or fnmatch.fnmatch(path, f) or fnmatch.fnmatch(path, f + "/*")  # O(len)
 
 
-def _candidates(root: str, lang) -> list[str]:  # the tree's test files | O(files)
+def _candidates(root: str, lang: str | None) -> list[str]:  # the tree's test files | O(files)
     files = [f for f in _tree_files(root) if not any(x in DATA_DIRS for x in f.split("/")[:-1])]  # fixture data is no test file | O(files)
     if lang == "python":  # O(1)
         paths = pytest_testpaths(root)  # O(file)
@@ -1522,7 +1528,7 @@ def _candidates(root: str, lang) -> list[str]:  # the tree's test files | O(file
     return [p for p in files if is_test_path(p) and posixpath.splitext(p)[1] in exts]  # O(files)
 
 
-def _read_map(root: str) -> dict:  # the test-map file as a dict, else {} | O(file)
+def _read_map(root: str) -> dict[str, Any]:  # the test-map file as a dict, else {} | O(file)
     try:  # O(1)
         d = json.loads((Path(root) / TEST_MAP).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -1530,7 +1536,7 @@ def _read_map(root: str) -> dict:  # the test-map file as a dict, else {} | O(fi
     return d if isinstance(d, dict) else {}  # O(1)
 
 
-def _full_trigger(root: str, p: str, cmd_words: set, full_globs: list) -> bool:  # O(g)
+def _full_trigger(root: str, p: str, cmd_words: set[str], full_globs: list[str]) -> bool:  # O(g)
     parts = p.split("/")  # O(len)
     if parts[-1] in AFFECTED_FULL_NAMES or any(x in DATA_DIRS for x in parts[:-1]):  # O(depth)
         return True  # O(depth)
@@ -1539,7 +1545,7 @@ def _full_trigger(root: str, p: str, cmd_words: set, full_globs: list) -> bool: 
     return any(fnmatch.fnmatch(p, g) for g in full_globs if isinstance(g, str))  # O(g)
 
 
-def select_affected(root: str, changed: list[str]) -> dict:  # tests a change touches; never runs a test, never writes a file | O(files + c*t)
+def select_affected(root: str, changed: list[str]) -> dict[str, Any]:  # tests a change touches; never runs a test, never writes a file | O(files + c*t)
     changed = list(dict.fromkeys(posixpath.normpath(c.replace("\\", "/")) for c in changed))  # O(c)
     tmap = _read_map(root)  # O(file)
     spec = resolve(root) or {}  # O(m + f)
@@ -1563,12 +1569,12 @@ def select_affected(root: str, changed: list[str]) -> dict:  # tests a change to
     swift_dirs = None  # O(1)
     untested = []  # O(1)
 
-    def add(hits, why):  # O(h)
+    def add(hits: list[str], why: str) -> bool:  # O(h)
         for h in hits:  # O(h)
             reasons.setdefault(h, why)  # first reason wins | O(1)
         return bool(hits)  # O(1)
 
-    def text(c):  # O(file)
+    def text(c: str) -> str:  # O(file)
         if c not in texts:  # O(1)
             try:  # O(1)
                 texts[c] = (Path(root) / c).read_text(encoding="utf-8", errors="replace")  # O(file)
@@ -1587,7 +1593,7 @@ def select_affected(root: str, changed: list[str]) -> dict:  # tests a change to
             except FileNotFoundError:  # O(1)
                 pass  # O(1)
         if not is_test_path(p):  # O(1)
-            def base(c):  # candidate stem with one test prefix or suffix removed | O(len)
+            def base(c: str) -> str:  # candidate stem with one test prefix or suffix removed | O(len)
                 s = posixpath.splitext(posixpath.basename(c))[0]  # O(1)
                 if s.startswith("test_"):  # O(1)
                     return s[5:]  # O(1)
@@ -1619,7 +1625,7 @@ def select_affected(root: str, changed: list[str]) -> dict:  # tests a change to
     return {"full": False, "selected": sorted(reasons), "reasons": dict(sorted(reasons.items())), "untested": untested}  # O(r log r)
 
 
-def check_command(cfg: dict, origin: str, root: Path, notes: list | None = None) -> str:  # the config's "check" command; a non-string is ignored with a note | O(1)
+def check_command(cfg: dict[str, Any], origin: str, root: Path, notes: list[str] | None = None) -> str:  # the config's "check" command; a non-string is ignored with a note | O(1)
     value = cfg.get("check")  # O(1)
     if value is None:  # O(1)
         return ""  # O(1)
@@ -1636,7 +1642,7 @@ def check_command(cfg: dict, origin: str, root: Path, notes: list | None = None)
     return ""  # O(1)
 
 
-def side_check(root: Path) -> dict:  # {"check": value} from the project's own test-cmd.json when it holds one, else {}; read as pythonpath/related are (F-T1-1) | O(file)
+def side_check(root: Path) -> dict[str, Any]:  # {"check": value} from the project's own test-cmd.json when it holds one, else {}; read as pythonpath/related are (F-T1-1) | O(file)
     try:  # O(1)
         d = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -1644,7 +1650,7 @@ def side_check(root: Path) -> dict:  # {"check": value} from the project's own t
     return {"check": d["check"]} if isinstance(d, dict) and "check" in d else {}  # O(1)
 
 
-def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
+def resolve(root: str | Path = ".", paths: Sequence[str] = (), notes: list[str] | None = None) -> dict[str, Any] | None:  # O(m + f)
     """-> {"language", "python": bool, "command": str|None, "junit": str, "env": {}, "setup": str, "check": str, "source"} or None."""
     root = Path(root)  # O(1)
     cfg, src, origin = config_source(root)  # O(m + f)
@@ -1690,7 +1696,7 @@ def resolve(root=".", paths=(), notes: list | None = None):  # O(m + f)
             "env": cfg.get("env") or {}, "setup": cfg.get("setup") or "", "source": src, "origin": origin, "lock": lock_enabled(cfg), "destinations": destinations(cfg), "not_code": not_code_globs(cfg), "cwd": cfg.get("cwd", ""), "check": check, "paths_dropped": dropped}  # O(1)
 
 
-def unfiltered_paths(root, paths: list[str]) -> list[str]:  # the paths resolve would widen to the unfiltered `test` command; prints nothing (#1119) | O(p*files)
+def unfiltered_paths(root: str | Path, paths: list[str]) -> list[str]:  # the paths resolve would widen to the unfiltered `test` command; prints nothing (#1119) | O(p*files)
     root = Path(root)  # O(1)
     cfg = config_source(root)[0]  # O(m + f)
     if cfg is None or (cfg.get("test") is None and cfg.get("language") == "python"):  # O(1)
@@ -1708,7 +1714,7 @@ NAME_PATTERNS = [r"^--- FAIL: (\S+)", r"^test (\S+) \.\.\. FAILED", r"^\s*(?:FAI
 COUNT_PASSED = [r"(\d+)\s+passed", r"Passed!?.*?Passed:\s*(\d+)", r"test result: \w+\. (\d+) passed", r"^ok\s+\S+", ]  # O(1)
 
 
-def _parse_xcode(lines: list, rc: int):  # Swift Testing + XCTest counts, summed; None when nothing printed | O(o)
+def _parse_xcode(lines: list[str], rc: int) -> dict[str, Any] | None:  # Swift Testing + XCTest counts, summed; None when nothing printed | O(o)
     st_total = xc_total = xc_failed = xc_skipped = 0  # O(1)
     names: list[str] = []  # O(1)
     st_names: list[str] = []  # O(1)
@@ -1796,7 +1802,7 @@ def _parse_xcode(lines: list, rc: int):  # Swift Testing + XCTest counts, summed
             "names": (st_names + [f"{n} (crashed)" for n in gone] + names)[:50], "tail": lines[-40:], "empty": "", "counted": True, "reasons": {}, "skipped_names": (list(st_skipped) + xc_skip_names)[:50], **_error_marker(lines)}  # O(t)
 
 
-def _error_marker(lines: list) -> dict:  # first compiler error line and the last ** ... ** marker | O(o)
+def _error_marker(lines: list[str]) -> dict[str, Any]:  # first compiler error line and the last ** ... ** marker | O(o)
     err = next((ln.strip() for ln in lines if re.search(r":\d+(?::\d+)?: error:", ln) and ": error: -[" not in ln), "")  # an XCTest assertion line is no compiler error  # O(o)
     mark = next((ln.strip() for ln in reversed(lines) if re.fullmatch(r"\s*\*\* [A-Z ]+ \*\*\s*", ln)), "")  # O(o)
     return {"error": err, "marker": mark}  # O(1)
@@ -1821,7 +1827,7 @@ def _reason_line(lines: list[str], tid: str) -> int:  # the last `<path>:<n>:` l
     return line  # O(1)
 
 
-def _parse_pytest(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict] | None:  # O(o)
+def _parse_pytest(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict[str, Any]] | None:  # O(o)
     """Counts and short-summary ids from pytest's last summary line, or None when there is none."""
     idx = [i for i, ln in enumerate(lines) if PYTEST_SUMMARY.match(ln.strip())]  # O(o)
     if not idx:  # O(1)
@@ -1872,12 +1878,12 @@ def _pytest_skipped(lines: list[str]) -> list[str]:  # O(o)
 LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")  # an xctest console log line's timestamp prefix (#1091) | O(1)
 
 
-def _int_key(d: dict, key: str) -> int | None:  # an int that is not a bool, else None | O(1)
+def _int_key(d: dict[str, Any], key: str) -> int | None:  # an int that is not a bool, else None | O(1)
     v = d.get(key)  # O(1)
     return v if isinstance(v, int) and not isinstance(v, bool) else None  # O(1)
 
 
-def _xcsift_blocks(lines: list[str]) -> list[dict]:  # every top-level xcsift summary object of the output, in order | O(o log o)
+def _xcsift_blocks(lines: list[str]) -> list[dict[str, Any]]:  # every top-level xcsift summary object of the output, in order | O(o log o)
     text = "\n".join(lines)  # O(o)
     starts: list[int] = []  # O(1)
     pos = 0  # O(1)
@@ -1885,7 +1891,7 @@ def _xcsift_blocks(lines: list[str]) -> list[dict]:  # every top-level xcsift su
         starts.append(pos)  # O(1)
         pos += len(ln) + 1  # O(1)
     dec = json.JSONDecoder()  # O(1)
-    blocks: list[dict] = []  # O(1)
+    blocks: list[dict[str, Any]] = []  # O(1)
     i = 0  # O(1)
     while i < len(lines):  # O(o)
         stripped = lines[i].lstrip()  # O(w)
@@ -1906,7 +1912,7 @@ def _xcsift_blocks(lines: list[str]) -> list[dict]:  # every top-level xcsift su
     return blocks  # O(1)
 
 
-def xcsift_summary(lines: list[str], rc: int) -> dict | None:  # counts summed over every xcsift summary block, failing tests and sites, else None | O(o log o)
+def xcsift_summary(lines: list[str], rc: int) -> dict[str, Any] | None:  # counts summed over every xcsift summary block, failing tests and sites, else None | O(o log o)
     if not any('"passed_tests"' in ln or '"failed_tests"' in ln for ln in lines):  # O(o)
         return None  # O(1)
     blocks = _xcsift_blocks(lines)  # O(o log o)
@@ -1914,7 +1920,7 @@ def xcsift_summary(lines: list[str], rc: int) -> dict | None:  # counts summed o
         return None  # O(1)
     passed = failed = skipped = n_err = n_link = n_log = 0  # O(1)
     log_first = ""  # the first dropped console log line (#1091) | O(1)
-    def _failed_list(o):  # O(1)
+    def _failed_list(o: dict[str, Any]) -> list[Any]:  # O(1)
         v = o.get("failed_tests")  # O(1)
         return v if isinstance(v, list) else []  # O(1)
 
@@ -1981,7 +1987,7 @@ def xcsift_summary(lines: list[str], rc: int) -> dict | None:  # counts summed o
     return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "reasons": reasons, "sites": sites, "counted": counted, "empty": empty, "format": "xcsift", "error": error, "errors": errors, "marker": mk["marker"], "skipped_names": [], "tail": lines[-40:], **({"log_lines": n_log, "log_line": log_first} if n_log else {})}  # O(1)
 
 
-def _parse_unittest(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict] | None:  # O(o)
+def _parse_unittest(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict[str, Any]] | None:  # O(o)
     """Counts summed over every `Ran N tests in Xs` line with an OK / FAILED verdict below it (#1092), or None when none counts or all ran 0 tests."""
     passed = failed = skipped = total = 0  # O(1)
     for i, ln in enumerate(lines):  # O(o)
@@ -2038,10 +2044,10 @@ NODE_TAP_FAIL = re.compile(r"^\s*not ok \d+ - (.+)$")  # O(1)
 NODE_SPEC_FAIL = re.compile(r"^\s*✖ (.+) \(\d+(?:\.\d+)?ms\)$")  # O(1)
 
 
-def _parse_node(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict] | None:  # O(o)
+def _parse_node(lines: list[str], rc: int) -> tuple[int, int, int, list[str], dict[str, Any]] | None:  # O(o)
     """Counts summed over every node --test summary block (spec or TAP) holding tests, pass and fail, or None (#1301)."""
-    blocks: list[dict] = []  # O(1)
-    block: dict = {}  # O(1)
+    blocks: list[dict[str, Any]] = []  # O(1)
+    block: dict[str, Any] = {}  # O(1)
     prefix = ""  # O(1)
     for ln in [*lines, ""]:  # the empty line closes the last block | O(o)
         m = NODE_LINE.match(ln)  # O(w)
@@ -2066,7 +2072,7 @@ def _parse_node(lines: list[str], rc: int) -> tuple[int, int, int, list[str], di
     return total("pass"), total("fail", "cancelled"), total("skipped", "todo"), names, {}  # O(blocks)
 
 
-def parse_output(text: str, rc: int) -> dict:  # O(o)
+def parse_output(text: str, rc: int) -> dict[str, Any]:  # O(o)
     """Best-effort counts and failing test names from a runner's plain output (no JUnit).
 
     A pytest branch reads the last summary line and the short summary's FAILED/ERROR ids; the remote
@@ -2117,7 +2123,7 @@ def parse_output(text: str, rc: int) -> dict:  # O(o)
     return {"passed": passed, "failed": failed, "skipped": skipped, "names": names, "tail": lines[-40:], "empty": empty, "counted": counted, "reasons": reasons, "skipped_names": skipped_names, **_error_marker(lines)}  # O(1)
 
 
-def pythonpath_derived(root) -> list[str]:  # every folder below the root holding a pytest.ini, sorted (#1387) | O(dirs)
+def pythonpath_derived(root: str | Path) -> list[str]:  # every folder below the root holding a pytest.ini, sorted (#1387) | O(dirs)
     root = Path(root)  # O(1)
     found: list[str] = []  # O(1)
     for dirpath, dirs, files in os.walk(root):  # O(dirs)
@@ -2128,7 +2134,7 @@ def pythonpath_derived(root) -> list[str]:  # every folder below the root holdin
     return sorted(found)  # O(f log f)
 
 
-def main(argv=None):  # O(m + f)
+def main(argv: list[str] | None = None) -> int:  # O(m + f)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)
     ap.add_argument("--fast", nargs="*", default=[])  # O(1)
     ap.add_argument("--root", default=None)  # O(1)
@@ -2213,7 +2219,7 @@ def main(argv=None):  # O(m + f)
             except pyrun.PytestUnavailable as e:  # O(1)
                 print(f"testcmd: {e}", file=sys.stderr)  # O(1)
         derived = pythonpath_derived(root) if spec else []  # O(dirs)
-        if derived:  # O(1)
+        if derived and spec:  # O(1)
             spec = {**spec, "pythonpath_derived": derived}  # O(1)
         print(json.dumps(spec))  # O(1)
         note = seed_note(root)  # O(file)
