@@ -1,0 +1,12 @@
+- start a8f98e9ebaa6b8d8cf5f8ad9ec55b8b35050a8a4
+- unblocked: dispatched T1 at 05:46:41; waiting on fixes: none
+- tests fast passed=25 failed=35 skipped=0 seconds=1.0
+- tests fast passed=120 failed=0 skipped=0 seconds=1.5
+- tests fast passed=104 failed=0 skipped=0 seconds=1.9
+- red run T1: tests/scripts/test_task_sections_1481.py 25 passed, 35 failed (35 tests red on unchanged task.py)
+- check: task.referenced_sections old vs new over 464 plans, 1416 tasks under docs/: 0 differ
+Ruling: built inline (one task, three files), closed by a fresh fleet final reviewer (lead's ruling) - one task - none
+- commit T1 de5922c0d0 longest heading name wins
+- tests full passed=18432 failed=0 skipped=12 seconds=458.2
+- full suite T1: 18432 passed, 0 failed, 12 skipped (the base skips the same 12)
+- final review round 1: APPROVED, no findings
