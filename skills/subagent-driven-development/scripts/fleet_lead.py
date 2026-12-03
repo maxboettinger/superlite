@@ -298,7 +298,7 @@ def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead'
     import orchestrator  # noqa: PLC0415 | O(1)
     import report  # noqa: PLC0415 | O(1)
     lsd = Path(lsd)  # O(1)
-    if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933) | O(1)
+    if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933): its ship path archives it (#1452) | O(1)
         return None  # O(1)
     start = orchestrator.run_start(lsd)  # O(file)
     try:  # O(1)
@@ -320,6 +320,21 @@ def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead'
     if (lsd / "orchestrator.json").exists() or (lsd / "stable.json").exists():  # O(1)
         return f"lead run {lsd} kept open: no build report of this run yet; sl orchestrator end --plan {lsd} archives it"  # O(1)
     return None  # O(1)
+
+
+def archive_batch_lead_run(wt, bid, root=None):  # O(files): the line to print, None when there is nothing of bid's run to archive (#1452)
+    """End the batch lead's run in `<wt>/.superlite` before the worktree goes; never the main checkout's, never raises."""
+    try:  # O(1)
+        lsd = Path(wt) / ".superlite"  # O(1)
+        if not lsd.is_dir() or (root is not None and Path(wt).resolve() == Path(root).resolve()):  # O(1)
+            return None  # O(1)
+        import orchestrator  # noqa: PLC0415 | O(1)
+        if orchestrator.lead_batch(lsd) != bid:  # O(1)
+            return None  # O(1)
+        line = orchestrator.end(lsd)  # O(files)
+        return None if "nothing to end" in line else f"{bid} lead run archived: {line}"  # O(1)
+    except Exception as e:  # noqa: BLE001 | O(1)
+        return f"{bid} lead run not archived: {e}"  # O(1)
 
 
 def _err(msg):  # O(1)

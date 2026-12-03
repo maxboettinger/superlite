@@ -825,6 +825,15 @@ def _run_cleanup_cmd(root: Path, wt: Path, branch: str, bid: str):  # O(cmd)
     return f"{bid} project cleanup: exit {r.returncode}" + (f": {lines[-1].strip()[:120]}" if lines else "")  # O(1)
 
 
+def _archive_lead(root, wt, bid: str) -> list:  # O(files)
+    import orchestrator  # O(1)
+    if orchestrator.lead_batch(Path(wt) / ".superlite") != bid:  # no run of this batch's lead to archive | O(1)
+        return []  # O(1)
+    import fleet_lead  # O(1)
+    line = fleet_lead.archive_batch_lead_run(wt, bid, root)  # O(files)
+    return [line] if line else []  # O(1)
+
+
 def drop_worktree(root: Path, b: dict) -> list:  # O(cmd)
     bid, wt, br = b.get("id", "?"), b.get("worktree"), b.get("branch") or ""  # O(1)
     if not wt or not Path(wt).is_dir():  # O(1)
@@ -834,6 +843,7 @@ def drop_worktree(root: Path, b: dict) -> list:  # O(cmd)
     out = []  # O(1)
     if b.get("lead"):  # O(1)
         _stop(Path(root) / ".superlite", b["lead"])  # O(w)
+    out.extend(_archive_lead(root, wt, bid))  # before the worktree goes (#1452) | O(files)
     fail = project_cleanup(root, Path(wt), br, bid)  # O(cmd)
     if fail:  # O(1)
         out.append(fail)  # O(1)
@@ -985,6 +995,7 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
     _cost("record", root, b, "no-change" if b.get("no_change") else "shipped")  # O(size)
     if b.get("lead"):  # O(1)
         _stop(sd, b["lead"])  # O(w)
+    archived = _archive_lead(root, wt, bid) if wt is not None and Path(wt).is_dir() else []  # before cleanup (#1452) | O(files)
     pr = f" PR #{b['pr']}" if b.get("pr") else ""
     ver = f" {b['version']}" if b.get("version") else ""
     fu, un = list(b.get("followups") or []), list(b.get("undone") or [])  # O(k)
@@ -1002,6 +1013,7 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
         out = [f"{bid} shipped{pr}{ver} summary={summ}{cnt}"]  # O(1)
     import backlog_followups  # imports backlog, so not at module level | O(1)
     repo = bs.load(p).get("repo", "")  # O(size)
+    out.extend(archived)  # O(1)
     out.extend(f"{bid} follow-up: {backlog_followups.other_slug(t, repo)}" for t in fu)  # O(k * w)
     out.extend(_route(p, bid, fu))  # O(size)
     out.extend(f"{bid} left undone: {t}" for t in un)  # O(k)
