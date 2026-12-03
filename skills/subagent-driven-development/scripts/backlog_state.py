@@ -6,12 +6,15 @@ Admit question and `status_lines` prints it grouped by reason. An entry without 
 A parked batch's unanswered plan questions are open questions like a planned batch's (#1073).
 `status_lines` collapses the shipped batches of earlier plan rounds into one `earlier rounds: N shipped` line; `status --all` lists them (#406).
 A running batch's row names a lead that wrote question.json or stopped; the stop check needs the fleet folder `sd` (#1308)."""
+from __future__ import annotations
+
 import fcntl
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import backlog_checks
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
@@ -23,6 +26,11 @@ SHIP_MAIN = ("ship: main cannot rule the ship approval; ask the user, or record 
              "sl backlog decide --approve-ship --source prompt")
 ACTIVE = ("running", "needs_decision")
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+_T = TypeVar("_T")
+
 
 def main_root(start: Path) -> Path:
     try:
@@ -33,16 +41,16 @@ def main_root(start: Path) -> Path:
     return Path(r.stdout.strip()).parent.resolve()  # O(1)
 
 
-def path(root: Path) -> Path:
+def path(root: str | Path) -> Path:
     return Path(root) / ".superlite" / "backlog.json"  # O(1)
 
 
-def default() -> dict:
+def default() -> dict[str, Any]:
     return {"version": 1, "repo": "", "approved_ship": None, "titles": {}, "outside": [], "admitted": [],
             "skipped": [], "batches": []}  # O(1)
 
 
-def load(p: Path) -> dict:
+def load(p: str | Path) -> dict[str, Any]:
     try:
         d = json.loads(Path(p).read_text())  # O(size)
     except (OSError, ValueError):
@@ -50,7 +58,7 @@ def load(p: Path) -> dict:
     return d if isinstance(d, dict) else default()
 
 
-def update(p: Path, fn):
+def update(p: str | Path, fn: Callable[[dict[str, Any]], _T]) -> _T:
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.with_name(p.name + ".lock"), "a") as lk:
@@ -65,7 +73,7 @@ def update(p: Path, fn):
         return res
 
 
-def _telemetry(p: Path, d: dict, before: dict) -> None:  # one batch line per changed state; never raises | O(batches)
+def _telemetry(p: Path, d: dict[str, Any], before: dict[str, Any]) -> None:  # one batch line per changed state; never raises | O(batches)
     try:
         import telemetry
         root = p.parent.parent
@@ -87,53 +95,54 @@ def _telemetry(p: Path, d: dict, before: dict) -> None:  # one batch line per ch
         pass
 
 
-def batch(data: dict, bid: str) -> dict:
+def batch(data: dict[str, Any], bid: str) -> dict[str, Any]:
     for b in data.get("batches", []):  # O(batches)
         if b.get("id") == bid:
             return b
     raise KeyError(f"unknown batch {bid}")
 
 
-def _qs(b: dict) -> list:
+def _qs(b: dict[str, Any]) -> list[dict[str, Any]]:
     return [q for dec in b.get("decisions", []) for q in dec.get("questions", [])]  # O(questions)
 
 
-def _unanswered(b: dict) -> list:
+def _unanswered(b: dict[str, Any]) -> list[dict[str, Any]]:
     return [q for q in _qs(b) if not b.get("answers", {}).get(q["question"])]  # O(questions)
 
 
-def _id_key(bid: str):
+def _id_key(bid: str) -> tuple[int, str]:
     m = re.search(r"\d+", bid)
     return (int(m.group()) if m else 0, bid)
 
 
-def _shipped(data: dict, bid: str) -> bool:
+def _shipped(data: dict[str, Any], bid: str) -> bool:
     return any(b["id"] == bid and b["state"] == "shipped" for b in data["batches"])  # O(batches)
 
 
-def _clash(b: dict, others: list):
+def _clash(b: dict[str, Any], others: list[dict[str, Any]]) -> dict[str, Any] | None:
     for o in others:  # O(batches * files)
         if backlog_checks.serial_files(b, o):
             return o
     return None
 
 
-def resumable(data: dict, b: dict) -> bool:
+def resumable(data: dict[str, Any], b: dict[str, Any]) -> bool:
     """A parked batch whose `after` batches all shipped (#1365)."""
     after = b.get("after")  # O(1)
-    return b.get("state") == "parked" and bool(after) and all(_shipped(data, a) for a in after)  # O(after * batches)
+    return bool(b.get("state") == "parked" and bool(after) and all(_shipped(data, a) for a in after))  # O(after * batches)
 
 
-def _queued(data: dict) -> list:
+def _queued(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Planned and resumable batches, in id order."""
     qs = (b for b in data.get("batches", []) if b["state"] == "planned" or resumable(data, b))  # O(b * after)
     return sorted(qs, key=lambda b: _id_key(b["id"]))  # O(b log b)
 
 
-def startable(data: dict, cap: int = 2) -> list:
+def startable(data: dict[str, Any], cap: int = 2) -> list[str]:
     bs = data.get("batches", [])
     active = [b for b in bs if b["state"] in ACTIVE]
-    room, chosen, out = cap - len(active), [], []
+    room, chosen = cap - len(active), []
+    out: list[str] = []
     for b in _queued(data):  # O(b log b)
         if len(out) >= room:
             break
@@ -146,10 +155,11 @@ def startable(data: dict, cap: int = 2) -> list:
     return out
 
 
-def holds(data: dict) -> dict:
+def holds(data: dict[str, Any]) -> dict[str, str]:
     bs = data.get("batches", [])  # O(1)
     active = [b for b in bs if b["state"] in ACTIVE]  # O(batches)
-    chosen, out = [], {}  # O(1)
+    chosen = []  # O(1)
+    out: dict[str, str] = {}  # O(1)
     for b in _queued(data):  # O(b log b)
         if not all(_shipped(data, d) for d in b.get("depends", [])) or _unanswered(b):  # O(batches)
             continue  # O(1)
@@ -161,24 +171,24 @@ def holds(data: dict) -> dict:
     return out  # O(1)
 
 
-def _title(t) -> str:
+def _title(t: object) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]  # O(len)
 
 
-def _left_out(o: dict) -> bool:
+def _left_out(o: dict[str, Any]) -> bool:
     return isinstance(o.get("reason"), str) and bool(o["reason"])  # O(1)
 
 
-def admit_entries(data: dict) -> list:
+def admit_entries(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [o for o in data.get("outside", []) if not _left_out(o)]  # O(outside)
 
 
-def ref(n) -> str:
+def ref(n: object) -> str:
     """An issue as shown: #12 for a number, the key itself (PIX-4) for a Jira key."""
     return f"#{n}" if isinstance(n, int) else str(n)  # O(1)
 
 
-def left_out_lines(data: dict) -> list:
+def left_out_lines(data: dict[str, Any]) -> list[str]:
     """One `<reason>: refs` line per reason; an issue already in a batch is not listed (#483), except a pinned entry whose batches all shipped (#1298); rounds above 1 show as `(N rounds)`; cap hints close the list."""
     held = {i for b in data.get("batches", []) for i in b.get("issues", [])}  # O(batches * issues)
     busy = {i for b in data.get("batches", []) if b.get("state") != "shipped" for i in b.get("issues", [])}  # O(batches * issues)
@@ -199,11 +209,11 @@ def left_out_lines(data: dict) -> list:
     return lines
 
 
-def _admit_q(o: dict) -> str:
+def _admit_q(o: dict[str, Any]) -> str:
     return f"Admit outside issue #{o['number']} ({_title(o.get('title', ''))}, by {o.get('author', '')}) into the backlog?"
 
 
-def open_questions(data: dict) -> list:
+def open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for o in admit_entries(data):  # O(outside)
         out.append({"question": _admit_q(o), "header": f"#{o['number']}", "multiSelect": False, "options": [
@@ -219,9 +229,10 @@ def open_questions(data: dict) -> list:
     return out
 
 
-def answer(data: dict, answers: dict, by, now: str) -> list:
+def answer(data: dict[str, Any], answers: Mapping[str, str], by: str | Mapping[str, str], now: str) -> list[str]:
     qs = {q["question"] for q in open_questions(data)}
-    errs, outside = [], {_admit_q(o): o for o in admit_entries(data)}
+    errs: list[str] = []
+    outside = {_admit_q(o): o for o in admit_entries(data)}
     legacy = isinstance(by, str)  # O(1)
     who = (lambda q: "user") if legacy else (lambda q: by.get(q, "user"))  # O(1)
     for q, a in answers.items():  # O(answers * batches)
@@ -251,7 +262,7 @@ def answer(data: dict, answers: dict, by, now: str) -> list:
     return errs
 
 
-def approve_ship(data: dict, source: str, now: str) -> str:
+def approve_ship(data: dict[str, Any], source: str, now: str) -> str:
     if source != "prompt":  # O(1)
         raise ValueError("--source: only prompt (an AskUserQuestion answer goes through decide --file)")
     if not data.get("batches"):  # O(1)
@@ -263,8 +274,8 @@ def approve_ship(data: dict, source: str, now: str) -> str:
     return f"ship approved (prompt {now}): every batch of this plan round may ship"
 
 
-def waits_for(data: dict, b: dict) -> str:
-    dep = next((d for d in b.get("depends", []) if not _shipped(data, d)), None)  # O(depends * batches)
+def waits_for(data: dict[str, Any], b: dict[str, Any]) -> str:
+    dep: str | None = next((d for d in b.get("depends", []) if not _shipped(data, d)), None)  # O(depends * batches)
     if dep is None:  # O(1)
         return ""  # O(1)
     why = b.get("depends_why")  # O(1)
@@ -272,13 +283,13 @@ def waits_for(data: dict, b: dict) -> str:
     return f"{dep}: {why}" if why else dep  # O(1)
 
 
-def skip_pick(data: dict, n: "int | str") -> "dict | None":
+def skip_pick(data: dict[str, Any], n: int | str) -> dict[str, Any] | None:
     """The batch a skip takes n out of: the first unshipped one holding it, else the shipped one (a re-pinned issue has both, #1298)."""
     held = [b for b in data.get("batches", []) if n in b.get("issues", [])]  # O(batches * issues)
     return next((b for b in held if b["state"] != "shipped"), held[0] if held else None)  # O(batches)
 
 
-def skip_issue(data: dict, n: "int | str") -> str:
+def skip_issue(data: dict[str, Any], n: int | str) -> str:
     hit = skip_pick(data, n)  # O(batches * issues)
     if hit is None:
         msg = f"skipped {ref(n)} (in no batch)"
@@ -326,7 +337,7 @@ def read_note(path: str) -> str:
     return t
 
 
-def set_note(data: dict, text: str, src: str, now: str) -> str:
+def set_note(data: dict[str, Any], text: str, src: str, now: str) -> str:
     if not text:
         data.pop("note", None)
         return "note: cleared; lead briefs carry no note"
@@ -335,7 +346,7 @@ def set_note(data: dict, text: str, src: str, now: str) -> str:
     return f"note: stored from {src} ({n} line{'' if n == 1 else 's'}, {len(text)} of {NOTE_MAX} characters); every lead brief from now on carries it"
 
 
-def note_line(data: dict):
+def note_line(data: dict[str, Any]) -> str | None:
     nt = data.get("note")
     if not isinstance(nt, dict) or not isinstance(nt.get("text"), str) or not nt["text"]:
         return None
@@ -344,11 +355,11 @@ def note_line(data: dict):
             "(sl backlog note FILE replaces it, an empty file clears it)")
 
 
-def _and(ids: list) -> str:
+def _and(ids: list[str]) -> str:
     return " and ".join([", ".join(ids[:-1]), ids[-1]] if len(ids) > 1 else ids)  # O(ids)
 
 
-def _waits_on(data: dict, start: str, bid: str) -> bool:
+def _waits_on(data: dict[str, Any], start: str, bid: str) -> bool:
     """Whether start waits for bid, directly or through `depends` and `after`."""
     by_id = {b["id"]: b for b in data["batches"]}  # O(batches)
     seen, todo = set(), [start]  # O(1)
@@ -363,7 +374,7 @@ def _waits_on(data: dict, start: str, bid: str) -> bool:
     return False  # O(1)
 
 
-def park(data: dict, bid: str, reason: str | None = None, after: list | None = None) -> str:
+def park(data: dict[str, Any], bid: str, reason: str | None = None, after: list[str] | None = None) -> str:
     """Park a planned batch, or set or drop a parked batch's `after` link (#1365); a refusal changes nothing."""
     b = batch(data, bid)  # O(batches)
     parked = b["state"] == "parked"  # O(1)
@@ -395,11 +406,11 @@ def park(data: dict, bid: str, reason: str | None = None, after: list | None = N
     return f"{msg}; no longer waits for {_and(old)}" if old else msg  # O(after)
 
 
-def owed(b: dict) -> bool:  # a shipped batch whose worktree cleanup failed and whose folder still exists
+def owed(b: dict[str, Any]) -> bool:  # a shipped batch whose worktree cleanup failed and whose folder still exists
     return bool(b.get("cleanup_owed")) and bool(b.get("worktree")) and Path(b["worktree"]).is_dir()  # O(1)
 
 
-def in_round(data: dict, b: dict) -> bool:
+def in_round(data: dict[str, Any], b: dict[str, Any]) -> bool:
     if b["state"] != "shipped" or owed(b):  # O(1)
         return True  # O(1)
     if isinstance(data.get("round"), list):  # O(1)
@@ -408,7 +419,7 @@ def in_round(data: dict, b: dict) -> bool:
     return not titles or any(str(i) in titles for i in b.get("issues", []))  # O(issues)
 
 
-def _word40(text):  # O(len)
+def _word40(text: object) -> str:  # O(len)
     t = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(text)).split())  # O(len)
     if len(t) <= 40:  # O(1)
         return t  # O(1)
@@ -416,7 +427,7 @@ def _word40(text):  # O(len)
     return cut[:40]  # O(1)
 
 
-def step_lines(rows: list) -> list:
+def step_lines(rows: Iterable[dict[str, Any]]) -> list[str]:
     """One `step <id>: <who> runs this: <command> (<source>)` line per stored main step of an unshipped batch."""
     out = []  # O(1)
     for b in rows:  # O(batches * steps)
@@ -438,7 +449,7 @@ def step_lines(rows: list) -> list:
     return out
 
 
-def _question_state(b: dict):  # (fresh, answered) of the lead's question.json; unreadable or empty counts as unanswered | O(q)
+def _question_state(b: dict[str, Any]) -> tuple[bool, bool]:  # (fresh, answered) of the lead's question.json; unreadable or empty counts as unanswered | O(q)
     try:  # O(1)
         f = Path(b["worktree"]) / ".superlite" / "question.json"  # O(1)
         fresh = f.stat().st_mtime * 1000 >= b.get("since", 0)  # O(1)
@@ -452,7 +463,7 @@ def _question_state(b: dict):  # (fresh, answered) of the lead's question.json; 
     return fresh, done  # O(1)
 
 
-def _lead_released(rec: dict, agent: str | None) -> bool:  # fleet_io.bg_released for a lead's bg stop; herdr is read only for an old one with a transcript (#1415) | O(a + T)
+def _lead_released(rec: dict[str, Any], agent: str | None) -> bool:  # fleet_io.bg_released for a lead's bg stop; herdr is read only for an old one with a transcript (#1415) | O(a + T)
     import fleet_io  # O(1)
     if not rec.get("transcript") or fleet_io.now_ms() - int(rec["t"]) < fleet_io.BG_MS:  # O(1)
         return False  # O(1)
@@ -461,10 +472,10 @@ def _lead_released(rec: dict, agent: str | None) -> bool:  # fleet_io.bg_release
         st = herdr_client.agent_states().get(agent)  # O(a)
     except herdr_client.HerdrError:  # O(1)
         st = None  # unreachable counts as not working | O(1)
-    return fleet_io.bg_released(rec, st, fleet_io.now_ms())  # O(T)
+    return bool(fleet_io.bg_released(rec, st, fleet_io.now_ms()))  # O(T)
 
 
-def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that wrote an unanswered question.json or stopped (#1308, #1377) | O(m + w)
+def _lead_hint(b: dict[str, Any], sd: Path | None) -> str:  # a running row's next: names a lead that wrote an unanswered question.json or stopped (#1308, #1377) | O(m + w)
     lead, since = b.get("lead"), b.get("since", 0)  # O(1)
     who = f"lead {lead}" if lead else "lead"  # O(1)
     fresh, answered = _question_state(b)  # O(q)
@@ -484,13 +495,13 @@ def _lead_hint(b: dict, sd) -> str:  # a running row's next: names a lead that w
     return f"{who} stopped: run sl backlog wait" if stop else "sl backlog wait"  # O(1)
 
 
-def _undone_ids(b: dict) -> list:  # ids B.dN of the left-undone steps not marked done, filed or dropped | O(undone)
+def _undone_ids(b: dict[str, Any]) -> list[str]:  # ids B.dN of the left-undone steps not marked done, filed or dropped | O(undone)
     gone = b.get("undone_done") or []  # O(1)
     closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}  # O(undone)
     return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in closed]  # O(undone)
 
 
-def status_lines(data: dict, all_: bool = False, sd: Path | None = None) -> list:
+def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = None) -> list[str]:
     bs = data.get("batches", [])
     ship = data.get("approved_ship")
     sh = f"ship approved ({ship['by']} {ship['time']})" if ship else "ship not approved"

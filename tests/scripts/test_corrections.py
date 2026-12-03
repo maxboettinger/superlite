@@ -165,6 +165,6 @@ def test_cli_add_list_rm_exit_codes(tmp_path):
 
 
 def test_return_annotations_match_the_planned_contract():
-    assert corrections.lines.__annotations__["return"] == list[str]
-    assert corrections.add.__annotations__["return"] == tuple[int, str]
-    assert corrections.remove.__annotations__["return"] == tuple[int, str]
+    assert corrections.lines.__annotations__["return"] in (list[str], "list[str]")
+    assert corrections.add.__annotations__["return"] in (tuple[int, str], "tuple[int, str]")
+    assert corrections.remove.__annotations__["return"] in (tuple[int, str], "tuple[int, str]")
