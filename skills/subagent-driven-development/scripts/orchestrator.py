@@ -30,6 +30,8 @@ require(plan_or_dir, tool) -> exit code (prints the message), read_state, summar
 """
 # Complexity notation:
 #   everything here is O(1) file work
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
@@ -41,6 +43,8 @@ import sys  # O(1)
 import time  # O(1)
 from datetime import datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Sequence  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import state  # noqa: E402 | O(1)
@@ -60,12 +64,12 @@ KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and t
 NO_SESSION = "orchestrator: no session id (CLAUDE_CODE_SESSION_ID); set SUPERLITE_STATE_DIR instead"  # O(1)
 
 
-def sl_dir(plan_or_dir=None) -> Path:  # O(d)
+def sl_dir(plan_or_dir: str | Path | None = None) -> Path:  # O(d)
     """The `.superlite` folder: the argument itself when it is one, else the plan's git toplevel (see state.resolve)."""
     return state.resolve(plan_or_dir)  # O(d)
 
 
-def read_state(plan_or_dir=None):  # O(file)
+def read_state(plan_or_dir: str | Path | None = None) -> dict[str, Any] | None:  # O(file)
     f = sl_dir(plan_or_dir) / FILE  # O(1)
     try:  # O(1)
         d = json.loads(f.read_text(encoding="utf-8"))  # O(file)
@@ -74,13 +78,13 @@ def read_state(plan_or_dir=None):  # O(file)
     return d if isinstance(d, dict) and d.get("mode") in ("human", "ai") else None  # O(1)
 
 
-def write_state(plan_or_dir, state: dict) -> None:  # O(1)
+def write_state(plan_or_dir: str | Path | None, state: dict[str, Any]) -> None:  # O(1)
     d = sl_dir(plan_or_dir)  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
     (d / FILE).write_text(json.dumps(state, indent=1) + chr(10), encoding="utf-8")  # O(1)
 
 
-def gate(plan_or_dir=None, tool: str = "") -> str | None:  # O(file)
+def gate(plan_or_dir: str | Path | None = None, tool: str = "") -> str | None:  # O(file)
     """None when the tool may run, else the one-line reason. Only human mode without an approval blocks."""
     st = read_state(plan_or_dir)  # O(file)
     if st and st["mode"] == "human" and not st.get("approved"):  # O(1)
@@ -88,7 +92,7 @@ def gate(plan_or_dir=None, tool: str = "") -> str | None:  # O(file)
     return None  # O(1)
 
 
-def require(plan_or_dir=None, tool: str = "") -> int:  # O(file)
+def require(plan_or_dir: str | Path | None = None, tool: str = "") -> int:  # O(file)
     """0 to go on; prints the reason to stderr and returns EXIT_BLOCKED when the gate is shut."""
     msg = gate(plan_or_dir, tool)  # O(file)
     if msg:  # O(1)
@@ -97,7 +101,7 @@ def require(plan_or_dir=None, tool: str = "") -> int:  # O(file)
     return 0  # O(1)
 
 
-def read_replies(plan_or_dir=None) -> list:  # O(replies)
+def read_replies(plan_or_dir: str | Path | None = None) -> list[dict[str, Any]]:  # O(replies)
     f = sl_dir(plan_or_dir) / REPLIES  # O(1)
     out = []  # O(1)
     try:  # O(1)
@@ -114,13 +118,13 @@ def read_replies(plan_or_dir=None) -> list:  # O(replies)
     return out  # O(replies)
 
 
-def approving_reply(plan_or_dir=None, since_ms: float = 0):  # O(replies)
+def approving_reply(plan_or_dir: str | Path | None = None, since_ms: float = 0) -> dict[str, Any] | None:  # O(replies)
     """The newest human reply with approves true and t later than since_ms, or None."""
     hits = [e for e in read_replies(plan_or_dir) if e.get("approves") is True and e["t"] > since_ms]  # O(replies)
     return max(hits, key=lambda e: e["t"]) if hits else None  # O(replies)
 
 
-def reply_note(plan_or_dir=None, review=None) -> str:  # O(replies)
+def reply_note(plan_or_dir: str | Path | None = None, review: str | Path | None = None) -> str:  # O(replies)
     since = 0  # O(1)
     if review and Path(review).is_file():  # O(1)
         since = Path(review).stat().st_mtime * 1000  # O(1)
@@ -130,7 +134,7 @@ def reply_note(plan_or_dir=None, review=None) -> str:  # O(replies)
     return "no qualifying human reply yet" if review else "no approving human reply yet"  # O(1)
 
 
-def summary_line(plan_or_dir=None, review=None) -> str:  # O(file)
+def summary_line(plan_or_dir: str | Path | None = None, review: str | Path | None = None) -> str:  # O(file)
     st = read_state(plan_or_dir)  # O(file)
     if not st:  # O(1)
         return "orchestrator: not set (ungated)"  # O(1)
@@ -153,7 +157,8 @@ def lead_batch(sd: Path) -> str | None:  # O(1)
     except (OSError, IndexError, UnicodeDecodeError):  # O(1)
         return None  # O(1)
     m = re.match(r"#\s*Lead brief:\s*(\S+)", first)  # O(1)
-    return m.group(1) if m and m.group(1) != "plan" else None  # a plan lead's heading names a plan, not a batch (#1418) | O(1)
+    batch: str | None = m.group(1) if m and m.group(1) != "plan" else None  # O(1)
+    return batch  # a plan lead's heading names a plan, not a batch (#1418) | O(1)
 
 
 def run_start(sd: Path) -> float | None:  # O(file)
@@ -171,7 +176,7 @@ def run_start(sd: Path) -> float | None:  # O(file)
         return None  # O(1)
 
 
-def run_tags(sd: Path, session: str | None = None) -> dict:  # mode, orchestrator and fleet of a run folder; a failing source gives None | O(file)
+def run_tags(sd: Path, session: str | None = None) -> dict[str, Any]:  # mode, orchestrator and fleet of a run folder; a failing source gives None | O(file)
     """The three tags run_start and run_end carry: mode (backlog for a lead folder, else the session's mode word, else
     backlog under a fleet lead), orchestrator (ai | human) and fleet (bool)."""
     out = {"mode": None, "orchestrator": None, "fleet": None}  # O(1)
@@ -204,7 +209,7 @@ def _branch(checkout: Path) -> str | None:  # O(1) git
 OUTCOMES = ("shipped", "done", "parked", "stopped", "failed", "abandoned")  # O(1)
 
 
-def _run_end_fields(sd: Path, plan_path, batch, outcome) -> dict:  # the run_end numbers, read before any file moves; a missing source gives None | O(M + B + n*(n + e))
+def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome: str | None) -> dict[str, Any]:  # the run_end numbers, read before any file moves; a missing source gives None | O(M + B + n*(n + e))
     f = {"outcome": outcome or ("stopped" if (sd / "stopped.md").is_file() else "done"), "run": None}  # O(1)
     for k in ("wall_s", "cost_usd", "tasks", "first_time_pass", "fix_rounds", "final_verdict", "agents", "tests_passed",
               "tests_failed", "ci_red", "questions", "projected_min", "critical_path_min"):  # O(1)
@@ -392,7 +397,7 @@ def compare_ref(root: Path, ref: str) -> str:  # O(1) git
     return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()  # O(1) git
 
 
-def task_test_run(sd: Path, files: list[str]) -> dict | None:  # O(s * f)
+def task_test_run(sd: Path, files: list[str]) -> dict[str, Any] | None:  # O(s * f)
     """The newest test summary (by mtime) in sd whose files map names one of files: mode, passed, failed in those files, ended."""
     want = {f.replace("\\", "/").removeprefix("./") for f in files}  # O(f)
     best = None  # O(1)
@@ -414,7 +419,7 @@ def task_test_run(sd: Path, files: list[str]) -> dict | None:  # O(s * f)
     return best  # O(1)
 
 
-def task_test_line(tid: str, run: dict | None, changed: list[str], root: Path) -> str:  # O(f)
+def task_test_line(tid: str, run: dict[str, Any] | None, changed: list[str], root: Path) -> str:  # O(f)
     """One line: the last test run that named the task's files, and which changed files were edited after it."""
     if run is None:  # O(1)
         return f"{tid} last test run: none covers its files"  # O(1)
@@ -430,6 +435,7 @@ def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
     import plan_tools  # O(1)
     root = state.git_root(sd)  # O(d)
     tasks = plan_tools.Plan.load(str(plan)).tasks  # O(plan)
+    assert root is not None  # resume() returns early outside a git checkout | O(1)
     entries = []  # O(1)
     try:  # O(1)
         ck = json.loads((root / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))  # O(file)
@@ -552,7 +558,7 @@ def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
     return 0  # O(1)
 
 
-def drop_trees(sd):  # best effort: drop the run's idle test trees and orphaned DerivedData, one stderr line (#614) | O(T + folders)
+def drop_trees(sd: str | Path) -> None:  # best effort: drop the run's idle test trees and orphaned DerivedData, one stderr line (#614) | O(T + folders)
     try:  # O(1)
         if Path(sd).name != ".superlite":  # O(1)
             return  # O(1)
@@ -565,7 +571,7 @@ def drop_trees(sd):  # best effort: drop the run's idle test trees and orphaned 
         pass  # O(1)
 
 
-def _anchor(value):  # O(d)
+def _anchor(value: str | None) -> str | None:  # O(d)
     """A relative path valid at the checkout's top but not at the cwd becomes absolute; other values stay (#1006)."""
     if not value or os.path.isabs(value):  # O(1)
         return value  # O(1)
@@ -573,7 +579,7 @@ def _anchor(value):  # O(d)
     return plan_tools.anchor_plan(value)  # O(d)
 
 
-def unanchored(value):  # O(d)
+def unanchored(value: str | None) -> Path | None:  # O(d)
     """The checkout top when a relative value names nothing at the cwd or the top from a subfolder; else None (#1006)."""
     if not value or os.path.isabs(value) or Path(value).exists() or Path(os.path.normpath(value)).name == ".superlite":  # O(1)
         return None  # O(1)
@@ -582,7 +588,7 @@ def unanchored(value):  # O(d)
     return top if top is not None and Path(top) != Path(cwd) else None  # O(1)
 
 
-def main(argv=None):  # O(1)
+def main(argv: Sequence[str] | None = None) -> int:  # O(1)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     s = sub.add_parser("set")  # O(1)

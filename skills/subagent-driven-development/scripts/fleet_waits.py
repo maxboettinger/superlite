@@ -4,10 +4,14 @@
 # Complexity notation:
 # p = processes listed, w = workers, n = length of an argument line
 
+from __future__ import annotations  # O(1)
+
 import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Iterable, Mapping  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
@@ -23,7 +27,7 @@ SUBCMD = ("maxapp", "swift", "cargo", "go")  # a tool whose `test` or `build` is
 NODEPM = ("npm", "pnpm", "yarn", "bun")  # a package manager whose `test` is the command | O(1)
 
 
-def _cut(text, limit=LABEL_MAX):  # at most `limit` characters, ended at a word when possible | O(n)
+def _cut(text: str, limit: int = LABEL_MAX) -> str:  # at most `limit` characters, ended at a word when possible | O(n)
     if len(text) <= limit:  # O(1)
         return text  # O(1)
     head = text[:limit]  # O(1)
@@ -32,7 +36,7 @@ def _cut(text, limit=LABEL_MAX):  # at most `limit` characters, ended at a word 
     return head.rstrip()  # O(n)
 
 
-def _script(words):  # (program, rest) of an interpreter line, or None when it runs inline code | O(n)
+def _script(words: list[str]) -> tuple[str, list[str]] | None:  # (program, rest) of an interpreter line, or None when it runs inline code | O(n)
     i = 0  # O(1)
     while i < len(words):  # O(n)
         w = words[i]  # O(1)
@@ -46,7 +50,7 @@ def _script(words):  # (program, rest) of an interpreter line, or None when it r
     return None  # O(1)
 
 
-def label(args):  # the short name of a test or build command line, or None | O(n)
+def label(args: object) -> str | None:  # the short name of a test or build command line, or None | O(n)
     words = str(args).split()  # O(n)
     if not words:  # O(1)
         return None  # O(1)
@@ -74,7 +78,7 @@ def label(args):  # the short name of a test or build command line, or None | O(
     return _cut(" ".join(out))  # O(n)
 
 
-def etime_s(text):  # ps etime ([[dd-]hh:]mm:ss) as seconds, or None | O(1)
+def etime_s(text: object) -> int | None:  # ps etime ([[dd-]hh:]mm:ss) as seconds, or None | O(1)
     m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", str(text).strip())  # O(1)
     if not m:  # O(1)
         return None  # O(1)
@@ -82,15 +86,16 @@ def etime_s(text):  # ps etime ([[dd-]hh:]mm:ss) as seconds, or None | O(1)
     return ((d * 24 + h) * 60 + mi) * 60 + s  # O(1)
 
 
-def waits_on(roots, procs):  # {worker: (label, seconds)} of the matching descendant nearest each root | O(p + w)
+def waits_on(roots: Mapping[str, int], procs: Iterable[tuple[int, int, int, str]]) -> dict[str, tuple[str, int]]:  # {worker: (label, seconds)} of the matching descendant nearest each root | O(p + w)
     kids = {}  # O(1)
     for pid, ppid, secs, args in procs:  # O(p)
         kids.setdefault(ppid, []).append((pid, secs, args))  # O(1)
-    out = {}  # O(1)
+    out: dict[str, tuple[str, int]] = {}  # O(1)
     for wid, root in roots.items():  # O(w)
         level, seen = [root], {root}  # O(1)
         while level:  # O(p)
-            nxt, hits = [], []  # O(1)
+            nxt: list[int] = []  # O(1)
+            hits: list[tuple[str, int]] = []  # O(1)
             for node in level:  # O(level)
                 for pid, secs, args in kids.get(node, []):  # O(kids)
                     if pid in seen:  # O(1)
@@ -107,9 +112,9 @@ def waits_on(roots, procs):  # {worker: (label, seconds)} of the matching descen
     return out  # O(w)
 
 
-def _ps():  # one `ps` listing as (pid, ppid, seconds, args) | O(p)
+def _ps() -> list[tuple[int, int, int, str]]:  # one `ps` listing as (pid, ppid, seconds, args) | O(p)
     r = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,args="], capture_output=True, text=True, timeout=10, check=True)  # O(p)
-    rows = []  # O(1)
+    rows: list[tuple[int, int, int, str]] = []  # O(1)
     for line in r.stdout.splitlines():  # O(p)
         parts = line.split(None, 3)  # O(n)
         if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():  # O(1)
@@ -120,19 +125,20 @@ def _ps():  # one `ps` listing as (pid, ppid, seconds, args) | O(p)
     return rows  # O(p)
 
 
-def _base(args):  # basename of the first word, a login shell's leading `-` dropped | O(n)
+def _base(args: str) -> str:  # basename of the first word, a login shell's leading `-` dropped | O(n)
     words = args.split(None, 1)  # O(n)
     return words[0].rsplit("/", 1)[-1].lstrip("-") if words else ""  # O(n)
 
 
-def _runs_command(args):  # a shell started with -c (or a short-option word ending in c) | O(n)
+def _runs_command(args: str) -> bool:  # a shell started with -c (or a short-option word ending in c) | O(n)
     if _base(args) not in SHELLS:  # O(n)
         return False  # O(1)
     return any(w.startswith("-") and not w.startswith("--") and w.endswith("c") for w in args.split()[1:])  # O(n)
 
 
-def _below(pid, kids):  # every strict descendant as (pid, seconds, args) | O(p)
-    out, todo, seen = [], [pid], {pid}  # O(1)
+def _below(pid: int, kids: Mapping[int, list[tuple[int, int, str]]]) -> list[tuple[int, int, str]]:  # every strict descendant as (pid, seconds, args) | O(p)
+    out: list[tuple[int, int, str]] = []  # O(1)
+    todo, seen = [pid], {pid}  # O(1)
     while todo:  # O(p)
         for row in kids.get(todo.pop(), []):  # O(kids)
             if row[0] not in seen:  # O(1)
@@ -167,19 +173,19 @@ def bg_leaf(root: int, procs: list[tuple[int, int, int, str]]) -> str | None:  #
 
 def bg_command(pane_id: str) -> str | None:  # bg_leaf of the pane's shell; any failure gives None | O(p^2)
     try:  # O(1)
-        info = hc._pick(hc.call(["pane", "process-info", "--pane", pane_id]), "process_info")  # O(1)
+        info: Any = hc._pick(hc.call(["pane", "process-info", "--pane", pane_id]), "process_info")  # parsed JSON | O(1)
         return bg_leaf(int(info["shell_pid"]), _ps())  # O(p^2)
     except (hc.HerdrError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):  # O(1)
         return None  # O(1)
 
 
-def suffixes(sd, workers):  # {worker: " waits on <label> <time>"} for busy local workers; any failure gives {} | O(w + p)
+def suffixes(sd: str | Path | None, workers: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:  # {worker: " waits on <label> <time>"} for busy local workers; any failure gives {} | O(w + p)
     roots = {}  # O(1)
     try:  # O(1)
         for wid, w in workers.items():  # O(w)
             if w.get("state") != "busy" or w.get("machine") or not w.get("pane_id"):  # O(1)
                 continue  # O(1)
-            info = hc._pick(hc.call(["pane", "process-info", "--pane", w["pane_id"]]), "process_info")  # O(1)
+            info: Any = hc._pick(hc.call(["pane", "process-info", "--pane", w["pane_id"]]), "process_info")  # parsed JSON | O(1)
             roots[wid] = int(info["shell_pid"])  # O(1)
         if not roots:  # O(1)
             return {}  # O(1)

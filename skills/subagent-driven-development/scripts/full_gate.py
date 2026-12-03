@@ -7,6 +7,8 @@ command touches as its first act, when the gate admitted the run. Stdlib only.
 """
 # Complexity notation:
 # o = output bytes of the command, w = seconds waited (polled every 0.5 s)
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import os  # O(1)
 import shlex  # O(1)
@@ -25,20 +27,20 @@ SHOW_AFTER = 1.0  # seconds before the wait line and note | O(1)
 
 
 class NotAdmitted(Exception):  # the gate exited or could not start before the marker showed
-    def __init__(self, returncode, reason: str, text: str = ""):  # O(1)
+    def __init__(self, returncode: int | None, reason: str, text: str = "") -> None:  # O(1)
         super().__init__(reason)  # O(1)
         self.returncode, self.reason, self.text = returncode, reason, text  # O(1)
 
 
 class AdmissionBusy(Exception):  # wait_limit passed before the marker showed; the gate was killed
-    def __init__(self, seconds, name: str):  # O(1)
+    def __init__(self, seconds: float, name: str) -> None:  # O(1)
         super().__init__(f"{name} did not start the full run after {seconds} s")  # O(1)
         self.seconds, self.name = seconds, name  # O(1)
 
 
 class Admission(NamedTuple):  # how one toolchain's full run is admitted
     mode: str | None  # "command", "self", "lock"; None: no key | O(1)
-    argv: list | None  # O(1)
+    argv: list[str] | None  # O(1)
     note: str | None  # O(1)
     warning: str | None  # O(1)
 
@@ -47,12 +49,13 @@ NONE = Admission(None, None, None, None)  # O(1)
 LOCK_TAIL = "; running under the full-suite lock"  # O(1)
 
 
-def _usable(entry, where: str):  # (argv, None) or (None, warning) for a list entry | O(len entry)
+def _usable(entry: object, where: str) -> tuple[list[str] | None, str | None]:  # (argv, None) or (None, warning) for a list entry | O(len entry)
     if not isinstance(entry, list) or not entry or not all(isinstance(x, str) and x for x in entry):  # O(len entry)
         return None, f'{where} must be a non-empty list of strings, "self" or "lock"{LOCK_TAIL}'  # O(1)
     if not shutil.which(entry[0]):  # O(PATH)
         return None, f'admission command {entry[0]} not found ({where}){LOCK_TAIL}'  # O(1)
-    return entry, None  # O(1)
+    argv = [str(x) for x in entry]  # all are non-empty str, checked above | O(len entry)
+    return argv, None  # O(1)
 
 
 def admission_for(toolchain: str, home: Path | None = None) -> Admission:  # O(file)
@@ -74,6 +77,7 @@ def admission_for(toolchain: str, home: Path | None = None) -> Admission:  # O(f
         if warn:  # O(1)
             warn = warn.replace(', "self" or "lock"', "")  # the list form has no other values | O(len warn)
             return Admission("lock", None, None, warn)  # O(1)
+        assert argv is not None  # _usable gives argv whenever it gives no warning | O(1)
         return Admission("command", argv, f'full run through the admission command {os.path.basename(argv[0])} (machine.json "admission"); no full-suite lock', None)  # O(1)
     if not isinstance(adm, dict):  # O(1)
         return Admission("lock", None, None, 'machine.json "admission" must be a non-empty list of strings or an object keyed by toolchain' + LOCK_TAIL)  # O(1)
@@ -91,10 +95,11 @@ def admission_for(toolchain: str, home: Path | None = None) -> Admission:  # O(f
     argv, warn = _usable(entry, where)  # O(len entry)
     if warn:  # O(1)
         return Admission("lock", None, None, warn)  # O(1)
+    assert argv is not None  # _usable gives argv whenever it gives no warning | O(1)
     return Admission("command", argv, f'full run through the admission command {os.path.basename(argv[0])} ({where}); no full-suite lock', None)  # O(1)
 
 
-def admission_command(home: Path | None = None, toolchain: str = "python") -> tuple:  # O(file)
+def admission_command(home: Path | None = None, toolchain: str = "python") -> tuple[list[str] | None, str | None]:  # O(file)
     """The command view of admission_for: (argv, None) for mode command, (None, warning) when the key is set
     but unusable, (None, None) otherwise."""
     a = admission_for(toolchain, home)  # O(file)
@@ -103,7 +108,7 @@ def admission_command(home: Path | None = None, toolchain: str = "python") -> tu
     return None, a.warning  # O(1)
 
 
-def _text(f) -> str:  # O(o)
+def _text(f: str | Path) -> str:  # O(o)
     try:  # O(1)
         return Path(f).read_text(encoding="utf-8", errors="replace")  # O(o)
     except OSError:  # O(1)
@@ -115,8 +120,8 @@ def _last_line(text: str) -> str:  # O(o)
     return lines[-1].strip() if lines else ""  # O(1)
 
 
-def run_admitted(prefix: list, cmd: str | list, limit: float | None = None, wait_limit: float | None = None,
-                 env: dict | None = None, cwd: str | None = None, note: Path | None = None) -> "_Done":  # O(w + o)
+def run_admitted(prefix: list[str], cmd: str | list[str], limit: float | None = None, wait_limit: float | None = None,
+                 env: dict[str, str] | None = None, cwd: str | None = None, note: Path | None = None) -> "_Done":  # O(w + o)
     """Run cmd (shell string or argv) behind the prefix. Raises NotAdmitted when the gate exits or cannot start
     before the start marker shows, AdmissionBusy after wait_limit seconds without it (the gate is killed),
     subprocess.TimeoutExpired when limit seconds pass after the marker. `waited` on the result = seconds
@@ -179,11 +184,11 @@ def run_admitted(prefix: list, cmd: str | list, limit: float | None = None, wait
         shutil.rmtree(tmp, ignore_errors=True)  # O(files)
 
 
-class _Done(subprocess.CompletedProcess):  # O(1) the result of an admitted run, with the seconds it waited for admission
+class _Done(subprocess.CompletedProcess[str]):  # O(1) the result of an admitted run, with the seconds it waited for admission
     waited: float
 
 
-def _done(proc, argv, rc, out_f, err_f, waited) -> _Done:  # O(o)
+def _done(proc: subprocess.Popen[bytes], argv: list[str], rc: int, out_f: str, err_f: str, waited: float) -> _Done:  # O(o)
     r = _Done(argv, rc, _text(out_f), _text(err_f))  # O(o)
     r.waited = waited  # O(1)
     return r  # O(1)

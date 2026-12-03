@@ -8,6 +8,7 @@ the context budget. Critical-path tasks run alone. Minutes are whole tenths.
 from __future__ import annotations
 
 import itertools  # O(1)
+from collections.abc import Container, Iterable, Sequence  # O(1)
 
 
 def tenths(minutes: float) -> int:  # O(1)
@@ -15,8 +16,10 @@ def tenths(minutes: float) -> int:  # O(1)
     return int(round(float(minutes) * 10))  # O(1)
 
 
-def lpt(ms, ctx, A, cap):  # O(n log n + n*A)
-    loads, cl, bins = [0] * A, [0] * A, [[] for _ in range(A)]  # O(A)
+def lpt(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:  # O(n log n + n*A)
+    loads: list[int] = [0] * A  # O(A)
+    cl: list[float] = [0] * A  # O(A)
+    bins: list[list[int]] = [[] for _ in range(A)]  # O(A)
     for i in sorted(range(len(ms)), key=lambda i: -ms[i]):  # O(n log n)
         ok = [j for j in range(A) if cl[j] + ctx[i] <= cap]  # O(A)
         if not ok:  # O(1)
@@ -28,7 +31,7 @@ def lpt(ms, ctx, A, cap):  # O(n log n + n*A)
     return max(loads, default=0), bins  # O(A)
 
 
-def fits(items, A, cap, ccap, memo):  # O(exponential worst; memoized)
+def fits(items: Sequence[tuple[int, float, int]], A: int, cap: int, ccap: float, memo: set[tuple[int, tuple[tuple[int, float], ...]]]) -> list[list[int]] | None:  # O(exponential worst; memoized)
     """Pack items into A bins of at most cap minutes and ccap context, or None.
 
     items: (minutes, context, id) longest first. The longest opens a bin; every
@@ -58,7 +61,7 @@ def fits(items, A, cap, ccap, memo):  # O(exponential worst; memoized)
     chosen: list[int] = []  # O(1)
     chosen_set: set[int] = set()  # O(1)
 
-    def complete(pos, load, cload):  # O(2^n)
+    def complete(pos: int, load: int, cload: float) -> list[list[int]] | None:  # O(2^n)
         if load + suffix[pos] < need:  # O(1)
             return None  # O(1)
         if pos == len(rest):  # O(1)
@@ -85,7 +88,7 @@ def fits(items, A, cap, ccap, memo):  # O(exponential worst; memoized)
     return r  # O(1)
 
 
-def exact_split(ms, ctx, A, cap):  # O(log(sum) * packing)
+def exact_split(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:  # O(log(sum) * packing)
     """Exact minimum makespan (tenths) and batches for A implementers."""
     n = len(ms)  # O(1)
     if n == 0:  # O(1)
@@ -114,7 +117,7 @@ def exact_split(ms, ctx, A, cap):  # O(log(sum) * packing)
     return hi, best  # O(1)
 
 
-def choose(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A * packing)
+def choose(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int, list[list[int]]] | None:  # O(A * packing)
     """Pick A* and batches. ms/busy/ctx in whole tenths; cap is context budget.
 
     Score is max(B + A, F/T). Returns (score, F, A, batches) where batches are
@@ -144,7 +147,7 @@ def choose(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A * packing)
         return None  # O(1)
     U = min(upper.values())  # O(n)
 
-    def lower_score(A):  # O(n log n)
+    def lower_score(A: int) -> float:  # O(n log n)
         k = A - len(solo)  # O(1)
         lb = 0  # O(1)
         if rm:  # O(1)
@@ -152,7 +155,7 @@ def choose(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A * packing)
             lb = max(srt[0], -(-sum(rm) // k), srt[k - 1] + srt[k] if k < len(rm) else 0)  # O(n)
         return max(B + A, max(lb, fixed) / T)  # O(1)
 
-    best = None  # O(1)
+    best: tuple[float, int, int, list[list[int]]] | None = None  # O(1)
     for A in counts:  # O(n)
         if lower_score(A) > U + 1e-12:  # O(n log n)
             continue  # O(1)
@@ -165,7 +168,7 @@ def choose(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A * packing)
             continue  # O(1)
         F = max(r[0], fixed)  # O(1)
         score = max(B + A, F / T)  # O(1)
-        groups = [[rest[i] for i in b] for b in r[1] if b] + [[i] for i in solo]  # O(n)
+        groups: list[list[int]] = [[rest[i] for i in b] for b in r[1] if b] + [[i] for i in solo]  # O(n)
         groups = [g for g in groups if g]  # O(n)
         cand = (score, F, A, groups)  # O(1)
         if best is None or (score, F, A) < (best[0], best[1], best[2]):  # O(1)
@@ -173,7 +176,7 @@ def choose(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A * packing)
     return best  # O(1)
 
 
-def brute(ms, busy=(), ctx=None, cap=float("inf"), cp=()):  # O(A^n)
+def brute(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int] | None:  # O(A^n)
     """Reference: try every non-empty assignment of n tasks onto A labels."""
     n = len(ms)  # O(1)
     ctx = list(ctx) if ctx is not None else [0] * n  # O(n)

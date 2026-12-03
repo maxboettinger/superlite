@@ -6,11 +6,15 @@ LEDGER, load(sd), append(sd, row), next_round(rows), prior(rows, fp). Stdlib onl
 """
 # Complexity notation:
 #   n = characters in the quote, L = lines in the file, s = bytes of the file, r = ledger rows
+from __future__ import annotations  # O(1)
+
 import hashlib  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Mapping, Sequence  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from incident import append as _locked_append  # locked append with fsync | O(1)
@@ -21,13 +25,13 @@ MIN_QUOTE = 6  # normalized characters; shorter quotes prove nothing | O(1)
 _WS = re.compile(r"\s+")  # O(1)
 
 
-def normalize(s):  # O(n)
+def normalize(s: object) -> str:  # O(n)
     """Collapse whitespace runs to one space; strip surrounding whitespace and backticks."""
     s = s if isinstance(s, str) else ("" if s is None or isinstance(s, (list, dict)) else str(s))  # O(n)
     return _WS.sub(" ", s).strip().strip("`").strip()  # O(n)
 
 
-def fingerprint(file, quote, problem=""):  # O(n)
+def fingerprint(file: object, quote: object, problem: object = "") -> str:  # O(n)
     """Ten hex characters over the file and the normalized quote (the problem text when the quote is empty)."""
     q = normalize(quote)  # O(n)
     file = file if isinstance(file, str) else ""  # O(1)
@@ -35,18 +39,20 @@ def fingerprint(file, quote, problem=""):  # O(n)
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]  # O(n)
 
 
-def _int(v):  # O(1)
+def _int(v: str | float | None) -> int:  # O(1)
+    if v is None:  # O(1)
+        return 0  # O(1)
     try:  # O(1)
         return int(v)  # O(1)
     except (TypeError, ValueError):  # O(1)
         return 0  # O(1)
 
 
-def verify(root, finding, window=10):  # O(s) read + O(L n) scan
+def verify(root: str | Path, finding: Mapping[str, Any], window: int = 10) -> dict[str, Any]:  # O(s) read + O(L n) scan
     """State verified (quote within `window` lines of the claimed line), moved (elsewhere) or unverified."""
     line = _int(finding.get("line"))  # O(1)
 
-    def res(state, at, reason):  # O(1)
+    def res(state: str, at: int, reason: str) -> dict[str, Any]:  # O(1)
         return {"state": state, "line": at, "reason": reason}  # O(1)
 
     q = normalize(finding.get("quote"))  # O(n)
@@ -77,7 +83,7 @@ def verify(root, finding, window=10):  # O(s) read + O(L n) scan
     return res("moved", best, "quote found at line %d" % best)  # O(1)
 
 
-def load(sd):  # O(r)
+def load(sd: str | Path) -> list[dict[str, Any]]:  # O(r)
     """Ledger rows of a run folder; a missing file or an unparsable line is skipped."""
     rows = []  # O(1)
     try:  # O(1)
@@ -94,15 +100,15 @@ def load(sd):  # O(r)
     return rows  # O(1)
 
 
-def append(sd, row):  # O(1) locked append
+def append(sd: str | Path, row: dict[str, Any]) -> None:  # O(1) locked append
     _locked_append(Path(sd) / LEDGER, [row])  # O(1)
 
 
-def next_round(rows):  # O(r)
+def next_round(rows: Sequence[Mapping[str, Any]]) -> int:  # O(r)
     return max([_int(r.get("round")) for r in rows] + [0]) + 1  # O(r)
 
 
-def prior(rows, fp):  # O(r)
+def prior(rows: Sequence[dict[str, Any]], fp: str) -> dict[str, Any] | None:  # O(r)
     """The newest routed or dismissed row with this fingerprint, else None."""
     for r in reversed(rows):  # O(r)
         if r.get("fp") == fp and r.get("state") in ("routed", "dismissed"):  # O(1)

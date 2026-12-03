@@ -16,6 +16,8 @@ from the last printed one (`.superlite/budget.state`), for dispatch and lint. Ex
 """
 # Complexity notation:
 #   n = tasks, e = edges, M = metrics lines
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import math  # O(1)
@@ -25,6 +27,11 @@ import io  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Mapping, Sequence  # O(1)
+from typing import Any, TYPE_CHECKING  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    import plan_tools as pt  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
@@ -38,7 +45,7 @@ SUMMARIES_NOTE = ("SUMMARIES ON: Claude Code asks every background agent's model
                   "set env CLAUDE_CODE_FORK_SUBAGENT=0 in settings, see /superlite:setup")
 
 
-def summaries_note(env=None) -> str | None:  # O(1)
+def summaries_note(env: Mapping[str, str] | None = None) -> str | None:  # O(1)
     """The interactive Claude Code CLI (CLAUDE_CODE_ENTRYPOINT=cli) summarizes every background agent every 30 s with a
     `query_source=agent_summary` request that sends the agent's transcript, or notes in the server-served short mode (anthropics/claude-code#86879). Those
     requests are not written to any transcript, so metrics.py cannot count them. CLAUDE_CODE_FORK_SUBAGENT=0 closes the
@@ -51,7 +58,7 @@ def summaries_note(env=None) -> str | None:  # O(1)
     return SUMMARIES_NOTE  # O(1)
 
 
-def header_budget(plan) -> float | None:  # O(C)
+def header_budget(plan: pt.Plan) -> float | None:  # O(C)
     m = re.search(r"^\*\*Budget-usd:\*\*\s*\$?\s*(\d+(?:\.\d+)?)", plan.text, re.M)  # O(C)
     return float(m.group(1)) if m else None  # O(1)
 
@@ -60,12 +67,12 @@ CAP_LINE = re.compile(r"^- Budget cap: (\d+(?:\.\d+)?) \((extend|raise)\) - ", r
 EXTEND_FACTOR = 1.25  # the AI orchestrator's one extension (+25%) | O(1)
 
 
-def need_usd(spent: float, projected) -> float:  # O(1)
+def need_usd(spent: float, projected: float | None) -> float:  # O(1)
     """The least cap that lets the run finish: the larger of spend and projected cost, up to a cent."""
     return math.ceil(round(max(spent, projected or 0.0) * 100, 6)) / 100  # O(1)
 
 
-def ledger_caps(sl_dir) -> list:  # O(ledger)
+def ledger_caps(sl_dir: str | Path) -> list[tuple[float, str]]:  # O(ledger)
     """The (usd, kind) of every `- Budget cap:` line of the run ledger, oldest first."""
     f = Path(sl_dir) / "progress.md"  # O(1)
     if not f.is_file():  # O(1)
@@ -73,23 +80,24 @@ def ledger_caps(sl_dir) -> list:  # O(ledger)
     return [(float(m.group(1)), m.group(2)) for m in CAP_LINE.finditer(f.read_text(encoding="utf-8", errors="replace"))]  # O(ledger)
 
 
-def effective_cap(plan, sl_dir) -> float | None:  # O(ledger + C)
+def effective_cap(plan: pt.Plan | str | Path, sl_dir: str | Path) -> float | None:  # O(ledger + C)
     """The newest ledger cap line, else the plan header cap, else None."""
+    loaded: Any = plan  # a Plan, or what Plan.load returns for a path | O(1)
     if not hasattr(plan, "text"):  # a path | O(1)
         import plan_tools as pt  # O(1)
-        plan = pt.Plan.load(str(plan))  # O(L)
+        loaded = pt.Plan.load(str(plan))  # O(L)
     caps = ledger_caps(sl_dir)  # O(ledger)
-    return caps[-1][0] if caps else header_budget(plan)  # O(1)
+    return caps[-1][0] if caps else header_budget(loaded)  # O(1)
 
 
-def committed(sl: Path) -> set:  # O(ledger)
+def committed(sl: Path) -> set[str]:  # O(ledger)
     f = sl / "progress.md"  # O(1)
     if not f.is_file():  # O(1)
         return set()  # O(1)
     return set(re.findall(r"^- commit ([A-Z]{1,3}\d+[A-Za-z]?)\b", f.read_text(encoding="utf-8", errors="replace"), re.M))  # O(ledger)
 
 
-def compute(plan_path, sl_dir=".superlite", now=None) -> dict:  # O(M + B + n*(n + e))
+def compute(plan_path: str | Path, sl_dir: str | Path = ".superlite", now: float | None = None) -> dict[str, Any]:  # O(M + B + n*(n + e))
     import history  # O(1)
     import metrics  # O(1)
     import plan_tools as pt  # O(1)
@@ -126,9 +134,9 @@ def compute(plan_path, sl_dir=".superlite", now=None) -> dict:  # O(M + B + n*(n
             continue  # O(1)
         spent_min = ((elapsed - (inflight[t]["start_s"] - first0)) / 60.0) if t in inflight else 0.0  # O(1)
         rem[t] = max(0.1, pred.get(t, 0.0) - max(0.0, spent_min))  # O(1)
-    best: dict[str, tuple] = {}  # longest remaining path ending at t: (minutes, path) | O(1)
+    best: dict[str, tuple[float, list[str]]] = {}  # longest remaining path ending at t: (minutes, path) | O(1)
 
-    def path(t):  # O(deg) memoized
+    def path(t: str) -> tuple[float, list[str]]:  # O(deg) memoized
         if t not in best:  # O(1)
             ds = [path(d) for d in graph.get(t, []) if d in rem]  # O(deg)
             top = max(ds, default=(0.0, []))  # O(deg)
@@ -166,7 +174,7 @@ def compute(plan_path, sl_dir=".superlite", now=None) -> dict:  # O(M + B + n*(n
     return out  # O(1)
 
 
-def pause_text(b: dict, plan_path=None, sl_dir=None) -> str:  # O(file)
+def pause_text(b: dict[str, Any], plan_path: str | Path | None = None, sl_dir: str | Path | None = None) -> str:  # O(file)
     """The gate line after `budget: paused: `."""
     import orchestrator  # O(1)
     plan_path = plan_path or b.get("plan") or "<plan>"  # O(1)
@@ -178,7 +186,7 @@ def pause_text(b: dict, plan_path=None, sl_dir=None) -> str:  # O(file)
     return head + f'stop the run; the user raises it: sl budget raise --to {b["need_usd"]:.2f} --ruling "<their words>" --plan {plan_path}'  # O(1)
 
 
-def gate(plan_path, sl_dir=".superlite") -> str | None:  # O(compute)
+def gate(plan_path: str | Path, sl_dir: str | Path = ".superlite") -> str | None:  # O(compute)
     """None while the run may spend; else the one `budget: paused: ...` line. Never raises."""
     try:  # fail open | O(1)
         b = compute(plan_path, sl_dir)  # O(compute)
@@ -189,9 +197,9 @@ def gate(plan_path, sl_dir=".superlite") -> str | None:  # O(compute)
         return None  # O(1)
 
 
-def line(b: dict) -> str:  # O(1)
+def line(b: dict[str, Any]) -> str:  # O(1)
     cap_txt = " of $%g cap" % b["cap_usd"] if b["cap_usd"] else ""  # O(1)
-    s = (f"budget: coordinator ${b['coordinator_usd']:.2f} | agents ${b['agents_usd']:.2f} | total ${b['cost_usd']:.2f}{cap_txt}, "  # O(1)
+    s: str = (f"budget: coordinator ${b['coordinator_usd']:.2f} | agents ${b['agents_usd']:.2f} | total ${b['cost_usd']:.2f}{cap_txt}, "  # O(1)
          f"elapsed {b['elapsed_min']} min, projected finish {b['projected_min']} min")
     if b["target_min"] is not None:  # O(1)
         s += f" (target {b['target_min']:g}, {b['projected_min'] - b['target_min']:+.1f})"  # O(1)
@@ -214,10 +222,10 @@ def line(b: dict) -> str:  # O(1)
         s += f" LATE: critical path {' -> '.join(b['late_path'])}"  # O(1)
     if b.get("summaries"):  # O(1)
         s += " " + b["summaries"]  # O(1)
-    return s  # O(1)
+    return str(s)  # O(1)
 
 
-def maybe_print(plan_path, sl_dir=".superlite") -> None:  # O(compute)
+def maybe_print(plan_path: str | Path, sl_dir: str | Path = ".superlite") -> None:  # O(compute)
     """For dispatch and lint: print the line only when it changed since the last time."""
     if not (Path(sl_dir) / "metrics.jsonl").is_file():  # nothing measured yet: nothing to say | O(1)
         return  # O(1)
@@ -237,7 +245,7 @@ def maybe_print(plan_path, sl_dir=".superlite") -> None:  # O(compute)
     print(text)  # O(1)
 
 
-def append_cap(sl_dir, usd: float, kind: str, ruling: str) -> None:  # O(1)
+def append_cap(sl_dir: str | Path, usd: float, kind: str, ruling: str) -> None:  # O(1)
     f = Path(sl_dir) / "progress.md"  # O(1)
     f.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     num = f"{usd:.2f}".rstrip("0").rstrip(".")  # O(1)
@@ -255,12 +263,12 @@ def append_cap(sl_dir, usd: float, kind: str, ruling: str) -> None:  # O(1)
             incident._unlock(fh)  # O(1)
 
 
-def change_cap(a) -> int:  # O(compute)
+def change_cap(a: argparse.Namespace) -> int:  # O(compute)
     """`extend` and `raise`: refusals exit 2 with one stderr line."""
     import orchestrator  # O(1)
     import plan_tools as pt  # O(1)
 
-    def refuse(msg):  # O(1)
+    def refuse(msg: str) -> int:  # O(1)
         print(f"budget: {a.cmd}: {msg}", file=sys.stderr)  # O(1)
         return 2  # O(1)
 
@@ -295,7 +303,7 @@ def change_cap(a) -> int:  # O(compute)
     return 0  # O(1)
 
 
-def main(argv=None):  # O(compute)
+def main(argv: Sequence[str] | None = None) -> int:  # O(compute)
     argv = list(sys.argv[1:] if argv is None else argv)  # O(1)
     cmd = argv.pop(0) if argv and argv[0] in ("extend", "raise") else None  # O(1)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)

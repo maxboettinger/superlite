@@ -10,6 +10,8 @@ with uncommitted changes, one a plan task owns, one outside the run root and a p
 """
 # Complexity notation:
 #   k = files given, a = applied files, n = tasks in the plan
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
@@ -17,6 +19,7 @@ import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
+from collections.abc import Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -27,12 +30,12 @@ USAGE = "usage: sl render_edit start F [F ...] [--plan P] | restore [F ...] | st
 FILE = "render-edits.json"  # O(1)
 
 
-def _fail(msg):  # O(1)
+def _fail(msg: str) -> int:  # O(1)
     print(f"render_edit: {msg}", file=sys.stderr)  # O(1)
     return 2  # O(1)
 
 
-def _read(sd):  # O(file) the record, {} when absent or unreadable
+def _read(sd: str | Path) -> dict[str, Any]:  # O(file) the record, {} when absent or unreadable
     try:  # O(1)
         data = json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -40,19 +43,19 @@ def _read(sd):  # O(file) the record, {} when absent or unreadable
     return data if isinstance(data, dict) and isinstance(data.get("files"), dict) else {}  # O(1)
 
 
-def applied(sd) -> list:  # O(a log a) the root-relative files whose render edit is recorded and not yet restored
+def applied(sd: str | Path) -> list[str]:  # O(a log a) the root-relative files whose render edit is recorded and not yet restored
     return sorted(_read(sd).get("files", {}))  # O(a log a)
 
 
-def _write(sd, data):  # O(file)
+def _write(sd: str | Path, data: dict[str, Any]) -> None:  # O(file)
     (Path(sd) / FILE).write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")  # O(file)
 
 
-def _git(root, *args):  # O(1) + spawn
+def _git(root: str | Path, *args: str) -> subprocess.CompletedProcess[str]:  # O(1) + spawn
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)  # O(1) + spawn
 
 
-def _rel(root, raw):  # O(d) the root-relative posix path, None when it leaves the root
+def _rel(root: Path, raw: str) -> str | None:  # O(d) the root-relative posix path, None when it leaves the root
     p = Path(os.path.normpath(Path(root) / raw))  # O(d)
     try:  # O(1)
         return p.relative_to(root).as_posix()  # O(d)
@@ -60,7 +63,7 @@ def _rel(root, raw):  # O(d) the root-relative posix path, None when it leaves t
         return None  # O(1)
 
 
-def _owner(sd, plan, rel):  # O(n*k*s) the id of a task whose Owns names rel, else None
+def _owner(sd: str | Path, plan: str | Path | None, rel: str) -> str | None:  # O(n*k*s) the id of a task whose Owns names rel, else None
     if not plan:  # O(1)
         try:  # O(1)
             plan = json.loads((Path(sd) / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(file)
@@ -78,7 +81,7 @@ def _owner(sd, plan, rel):  # O(n*k*s) the id of a task whose Owns names rel, el
     return None  # O(1)
 
 
-def _start(root, sd, files, plan):  # O(k*(n + spawn))
+def _start(root: Path, sd: Path, files: list[str], plan: str | None) -> int:  # O(k*(n + spawn))
     data: dict[str, Any] = _read(sd) or {"files": {}}  # O(file)
     new = {}  # O(1)
     if not data["files"]:  # O(1)
@@ -111,10 +114,10 @@ def _start(root, sd, files, plan):  # O(k*(n + spawn))
     return 0  # O(1)
 
 
-def _restore(root, sd, files):  # O(a*spawn)
+def _restore(root: Path, sd: Path, files: list[str]) -> int:  # O(a*spawn)
     data = _read(sd)  # O(file)
     have = data.get("files", {})  # O(1)
-    names = [rel for rel in (_rel(root, f) for f in files) if rel in have] if files else sorted(have)  # O(a)
+    names = [rel for rel in (_rel(root, f) for f in files) if rel is not None and rel in have] if files else sorted(have)  # O(a)
     for rel in names:  # O(a) iterations
         path = Path(root) / rel  # O(1)
         if have[rel].get("existed"):  # O(1)
@@ -131,7 +134,7 @@ def _restore(root, sd, files):  # O(a*spawn)
     return 0  # O(1)
 
 
-def main(argv=None):  # O(k*(n + spawn))
+def main(argv: Sequence[str] | None = None) -> int:  # O(k*(n + spawn))
     args = list(sys.argv[1:] if argv is None else argv)  # O(k)
     if not args or args[0] not in ("start", "restore", "status"):  # O(1)
         print(USAGE, file=sys.stderr)  # O(1)

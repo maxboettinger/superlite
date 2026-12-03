@@ -6,6 +6,8 @@ handshake. Results are cached per run for 10 minutes. Library: check, probe. Std
 """
 # Complexity notation:
 #   n = lines the server prints, d = size of the definition, c = cache entries
+from __future__ import annotations  # O(1)
+
 import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -17,6 +19,8 @@ import sys  # O(1)
 import threading  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Iterable  # O(1)
+from typing import Any  # O(1)
 
 import gui_session  # O(1)
 
@@ -26,7 +30,7 @@ CACHE = "mcp-check.json"  # under <sd>/fleet/ | O(1)
 PROTOCOL = "2025-06-18"  # O(1)
 
 
-def _read_lines(stream, q) -> None:  # reader thread: stdout lines into the queue, None at EOF | O(n)
+def _read_lines(stream: Iterable[str], q: queue.Queue[str | None]) -> None:  # reader thread: stdout lines into the queue, None at EOF | O(n)
     try:  # O(1)
         for line in stream:  # O(n)
             q.put(line)  # O(1)
@@ -35,8 +39,9 @@ def _read_lines(stream, q) -> None:  # reader thread: stdout lines into the queu
     q.put(None)  # O(1)
 
 
-def _send(proc, obj: dict) -> bool:  # one JSON line to the server, False when its stdin is closed | O(d)
+def _send(proc: subprocess.Popen[str], obj: dict[str, Any]) -> bool:  # one JSON line to the server, False when its stdin is closed | O(d)
     try:  # O(1)
+        assert proc.stdin is not None  # started with stdin=PIPE | O(1)
         proc.stdin.write(json.dumps(obj) + "\n")  # O(d)
         proc.stdin.flush()  # O(1)
         return True  # O(1)
@@ -44,7 +49,7 @@ def _send(proc, obj: dict) -> bool:  # one JSON line to the server, False when i
         return False  # O(1)
 
 
-def _reply(proc, q, want: int, deadline: float) -> tuple[str, dict | None]:  # ("ok"|"eof"|"timeout", the id reply) | O(n)
+def _reply(proc: subprocess.Popen[str], q: queue.Queue[str | None], want: int, deadline: float) -> tuple[str, dict[str, Any] | None]:  # ("ok"|"eof"|"timeout", the id reply) | O(n)
     while True:  # O(n)
         left = deadline - time.monotonic()  # O(1)
         if left <= 0:  # O(1)
@@ -63,7 +68,7 @@ def _reply(proc, q, want: int, deadline: float) -> tuple[str, dict | None]:  # (
             return "ok", msg  # O(1)
 
 
-def _signal(proc, sig) -> None:  # signal the whole process group (POSIX), else only the child | O(1)
+def _signal(proc: subprocess.Popen[str], sig: int) -> None:  # signal the whole process group (POSIX), else only the child | O(1)
     try:  # O(1)
         if hasattr(os, "killpg"):  # O(1)
             os.killpg(proc.pid, sig)  # O(1)
@@ -75,7 +80,7 @@ def _signal(proc, sig) -> None:  # signal the whole process group (POSIX), else 
         pass  # O(1)
 
 
-def _stop(proc) -> None:  # SIGTERM the group, wait 2 s, SIGKILL it; stdout is left to the daemon reader | O(1)
+def _stop(proc: subprocess.Popen[str]) -> None:  # SIGTERM the group, wait 2 s, SIGKILL it; stdout is left to the daemon reader | O(1)
     _signal(proc, signal.SIGTERM)  # O(1)
     try:  # O(1)
         proc.wait(timeout=2)  # O(1)
@@ -87,17 +92,18 @@ def _stop(proc) -> None:  # SIGTERM the group, wait 2 s, SIGKILL it; stdout is l
     except subprocess.TimeoutExpired:  # O(1)
         pass  # O(1)
     try:  # O(1)
+        assert proc.stdin is not None  # started with stdin=PIPE | O(1)
         proc.stdin.close()  # O(1)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
 
 
-def _err(msg: dict) -> str:  # the message of an error reply | O(d)
+def _err(msg: dict[str, Any]) -> str:  # the message of an error reply | O(d)
     e = msg.get("error")  # O(1)
     return str(e.get("message", e)) if isinstance(e, dict) else str(e)  # O(d)
 
 
-def probe(definition: dict, cwd=None, timeout: float = CHECK_TIMEOUT_S) -> str | None:  # None when the server answers tools/list, else why not | O(n)
+def probe(definition: dict[str, Any], cwd: str | Path | None = None, timeout: float = CHECK_TIMEOUT_S) -> str | None:  # None when the server answers tools/list, else why not | O(n)
     env = {**os.environ, **{str(k): str(v) for k, v in (definition.get("env") or {}).items()}}  # O(d)
     cmd = str(definition.get("command", ""))  # O(1)
     path = shutil.which(cmd, path=env.get("PATH")) if cmd else None  # O(path)
@@ -110,7 +116,7 @@ def probe(definition: dict, cwd=None, timeout: float = CHECK_TIMEOUT_S) -> str |
     except OSError as e:  # O(1)
         return f"could not start {cmd}: {e.strerror or e}"  # O(1)
     try:  # O(1)
-        q: queue.Queue = queue.Queue()  # O(1)
+        q: queue.Queue[str | None] = queue.Queue()  # O(1)
         threading.Thread(target=_read_lines, args=(proc.stdout, q), daemon=True).start()  # O(1)
         deadline = time.monotonic() + timeout  # O(1)
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -136,7 +142,7 @@ def probe(definition: dict, cwd=None, timeout: float = CHECK_TIMEOUT_S) -> str |
         _stop(proc)  # O(1)
 
 
-def _gui_reason(name: str, definition: dict) -> str | None:  # the xcode server needs the desktop session | O(d)
+def _gui_reason(name: str, definition: dict[str, Any]) -> str | None:  # the xcode server needs the desktop session | O(d)
     args = [str(a) for a in definition.get("args") or []]  # O(d)
     if not (name == "xcode" or "mcpbridge" in args) or sys.platform != "darwin":  # O(d)
         return None  # O(1)
@@ -146,7 +152,7 @@ def _gui_reason(name: str, definition: dict) -> str | None:  # the xcode server 
     return f"no macOS GUI session (launchctl managername: {kind}, not Aqua)"  # O(1)
 
 
-def _load(path: Path) -> dict:  # the cache, {} when missing or not a JSON object | O(c)
+def _load(path: Path) -> dict[str, Any]:  # the cache, {} when missing or not a JSON object | O(c)
     try:  # O(1)
         data = json.loads(path.read_text())  # O(c)
     except (OSError, ValueError):  # O(1)
@@ -154,7 +160,7 @@ def _load(path: Path) -> dict:  # the cache, {} when missing or not a JSON objec
     return data if isinstance(data, dict) else {}  # O(1)
 
 
-def _store(path: Path, data: dict) -> None:  # atomic write, an OSError is ignored | O(c)
+def _store(path: Path, data: dict[str, Any]) -> None:  # atomic write, an OSError is ignored | O(c)
     try:  # O(1)
         path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # O(1)
@@ -164,7 +170,7 @@ def _store(path: Path, data: dict) -> None:  # atomic write, an OSError is ignor
         pass  # O(1)
 
 
-def check(name: str, definition: dict, sd=None, cwd=None) -> str | None:  # None when the server is usable, else one reason | O(n)
+def check(name: str, definition: dict[str, Any], sd: str | Path | None = None, cwd: str | Path | None = None) -> str | None:  # None when the server is usable, else one reason | O(n)
     if os.environ.get("SUPERLITE_MCP_CHECK") == "0":  # O(1)
         return None  # O(1)
     why = _gui_reason(name, definition)  # O(d)
@@ -177,7 +183,8 @@ def check(name: str, definition: dict, sd=None, cwd=None) -> str | None:  # None
     cache = _load(path) if path else {}  # O(c)
     hit = cache.get(key)  # O(1)
     if isinstance(hit, dict) and isinstance(hit.get("at"), (int, float)) and 0 <= time.time() - hit["at"] < CHECK_TTL_S:  # O(1)
-        return hit.get("why")  # O(1)
+        cached: str | None = hit.get("why")  # O(1)
+        return cached  # O(1)
     why = probe(definition, cwd)  # O(n)
     if path:  # O(1)
         cache[key] = {"why": why, "at": time.time()}  # O(1)
