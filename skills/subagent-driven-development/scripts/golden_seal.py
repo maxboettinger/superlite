@@ -24,7 +24,7 @@ BATCH = "B1"  # O(1)
 START_TIMEOUT = 600  # O(1) seconds a start may take
 
 
-DROP_ENV = ("SUPERLITE_STATE_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR")  # O(1)
+DROP_ENV = ("SUPERLITE_STATE_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")  # O(1)
 _GH_DIR: list = []  # O(1) the empty gh config folder of this process, made on first use, removed in cleanup and at exit
 _EXIT: list = []  # O(1) set once the exit hook is registered
 
@@ -34,7 +34,7 @@ def _drop_gh() -> None:  # the empty gh config folder goes with cleanup and at e
         shutil.rmtree(d, ignore_errors=True)  # O(1)
 
 
-def _env() -> dict:  # the caller's state folder, tokens and stored gh login never reach the clone's tools | O(env)
+def _env() -> dict:  # the caller's state folder, session id, Claude process id, tokens and stored gh login never reach the clone's tools (#1463) | O(env)
     if not _GH_DIR or not Path(_GH_DIR[0]).is_dir():  # O(1)
         _GH_DIR[:] = [tempfile.mkdtemp(prefix="golden-gh-")]  # O(1)
         if not _EXIT:  # O(1)
