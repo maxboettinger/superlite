@@ -114,9 +114,8 @@ def test_rm_untracked_not_ignored_folder_of_2100_files_blocks(G):
 def test_untracked_not_ignored_folder_reasons(G):
     os.symlink(G / "src" / "a.py", _files(G / "t1", 1) / "l")
     os.link(G / "src" / "a.py", _files(G / "t2", 1) / "h")
-    v1, v2 = jg(G, "rm -r t1"), jg(G, "rm -r t2")
-    assert v1.kind == "code" and v1.why.startswith("not git-ignored; symlink")
-    assert v2.kind == "code" and v2.why.startswith("not git-ignored; hard link")
+    assert jg(G, "rm -r t1") is None
+    assert jg(G, "rm -r t2") is None
     assert jg(G, "rm -r src").why == "tracked by git"
 
 

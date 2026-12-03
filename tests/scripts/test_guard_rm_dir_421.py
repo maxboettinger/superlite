@@ -81,14 +81,19 @@ def test_rm_r_owned_folder_blocks(P):
         assert v is not None and v.kind == "code", cmd
 
 
-def test_rm_r_folder_blocks_on_any_doubt(P):
+def test_rm_r_folder_with_links_passes(P):
     os.symlink(P / "src" / "a.py", tree(P, "tmp/links") / "l")
     os.link(P / "src" / "a.py", tree(P, "tmp/hard") / "h")
+    for rel in ("tmp/links", "tmp/hard"):
+        assert j(P, f"rm -r {rel}") is None, rel
+
+
+def test_rm_r_folder_blocks_on_names_and_size(P):
     tree(P, "tmp/repo/.git", ("HEAD",))
     tree(P, "tmp/run/.superlite", ("pool.json",))
     tree(P, "tmp/named", ("orchestrator.json",))
     tree(P, "tmp/big", [f"f{i}" for i in range(2001)])
-    for rel in ("tmp/links", "tmp/hard", "tmp/repo", "tmp/run", "tmp/named", "tmp/big"):
+    for rel in ("tmp/repo", "tmp/run", "tmp/named", "tmp/big"):
         v = j(P, f"rm -r {rel}")
         assert v is not None and v.kind == "code", rel
 
