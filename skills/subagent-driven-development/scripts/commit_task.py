@@ -84,7 +84,7 @@ import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
-from collections.abc import Collection, Iterable, Mapping, Sequence  # O(1)
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence  # O(1)
 from pathlib import Path, PurePosixPath  # O(1)
 from typing import Any  # O(1)
 
@@ -365,7 +365,7 @@ _SETUP_PREFIX = ("sys.path.", "os.environ.", "logging.", "warnings.")  # O(1)
 _CONTAINER_METHODS = {"append", "extend", "insert", "update", "add", "setdefault", "discard", "remove", "pop", "clear", "sort"}  # O(1)
 
 
-def _aliases(tree):  # O(nodes)
+def _aliases(tree: ast.Module) -> dict[str, str]:  # O(nodes)
     alias = {}  # name bound by an import -> dotted target | O(imports)
     for n in _import_time_nodes(tree, alias):  # the code that runs at import; it reads alias as filled so far (t.TYPE_CHECKING) | O(nodes)
         if isinstance(n, ast.Import):  # O(1)
@@ -378,7 +378,7 @@ def _aliases(tree):  # O(nodes)
     return alias  # O(1)
 
 
-def _dotted(func, alias):  # dotted name of a Name or Attribute chain over a Name, else the last attribute | O(depth)
+def _dotted(func: ast.expr, alias: dict[str, str]) -> str:  # dotted name of a Name or Attribute chain over a Name, else the last attribute | O(depth)
     parts = []  # O(1)
     while isinstance(func, ast.Attribute):  # O(depth)
         parts.append(func.attr)  # O(1)
@@ -388,7 +388,7 @@ def _dotted(func, alias):  # dotted name of a Name or Attribute chain over a Nam
     return parts[0] if parts else ""  # O(1)
 
 
-def _import_time_nodes(tree, alias):  # O(nodes)
+def _import_time_nodes(tree: ast.AST, alias: dict[str, str]) -> Iterator[ast.AST]:  # O(nodes)
     """The nodes of the module-level code that runs on import, pre-order in source order. An explicit stack: a generated
     module nests deeper than the recursion limit."""
     stack = [tree]  # O(1)
@@ -405,7 +405,7 @@ def _import_time_nodes(tree, alias):  # O(nodes)
         stack.extend(reversed(run))  # O(children)
 
 
-def starts_work(path):  # O(file size) parse and walk; a reason when the module-level code starts work or makes a non-setup call, else None (#1457)
+def starts_work(path: str | Path) -> str | None:  # O(file size) parse and walk; a reason when the module-level code starts work or makes a non-setup call, else None (#1457)
     """Why importing the file would run work (a process, thread, pool or event loop, or an unguarded top-level call that is no
     setup call), or None. Module-level code only: def bodies, lambda bodies, `if __name__ == "__main__":` and
     `if TYPE_CHECKING:` bodies are never read. A file too deeply nested to parse reads like a syntax error: None."""
@@ -415,7 +415,7 @@ def starts_work(path):  # O(file size) parse and walk; a reason when the module-
         return None  # O(1)
     alias = _aliases(tree)  # O(nodes)
 
-    def resolve(func):  # O(depth)
+    def resolve(func: ast.expr) -> str:  # O(depth)
         return _dotted(func, alias)  # O(depth)
 
     calls, stmts = [], []  # Call nodes, and Expr statement values, of the module-level code | O(nodes)
@@ -431,7 +431,7 @@ def starts_work(path):  # O(file size) parse and walk; a reason when the module-
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]  # O(1)
             named[made].update(t.id for t in targets if isinstance(t, ast.Name))  # O(targets)
 
-    def sets_up_logging(func):  # the callee chain, looking through Calls, starts at logging, warnings or a logger | O(depth)
+    def sets_up_logging(func: ast.expr) -> bool:  # the callee chain, looking through Calls, starts at logging, warnings or a logger | O(depth)
         parts = []  # O(1)
         while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
             if isinstance(func, ast.Attribute):  # O(1)
@@ -443,7 +443,7 @@ def starts_work(path):  # O(file size) parse and walk; a reason when the module-
             return False  # O(1)
         return func.id in loggers or ".".join([alias.get(func.id, func.id), *reversed(parts)]).startswith(("logging.", "warnings."))  # O(depth)
 
-    def call_root(func):  # the innermost callee of a chain that passes through Calls, else None | O(depth)
+    def call_root(func: ast.expr) -> str | None:  # the innermost callee of a chain that passes through Calls, else None | O(depth)
         root = None  # O(1)
         while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
             if isinstance(func, ast.Call):  # O(1)
@@ -490,12 +490,12 @@ def starts_work(path):  # O(file size) parse and walk; a reason when the module-
     return None  # O(1)
 
 
-def _module_imports(path):  # O(file size) parse and walk; (level, module parts, imported names) per module-level import, in source order
+def _module_imports(path: str | Path) -> list[tuple[int, list[str], list[str]]]:  # O(file size) parse and walk; (level, module parts, imported names) per module-level import, in source order
     try:  # O(1)
         tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
     except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
         return []  # O(1)
-    found = []  # O(1)
+    found: list[tuple[int, list[str], list[str]]] = []  # O(1)
     for node in _import_time_nodes(tree, _aliases(tree)):  # the same code starts_work reads | O(nodes)
         if isinstance(node, ast.Import):  # O(1)
             found.extend((0, a.name.split("."), []) for a in node.names)  # O(names)
@@ -504,7 +504,7 @@ def _module_imports(path):  # O(file size) parse and walk; (level, module parts,
     return found  # O(1)
 
 
-def _import_files(root, cur, statement, shared):  # O(depth * (bases + names)) lookups; the project files one import statement of `cur` runs
+def _import_files(root: Path, cur: str, statement: tuple[int, list[str], list[str]], shared: Sequence[PurePosixPath]) -> list[str]:  # O(depth * (bases + names)) lookups; the project files one import statement of `cur` runs
     level, parts, names = statement  # O(1)
     folder = PurePosixPath(cur).parent  # O(depth)
     stems = [*(parts[:i] for i in range(1, len(parts) + 1)), *([*parts, n] for n in names)]  # each package, the module, each submodule | O(parts + names)
@@ -532,7 +532,7 @@ def _import_files(root, cur, statement, shared):  # O(depth * (bases + names)) l
     return out  # O(1)
 
 
-def imports_work(rel, root, roots=(), cache=None) -> str | None:  # O(files in the closure * file size); each file parsed once per cache
+def imports_work(rel: str | PurePosixPath, root: str | Path, roots: Sequence[str] = (), cache: dict[Any, Any] | None = None) -> str | None:  # O(files in the closure * file size); each file parsed once per cache
     """`imports F (<starts_work reason>)` for the first project file F that importing rel would run and whose module-level code
     calls a work starter (a top-level call statement there does not count), or None. Breadth first in source order: rel's
     package `__init__.py` files, its module-level imports, then theirs; never rel."""
@@ -544,11 +544,11 @@ def imports_work(rel, root, roots=(), cache=None) -> str | None:  # O(files in t
     order = [*pyroots.config_roots(root, rel), ".", *src, *listed]  # IMPORT_DRIVER's sys.path order | O(r)
     shared = [PurePosixPath(b) for b in order if b != ".." and not b.startswith(("../", "/"))]  # inside root only | O(r)
 
-    def imported(cur):  # O(statements * depth)
+    def imported(cur: str) -> list[str]:  # O(statements * depth)
         key = ("imports", cur)  # O(1)
         if key not in cache:  # O(1)
             cache[key] = _module_imports(root / cur)  # O(size)
-        return [f for st in cache[key] for f in _import_files(root, cur, st, shared)]  # O(statements)
+        return [f for st in cache[key] for f in _import_files(Path(root), cur, st, shared)]  # O(statements)
 
     packages = [(p / "__init__.py").as_posix() for p in reversed(PurePosixPath(rel).parents) if p.parts]  # outermost first | O(depth)
     queue = [*(f for f in packages if (root / f).is_file()), *imported(rel)]  # O(depth + statements)
