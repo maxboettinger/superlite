@@ -1,0 +1,8 @@
+- start eaf3fbd06efb0af9f10da41e79b442aa7746686f
+- unblocked: dispatched T1 at 03:16:00; waiting on fixes: none
+- commit T1 0801418558 run end leaves a shared fleet
+- tests fast passed=65 failed=0 skipped=0 seconds=1.3
+- commit T1 bbf5417e0f run end leaves a shared fleet
+- tests full passed=18154 failed=0 skipped=12 seconds=454.5
+- final review round 1: APPROVED
+- Ruling: [scope] adjacent fix: the run end repoints the session fleet pointer after its off left it on a deleted fleet - reproduced case 2 - a wrong repoint only names another owned live fleet
