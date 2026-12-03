@@ -2,6 +2,7 @@ import json, os, sys
 from pathlib import Path
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS
+from typing import Any
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 FAKE = FIXTURES / "fleet" / "claude-profile"
@@ -14,7 +15,7 @@ def lim(kind, percent, label=None, cap=None):
     return {"kind": kind, "label": label or LABELS.get(kind, kind), "percent": percent, "severity": "ok",
             "resets_at": "2026-11-10T20:59:59+00:00", "cap_percent": cap}
 
-def acc(name, n, *extra, **limits):
+def acc(name, n, *extra, **limits) -> dict[str, Any]:
     return {"name": name, "n": n, "email": "", "plan": "Ultra", "error": None,
             "limits": [lim(k, v) for k, v in limits.items()] + list(extra)}
 

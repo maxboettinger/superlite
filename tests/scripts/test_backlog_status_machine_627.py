@@ -2,14 +2,19 @@
 import argparse
 import os
 import sys
-from collections import namedtuple
+from typing import NamedTuple
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_state  # noqa: E402
 
 GB = 1024 ** 3
-Usage = namedtuple("Usage", "total used free")
+
+
+class Usage(NamedTuple):
+    total: int
+    used: int
+    free: int
 
 
 def _fake_slot(tmp_path, body):
