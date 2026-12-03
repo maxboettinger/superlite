@@ -5,7 +5,7 @@
     fleet_io.py send WID --brief FILE [--label L] [--full] [--plan P]
     fleet_io.py send WID --text TEXT [--plan P]    (task ids, --brief and --text are exclusive: two of them exit 2)
     fleet_io.py keys WID KEY [KEY ...]
-    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [--pid N ...] [--plan P ...] [WID ...]
+    fleet_io.py wait [--timeout MS] [--any | --wave] [--tests PATH ...] [--pid N ...] [--plan P ...] [--task-ids] [WID ...]
     fleet_io.py stopped WID --sd DIR [--t MS] [--bg]  (the worker stop hook: relabel the pane)
 
 A batch's task message has one Verify Tn line per member, each with its own --task, and a Batch line: one run per task (#556).
@@ -16,7 +16,7 @@ A batch's task message has one Verify Tn line per member, each with its own --ta
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
 `(reported: Wk <json>)` naming this call's finishers. `--timeout 0` waits without a limit (run it as a background command).
 Several --plan runs (#1251): one call waits on each run's busy workers; each line a run prints starts "<run folder>: ", BUSY and TIMEOUT name <run folder>:Wn; worker ids need one --plan.
-After a TIMEOUT line, one `lead Wn <worktree>: ...` line (status.lead_progress) per lead still pending (#1220).
+After a TIMEOUT line, one `lead Wn <worktree>: ...` line (status.lead_progress) per lead still pending (#1220); that line is compact and `--task-ids` prints every id (#1453).
 `--wave` returns once every pending worker and `--tests PATH` run (a background `run_tests` summary) finished, or right after the first failure (a status outside DONE, DONE_WITH_CONCERNS, APPROVED, GREEN, findings, a partial APPROVED, a RED or DIED run); `--any` and `--wave` exclude each other.
 `--pid N` (repeatable, POSIX) also waits until process N is gone and prints one `pid N exited` line; its exit code is unknown, since `fleet wait` is not its parent (EXITED lets a wave go on); a pid shows as `pid:N` in BUSY and TIMEOUT (#1385).
 A `--tests PATH` record run (`run_tests --task Tn --record`) is GREEN when it copied or removed a file, whatever its counts or error, and prints the reference lines of `run_tests --wait`; a RED run names its snapshot images (#1197, #1203).
@@ -1600,7 +1600,7 @@ def of_run(sd, w):  # True when worker record W belongs to run SD, or names no r
     return r is None or r.resolve() == Path(sd).resolve()  # O(1)
 
 
-def _lead_lines(sd, pending):  # print each pending lead's progress line after a TIMEOUT line (#1220); a load or progress error drops only its lines | O(w)
+def _lead_lines(sd, pending, task_ids=False):  # print each pending lead's progress line after a TIMEOUT line (#1220); a load or progress error drops only its lines | O(w)
     try:  # O(1)
         workers = fs.load(sd)["workers"]  # O(w)
     except (OSError, ValueError):  # O(1)
@@ -1611,7 +1611,7 @@ def _lead_lines(sd, pending):  # print each pending lead's progress line after a
         if w.get("role") != "lead":  # O(1)
             continue  # O(1)
         try:  # O(1)
-            line = status.lead_progress(wid, w)  # O(t + L + a + w)
+            line = status.lead_progress(wid, w, full=task_ids)  # O(t + L + a + w)
         except Exception:  # O(1)
             continue  # O(1)
         if line is not None:  # O(1)
@@ -1803,7 +1803,7 @@ def _prefixed(run):  # RUN not None: each line printed inside starts "<RUN>: ", 
             print(f"{run}: {line}")  # O(1)
 
 
-def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None):  # O(timeout/poll * r * (w + m))
+def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None, task_ids=False):  # O(timeout/poll * r * (w + m))
     distinct = {}  # resolved run folder -> the path as given | O(1)
     for sd in sds:  # O(r)
         distinct.setdefault(Path(sd).resolve(), Path(sd))  # O(1)
@@ -1850,14 +1850,14 @@ def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=Fal
             print("TIMEOUT " + rest + _reported(results))  # O(w)
             for run in runs:  # O(r) iterations
                 with _prefixed(run.sd if many else None):  # O(len)
-                    _lead_lines(run.sd, run.pending)  # O(w)
+                    _lead_lines(run.sd, run.pending, task_ids)  # O(w)
             break  # O(1)
         sleep(poll_s)  # O(poll_s)
     return results  # O(1)
 
 
-def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None):  # O(wait_runs)
-    return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests, pids=pids)  # O(wait_runs)
+def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None, task_ids=False):  # O(wait_runs)
+    return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests, pids=pids, task_ids=task_ids)  # O(wait_runs)
 
 
 def main(argv=None):  # O(wait)
@@ -1891,6 +1891,7 @@ def main(argv=None):  # O(wait)
     wp.add_argument("--wave", action="store_true")  # O(1)
     wp.add_argument("--tests", action="append")  # O(1)
     wp.add_argument("--pid", action="append", type=int, metavar="N", help="also wait until process N is gone (POSIX; repeatable)")  # O(1)
+    wp.add_argument("--task-ids", action="store_true")  # every id in a lead's progress line (#1453) | O(1)
     wp.add_argument("ids", nargs="*")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     if a.cmd == "stopped":  # the hook calls this: it never fails | O(w)
@@ -1943,7 +1944,7 @@ def main(argv=None):  # O(wait)
             print(f"{a.wid} keys sent")  # O(1)
         elif a.cmd == "wait":  # O(1)
             run, where = (wait_runs, sds) if many else (wait, sd)  # O(1)
-            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid)  # O(wait)
+            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid, task_ids=a.task_ids)  # O(wait)
         elif a.text is not None:  # O(1)
             send_text(sd, a.wid, a.text)  # O(w + len text)
         elif a.brief:  # O(1)
