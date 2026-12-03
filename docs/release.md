@@ -31,8 +31,9 @@ Exit codes:
 - 2: refused, also when a golden case did not start (machine busy) and none is red
 - 3: a step failed after the bump; the command prints the undo line
 - 4: scoreboard flags need `--accept-flags`
+- 130: stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run; nothing is released
 
-`--dry-run` runs the golden batches and prints `would release v<version> (tag v<version>, stable -> v<version>)`.
+`--dry-run` runs the paid golden batches too (`--no-golden` skips them) and prints `would release v<version> (tag v<version>, stable -> v<version>)`.
 
 ## Golden cases
 
@@ -50,6 +51,7 @@ A case is `bench/golden/<id>/case.json`: a base commit, frozen issue text, hidde
 - The hidden tests are a score, not a gate: they are the original pull request's tests and check choices the issue does not state, so a correct but different solution fails some of them. The row stores `hidden` (counts) and `hidden_share`; a share below the case's earlier runs only warns.
 - A case whose lead got no slot (machine busy) prints `NOT RUN`, is stored with `started` false and is not rerun.
 - A red case is rerun once unless `--no-rerun`.
+- Ctrl-C, SIGTERM and SIGHUP end a run (exit 130, #1489): each attempt stops its lead, the lead's workers and every fleet in the copy's worktrees, the copies, the work folder and the one golden-gh folder are removed, and the stopped attempt writes no row. After a SIGKILL, stop each copy and each lead worktree by hand: `sl fleet stop --all --plan <folder>/.superlite`.
 - Each attempt saves the lead's change as `.superlite/golden/<case>-<attempt>.patch` beside the results file and, for red hidden tests, the end of their output in the row (`hidden_out`).
 - `--root R` picks the cases and the plugin under test; the results file and the patches stay in the main checkout's `.superlite/` also when R is a linked worktree, so they outlive it (#925).
 - `sl golden history [ID]` prints stored runs. Once a case has 5 runs it also prints the run-to-run noise.

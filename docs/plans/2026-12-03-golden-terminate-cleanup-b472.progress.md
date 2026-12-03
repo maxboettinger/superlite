@@ -1,0 +1,30 @@
+- start 68fe96614c3aea66760b5659871318a95336258f
+- unblocked: dispatched T1 T3 at 07:21:56; waiting on fixes: none
+- Ruling: PYTHONPATH added to .superlite/test-cmd.json (lint warning) - run state only - none
+- tests fast passed=0 failed=55 skipped=0 seconds=5.0
+- tests fast passed=41 failed=0 skipped=0 seconds=7.7
+- tests fast passed=108 failed=1 skipped=0 seconds=18.1
+- tests fast passed=188 failed=0 skipped=0 seconds=17.4
+- tests fast passed=188 failed=0 skipped=0 seconds=31.3
+- commit T1 398a3d125c golden_seal: stoppable runner, one gh folder, nested fleets
+- tests fast passed=109 failed=0 skipped=0 seconds=55.9
+- tests fast passed=188 failed=0 skipped=0 seconds=19.0
+- tests fast passed=92 failed=12 skipped=0 seconds=65.1
+- tests fast passed=201 failed=0 skipped=0 seconds=20.2
+- tests fast passed=201 failed=0 skipped=0 seconds=19.9
+- tests fast passed=201 failed=0 skipped=0 seconds=19.3
+- commit T2 e7d1a9b8b1 golden: SIGHUP and SIGTERM end a run like Ctrl-C
+- commit T3 d0e1048675 release: exit 130, help text, docs
+- tests fast passed=148 failed=0 skipped=0 seconds=15.0
+- commit T3 4e3c47e26b release: exit 130, help text, docs
+- tests full passed=18615 failed=0 skipped=12 seconds=382.9
+- tests fast passed=105 failed=2 skipped=0 seconds=3.8
+- tests fast passed=103 failed=4 skipped=0 seconds=3.7
+- tests fast passed=107 failed=0 skipped=0 seconds=3.9
+- tests fast passed=107 failed=0 skipped=0 seconds=3.7
+- commit T2 89d724614a golden: SIGHUP and SIGTERM end a run like Ctrl-C
+- final review round 1: CHANGES_REQUESTED (2 tier-1 findings in golden.py, fixed)
+- tests full passed=18618 failed=0 skipped=12 seconds=380.2
+- final review round 2: APPROVED
+Ruling: a stopped golden attempt writes no result row, neither red nor green - a half run says nothing about the case - cost if wrong: one row per stopped attempt is missing
+Ruling: a repeated Ctrl-C during the cleanup of a golden run is ignored like a repeated SIGTERM (review finding F-T2-2) - a second one used to delete the copies under running cleanups - cost if wrong: only SIGKILL ends a cleanup that hangs

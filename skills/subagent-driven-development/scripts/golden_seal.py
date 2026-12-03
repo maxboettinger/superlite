@@ -7,7 +7,9 @@
     golden_seal.worktree(clone)            the lead worktree path from the clone's state
     golden_seal.suite(clone)               the newest full-mode test summary of the lead worktree, {"passed": n, "failed": n}, None when none
     golden_seal.patch(wt, base)            the lead's change against the base as one patch text, "" on failure
-    golden_seal.cleanup(clone)             stop the fleet in the clone and remove it
+    golden_seal.call(cmd, ...)             run one command, (exit code, output); a set `stop` event ends its process group
+    golden_seal.cleanup(clone)             stop the fleets of the clone and of its worktrees, then remove it
+    golden_seal.drop_gh()                  remove the one empty gh config folder of this process
 """
 # Complexity notation: i = issues, r = rows, L = output lines
 from __future__ import annotations  # O(1)
@@ -17,46 +19,99 @@ import json  # O(1)
 import os  # O(1)
 import re  # O(1)
 import shutil  # O(1)
+import signal  # O(1)
 import subprocess  # O(1)
 import tempfile  # O(1)
+import threading  # O(1)
+import time  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 BATCH = "B1"  # O(1)
 START_TIMEOUT = 600  # O(1) seconds a start may take
+POLL_S = 0.5  # O(1) seconds between two looks at the stop event
+KILL_S = 5  # O(1) seconds a stopped group gets before SIGKILL
+STOP_TIMEOUT = 120  # O(1) seconds one fleet stop may take
+ABORT = threading.Event()  # O(1) set when the run is stopped: running commands end
 
 
 DROP_ENV = ("SUPERLITE_STATE_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")  # O(1)
-_GH_DIR: list[str] = []  # O(1) the empty gh config folder of this process, made on first use, removed in cleanup and at exit
+_GH_DIR: list[str] = []  # O(1) the empty gh config folder of this process, made on first use, removed by drop_gh and at exit
 _EXIT: list[int] = []  # O(1) set once the exit hook is registered
 
 
-def _drop_gh() -> None:  # the empty gh config folder goes with cleanup and at exit, never left in the temp folder | O(1)
-    for d in _GH_DIR:  # O(1)
-        shutil.rmtree(d, ignore_errors=True)  # O(1)
+_GH_LOCK = threading.Lock()  # O(1) parallel attempts share one folder
+
+
+def drop_gh() -> None:  # the empty gh config folder goes at the end of a run and at exit, never left in the temp folder | O(1)
+    with _GH_LOCK:  # O(1)
+        for d in _GH_DIR:  # O(1)
+            shutil.rmtree(d, ignore_errors=True)  # O(1)
 
 
 def _env() -> dict[str, str]:  # the caller's state folder, session id, Claude process id, tokens and stored gh login never reach the clone's tools (#1463) | O(env)
-    if not _GH_DIR or not Path(_GH_DIR[0]).is_dir():  # O(1)
-        _GH_DIR[:] = [tempfile.mkdtemp(prefix="golden-gh-")]  # O(1)
-        if not _EXIT:  # O(1)
-            _EXIT.append(1)  # O(1)
-            atexit.register(_drop_gh)  # O(1)
+    with _GH_LOCK:  # O(1)
+        if not _GH_DIR or not Path(_GH_DIR[0]).is_dir():  # O(1)
+            _GH_DIR[:] = [tempfile.mkdtemp(prefix="golden-gh-")]  # O(1)
+            if not _EXIT:  # O(1)
+                _EXIT.append(1)  # O(1)
+                atexit.register(drop_gh)  # O(1)
+        gh_dir = _GH_DIR[0]  # O(1)
     env = {k: v for k, v in os.environ.items() if k not in DROP_ENV and not k.startswith("SUPERLITE_FLEET_")}  # O(env)
-    env["GH_CONFIG_DIR"] = _GH_DIR[0]  # an empty config folder: gh has no file login; the macOS keychain login stays readable to `gh auth token` and the seal sets no invalid token (Max's decision, #1049) | O(1)
+    env["GH_CONFIG_DIR"] = gh_dir  # an empty config folder: gh has no file login; the macOS keychain login stays readable to `gh auth token` and the seal sets no invalid token (Max's decision, #1049) | O(1)
     return env  # O(1)
 
 
-def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(cmd)
+def _end(p: subprocess.Popen[str]) -> None:  # the whole process group: SIGTERM, then SIGKILL | O(1)
+    for sig in (signal.SIGTERM, signal.SIGKILL):  # O(1)
+        try:  # O(1)
+            os.killpg(p.pid, sig)  # O(1)
+        except OSError:  # the group is gone already | O(1)
+            pass  # O(1)
+        try:  # O(1)
+            p.communicate(timeout=KILL_S)  # O(out)
+        except (OSError, subprocess.TimeoutExpired):  # O(1)
+            pass  # O(1)
+
+
+def call(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None, env: dict[str, str] | None = None,
+         stop: threading.Event | None = None, detach: bool = False) -> tuple[int, str]:  # 124 timeout, 127 OSError, 130 stopped | O(cmd)
+    where = str(cwd) if cwd else None  # O(1)
     try:  # O(1)
-        r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, env=_env())  # O(cmd)
+        if stop is None:  # O(1)
+            r = subprocess.run(cmd, cwd=where, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=timeout, env=env, start_new_session=detach)  # O(cmd)
+            return r.returncode, (r.stdout + r.stderr).strip()  # O(out)
+        if stop.is_set():  # O(1)
+            return 130, "stopped"  # O(1)
+        p = subprocess.Popen(cmd, cwd=where, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace", env=env, start_new_session=True)  # O(1)
     except subprocess.TimeoutExpired:  # O(1)
         return 124, "timeout"  # O(1)
     except OSError as e:  # O(1)
         return 127, str(e)  # O(1)
-    return r.returncode, (r.stdout + r.stderr).strip()  # O(out)
+    end = None if timeout is None else time.monotonic() + timeout  # O(1)
+    try:  # O(1)
+        while True:  # O(cmd / POLL_S)
+            try:  # O(1)
+                out, err = p.communicate(timeout=POLL_S)  # O(out)
+                return p.wait(), (out + err).strip()  # reaped by communicate | O(out)
+            except subprocess.TimeoutExpired:  # O(1)
+                if stop.is_set():  # O(1)
+                    _end(p)  # O(1)
+                    return 130, "stopped"  # O(1)
+                if end is not None and time.monotonic() >= end:  # O(1)
+                    _end(p)  # O(1)
+                    return 124, "timeout"  # O(1)
+    except BaseException:  # a KeyboardInterrupt too: no command outlives its waiting thread | O(1)
+        _end(p)  # O(1)
+        raise  # O(1)
+
+
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None,
+         stop: threading.Event | None = None, detach: bool = False) -> tuple[int, str]:  # O(cmd)
+    return call(cmd, cwd=cwd, timeout=timeout, env=_env(), stop=stop, detach=detach)  # O(cmd)
 
 
 def _git(clone: Path, *args: str) -> None:  # O(git)
@@ -110,14 +165,16 @@ def _script(clone: Path, *args: str) -> list[str]:  # O(1)
 
 def start(clone: Path, config: str | None = None) -> dict[str, Any]:  # O(L)
     cmd = _script(clone, "start", BATCH) + (["--config", config] if config else [])  # O(1)
-    rc, out = _run(cmd, cwd=clone, timeout=START_TIMEOUT)  # O(start)
+    rc, out = _run(cmd, cwd=clone, timeout=START_TIMEOUT, stop=ABORT)  # O(start)
     ok = rc == 0 and bool(re.search(rf"^{BATCH} running\b", out, re.M)) and "BLOCKED" not in out  # O(L)
     m = re.search(r"lead=(\S+)", out)  # O(L)
     return {"ok": ok, "lead": m.group(1) if ok and m else None, "out": out}  # O(1)
 
 
 def wait(clone: Path, timeout_s: int = 5400) -> dict[str, str]:  # O(L)
-    rc, out = _run(_script(clone, "wait", "--timeout", str(timeout_s)), cwd=clone, timeout=timeout_s + 120)  # O(wait)
+    rc, out = _run(_script(clone, "wait", "--timeout", str(timeout_s)), cwd=clone, timeout=timeout_s + 120, stop=ABORT)  # O(wait)
+    if rc == 130:  # O(1)
+        return {"state": "timeout", "reason": "stopped"}  # O(1)
     if rc == 124 or re.search(r"^TIMEOUT\s*$", out, re.M):  # O(L)
         return {"state": "timeout", "reason": ""}  # O(1)
     m = re.search(rf"^{BATCH} parked: (.*)$", out, re.M)  # O(L)
@@ -227,11 +284,20 @@ def patch(wt: Path, base: str) -> str:  # the lead's change against the base, tr
             shutil.rmtree(tmp, ignore_errors=True)  # O(1)
 
 
-def cleanup(clone: Path) -> None:  # O(size)
+def cleanup(clone: Path) -> None:  # O(size + w * fleet)
+    from worktree import PARENT  # the function `worktree` here shadows the module name | O(1)
     clone = Path(clone)  # O(1)
     if not clone.exists():  # O(1)
-        _drop_gh()  # O(1)
         return  # O(1)
-    _run(["python3", str(HERE / "fleet.py"), "stop", "--all", "--plan", str(clone / ".superlite")], cwd=clone, timeout=120)  # the clone's own folder, never the caller's run | O(fleet)
+
+    def stop_fleet(sd: Path) -> int:  # detached: a signal to the run's group does not cut the stop | O(fleet)
+        return _run(["python3", str(HERE / "fleet.py"), "stop", "--all", "--plan", str(sd)], cwd=clone, timeout=STOP_TIMEOUT, detach=True)[0]  # O(fleet)
+
+    own = clone / ".superlite"  # the clone's own folder, never the caller's run | O(1)
+    first = stop_fleet(own)  # O(fleet)
+    for sd in sorted((clone / PARENT).glob("*/.superlite")):  # the lead's own fleet | O(w log w)
+        if (sd / "fleet.json").is_file():  # O(1)
+            stop_fleet(sd)  # O(fleet)
+    if first != 0:  # O(1)
+        stop_fleet(own)  # O(fleet)
     shutil.rmtree(clone, ignore_errors=True)  # O(size)
-    _drop_gh()  # O(1)

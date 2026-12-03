@@ -4,7 +4,8 @@
 `release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--root R]`. Order: preflight (with claude plugin
 validate --strict .), scoreboard, golden run, then bump, validate, commit, tag, push, GitHub release, stable. Exit
 codes: 0 released or dry run fine, 1 golden red, 2 refused (also machine busy: a golden case did not start and none is
-red), 3 a step failed after the bump, 4 scoreboard flags need --accept-flags. Stdlib only.
+red), 3 a step failed after the bump, 4 scoreboard flags need --accept-flags, 130 stopped by Ctrl-C, SIGTERM or SIGHUP
+during the golden run (nothing is released). Stdlib only.
 """
 from __future__ import annotations
 
@@ -168,6 +169,9 @@ def _golden(root: Path, level: str) -> int:  # O(cases)
     out = golden.results_file(root)  # O(1)
     try:  # O(1)
         rows = golden.run([have[i] for i in want], root, out)  # O(cases * run)
+    except KeyboardInterrupt:  # O(1)
+        _err("golden run stopped: its leads and workers are stopped, nothing is released")  # O(1)
+        return 130  # O(1)
     except Exception as e:  # noqa: BLE001  O(1)
         _err(f"golden run failed: {e}")  # O(1)
         return 1  # O(1)
@@ -262,8 +266,8 @@ def main(argv: list[str]) -> int:  # O(release)
     ap = argparse.ArgumentParser(prog="release.py", add_help=True, epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("level", choices=["patch", "minor", "major"])  # O(1)
-    ap.add_argument("--dry-run", action="store_true")  # O(1)
-    ap.add_argument("--no-golden", action="store_true")  # O(1)
+    ap.add_argument("--dry-run", action="store_true", help="print what would be released and change nothing; it still runs the paid golden cases (minor 2, major 3 lead runs, a red one once more); add --no-golden to skip them")  # O(1)
+    ap.add_argument("--no-golden", action="store_true", help="skip the paid golden cases; only with --dry-run")  # O(1)
     ap.add_argument("--accept-flags", action="store_true")  # O(1)
     ap.add_argument("--root", default=".")  # O(1)
     try:  # O(1)

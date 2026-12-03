@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -33,7 +35,13 @@ def _env(monkeypatch):
 @pytest.fixture(autouse=True)
 def _gh_folder_gone():  # tests that reach _env leave no golden-gh-* folder in the system temp folder
     yield
-    gs._drop_gh()
+    gs.drop_gh()
+
+
+@pytest.fixture(autouse=True)
+def _abort_clear():
+    yield
+    gs.ABORT.clear()
 
 
 @pytest.fixture
@@ -130,10 +138,12 @@ def test_start_sealed_passes_gate(bk, capsys, monkeypatch):
     assert seen == [str(issues)]
 
 
-def fake(monkeypatch, rc, out, calls=None):
-    def _run(cmd, cwd=None, timeout=None):
+def fake(monkeypatch, rc, out, calls=None, kws=None):
+    def _run(cmd, cwd=None, timeout=None, **kw):
         if calls is not None:
             calls.append((cmd, cwd, timeout))
+        if kws is not None:
+            kws.append(kw)
         return rc, out
     monkeypatch.setattr(gs, "_run", _run)
 
@@ -234,7 +244,7 @@ def test_run_env_has_no_gh_login(monkeypatch, tmp_path):
     gone = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST")
     assert not any(k in seen for k in gone)
     assert seen["GH_CONFIG_DIR"] != "/home/me/.config/gh" and seen["_existed_empty"]
-    gs.cleanup(tmp_path / "none")
+    gs.drop_gh()
     assert not Path(seen["GH_CONFIG_DIR"]).exists()
 
 
@@ -281,7 +291,7 @@ def test_run_output_not_utf8_does_not_raise():
     assert code == 0 and out.startswith("a") and out.endswith("b")
 
 
-def test_gh_config_folder_goes_with_cleanup_and_exit(tmp_path, monkeypatch):
+def test_gh_config_folder_goes_at_the_end(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(gs.tempfile, "tempdir", None)
     monkeypatch.setattr(gs, "_GH_DIR", [])
@@ -290,10 +300,15 @@ def test_gh_config_folder_goes_with_cleanup_and_exit(tmp_path, monkeypatch):
     monkeypatch.setattr(gs.atexit, "register", lambda fn, *a: registered.append(fn))
     d = Path(gs._env()["GH_CONFIG_DIR"])
     assert d.is_dir() and d.parent == tmp_path
-    assert registered == [gs._drop_gh]  # removed at exit as well, once per process
+    assert registered == [gs.drop_gh]  # removed at exit as well, once per process
     gs._env()
-    assert registered == [gs._drop_gh]
-    gs.cleanup(tmp_path / "gone")  # a clone that never existed still drops the folder
+    assert registered == [gs.drop_gh]
+    gs.cleanup(tmp_path / "gone")  # one folder per process: a cleanup keeps it
+    fake(monkeypatch, 0, "")
+    (tmp_path / "c").mkdir()
+    gs.cleanup(tmp_path / "c")
+    assert d.is_dir()
+    gs.drop_gh()
     assert not d.exists() and list(tmp_path.glob("golden-gh-*")) == []
     d2 = Path(gs._env()["GH_CONFIG_DIR"])
     assert d2.is_dir()
@@ -431,4 +446,141 @@ def test_seal_leaves_the_gh_keychain_login_readable(monkeypatch, tmp_path):
     env = gs._env()
     assert not any(k in env for k in fleet.GH_TOKENS) and Path(env["GH_CONFIG_DIR"]).is_dir()
     assert fleet.gh_seal_env(env) == {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": env["GH_CONFIG_DIR"]}
-    gs.cleanup(tmp_path / "none")
+    gs.drop_gh()
+
+
+# (#1489)
+def test_gh_folder_one_per_process_1489(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(gs.tempfile, "tempdir", None)
+    monkeypatch.setattr(gs, "_GH_DIR", [])
+    monkeypatch.setattr(gs, "_EXIT", [])
+    registered, seen = [], []
+    monkeypatch.setattr(gs.atexit, "register", lambda fn, *a: registered.append(fn))
+    mkdtemp = gs.tempfile.mkdtemp
+
+    def slow(*a, **kw):
+        time.sleep(0.05)
+        return mkdtemp(*a, **kw)
+    monkeypatch.setattr(gs.tempfile, "mkdtemp", slow)
+    barrier = threading.Barrier(8)
+
+    def go():
+        barrier.wait(timeout=10)
+        seen.append(gs._env()["GH_CONFIG_DIR"])
+    threads = [threading.Thread(target=go) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert len(seen) == 8 and len(set(seen)) == 1
+    assert len(list(tmp_path.glob("golden-gh-*"))) == 1
+    assert registered == [gs.drop_gh]
+
+
+def _gone(pid):
+    end = time.time() + 5
+    while time.time() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_call_stops_the_whole_group_1489(tmp_path):
+    pidfile = tmp_path / "pid"
+    ev = threading.Event()
+
+    def arm():
+        end = time.time() + 1
+        while time.time() < end and not (pidfile.exists() and pidfile.read_text().strip()):
+            time.sleep(0.02)
+        ev.set()
+    timer = threading.Timer(0, arm)
+    timer.start()
+    t0 = time.time()
+    got = gs.call(["sh", "-c", f"sleep 60 & echo $! > '{pidfile}'; sleep 60"], stop=ev)
+    timer.join()
+    assert got == (130, "stopped") and time.time() - t0 < 10
+    assert _gone(int(pidfile.read_text()))
+
+
+def test_call_stop_set_before_start_1489(tmp_path):
+    ev = threading.Event()
+    ev.set()
+    assert gs.call(["touch", str(tmp_path / "f")], stop=ev) == (130, "stopped")
+    assert not (tmp_path / "f").exists()
+
+
+def test_call_with_stop_timeout_and_output_1489(tmp_path):
+    ev = threading.Event()
+    assert gs.call([sys.executable, "-c", "print('a')"], stop=ev) == (0, "a")
+    t0 = time.time()
+    assert gs.call(["sleep", "60"], timeout=0.5, stop=ev) == (124, "timeout")
+    assert time.time() - t0 < 10
+    assert gs.call([str(tmp_path / "missing")], stop=ev)[0] == 127
+    assert gs.call([str(tmp_path / "missing")])[0] == 127
+
+
+def test_call_interrupt_ends_the_command_1489(monkeypatch):
+    real = subprocess.Popen.communicate
+    procs = []
+
+    def communicate(self, *a, **kw):
+        if not procs:
+            procs.append(self)
+            raise KeyboardInterrupt
+        return real(self, *a, **kw)
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
+    with pytest.raises(KeyboardInterrupt):
+        gs.call(["sleep", "60"], stop=threading.Event())
+    assert procs[0].poll() is not None
+
+
+def test_start_and_wait_stop_on_abort_1489(monkeypatch, tmp_path):
+    kws = []
+    fake(monkeypatch, 130, "stopped", kws=kws)
+    assert gs.wait(tmp_path) == {"state": "timeout", "reason": "stopped"}
+    assert gs.start(tmp_path) == {"ok": False, "lead": None, "out": "stopped"}
+    assert [k.get("stop") for k in kws] == [gs.ABORT, gs.ABORT]
+
+
+def _stops(monkeypatch, results):
+    calls = []
+
+    def _run(cmd, cwd=None, timeout=None, stop=None, detach=False):
+        calls.append((cmd[-4:], cwd, detach))
+        return results.pop(0) if results else (0, "")
+    monkeypatch.setattr(gs, "_run", _run)
+    return calls
+
+
+def _stop_of(d):
+    return ["stop", "--all", "--plan", str(d / ".superlite")]
+
+
+def test_cleanup_stops_the_fleets_of_the_worktrees_1489(monkeypatch, tmp_path):
+    c = tmp_path / "c"
+    wts = [c / ".claude" / "worktrees" / n for n in ("w1", "w2", "w3")]
+    for w in wts:
+        (w / ".superlite").mkdir(parents=True)
+    for w in (wts[0], wts[2]):
+        (w / ".superlite" / "fleet.json").write_text("{}")
+    calls = _stops(monkeypatch, [])
+    gs.cleanup(c)
+    assert calls == [(_stop_of(d), c, True) for d in (c, wts[0], wts[2])]
+    assert not c.exists()
+
+
+@pytest.mark.parametrize("first,runs", [((124, "timeout"), 2), ((0, ""), 1)])
+def test_cleanup_stops_the_clone_again_after_a_failure_1489(monkeypatch, tmp_path, first, runs):
+    c = tmp_path / "c"
+    w = c / ".claude" / "worktrees" / "w1"
+    (w / ".superlite").mkdir(parents=True)
+    (w / ".superlite" / "fleet.json").write_text("{}")
+    calls = _stops(monkeypatch, [first])
+    gs.cleanup(c)
+    want = [_stop_of(c), _stop_of(w)] + ([_stop_of(c)] if runs == 2 else [])
+    assert [x[0] for x in calls] == want
