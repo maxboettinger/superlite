@@ -7,11 +7,11 @@
  "headline": {
   "wall_min": {
    "projected": 4.56,
-   "actual": 108.087
+   "actual": 123.13
   },
   "cost_usd_agents": {
    "projected": 0.506404,
-   "actual": 3.027241
+   "actual": 3.270638
   },
   "task_min": {
    "projected": 4.56,
@@ -19,12 +19,12 @@
   },
   "agents": {
    "projected": 1,
-   "actual": 20
+   "actual": 21
   }
  },
  "cost_split": {
   "agents_usd": 0.348274,
-  "rework_usd": 2.678967,
+  "rework_usd": 2.922364,
   "coordinator_usd": 0.348274,
   "coordinator_session_usd": 0.348274,
   "coordinator": {
@@ -34,7 +34,7 @@
    "compactions": 0,
    "pre_tokens": 0
   },
-  "total_usd": 3.375515
+  "total_usd": 3.618912
  },
  "concurrency": {
   "peak": 1,
@@ -52,7 +52,7 @@
  "model_mix": {
   "sonnet": {
    "tasks": 1,
-   "cost_usd": 3.027241
+   "cost_usd": 3.270638
   }
  },
  "coordinator_cost_by_model": {
@@ -71,7 +71,7 @@
   "tests_from": "progress.md",
   "first_time_pass": 0,
   "first_time_n": 1,
-  "rework_dispatches": 9,
+  "rework_dispatches": 10,
   "open_incidents": 0
  },
  "tasks": [
@@ -84,11 +84,11 @@
     "abs": -2.4,
     "pct": -52.6
    },
-   "cost_usd": 3.027241,
+   "cost_usd": 3.270638,
    "pred_cost": 0.506404,
    "cost_delta": {
-    "abs": 2.5208,
-    "pct": 497.8
+    "abs": 2.7642,
+    "pct": 545.9
    },
    "first_time_pass": false
   }

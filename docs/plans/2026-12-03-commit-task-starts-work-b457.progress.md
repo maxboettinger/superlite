@@ -22,7 +22,7 @@
 - commit T1 78b13e7399 compile only for work starters
 - tests full passed=18189 failed=0 skipped=12 seconds=484.7
 - final review round 1: CHANGES_REQUESTED (3 findings: 2 dismissed by ruling, 1 fixed)
-- Ruling: [scope] a checked file whose import would run a work file (its package __init__.py or a project file in its module-level import closure, any depth, in the batch or not) is compiled only too (imports_work) - the issue expects such a file never to be executed by the check (FR1) - replaces the plan ruling that a checked module's own imports still run - cost: a module importing a flagged file loses its import check
+- Ruling: [scope] a checked file whose import would run a work file (its package __init__.py or a project file in its module-level import closure, any depth, in the batch or not) is compiled only too (imports_work) - the issue expects such a file never to be executed by the check (FR1) - replaces the plan ruling that a checked module's own imports still run - cost: a module importing a flagged file loses its import check (superseded)
 - final review round 2: CHANGES_REQUESTED (1 finding: decorators and defaults run at import)
 - Ruling: decorators and default values of def and lambda count as module-level code for starts_work (they run at import) - FR2 - replaces the plan text that skipped them - cost: none known
 - tests fast passed=42 failed=4 skipped=0 seconds=0.9
@@ -52,3 +52,5 @@
 - commit T1 e7507ef25e compile only for work starters
 - tests full passed=18218 failed=0 skipped=12 seconds=620.4
 - final review round 8: APPROVED
+- Ruling: test_experiment_scripts_are_compiled_only uses fixtures of the incident-time e4 and e2_e6 shapes, not the live scripts, which main guarded since (B467 #1474) - found by the merge check before ship - none
+- commit T1 48554f2939 compile only for work starters
