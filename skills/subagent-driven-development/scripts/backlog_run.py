@@ -1333,24 +1333,13 @@ def _leave_fleet(sd: Path):  # take run `sd` out of a shared fleet: its stopped 
     return len(gone)  # O(1)
 
 
-def _repoint(gone):  # point the session back at its fleet that is on, after an off left the pointer on `gone` (#1459); that folder or None | O(n * w)
+def _session_fleet():  # the folder of the session's fleet pointer (#1464); None without one | O(w)
     try:  # a hint: it never fails the run end | O(1)
         import fleet_state  # O(1)
-        import state  # O(1)
-        sid = state.session_id()  # O(1)
-        if gone is None or sid is None or fleet_state.session_fleet(sid) is not None:  # O(w)
-            return None  # O(1)
-        if Path(fleet_state.pointer_path(sid).read_text(encoding="utf-8").splitlines()[0]).resolve() != Path(gone).resolve():  # O(1)
-            return None  # O(1)
-        name = re.compile(re.escape(sid) + r"(?:-(\d+))?")  # O(1)
-        found = [(int(m.group(1) or 1), d) for d in fleet_state._fleets().iterdir() if (m := name.fullmatch(d.name))]  # O(n)
-        for _, d in sorted(found):  # O(n log n)
-            if fleet_state._owned(d, sid):  # O(w)
-                fleet_state.remember(d, sid)  # O(1)
-                return d.resolve()  # O(1)
+        d = fleet_state.session_fleet()  # O(w)
+        return None if d is None else Path(d).resolve()  # O(1)
     except Exception:  # O(1)
         return None  # O(1)
-    return None  # O(1)
 
 
 def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
@@ -1386,7 +1375,7 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
         n = _leave_fleet(sd)  # O(w)
         left = "" if n is None else f"; this run's link removed (stopped workers cleared: {n})"  # O(1)
         return [head + f"fleet stays on for other runs (live workers {other}){left}"] + ships  # O(q)
-    gone = fleet_state.path(sd).parent.resolve() if (sd / "fleet.json").is_symlink() else None  # O(1)
+    before = _session_fleet()  # O(w)
     try:  # O(1)
         with contextlib.redirect_stdout(io.StringIO()):  # O(1)
             rc = fleet.main(["off", "--plan", str(sd)])  # O(w)
@@ -1394,8 +1383,8 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
         return [head + f"sl fleet off failed ({e}): run it again"] + ships  # O(q)
     if rc:  # O(1)
         return [head + f"sl fleet off failed ({rc}): run it again"] + ships  # O(q)
-    back = _repoint(gone)  # O(n * w)
-    again = f"; this session's fleet is {back} again" if back else ""  # O(1)
+    back = _session_fleet()  # O(w)
+    again = f"; this session's fleet is {back} now" if back is not None and back != before else ""  # O(1)
     return [head + f"fleet off (stopped workers cleared: {len(workers)}){again}"] + ships  # O(q)
 
 

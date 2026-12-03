@@ -110,33 +110,33 @@ def test_run_end_leaves_a_plain_fleet_file_for_other_runs(tmp_path):
     assert set(fs.load(B)["workers"]) == {"W1"} and fs.is_on(B)
 
 
-def test_run_end_points_the_session_back_at_its_live_fleet(tmp_path):
+def test_run_end_of_the_second_run_keeps_the_session_on_the_first(tmp_path):
     A, B = run(tmp_path, "A"), run(tmp_path, "B")
     on(A)
     put(A, "W1", lead(A, tmp_path / "L" / ".superlite"))
     on(B)
     assert fs.path(B).parent.resolve() == home("s1-2")
-    assert end(B) == [HEAD + f"fleet off (stopped workers cleared: 0); this session's fleet is {home()} again"]
+    assert end(B) == [HEAD + "fleet off (stopped workers cleared: 0)"]
     assert fs.session_fleet("s1").resolve() == home()
     assert fs.is_on(A) is True
 
 
-def test_repoint_keeps_a_pointer_it_did_not_cause(tmp_path, monkeypatch):
-    A = run(tmp_path, "A")
+def test_run_end_of_the_first_run_names_the_fleet_it_hands_over_to(tmp_path):
+    A, B = run(tmp_path, "A"), run(tmp_path, "B")
     on(A)
-    pointer = fs.pointer_path("s1")
-    text = pointer.read_text()
-    assert br._repoint(None) is None
-    assert br._repoint(home("s1-2")) is None
-    assert pointer.read_text() == text
-    other = f"{home('s1-3')}\n"  # names an off folder the ended run did not use, while fleets/s1 is on
-    pointer.write_text(other)
-    assert br._repoint(home("s1-2")) is None
-    assert pointer.read_text() == other
-    pointer.write_text(text)
-    monkeypatch.delenv("SUPERLITE_SESSION_ID")
-    assert br._repoint(home("s1-2")) is None
-    assert pointer.read_text() == text
+    put(A, "W1", lead(A, tmp_path / "L" / ".superlite"))
+    on(B)
+    put(A, "W1", lead(A, tmp_path / "L" / ".superlite", "stopped"))
+    assert end(A) == [HEAD + f"fleet off (stopped workers cleared: 1); this session's fleet is {home('s1-2')} now"]
+
+
+def test_run_end_repairs_a_pointer_an_older_version_moved(tmp_path):
+    A, B = run(tmp_path, "A"), run(tmp_path, "B")
+    on(A)
+    put(A, "W1", lead(A, tmp_path / "L" / ".superlite"))
+    on(B)
+    fs.remember(B, "s1")
+    assert end(B) == [HEAD + f"fleet off (stopped workers cleared: 0); this session's fleet is {home()} now"]
 
 
 def test_docs_1459_row():
