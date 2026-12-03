@@ -813,6 +813,7 @@ import signal, sys, time, types
 from pathlib import Path
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGINT, signal.default_int_handler)
 sys.path.insert(0, sys.argv[1])
 import golden
 entry, marks, root = sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
@@ -834,7 +835,8 @@ def wait(clone, timeout_s=0):
 
 def cleanup(clone):
     time.sleep(0.3)
-    (marks / ("cleaned-" + clone.name)).write_text("")
+    if clone.exists():  # a clone removed under a running cleanup took its fleet.json with it
+        (marks / ("cleaned-" + clone.name)).write_text("")
 
 fake = types.SimpleNamespace(seal=seal, start=start, wait=wait, cleanup=cleanup, lead_cost=lambda c: 0.0,
                              row=lambda c: None, worktree=lambda c: None,
@@ -851,7 +853,7 @@ except KeyboardInterrupt:
 
 
 @pytest.mark.parametrize("entry", ["run", "main"])
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
     marks, tmp, root = tmp_path / "marks", tmp_path / "tmp", tmp_path / "root"
     for d in (marks, tmp, root):
@@ -870,6 +872,9 @@ def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
         os.kill(p.pid, sig)
         time.sleep(0.1)
         p.send_signal(sig)
+        if sig == signal.SIGINT:  # a third Ctrl-C would hit the executor's __exit__
+            time.sleep(0.1)
+            p.send_signal(sig)
         _, err = p.communicate(timeout=30)
     finally:
         if p.poll() is None:
@@ -906,10 +911,39 @@ def _seen_in_seal(fake, seen):
 
 def test_run_leaves_signals_as_they_were_1489(env):
     flaky(env, [True])
-    before, seen = _handlers(), []
-    golden.run([CASE], env.repo, env.out, seal=_seen_in_seal(Fake(), seen))
-    assert seen[0][1] is golden._hangup
-    assert _handlers() == before
+    old = signal.signal(signal.SIGINT, signal.default_int_handler)  # a background shell may start pytest with it ignored
+    try:
+        before, seen, ints = _handlers(), [], []
+        fake = _seen_in_seal(Fake(), seen)
+        real = fake.seal
+
+        def seal(case, src, work):
+            ints.append(signal.getsignal(signal.SIGINT))
+            return real(case, src, work)
+        fake.seal = seal
+        golden.run([CASE], env.repo, env.out, seal=fake)
+        assert seen[0][1] is golden._hangup
+        assert ints == [golden._hangup]
+        assert _handlers() == before
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, old)
+        golden._HUNG.clear()
+
+
+def test_interrupted_cleanup_runs_again_1489(env, tmp_path):
+    flaky(env, [True])
+    golden._HUNG.clear()
+    fake, calls = Fake(), []
+
+    def cleanup(clone):
+        calls.append(clone)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+    fake.cleanup = cleanup
+    with pytest.raises(KeyboardInterrupt):
+        golden._attempt(CASE, env.repo, tmp_path / "work", 60, fake, 1, "p")
+    assert len(calls) == 2 and calls[0] == calls[1]
 
 
 def test_run_keeps_an_ignored_hangup_1489(env):

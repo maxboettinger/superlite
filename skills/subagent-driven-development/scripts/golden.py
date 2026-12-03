@@ -7,7 +7,7 @@ golden.py history [ID]
 
 A started row names the plugin its lead loaded as `lead_plugin` (`<version>+<sha>` of the lead's `--plugin-dir`, or `installed`), read from the clone's fleet.json (#1051).
 
-Ctrl-C, SIGTERM and SIGHUP end a run the same way: every attempt stops its lead and fleets and removes its folders, and the exit code is 130 (#1489).
+Ctrl-C, SIGTERM and SIGHUP end a run the same way: every attempt stops its lead and fleets and removes its folders, and the exit code is 130 (#1489). Only the first of these signals interrupts; repeats are ignored so the cleanup ends.
 """
 
 from __future__ import annotations
@@ -277,7 +277,11 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
                     res["lead_usd"], res["total_usd"] = round(spent, 2), round(max(res["total_usd"] or 0.0, spent), 2)  # O(1)
     finally:  # O(1)
         if clone is not None:  # O(1)
-            seal.cleanup(clone)  # O(1)
+            try:  # O(1)
+                seal.cleanup(clone)  # O(1)
+            except KeyboardInterrupt:  # the first signal landed inside the cleanup: run it again (later signals are ignored) | O(1)
+                seal.cleanup(clone)  # O(1)
+                raise  # O(1)
     return {"v": 1, "row": "golden", "case": case["id"], "attempt": n, **res, "plugin": plugin}  # O(1)
 
 
@@ -366,7 +370,7 @@ def _history(out: Path, cid: str | None) -> int:
     return 0  # O(1)
 
 
-def _hangup(signum: int, frame: FrameType | None) -> None:  # end the run so the finally clauses clean up; later signals are ignored so the cleanup ends | O(1)
+def _hangup(signum: int, frame: FrameType | None) -> None:  # end the run so the finally clauses clean up; later signals, a repeated Ctrl-C too, are ignored so the cleanup ends | O(1)
     if _HUNG:  # O(1)
         return  # O(1)
     _HUNG.append(1)  # O(1)
@@ -374,14 +378,14 @@ def _hangup(signum: int, frame: FrameType | None) -> None:  # end the run so the
 
 
 @contextmanager
-def _interruptible(ignored: bool = False) -> Generator[None]:  # SIGHUP and SIGTERM interrupt the main thread; `ignored` also takes over an ignored signal | O(1)
+def _interruptible(ignored: bool = False) -> Generator[None]:  # SIGINT, SIGHUP and SIGTERM interrupt the main thread; `ignored` also takes over an ignored signal | O(1)
     if threading.current_thread() is not threading.main_thread():  # only the main thread may set handlers | O(1)
         yield  # O(1)
         return  # O(1)
     _HUNG.clear()  # O(1)
     old: dict[signal.Signals, Any] = {}  # O(1)
     try:  # O(1)
-        for s in (signal.SIGHUP, signal.SIGTERM):  # O(1)
+        for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):  # O(1)
             h = signal.getsignal(s)  # O(1)
             if h == signal.SIG_IGN and not ignored:  # nohup stays | O(1)
                 continue  # O(1)
