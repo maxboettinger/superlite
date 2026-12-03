@@ -20,7 +20,7 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 `answer` takes one answer rule (backlog_answer, #586): a label, a label plus a note, or free text up to 2000 characters. `_shipped` also runs for a batch without lead or worktree (`ship B done` on a planned batch, #585).
 `remove_worktree` is the git-only worktree and branch removal (a PR head gets `-D`, #589); `_shipped(push=False)` uses it, never maxapp. A failed cleanup line carries git's error and the core.bare cause and is stored as the batch's `cleanup_owed`. `start` blocks a batch whose worktree.ensure raises or gives the main checkout.
 `sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind (cmd_plan calls it, #590); every other state prints one `sync:` line and leaves HEAD alone.
-`run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590). It stays silent while a resumable batch is left and names each parked batch whose from-main ship holds or waits for the ship lock (#1365).
+`run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590). It stays silent while a resumable batch is left and names each parked batch whose from-main ship holds or waits for the ship lock (#1365). While another run's worker in the same session fleet lives, the fleet stays on and the ended run only leaves it (#1459).
 `start` starts no batch below the free-disk floor (trees.disk_gate, SUPERLITE_DISK_FLOOR_GB): it prints `BLOCKED: waiting for disk: ...` per batch, which keeps its state, and a warn level prints one line (#672). The ship cleanup shuts down and deletes every simulator the lead listed in `.superlite/simulators.txt` and records the ones it could not as the batch's `simulators_owed` (#672).
 `start` lets two batches share a file both list in `append_only` (#602). Exit 0 done, 2 refused, 3 BLOCKED. Fleet modules are imported inside functions so tests can swap them.
 """
@@ -1283,7 +1283,7 @@ def sync_main(root: Path, repo: str = "") -> list:
 
 def run_end(root: Path, sd: Path, p: Path) -> list:
     """The run end line (#590): every batch shipped or parked and the fleet still on; never stops a live worker.
-    A stored standing note adds one more line after it (#777)."""
+    A stored standing note adds one more line after it (#777). A fleet another run's live worker uses stays on (#1459)."""
     data = bs.load(p)  # O(size)
     lines = _run_end_lines(root, sd, data)  # O(w)
     nt = data.get("note")  # O(1)
@@ -1316,6 +1316,43 @@ def ship_lines(data: dict) -> list[str]:
         return []  # O(1)
 
 
+def _leave_fleet(sd: Path):  # take run `sd` out of a shared fleet: its stopped workers and its link go (#1459); the count, None without a link | O(w)
+    import fleet_io  # O(1)
+    import fleet_state  # O(1)
+    link = sd / "fleet.json"  # O(1)
+    if not link.is_symlink():  # O(1)
+        return None  # O(1)
+    with fleet_state.locked(sd):  # O(1) plus wait
+        data = fleet_state.load(sd)  # O(w)
+        me = sd.resolve()  # O(1)
+        gone = [w for w, v in data["workers"].items() if v.get("state") == "stopped" and (r := fleet_io.run_of(v)) is not None and r.resolve() == me]  # O(w)
+        for w in gone:  # O(w)
+            del data["workers"][w]  # O(1)
+        fleet_state.save(sd, data)  # O(w)
+    link.unlink()  # O(1)
+    return len(gone)  # O(1)
+
+
+def _repoint(gone):  # point the session back at its fleet that is on, after an off left the pointer on `gone` (#1459); that folder or None | O(n * w)
+    try:  # a hint: it never fails the run end | O(1)
+        import fleet_state  # O(1)
+        import state  # O(1)
+        sid = state.session_id()  # O(1)
+        if gone is None or sid is None or fleet_state.session_fleet(sid) is not None:  # O(w)
+            return None  # O(1)
+        if Path(fleet_state.pointer_path(sid).read_text(encoding="utf-8").splitlines()[0]).resolve() != Path(gone).resolve():  # O(1)
+            return None  # O(1)
+        name = re.compile(re.escape(sid) + r"(?:-(\d+))?")  # O(1)
+        found = [(int(m.group(1) or 1), d) for d in fleet_state._fleets().iterdir() if (m := name.fullmatch(d.name))]  # O(n)
+        for _, d in sorted(found):  # O(n log n)
+            if fleet_state._owned(d, sid):  # O(w)
+                fleet_state.remember(d, sid)  # O(1)
+                return d.resolve()  # O(1)
+    except Exception:  # O(1)
+        return None  # O(1)
+    return None  # O(1)
+
+
 def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
     import contextlib
     import io
@@ -1325,6 +1362,7 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
     if not batches or any(b["state"] in ("planned", "running", "needs_decision") or bs.resumable(data, b) for b in batches):  # O(b * after)
         return []  # O(1)
     import fleet
+    import fleet_io
     import fleet_state
     if not fleet_state.is_on(sd):  # O(1)
         return []  # O(1)
@@ -1338,8 +1376,17 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
     workers = fleet_state.load(sd).get("workers", {})  # O(w)
     num = lambda w: int(re.sub(r"\D", "", w) or 0)  # O(len)
     live = sorted((w for w, v in workers.items() if v.get("state") != "stopped"), key=num)  # O(w log w)
-    if live:  # O(1)
-        return [head + f"live workers {' '.join(live)} still run: sl fleet off stops and clears them"] + ships  # O(w)
+    own = [w for w in live if fleet_io.of_run(sd, workers[w])]  # O(w)
+    other = " ".join(w for w in live if w not in own)  # O(w^2)
+    if own:  # O(1)
+        way = (f"sl fleet stop --all --plan {sd} stops them; the fleet stays on for other runs (live workers {other})" if other
+               else "sl fleet off stops and clears them")  # O(w)
+        return [head + f"live workers {' '.join(own)} still run: {way}"] + ships  # O(w)
+    if other:  # another run's worker lives: this run only leaves the fleet (#1459) | O(1)
+        n = _leave_fleet(sd)  # O(w)
+        left = "" if n is None else f"; this run's link removed (stopped workers cleared: {n})"  # O(1)
+        return [head + f"fleet stays on for other runs (live workers {other}){left}"] + ships  # O(q)
+    gone = fleet_state.path(sd).parent.resolve() if (sd / "fleet.json").is_symlink() else None  # O(1)
     try:  # O(1)
         with contextlib.redirect_stdout(io.StringIO()):  # O(1)
             rc = fleet.main(["off", "--plan", str(sd)])  # O(w)
@@ -1347,7 +1394,9 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
         return [head + f"sl fleet off failed ({e}): run it again"] + ships  # O(q)
     if rc:  # O(1)
         return [head + f"sl fleet off failed ({rc}): run it again"] + ships  # O(q)
-    return [head + f"fleet off (stopped workers cleared: {len(workers)})"] + ships  # O(q)
+    back = _repoint(gone)  # O(n * w)
+    again = f"; this session's fleet is {back} again" if back else ""  # O(1)
+    return [head + f"fleet off (stopped workers cleared: {len(workers)}){again}"] + ships  # O(q)
 
 
 def urgent(line: str) -> bool:  # a line main must see now: a question or a park | O(len)
