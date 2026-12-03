@@ -30,6 +30,7 @@ from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import re  # O(1)
+import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import os  # O(1)
@@ -1249,8 +1250,27 @@ def _git(root: str | Path, args: Sequence[str], timeout: float = 30) -> tuple[in
     return r.returncode, r.stdout.strip(), (err[-1].strip()[:200] if err else "")  # O(1)
 
 
+def _blocked_by_corrections(root: Path, d: str, file: str) -> tuple[str, str] | None:  # (why, command) when incoming commits change `file`
+    if _git(root, ["diff", "--quiet", "HEAD", f"origin/{d}", "--", file])[0] != 1:  # O(size)
+        return None  # O(1)
+    try:  # O(1)
+        mine = (root / file).read_bytes()  # O(size)
+        theirs = subprocess.run(["git", "-C", str(root), "show", f"origin/{d}:{file}"], capture_output=True, timeout=30)  # O(size)
+    except (OSError, subprocess.TimeoutExpired):  # O(1) unreadable: nothing is known to be held, so name no command
+        return None  # O(1)
+    q = shlex.quote(str(root))  # O(len)
+    # the checkout drops the whole edit: safe only when HEAD has the file, origin holds the working bytes exactly and the index is HEAD's or origin's
+    held = (theirs.returncode == 0 and theirs.stdout == mine and _git(root, ["show", f"HEAD:{file}"])[0] == 0  # O(size)
+            and any(_git(root, ["diff", "--cached", "--quiet", ref, "--", file])[0] == 0 for ref in ("HEAD", f"origin/{d}")))  # O(size)
+    if held:  # O(1)
+        return f"whose uncommitted edit origin/{d} already holds", f"git -C {q} checkout HEAD -- {file}"  # O(1)
+    return (f"whose uncommitted edit origin/{d} lacks",  # O(1)
+            f"git -C {q} merge --ff-only --autostash origin/{d} (keeps the edit; a conflict leaves both sides in the file)")
+
+
 def sync_main(root: Path, repo: str = "") -> list[str]:
-    """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line."""
+    """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line.
+    An uncommitted corrections file alone does not block it; when an incoming commit changes that file, the line names the command (#1479)."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1) a lead or worker never moves main's checkout
         return []  # O(1)
     rc, out, _ = _git(root, ["remote"])  # O(1)
@@ -1286,14 +1306,25 @@ def sync_main(root: Path, repo: str = "") -> list[str]:
     if ahead != "0":  # O(1)
         return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; not fast-forwarded{tail}"]  # O(1)
     rc, dirty, _ = _git(root, ["status", "--porcelain", "--untracked-files=no"])  # O(files)
+    import corrections  # O(1)
+    kept = False  # O(1)
     if dirty:  # O(1)
+        diffs = [_git(root, ["diff", *a, "--name-only", "--no-renames", *b]) for a, b in (([], ["HEAD", "--"]), (["--cached"], []))]  # O(files)
+        unmerged = _git(root, ["diff", "--name-only", "--diff-filter=U"])  # O(files)
+        kept = all(r[0] == 0 for r in diffs) and unmerged[0] == 0 and not unmerged[1] and {n for r in diffs for n in r[1].splitlines()} == {corrections.FILE}  # O(files)
+    if dirty and not kept:  # O(1)
         return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; not fast-forwarded{tail}"]  # O(1)
     old = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    rc, _, err = _git(root, ["merge", "--ff-only", "--quiet", f"origin/{d}"])  # O(files)
+    rc, _, err = _git(root, ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"])  # O(files)
     if rc != 0:  # O(1)
+        why = _blocked_by_corrections(root, d, corrections.FILE) if kept else None  # O(size)
+        if why:  # O(1)
+            return [f"sync: main checkout is {behind} behind origin/{d}; not fast-forwarded: origin/{d} changes {corrections.FILE}, "  # O(1)
+                    f"{why[0]}; next: {why[1]}{tail}"]
         return [f"sync: git merge --ff-only origin/{d} failed ({err}){tail}"]  # O(1)
     new = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    return [f"sync: main checkout fast-forwarded {old}..{new} to origin/{d} ({behind} new)"]  # O(1)
+    return [f"sync: main checkout fast-forwarded {old}..{new} to origin/{d} ({behind} new)"  # O(1)
+            + (f"; {corrections.FILE} keeps its uncommitted lines" if kept else "")]
 
 
 def run_end(root: Path, sd: Path, p: Path) -> list[str]:
