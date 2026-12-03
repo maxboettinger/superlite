@@ -101,7 +101,7 @@ KNOWN = frozenset({"PWD", "CLAUDE_PROJECT_DIR", "HOME", "IFS", "TMPDIR"})  # nam
 PREFIXED = KNOWN | {"PATH"}  # a per-command NAME=value of these is unknown in the command's bodies (PATH: another mktemp, #1217) | O(1)
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")  # O(1)
 PID_PLACEHOLDER = "00"  # what `$$` reads as: digits with a leading zero, so no real PID, only the literal folder is judged | O(1)
-VAR = re.compile(r"\$(?:\$|\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")  # O(1)
+VAR = re.compile(r"\$(?:\$|\{([A-Za-z_][A-Za-z0-9_]*)(:\?[^{}$`\"'\\]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")  # `$$`, `$NAME`, `${NAME}`, `${NAME:?message}` with a plain message (#1469) | O(1)
 EXCLUDE_SUB = re.compile(r"^(?:\$\(\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*\)|`\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*`|\$\(\s*git\s+rev-parse\s+--git-common-dir\s*\)/info/exclude|`\s*git\s+rev-parse\s+--git-common-dir\s*`/info/exclude)$")  # git's own answer for the local exclude file | O(1)
 SHADOW = re.compile(r"\bgit\s*\(\)|\bfunction\s+git\b|\balias\s+git\b|\bPATH\+?=|\bGIT_")  # a command that may redirect or replace git itself | O(1)
 STAYS = (".superlite/*",)  # folders a write may name from an unknown directory: it sits at the root or not at all | O(1)
@@ -114,6 +114,9 @@ SOURCE_HINT = ("The guard cannot read a program given as `<(...)`: `source <(...
                "`. {scratch}/defs.sh` in the next; a script there is judged by its text.")  # O(1)
 EVAL_HINT = ("eval runs text the guard cannot read (a captured `wait:` line, a variable): print the text in one call, then run "
              "the printed command literally in the next.")  # O(1)
+CHANGED = ": this call changed the script"  # ends the unresolved word of a script this call wrote by a route whose text is not recorded (#1469) | O(1)
+CHANGED_HINT = ("This call changed the script, so its text is unknown to the guard: change the script in one Bash call and run it "
+                "in the next Bash call, where it is judged by its text.")  # O(1)
 MANY_HINT = ("A variable has more values than the guard follows (a list built in a loop): write the words literally in the "
              "command; `sl commit_task Tn --also A B C` takes several paths after one --also.")  # O(1)
 WRAP = {  # wrapper: (short options that take a value, long options that take a value) | O(1)
@@ -748,10 +751,10 @@ def _expand(text: str, st: _State, ctx: _Ctx, split: bool = True, quoted: bool =
     def sub(m: re.Match[str]) -> str:  # O(p)
         if m.group(0) == "$$":  # the shell's PID: digits, never a path part | O(1)
             return PID_PLACEHOLDER  # O(1)
-        name = m.group(1) or m.group(2)  # O(1)
+        name = m.group(1) or m.group(3)  # O(1)
         if name in st.vars:  # O(1)
             val = st.vars[name]  # O(1)
-            if val is None:  # O(1)
+            if val is None or (val == "" and m.group(2)):  # `${NAME:?}` of an empty value stops the shell (#1469) | O(1)
                 return m.group(0)  # O(1)
             if cut and ((val != "") if ifs is None else any(ch in val for ch in ifs)):  # bash would split it: the word is unknown | O(p)
                 return m.group(0)  # O(1)
@@ -1367,7 +1370,7 @@ def _run_place(full: str, kern: bool, operand: str, lang: str | None, argv: list
         st2.nested = True  # O(1)
         return _walk_text(scripts[key], st2, ctx, depth + 1)  # O(n)
     if {full.lower(), real.lower()} & {k.lower() for k in st.shared["wrote"]}:  # O(s)
-        return _unknown(ctx, operand)  # O(1)
+        return _unknown(ctx, operand + CHANGED)  # O(p)
     if _copied(full, st):  # O(c)
         return _unknown(ctx, f"{operand}: a copy in this call may have written it; copy it by its literal name to have its text judged")  # O(1)
     return _disk_script(full, operand, lang, argv, c, st, ctx, depth)  # O(n)
@@ -3316,6 +3319,8 @@ def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guar
         return SOURCE_HINT  # O(1)
     if word.startswith("eval ") and word.endswith(": text the guard cannot resolve"):  # O(1)
         return EVAL_HINT  # O(1)
+    if word.endswith(CHANGED):  # O(1)
+        return CHANGED_HINT  # O(1)
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
 
 
