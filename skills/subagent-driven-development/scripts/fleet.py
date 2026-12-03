@@ -1203,6 +1203,30 @@ def worktree_line(sd: str | Path, on: bool) -> str | None:  # O(1) plus a git ca
     return f"worktree: fleet is on in {W}, the folder fleet spawn --plan {W} uses (this status read {S}); sl fleet status --plan {W} shows its workers"  # O(1)
 
 
+def other_fleet_lines(sd: str | Path, sid: str | None = None) -> list[str]:  # O(n * w): one line per other fleet of the session that holds workers not stopped (#1471)
+    try:  # O(1)
+        sid = sid or state.session_id()  # O(1)
+        if sid is None:  # O(1)
+            return []  # O(1)
+        import fleet_io as fio  # noqa: E402 | O(1) lazy
+        own = fs.path(sd).resolve().parent  # O(1)
+        lines: list[str] = []  # O(1)
+        for h in fs.session_fleets(sid):  # O(n * w)
+            h = h.resolve()  # O(1)
+            if h == own:  # O(1)
+                continue  # O(1)
+            live = sorted(((k, v) for k, v in fs.workers(h).items() if v.get("state") != "stopped"), key=lambda kv: (len(kv[0]), kv[0]))  # O(w log w)
+            if not live:  # O(1)
+                continue  # O(1)
+            runs = (fio.run_of(v) for _, v in live)  # O(w)
+            run = next((r.resolve() for r in runs if r is not None and fs.path(r).resolve().parent == h), h)  # O(w)
+            named = ", ".join(f"{k} {v.get('state')}" for k, v in live)  # O(w)
+            lines.append(f"other fleet of this session: {run} has {len(live)} live worker{'s' if len(live) > 1 else ''} ({named}); sl fleet status --plan {run}")  # O(1)
+        return lines  # O(1)
+    except Exception:  # noqa: BLE001 | a status line must not fail the status | O(1)
+        return []  # O(1)
+
+
 def stop(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, keep_workspace: bool = False, every: bool = False) -> list[str]:  # O(w) plus herdr calls
     sd = Path(sd)  # O(1)
     live = {k: v for k, v in fs.workers(sd).items() if v.get("state") != "stopped"}  # O(w)
@@ -1949,6 +1973,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             wl = worktree_line(sd, False) if not a.plan else None  # O(1)
             if wl:  # O(1)
                 print(wl)  # O(1)
+            for ol in other_fleet_lines(sd) if not a.plan else []:  # O(n * w)
+                print(ol)  # O(1)
             _machine_line()  # O(p)
             if hint:  # O(1)
                 print(hint)  # O(1)
@@ -1997,6 +2023,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             print(f"restore: after a Herdr restart, sl fleet restore --plan {sd} resumes the workers in their own sessions")  # O(1)
         for wid in ended:  # O(w)
             print(f"reported: {wid}; collect: sl fleet wait {wid} --plan {sd}")  # O(1)
+        for ol in other_fleet_lines(sd) if not a.plan else []:  # O(n * w)
+            print(ol)  # O(1)
         _machine_line()  # O(p)
         if hint:  # O(1)
             print(hint)  # O(1)
