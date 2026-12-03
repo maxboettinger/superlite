@@ -8,8 +8,6 @@ module reads (a path and ".exe" are stripped from the command word first).
 
 from __future__ import annotations  # O(1)
 
-from __future__ import annotations  # O(1)
-
 import ast
 import fnmatch
 import functools
@@ -2002,7 +2000,7 @@ def _is_cd(words: list[str]) -> bool:  # O(len(words)) | does the command change
     if k < len(words) and _cmd(words[k]) == "eval":  # eval text that holds a cd moves the folder  # O(len(words))
         n, nc, ns = len(_MADE), len(_COPIED), len(_SHELLED)  # O(1)
         moved = _shell1(" ".join(words[k + 1:]), False, True)[1]  # O(len(words))
-        del _MADE[n:], _COPIED[nc:], _SHELLED[ns:]  # _argv already recorded the eval text's links and moves  # O(links)
+        del (_MADE[n:], _COPIED[nc:], _SHELLED[ns:])  # _argv already recorded the eval text's links and moves  # O(links)
         return moved  # O(1)
     return k < len(words) and _cmd(words[k]) in ("cd", "pushd", "popd", "chdir")  # O(1)
 
