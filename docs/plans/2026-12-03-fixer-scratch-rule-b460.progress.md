@@ -1,0 +1,8 @@
+- unblocked: dispatched T1 at 03:46:13; waiting on fixes: none
+- start 3895918472fba4a631c1cc804ea4161fa0b5abe1
+- tests fast passed=1 failed=2 skipped=0 seconds=0.5
+- tests fast passed=12 failed=0 skipped=0 seconds=0.5
+- commit T1 911486e9f2 fixer scratch rule
+- tests fast passed=1625 failed=0 skipped=1 seconds=165.4
+- tests full passed=18171 failed=0 skipped=12 seconds=544.0
+- final review round 1: APPROVED
