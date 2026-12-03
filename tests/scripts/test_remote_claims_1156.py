@@ -39,7 +39,7 @@ def test_remote_send_task_passes_ledger(world, monkeypatch):
 def test_implementer_rules_name_also_edit():
     for name in ("implementer.md", "implementer-haiku.md"):
         lines = (ROOT / "agents" / name).read_text().splitlines()
-        i = next(n for n, l in enumerate(lines) if l.startswith("- Format only the files you changed:"))
+        i = next(n for n, l in enumerate(lines) if l.startswith("- Formatting: only when the project names a format command"))
         assert lines[i + 1] == RULE
 
 
