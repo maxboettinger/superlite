@@ -3219,8 +3219,8 @@ def expand_fast_paths(paths: Iterable[str]) -> list[str]:  # O(p) source paths -
 
 def stable_plan() -> str | None:  # O(S) the plan path `plan_tools lint --stable` recorded, else None
     try:  # O(1)
-        plan = json.loads((state.default_dir() / "stable.json").read_text(encoding="utf-8")).get("plan") or None  # O(S)
-        return str(plan) if plan else None  # O(1)
+        data: dict[str, str] = json.loads((state.default_dir() / "stable.json").read_text(encoding="utf-8"))  # O(S)
+        return data.get("plan") or None  # the raw value: a non-string plan fails in task_plan | O(1)
     except (OSError, ValueError, AttributeError):  # O(1)
         return None  # O(1)
 
