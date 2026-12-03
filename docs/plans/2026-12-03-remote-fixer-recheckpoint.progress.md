@@ -1,0 +1,19 @@
+- start 775beff26c25000db80066795857dac4ed4e5e5b
+- Ruling: .superlite/test-cmd.json gains "pythonpath": ["skills/subagent-driven-development/scripts"] for commit_task's import check (run-local, not committed; as earlier batches did) - lint PYTHONPATH warning - none
+- Ruling: accept predicted 26.4 min (MISSED TARGET) - one task, no edge; the forecast is contention and history - none
+- Ruling: fleet placement local for this run's build - a remote fixer of this batch would hit #1494 itself - remote room unused
+- unblocked: dispatched T1 at 09:38:18; waiting on fixes: none
+- tests fast passed=4 failed=5 skipped=0 seconds=6.1
+- tests fast passed=9 failed=0 skipped=0 seconds=7.8
+- tests fast passed=78 failed=0 skipped=0 seconds=28.4
+- Ruling: T1's not_run concern (the plan's run_tests --files step is no flag; W2 ran the listed files through --fast, 78 passed) is a plan wording slip, not a correctness concern - none
+- commit T1 67977bb74a remote fixer recheckpoint
+- tests fast passed=18 failed=0 skipped=0 seconds=9.6
+- tests full passed=18651 failed=2 skipped=12 seconds=532.4
+- tests full passed=18651 failed=2 skipped=12 seconds=702.6
+- tests fast passed=5 failed=2 skipped=0 seconds=3.0
+- tests fast passed=16 failed=0 skipped=0 seconds=13.6
+- commit T1 a167a6243e remote fixer recheckpoint
+- tests full passed=18653 failed=0 skipped=12 seconds=480.5
+- Ruling: contract mismatches at skills/subagent-driven-development/scripts/fleet_remote_collect.py:243 (dict/list in the plan's Produces vs dict[str, Any]/list[str] annotated) are no defect: the annotations are the plan's types with their parameters, which the ty check needs - none
+- final review round 1: APPROVED
