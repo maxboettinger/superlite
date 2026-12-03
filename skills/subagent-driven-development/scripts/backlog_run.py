@@ -447,7 +447,7 @@ def plan_errors(wt: str | Path, plan: str) -> list[str]:  # why the plan does no
     return errs  # O(t)
 
 
-def _summaries(sd: str | Path, data: dict[str, Any], batch: dict[str, Any], backlog_brief: ModuleType) -> tuple[list[dict[str, Any]], int]:  # (picked paths, count left out) | O(b)
+def _summaries(sd: str | Path, data: dict[str, Any], batch: dict[str, Any], backlog_brief: ModuleType) -> tuple[list[str], int]:  # (picked paths, count left out) | O(b)
     shipped = []  # O(1)
     for x in data["batches"]:  # O(b)
         f = Path(sd) / "backlog" / f"{x['id']}.md"  # O(1)
@@ -459,7 +459,8 @@ def _summaries(sd: str | Path, data: dict[str, Any], batch: dict[str, Any], back
             txt = ""  # O(1)
         shipped.append({"id": x["id"], "path": str(f), "files": list(x.get("files") or []), "text": txt})  # O(1)
     picked, rest = backlog_brief.pick_summaries(batch, shipped)  # O(b)
-    return list(picked), rest  # O(b)
+    left: int = rest  # O(1)
+    return list(picked), left  # O(b)
 
 
 def _owned(sd: str | Path, starting: Container[str]) -> list[dict[str, Any]]:  # the open batches' files as stored now; the ids this start round still starts count as running | O(size)
@@ -468,7 +469,7 @@ def _owned(sd: str | Path, starting: Container[str]) -> list[dict[str, Any]]:  #
     return [{**o, "state": "running"} if o["id"] in starting else o for o in rows]  # O(b * ids)
 
 
-def _write_brief(sd: Path, data: dict[str, Any], batch: dict[str, Any], wt: Path, branch: str, brc: dict[str, Any], phase: str, summaries: tuple[list[dict[str, Any]], int], starting: tuple[str, ...] = ()) -> Path:  # O(size) + spawns
+def _write_brief(sd: Path, data: dict[str, Any], batch: dict[str, Any], wt: Path, branch: str, brc: dict[str, Any], phase: str, summaries: tuple[list[str], int], starting: tuple[str, ...] = ()) -> Path:  # O(size) + spawns
     import backlog_brief
     picked, rest = summaries  # O(1)
     ctx = {"sl": str(HERE / "sl"), "backlog_md": str(HERE.parent / "backlog.md"), "repo": data.get("repo", ""),
