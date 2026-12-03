@@ -8,15 +8,20 @@ The lead's fleet.json record carries `launch` ({argv, env, cwd}: the exact start
 A lead whose spawner pins GH_CONFIG_DIR (a sealed golden run) starts with `--settings <lead state>/gh-seal-settings.json`, whose env clears each GitHub token variable the spawner lacks and pins GH_CONFIG_DIR, since a pane's shell profile or a Claude settings env would beat the herdr --env value (#1041).
 A sealed lead also starts with `--plugin-dir <the checkout whose scripts spawn it>` (when it holds .claude-plugin/plugin.json), so a golden run, also on `--machine M`, runs the commit under test rather than the plugin installed on the machine (#1051).
 """
+from __future__ import annotations  # O(1)
 import json  # O(1)
 import os  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet  # noqa: E402 | O(1)
 import run_config  # noqa: E402 | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Iterable, Mapping, Sequence  # O(1)
 
 
 NoShell = fleet.NoShell  # moved to fleet.py: workers retry in a fresh pane too | O(1)
@@ -33,11 +38,11 @@ write_gh_seal = fleet.write_gh_seal  # O(1)
 plugin_dir = fleet.plugin_dir  # O(1)
 
 
-def _pos(v):  # O(1)
+def _pos(v: object) -> int | None:  # O(1)
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None  # O(1)
 
 
-def main_window(env, model):  # O(k) main's auto-compact window: env variable, user settings, model settings, else the default
+def main_window(env: Mapping[str, str], model: str) -> int:  # O(k) main's auto-compact window: env variable, user settings, model settings, else the default
     try:  # O(1)
         n = _pos(int(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")))  # O(1)
     except ValueError:  # O(1)
@@ -59,11 +64,12 @@ def main_window(env, model):  # O(k) main's auto-compact window: env variable, u
     if isinstance(ms, dict):  # O(1)
         for key in sorted(ms):  # O(k log k)
             if model in key and isinstance(ms[key], dict) and _pos(ms[key].get("autoCompactWindow")):  # O(1)
-                return ms[key]["autoCompactWindow"]  # O(1)
+                window: int = ms[key]["autoCompactWindow"]  # O(1)
+                return window  # O(1)
     return DEFAULT_WINDOW  # O(1)
 
 
-def lead_argv(sl_path, model, window=None, effort=None, deny=None, mcp_config=None, ship=True, settings=None, plugin_dir=None):  # O(d)
+def lead_argv(sl_path: str | Path, model: str, window: int | None = None, effort: str | None = None, deny: Iterable[str] | None = None, mcp_config: str | Path | None = None, ship: bool = True, settings: str | Path | None = None, plugin_dir: str | Path | None = None) -> list[str]:  # O(d)
     argv = ["--model", model] + (["--effort", effort] if effort else [])  # O(1)
     argv += ["--permission-mode", "auto"]  # O(1)
     if settings:  # a sealed lead's gh seal file (#1041) | O(1)
@@ -80,7 +86,7 @@ def lead_argv(sl_path, model, window=None, effort=None, deny=None, mcp_config=No
     return argv  # O(1)
 
 
-def lead_env(main_sd, lead_sd, wid, config_dir, base_env, accounts, ttl=None):  # O(a)
+def lead_env(main_sd: str | Path, lead_sd: str | Path, wid: str, config_dir: str, base_env: Mapping[str, str], accounts: Sequence[str], ttl: str | None = None) -> dict[str, str]:  # O(a)
     env = {"SUPERLITE_FLEET_WORKER": wid, "SUPERLITE_FLEET_AGENT": "lead", "SUPERLITE_FLEET_ROLE": "lead",  # O(1)
            "SUPERLITE_STATE_DIR": str(Path(lead_sd).resolve()), "SUPERLITE_FLEET_PARENT_DIR": str(Path(main_sd).resolve()),
            "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "0"}
@@ -98,7 +104,7 @@ def lead_env(main_sd, lead_sd, wid, config_dir, base_env, accounts, ttl=None):  
     return env  # O(1)
 
 
-def _lead_mcp(rc, wid, worktree, lsd, cdir, base):  # O(n + f) the --mcp-config path for the servers the lead keeps, or None; never raises
+def _lead_mcp(rc: dict[str, Any], wid: str, worktree: str | Path, lsd: str | Path, cdir: str, base: Mapping[str, str]) -> str | Path | None:  # O(n + f) the --mcp-config path for the servers the lead keeps, or None; never raises
     want = rc["lead"].get("mcp")  # O(1)
     if not want:  # O(1)
         return None  # O(1)
@@ -122,15 +128,16 @@ def _lead_mcp(rc, wid, worktree, lsd, cdir, base):  # O(n + f) the --mcp-config 
         return None  # O(1)
 
 
-def _session(name):  # O(1) the agent's Claude session id, or None; never raises (older herdr clients lack agent_session)
+def _session(name: str) -> str | None:  # O(1) the agent's Claude session id, or None; never raises (older herdr clients lack agent_session)
     try:  # O(1)
         fn = getattr(fleet.hc, "agent_session", None)  # O(1)
-        return fn(name) if fn else None  # O(1)
+        sid: str | None = fn(name) if fn else None  # O(1)
+        return sid  # O(1)
     except Exception:  # noqa: BLE001 | O(1)
         return None  # O(1)
 
 
-def _record_session(main_sd, wid, session):  # O(w)
+def _record_session(main_sd: str | Path, wid: str, session: str) -> None:  # O(w)
     with fleet.fs.locked(main_sd):  # O(1)
         data = fleet.fs.load(main_sd)  # O(w)
         if wid in data["workers"]:  # O(1)
@@ -138,7 +145,7 @@ def _record_session(main_sd, wid, session):  # O(w)
             fleet.fs.save(main_sd, data)  # O(w)
 
 
-def release_run(lsd):  # O(d) hand the lead's run folder over (#1367): the released owner's session id, or None
+def release_run(lsd: str | Path) -> str | None:  # O(d) hand the lead's run folder over (#1367): the released owner's session id, or None
     """None without an owner, or while another session that owns lsd still runs; never raises for those."""
     import orchestrator  # O(1) lazy
     import state  # O(1) lazy
@@ -149,7 +156,7 @@ def release_run(lsd):  # O(d) hand the lead's run folder over (#1367): the relea
     return owner  # O(1)
 
 
-def spawn_lead(main_sd, worktree, model=None, env=None, rc=None, plan=None, ship=True):  # O(a * e + w) plus herdr calls
+def spawn_lead(main_sd: str | Path, worktree: str | Path, model: str | None = None, env: Mapping[str, str] | None = None, rc: dict[str, Any] | None = None, plan: str | Path | None = None, ship: bool = True) -> dict[str, Any]:  # O(a * e + w) plus herdr calls
     base = dict(os.environ) if env is None else env  # O(env)
     rc = rc or run_config.resolve()  # O(f)
     model = model or rc["lead"]["model"]  # O(1)
@@ -159,7 +166,7 @@ def spawn_lead(main_sd, worktree, model=None, env=None, rc=None, plan=None, ship
         return _spawn_lead(main_sd, worktree, model, base, first, rc, plan, ship)  # O(a * e + w)
 
 
-def _spawn_lead(main_sd, worktree, model, base, after, rc, plan=None, ship=True):  # O(a * e + w) plus herdr calls
+def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Mapping[str, str], after: fleet._Slow | fleet.NoShell | None, rc: dict[str, Any], plan: str | Path | None = None, ship: bool = True) -> dict[str, Any]:  # O(a * e + w) plus herdr calls
     fs, hc = fleet.fs, fleet.hc  # O(1)
     main_sd, worktree = Path(main_sd), Path(worktree)  # O(1)
     fresh = isinstance(after, NoShell)  # O(1)
@@ -200,7 +207,7 @@ def _spawn_lead(main_sd, worktree, model, base, after, rc, plan=None, ship=True)
     except hc.HerdrError as e:  # O(1)
         fleet._blocked(main_sd, wid, account, f"startup: {e.message or e.code}{tail}")  # O(1)
 
-    def fail(why, screen=None, slow=False, shell=False, signed_out=False):  # O(s + w)
+    def fail(why: str, screen: str | None = None, slow: bool = False, shell: bool = False, signed_out: bool = False) -> None:  # O(s + w)
         fs.set_state(main_sd, wid, "blocked")  # O(w)
         fleet._INFLIGHT.clear()  # only now: a vanished record leaves the pane to the Gone handler (#1341) | O(1)
         if signed_out:  # O(1)
@@ -266,7 +273,7 @@ def _spawn_lead(main_sd, worktree, model, base, after, rc, plan=None, ship=True)
     return {"id": wid, "name": name, "account": account, "pane_id": pane, "agent": "lead", "model": model, "role": "lead", "lead_sd": lsd_s, "config": rc.get("id")}  # O(1)
 
 
-def plan_brief(plan, worktree, sl):  # O(1) the first message of a lead started for a plan (#906)
+def plan_brief(plan: str | Path, worktree: str | Path, sl: str | Path) -> str:  # O(1) the first message of a lead started for a plan (#906)
     import backlog_brief as bb  # noqa: PLC0415 | O(1)
     return "\n".join([  # O(1)
         f"# Lead brief: plan {plan}",
@@ -288,7 +295,7 @@ def plan_brief(plan, worktree, sl):  # O(1) the first message of a lead started 
     ]) + "\n"
 
 
-def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead's run, None when there is none (#1418)
+def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # O(files): the line to print for a stopped plan lead's run, None when there is none (#1418)
     """A plan lead's run (record `w` with `plan` and `lead_sd`) that holds a build report written since the run started is
     archived with `orchestrator.end`; an open run, or one whose session still runs after OWNER_WAIT_S, is kept and the line
     names the end command; no run: None."""
@@ -322,7 +329,7 @@ def archive_lead_run(w):  # O(files): the line to print for a stopped plan lead'
     return None  # O(1)
 
 
-def archive_batch_lead_run(wt, bid, root=None):  # O(files): the line to print, None when there is nothing of bid's run to archive (#1452)
+def archive_batch_lead_run(wt: str | Path, bid: str, root: str | Path | None = None) -> str | None:  # O(files): the line to print, None when there is nothing of bid's run to archive (#1452)
     """End the batch lead's run in `<wt>/.superlite` before the worktree goes; never the main checkout's, never raises."""
     try:  # O(1)
         lsd = Path(wt) / ".superlite"  # O(1)
@@ -337,12 +344,12 @@ def archive_batch_lead_run(wt, bid, root=None):  # O(files): the line to print, 
         return f"{bid} lead run not archived: {e}"  # O(1)
 
 
-def _err(msg):  # O(1)
+def _err(msg: object) -> tuple[int, None]:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     return 2, None  # O(1)
 
 
-def start_plan_lead(sd, plan, brief=None, label="", over=False, machine_wait=100.0):  # O(w) plus spawn: (exit code, worker id or None)
+def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, label: str = "", over: bool = False, machine_wait: float = 100.0) -> tuple[int, str | None]:  # O(w) plus spawn: (exit code, worker id or None)
     """`fleet spawn --role lead --plan P`: a lead for plan P in P's own worktree, with its own fleet (#906)."""
     import fleet_io  # noqa: PLC0415 | O(1)
     import machine_load  # noqa: PLC0415 | O(1)
@@ -364,6 +371,7 @@ def start_plan_lead(sd, plan, brief=None, label="", over=False, machine_wait=100
         if w.get("role") == "lead" and w.get("state") not in ("stopped", "blocked") and w.get("lead_sd") and Path(w["lead_sd"]).resolve() == lsd.resolve():  # O(1)
             return _err(f"{wid} already leads {wt}; stop it first: sl fleet stop {wid}")  # O(1)
     planf = None  # O(1)
+    bf = Path()  # set below whenever brief is | O(1)
     if brief:  # O(1)
         bf = Path(brief).resolve()  # O(1)
         if not bf.is_file():  # O(1)
@@ -406,12 +414,12 @@ def start_plan_lead(sd, plan, brief=None, label="", over=False, machine_wait=100
         fleet.stop(sd, [rec["id"]])  # O(w)
         print(f"BLOCKED: {rec['id']} {label} not sent ({getattr(e, 'message', '') or e}); lead stopped")  # O(1)
         return 3, None  # O(1)
-    wid = rec["id"]  # O(1)
+    wid: str = rec["id"]  # O(1)
     print(f"{wid} lead {wt}: progress: sl fleet status; run state: sl status --plan {wt}/.superlite; wait: sl fleet wait {wid} --timeout 0 as a background command (no time limit; returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send {wid} --text T")  # O(1)
     return 0, wid  # O(1)
 
 
-def backlog_hint(sd, cwd):  # O(b)
+def backlog_hint(sd: str | Path, cwd: str | Path) -> str | None:  # O(b)
     """One `backlog:` line naming the leads a backlog in the main checkout runs, or None."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return None  # O(1)

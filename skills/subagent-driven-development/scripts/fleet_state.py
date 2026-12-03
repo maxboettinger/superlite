@@ -9,6 +9,7 @@ follows the `moved_to` an old run left; the pointer stays on the first fleet of 
 
 # Complexity notation:
 # w = workers in the fleet, p = panes of a tab, a = agents herdr lists
+from __future__ import annotations  # O(1)
 import contextlib  # O(1)
 import fcntl  # O(1)
 import hashlib  # O(1)
@@ -18,18 +19,22 @@ import re  # O(1)
 import shutil  # O(1)
 import tempfile  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 import history  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Container, Generator, Iterable, Mapping, Sequence  # O(1)
 
 MAX_PANES = 4  # O(1) a tab holds at most this many worker panes
 MIN_ROWS = 20  # O(1) a pane never splits down below this many rows
 
 
-def default():  # O(1)
+def default() -> dict[str, Any]:  # O(1)
     return {"on": False, "workers": {}, "next": 1, "accounts": [], "workspace_id": None, "root_pane": None, "label": ""}  # O(1)
 
 
-def path(sd):  # O(1)
+def path(sd: str | Path) -> Path:  # O(1)
     """The fleet file of the run `sd`: the file its `fleet.json` link names, else `sd/fleet.json`."""
     p = Path(sd) / "fleet.json"  # O(1)
     if p.is_symlink():  # O(1)
@@ -39,7 +44,7 @@ def path(sd):  # O(1)
     return p  # O(1)
 
 
-def link(sd, home):  # O(1)
+def link(sd: str | Path, home: str | Path) -> None:  # O(1)
     """Make `sd/fleet.json` an absolute symlink to `home/fleet.json` (a temp link, then an atomic replace)."""
     d = Path(sd)  # O(1)
     tmp = d / f"fleet.json.{os.getpid()}.lnk"  # O(1)
@@ -53,17 +58,17 @@ def link(sd, home):  # O(1)
         raise  # O(1)
 
 
-def _fleets():  # O(1)
+def _fleets() -> Path:  # O(1)
     import state  # O(1)
     return state.home() / "fleets"  # O(1)
 
 
-def _is_home(d):  # O(1)
+def _is_home(d: Path) -> bool:  # O(1)
     """Whether the resolved folder `d` is a session folder under `~/.superlite/fleets`."""
     return d.parent == _fleets().resolve()  # O(1)
 
 
-def new_home(sid):  # O(n) n = folders of the session
+def new_home(sid: str) -> Path:  # O(n) n = folders of the session
     """The session folder for a new fleet: `<sid>`, else `<sid>-2`, ... while the earlier one holds a fleet that is on."""
     n = 1  # O(1)
     while True:  # O(n) iterations
@@ -73,7 +78,7 @@ def new_home(sid):  # O(n) n = folders of the session
         n += 1  # O(1)
 
 
-def prune(keep=()):  # O(f) f = files under the fleet folders
+def prune(keep: Iterable[str | Path] = ()) -> None:  # O(f) f = files under the fleet folders
     """Drop the session folders whose newest file is older than `state.PRUNE_S`, never one of `keep`."""
     import state  # O(1)
     import time  # O(1)
@@ -94,7 +99,7 @@ def prune(keep=()):  # O(f) f = files under the fleet folders
             continue  # O(1)
 
 
-def load(sd):  # O(w)
+def load(sd: str | Path) -> dict[str, Any]:  # O(w)
     p = path(sd)  # O(1)
     if not p.exists():  # O(1)
         return default()  # O(1)
@@ -106,7 +111,7 @@ def load(sd):  # O(w)
 
 
 @contextlib.contextmanager  # O(1)
-def locked(sd):  # O(1) plus wait for the lock
+def locked(sd: str | Path) -> Generator[None]:  # O(1) plus wait for the lock
     """Lock the fleet file `path(sd)`; when the file became a link while waiting, lock the file it names (at most 5 tries)."""
     for i in range(5):  # O(1) iterations (5)
         p = path(sd)  # O(1)
@@ -119,7 +124,7 @@ def locked(sd):  # O(1) plus wait for the lock
 
 
 @contextlib.contextmanager  # O(1)
-def claim(sid):  # O(1) plus wait for the lock
+def claim(sid: str) -> Generator[bool]:  # O(1) plus wait for the lock
     """Hold the session's claim lock: one run at a time picks the session's folder and turns fleet on. Order: claim, then locked(sd).
 
     Yields False when the lock cannot be taken (a read-only home): the caller then moves no fleet into a session folder."""
@@ -144,16 +149,16 @@ def claim(sid):  # O(1) plus wait for the lock
 class Gone(KeyError):  # O(1)
     """A worker record that vanished from the fleet file."""
 
-    def __init__(self, wid, file):  # O(1)
+    def __init__(self, wid: str, file: str | Path) -> None:  # O(1)
         super().__init__(wid)  # O(1)
         self.wid = wid  # O(1)
         self.file = Path(file)  # O(1)
 
-    def __str__(self):  # O(1)
+    def __str__(self) -> str:  # O(1)
         return f"{self.wid} has no record in {self.file} any more"  # O(1)
 
 
-def save(sd, data):  # O(w), atomic
+def save(sd: str | Path, data: dict[str, Any]) -> None:  # O(w), atomic
     p = path(sd)  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")  # O(1) unique temp file
@@ -167,14 +172,14 @@ def save(sd, data):  # O(w), atomic
         raise  # O(1)
 
 
-def is_on(sd):  # O(w)
+def is_on(sd: str | Path) -> bool:  # O(w)
     return bool(load(sd).get("on"))  # O(w)
 
 
-def owner():  # O(1)
+def owner() -> dict[str, Any]:  # O(1)
     """Who turns fleet on: this session's id and the Claude process id; a part that is unknown is left out."""
     import state  # O(1)
-    out = {}  # O(1)
+    out: dict[str, Any] = {}  # O(1)
     sid = state.session_id()  # O(1)
     if sid is not None:  # O(1)
         out["owner_session"] = sid  # O(1)
@@ -184,12 +189,12 @@ def owner():  # O(1)
     return out  # O(1)
 
 
-def pointer_path(sid):  # O(1)
+def pointer_path(sid: str) -> Path:  # O(1)
     import state  # O(1)
     return state.home() / "sessions" / f"{sid}.fleet"  # O(1)
 
 
-def remember(sd, sid=None):  # O(1)
+def remember(sd: str | Path, sid: str | None = None) -> Path | None:  # O(1)
     """Record that the session's fleet lives in the folder holding `sd`'s fleet file; None without a session id or when the write fails."""
     if sid is None:  # O(1)
         import state  # O(1)
@@ -205,11 +210,12 @@ def remember(sd, sid=None):  # O(1)
     return p  # O(1)
 
 
-def _owned(d, sid):  # O(w)
-    return bool(d) and path(d).exists() and is_on(d) and load(d).get("owner_session") == sid  # O(w)
+def _owned(d: str | Path, sid: str) -> bool:  # O(w)
+    owned: bool = bool(d) and path(d).exists() and is_on(d) and load(d).get("owner_session") == sid  # O(w)
+    return owned  # O(1)
 
 
-def session_fleet(sid=None):  # O(w)
+def session_fleet(sid: str | None = None) -> Path | None:  # O(w)
     """The folder holding the session's fleet: the remembered one, when its fleet is on and the session owns it."""
     if sid is None:  # O(1)
         import state  # O(1)
@@ -223,14 +229,14 @@ def session_fleet(sid=None):  # O(w)
         return None  # O(1)
 
 
-def _point(sd, sid):  # O(w)
+def _point(sd: str | Path, sid: str) -> None:  # O(w)
     """Point the session at the fleet of `sd` unless the pointer names another fleet of the session that is on (#1464)."""
     first = session_fleet(sid)  # O(w)
     if first is None or path(first).parent.resolve() == path(sd).parent.resolve():  # O(1)
         remember(sd, sid)  # O(1)
 
 
-def _hand_over(sid):  # O(n * w)
+def _hand_over(sid: str) -> None:  # O(n * w)
     """After an off: when the session's pointer names no fleet that is on, name its next one (lowest folder number); never raises."""
     try:  # O(1)
         with claim(sid):  # O(1)
@@ -246,7 +252,7 @@ def _hand_over(sid):  # O(n * w)
         return  # O(1)
 
 
-def home(sd):  # O(w)
+def home(sd: str | Path) -> Path:  # O(w)
     """`sd`, or the folder its fleet moved to (at most 5 hops)."""
     d = Path(sd)  # O(1)
     for _ in range(5):  # O(1) iterations (5)
@@ -258,17 +264,17 @@ def home(sd):  # O(w)
     return d  # O(1)
 
 
-def _blocked(src, sd):  # O(w)
+def _blocked(src: str | Path, sd: str | Path) -> bool:  # O(w)
     return any(w.get("role") == "lead" and w.get("state") != "stopped" for w in load(src)["workers"].values())  # O(w)
 
 
-def _adopt(sd, sid, check=None, claimed=False):  # O(w)
+def _adopt(sd: str | Path, sid: str, check: Callable[[], object] | None = None, claimed: bool = False) -> Path | None:  # O(w)
     """Move the plain fleet file of the run `sd` into a new session folder and link the run to it; the folder, or None on a failure (the run keeps its file)."""
     with contextlib.nullcontext(True) if claimed else claim(sid) as held:  # O(1)
         return _adopt_held(sd, sid, check) if held else None  # O(w)
 
 
-def _adopt_held(sd, sid, check):  # O(w)
+def _adopt_held(sd: str | Path, sid: str, check: Callable[[], object] | None) -> Path | None:  # O(w)
     h = new_home(sid).resolve()  # O(n)
     with locked(sd):  # O(1)
         if check is not None and not check():  # O(w)
@@ -286,7 +292,7 @@ def _adopt_held(sd, sid, check):  # O(w)
     return h  # O(1)
 
 
-def follow(sd, sid=None, fallback=None, named=False):  # O(w)
+def follow(sd: str | Path, sid: str | None = None, fallback: str | Path | None = None, named: bool = False) -> dict[str, Any] | None:  # O(w)
     """Link the run `sd` to the session's fleet; {"from", "to", "home", "workers", "line"} when something changed, else None.
 
     A fleet still kept as a plain file in a run folder moves into the session folder first. A folder without run state is a target only when named (`fleet on`)."""
@@ -330,19 +336,20 @@ def follow(sd, sid=None, fallback=None, named=False):  # O(w)
     return _result(origin, target, held, lines)  # O(w)
 
 
-def _count(h):  # O(w)
+def _count(h: str | Path) -> int:  # O(w)
     return sum(1 for w in load(h)["workers"].values() if w.get("state") != "stopped")  # O(w)
 
 
-def _result(origin, target, held, lines):  # O(w)
+def _result(origin: str, target: Path, held: Path, lines: list[str]) -> dict[str, Any]:  # O(w)
     return {"from": origin, "to": str(target), "home": str(held), "workers": _count(held), "line": "\n".join(lines)}  # O(w)
 
 
-def set_on(sd, label, accounts):  # O(w)
+def set_on(sd: str | Path, label: str, accounts: Iterable[str]) -> dict[str, Any]:  # O(w)
     import state  # O(1)
     sid = state.session_id()  # O(1)
     with claim(sid) if sid is not None else contextlib.nullcontext() as held:  # O(1)
         if held and not((Path(sd) / "fleet.json").is_symlink() and path(sd).exists()):  # O(1)
+            assert sid is not None  # held is truthy only after claim(sid)  # O(1)
             _adopt(sd, sid, claimed=True)  # O(w) a run without a live linked fleet gets one in its session folder
         with locked(sd):  # O(1)
             data = load(sd)  # O(w)
@@ -358,7 +365,7 @@ def set_on(sd, label, accounts):  # O(w)
     return data  # O(1)
 
 
-def set_off(sd):  # O(n * w) n = session folders
+def set_off(sd: str | Path) -> None:  # O(n * w) n = session folders
     with locked(sd):  # O(1)
         who = load(sd).get("owner_session")  # O(w)
         path(sd).unlink(missing_ok=True)  # O(1)
@@ -368,7 +375,7 @@ def set_off(sd):  # O(n * w) n = session folders
         _hand_over(who)  # O(n * w)
 
 
-def next_id(sd):  # O(w)
+def next_id(sd: str | Path) -> str:  # O(w)
     with locked(sd):  # O(1)
         data = load(sd)  # O(w)
         n = int(data.get("next") or 1)  # O(1)
@@ -377,7 +384,7 @@ def next_id(sd):  # O(w)
         return "W%d" % n  # O(1)
 
 
-def run_names(root):  # O(depth + len of the .git file)
+def run_names(root: str | Path) -> tuple[str, str]:  # O(depth + len of the .git file)
     """(repo, worktree) of the checkout holding `root`: read from the first `.git` above it; no `.git` -> (folder, "main")."""
     root = Path(root).resolve()  # O(depth)
     top = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)  # O(depth)
@@ -394,19 +401,19 @@ def run_names(root):  # O(depth + len of the .git file)
     if gd.parent.name != "worktrees":  # O(1)
         return (top.name, "main")  # O(1)
     common = gd.parent.parent  # O(1)
-    repo = common.parent.name if common.name == ".git" else common.name  # O(1)
+    repo: str = common.parent.name if common.name == ".git" else common.name  # O(1)
     repo = repo[:-4] if repo.endswith(".git") and len(repo) > 4 else repo  # O(1)
-    wt = top.name  # O(1)
+    wt: str = top.name  # O(1)
     return (repo, wt[len(repo) + 1:] if wt.startswith(repo + "-") and len(wt) > len(repo) + 1 else wt)  # O(1)
 
 
-def full_name(sd, ident="", root=None):  # O(depth)
+def full_name(sd: str | Path, ident: str = "", root: str | Path | None = None) -> str:  # O(depth)
     """`sl:{repo}-{worktree}-{ident}` of the run at `root` (default: the folder holding `sd`)."""
     repo, wt = run_names(root or Path(sd).resolve().parent)  # O(depth)
     return "sl:%s-%s%s" % (repo, wt, "-" + ident if ident else "")  # O(1)
 
 
-def slug(text, keep=""):  # O(len)
+def slug(text: str, keep: str = "") -> str:  # O(len)
     """Herdr name of a full name: lowercase, odd characters to one dash, within `[a-z][a-z0-9_-]{0,31}`; `keep` (the id) is cut last."""
     s = re.sub(r"-+", "-", re.sub(r"[^a-z0-9_-]+", "-", text.lower())).strip("-_")  # O(len)
     if not s or not s[0].isalpha() or not s.isascii():  # O(1)
@@ -421,7 +428,7 @@ def slug(text, keep=""):  # O(len)
     return s[:32].rstrip("-_")  # O(1)
 
 
-def agent_name(sd, wid, root=None, ident=None, taken=frozenset()):  # O(depth)
+def agent_name(sd: str | Path, wid: str, root: str | Path | None = None, ident: str | None = None, taken: Container[str] = frozenset()) -> str:  # O(depth)
     """Herdr agent name: slug of the full name; when that name is taken, the run hash (sha1 of the root path, 4 hex) joins the id."""
     i = ident or wid  # O(1)
     n = slug(full_name(sd, i, root), i)  # O(depth)
@@ -431,17 +438,18 @@ def agent_name(sd, wid, root=None, ident=None, taken=frozenset()):  # O(depth)
     return slug(full_name(sd, "%s-%s" % (h, i), root), "%s-%s" % (h, i))  # O(depth)
 
 
-def name_of(sd, wid, w):  # O(1)
+def name_of(sd: str | Path, wid: str, w: Mapping[str, Any]) -> str:  # O(1)
     """Herdr agent name of the worker record `w`; a record written by 1.5.0 has none stored."""
-    return w.get("name") or agent_name(sd, wid)  # O(1)
+    name: str = w.get("name") or agent_name(sd, wid)  # O(1)
+    return name  # O(1)
 
 
-def worker_name(sd, wid):  # O(w)
+def worker_name(sd: str | Path, wid: str) -> str:  # O(w)
     """Herdr agent name of a worker; KeyError for an unknown worker."""
     return name_of(sd, wid, load(sd)["workers"][wid])  # O(w)
 
 
-def add_worker(sd, wid, pane_id, account, agent, tier):  # O(w)
+def add_worker(sd: str | Path, wid: str, pane_id: str | None, account: str | None, agent: str, tier: str | None) -> dict[str, Any]:  # O(w)
     with locked(sd):  # O(1)
         data = load(sd)  # O(w)
         w = {"name": agent_name(sd, wid), "pane_id": pane_id, "account": account, "agent": agent, "tier": tier, "state": "starting", "task": None, "state_dir": str(Path(sd).resolve())}  # O(1)
@@ -450,7 +458,7 @@ def add_worker(sd, wid, pane_id, account, agent, tier):  # O(w)
         return w  # O(1)
 
 
-def set_state(sd, wid, state, task=None):  # O(w)
+def set_state(sd: str | Path, wid: str, state: str, task: str | None = None) -> dict[str, Any]:  # O(w)
     with locked(sd):  # O(1)
         data = load(sd)  # O(w)
         if wid not in data["workers"]:  # O(1)
@@ -462,7 +470,7 @@ def set_state(sd, wid, state, task=None):  # O(w)
         return w  # O(1)
 
 
-def set_workspace(sd, workspace_id, root_pane):  # O(w)
+def set_workspace(sd: str | Path, workspace_id: str | None, root_pane: str | None) -> dict[str, Any]:  # O(w)
     with locked(sd):  # O(1)
         data = load(sd)  # O(w)
         data.update({"workspace_id": workspace_id, "root_pane": root_pane})  # O(1)
@@ -470,30 +478,32 @@ def set_workspace(sd, workspace_id, root_pane):  # O(w)
         return data  # O(1)
 
 
-def workers(sd, state=None):  # O(w)
+def workers(sd: str | Path, state: str | None = None) -> dict[str, dict[str, Any]]:  # O(w)
     ws = load(sd)["workers"]  # O(w)
     return {k: v for k, v in ws.items() if state is None or v.get("state") == state}  # O(w)
 
 
-def place(panes, max_panes=MAX_PANES, min_rows=MIN_ROWS):  # O(p)
+def place(panes: Sequence[Mapping[str, Any]], max_panes: int = MAX_PANES, min_rows: int = MIN_ROWS) -> tuple[str, str | None]:  # O(p)
     """Where the next worker pane goes: (direction, pane to split), or ("tab", None) for a new tab.
 
     One pane splits right; otherwise the tallest pane (the first on a tie) splits down while both halves keep `min_rows`."""
     if not panes or len(panes) >= max_panes:  # O(1)
         return "tab", None  # O(1)
     if len(panes) == 1:  # O(1)
-        return "right", panes[0]["pane_id"]  # O(1)
+        only: str = panes[0]["pane_id"]  # O(1)
+        return "right", only  # O(1)
     tallest = max(panes, key=lambda x: x["rows"])  # max returns the first of equal rows | O(p)
     if tallest["rows"] // 2 >= min_rows:  # O(1)
-        return "down", tallest["pane_id"]  # O(1)
+        down: str = tallest["pane_id"]  # O(1)
+        return "down", down  # O(1)
     return "tab", None  # O(1)
 
 
-def _registry():  # O(1)
+def _registry() -> Path:  # O(1)
     return history.home() / "fleet" / "agents"  # O(1)
 
 
-def register_agent(name, account):  # O(1), atomic; overwritten on reuse, never deleted
+def register_agent(name: str, account: str) -> None:  # O(1), atomic; overwritten on reuse, never deleted
     """Record which account a worker agent runs on, where every superlite session on the machine can read it."""
     d = _registry()  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -508,11 +518,11 @@ def register_agent(name, account):  # O(1), atomic; overwritten on reuse, never 
         raise  # O(1)
 
 
-def live_by_account(agents, own):  # O(a)
+def live_by_account(agents: Iterable[Mapping[str, Any]], own: Container[str]) -> dict[str, int]:  # O(a)
     """Live fleet workers per account over every session: account -> count.
 
     Counts the agents herdr lists whose name starts with `sl-`, is not in `own` and has a registered account other than `current`."""
-    out = {}  # O(1)
+    out: dict[str, int] = {}  # O(1)
     for a in agents:  # O(a)
         name = a.get("name") or ""  # O(1)
         if not name.startswith("sl-") or name in own:  # O(1)

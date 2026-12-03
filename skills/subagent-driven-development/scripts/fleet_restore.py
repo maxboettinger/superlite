@@ -12,10 +12,12 @@ to re-arm and the test runs that ended meanwhile. Exit 3 when a line says BLOCKE
 
 # Complexity notation:
 # w = workers in the fleet, a = agents herdr lists, n = argv length
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import os  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any, TypeVar  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet  # noqa: E402 | O(1)
@@ -24,6 +26,12 @@ import fleet_state as fs  # noqa: E402 | O(1)
 import accounts as ac  # noqa: E402 | O(1)
 import herdr_client  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Mapping  # O(1)
+    from types import ModuleType  # O(1)
+
+T = TypeVar("T")  # O(1)
 
 SL = str(Path(__file__).resolve().parent / "sl")  # O(1)
 CONTINUE = ("Herdr restarted and ended your last turn; sl fleet restore resumed this session with its fleet env. Continue the work of your last message "
@@ -36,15 +44,15 @@ WAIT_MS = 540000  # O(1)
 SL_CMD = "sl fleet restore"  # O(1)
 
 
-def _pause(s):  # tests swap it | O(s)
+def _pause(s: float) -> None:  # tests swap it | O(s)
     fleet._pause(s)  # O(s)
 
 
-def _client():  # O(1)
+def _client() -> ModuleType:  # O(1)
     return herdr_client  # O(1)
 
 
-def _test_lines(sd):  # the test run lines of SD; none when they cannot be read | O(runs)
+def _test_lines(sd: str | Path) -> list[str]:  # the test run lines of SD; none when they cannot be read | O(runs)
     try:  # O(1)
         import fleet_rearm  # noqa: E402 | O(1) lazy
         return list(fleet_rearm.test_run_lines(Path(sd)))  # O(runs)
@@ -52,7 +60,7 @@ def _test_lines(sd):  # the test run lines of SD; none when they cannot be read 
         return []  # O(1)
 
 
-def _layer_alive(sd, wid, w):  # True live shell, False gone, None unknown | O(1)
+def _layer_alive(sd: str | Path, wid: str, w: dict[str, Any]) -> bool | None:  # True live shell, False gone, None unknown | O(1)
     try:  # O(1)
         import fleet_layer  # noqa: E402 | O(1) lazy
         return fleet_layer.alive(Path(sd), wid, w)  # O(1)
@@ -60,7 +68,7 @@ def _layer_alive(sd, wid, w):  # True live shell, False gone, None unknown | O(1
         return None  # O(1)
 
 
-def _layer_done(sd, wid, w):  # True when the layer wrote its exit file | O(l)
+def _layer_done(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # True when the layer wrote its exit file | O(l)
     try:  # O(1)
         import fleet_layer  # noqa: E402 | O(1) lazy
         return fleet_layer.result(Path(sd), wid, w) is not None  # O(l)
@@ -68,7 +76,7 @@ def _layer_done(sd, wid, w):  # True when the layer wrote its exit file | O(l)
         return False  # O(1)
 
 
-def _try(fn, *args):  # fn(*args), or None when it is missing or raises | O(fn)
+def _try(fn: Callable[..., T] | None, *args: object) -> T | None:  # fn(*args), or None when it is missing or raises | O(fn)
     if fn is None:  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -77,11 +85,12 @@ def _try(fn, *args):  # fn(*args), or None when it is missing or raises | O(fn)
         return None  # O(1)
 
 
-def _msg(e):  # O(1)
-    return getattr(e, "message", "") or getattr(e, "code", "") or str(e)  # O(1)
+def _msg(e: BaseException) -> str:  # O(1)
+    text: str = getattr(e, "message", "") or getattr(e, "code", "") or str(e)  # O(1)
+    return text  # O(1)
 
 
-def _session_of(agent):  # the session id of a herdr agent dict, else None | O(1)
+def _session_of(agent: object) -> str | None:  # the session id of a herdr agent dict, else None | O(1)
     fn = getattr(herdr_client, "session_of", None)  # O(1)
     if fn is not None:  # O(1)
         return _try(fn, agent)  # O(1)
@@ -90,7 +99,7 @@ def _session_of(agent):  # the session id of a herdr agent dict, else None | O(1
     return v if isinstance(v, str) and v else None  # O(1)
 
 
-def _update(sd, wid, **kw):  # one lock-held record change; a None value removes the key | O(w)
+def _update(sd: str | Path, wid: str, **kw: object) -> None:  # one lock-held record change; a None value removes the key | O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         rec = data["workers"].get(wid)  # O(1)
@@ -104,8 +113,9 @@ def _update(sd, wid, **kw):  # one lock-held record change; a None value removes
         fs.save(sd, data)  # O(w)
 
 
-def _argv(launch, sid):  # the recorded argv without an earlier --resume pair, plus --resume SID | O(n)
-    argv, out, i = list(launch.get("argv") or []), [], 0  # O(1)
+def _argv(launch: Mapping[str, Any], sid: str) -> list[str]:  # the recorded argv without an earlier --resume pair, plus --resume SID | O(n)
+    argv, i = list(launch.get("argv") or []), 0  # O(1)
+    out: list[str] = []  # O(1)
     while i < len(argv):  # O(n)
         if argv[i] == "--resume":  # O(1)
             i += 2  # O(1)
@@ -115,21 +125,24 @@ def _argv(launch, sid):  # the recorded argv without an earlier --resume pair, p
     return out + ["--resume", sid]  # O(n)
 
 
-def _new_pane(c, sd, old, launch):  # a fresh pane: split off OLD, else a tab of the workspace, else a new workspace | O(1) plus herdr calls
+def _new_pane(c: ModuleType, sd: Path, old: str | None, launch: Mapping[str, Any]) -> str:  # a fresh pane: split off OLD, else a tab of the workspace, else a new workspace | O(1) plus herdr calls
     cwd, env = launch.get("cwd") or str(sd.parent), launch.get("env") or {}  # O(1)
     if old:  # O(1)
         try:  # O(1)
-            return c.split_pane(old, "down", cwd, env)  # O(e)
+            split: str = c.split_pane(old, "down", cwd, env)  # O(e)
+            return split  # O(1)
         except Exception:  # noqa: BLE001 | O(1)
             pass  # O(1)
     data = fs.load(sd)  # O(w)
     ws = data.get("workspace_id")  # O(1)
     if ws:  # O(1)
         try:  # O(1)
-            return c.create_tab(ws, cwd, env)[1]  # O(e)
+            tab: str = c.create_tab(ws, cwd, env)[1]  # O(e)
+            return tab  # O(1)
         except Exception:  # noqa: BLE001 | O(1)
             pass  # O(1)
-    new_ws, pane = c.create_workspace(data.get("label") or "sl:fleet", cwd, env)  # O(e)
+    new_ws, root = c.create_workspace(data.get("label") or "sl:fleet", cwd, env)  # O(e)
+    pane: str = root  # O(1)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         data.update({"workspace_id": new_ws, "root_pane": pane})  # O(1)
@@ -137,7 +150,7 @@ def _new_pane(c, sd, old, launch):  # a fresh pane: split off OLD, else a tab of
     return pane  # O(1)
 
 
-def _start(c, name, pane, argv):  # start the agent, one retry after a pause on a pane that is no shell yet; a trust dialog is accepted; returns the last screen | O(1)
+def _start(c: ModuleType, name: str, pane: str, argv: list[str]) -> str:  # start the agent, one retry after a pause on a pane that is no shell yet; a trust dialog is accepted; returns the last screen | O(1)
     for attempt in (0, 1):  # O(1)
         try:  # O(1)
             c.start_agent(name, pane, argv)  # O(n)
@@ -152,14 +165,14 @@ def _start(c, name, pane, argv):  # start the agent, one retry after a pause on 
                 c.wait_state(name, ["idle"], 60000)  # O(1)
                 break  # O(1)
             raise  # O(1)
-    screen = _try(c.read_screen, name, fleet.SCREEN_ROWS) or ""  # O(s)
+    screen: str = _try(c.read_screen, name, fleet.SCREEN_ROWS) or ""  # O(s)
     if fleet._trust_open(screen):  # O(s)
         c.send_keys(name, ["Down", "Enter"])  # O(1)
         c.wait_state(name, ["idle"], 60000)  # O(1)
     return screen  # O(s)
 
 
-def _signed_out(sd, wid, w, who, dead, c, pane):  # (line, True) for a relaunch on the sign-in screen: the new pane is closed | O(w)
+def _signed_out(sd: str | Path, wid: str, w: Mapping[str, Any], who: str, dead: bool, c: ModuleType, pane: str) -> tuple[str, bool]:  # (line, True) for a relaunch on the sign-in screen: the new pane is closed | O(w)
     _try(c.close_pane, pane)  # O(1)
     account, cdir = w.get("account") or "", (w.get("launch") or {}).get("env", {}).get("CLAUDE_CONFIG_DIR")  # O(1)
     if not w.get("machine"):  # a remote account is a host account; fleet.json's list is this machine's | O(1)
@@ -170,7 +183,7 @@ def _signed_out(sd, wid, w, who, dead, c, pane):  # (line, True) for a relaunch 
     return f"BLOCKED: {who} not restored (account {account} signed out: Claude Code sign-in screen; sign in once ({var}claude, then /login), then rerun {SL_CMD})", True  # O(1)
 
 
-def _find(c, name, w):  # (the live agent dict or None, its session or None) | O(a)
+def _find(c: ModuleType, name: str, w: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str | None]:  # (the live agent dict or None, its session or None) | O(a)
     agents = [a for a in (_try(getattr(c, "all_agents", None)) or []) if isinstance(a, dict)]  # O(a)
     mine = next((a for a in agents if a.get("name") == name), None)  # O(a)
     if mine is None and w.get("session"):  # O(a)
@@ -179,18 +192,18 @@ def _find(c, name, w):  # (the live agent dict or None, its session or None) | O
     return mine, sid or _try(getattr(c, "agent_session", None), name) or w.get("session")  # O(1)
 
 
-def _stem(sd, wid):  # the transcript stem of the newest stop record of WID, else None | O(m + w)
+def _stem(sd: str | Path, wid: str) -> str | None:  # the transcript stem of the newest stop record of WID, else None | O(m + w)
     e = fio.latest_stop(sd, wid, 0)  # O(m + w)
     return Path(e["transcript"]).stem if e and e.get("transcript") else None  # O(1)
 
 
-def _one(sd, c, wid, w, rearm_of_lead, prefix):  # (line, blocked) for one worker | O(a + w) plus herdr calls
+def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: list[str], prefix: str) -> tuple[str, bool]:  # (line, blocked) for one worker | O(a + w) plus herdr calls
     who, name, dead = f"{prefix}{wid}", fs.name_of(sd, wid, w), w.get("state") == "stopped"  # O(1)
     launch = w.get("launch")  # O(1)
     if not launch:  # O(1)
         return f"BLOCKED: {who} not restored (no launch record; spawned before restore existed); start a fresh one: {fleet.respawn_hint(sd, wid)}", True  # O(w)
     was = w.get("was") if dead else w.get("state")  # O(1)
-    task = w.get("last_task") if dead else w.get("task")  # O(1)
+    task: Any = w.get("last_task") if dead else w.get("task")  # O(1)
     if dead and was == "busy" and task:  # another worker took a task over | O(w)
         ids = {t.strip() for t in str(task).split(",") if t.strip()}  # a joined label T3,T4 holds several ids | O(len)
         for k, v in fs.load(sd)["workers"].items():  # O(w)
@@ -260,14 +273,16 @@ def _one(sd, c, wid, w, rearm_of_lead, prefix):  # (line, blocked) for one worke
     return line + ", continued", False  # O(w)
 
 
-def _targets(w):  # whether restore handles worker record W | O(1)
+def _targets(w: Mapping[str, Any]) -> bool:  # whether restore handles worker record W | O(1)
     if w.get("role") == "layer":  # O(1)
         return False  # O(1)
-    return w.get("state") in ("ready", "busy") or (w.get("state") == "stopped" and bool(w.get("dead")) and w.get("was") in ("ready", "busy"))  # O(1)
+    live: bool = w.get("state") in ("ready", "busy") or (w.get("state") == "stopped" and bool(w.get("dead")) and w.get("was") in ("ready", "busy"))  # O(1)
+    return live  # O(1)
 
 
-def _run(sd, c, prefix):  # (lines, re-arm lines, blocked) of one fleet | O(w * (a + w)) plus herdr calls
-    sd, lines, blocked = Path(sd), [], False  # O(1)
+def _run(sd: str | Path, c: ModuleType, prefix: str) -> tuple[list[str], list[str], bool]:  # (lines, re-arm lines, blocked) of one fleet | O(w * (a + w)) plus herdr calls
+    sd, blocked = Path(sd), False  # O(1)
+    lines: list[str] = []  # O(1)
     data = fs.load(sd)  # O(w)
     leads = {k: v for k, v in sorted(data["workers"].items()) if v.get("role") == "lead" and _targets(v)}  # O(w log w)
     lead_rearm = {}  # O(1)
@@ -295,7 +310,7 @@ def _run(sd, c, prefix):  # (lines, re-arm lines, blocked) of one fleet | O(w * 
     return lines, rearm + _test_lines(sd), blocked  # O(runs)
 
 
-def restore(sd, client=None, prefix=""):  # (the lines to print, whether one says BLOCKED) | O(w * (a + w)) plus herdr calls
+def restore(sd: str | Path, client: ModuleType | None = None, prefix: str = "") -> tuple[list[str], bool]:  # (the lines to print, whether one says BLOCKED) | O(w * (a + w)) plus herdr calls
     sd = Path(sd)  # O(1)
     lines, rearm, blocked = _run(sd, client or _client(), prefix)  # O(w * (a + w))
     out = lines + rearm  # O(l)
@@ -304,7 +319,7 @@ def restore(sd, client=None, prefix=""):  # (the lines to print, whether one say
     return out, blocked  # O(1)
 
 
-def main(argv):  # O(w * (a + w)) plus herdr calls
+def main(argv: list[str]) -> int:  # O(w * (a + w)) plus herdr calls
     p = argparse.ArgumentParser(prog="fleet_restore.py")  # O(1)
     p.add_argument("--plan")  # O(1)
     a = p.parse_args(list(argv))  # O(n)
