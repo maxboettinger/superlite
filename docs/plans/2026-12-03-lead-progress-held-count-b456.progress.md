@@ -1,0 +1,13 @@
+- start 6c7ca6def182fde2c85a959be8e692447cc58cde
+- unblocked: dispatched T1 at 01:08:59; waiting on fixes: none
+- commit T1 688936b793 compact lead progress line
+- tests fast passed=81 failed=0 skipped=0 seconds=4.3
+- Ruling: T1 also commits tests/scripts/test_fleet_spawn_lead_906.py - lead_progress fakes take full= (B456 F-T1-1/2)
+- Ruling: T1 also commits tests/scripts/test_fleet_status_titles_1384.py - lead_progress fakes take full= (B456 F-T1-1/2)
+- Ruling: T1 also commits tests/scripts/test_fleet_wait_runs_1251.py - lead_progress fakes take full= (B456 F-T1-1/2)
+- Ruling: T1 also commits tests/scripts/test_fleet_wait_brief_paths_1220.py - lead_progress fakes take full= (B456 F-T1-1/2)
+- commit T1 5d11922748 compact lead progress line
+- commit T2 63cedf0350 docs for task ids and lead archive
+- tests fast passed=750 failed=0 skipped=0 seconds=10.1
+- commit T2 3a38bc2b8b docs for task ids and lead archive
+- tests full passed=18146 failed=0 skipped=12 seconds=366.7

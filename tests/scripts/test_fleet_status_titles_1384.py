@@ -26,7 +26,7 @@ def env(tmp_path, monkeypatch):
     fs.save(a / ".superlite", {**fs.default(), "on": True, "workers": {
         "W1": {"name": "sl-l", "role": "lead", "state": "busy", "lead_sd": str(b / ".superlite"), "pane_id": "p"}}})
     monkeypatch.chdir(a)
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w: LEAD, raising=False)
+    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: LEAD, raising=False)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
 
 

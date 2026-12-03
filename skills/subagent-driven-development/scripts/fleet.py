@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Herdr fleet CLI: workers are Claude Code sessions in Herdr panes, one per pane.
 
-    fleet.py on [--accounts A,B] [--plan P] | off | status [--all]
+    fleet.py on [--accounts A,B] [--plan P] | off | status [--all] [--titles] [--task-ids]
     fleet.py spawn [--role R] [--tier T] --plan P | stop [IDS...] [--all]
     fleet.py spawn --for-dispatch --plan P    (one dispatch round: dispatch, spawn, send)
     fleet.py spawn --role lead --plan P [--brief F] [--label L] [--wait]: a lead for the plan P in P's own worktree, its own session, fleet and run (#906); --plan names the lead's plan, the spawning fleet is the current directory's run
@@ -1814,6 +1814,7 @@ def main(argv=None):  # O(w) plus command cost
     s = sub.add_parser("status", help="list the workers")  # O(1)
     s.add_argument("--plan")  # O(1)
     s.add_argument("--all", action="store_true")  # O(1) also stopped and blocked workers
+    s.add_argument("--task-ids", action="store_true")  # O(1) every id in a lead's progress line (#1453)
     s.add_argument("--titles", action="store_true")  # O(1) a lead's task title lines under its progress line (#1384)
     s = sub.add_parser("spawn", help="start a worker")  # O(1)
     s.add_argument("--role", default="implementer")  # O(1) checked by fleet_roles, which names the valid roles
@@ -1962,7 +1963,7 @@ def main(argv=None):  # O(w) plus command cost
         for wid, w in fs.workers(sd).items():  # a lead's own progress line (#906) | O(w)
             if not a.all and wid not in newly and w.get("state") in ("stopped", "blocked"):  # O(1)
                 continue  # O(1)
-            pl = _status.lead_progress(wid, w)  # O(file)
+            pl = _status.lead_progress(wid, w, full=a.task_ids)  # O(file)
             if pl is not None:  # O(1)
                 print(pl)  # O(1)
                 if a.titles:  # O(1)

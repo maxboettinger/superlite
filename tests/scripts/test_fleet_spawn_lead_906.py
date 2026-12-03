@@ -117,7 +117,7 @@ def test_status_prints_lead_progress(env, monkeypatch, capsys):
         "W1": {"name": "sl-l", "role": "lead", "state": "busy", "lead_sd": str(b / ".superlite"), "pane_id": "p"},
         "W2": {"name": "sl-i", "state": "busy", "pane_id": "q"}}})
     line = "lead W1 x: plan: none yet; workers busy 0; question: none"
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w: line if wid == "W1" else None, raising=False)
+    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: line if wid == "W1" else None, raising=False)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
     assert fleet.main(["status"]) == 0
     lines = capsys.readouterr().out.splitlines()

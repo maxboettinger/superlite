@@ -14,6 +14,7 @@ their busy ids; the files hidden checkpoints hold); `active_lines(report)` print
 
 Library for leads (#906, #1384): `lead_plan(w)` is the run's plan, else the spawn plan when it has tasks, else the newest
 taskgraph plan written in the lead's worktree since the spawn, else the spawn plan; `lead_progress(wid, w)` is one line;
+`lead_progress` is compact (held tasks counted per reason, few ids; #1453) and `full=True` prints every id;
 `task_title_lines(wid, w)` one `N/M <title> (Tn, state)` line per task; `task_states(sd, ids, pool, fleet)` the states.
 `lead_lines(sd, fleet)` (#1425): one `lead Wn <state>: last status ...; report ...; worktree ...; plan ...` line per plan lead, last in `sl status`;
 without a plan or backlog, a main running plan leads prints no `plan: none found`, budget or after-a-crash line.
@@ -174,13 +175,47 @@ def task_states(sd: Path, ids: list, pool_data: dict, fleet: dict) -> dict:  # O
     return out  # O(1)
 
 
-def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict) -> str:  # O(t + L + a + w)
+def compact_ids(ids: list, keep: int) -> str:  # O(keep)
+    """The first keep ids, then `+N more`."""
+    more = [f"+{len(ids) - keep} more"] if len(ids) > keep else []  # O(1)
+    return ", ".join(ids[:keep] + more)  # O(keep)
+
+
+def _short_reason(reason: str) -> str:  # O(len)
+    """The reason, cut to whole words within 40 characters plus `...`."""
+    if len(reason) <= 40:  # O(1)
+        return reason or "no reason"  # O(1)
+    cut = reason[:41].rfind(" ")  # O(1)
+    return reason[:cut if cut > 0 else 40].rstrip() + "..."  # O(1)
+
+
+def held_summary(held: dict, keep: int = 3) -> str:  # O(h log h)
+    """`<reason> <count>, ... (ids)` of {task id: reason} in plan order: at most keep reasons and keep ids."""
+    counts = {}  # O(1)
+    for reason in held.values():  # O(h) iterations
+        counts[reason] = counts.get(reason, 0) + 1  # O(1)
+    ranked = sorted(counts.items(), key=lambda x: -x[1])  # stable: ties keep first-task order | O(h log h)
+    parts = [f"{_short_reason(r)} {n}" for r, n in ranked[:keep]]  # O(keep)
+    rest = len(ranked) - keep  # O(1)
+    if rest > 0:  # O(1)
+        parts.append(f"+{rest} more reason{'s' if rest > 1 else ''}")  # O(1)
+    return f"{', '.join(parts)} ({compact_ids(list(held), keep)})"  # O(h)
+
+
+def tasks_line(sd: Path, ids: list, pool_data: dict, fleet: dict, full: bool = True) -> str:  # O(t + L + a + w)
     states = task_states(sd, ids, pool_data, fleet)  # O(t + L + a + w)
     groups = {"checkpointed": [], "running": [], "held": [], "open": []}  # O(1)
     for t in ids:  # O(t) iterations
         kind, sep, detail = states[t].partition(" ")  # O(len)
         groups[kind].append(t + sep + detail)  # O(len)
-    parts = [f"{k} {len(v)}: {', '.join(v)}" for k, v in groups.items() if v]  # O(t)
+    text = {k: ", ".join(v) for k, v in groups.items()}  # O(t)
+    if not full:  # O(1)
+        for k in ("checkpointed", "open"):  # O(1) iterations
+            text[k] = compact_ids(groups[k], 5)  # O(1)
+        held = {t: states[t][len("held ("):-1] for t in ids if states[t].startswith("held (")}  # O(t)
+        if held:  # O(1)
+            text["held"] = held_summary(held)  # O(h log h)
+    parts = [f"{k} {len(v)}: {text[k]}" for k, v in groups.items() if v]  # O(t)
     return "tasks: " + ("; ".join(parts) if parts else "none")  # O(t)
 
 
@@ -319,7 +354,7 @@ def task_title_lines(wid: str, w: dict) -> list[str]:  # O(t + L + a + w)
         return []  # O(1)
 
 
-def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
+def lead_progress(wid: str, w: dict, full: bool = False) -> str | None:  # O(t + L + a + w)
     """One progress line for a live lead worker (#906), read from the lead's own run folder; None for any other worker."""
     lsd = _live_lead(w)  # O(1)
     if lsd is None:  # O(1)
@@ -340,7 +375,7 @@ def lead_progress(wid: str, w: dict) -> str | None:  # O(t + L + a + w)
                 parts.append(f"plan {plan} (unreadable)")  # O(1)
             else:  # O(1)
                 parts.append(f"plan {plan} ({len(ids)} tasks)")  # O(1)
-                parts.append(tasks_line(lsd, ids, pool_data, fleet))  # O(t + L + a + w)
+                parts.append(tasks_line(lsd, ids, pool_data, fleet, full=full))  # O(t + L + a + w)
         parts.append(f"workers busy {sum(1 for x in fleet['workers'].values() if x.get('state') == 'busy')}")  # O(w)
         import review_gap  # O(1)
         rnd = review_gap.round_of(lsd)  # O(file)

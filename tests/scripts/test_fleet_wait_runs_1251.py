@@ -84,7 +84,7 @@ def test_two_runs_timeout_without_tests(runs, capsys):
 
 def test_two_runs_timeout_lead_lines_prefixed(runs, capsys, monkeypatch):
     import status
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w: f"lead {wid} {w['name']}")
+    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: f"lead {wid} {w['name']}")
     for sd in (runs.a, runs.b):
         data = json.loads((sd / "fleet.json").read_text()); data["workers"]["W1"]["role"] = "lead"
         (sd / "fleet.json").write_text(json.dumps(data))
