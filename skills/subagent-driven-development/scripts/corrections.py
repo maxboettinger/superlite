@@ -8,7 +8,8 @@
     corrections.py rm N [--root DIR]        drop line N
 
 The file is `docs/superlite/corrections.md` in the project. Inside a git work tree a change is committed alone
-(`git commit -- <file>`). A file over 2,048 bytes (edited by hand) is ignored by every reader. Stdlib only.
+(`git commit -- <file>`); on the default branch of a checkout with a remote it stays uncommitted and the
+printed line names the next step (#1468). A file over 2,048 bytes (edited by hand) is ignored by every reader. Stdlib only.
 
 Library: `section(root) -> str | None` is the text the primes, briefs, packet and session start embed.
 """
@@ -86,14 +87,36 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:  # O(1) + 
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env)  # O(1)
 
 
-def _commit(root: Path, label: str) -> str:  # O(1) + up to three git processes
-    """"" when committed or not in a work tree; else `; not committed: <git's last line>`."""
+def _default_branch(root: Path) -> str | None:  # O(1) + up to six git processes
+    """The checked-out branch when the checkout has a remote and it is the default branch; else None."""
+    def g(top: str | Path, *args: str) -> tuple[int, str, str]:  # O(1) + one git process
+        p = _git(Path(top), *args)  # O(1)
+        return p.returncode, p.stdout.strip(), p.stderr.strip()  # O(1)
+
+    if not g(root, "remote")[1]:  # O(1)
+        return None  # O(1)
+    # the full name: `--short` answers `heads/main` when a tag is also called main | O(1)
+    branch = g(root, "symbolic-ref", "-q", "HEAD")[1].removeprefix("refs/heads/")  # empty when detached | O(1)
+    if not branch:  # O(1)
+        return None  # O(1)
+    import finish  # lazy | O(1)
+    ref = finish._default_ref(g, root)  # O(1)
+    # `remotes/origin/main` is the short name when a local branch is called origin/main | O(1)
+    return branch if ref is not None and ref.removeprefix("remotes/").removeprefix("origin/") == branch else None  # O(1)
+
+
+def _commit(root: Path, label: str) -> str:  # O(1) + up to nine git processes
+    """"" when committed or not in a work tree; else `; not committed: <the default branch and the next step, or git's last line>`."""
     try:  # O(1)
         inside = _git(root, "rev-parse", "--is-inside-work-tree")  # O(1)
     except OSError:  # O(1)
         return ""  # O(1)
     if inside.returncode != 0 or inside.stdout.strip() != "true":  # O(1)
         return ""  # O(1)
+    branch = _default_branch(root)  # O(1)
+    if branch is not None:  # before `git add`: nothing is staged | O(1)
+        return (f"; not committed: {branch} is the default branch of a checkout with a remote; "
+                f"next: commit {FILE} on a branch and open a pull request")  # O(1)
     step = _git(root, "add", "--", FILE)  # O(1)
     if step.returncode == 0:  # O(1)
         import autocommit  # lazy | O(1)
