@@ -7,11 +7,11 @@
  "headline": {
   "wall_min": {
    "projected": 4.56,
-   "actual": 123.13
+   "actual": 158.593
   },
   "cost_usd_agents": {
    "projected": 0.506404,
-   "actual": 3.270638
+   "actual": 3.46578
   },
   "task_min": {
    "projected": 4.56,
@@ -19,12 +19,12 @@
   },
   "agents": {
    "projected": 1,
-   "actual": 21
+   "actual": 22
   }
  },
  "cost_split": {
   "agents_usd": 0.348274,
-  "rework_usd": 2.922364,
+  "rework_usd": 3.117506,
   "coordinator_usd": 0.348274,
   "coordinator_session_usd": 0.348274,
   "coordinator": {
@@ -34,7 +34,7 @@
    "compactions": 0,
    "pre_tokens": 0
   },
-  "total_usd": 3.618912
+  "total_usd": 3.814054
  },
  "concurrency": {
   "peak": 1,
@@ -52,7 +52,7 @@
  "model_mix": {
   "sonnet": {
    "tasks": 1,
-   "cost_usd": 3.270638
+   "cost_usd": 3.46578
   }
  },
  "coordinator_cost_by_model": {
@@ -61,17 +61,17 @@
  "quality": {
   "tests": {
    "mode": "full",
-   "passed": 18218,
+   "passed": 18443,
    "failed": 0,
    "skipped": 12,
-   "seconds": 620.4,
+   "seconds": 461.7,
    "recorded": false
   },
   "tests_newer": null,
   "tests_from": "progress.md",
   "first_time_pass": 0,
   "first_time_n": 1,
-  "rework_dispatches": 10,
+  "rework_dispatches": 11,
   "open_incidents": 0
  },
  "tasks": [
@@ -84,11 +84,11 @@
     "abs": -2.4,
     "pct": -52.6
    },
-   "cost_usd": 3.270638,
+   "cost_usd": 3.46578,
    "pred_cost": 0.506404,
    "cost_delta": {
-    "abs": 2.7642,
-    "pct": 545.9
+    "abs": 2.9594,
+    "pct": 584.4
    },
    "first_time_pass": false
   }

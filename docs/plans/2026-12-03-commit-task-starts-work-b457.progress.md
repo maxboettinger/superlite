@@ -54,3 +54,7 @@
 - final review round 8: APPROVED
 - Ruling: test_experiment_scripts_are_compiled_only uses fixtures of the incident-time e4 and e2_e6 shapes, not the live scripts, which main guarded since (B467 #1474) - found by the merge check before ship - none
 - commit T1 48554f2939 compile only for work starters
+- tests full passed=18442 failed=1 skipped=12 seconds=427.7
+- Ruling: the #1457 functions get type annotations after the ship rebase (main's ruff canonical set from B416 requires ANN) - red ruff test on the rebased tree - none
+- commit T1 3265e50523 compile only for work starters
+- tests full passed=18443 failed=0 skipped=12 seconds=461.7
