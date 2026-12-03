@@ -1,0 +1,28 @@
+- start 70e0241715a7eba58103770474c42ad7ebffee77
+- unblocked: dispatched T1 T3 T4 at 04:57:43; waiting on fixes: none
+- tests fast passed=1 failed=8 skipped=0 seconds=8.1
+- tests fast passed=12 failed=5 skipped=0 seconds=11.6
+- tests fast passed=38 failed=0 skipped=0 seconds=3.2
+- tests fast passed=32 failed=0 skipped=0 seconds=5.8
+- tests fast passed=5 failed=2 skipped=0 seconds=1.6
+- tests fast passed=66 failed=0 skipped=1 seconds=2.5
+- commit T1 5a7948b164 archive by the built plan
+- commit T3 ee448366ff status names other session fleets
+- commit T4 3c146bc031 send to an ended lead reopens
+- tests fast passed=4 failed=2 skipped=0 seconds=0.5
+- tests fast passed=98 failed=0 skipped=1 seconds=8.9
+- tests fast passed=22 failed=0 skipped=0 seconds=1.1
+- tests fast passed=2 failed=7 skipped=0 seconds=0.8
+- tests fast passed=87 failed=0 skipped=0 seconds=1.6
+- commit T2 bbc28c9215 compaction names own stopped lead
+- commit T5 d0d1df20dc spawn brief missing copies and checkout
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=150 failed=0 skipped=0 seconds=3.8
+- commit T6 b48f736864 docs
+- commit T2 1bab1f7eeb compaction names own stopped lead
+Ruling: T6 (docs only) gets no package review; the final reviewer reads its diff - lead's ruling
+- tests full passed=18269 failed=3 skipped=12 seconds=763.4
+- commit T3 a8beb0e451 status names other session fleets
+- commit T6 2e466f4e28 docs
+- final review round 1: CHANGES_REQUESTED (2 findings, both red suite lines: ty unsound-return in fleet._plain_text, docs/fleet.md anchor order; plus the lead's stale #1418 clause in docs/fleet.md); fixed by F-T3-1 and F-T6-1
+Ruling: no second final review round: the round-1 fixes are a type annotation and a docs line move plus one clause, each proven by the test that was red - lead's ruling - cost if wrong: a docs wording slip reaches main
