@@ -4,7 +4,7 @@ superlite has four test layers. Each one covers a different kind of change, and 
 
 | Layer | Runs | Cost per run | What it proves |
 |---|---|---|---|
-| unit | `sl run_tests --full` (or `skills/subagent-driven-development/scripts/sl run_tests --full`) | free | the scripts, hooks and tools, with no model call, and `uv run ty check` passes |
+| unit | `sl run_tests --full` (or `skills/subagent-driven-development/scripts/sl run_tests --full`) | free | the scripts, hooks and tools, with no model call, and `uv run ruff check` and `uv run ty check` pass |
 | headless | `SUPERLITE_E2E=1 sl run_tests --fast tests/e2e/test_headless.py` | about $0.10 | the plugin loads in `claude -p`, the SessionStart injection arrives and two run hooks fire |
 | tui | `SUPERLITE_E2E=1 sl run_tests --fast tests/e2e/test_tui.py` | about $0.05 | the interactive-only facts, the agent-summary timer among them (needs `tmux` on PATH) |
 | evals | `scripts/evals.sh` | about $2-4 | eight cases of real agent work, measured against the baseline |
@@ -13,15 +13,18 @@ Every e2e test runs the agent on `--model haiku`, caps turns at 8 or fewer, and 
 
 ## Fresh clone
 
-The unit suite's dependencies (pytest, pytest-xdist, ty) are the `dev` dependency group in `pyproject.toml`, pinned by the committed `uv.lock`. On a fresh clone, with `uv` installed:
+The unit suite's dependencies (pytest, pytest-xdist, ruff, ty) are the `dev` dependency group in `pyproject.toml`, pinned by the committed `uv.lock`. On a fresh clone, with `uv` installed:
 
     uv run --group dev pytest tests/scripts -q -x --co    # collects the script tests, runs none
     uv run --group dev pytest -q -n auto                  # the whole suite; the e2e tests skip without SUPERLITE_E2E=1
+    uv run ruff check                                     # the lint check the unit layer runs (#1360)
     uv run ty check                                       # the type check the unit layer runs (#1356)
 
 `tests/scripts/test_min_python_compile_1354.py` compiles every `.py` file under `skills/` and `scripts/` with the oldest Python that `requires-python` allows, run through `uv run --no-project --python <min>`, because a newer interpreter accepts syntax the oldest rejects (#1354). It needs that Python installed, or network for uv to fetch it once; without either it skips and names why.
 
-`tests/scripts/test_ty_check_1356.py` runs `ty check` from the Python environment the suite runs in (`uv run --group dev` installs ty there, so no nested uv and no network) in the repository root and fails with ty's concise output when it exits non-zero. Without a ty binary in that environment it skips and names why; `test_pyproject_dev_group_848` pins `ty==1.0.0`, so a lost pin fails there. The `[tool.ty]` config in `pyproject.toml` sets Python 3.10 and platform `all` (every host gets the same result), adds the runtime `sys.path` folders as extra paths, excludes the fixture trees, and has one `[[tool.ty.overrides]]` block for `tests/` that ignores seven noise rules. The layer map sends `skills/**/*.py`, `tests/**/*.py` and `bench/**/*.py` to the unit layer for this reason.
+`tests/scripts/test_ty_check_1356.py` runs `ty check` from the Python environment the suite runs in (`uv run --group dev` installs ty there, so no nested uv and no network) in the repository root and fails with ty's concise output when it exits non-zero. Without a ty binary in that environment it skips and names why; `test_pyproject_dev_group_848` pins `ty==1.0.0`, so a lost pin fails there. The `[tool.ty]` config in `pyproject.toml` sets Python 3.10 and platform `all` (every host gets the same result), adds the runtime `sys.path` folders as extra paths, excludes the fixture trees, turns on the strict-like set, and has one `[[tool.ty.overrides]]` block for `tests/` that ignores nine noise rules. The layer map sends `skills/**/*.py`, `tests/**/*.py` and `bench/**/*.py` to the unit layer for this reason.
+
+`tests/scripts/test_ruff_check_1360.py` runs `ruff check` the same way, from the suite's Python environment, and fails with ruff's concise output when it exits non-zero; without a ruff binary it skips and names why, and `test_pyproject_dev_group_848` pins `ruff==0.17.6`. The `[tool.ruff]` config selects the ANN and PYI families over `skills/`, `scripts/`, `tests/` and `bench/`, excludes the fixture trees, and ignores ANN and PYI034 in `tests/`. `renovate.json` moves the dev-group pins.
 
 `pyproject.toml` sets `testpaths = ["tests"]`, so a bare `pytest`, and `sl run_tests --full` without a configured test command, collect what `pytest tests` collects. It registers two markers: `slow` (deselect with `-m "not slow"`) and `live` (a real agent turn that spends quota). The worker count stays in the command, never in `addopts`, which would also apply to `--fast` runs and nested xdist runs. A machine's `.superlite/test-cmd.json` still sets the command `sl run_tests` runs. The project table's version is a fixed `0.0.0`, not the plugin's version (`.version-bump.json` holds that), so a version bump never touches `pyproject.toml` or `uv.lock`. `pyproject.toml` and `uv.lock` map to the unit layer, so a pytest-config or pin change reruns the suite.
 
