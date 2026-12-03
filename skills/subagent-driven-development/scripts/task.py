@@ -8,7 +8,8 @@ the plan file on every call, so it is never stale. Output: the task block verbat
 interfaces`: for each producer of an item Tn consumes, its title, Produces lines and `e.g.` examples; then
 `## Plan sections this task names`: the text of each `##`/`###` plan section whose heading phrase the task
 block mentions (a one-word heading in an explicit form such as `Design section`, or, with an uppercase letter,
-by its own case outside field labels and inline code), when there is any; last
+by its own case outside field labels and inline code; words inside a longer heading's name count for the longer
+one only, #1481), when there is any; last
 `## Global constraints`: the plan's constraint, Tech stack and Architecture lines (`wave0.constraint_lines`).
 `render` appends that section by default (fleet briefs carry it this way, #635). The CLI prints it only with
 `--constraints` and otherwise ends with `CONSTRAINTS_POINTER`: every agent already holds the constraints once
@@ -62,49 +63,71 @@ SKELETON = {"coverage", "task graph", "predicted schedule", "review focus", "sel
 SEC_HEAD = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")  # O(1)
 
 
-def _names(phrase: str, text: str, word: str = "", cased: str = "") -> bool:  # O(L)
-    """True when `text` names the section phrase: two or more words anywhere, one word only in explicit forms or, with an uppercase letter, by its own case in `cased`."""
-    words = phrase.split()  # O(s)
+def _views(lines: Iterable[str]) -> tuple[str, str]:  # O(block)
+    """(the unfenced task lines as one text without backticks and asterisks, the same text with field labels and code spans blanked); equal length, so their offsets agree."""
+    chars: list[tuple[str, bool]] = []  # (character, outside labels and code spans), whitespace collapsed | O(1)
+    for ln in lines:  # O(block) iterations
+        ln = ln.strip()  # O(s)
+        fm = pt.FIELD_RE.match(ln)  # O(s)
+        start = fm.start(2) if fm else 0  # O(1)
+        code = {k for m in re.finditer(r"`[^`]*`", ln[start:]) for k in range(start + m.start(), start + m.end())}  # O(s)
+        for k, c in enumerate(ln + " "):  # O(s) iterations
+            if c in "`*" or (c.isspace() and (not chars or chars[-1][0] == " ")):  # O(1)
+                continue  # O(1)
+            chars.append((" ", True) if c.isspace() else (c, k >= start and k not in code))  # O(1) amortized
+    return "".join(c for c, _ in chars), "".join(c if bare else " " for c, bare in chars)  # O(block)
+
+
+def _mentions(phrase: str, text: str, cased: str) -> set[tuple[int, int]]:  # O(L)
+    """Spans in `text` that name the heading phrase (its own case): two or more words anywhere, one word only in explicit forms or, with an uppercase letter, by its own case in `cased`."""
+    words = len(phrase.split())  # O(s)
     if not words:  # O(1)
-        return False  # O(1)
-    if len(words) == 1:  # O(1)
+        return set()  # O(1)
+    tries: list[tuple[str, str]] = []  # (pattern with the name in a group, text) | O(1)
+    if words == 1:  # O(1)
         w = re.escape(phrase)  # O(s)
-        pat = rf"(?<![\w-])(?:{w}\s+sections?|sections?\s+{w}|§\s*{w}|##\s*{w})(?![\w-])"  # O(1)
-        if re.search(pat, text):  # O(L)
-            return True  # O(1)
-        if word != word.lower():  # uppercase letter | O(s)
-            b = word[:-1] if word.endswith("s") else word  # O(1)
-            return re.search(rf"(?<![\w-]){re.escape(b)}s?(?![\w-])", cased) is not None  # O(L)
-        return False  # O(1)
+        tries.append((rf"(?i:({w})\s+sections?|sections?\s+({w})|§\s*({w})|##\s*({w}))", text))  # O(1)
+        if phrase != phrase.lower():  # uppercase letter | O(s)
+            base = phrase[:-1] if phrase.endswith("s") else phrase  # O(1)
+            tries.append((rf"({re.escape(base)}s?)", cased))  # O(1)
     else:  # O(1)
-        base = phrase[:-1] if phrase.endswith("s") else phrase  # O(1)
-        pat = rf"(?<![\w-]){re.escape(base)}s?(?![\w-])"  # O(1)
-    return re.search(pat, text) is not None  # O(L)
+        base = phrase[:-1] if phrase.lower().endswith("s") else phrase  # O(s)
+        tries.append((rf"(?i:({re.escape(base)}s?))", text))  # O(1)
+    return {m.span(m.lastindex or 0) for pat, view in tries for m in re.finditer(rf"(?<![\w-])(?={pat}(?![\w-]))", view)}  # lookahead: overlapping forms each count | O(L)
+
+
+def _named(phrases: dict[int, str], lines: Iterable[str]) -> set[int]:  # O(H*L + H*m*S), m = mentions of a heading, S = all spans
+    """Keys of the heading phrases (their own case) the task lines name; a mention inside a longer heading's mention counts for the longer one only, and of two headings with one span (`rule`, `rules`) the one with exactly that text wins (#1481)."""
+    text, cased = _views(lines)  # O(block)
+    spans = {k: _mentions(ph, text, cased) for k, ph in phrases.items()}  # O(H*L)
+    exact = {k: {(s, e) for s, e in sp if text[s:e].lower() == phrases[k].lower()} for k, sp in spans.items()}  # O(H*m)
+    every = set().union(*spans.values())  # O(S)
+    taken = set().union(*exact.values())  # O(S)
+    out: set[int] = set()  # O(1)
+    for k, sp in spans.items():  # O(H) iterations
+        for s, e in sp:  # O(m) iterations
+            inside = any(a <= s and e <= b and (a, b) != (s, e) for a, b in every)  # O(S)
+            if not inside and ((s, e) in exact[k] or (s, e) not in taken):  # O(1)
+                out.add(k)  # O(1)
+    return out  # O(1)
 
 
 def referenced_sections(plan: pt.Plan, task: pt.Task) -> list[str]:  # O(L + sections*L)
-    """Text of each plan section (`##`/`###`, not a task heading) whose heading phrase the task block names."""
+    """Text of each plan section (`##`/`###`, not a task heading) whose heading phrase the task block names outside every longer heading's name."""
     lines, task_lines = plan.lines, {t.line for t in plan.tasks}  # O(n)
     in_task = {i for t in plan.tasks for i in range(t.line, t.line + len(t.text.split("\n")))}  # O(L)
     n = len(task.text.split("\n"))  # O(block)
     mine = [ln for i, ln in enumerate(lines[task.line:task.line + n], task.line) if not plan.fenced[i]]  # O(block)
-    text = " ".join(" ".join(re.sub(r"[`*]", "", "\n".join(mine)).lower().split()).split())  # O(block)
-    cl: list[str] = []  # case-kept view: field values only, code spans and asterisks dropped | O(1)
-    for ln in mine:  # O(block) iterations
-        ln = ln.strip()  # O(s)
-        fm = pt.FIELD_RE.match(ln)  # O(s)
-        ln = fm.group(2) if fm else ln  # O(1)
-        cl.append(re.sub(r"`[^`]*`", " ", ln).replace("*", ""))  # O(s)
-    cased = " ".join(" ".join(cl).split())  # O(block)
     heads: list[tuple[int, int, str]] = []  # (index, level) of unfenced headings | O(1)
     for i, ln in enumerate(lines):  # O(L) iterations
         m = None if plan.fenced[i] else SEC_HEAD.match(ln)  # O(s)
         if m:  # O(1)
             heads.append((i, len(m.group(1)), m.group(2)))  # O(1)
+    named = _named({i: pt.heading_phrase(title, lower=False) for i, level, title in heads if level in (2, 3) and i not in in_task}, mine)  # every such heading claims its words, printed or not | O(H*L)
     out: list[str] = []  # O(1)
     last_end = -1  # O(1)
     for k, (i, level, title) in enumerate(heads):  # O(H) iterations
-        if level not in (2, 3) or i in in_task or i < last_end:  # O(1)
+        if i not in named or i < last_end:  # O(1)
             continue  # O(1)
         end = len(lines)  # O(1)
         for j, lv, _ in heads[k + 1:]:  # O(H) iterations
@@ -113,7 +136,7 @@ def referenced_sections(plan: pt.Plan, task: pt.Task) -> list[str]:  # O(L + sec
                 break  # O(1)
         body = lines[i + 1:end]  # O(section)
         phrase = pt.heading_phrase(title)  # O(s)
-        if not any(b.strip() for b in body) or phrase in SKELETON or phrase == "global constraints" or not _names(phrase, text, pt.heading_phrase(title, lower=False), cased):  # O(L)
+        if not any(b.strip() for b in body) or phrase in SKELETON or phrase == "global constraints":  # O(section)
             continue  # O(1)
         while body and not body[-1].strip():  # O(blank)
             body = body[:-1]  # O(section)
