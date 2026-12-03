@@ -4,18 +4,21 @@ Usage: uv run --no-project python bench/watch.py <log.jsonl>   (Ctrl-C to stop)
 Prints the coordinator's text, every tool call (subagent dispatches marked >>), subagent results,
 and cost lines, following the file as it grows.
 """
+from __future__ import annotations
+
 import json
 import sys
 import time
 from datetime import datetime
+from typing import Any
 
 
-def short(s, n=160):
+def short(s: object, n: int = 160) -> str:
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def show(e):
+def show(e: dict[str, Any]) -> str | None:
     t = e.get("type")
     sub = e.get("parent_tool_use_id") is not None
     pad = "    │ " if sub else ""
@@ -48,7 +51,7 @@ def show(e):
     return None
 
 
-def main(path):
+def main(path: str) -> None:
     import os
     while not os.path.exists(path):  # the arm may not have started yet
         time.sleep(5)

@@ -10,9 +10,13 @@
 
 No subprocess and no model call: the live adapters pass review_fn and grade_fn.
 """
+from __future__ import annotations
+
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 KEYS = ("id", "repo", "base", "merge", "title", "body")
 ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -24,7 +28,7 @@ class CaseError(ValueError):
     """A case file that is missing or malformed."""
 
 
-def load_cases(set_dir: Path) -> list[dict]:
+def load_cases(set_dir: Path) -> list[dict[str, Any]]:
     path = Path(set_dir) / "cases.json"
     try:
         cases = json.loads(path.read_text(encoding="utf-8"))
@@ -44,7 +48,7 @@ def load_cases(set_dir: Path) -> list[dict]:
     return cases
 
 
-def parse_variant(text: str) -> dict:
+def parse_variant(text: str) -> dict[str, str]:
     name, sep, rest = text.partition("=")
     model, sep2, effort = rest.partition(":")
     if not sep or not sep2 or not name.strip() or not model.strip() or not effort.strip():
@@ -52,36 +56,36 @@ def parse_variant(text: str) -> dict:
     return {"name": name.strip(), "model": model.strip(), "effort": effort.strip()}
 
 
-def pool(found: dict[str, list[dict]]) -> list[dict]:
-    merged = {}
+def pool(found: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
     for name in sorted(found):
         for f in found[name]:
             merged.setdefault(f["fp"], {k: f.get(k) for k in POOL_KEYS})
     return [merged[fp] for fp in sorted(merged)]
 
 
-def _ratio(num: int, den: int):
+def _ratio(num: int, den: int) -> float | None:
     return num / den if den else None
 
 
-def _entry(grades: dict, fp) -> dict:
+def _entry(grades: dict[str, dict[str, Any]], fp: str) -> dict[str, Any]:
     g = grades.get(fp)
     return g if isinstance(g, dict) else {}
 
 
-def _grade(grades: dict, fp) -> str:
-    word = _entry(grades, fp).get("grade")
+def _grade(grades: dict[str, dict[str, Any]], fp: str) -> str:
+    word: str | None = _entry(grades, fp).get("grade")
     return word if word in GRADES else "ungraded"
 
 
-def score(found: dict[str, list[dict]], grades: dict[str, dict], stats: dict[str, dict]) -> dict[str, dict]:
+def score(found: dict[str, list[dict[str, Any]]], grades: dict[str, dict[str, Any]], stats: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     pooled = {e["fp"] for e in pool(found)}
 
-    def grade_of(fp):
+    def grade_of(fp: str) -> str:
         return _grade(grades, fp)
 
     pool_real = sum(1 for fp in pooled if grade_of(fp) == "real")
-    out = {}
+    out: dict[str, dict[str, Any]] = {}
     for name, findings in found.items():
         counts = {"real": 0, "serious": 0, "nit": 0, "wrong": 0, "ungraded": 0}
         for fp in {f["fp"] for f in findings}:
@@ -97,8 +101,12 @@ def score(found: dict[str, list[dict]], grades: dict[str, dict], stats: dict[str
     return out
 
 
-def run_case(case: dict, variants: list[dict], review_fn, grade_fn, work: Path) -> dict:
-    found, stats, kept = {}, {}, {}
+def run_case(case: dict[str, Any], variants: list[dict[str, Any]],
+             review_fn: Callable[[dict[str, Any], dict[str, Any], Path], dict[str, Any]],
+             grade_fn: Callable[[dict[str, Any], list[dict[str, Any]]], dict[str, dict[str, Any]]], work: Path) -> dict[str, Any]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    stats: dict[str, dict[str, Any]] = {}
+    kept: dict[str, list[Any]] = {}
     for variant in variants:
         res = review_fn(case, variant, work)
         found[variant["name"]] = res["findings"]
@@ -112,9 +120,9 @@ def run_case(case: dict, variants: list[dict], review_fn, grade_fn, work: Path) 
             "unverified_items": kept}
 
 
-def summarize(rows: list[dict]) -> dict[str, dict]:
+def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     total_real = sum(r.get("pool_real", 0) for r in rows)
-    sums = {}
+    sums: dict[str, dict[str, Any]] = {}
     for row in rows:
         for name, v in row["variants"].items():
             s = sums.setdefault(name, {"real": 0, "serious": 0, "nit": 0, "wrong": 0, "ungraded": 0, "unverified": 0, "cost": 0.0, "n": 0})
@@ -122,7 +130,7 @@ def summarize(rows: list[dict]) -> dict[str, dict]:
                 s[k] += v.get(k, 0)
             s["cost"] += v.get("cost_usd", 0.0)
             s["n"] += 1
-    out = {}
+    out: dict[str, dict[str, Any]] = {}
     for name, s in sums.items():
         out[name] = {k: s[k] for k in ("real", "serious", "nit", "wrong", "ungraded", "unverified")}
         out[name].update(recall=_ratio(s["real"], total_real), precision=_ratio(s["real"], s["real"] + s["wrong"]),
@@ -130,8 +138,8 @@ def summarize(rows: list[dict]) -> dict[str, dict]:
     return out
 
 
-def table(summary: dict[str, dict]) -> str:
-    def fmt(x):
+def table(summary: dict[str, dict[str, Any]]) -> str:
+    def fmt(x: float | None) -> str:
         return "-" if x is None else f"{x:.2f}"
 
     lines = [f"{'variant':<16}{'real':>6}{'serious':>9}{'nit':>5}{'wrong':>7}{'ungr':>6}{'unver':>7}{'recall':>8}{'prec':>7}{'cost':>8}"]

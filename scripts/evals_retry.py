@@ -4,11 +4,12 @@ from __future__ import annotations  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
+from typing import Any  # O(1)
 
 SAFE = re.compile(r"[A-Za-z0-9._-]+")  # O(1)
 
 
-def retry_cases(result: dict) -> tuple[list[str], str]:  # O(cases * runs)
+def retry_cases(result: dict[str, Any]) -> tuple[list[str], str]:  # O(cases * runs)
     if result.get("partial"):  # O(1)
         return [], "partial run"  # O(1)
     threshold = (result.get("suite") or {}).get("threshold", 1.0)  # O(1)

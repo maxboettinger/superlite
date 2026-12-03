@@ -14,12 +14,13 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import taskmetrics as tm  # noqa: E402
 
 
-def load(paths: list[str]) -> list[dict]:
+def load(paths: list[str]) -> list[dict[str, Any]]:
     runs = []
     for p in paths:
         d = json.loads(Path(p).read_text(encoding="utf-8"))
@@ -30,41 +31,44 @@ def load(paths: list[str]) -> list[dict]:
     return runs
 
 
-def _f(x, nd=1, pre=""):
+def _f(x: object, nd: int = 1, pre: str = "") -> str:
     return "-" if x is None else f"{pre}{x:.{nd}f}" if isinstance(x, float) else f"{pre}{x}"
 
 
-def table(rows: list[list], header: list[str]) -> str:
+def table(rows: list[list[Any]], header: list[str]) -> str:
     cells = [header] + [[str(c) for c in r] for r in rows]
     w = [max(len(r[i]) for r in cells) for i in range(len(header))]
-    line = lambda r: "| " + " | ".join(c.ljust(w[i]) for i, c in enumerate(r)) + " |"  # noqa: E731
+
+    def line(r: list[str]) -> str:
+        return "| " + " | ".join(c.ljust(w[i]) for i, c in enumerate(r)) + " |"
+
     return "\n".join([line(cells[0]), "|" + "|".join("-" * (x + 2) for x in w) + "|"] + [line(r) for r in cells[1:]])
 
 
-def baseline_of(r: dict, override: str | None = None) -> str:
-    return override or r["mechanical"].get("baseline") or "sonnet"
+def baseline_of(r: dict[str, Any], override: str | None = None) -> str:
+    return str(override or r["mechanical"].get("baseline") or "sonnet")
 
 
-def _group(t: dict) -> str:
-    return t.get("group") or f"{t.get('agent_type') or 'agent'}:{t.get('model')}"
+def _group(t: dict[str, Any]) -> str:
+    return str(t.get("group") or f"{t.get('agent_type') or 'agent'}:{t.get('model')}")
 
 
-def groups_of(r: dict) -> dict[str, dict]:
+def groups_of(r: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Group stats of a run: the stored `groups`, else computed from the task records (older score JSONs)."""
     g = r["mechanical"].get("groups")
     if g:
         return g
-    by: dict[str, list[dict]] = {}
+    by: dict[str, list[dict[str, Any]]] = {}
     for t in r["tasks"]:
         by.setdefault(_group(t), []).append(t)
     return {k: tm.group_stats(v) for k, v in sorted(by.items())}
 
 
-def is_focus(t: dict, base: str, focus: set[str] | None) -> bool:
-    return (t.get("model") in focus) if focus else t.get("model") != base
+def is_focus(t: dict[str, Any], base: str, focus: set[str] | None) -> bool:
+    return bool((t.get("model") in focus) if focus else t.get("model") != base)
 
 
-def run_rows(r: dict, base: str, focus: set[str] | None) -> list[list]:
+def run_rows(r: dict[str, Any], base: str, focus: set[str] | None) -> list[list[Any]]:
     m = r["mechanical"]
     cf = m.get("counterfactual") or m.get("counterfactual_sonnet") or {}
     rows = []
@@ -83,7 +87,7 @@ def run_rows(r: dict, base: str, focus: set[str] | None) -> list[list]:
     return rows
 
 
-def summary(runs: list[dict], base: str | None = None, focus: set[str] | None = None) -> dict:
+def summary(runs: list[dict[str, Any]], base: str | None = None, focus: set[str] | None = None) -> dict[str, Any]:
     allt = [(r, t) for r in runs for t in r["tasks"]]
     hk = [t for _, t in allt if t.get("model") == "haiku"]
     sn = [t for _, t in allt if t.get("model") == "sonnet"]
@@ -91,7 +95,7 @@ def summary(runs: list[dict], base: str | None = None, focus: set[str] | None = 
     cfs = [r["mechanical"].get("counterfactual") or r["mechanical"].get("counterfactual_sonnet") for r in runs]
     cfs = [c for c in cfs if c]
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
-    by: dict[str, list[dict]] = {}
+    by: dict[str, list[dict[str, Any]]] = {}
     for _, t in allt:
         by.setdefault(_group(t), []).append(t)
     return {
@@ -113,7 +117,7 @@ def summary(runs: list[dict], base: str | None = None, focus: set[str] | None = 
     }
 
 
-def render(runs: list[dict], baseline: str | None = None, focus: set[str] | None = None) -> str:
+def render(runs: list[dict[str, Any]], baseline: str | None = None, focus: set[str] | None = None) -> str:
     rows = [row for r in runs for row in run_rows(r, baseline_of(r, baseline), focus)]
     out = ["## Per run and group (agent type:model)",
            table(rows, ["run", "group", "tasks", "1st-pass", "rework$", "time_s", "cost$", "crit", "slack_s", "note"])]
@@ -137,8 +141,8 @@ def render(runs: list[dict], baseline: str | None = None, focus: set[str] | None
     n_f = sum(1 for r in runs for t in r["tasks"] if is_focus(t, baseline_of(r, baseline), focus))
     out += ["", f"## Misses: {len(miss)} of {n_f} focus tasks failed first time" + (f" (unobserved: {', '.join(unobs)})" if unobs else "")]
     if miss:
-        def why(t):
-            st = (t.get("status") or "").upper()
+        def why(t: dict[str, Any]) -> str:
+            st = str(t.get("status") or "").upper()
             return st if st in ("NEEDS_CONTEXT", "BLOCKED") else ("red tests" if t.get("kind_miss_incidents") or t.get("rework_dispatches") else "wrong output")
         out.append(table([[r, t["task"], _group(t), why(t), (t.get("status_reason") or "")[:70], t.get("rework_dispatches"),
                            _f(t.get("rework_s")), _f(t.get("rework_cost"), 4, "$")] for r, t in miss],

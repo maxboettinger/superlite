@@ -11,6 +11,7 @@ import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
 from datetime import datetime, timezone  # O(1)
+from typing import Any  # O(1)
 
 HERE = str(Path(__file__).resolve().parent)  # O(1)
 if HERE not in sys.path:  # O(1)  tests load this file by path, so the sibling script is not importable yet
@@ -50,7 +51,7 @@ COMMANDS = {  # O(1)
 }  # O(1)
 
 
-def to_regex(pattern: str) -> re.Pattern:  # O(1)
+def to_regex(pattern: str) -> re.Pattern[str]:  # O(1)
     parts = re.split(r"(\*\*|\*)", pattern)  # O(p)
     body = "".join(".*" if p == "**" else "[^/]*" if p == "*" else re.escape(p) for p in parts)  # O(p)
     return re.compile(body + r"\Z")  # O(p)
@@ -138,7 +139,7 @@ def stale_detail(state: Path, layer: str, digests: dict[str, str], checkout: str
     return ", ".join(changed[:5]) + (f" (+{len(changed) - 5} more)" if len(changed) > 5 else "")  # O(1)
 
 
-def stamp_detail(digest: str, rec: dict) -> str:  # O(1)
+def stamp_detail(digest: str, rec: dict[str, Any]) -> str:  # O(1)
     red = rec.get("red")  # O(1)
     names = ", ".join(str(r) for r in red) if isinstance(red, list) and red else "none"  # O(red)
     return f"{digest[:12]} at {rec.get('at', '')}, red: {names}, ruling: {rec.get('ruling', '')}"  # O(1)
@@ -211,7 +212,7 @@ def stale_layers(root: Path, state: Path) -> list[str]:  # O(1)
     return list(stale_changes(root, state))  # O(L * n)
 
 
-def session_start(transcript) -> float | None:  # epoch of the first timestamp in the Stop input's transcript, None when unknown (#914) | O(1)
+def session_start(transcript: object) -> float | None:  # epoch of the first timestamp in the Stop input's transcript, None when unknown (#914) | O(1)
     if not isinstance(transcript, str) or not transcript:  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -259,7 +260,7 @@ def changed_since(root: Path, paths: list[str], start: float) -> bool:  # a path
     return False  # O(1)
 
 
-def write_stamp(root: Path, state: Path, layer: str, digests: dict | None = None, stamp: dict | None = None) -> None:  # digests taken before a run keep a file changed during it unstamped | O(1)
+def write_stamp(root: Path, state: Path, layer: str, digests: dict[str, str] | None = None, stamp: dict[str, Any] | None = None) -> None:  # digests taken before a run keep a file changed during it unstamped | O(1)
     digests = layer_digests(layer, Path(root)) if digests is None else digests  # O(n * size)
     layer_store.record_green(state, layer, hash_digests(digests), digests, checkout=checkout_key(root), stamp=stamp)  # O(n)
 
@@ -269,7 +270,7 @@ def toplevel(cwd: str) -> Path:  # O(1)
     return Path(r.stdout.strip() or cwd)  # O(1)
 
 
-def cmd_check(args, root: Path, state: Path) -> int:  # O(1)
+def cmd_check(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
     if not args.hook:  # O(1)
         stale = [f"{layer} stale: {detail}" for layer, status, detail in layer_states(root, state) if status == "stale"]  # O(L * n)
         print("\n".join(stale)) if stale else None  # O(L)
@@ -280,7 +281,7 @@ def cmd_check(args, root: Path, state: Path) -> int:  # O(1)
         return 0  # O(1)
 
 
-def hook_check(args) -> int:  # O(1)
+def hook_check(args: argparse.Namespace) -> int:  # O(1)
     try:  # O(1)
         data = {} if sys.stdin.isatty() else json.loads(sys.stdin.read(1_000_000) or "{}")  # O(size)
         data = data if isinstance(data, dict) else {}  # O(1)
@@ -306,12 +307,12 @@ def hook_check(args) -> int:  # O(1)
 
 def still_running(output: str) -> tuple[int | None, str, str] | None:  # O(1)
     m = NO_RESULT.search(output)  # O(size)
-    return None if m is None else (int(m.group(2)) if m.group(2) else None, m.group(1), m.group(3))  # O(1)
+    return None if m is None else (int(m.group(2)) if m.group(2) else None, str(m.group(1)), str(m.group(3)))  # O(1)
 
 
-def unit_wait(args) -> float:  # O(1)
+def unit_wait(args: argparse.Namespace) -> float:  # O(1)
     if args.wait is not None:  # O(1)
-        return args.wait  # O(1)
+        return float(args.wait)  # O(1)
     try:  # O(1)
         env = float(os.environ.get("SUPERLITE_UNIT_WAIT", ""))  # O(1)
     except ValueError:  # O(1)
@@ -333,7 +334,7 @@ def pending_wait(state: Path, layer: str, before: str) -> str | None:  # the wai
     return wait if alive or summary.exists() else None  # O(1)
 
 
-def cmd_run(args, root: Path, state: Path) -> int:  # O(1)
+def cmd_run(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
     override = dict(item.split("=", 1) for item in (args.command_override or []))  # O(k)
     code, running = 0, False  # O(1)
     for layer in args.layers:  # O(L)
@@ -373,7 +374,7 @@ def cmd_run(args, root: Path, state: Path) -> int:  # O(1)
     return code or (4 if running else 0)  # O(1)
 
 
-def cmd_stamp(args, root: Path, state: Path) -> int:  # O(1)
+def cmd_stamp(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
     if args.layer not in LAYERS:  # O(1)
         print(f"{args.layer}: unknown layer", file=sys.stderr)  # O(1)
         return 1  # O(1)
@@ -388,7 +389,7 @@ def cmd_stamp(args, root: Path, state: Path) -> int:  # O(1)
     return 0  # O(1)
 
 
-def cmd_status(args, root: Path, state: Path) -> int:  # O(1)
+def cmd_status(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
     for layer, status, detail in layer_states(root, state):  # O(L * n)
         print(f"{layer} none" if status == "none" else f"{layer} {status} " + (f"({detail})" if status == "stale" else detail))  # O(1)
     return 0  # O(1)

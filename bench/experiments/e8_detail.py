@@ -1,8 +1,10 @@
 """E8: plan detail A/B. Sonnet builds one sitegen module from contracts only (SPEC section) vs contracts
 plus verbatim tests (the reference suite's tests for that module). Scored by the hidden suite for that module."""
+from __future__ import annotations
 import ast, json, re, shutil, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 from common import run_claude, pytest_counts, REPO
 
@@ -10,7 +12,7 @@ B = REPO / "bench"
 spec = (B / "task" / "SPEC.md").read_text(encoding="utf-8")
 
 
-def section(n):  # "## n. ..." up to the next "## "
+def section(n: int) -> str:  # "## n. ..." up to the next "## "
     m = re.search(rf"^## {n}\..*?(?=^## )", spec, re.S | re.M)
     assert m  # n names a section SPEC.md has
     return m.group(0)
@@ -20,7 +22,7 @@ ref_src = (B / "reference" / "tests" / "test_units.py").read_text(encoding="utf-
 tree = ast.parse(ref_src)
 
 
-def source(n):
+def source(n: ast.AST) -> str:
     s = ast.get_source_segment(ref_src, n)
     assert s is not None  # n was parsed from ref_src, so it has a position
     return s
@@ -29,7 +31,7 @@ def source(n):
 imports = "\n".join(source(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom)))
 
 
-def ref_tests(module):
+def ref_tests(module: str) -> tuple[str, int]:
     fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and module in source(n)]
     return imports + "\n\n" + "\n\n".join(source(n) for n in fns), len(fns)
 
@@ -38,7 +40,7 @@ MODULES = {"templates": 4, "markdown": 3}
 OUT = Path(__file__).parent / "results"; OUT.mkdir(exist_ok=True)
 
 
-def build(module, variant):
+def build(module: str, variant: str) -> dict[str, Any]:
     d = Path(tempfile.mkdtemp(prefix=f"e8-{module}-{variant}-"))
     pkg = d / "src" / "sitegen"; pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -58,9 +60,14 @@ def build(module, variant):
     return {"module": module, "variant": variant, "hidden": f"{p}/{t}", "verbatim_tests": ntests, "cost": round(r.cost, 3), "secs": round(r.seconds)}
 
 
-jobs = [(m, v) for m in MODULES for v in ("contracts", "tests")]
-with ThreadPoolExecutor(max_workers=4) as ex:
-    recs = list(ex.map(lambda a: build(*a), jobs))
-(OUT / "e8.json").write_text(json.dumps(recs, indent=1), encoding="utf-8")
-for r in recs:
-    print(r)
+def main() -> None:
+    jobs = [(m, v) for m in MODULES for v in ("contracts", "tests")]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        recs = list(ex.map(lambda a: build(*a), jobs))
+    (OUT / "e8.json").write_text(json.dumps(recs, indent=1), encoding="utf-8")
+    for r in recs:
+        print(r)
+
+
+if __name__ == "__main__":
+    main()

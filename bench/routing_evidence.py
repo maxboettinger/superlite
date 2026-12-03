@@ -12,6 +12,7 @@ import json
 import math
 import statistics
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,12 @@ import taskmetrics as mechanical  # noqa: E402  (old name `mechanical` is a thin
 RES = harness.RESULTS
 
 
-def med(xs):
+def med(xs: Iterable[Any]) -> float | None:
     xs = [x for x in xs if x is not None]
     return round(statistics.median(xs), 3) if xs else None
 
 
-def load_samples() -> list[dict]:
+def load_samples() -> list[dict[str, Any]]:
     pt = harness._load_plan_tools()
     out = []
     for p in sorted(glob.glob(str(RES / "*.json"))):
@@ -57,6 +58,7 @@ def load_samples() -> list[dict]:
                 continue
             tid = r["task"]
             plan = harness._run_plan(Path(d["config"]["run_dir"]))
+            assert plan is not None  # every replayed run keeps its plan file
             task = plan.by_id[tid]
             f = task.explicit_features
             out.append({"source": "ab:" + Path(p).parent.name + ":" + r.get("prime", "full"), "run": "A/B replay", "task": tid,
@@ -77,7 +79,7 @@ BANDS = {
 }
 
 
-def band_table(samples: list[dict]) -> list[dict]:
+def band_table(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for feat, bands in BANDS.items():
         for label, pred in bands:
@@ -99,7 +101,7 @@ def wilson_lower(k: int, n: int, z: float = 1.96) -> float | None:
     return round((p + z * z / (2 * n) - z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5) / d, 3)
 
 
-def fixer_stats() -> dict:
+def fixer_stats() -> dict[str, Any]:
     """What one miss costs: the fixer-sonnet assignments in the transcripts (duration and dollars)."""
     secs, cost = [], []
     for f in sorted(glob.glob(str(RES / "*superlite*.jsonl"))):
@@ -113,15 +115,16 @@ def fixer_stats() -> dict:
 BUDGETS_S = (15, 30, 60)
 
 
-def economics(samples: list[dict], fixer: dict, slack: dict | None = None) -> list[dict]:
+def economics(samples: list[dict[str, Any]], fixer: dict[str, Any], slack: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Per Haiku-eligible band: cost saved and extra seconds per task versus Sonnet, break-even first-time pass
     rate under +15/+30/+60 s budgets, and the recommended minimum. Base penalty and the Sonnet reference come from
     the A/B replay (same task, same brief); a miss costs one fixer-sonnet assignment on top (measured median)."""
-    def ab(m):
+    def ab(m: str) -> list[dict[str, Any]]:
         return [x for x in samples if x["source"].startswith("ab:") and x["model"] == m and x.get("prime", "full") == "full"]
     son_s, son_c = med(x["duration_s"] for x in ab("sonnet")), med(x["cost_usd"] for x in ab("sonnet"))
     R, Rc = fixer["median_s"], fixer["median_cost_usd"]
     out = []
+    p_cost: float | None = None
     for label, lo, hi in (("<=100", 0, 100), ("101-150", 100, 150)):
         hs = [x for x in samples if x["model"] == "haiku" and x["loc"] is not None and lo < x["loc"] <= hi]
         obs = [x for x in hs if x["ftp"] is not None]
@@ -134,8 +137,10 @@ def economics(samples: list[dict], fixer: dict, slack: dict | None = None) -> li
                 h = [x for x in hs if x["source"].startswith("ab:") and x.get("prime", "full") == prime]
                 if not h:
                     continue
-                base = round(med(x["duration_s"] for x in h) - son_s, 1)
-                saved = round(son_c - med(x["cost_usd"] for x in h), 4)
+                h_s, h_c = med(x["duration_s"] for x in h), med(x["cost_usd"] for x in h)
+                assert h_s is not None and son_c is not None and h_c is not None  # every replay sample carries a duration and a cost
+                base = round(h_s - son_s, 1)
+                saved = round(son_c - h_c, 4)
                 be = {}
                 for b in BUDGETS_S:
                     room = b - base
@@ -176,7 +181,7 @@ def economics(samples: list[dict], fixer: dict, slack: dict | None = None) -> li
     return out
 
 
-def misses(samples: list[dict]) -> dict:
+def misses(samples: list[dict[str, Any]]) -> dict[str, Any]:
     """Haiku tasks that did not pass first time, with reason and rework cost, plus unobserved ones."""
     recs: list[dict[str, Any]] = []
     for p in sorted(glob.glob(str(RES / "*.json"))):
@@ -211,21 +216,21 @@ def misses(samples: list[dict]) -> dict:
 SLACK_STEPS = (0, 60, 120)
 
 
-def slack_stats(samples: list[dict], fixer: dict, base_penalty: float | None) -> dict:
+def slack_stats(samples: list[dict[str, Any]], fixer: dict[str, Any], base_penalty: float | None) -> dict[str, Any]:
     """How often work is off the critical path, per run, and how the slack compares with Haiku's extra time and a miss.
     Strict set = lint-eligible or Kind: mechanical tasks (only x1 has any, and x1 was killed so its slack is meaningless);
     proxy sets = all tasks, and tasks whose only lint reason is LOC, in the runs that finished."""
-    runs: dict[str, list[dict]] = {}
+    runs: dict[str, list[dict[str, Any]]] = {}
     for x in samples:
         if x["source"] == "run" and x.get("slack_s") is not None and x.get("critical") is not None:
             runs.setdefault(x["run"], []).append(x)
     killed = {"combo-superlite-x1.mechanical", "combo-superlite-x1"}
 
-    def share(ts, step):
+    def share(ts: list[dict[str, Any]], step: int) -> float | None:
         return round(sum(1 for t in ts if t["critical"] is False and t["slack_s"] > step) / len(ts), 3) if ts else None
 
-    def block(pred):
-        per = {}
+    def block(pred: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+        per: dict[str, dict[str, Any]] = {}
         for run, ts in runs.items():
             ts = [t for t in ts if pred(t)]
             if ts and run not in killed:
@@ -249,7 +254,7 @@ def slack_stats(samples: list[dict], fixer: dict, base_penalty: float | None) ->
     }
 
 
-def min_slack(stats: dict) -> dict:
+def min_slack(stats: dict[str, Any]) -> dict[str, Any]:
     need_miss = stats["slack_needed_to_absorb_miss_s"]
     need_pass = stats["slack_needed_to_absorb_pass_s"]
     rec = int(math.ceil(need_miss / 30.0) * 30)
@@ -263,7 +268,7 @@ def min_slack(stats: dict) -> dict:
                             need_pass, stats["miss_extra_s"], need_miss)}
 
 
-def money_left(samples: list[dict], ms: int, ratio: float | None) -> dict:
+def money_left(samples: list[dict[str, Any]], ms: int, ratio: float | None) -> dict[str, Any]:
     """Mechanical or lint-eligible tasks the critical-path / slack rule keeps off Haiku, and what Haiku would have saved."""
     rows, left = [], 0.0
     for x in samples:
@@ -285,7 +290,7 @@ def money_left(samples: list[dict], ms: int, ratio: float | None) -> dict:
             "caveat": "x1 was killed: its critical-path flags are all ties, so every candidate there counts as excluded"}
 
 
-def startup() -> dict:
+def startup() -> dict[str, Any]:
     """Prime assignments (dispatch -> READY) per model from the transcripts that use the prime protocol."""
     rows = []
     for f in sorted(glob.glob(str(RES / "*superlite*.jsonl"))):
@@ -309,7 +314,7 @@ def startup() -> dict:
     return out
 
 
-def prime_ab() -> dict:
+def prime_ab() -> dict[str, Any]:
     p = RES / "mechanical-ab-prime-size-x1" / "results.json"
     if not p.is_file():
         return {}
@@ -324,7 +329,9 @@ def prime_ab() -> dict:
     return out
 
 
-def recommendation(samples, bands, start, pab, econ, miss, fixer, slack, ms, left) -> dict:
+def recommendation(samples: list[dict[str, Any]], bands: list[dict[str, Any]], start: dict[str, Any], pab: dict[str, Any],
+                   econ: list[dict[str, Any]], miss: dict[str, Any], fixer: dict[str, Any], slack: dict[str, Any], ms: dict[str, Any],
+                   left: dict[str, Any]) -> dict[str, Any]:
     ab = {m: [s for s in samples if s["source"].startswith("ab:") and s["model"] == m and s.get("prime", "full") == "full"] for m in ("haiku", "sonnet")}
     return {
         "generated_from": "bench/routing_evidence.py",
@@ -362,11 +369,13 @@ def recommendation(samples, bands, start, pab, econ, miss, fixer, slack, ms, lef
     }
 
 
-def fmt(v):
+def fmt(v: object) -> object:
     return "-" if v is None else v
 
 
-def markdown(samples, bands, start, pab, rec, econ, miss, fixer, slack, ms, left) -> str:
+def markdown(samples: list[dict[str, Any]], bands: list[dict[str, Any]], start: dict[str, Any], pab: dict[str, Any], rec: dict[str, Any],
+             econ: list[dict[str, Any]], miss: dict[str, Any], fixer: dict[str, Any], slack: dict[str, Any], ms: dict[str, Any],
+             left: dict[str, Any]) -> str:
     L = ["# Routing recommendation (generated by bench/routing_evidence.py)", "",
          "Evidence base: %d task samples (%d Haiku). **Haiku evidence is one task**: combo T8 `refs` (80 LOC, 1 component, fast tests, "
          "no hard Review Focus) = x1 (killed, unfinished) + 6 A/B replays + 3 mini-prime replays. Everything else about Haiku is untested." %
@@ -466,11 +475,17 @@ def main() -> int:
     ab_full = lambda m: [x for x in samples if x["source"].startswith("ab:") and x["model"] == m and x.get("prime", "full") == "full"]  # noqa: E731
     base = None
     if ab_full("haiku") and ab_full("sonnet"):
-        base = round(med(x["duration_s"] for x in ab_full("haiku")) - med(x["duration_s"] for x in ab_full("sonnet")), 1)
+        haiku_s, sonnet_s = med(x["duration_s"] for x in ab_full("haiku")), med(x["duration_s"] for x in ab_full("sonnet"))
+        assert haiku_s is not None and sonnet_s is not None  # both groups are non-empty and every replay sample has a duration
+        base = round(haiku_s - sonnet_s, 1)
     slack = slack_stats(samples, fixer, base)
     ms = min_slack(slack)
     econ, miss = economics(samples, fixer, slack), misses(samples)
-    ratio = round(med(x["cost_usd"] for x in ab_full("haiku")) / med(x["cost_usd"] for x in ab_full("sonnet")), 3) if base is not None else None
+    ratio = None
+    if base is not None:
+        haiku_c, sonnet_c = med(x["cost_usd"] for x in ab_full("haiku")), med(x["cost_usd"] for x in ab_full("sonnet"))
+        assert haiku_c is not None and sonnet_c is not None  # base is set only when both groups are non-empty
+        ratio = round(haiku_c / sonnet_c, 3)
     left = money_left(samples, ms["min_slack_s"], ratio)
     rec = recommendation(samples, bands, start, pab, econ, miss, fixer, slack, ms, left)
     doc = {"recommendation": rec, "rules": rec["rules"], "bands": bands, "startup": start, "prime_ab": pab,

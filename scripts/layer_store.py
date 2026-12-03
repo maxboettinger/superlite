@@ -6,7 +6,9 @@ import os  # O(1)
 import subprocess  # O(1)
 import contextlib  # O(1)
 import tempfile  # O(1)
+from collections.abc import Generator  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 KEEP = 200  # O(1)  newest green hashes kept per layer
 STILL_ACTIVE = 259  # O(1)  Windows GetExitCodeProcess value of a live process
@@ -22,7 +24,7 @@ def store_path(root: Path) -> Path:  # O(1)
     return (Path(root) / r.stdout.strip()).resolve() / "superlite" / "test-layers.json"  # O(1)
 
 
-def read_json(path: Path) -> dict:  # O(1)
+def read_json(path: Path) -> dict[str, Any]:  # O(1)
     try:  # O(1)
         data = json.loads(Path(path).read_text(encoding="utf-8"))  # O(size)
     except (OSError, ValueError):  # O(1)
@@ -30,7 +32,7 @@ def read_json(path: Path) -> dict:  # O(1)
     return data if isinstance(data, dict) else {}  # O(1)
 
 
-def write_json(path: Path, data: dict) -> None:  # O(1)
+def write_json(path: Path, data: dict[str, Any]) -> None:  # O(1)
     path = Path(path)  # O(1)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")  # O(1)
@@ -46,13 +48,13 @@ def write_json(path: Path, data: dict) -> None:  # O(1)
         raise  # O(1)
 
 
-def layer_entry(store: Path, layer: str) -> dict:  # O(1)
+def layer_entry(store: Path, layer: str) -> dict[str, Any]:  # O(1)
     layers = read_json(store).get("layers")  # O(size)
     entry = layers.get(layer) if isinstance(layers, dict) else None  # O(1)
     return entry if isinstance(entry, dict) else {}  # O(1)
 
 
-def _checkout_files(entry: dict, checkout: str | None) -> dict | None:  # O(1)
+def _checkout_files(entry: dict[str, Any], checkout: str | None) -> dict[str, Any] | None:  # O(1)
     if checkout is None:  # O(1)
         files = entry.get("files")  # O(1)
     else:  # O(1)
@@ -61,7 +63,7 @@ def _checkout_files(entry: dict, checkout: str | None) -> dict | None:  # O(1)
     return files if isinstance(files, dict) else None  # O(1)
 
 
-def manifest_of(entry: dict, checkout: str | None = None) -> dict:  # O(1)
+def manifest_of(entry: dict[str, Any], checkout: str | None = None) -> dict[str, Any]:  # O(1)
     files = _checkout_files(entry, checkout)  # O(1)
     return {} if files is None else files  # O(1)
 
@@ -71,12 +73,12 @@ def is_green(store: Path, layer: str, digest: str) -> bool:  # O(1)
     return isinstance(green, list) and digest in green  # O(KEEP)
 
 
-def _lock(store: Path):  # O(1)  exclusive sidecar lock around a read-modify-write; unlocked when unavailable
+def _lock(store: Path) -> contextlib.AbstractContextManager[None]:  # O(1)  exclusive sidecar lock around a read-modify-write; unlocked when unavailable
     return _locked(Path(store).with_name("test-layers.lock"))  # O(1)
 
 
 @contextlib.contextmanager
-def _locked(path: Path):  # O(1)
+def _locked(path: Path) -> Generator[None, None, None]:  # O(1)
     fd = None  # O(1)
     kind = ""  # O(1)
     try:  # O(1)
@@ -108,13 +110,13 @@ def _locked(path: Path):  # O(1)
             os.close(fd)  # O(1)
 
 
-def stamp_of(store: Path, layer: str, digest: str) -> dict | None:  # O(1)
+def stamp_of(store: Path, layer: str, digest: str) -> dict[str, Any] | None:  # O(1)
     stamps = layer_entry(store, layer).get("stamps")  # O(size)
     rec = stamps.get(digest) if isinstance(stamps, dict) else None  # O(1)
     return rec if isinstance(rec, dict) else None  # O(1)
 
 
-def record_green(store: Path, layer: str, digest: str, files: dict[str, str], checkout: str | None = None, stamp: dict | None = None) -> None:  # O(1)
+def record_green(store: Path, layer: str, digest: str, files: dict[str, str], checkout: str | None = None, stamp: dict[str, Any] | None = None) -> None:  # O(1)
     with _lock(store):  # O(wait)
         data = read_json(store)  # O(size)
         raw_layers = data.get("layers")  # O(1)
@@ -165,7 +167,7 @@ def start_run(store: Path, layer: str, digest: str, pid: int, wait: str | None =
         write_json(lock_path(store), lock)  # O(size)
 
 
-def pending(store: Path, layer: str) -> dict:  # O(1)
+def pending(store: Path, layer: str) -> dict[str, Any]:  # O(1)
     held = read_json(lock_path(store)).get(layer)  # O(size)
     return held if isinstance(held, dict) else {}  # O(1)
 

@@ -31,7 +31,12 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from plan_tools import Plan, Task
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
@@ -59,7 +64,7 @@ def parse_arms(spec: str | None, models: list[str], primes: list[str]) -> list[t
     reviewers) and any model with an entry in models.json; without --arms the legacy models x primes grid is used
     (haiku -> implementer-haiku, sonnet -> implementer)."""
     known = set(harness.PRICES)
-    arms = []
+    arms: list[tuple[str, str, str]] = []
     if spec:
         for part in spec.split(","):
             bits = part.strip().split(":")
@@ -118,7 +123,7 @@ def stub_commit(run_dir: Path, ref: str | None) -> str:
     return "HEAD"
 
 
-def pick_tasks(plan, names: list[str] | None, select: str | None = None) -> tuple[list, str]:
+def pick_tasks(plan: Plan, names: list[str] | None, select: str | None = None) -> tuple[list[Task], str]:
     if names:
         return [plan.by_id[n] for n in names], "named with --tasks (not marked mechanical in the plan unless it says so)"
     if select:
@@ -137,11 +142,11 @@ def pick_tasks(plan, names: list[str] | None, select: str | None = None) -> tupl
     return mech, "marked `Kind: mechanical` in the plan"
 
 
-def owned_tests(task) -> list[str]:
+def owned_tests(task: Task) -> list[str]:
     return [p for p in task.owns if re.search(r"(^|/)(tests?|__tests__)/|(^|/)test_|\.test\.|_test\.", p)]
 
 
-def brief_for(task, root: Path, template: str | None = None) -> str:
+def brief_for(task: Task, root: Path, template: str | None = None) -> str:
     if template:  # a fixer or reviewer arm needs its own brief: {task_id} {title} {owns} {root}
         return Path(template).read_text(encoding="utf-8").format(task_id=task.id, title=task.title, owns=", ".join(task.owns), root=root)
     return (f"You are a superlite implementer. Project root: {root}. Read `.superlite/prime.md` (the shared plan and spec) "
@@ -163,7 +168,7 @@ def section(text: str, head_re: str, level: str = "##") -> str:
     return m.group(0) + (rest[:nxt.start()] if nxt else rest)
 
 
-def mini_prime(plan, task, dest: Path) -> str:
+def mini_prime(plan: Plan, task: Task, dest: Path) -> str:
     """3-5k tokens for a Haiku agent: the plan's goal/constraints, this task's block, the stub files it owns and the
     SPEC sections it cites (`A§n` / `B§n`, Part A / Part B headings) instead of the whole plan."""
     text = plan.to_text()
@@ -191,7 +196,7 @@ def default_verify(root: Path) -> tuple[str, str]:
 
 
 # ---- one run -------------------------------------------------------------------------------------
-def prepare(run_dir: Path, commit: str, dest: Path, setup: str, mini: tuple | None = None) -> None:
+def prepare(run_dir: Path, commit: str, dest: Path, setup: str, mini: tuple[Plan, Task] | None = None) -> None:
     subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", str(run_dir), str(dest)], check=True, capture_output=True)
     subprocess.run(["git", "checkout", "--quiet", commit], cwd=dest, check=True, capture_output=True)
     sl = run_dir / ".superlite"
@@ -206,7 +211,7 @@ def prepare(run_dir: Path, commit: str, dest: Path, setup: str, mini: tuple | No
         subprocess.run(setup, cwd=dest, shell=True, capture_output=True, env=harness.with_node(harness.clean_env()), timeout=600)
 
 
-def agent_def(model: str, agent: str | None = None) -> dict:
+def agent_def(model: str, agent: str | None = None) -> dict[str, Any]:
     """The plugin's agent file as a `--agents` entry. The plugin itself is not loaded: its
     block-coordinator-edits hook rejects every edit made by a top-level session, and here the agent is the top level."""
     text = (ROOT / "agents" / f"{agent or AGENTS[model].split(':')[1]}.md").read_text(encoding="utf-8")
@@ -226,10 +231,10 @@ def claude_cmd(model: str, prompt: str, budget: float, agent: str | None = None)
             "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--max-budget-usd", f"{budget:.2f}"]
 
 
-def score(dest: Path, task, verify: str, hidden: Path | None) -> dict:
+def score(dest: Path, task: Task, verify: str, hidden: Path | None) -> dict[str, Any]:
     env = harness.with_node(dict(os.environ, PYTHONPATH=os.pathsep.join([str(dest / "src"), str(dest)])))
     tests = owned_tests(task)
-    out: dict = {}
+    out: dict[str, Any] = {}
     if verify and tests:
         p = subprocess.run(verify.format(tests=" ".join(tests)), cwd=dest, shell=True, env=env, capture_output=True, text=True, timeout=300)
         tail = [ln for ln in (p.stdout + p.stderr).strip().splitlines() if ln.strip()][-1:] or [""]
@@ -263,7 +268,7 @@ def score(dest: Path, task, verify: str, hidden: Path | None) -> dict:
     return out
 
 
-def execute(job: dict) -> dict:
+def execute(job: dict[str, Any]) -> dict[str, Any]:
     task, model, k, dest, budget = job["task"], job["model"], job["k"], job["dest"], job["budget"]
     agent = job.get("agent") or AGENTS[model].split(":")[1]
     tag = f"{task.id}-{agent}-{model}-{job['prime']}-{k}"
@@ -316,9 +321,9 @@ def execute(job: dict) -> dict:
     return rec
 
 
-def fail_reason(r: dict) -> str:
+def fail_reason(r: dict[str, Any]) -> str:
     if r.get("error"):
-        return "error: " + r["error"]
+        return f"error: {r['error']}"
     if r.get("timed_out"):
         return "timeout"
     if r.get("subtype") and r["subtype"] != "success":
@@ -326,16 +331,16 @@ def fail_reason(r: dict) -> str:
     if r.get("status") in ("NEEDS_CONTEXT", "BLOCKED"):
         return f"{r['status']}: {r.get('reply', '')[:120]}"
     if r.get("own_ok") is False:
-        return "own tests red: " + r.get("own_tail", "")
+        return f"own tests red: {r.get('own_tail', '')}"
     if r.get("hidden_total") and r["hidden_passed"] != r["hidden_total"]:
-        return f"hidden {r['hidden_passed']}/{r['hidden_total']}: " + ", ".join(r["hidden_failed"][:3])
+        return f"hidden {r['hidden_passed']}/{r['hidden_total']}: {', '.join(r['hidden_failed'][:3])}"
     if r.get("out_of_scope"):
-        return "edited files it does not own: " + ", ".join(r["out_of_scope"][:3])
+        return f"edited files it does not own: {', '.join(r['out_of_scope'][:3])}"
     return "unknown (no result event)"
 
 
 # ---- aggregation and output ----------------------------------------------------------------------
-def aggregate(runs: list[dict]) -> list[dict]:
+def aggregate(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for tid in sorted({r["task"] for r in runs}, key=lambda t: int(re.sub(r"\D", "", t) or 0)):
         dflt = lambda r: r.get("agent") or AGENTS.get(r["model"], ":" + r["model"]).split(":")[1]  # noqa: E731
@@ -355,7 +360,7 @@ def aggregate(runs: list[dict]) -> list[dict]:
     return rows
 
 
-def render(rows: list[dict], total_cost: float, cap: float) -> str:
+def render(rows: list[dict[str, Any]], total_cost: float, cap: float) -> str:
     cols = ["task", "agent", "model", "prime", "pass", "1st tool s", "prime tok", "median s", "median $", "tools", "out tok", "ctx tok", "failures"]
     lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
@@ -367,10 +372,10 @@ def render(rows: list[dict], total_cost: float, cap: float) -> str:
 
 
 # ---- offline replay (#682) -----------------------------------------------------------------------
-def replay_order(cases: list, arms: list, n: int, seed: int) -> list:
+def replay_order(cases: Sequence[str], arms: Sequence[str], n: int, seed: int) -> list[tuple[str, str, int]]:
     """Runs as (case, arm, k): rounds k ascending; each round holds every arm once per case, arm order shuffled by seed."""
     rng = random.Random(seed)
-    out = []
+    out: list[tuple[str, str, int]] = []
     for k in range(1, n + 1):
         for case in cases:
             order = list(arms)
@@ -379,7 +384,7 @@ def replay_order(cases: list, arms: list, n: int, seed: int) -> list:
     return out
 
 
-def _replay_cmd(template: str | None, arm: str, cfg: dict, prompt: Path, workdir: Path, budget: float) -> str:
+def _replay_cmd(template: str | None, arm: str, cfg: dict[str, Any], prompt: Path, workdir: Path, budget: float) -> str:
     lead = cfg["lead"]
     if template is None:
         template = ("claude -p --model {model} --effort {effort} --plugin-dir " + shlex.quote(str(ROOT)) +
@@ -404,14 +409,15 @@ def _replay_exec(cmd: str, workdir: Path, log: Path, timeout: float) -> tuple[st
     return end, time.time() - t0
 
 
-def _shell(cmd: str, cwd: Path, timeout: float = 600) -> subprocess.CompletedProcess:
+def _shell(cmd: str, cwd: Path, timeout: float = 600) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(cmd, cwd=cwd, shell=True, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", "")
 
 
-def _replay_one(case: dict, arm: str, cfg: dict, k: int, a, work: Path, budget: float, cases_dir: Path) -> dict:
+def _replay_one(case: dict[str, Any], arm: str, cfg: dict[str, Any], k: int, a: argparse.Namespace, work: Path, budget: float,
+                cases_dir: Path) -> dict[str, Any]:
     repo = Path(case["repo"])
     dest = work / f"{case['id']}-{arm}-{k}"
     prepare(repo, case.get("base", "HEAD"), dest, case.get("setup", ""))
@@ -431,6 +437,7 @@ def _replay_one(case: dict, arm: str, cfg: dict, k: int, a, work: Path, budget: 
         usage["cache_write"] += u.get("cacheCreationInputTokens", 0)
     cost = float(last.get("total_cost_usd") or 0.0)
     repo_ok = hidden_ok = False
+    diff = ""
     judge = None
     quality = 0.0
     if end != "timeout":
@@ -461,7 +468,7 @@ def _replay_one(case: dict, arm: str, cfg: dict, k: int, a, work: Path, budget: 
             "tests": {"repo_ok": repo_ok, "hidden_ok": hidden_ok}, "judge": judge, "quality": quality}
 
 
-def replay_main(argv: list) -> int:
+def replay_main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="mechanical_ab.py replay", description="offline replay of recorded cases per run config")
     ap.add_argument("cases", type=Path, help="JSON list of cases: id, repo, base, title, body, test_cmd, hidden_test")
     ap.add_argument("--arms", required=True, help="comma-separated run config names")
