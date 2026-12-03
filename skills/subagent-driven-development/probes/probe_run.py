@@ -81,7 +81,10 @@ import time  # O(1)
 import traceback  # O(1)
 import types  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Generator, Iterable  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 if str(HERE) not in sys.path:  # O(len sys.path)
@@ -127,7 +130,7 @@ def worker_env(timeout: float) -> dict[str, str]:  # O(e) environment size
     return env  # O(1)
 
 
-def kill_tree(proc: subprocess.Popen) -> None:  # O(1) total + taskkill spawn
+def kill_tree(proc: subprocess.Popen[str]) -> None:  # O(1) total + taskkill spawn
     """Kill the process we started and its descendants, by PID only."""  # O(1)
     pid = proc.pid  # O(1)
     try:  # O(1)
@@ -152,7 +155,7 @@ def kill_tree(proc: subprocess.Popen) -> None:  # O(1) total + taskkill spawn
         pass  # O(1)
 
 
-def load_module(path: Path):  # O(src bytes) total (exec module)
+def load_module(path: Path) -> types.ModuleType:  # O(src bytes) total (exec module)
     name = "_probemod_" + hashlib.md5(str(path).encode()).hexdigest()[:10]  # O(len path)
     if name in sys.modules:  # O(1)
         return sys.modules[name]  # O(1)
@@ -172,7 +175,7 @@ def probe_modules(extra: Path | None) -> list[Path]:  # O(m log m) total, m = pr
     return mods  # O(1)
 
 
-def load_catalog(extra: Path | None) -> tuple[list[dict], list[str]]:  # O(m + p) total + module exec
+def load_catalog(extra: Path | None) -> tuple[list[dict[str, Any]], list[str]]:  # O(m + p) total + module exec
     catalog, errors = [], []  # O(1)
     for path in probe_modules(extra):  # O(m) iterations
         try:  # O(1)
@@ -192,10 +195,10 @@ def frames_from_text(text: str) -> list[tuple[str, int]]:  # O(len text) total
     """Innermost-first frames from a Python traceback, a faulthandler dump or both."""  # O(1)
     if "most recent call first" in text:  # O(len text) substring search
         text = text[text.index("most recent call first"):]  # O(len text) slice
-        return [(f, int(n)) for f, n in FRAME_RE.findall(text)]  # O(len text) regex
+        return [(str(f), int(n)) for f, n in FRAME_RE.findall(text)]  # O(len text) regex
     if TRACE_MARK in text:  # O(len text) substring search
         chunk = text[text.rindex(TRACE_MARK):]  # O(len text) rindex + slice
-        return [(f, int(n)) for f, n in FRAME_RE.findall(chunk)][::-1]  # O(len text) regex + reverse
+        return [(str(f), int(n)) for f, n in FRAME_RE.findall(chunk)][::-1]  # O(len text) regex + reverse
     return []  # O(1)
 
 
@@ -203,7 +206,7 @@ def exc_from_text(text: str) -> str:  # O(len text) total
     for line in reversed([x for x in text.strip().splitlines() if x.strip()]):  # O(len text) split/filter
         m = re.match(r"^([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)?)\b:?", line)  # O(len line) regex per iteration
         if m and not line.startswith((" ", "\t")):  # O(1)
-            return m.group(1)  # O(1)
+            return str(m.group(1))  # O(1)
     return "Exception"  # O(1)
 
 
@@ -220,7 +223,7 @@ class _WorkerState:  # O(1)
     dead_input: Any = None  # O(1) | last_input as it was then: the step overwrites last_input before it replies
     port: Any = None  # O(1) | adapter-supplied
     stop: Any = None  # O(1)
-    raises: tuple = ()  # O(1)
+    raises: tuple[Any, ...] = ()  # O(1)
     run_kw = False  # O(1)
 
 
@@ -248,7 +251,7 @@ def _stop_server(st: _WorkerState) -> None:  # O(1) + join wait <=2s
     st.stop = None  # O(1)
 
 
-def _safe(fn):  # O(1) + callback cost
+def _safe(fn: Callable[[], object]) -> None:  # O(1) + callback cost
     try:  # O(1)
         fn()  # O(1)
     except Exception:  # O(1)
@@ -291,7 +294,7 @@ def _raw_request(port: int, data: bytes, timeout: float) -> int:  # O(len data +
     return int(m.group(1)) if m else 0  # O(1)
 
 
-def _bad_status(status: int, expect) -> str | None:  # O(k log k) k = expected statuses
+def _bad_status(status: int, expect: dict[str, Any] | None) -> str | None:  # O(k log k) k = expected statuses
     if expect and expect.get("status"):  # O(1)
         return None if status in expect["status"] else f"status {status} not in {sorted(expect['status'])}"  # O(k) membership; sorted only on mismatch
     if 500 <= status < 600 and status not in BENIGN_5XX:  # O(1)
@@ -299,7 +302,7 @@ def _bad_status(status: int, expect) -> str | None:  # O(k log k) k = expected s
     return None  # O(1)
 
 
-def named_raise(e: BaseException, names) -> bool:  # O(mro * k) k = names
+def named_raise(e: BaseException, names: Iterable[str]) -> bool:  # O(mro * k) k = names
     """True when a class in e's MRO is named in `names` (bare, qualified or module-dotted)."""  # O(1)
     for c in type(e).__mro__:  # O(mro) iterations
         mod = getattr(c, "__module__", "")  # O(1)
@@ -308,11 +311,12 @@ def named_raise(e: BaseException, names) -> bool:  # O(mro * k) k = names
     return False  # O(1)
 
 
-def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first: bool = True):  # O(adapter call + input + output bytes) total
+def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any] | None, timeout: float, first: bool = True) -> tuple[tuple[object, ...] | None, dict[str, Any] | None]:  # O(adapter call + input + output bytes) total
     """Return (normalized_result, problem|None). problem = dict(status, detail, ...)."""  # O(1)
     ad = st.adapter  # O(1)
     expected = tuple(getattr(ad, "EXPECTED_ERRORS", (ValueError,)))  # O(k) k = expected error types
     named = st.raises  # O(1)
+    payload: Any = item  # O(1) | the shape depends on the entry kind
     try:  # O(1)
         if entry in ("request", "raw") and (st.port is None or not _healthy(st)):  # O(1)
             if st.port is not None:  # O(1)
@@ -329,7 +333,7 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first:
                 _start_server(st)  # O(1)
         if entry == "call":  # O(1)
             try:  # O(1)
-                r = ad.call(item)  # O(adapter call) + O(len result)
+                r = ad.call(payload)  # O(adapter call) + O(len result)
                 res, text = ("ok", repr(r)[:500]), repr(r)  # O(len result) repr twice
             except expected as e:  # O(1)
                 res, text = ("err", type(e).__name__), ""  # O(1)
@@ -339,7 +343,7 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first:
                 res, text = ("err", type(e).__name__), ""  # O(1)
         elif entry == "run":  # O(1)
             try:  # O(1)
-                rc, out, err = ad.run(*item, timeout=timeout) if st.run_kw else ad.run(*item)  # O(adapter run) + process spawn
+                rc, out, err = ad.run(*payload, timeout=timeout) if st.run_kw else ad.run(*payload)  # O(adapter run) + process spawn
             except expected as e:  # O(1)
                 return ("err", type(e).__name__), None  # O(1)
             except Exception as e:  # O(1) | named in raises=
@@ -355,7 +359,7 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first:
                              "frames": frames_from_text(err)}  # O(len err)
         elif entry == "request":  # O(1)
             try:  # O(1)
-                status, js = ad.request(*item)  # O(adapter request) + network I/O
+                status, js = ad.request(*payload)  # O(adapter request) + network I/O
             except expected as e:  # O(1)
                 return ("err", type(e).__name__), None  # O(1)
             except Exception as e:  # O(1) | named in raises=
@@ -367,7 +371,7 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first:
             if bad:  # O(1)
                 return res, {"status": "wrong-status", "detail": bad, "http": status}  # O(1)
         else:  # O(1) | raw
-            status = _raw_request(st.port, item, timeout)  # O(request + response) network I/O
+            status = _raw_request(st.port, payload, timeout)  # O(request + response) network I/O
             res, text = ("status", status), ""  # O(1)
             bad = None if status == 0 else _bad_status(status, expect)  # O(1)
             if bad:  # O(1)
@@ -390,7 +394,7 @@ def _exec_one(st: _WorkerState, entry: str, item, expect, timeout: float, first:
     return res, None  # O(1)
 
 
-def _step(st: _WorkerState, msg: dict, modules: dict) -> dict:  # O(items * exec cost) total
+def _step(st: _WorkerState, msg: dict[str, Any], modules: dict[str, Any]) -> dict[str, Any]:  # O(items * exec cost) total
     import faulthandler  # O(1) cached import
     path = msg["module"]  # O(1)
     if path not in modules:  # O(1)
@@ -411,7 +415,7 @@ def _step(st: _WorkerState, msg: dict, modules: dict) -> dict:  # O(items * exec
             return {"status": "error", "detail": f"make failed: {type(e).__name__}: {e}"[:200],  # O(1)
                     "size": size}  # O(1)
         items = list(inp) if type(inp).__name__ == "Seq" else [inp]  # O(items)
-        results = []  # O(1)
+        results: list[Any] = []  # O(1)
         for item in items:  # O(items) iterations
             res, problem = _exec_one(st, entry, item, probe.get("expect"), timeout, first=not results)  # O(exec cost) per item
             results.append(res)  # O(1)
@@ -452,7 +456,7 @@ def _step(st: _WorkerState, msg: dict, modules: dict) -> dict:  # O(items * exec
     return out  # O(1)
 
 
-def _warm(st: _WorkerState, timeout: float) -> dict:  # O(adapter run) + process spawn
+def _warm(st: _WorkerState, timeout: float) -> dict[str, Any]:  # O(adapter run) + process spawn
     os.environ["SUPERLITE_PROBE_TIMEOUT"] = str(timeout)  # O(1)
     t0 = time.perf_counter()  # O(1)
     try:  # O(1)
@@ -465,7 +469,7 @@ def _warm(st: _WorkerState, timeout: float) -> dict:  # O(adapter run) + process
     return {"ok": True, "elapsed": round(time.perf_counter() - t0, 3)}  # O(1)
 
 
-def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages received
+def worker_main(a: argparse.Namespace) -> int:  # O(steps * step cost) total, steps = messages received
     proto_in = os.fdopen(os.dup(0), "r", encoding="utf-8")  # O(1)
     proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8")  # O(1)
     null = os.open(os.devnull, os.O_RDWR)  # O(1)
@@ -476,7 +480,7 @@ def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages recei
     import faulthandler  # O(1)
     faulthandler.enable(file=sys.stderr)  # O(1)
 
-    def send(obj):  # O(len obj)
+    def send(obj: object) -> None:  # O(len obj)
         proto_out.write(json.dumps(obj) + "\n")  # O(len obj) serialize + write
         proto_out.flush()  # O(1)
 
@@ -510,7 +514,7 @@ def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages recei
     except BaseException as e:  # O(1) | noqa: BLE001
         send({"ready": False, "error": f"{type(e).__name__}: {e}"})  # O(1)
         return 2  # O(1)
-    modules: dict = {}  # O(1)
+    modules: dict[str, Any] = {}  # O(1)
     for line in proto_in:  # O(steps) iterations
         try:  # O(1)
             msg = json.loads(line)  # O(len line) parse
@@ -536,13 +540,13 @@ def worker_main(a) -> int:  # O(steps * step cost) total, steps = messages recei
 class Cfg:  # O(1)
     out_root: Path  # set by main only; readers fall back to root  # O(1)
 
-    def __init__(self, root: Path, adapter: Path, probes_dir: Path | None, timeout: float):  # O(1)
+    def __init__(self, root: Path, adapter: Path, probes_dir: Path | None, timeout: float) -> None:  # O(1)
         self.root, self.adapter, self.probes_dir, self.timeout = root, adapter, probes_dir, timeout  # O(1)
         self.stats_lock = threading.Lock()  # O(1)
         self.killed_pids: list[int] = []  # O(1)
         self.server_starts: dict[int, int] = {}  # O(1)
-        self.late_inputs: dict[tuple, Any] = {}  # O(1) | (probe id, size) -> repr of the input of a late death
-        self.late_deaths: list = []  # O(1) | (meta, size) of passing request probes whose server was found dead next
+        self.late_inputs: dict[tuple[Any, ...], Any] = {}  # O(1) | (probe id, size) -> repr of the input of a late death
+        self.late_deaths: list[Any] = []  # O(1) | (meta, size) of passing request probes whose server was found dead next
         self.server_ports: set[int] = set()  # O(1)
         self.workers_started = 0  # O(1)
         self.raises: list[str] = []  # O(1)
@@ -567,7 +571,7 @@ class Cfg:  # O(1)
 
 
 @functools.lru_cache(maxsize=1)  # O(1) one load per process: the sync memo (#1145) lives in that module
-def _pyrun_module():  # O(module size) once per process
+def _pyrun_module() -> types.ModuleType:  # O(module size) once per process
     """scripts/_pyrun.py loaded by path under a private name (no sys.path change, no clash)."""  # O(1)
     spec = importlib.util.spec_from_file_location(  # O(1)
         "_superlite_pyrun", HERE.parent / "scripts" / "_pyrun.py")  # O(1)
@@ -582,22 +586,23 @@ def project_python(root: Path) -> str:  # O(d + P) file lookups; one uv sync per
     without one, its own .venv synced once instead of the main checkout's (#1145); VIRTUAL_ENV; else ours.
     A copy of this file without the scripts folder falls back to sys.executable."""
     try:  # O(1)
-        return _pyrun_module().tree_python(root, "probe_run")  # O(d + P)
+        python: str = _pyrun_module().tree_python(root, "probe_run")  # O(d + P)
+        return python  # O(d + P)
     except Exception:  # missing or broken _pyrun | O(1)
         return sys.executable  # O(1)
 
 
 class Worker:  # O(1) + process spawn + wait for ready <=60s
-    def __init__(self, cfg: Cfg):  # O(1)
+    def __init__(self, cfg: Cfg) -> None:  # O(1)
         self.cfg = cfg  # O(1)
         self.dead = False  # O(1)
-        self.last_request: tuple[dict, Any] | None = None  # O(1) | this worker's previous passing request probe
+        self.last_request: tuple[dict[str, Any], Any] | None = None  # O(1) | this worker's previous passing request probe
         self.errf = tempfile.NamedTemporaryFile(prefix="probe-worker-", suffix=".err", delete=False)  # O(1)
         cmd = [project_python(getattr(cfg, "out_root", cfg.root)), "-X", "utf8", str(HERE / "probe_run.py"), "--worker",  # O(1) project interpreter: the project's .venv, not a --commit checkout's
                "--root", str(cfg.root), "--adapter", str(cfg.adapter)]  # O(1)
         if getattr(cfg, "raises", []):  # O(1)
             cmd += ["--raises", ",".join(cfg.raises)]  # O(k)
-        kw: dict = {}  # O(1)
+        kw: dict[str, Any] = {}  # O(1)
         if IS_WIN:  # O(1)
             kw["creationflags"] = 0x08000000 | 0x00000200  # O(1) | CREATE_NO_WINDOW | NEW_PROCESS_GROUP
         else:  # O(1)
@@ -606,11 +611,11 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,  # O(1) + process spawn
                                   stderr=self.errf, text=True, encoding="utf-8", bufsize=1,  # O(1)
                                   cwd=str(cfg.root), env=env, **kw)  # O(1)
-        self.q: queue.Queue = queue.Queue()  # O(1)
+        self.q: queue.Queue[Any] = queue.Queue()  # O(1)
         threading.Thread(target=self._read, daemon=True).start()  # O(1)
         self.tmp = None  # O(1)
         self.real_pid = None  # O(1)
-        self.entries: dict = {}  # O(1)
+        self.entries: dict[str, Any] = {}  # O(1)
         with cfg.stats_lock:  # O(1)
             cfg.workers_started += 1  # O(1)
         try:  # O(1)
@@ -623,7 +628,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
             raise RuntimeError(f"adapter failed to load: {err.strip()[-400:]}")  # O(1) + kill/wait
         self.real_pid, self.tmp, self.entries = ready["pid"], ready["tmp"], ready["entries"]  # O(1)
 
-    def _read(self):  # O(output lines) total
+    def _read(self) -> None:  # O(output lines) total
         try:  # O(1)
             assert self.p.stdout is not None  # O(1) | PIPE
             for line in self.p.stdout:  # O(lines) iterations
@@ -649,14 +654,14 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
         except OSError:  # O(1)
             return ""  # O(1)
 
-    def _kill(self):  # O(1) + taskkill spawn
+    def _kill(self) -> None:  # O(1) + taskkill spawn
         pids = [x for x in (self.p.pid, self.real_pid) if x]  # O(1)
         kill_tree(self.p)  # O(1) + taskkill spawn
         with self.cfg.stats_lock:  # O(1)
             self.cfg.killed_pids.extend(pids)  # O(1)
         self.dead = True  # O(1)
 
-    def step(self, meta: dict, size, timeout: float) -> dict:  # O(msg + reply + stderr tail) total, blocks <=timeout
+    def step(self, meta: dict[str, Any], size: int | None, timeout: float) -> dict[str, Any]:  # O(msg + reply + stderr tail) total, blocks <=timeout
         off = self._err_size()  # O(1)
         msg = {"op": "step", "module": meta["module"], "name": meta["name"], "size": size,  # O(1)
                "timeout": timeout}  # O(1)
@@ -697,7 +702,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
             rep["frames"] = rep.get("frames", []) + frames_from_text(self._stderr_tail(off))  # O(stderr bytes from off) file read + parse
         return rep  # O(1)
 
-    def warm(self, timeout: float) -> dict:  # O(1) blocks <=timeout + 5s
+    def warm(self, timeout: float) -> dict[str, Any]:  # O(1) blocks <=timeout + 5s
         try:  # O(1)
             assert self.p.stdin is not None  # O(1) | PIPE
             self.p.stdin.write(json.dumps({"op": "warm", "timeout": timeout}) + "\n")  # O(1)
@@ -713,7 +718,7 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
             return {"ok": False, "elapsed": 0.0, "error": "worker process exited"}  # O(1)
         return rep  # O(1)
 
-    def close(self, kill: bool = False):  # O(1) + wait <=4s + rmtree O(tmp files)
+    def close(self, kill: bool = False) -> None:  # O(1) + wait <=4s + rmtree O(tmp files)
         if not kill:  # O(1)
             try:  # O(1)
                 assert self.p.stdin is not None  # O(1) | PIPE
@@ -734,20 +739,22 @@ class Worker:  # O(1) + process spawn + wait for ready <=60s
 
 
 class Pool:  # O(1)
-    def __init__(self, cfg: Cfg, size: int):  # O(1)
+    def __init__(self, cfg: Cfg, size: int) -> None:  # O(1)
         self.cfg, self.max = cfg, max(1, size)  # O(1)
-        self.idle: queue.Queue = queue.Queue()  # O(1)
+        self.idle: queue.Queue[Any] = queue.Queue()  # O(1)
         self.all: list[Worker | types.SimpleNamespace | None] = []  # O(1) | None: reserved slot
         self.lock = threading.Lock()  # O(1)
 
     def acquire(self) -> Worker:  # O(a) a = workers ever spawned, + worker spawn
         try:  # O(1)
-            return self.idle.get_nowait()  # O(1)
+            idle: Worker = self.idle.get_nowait()  # O(1)
+            return idle  # O(1)
         except queue.Empty:  # O(1)
             pass  # O(1)
         with self.lock:  # O(1)
             live = sum(1 for w in self.all if w is None or not w.dead)  # O(a) rescans all slots incl. dead workers
             spawn = live < self.max  # O(1)
+            live_slot = -1  # O(1) | set below when spawn
             if spawn:  # O(1)
                 live_slot = len(self.all)  # O(1)
                 self.all.append(None)  # O(1) | reserve
@@ -761,13 +768,14 @@ class Pool:  # O(1)
             with self.lock:  # O(1)
                 self.all[live_slot] = w  # O(1)
             return w  # O(1)
-        return self.idle.get()  # O(1) blocks until a worker is idle
+        waited: Worker = self.idle.get()  # O(1) blocks until a worker is idle
+        return waited  # O(1) blocks until a worker is idle
 
-    def release(self, w: Worker):  # O(1)
+    def release(self, w: Worker) -> None:  # O(1)
         if not w.dead:  # O(1)
             self.idle.put(w)  # O(1)
 
-    def close(self):  # O(a) + per-worker close
+    def close(self) -> None:  # O(a) + per-worker close
         for w in self.all:  # O(a) iterations
             if w is not None and not w.dead:  # O(1)
                 w.close()  # O(1) + wait <=4s
@@ -776,10 +784,10 @@ class Pool:  # O(1)
 
 
 class Lease:  # O(1)
-    def __init__(self, pool: Pool):  # O(1)
+    def __init__(self, pool: Pool) -> None:  # O(1)
         self.pool, self.w = pool, None  # O(1)
 
-    def step(self, meta, size, timeout):  # O(1) + step
+    def step(self, meta: dict[str, Any], size: int | None, timeout: float) -> dict[str, Any]:  # O(1) + step
         try:  # O(1)
             if self.w is None:  # O(1)
                 self.w = self.pool.acquire()  # O(1)
@@ -791,7 +799,7 @@ class Lease:  # O(1)
             self.w = None  # O(1)
         return out  # O(1)
 
-    def close(self):  # O(1)
+    def close(self) -> None:  # O(1)
         if self.w is not None:  # O(1)
             self.pool.release(self.w)  # O(1)
             self.w = None  # O(1)
@@ -801,16 +809,17 @@ def run_timeout_from(start: float) -> float:  # O(1)
     return min(RUN_TIMEOUT_MAX, max(ENTRY_TIMEOUT["run"], round(3 * start + 1, 1)))  # O(1)
 
 
-def timeout_for(meta: dict, cfg: Cfg) -> float:  # O(1)
+def timeout_for(meta: dict[str, Any], cfg: Cfg) -> float:  # O(1)
     base = ENTRY_TIMEOUT[meta["entry"]]  # O(1)
     run_timeout = getattr(cfg, "run_timeout", None)  # O(1)
     if meta["entry"] == "run" and run_timeout:  # O(1)
         base = run_timeout  # O(1)
     cap = getattr(cfg, "timeout", None)  # O(1)
-    return min(base, cap) if cap else base  # O(1)
+    timeout: float = min(base, cap) if cap else base  # O(1)
+    return timeout  # O(1)
 
 
-def calibrate_run(w: Worker, cfg: Cfg) -> dict:  # O(1) + two adapter run calls, <=2 * (WARM_LIMIT + 5) s
+def calibrate_run(w: Worker, cfg: Cfg) -> dict[str, Any]:  # O(1) + two adapter run calls, <=2 * (WARM_LIMIT + 5) s
     first = w.warm(WARM_LIMIT)  # O(1) + adapter run
     second = w.warm(WARM_LIMIT) if first.get("ok") else first  # O(1) + adapter run
     if not (first.get("ok") and second.get("ok")):  # O(1)
@@ -820,7 +829,7 @@ def calibrate_run(w: Worker, cfg: Cfg) -> dict:  # O(1) + two adapter run calls,
     return {"first": first["elapsed"], "second": second["elapsed"], "timeout": timeout_for({"entry": "run"}, cfg)}  # O(1)
 
 
-def run_probe(pool: Pool, cfg: Cfg, meta: dict) -> dict:  # O(z * step) total, z = size steps
+def run_probe(pool: Pool, cfg: Cfg, meta: dict[str, Any]) -> dict[str, Any]:  # O(z * step) total, z = size steps
     lease = Lease(pool)  # O(1)
     res = {"id": meta["id"], "category": meta["category"], "entry": meta["entry"],  # O(1)
            "status": "pass", "size": None, "detail": "", "elapsed": 0.0}  # O(1)
@@ -842,9 +851,9 @@ def run_probe(pool: Pool, cfg: Cfg, meta: dict) -> dict:  # O(z * step) total, z
     return res  # O(1)
 
 
-def group_key(res: dict, cfg: Cfg) -> tuple[str, tuple[str, int] | None]:  # O(frames * in_repo)
+def group_key(res: dict[str, Any], cfg: Cfg) -> tuple[str, tuple[str, int] | None]:  # O(frames * in_repo)
     st = res["status"]  # O(1)
-    top = next(((f, n) for f, n in res.get("frames", []) if cfg.in_repo(f)), None)  # O(frames * path parts)
+    top: tuple[str, int] | None = next(((f, n) for f, n in res.get("frames", []) if cfg.in_repo(f)), None)  # O(frames * path parts)
     where = f"{cfg.rel(top[0])}:{top[1]}" if top else f"{res['category']}/{res['entry']}"  # O(1)
     if st == "crash":  # O(1)
         return f"crash|{res.get('exc')}|{where}", top  # O(1)
@@ -914,7 +923,7 @@ def _alive(ad, port):
     if hasattr(ad, "health"):
         try:
             return bool(ad.health())
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
     try:
         socket.create_connection(("127.0.0.1", port), 1.0).close()
@@ -930,7 +939,7 @@ def _problem(ad):
         if ENTRY == "call":
             ad.call(INPUT)
         elif ENTRY == "run":
-            rc, out, err = ad.run(*INPUT)
+            rc, out, err = ad.run(*INPUT)  # noqa: RUF059
             if rc < 0 or rc >= 0xC0000000 or TRACE in str(err):
                 return f"CLI crashed: exit {{rc}} {{str(err)[-200:]}}"
         else:
@@ -981,7 +990,7 @@ def test_{test_name}():
 _reg_lock = threading.Lock()  # O(1)
 
 
-def write_regression(cfg: Cfg, group: dict, rep: dict, shrunk_size) -> str | None:  # O(t * B + len text) total, serialized by global lock
+def write_regression(cfg: Cfg, group: dict[str, Any], rep: dict[str, Any], shrunk_size: object) -> str | None:  # O(t * B + len text) total, serialized by global lock
     with _reg_lock:  # O(1)
         return _write_regression(cfg, group, rep)  # O(t * B + len text) under lock
 
@@ -1002,7 +1011,7 @@ def _copy_adapter(cfg: Cfg, outdir: Path) -> None:  # O(adapter bytes) read + wr
         dest.write_text(text, encoding="utf-8")  # O(bytes)
 
 
-def _write_regression(cfg: Cfg, group: dict, rep: dict) -> str | None:  # O(t log t + t * B) total, t = existing tests, B = bytes per test
+def _write_regression(cfg: Cfg, group: dict[str, Any], rep: dict[str, Any]) -> str | None:  # O(t log t + t * B) total, t = existing tests, B = bytes per test
     meta = rep.get("probe_meta") or {}  # O(1)
     if not meta.get("regress", True) or meta.get("has_check") or not rep.get("input"):  # O(1)
         return None  # O(1)
@@ -1026,7 +1035,7 @@ def _write_regression(cfg: Cfg, group: dict, rep: dict) -> str | None:  # O(t lo
         entry=meta["entry"], input_text=rep["input"], expect=expect,  # O(1)
         died_check=DIED_CHECK if group.get("exc") == "ServerDied" else "",  # O(1)
         timeout=timeout_for(meta, cfg), raises=tuple(getattr(cfg, "raises", [])), test_name=f"probe_{cat}_{n}")  # O(1)
-    def body(t):  # O(len t)
+    def body(t: str) -> str:  # O(len t)
         return t[t.index("ROOT ="):t.index("def test_")]  # O(len t) two index scans
 
     for p in existing:  # O(t) iterations | same content already written: reuse it
@@ -1037,10 +1046,11 @@ def _write_regression(cfg: Cfg, group: dict, rep: dict) -> str | None:  # O(t lo
     _copy_adapter(cfg, outdir)  # O(adapter bytes)
     path = outdir / f"test_probe_{cat}_{n}.py"  # O(1)
     path.write_text(text, encoding="utf-8")  # O(len text) write
-    return path.relative_to(out_root).as_posix()  # O(1)
+    written: str = path.relative_to(out_root).as_posix()  # O(1)
+    return written  # O(1)
 
 
-def shrink_group(pool: Pool, cfg: Cfg, group: dict, rep: dict) -> tuple[object, dict]:  # O(log size * step) total, <=5s budget
+def shrink_group(pool: Pool, cfg: Cfg, group: dict[str, Any], rep: dict[str, Any]) -> tuple[object, dict[str, Any]]:  # O(log size * step) total, <=5s budget
     """Bisect the failing size down; returns (smallest failing size, its failing result)."""  # O(1)
     meta, best, key = rep["probe_meta"], rep, group["key"]  # O(1)
     hi = rep["size"]  # O(1)
@@ -1086,7 +1096,7 @@ def _append_incident(log: Path, file: str, line: int, context: str, kind: str,  
             os.close(fd)  # O(1)
 
 
-def _log_incidents(log: Path, jobs: list[tuple]) -> None:  # O(j + bytes) total, j = jobs; one locked append, no spawns
+def _log_incidents(log: Path, jobs: list[tuple[Any, ...]]) -> None:  # O(j + bytes) total, j = jobs; one locked append, no spawns
     """Write incidents (file, line, context, kind, resolution) in one locked append through the
     incident module, imported in process (no sl or Python spawn per entry); fall back to direct
     appends when it cannot be imported or rejects an entry."""  # O(1)
@@ -1115,7 +1125,7 @@ def _log_incident(log: Path, file: str, line: int, context: str, kind: str,  # O
     _log_incidents(log, [(file, line, context, kind, resolution)])  # O(1)
 
 
-def read_log(log: Path) -> list[dict]:  # O(log bytes) total
+def read_log(log: Path) -> list[dict[str, Any]]:  # O(log bytes) total
     out = []  # O(1)
     if log.is_file():  # O(1)
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():  # O(log bytes) read + split; O(e) iterations
@@ -1172,7 +1182,7 @@ def sha_bytes(*parts: bytes) -> str:  # O(total bytes)
     return h.hexdigest()  # O(1)
 
 
-def load_cache(path: Path) -> dict:  # O(cache bytes)
+def load_cache(path: Path) -> dict[str, Any]:  # O(cache bytes)
     try:  # O(1)
         d = json.loads(path.read_text(encoding="utf-8"))  # O(cache bytes) read + parse
         return d if isinstance(d.get("entries"), dict) else {"version": 1, "entries": {}}  # O(1)
@@ -1180,7 +1190,7 @@ def load_cache(path: Path) -> dict:  # O(cache bytes)
         return {"version": 1, "entries": {}}  # O(1)
 
 
-def save_cache(path: Path, new_entries: dict) -> None:  # O(cache bytes) read + merge + write
+def save_cache(path: Path, new_entries: dict[str, Any]) -> None:  # O(cache bytes) read + merge + write
     cache = load_cache(path)  # O(cache bytes) re-read | re-read: another background run may have written meanwhile
     cache["entries"].update(new_entries)  # O(1)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -1190,7 +1200,7 @@ def save_cache(path: Path, new_entries: dict) -> None:  # O(cache bytes) read + 
 
 
 # ----------------------------------------------------------------------------- main run
-def select_categories(a, catalog) -> list[str]:  # O(c + p)
+def select_categories(a: argparse.Namespace, catalog: list[dict[str, Any]]) -> list[str]:  # O(c + p)
     if a.categories:  # O(1)
         return [c.strip() for c in a.categories.split(",") if c.strip()]  # O(len categories)
     if a.app_type:  # O(1)
@@ -1199,12 +1209,12 @@ def select_categories(a, catalog) -> list[str]:  # O(c + p)
             raise SystemExit(f"probe_run: unknown --app-type {a.app_type!r}; "  # O(1)
                              f"use one of {', '.join(APP_TYPES)}")  # O(1)
         return list(APP_TYPES[t])  # O(1)
-    extra = sorted({p["category"] for p in catalog} - set(CATEGORY_ORDER))  # O(p) set comp + sort
+    extra: list[str] = sorted({p["category"] for p in catalog} - set(CATEGORY_ORDER))  # O(p) set comp + sort
     return CATEGORY_ORDER + extra  # O(c)
 
 
-def verified_index(entries: list[dict], root: Path) -> dict:  # O(e) total, regex per entry
-    idx: dict = {}  # O(1)
+def verified_index(entries: list[dict[str, Any]], root: Path) -> dict[tuple[str, str], list[tuple[Any, str | None]]]:  # O(e) total, regex per entry
+    idx: dict[tuple[str, str], list[tuple[Any, str | None]]] = {}  # O(1)
     for e in entries:  # O(e) iterations
         if e.get("kind") != "verified":  # O(1)
             continue  # O(1)
@@ -1216,7 +1226,7 @@ def verified_index(entries: list[dict], root: Path) -> dict:  # O(e) total, rege
     return idx  # O(1)
 
 
-def is_verified(idx: dict, cat: str, f: str, sha: str) -> bool:  # O(agents per key)
+def is_verified(idx: dict[tuple[str, str], list[tuple[Any, str | None]]], cat: str, f: str, sha: str) -> bool:  # O(agents per key)
     for agent, s in idx.get((cat, f), []):  # O(1)
         if agent != "probe_run" or (s and sha.startswith(s)):  # O(1)
             return True  # O(1)
@@ -1257,7 +1267,7 @@ def remove_checkout(tree: Path, repo: Path | None) -> None:  # O(tree files) + 2
     shutil.rmtree(tree.parent, ignore_errors=True)  # O(tree files) rmtree
 
 
-def adapter_consts(adapter: Path) -> dict:  # O(adapter bytes)
+def adapter_consts(adapter: Path) -> dict[str, Any]:  # O(adapter bytes)
     """The adapter's top-level ENTRIES and PLAN literals; {} on any error (a hand-written adapter has none)."""  # O(1)
     try:  # O(1)
         consts = {}  # O(1)
@@ -1271,7 +1281,7 @@ def adapter_consts(adapter: Path) -> dict:  # O(adapter bytes)
 
 
 @contextlib.contextmanager  # O(1)
-def _load_script(name: str, private: str):  # O(module size)
+def _load_script(name: str, private: str) -> Generator[types.ModuleType]:  # O(module size)
     """Yield scripts/<name>.py loaded by path under a private module name; sys.path and sys.modules are restored on exit."""  # O(1)
     saved = list(sys.path)  # the scripts put their folder first on sys.path | O(len sys.path)
     try:  # O(1)
@@ -1315,7 +1325,8 @@ def stale_adapter(adapter: Path) -> bool:  # O(adapter bytes + plan bytes)
         if not plan.is_file():  # O(1)
             return False  # O(1)
         with _load_script("pt_review", "_superlite_pt_review") as pt:  # O(module size)
-            return pt.plan_entries(pt.parse_plan(plan)) != consts["ENTRIES"]  # O(plan bytes)
+            stale: bool = pt.plan_entries(pt.parse_plan(plan)) != consts["ENTRIES"]  # O(plan bytes)
+            return stale  # O(plan bytes)
     except Exception:  # noqa: BLE001 | no verdict: probe as before | O(1)
         return False  # O(1)
 
@@ -1334,19 +1345,20 @@ def run_folder(plan: Path) -> Path:  # O(d)
     """The .superlite folder a --plan path (file or folder) belongs to."""  # O(1)
     try:  # O(1)
         with _load_script("state", "_superlite_state") as st:  # O(module size)
-            return st.plan_dir(plan)  # O(d)
+            folder: Path = st.plan_dir(plan)  # O(d)
+            return folder  # O(d)
     except Exception:  # noqa: BLE001 | O(1)
         if plan.name == ".superlite":  # O(1)
             return plan  # O(1)
         return plan / ".superlite" if plan.is_dir() else plan.parent / ".superlite"  # O(1)
 
 
-def root_base(a, root: Path) -> Path:  # O(1)
+def root_base(a: argparse.Namespace, root: Path) -> Path:  # O(1)
     """The run folder of this invocation (--plan's folder, else <root>/.superlite)."""  # O(1)
     return run_folder(Path(a.plan).resolve()) if a.plan else root / ".superlite"  # O(module size)
 
 
-def run_main(a) -> int:  # O(checkout + _run_main) total; one git checkout per --commit run
+def run_main(a: argparse.Namespace) -> int:  # O(checkout + _run_main) total; one git checkout per --commit run
     folder, plan = None, None  # O(1)
     if a.plan:  # O(1)
         plan = Path(a.plan).resolve()  # O(1)
@@ -1403,7 +1415,7 @@ def run_main(a) -> int:  # O(checkout + _run_main) total; one git checkout per -
         remove_checkout(tree, repo)  # O(tree files) + 2 git spawns
 
 
-def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*bytes + p log p + g*(t*B + shrink)) total + process spawns and probe I/O
+def _run_main(a: argparse.Namespace, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*bytes + p log p + g*(t*B + shrink)) total + process spawns and probe I/O
     """Probe the tree at `work` (== root, or a checkout of --commit); logs, cache, results and
     regression tests always go under `root`."""  # O(1)
     t_start = time.time()  # O(1)
@@ -1451,7 +1463,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
     nworkers = a.workers or os.cpu_count() or 2  # O(1)
     pool = Pool(cfg, nworkers)  # O(1)
     results_run_seconds = 0.0  # O(1)
-    results: dict = {"version": 1, "root": str(root), "adapter": cfg.rel(str(adapter)),  # O(1)
+    results: dict[str, Any] = {"version": 1, "root": str(root), "adapter": cfg.rel(str(adapter)),  # O(1)
                      **({"commit": a.commit} if a.commit else {}),  # O(1)
                      "files": files, "selected_categories": selected, "categories": {},  # O(1)
                      "probes": [], "failures": [], "dismissed": [], "load_errors": load_errors, "raises": cfg.raises}  # O(1)
@@ -1492,7 +1504,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
         tasks = [p for cat in pending for p in catalog  # O(|pending| * p) catalog rescan per pending category
                  if p["category"] == cat and entries.get(p["entry"])]  # O(1)
         order = {p["id"]: i for i, p in enumerate(tasks)}  # O(p)
-        done: list[dict] = []  # O(1)
+        done: list[dict[str, Any]] = []  # O(1)
         if any(p["entry"] == "run" for p in tasks):  # O(p)
             w = pool.acquire()  # O(1) + worker spawn
             results["run_warmup"] = calibrate_run(w, cfg)  # O(1) + two adapter run calls
@@ -1516,7 +1528,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
         results_run_seconds = round(time.time() - t_run, 3)  # O(1)
 
         # group failures by root cause
-        groups: dict[str, dict] = {}  # O(1)
+        groups: dict[str, dict[str, Any]] = {}  # O(1)
         for r in done:  # O(p) iterations
             if r["status"] in ("pass", "skip"):  # O(1)
                 continue  # O(1)
@@ -1531,7 +1543,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
             r["_group"] = groups[key]  # O(1)
 
         # shrink + regression tests, in parallel (one lease per group)
-        def finish_group(g):  # O(shrink + regression) per group
+        def finish_group(g: dict[str, Any]) -> dict[str, Any]:  # O(shrink + regression) per group
             rep = g.pop("_rep")  # O(1)
             if rep["status"] in ("crash", "hang", "wrong-status", "leak") and "probe_meta" in rep:  # O(1)
                 size, best = shrink_group(pool, cfg, g, rep)  # O(log size * step) <=5s
@@ -1563,8 +1575,8 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
         pool.close()  # O(1)
 
     # per-category status, verified entries, cache
-    failed_files: dict[str, set] = {}  # O(1)
-    unattributed: set = set()  # O(1)
+    failed_files: dict[str, set[str]] = {}  # O(1)
+    unattributed: set[str] = set()  # O(1)
     for g in results["failures"] + results["dismissed"]:  # O(g) iterations
         (failed_files.setdefault(g["category"], set()).add(g["file"]) if g["file"]  # O(1)
          else unattributed.add(g["category"]))  # O(1)
@@ -1642,7 +1654,7 @@ def _run_main(a, root: Path, work: Path, adapter: Path) -> int:  # O(c*p + f*byt
 
 def spawn_background(argv: list[str]) -> int:  # O(argv) + process spawn
     args = [x for x in argv if x != "--background"]  # O(1)
-    kw: dict = {}  # O(1)
+    kw: dict[str, Any] = {}  # O(1)
     if IS_WIN:  # O(1)
         kw["creationflags"] = 0x00000200 | 0x08000000  # O(1) NEW_GROUP | CREATE_NO_WINDOW; never DETACHED, it overrides NO_WINDOW
     else:  # O(1)
