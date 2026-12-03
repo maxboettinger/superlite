@@ -12,6 +12,8 @@ A failed retake ends BLOCKED.
 """
 # Complexity notation:
 # w = workers, m = lines of the mirrored metrics.jsonl, f = changed files, B = bytes of the retake's output file
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import re  # O(1)
 import shlex  # O(1)
@@ -20,6 +22,7 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_remote as fr  # noqa: E402 | O(1)
@@ -37,7 +40,7 @@ now_s = time.monotonic  # tests patch these two | O(1)
 sleep = time.sleep  # O(1)
 
 
-def _stop(sd, wid, sent):  # the newest mirrored stop record at or after sent (ms), None when there is none | O(m)
+def _stop(sd: str | Path, wid: str, sent: int) -> dict[str, Any] | None:  # the newest mirrored stop record at or after sent (ms), None when there is none | O(m)
     try:  # O(1)
         lines = (Path(sd) / "remote" / wid / "metrics.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(m)
     except OSError:  # O(1)
@@ -52,14 +55,14 @@ def _stop(sd, wid, sent):  # the newest mirrored stop record at or after sent (m
     return None  # O(1)
 
 
-def _sync(sd, wid):  # any failure counts as nothing new | O(objects)
+def _sync(sd: str | Path, wid: str) -> None:  # any failure counts as nothing new | O(objects)
     try:  # O(1)
         fr.sync(sd, wid)  # O(objects)
     except Exception:  # noqa: BLE001 | O(1)
         pass  # O(1)
 
 
-def _await_stop(sd, wid, sent):  # the task turn's stop record, waiting up to WAIT_S | O(WAIT_S / POLL_S * m)
+def _await_stop(sd: str | Path, wid: str, sent: int) -> dict[str, Any] | None:  # the task turn's stop record, waiting up to WAIT_S | O(WAIT_S / POLL_S * m)
     end = now_s() + WAIT_S  # O(1)
     stop = _stop(sd, wid, sent)  # O(m)
     while stop is None and now_s() < end:  # O(WAIT_S / POLL_S)
@@ -70,11 +73,11 @@ def _await_stop(sd, wid, sent):  # the task turn's stop record, waiting up to WA
     return stop  # O(1)
 
 
-def _blocked(report, concern):  # O(1)
+def _blocked(report: dict[str, Any], concern: str) -> dict[str, Any]:  # O(1)
     return {**report, "status": "BLOCKED", "concerns": [*(report.get("concerns") or []), concern]}  # O(1)
 
 
-def _allowed(project, start, sha, owns):  # owns plus every changed path under tests/regression/ (owns_match skips nested ones) | O(f)
+def _allowed(project: str, start: str, sha: str, owns: list[str] | None) -> list[str] | None:  # owns plus every changed path under tests/regression/ (owns_match skips nested ones) | O(f)
     if owns is None:  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -84,14 +87,14 @@ def _allowed(project, start, sha, owns):  # owns plus every changed path under t
     return [*owns, *(x for x in out.split("\0") if x.startswith("tests/regression/"))]  # O(f)
 
 
-def _owns(sd, rec, owns):  # owns plus the ledger's claims for the worker's task ids, made before or after the spawn (#1156) | O(c * o)
+def _owns(sd: Path, rec: dict[str, Any], owns: list[str] | None) -> list[str] | None:  # owns plus the ledger's claims for the worker's task ids, made before or after the spawn (#1156) | O(c * o)
     if owns is None:  # O(1)
         return None  # O(1)
     tasks = [t.strip() for t in str(rec.get("task") or rec.get("last_task") or "").split(",") if t.strip()]  # a batch label T1,T2 gives each id | O(k)
     return [*owns, *(c for c in fio.claimed_files(sd / "progress.md", tasks) if c not in owns)]  # O(c * o)
 
 
-def _result(text):  # (sha or None, reason) once the output ends in an `exit N` line, None while it is incomplete | O(B)
+def _result(text: str) -> tuple[str | None, str] | None:  # (sha or None, reason) once the output ends in an `exit N` line, None while it is incomplete | O(B)
     lines = [x for x in text.splitlines() if x.strip()]  # O(B)
     if not lines or not re.fullmatch(r"exit \d+", lines[-1].strip()):  # O(1)
         return None  # O(1)
@@ -101,7 +104,7 @@ def _result(text):  # (sha or None, reason) once the output ends in an `exit N` 
     return None, (body[:200] or lines[-1].strip())  # O(1)
 
 
-def _retake(remote, wid):  # (sha, "") or (None, reason): the snapshot retaken in a Herdr pane in the host tree | O(RETAKE_S / POLL_S * B)
+def _retake(remote: dict[str, Any], wid: str) -> tuple[str | None, str]:  # (sha, "") or (None, reason): the snapshot retaken in a Herdr pane in the host tree | O(RETAKE_S / POLL_S * B)
     tree, plugin, ref = remote.get("tree"), remote.get("plugin"), remote.get("snapshot_ref")  # O(1)
     if not (tree and plugin and ref):  # O(1)
         return None, "its record names no host tree or plugin tree"  # O(1)
@@ -139,15 +142,15 @@ def _retake(remote, wid):  # (sha, "") or (None, reason): the snapshot retaken i
                 pass  # O(1)
 
 
-def _rid(rec, wid):  # the report id: the first comma part of the worker's task label | O(1)
+def _rid(rec: dict[str, Any], wid: str) -> str:  # the report id: the first comma part of the worker's task label | O(1)
     return str(rec.get("task") or rec.get("last_task") or wid).split(",")[0]  # O(1)
 
 
-def _set_dir(sd, wid, rec):  # the saved set folder of the worker's report id | O(1)
+def _set_dir(sd: str | Path, wid: str, rec: dict[str, Any]) -> Path:  # the saved set folder of the worker's report id | O(1)
     return Path(sd) / "remote" / wid / "skipped" / _rid(rec, wid)  # O(1)
 
 
-def _save(sd, wid, rec, project, start, sha, paths):  # write the skipped paths' start and snapshot bytes into the set folder collect cleared; the folder or None | O(f * b)
+def _save(sd: str | Path, wid: str, rec: dict[str, Any], project: str, start: str, sha: str, paths: list[str]) -> Path | None:  # write the skipped paths' start and snapshot bytes into the set folder collect cleared; the folder or None | O(f * b)
     label = str(rec.get("task") or rec.get("last_task") or wid)  # O(1)
     d = _set_dir(sd, wid, rec)  # O(1)
     files = {}  # O(1)
@@ -169,15 +172,15 @@ def _save(sd, wid, rec, project, start, sha, paths):  # write the skipped paths'
     return d  # O(1)
 
 
-def saved(sd, wid):  # the worker's saved sets (folders with a manifest) | O(s)
+def saved(sd: str | Path, wid: str) -> list[Path]:  # the worker's saved sets (folders with a manifest) | O(s)
     root = Path(sd) / "remote" / wid / "skipped"  # O(1)
     return sorted(m.parent for m in root.glob("*/manifest.json")) if root.is_dir() else []  # O(s)
 
 
-def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one saved set, unclaimed with its manifest entries unless conflicts; writes only without a conflict | O(f * b)
+def _grant_set(sd: str | Path, project: str, d: Path) -> tuple[list[str], dict[str, Any] | list[str], list[str], str]:  # (granted, unclaimed, conflicts, label) of one saved set, unclaimed with its manifest entries unless conflicts; writes only without a conflict | O(f * b)
     man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))  # O(f)
     claimed = fio.claimed_files(Path(sd) / "progress.md", man["tasks"])  # files, dir/ entries and globs | O(c)
-    files = man["files"]  # O(1)
+    files: dict[str, Any] = man["files"]  # O(1)
     mine = [p for p in files if next_tasks.owns_match(p, claimed)]  # matched as remote_apply.apply matches them | O(f * c * len)
     writes, conflicts = [], []  # O(1)
     gone = {q for q in mine if not files[q]["new"]}  # the deletions this grant writes | O(f)
@@ -207,7 +210,7 @@ def _grant_set(sd, project, d):  # (granted, unclaimed, conflicts, label) of one
     return [p for p, _ in writes], files, [], man["label"]  # O(f)
 
 
-def grant(sd, wid):  # apply the saved files the ledger now claims: 0 done, 3 a conflict or nothing applied while files remain | O(s * f * b)
+def grant(sd: str | Path, wid: str) -> int:  # apply the saved files the ledger now claims: 0 done, 3 a conflict or nothing applied while files remain | O(s * f * b)
     sd = Path(sd)  # O(1)
     rec = (fs.load(sd).get("workers") or {}).get(wid) or {}  # O(w)
     project = (rec.get("remote") or {}).get("project") or str(sd.resolve().parent)  # O(1)
@@ -233,7 +236,7 @@ def grant(sd, wid):  # apply the saved files the ledger now claims: 0 done, 3 a 
     return 3 if failed or (remain and not applied) else 0  # judged over all sets, whatever their order | O(1)
 
 
-def collect(sd, wid, report, sync=False):  # O(m + f)
+def collect(sd: str | Path, wid: str, report: dict[str, Any], sync: bool = False) -> dict[str, Any]:  # O(m + f)
     sd = Path(sd)  # O(1)
     rec = (fs.load(sd).get("workers") or {}).get(wid) or {}  # O(w)
     remote = rec.get("remote") or {}  # O(1)

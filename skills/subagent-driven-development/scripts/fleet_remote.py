@@ -8,24 +8,30 @@ prints the remote tree's path, `read --host H PATH --offset N --timeout S` print
 """
 # Complexity notation:
 # w = workers, m = bytes of new metrics lines, B = bytes of new transcript, p = path pairs, l = length of a text
+from __future__ import annotations  # O(1)
+
 import hashlib  # O(1)
 import json  # O(1)
 import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Iterable  # O(1)
+
 
 class RemoteError(Exception):  # O(1)
     """A remote tree call failed; the message names the machine and the last stderr line."""
 
 
-def tree_argv():  # O(1)
+def tree_argv() -> list[str] | None:  # O(1)
     try:  # O(1)
         v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))["remote_tree"]  # O(1)
     except (OSError, ValueError, KeyError, TypeError):  # O(1)
@@ -33,13 +39,13 @@ def tree_argv():  # O(1)
     return list(v) if isinstance(v, list) and v and all(isinstance(x, str) for x in v) else None  # O(1)
 
 
-def target(label):  # O(machines)
+def target(label: str) -> str:  # O(machines)
     if not any(m.get("label") == label and m.get("enabled") for m in hc.machines()):  # O(machines)
         raise RemoteError(f"no enabled Herdr machine {label} (herdr machine list)")  # O(1)
     return label  # O(1)
 
 
-def check(label):  # O(1)
+def check(label: str) -> str:  # O(1)
     try:  # O(1)
         st = hc.machine_status(label, 10000)  # O(1)
     except hc.HerdrError as e:  # O(1)
@@ -47,7 +53,7 @@ def check(label):  # O(1)
     return "" if st == "reachable" else st  # O(1)
 
 
-def _run(label, verb, args, cwd, timeout_s):  # O(output)
+def _run(label: str, verb: str, args: list[str], cwd: str | Path | None, timeout_s: int) -> bytes:  # O(output)
     argv = tree_argv()  # O(1)
     if argv is None:  # O(1)
         raise RemoteError(f"no remote_tree command in {state.home() / 'machine.json'}")  # O(1)
@@ -73,25 +79,25 @@ class _Failed(Exception):  # exit 1 of read or drop: the caller decides | O(1)
     pass  # O(1)
 
 
-def push(label, root, name, base, files, timeout_s=120):  # O(files)
+def push(label: str, root: str | Path, name: str, base: str | None, files: list[str], timeout_s: int = 120) -> str:  # O(files)
     args = ["--name", name, *(["--base", base] if base else []), *[x for f in files for x in ("--file", f)]]  # O(files)
     return _run(label, "push", args, root, timeout_s).decode("utf-8", "replace").strip()  # O(output)
 
 
-def fetch(label, root, name, ref, timeout_s=120):  # O(objects)
+def fetch(label: str, root: str | Path, name: str, ref: str, timeout_s: int = 120) -> str:  # O(objects)
     """Bring the host tree's `ref` into the repository at `root` (as refs/maxapp/<label>/<name>/<ref without refs/>); the printed sha."""
     out = _run(label, "fetch", ["--name", name, "--ref", ref], root, timeout_s)  # O(objects)
     return out.decode("utf-8", "replace").strip()  # O(1)
 
 
-def remote_home(tree):  # O(l)
+def remote_home(tree: str) -> str:  # O(l)
     head, sep, _ = tree.partition("/.maxapp/trees/")  # O(l)
     if not sep or not head:  # O(1)
         raise RemoteError(f"cannot tell the home folder from tree path {tree}")  # O(1)
     return head  # O(1)
 
 
-def read(label, path, offset=0, timeout_s=30):  # O(B)
+def read(label: str, path: str, offset: int = 0, timeout_s: int = 30) -> bytes:  # O(B)
     try:  # O(1)
         return _run(label, "read", [path, "--offset", str(offset)], None, timeout_s)  # O(B)
     except _Failed as e:  # O(1)
@@ -100,7 +106,7 @@ def read(label, path, offset=0, timeout_s=30):  # O(B)
         raise RemoteError(f"{label}: remote_tree read: {e}") from None  # O(1)
 
 
-def drop(label, root, name, timeout_s=60):  # O(1)
+def drop(label: str, root: str | Path, name: str, timeout_s: int = 60) -> bool:  # O(1)
     try:  # O(1)
         _run(label, "drop", ["--name", name], root, timeout_s)  # O(1)
     except _Failed as e:  # O(1)
@@ -110,7 +116,7 @@ def drop(label, root, name, timeout_s=60):  # O(1)
     return True  # O(1)
 
 
-def trees(label, root, timeout_s=30):  # O(trees)
+def trees(label: str, root: str | Path, timeout_s: int = 30) -> list[dict[str, Any]]:  # O(trees)
     """The host's trees of the store of `root`: [{name, base, path}]."""
     try:  # O(1)
         out = _run(label, "list", ["--json"], root, timeout_s)  # O(output)
@@ -123,12 +129,12 @@ def trees(label, root, timeout_s=30):  # O(trees)
     return [t for t in found if isinstance(t, dict)] if isinstance(found, list) else []  # O(trees)
 
 
-def tree_name(sd, wid):  # O(l)
+def tree_name(sd: str | Path, wid: str) -> str:  # O(l)
     project = Path(sd).resolve().parent  # O(l)
     return re.sub(r"[^A-Za-z0-9._-]+", "-", project.name).strip("-") + "-" + hashlib.sha256(str(project).encode()).hexdigest()[:6] + "/" + wid  # O(l)
 
 
-def plugin(label, superlite_root, timeout_s=120):  # O(1)
+def plugin(label: str, superlite_root: str, timeout_s: int = 120) -> str:  # O(1)
     try:  # O(1)
         sha = subprocess.run(["git", "-C", superlite_root, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()  # O(1)
     except subprocess.TimeoutExpired:  # O(1)
@@ -140,7 +146,7 @@ def plugin(label, superlite_root, timeout_s=120):  # O(1)
     return push(label, superlite_root, f"plugin/{sha[:12]}", sha, [], timeout_s)  # O(1)
 
 
-def mapper(pairs):  # O(p log p)
+def mapper(pairs: Iterable[tuple[str, str]]) -> Callable[[str], str]:  # O(p log p)
     pairs = sorted(pairs, key=lambda p: -len(p[0]))  # O(p log p)
     table = dict(pairs)  # O(p)
     if not table:  # O(1)
@@ -149,7 +155,7 @@ def mapper(pairs):  # O(p log p)
     return lambda text: rx.sub(lambda m: table[m.group(0)], text)  # O(l)
 
 
-def sync(sd, wid):  # O(m + B)
+def sync(sd: str | Path, wid: str) -> int:  # O(m + B)
     """Mirror the worker's new stop lines and transcripts; the number of lines mirrored, -1 when the host is unreachable."""
     sd = Path(sd)  # O(1)
     out = sd / "remote" / wid  # O(1)
@@ -196,7 +202,7 @@ def sync(sd, wid):  # O(m + B)
     return n  # O(1)
 
 
-def _mirror(rec, remote_path, out, chunks):  # O(B)
+def _mirror(rec: dict[str, Any], remote_path: str, out: Path, chunks: list[tuple[Path, bytes]]) -> str:  # O(B)
     local = out / Path(remote_path).name  # O(1)
     tr = rec["tr"]  # O(1)
     chunk = read(rec["label"], remote_path, tr.get(remote_path, 0))  # O(B)

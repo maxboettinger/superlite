@@ -9,6 +9,8 @@ A remote worker also gets the run's current test-cmd.json and stable.json (mappe
 """
 # Complexity notation:
 # w = workers, a = agents of a machine, p = path pairs, l = length of a message
+from __future__ import annotations  # O(1)
+
 import contextlib  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
@@ -20,6 +22,7 @@ import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet  # noqa: E402 | O(1)
@@ -37,6 +40,10 @@ import routing  # noqa: E402 | O(1)
 import task as taskmod  # noqa: E402 | O(1)
 import trees  # noqa: E402 | O(1)
 
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Generator, Mapping  # O(1)
+    from types import TracebackType  # O(1)
+
 WRITE_ROLES = ("implementer", "fixer", "package-reviewer")  # a write worker takes one task or brief; its tree comes home as a snapshot | O(1)
 ROLES = ("research", "final-reviewer") + WRITE_ROLES  # O(1)
 GIT_TIMEOUT_S = 30  # bound of each git call of the working-state listing | O(1)
@@ -51,7 +58,7 @@ CONFIG_FILES = ("test-cmd.json", "stable.json")  # the run files a remote worker
 SUPERLITE_ROOT = str(Path(__file__).resolve().parents[3])  # the checkout whose commit the host loads | O(1)
 
 
-def git_ident(project):  # the project's git identity as the four GIT_* variables; either value unset or git failing gives remote_apply's superlite identity (#1112) | O(1)
+def git_ident(project: str | Path) -> dict[str, str]:  # the project's git identity as the four GIT_* variables; either value unset or git failing gives remote_apply's superlite identity (#1112) | O(1)
     vals = []  # O(1)
     try:  # O(1)
         for key in ("user.name", "user.email"):  # O(1)
@@ -65,13 +72,14 @@ def git_ident(project):  # the project's git identity as the four GIT_* variable
     return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}  # O(1)
 
 
-def _blocked(label, why):  # O(1)
+def _blocked(label: str, why: str) -> NoReturn:  # O(1)
     print(f"BLOCKED: fleet spawn: machine {label}: {why}")  # O(1)
     raise SystemExit(3)  # O(1)
 
 
-def briefs_listing(sd):  # rel posix path -> [size, mtime_ns] of every regular file under <sd>/briefs, symlinks and symlinked folders left out (#1090) | O(f)
-    base, out = Path(sd).resolve() / "briefs", {}  # O(1)
+def briefs_listing(sd: str | Path) -> dict[str, list[int]]:  # rel posix path -> [size, mtime_ns] of every regular file under <sd>/briefs, symlinks and symlinked folders left out (#1090) | O(f)
+    base = Path(sd).resolve() / "briefs"  # O(1)
+    out: dict[str, list[int]] = {}  # O(1)
     for root, _, names in os.walk(base, followlinks=False):  # O(f)
         for n in names:  # O(f)
             p = Path(root) / n  # O(1)
@@ -82,7 +90,7 @@ def briefs_listing(sd):  # rel posix path -> [size, mtime_ns] of every regular f
     return out  # O(f)
 
 
-def briefs_delta(sd, wid, skip=frozenset()):  # (rel names new or changed since <sd>/remote/<wid>/briefs-sent.json minus SKIP, the current listing); a missing file counts every file as new (#1090) | O(f log f)
+def briefs_delta(sd: str | Path, wid: str, skip: frozenset[str] = frozenset()) -> tuple[list[str], dict[str, list[int]]]:  # (rel names new or changed since <sd>/remote/<wid>/briefs-sent.json minus SKIP, the current listing); a missing file counts every file as new (#1090) | O(f log f)
     now = briefs_listing(sd)  # O(f)
     try:  # O(1)
         sent = json.loads((Path(sd) / "remote" / wid / "briefs-sent.json").read_text(encoding="utf-8"))  # O(f)
@@ -94,20 +102,21 @@ def briefs_delta(sd, wid, skip=frozenset()):  # (rel names new or changed since 
     return news, kept  # O(1)
 
 
-def _briefs_sent(sd, wid, listing):  # record what a push shipped, after it succeeded (#1090) | O(f)
+def _briefs_sent(sd: str | Path, wid: str, listing: dict[str, list[int]]) -> None:  # record what a push shipped, after it succeeded (#1090) | O(f)
     d = Path(sd) / "remote" / wid  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
     (d / "briefs-sent.json").write_text(json.dumps(listing, indent=1), encoding="utf-8")  # O(f)
 
 
-def config_delta(sd, wid, mapped):  # (name -> mapped bytes of each config file whose sha differs from <sd>/remote/<wid>/config-sent.json, name -> sha of every present config file); a missing record counts every file (#1177) | O(b)
+def config_delta(sd: str | Path, wid: str, mapped: Callable[[bytes], bytes]) -> tuple[dict[str, bytes], dict[str, str]]:  # (name -> mapped bytes of each config file whose sha differs from <sd>/remote/<wid>/config-sent.json, name -> sha of every present config file); a missing record counts every file (#1177) | O(b)
     try:  # O(1)
         sent = json.loads((Path(sd) / "remote" / wid / "config-sent.json").read_text(encoding="utf-8"))  # O(1)
         if not isinstance(sent, dict):  # O(1)
             sent = {}  # O(1)
     except (OSError, ValueError):  # O(1)
         sent = {}  # O(1)
-    changed, shas = {}, {}  # O(1)
+    changed: dict[str, bytes] = {}  # O(1)
+    shas: dict[str, str] = {}  # O(1)
     for name in CONFIG_FILES:  # O(1)
         p = Path(sd) / name  # O(1)
         if not p.is_file():  # O(1)
@@ -119,13 +128,13 @@ def config_delta(sd, wid, mapped):  # (name -> mapped bytes of each config file 
     return changed, shas  # O(1)
 
 
-def _config_sent(sd, wid, shas):  # record what a push or start commit shipped, after it succeeded (#1177) | O(1)
+def _config_sent(sd: str | Path, wid: str, shas: dict[str, str]) -> None:  # record what a push or start commit shipped, after it succeeded (#1177) | O(1)
     d = Path(sd) / "remote" / wid  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
     (d / "config-sent.json").write_text(json.dumps(shas, indent=1), encoding="utf-8")  # O(1)
 
 
-def _git_out(project, *args):  # the finished git call in project; a git that cannot run or times out is an OSError (#1177) | O(output)
+def _git_out(project: str | Path, *args: str) -> subprocess.CompletedProcess[str]:  # the finished git call in project; a git that cannot run or times out is an OSError (#1177) | O(output)
     try:  # O(1)
         return subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_S)  # O(output)
     except (OSError, subprocess.SubprocessError) as e:  # O(1)
@@ -133,7 +142,7 @@ def _git_out(project, *args):  # the finished git call in project; a git that ca
 
 
 @contextlib.contextmanager
-def staged(project, files):  # a temporary folder whose .git file names the project's git dir and which holds FILES (rel posix path -> bytes); yields it, gone after the block (#1177) | O(b)
+def staged(project: str | Path, files: Mapping[str, bytes]) -> Generator[Path, None, None]:  # a temporary folder whose .git file names the project's git dir and which holds FILES (rel posix path -> bytes); yields it, gone after the block (#1177) | O(b)
     p = _git_out(project, "rev-parse", "--absolute-git-dir")  # O(1)
     if p.returncode:  # O(1)
         raise OSError(f"cannot find the git dir of {project}: {p.stderr.strip()}")  # O(1)
@@ -159,7 +168,7 @@ def staged(project, files):  # a temporary folder whose .git file names the proj
         yield root  # O(1)
 
 
-def sync_config(sd, wid, rec, project, mapped):  # push the config files whose mapped bytes changed since the last push, from a staging folder; the files pushed (#1177) | O(b) plus a remote call
+def sync_config(sd: str | Path, wid: str, rec: dict[str, Any], project: str | Path, mapped: Callable[[bytes], bytes]) -> list[str]:  # push the config files whose mapped bytes changed since the last push, from a staging folder; the files pushed (#1177) | O(b) plus a remote call
     changed, shas = config_delta(sd, wid, mapped)  # O(b)
     if not changed:  # O(1)
         return []  # O(1)
@@ -174,7 +183,7 @@ def sync_config(sd, wid, rec, project, mapped):  # push the config files whose m
     return sorted(files)  # O(1)
 
 
-def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=None, web=False):  # O(w + f) plus remote and herdr calls
+def spawn(sd: str | Path, role: str, tier: str | None, project: str | Path, label: str, cfg: dict[str, Any] | None = None, task: str | None = None, plan: str | Path | None = None, brief: str | Path | None = None, web: bool = False) -> dict[str, Any]:  # O(w + f) plus remote and herdr calls
     sd, project = Path(sd), Path(project)  # O(1)
     if role not in ROLES:  # O(1)
         raise ValueError(f"role {role} cannot run on a remote machine yet; remote roles: {', '.join(ROLES)}")  # O(1)
@@ -290,14 +299,14 @@ def spawn(sd, role, tier, project, label, cfg=None, task=None, plan=None, brief=
     return {"id": wid, "account": account, "pane_id": pane, "agent": launch["agent"], "model": launch["model"], "role": role, "machine": label}  # O(1)
 
 
-def _foreign_agents(sd, label):  # names of live `sl-` agents on the host that are not this run's workers; other runs share the host's plugin store | O(w + a)
+def _foreign_agents(sd: str | Path, label: str) -> list[str]:  # names of live `sl-` agents on the host that are not this run's workers; other runs share the host's plugin store | O(w + a)
     own = {fs.name_of(sd, wid, w) for wid, w in fs.workers(sd).items() if w.get("machine") == label and w.get("state") != "stopped"}  # O(w)
     with hc.on(label):  # O(1)
         listed = hc.agent_states()  # O(a)
     return sorted(n for n in listed if n.startswith("sl-") and n not in own)  # O(a log a)
 
 
-def _prune(sd, label, plugin):  # drop the host's old plugin trees, only on a host with no other superlite agent; a failure is one stderr line | O(w + a + trees)
+def _prune(sd: str | Path, label: str, plugin: str) -> None:  # drop the host's old plugin trees, only on a host with no other superlite agent; a failure is one stderr line | O(w + a + trees)
     try:  # O(1)
         if _foreign_agents(sd, label):  # another run may still use an older plugin tree: skip this time, no line | O(w + a)
             return  # O(1)
@@ -309,7 +318,7 @@ def _prune(sd, label, plugin):  # drop the host's old plugin trees, only on a ho
         print(f"plugin trees kept on {label}: {e}", file=sys.stderr)  # O(1)
 
 
-def _committed(base):  # committer time of a commit in the superlite root; None when unknown | O(1)
+def _committed(base: str | None) -> int | None:  # committer time of a commit in the superlite root; None when unknown | O(1)
     if not base:  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -319,12 +328,12 @@ def _committed(base):  # committer time of a commit in the superlite root; None 
         return None  # O(1)
 
 
-def _stale(base):  # True when the tree's base commit is known and older than PLUGIN_MAX_AGE_S; other runs may still use a younger one | O(1)
+def _stale(base: str | None) -> bool:  # True when the tree's base commit is known and older than PLUGIN_MAX_AGE_S; other runs may still use a younger one | O(1)
     ct = _committed(base)  # O(1)
     return ct is not None and time.time() - ct > PLUGIN_MAX_AGE_S  # O(1)
 
 
-def _prompt(name, msg, account=""):  # fio._prompt with the remote wait: a new remote agent takes longer to start working | O(len msg)
+def _prompt(name: str, msg: str, account: str = "") -> None:  # fio._prompt with the remote wait: a new remote agent takes longer to start working | O(len msg)
     try:  # O(1)
         hc.prompt(name, msg, ["working"], REMOTE_PROMPT_MS)  # O(len msg)
         return  # O(1)
@@ -350,14 +359,15 @@ def _prompt(name, msg, account=""):  # fio._prompt with the remote wait: a new r
     hc.prompt(name, msg, ["working"], REMOTE_PROMPT_MS)  # resent once; a second failure propagates | O(len msg)
 
 
-def _state_of(name):  # the agent state, None when unreadable | O(1)
+def _state_of(name: str) -> str | None:  # the agent state, None when unreadable | O(1)
     try:  # O(1)
-        return hc.agent_state(name)  # O(1)
+        state: str | None = hc.agent_state(name)  # O(1)
+        return state  # O(1)
     except hc.HerdrError:  # O(1)
         return None  # O(1)
 
 
-def _status_resend_ok(name, msg):  # idle or done, and the first 40 characters of the prompt's first line are not on the screen | O(s)
+def _status_resend_ok(name: str, msg: str) -> bool:  # idle or done, and the first 40 characters of the prompt's first line are not on the screen | O(s)
     if _state_of(name) not in ("idle", "done"):  # O(1)
         return False  # O(1)
     try:  # O(1)
@@ -368,7 +378,7 @@ def _status_resend_ok(name, msg):  # idle or done, and the first 40 characters o
     return not first or first not in screen  # O(s)
 
 
-def _login_after_prompt(name, account=""):  # an account signed out on the host starts fine and answers the first prompt with a /login line: a resend cannot help | O(s)
+def _login_after_prompt(name: str, account: str = "") -> None:  # an account signed out on the host starts fine and answers the first prompt with a /login line: a resend cannot help | O(s)
     try:  # O(1)
         screen = hc.read_screen(name, fleet.SCREEN_ROWS)  # O(s)
     except hc.HerdrError:  # an unreadable screen leaves the caller's own handling | O(1)
@@ -377,12 +387,12 @@ def _login_after_prompt(name, account=""):  # an account signed out on the host 
         _raise_signed_out(account)  # O(1)
 
 
-def _raise_signed_out(account):  # the one HerdrError of an account whose login expired on the host (#1093) | O(1)
+def _raise_signed_out(account: str) -> NoReturn:  # the one HerdrError of an account whose login expired on the host (#1093) | O(1)
     who = f"account {account.split('@')[0]} is not signed in on {account.split('@')[1]}" if "@" in account else "the account is signed out on this machine"  # O(1)
     raise hc.HerdrError(SIGNED_OUT, f"{who}; run /login for it there")  # O(1)
 
 
-def _signed_out(sd, wid, label, account, pane, project):  # the pane closes, the tree goes, the spawn is BLOCKED | O(1)
+def _signed_out(sd: str | Path, wid: str, label: str, account: str, pane: str, project: str | Path) -> NoReturn:  # the pane closes, the tree goes, the spawn is BLOCKED | O(1)
     fs.set_state(sd, wid, "blocked")  # O(w)
     fleet._INFLIGHT.clear()  # O(1)
     with _quiet():  # O(1)
@@ -391,7 +401,7 @@ def _signed_out(sd, wid, label, account, pane, project):  # the pane closes, the
     _blocked(label, f"account {account.split('@')[0]} is not signed in on {label}")  # O(1)
 
 
-def _pairs(sd, project, tree, plugin, plan):  # (local path, host path) pairs of the run, the ~/ forms of the project and the plugin root included (#1090) | O(p)
+def _pairs(sd: str | Path, project: Path, tree: str, plugin: str, plan: str | Path | None) -> list[tuple[str, str]]:  # (local path, host path) pairs of the run, the ~/ forms of the project and the plugin root included (#1090) | O(p)
     pairs = [(str(project), tree), (str(project.resolve()), tree), (SUPERLITE_ROOT, plugin)]  # O(1)
     sdr = Path(sd).resolve()  # O(1)
     if sdr != project.resolve() / ".superlite":  # an sd outside the project maps to the host's state dir | O(1)
@@ -405,12 +415,12 @@ def _pairs(sd, project, tree, plugin, plan):  # (local path, host path) pairs of
     return list(dict.fromkeys(pairs))  # O(p)
 
 
-def _mapper(sd, project, tree, plugin, plan):  # bytes -> bytes: every local path of the run names its host copy | O(p log p)
+def _mapper(sd: str | Path, project: Path, tree: str, plugin: str, plan: str | Path | None) -> Callable[[bytes], bytes]:  # bytes -> bytes: every local path of the run names its host copy | O(p log p)
     text = fr.mapper(_pairs(sd, project, tree, plugin, plan))  # O(p log p)
     return lambda data: text(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")  # O(l)
 
 
-def _git_lines(project, *args):  # NUL-separated git output as a list, bounded by a timeout | O(output)
+def _git_lines(project: str | Path, *args: str) -> list[str]:  # NUL-separated git output as a list, bounded by a timeout | O(output)
     try:  # O(1)
         p = subprocess.run(["git", "-C", str(project), *args], capture_output=True, timeout=GIT_TIMEOUT_S)  # O(output)
     except subprocess.TimeoutExpired:  # O(1)
@@ -422,7 +432,7 @@ def _git_lines(project, *args):  # NUL-separated git output as a list, bounded b
     return [x for x in p.stdout.decode("utf-8", "replace").split("\0") if x]  # O(output)
 
 
-def _repo_name(project):  # the repository name max-core's remote_tree derives from the git common dir | O(1)
+def _repo_name(project: str | Path) -> str:  # the repository name max-core's remote_tree derives from the git common dir | O(1)
     d = _git_lines(project, "rev-parse", "--git-common-dir")[0].rstrip("\n")  # O(1)
     d = os.path.normpath(os.path.join(str(project), d)).rstrip("/")  # absolute and normalised | O(1)
     base = os.path.basename(d)  # O(1)
@@ -436,12 +446,12 @@ def _repo_name(project):  # the repository name max-core's remote_tree derives f
     return "repo" + base if base[0] in "-." else base  # O(1)
 
 
-def _working_files(project, base):  # the run's uncommitted state, as paths relative to the project: files changed since base and untracked ones | O(f)
+def _working_files(project: str | Path, base: str) -> list[str]:  # the run's uncommitted state, as paths relative to the project: files changed since base and untracked ones | O(f)
     names = _git_lines(project, "diff", "--name-only", "-z", "--relative", base) + _git_lines(project, "ls-files", "-z", "--others", "--exclude-standard")  # O(f)
     return [n for n in dict.fromkeys(names) if not n.startswith(".superlite/")]  # a deleted file is removed in the start commit  # O(f)
 
 
-def _drop(label, project, sd, wid):  # the tree of a worker that never started goes; a host that cannot be reached keeps it | O(1)
+def _drop(label: str, project: str | Path, sd: str | Path, wid: str) -> None:  # the tree of a worker that never started goes; a host that cannot be reached keeps it | O(1)
     try:  # O(1)
         fr.drop(label, str(project), fr.tree_name(sd, wid))  # O(1)
     except fr.RemoteError:  # O(1)
@@ -449,14 +459,14 @@ def _drop(label, project, sd, wid):  # the tree of a worker that never started g
 
 
 class _quiet:  # swallow a HerdrError of a cleanup call | O(1)
-    def __enter__(self):  # O(1)
+    def __enter__(self) -> object:  # O(1)
         return self  # O(1)
 
-    def __exit__(self, et, ev, tb):  # O(1)
+    def __exit__(self, et: type[BaseException] | None, ev: BaseException | None, tb: TracebackType | None) -> bool:  # O(1)
         return et is not None and issubclass(et, hc.HerdrError)  # O(1)
 
 
-def _took(sd, wid, name, sent_ms, write=False):  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken | O(SETTLE_MS / SYNC_POLL_S * (m + w))
+def _took(sd: str | Path, wid: str, name: str, sent_ms: int, write: bool = False) -> bool | None:  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken | O(SETTLE_MS / SYNC_POLL_S * (m + w))
     try:  # O(1)
         hc.wait_state(name, ["idle", "done"], fio.TOOK_MS)  # O(1)
     except hc.HerdrError:  # a timeout means it is still working | O(1)
@@ -474,7 +484,7 @@ def _took(sd, wid, name, sent_ms, write=False):  # False when the pane went idle
         fio.sleep(SYNC_POLL_S)  # O(1)
 
 
-def send_brief(sd, wid, brief, label=""):  # O(w + l) plus remote and herdr calls
+def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "") -> str:  # O(w + l) plus remote and herdr calls
     sd = Path(sd)  # O(1)
     w = fs.load(sd)["workers"][wid]  # KeyError for an unknown worker | O(w)
     rec, role = w["remote"], w.get("role") or "research"  # O(1)
@@ -531,13 +541,13 @@ def send_brief(sd, wid, brief, label=""):  # O(w + l) plus remote and herdr call
     return label  # O(1)
 
 
-def states(sd, sync=True):  # O(w + a) plus herdr calls; sync=False lists without mirroring stop records (#996)
+def states(sd: str | Path, sync: bool = True) -> dict[str, str | None]:  # O(w + a) plus herdr calls; sync=False lists without mirroring stop records (#996)
     sd = Path(sd)  # O(1)
     live = {k: v for k, v in fs.workers(sd).items() if v.get("machine") and v.get("state") != "stopped"}  # O(w)
     for wid, w in live.items():  # a busy worker's stop records are mirrored before its state is read | O(w)
         if sync and w.get("state") == "busy":  # O(1)
             fr.sync(sd, wid)  # O(m + B)
-    out = {}  # O(1)
+    out: dict[str, str | None] = {}  # O(1)
     for m in sorted({v["machine"] for v in live.values()}):  # O(w)
         try:  # O(1)
             with hc.on(m):  # O(1)
@@ -559,7 +569,7 @@ def states(sd, sync=True):  # O(w + a) plus herdr calls; sync=False lists withou
     return out  # O(w)
 
 
-def stop(sd, wid):  # O(1) plus remote and herdr calls
+def stop(sd: str | Path, wid: str) -> None:  # O(1) plus remote and herdr calls
     sd = Path(sd)  # O(1)
     w = fs.load(sd)["workers"][wid]  # KeyError for an unknown worker | O(w)
     rec, was = w["remote"], w.get("state")  # O(1)
@@ -579,7 +589,7 @@ def stop(sd, wid):  # O(1) plus remote and herdr calls
         print(f"{wid} tree kept on {rec['label']}: {e}", file=sys.stderr)  # O(1)
 
 
-def send_task(sd, wid, plan, tasks, sl_path):  # O(w + n + k*s) plus herdr calls
+def send_task(sd: str | Path, wid: str, plan: str | Path, tasks: list[str], sl_path: str | Path) -> None:  # O(w + n + k*s) plus herdr calls
     sd = Path(sd)  # O(1)
     w = fs.load(sd)["workers"][wid]  # KeyError for an unknown worker | O(w)
     rec, project = w["remote"], Path(w["remote"]["project"])  # O(1)
@@ -603,7 +613,7 @@ def send_task(sd, wid, plan, tasks, sl_path):  # O(w + n + k*s) plus herdr calls
     print(f"{wid} {label} sent")  # O(1)
 
 
-def run_script(label, cwd, script, out, title):  # a Herdr workspace on the host runs `script` in cwd under sh; output and a final "exit N" line go to out; returns the workspace id | O(1)
+def run_script(label: str, cwd: str, script: str, out: str, title: str) -> str:  # a Herdr workspace on the host runs `script` in cwd under sh; output and a final "exit N" line go to out; returns the workspace id | O(1)
     q = shlex.quote  # O(1)
     d = os.path.dirname(out) or "."  # O(1)
     full = f'mkdir -p {q(d)}; ( cd {q(cwd)} && {script} ) > {q(out + ".tmp")} 2>&1; echo "exit $?" >> {q(out + ".tmp")}; mv {q(out + ".tmp")} {q(out)}'  # a subshell: an `exit` of the script still leaves the exit line | O(1)
@@ -615,10 +625,11 @@ def run_script(label, cwd, script, out, title):  # a Herdr workspace on the host
             with _quiet():  # O(1)
                 hc.close_workspace(ws)  # O(1)
             raise  # O(1)
-    return ws  # O(1)
+    workspace: str = ws  # O(1)
+    return workspace  # O(1)
 
 
-def script_result(label, out):  # (exit code, output) once the script ended, None while out is absent or partial; a RemoteError propagates | O(B)
+def script_result(label: str, out: str) -> tuple[int, str] | None:  # (exit code, output) once the script ended, None while out is absent or partial; a RemoteError propagates | O(B)
     parts, offset = [], 0  # O(1)
     while True:  # fr.read returns one chunk per offset: read until an empty chunk | O(B / chunk)
         data = fr.read(label, out, offset)  # O(chunk)
@@ -634,6 +645,6 @@ def script_result(label, out):  # (exit code, output) once the script ended, Non
     return int(m.group(1)), "\n".join(lines[:-1])  # O(B)
 
 
-def close_script(label, ws):  # close the script's workspace; a HerdrError is swallowed | O(1)
+def close_script(label: str, ws: str) -> None:  # close the script's workspace; a HerdrError is swallowed | O(1)
     with hc.on(label), _quiet():  # O(1)
         hc.close_workspace(ws)  # O(1)
