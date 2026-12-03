@@ -65,7 +65,7 @@ from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
 if TYPE_CHECKING:  # O(1)
-    from collections.abc import Callable, Generator, Iterable, Sequence  # O(1)
+    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence  # O(1)
     from contextlib import AbstractContextManager  # O(1)
     from types import ModuleType  # O(1)
 
@@ -1100,6 +1100,29 @@ def report_contract(wrec: dict[str, Any]) -> str:  # the contract a worker's tex
     return fleet_report.WORK  # O(1)
 
 
+def reopen_line() -> str:  # O(1) the line a text to a lead whose run ended starts with (#1471)
+    sl = Path(__file__).resolve().parent / "sl"  # O(1)
+    return (f"Your run has ended: before this work reopen it with `{sl} orchestrator set ai --plan .superlite`, build it through run_tests, commit_task and a review, "
+            f"then run `{sl} finish --plan .superlite` and end the run again with `{sl} orchestrator end --plan .superlite`.")  # O(1)
+
+
+def lead_run_ended(w: Mapping[str, Any]) -> bool:  # O(R log R) a lead's run folder holds no open run and an archive of its worktree ended since the spawn (#1471)
+    from datetime import datetime  # noqa: PLC0415 | O(1)
+    import run_archive  # noqa: PLC0415 | O(1)
+    lsd = Path(str(w.get("lead_sd") or ""))  # O(1)
+    if not str(w.get("lead_sd") or "") or (lsd / "orchestrator.json").exists():  # O(1)
+        return False  # O(1)
+    spawned = w.get("spawned")  # O(1)
+    floor = spawned / 1000 - 1 if isinstance(spawned, (int, float)) else None  # 1 s slack | O(1)
+    for run in run_archive.run_dirs(lsd):  # O(R)
+        ended = run_archive.read_manifest(run).get("ended")  # O(1)
+        if not ended:  # O(1)
+            continue  # O(1)
+        if floor is None or datetime.fromisoformat(str(ended)).timestamp() >= floor:  # O(1)
+            return True  # O(1)
+    return False  # O(1)
+
+
 def send_text(sd: str | Path, wid: str, text: str) -> None:  # O(w + len text)
     """Answer a worker with free text. It is busy again on its last task, so a bare `wait` waits for the answer; the pool stays as it was."""
     sd = Path(sd)  # O(1)
@@ -1114,6 +1137,12 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:  # O(w + len text)
     if last is not None and brief is not None and " ".join(str(last.get("last") or "").split()) == "READY":  # the lead stopped after READY alone: its brief never ran | O(len)
         msg = fleet_report.brief_message("lead", str(brief.resolve()))  # O(1)
         print(f"{wid} brief resent (its last stop said only READY)")  # O(1)
+    elif role == "lead":  # O(1)
+        try:  # a failing lookup sends the plain text | O(1)
+            if lead_run_ended(wrec):  # O(R log R)
+                msg = f"{reopen_line()}\n\n{msg}"  # O(len msg)
+        except Exception:  # noqa: BLE001 | O(1)
+            pass  # O(1)
     with _on(wrec.get("machine")):  # never refused, only judged on a timeout (#1293) | O(1)
         _deliver(sd, wid, wrec.get("task") or wrec.get("last_task") or wid, name, msg, sent, wrec.get("state") == "busy", claimed=False)  # O(len msg + m + w)
     task = None  # O(1)
