@@ -16,7 +16,7 @@ def test_checker_standing_rules():
               "Never boot, shut down, erase, install on or delete a simulator with another name",
               "`xcrun simctl shutdown all`", "One simulator of yours booted at a time", "`Simulators:` line",
               "-derivedDataPath <ROOT>/.build/CheckDerivedData", "never `<ROOT>/.build/DerivedData`",
-              "`screencapture -x`", "Screen Recording permission", "render_edit start <file> --plan PLAN",
+              "`screencapture -x -l <window id> <file>`", "Screen Recording permission", "render_edit start <file> --plan PLAN",
               "render_edit restore --plan PLAN", "<ROOT>/.superlite/render/index.md", "docs/simulator-limits.md",
               "`C<n> PASS|FAIL|NOT REACHABLE - ", "Simulators: none", "BLOCKED when none could run"):
         assert s in TEXT, s

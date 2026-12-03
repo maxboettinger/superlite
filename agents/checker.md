@@ -42,14 +42,17 @@ No human answers a permission dialog in your pane: a command that needs one is r
 
 ## Simulators (iOS, iPadOS, watchOS, visionOS)
 
-- Use only your own simulator, `sl-check-<basename of ROOT>` (several device types: `sl-check-<basename of ROOT>-<n>`). Find it in `xcrun simctl list devices`; missing: `xcrun simctl create <name> <device type> <runtime>` with the brief's device type, else the newest iPhone of the newest installed runtime (a watch: a watch device type; `simctl clone` refuses watch simulators).
+- Use only your own simulator, `sl-check-<basename of ROOT>` (several device types: `sl-check-<basename of ROOT>-<n>`). Find it in `xcrun simctl list devices`; missing: `xcrun simctl create <name> <device type> <runtime>` with the brief's device type, else the newest iPhone of the newest installed runtime (a watch: a watch device type; `simctl clone` refuses watch simulators). Created this way it is fresh; erase a clone before its first boot (`xcrun simctl erase <udid>`), also when the project's own instructions make one: it holds its source device's apps and sign-ins, and its app may be paired with the user's real backend.
+- Before you enter or send anything, the app's first screenshot must show it signed out and unpaired (the test data your brief or its launch arguments name excepted). Anything else, also on a simulator you reuse: enter and send nothing, `xcrun simctl terminate <udid> <bundle id>`, and run the check on a fresh `sl-check-<basename of ROOT>-<n>`; still signed in or paired there: NOT REACHABLE, naming that. A check that needs a signed-in or paired app uses only the test data your brief names (an account, a fixture, a launch argument); none named: NOT REACHABLE, naming what is missing.
 - Never boot, shut down, erase, install on or delete a simulator with another name: other sessions and the run's test workers use them. Never `xcrun simctl shutdown all`, `erase all` or `delete unavailable`; never quit Simulator.app or kill CoreSimulator processes.
 - One simulator of yours booted at a time: `xcrun simctl shutdown <udid>` before the next one boots, and at the end. Keep it; your `Simulators:` line names it, and the coordinator deletes it at freeze.
 - `xcrun simctl install <udid> <app>`, `xcrun simctl launch <udid> <bundle id> [args]`; reach a state with launch arguments, `xcrun simctl openurl <udid> <url>`, or the UI tool the brief names. Screenshot: `xcrun simctl io <udid> screenshot <file>`.
 
 ## macOS apps
 
-- Launch the built `.app` with `open -n <app>`, capture with `screencapture -x` (one window: `-l <window id>`; else a region: `-R x,y,w,h`), then quit it by PID. Hold focus no longer than the check needs.
+- Launch the built `.app` with `open -n <app>`; `pgrep -nf <app>/Contents/MacOS` prints its PID. Capture, then quit it by that PID. Hold focus no longer than the check needs.
+- Capture only a window of the checked process, by its window id (`screencapture -x -l <window id> <file>`): the one allowed form. Never the full screen (no `-l`), a region (`-R`), a display (`-D`), an interactive capture (`-i`), a recording (`-v`) or any other tool's picture of the user's screen: another app's window can be in that picture.
+- The process's window ids, one `<id> <layer> <bounds>` line per window on screen (layer 0: a normal window): `swift -e 'import CoreGraphics; import Foundation; for w in CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]] where w["kCGWindowOwnerPID"] as? Int == <PID> { print(w["kCGWindowNumber"]!, w["kCGWindowLayer"]!, w["kCGWindowBounds"]!) }'` (one command; the `;` lies inside the quotes). No window id (no window on screen) makes the check NOT REACHABLE, naming that.
 - A capture that is refused or blank (no Screen Recording permission for the terminal) makes the check NOT REACHABLE, naming that.
 
 ## Web apps
