@@ -7,6 +7,7 @@ limit that decided it. The keys live in <home>/machine.json; no room command mea
 
 # Complexity notation:
 # b = batches, a = accounts, l = limits per account, k = keys of machine.json, g = herdr agents
+from __future__ import annotations  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -25,19 +26,19 @@ ROOM_TIMEOUT = 20  # O(1) seconds the room command may run
 ACTIVE = ("running", "needs_decision")  # O(1) as backlog_state.ACTIVE
 
 
-def _text(s, n):  # O(len s)
+def _text(s: object, n: int) -> str:  # O(len s)
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(s))[:n]  # O(len s)
 
 
-def _pos_int(v):  # O(1)
+def _pos_int(v: object) -> bool:  # O(1)
     return isinstance(v, int) and not isinstance(v, bool) and v > 0  # O(1)
 
 
-def _pct_ok(v):  # O(1)
+def _pct_ok(v: object) -> bool:  # O(1)
     return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 100  # O(1)
 
 
-def _read_json(home):  # O(k): (object, why) of <home>/machine.json; why "" when read, "missing" when absent
+def _read_json(home: str | Path) -> tuple[dict[str, Any] | None, str]:  # O(k): (object, why) of <home>/machine.json; why "" when read, "missing" when absent
     try:  # O(1)
         data = json.loads((Path(home) / "machine.json").read_text(encoding="utf-8"))  # O(k)
     except FileNotFoundError:  # O(1)
@@ -47,10 +48,10 @@ def _read_json(home):  # O(k): (object, why) of <home>/machine.json; why "" when
     return (data, "") if isinstance(data, dict) else (None, "machine.json unreadable")  # O(1)
 
 
-def machine_cfg(home):  # O(k)
+def machine_cfg(home: str | Path) -> dict[str, Any]:  # O(k)
     """The limits of machine.json with defaults; keys present but invalid are listed in cfg["_invalid"] as notes."""
     cfg: dict[str, Any] = dict(DEFAULTS)  # O(1)
-    bad: list = []  # O(1)
+    bad: list[Any] = []  # O(1)
     data, _ = _read_json(home)  # O(k)
     for key, default in DEFAULTS.items():  # O(1)
         if not data or key not in data:  # O(1)
@@ -65,7 +66,7 @@ def machine_cfg(home):  # O(k)
     return cfg  # O(1)
 
 
-def read_room(home, timeout=None):  # O(1) plus the room command
+def read_room(home: str | Path, timeout: float | None = None) -> tuple[dict[str, Any] | None, str]:  # O(1) plus the room command
     """(room, why): room is {"room": int, "unit": str[, "reason": str]} from the room command, else None and the why text."""
     timeout = ROOM_TIMEOUT if timeout is None else timeout  # O(1)
     data, why = _read_json(home)  # O(k)
@@ -101,7 +102,7 @@ def read_room(home, timeout=None):  # O(1) plus the room command
     return room, ""  # O(1)
 
 
-def account_state(root, tier, weekly_max, env=None):  # O(a*l) plus the usage command
+def account_state(root: str | Path, tier: str | None, weekly_max: float | None, env: dict[str, str] | None = None) -> tuple[str, list[str]]:  # O(a*l) plus the usage command
     """("ok", []), ("unknown", []) (no usage data) or ("none", reasons) when no account of the run is usable.
 
     Mirrors fleet.choose_account: the run's fleet.json accounts, else every usage account; `current` or a path entry the
@@ -110,11 +111,11 @@ def account_state(root, tier, weekly_max, env=None):  # O(a*l) plus the usage co
     if not usage.get("accounts"):  # O(1)
         return "unknown", []  # O(1)
     listing = ac.read_listing(env)  # O(1) plus subprocess time
-    entries = fleet_state.load(Path(root) / ".superlite").get("accounts") or [a.get("name") for a in usage["accounts"]]  # O(a)
+    entries: Any = fleet_state.load(Path(root) / ".superlite").get("accounts") or [a.get("name") for a in usage["accounts"]]  # O(a)
     allowed = [ac.entry_name(e) for e in entries]  # O(a)
     alias = ac.aliases(listing, entries, env)  # O(a*e)
     by = {a.get("name"): a for a in usage["accounts"]}  # O(a)
-    bad = []  # O(1)
+    bad: list[str] = []  # O(1)
     for e, name in zip(entries, allowed):  # O(a)
         a = by.get(alias.get(name, name))  # O(1)
         if a is None:  # O(1)
@@ -131,7 +132,7 @@ def account_state(root, tier, weekly_max, env=None):  # O(a*l) plus the usage co
     return "none", bad  # O(1)
 
 
-def live_leads():  # O(g)
+def live_leads() -> int | None:  # O(g)
     """Count of live herdr agents named sl-*-lead, or None when herdr cannot be asked."""
     try:  # O(1)
         return sum(1 for x in herdr_client.agents() if re.fullmatch(r"sl-.*-lead", str(x.get("name"))))  # O(g)
@@ -139,9 +140,9 @@ def live_leads():  # O(g)
         return None  # O(1)
 
 
-def decide(active, room, room_why, cfg, live, accounts, held, asking=0):  # O(1)
+def decide(active: int, room: dict[str, Any] | None, room_why: str, cfg: dict[str, Any], live: int | None, accounts: tuple[str, list[str]], held: int, asking: int = 0) -> tuple[int, str]:  # O(1)
     """(cap, line) from the readings; pure. Each limit is a total lead count, as `--cap`."""
-    limits = []  # (name, cap, part) in tie order: accounts, room, repo, machine | O(1)
+    limits: list[tuple[str, int, str]] = []  # (name, cap, part) in tie order: accounts, room, repo, machine | O(1)
     state, why = accounts  # O(1)
     acc_part = "accounts ok"  # O(1)
     if state == "none":  # O(1)
@@ -176,7 +177,7 @@ def decide(active, room, room_why, cfg, live, accounts, held, asking=0):  # O(1)
     return cap, "cap: %d (%s)" % (cap, "; ".join(parts))  # O(1)
 
 
-def lead_cap(data, root, held=0, tier=None, env=None):  # O(b + a*l) plus the room, usage and herdr calls
+def lead_cap(data: dict[str, Any], root: str | Path, held: int = 0, tier: str | None = None, env: dict[str, str] | None = None) -> tuple[int, str]:  # O(b + a*l) plus the room, usage and herdr calls
     """Gather the readings (home = history.home()) and decide."""
     home = history.home()  # O(1)
     cfg = machine_cfg(home)  # O(k)
@@ -188,7 +189,7 @@ def lead_cap(data, root, held=0, tier=None, env=None):  # O(b + a*l) plus the ro
     return decide(active, room, room_why, cfg, live_leads() if live else None, accounts, held, asking)  # O(1)
 
 
-def start_cap(root, model=None, config=None):  # O(b + a*l) plus the room, usage and herdr calls
+def start_cap(root: Path, model: str | None = None, config: str | None = None) -> tuple[int, str]:  # O(b + a*l) plus the room, usage and herdr calls
     """(cap, line) for a start: backlog.json, the overlap holds and the lead tier (model, else the run config's lead model)."""
     import backlog_state as bs  # O(1)
     data = bs.load(bs.path(root))  # O(size)

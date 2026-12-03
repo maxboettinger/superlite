@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Backlog undo (B126): `unskip_issue` takes an issue off the skipped list; `reset_batch` stops a batch's lead, drops its
 worktree and branch and sets the batch back to planned (or parks it, keeping the work, when git refuses). Stdlib only."""
+from __future__ import annotations  # O(1)
 import os  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 POLL_S = 1  # O(1)
 STOP_WAIT_S = 10  # O(1)
@@ -12,19 +14,19 @@ CLEARED = ("reprompted", "question_reprompted", "gone_seen", "gone_workers", "op
 START = "sl backlog start {b} starts a fresh lead in a fresh worktree"  # O(1)
 
 
-def _sleep(s):  # O(s)
+def _sleep(s: float) -> None:  # O(s)
     time.sleep(s)  # O(s)
 
 
-def _ref(n) -> str:  # O(1)
+def _ref(n: int | str) -> str:  # O(1)
     return f"#{n}" if isinstance(n, int) else str(n)  # O(1)
 
 
-def _arg(n) -> str:  # O(1)
+def _arg(n: int | str) -> str:  # O(1)
     return str(n)  # O(1)
 
 
-def unskip_issue(data: dict, n) -> str:  # O(skipped)
+def unskip_issue(data: dict[str, Any], n: int | str) -> str:  # O(skipped)
     sk = data.get("skipped", [])  # O(1)
     if n not in sk:  # O(skipped)
         raise ValueError(f"{_ref(n)} is not skipped")  # O(1)
@@ -33,12 +35,12 @@ def unskip_issue(data: dict, n) -> str:  # O(skipped)
             f"sl backlog plan --issues {_arg(n)} --add plans it now")  # O(1)
 
 
-def _last(msg: str) -> str:  # O(len)
+def _last(msg: object) -> str:  # O(len)
     ls = [x for x in str(msg).splitlines() if x.strip()]  # O(len)
     return ls[-1].strip()[:120] if ls else ""  # O(1)
 
 
-def _refusal(b, bid):  # O(1)
+def _refusal(b: dict[str, Any] | None, bid: str) -> str:  # O(1)
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return "refused: sl backlog reset runs only in the main session"  # O(1)
     if b is None:  # O(1)
@@ -52,7 +54,7 @@ def _refusal(b, bid):  # O(1)
     return ""  # O(1)
 
 
-def _stop_lead(root: Path, b: dict):  # O(w) | None when stopped, else the BLOCKED line
+def _stop_lead(root: Path, b: dict[str, Any]) -> str | None:  # O(w) | None when stopped, else the BLOCKED line
     import fleet  # O(1)
     import fleet_state  # O(1)
     bid, lead, agent = b["id"], b.get("lead"), b.get("agent")  # O(1)
@@ -96,10 +98,11 @@ def _stop_lead(root: Path, b: dict):  # O(w) | None when stopped, else the BLOCK
     return None  # O(1)
 
 
-def _git(root: Path, b: dict, discard: bool, lines: list) -> list:  # O(cmd) | what was kept
+def _git(root: Path, b: dict[str, Any], discard: bool, lines: list[str]) -> list[str]:  # O(cmd) | what was kept
     import backlog_run  # O(1)
     bid, wt, br = b["id"], b.get("worktree"), b.get("branch")  # O(1)
-    kept, wt_gone = [], True  # O(1)
+    kept: list[str] = []  # O(1)
+    wt_gone = True  # O(1)
     if wt:  # O(1)
         if Path(wt).resolve() == Path(root).resolve():  # O(1)
             lines.append(f"{bid} worktree {wt} kept: it is the main checkout")  # O(1)
@@ -154,7 +157,7 @@ def reset_batch(root: Path, bid: str, discard: bool = False) -> tuple[int, list[
         what = " and ".join(kept)  # O(1)
         reason = f"reset kept its {what}; sl backlog reset {bid} --discard drops it, sl backlog start {bid} resumes it"  # O(1)
 
-        def park(d):  # O(b)
+        def park(d: dict[str, Any]) -> None:  # O(b)
             x = bs.batch(d, bid)  # O(batches)
             x.update({"state": "parked", "reason": reason, "lead": None, "agent": None, "since": 0,
                       "reprompted": False, "question_reprompted": False})  # O(1)
@@ -162,7 +165,7 @@ def reset_batch(root: Path, bid: str, discard: bool = False) -> tuple[int, list[
         lines.append(f"BLOCKED: {bid} parked: {reason}")  # O(1)
         return 3, lines  # O(1)
 
-    def clear(d):  # O(b)
+    def clear(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)  # O(batches)
         for k in CLEARED:  # O(1)
             x.pop(k, None)  # O(1)

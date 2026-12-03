@@ -9,10 +9,12 @@ Offline, stdlib only; one pass over the transcript.
 """
 # Complexity notation:
 #   n = transcript lines, b = content blocks in one message
+from __future__ import annotations  # O(1)
 import json  # O(1)
 import re  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 LEAD_ORDER = ("wait", "ship", "dispatch", "test", "sl", "edit", "read", "skill", "other")  # O(1)
 MAIN_VERBS = ("plan", "decide", "start", "wait", "answer", "tell", "status", "ship", "skip", "unskip", "park", "reset", "notes")  # O(1)
@@ -31,11 +33,11 @@ MAIN_CMD = re.compile(r"\bbacklog\s+(" + "|".join(MAIN_VERBS) + r")\b")  # O(1)
 EMPTY = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}  # O(1)
 
 
-def _uses(blocks) -> list:  # O(b)
+def _uses(blocks: list[Any] | None) -> list[dict[str, Any]]:  # O(b)
     return [b for b in blocks or [] if isinstance(b, dict) and b.get("type") == "tool_use"]  # O(b)
 
 
-def _cmd(b) -> str:  # O(1)
+def _cmd(b: dict[str, Any]) -> str:  # O(1)
     inp = b.get("input")  # O(1)
     c = inp.get("command") if isinstance(inp, dict) else None  # O(1)
     return c if isinstance(c, str) else ""  # O(1)
@@ -63,7 +65,7 @@ def _is_read(cmd: str) -> bool:  # O(len cmd)
     return False  # O(1)
 
 
-def _one_kind(b) -> str:  # O(len cmd)
+def _one_kind(b: dict[str, Any]) -> str:  # O(len cmd)
     name = b.get("name")  # O(1)
     if name in ("Agent", "Task"):  # O(1)
         return "dispatch"  # O(1)
@@ -86,7 +88,7 @@ def _one_kind(b) -> str:  # O(len cmd)
     return "read" if _is_read(cmd) else "other"  # O(len cmd)
 
 
-def lead_kind(blocks: list) -> str:  # O(b)
+def lead_kind(blocks: list[Any]) -> str:  # O(b)
     uses = _uses(blocks)  # O(b)
     if not uses:  # O(1)
         return "text"  # O(1)
@@ -94,18 +96,19 @@ def lead_kind(blocks: list) -> str:  # O(b)
     return next(k for k in LEAD_ORDER if k in kinds)  # O(1)
 
 
-def main_kind(blocks: list) -> str:  # O(b)
+def main_kind(blocks: list[Any]) -> str:  # O(b)
     uses = _uses(blocks)  # O(b)
     if not uses:  # O(1)
         return "text"  # O(1)
     for b in uses:  # O(b)
         m = MAIN_CMD.search(_cmd(b)) if b.get("name") == "Bash" else None  # O(len cmd)
         if m:  # O(1)
-            return m.group(1)  # O(1)
+            verb: str = m.group(1)  # O(1)
+            return verb  # O(1)
     return "other"  # O(1)
 
 
-def _ts(e) -> float | None:  # O(1)
+def _ts(e: dict[str, Any]) -> float | None:  # O(1)
     s = e.get("timestamp")  # O(1)
     try:  # O(1)
         return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if isinstance(s, str) else None  # O(1)
@@ -113,7 +116,7 @@ def _ts(e) -> float | None:  # O(1)
         return None  # O(1)
 
 
-def _content(e) -> list:  # O(b)
+def _content(e: dict[str, Any]) -> list[dict[str, Any]]:  # O(b)
     m = e.get("message")  # O(1)
     c = m.get("content") if isinstance(m, dict) else None  # O(1)
     if isinstance(c, str):  # O(1)
@@ -121,12 +124,13 @@ def _content(e) -> list:  # O(b)
     return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []  # O(b)
 
 
-def _result_text(b) -> str:  # O(len)
+def _result_text(b: dict[str, Any]) -> str:  # O(len)
     c = b.get("content")  # O(1)
     if isinstance(c, str):  # O(1)
         return c  # O(1)
     if isinstance(c, list):  # O(1)
-        return "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))  # O(len)
+        joined: str = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))  # O(len)
+        return joined  # O(1)
     return ""  # O(1)
 
 
@@ -139,10 +143,10 @@ def _fleet_result(text: str) -> str:  # O(len text)
     return "report"  # O(1)
 
 
-def waits(path) -> dict:  # O(n)
+def waits(path: str | Path) -> dict[str, Any]:  # O(n)
     out = {"wakeups": dict(EMPTY), "blocked_wait_s": 0.0}  # O(1)
-    uses: dict = {}  # O(1)
-    seen_results: set = set()  # O(1)
+    uses: dict[Any, Any] = {}  # O(1)
+    seen_results: set[Any] = set()  # O(1)
     first_prompt = True  # O(1)
     try:  # O(1)
         lines = Path(path).read_text(encoding="utf-8").splitlines()  # O(n)

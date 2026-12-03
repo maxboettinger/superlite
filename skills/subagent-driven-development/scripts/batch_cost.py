@@ -6,6 +6,7 @@
     batch_cost.read_rows(root)                  every row of the file
 """
 # Complexity notation: w = workers, m = lines of metrics.jsonl, T = transcript lines, r = rows
+from __future__ import annotations  # O(1)
 import json  # O(1)
 import sys  # O(1)
 import time  # O(1)
@@ -22,11 +23,11 @@ import metrics  # noqa: E402 | O(1)
 TOKENS = ("input", "cache_read", "cache_write", "output", "thinking")  # O(1)
 
 
-def costs_path(root) -> Path:  # O(1)
+def costs_path(root: str | Path) -> Path:  # O(1)
     return Path(root) / ".superlite" / "batch-costs.jsonl"  # O(1)
 
 
-def read_rows(root) -> list:  # O(r)
+def read_rows(root: str | Path) -> list[dict[str, Any]]:  # O(r)
     try:  # O(1)
         lines = costs_path(root).read_text(encoding="utf-8", errors="replace").splitlines()  # O(r)
     except OSError:  # O(1)
@@ -42,11 +43,11 @@ def read_rows(root) -> list:  # O(r)
     return out  # O(r)
 
 
-def _snap_path(root, bid) -> Path:  # O(1)
+def _snap_path(root: str | Path, bid: str) -> Path:  # O(1)
     return Path(root) / ".superlite" / "backlog" / f"{bid}.snapshot.json"  # O(1)
 
 
-def save_snapshot(root, bid, wt):  # O(T + w)
+def save_snapshot(root: str | Path, bid: str, wt: str | Path) -> Path | None:  # O(T + w)
     try:  # O(1)
         sd = Path(wt) / ".superlite"  # O(1)
         if not sd.is_dir():  # O(1)
@@ -60,7 +61,7 @@ def save_snapshot(root, bid, wt):  # O(T + w)
         return None  # O(1)
 
 
-def _snapshot(root, batch) -> dict:  # fresh worktree, else the saved file, else an empty one | O(T + w)
+def _snapshot(root: str | Path, batch: dict[str, Any]) -> dict[str, Any]:  # fresh worktree, else the saved file, else an empty one | O(T + w)
     wt = batch.get("worktree")  # O(1)
     if wt and (Path(wt) / ".superlite").is_dir():  # O(1)
         save_snapshot(root, batch["id"], wt)  # O(T + w)
@@ -74,8 +75,8 @@ def _snapshot(root, batch) -> dict:  # fresh worktree, else the saved file, else
     return batch_grade.snapshot(Path(root) / ".superlite" / "backlog" / "missing-worktree")  # O(1)
 
 
-def _lead_transcripts(sd, wid, worker) -> list:  # distinct own stop transcripts in order | O(m)
-    out = []  # O(1)
+def _lead_transcripts(sd: str | Path, wid: str, worker: dict[str, Any]) -> list[str]:  # distinct own stop transcripts in order | O(m)
+    out: list[str] = []  # O(1)
     try:  # O(1)
         lines = (Path(sd) / "metrics.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(m)
     except OSError:  # O(1)
@@ -92,7 +93,7 @@ def _lead_transcripts(sd, wid, worker) -> list:  # distinct own stop transcripts
     return out  # O(m)
 
 
-def _effort(worker):  # O(a)
+def _effort(worker: dict[str, Any] | None) -> str | None:  # O(a)
     argv = ((worker or {}).get("launch") or {}).get("argv") or []  # O(1)
     for i, a in enumerate(argv[:-1]):  # O(a) iterations
         if a == "--effort":  # O(1)
@@ -100,9 +101,10 @@ def _effort(worker):  # O(a)
     return None  # O(1)
 
 
-def _one(sd, batch, wid, recorded=None) -> dict[str, Any]:  # O(m + T)
+def _one(sd: Path, batch: dict[str, Any], wid: str, recorded: str | None = None) -> dict[str, Any]:  # O(m + T)
     try:  # O(1)
-        worker = fs.load(sd)["workers"].get(wid) or {}  # O(w)
+        state: Any = fs.load(sd)  # parsed fleet.json | O(w)
+        worker = state["workers"].get(wid) or {}  # O(w)
     except (OSError, ValueError, KeyError, AttributeError):  # O(1)
         worker = {}  # O(1)
     wt = batch.get("worktree") or worker.get("worktree")  # only transcripts of this batch's worktree count | O(1)
@@ -134,7 +136,7 @@ def _one(sd, batch, wid, recorded=None) -> dict[str, Any]:  # O(m + T)
             "compactions": comps, "pre_tokens": pre}  # O(1)
 
 
-def _leads(batch) -> list:  # the batch's lead records, distinct ids in order | O(l)
+def _leads(batch: dict[str, Any]) -> list[dict[str, Any]]:  # the batch's lead records, distinct ids in order | O(l)
     out = []  # O(1)
     for x in batch.get("leads") or [{"id": batch.get("lead"), "phase": "single"}]:  # O(l)
         if isinstance(x, dict) and x.get("id") and all(x["id"] != y["id"] for y in out):  # O(l)
@@ -142,7 +144,7 @@ def _leads(batch) -> list:  # the batch's lead records, distinct ids in order | 
     return out or [{"id": batch.get("lead"), "phase": "single"}]  # O(1)
 
 
-def _lead(sd, batch) -> dict:  # sum over the distinct lead ids; model and effort of the first | O(l * (m + T))
+def _lead(sd: Path, batch: dict[str, Any]) -> dict[str, Any]:  # sum over the distinct lead ids; model and effort of the first | O(l * (m + T))
     parts = [_one(sd, batch, x["id"], x.get("model")) for x in _leads(batch)]  # O(l * (m + T))
     out: dict[str, Any] = dict(parts[0], tokens=dict.fromkeys(TOKENS, 0), kinds={}, wakeups={})  # O(1)
     out["cost_usd"] = round(sum(p["cost_usd"] for p in parts), 6)  # O(l)
@@ -165,7 +167,7 @@ def _lead(sd, batch) -> dict:  # sum over the distinct lead ids; model and effor
     return out  # O(1)
 
 
-def _lead_rows(sd, batch) -> list:  # one summary per lead | O(l * (m + T))
+def _lead_rows(sd: Path, batch: dict[str, Any]) -> list[dict[str, Any]]:  # one summary per lead | O(l * (m + T))
     rows = []  # O(1)
     for x in _leads(batch):  # O(l)
         u = _one(sd, batch, x["id"], x.get("model"))  # O(m + T)
@@ -175,7 +177,7 @@ def _lead_rows(sd, batch) -> list:  # one summary per lead | O(l * (m + T))
     return rows  # O(l)
 
 
-def build_row(root, batch, end) -> dict:  # O(m + T + w)
+def build_row(root: str | Path, batch: dict[str, Any], end: str) -> dict[str, Any]:  # O(m + T + w)
     sd = Path(root) / ".superlite"  # O(1)
     snap = _snapshot(root, batch)  # O(T + w)
     workers = snap.get("workers") or {}  # O(1)
@@ -199,7 +201,7 @@ def build_row(root, batch, end) -> dict:  # O(m + T + w)
             "grade": batch_grade.grade(snap.get("quality") or {}, batch), "experiment": arm["experiment"], "arm": arm["arm"]}  # O(m + T + w)
 
 
-def record(root, batch, end):  # build and append one row; None on any failure | O(m + T + w)
+def record(root: str | Path, batch: dict[str, Any], end: str) -> dict[str, Any] | None:  # build and append one row; None on any failure | O(m + T + w)
     try:  # O(1)
         row = build_row(root, batch, end)  # O(m + T + w)
         p = costs_path(root)  # O(1)

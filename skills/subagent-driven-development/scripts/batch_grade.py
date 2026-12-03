@@ -11,9 +11,11 @@ Finished runs come from run_archive.run_dirs(sd): the main checkout's archive en
 """
 # Complexity notation:
 #   A = agent ids, M = metrics lines, B = bytes of transcripts, R = report files, S = test summaries
+from __future__ import annotations  # O(1)
 import json  # O(1)
 import re  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 import metrics  # O(1)
 import run_archive  # O(1)
@@ -25,7 +27,7 @@ FR_LABEL = re.compile(r"^FR(\d+)$")  # O(1)
 DONE = ("DONE", "DONE_WITH_CONCERNS")  # O(1)
 
 
-def _json(p):  # a dict from a JSON file, else None | O(file)
+def _json(p: str | Path) -> dict[str, Any] | None:  # a dict from a JSON file, else None | O(file)
     try:  # O(1)
         d = json.loads(Path(p).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -33,7 +35,7 @@ def _json(p):  # a dict from a JSON file, else None | O(file)
     return d if isinstance(d, dict) else None  # O(1)
 
 
-def _role(typ):  # the role named by an agent type | O(len)
+def _role(typ: object) -> str:  # the role named by an agent type | O(len)
     t = str(typ or "")  # O(1)
     for pre in ("fleet:", "superlite:"):  # O(1)
         t = t.removeprefix(pre)  # O(1)
@@ -44,7 +46,7 @@ def _role(typ):  # the role named by an agent type | O(len)
     return t or "other"  # O(1)
 
 
-def _readable(path) -> bool:  # O(1)
+def _readable(path: str | Path) -> bool:  # O(1)
     try:  # O(1)
         open(path, "rb").close()  # a folder raises IsADirectoryError | O(1)
     except OSError:  # O(1)
@@ -52,10 +54,10 @@ def _readable(path) -> bool:  # O(1)
     return True  # O(1)
 
 
-def workers(sd, prices=None) -> dict:  # O(M + A + B)
+def workers(sd: str | Path, prices: dict[str, Any] | None = None) -> dict[str, Any]:  # O(M + A + B)
     sd = Path(sd)  # O(1)
-    roles: dict = {}  # agent id -> role | O(1)
-    trs: dict = {}  # agent id -> (t, transcript) | O(1)
+    roles: dict[Any, Any] = {}  # agent id -> role | O(1)
+    trs: dict[Any, Any] = {}  # agent id -> (t, transcript) | O(1)
     d = _json(sd / "fleet.json")  # O(file)
     ws = d.get("workers") if d else None  # O(1)
     for wid, w in (ws.items() if isinstance(ws, dict) else []):  # O(A)
@@ -63,8 +65,8 @@ def workers(sd, prices=None) -> dict:  # O(M + A + B)
             roles[str(wid)] = str(w["role"])  # O(1)
         else:  # O(1)
             roles.setdefault(str(wid), "")  # O(1)
-    lines: list = []  # O(1)
-    seen: set = set()  # identical records in the live file and the archives count once | O(1)
+    lines: list[Any] = []  # O(1)
+    seen: set[Any] = set()  # identical records in the live file and the archives count once | O(1)
     for f in [sd / "metrics.jsonl", *(r / "metrics.jsonl" for r in run_archive.run_dirs(sd))]:  # O(F)
         try:  # O(1)
             fl = f.read_text(encoding="utf-8", errors="replace").splitlines()  # O(M)
@@ -88,7 +90,7 @@ def workers(sd, prices=None) -> dict:  # O(M + A + B)
         if e.get("ev") == "stop" and e.get("transcript") and isinstance(e.get("t"), (int, float)):  # O(1)
             if aid not in trs or e["t"] >= trs[aid][0]:  # O(1)
                 trs[aid] = (e["t"], str(e["transcript"]))  # O(1)
-    out: dict = {}  # O(1)
+    out: dict[Any, Any] = {}  # O(1)
     for aid in sorted(roles):  # O(A)
         role = roles[aid] or "other"  # O(1)
         if role == "lead":  # O(1)
@@ -111,9 +113,9 @@ def workers(sd, prices=None) -> dict:  # O(M + A + B)
     return out  # O(1)
 
 
-def test_runs(sd) -> dict:  # O(S)
+def test_runs(sd: str | Path) -> dict[str, Any]:  # O(S)
     out = {"full": 0, "full_min": 0.0, "fast": 0, "fast_min": 0.0}  # O(1)
-    files: dict = {}  # file name -> path, deduped by name | O(1)
+    files: dict[Any, Any] = {}  # file name -> path, deduped by name | O(1)
     for p in [*Path(sd).glob("test-summary-*.json"), *(p for r in run_archive.run_dirs(Path(sd)) for p in r.glob("test-summary-*.json"))]:  # `test-summary.json` is the newest run's copy | O(S)
         files.setdefault(p.name, p)  # O(1)
     for _, p in sorted(files.items()):  # O(S log S)
@@ -128,17 +130,17 @@ def test_runs(sd) -> dict:  # O(S)
     return out  # O(1)
 
 
-def _count(v) -> int:  # findings as an int or a list | O(1)
+def _count(v: object) -> int:  # findings as an int or a list | O(1)
     if isinstance(v, list):  # O(1)
         return len(v)  # O(1)
     return v if isinstance(v, int) and not isinstance(v, bool) else 0  # O(1)
 
 
-def quality(sd) -> dict:  # O(R)
-    tasks: dict = {}  # task id -> DONE report | O(1)
-    fixed: set = set()  # tasks with a fixer label | O(1)
+def quality(sd: str | Path) -> dict[str, Any]:  # O(R)
+    tasks: dict[Any, Any] = {}  # task id -> DONE report | O(1)
+    fixed: set[Any] = set()  # tasks with a fixer label | O(1)
     pkg = fixer = 0  # O(1)
-    finals: dict = {}  # round -> verdict | O(1)
+    finals: dict[Any, Any] = {}  # round -> verdict | O(1)
     for p in sorted((Path(sd) / "fleet" / "reports").glob("*.json")):  # O(R log R)
         r = _json(p)  # O(file)
         if not r:  # O(1)
@@ -162,11 +164,11 @@ def quality(sd) -> dict:  # O(R)
             "final_verdicts": [finals[k] for k in sorted(finals)], "fixer_rounds": fixer}  # O(R)
 
 
-def _int(v) -> int:  # O(1)
+def _int(v: object) -> int:  # O(1)
     return v if isinstance(v, int) and not isinstance(v, bool) else 0  # O(1)
 
 
-def grade(quality: dict, batch: dict) -> dict:  # O(1)
+def grade(quality: dict[str, Any], batch: dict[str, Any]) -> dict[str, Any]:  # O(1)
     q, b = quality or {}, batch or {}  # O(1)
     out = {"tasks": _int(q.get("tasks")), "first_time_pass": _int(q.get("first_time_pass")),
            "package_findings": _int(q.get("package_findings")), "final_rounds": _int(q.get("final_rounds")),
@@ -180,5 +182,5 @@ def grade(quality: dict, batch: dict) -> dict:  # O(1)
     return out  # O(1)
 
 
-def snapshot(sd, prices=None) -> dict:  # O(M + A + B + R + S)
+def snapshot(sd: str | Path, prices: dict[str, Any] | None = None) -> dict[str, Any]:  # O(M + A + B + R + S)
     return {"workers": workers(sd, prices), "tests": test_runs(sd), "quality": quality(sd)}  # O(M + A + B + R + S)

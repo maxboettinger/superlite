@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """sl backlog: status, plan (triage worker proposes batches, or plan --proposal FILE applies a kept or repaired proposal through the same checks, no worker; over-long question texts are shortened and named; a plan clears the ship approval and lists left-out issues), decide (Max's answers; decide --print --batch cuts a lead's question like plan), skip <issue>, plan --jql/--issues reads a Jira backlog through acli, plan --issues also pins GitHub numbers (362,#433), issues an earlier cap left out are ranked first and named in the brief (#433), park <batch> --reason R (--after B2 resumes it once B2 shipped, #1365); a plan refused by planned or parked batches names --reset, and status with no batch open ends with next: sl backlog plan (#369); a plan records its round, status counts the shipped batches of earlier rounds in one line and status --all lists them (#406); start|wait|run|answer and ship are routed; plan --issues X --add plans an urgent issue next to open batches and keeps running ones and the ship approval (#505); start --note FILE stores a standing note every lead brief carries (#504); note FILE (#1113) stores or clears it and starts no batch; tell B --text T messages a running lead (#487); decide --file records who answered (by: user, main or a per-question map, #477) and decide --approve-ship --source prompt records an approval the user's prompt gave; skip also takes an issue out of a parked batch and stops a parked batch's lead once it is empty (#506); plan accepts the triage worker's own proposal (any batch id, depends on open batches, topic case slugged and named, #583), plans one pinned issue that names tracked files without a worker, and with --add prints only the batches it added and keeps the ship approval even when no batch is open (#583, #584); plan leaves out issues already shipped (a shipped batch, or a merged subject on the default branch; a pinned one is planned anyway), reads Jira keys the search missed by key, and status refreshes OPEN markers in one tracker query (#585); unskip <issue> and reset B [--discard] undo a skip and a started batch, --help lists every subcommand, a status with only parked batches ends with next:, decide --file takes the one answer rule (a label, or a label plus a note) and a pinned skipped issue names unskip, and plan offers sl backlog ship B done --pr N for a batch whose issues a merged PR already names (#586); a file two batches only append to (append_only) shows an overlap line without a hold, and `notes B` prints a batch's notes through ship (#602); plan --issues reads a pinned GitHub issue the lagging open-issue list misses by number, plans the found pins and prints a not-found line for the rest beside the batch table (#776); decide --print --batch B falls back to B's open plan questions when B has no lead question.json (#1073); plan reads issues from origin's repository (#1306); add B <issues> (main only) adds issues to an unshipped batch (#1389); owed lists the round's unverified items, left-undone steps and follow-ups; owed --filed ID=KEY marks one filed (#1389); followups drafts each open follow-up as an issue (privacy lint, --file files and marks it, #1411); owed --drop ID --reason R closes an item without an issue and --filed takes several ID=KEY pairs (#1411)."""
 # Complexity notation: i = open issues, b = batches, q = questions
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import copy  # O(1)
 import json  # O(1)
@@ -14,6 +15,9 @@ import time  # O(1)
 from collections.abc import Set as AbstractSet  # O(1)
 from datetime import datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Callable  # O(1)
+from types import ModuleType  # O(1)
+from typing import Any  # O(1)
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")  # O(1)
 MAX_BATCHES = 7  # O(1)
@@ -60,12 +64,12 @@ ISSUE_JQ = '{number, title, body, author: {login: .user.login}, authorAssociatio
 BODY_LIMIT = 4000  # characters of one issue body kept in the triage brief
 
 
-def _body(s) -> str:
+def _body(s: object) -> str:
     s = str(s or "")
     return s if len(s) <= BODY_LIMIT else s[:BODY_LIMIT] + "\n[truncated]"
 
 
-def _gh(args: list):
+def _gh(args: list[str]) -> object:
     try:  # O(1)
         r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)  # O(network)
         if r.returncode:  # O(1)
@@ -77,7 +81,7 @@ def _gh(args: list):
         raise RuntimeError(f"gh {' '.join(args[:2])} failed: {e}") from None  # O(1)
 
 
-def _acli(args: list):
+def _acli(args: list[str]) -> object:
     name = " ".join(args[:3])  # O(1)
     try:  # O(1)
         r = subprocess.run(["acli", *args], capture_output=True, text=True, timeout=ACLI_TIMEOUT)  # O(network)
@@ -94,10 +98,10 @@ def _acli(args: list):
         raise RuntimeError(f"acli {name} gave no JSON") from None  # O(1)
 
 
-def adf_text(node) -> str:
+def adf_text(node: object) -> str:
     """Plain text of an Atlassian Document Format value; iterative, nodes deeper than MAX_DEPTH are dropped."""
-    out: list = []  # O(1)
-    stack: list = [(node, 0)]  # O(1)
+    out: list[Any] = []  # O(1)
+    stack: list[Any] = [(node, 0)]  # O(1)
     while stack:  # O(nodes)
         n, depth = stack.pop()  # O(1)
         if isinstance(n, str):  # O(1)
@@ -127,8 +131,8 @@ def adf_text(node) -> str:
     return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()  # O(len)
 
 
-def jira_keys(text: str) -> list:
-    keys: list = []  # O(1)
+def jira_keys(text: str) -> list[str]:
+    keys: list[str] = []  # O(1)
     for item in re.split(r"[,\s]+", text or ""):  # O(len)
         if not item:  # O(1)
             continue  # O(1)
@@ -139,13 +143,13 @@ def jira_keys(text: str) -> list:
     return keys  # O(1)
 
 
-def pin_list(text: str) -> tuple:
+def pin_list(text: str) -> tuple[bool, list[Any]]:
     """--issues list: (False, [GitHub numbers]) or (True, [Jira keys]); the first item picks the source."""
     items = [x for x in re.split(r"[,\s]+", text or "") if x]  # O(len)
     if not items:  # O(1)
         return False, []  # O(1)
     if GH_RE.fullmatch(items[0]):  # O(1)
-        nums: list = []  # O(1)
+        nums: list[Any] = []  # O(1)
         for item in items:  # O(len)
             if not GH_RE.fullmatch(item):  # O(1)
                 raise ValueError(f"not a GitHub issue number: {item}")  # O(1)
@@ -171,7 +175,7 @@ def origin_slug(root: Path) -> str | None:
     m = ORIGIN_RE.fullmatch(url)  # O(len)
     if not m or (m.group(1) or m.group(2)).lower() != "github.com" or url.lower().startswith("file:"):  # O(1)
         return None  # O(1)
-    path = m.group(3)  # O(1)
+    path: str = m.group(3)  # O(1)
     path = path[:-1] if path.endswith("/") else path  # O(1)
     path = path[:-4] if path.endswith(".git") else path  # O(1)
     parts = path.split("/")  # O(len)
@@ -184,7 +188,7 @@ def _issue_path(repo: str, n: int) -> str:
     return f"repos/{repo or '{owner}/{repo}'}/issues/{n}"  # O(1)
 
 
-def read_issue(n: int, repo: str = "") -> tuple:
+def read_issue(n: int, repo: str = "") -> tuple[dict[str, Any] | None, str | None]:
     """(issue, None) for open issue n read by number, else (None, reason) (#776)."""
     try:  # O(1)
         r = _gh(["api", _issue_path(repo, n), "--jq", ISSUE_JQ])  # O(network)
@@ -203,20 +207,20 @@ PROBE_LIMIT = 10  # O(1) numbers a plain plan reads past the newest known one (#
 LAG_TAIL = "an issue filed in the last minutes may be missing: sl backlog plan --issues <n> --add plans it"  # O(1)
 
 
-def newest_known(issues: list, data: dict, subjects: list[str]) -> int:
+def newest_known(issues: list[Any], data: dict[str, Any], subjects: list[str]) -> int:
     """The highest issue number the plan already knows: the listing, backlog.json and the default branch's (#N) subjects (#1148)."""
     import backlog_intake as bi  # O(1)
-    seen: list = []  # O(1)
+    seen: list[Any] = []  # O(1)
 
-    def add(v):
+    def add(v: object) -> None:
         if isinstance(v, int) and not isinstance(v, bool):  # O(1)
             seen.append(v)  # O(1)
 
-    def many(v):
+    def many(v: object) -> None:
         for x in v if isinstance(v, list) else []:  # O(len)
             add(x)  # O(1)
 
-    def nums(v):
+    def nums(v: object) -> None:
         for x in v if isinstance(v, list) else []:  # O(len)
             add(x.get("number") if isinstance(x, dict) else None)  # O(1)
 
@@ -239,10 +243,10 @@ def newest_known(issues: list, data: dict, subjects: list[str]) -> int:
     return max(seen, default=0)  # O(seen)
 
 
-def probe_new(top: int, limit: int = PROBE_LIMIT, repo: str = "") -> tuple[list, list[str]]:
+def probe_new(top: int, limit: int = PROBE_LIMIT, repo: str = "") -> tuple[list[dict[str, Any]], list[str]]:
     """Open issues top+1 .. top+limit read by number, shaped like the listing, and the lines to print (#1148).
     Stops at the first 404; a pull request or a closed issue goes on."""
-    found: list = []  # O(1)
+    found: list[Any] = []  # O(1)
     lines: list[str] = []  # O(1)
     for n in range(top + 1, top + limit + 1):  # O(limit)
         try:  # O(1)
@@ -263,7 +267,7 @@ def probe_new(top: int, limit: int = PROBE_LIMIT, repo: str = "") -> tuple[list,
     return found, lines  # O(1)
 
 
-def pinned_issues(issues: list, nums: list, missing: list | None = None, repo: str = "") -> list:
+def pinned_issues(issues: list[dict[str, Any]], nums: list[Any], missing: list[Any] | None = None, repo: str = "") -> list[dict[str, Any]]:
     """The issues of nums in nums order; one the list misses is read by number (#776). A miss is added to
     missing as (number, reason); without missing the first miss raises."""
     by = {i["number"]: i for i in issues}  # O(i)
@@ -282,9 +286,9 @@ def pinned_issues(issues: list, nums: list, missing: list | None = None, repo: s
     return [by[n] for n in nums if n in by]  # O(nums)
 
 
-def carry_rounds(outside) -> dict:
+def carry_rounds(outside: object) -> dict[Any, int]:
     """{number: rounds} of the issues an earlier cap left out."""
-    out: dict = {}  # O(1)
+    out: dict[Any, Any] = {}  # O(1)
     for o in outside if isinstance(outside, list) else []:  # O(outside)
         if not isinstance(o, dict) or not isinstance(o.get("reason"), str) or not CAP_RE.fullmatch(o["reason"]):  # O(1)
             continue  # O(1)
@@ -310,7 +314,7 @@ def jira_named(root: Path) -> str | None:
     return None  # O(1)
 
 
-def remembered_source(source, root: Path) -> tuple:
+def remembered_source(source: object, root: Path) -> tuple[str | None, str | None, str | None]:
     """(jql, line, err) of a plain plan: the remembered source, else a refusal when the docs name Jira."""
     if isinstance(source, dict) and source.get("tracker") == "jira":  # O(1)
         jql = source.get("jql")  # O(1)
@@ -327,13 +331,14 @@ def remembered_source(source, root: Path) -> tuple:
     return None, None, None  # O(1)
 
 
-def jira_issues(jql, keys, missing=None) -> list:
+def jira_issues(jql: str | None, keys: list[str] | None, missing: list[str] | None = None) -> list[dict[str, Any]]:
     if keys:  # O(1)
         jql = "key in (" + ", ".join(keys) + ")"  # O(keys)
+    assert jql is not None  # a plain Jira plan has a jql or keys | O(1)
     res = _acli(["jira", "workitem", "search", "--jql", jql, "--fields", "key,summary,description", "--paginate", "--json"])  # O(network)
     if not isinstance(res, list):  # O(1)
         raise RuntimeError("acli search gave no issue list")  # O(1)
-    found: list = []  # O(1)
+    found: list[Any] = []  # O(1)
     for it in res:  # O(i)
         key = it.get("key") if isinstance(it, dict) else None  # O(1)
         if not isinstance(key, str) or not KEY_RE.fullmatch(key):  # O(1)
@@ -355,11 +360,11 @@ def jira_issues(jql, keys, missing=None) -> list:
     return [by[k] for k in keys if k in by]  # O(keys)
 
 
-def _key_proposal(prop, keys: list):
+def _key_proposal(prop: object, keys: list[Any]) -> tuple[Any, dict[int, Any]]:
     """Copy of prop whose batch issues hold stand-in numbers: trusted key i -> i, any other item -> a number above; returns (copy, back)."""
     pos = {k: n for n, k in enumerate(keys, 1)}  # O(i)
     back = {n: k for k, n in pos.items()}  # O(i)
-    odd: dict = {}  # O(1)
+    odd: dict[Any, Any] = {}  # O(1)
     cp = copy.deepcopy(prop)  # O(size)
     bl = cp.get("batches") if isinstance(cp, dict) else None  # O(1)
     for b in bl if isinstance(bl, list) else []:  # O(b * issues)
@@ -388,7 +393,7 @@ def _num(bid: str) -> int:
     return int(re.sub(r"\D", "", bid) or 0)  # O(1)
 
 
-def _renumber(new: list, kept: list) -> list:
+def _renumber(new: list[dict[str, Any]], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
     base = max([_num(b["id"]) for b in kept], default=0)  # O(b)
     ids = {b["id"]: f"B{base + n}" for n, b in enumerate(new, 1)}  # O(b)
     for b in new:  # O(b * deps)
@@ -399,7 +404,7 @@ def _renumber(new: list, kept: list) -> list:
     return new
 
 
-def _dlines(lines: list, before: list, new: list, proposed: AbstractSet = frozenset()) -> list:
+def _dlines(lines: list[str], before: list[str], new: list[dict[str, Any]], proposed: AbstractSet[str] = frozenset()) -> list[str]:
     """The prune repair lines with both batch ids renamed to the stored ids; a backlog id stays; a line naming a batch separate merged away is dropped (#742)."""
     ids = dict(zip(before, [b["id"] for b in new]))  # O(b)
     lines = [ln for ln in lines if all(i in ids or i not in proposed for i in re.findall(r"\bB\d+\b", ln.split(":")[1]))]  # O(lines)
@@ -424,23 +429,25 @@ def _subjects(root: Path, ref: str) -> list[str]:
     return r.stdout.splitlines() if r.returncode == 0 else []  # O(2000)
 
 
-def added_lines(data: dict, ids: list, pin: list | None) -> list[str]:
+def added_lines(data: dict[str, Any], ids: list[str], pin: list[Any] | None) -> list[str]:
     """What --add prints: the table header and the rows of the added batches, the pinned issues left out, the open-questions line (#583)."""
     import backlog_state as bs  # O(1)
     rows = bs.status_lines(data, all_=True)  # O(b)
-    keep = [x for x in rows if x.startswith("batch | issues | ") or x.split(" | ", 1)[0] in ids or x.partition(":")[0].removeprefix("step ") in ids and x.startswith("step ")]  # O(b)
+    keep: list[str] = [x for x in rows if x.startswith("batch | issues | ") or x.split(" | ", 1)[0] in ids or x.partition(":")[0].removeprefix("step ") in ids and x.startswith("step ")]  # O(b)
     keep = keep if len(keep) > 1 else []  # O(1)
     held = set(pin or [])  # O(pin)
     cut = {**data, "outside": [o for o in data.get("outside", []) if isinstance(o, dict) and o.get("number") in held]}  # O(outside)
-    return keep + bs.left_out_lines(cut) + [x for x in rows if x.startswith("questions: ")]  # O(b)
+    out: list[str] = keep + bs.left_out_lines(cut) + [x for x in rows if x.startswith("questions: ")]  # O(b)
+    return out  # O(1)
 
 
-def _author(i: dict) -> str:
+def _author(i: dict[str, Any]) -> str:
     a = i.get("author")
-    return (a.get("login", "") if isinstance(a, dict) else str(a or ""))  # O(1)
+    login: str = a.get("login", "") if isinstance(a, dict) else str(a or "")  # O(1)
+    return login  # O(1)
 
 
-def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_min: int, carry=None, cap=None, open_=None, pinned=None):
+def _triage(sd: Path, root: Path, trusted: list[dict[str, Any]], repo: str, tier: str, timeout_min: int, carry: dict[Any, int] | None = None, cap: int | None = None, open_: list[dict[str, Any]] | None = None, pinned: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, list[str] | None]:
     """Run the triage worker; returns (proposal, None) or (None, error line list)."""
     import backlog_brief  # O(1)
     import fleet  # O(1)
@@ -455,6 +462,7 @@ def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_m
     if not fleet_state.is_on(sd):  # O(w)
         fleet.main(["on", "--plan", str(sd)])
     w = fleet.spawn(sd, sd, tier, root, role="research")
+    assert w is not None  # spawn returns a worker or raises | O(1)
     wid = w["id"]
     import herdr_client as hc  # O(1)
     try:  # O(1)
@@ -486,7 +494,7 @@ def _triage(sd: Path, root: Path, trusted: list, repo: str, tier: str, timeout_m
     return prop, None
 
 
-def _plan_flags(a) -> str:
+def _plan_flags(a: argparse.Namespace) -> str:
     """The flags of this plan that a repairing plan --proposal run needs again, shell-quoted; "" for a plain plan (#1316)."""
     out = [x for n in ("issues", "jql") if getattr(a, n, None) is not None for x in (f"--{n}", shlex.quote(getattr(a, n)))]  # O(len)
     if getattr(a, "max_batches", None) is not None:  # O(1)
@@ -495,7 +503,7 @@ def _plan_flags(a) -> str:
     return " ".join(out)  # O(len)
 
 
-def _read_proposal(f: str):
+def _read_proposal(f: str) -> tuple[dict[str, Any] | None, str | None]:
     import backlog_checks as bc  # O(1)
     try:  # O(1)
         text = Path(f).read_text(encoding="utf-8-sig")  # O(len)
@@ -517,7 +525,7 @@ RESET_HINT = "; sl backlog plan --reset drops them and plans every open issue ag
 BUSY_HINT = "; --reset is refused too while a batch is running or needs_decision"  # O(1) #369
 
 
-def open_refusal(open_: list, busy: list) -> str:
+def open_refusal(open_: list[dict[str, Any]], busy: list[dict[str, Any]]) -> str:
     """The plan refusal while batches are open; it names --reset only when only planned or parked batches block (#369)."""
     head = "BLOCKED: backlog has open batches (" + ", ".join(f"{b['id']} {b['state']}" for b in open_) + ")"  # O(b)
     return head + (BUSY_HINT if busy else RESET_HINT)  # O(1)
@@ -526,13 +534,13 @@ def open_refusal(open_: list, busy: list) -> str:
 ADD_HINT = "; --add plans the --issues next to them"  # O(1) #505
 
 
-def open_batches(data: dict) -> list:
+def open_batches(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The batches not shipped yet as {id, state, files}, in id order."""
     rows = [{"id": b["id"], "state": b["state"], "files": list(b.get("files", [])), **({"append_only": list(b["append_only"])} if b.get("append_only") else {})} for b in data.get("batches", []) if b["state"] != "shipped"]  # O(b * files)
     return sorted(rows, key=lambda b: _num(b["id"]))  # O(b log b)
 
 
-def overlap_lines(new: list, open_: list) -> list:
+def overlap_lines(new: list[dict[str, Any]], open_: list[dict[str, Any]]) -> list[str]:
     """One line per new batch and open batch that share files; says who holds the files."""
     import backlog_checks as bc  # O(1)
     out = []  # O(1)
@@ -551,7 +559,7 @@ def overlap_lines(new: list, open_: list) -> list:
     return out  # O(1)
 
 
-def _left_out(n, title: str, why: str, carry: dict) -> dict:
+def _left_out(n: int | str, title: str, why: str, carry: dict[Any, int]) -> dict[str, Any]:
     """An outside[] entry for a left-out issue; a cap entry seen before counts its rounds."""
     e = {"number": n, "title": title, "reason": why}  # O(1)
     if CAP_RE.fullmatch(why) and carry.get(n, 0) + 1 >= 2:  # O(1)
@@ -559,7 +567,7 @@ def _left_out(n, title: str, why: str, carry: dict) -> dict:
     return e  # O(1)
 
 
-def offer_lines(new: list, merged: dict) -> list[str]:
+def offer_lines(new: list[dict[str, Any]], merged: dict[Any, str]) -> list[str]:
     """One offer per new batch whose issues all name the same merged PR: `ship B done --pr N` records it (#586)."""
     import backlog_state as bs  # O(1)
     out = []  # O(1)
@@ -575,7 +583,7 @@ def offer_lines(new: list, merged: dict) -> list[str]:
     return out  # O(new)
 
 
-def parked_next(data: dict) -> str | None:
+def parked_next(data: dict[str, Any]) -> str | None:
     """The next: line when every open batch is parked (#586); None otherwise."""
     open_ = [b for b in data.get("batches", []) if b["state"] != "shipped"]  # O(b)
     if not open_ or any(b["state"] != "parked" for b in open_):  # O(b)
@@ -585,14 +593,14 @@ def parked_next(data: dict) -> str | None:
             f"or sl backlog plan --reset drops {'it' if one else 'them'} and plans every open issue again")  # O(b)
 
 
-def _drop_shipped(data: dict, pin: "list | None") -> list:
+def _drop_shipped(data: dict[str, Any], pin: list[Any] | None) -> list[Any]:
     """The outside entries without the issues of shipped batches; a pinned one stays, marked so left_out_lines lists it (#1298)."""
     done = {n for b in data["batches"] if b["state"] == "shipped" for n in b.get("issues", [])}  # O(b * issues)
     kept = [o for o in data["outside"] if not isinstance(o, dict) or o.get("number") not in done or o.get("number") in (pin or [])]  # O(outside * pin)
     return [{**o, "pinned": True} if isinstance(o, dict) and o.get("number") in done else o for o in kept]  # O(outside)
 
 
-def cmd_plan(a) -> int:
+def cmd_plan(a: argparse.Namespace) -> int:
     import backlog_checks as bc  # O(1)
     import backlog_intake as bi  # O(1)
     import backlog_state as bs  # O(1)
@@ -662,15 +670,16 @@ def cmd_plan(a) -> int:
         print(line)  # O(1)
     cap = cap or MAX_BATCHES  # O(1)
     jira = jql is not None or keys is not None
-    notes: list = []  # O(1)
+    notes: list[Any] = []  # O(1)
     slug = origin_slug(root)  # O(1)
-    info = _gh(["repo", "view", *([slug] if slug else []), "--json", "nameWithOwner,visibility,defaultBranchRef"])
+    info: Any = _gh(["repo", "view", *([slug] if slug else []), "--json", "nameWithOwner,visibility,defaultBranchRef"])
     repo = (info.get("nameWithOwner") if isinstance(info, dict) else None) or ""  # O(1)
     br = info.get("defaultBranchRef") if isinstance(info, dict) else None  # O(1)
     ref = br["name"] if isinstance(br, dict) and isinstance(br.get("name"), str) and br["name"] else "HEAD"  # O(1)
     subjects = [] if jira else _subjects(root, ref)  # O(2000) Jira reads its subjects after the issues
+    issues: Any  # parsed JSON or the Jira issue list | O(1)
     if jira:
-        gone: list = []  # O(1)
+        gone: list[Any] = []  # O(1)
         issues = jira_issues(jql, keys, gone if keys else None)  # O(i)
         if gone and keys is not None and len(gone) == len(keys):  # O(1)
             print(f"BLOCKED: Jira issue {gone[0]} not found")  # O(1)
@@ -680,7 +689,8 @@ def cmd_plan(a) -> int:
         pin = [k for k in pin if k not in gone] if gone and pin is not None else pin  # O(pin)
         keys = [k for k in keys if k not in gone] if gone and keys is not None else keys  # O(keys)
     else:
-        issues = _gh(["api", "--paginate", f"repos/{repo or '{owner}/{repo}'}/issues?state=open&per_page=100", "--jq", ISSUES_JQ])
+        listed: Any = _gh(["api", "--paginate", f"repos/{repo or '{owner}/{repo}'}/issues?state=open&per_page=100", "--jq", ISSUES_JQ])  # O(network)
+        issues = listed  # O(1)
         if pin is not None:  # O(1)
             gone = []  # O(1)
             issues = pinned_issues(issues, pin, gone, repo)  # O(i)
@@ -742,16 +752,18 @@ def cmd_plan(a) -> int:
                                                                           "issues": [n], "files": files, "depends": [], "decisions": []}]}  # O(1)
             notes.append(f"fast path: {bs.ref(n)} names {', '.join(files)}; no triage worker")  # O(files)
     if prop is None:
-        prop, err = _triage(sd, root, trusted, info["nameWithOwner"], a.tier, a.timeout_min, carry, cap, **({"open_": open_batches(d)} if add else {}), **({"pinned": {"head": head, "version": version}} if pin is not None else {}))  # O(i)
+        extra: dict[str, Any] = {**({"open_": open_batches(d)} if add else {}), **({"pinned": {"head": head, "version": version}} if pin is not None else {})}  # O(b)
+        prop, err = _triage(sd, root, trusted, info["nameWithOwner"], a.tier, a.timeout_min, carry, cap, **extra)  # O(i)
         if err:
             print("\n".join(err))
             flags = _plan_flags(a) if err[0].startswith("BLOCKED: proposal block is not valid JSON") else ""  # O(len)
             if flags:  # O(1) without them the repair command plans something else or is refused
                 print(f"keep this plan's flags on that command: {flags}")  # O(len)
             return 3
+    assert prop is not None  # _triage returns a proposal or error lines | O(1)
     if isinstance(prop.get("batches"), list) and not prop["batches"] and str(prop.get("status", "DONE")).startswith("DONE"):  # O(1)
         reasons = bc.left_out_reasons(prop, {t["number"] for t in trusted})  # O(q)
-        groups: dict = {}  # O(1)
+        groups: dict[Any, Any] = {}  # O(1)
         for t in trusted:  # O(i)
             groups.setdefault(f"not planned (triage: {reasons[t['number']]})" if t["number"] in reasons else "not planned (triage)", []).append(bs.ref(t["number"]))  # O(1)
         out = list(notes) + [f"{r}: {' '.join(ns)}" for r, ns in groups.items()]  # O(i)
@@ -764,6 +776,7 @@ def cmd_plan(a) -> int:
     topics = bc.normalise_topics(prop)  # O(b)
     cuts = bc.cut_lines(bc.fit_proposal(prop))  # O(q)
     known_b = frozenset(b["id"] for b in d["batches"] if b["state"] == "shipped" or add)  # O(b) only batches that survive this plan
+    back: dict[int, Any] = {}  # O(1)
     if jira:
         cp, back = _key_proposal(prop, [t["number"] for t in trusted])
         batches, errs = bc.check_proposal(cp, set(range(1, len(trusted) + 1)), known_b, keys=back)
@@ -803,11 +816,11 @@ def cmd_plan(a) -> int:
     outside += [_left_out(i["number"], i.get("title", ""), f"not triaged ({ISSUE_LIMIT} cap)", carry)
                 for i in rest if i["number"] not in skipped]  # O(i)
     shown = {}  # O(1)
-    made: list = []  # O(1)
+    made: list[Any] = []  # O(1)
 
-    pinned: list = pin or []  # O(1) --add always comes with --issues
+    pinned: list[Any] = pin or []  # O(1) --add always comes with --issues
 
-    def apply(data):
+    def apply(data: dict[str, Any]) -> None:
         if add:  # O(1) open batches stay; only a pinned issue now in one of them refuses
             clash = next(((n, b) for b in data["batches"] if b["state"] != "shipped" for n in pinned if n in b.get("issues", [])), None)  # O(b * pin)
             if clash:  # O(1)
@@ -861,7 +874,7 @@ def cmd_plan(a) -> int:
     return 0
 
 
-def cmd_decide(a) -> int:
+def cmd_decide(a: argparse.Namespace) -> int:
     import backlog_checks as bc  # O(1)
     import backlog_state as bs  # O(1)
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session records answers; never a lead or worker
@@ -876,7 +889,7 @@ def cmd_decide(a) -> int:
             return 2
         res = {}
 
-        def approve(data):
+        def approve(data: dict[str, Any]) -> None:
             try:
                 res["msg"] = bs.approve_ship(data, a.source, _now())
             except ValueError as e:
@@ -970,7 +983,7 @@ def cmd_decide(a) -> int:
             return 2  # O(1)
     res = {}
 
-    def apply(data):
+    def apply(data: dict[str, Any]) -> None:
         c = copy.deepcopy(data)
         errs = bs.answer(c, answers, by, _now())
         res["errs"] = errs
@@ -997,7 +1010,7 @@ def cmd_decide(a) -> int:
 NOTE_HELP = "  --note FILE  standing note: FILE's text (at most 2000 characters) goes into every lead brief from now on; an empty file clears it; sl backlog note FILE stores it without starting a batch (backlog.py)"  # O(1) #504
 
 
-def set_standing(root: Path) -> dict:
+def set_standing(root: Path) -> dict[str, Any]:
     """Hand the stored standing note and the open batches' files to the lead brief; returns them."""
     import backlog_brief  # O(1)
     import backlog_state as bs  # O(1)
@@ -1007,7 +1020,7 @@ def set_standing(root: Path) -> dict:
     return backlog_brief.STANDING  # O(1)
 
 
-def _arg_val(rest: list, flag: str):
+def _arg_val(rest: list[str], flag: str) -> str | None:
     """The value of --flag V or --flag=V in rest, else None."""
     for i, x in enumerate(rest):  # O(args)
         if x == flag and i + 1 < len(rest):  # O(1)
@@ -1017,7 +1030,7 @@ def _arg_val(rest: list, flag: str):
     return None  # O(1)
 
 
-def _cap_line(root: Path, rest: list) -> tuple:
+def _cap_line(root: Path, rest: list[str]) -> tuple[int | None, str]:
     """(cap, line) of the lead cap for a start without --cap; (None, "") when it does not apply."""
     if os.environ.get("SUPERLITE_FLEET_WORKER") or any(x in ("-h", "--help") or x == "--cap" or x.startswith("--cap=") for x in rest):  # O(args)
         return None, ""  # O(1)
@@ -1025,7 +1038,7 @@ def _cap_line(root: Path, rest: list) -> tuple:
     return backlog_cap.start_cap(root, _arg_val(rest, "--model"), _arg_val(rest, "--config"))  # O(b + a*l)
 
 
-def _with_cap(cmd: str, rest: list, root: Path) -> list:
+def _with_cap(cmd: str, rest: list[str], root: Path) -> list[str]:
     """The argv for backlog_run: cmd and rest, plus --cap N (and its cap: line on stdout) when rest names no cap."""
     cap, line = _cap_line(root, rest)  # O(b)
     if cap is None:  # O(1)
@@ -1060,7 +1073,7 @@ def cmd_note(a: argparse.Namespace) -> int:
     return _store_note(a.file)  # O(b)
 
 
-def _start(argv: list) -> int:
+def _start(argv: list[str]) -> int:
     """Route start: strip --note FILE, store it, hand the note and the open batches' files to the lead brief, then run it."""
     import backlog_run  # O(1)
     import backlog_state as bs  # O(1)
@@ -1093,7 +1106,7 @@ def _start(argv: list) -> int:
         raise  # O(1)
 
 
-def _main_only(name: str, fn) -> int:
+def _main_only(name: str, fn: Callable[..., str]) -> int:
     import backlog_state as bs  # O(1)
     if os.environ.get("SUPERLITE_FLEET_WORKER"):
         print(f"refused: sl backlog {name} runs only in the main session")
@@ -1108,12 +1121,12 @@ def _main_only(name: str, fn) -> int:
     return 0
 
 
-def cmd_skip(a) -> int:
+def cmd_skip(a: argparse.Namespace) -> int:
     seen = {}  # O(1)
 
-    def fn(bs, d):
+    def fn(bs: ModuleType, d: dict[str, Any]) -> str:
         hit = bs.skip_pick(d, a.issue)  # O(b * issues)
-        msg = bs.skip_issue(d, a.issue)  # O(b)
+        msg: str = bs.skip_issue(d, a.issue)  # O(b)
         if hit is not None and hit["state"] == "parked" and hit.get("lead") and not any(b["id"] == hit["id"] for b in d["batches"]):  # O(b)
             seen.update(bid=hit["id"], lead=hit["lead"], repo=d.get("repo", ""))  # O(1)
         return msg  # O(1)
@@ -1133,7 +1146,7 @@ def cmd_skip(a) -> int:
     return rc  # O(1)
 
 
-def add_issues(data: dict, bid: str, text: str) -> str:
+def add_issues(data: dict[str, Any], bid: str, text: str) -> str:
     """Add the issues in text (pin_list syntax) to the unshipped batch bid, or raise ValueError/KeyError (#1389)."""
     import backlog_state as bs  # O(1)
     b = bs.batch(data, bid)  # O(batches)
@@ -1169,24 +1182,24 @@ def add_issues(data: dict, bid: str, text: str) -> str:
                   f"{first}sl backlog tell {bid} --text T tells the lead")  # O(1)
 
 
-def cmd_add(a) -> int:
+def cmd_add(a: argparse.Namespace) -> int:
     """sl backlog add B <issues>, main session only (#1389)."""
     return _main_only("add", lambda bs, d: add_issues(d, a.batch, a.issues))  # O(b * issues)
 
 
-def cmd_unskip(a) -> int:
+def cmd_unskip(a: argparse.Namespace) -> int:
     import backlog_undo  # O(1)
     return _main_only("unskip", lambda bs, d: backlog_undo.unskip_issue(d, a.issue))  # O(skipped)
 
 
-def cmd_reset(a) -> int:
+def cmd_reset(a: argparse.Namespace) -> int:
     import backlog_undo  # O(1)
     rc, lines = backlog_undo.reset_batch(_root(), a.batch, a.discard)  # O(git)
     print("\n".join(lines))  # O(lines)
     return rc  # O(1)
 
 
-def cmd_park(a) -> int:
+def cmd_park(a: argparse.Namespace) -> int:
     return _main_only("park", lambda bs, d: bs.park(d, a.batch, a.reason, a.after))  # O(b * links)
 
 
@@ -1195,7 +1208,7 @@ BY_LINE = ('answers file: {"answers": {"<question>": "<option label>"}, "by": "u
            '"user" (the user answered), "main" (main ruled) or {"<question>": "user" | "main"}')  # O(1)
 
 
-def _in_progress_recheck(data: dict, held: set, root: Path, failed: list | None) -> dict:
+def _in_progress_recheck(data: dict[str, Any], held: set[Any], root: Path, failed: list[str] | None) -> dict[Any, str | None]:
     """{number: new reason, or None to drop} for in-progress left-out entries, from one `hits` read; a failed read (worktrees, branches or Jira status) keeps them and adds its reason to `failed`."""
     import backlog_in_progress as bip  # O(1)
     import backlog_intake  # O(1)
@@ -1212,14 +1225,14 @@ def _in_progress_recheck(data: dict, held: set, root: Path, failed: list | None)
             failed.append(text)  # O(1)
     if blind:  # O(1)
         return {}  # O(1)
-    out: dict = {}  # O(1)
+    out: dict[Any, Any] = {}  # O(1)
     for o in ents:  # O(ents * hits)
         left = backlog_intake.not_own(found.get(o["number"], []), data["batches"])  # O(hits * b)
         out[o["number"]] = f"not planned (in progress: {backlog_intake._clean(bip.label(left))})" if left else None  # O(1)
     return out  # O(ents)
 
 
-def refresh_open(root: Path, failed: list | None = None) -> dict:
+def refresh_open(root: Path, failed: list[str] | None = None) -> dict[str, Any]:
     """Re-reads OPEN markers and left-out entries from the trackers and the in-progress entries from git; each failed read adds one text to `failed`."""
     import backlog_state as bs  # O(1)
     p = bs.path(root)  # O(1)
@@ -1237,7 +1250,7 @@ def refresh_open(root: Path, failed: list | None = None) -> dict:
     fresh = {bid: [i for i in old if i in still] for bid, old in marked.items()}  # O(b * issues)
     changed = {}  # O(1)
 
-    def apply(d):
+    def apply(d: dict[str, Any]) -> None:
         for b in d["batches"]:  # O(b)
             if b["id"] in fresh and b.get("open_issues") == marked[b["id"]] and fresh[b["id"]] != marked[b["id"]]:  # O(issues)
                 b["open_issues"] = fresh[b["id"]]  # O(1)
@@ -1254,7 +1267,7 @@ def refresh_open(root: Path, failed: list | None = None) -> dict:
     return changed  # O(1)
 
 
-def machine_line(root) -> str:
+def machine_line(root: str | Path) -> str:
     import trees  # O(1)
     try:  # O(1)
         free = shutil.disk_usage(root).free / 1024 ** 3  # O(1)
@@ -1278,7 +1291,7 @@ def machine_line(root) -> str:
         return text  # O(1)
 
 
-def disk_low(root) -> bool:
+def disk_low(root: str | Path) -> bool:
     import trees  # O(1)
     try:  # O(1)
         warn = trees.disk_levels()[1]  # O(1)
@@ -1287,7 +1300,7 @@ def disk_low(root) -> bool:
         return False  # O(1)
 
 
-def owed_lines(d, bs) -> list:
+def owed_lines(d: dict[str, Any], bs: ModuleType) -> list[str]:
     """One line per batch that still owes simulators; one `simctl list` re-read drops the gone ones (#672)."""
     import backlog_run  # O(1)
     import trees  # O(1)
@@ -1303,7 +1316,7 @@ def owed_lines(d, bs) -> list:
         if not changed:  # O(1)
             return [backlog_run.simulators_owed_line(k, v) for k, v in owed.items() if v]  # O(owed)
 
-        def apply(data):
+        def apply(data: dict[str, Any]) -> None:
             for b in data["batches"]:  # O(b)
                 if b["id"] in owed and b.get("simulators_owed"):  # O(1)
                     if owed[b["id"]]:  # O(1)
@@ -1314,9 +1327,9 @@ def owed_lines(d, bs) -> list:
     return [backlog_run.simulators_owed_line(k, v) for k, v in owed.items() if v]  # O(owed)
 
 
-def cmd_status(a) -> int:
+def cmd_status(a: argparse.Namespace) -> int:
     import backlog_state as bs  # O(1)
-    failed: list = []  # O(1)
+    failed: list[Any] = []  # O(1)
     refresh_open(_root(), failed)  # O(b * network)
     d = bs.load(bs.path(_root()))  # O(size)
     lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
@@ -1341,7 +1354,7 @@ def cmd_status(a) -> int:
 OWED_KINDS = (("u", "unverified", "unverified"), ("d", "undone", "left undone"), ("f", "followups", "follow-up"))  # O(1) id letter, batch key, label
 
 
-def owed_items(data: dict) -> list:
+def owed_items(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The round's unverified items, left-undone steps and follow-ups, in batch order, each with its filed key or None (#1389)."""
     import backlog_state as bs  # O(1)
     return [{"id": f"{b['id']}.{letter}{n}", "batch": b["id"], "kind": kind, "text": text,
@@ -1352,7 +1365,7 @@ def owed_items(data: dict) -> list:
             for letter, key, kind in OWED_KINDS for n, text in enumerate(b.get(key) or [], 1)]  # O(items)
 
 
-def _mark_filed(bs, data: dict, marks: list) -> str:
+def _mark_filed(bs: ModuleType, data: dict[str, Any], marks: list[str]) -> str:
     """Store each ID=KEY mark on its batch's filed dict, or raise ValueError (#1389)."""
     known = {i["id"]: i for i in owed_items(data)}  # O(items)
     done = []  # O(1)
@@ -1375,7 +1388,7 @@ def _mark_filed(bs, data: dict, marks: list) -> str:
     return "\n".join(done)  # O(marks)
 
 
-def _mark_done(bs, data: dict, marks: list) -> str:
+def _mark_done(bs: ModuleType, data: dict[str, Any], marks: list[str]) -> str:
     """Record each left-undone step in its batch's undone_done, or raise ValueError (#1377)."""
     known = {i["id"]: i for i in owed_items(data)}  # O(items)
     out = []  # O(1)
@@ -1394,7 +1407,7 @@ def _mark_done(bs, data: dict, marks: list) -> str:
     return "\n".join(out)  # O(marks)
 
 
-def _mark_dropped(bs, data: dict, ids: list, reason: str) -> str:
+def _mark_dropped(bs: ModuleType, data: dict[str, Any], ids: list[str], reason: str) -> str:
     """Store the reason for each ID on its batch's dropped dict, or raise ValueError (#1411)."""
     known = {i["id"]: i for i in owed_items(data)}  # O(items)
     out = []  # O(1)
@@ -1414,7 +1427,7 @@ def cmd_followups(a: argparse.Namespace) -> int:
     return backlog_followups.cmd_followups(a)  # O(items)
 
 
-def cmd_owed(a) -> int:
+def cmd_owed(a: argparse.Namespace) -> int:
     """sl backlog owed [--filed ID=KEY] [--done ID] [--drop ID --reason TEXT]: what main still owes this round; marking is main only (#1389, #1377, #1411)."""
     import backlog_state as bs  # O(1)
     reason = " ".join((a.reason or "").split())  # O(len)
@@ -1450,7 +1463,7 @@ def cmd_owed(a) -> int:
     return 0  # O(1)
 
 
-def _issue_arg(s: str):
+def _issue_arg(s: str) -> int | str:
     if s.isdigit():  # O(1)
         return int(s)  # O(1)
     if KEY_RE.fullmatch(s.upper()):  # O(1)
@@ -1458,7 +1471,7 @@ def _issue_arg(s: str):
     raise argparse.ArgumentTypeError(f"not an issue number or Jira key: {s}")  # O(1)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     import autocommit  # O(1)
     rest, plan = autocommit.split_plan(argv)  # --plan P anywhere: moved to the end for every route's parser (#336, #1346) | O(len argv)
@@ -1470,13 +1483,15 @@ def main(argv=None) -> int:
         return backlog_run.main(argv)
     if argv and argv[0] == "ship":
         import backlog_ship  # O(1)
-        return backlog_ship.main(argv[1:])
+        shipped: int = backlog_ship.main(argv[1:])
+        return shipped
     if argv and argv[0] == "notes":
         if len(argv) < 2 or argv[1].startswith("-"):  # O(1)
             print("BLOCKED: usage: sl backlog notes B")  # O(1)
             return 2  # O(1)
         import backlog_ship  # O(1)
-        return backlog_ship.main([argv[1], "notes"] + argv[2:])  # O(1)
+        noted: int = backlog_ship.main([argv[1], "notes"] + argv[2:])  # O(1)
+        return noted  # O(1)
     ap = argparse.ArgumentParser(prog="sl backlog", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1548,7 +1563,8 @@ def main(argv=None) -> int:
         sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
     a = ap.parse_args(argv)
     try:
-        return a.fn(a)
+        rc: int = a.fn(a)
+        return rc
     except RuntimeError as e:
         print(f"BLOCKED: {e}")
         return 3

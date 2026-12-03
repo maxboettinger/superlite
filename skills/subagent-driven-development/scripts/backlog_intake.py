@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Pure intake helpers for the backlog plan step: shipped issues, files an issue names, blocked-reason check (the `Pinned:` brief line is backlog_brief.pinned_line, #622)."""
+from __future__ import annotations
 import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import backlog_checks as bc
 import backlog_in_progress as bip
@@ -36,9 +38,9 @@ def _plain(n: object) -> str:
     return str(n) if isinstance(n, int) else _clean(n)  # O(1)
 
 
-def merged_refs(lines: list[str], jira: bool) -> dict:
+def merged_refs(lines: list[str], jira: bool) -> dict[Any, str]:
     """{issue: "PR #N" | "commit <sha>"} from `<sha>\\t<subject>` lines; the first subject naming an issue wins."""
-    out: dict = {}
+    out: dict[Any, Any] = {}
     for line in lines:  # O(lines * len)
         sha, tab, subj = line.partition("\t")  # O(len)
         if not tab or subj.startswith("Merge pull request #"):  # O(1)
@@ -46,7 +48,7 @@ def merged_refs(lines: list[str], jira: bool) -> dict:
         m = TRAIL_RE.search(subj)  # O(len)
         what = f"PR #{m.group(1)}" if m else f"commit {sha.strip()}"  # O(1)
         body = subj[:m.start()] if m else subj  # O(1)
-        refs: list = [int(x) for x in GH_RE.findall(body)]  # O(len)
+        refs: list[Any] = [int(x) for x in GH_RE.findall(body)]  # O(len)
         if jira:
             refs += JIRA_RE.findall(body)  # O(len)
         for r in refs:  # O(refs)
@@ -54,7 +56,7 @@ def merged_refs(lines: list[str], jira: bool) -> dict:
     return out
 
 
-def not_own(hits: list, batches: list) -> list:
+def not_own(hits: list[dict[str, Any]], batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The hits that no batch of this backlog owns: its branch or worktree is not one of the batches'."""
     own_br = {b["branch"] for b in batches if isinstance(b.get("branch"), str) and b["branch"]}  # O(batches)
     own_wt = {os.path.realpath(b["worktree"]) for b in batches if isinstance(b.get("worktree"), str) and b["worktree"]}  # O(batches)
@@ -63,9 +65,9 @@ def not_own(hits: list, batches: list) -> list:
         or (h.get("kind") == "worktree" and (os.path.realpath(h.get("name", "")) in own_wt or h.get("branch") in own_br)))]
 
 
-def split_shipped(trusted: list[dict], batches: list[dict], merged: dict, pin: list) -> tuple[list[dict], list[dict], list[str]]:
+def split_shipped(trusted: list[dict[str, Any]], batches: list[dict[str, Any]], merged: dict[Any, str], pin: list[Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     """(kept, dropped, lines): trusted issues that are not shipped or are pinned (#1298), the shipped and merged-subject ones dropped, and one line per decision."""
-    shipped: dict = {}
+    shipped: dict[Any, Any] = {}
     for b in batches:  # O(batches * issues)
         if b.get("state") == "shipped":
             for n in b.get("issues") or []:  # O(issues)
@@ -119,7 +121,7 @@ def _cut(body: object) -> str:
     return b[:COMMENT_LIMIT] + "\n[truncated]" if len(b) > COMMENT_LIMIT else b  # O(len)
 
 
-def _gh_chunk(owner: str, name: str, nums: list, public: bool) -> dict:
+def _gh_chunk(owner: str, name: str, nums: list[int], public: bool) -> dict[int, tuple[list[dict[str, Any]], bool]]:
     import backlog
     aliases = "".join(f"i{n}:issue(number:{n}){{stateReason comments(last:10){{nodes{{authorAssociation author{{login}} body}}}}}}" for n in nums)  # O(chunk)
     q = f'query{{repository(owner:"{owner}",name:"{name}"){{{aliases}}}}}'  # O(chunk)
@@ -135,7 +137,7 @@ def _gh_chunk(owner: str, name: str, nums: list, public: bool) -> dict:
     return out
 
 
-def with_comments(trusted: list[dict], repo: str, public: bool, jira: bool = False) -> tuple[list[dict], list[str]]:
+def with_comments(trusted: list[dict[str, Any]], repo: str, public: bool, jira: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
     """(items, lines): `_with_comments` plus `busy` (the hits of an issue another session builds, #813) on each such issue; the hits lines follow the comment lines."""
     out, lines = _with_comments(trusted, repo, public, jira)
     if not out:  # O(1)
@@ -151,7 +153,7 @@ def with_comments(trusted: list[dict], repo: str, public: bool, jira: bool = Fal
     return [{**it, "busy": found[it["number"]]} if it["number"] in found else it for it in out], lines + more  # O(out)
 
 
-def _with_comments(trusted: list[dict], repo: str, public: bool, jira: bool = False) -> tuple[list[dict], list[str]]:
+def _with_comments(trusted: list[dict[str, Any]], repo: str, public: bool, jira: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
     """(items, lines): each trusted issue plus its latest comments (oldest first) and reopened=True when GitHub reports a reopen; lines name every read that failed."""
     if not trusted:  # O(1)
         return [], []
@@ -178,7 +180,7 @@ def _with_comments(trusted: list[dict], repo: str, public: bool, jira: bool = Fa
     if not REPO_RE.match(repo or ""):  # O(len)
         return [{**it, "comments": []} for it in trusted], [f"comments: not read (bad repo name {_clean(repo)}); triage sees the issue bodies only"]  # O(trusted)
     owner, name = repo.split("/", 1)  # O(1)
-    got: dict = {}
+    got: dict[Any, Any] = {}
     for i in range(0, len(trusted), CHUNK):  # O(trusted)
         part = trusted[i:i + CHUNK]  # O(chunk)
         try:
@@ -194,7 +196,7 @@ def _with_comments(trusted: list[dict], repo: str, public: bool, jira: bool = Fa
 
 def named_files(body: str, tracked: list[str]) -> list[str]:
     """Tracked files an issue body names by path or unique basename; sorted, unique."""
-    by_base: dict = defaultdict(list)
+    by_base: dict[Any, Any] = defaultdict(list)
     for t in tracked:  # O(tracked)
         by_base[t.rsplit("/", 1)[-1]].append(t)
     tset, out = set(tracked), set()
@@ -213,13 +215,13 @@ def named_files(body: str, tracked: list[str]) -> list[str]:
     return sorted(out)
 
 
-def _vt(v: str) -> tuple:
+def _vt(v: str) -> tuple[int, ...]:
     m = re.match(r"\d+(?:\.\d+){0,2}", str(v).lstrip("vV"))  # O(1)
     p = [int(x) for x in m.group(0).split(".")] if m else []  # O(1)
     return tuple(p + [0] * (3 - len(p)))  # O(1)
 
 
-def blocked_lines(prop: dict, pin: list, version: str | None) -> list[str]:
+def blocked_lines(prop: dict[str, Any], pin: list[Any], version: str | None) -> list[str]:
     """One check line per pinned issue left out as blocked without naming a missing thing, or naming a version already reached."""
     reasons = bc.left_out_reasons(prop, set(pin))
     version = _clean(version) if version else None  # O(len)
