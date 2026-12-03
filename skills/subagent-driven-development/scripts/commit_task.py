@@ -72,6 +72,8 @@ Stdlib only.
 # f = Owns paths of this task, o = Owns paths across the whole plan (~n*f)
 # s = seams in the task graph (<= e), c = lines in the progress ledger, x = lines in .git/info/exclude
 # "process spawn" = fork/exec of git, sl or python; dominates wall time over the O(...) CPU term
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import ast  # O(1)
 import json  # O(1)
@@ -82,6 +84,7 @@ import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
+from collections.abc import Collection, Iterable, Mapping, Sequence  # O(1)
 from pathlib import Path, PurePosixPath  # O(1)
 from typing import Any  # O(1)
 
@@ -185,7 +188,7 @@ print(json.dumps(failures))
 """.replace("@IMPORT_MARK@", IMPORT_MARK)  # O(len driver)
 
 
-def git(*args, check=True):  # O(output) + process spawn
+def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
     r = subprocess.run(["git", *args], capture_output=True, text=True,  # O(output) + process spawn
                        encoding="utf-8")  # O(1)
     if check and r.returncode != 0:  # O(1)
@@ -193,12 +196,12 @@ def git(*args, check=True):  # O(output) + process spawn
     return r  # O(1)
 
 
-def ignored(path):  # O(len path)
+def ignored(path: str) -> bool:  # O(len path)
     p = "/" + path  # O(1)
     return any(f"/{part}" in p for part in IGNORED_PARTS) or path.endswith(".pyc")  # O(len path)
 
 
-def plan_folder(plan):  # O(len path) + process spawn
+def plan_folder(plan: str | Path) -> str:  # O(len path) + process spawn
     """The plan's directory relative to the repo root, `dir/` with forward slashes; "" at the root or outside the repo."""
     r = git("rev-parse", "--show-toplevel", check=False)  # O(1) + process spawn
     if r.returncode != 0 or not r.stdout.strip():  # O(1)
@@ -210,7 +213,7 @@ def plan_folder(plan):  # O(len path) + process spawn
     return "" if rel == "." else rel + "/"  # O(1)
 
 
-def changed_entries(skip_prefix=""):  # O(m log m) + process spawn
+def changed_entries(skip_prefix: str = "") -> list[tuple[str, str]]:  # O(m log m) + process spawn
     """Sorted (path, XY) pairs from porcelain status; XY is the two-letter status code."""
     r = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")  # O(m) output + process spawn
     entries = {}  # O(1)
@@ -222,18 +225,18 @@ def changed_entries(skip_prefix=""):  # O(m log m) + process spawn
     return sorted(entries.items())  # O(m log m)
 
 
-def changed_files(skip_prefix=""):  # O(m log m) + process spawn
+def changed_files(skip_prefix: str = "") -> list[str]:  # O(m log m) + process spawn
     return [p for p, _ in changed_entries(skip_prefix)]  # O(m)
 
 
-def shared_test(path, code):  # O(len path)
+def shared_test(path: str, code: str) -> bool:  # O(len path)
     """True for a tracked, modified (not new, not deleted) file under a `tests/` folder."""
     p = "/" + path.replace("\\", "/")  # O(len path)
     return "/tests/" in p and "M" in code and set(code) <= {"M", " "}  # O(len path)
 
 
-def syntax_errors(files):  # O(total size of m_py files)
-    errors = []  # O(1)
+def syntax_errors(files: Iterable[str]) -> list[tuple[str, int, str]]:  # O(total size of m_py files)
+    errors: list[tuple[str, int, str]] = []  # O(1)
     with tempfile.TemporaryDirectory() as tmp:  # O(1) temp dir
         for f in files:  # O(m_py) iterations
             try:  # O(1)
@@ -246,12 +249,12 @@ def syntax_errors(files):  # O(total size of m_py files)
     return errors  # O(1)
 
 
-def _req_name(req):  # O(len req)
+def _req_name(req: object) -> str | None:  # O(len req)
     m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req) if isinstance(req, str) else None  # O(len)
     return re.sub(r"[-.]+", "_", m.group(1)).lower() if m else None  # O(len)
 
 
-def _pyproject_deps(root):  # O(pyproject size); (main, optional) normalised names, empty when unreadable
+def _pyproject_deps(root: str | Path) -> tuple[set[str | None], set[str | None]]:  # O(pyproject size); (main, optional) normalised names, empty when unreadable
     if sys.version_info < (3, 11):  # no tomllib (3.10): nothing readable | O(1)
         return set(), set()  # O(1)
     try:  # O(1)
@@ -279,12 +282,12 @@ def _pyproject_deps(root):  # O(pyproject size); (main, optional) normalised nam
     return main, {_req_name(r) for r in extra} - {None} - main  # O(deps)
 
 
-def optional_deps(root):  # O(pyproject size)
+def optional_deps(root: str | Path) -> set[str | None]:  # O(pyproject size)
     """Normalised names of optional and dev dependencies declared in root/pyproject.toml."""
     return _pyproject_deps(root)[1]  # O(size)
 
 
-def import_timeout():  # seconds one import batch may run: SUPERLITE_IMPORT_TIMEOUT when a positive number, else IMPORT_TIMEOUT | O(1)
+def import_timeout() -> float:  # seconds one import batch may run: SUPERLITE_IMPORT_TIMEOUT when a positive number, else IMPORT_TIMEOUT | O(1)
     try:  # O(1)
         secs = float(os.environ.get("SUPERLITE_IMPORT_TIMEOUT", ""))  # O(1)
     except ValueError:  # O(1)
@@ -292,7 +295,7 @@ def import_timeout():  # seconds one import batch may run: SUPERLITE_IMPORT_TIME
     return secs if 0 < secs < float("inf") else IMPORT_TIMEOUT  # zero, negative, nan (compares false) and inf fall back to the default | O(1)
 
 
-def _is_main_guard(test):  # `__name__ == "__main__"`, either side | O(1)
+def _is_main_guard(test: ast.expr) -> bool:  # `__name__ == "__main__"`, either side | O(1)
     if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):  # O(1)
         return False  # O(1)
     sides = [test.left, *test.comparators]  # O(1)
@@ -300,7 +303,7 @@ def _is_main_guard(test):  # `__name__ == "__main__"`, either side | O(1)
             and any(isinstance(n, ast.Constant) and n.value == "__main__" for n in sides))  # O(1)
 
 
-def runs_on_import(path):  # O(file size) parse and walk; True when the module-level code runs the program (#1068)
+def runs_on_import(path: str | Path) -> bool:  # O(file size) parse and walk; True when the module-level code runs the program (#1068)
     """True for a standalone script: module-level code (outside def and lambda bodies and the `if __name__ == "__main__":`
     body) reads sys.argv, parses arguments, exits or raises SystemExit."""
     try:  # O(1)
@@ -310,7 +313,7 @@ def runs_on_import(path):  # O(file size) parse and walk; True when the module-l
     argv_name = any(isinstance(n, ast.ImportFrom) and n.module == "sys" and any(a.name == "argv" and not a.asname for a in n.names)  # O(nodes)
                     for n in ast.walk(tree))  # O(nodes)
 
-    def hit(n):  # O(1)
+    def hit(n: ast.AST) -> bool:  # O(1)
         if isinstance(n, ast.Attribute):  # O(1)
             if isinstance(n.value, ast.Name) and (n.value.id, n.attr) in {("sys", "argv"), ("sys", "exit"), ("os", "_exit")}:  # O(1)
                 return True  # O(1)
@@ -326,7 +329,7 @@ def runs_on_import(path):  # O(file size) parse and walk; True when the module-l
             return isinstance(e, ast.Name) and e.id == "SystemExit"  # O(1)
         return False  # O(1)
 
-    def walk(node):  # O(nodes)
+    def walk(node: ast.AST) -> bool:  # O(nodes)
         for child in ast.iter_child_nodes(node):  # O(children)
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
                 continue  # O(1)
@@ -340,7 +343,7 @@ def runs_on_import(path):  # O(file size) parse and walk; True when the module-l
                 return True  # O(1)
         return False  # O(1)
 
-    def walk_stmt(st):  # a statement node itself, then its children | O(nodes)
+    def walk_stmt(st: ast.AST) -> bool:  # a statement node itself, then its children | O(nodes)
         if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
             return False  # O(1)
         if isinstance(st, ast.If) and _is_main_guard(st.test):  # O(1)
@@ -350,7 +353,7 @@ def runs_on_import(path):  # O(file size) parse and walk; True when the module-l
     return walk_stmt(tree)  # O(nodes)
 
 
-def import_errors(files, roots=None, root=".", notes=None, stubs=None):  # O(m_py * import cost) + 1 process spawn (batched)
+def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root: str | Path = ".", notes: list[tuple[str, str, int, str]] | None = None, stubs: Collection[str] | None = None) -> list[tuple[str, int, str]]:  # O(m_py * import cost) + 1 process spawn (batched)
     """Import every file once under the project's own environment (_pyrun.project_env: its interpreter, else uv run).
     Files no import can name are skipped, and so is a script whose top-level code runs the program (#1068); a missing
     optional dependency is a warning; a missing declared main dependency, or a uv environment that never started the
@@ -366,7 +369,7 @@ def import_errors(files, roots=None, root=".", notes=None, stubs=None):  # O(m_p
     secs = import_timeout()  # O(1)
     scripts = [f for f in files if runs_on_import(Path(root) / f)]  # O(total size)
 
-    def gap(why):  # O(m) one env note per file, nothing blocks
+    def gap(why: str) -> list[tuple[str, int, str]]:  # O(m) one env note per file, nothing blocks
         if notes is not None:  # O(1)
             notes.extend(("env", f, 0, f"import check not run under {shown}: {why} (environment gap, not blocking)") for f in files)  # O(m)
         return []  # O(1)
@@ -393,7 +396,7 @@ def import_errors(files, roots=None, root=".", notes=None, stubs=None):  # O(m_p
             return gap(r.stderr.strip()[-150:])  # O(m)
         return [(files[0], 0, f"import check crashed under {shown}: {r.stderr.strip()[-150:]}")]  # O(1) absolute, so the log names the exact file
     main, optional = _pyproject_deps(root) if any(not f.get("skip") for f in out) else (set(), set())  # O(size)
-    errors = []  # O(1)
+    errors: list[tuple[str, int, str]] = []  # O(1)
     for f in out:  # O(failures)
         if f.get("skip"):  # O(1)
             if notes is not None:  # O(1)
@@ -423,18 +426,18 @@ def import_errors(files, roots=None, root=".", notes=None, stubs=None):  # O(m_p
     return errors  # O(failures)
 
 
-def is_fixture(path):  # a script under a fixtures/ folder is data for a test, not a module | O(len path)
+def is_fixture(path: str) -> bool:  # a script under a fixtures/ folder is data for a test, not a module | O(len path)
     return "fixtures" in PurePosixPath(path.replace("\\", "/")).parts[:-1]  # O(len path)
 
 
-def is_module(path):  # O(len path)
+def is_module(path: str) -> bool:  # O(len path)
     name = Path(path).name  # O(1)
     return (path.endswith(".py") and not name.startswith("test_")  # O(1)
             and not name.endswith("_test.py") and name not in ("conftest.py", "__main__.py")  # O(1)
             and not is_fixture(path))  # O(len path)
 
 
-def append_ledger(ledger, line):  # O(1) file I/O
+def append_ledger(ledger: str | Path, line: str) -> None:  # O(1) file I/O
     p = Path(ledger)  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     line = SURROGATE.sub("\ufffd", line)  # O(len line)
@@ -445,7 +448,7 @@ def append_ledger(ledger, line):  # O(1) file I/O
         f.write(line + "\n")  # O(1)
 
 
-def setup_exclude():  # O(x) + process spawn
+def setup_exclude() -> bool:  # O(x) + process spawn
     """Add `.superlite/` to the repo's .git/info/exclude (idempotent); True if it did."""
     r = git("rev-parse", "--git-path", "info/exclude", check=False)  # O(output) + process spawn
     if r.returncode != 0 or not r.stdout.strip():  # O(1)
@@ -463,7 +466,7 @@ def setup_exclude():  # O(x) + process spawn
     return True  # O(1)
 
 
-def spawn_background(cmd):  # O(1) + process spawn
+def spawn_background(cmd: Sequence[str]) -> None:  # O(1) + process spawn
     kw: dict[str, Any] = {}  # O(1)
     if os.name == "nt":  # O(1)
         kw["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_GROUP (not DETACHED: it makes NO_WINDOW ignored and console children pop windows) | O(1)
@@ -473,13 +476,13 @@ def spawn_background(cmd):  # O(1) + process spawn
                      stderr=subprocess.DEVNULL, **kw)  # O(1)
 
 
-def probe_categories(plan):  # O(L + categories)
+def probe_categories(plan: str | Path) -> str:  # O(L + categories)
     """Union of the Review Focus categories in the plan, comma separated ("" if none).
 
     There is no plan or progress source for the app type, so --app-type is not passed."""
     try:  # O(1)
         import pt_review  # O(1) after first import
-        cats = []  # O(1)
+        cats: list[str] = []  # O(1)
         for _pkg, cs in pt_review.focus_packages(pt_review.parse_plan(plan)):  # O(L) parse; O(packages) iterations
             cats += [c for c in cs if c not in cats]  # O(categories^2), categories <= 6
         return ",".join(cats)  # O(categories)
@@ -487,12 +490,12 @@ def probe_categories(plan):  # O(L + categories)
         return ""  # O(1)
 
 
-def launch_probes(sha, plan=None):  # O(L) + process spawn
+def launch_probes(sha: str, plan: str | Path | None = None) -> bool:  # O(L) + process spawn
     probe = Path(os.environ.get("SUPERLITE_PROBE_RUN")  # O(1)
                  or nt.SCRIPTS.parent / "probes" / "probe_run.py")  # O(1)
     if not probe.exists():  # O(1)
         return False  # O(1)
-    extra = []  # O(1)
+    extra: list[str | Path] = []  # O(1)
     cats = probe_categories(plan) if plan else ""  # O(L)
     if cats:  # O(1)
         extra = ["--categories", cats]  # O(1)
@@ -502,7 +505,7 @@ def launch_probes(sha, plan=None):  # O(L) + process spawn
     return True  # O(1)
 
 
-def release_agents(pool_path, tids):  # O(pool bytes)
+def release_agents(pool_path: str | Path, tids: Collection[str]) -> None:  # O(pool bytes)
     """In pool.json, the agent whose `current` is a committed task: clear `current`, set
     `busy: false`, add the task to its `tasks`. No pool file: nothing to do."""
     p = Path(pool_path)  # O(1)
@@ -536,11 +539,11 @@ def release_agents(pool_path, tids):  # O(pool bytes)
         tmp.replace(p)  # O(1) atomic rename
 
 
-def committed_tasks(ledger):  # O(c)
+def committed_tasks(ledger: str | Path) -> set[str]:  # O(c)
     p = Path(ledger)  # O(1)
     if not p.exists():  # O(1)
         return set()  # O(1)
-    out = set()  # O(1)
+    out: set[str] = set()  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
         m = COMMIT_LINE.match(ln)  # O(1) regex
         if m:  # O(1)
@@ -556,12 +559,12 @@ def ledger_name(path: str) -> str:  # O(len path)
     return f"`{path}`" if any(ch.isspace() for ch in path) else path  # O(len path)
 
 
-def also_owned(ledger):  # O(c)
+def also_owned(ledger: str | Path) -> dict[str, str]:  # O(c)
     """{file or dir/ entry: task} from `Ruling: Tn also commits F - why` ledger lines; a missing ledger gives {}."""
     p = Path(ledger)  # O(1)
     if not p.exists():  # O(1)
         return {}  # O(1)
-    out = {}  # O(1)
+    out: dict[str, str] = {}  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
         m = ALSO_LINE.match(ln)  # O(1) regex
         if m:  # O(1)
@@ -569,7 +572,7 @@ def also_owned(ledger):  # O(c)
     return out  # O(1)
 
 
-def add_also_owns(info, ledger):  # O(c + o)
+def add_also_owns(info: dict[str, dict[str, Any]], ledger: str | Path) -> None:  # O(c + o)
     """Append to each task's owns, once each: its recorded --also entries, its plan `**Also-touches:**` files, then the in-repo targets of its owned symlinks; ids not in the plan are ignored."""
     for entry, tid in also_owned(ledger).items():  # O(c) iterations
         if tid in info and entry not in info[tid]["owns"]:  # O(o)
@@ -592,14 +595,14 @@ def add_also_owns(info, ledger):  # O(c + o)
                 t["owns"] = t["owns"] + [target]  # O(o)
 
 
-def seams(plan):  # O(n + e), plan parsed once per process (nt.taskgraph_full)
+def seams(plan: str | Path) -> list[tuple[str, str]]:  # O(n + e), plan parsed once per process (nt.taskgraph_full)
     """[(producer, consumer)] from the task graph; [] on failure."""
     try:  # O(1)
         data = nt.taskgraph_full(plan)  # O(L + n + e) first call, O(1) after
     except SystemExit:  # nt.die on a bad graph: commit anyway, no seams | O(1)
         print("warning: no seams (taskgraph failed)", file=sys.stderr)  # O(1)
         return []  # O(1)
-    pairs = []  # O(1)
+    pairs: list[tuple[str, str]] = []  # O(1)
     known = set(data.get("graph") or {})  # only real task ids: `S3`, `UTF8` in seam text are not tasks | O(n)
     for s in data.get("seams") or []:  # O(s) iterations
         ids = [i for i in TASK_ID.findall(s) if not known or i in known]  # O(len seam)
@@ -611,7 +614,7 @@ def seams(plan):  # O(n + e), plan parsed once per process (nt.taskgraph_full)
     return pairs  # O(1)
 
 
-def launch_seam_checks(plan, task, ledger, log):  # O(c + s) + process spawn per matching seam
+def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:  # O(c + s) + process spawn per matching seam
     """Background `pt_review contract --seam` for each seam of `task` now fully committed.
 
     Seams that do not involve `task` were launched when their own later side committed."""
@@ -625,13 +628,13 @@ def launch_seam_checks(plan, task, ledger, log):  # O(c + s) + process spawn per
     return launched  # O(1)
 
 
-def log_incidents(log, task, items):  # O(k) + one append (no spawn in process)
+def log_incidents(log: str | Path, task: str, items: Iterable[tuple[str, int, str]]) -> None:  # O(k) + one append (no spawn in process)
     """items: (file, line, msg) -> one batched incident write."""
     nt.add_incidents(log, [(f, line, f"{task}: {msg}", "exception", "commit_task", "open")  # O(k)
                            for f, line, msg in items])
 
 
-def changed_vs_parent(files):  # O(m) + 2 git spawns, batched
+def changed_vs_parent(files: Sequence[str]) -> list[str]:  # O(m) + 2 git spawns, batched
     """Subset of files whose working-tree blob differs from the parent checkpoint (HEAD without one)."""
     st = None if autocommit.is_on() else autocommit.load_state()  # O(1) file read
     parent = st["entries"][-1]["sha"] if st and st.get("entries") else "HEAD"  # O(1)
@@ -648,7 +651,7 @@ def changed_vs_parent(files):  # O(m) + 2 git spawns, batched
     return [f for f in files if (f in have if f in gone else f not in now or have.get(f) != now[f])]  # O(m) unreadable hash = changed
 
 
-def reverted_owned(owns, live, plan):  # O(e*f + m) + 2 git spawns; checkpoint mode only
+def reverted_owned(owns: Sequence[str], live: Collection[str], plan: str | Path | None) -> list[str]:  # O(e*f + m) + 2 git spawns; checkpoint mode only
     """Files this plan's checkpoints hold that this task owns and that git status no longer lists (deleted, or back to HEAD) and differ from the newest checkpoint."""
     if autocommit.is_on():  # O(1)
         return []  # O(1)
@@ -660,7 +663,7 @@ def reverted_owned(owns, live, plan):  # O(e*f + m) + 2 git spawns; checkpoint m
     return changed_vs_parent(gone) if gone else []  # O(m) + process spawns
 
 
-def resolve_blocked(log, tid, files):  # O(log size) read + one append
+def resolve_blocked(log: str | Path, tid: str, files: Collection[str]) -> None:  # O(log size) read + one append
     """Files this commit takes in that an earlier run blocked get a resolved entry at the same location."""
     newest = {}  # file -> newest entry | O(1)
     try:  # O(1)
@@ -679,7 +682,7 @@ def resolve_blocked(log, tid, files):  # O(log size) read + one append
                             "exception", "commit_task", "resolved") for f in sorted(todo)])
 
 
-def _rel(f):
+def _rel(f: str) -> str:
     """Repo-relative posix form of an --also path (`./x`, absolute under the cwd)."""
     f = f.replace("\\", "/")
     try:
@@ -690,13 +693,13 @@ def _rel(f):
     return os.path.normpath(f).replace("\\", "/")
 
 
-def docs_joins(f, owns):  # O(o)
+def docs_joins(f: str, owns: Iterable[str]) -> bool:  # O(o)
     """True when `f` (a docs.md) sits in the folder of an owned path, or is the root docs.md and the task owns anything."""
     d = os.path.dirname(f)  # O(len)
     return any(not d or o.replace("\\", "/").startswith(d + "/") for o in owns)  # O(o)
 
 
-def note_once(a, line):  # O(1)
+def note_once(a: argparse.Namespace, line: str) -> bool:  # O(1)
     """Print `line` on stderr unless this call printed it already (kept in a.noted); True when printed."""
     if not hasattr(a, "noted"):  # O(1)
         a.noted = set()  # O(1)
@@ -707,7 +710,7 @@ def note_once(a, line):  # O(1)
     return True  # O(1)
 
 
-def committed_owners(path, info, call, done, running):  # O(n*f)
+def committed_owners(path: str, info: Mapping[str, Mapping[str, Any]], call: Collection[str], done: Collection[str], running: Collection[str]) -> list[str]:  # O(n*f)
     """Plan tasks outside `call` that own `path`, in plan order: [] when one of them is in `running`, else those in `done`."""
     owners = [t for t, i in info.items() if t not in call and nt.owns_match(path, i["owns"])]  # O(n*f)
     if any(t in running for t in owners):  # O(n)
@@ -715,7 +718,7 @@ def committed_owners(path, info, call, done, running):  # O(n*f)
     return [t for t in owners if t in done]  # O(n)
 
 
-def running_shared(files, info, running):  # O(m*n*f)
+def running_shared(files: Iterable[str], info: Mapping[str, Mapping[str, Any]], running: Collection[str]) -> dict[str, list[str]]:  # O(m*n*f)
     """{file: [task ids]} for each file a running task (one in `info`) owns, ids in plan order; other files are absent."""
     out = {}  # O(1)
     for f in files:  # O(m) iterations
@@ -725,7 +728,7 @@ def running_shared(files, info, running):  # O(m*n*f)
     return out  # O(1)
 
 
-def others_running(pool_path, tids):  # O(pool bytes)
+def others_running(pool_path: str | Path, tids: Collection[str]) -> list[str]:  # O(pool bytes)
     """Tasks that busy pool agents are working on, other than `tids`; [] when the pool is missing or unreadable."""
     try:  # O(1)
         pool = json.loads(Path(pool_path).read_text(encoding="utf-8"))  # O(pool bytes)
@@ -736,7 +739,7 @@ def others_running(pool_path, tids):  # O(pool bytes)
         return []  # O(1)
 
 
-def baseline_dirty(plan):  # O(b) paths dirty before the run from stable.json; None when unknown (missing, broken, no key)
+def baseline_dirty(plan: str | Path) -> set[str] | None:  # O(b) paths dirty before the run from stable.json; None when unknown (missing, broken, no key)
     try:  # O(1)
         data = json.loads((state.plan_dir(plan).parent / ".superlite" / "stable.json").read_text(encoding="utf-8"))  # O(size)
         got = data.get("baseline_dirty") if isinstance(data, dict) else None  # O(1)
@@ -745,12 +748,12 @@ def baseline_dirty(plan):  # O(b) paths dirty before the run from stable.json; N
         return None  # O(1)
 
 
-def wave0_stubs(plan):  # O(1) file read
+def wave0_stubs(plan: str) -> tuple[str, list[str]] | None:  # O(1) file read
     """(T0 id, stub files) from wave0.json, or None when missing, unreadable, without `id` or without stubs."""
     try:  # O(1)
         import wave0  # O(1) lazy
         d = json.loads((wave0.sl_dir(plan) / "briefs" / "wave0.json").read_text(encoding="utf-8"))  # O(1) file read
-        stubs = [x for x in d.get("stubs") or [] if isinstance(x, str)]  # O(s)
+        stubs: list[str] = [x for x in d.get("stubs") or [] if isinstance(x, str)]  # O(s)
         return (str(d["id"]), stubs) if d.get("id") and stubs else None  # O(1)
     except Exception:  # missing, unreadable, not JSON | O(1)
         return None  # O(1)
@@ -762,9 +765,9 @@ PROBE_FILE = re.compile(r"(^|/)tests/regression/(test_probe_[^/]+\.py|_probe_ada
 BRIEF_ROLES = ("fixer", "package-reviewer", "writer")  # the editing roles whose briefs hold files (not implementer, lead, research, final-reviewer) | O(1)
 
 
-def busy_briefs(sd, me, roles=None):  # O(w + brief size) file reads; {worker id: (task label, brief text)} of busy fixer/package-reviewer/writer workers (only `roles` of them when given)
+def busy_briefs(sd: str | Path, me: str | None, roles: Collection[str] | None = None) -> dict[str, tuple[str, str]]:  # O(w + brief size) file reads; {worker id: (task label, brief text)} of busy fixer/package-reviewer/writer workers (only `roles` of them when given)
     import fleet_state  # O(1) lazy
-    out = {}  # O(1)
+    out: dict[str, tuple[str, str]] = {}  # O(1)
     try:  # an unreadable fleet.json holds nothing | O(1)
         workers = fleet_state.load(sd).get("workers") or {}  # O(w)
         for wid, w in workers.items():  # O(w) iterations
@@ -783,14 +786,14 @@ def busy_briefs(sd, me, roles=None):  # O(w + brief size) file reads; {worker id
     return out  # O(1)
 
 
-def review_scope(text):  # O(len text); the entries of the `Files in scope:` line, None without that line
+def review_scope(text: str) -> list[str] | None:  # O(len text); the entries of the `Files in scope:` line, None without that line
     m = re.search(r"^\s*Files in scope:(.*)$", text, re.M)  # O(len text)
     if not m:  # O(1)
         return None  # O(1)
     return [e for e in (x.strip(" `\t") for x in m.group(1).split(",")) if e]  # O(len line)
 
 
-def in_review_scope(path, text):  # O(len text + e*f)
+def in_review_scope(path: str, text: str) -> bool:  # O(len text + e*f)
     entries = review_scope(text)  # O(len text)
     if entries is None:  # a hand-written brief: any mention counts | O(1)
         return brief_names(text, path)  # O(len text)
@@ -800,13 +803,13 @@ def in_review_scope(path, text):  # O(len text + e*f)
 EDITOR_ROLES = ("", "implementer", "fixer", "package-reviewer", "writer")  # busy workers that edit files | O(1)
 
 
-def names_task(label, tid):  # O(len); True when a worker's task label names tid as a whole word
+def names_task(label: str, tid: str) -> bool:  # O(len); True when a worker's task label names tid as a whole word
     return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label))  # O(len)
 
 
-def busy_editors(sd, me, tid):  # O(w); {worker id: task label} of busy editing workers other than the caller whose label does not name tid
+def busy_editors(sd: str | Path, me: str | None, tid: str) -> dict[str, str]:  # O(w); {worker id: task label} of busy editing workers other than the caller whose label does not name tid
     import fleet_state  # O(1) lazy
-    out = {}  # O(1)
+    out: dict[str, str] = {}  # O(1)
     try:  # an unreadable fleet.json holds nothing | O(1)
         for wid, w in (fleet_state.load(sd).get("workers") or {}).items():  # O(w) iterations
             label = str(w.get("task") or "")  # O(1)
@@ -832,7 +835,7 @@ def task_running(sd: Path, pool_path: str, tid: str) -> bool:  # O(pool bytes + 
         return False  # O(1)
 
 
-def report_files(sd, tid):  # O(r*B); the `files` of tid's newest fleet report (label names tid), [] when none
+def report_files(sd: str | Path, tid: str) -> list[str]:  # O(r*B); the `files` of tid's newest fleet report (label names tid), [] when none
     best = None  # (mtime, files) | O(1)
     for p in (Path(sd) / "fleet" / "reports").glob("*.json"):  # O(r) iterations
         try:  # O(1)
@@ -867,7 +870,7 @@ def fresh_report(sd: Path, tid: str, since: float | None, roles: tuple[str, ...]
     return best[1]  # O(1)
 
 
-def fresh_report_files(sd, tid, since, roles=None):  # O(r*B); the `files` of fresh_report, [] when none
+def fresh_report_files(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> list[str]:  # O(r*B); the `files` of fresh_report, [] when none
     files = (fresh_report(sd, tid, since, roles) or {}).get("files")  # O(r*B)
     return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []  # O(files)
 
@@ -895,43 +898,43 @@ def shrunk(sha: str, files: list[str]) -> list[tuple[str, int, int]]:  # O(size 
     return out  # O(1)
 
 
-def last_checkpoint(ledger, tid):  # O(c); the sha of the newest `commit tid sha` ledger line, None when there is none or no ledger
+def last_checkpoint(ledger: str | Path, tid: str) -> str | None:  # O(c); the sha of the newest `commit tid sha` ledger line, None when there is none or no ledger
     p = Path(ledger)  # O(1)
     if not p.exists():  # O(1)
         return None  # O(1)
-    found = None  # O(1)
+    found: str | None = None  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
         m = COMMIT_LINE.match(ln)  # O(1) regex
         if m and m.group(1) == tid:  # O(1)
             m2 = re.search(r"commit\s+\S+\s+([0-9a-f]{7,40})", ln)  # O(len)
             if m2:  # COMMIT_LINE matched this line, so the search does too; keep the old value otherwise | O(1)
-                found = m2.group(1)  # O(1)
+                found = str(m2.group(1))  # O(1)
     return found  # O(1)
 
 
-def pool_readable(path):  # O(pool bytes); True when the pool file parses as a JSON object
+def pool_readable(path: str | Path) -> bool:  # O(pool bytes); True when the pool file parses as a JSON object
     try:  # O(1)
         return isinstance(json.loads(Path(path).read_text(encoding="utf-8")), dict)  # O(pool bytes)
     except (OSError, ValueError):  # O(1)
         return False  # O(1)
 
 
-def sent_before(sd, me, f):  # O(w); True when the calling fleet worker was sent its task no later than f's mtime
+def sent_before(sd: str | Path, me: str | None, f: str | Path) -> bool:  # O(w); True when the calling fleet worker was sent its task no later than f's mtime
     if not me:  # O(1)
         return False  # O(1)
     try:  # O(1)
         import fleet_state  # O(1) lazy
         sent = (fleet_state.load(sd).get("workers") or {}).get(me, {}).get("sent")  # O(w)
-        return isinstance(sent, (int, float)) and sent <= os.stat(f).st_mtime * 1000  # O(1) stat
+        return bool(isinstance(sent, (int, float)) and sent <= os.stat(f).st_mtime * 1000)  # O(1) stat
     except (OSError, AttributeError, TypeError):  # O(1)
         return False  # O(1)
 
 
-def brief_names(text, f):  # O(len text)
+def brief_names(text: str, f: str) -> bool:  # O(len text)
     return re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w/-])", text) is not None  # O(len text)
 
 
-def red_note(sd, tid, owns):  # the stderr line for a task whose fleet report shows no red run, else None (#606) | O(r*B)
+def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # the stderr line for a task whose fleet report shows no red run, else None (#606) | O(r*B)
     if not (Path(sd) / "fleet" / "reports").is_dir():  # O(1) stat
         return None  # O(1)
     try:  # O(1) the note runs after the commit: a failed lookup must not crash the call
@@ -942,10 +945,10 @@ def red_note(sd, tid, owns):  # the stderr line for a task whose fleet report sh
     return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None  # O(len)
 
 
-def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
+def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
     """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
     reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
-    def fail(code, why):  # O(1)
+    def fail(code: int, why: str) -> tuple[int, None]:  # O(1)
         a.failed[tid] = why  # O(1)
         return code, None  # O(1)
     if tid not in info:  # O(1)
@@ -1023,7 +1026,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         shared = changed_vs_parent(cand)  # O(m) + process spawns
         busy_held = {}  # shared test -> [(worker id, label)] of busy workers whose brief names it (#484) or that edit meanwhile | O(1)
         me = os.environ.get("SUPERLITE_FLEET_WORKER")  # O(1)
-        sd_ = getattr(a, "sd", None)  # O(1)
+        sd_: Any = getattr(a, "sd", None)  # O(1)
         briefs = busy_briefs(sd_, me) if shared and sd_ else {}  # O(w + brief size)
         editors = busy_editors(sd_, me, tid) if shared and sd_ else {}  # O(w)
         reported = set(report_files(sd_, tid)) if editors else set()  # O(r*B)
@@ -1065,6 +1068,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         for f in out_of_scope:  # O(m) iterations
             note_once(a, f"left uncommitted (another task is running: {', '.join(running_tid)}): {f}")  # O(1)
         out_of_scope = []  # O(1)
+    base: set[str] | None = None  # O(1)
     if out_of_scope:  # O(1)
         base = baseline_dirty(a.plan)  # O(b)
         unrelated = [f for f in out_of_scope if base is not None and f not in base]  # the run recorded its start and this file is not in it: not this task's (#179) | O(m)
@@ -1084,15 +1088,16 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         log_incidents(a.log, tid, [(f, 0, f"change outside Owns{why[f]} blocked by commit_task; "  # O(m) one append
                                     "nothing committed") for f in out_of_scope])
         return fail(1, "out-of-scope " + ", ".join(out_of_scope[:5]) + (" ..." if len(out_of_scope) > 5 else ""))  # O(m)
+    owners_of: dict[str, list[str]] = {}  # O(1)
+    since: float | None = None  # O(1)
+    sd_: Any = getattr(a, "sd", None)  # O(1)
     cands = []  # changed files another task owns, no owner in this call: maybe this task's edit (#907) | O(1)
     if theirs:  # O(1)
         owners_of = {f: [t for t, i in info.items() if t != tid and nt.owns_match(f, i["owns"])] for f in theirs}  # O(m*n*f)
         cands = [f for f in theirs if not any(t in call for t in owners_of[f])]  # O(m*call)
         cands = changed_vs_parent(cands) if cands else []  # O(m) + process spawns
     if cands:  # O(1)
-        sd_ = getattr(a, "sd", None)  # O(1)
         ck = last_checkpoint(a.ledger, tid)  # O(c)
-        since = None  # O(1)
         if ck:  # O(1)
             cp = git("show", "-s", "--format=%ct", ck, check=False)  # O(1) + process spawn
             since = float(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else None  # O(1)
@@ -1142,6 +1147,8 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
         else:  # O(1)
             note_once(a, f"next: {also_call}")  # O(1)
         return fail(1, reason)  # O(m)
+    sib: list[str] = []  # O(1)
+    files = ""  # O(1)
     held = {}  # file -> running siblings that also own it (#399) | O(1)
     if running and mine and not (w0 and tid == w0[0]):  # Wave 0 stubs commit while their owner runs; a running sibling's edits in a shared file stay out of this checkpoint | O(1)
         cand_hold = [f for f in mine if not any(hit(f, e) for e in also)  # --also entries and files this task is ruled to commit are never held | O(m*k)
@@ -1252,7 +1259,7 @@ def commit_one(a, tid, info, own_files):  # O(m*o + py size) + git spawns (statu
     return 0, sha  # O(1)
 
 
-def main(argv=None):  # O(L + t*(m*o)) + git spawns per task; one process for all tasks
+def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns per task; one process for all tasks
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("task", nargs="*", help="one or more task ids, committed in order")  # O(1)
     ap.add_argument("--plan", help=f"default: {nt.DEFAULT_PLAN}")  # O(1)

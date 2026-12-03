@@ -14,6 +14,8 @@ in the tree. `on` (or SUPERLITE_AUTOCOMMIT=1, which overrides the file) makes co
 commit on the current branch as before. Library: `held_files(root)` lists the checkpointed files a hook can skip (read-only). State: .superlite/autocommit.json and
 .superlite/checkpoints.json. Stdlib only; commits use the user's git identity, trailers from the stored lines (`trailers`) plus `apply --trailer`.
 """
+from __future__ import annotations
+
 import functools
 import hashlib
 import json
@@ -21,8 +23,10 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 CONFIG = ".superlite/autocommit.json"
 STATE = ".superlite/checkpoints.json"
@@ -34,7 +38,7 @@ TRAILER = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*([^\r\n\x00]+)")
 NO_TRAILER_VALUE = "apply: --trailer needs a value: --trailer \"Key: value\""
 
 
-def git(*args, env=None, check=True, input=None):
+def git(*args: str, env: Mapping[str, str] | None = None, check: bool = True, input: str | None = None) -> subprocess.CompletedProcess[str]:
     r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8",
                        env={**os.environ, **env} if env else None, input=input)
     if check and r.returncode != 0:
@@ -42,15 +46,16 @@ def git(*args, env=None, check=True, input=None):
     return r
 
 
-def git_version(text):
+def git_version(text: str | None) -> tuple[int, int]:
     """The first two numbers of a `git --version` text as (major, minor); (0, 0) when there are none."""
     m = re.search(r"(\d+)\.(\d+)", text or "")
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
-def clean_message(text):
+def clean_message(text: str) -> str:
     """Commit message text like git's whitespace cleanup: "" when nothing is left, else one trailing newline."""
-    lines, out = [ln.rstrip() for ln in text.splitlines()], []
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    out: list[str] = []
     for ln in lines:
         if not ln and (not out or not out[-1]):
             continue
@@ -61,11 +66,11 @@ def clean_message(text):
 
 
 @functools.lru_cache(maxsize=None)
-def has_hook_command():
+def has_hook_command() -> bool:
     return git_version(git("--version", check=False).stdout) >= (2, 36)
 
 
-def run_hook(name, args, env):
+def run_hook(name: str, args: Sequence[str], env: Mapping[str, str]) -> int:
     """Run the commit hook `name` like git would; return its exit status (0 when there is no hook).
 
     Its output goes to stderr. git before 2.36 has no `git hook run`: the hook file runs from the top folder."""
@@ -83,20 +88,20 @@ def run_hook(name, args, env):
                           stdout=sys.stderr).returncode
 
 
-def hook_failed(hook, rc, title):
+def hook_failed(hook: str, rc: int, title: str) -> str:
     return (f"apply: the {hook} hook failed (exit {rc}) for {title}; HEAD and the checkpoints are unchanged: "
             "fix the cause, then rerun `sl autocommit apply` (a file you edit for the fix needs "
             "`sl commit_task` again first, or commit it yourself with `git add -A && git commit`)")
 
 
-def hook_pass(todo, trailers):
+def hook_pass(todo: Sequence[tuple[dict[str, Any], str]], trailers: Sequence[str]) -> list[str]:
     """Run pre-commit, prepare-commit-msg and commit-msg for each (entry, tree) of `todo`; return the messages.
 
     Each commit's tree is in a temporary index. Any stop exits (code 1) before a commit, ref or state changes."""
     idx = str(Path(".superlite/apply-hook.index").resolve())
     edit = Path(git("rev-parse", "--git-path", "COMMIT_EDITMSG").stdout.strip()).resolve()
     env = {"GIT_INDEX_FILE": idx, "GIT_EDITOR": ":"}
-    out = []
+    out: list[str] = []
     Path(idx).parent.mkdir(parents=True, exist_ok=True)
     try:
         for e, tree in todo:
@@ -128,7 +133,7 @@ def hook_pass(todo, trailers):
     return out
 
 
-def is_on():
+def is_on() -> bool:
     """Env SUPERLITE_AUTOCOMMIT wins, then .superlite/autocommit.json; default off."""
     env = os.environ.get("SUPERLITE_AUTOCOMMIT", "").strip().lower()
     if env in TRUE:
@@ -138,7 +143,7 @@ def is_on():
     return bool(read_config().get("autocommit"))  # O(file)
 
 
-def read_config(root="."):  # O(file)
+def read_config(root: str | Path = ".") -> dict[str, Any]:  # O(file)
     """The CONFIG object under `root`; {} when it is missing, unreadable or no object."""
     try:  # O(1)
         data = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
@@ -147,13 +152,13 @@ def read_config(root="."):  # O(file)
     return data if isinstance(data, dict) else {}  # O(1)
 
 
-def write_config(data, root="."):  # O(file)
+def write_config(data: dict[str, Any], root: str | Path = ".") -> None:  # O(file)
     p = Path(root) / CONFIG  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     p.write_text(json.dumps(data) + "\n", encoding="utf-8")  # O(file)
 
 
-def set_on(value):  # O(file)
+def set_on(value: object) -> None:  # O(file)
     old = read_config()  # O(file)
     write_config({"autocommit": bool(value), **({"trailers": old["trailers"]} if "trailers" in old else {})})  # O(file)
 
@@ -181,20 +186,20 @@ def set_trailers(lines: list[str], root: str | Path = ".") -> None:  # O(file)
     write_config(data, root)  # O(file)
 
 
-def load_state():
+def load_state() -> dict[str, Any] | None:
     try:
         return json.loads(Path(STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def save_state(st):
+def save_state(st: dict[str, Any]) -> None:
     p = Path(STATE)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(st, indent=1) + "\n", encoding="utf-8")
 
 
-def held_files(root):  # O(f) plus git calls
+def held_files(root: str | Path) -> dict[str, list[str]]:  # O(f) plus git calls
     """Files hidden checkpoints already hold under root: {"covered": [...], "edited": [...]}, both sorted.
 
     covered: working-tree blob equals the newest checkpoint's; edited: differs, or the file is gone.
@@ -211,17 +216,18 @@ def held_files(root):  # O(f) plus git calls
     return {"covered": [f for f in files if f not in edited], "edited": edited}  # O(f)
 
 
-def base_of(st):  # O(1)
+def base_of(st: Mapping[str, Any]) -> str:  # O(1)
     """The run's base commit: `base`, or `head` in states written before `base` existed."""  # O(1)
-    return st.get("base") or st.get("head", "")  # O(1)
+    base: str = st.get("base") or st.get("head", "")  # O(1)
+    return base  # O(1)
 
 
-def head_sha():
+def head_sha() -> str:
     r = git("rev-parse", "--verify", "-q", "HEAD", check=False)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def ticket(plan):
+def ticket(plan: str | Path) -> str | None:
     """The first `**Ticket:** KEY` header line of the plan, or None."""
     try:
         for ln in Path(plan).read_text(encoding="utf-8").splitlines():
@@ -229,7 +235,7 @@ def ticket(plan):
                 break
             m = re.match(r"\s*\*\*Ticket:\*\*\s*(\S.*?)\s*$", ln)
             if m:
-                return m.group(1)
+                return str(m.group(1))
     except (OSError, TypeError, ValueError):
         pass
     return None
@@ -240,7 +246,7 @@ PLACEHOLDER = re.compile(r"\{([A-Za-z][A-Za-z0-9_-]*)\}")
 TESTCMD = ".superlite/test-cmd.json"
 
 
-def clean_value(text):
+def clean_value(text: str) -> str:
     """A field value: stripped, one enclosing pair of backticks removed, whitespace runs collapsed."""
     v = text.strip()
     if len(v) >= 2 and v[0] == "`" and v[-1] == "`":
@@ -248,9 +254,9 @@ def clean_value(text):
     return re.sub(r"\s+", " ", v).strip()
 
 
-def header_fields(plan):
+def header_fields(plan: str | Path) -> dict[str, str]:
     """{lowercased name: value} of the `**Name:** value` lines before the plan's first `##+ ` heading; {} when unreadable."""
-    out = {}
+    out: dict[str, str] = {}
     try:
         for ln in Path(plan).read_text(encoding="utf-8").splitlines():
             if re.match(r"##+\s", ln):
@@ -263,7 +269,7 @@ def header_fields(plan):
     return out
 
 
-def plan_tasks(plan):
+def plan_tasks(plan: str | Path | None) -> dict[str, dict[str, Any]] | None:
     """{task id: info} of the plan (next_tasks.parse_plan), or None when the plan is missing or unreadable."""
     try:
         if not plan or not Path(plan).is_file():
@@ -274,13 +280,13 @@ def plan_tasks(plan):
         return None
 
 
-def task_value(info, name):
+def task_value(info: Mapping[str, Any], name: str) -> str:
     """The task block's own unfenced `**Name:**` value (cleaned), or ""."""
     import next_tasks
     return clean_value(next_tasks._field(info["body"], f"(?i:{re.escape(name)})"))
 
 
-def subject_template(plan, root=None, info=None):
+def subject_template(plan: str | Path | None, root: str | Path | None = None, info: Mapping[str, Any] | None = None) -> str:
     """The commit subject template: the task's own **Commit:** (when `info` is given), else the plan header's, else test-cmd.json `commit_subject`, else DEFAULT_SUBJECT."""
     own = task_value(info, "commit") if info else ""
     if own:
@@ -304,13 +310,14 @@ def subject_template(plan, root=None, info=None):
         except (OSError, ValueError, AttributeError):
             continue
         if isinstance(v, str) and v.strip():
-            return v.strip()
+            found: str = v.strip()
+            return found
     return DEFAULT_SUBJECT
 
 
-def template_fields(template):
+def template_fields(template: str) -> list[str]:
     """The placeholder names of a template, lowercased, first-seen order, no repeats."""
-    out = []
+    out: list[str] = []
     for m in PLACEHOLDER.finditer(template):
         n = m.group(1).lower()
         if n not in out:
@@ -318,16 +325,17 @@ def template_fields(template):
     return out
 
 
-def field_values(plan, names):
+def field_values(plan: str | Path | None, names: Sequence[str]) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """(header values, {task id: {"title": t, name: value}}) for the non-empty fields `names` of the plan; ({}, {}) without one."""
     tasks = plan_tasks(plan)
     if tasks is None:
         return {}, {}
+    assert plan is not None  # plan_tasks returned tasks: a plan was given
     head = header_fields(plan)
     hv = {n: v for n in names if (v := clean_value(head.get(n.lower(), "")))}
-    tv = {}
+    tv: dict[str, dict[str, str]] = {}
     for tid, info in tasks.items():
-        d = {"title": info["title"]}
+        d: dict[str, str] = {"title": info["title"]}
         for n in names:
             v = task_value(info, n)
             if v:
@@ -336,9 +344,9 @@ def field_values(plan, names):
     return hv, tv
 
 
-def render_subject(template, tid, title, head, info):
+def render_subject(template: str, tid: str, title: str, head: Mapping[str, str], info: Mapping[str, Any] | None) -> str:
     """Fill `template` for one task; `head` is header_fields(plan), `info` the task's parse_plan entry or None."""
-    def value(m):
+    def value(m: re.Match[str]) -> str:
         n = m.group(1).lower()
         if n == "tid":
             return tid
@@ -354,7 +362,7 @@ def render_subject(template, tid, title, head, info):
     return out or f"{tid}: {title}"
 
 
-def subject(tid, title, plan, root=None):
+def subject(tid: str, title: str, plan: str | Path | None, root: str | Path | None = None) -> str:
     """Commit subject of a task, shaped by the subject template; the default is `KEY Tn: title` / `Tn: title`."""
     if not plan:
         return f"{tid}: {title}"
@@ -363,27 +371,28 @@ def subject(tid, title, plan, root=None):
     return render_subject(subject_template(plan, root, info), tid, title, header_fields(plan), info)
 
 
-def entry_subjects(entries, plan, root=None):
+def entry_subjects(entries: Sequence[dict[str, Any]], plan: str | Path | None, root: str | Path | None = None) -> list[str]:
     """The subject of each checkpoint entry rebuilt from the plan; the stored title for an entry the plan does not name."""
     tasks = plan_tasks(plan)
     if tasks is None:
         return [e["title"] for e in entries]
+    assert plan is not None  # plan_tasks returned tasks: a plan was given
     head = header_fields(plan)
     return [render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]])
             if e.get("task") in tasks else e["title"] for e in entries]
 
 
-def message(tid, title, plan):
+def message(tid: str, title: str, plan: str | Path | None) -> str:
     """Commit message of a task: `subject(tid, title, plan)`."""
     return subject(tid, title, plan)
 
 
-def plan_key(plan):
+def plan_key(plan: str | Path | None) -> str | Path | None:
     """The plan as an absolute path: `plan.md`, `./plan.md` and `/abs/plan.md` name one run."""
     return str(Path(plan).resolve()) if plan else plan
 
 
-def stage(files, env):
+def stage(files: Sequence[str], env: Mapping[str, str]) -> str:
     """Stage the working-tree state of `files` into the temporary index `env` names; return its tree."""
     indexed = set(git("ls-files", "-z", "--", *files, env=env).stdout.split("\0")) if files else set()  # O(f + i)
     staged = [f for f in files if os.path.lexists(f) or f in indexed
@@ -393,12 +402,12 @@ def stage(files, env):
     return git("write-tree", env=env).stdout.strip()  # O(1)
 
 
-def checkpoint(tid, title, files, plan):
+def checkpoint(tid: str, title: str, files: list[str], plan: str | Path | None) -> str:
     """Shadow-commit `files` like `record`; return the sha."""
     return record(tid, title, files, plan)[0]
 
 
-def run_id(plan):  # O(1) plus one git call
+def run_id(plan: str | Path | None) -> str:  # O(1) plus one git call
     """`<plan stem>-<YYYYMMDD>-<8 hex>`: the hex hashes this checkout's root and the plan path, so checkouts never share refs."""
     top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or os.getcwd()  # O(1)
     key = f"{Path(top).resolve()}\0{plan_key(plan) or ''}"  # O(1)
@@ -406,7 +415,7 @@ def run_id(plan):  # O(1) plus one git call
     return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"  # O(1)
 
 
-def record(tid, title, files, plan):
+def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> tuple[str, bool]:
     """Shadow-commit `files` on top of the previous checkpoint (HEAD for the first); return (sha, reused).
 
     When the staged tree equals the parent's and the task already has an entry, nothing is
@@ -415,7 +424,7 @@ def record(tid, title, files, plan):
     A temporary index holds the parent's tree plus the owned files, so HEAD, the branch,
     the user's index and the working tree are not touched. A file gone from disk and from
     the parent (moved away in an earlier checkpoint) has nothing left to stage."""
-    st = load_state()
+    st: dict[str, Any] = load_state() or {}
     if not st or plan_key(st.get("plan")) != plan_key(plan):
         h = head_sha()
         st = {"plan": plan_key(plan), "run": run_id(plan), "base": h, "head": h,
@@ -435,7 +444,8 @@ def record(tid, title, files, plan):
     if tree == ptree:
         same = [e for e in st["entries"] if e["task"] == tid]
         if same:
-            return same[-1]["sha"], True
+            reused: str = same[-1]["sha"]
+            return reused, True
     msg = message(tid, title, plan)
     cmd = ["commit-tree", tree, "-m", msg] + (["-p", parent] if parent else [])
     sha = git(*cmd).stdout.strip()
@@ -445,9 +455,11 @@ def record(tid, title, files, plan):
     return sha, False
 
 
-def split_plan(argv):
+def split_plan(argv: Sequence[str]) -> tuple[list[str], str | None]:
     """Remove every `--plan P` / `--plan=P`; return (the other items, the last P: None if absent, "" if valueless)."""
-    rest, plan, i = [], None, 0
+    rest: list[str] = []
+    plan: str | None = None
+    i = 0
     while i < len(argv):
         a = argv[i]
         if a == "--plan":
@@ -466,12 +478,12 @@ def split_plan(argv):
     return rest, plan
 
 
-def refs():
+def refs() -> list[str]:
     r = git("for-each-ref", "--format=%(refname)", REF_ROOT, check=False)
     return r.stdout.split()
 
 
-def plan_stem(plan):
+def plan_stem(plan: str | Path | None) -> str | None:
     """The stored plan relative to the repo without its suffix (`docs/plans/p` for docs/plans/p.md), or None."""
     top = git("rev-parse", "--show-toplevel", check=False)
     if not plan or top.returncode != 0:
@@ -483,7 +495,7 @@ def plan_stem(plan):
     return rel.with_suffix("").as_posix()
 
 
-def dirty_outside(files, plan=None):
+def dirty_outside(files: Collection[str], plan: str | Path | None = None) -> list[str]:
     r = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
     stem = plan_stem(plan)
     bad = []
@@ -497,7 +509,7 @@ def dirty_outside(files, plan=None):
     return bad
 
 
-def edited_since(tree, files):
+def edited_since(tree: str, files: Sequence[str]) -> list[str]:
     """Sorted `files` whose working-tree state differs from `tree`: staging them again would change it."""
     idx = str(Path(TEMP_INDEX).resolve())  # O(1)
     Path(idx).parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -513,7 +525,7 @@ def edited_since(tree, files):
     return sorted(p for p in git("diff", "--name-only", "-z", tree, now).stdout.split("\0") if p)  # O(d)
 
 
-def moved_overlap(base, head, files):
+def moved_overlap(base: str | None, head: str | None, files: Collection[str]) -> list[str]:
     """Checkpointed files touched by the commits in base..head, sorted; [] when HEAD did not move."""
     if base == head or not head or not files:
         return []
@@ -522,7 +534,7 @@ def moved_overlap(base, head, files):
     return sorted(p for p in r.stdout.split("\0") if p)
 
 
-def replay_tree(parent, entry):
+def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
     """Tree of `parent` with each file of the entry taken from the checkpoint (removed when absent there)."""
     idx = str(Path(TEMP_INDEX).resolve())
     Path(idx).parent.mkdir(parents=True, exist_ok=True)
@@ -544,7 +556,7 @@ def replay_tree(parent, entry):
         Path(idx).unlink(missing_ok=True)
 
 
-def squash_entries(entries):
+def squash_entries(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """One entry per task in first-seen order: newest sha, first title, union of files in first-seen order."""
     groups = {}
     for e in entries:
@@ -557,7 +569,7 @@ def squash_entries(entries):
     return list(groups.values())
 
 
-def interleaved_file(entries):
+def interleaved_file(entries: Sequence[dict[str, Any]]) -> str:
     """First file where another task's entry sits between a task's first and last entry and touches its files."""
     for g in squash_entries(entries):
         pos = [i for i, e in enumerate(entries) if e["task"] == g["task"]]
@@ -565,11 +577,12 @@ def interleaved_file(entries):
             if e["task"] != g["task"]:
                 for f in e["files"]:
                     if f in g["files"]:
-                        return f
+                        hit: str = f
+                        return hit
     return ""
 
 
-def build_chain(start, entries, moved):
+def build_chain(start: str, entries: Sequence[dict[str, Any]], moved: bool) -> tuple[list[tuple[dict[str, Any], str]], str]:
     """Commit each entry on top of `start`; return (list of (entry, tree), final tree) without writing commits."""
     parent, out = start, []
     for e in entries:
@@ -579,9 +592,10 @@ def build_chain(start, entries, moved):
     return out, parent
 
 
-def apply_options(args):
+def apply_options(args: Sequence[str]) -> tuple[bool, list[str], str]:
     """`apply` options: (squash, trailers as `Key: value` in order, error); error is "" when they are valid."""
-    squash, trailers, i = True, [], 0  # O(1)
+    squash, i = True, 0  # O(1)
+    trailers: list[str] = []  # O(1)
     while i < len(args):  # O(a)
         a = args[i]
         if a == "--no-squash":
@@ -605,11 +619,11 @@ def apply_options(args):
     return squash, trailers, ""
 
 
-def trailers_line(root="."):  # O(file)
+def trailers_line(root: str | Path = ".") -> str:  # O(file)
     return "trailers: " + ("; ".join(stored_trailers(root)) or "none")  # O(file)
 
 
-def trailers_command(args):  # O(a + file)
+def trailers_command(args: Sequence[str]) -> str:  # O(a + file)
     """`trailers`: store the given lines, `--clear` them or show them; return "" or the error (nothing written then)."""
     clear = "--clear" in args  # O(a)
     squash, lines, error = apply_options([a for a in args if a != "--clear"])  # O(a)
@@ -627,7 +641,7 @@ def trailers_command(args):  # O(a + file)
     return ""  # O(1)
 
 
-def apply(squash=True, trailers=()):
+def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
     st = load_state()
     if not st or not st.get("entries"):
         sys.exit("apply: no checkpoints recorded (nothing to commit)")
@@ -704,9 +718,11 @@ def apply(squash=True, trailers=()):
     return 0
 
 
-def own_refs(st):  # O(r)
+def own_refs(st: Mapping[str, Any] | None) -> list[tuple[str, str]]:  # O(r)
     """[(ref, sha)] below refs/superlite/<run>/ whose sha one of the state's entries recorded; no run: []."""
-    run = (st or {}).get("run")  # O(1)
+    if not st:  # O(1)
+        return []  # O(1)
+    run = st.get("run")  # O(1)
     if not run:  # O(1)
         return []  # O(1)
     shas = {e.get("sha") for e in st.get("entries", [])}  # O(e)
@@ -715,14 +731,14 @@ def own_refs(st):  # O(r)
     return [(r, sha) for r, sha in pairs if sha in shas]  # O(r)
 
 
-def clean():
+def clean() -> None:
     for r, sha in own_refs(load_state()):  # O(r)
         git("update-ref", "-d", r, sha, check=False)  # O(1)
     Path(STATE).unlink(missing_ok=True)
     print("checkpoints removed")
 
 
-def listing():
+def listing() -> str:
     st = load_state()
     if not st:
         return "no checkpoints"
@@ -731,7 +747,7 @@ def listing():
     return "\n".join(out)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash] "
              "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|clean [--plan P]")
