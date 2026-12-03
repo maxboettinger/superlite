@@ -1,0 +1,468 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-03T01:33:35 (plan edited since)",
+ "coverage": {
+  "covered": 22,
+  "tasks": 22
+ },
+ "headline": {
+  "wall_min": {
+   "projected": 29.447,
+   "actual": 158.073
+  },
+  "cost_usd_agents": {
+   "projected": 18.397601,
+   "actual": 27.685439
+  },
+  "task_min": {
+   "projected": 151.589,
+   "actual": 263.563
+  },
+  "agents": {
+   "projected": 22,
+   "actual": 58
+  }
+ },
+ "cost_split": {
+  "agents_usd": 25.858127,
+  "rework_usd": 1.827312,
+  "coordinator_usd": 3.496341,
+  "coordinator_session_usd": 17.193288,
+  "coordinator": {
+   "turns": 40,
+   "context_median": 328949,
+   "context_peak": 354289,
+   "compactions": 0,
+   "pre_tokens": 0
+  },
+  "total_usd": 31.18178
+ },
+ "concurrency": {
+  "peak": 19,
+  "projected_peak": 10
+ },
+ "critical_path": {
+  "actual": [
+   "T1",
+   "T4"
+  ],
+  "projected": [
+   "T1",
+   "T3",
+   "T21",
+   "T22"
+  ],
+  "projected_min": 23.126
+ },
+ "model_mix": {
+  "sonnet": {
+   "tasks": 21,
+   "cost_usd": 27.677339
+  },
+  "haiku": {
+   "tasks": 1,
+   "cost_usd": 0.0081
+  }
+ },
+ "coordinator_cost_by_model": {
+  "opus": 3.496341
+ },
+ "quality": {
+  "tests": {
+   "mode": "full",
+   "passed": 18203,
+   "failed": 0,
+   "skipped": 12,
+   "seconds": 596.8,
+   "recorded": false
+  },
+  "tests_newer": {
+   "mode": "fast",
+   "passed": 2,
+   "failed": 0,
+   "skipped": 0,
+   "seconds": 0.5,
+   "recorded": false
+  },
+  "tests_from": "progress.md",
+  "first_time_pass": 5,
+  "first_time_n": 22,
+  "rework_dispatches": 12,
+  "open_incidents": 17
+ },
+ "tasks": [
+  {
+   "task": "T14",
+   "model": "sonnet",
+   "pred_min": 7.311,
+   "actual_min": 30.25,
+   "delta": {
+    "abs": 22.939,
+    "pct": 313.8
+   },
+   "cost_usd": 2.015364,
+   "pred_cost": 0.985927,
+   "cost_delta": {
+    "abs": 1.0294,
+    "pct": 104.4
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T13",
+   "model": "sonnet",
+   "pred_min": 7.179,
+   "actual_min": 25.58,
+   "delta": {
+    "abs": 18.401,
+    "pct": 256.3
+   },
+   "cost_usd": 1.60903,
+   "pred_cost": 0.923954,
+   "cost_delta": {
+    "abs": 0.6851,
+    "pct": 74.1
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T17",
+   "model": "sonnet",
+   "pred_min": 7.189,
+   "actual_min": 25.182,
+   "delta": {
+    "abs": 17.9927,
+    "pct": 250.3
+   },
+   "cost_usd": 1.502684,
+   "pred_cost": 0.935654,
+   "cost_delta": {
+    "abs": 0.567,
+    "pct": 60.6
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T10",
+   "model": "sonnet",
+   "pred_min": 7.204,
+   "actual_min": 24.037,
+   "delta": {
+    "abs": 16.8327,
+    "pct": 233.7
+   },
+   "cost_usd": 1.677252,
+   "pred_cost": 0.9325,
+   "cost_delta": {
+    "abs": 0.7448,
+    "pct": 79.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T12",
+   "model": "sonnet",
+   "pred_min": 7.116,
+   "actual_min": 23.428,
+   "delta": {
+    "abs": 16.3123,
+    "pct": 229.2
+   },
+   "cost_usd": 0.814851,
+   "pred_cost": 0.89717,
+   "cost_delta": {
+    "abs": -0.0823,
+    "pct": -9.2
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T18",
+   "model": "sonnet",
+   "pred_min": 6.965,
+   "actual_min": 22.652,
+   "delta": {
+    "abs": 15.6867,
+    "pct": 225.2
+   },
+   "cost_usd": 1.36616,
+   "pred_cost": 0.849357,
+   "cost_delta": {
+    "abs": 0.5168,
+    "pct": 60.8
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T20",
+   "model": "sonnet",
+   "pred_min": 7.135,
+   "actual_min": 18.177,
+   "delta": {
+    "abs": 11.0417,
+    "pct": 154.8
+   },
+   "cost_usd": 2.281233,
+   "pred_cost": 0.911789,
+   "cost_delta": {
+    "abs": 1.3694,
+    "pct": 150.2
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T19",
+   "model": "sonnet",
+   "pred_min": 6.491,
+   "actual_min": 15.835,
+   "delta": {
+    "abs": 9.344,
+    "pct": 144.0
+   },
+   "cost_usd": 2.231722,
+   "pred_cost": 0.682755,
+   "cost_delta": {
+    "abs": 1.549,
+    "pct": 226.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T15",
+   "model": "sonnet",
+   "pred_min": 7.101,
+   "actual_min": 13.792,
+   "delta": {
+    "abs": 6.6907,
+    "pct": 94.2
+   },
+   "cost_usd": 0.977459,
+   "pred_cost": 0.892586,
+   "cost_delta": {
+    "abs": 0.0849,
+    "pct": 9.5
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T4",
+   "model": "sonnet",
+   "pred_min": 8.239,
+   "actual_min": 13.295,
+   "delta": {
+    "abs": 5.056,
+    "pct": 61.4
+   },
+   "cost_usd": 2.457063,
+   "pred_cost": 1.353868,
+   "cost_delta": {
+    "abs": 1.1032,
+    "pct": 81.5
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T22",
+   "model": "sonnet",
+   "pred_min": 5.426,
+   "actual_min": 0.71,
+   "delta": {
+    "abs": -4.716,
+    "pct": -86.9
+   },
+   "cost_usd": 0.465628,
+   "pred_cost": 0.230586,
+   "cost_delta": {
+    "abs": 0.235,
+    "pct": 101.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T2",
+   "model": "haiku",
+   "pred_min": 4.632,
+   "actual_min": 0.292,
+   "delta": {
+    "abs": -4.3403,
+    "pct": -93.7
+   },
+   "cost_usd": 0.0081,
+   "pred_cost": 0.037752,
+   "cost_delta": {
+    "abs": -0.0297,
+    "pct": -78.5
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 4.685,
+   "actual_min": 0.583,
+   "delta": {
+    "abs": -4.1017,
+    "pct": -87.5
+   },
+   "cost_usd": 0.449739,
+   "pred_cost": 0.046966,
+   "cost_delta": {
+    "abs": 0.4028,
+    "pct": 857.6
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T21",
+   "model": "sonnet",
+   "pred_min": 4.698,
+   "actual_min": 0.69,
+   "delta": {
+    "abs": -4.008,
+    "pct": -85.3
+   },
+   "cost_usd": 0.211609,
+   "pred_cost": 0.1886,
+   "cost_delta": {
+    "abs": 0.023,
+    "pct": 12.2
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T11",
+   "model": "sonnet",
+   "pred_min": 7.126,
+   "actual_min": 3.21,
+   "delta": {
+    "abs": -3.916,
+    "pct": -55.0
+   },
+   "cost_usd": 0.589458,
+   "pred_cost": 0.905009,
+   "cost_delta": {
+    "abs": -0.3156,
+    "pct": -34.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T7",
+   "model": "sonnet",
+   "pred_min": 7.673,
+   "actual_min": 4.023,
+   "delta": {
+    "abs": -3.6497,
+    "pct": -47.6
+   },
+   "cost_usd": 1.057557,
+   "pred_cost": 1.122618,
+   "cost_delta": {
+    "abs": -0.0651,
+    "pct": -5.8
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T8",
+   "model": "sonnet",
+   "pred_min": 7.516,
+   "actual_min": 8.618,
+   "delta": {
+    "abs": 1.1023,
+    "pct": 14.7
+   },
+   "cost_usd": 1.206404,
+   "pred_cost": 1.060662,
+   "cost_delta": {
+    "abs": 0.1457,
+    "pct": 13.7
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T9",
+   "model": "sonnet",
+   "pred_min": 7.345,
+   "actual_min": 6.253,
+   "delta": {
+    "abs": -1.0917,
+    "pct": -14.9
+   },
+   "cost_usd": 1.234677,
+   "pred_cost": 1.004303,
+   "cost_delta": {
+    "abs": 0.2304,
+    "pct": 22.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T16",
+   "model": "sonnet",
+   "pred_min": 7.111,
+   "actual_min": 6.108,
+   "delta": {
+    "abs": -1.0027,
+    "pct": -14.1
+   },
+   "cost_usd": 2.021299,
+   "pred_cost": 0.899077,
+   "cost_delta": {
+    "abs": 1.1222,
+    "pct": 124.8
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T6",
+   "model": "sonnet",
+   "pred_min": 7.428,
+   "actual_min": 6.448,
+   "delta": {
+    "abs": -0.9797,
+    "pct": -13.2
+   },
+   "cost_usd": 1.425541,
+   "pred_cost": 1.018764,
+   "cost_delta": {
+    "abs": 0.4068,
+    "pct": 39.9
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T5",
+   "model": "sonnet",
+   "pred_min": 7.702,
+   "actual_min": 6.8,
+   "delta": {
+    "abs": -0.902,
+    "pct": -11.7
+   },
+   "cost_usd": 0.929391,
+   "pred_cost": 1.131124,
+   "cost_delta": {
+    "abs": -0.2017,
+    "pct": -17.8
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T3",
+   "model": "sonnet",
+   "pred_min": 8.317,
+   "actual_min": 7.6,
+   "delta": {
+    "abs": -0.717,
+    "pct": -8.6
+   },
+   "cost_usd": 1.153218,
+   "pred_cost": 1.38658,
+   "cost_delta": {
+    "abs": -0.2334,
+    "pct": -16.8
+   },
+   "first_time_pass": false
+  }
+ ]
+}
