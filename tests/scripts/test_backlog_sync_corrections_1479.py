@@ -73,17 +73,17 @@ def test_other_dirty_file_still_blocks(tracked):
 
 
 def held_line(root):
-    return (f"sync: main checkout is 1 behind origin/main; not fast-forwarded: origin/main changes {C}, whose uncommitted lines "
-            f"origin/main already holds; next: git -C {shlex.quote(str(root))} checkout HEAD -- {C}" + TAIL)
+    return (f"sync: main checkout is 1 behind origin/main; not fast-forwarded: origin/main changes {C}, whose uncommitted edit "
+            f"origin/main already holds; next: git -C {shlex.quote(str(root))} checkout HEAD -- {C}; triage reads the local files")
 
 
-def missing_line(root, count):
-    return (f"sync: main checkout is 1 behind origin/main; not fast-forwarded: origin/main changes {C}, which has {count} "
+def missing_line(root):
+    return (f"sync: main checkout is 1 behind origin/main; not fast-forwarded: origin/main changes {C}, whose uncommitted edit "
             f"origin/main lacks; next: git -C {shlex.quote(str(root))} merge --ff-only --autostash origin/main "
-            "(keeps them; a conflict leaves both sides in the file)" + TAIL)
+            "(keeps the edit; a conflict leaves both sides in the file); triage reads the local files")
 
 
-def test_incoming_change_with_lines_on_origin_names_checkout(tracked):
+def test_incoming_change_with_edit_on_origin_names_checkout(tracked):
     root = tracked.root
     write(root, "A", "B")
     incoming(tracked, "A", "B")
@@ -92,26 +92,79 @@ def test_incoming_change_with_lines_on_origin_names_checkout(tracked):
     assert head(root) == before and (root / C).read_text() == text
 
 
-@pytest.mark.parametrize("mine, count", [(["B"], "1 uncommitted line"), (["B", "D"], "2 uncommitted lines")])
-def test_incoming_change_with_missing_lines_names_autostash(tracked, mine, count):
-    root = tracked.root
-    write(root, "A", *mine)
-    incoming(tracked, "A", "C")
+def assert_autostash(root):
     before, text = head(root), (root / C).read_text()
-    assert backlog_run.sync_main(root) == [missing_line(root, count)]
+    assert backlog_run.sync_main(root) == [missing_line(root)]
     assert head(root) == before and (root / C).read_text() == text and git(root, "stash", "list") == ""
 
 
-def test_uncommitted_removal_never_names_checkout(tracked):
-    root = tracked.root
-    write(root)  # `- A` removed, not committed; origin still holds it
+@pytest.mark.parametrize("mine", [["B"], ["B", "D"]])
+def test_incoming_change_with_missing_lines_names_autostash(tracked, mine):
+    write(tracked.root, "A", *mine)
     incoming(tracked, "A", "C")
-    before, text = head(root), (root / C).read_text()
-    assert backlog_run.sync_main(root) == [
-        f"sync: main checkout is 1 behind origin/main; not fast-forwarded: origin/main changes {C}, which has 1 uncommitted removal "
-        f"origin/main lacks; next: git -C {shlex.quote(str(root))} merge --ff-only --autostash origin/main "
-        "(keeps them; a conflict leaves both sides in the file)" + TAIL]
-    assert head(root) == before and (root / C).read_text() == text
+    assert_autostash(tracked.root)
+
+
+def test_uncommitted_removal_never_names_checkout(tracked):
+    write(tracked.root)  # `- A` removed, not committed; origin still holds it
+    incoming(tracked, "A", "C")
+    assert_autostash(tracked.root)
+
+
+def test_committed_line_origin_removed_names_autostash(tracked):  # F-T3-1: HEAD A, worktree A,B, origin B
+    write(tracked.root, "A", "B")
+    incoming(tracked, "B")
+    assert_autostash(tracked.root)
+
+
+def test_staged_new_file_origin_also_adds_names_autostash(repos):  # F-T3-2: the file is not in HEAD
+    root = repos.root
+    (root / "docs/superlite").mkdir(parents=True)
+    write(root, "A")
+    git(root, "add", C)
+    with (root / C).open("a") as f:
+        f.write("a note\n")  # git refuses the merge: the index differs from origin's file, which is not in HEAD
+    (repos.other / "docs/superlite").mkdir(parents=True)
+    commit(repos.other, C, "- A\n- B\n")
+    git(repos.other, "push", "-q", "origin", "main")
+    assert_autostash(root)
+
+
+def test_different_prose_line_names_autostash(tracked):  # F-T3-3
+    root = tracked.root
+    write(root, "A", "B")
+    with (root / C).open("a") as f:
+        f.write("a note\n")
+    incoming(tracked, "A", "B")
+    assert_autostash(root)
+
+
+def test_staged_line_the_worktree_lost_names_autostash(tracked):  # F-T3-3
+    root = tracked.root
+    write(root, "A", "B")
+    git(root, "add", C)
+    write(root, "A", "C")
+    incoming(tracked, "A", "C")
+    assert_autostash(root)
+
+
+def test_unmerged_corrections_file_keeps_the_dirty_line(tracked):  # F-T3-4
+    root = tracked.root
+    write(root, "A", "B")
+    incoming(tracked, "A", "C")
+    out = backlog_run.sync_main(root)
+    subprocess.run(shlex.split(out[0].split("next: ")[1].split(" (keeps")[0]), check=True, capture_output=True)
+    assert git(root, "diff", "--name-only", "--diff-filter=U") == C  # the autostash conflict
+    incoming(tracked, "A", "C", "E")
+    assert backlog_run.sync_main(root) == ["sync: main checkout is 1 behind origin/main and has uncommitted changes; not fast-forwarded" + TAIL]
+
+
+def test_merge_autostash_config_never_stashes(tracked):  # F-T3-5
+    root = tracked.root
+    git(root, "config", "merge.autoStash", "true")
+    write(root, "A", "B")
+    incoming(tracked, "A", "C")
+    assert_autostash(root)
 
 
 @pytest.mark.parametrize("theirs", [["A", "B"], ["A", "C"]], ids=["held", "missing"])
@@ -120,7 +173,7 @@ def test_the_named_command_settles_it(tracked, theirs):
     write(root, "A", "B")
     incoming(tracked, *theirs)
     out = backlog_run.sync_main(root)
-    command = out[0].split("next: ")[1].removesuffix(TAIL).split(" (keeps them")[0]
+    command = out[0].split("next: ")[1].removesuffix(TAIL).split(" (keeps the edit")[0]
     subprocess.run(shlex.split(command), check=True, capture_output=True)
     after = backlog_run.sync_main(root)
     assert after == [] or (len(after) == 1 and "fast-forwarded " in after[0])
