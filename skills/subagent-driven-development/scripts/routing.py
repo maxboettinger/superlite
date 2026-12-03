@@ -9,11 +9,17 @@ computed), tier_agent, tier_limits, agent_tier (a pool agent's tier). Stdlib onl
 """
 # Complexity notation:
 #   n = tasks, r = rules in the table, L = plan text size
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any, Sequence  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from plan_tools import Plan, Task  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
@@ -24,7 +30,7 @@ FALLBACK = {"default_tier": "sonnet",  # built-in copy for a missing file | O(1)
             "rules": [{"tier": "sonnet", "when": {}}], "lane": {}}
 
 
-def load_cfg(path=None) -> dict:  # O(file)
+def load_cfg(path: str | Path | None = None) -> dict[str, Any]:  # O(file)
     p = Path(path) if path else CONFIG  # O(1)
     try:  # O(1)
         return json.loads(p.read_text(encoding="utf-8"))  # O(file)
@@ -32,7 +38,7 @@ def load_cfg(path=None) -> dict:  # O(file)
         return dict(FALLBACK)  # O(1)
 
 
-def task_features(task, focus, cp, times) -> dict:  # O(k*s + pkgs)
+def task_features(task: Task, focus: dict[str, set[str]], cp: set[str], times: dict[str, Any]) -> dict[str, Any]:  # O(k*s + pkgs)
     import plan_tools as pt  # lazy | O(1)
     f = task.explicit_features  # O(k*s)
     parts = {seg.lower() for o in task.owns for seg in re.split(r"[/.]", o)}  # O(o)
@@ -44,7 +50,7 @@ def task_features(task, focus, cp, times) -> dict:  # O(k*s + pkgs)
             "mechanical": kind == "mechanical" and not pt.not_mechanical_reasons(task, focus)}
 
 
-def matches(when: dict, ft: dict) -> bool:  # O(keys)
+def matches(when: dict[str, Any], ft: dict[str, Any]) -> bool:  # O(keys)
     for k, v in when.items():  # O(keys)
         if k in ("kind", "tests", "mechanical", "critical_path"):  # O(1)
             if ft.get(k) != v:  # O(1)
@@ -67,17 +73,18 @@ def matches(when: dict, ft: dict) -> bool:  # O(keys)
 NEVER_ON_CRITICAL_PATH = frozenset({"haiku"})  # fixed rule (user ruling), not configurable | O(1)
 
 
-def gate_bar(stats: dict, gate: dict, default: str, band: str | None) -> float:  # O(1)
-    fixed = gate.get("min_first_time_pass", 0.8)  # O(1)
+def gate_bar(stats: dict[str, Any] | None, gate: dict[str, Any], default: str, band: str | None) -> float:  # O(1)
+    fixed: float = gate.get("min_first_time_pass", 0.8)  # O(1)
     if gate.get("baseline") == "default_tier":  # the default tier's measured rate on the same band is the bar | O(1)
         b = ((stats or {}).get("bands_by_tier") or {}).get(f"{default}|{band}") or {}  # O(1)
         if b.get("n", 0) >= gate.get("min_n", 8) and b.get("ftp_rate") is not None:  # O(1)
-            return b["ftp_rate"]  # O(1)
+            rate: float = b["ftp_rate"]  # O(1)
+            return rate  # O(1)
     return fixed  # O(1)
 
 
-def pick_tier(ft: dict, cfg: dict, stats=None, gated=None) -> str:  # O(r)
-    default = cfg.get("default_tier", "sonnet")  # O(1)
+def pick_tier(ft: dict[str, Any], cfg: dict[str, Any], stats: dict[str, Any] | None = None, gated: list[Any] | None = None) -> str:  # O(r)
+    default: str = cfg.get("default_tier", "sonnet")  # O(1)
     tier = _first_rule(ft, cfg)  # O(r)
     if ft.get("critical_path") and tier in NEVER_ON_CRITICAL_PATH:  # O(1)
         return default  # O(1)
@@ -91,7 +98,7 @@ def pick_tier(ft: dict, cfg: dict, stats=None, gated=None) -> str:  # O(r)
     return tier  # O(1)
 
 
-def _first_rule(ft: dict, cfg: dict) -> str:  # O(r)
+def _first_rule(ft: dict[str, Any], cfg: dict[str, Any]) -> str:  # O(r)
     for rule in cfg.get("rules", []):  # O(r)
         if rule.get("if_config") and not cfg.get(rule["if_config"]):  # O(1)
             continue  # O(1)
@@ -100,11 +107,13 @@ def _first_rule(ft: dict, cfg: dict) -> str:  # O(r)
         if floor is not None and ev.get("rate") is not None and float(ev["rate"]) < float(floor):  # O(1)
             continue  # O(1)
         if matches(rule.get("when", {}), ft):  # O(keys)
-            return rule["tier"]  # O(1)
-    return cfg.get("default_tier", "sonnet")  # O(1)
+            chosen: str = rule["tier"]  # O(1)
+            return chosen  # O(1)
+    fallback: str = cfg.get("default_tier", "sonnet")  # O(1)
+    return fallback  # O(1)
 
 
-def tier_note(ft: dict, tier: str, planned: str | None, gated: bool) -> str | None:  # O(1)
+def tier_note(ft: dict[str, Any], tier: str, planned: str | None, gated: bool) -> str | None:  # O(1)
     """Why a task runs on a tier other than its planned `**Model:**`; None when they agree."""
     if not planned or tier == planned:  # O(1)
         return None  # O(1)
@@ -117,7 +126,7 @@ def tier_note(ft: dict, tier: str, planned: str | None, gated: bool) -> str | No
     return "routing rules"  # O(1)
 
 
-def compute_tiers(plan, cp, times, cfg=None, stats=None, gated=None) -> dict:  # O(n*(k*s + r))
+def compute_tiers(plan: Plan, cp: Sequence[str] | set[str], times: dict[str, Any], cfg: dict[str, Any] | None = None, stats: dict[str, Any] | None = None, gated: list[Any] | None = None) -> dict[str, str]:  # O(n*(k*s + r))
     """{task id: tier} for every approved task. cp = critical-path ids, times = predicted minutes, stats = history
     stats (bands_by_tier), gated = list that receives the tasks kept off a tier by the stats gate."""
     import plan_tools as pt  # O(1)
@@ -128,7 +137,7 @@ def compute_tiers(plan, cp, times, cfg=None, stats=None, gated=None) -> dict:  #
             for t in plan.tasks if t.status != "draft"}
 
 
-def tiers_for_plan(plan_path: str, cfg=None) -> dict:  # O(schedule + n*(k*s + r))
+def tiers_for_plan(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:  # O(schedule + n*(k*s + r))
     import plan_tools as pt  # O(1)
     plan = pt.Plan.load(plan_path)  # O(L)
     args = pt.build_parser().parse_args(["schedule", "--plan", plan_path])  # O(1)
@@ -140,11 +149,11 @@ def tiers_for_plan(plan_path: str, cfg=None) -> dict:  # O(schedule + n*(k*s + r
 KIND_MISS = re.compile(r"kind-miss\s+([A-Z]{1,3}\d+[A-Za-z]?)")  # O(1)
 
 
-def missed_tasks(plan_path: str) -> set:  # O(incident log)
+def missed_tasks(plan_path: str) -> set[str]:  # O(incident log)
     """Tasks with a `kind-miss Tn` incident: they never go to the haiku tier again."""
     import plan_tools as pt  # O(1)
     f = pt.stable_root(plan_path) / ".superlite" / "incidents.jsonl"  # O(1)
-    out = set()  # O(1)
+    out: set[str] = set()  # O(1)
     if f.is_file():  # O(1)
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():  # O(I)
             m = KIND_MISS.search(ln)  # O(w)
@@ -153,7 +162,7 @@ def missed_tasks(plan_path: str) -> set:  # O(incident log)
     return out  # O(1)
 
 
-def read_tiers(plan_path: str, cfg=None) -> dict:  # stable.json or a computation, minus kind-miss tasks
+def read_tiers(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:  # stable.json or a computation, minus kind-miss tasks
     tiers = dict(_read_tiers(plan_path, cfg))  # O(n)
     default = (cfg or load_cfg()).get("default_tier", "sonnet")  # O(file)
     for t in missed_tasks(plan_path):  # O(misses)
@@ -162,38 +171,42 @@ def read_tiers(plan_path: str, cfg=None) -> dict:  # stable.json or a computatio
     return tiers  # O(n)
 
 
-def _read_tiers(plan_path: str, cfg=None) -> dict:  # O(stable.json) or a computation
+def _read_tiers(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:  # O(stable.json) or a computation
     import plan_tools as pt  # O(1)
     f = pt.stable_root(plan_path) / ".superlite" / "stable.json"  # O(1)
     try:  # O(1)
-        t = json.loads(f.read_text(encoding="utf-8")).get("tiers")  # O(file)
+        t: dict[str, str] | None = json.loads(f.read_text(encoding="utf-8")).get("tiers")  # O(file)
     except (OSError, ValueError):  # O(1)
         t = None  # O(1)
     return t if t else tiers_for_plan(plan_path, cfg)  # O(1) or computation
 
 
-def tier_agent(cfg: dict, tier: str) -> str:  # O(1)
-    return (cfg.get("tiers", {}).get(tier) or cfg["tiers"][cfg.get("default_tier", "sonnet")])["agent"]  # O(1)
+def tier_agent(cfg: dict[str, Any], tier: str) -> str:  # O(1)
+    agent: str = (cfg.get("tiers", {}).get(tier) or cfg["tiers"][cfg.get("default_tier", "sonnet")])["agent"]  # O(1)
+    return agent  # O(1)
 
 
-def tier_limits(cfg: dict, tier: str) -> dict:  # O(1)
+def tier_limits(cfg: dict[str, Any], tier: str) -> dict[str, Any]:  # O(1)
     t = cfg.get("tiers", {}).get(tier) or {}  # O(1)
     return {"max_tasks": t.get("max_tasks", 3), "max_context_k": t.get("max_context_k", 80),  # O(1)
             "max_idle_min": t.get("max_idle_min", 50)}
 
 
-def agent_tier(agent: dict, cfg: dict) -> str:  # O(tiers)
+def agent_tier(agent: dict[str, Any], cfg: dict[str, Any]) -> str:  # O(tiers)
     """A pool agent's tier: its `tier`, else the tier whose agent type it names, else the default tier."""
     if agent.get("tier"):  # O(1)
-        return agent["tier"]  # O(1)
+        named: str = agent["tier"]  # O(1)
+        return named  # O(1)
     kind = str(agent.get("agent") or agent.get("type") or agent.get("model") or "")  # O(1)
     for name, t in cfg.get("tiers", {}).items():  # O(tiers)
         if kind and (kind == t.get("agent") or kind == name):  # O(1)
-            return name  # O(1)
-    return cfg.get("default_tier", "sonnet")  # O(1)
+            found: str = name  # O(1)
+            return found  # O(1)
+    default: str = cfg.get("default_tier", "sonnet")  # O(1)
+    return default  # O(1)
 
 
-def miss(argv) -> int:  # O(1) + one log append
+def miss(argv: Sequence[str]) -> int:  # O(1) + one log append
     """`routing.py miss --task Tn --plan P [--reason R]`: log the kind-miss incident, print the fix routing."""
     ap = argparse.ArgumentParser(prog="routing.py miss")  # O(1)
     ap.add_argument("--task", required=True)  # O(1)
@@ -210,7 +223,7 @@ def miss(argv) -> int:  # O(1) + one log append
     return 0  # O(1)
 
 
-def main(argv=None):  # O(schedule + n*r)
+def main(argv: Sequence[str] | None = None) -> int:  # O(schedule + n*r)
     argv = list(sys.argv[1:] if argv is None else argv)  # O(1)
     if argv and argv[0] == "miss":  # O(1)
         return miss(argv[1:])  # O(1)

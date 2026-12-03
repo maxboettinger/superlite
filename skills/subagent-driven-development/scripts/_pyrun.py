@@ -31,6 +31,8 @@ its process tree (it runs run_tree itself); callers only ever kill the PID they 
 """
 # Complexity notation:
 #   o = bytes of child stdout + stderr, a = length of the command argv, D = descendants of the child process, P = directories on PATH
+from __future__ import annotations  # O(1)
+
 import importlib.util  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -42,12 +44,13 @@ import sys  # O(1)
 import threading  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any, Callable, Mapping, Sequence  # O(1)
 
 
 VENV_PYTHONS = (("bin", "python"), ("Scripts", "python.exe"))  # O(1) POSIX layout, then Windows layout
 
 
-def venv_python(venv):  # O(1) two stat calls
+def venv_python(venv: str | Path) -> str | None:  # O(1) two stat calls
     """The interpreter file inside the venv folder, or None."""  # O(1)
     layouts = VENV_PYTHONS[::-1] if os.name == "nt" else VENV_PYTHONS  # O(1) native layout first
     for folder, name in layouts:  # O(1) two layouts
@@ -57,7 +60,7 @@ def venv_python(venv):  # O(1) two stat calls
     return None  # O(1)
 
 
-def main_checkout(root):  # O(d) d = folders from root up to the first .git; stat and small reads, git never runs
+def main_checkout(root: str | Path) -> Path | None:  # O(d) d = folders from root up to the first .git; stat and small reads, git never runs
     """The main checkout holding root: the first .git up the tree is a folder (that checkout) or a linked-worktree file (its commondir's parent); else None."""  # O(1)
     here = Path(root).resolve()  # O(d)
     for folder in (here, *here.parents):  # O(d)
@@ -78,7 +81,7 @@ def main_checkout(root):  # O(d) d = folders from root up to the first .git; sta
     return None  # O(1)
 
 
-def found_python(root):  # O(d) up to five stat calls plus the .git walk; None when no venv interpreter exists
+def found_python(root: str | Path) -> str | None:  # O(d) up to five stat calls plus the .git walk; None when no venv interpreter exists
     """root/.venv's interpreter, else the main checkout's .venv one (#1068), else the VIRTUAL_ENV one, else None."""  # O(1)
     found = venv_python(Path(root) / ".venv")  # O(1)
     if found:  # O(1)
@@ -92,12 +95,12 @@ def found_python(root):  # O(d) up to five stat calls plus the .git walk; None w
     return venv_python(env) if env else None  # O(1)
 
 
-def project_python(root):  # O(d) found_python or sys.executable
+def project_python(root: str | Path) -> str:  # O(d) found_python or sys.executable
     """root/.venv's interpreter, else the main checkout's .venv one (#1068), else the VIRTUAL_ENV one, else sys.executable."""  # O(1)
     return found_python(root) or sys.executable  # O(d)
 
 
-def other_checkout_python(root):  # O(d) the .git walk twice plus stat calls; git never runs
+def other_checkout_python(root: str | Path) -> str | None:  # O(d) the .git walk twice plus stat calls; git never runs
     """The main checkout's .venv interpreter that found_python picks for a root in a linked worktree or task tree (its first .git up the tree is a file) with no .venv of its own: another checkout's environment (#1140); else None."""  # O(1)
     if venv_python(Path(root) / ".venv"):  # the root's own environment | O(1)
         return None  # O(1)
@@ -109,7 +112,7 @@ def other_checkout_python(root):  # O(d) the .git walk twice plus stat calls; gi
     return venv_python(main / ".venv") if main is not None else None  # O(1)
 
 
-def _found_cmd(root, py):  # O(d + P) PATH search
+def _found_cmd(root: str | Path, py: str) -> list[str]:  # O(d + P) PATH search
     """#1068's argv prefix: a found interpreter, else uv run --frozen for a uv project, else ours."""  # O(1)
     if py != sys.executable or found_python(root):  # a found interpreter that equals ours is still found | O(d)
         return [py]  # O(1)
@@ -119,7 +122,7 @@ def _found_cmd(root, py):  # O(d + P) PATH search
     return [py]  # O(1)
 
 
-def project_env(root):  # O(d + P) PATH search
+def project_env(root: str | Path) -> tuple[list[str], str]:  # O(d + P) PATH search
     """(argv prefix, note) for the project's python: #1068's choice, except that the main checkout's .venv picked for a linked worktree or task tree is another checkout's (#1140, #1133's rule): a uv project root runs in its own uv run --frozen --project root environment, any other root keeps that interpreter with a note."""  # O(1)
     py = project_python(root)  # O(d) read through the module: the seam tests patch
     other = other_checkout_python(root)  # O(d)
@@ -136,18 +139,18 @@ def project_env(root):  # O(d + P) PATH search
     return [uv, "run", "--frozen", "--project", str(root), "python"], f"{base}; running the import check in {here}'s own environment: uv run --frozen --project {here} (#1140)"  # O(1)
 
 
-def project_cmd(root):  # O(d + P) PATH search
+def project_cmd(root: str | Path) -> list[str]:  # O(d + P) PATH search
     """argv prefix for the project's python (project_env without its note)."""  # O(1)
     return project_env(root)[0]  # O(d + P)
 
 
 SYNC_TIMEOUT = 300  # O(1) seconds one `uv sync` may take (#1145)
-_SYNCED = {}  # O(1) resolved root -> (interpreter, note) of the one uv sync this process ran for it (#1145)
+_SYNCED: dict[str, tuple[str, str]] = {}  # O(1) resolved root -> (interpreter, note) of the one uv sync this process ran for it (#1145)
 _SYNC_LOCK = threading.Lock()  # O(1) parallel probe workers wait for one sync, never start a second
-_NOTED = set()  # O(1) notes tree_python printed already
+_NOTED: set[str] = set()  # O(1) notes tree_python printed already
 
 
-def _sync_own_env(uv, root, py, base, tail):  # O(o) + one uv sync process, at most SYNC_TIMEOUT s
+def _sync_own_env(uv: str, root: str | Path, py: str, base: str, tail: str) -> tuple[str, str]:  # O(o) + one uv sync process, at most SYNC_TIMEOUT s
     """Run `uv sync --frozen --project root` in root; (root/.venv's interpreter, note), or (py, a note naming why) when it fails (#1145)."""  # O(1)
     here = os.path.abspath(root)  # O(d)
     env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # the sync writes root/.venv, no other venv | O(env)
@@ -167,7 +170,7 @@ def _sync_own_env(uv, root, py, base, tail):  # O(o) + one uv sync process, at m
     return py, f"{base}; uv sync --frozen --project {here} failed: {why[:200]}; {tail}"  # O(1)
 
 
-def own_python(root):  # O(d + P) stat calls and a PATH search; at most one uv sync per root per process
+def own_python(root: str | Path) -> tuple[str, str]:  # O(d + P) stat calls and a PATH search; at most one uv sync per root per process
     """(interpreter, note) for callers that need an interpreter path (pt_review, probe_run; #1145): project_python's pick, except that the main checkout's .venv picked for a linked worktree or task tree is another checkout's (#1140's rule): a uv project root syncs its own .venv once (uv sync --frozen --project root) and uses it; a root without uv.lock, no uv on PATH or a failed sync keeps that interpreter with a note."""  # O(1)
     py = project_python(root)  # O(d) read through the module: the seam tests patch
     other = other_checkout_python(root)  # O(d)
@@ -188,7 +191,7 @@ def own_python(root):  # O(d + P) stat calls and a PATH search; at most one uv s
         return _SYNCED[key]  # O(1)
 
 
-def tree_python(root, prog):  # O(d + P) plus own_python's one sync
+def tree_python(root: str | Path, prog: str) -> str:  # O(d + P) plus own_python's one sync
     """own_python's interpreter; its note goes to stderr as `<prog>: <note>`, once per process."""  # O(1)
     py, note = own_python(root)  # O(d + P)
     if note and note not in _NOTED:  # O(1)
@@ -197,13 +200,13 @@ def tree_python(root, prog):  # O(d + P) plus own_python's one sync
     return py  # O(1)
 
 
-def found_env(cwd):  # O(d) stat calls up the cwd parents; never runs uv
+def found_env(cwd: str | Path) -> Path | None:  # O(d) stat calls up the cwd parents; never runs uv
     """The first folder from cwd up whose .venv holds an interpreter (the one `uv run --no-project` uses), else None."""  # O(1)
     here = Path(os.path.abspath(cwd))  # O(d) absolute, unresolved: notes keep the caller's spelling
     return next((folder for folder in (here, *here.parents) if venv_python(folder / ".venv")), None)  # O(d)
 
 
-def inside(folder, root):  # O(d) two resolves
+def inside(folder: str | Path, root: str | Path) -> bool:  # O(d) two resolves
     """True when folder is root or lies below it, both resolved (a symlinked spelling of the root counts)."""  # O(1)
     top, here = Path(root).resolve(), Path(folder).resolve()  # O(d)
     return here == top or top in here.parents  # O(d)
@@ -214,7 +217,7 @@ PROGRAM_WORD = re.compile(r"^(python|python3(\.\d+)?|pytest|py\.test)$")  # O(1)
 UV_VALUE_OPTIONS = frozenset({"--with", "--python", "-p", "--group", "--extra", "--with-requirements", "--directory", "--project", "--env-file", "--index"})  # O(1)
 
 
-def _no_project_uv(command):  # O(c) c = length of the command; True when it is `[NAME=v ...] uv run ... --no-project ... program`
+def _no_project_uv(command: str) -> bool:  # O(c) c = length of the command; True when it is `[NAME=v ...] uv run ... --no-project ... program`
     try:  # O(1)
         words = shlex.split(command)  # O(c)
     except ValueError:  # unbalanced quote | O(1)
@@ -235,7 +238,7 @@ def _no_project_uv(command):  # O(c) c = length of the command; True when it is 
     return False  # O(1)
 
 
-def uv_project_env(command, root, cwd, environ):  # O(c + d) command parse plus stat calls up the cwd parents; never runs uv or git
+def uv_project_env(command: str, root: str | Path, cwd: str | Path, environ: Mapping[str, str]) -> tuple[str, dict[str, str], str]:  # O(c + d) command parse plus stat calls up the cwd parents; never runs uv or git
     """(command, extra environ, note) for a `uv run --no-project` command whose environment is missing (#1120) or another checkout's (#1133); else (command, {}, "")."""  # O(1)
     if not _no_project_uv(command) or environ.get("VIRTUAL_ENV"):  # O(c)
         return command, {}, ""  # O(1)
@@ -266,11 +269,11 @@ class PytestUnavailable(RuntimeError):  # O(1)
     pass  # O(1)
 
 
-def have_pytest():  # O(1) import-path lookup (cached after first call)
+def have_pytest() -> bool:  # O(1) import-path lookup (cached after first call)
     return importlib.util.find_spec("pytest") is not None  # O(1) import-path lookup
 
 
-def pytest_cmd():  # O(P) PATH search
+def pytest_cmd() -> list[str]:  # O(P) PATH search
     if have_pytest():  # O(1) import-path lookup
         return [sys.executable, "-m", "pytest"]  # O(1)
     uv = shutil.which("uv")  # O(P) PATH search
@@ -281,7 +284,7 @@ def pytest_cmd():  # O(P) PATH search
                             "install pytest (pip install pytest) or uv")  # O(1)
 
 
-def kill_tree(proc):  # O(D) + process spawn (taskkill)
+def kill_tree(proc: subprocess.Popen[Any]) -> None:  # O(D) + process spawn (taskkill)
     """Kill proc and all its descendants. Only the process we started."""  # O(1)
     try:  # O(1)
         if os.name == "nt":  # O(1)
@@ -297,16 +300,17 @@ def kill_tree(proc):  # O(D) + process spawn (taskkill)
         pass  # O(1)
 
 
-def run_tree(cmd, timeout=None, extend=None, **kw):  # O(a + o) + process spawn; on timeout adds O(D) kill; extend() is the seconds that do not count toward timeout (#1372)
+def run_tree(cmd: str | Sequence[str], timeout: float | None = None, extend: Callable[[], float] | None = None, **kw: object) -> subprocess.CompletedProcess[str]:  # O(a + o) + process spawn; on timeout adds O(D) kill; extend() is the seconds that do not count toward timeout (#1372)
+    opts: dict[str, Any] = dict(kw)  # O(1)
     if os.name == "nt":  # O(1)
-        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW  # O(1) hidden console
+        opts["creationflags"] = opts.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW  # O(1) hidden console
     else:  # O(1)
-        kw["start_new_session"] = True  # O(1)
-    kw.setdefault("stdout", subprocess.PIPE)  # O(1)
-    kw.setdefault("stderr", subprocess.PIPE)  # O(1)
-    if kw.pop("capture_output", False):  # O(1)
-        kw["stdout"] = kw["stderr"] = subprocess.PIPE  # O(1)
-    with subprocess.Popen(cmd, **kw) as proc:  # O(a) + process spawn
+        opts["start_new_session"] = True  # O(1)
+    opts.setdefault("stdout", subprocess.PIPE)  # O(1)
+    opts.setdefault("stderr", subprocess.PIPE)  # O(1)
+    if opts.pop("capture_output", False):  # O(1)
+        opts["stdout"] = opts["stderr"] = subprocess.PIPE  # O(1)
+    with subprocess.Popen(cmd, **opts) as proc:  # O(a) + process spawn
         try:  # O(1)
             if extend is None or timeout is None:  # O(1)
                 out, err = proc.communicate(timeout=timeout)  # O(o) read until exit or timeout
@@ -329,13 +333,14 @@ def run_tree(cmd, timeout=None, extend=None, **kw):  # O(a + o) + process spawn;
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)  # O(1)
 
 
-def spawn_detached(cmd, log, **kw):  # O(a) + process spawn; does not wait
+def spawn_detached(cmd: str | Sequence[str], log: str | Path, **kw: object) -> subprocess.Popen[Any]:  # O(a) + process spawn; does not wait
+    opts: dict[str, Any] = dict(kw)  # O(1)
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}  # O(env)
     if os.name == "nt":  # O(1)
-        kw["creationflags"] = (kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP  # O(1)
+        opts["creationflags"] = (opts.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP  # O(1)
                                | subprocess.CREATE_NO_WINDOW)  # never DETACHED_PROCESS: it makes CREATE_NO_WINDOW ignored and every console child pops a window | O(1)
     else:  # O(1)
-        kw["start_new_session"] = True  # O(1)
+        opts["start_new_session"] = True  # O(1)
     with open(log, "ab") as fh:  # O(1)
         return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,  # O(a) + process spawn
-                                env=env, close_fds=True, **kw)  # O(1)
+                                env=env, close_fds=True, **opts)  # O(1)

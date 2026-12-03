@@ -10,6 +10,8 @@ bytes per line. Off with `SUPERLITE_TELEMETRY=0` or the file `<home>/telemetry-o
 """
 # Complexity notation:
 #   s = size of the line, n = events in the log, d = depth of the working folder, k = fields of the line
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -18,6 +20,7 @@ import secrets  # O(1)
 import sys  # O(1)
 from datetime import datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
+from typing import IO, Any, Mapping, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
@@ -56,7 +59,7 @@ def _home() -> Path:  # O(1)
     return Path(os.environ.get("SUPERLITE_HOME") or Path.home() / ".superlite")  # O(1)
 
 
-def events_path():  # the log file, or None when telemetry is off | O(1)
+def events_path() -> Path | None:  # the log file, or None when telemetry is off | O(1)
     if os.environ.get("SUPERLITE_TELEMETRY") == "0":  # O(1)
         return None  # O(1)
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("SUPERLITE_HOME"):  # a test never writes the real home | O(1)
@@ -67,11 +70,11 @@ def events_path():  # the log file, or None when telemetry is off | O(1)
     return home / "events.jsonl"  # O(1)
 
 
-def _sid(session):  # a session id usable in a path, else None | O(1)
+def _sid(session: object) -> str | None:  # a session id usable in a path, else None | O(1)
     return session if isinstance(session, str) and SID_RE.match(session) else None  # O(1)
 
 
-def _stable_run(sd):  # O(size of stable.json)
+def _stable_run(sd: str | Path) -> str | None:  # O(size of stable.json)
     try:  # O(1)
         data = json.loads((Path(sd) / "stable.json").read_text(encoding="utf-8"))  # O(size)
         rid = data.get("run_id") if isinstance(data, dict) else None  # O(1)
@@ -80,16 +83,16 @@ def _stable_run(sd):  # O(size of stable.json)
         return None  # O(1)
 
 
-def run_id(sd):  # the run id of a `.superlite` folder's stable.json | O(size)
+def run_id(sd: str | Path | None) -> str | None:  # the run id of a `.superlite` folder's stable.json | O(size)
     return _stable_run(sd) if sd else None  # O(size)
 
 
-def new_run_id(now=None) -> str:  # O(1)
+def new_run_id(now: datetime | None = None) -> str:  # O(1)
     now = now or datetime.now(timezone.utc)  # O(1)
     return now.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)  # O(1)
 
 
-def session_mode(session=None):  # the mode a session chose, else None | O(1)
+def session_mode(session: str | None = None) -> str | None:  # the mode a session chose, else None | O(1)
     sid = _sid(session or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("SUPERLITE_SESSION_ID"))  # O(1)
     if not sid:  # O(1)
         return None  # O(1)
@@ -100,7 +103,7 @@ def session_mode(session=None):  # the mode a session chose, else None | O(1)
     return word or None  # O(1)
 
 
-def _logical_cwd(cwd):  # the cwd argument, else $PWD when it names the working folder, else os.getcwd(); never resolved | O(d)
+def _logical_cwd(cwd: str | Path | None) -> str:  # the cwd argument, else $PWD when it names the working folder, else os.getcwd(); never resolved | O(d)
     if cwd:  # O(1)
         return os.path.abspath(str(cwd))  # O(d)
     real = os.getcwd()  # O(1)
@@ -113,7 +116,7 @@ def _logical_cwd(cwd):  # the cwd argument, else $PWD when it names the working 
     return real  # O(1)
 
 
-def _repo_root(cwd):  # nearest folder above the logical cwd holding .git (file or folder), as the bash writer walks it | O(d)
+def _repo_root(cwd: str | Path | None) -> str | None:  # nearest folder above the logical cwd holding .git (file or folder), as the bash writer walks it | O(d)
     try:  # O(1)
         start = Path(_logical_cwd(cwd))  # O(d)
     except OSError:  # O(1)
@@ -124,13 +127,13 @@ def _repo_root(cwd):  # nearest folder above the logical cwd holding .git (file 
     return None  # O(1)
 
 
-def _harness():  # O(1)
+def _harness() -> str | None:  # O(1)
     from feedback import harness  # lazy: feedback may import this module | O(1)
     h = harness()  # O(1)
     return None if h == "unknown" else h  # O(1)
 
 
-def _version():  # O(size of package.json)
+def _version() -> str | None:  # O(size of package.json)
     from feedback import version  # O(1)
     v = version()  # O(size)
     return None if v == "unknown" else v  # O(1)
@@ -140,8 +143,8 @@ def _now() -> str:  # O(1)
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"  # O(1)
 
 
-def _encode(line):  # one line within MAX_LINE bytes, or None | O(s * k)
-    def dump():  # O(s)
+def _encode(line: dict[str, Any]) -> bytes | None:  # one line within MAX_LINE bytes, or None | O(s * k)
+    def dump() -> bytes:  # O(s)
         return json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8")  # O(s)
     if isinstance(line.get("target"), str):  # O(1)
         line["target"] = line["target"][:MAX_TARGET]  # O(1)
@@ -161,10 +164,10 @@ def _encode(line):  # one line within MAX_LINE bytes, or None | O(s * k)
     return data + b"\n"  # O(s)
 
 
-def _rotate(path):  # O(KEEP)
+def _rotate(path: Path) -> None:  # O(KEEP)
     if os.stat(path).st_size < MAX_BYTES:  # O(1)
         return  # O(1)
-    lock = None  # O(1)
+    lock: IO[str] | None = None  # O(1)
     try:  # O(1)
         d = path.parent / "telemetry"  # O(1)
         d.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -189,20 +192,20 @@ def _rotate(path):  # O(KEEP)
 OPTIONAL = {"agent_stop": ("agent_session",)}  # keys a line may carry beyond KINDS; left out when unknown | O(1)
 
 
-def _build(kind, sd, cwd, session, fields):  # the line dict | O(k)
+def _build(kind: str, sd: str | Path | None, cwd: str | Path | None, session: str | None, fields: Mapping[str, Any]) -> dict[str, Any]:  # the line dict | O(k)
     fields = dict(fields)  # O(k)
     if kind in WRITER_ROLE_KINDS and fields.get("writer_role") is None:  # O(1)
         fields["writer_role"] = os.environ.get("SUPERLITE_FLEET_ROLE") or None  # O(1)
     sess = session or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("SUPERLITE_SESSION_ID") or None  # O(1)
     state = sd or os.environ.get("SUPERLITE_STATE_DIR")  # without sd only $SUPERLITE_STATE_DIR | O(1)
-    common = {"v": 1, "t": _now(), "kind": kind, "session": sess, "run": run_id(state), "repo_root": _repo_root(cwd),  # O(size)
+    common: dict[str, Any] = {"v": 1, "t": _now(), "kind": kind, "session": sess, "run": run_id(state), "repo_root": _repo_root(cwd),  # O(size)
               "harness": _harness(), "version": _version(), "worker": os.environ.get("SUPERLITE_FLEET_WORKER") or None,
               "role": os.environ.get("SUPERLITE_FLEET_ROLE") or None,
               "config_dir": os.environ.get("CLAUDE_CONFIG_DIR") or None}
     for k in ("t", "run", "repo_root", "session"):  # a caller may set these (backfill, deferred run end) | O(1)
         if fields.get(k) is not None:  # O(1)
             common[k] = fields[k]  # O(1)
-    line = dict(common)  # O(1)
+    line: dict[str, Any] = dict(common)  # O(1)
     for k in KINDS[kind]:  # O(k)
         line[k] = fields.get(k)  # O(1)
     for k in OPTIONAL.get(kind, ()):  # an optional key is left out when it has no value | O(1)
@@ -213,7 +216,7 @@ def _build(kind, sd, cwd, session, fields):  # the line dict | O(k)
     return line  # O(1)
 
 
-def emit(kind, sd=None, cwd=None, session=None, **fields) -> bool:  # append one line; never raises | O(s)
+def emit(kind: str, sd: str | Path | None = None, cwd: str | Path | None = None, session: str | None = None, **fields: object) -> bool:  # append one line; never raises | O(s)
     try:  # O(1)
         if kind not in KINDS:  # O(1)
             return False  # O(1)
@@ -236,8 +239,8 @@ def emit(kind, sd=None, cwd=None, session=None, **fields) -> bool:  # append one
         return False  # O(1)
 
 
-def _read(path):  # O(file)
-    out = []  # O(1)
+def _read(path: str | Path) -> list[dict[str, Any]]:  # O(file)
+    out: list[dict[str, Any]] = []  # O(1)
     try:  # O(1)
         text = Path(path).read_text(encoding="utf-8", errors="replace")  # O(file)
     except OSError:  # O(1)
@@ -252,17 +255,17 @@ def _read(path):  # O(file)
     return out  # O(lines)
 
 
-def read_events(path=None) -> list[dict]:  # parsed lines of the log, bad lines skipped | O(n)
+def read_events(path: str | Path | None = None) -> list[dict[str, Any]]:  # parsed lines of the log, bad lines skipped | O(n)
     return _read(path or _home() / "events.jsonl")  # O(n)
 
 
-def validate(line) -> list[str]:  # problems of one line, [] when it is well formed | O(k)
+def validate(line: object) -> list[str]:  # problems of one line, [] when it is well formed | O(k)
     if not isinstance(line, dict):  # O(1)
         return ["not an object"]  # O(1)
     kind = line.get("kind")  # O(1)
     if kind not in KINDS:  # O(1)
         return [f"unknown kind {kind!r}"]  # O(1)
-    errs = []  # O(1)
+    errs: list[str] = []  # O(1)
     for k in COMMON:  # O(1)
         if k not in line:  # O(1)
             errs.append(f"{kind}: missing {k}")  # O(1)
@@ -281,7 +284,7 @@ def validate(line) -> list[str]:  # problems of one line, [] when it is well for
     return errs  # O(k)
 
 
-def count(kind, run, **eq) -> int:  # lines of a kind (and run, and equal fields) in events.jsonl and .1 | O(n)
+def count(kind: str, run: str | None, **eq: object) -> int:  # lines of a kind (and run, and equal fields) in events.jsonl and .1 | O(n)
     base = _home() / "events.jsonl"  # O(1)
     n = 0  # O(1)
     for p in (base, base.with_name(base.name + ".1")):  # O(1)
@@ -291,21 +294,21 @@ def count(kind, run, **eq) -> int:  # lines of a kind (and run, and equal fields
     return n  # O(n)
 
 
-def batch_key(root, batch) -> str:  # `<main repository folder name>-<batch>` | O(d)
+def batch_key(root: str | Path, batch: object) -> str:  # `<main repository folder name>-<batch>` | O(d)
     from feedback import project  # O(1)
     return f"{project(root)}-{batch}"  # O(d)
 
 
-def _pending(key, ext):  # O(1)
+def _pending(key: str, ext: str) -> Path | None:  # O(1)
     return _home() / "telemetry" / "pending" / (key + ext) if KEY_RE.match(key or "") else None  # O(1)
 
 
-def _write_text(path, text):  # O(size)
+def _write_text(path: Path, text: str) -> None:  # O(size)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     path.write_text(text, encoding="utf-8")  # O(size)
 
 
-def _load(path):  # a JSON object or None | O(size)
+def _load(path: Path) -> dict[str, Any] | None:  # a JSON object or None | O(size)
     try:  # O(1)
         data = json.loads(path.read_text(encoding="utf-8"))  # O(size)
     except (OSError, ValueError):  # O(1)
@@ -313,19 +316,19 @@ def _load(path):  # a JSON object or None | O(size)
     return data if isinstance(data, dict) else None  # O(1)
 
 
-def _unlink(path):  # O(1)
+def _unlink(path: Path) -> None:  # O(1)
     try:  # O(1)
         path.unlink()  # O(1)
     except OSError:  # O(1)
         pass  # O(1)
 
 
-def defer_run_end(key, fields) -> bool:  # store a lead run's end until its batch finishes | O(size)
+def defer_run_end(key: str, fields: Mapping[str, Any]) -> bool:  # store a lead run's end until its batch finishes | O(size)
     try:  # O(1)
         if events_path() is None:  # O(1)
             return False  # O(1)
         pj, po = _pending(key, ".json"), _pending(key, ".outcome")  # O(1)
-        if pj is None:  # O(1)
+        if pj is None or po is None:  # O(1)
             return False  # O(1)
         fields = dict(fields)  # O(k)
         if fields.get("run") is None:  # the run id of the moment, since the writer of the line may be another process | O(size)
@@ -347,12 +350,12 @@ def defer_run_end(key, fields) -> bool:  # store a lead run's end until its batc
         return False  # O(1)
 
 
-def finish_deferred(key, outcome, reason=None) -> bool:  # the batch finished: write the stored run end, or remember the outcome | O(size)
+def finish_deferred(key: str, outcome: object, reason: object = None) -> bool:  # the batch finished: write the stored run end, or remember the outcome | O(size)
     try:  # O(1)
         if events_path() is None:  # O(1)
             return False  # O(1)
         pj, po = _pending(key, ".json"), _pending(key, ".outcome")  # O(1)
-        if pj is None:  # O(1)
+        if pj is None or po is None:  # O(1)
             return False  # O(1)
         fields = _load(pj)  # O(size)
         if fields is not None:  # O(1)
@@ -369,14 +372,14 @@ def finish_deferred(key, outcome, reason=None) -> bool:  # the batch finished: w
         return False  # O(1)
 
 
-def _date(text):  # argparse type: YYYY-MM-DD | O(1)
+def _date(text: str) -> str:  # argparse type: YYYY-MM-DD | O(1)
     try:  # O(1)
         return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")  # O(1)
     except ValueError:  # O(1)
         raise argparse.ArgumentTypeError(f"bad date {text!r}, want YYYY-MM-DD")  # O(1)
 
 
-def main(argv=None) -> int:  # O(1) plus the subcommand
+def main(argv: Sequence[str] | None = None) -> int:  # O(1) plus the subcommand
     ap = argparse.ArgumentParser(prog="telemetry",
                                  epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)

@@ -6,6 +6,10 @@ literal, a directory with a trailing "/" for an extraction into it. COMMANDS hol
 module reads (a path and ".exe" are stripped from the command word first).
 """
 
+from __future__ import annotations  # O(1)
+
+from __future__ import annotations  # O(1)
+
 import ast
 import fnmatch
 import functools
@@ -16,7 +20,8 @@ import re
 import shlex
 import tempfile
 import tokenize
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 import guard_files
 import guard_lex
@@ -59,7 +64,7 @@ _CAP_WORD = re.compile(r"[^\s|;&()<>]+")  # O(1)
 
 
 def _cmd(word: str) -> str:  # O(len(word))
-    base = re.split(r"[/\\]", word)[-1].lower()  # O(len(word))
+    base: str = re.split(r"[/\\]", word)[-1].lower()  # O(len(word))
     return base[:-4] if base.endswith(".exe") else base  # O(1)
 
 
@@ -217,7 +222,7 @@ def _inside(cwd: str | None, top: str) -> bool:  # O(len(cwd) + len(top)) | does
     return a == b or a.startswith(b.rstrip("/") + "/")  # O(1)
 
 
-def _alias(words: list[str], i: int, al: str, cfg: dict[str, str], cwd: str | None, env, top, text, cflag: bool,
+def _alias(words: list[str], i: int, al: str, cfg: dict[str, str], cwd: str | None, env: Mapping[str, str | None] | None, top: str | None, text: str | None, cflag: bool,
            why: list[str] | None = None) -> list[str]:  # O(len(words))
     """A -c alias of a subcommand that is no git command, judged as what it runs (one level deep)."""
     rest = words[i:]  # O(len(words))
@@ -239,7 +244,7 @@ def _alias(words: list[str], i: int, al: str, cfg: dict[str, str], cwd: str | No
     return _git(words[:i - 1] + aw + rest, cwd, env, top, text, why)  # O(len(words))
 
 
-def _git(words: list[str], cwd: str | None = None, env=None, top: str | None = None,
+def _git(words: list[str], cwd: str | None = None, env: Mapping[str, str | None] | None = None, top: str | None = None,
          text: str | None = None, why: list[str] | None = None) -> list[str]:  # O(len(words))
     base, sub, i, cflag, wt, cfg = "", "", 1, False, None, {}  # O(1)
     toks: list[str] = []  # what makes the config unreadable, in the order why() names it | O(1)
@@ -775,7 +780,7 @@ def _join1(x: str, y: str) -> str:  # O(len(x) + len(y)) | os.path.join / Path d
 
 
 class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, names, Path(...), os.path.join(...), `/`
-    def __init__(self, s: str, names: dict[str, list[str]]):  # O(1)
+    def __init__(self, s: str, names: dict[str, list[str]]) -> None:  # O(1)
         self.s, self.i, self.names, self.ctor = s, 0, names, False  # O(1)
 
     def ws(self) -> None:  # O(len(s))
@@ -792,7 +797,7 @@ class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, na
         return list(vals) if len(vals) <= 64 else [_UNK]  # O(64)
 
     @staticmethod
-    def _cross(left: list[str], right: list[str], f) -> list[str]:  # O(64) | every pair joined by f, or unknown when more than 64 pairs
+    def _cross(left: list[str], right: list[str], f: Callable[[str, str], str]) -> list[str]:  # O(64) | every pair joined by f, or unknown when more than 64 pairs
         if len(left) * len(right) > 64:  # O(1)
             return [_UNK]  # O(1)
         return [f(x, y) for x in left for y in right]  # O(64)
@@ -961,7 +966,7 @@ class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, na
                 return [_UNK]  # O(1)
         return [root + "/?"]  # O(1)
 
-    def string(self, sm: re.Match) -> list[str] | None:  # O(len(s)) | a string or f-string literal
+    def string(self, sm: re.Match[str]) -> list[str] | None:  # O(len(s)) | a string or f-string literal
         s = self.s  # O(1)
         pre, q = sm.group(1).lower(), sm.group(2)  # O(1)
         j = sm.end()  # O(1)
@@ -1069,7 +1074,9 @@ def _with_header(code: str, i: int) -> str:  # O(len(code)) | the text of a `wit
 
 
 def _split_top(text: str) -> list[str]:  # O(len(text)) | the top-level comma-separated parts
-    out, q, depth, cur = [], "", 0, []  # O(1)
+    out: list[str] = []  # O(1)
+    q, depth = "", 0  # O(1)
+    cur: list[str] = []  # O(1)
     i = 0  # O(1)
     while i < len(text):  # O(len(text))
         c = text[i]  # O(1)
@@ -1103,7 +1110,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
     scan = code if scan is None else scan  # the text the events are found in (strings and comments masked)  # O(1)
     lits: dict[str, list[str]] = {}  # O(1)
     bad: set[str] = set()  # O(1)
-    events: list = [(m.start(), _ASSIGN.match(code, m.start())) for m in _ASSIGN.finditer(scan)]  # found in scan, read in code  # O(len(code))
+    events: list[Any] = [(m.start(), _ASSIGN.match(code, m.start())) for m in _ASSIGN.finditer(scan)]  # found in scan, read in code  # O(len(code))
     events += [(m.start(), _FOR.match(code, m.start())) for m in _FOR.finditer(scan)] if lang == "py" else []  # O(len(code))
     tups = [(m.start(), m) for m in _TUP.finditer(scan)] if lang == "py" else []  # tuple unpacking at a statement start  # O(len(code))
     tup_ends = {t[1].end() for t in tups}  # O(len(tups))
@@ -1215,7 +1222,8 @@ def _assigned(code: str, lang: str, scan: str | None = None,
 
 
 # A call's arguments are parsed from the literal code: (keyword or None, literal text or None when not literal).
-Arg = tuple  # O(1)
+Arg = tuple[str | None, str | None]  # O(1)
+_ArgFn = Callable[[list[Arg], str], list[str]]  # O(1)
 
 
 def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], int]:  # O(len(code) - pos)
@@ -1311,7 +1319,7 @@ def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], 
         return args, min(i + 1, n) if paren else i  # O(1)
 
 
-def _pos(args: list[Arg]) -> list:  # O(len(args))
+def _pos(args: list[Arg]) -> list[str | None]:  # O(len(args))
     return [v for k, v in args if k is None]  # O(len(args))
 
 
@@ -1319,7 +1327,7 @@ def _t(v: str | None) -> str:  # O(1)
     return "?" if not v else v  # O(1)
 
 
-def _a_arg(i: int):  # O(1)
+def _a_arg(i: int) -> _ArgFn:  # O(1)
     def f(args: list[Arg], raw: str) -> list[str]:  # O(len(args))
         p = _pos(args)  # O(len(args))
         return [_t(p[i])] if i < len(p) else ["?"]  # O(1)
@@ -1336,7 +1344,7 @@ def _a_all(args: list[Arg], raw: str) -> list[str]:  # O(len(args))
     return [_t(v) for v in p] if p else ["?"]  # O(len(p))
 
 
-def _a_open(pi: int, mi: int, pk: str = "file", mk: str = "mode"):  # O(1)
+def _a_open(pi: int, mi: int, pk: str = "file", mk: str = "mode") -> _ArgFn:  # O(1)
     def f(args: list[Arg], raw: str) -> list[str]:  # O(len(args))
         p = _pos(args)  # O(len(args))
         kw = {k: v for k, v in args if k}  # O(len(args))
@@ -1366,8 +1374,8 @@ _LIT = re.compile(r"""[ \t\r\n]*(?:[rRbBuU]{0,2}'((?:[^'\\]|\\.)*)'|[rRbBuU]{0,2
                   re.S)  # O(1)
 
 
-def _unq(m: re.Match, lang: str) -> str | None:  # O(len(text)) | a literal's text, None when it interpolates
-    text = next(g for g in m.groups() if g is not None)  # O(1)
+def _unq(m: re.Match[str], lang: str) -> str | None:  # O(len(text)) | a literal's text, None when it interpolates
+    text: str = next(g for g in m.groups() if g is not None)  # O(1)
     q = m.group(0).lstrip(" \t\r\n").rstrip()[-1]  # O(1)
     if (q == "`" and "${" in text) or (q == '"' and lang in ("php", "pl") and ("$" in text or "@" in text)) or (
             q == '"' and lang == "rb" and "#{" in text):  # O(len(text))
@@ -1555,7 +1563,8 @@ _MOVED_CAP = 256  # links moves may add in one code text; more: unreadable | O(1
 
 
 def _third_arg(call: str) -> str | None:  # O(len(call)) | the text of the third top-level argument of a call's argument text "(a, b, c)", else None
-    depth, parts, cur = 0, [], ""  # O(1)
+    depth, cur = 0, ""  # O(1)
+    parts: list[str] = []  # O(1)
     for ch in call[1:]:  # O(len(call))
         if ch in "([{":  # O(1)
             depth += 1  # O(1)
@@ -1643,7 +1652,7 @@ def _renamed(made: list[tuple[str, str, bool]], name: str, a: str, b: str) -> li
 def _py_moves(code: str, scan: str, first: int, at: list[int], lang: str, shelled: list[tuple[int, tuple[str, str, str]]]) -> None:  # O(calls * (len(code) + 64 * links)) | a link this code made, then renamed, moved or copied as a link (by a Python call, or a shell move it runs: `shelled`, with the call's offset), is made again at its new name (#1263, #1286)
     if len(_MADE) == first:  # O(1)
         return  # O(1)
-    calls: list[tuple] = []  # (offset, name, the ( of a Python call, its Path receiver, the ends of a shell move)  # O(1)
+    calls: list[tuple[Any, ...]] = []  # (offset, name, the ( of a Python call, its Path receiver, the ends of a shell move)  # O(1)
     if lang == "py":  # O(1)
         calls = [(m.start(), m.group(1) or m.group(2), m.end() - 1, None, None) for m in re.finditer(_PY_MOVE, scan)]  # O(len(code))
         for m in re.finditer(r"\.\s*(rename|replace)\s*\(", scan):  # O(len(code))
@@ -1682,7 +1691,7 @@ def _py_moves(code: str, scan: str, first: int, at: list[int], lang: str, shelle
                 added += 1  # O(1)
 
 
-def _py_copies(code: str, scan: str, mark) -> None:  # O(calls * len(code)) | record each module call that moves, or copies with links kept; Path.rename and replace are recorded by _py_methods (#1278)
+def _py_copies(code: str, scan: str, mark: Callable[[int], None]) -> None:  # O(calls * len(code)) | record each module call that moves, or copies with links kept; Path.rename and replace are recorded by _py_methods (#1278)
     for m in re.finditer(_PY_MOVE, scan):  # O(len(code))
         name, paren = m.group(1) or m.group(2), m.end() - 1  # O(1)
         args, end = _parse_args(code, paren, "py", False)  # O(len(code))
@@ -1695,7 +1704,7 @@ def _py_copies(code: str, scan: str, mark) -> None:  # O(calls * len(code)) | re
         mark(m.start())  # O(links)
 
 
-def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | record os.symlink / os.link calls; any other use of those names is unreadable
+def _py_links(code: str, scan: str, mark: Callable[[int], None]) -> None:  # O(len(code) * calls) | record os.symlink / os.link calls; any other use of those names is unreadable
     read: set[int] = set()  # where the name of a read call ends  # O(1)
     for m in re.finditer(_PY_LINK_CALL, scan):  # O(len(code))
         args, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
@@ -1720,7 +1729,7 @@ def _py_links(code: str, scan: str, mark) -> None:  # O(len(code) * calls) | rec
 
 
 def _unquoted(code: str, lang: str) -> str:  # O(len(code)) | JS or Ruby code with comments and strings blanked (same offsets)
-    def blank(m: re.Match) -> str:  # O(len(m)) | a string keeps its quotes
+    def blank(m: re.Match[str]) -> str:  # O(len(m)) | a string keeps its quotes
         t = m.group(0)  # O(len(m))
         if m.lastindex:  # O(1)
             return t  # O(1)
@@ -1751,7 +1760,7 @@ def _flag_unread(start: int) -> None:  # O(links) | the links from `start` on wi
             _MADE[i] = ("?", "?", True)  # O(1)
 
 
-def _rb_included(code: str, mark) -> None:  # O(len(code) * calls) | after `include FileUtils`, bare ln / ln_s / symlink calls make links
+def _rb_included(code: str, mark: Callable[[int], None]) -> None:  # O(len(code) * calls) | after `include FileUtils`, bare ln / ln_s / symlink calls make links
     scan = _unquoted(code, "rb")  # O(len(code))
     inc = re.search(r"(?<![\w.:])include\b[ \t(]*(?:::)?FileUtils\b", scan)  # O(len(code))
     if inc is None:  # O(1)
@@ -2173,7 +2182,7 @@ def _a_unknown(args: list[Arg], raw: str) -> list[str]:  # O(1) | a call that ru
     return ["?"]  # O(1)
 
 
-def _a_tick(lang: str):  # O(1) | a backtick or %x command: its text is shell
+def _a_tick(lang: str) -> _ArgFn:  # O(1) | a backtick or %x command: its text is shell
     def f(args: list[Arg], raw: str) -> list[str]:  # O(len(raw))
         text = raw[1:-1] if raw[:1] == "`" and raw[-1:] == "`" else raw  # O(1)
         if "#{" in text or "${" in text or "$(" in text and lang != "rb":  # O(len(text))
@@ -2211,7 +2220,7 @@ def _a_perl_open(args: list[Arg], raw: str) -> list[str]:  # O(len(args)) | open
 _RENAMES = frozenset(("rename", "renames", "replace", "move"))  # O(1) | the calls whose source is written too
 
 
-def _temp_call(value, name: str) -> str:  # O(1) | the name a call of `name` or `tempfile.name` relies on ("tempfile" or `name`), "" when the node is no such call
+def _temp_call(value: ast.AST, name: str) -> str:  # O(1) | the name a call of `name` or `tempfile.name` relies on ("tempfile" or `name`), "" when the node is no such call
     if not isinstance(value, ast.Call):  # O(1)
         return ""  # O(1)
     f = value.func  # O(1)
@@ -2463,7 +2472,7 @@ def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the rec
     return call[m.end():-1].strip()  # O(len(call))
 
 
-def _py_methods(code: str, scan: str | None = None, mark=lambda pos: None) -> list[str]:  # O(len(code))
+def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] = lambda pos: None) -> list[str]:  # O(len(code))
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
     for m in re.finditer(r"\.\s*(write_text|write_bytes|touch|unlink|open|rename|replace|symlink_to|hardlink_to|link_to)\s*\(", scan):  # O(len(code))
@@ -2538,10 +2547,11 @@ def _py_method(name: str, lit: str | None, args: list[Arg], is_os: bool) -> list
 
 
 def _expand(args: list[Arg]) -> list[list[Arg]]:  # O(64 * len(args)) | a name assigned only literals stands for each
-    combos = [args]  # O(1)
+    combos: list[list[Arg]] = [args]  # O(1)
     for k, (key, v) in enumerate(args):  # O(len(args))
         if isinstance(v, _Name):  # O(1)
-            combos = [c[:k] + [(key, lit)] + c[k + 1:] for c in combos for lit in v.alts][:64]  # O(64)
+            wider: list[list[Arg]] = [c[:k] + [(key, lit)] + c[k + 1:] for c in combos for lit in v.alts]  # O(64)
+            combos = wider[:64]  # O(64)
     return combos  # O(1)
 
 
@@ -2605,7 +2615,7 @@ def _fmask(code: str, a: int, b: int, chars: list[str]) -> bool:  # O(b - a) | b
 
 
 def _mask(code: str) -> str | None:  # O(len(code)) | code with plain string literals, f-string text and comments blanked (same offsets), None if unreadable
-    starts = [0]  # O(1)
+    starts: list[int] = [0]  # O(1)
     for line in code.split("\n"):  # O(len(code))
         starts.append(starts[-1] + len(line) + 1)  # O(1)
     chars = list(code)  # O(len(code))
@@ -2641,7 +2651,7 @@ def _params(code: str, known: dict[str, list[str]]) -> list[tuple[int, str, list
     except Exception:  # O(1)
         return []  # O(1)
     lines = code.split("\n")  # O(len(code))
-    starts = [0]  # O(1)
+    starts: list[int] = [0]  # O(1)
     for line in lines:  # O(len(code))
         starts.append(starts[-1] + len(line) + 1)  # O(1)
     defs: dict[str, int] = {}  # O(1)
@@ -2724,8 +2734,8 @@ def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python
         return code, False  # O(1)
     loaded: set[str] = set()  # the top names of the modules loaded by a literal dynamic import  # O(1)
 
-    def module(m: re.Match) -> str:  # O(len(m)) | __import__ gives the top package, import_module the module
-        name = m.group(3).split(".")[0] if m.group(1) == "__import__" else m.group(3)  # O(len(m))
+    def module(m: re.Match[str]) -> str:  # O(len(m)) | __import__ gives the top package, import_module the module
+        name: str = m.group(3).split(".")[0] if m.group(1) == "__import__" else m.group(3)  # O(len(m))
         loaded.add(name.split(".")[0])  # O(len(name))
         return name  # O(1)
 
@@ -2999,7 +3009,7 @@ def _ps(cmd: str, args: list[str]) -> list[str]:  # O(len(args))
 # ---------------------------------------------------------------- entry point
 
 
-def why(words: list[str], cwd: str | None = None, env=None, top: str | None = None,
+def why(words: list[str], cwd: str | None = None, env: Mapping[str, str | None] | None = None, top: str | None = None,
         text: str | None = None) -> str:  # O(len(words))
     """The reason targets() names "?" for these words when it is git's, else "" (same arguments as targets)."""
     if not words or _cmd(words[0]) != "git":  # O(1)
@@ -3009,7 +3019,7 @@ def why(words: list[str], cwd: str | None = None, env=None, top: str | None = No
     return reasons[-1] if "?" in found and reasons else ""  # O(1)
 
 
-def targets(words: list[str], cwd: str | None = None, env=None, top: str | None = None,
+def targets(words: list[str], cwd: str | None = None, env: Mapping[str, str | None] | None = None, top: str | None = None,
             text: str | None = None, file: str | None = None) -> list[str]:  # O(len(words) * |options|)
     """The paths one simple command writes. The optional context only sharpens git: cwd is the directory the shell sits
     in (an operand of `git checkout` counts as a path when it exists there; None: the process's), env the shell
@@ -3028,7 +3038,7 @@ def targets(words: list[str], cwd: str | None = None, env=None, top: str | None 
     return out  # O(1)
 
 
-def _targets(words: list[str], cwd: str | None = None, env=None, top: str | None = None,
+def _targets(words: list[str], cwd: str | None = None, env: Mapping[str, str | None] | None = None, top: str | None = None,
              text: str | None = None, file: str | None = None) -> list[str]:  # O(len(words) * |options|)
     if not words:  # O(1)
         return []  # O(1)
@@ -3111,7 +3121,7 @@ def _capture_sources(cmd: str, name: str) -> list[str]:
 
 def _sl_tool(text: str) -> str:
     """The sl tool a substitution text calls ("findings route" for the route subcommand), "" when it calls none."""
-    words = [w.strip("\"'") for w in _CAP_WORD.findall(text)]  # O(len)
+    words: list[str] = [w.strip("\"'") for w in _CAP_WORD.findall(text)]  # O(len)
     for i, w in enumerate(words[:-1]):  # O(len)
         if w != "sl" and not w.endswith("/sl") and w not in ("$SL", "${SL}"):  # O(1)
             continue  # O(1)

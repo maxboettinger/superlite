@@ -32,6 +32,8 @@ two entries on, and matches entry ids against the open issues and those closed w
 """
 # Complexity notation:
 #   i = inbox entries (all hosts), w = width of one entry, g = groups, t = open issues, h = hosts, x = triaged ids
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
@@ -44,6 +46,7 @@ import io  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any, Iterable, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from incident import append  # locked append with fsync | O(1)
@@ -84,7 +87,8 @@ def scrub_command(command: str) -> str:  # O(w)
 
 def version() -> str:  # O(size of package.json)
     try:  # O(1)
-        return json.loads((PLUGIN_ROOT / "package.json").read_text(encoding="utf-8"))["version"]  # O(size)
+        ver: str = json.loads((PLUGIN_ROOT / "package.json").read_text(encoding="utf-8"))["version"]  # O(size)
+        return ver  # O(1)
     except (OSError, ValueError, KeyError):  # O(1)
         return "unknown"  # O(1)
 
@@ -95,7 +99,7 @@ def harness() -> str:  # O(1)
     return next((name for var, name in HARNESS_ENV if os.environ.get(var)), "unknown")  # O(1)
 
 
-def project(start=None) -> str:  # O(depth of cwd)
+def project(start: str | Path | None = None) -> str:  # O(depth of cwd)
     """The repository's folder name (a linked worktree's main repository), else the working folder's name."""
     cwd = Path(start or os.getcwd()).resolve()  # O(depth)
     for d in (cwd, *cwd.parents):  # O(depth) iterations
@@ -104,13 +108,13 @@ def project(start=None) -> str:  # O(depth of cwd)
             return d.name  # O(1)
         if git.is_file():  # O(1)
             m = re.match(r"gitdir:\s*(.+)", git.read_text(encoding="utf-8", errors="replace").strip())  # O(1)
-            gd = (d / m.group(1)).resolve() if m else None  # relative with worktree.useRelativePaths | O(depth)
+            gd: Path | None = (d / m.group(1)).resolve() if m else None  # relative with worktree.useRelativePaths | O(depth)
             return gd.parents[2].name if gd and gd.parent.name == "worktrees" else d.name  # O(1)
     return cwd.name  # O(1)
 
 
-def read_lines(text: str) -> list:  # O(i*w)
-    out = []  # O(1)
+def read_lines(text: str) -> list[dict[str, Any]]:  # O(i*w)
+    out: list[dict[str, Any]] = []  # O(1)
     for ln in text.splitlines():  # O(i) iterations
         try:  # O(1)
             e = json.loads(ln)  # O(w)
@@ -121,12 +125,12 @@ def read_lines(text: str) -> list:  # O(i*w)
     return out  # O(1)
 
 
-def local_entries() -> list:  # O(i*w)
+def local_entries() -> list[dict[str, Any]]:  # O(i*w)
     f = home() / "feedback.jsonl"  # O(1)
     return read_lines(f.read_text(encoding="utf-8", errors="replace")) if f.is_file() else []  # O(i*w)
 
 
-def triaged() -> set:  # O(x)
+def triaged() -> set[str]:  # O(x)
     f = home() / "feedback-triaged.json"  # O(1)
     try:  # O(1)
         return set(json.loads(f.read_text(encoding="utf-8")).get("ids", []))  # O(x)
@@ -134,7 +138,7 @@ def triaged() -> set:  # O(x)
         return set()  # O(1)
 
 
-def hosts(given) -> list:  # O(h)
+def hosts(given: Iterable[str] | None) -> list[str]:  # O(h)
     if given:  # O(1)
         return list(given)  # O(h)
     f = home() / "feedback-hosts"  # O(1)
@@ -144,7 +148,7 @@ def hosts(given) -> list:  # O(h)
     return [ln for ln in lines if ln]  # O(h)
 
 
-def remote_read(host: str) -> list | None:  # O(i*w) + one ssh process (network)
+def remote_read(host: str) -> list[dict[str, Any]] | None:  # O(i*w) + one ssh process (network)
     """The entries of `host`'s inbox, or None (with one stderr line) when the host cannot be read."""
     raw = os.environ.get("SUPERLITE_SSH") or "ssh -o BatchMode=yes -o ConnectTimeout=5"  # O(1)
     ssh = [raw] if os.path.isfile(raw) else shlex.split(raw, posix=os.name != "nt")  # a file path may hold spaces | O(1)
@@ -161,11 +165,11 @@ def remote_read(host: str) -> list | None:  # O(i*w) + one ssh process (network)
     return read_lines(r.stdout)  # O(i*w)
 
 
-def remote_entries(host: str) -> list:  # O(i*w) + one ssh process (network)
+def remote_entries(host: str) -> list[dict[str, Any]]:  # O(i*w) + one ssh process (network)
     return remote_read(host) or []  # O(i*w) + spawn
 
 
-def tokens(text: str) -> set:  # O(w)
+def tokens(text: str) -> set[str]:  # O(w)
     return {t for t in re.findall(r"[a-z0-9_]+", text.lower()) if len(t) >= 3 and t not in STOP}  # O(w)
 
 
@@ -173,10 +177,10 @@ SUFFIX = re.compile(r"\s+\((?:rule ([^,()]*)(?:, cwd [^()]*)?|cwd [^()]*)\)\s*$"
 FLEET = re.compile(r"\s+\(fleet on\)\s*$")  # O(1)
 
 
-def split_target(target: str) -> tuple:  # O(w)
+def split_target(target: str) -> tuple[str, str]:  # O(w)
     """(bare target, rule) of a logged rule-block target: the `(rule R, cwd D)` and `(fleet on)` suffixes come off."""
     m = SUFFIX.search(target)  # O(w)
-    rule = (m.group(1) or "").strip() if m else ""  # O(1)
+    rule: str = (m.group(1) or "").strip() if m else ""  # O(1)
     bare = target[:m.start()] if m else target  # O(w)
     return FLEET.sub("", bare).strip(), rule  # O(w)
 
@@ -198,7 +202,7 @@ def target_pattern(bare: str) -> str:  # O(w)
     return bare.split()[0] if bare.split() else ""  # O(w)
 
 
-def auto_sig(e: dict):  # O(w)
+def auto_sig(e: dict[str, Any]) -> tuple[str, ...] | None:  # O(w)
     """(tool, reason) of an auto entry, else None; a rule-block adds (rule, target pattern), so unrelated blocks differ."""
     tool, reason = e.get("tool"), e.get("reason")  # O(1)
     if e.get("kind") != "auto" or not (isinstance(tool, str) and tool and isinstance(reason, str)):  # O(1)
@@ -214,7 +218,7 @@ def names_path(text: str, path: str) -> bool:  # O(w)
     return bool(path) and re.search(r"(?<![\w./~-])" + re.escape(path) + r"(?![\w/-]|\.\w)", text) is not None  # O(w)
 
 
-def split_groups(entries: list) -> tuple:  # O(i*g*w)
+def split_groups(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:  # O(i*g*w)
     """(listed groups, held-back auto entries). Greedy grouping by word overlap (Jaccard >= 0.5 with a group's first
     entry); largest, then latest, first. Auto entries group by `auto_sig`; a rule-block whose blocked path a hand-written
     group names joins that group; an auto group of fewer than AUTO_MIN entries is held back (a one-off waits)."""
@@ -249,12 +253,12 @@ def split_groups(entries: list) -> tuple:  # O(i*g*w)
     return sorted(groups, key=lambda g: (len(g["entries"]), max(e.get("date", "") for e in g["entries"])), reverse=True), held  # O(g log g + i)
 
 
-def group(entries: list) -> list:  # O(i*g*w)
+def group(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(i*g*w)
     """The listed groups of `split_groups`."""
     return split_groups(entries)[0]  # O(i*g*w)
 
 
-def match_issue(tk: set, issues: list):  # O(t*w)
+def match_issue(tk: set[str], issues: list[dict[str, Any]]) -> dict[str, Any] | None:  # O(t*w)
     """The open issue whose title shares at least two words and 60 % of the shorter word set, best first."""
     best, score = None, 0.0  # O(1)
     for iss in issues:  # O(t) iterations
@@ -266,11 +270,12 @@ def match_issue(tk: set, issues: list):  # O(t*w)
     return best  # O(1)
 
 
-def filed(entries: list, issues: list) -> dict:  # O(i*t*w)
+def filed(entries: list[dict[str, Any]], issues: list[dict[str, Any]]) -> dict[str, Any]:  # O(i*t*w)
     """{entry id: issue number} for every entry whose id appears in an issue's body or a comment's body."""
     out = {}  # O(1)
     for iss in issues:  # O(t) iterations
-        cs = iss.get("comments") if isinstance(iss.get("comments"), list) else []  # O(1)
+        comments = iss.get("comments")  # O(1)
+        cs: list[Any] = comments if isinstance(comments, list) else []  # O(1)
         blob = "\n".join(str(x) for x in [iss.get("body")] + [c.get("body") for c in cs if isinstance(c, dict)] if x)  # O(w)
         toks = set(re.findall(r"[0-9A-Za-z]+", blob))  # O(w) whole alphanumeric tokens: no match inside a longer string
         for e in entries:  # O(i) iterations
@@ -279,7 +284,7 @@ def filed(entries: list, issues: list) -> dict:  # O(i*t*w)
     return out  # O(1)
 
 
-def origin_repo(folder):  # O(1) + one git process
+def origin_repo(folder: str | Path) -> str | None:  # O(1) + one git process
     """OWNER/NAME of the GitHub origin of `folder` (a checkout of superlite first, then the working folder)."""
     try:  # O(1)
         url = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"], capture_output=True,  # O(1) + spawn
@@ -287,17 +292,19 @@ def origin_repo(folder):  # O(1) + one git process
     except (OSError, subprocess.TimeoutExpired):  # O(1)
         return None  # O(1)
     m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", url)  # O(len url)
-    return m.group(1) if m else None  # O(1)
+    found: str | None = m.group(1) if m else None  # O(1)
+    return found  # O(1)
 
 
-def _repo(a):  # O(1) + up to two git processes, once per run
+def _repo(a: argparse.Namespace) -> str | None:  # O(1) + up to two git processes, once per run
     """OWNER/NAME for gh: --repo, else the origin of superlite's checkout, else of the working folder (kept on `a`)."""
     if not a.repo:  # O(1)
         a.repo = origin_repo(PLUGIN_ROOT) or origin_repo(Path.cwd())  # O(1) + spawns
-    return a.repo  # O(1)
+    repo: str | None = a.repo  # O(1)
+    return repo  # O(1)
 
 
-def open_issues(a):  # O(t) + up to two git processes and one gh process (network)
+def open_issues(a: argparse.Namespace) -> list[dict[str, Any]] | None:  # O(t) + up to two git processes and one gh process (network)
     """Open issues as [{number, title}], or None when they could not be read (matching is then unknown, not new)."""
     if a.issues:  # O(1)
         try:  # O(1)
@@ -324,7 +331,7 @@ def open_issues(a):  # O(t) + up to two git processes and one gh process (networ
     return None  # O(1)
 
 
-def closed_issues(a) -> list:  # O(t) + one gh process (network)
+def closed_issues(a: argparse.Namespace) -> list[dict[str, Any]]:  # O(t) + one gh process (network)
     """Issues closed within CLOSED_DAYS days as [{number, title, body, comments}], so an entry filed in a fixed issue is still
     found (#182). A --issues file is the whole list already; a failing gh gives [] with one stderr line (open ones still match)."""
     repo = None if a.issues else _repo(a)  # O(1)
@@ -367,7 +374,7 @@ def root_session(own: str, owner: str) -> str:  # main's session for a batch lea
     return sid if sid and sid not in (own, owner) else ""  # O(1)
 
 
-def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra) -> dict:  # O(w)
+def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra: object) -> dict[str, Any]:  # O(w)
     """One inbox entry for already scrubbed text: id, date, host and the run's context; `extra` adds fields."""
     date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())  # O(1)
     host = socket.gethostname().split(".")[0]  # O(1)
@@ -381,7 +388,7 @@ def new_entry(kind: str, text: str, plan: str = "", ver: str = "", **extra) -> d
             "plan": Path(plan).name if plan else "", **extra}
 
 
-def _emit(fkind: str, reason) -> None:  # one telemetry line, no text; never raises | O(s)
+def _emit(fkind: str, reason: object) -> None:  # one telemetry line, no text; never raises | O(s)
     try:  # O(1)
         import telemetry  # O(1)
         telemetry.emit("feedback", fkind=fkind, reason=reason or None)  # O(s)
@@ -408,7 +415,7 @@ def add_auto(tool: str, reason: str, target: str, version: str, command: str = "
     return True  # O(1)
 
 
-def cmd_add(a) -> int:  # O(i*w) + locked append
+def cmd_add(a: argparse.Namespace) -> int:  # O(i*w) + locked append
     if a.file is not None and a.text is not None:  # O(1)
         print("error: give the text or --file, not both", file=sys.stderr)  # O(1)
         return 2  # O(1)
@@ -434,26 +441,27 @@ def cmd_add(a) -> int:  # O(i*w) + locked append
     return 0  # O(1)
 
 
-def _vals(entries, key) -> str:  # O(i)
+def _vals(entries: Iterable[dict[str, Any]], key: str) -> str:  # O(i)
     return ", ".join(sorted({str(e.get(key) or "?") for e in entries})) or "?"  # O(i log i)
 
 
 VERSION_RX = re.compile(r"v?(\d+(?:\.\d+)*)")  # O(1)
 
 
-def version_key(v: str) -> tuple:  # O(len v)
+def version_key(v: str) -> tuple[int, ...]:  # O(len v)
     """The numeric parts of a version (`v1.7.22-dev` -> (1, 7, 22)); () when it has none (`unknown`)."""
     m = VERSION_RX.match(str(v).strip())  # O(len v)
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()  # O(len v)
 
 
-def _padded(k: tuple) -> tuple:  # O(1)
+def _padded(k: tuple[int, ...]) -> tuple[int, ...]:  # O(1)
     return k + (0,) * (3 - len(k))  # `1.6` equals `1.6.0` | O(1)
 
 
-def all_entries(host_args) -> list:  # O(i*w) + h ssh processes
+def all_entries(host_args: Iterable[str] | None) -> list[dict[str, Any]]:  # O(i*w) + h ssh processes
     """Entries of this machine and the hosts, each id once."""
-    seen, out = set(), []  # O(1)
+    seen: set[str] = set()  # O(1)
+    out: list[dict[str, Any]] = []  # O(1)
     for e in local_entries() + [e for h in hosts(host_args) for e in remote_entries(h)]:  # O(i) iterations
         if e["id"] not in seen:  # O(1)
             seen.add(e["id"])  # O(1)
@@ -461,7 +469,7 @@ def all_entries(host_args) -> list:  # O(i*w) + h ssh processes
     return out  # O(1)
 
 
-def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
+def cmd_list(a: argparse.Namespace) -> int:  # O(i*w + i log i) + h ssh processes
     if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):  # O(1)
         print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
         return 2  # O(1)
@@ -478,12 +486,12 @@ def cmd_list(a) -> int:  # O(i*w + i log i) + h ssh processes
     return 0  # O(1)
 
 
-def group_commands(entries: list) -> list[str]:  # O(i*w)
+def group_commands(entries: list[dict[str, Any]]) -> list[str]:  # O(i*w)
     """The distinct non-empty refused commands of the entries, scrubbed, in first-seen order (#1398)."""
     return list(dict.fromkeys(c for c in (scrub_command(str(e.get("command") or "")) for e in entries) if c))  # O(i*w)
 
 
-def _group_json(n: int, g: dict, issues) -> dict:  # O(w*i + t*w)
+def _group_json(n: int, g: dict[str, Any], issues: list[dict[str, Any]] | None) -> dict[str, Any]:  # O(w*i + t*w)
     es = g["entries"]  # O(1)
     texts = list(dict.fromkeys(scrub(e["text"]) for e in es))  # O(i*w)
     iss = match_issue(set().union(*(tokens(t) for t in texts)), issues or [])  # O(t*w)
@@ -495,7 +503,7 @@ def _group_json(n: int, g: dict, issues) -> dict:  # O(w*i + t*w)
             "issue": {"number": iss.get("number"), "title": iss.get("title", "")} if iss else None, "ids": [e["id"] for e in es]}
 
 
-def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
+def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
     since = None  # O(1)
     if a.since:  # O(1)
         since = version_key(a.since)  # O(1)
@@ -558,7 +566,7 @@ def cmd_triage(a) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
     return 0  # O(1)
 
 
-def cmd_mark(a) -> int:  # O(x + n + i) + h ssh processes only when an id is unknown locally
+def cmd_mark(a: argparse.Namespace) -> int:  # O(x + n + i) + h ssh processes only when an id is unknown locally
     want = [t for x in a.ids for t in x.split()]  # O(n)
     if not want:  # O(1)
         print("feedback mark: no feedback ids given", file=sys.stderr)  # O(1)
@@ -585,17 +593,17 @@ def cmd_mark(a) -> int:  # O(x + n + i) + h ssh processes only when an id is unk
     return 0  # O(1)
 
 
-def cmd_check(a) -> int:  # O(privacy check)
+def cmd_check(a: argparse.Namespace) -> int:  # O(privacy check)
     import feedback_privacy  # lazy: --help and the other commands never load it | O(1)
     return feedback_privacy.cmd_check(a)  # O(privacy check)
 
 
-def cmd_file(a) -> int:  # O(privacy check) + one gh process
+def cmd_file(a: argparse.Namespace) -> int:  # O(privacy check) + one gh process
     import feedback_privacy  # O(1)
     return feedback_privacy.cmd_file(a)  # O(privacy check) + spawn
 
 
-def main(argv=None) -> int:  # O(1) + the subcommand
+def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     p = sub.add_parser("add", help="log one finding")  # O(1)
