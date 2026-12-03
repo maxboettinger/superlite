@@ -5,7 +5,7 @@ With a session id the fleet file lives in a session folder `~/.superlite/fleets/
 `<run>/.superlite/fleet.json` as a symlink to it (#786); `path` returns the file the link names, so `load`, `save` and `locked` follow it.
 `remember` stores per session, in `~/.superlite/sessions/<sid>.fleet`, the folder that holds the session's fleet; `session_fleet` reads it
 back; `follow` links a further run to it (first moving a fleet kept as a plain file in a run into the session folder); `home` still
-follows the `moved_to` an old run left; each worker record keeps the `state_dir` its stop hook writes to."""
+follows the `moved_to` an old run left; the pointer stays on the first fleet of the session that is on (#1464), `set_off` hands it on; each worker record keeps the `state_dir` its stop hook writes to."""
 
 # Complexity notation:
 # w = workers in the fleet, p = panes of a tab, a = agents herdr lists
@@ -223,6 +223,29 @@ def session_fleet(sid=None):  # O(w)
         return None  # O(1)
 
 
+def _point(sd, sid):  # O(w)
+    """Point the session at the fleet of `sd` unless the pointer names another fleet of the session that is on (#1464)."""
+    first = session_fleet(sid)  # O(w)
+    if first is None or path(first).parent.resolve() == path(sd).parent.resolve():  # O(1)
+        remember(sd, sid)  # O(1)
+
+
+def _hand_over(sid):  # O(n * w)
+    """After an off: when the session's pointer names no fleet that is on, name its next one (lowest folder number); never raises."""
+    try:  # O(1)
+        with claim(sid):  # O(1)
+            if session_fleet(sid) is not None:  # O(w)
+                return  # O(1)
+            name = re.compile(re.escape(sid) + r"(?:-(\d+))?")  # O(1)
+            found = [(int(m.group(1) or 1), d) for d in _fleets().iterdir() if (m := name.fullmatch(d.name))]  # O(n)
+            for _, d in sorted(found):  # O(n log n)
+                if _owned(d, sid):  # O(w)
+                    remember(d, sid)  # O(1)
+                    return  # O(1)
+    except OSError:  # O(1)
+        return  # O(1)
+
+
 def home(sd):  # O(w)
     """`sd`, or the folder its fleet moved to (at most 5 hops)."""
     d = Path(sd)  # O(1)
@@ -273,7 +296,7 @@ def follow(sd, sid=None, fallback=None, named=False):  # O(w)
     if sid is None:  # O(1)
         return None  # O(1)
     src = session_fleet(sid)  # O(w)
-    if src is None and fallback is not None and _owned(Path(fallback), sid):  # O(w)
+    if fallback is not None and (src is None or _blocked(src, sd)) and _owned(Path(fallback), sid):  # O(w)
         src = Path(fallback)  # O(1)
     target = Path(sd).resolve()  # O(1)
     if not named:  # O(1)
@@ -292,7 +315,7 @@ def follow(sd, sid=None, fallback=None, named=False):  # O(w)
         if held is None:  # O(1)
             return None  # O(1)
         lines.append(f"fleet: this session's fleet moved from {run} to {held} ({_count(held)} workers)")  # O(w)
-        remember(held, sid)  # O(1)
+        _point(held, sid)  # O(w)
     if not (plain and run == target):  # O(1)
         first, second = sorted([target, held], key=str)  # O(1)
         try:  # O(1)
@@ -303,7 +326,7 @@ def follow(sd, sid=None, fallback=None, named=False):  # O(w)
         except OSError:  # O(1)
             return _result(origin, target, held, lines) if lines else None  # O(w)
         lines.append(f"fleet: this session's fleet in {held} now also serves {target} ({_count(held)} workers)")  # O(w)
-        remember(held, sid)  # O(1)
+        _point(held, sid)  # O(w)
     return _result(origin, target, held, lines)  # O(w)
 
 
@@ -329,16 +352,20 @@ def set_on(sd, label, accounts):  # O(w)
             data.pop("moved_to", None)  # O(1)
             data.update(owner())  # O(1)
             save(sd, data)  # O(w)
-    remember(sd)  # O(1)
+            if sid is not None:  # O(1)
+                _point(sd, sid)  # O(w) still inside the claim: the first claim keeps the pointer
     prune((path(sd).parent,))  # O(f)
     return data  # O(1)
 
 
-def set_off(sd):  # O(1)
+def set_off(sd):  # O(n * w) n = session folders
     with locked(sd):  # O(1)
+        who = load(sd).get("owner_session")  # O(w)
         path(sd).unlink(missing_ok=True)  # O(1)
         if (Path(sd) / "fleet.json").is_symlink():  # O(1)
             (Path(sd) / "fleet.json").unlink()  # O(1)
+    if isinstance(who, str) and who:  # O(1)
+        _hand_over(who)  # O(n * w)
 
 
 def next_id(sd):  # O(w)
