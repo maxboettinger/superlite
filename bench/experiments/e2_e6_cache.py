@@ -18,16 +18,23 @@ prompt = f"""Infrastructure test. Follow these steps exactly; no extra work.
 <PRIME>
 {shared}
 </PRIME>"""
-out = Path(__file__).parent / "results"
-out.mkdir(exist_ok=True)
-r = run_claude(prompt, model="opus", cwd=Path(tempfile.mkdtemp()), budget=4, plugin_superlite=True,
-               log=out / "e2_e6.jsonl", timeout=1500)
-d = r.dispatches()
-rows = []
-for pid, calls in r.calls_by_agent().items():
-    meta = d.get(pid, {})
-    rows.append({"agent": pid[-6:], "type": meta.get("type"), "calls": [(c["read"], c["write"]) for c in calls],
-                 "ts": [c["ts"] for c in calls]})
-res = {"cost": r.cost, "seconds": round(r.seconds), "agents": rows, "tail": r.text[-300:]}
-(out / "e2_e6.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-print(json.dumps(res, indent=1)[:4000])
+
+
+def main() -> None:
+    out = Path(__file__).parent / "results"
+    out.mkdir(exist_ok=True)
+    r = run_claude(prompt, model="opus", cwd=Path(tempfile.mkdtemp()), budget=4, plugin_superlite=True,
+                   log=out / "e2_e6.jsonl", timeout=1500)
+    d = r.dispatches()
+    rows = []
+    for pid, calls in r.calls_by_agent().items():
+        meta = d.get(pid, {})
+        rows.append({"agent": pid[-6:], "type": meta.get("type"), "calls": [(c["read"], c["write"]) for c in calls],
+                     "ts": [c["ts"] for c in calls]})
+    res = {"cost": r.cost, "seconds": round(r.seconds), "agents": rows, "tail": r.text[-300:]}
+    (out / "e2_e6.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    print(json.dumps(res, indent=1)[:4000])
+
+
+if __name__ == "__main__":
+    main()
