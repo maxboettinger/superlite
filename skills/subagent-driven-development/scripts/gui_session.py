@@ -6,12 +6,15 @@ environment fault, not a red test. Library: needs_gui, session_kind, preflight, 
 """
 # Complexity notation:
 #   n = command length, w = words in a segment, o = output length
+from __future__ import annotations  # O(1)
+
 import os  # O(1)
 import re  # O(1)
 import shlex  # O(1)
 import shutil  # O(1)
 import subprocess  # O(1)
 from pathlib import PurePosixPath  # O(1)
+from typing import Any  # O(1)
 
 import testcmd  # O(1)
 
@@ -64,7 +67,7 @@ def preflight(commands: list[str]) -> str | None:  # ENV-ERROR text when a macOS
             f"desktop login session (testmanagerd), so nothing ran; {FALLBACK}; SUPERLITE_GUI_CHECK=0 skips this check")  # O(1)
 
 
-def spawn_warning(cfg: dict | None) -> str | None:  # one-line warning when a worker spawned now lands outside Aqua and the project drives a Mac app | O(c*n)
+def spawn_warning(cfg: dict[str, Any] | None) -> str | None:  # one-line warning when a worker spawned now lands outside Aqua and the project drives a Mac app | O(c*n)
     if os.environ.get("SUPERLITE_GUI_CHECK") == "0" or not isinstance(cfg, dict):  # O(1)
         return None  # O(1)
     cmds = [cfg[k] for k in ("test", "test_file") if isinstance(cfg.get(k), str)]  # O(1)

@@ -10,7 +10,7 @@ from pathlib import Path
 VER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
-def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(output)
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(output)
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     try:  # O(1)
         r = subprocess.run(cmd, cwd=None if cwd is None else str(cwd), capture_output=True, text=True, encoding="utf-8",

@@ -10,6 +10,8 @@ backtick or a second `|` skips the recipe, as does a producer option beyond -p, 
 """
 # Complexity notation:
 # s = characters of the brief (capped at 200 KB), r = recipes and ROOT lines in it
+from __future__ import annotations  # O(1)
+
 import os  # O(1)
 import re  # O(1)
 import shlex  # O(1)
@@ -23,14 +25,14 @@ SHA = re.compile(r"^[0-9a-f]{7,40}$")  # O(1)
 UNSAFE = re.compile(r"[;&><$`]")  # O(1)
 
 
-def _git(args: list, cwd: str, data: bytes | None = None) -> "subprocess.CompletedProcess":  # O(1) git call, 10 s cap
+def _git(args: list[str], cwd: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:  # O(1) git call, 10 s cap
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     return subprocess.run(["git", *args], cwd=cwd, input=data, capture_output=True, timeout=10, env=env)  # O(1)
 
 
-def _recipes(text: str) -> list:  # O(s)
+def _recipes(text: str) -> list[str]:  # O(s)
     """The recipe strings in the brief, in order."""
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for line in text.split("\n"):  # O(s)
         spans = re.findall(r"`([^`]+)`", line)  # O(len)
         picked = [x.strip() for x in spans if "git apply" in x and re.search(r"(?:^|\s)(?:-R|--reverse)(?:\s|$)", x)]  # O(len)
@@ -95,7 +97,8 @@ def problems(path: str) -> list[str]:  # O(s + r)
     except (OSError, ValueError):  # O(1)
         return []  # O(1)
     try:  # O(1)
-        out, roots = [], []  # O(1)
+        out: list[str] = []  # O(1)
+        roots: list[str] = []  # O(1)
         for m in ROOT.finditer(text):  # O(r)
             folder = m.group(2).rstrip(".,;:)'\"")  # O(len)
             if os.path.isdir(folder):  # O(1)

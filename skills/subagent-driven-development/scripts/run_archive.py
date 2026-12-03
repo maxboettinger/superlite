@@ -16,12 +16,15 @@ Stdlib only.
 """
 # Complexity notation:
 #   R = runs in the archive, F = files in one run
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import re  # O(1)
 import shutil  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 if str(HERE) not in sys.path:  # O(1)
@@ -77,13 +80,13 @@ def new_run(sd: Path, label: str | None = None) -> Path:  # O(1)
         return _make(Path(sd) / "runs", base)  # O(clashes)
 
 
-def write_manifest(run: Path, info: dict) -> Path:  # O(1)
+def write_manifest(run: Path, info: dict[str, Any]) -> Path:  # O(1)
     p = Path(run) / MANIFEST  # O(1)
     p.write_text(json.dumps(info, indent=2, default=str) + "\n")  # O(size)
     return p  # O(1)
 
 
-def read_manifest(run: Path) -> dict:  # O(1)
+def read_manifest(run: Path) -> dict[str, Any]:  # O(1)
     try:  # O(1)
         d = json.loads((Path(run) / MANIFEST).read_text())  # O(size)
     except (OSError, ValueError):  # O(1)
@@ -91,18 +94,18 @@ def read_manifest(run: Path) -> dict:  # O(1)
     return d if isinstance(d, dict) else {}  # O(1)
 
 
-def runs(archive: Path) -> list[dict]:  # O(1)
+def runs(archive: Path) -> list[dict[str, Any]]:  # O(1)
     try:  # O(1)
         dirs = [p for p in Path(archive).iterdir() if p.is_dir()]  # O(R)
     except OSError:  # O(1)
         return []  # O(1)
-    out = []  # O(1)
+    out: list[dict[str, Any]] = []  # O(1)
     for p in sorted(dirs, key=lambda q: q.name, reverse=True):  # O(R log R)
         out.append({**read_manifest(p), "id": p.name, "dir": p})  # O(F)
     return out  # O(R)
 
 
-def _same(a, b) -> bool:  # O(1)
+def _same(a: str | Path, b: str | Path) -> bool:  # O(1)
     try:  # O(1)
         return Path(a).resolve() == Path(b).resolve()  # O(1)
     except (OSError, TypeError, ValueError):  # O(1)

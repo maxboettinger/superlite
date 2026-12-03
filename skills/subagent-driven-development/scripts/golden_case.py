@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 # Complexity notation: c = cases, h = hidden tests, i = closing issues, r = batch rows
 
@@ -30,7 +31,7 @@ class CaseError(ValueError):
     """A golden case file is missing, malformed or unsafe."""
 
 
-def private_text(case: dict) -> str | None:  # O(text)
+def private_text(case: dict[str, Any]) -> str | None:  # O(text)
     """The kind of private content (home path, token, hostname) in the case's issues and hidden tests, else None."""
     parts = [x for it in case.get("issues", []) if isinstance(it, dict) for x in (it.get("title"), it.get("body"))]  # O(i)
     parts += [h.get("text") for h in case.get("hidden_tests", []) if isinstance(h, dict)]  # O(h)
@@ -40,7 +41,7 @@ def private_text(case: dict) -> str | None:  # O(text)
     return None  # O(1)
 
 
-def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(output)
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(output)
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     try:  # O(1)
         r = subprocess.run(cmd, cwd=None if cwd is None else str(cwd), capture_output=True, text=True, encoding="utf-8",
@@ -50,13 +51,13 @@ def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(output)
     return r.returncode, (r.stdout or "") + (r.stderr or "")  # O(output)
 
 
-def _safe_path(p) -> bool:  # O(len)
+def _safe_path(p: object) -> bool:  # O(len)
     if not isinstance(p, str) or not p or p.startswith(("/", "\\")) or "\\" in p or (len(p) > 1 and p[1] == ":"):  # O(1)
         return False  # O(1)
     return ".." not in p.split("/") and "" not in p.split("/")  # O(len)
 
 
-def load(case_dir: Path) -> dict:  # O(h)
+def load(case_dir: Path) -> dict[str, Any]:  # O(h)
     f = Path(case_dir) / "case.json"  # O(1)
     try:  # O(1)
         d = json.loads(f.read_text(encoding="utf-8"))  # O(file)
@@ -90,7 +91,7 @@ def load(case_dir: Path) -> dict:  # O(h)
     return d  # O(1)
 
 
-def cases(root: Path) -> list:  # O(c log c)
+def cases(root: Path) -> list[dict[str, Any]]:  # O(c log c)
     base = Path(root) / "bench" / "golden"  # O(1)
     if not base.is_dir():  # O(1)
         return []  # O(1)
@@ -98,14 +99,14 @@ def cases(root: Path) -> list:  # O(c log c)
     return sorted(out, key=lambda c: (ORDER.get(c["id"], len(ORDER)), c["id"]))  # O(c log c)
 
 
-def _git(root, *args) -> str:  # O(output)
+def _git(root: str | Path, *args: str) -> str:  # O(output)
     rc, out = _run(["git", *args], cwd=root)  # O(output)
     if rc != 0:  # O(1)
         raise CaseError(f"git {' '.join(args)} failed: {out.strip()}")  # O(1)
     return out  # O(1)
 
 
-def _gh_json(root, *args) -> dict:  # O(output)
+def _gh_json(root: str | Path, *args: str) -> dict[str, Any]:  # O(output)
     rc, out = _run(["gh", *args], cwd=root)  # O(output)
     try:  # O(1)
         if rc != 0:  # O(1)
@@ -115,7 +116,7 @@ def _gh_json(root, *args) -> dict:  # O(output)
         raise CaseError(f"gh {' '.join(args[:3])} failed: {e}") from e  # O(1)
 
 
-def _baseline(root: Path, batch: str | None) -> dict:  # O(r)
+def _baseline(root: Path, batch: str | None) -> dict[str, Any]:  # O(r)
     if not batch:  # O(1)
         return {}  # O(1)
     import batch_cost  # O(1)
@@ -146,7 +147,7 @@ def make(root: Path, pr: int, case_id: str, size: str, batch: str | None = None)
     if not paths:  # O(1)
         raise CaseError(f"PR {pr} adds no test file")  # O(1)
     hidden = [{"path": p, "text": _git(root, "show", f"{merge}:{p}")} for p in paths]  # O(h)
-    issues = []  # O(1)
+    issues: list[dict[str, Any]] = []  # O(1)
     for ref in view.get("closingIssuesReferences") or []:  # O(i)
         n = ref["number"]  # O(1)
         iv = _gh_json(root, "issue", "view", str(n), "--json", "title,body")  # O(output)
@@ -168,7 +169,7 @@ def tests_green(code: int, out: str) -> bool:  # the one pass check of verify an
     return code == 0 and bool(passed) and int(passed.group(1)) > 0 and not (skipped and int(skipped.group(1)) > 0)  # O(1)
 
 
-def _passes(root: Path, sha: str, case: dict) -> bool:  # O(h + test run)
+def _passes(root: Path, sha: str, case: dict[str, Any]) -> bool:  # O(h + test run)
     tmp = Path(tempfile.mkdtemp(prefix="golden-verify-"))  # O(1)
     try:  # O(1)
         clone = tmp / "clone"  # O(1)
@@ -176,7 +177,7 @@ def _passes(root: Path, sha: str, case: dict) -> bool:  # O(h + test run)
             rc, out = _run(cmd, cwd=clone if cmd[1] == "checkout" else None)  # O(clone)
             if rc != 0:  # O(1)
                 raise CaseError(f"{' '.join(cmd[:2])} {sha}: {out.strip()}")  # O(1)
-        paths = []  # O(1)
+        paths: list[str] = []  # O(1)
         for h in case["hidden_tests"]:  # O(h)
             if not _safe_path(h["path"]):  # O(len)
                 raise CaseError(f"hidden test path unsafe: {h['path']}")  # O(1)
@@ -190,11 +191,11 @@ def _passes(root: Path, sha: str, case: dict) -> bool:  # O(h + test run)
         shutil.rmtree(tmp, ignore_errors=True)  # O(clone)
 
 
-def verify(root: Path, case: dict) -> dict:  # O(test runs)
+def verify(root: Path, case: dict[str, Any]) -> dict[str, bool]:  # O(test runs)
     return {"base_fails": not _passes(Path(root), case["base"], case), "merge_passes": _passes(Path(root), case["merge"], case)}  # O(test runs)
 
 
-def main(argv: list | None = None) -> int:  # O(c)
+def main(argv: list[str] | None = None) -> int:  # O(c)
     ap = argparse.ArgumentParser(prog="golden_case", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("--root", default=".")  # O(1)

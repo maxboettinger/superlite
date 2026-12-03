@@ -15,11 +15,13 @@ non-empty `concerns` list wins). `full` makes a final-reviewer brief ask for a f
 """
 # Complexity notation:
 # s = characters of the reply, f = findings in it
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import Any, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import metrics as mx  # noqa: E402 | O(1)
@@ -64,18 +66,18 @@ REVIEW = ("After the `Checked:` lines (outside the 300-word cap), end with one f
           '"summary": "<one line>"}, one finding entry per finding line; `tier` is the integer 1, 2 or 3.')  # O(1)
 
 
-def _int(v, lo: int, hi: int | None = None) -> bool:  # O(1)
+def _int(v: object, lo: int, hi: int | None = None) -> bool:  # O(1)
     """An int (not a bool) of at least LO and, when HI is given, at most HI."""
     return isinstance(v, int) and not isinstance(v, bool) and v >= lo and (hi is None or v <= hi)  # O(1)
 
 
-def _finding_ok(f) -> bool:  # O(1)
+def _finding_ok(f: object) -> bool:  # O(1)
     return (isinstance(f, dict) and isinstance(f.get("file"), str) and bool(f["file"])  # O(1)
             and _int(f.get("line"), 0) and isinstance(f.get("problem"), str) and isinstance(f.get("fix"), str)
             and _int(f.get("tier"), 1, 3) and isinstance(f.get("quote", ""), str))
 
 
-def _finding(g) -> dict:  # a finding from FINDING_LINE's groups; one pair of wrapping backticks leaves the quote | O(len)
+def _finding(g: Sequence[str]) -> dict[str, Any]:  # a finding from FINDING_LINE's groups; one pair of wrapping backticks leaves the quote | O(len)
     quote = (g[5] or "").strip()  # O(len)
     if len(quote) >= 2 and quote[0] == quote[-1] == "`":  # O(1)
         quote = quote[1:-1]  # O(1)
@@ -88,14 +90,16 @@ def _red_line(text: str) -> str:  # O(s)
     if not found:  # O(1)
         return ""  # O(1)
     opener, _, _, value = found[-1]  # O(1)
+    value = str(value)  # O(1)
     if opener.startswith("**") and value.endswith("**"):  # a fully bold line closes its stars after the value
         value = value[:-2].rstrip()  # O(1)
     return value  # O(1)
 
 
-def _red_tasks(text: str) -> dict:  # O(s)
+def _red_tasks(text: str) -> dict[str, str]:  # O(s)
     """Per-task red runs: the `Red run Tn:` lines and the items under `Red run:` headers, a later entry for an id winning."""
-    out, head, first = {}, False, True  # head = inside a header's item list, first = no item read yet | O(1)
+    out: dict[str, str] = {}  # O(1)
+    head, first = False, True  # head = inside a header's item list, first = no item read yet | O(1)
     for line in text.split("\n"):  # O(s)
         m = RED_TASK.match(line)  # O(len)
         if m:  # O(1)
@@ -130,11 +134,11 @@ def _file_entry(part: str) -> str:  # O(p)
     part = part.strip()  # O(p)
     m = re.search(r"`([^`]+)`", part)  # O(p)
     if m:  # O(1)
-        return m.group(1).strip()  # O(1)
+        return str(m.group(1)).strip()  # O(1)
     return part.split(None, 1)[0].rstrip(":,;") if part else ""  # O(p)
 
 
-def _labelled(text: str) -> dict:  # O(s)
+def _labelled(text: str) -> dict[str, Any]:  # O(s)
     """Files, tests, summary, concerns and finding lines read from the labelled lines outside fenced blocks."""
     files, tests, summaries, concerns, findings = [], [], [], [], []  # O(1)
     cur: list[Any] | None  # O(1)
@@ -188,7 +192,7 @@ def _labelled(text: str) -> dict:  # O(s)
     return {"files": out_files, "tests": "; ".join(out_tests), "summary": first(summaries[0]) if summaries else "", "concerns": out_concerns, "findings": findings}  # O(1)
 
 
-def _from_json(text: str) -> dict | None:  # O(s)
+def _from_json(text: str) -> dict[str, Any] | None:  # O(s)
     """The last fenced json block as a report, or None when it is missing, broken or the wrong shape."""
     found = None  # O(1)
     for found in BLOCK.finditer(text):  # the last match counts | O(s)
@@ -261,10 +265,10 @@ def _status_line(text: str) -> str | None:  # O(s)
     inside a fenced block counts only when the reply has no other. None without any `Status:` match."""
     bare = FENCED.sub("", text)  # O(s)
     found = list(OWN_STATUS.finditer(bare)) or list(mx.STATUS.finditer(bare)) or list(mx.STATUS.finditer(text))  # O(s)
-    return found[-1].group(1).upper() if found else None  # O(1)
+    return str(found[-1].group(1)).upper() if found else None  # O(1)
 
 
-def parse(text: str, label: str = "", allow_json: bool = True) -> dict:  # O(s)
+def parse(text: str, label: str = "", allow_json: bool = True) -> dict[str, Any]:  # O(s)
     """A worker's reply as a report. Order: the last json block (when ALLOW_JSON), a `Verdict:` line with its finding
     lines, a `Status:` line or leading status token, the label's own `Tn ... STATUS`, else UNKNOWN."""
     text = text if isinstance(text, str) else ""  # O(1)

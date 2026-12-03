@@ -16,6 +16,7 @@ from __future__ import annotations
 import sys  # O(1)
 import threading  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
@@ -55,7 +56,7 @@ def instructions() -> str:  # O(1)
     return _INSTRUCTIONS  # O(1)
 
 
-def _backlog_lines(sd: Path) -> list:  # O(B)
+def _backlog_lines(sd: Path) -> list[str]:  # O(B)
     """`sl backlog status` lines while sd holds a backlog with a batch that is not shipped, else none."""
     if not (sd / "backlog.json").is_file():  # O(1)
         return []  # O(1)
@@ -67,7 +68,7 @@ def _backlog_lines(sd: Path) -> list:  # O(B)
     return list(backlog_state.status_lines(data))  # O(batches)
 
 
-def _state_lines(sd: Path) -> list:  # O(B)
+def _state_lines(sd: Path) -> list[str]:  # O(B)
     import orchestrator  # O(1)
     import status  # O(1)
     return list(status.overview(sd, orchestrator.plan_file(sd, None))) + _backlog_lines(sd)  # O(B)
@@ -80,11 +81,11 @@ def _has_run(sd: Path) -> bool:  # O(B)
     return bool(orchestrator.plan_file(sd, None) is not None or fleet_state.is_on(sd) or _backlog_lines(sd))  # O(B)
 
 
-def _state(sd: Path) -> tuple:  # O(B)
+def _state(sd: Path) -> tuple[bool, str]:  # O(B)
     """(has a run, the capped run state); the state is "" when it cannot be read within the limit."""
-    box = {}  # O(1)
+    box: dict[str, Any] = {}  # O(1)
 
-    def work():  # O(B)
+    def work() -> None:  # O(B)
         try:  # O(1)
             box["run"] = _has_run(sd)  # O(B)
         except BaseException:  # unreadable: assume a run, the state read decides | O(1)
@@ -97,11 +98,12 @@ def _state(sd: Path) -> tuple:  # O(B)
     t = threading.Thread(target=work, daemon=True)  # O(1)
     t.start()  # O(1)
     t.join(_STATE_LIMIT_S)  # O(limit)
-    has_run = box.get("run", True)  # O(1)
-    lines = box.get("lines")  # O(1)
+    has_run: bool = box.get("run", True)  # O(1)
+    lines: list[str] | None = box.get("lines")  # O(1)
     if not lines:  # O(1)
         return has_run, ""  # O(1)
-    out, used = [], 0  # O(1)
+    out: list[str] = []  # O(1)
+    used = 0  # O(1)
     for ln in lines:  # O(s) iterations
         ln = " ".join("".join(c for c in str(ln) if c >= " " or c.isspace()).split())  # one line, no control characters: the hook puts it into a JSON string | O(len)
         if len(ln) > _LINE_MAX:  # O(1)

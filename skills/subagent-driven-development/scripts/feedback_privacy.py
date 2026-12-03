@@ -9,11 +9,14 @@ dot, and this machine's name; the repository's own owner and name excluded). A h
 """
 # Complexity notation:
 #   w = width of the text, l = lines, n = names (projects and hosts), e = inbox entries, h = feedback-hosts lines
+from __future__ import annotations  # O(1)
+
+import argparse  # O(1)
 import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import socket  # O(1)
-from typing import Sequence  # O(1)
+from typing import Iterable, Sequence  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -75,9 +78,9 @@ def private_names(repo: str | None) -> tuple[list[str], list[str]]:  # O(e*w + n
     return sorted(projects, key=key), sorted((h for h in names if h), key=key)  # O(n log n)
 
 
-def allowed(given) -> list:  # O(a)
+def allowed(given: Iterable[str] | None) -> list[str]:  # O(a)
     """--allow texts plus the lines of `feedback-allow`."""
-    out = list(given or [])  # O(a)
+    out: list[str] = list(given or [])  # O(a)
     f = feedback.home() / "feedback-allow"  # O(1)
     if f.is_file():  # O(1)
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():  # O(a) iterations
@@ -88,10 +91,11 @@ def allowed(given) -> list:  # O(a)
 
 
 def _read(path: str) -> str:  # O(w)
-    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")  # O(w)
+    text: str = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")  # O(w)
+    return text  # O(1)
 
 
-def cmd_check(a) -> int:  # O(f*l*w*n)
+def cmd_check(a: argparse.Namespace) -> int:  # O(f*l*w*n)
     if not a.repo:  # O(1)
         feedback._repo(a)  # sets a.repo | O(1) + spawns
     bad, total, failed = 0, 0, False  # O(1)
@@ -129,7 +133,7 @@ def visibility(repo: str) -> str:  # O(1) + one gh process (network)
     return r.stdout.strip().upper() if r.returncode == 0 else ""  # O(1)
 
 
-def cmd_file(a) -> int:  # O(l*w*n) + two gh processes
+def cmd_file(a: argparse.Namespace) -> int:  # O(l*w*n) + two gh processes
     if not a.repo:  # O(1)
         feedback._repo(a)  # sets a.repo | O(1) + spawns
     if not a.repo:  # O(1)

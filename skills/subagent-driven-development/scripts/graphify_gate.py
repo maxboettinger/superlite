@@ -4,18 +4,21 @@
 # Complexity notation:
 #   F = files tracked by git, N = total bytes of tracked files, P = directories on PATH,
 #   e = length of SUPERLITE_ALLOW_INSTALL
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
 import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # O(1) sibling modules
 import worktree  # noqa: E402  O(1)
 
 
-def tracked_stats(root):  # O(F + N) + process spawn
+def tracked_stats(root: str) -> tuple[int, int]:  # O(F + N) + process spawn
     out = subprocess.run(  # O(F) output + process spawn
         ["git", "-C", root, "ls-files", "-z"],  # O(1)
         capture_output=True, check=True,  # O(1)
@@ -31,7 +34,7 @@ def tracked_stats(root):  # O(F + N) + process spawn
     return len(files), loc  # O(1)
 
 
-def decide(root, min_files, min_loc):  # O(F + N) + process spawn
+def decide(root: str, min_files: int, min_loc: int) -> dict[str, Any]:  # O(F + N) + process spawn
     try:  # O(1)
         n_files, loc = tracked_stats(root)  # O(F + N) + process spawn
     except (subprocess.CalledProcessError, OSError):  # O(1)
@@ -40,7 +43,7 @@ def decide(root, min_files, min_loc):  # O(F + N) + process spawn
     allowed_env = "graphify" in [  # O(e)
         p.strip() for p in os.environ.get("SUPERLITE_ALLOW_INSTALL", "").split(",")  # O(e)
     ]  # O(e)
-    res = {"use": False, "reason": "", "installed": installed,  # O(1)
+    res: dict[str, Any] = {"use": False, "reason": "", "installed": installed,  # O(1)
            "needs_install": False, "allowed": allowed_env}  # O(1)
     if n_files < min_files and loc < min_loc:  # O(1)
         res["reason"] = "small repo"  # O(1)
@@ -55,7 +58,7 @@ def decide(root, min_files, min_loc):  # O(F + N) + process spawn
     return res  # O(1)
 
 
-def exclude_output(root):  # O(e) + spawns
+def exclude_output(root: str) -> bool:  # O(e) + spawns
     """Keep graphify-out/ out of git: one line in the common dir's info/exclude. -> True when it is ignored after."""
     probe = "graphify-out/graph.json"  # O(1) a dir pattern matches a path below it
     try:  # O(1)
@@ -65,7 +68,7 @@ def exclude_output(root):  # O(e) + spawns
         return False  # O(1)
 
 
-def main():  # O(F + N) + process spawn
+def main() -> int:  # O(F + N) + process spawn
     ap = argparse.ArgumentParser(epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan")  # accepted and ignored (#1312) | O(1)
     ap.add_argument("--root", default=".")  # O(1)

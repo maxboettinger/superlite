@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """suite_stamp: reads the green-test stamp a `maxapp test` run leaves in the git common dir (`maxapp/test/<tree id>.<platform>`, lines tree=, platform=, commit=, tests=; counts only when tree= and platform= match and tests is an integer above 0; for maxapp test --ios a stamp holding only= (a run narrowed to named suites) counts as none; superlite reads it and never writes it), finds the commit whose tree a stamp covers (green_base: HEAD first, else the first stamped first-parent ancestor when every path changed since is not code), tells for the ship sync whether the tree changed in code or only in not-code paths (sync_change), and matches paths against the not_code globs; plain maxapp test follows the .maxapp test_full at the git top: an iOS part there needs the iOS stamp too (whole for iOS, only= holding the same suites for iOS=<list>), and a malformed test_full counts as none; maxapp_test tells any `maxapp test` command, whatever options follow (#1281) (#627, #639, #718, #720)."""
 # Complexity notation: n = changed paths, d = ancestor depth, g = globs
+from __future__ import annotations  # O(1)
+
 import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 
 def maxapp_platforms(command: str) -> "list[str] | None":
@@ -29,7 +32,7 @@ def maxapp_test(command: str) -> bool:
     return len(words) >= 2 and Path(words[0]).name == "maxapp" and words[1] == "test"  # O(1)
 
 
-def _glob_re(g: str) -> "re.Pattern":
+def _glob_re(g: str) -> "re.Pattern[str]":
     out = ""  # O(1)
     i = 0  # O(1)
     while i < len(g):  # O(len)
@@ -55,19 +58,19 @@ def is_not_code(path: str, globs: "list[str]") -> bool:
     return any(_glob_re(g).fullmatch(path) for g in globs)  # O(g * len)
 
 
-def _git(root, *args) -> str:
+def _git(root: str | Path, *args: str) -> str:
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)  # O(repo)
     return r.stdout  # O(1)
 
 
-def _changed(root, base: str) -> "list[str]":
+def _changed(root: str | Path, base: str) -> "list[str]":
     tracked = _git(root, "diff", "--name-only", "--no-renames", "-z", base).split("\0")  # O(n)
     other = _git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")  # O(n)
     paths = sorted({p for p in tracked + other if p and not p.startswith(".build/")})  # O(n log n)
     return paths  # O(1)
 
 
-def test_full_ios(root) -> "frozenset[str] | None":
+def test_full_ios(root: str | Path) -> "frozenset[str] | None":
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip())  # O(repo)
     f = top / ".maxapp"  # O(1)
     if not f.is_file():  # O(1)
@@ -123,7 +126,7 @@ def _read_stamp(f: Path, tree: str, platform: str, whole: bool = False, suites: 
     return n if n > 0 else None  # O(1)
 
 
-def green_base(root, command: str, not_code: "list[str]", depth: int = 50) -> "dict | None":
+def green_base(root: str | Path, command: str, not_code: "list[str]", depth: int = 50) -> "dict[str, Any] | None":
     platforms = maxapp_platforms(command)  # O(1)
     if platforms is None:  # O(1)
         return None  # O(1)
@@ -157,7 +160,7 @@ def green_base(root, command: str, not_code: "list[str]", depth: int = 50) -> "d
     return None  # O(1)
 
 
-def sync_change(root, before: str, after: str, not_code: "list[str]") -> "tuple[str, list[str]]":
+def sync_change(root: str | Path, before: str, after: str, not_code: "list[str]") -> "tuple[str, list[str]]":
     try:  # O(1)
         if _git(root, "rev-parse", f"{before}^{{tree}}") == _git(root, "rev-parse", f"{after}^{{tree}}"):  # O(1)
             return "unchanged", []  # O(1)

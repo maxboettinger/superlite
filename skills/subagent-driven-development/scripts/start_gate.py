@@ -7,6 +7,8 @@ An in-place run records the files already dirty at the first lint, so commit_tas
 from changes made during the run. Stdlib only.
 """
 # Complexity notation: h = plan header lines, f = dirty files, p = lines of progress.md
+from __future__ import annotations  # O(1)
+
 import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
@@ -23,26 +25,26 @@ RULING = "- Ruling: in-place run - plan header **Worktree:** none - cost if wron
 class Gate(NamedTuple):  # O(1)
     ok: bool  # O(1)
     mode: str  # O(1)
-    messages: list  # O(1)
-    baseline: list  # O(1)
+    messages: list[str]  # O(1)
+    baseline: list[str]  # O(1)
 
 
-def opt_out(plan_text):  # O(h)
+def opt_out(plan_text: str) -> bool:  # O(h)
     head = re.split(r"^## ", plan_text, maxsplit=1, flags=re.M)[0]  # O(len head)
     return re.search(r"^\s*\*\*Worktree:\*\*\s*none\b", head, re.I | re.M) is not None  # O(len head)
 
 
-def topic(plan):  # O(1)
+def topic(plan: str | Path) -> str:  # O(1)
     return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", Path(plan).name.removesuffix(".md"))  # O(1)
 
 
-def dirty(root, plan):  # O(f) + two spawns
+def dirty(root: str | Path, plan: str | Path) -> list[str]:  # O(f) + two spawns
     """-> sorted project-relative POSIX paths git reports dirty, without the plan's folder and .superlite/."""
     root = Path(root)  # O(1)
     pre = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-prefix"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()  # O(1) + spawn
     r = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(f) + spawn
     parts = r.stdout.split("\0")  # O(f)
-    paths = []  # O(1)
+    paths: list[str] = []  # O(1)
     i = 0  # O(1)
     while i < len(parts):  # O(f)
         e = parts[i]  # O(1)
@@ -58,7 +60,7 @@ def dirty(root, plan):  # O(f) + two spawns
         folder = Path(plan).resolve().parent.relative_to(root.resolve()).as_posix()  # O(1)
     except ValueError:  # O(1)
         folder = "."  # O(1)
-    out = set()  # O(1)
+    out: set[str] = set()  # O(1)
     for p in paths:  # O(f)
         if pre:  # O(1)
             if not p.startswith(pre):  # O(1)
@@ -70,13 +72,13 @@ def dirty(root, plan):  # O(f) + two spawns
     return sorted(out)  # O(f log f)
 
 
-def check(root, plan, cwd, sl):  # O(f + h) + spawns
+def check(root: str | Path, plan: str | Path, cwd: str | Path, sl: str | Path) -> Gate:  # O(f + h) + spawns
     root = Path(root)  # O(1)
     if (root / ".superlite" / "stable.json").exists():  # O(1)
         return Gate(True, "resumed", [], [])  # O(1)
     if worktree.no_repo_reason(root):  # O(1) + spawns
         return Gate(True, "no-repo", [], [])  # O(1)
-    msgs = []  # O(1)
+    msgs: list[str] = []  # O(1)
     try:  # O(1)
         inside = Path(cwd).resolve().is_relative_to(root.resolve())  # O(1)
     except (OSError, ValueError):  # O(1)
@@ -99,7 +101,7 @@ def check(root, plan, cwd, sl):  # O(f + h) + spawns
         "or add **Worktree:** none to the plan header"] + msgs, [])
 
 
-def report(gate, root):  # O(p) file
+def report(gate: Gate, root: str | Path) -> None:  # O(p) file
     """Print the gate's messages (stdout for IN-PLACE, stderr otherwise); log an in-place run once."""
     for m in gate.messages:  # O(m)
         print(m, file=sys.stdout if gate.ok and m.startswith("IN-PLACE") else sys.stderr)  # O(1)

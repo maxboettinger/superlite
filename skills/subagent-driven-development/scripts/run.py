@@ -8,6 +8,8 @@ hooks do)? --session SID resolves the folder through that session's binding (a h
 Prints text lines, or with --json one document (active, kind, state_dir, markers, batch, worktrees, checkpoint_files,
 edited_after_checkpoint). Exit 0 while a run is active, 1 when none, 2 on usage errors. Stdlib only.
 """
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -17,7 +19,7 @@ from pathlib import Path  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
 
-def cmd_active(a) -> int:  # O(a + w + b + files)
+def cmd_active(a: argparse.Namespace) -> int:  # O(a + w + b + files)
     import state  # O(1)
     import status  # O(1)
     if a.session is not None:  # O(1)
@@ -35,7 +37,7 @@ def cmd_active(a) -> int:  # O(a + w + b + files)
     return 0 if report["active"] else 1  # O(1)
 
 
-def main(argv: list | None = None) -> int:  # O(report)
+def main(argv: list[str] | None = None) -> int:  # O(report)
     ap = argparse.ArgumentParser(prog="sl run")  # O(1)
     sub = ap.add_subparsers(dest="cmd", metavar="active")  # O(1)
     act = sub.add_parser("active", help="exit 0 while a run is active, 1 when none")  # O(1)

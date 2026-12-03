@@ -18,6 +18,7 @@ import sys  # O(1)
 import threading  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_remote as fr  # noqa: E402 | O(1)
@@ -33,7 +34,7 @@ PUSH_S = 600  # bound of a push | O(1)
 PATCH_CAP = 2 * 1024 * 1024  # bytes read back of a patch | O(1)
 ROW_CAP = 1024 * 1024  # bytes read back of the host row | O(1)
 SCRIPTS_REL = "skills/subagent-driven-development/scripts"  # O(1)
-_PLUGINS: dict = {}  # machine label -> plugin tree on the host | O(1)
+_PLUGINS: dict[str, str] = {}  # machine label -> plugin tree on the host | O(1)
 _LOCK = threading.Lock()  # O(1)
 
 
@@ -45,7 +46,7 @@ def _token() -> str:  # O(1)
     return secrets.token_hex(3)  # O(1)
 
 
-def _drop_ref(src, ref) -> None:  # the local ref of the start commit; an error is ignored | O(1)
+def _drop_ref(src: str | Path, ref: str) -> None:  # the local ref of the start commit; an error is ignored | O(1)
     try:  # O(1)
         subprocess.run(["git", "-C", str(src), "update-ref", "-d", ref], capture_output=True, timeout=30)  # O(1)
     except (OSError, subprocess.TimeoutExpired):  # O(1)
@@ -60,7 +61,8 @@ def _plugin_tree(label: str) -> str:  # this checkout's commit on the host, push
 
 
 def _read_all(label: str, path: str, cap: int) -> bytes:  # a host file, read from growing offsets up to cap | O(B)
-    parts, offset = [], 0  # O(1)
+    parts: list[bytes] = []  # O(1)
+    offset = 0  # O(1)
     while offset <= cap:  # O(B / chunk)
         data = fr.read(label, path, offset)  # O(chunk)
         if not data:  # O(1)
@@ -80,12 +82,12 @@ def ready(label: str) -> str:  # "" when the machine can run golden attempts, el
     return fr.check(label)  # O(1)
 
 
-def _not_run(case: dict, n: int, label: str, why: str, plugin: str) -> dict:  # O(1)
+def _not_run(case: dict[str, Any], n: int, label: str, why: str, plugin: str) -> dict[str, Any]:  # O(1)
     return {"v": 1, "row": "golden", "case": case["id"], "attempt": n, "passed": False, "why": [f"machine {label}: {why}"], "warn": [],
             "lead_usd": 0.0, "total_usd": 0.0, "lead_turns": 0, "wall_min": 0.0, "started": False, "plugin": plugin, "machine": label}  # O(1)
 
 
-def _poll(label: str, out: str, timeout_s: int, abort: threading.Event) -> tuple:  # (exit code, output) of the host script | O(p)
+def _poll(label: str, out: str, timeout_s: int, abort: threading.Event) -> tuple[int, str]:  # (exit code, output) of the host script | O(p)
     end = time.monotonic() + timeout_s + SLACK_S  # O(1)
     errors = 0  # O(1)
     while True:  # O(p)
@@ -106,12 +108,12 @@ def _poll(label: str, out: str, timeout_s: int, abort: threading.Event) -> tuple
         abort.wait(POLL_S)  # O(1)
 
 
-def _bring_patch(label: str, tree: str, row: dict, out_dir) -> None:  # the host's patch into out_dir/golden; a gap is a warning | O(B)
+def _bring_patch(label: str, tree: str, row: dict[str, Any], out_dir: str | Path | None) -> None:  # the host's patch into out_dir/golden; a gap is a warning | O(B)
     name = row.get("patch")  # O(1)
     if not name:  # O(1)
         return  # O(1)
     row["patch"] = ""  # O(1)
-    def warn(msg): row["warn"] = [*(row.get("warn") or []), f"no patch saved: {msg}"]  # noqa: E704 | O(1)
+    def warn(msg: str) -> None: row["warn"] = [*(row.get("warn") or []), f"no patch saved: {msg}"]  # noqa: E704 | O(1)
     if not isinstance(name, str) or name != Path(name).name or "\\" in name or not name.endswith(".patch"):  # O(1)
         warn(f"bad name {name}")  # O(1)
         return  # O(1)
@@ -131,7 +133,7 @@ def _bring_patch(label: str, tree: str, row: dict, out_dir) -> None:  # the host
     row["patch"] = name  # O(1)
 
 
-def attempt(label: str, case: dict, src: Path, timeout_s: int, n: int, plugin: str, out_dir, earlier: list, abort: threading.Event) -> dict:  # O(p + B)
+def attempt(label: str, case: dict[str, Any], src: Path, timeout_s: int, n: int, plugin: str, out_dir: str | Path | None, earlier: list[float], abort: threading.Event) -> dict[str, Any]:  # O(p + B)
     name = f"golden/{case['id']}-{n}-{_token()}"  # O(1)
     ref = f"refs/superlite/{name}"  # O(1)
     made = pushed = False  # O(1)

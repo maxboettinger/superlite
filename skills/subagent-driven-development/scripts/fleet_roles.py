@@ -10,16 +10,22 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 """
 # Complexity notation:
 # f = lines of an agent file's frontmatter
+from __future__ import annotations  # O(1)
+
 import fnmatch  # O(1)
 import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
 import routing  # noqa: E402 | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from guard_types import Redirect, Segment  # O(1)
 
 AGENTS = Path(__file__).resolve().parents[3] / "agents"  # O(1)
 SKILLS = Path(__file__).resolve().parents[2]  # O(1) the plugin's skills folder (scripts -> subagent-driven-development -> skills)
@@ -65,7 +71,7 @@ GIT_APPLY_READ_ONLY = frozenset(("--check", "--stat", "--numstat", "--summary", 
                                  "--binary", "--allow-binary-replacement", "--inaccurate-eof"))  # O(1) the git apply options a researcher may pass (#987)
 
 
-def frontmatter(agent: str, agents_dir: Path) -> dict:  # O(f)
+def frontmatter(agent: str, agents_dir: Path) -> dict[str, str]:  # O(f)
     """The `key: value` lines between the first two `---` lines of the agent's file; a missing file is {}."""
     try:  # O(1)
         lines = (Path(agents_dir) / (agent.split(":", 1)[-1] + ".md")).read_text(encoding="utf-8").splitlines()  # O(file)
@@ -73,7 +79,7 @@ def frontmatter(agent: str, agents_dir: Path) -> dict:  # O(f)
         return {}  # O(1)
     if not lines or lines[0].strip() != "---":  # O(1)
         return {}  # O(1)
-    out = {}  # O(1)
+    out: dict[str, str] = {}  # O(1)
     for line in lines[1:]:  # O(f)
         if line.strip() == "---":  # O(1)
             break  # O(1)
@@ -83,7 +89,7 @@ def frontmatter(agent: str, agents_dir: Path) -> dict:  # O(f)
     return out  # O(f)
 
 
-def launch(role: str, tier: str | None, cfg: dict, agents_dir: Path = AGENTS, output: str | None = None, brief: bool = False, web: bool = False) -> dict:  # O(f)
+def launch(role: str, tier: str | None, cfg: dict[str, Any], agents_dir: Path = AGENTS, output: str | None = None, brief: bool = False, web: bool = False) -> dict[str, Any]:  # O(f)
     """The agent, flags and argv of one worker; `output` (an absolute path) is read by the writer and research roles.
     `web` gives the research role WebSearch and WebFetch and is refused for every other role (#1252).
     `brief` makes an implementer a one-turn, pool-less worker with no prime; other roles ignore it."""
@@ -161,7 +167,7 @@ def skills_read(argv: list[str], skills: str | Path | None = None, project: str 
     return out  # O(1)
 
 
-def env(role: str) -> dict:  # O(1)
+def env(role: str) -> dict[str, str]:  # O(1)
     return {"SUPERLITE_FLEET_ROLE": role, "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "0"}  # O(1)
 
 
@@ -184,13 +190,13 @@ def _matches(tokens: list[str], words: list[str]) -> bool:  # O(t * w)
     return _matches(tokens[1:], words[1:])  # O(t)
 
 
-def _seg_text(seg) -> str:  # O(w)
+def _seg_text(seg: Segment) -> str:  # O(w)
     """The refused segment as text: the subshell, the words, then each redirect as `<op> <target>`."""
     parts = (["(%s)" % seg.subshell] if seg.subshell is not None else []) + list(seg.words)  # O(w)
     return " ".join(parts + ["%s %s" % (r.op, r.target) for r in seg.redirects])  # O(w)
 
 
-def _redirect_ok(r) -> bool:  # O(1)
+def _redirect_ok(r: Redirect) -> bool:  # O(1)
     """Whether a redirect only discards output, duplicates an fd or reads a file."""
     if r.op in (">", ">>", ">|", "&>", "&>>"):  # O(1)
         return r.target == "/dev/null"  # O(1)
@@ -210,7 +216,7 @@ def _spell_deny_flags(words: list[str]) -> list[str]:  # O(w * rules)
     return out  # O(1)
 
 
-def _git_glob_before_dashdash(seg) -> bool:  # O(w)
+def _git_glob_before_dashdash(seg: Segment) -> bool:  # O(w)
     """Whether a git segment has an unquoted glob word before its first `--` word (a file named `--output=x` would join the arguments)."""
     if not seg.words or seg.words[0] != "git":  # O(1)
         return False  # O(1)
@@ -286,7 +292,7 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
         return 0, ""  # O(1)
     if not isinstance(data, dict) or data.get("agent_type") != RESEARCH_AGENT:  # O(1)
         return 0, ""  # O(1)
-    tool = data.get("tool_name")  # O(1)
+    tool: object = data.get("tool_name")  # O(1)
     if tool in RESEARCH_GATED and env.get("SUPERLITE_FLEET_ROLE") != "research":  # O(1)
         return 2, "\n".join([  # O(1)
             "Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
@@ -339,7 +345,7 @@ def output_line(text: str) -> tuple[str | None, str | None]:  # O(n)
         m = OUTPUT_LABEL.match(line)  # O(line)
         if not m:  # O(1)
             continue  # O(1)
-        rest = m.group(1).strip()  # O(1)
+        rest: str = m.group(1).strip()  # O(1)
         if rest[:1] in ("`", '"', "'"):  # O(1)
             tok = rest[1:].split(rest[0], 1)[0].strip()  # O(1)
         else:  # O(1)

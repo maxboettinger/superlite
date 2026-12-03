@@ -53,7 +53,7 @@ def _swift_files(root: str, paths: list[str]) -> list[str]:  # root-relative .sw
 
 
 class _Tree:  # the Swift files under root, each read and scanned once | O(f)
-    def __init__(self, root: str, paths: list[str]):  # O(f)
+    def __init__(self, root: str, paths: list[str]) -> None:  # O(f)
         self.root = Path(root)  # O(1)
         self.paths = {p.replace("\\", "/") for p in paths}  # O(p)
         self._files: list[str] | None = None  # walked on the first lookup | O(1)
@@ -65,7 +65,7 @@ class _Tree:  # the Swift files under root, each read and scanned once | O(f)
             self._files = _swift_files(str(self.root), sorted(self.paths))  # O(f)
         return self._files  # O(1)
 
-    def read(self, rel: str):  # (lines, swift_types) of one file, ([], []) when unreadable | O(n)
+    def read(self, rel: str) -> tuple[list[str], list[tuple[str, int, int]]]:  # (lines, swift_types) of one file, ([], []) when unreadable | O(n)
         if rel not in self._cache:  # O(1)
             try:  # O(1)
                 text = (self.root / rel).read_text(encoding="utf-8", errors="replace")  # O(n)
@@ -95,7 +95,7 @@ class _Tree:  # the Swift files under root, each read and scanned once | O(f)
                 best, best_key = rel, key  # O(1)
         return best  # O(1)
 
-    def find_func(self, base: str, suite: str):  # (file, line, suite path) of `func base(` inside suite, None when absent | O(n*f)
+    def find_func(self, base: str, suite: str) -> tuple[str, int, list[str]] | None:  # (file, line, suite path) of `func base(` inside suite, None when absent | O(n*f)
         pat = re.compile(rf"\bfunc\s+{re.escape(base)}\s*\(")  # O(1)
         for rel in sorted(self.files, key=lambda r: r not in self.paths):  # the run's own files first | O(f log f)
             lines, _ = self.read(rel)  # O(n)

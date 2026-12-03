@@ -1,15 +1,18 @@
 """The commit the last final reviewer saw, and the commits made after it (#1384)."""
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
 import subprocess  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 RECORD = "final-review.json"  # O(1)
 
 
-def _git(root, *args):  # (exit code, stdout); (None, "") when git cannot run | spawn
+def _git(root: str | Path, *args: str) -> tuple[int | None, str]:  # (exit code, stdout); (None, "") when git cannot run | spawn
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     try:  # O(1)
         p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env, timeout=30)  # spawn
@@ -38,7 +41,7 @@ def round_of(sd: Path) -> int | None:  # O(file)
     return int(m.group(1)) if m else None  # O(1)
 
 
-def gap(sd: Path) -> dict | None:  # spawns + O(history)
+def gap(sd: Path) -> dict[str, Any] | None:  # spawns + O(history)
     """{"head", "ancestor", "count"} of the recorded review against HEAD; None without a record or when git fails."""
     try:  # O(1)
         data = json.loads((Path(sd) / RECORD).read_text(encoding="utf-8"))  # O(file)

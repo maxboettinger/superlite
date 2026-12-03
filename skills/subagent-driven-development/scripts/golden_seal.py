@@ -10,6 +10,8 @@
     golden_seal.cleanup(clone)             stop the fleet in the clone and remove it
 """
 # Complexity notation: i = issues, r = rows, L = output lines
+from __future__ import annotations  # O(1)
+
 import atexit  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -18,6 +20,7 @@ import shutil  # O(1)
 import subprocess  # O(1)
 import tempfile  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 BATCH = "B1"  # O(1)
@@ -25,8 +28,8 @@ START_TIMEOUT = 600  # O(1) seconds a start may take
 
 
 DROP_ENV = ("SUPERLITE_STATE_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")  # O(1)
-_GH_DIR: list = []  # O(1) the empty gh config folder of this process, made on first use, removed in cleanup and at exit
-_EXIT: list = []  # O(1) set once the exit hook is registered
+_GH_DIR: list[str] = []  # O(1) the empty gh config folder of this process, made on first use, removed in cleanup and at exit
+_EXIT: list[int] = []  # O(1) set once the exit hook is registered
 
 
 def _drop_gh() -> None:  # the empty gh config folder goes with cleanup and at exit, never left in the temp folder | O(1)
@@ -34,7 +37,7 @@ def _drop_gh() -> None:  # the empty gh config folder goes with cleanup and at e
         shutil.rmtree(d, ignore_errors=True)  # O(1)
 
 
-def _env() -> dict:  # the caller's state folder, session id, Claude process id, tokens and stored gh login never reach the clone's tools (#1463) | O(env)
+def _env() -> dict[str, str]:  # the caller's state folder, session id, Claude process id, tokens and stored gh login never reach the clone's tools (#1463) | O(env)
     if not _GH_DIR or not Path(_GH_DIR[0]).is_dir():  # O(1)
         _GH_DIR[:] = [tempfile.mkdtemp(prefix="golden-gh-")]  # O(1)
         if not _EXIT:  # O(1)
@@ -45,7 +48,7 @@ def _env() -> dict:  # the caller's state folder, session id, Claude process id,
     return env  # O(1)
 
 
-def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(cmd)
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(cmd)
     try:  # O(1)
         r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, env=_env())  # O(cmd)
@@ -73,9 +76,9 @@ def _scrub(clone: Path) -> None:  # only main at the base stays: no later branch
     _git(clone, "gc", "-q", "--prune=now")  # O(size)
 
 
-def seal(case: dict, src: Path, work: Path) -> Path:  # O(clone + i)
+def seal(case: dict[str, Any], src: Path, work: Path) -> Path:  # O(clone + i)
     src, work = Path(src), Path(work)  # O(1)
-    clone = work / case["id"]  # O(1)
+    clone: Path = work / case["id"]  # O(1)
     if clone.exists():  # O(1)
         shutil.rmtree(clone, ignore_errors=True)  # O(size)
     work.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -101,11 +104,11 @@ def seal(case: dict, src: Path, work: Path) -> Path:  # O(clone + i)
     return clone  # O(1)
 
 
-def _script(clone: Path, *args: str) -> list:  # O(1)
+def _script(clone: Path, *args: str) -> list[str]:  # O(1)
     return ["python3", str(HERE / "backlog_run.py"), *args]  # O(1)
 
 
-def start(clone: Path, config: str | None = None) -> dict:  # O(L)
+def start(clone: Path, config: str | None = None) -> dict[str, Any]:  # O(L)
     cmd = _script(clone, "start", BATCH) + (["--config", config] if config else [])  # O(1)
     rc, out = _run(cmd, cwd=clone, timeout=START_TIMEOUT)  # O(start)
     ok = rc == 0 and bool(re.search(rf"^{BATCH} running\b", out, re.M)) and "BLOCKED" not in out  # O(L)
@@ -113,7 +116,7 @@ def start(clone: Path, config: str | None = None) -> dict:  # O(L)
     return {"ok": ok, "lead": m.group(1) if ok and m else None, "out": out}  # O(1)
 
 
-def wait(clone: Path, timeout_s: int = 5400) -> dict:  # O(L)
+def wait(clone: Path, timeout_s: int = 5400) -> dict[str, str]:  # O(L)
     rc, out = _run(_script(clone, "wait", "--timeout", str(timeout_s)), cwd=clone, timeout=timeout_s + 120)  # O(wait)
     if rc == 124 or re.search(r"^TIMEOUT\s*$", out, re.M):  # O(L)
         return {"state": "timeout", "reason": ""}  # O(1)
@@ -126,12 +129,12 @@ def wait(clone: Path, timeout_s: int = 5400) -> dict:  # O(L)
     return {"state": "done" if rc == 0 else "error", "reason": out[-300:]}  # O(1)
 
 
-def row(clone: Path) -> dict | None:  # O(r)
+def row(clone: Path) -> dict[str, Any] | None:  # O(r)
     try:  # O(1)
         lines = (Path(clone) / ".superlite" / "batch-costs.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(r)
     except OSError:  # O(1)
         return None  # O(1)
-    last = None  # O(1)
+    last: dict[str, Any] | None = None  # O(1)
     for ln in lines:  # O(r)
         try:  # O(1)
             d = json.loads(ln)  # O(len)
@@ -163,7 +166,7 @@ def worktree(clone: Path) -> Path | None:  # O(b)
     return None  # O(1)
 
 
-def suite(clone: Path) -> dict | None:  # the newest full run_tests summary of the lead: its worktree's .superlite/ or the clone's .superlite/runs/*/, read before cleanup | O(files)
+def suite(clone: Path) -> dict[str, int] | None:  # the newest full run_tests summary of the lead: its worktree's .superlite/ or the clone's .superlite/runs/*/, read before cleanup | O(files)
     wt = worktree(clone)  # O(b)
     files = list(Path(wt).glob(".superlite/test-summary*.json")) if wt else []  # O(files)
     files += list(Path(clone).glob(".superlite/runs/*/test-summary*.json"))  # `orchestrator end` moves a run's files into the main checkout's runs/ | O(files)
@@ -184,10 +187,10 @@ def suite(clone: Path) -> dict | None:  # the newest full run_tests summary of t
 PATCH_CAP = 2 * 1024 * 1024  # O(1) bytes of a saved patch
 
 
-_PATCH_ERR: dict = {}  # O(w) worktree -> first stderr line of the git step that failed
+_PATCH_ERR: dict[str, str] = {}  # O(w) worktree -> first stderr line of the git step that failed
 
 
-def _fail(wt, r) -> None:  # O(1)
+def _fail(wt: str | Path, r: subprocess.CompletedProcess[bytes]) -> None:  # O(1)
     lines = r.stderr.decode("utf-8", errors="replace").strip().splitlines()  # O(err)
     _PATCH_ERR[str(wt)] = lines[0][:200] if lines else f"git exit {r.returncode}"  # O(1)
 
