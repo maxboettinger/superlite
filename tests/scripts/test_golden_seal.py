@@ -238,6 +238,34 @@ def test_run_env_has_no_gh_login(monkeypatch, tmp_path):
     assert not Path(seen["GH_CONFIG_DIR"]).exists()
 
 
+# (#1463)
+def test_run_env_drops_main_session(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "main-sid")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "main-cc")
+    monkeypatch.setenv("CLAUDE_PID", "4242")
+    monkeypatch.setenv("KEEP_ME", "1")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw["env"])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(gs.subprocess, "run", fake_run)
+    gs._run(["true"], cwd=tmp_path)
+    assert not any(k in seen for k in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"))
+    assert seen["KEEP_ME"] == "1"
+
+
+def test_clone_tools_see_no_session_of_main(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPERLITE_SESSION_ID", "main-sid")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "main-cc")
+    monkeypatch.setenv("CLAUDE_PID", "4242")
+    code = (f"import sys, json; sys.path.insert(0, {str(SCRIPTS)!r}); import state, fleet_state; "
+            "print(json.dumps({'sid': state.session_id(), 'owner': fleet_state.owner()}))")
+    rc, out = gs._run([sys.executable, "-c", code], cwd=tmp_path)
+    assert rc == 0, out
+    assert json.loads(out.splitlines()[-1]) == {"sid": None, "owner": {}}
+
+
 def test_lead_cost_live(monkeypatch, tmp_path):
     assert gs.lead_cost(tmp_path) == 0.0
     sd = tmp_path / ".superlite"
