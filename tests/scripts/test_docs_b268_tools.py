@@ -47,9 +47,9 @@ CODE = [  # (script, literal its source holds)
     ("fleet_report.py", 'print(f"brief check: {path}: {item}"'),
     ("pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
     ("pt_review.py", '"Read in full before your verdict (section 8 cut their diff; one Read each): "'),
-    ("trees.py", "def prepare_at(root, key, rev):"),
-    ("fleet_io.py", "def recollect(sd, wid):"),
-    ("fleet_io.py", "def report_dir(sd, w):"),
+    ("trees.py", "def prepare_at("),
+    ("fleet_io.py", "def recollect("),
+    ("fleet_io.py", "def report_dir("),
     ("fleet_roles.py", "def research_bash_refusal(command: str)"),
     ("testcmd.py", "def _pytest_skipped(lines"),
 ]

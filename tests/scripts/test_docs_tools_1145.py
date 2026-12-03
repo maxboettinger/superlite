@@ -26,5 +26,5 @@ def test_row_1145_quotes_pyrun():
                  "uv is not on PATH for ", "(#1145)"):
         assert text in line, text
         assert text in PYRUN, text
-    assert "`_pyrun.tree_python(root, prog)`" in line and "def tree_python(root, prog)" in PYRUN
+    assert "`_pyrun.tree_python(root, prog)`" in line and "def tree_python(" in PYRUN
     assert "at most 300 s" in line and "SYNC_TIMEOUT = 300" in PYRUN

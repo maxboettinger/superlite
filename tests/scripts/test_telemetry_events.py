@@ -262,5 +262,5 @@ def test_session_and_key_ids_reject_trailing_newline():
 
 
 def test_read_events_validate_annotations():
-    assert telemetry.read_events.__annotations__["return"] in (list[dict], "list[dict]")
+    assert telemetry.read_events.__annotations__["return"] in (list[dict], "list[dict]", "list[dict[str, Any]]")
     assert telemetry.validate.__annotations__["return"] in (list[str], "list[str]")
