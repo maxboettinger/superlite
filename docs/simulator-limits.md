@@ -32,6 +32,12 @@ Seen: once, 2026-11-11, superlite 1.5.109, in a lead's pre-plan screenshot step 
 - **Rotation.** On Xcode 27.2, `xcrun devicectl device orientation set --device <udid> landscapeLeft` rotates a booted headless iPad simulator (seen: the next screenshot is 2420x1668, landscape). An earlier run recorded that the simulator cannot be rotated from the command line; this command does it.
 - **Waits.** `rocketsim wait time --ms N` takes no `--udid` and fails at once with it; call it without one.
 
+## Clones: the source device's sign-ins come along
+
+Seen: 2026-12-02 ([#1495](https://github.com/maxboettinger/superlite/issues/1495)). A checker made its simulator with `xcrun simctl clone` of a project's base device, as the project's own instructions say, and the app in the clone was already paired with the user's real backend.
+
+What to do: create a fresh simulator (`xcrun simctl create`); erase a clone before its first boot (`xcrun simctl erase <udid>`). Then check that the app starts signed out and unpaired before you enter or send anything; a check that needs a signed-in app uses only the test data its brief names, else it is NOT REACHABLE (`agents/checker.md`, Simulators).
+
 ## SwiftUI previews: no command-line renderer
 
 Seen: superlite 1.5.123, in fleet package reviews ([#600](https://github.com/maxboettinger/superlite/issues/600)).
@@ -44,4 +50,4 @@ What to do: a checker renders a view no running state reaches with a throwaway `
 
 Seen: superlite 1.5.109 ([#600](https://github.com/maxboettinger/superlite/issues/600)). With no macOS render check, every macOS UI batch ended with a live check left for the user; 36 piled up after about 60 batches.
 
-What to do: a checker launches the built `.app` and captures it with `screencapture -x` (`agents/checker.md`). Untried: whether a fleet pane's terminal has the Screen Recording permission `screencapture` needs; a refused or blank capture is NOT REACHABLE.
+What to do: a checker launches the built `.app` and captures only a window of the checked process, by its window id (`screencapture -x -l <window id> <file>`), never the full screen or a region, where another app's window can be in the picture (`agents/checker.md`, #1495). Untried: whether a fleet pane's terminal has the Screen Recording permission `screencapture` needs; a refused or blank capture is NOT REACHABLE.

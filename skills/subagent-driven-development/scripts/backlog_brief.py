@@ -530,7 +530,7 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(i + f + 
         return "\n".join(out) + "\n"  # O(n)
     sim = f"{ctx['worktree']}/.superlite/simulators.txt" if ctx.get("worktree") else ".superlite/simulators.txt of your worktree"  # O(1)
     out.append("Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's "
-               f"`Simulators:` line marks its created ones) as one line to {sim}; never list one you did not create; ship cleanup "
+               f"`Simulators:` line marks its created ones) as one line to {sim}; never list one you did not create; erase a clone before its first boot (`xcrun simctl erase <udid>`); ship cleanup "
                "shuts down and deletes each listed one; copy this sentence into every worker brief.")  # O(1)
     out.append(WAVE_WAIT.format(sl=sl))  # O(1)
     out.append(QUESTION_CAP)  # O(1)
