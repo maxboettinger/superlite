@@ -116,13 +116,29 @@ def test_superlite_modules_keep_the_import_check():
         assert commit_task.imports_work(rel, REPO) is None, rel
 
 
-def test_experiment_scripts_are_compiled_only():
-    d = REPO / "bench/experiments"
-    for n in ("e2_e6_cache.py", "e4_review.py", "e5_tiers.py", "e8_detail.py"):
-        assert commit_task.starts_work(d / n) is not None, n
-    for n in ("e4_review.py", "e5_tiers.py", "e8_detail.py"):
-        assert "concurrent.futures.ThreadPoolExecutor" in commit_task.starts_work(d / n), n
+def test_experiment_scripts_are_compiled_only(tmp_path):
+    # the bench/experiments shapes at the time of the incident, as fixtures: the live scripts change
+    head = ("import sys, tempfile\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
+            "from common import run_claude\n")
+    write(tmp_path, "bench/experiments/e4.py",
+               "import json, sys\nfrom concurrent.futures import ThreadPoolExecutor\nfrom pathlib import Path\n"
+               "sys.path.insert(0, str(Path(__file__).parent))\nfrom common import run_claude\n"
+               "OUT = Path(__file__).parent / 'results'\ndef review(m):\n return run_claude(m)\n"
+               "with ThreadPoolExecutor(max_workers=4) as ex:\n recs = list(ex.map(review, ['a']))\n")
+    write(tmp_path, "bench/experiments/e2.py",
+               head + "out = Path(__file__).parent / 'results'\nout.mkdir(exist_ok=True)\n"
+               "r = run_claude('p', cwd=Path(tempfile.mkdtemp()))\nprint(r)\n")
+    write(tmp_path, "bench/experiments/common.py",
+                   "import subprocess\ndef run_claude(p, **kw):\n return subprocess.run(['claude', '-p', p])\n")
+    why4 = W + "concurrent.futures.ThreadPoolExecutor at line 9"
+    why2 = "top-level call out.mkdir at line 6" + G
+    d = tmp_path / "bench/experiments"
+    assert commit_task.starts_work(d / "e4.py") == why4
+    assert commit_task.starts_work(d / "e2.py") == why2
     assert commit_task.starts_work(d / "common.py") is None
+    batch = ["bench/experiments/e4.py", "bench/experiments/e2.py", "bench/experiments/common.py"]
+    assert checked(tmp_path, batch) == (
+        [], [("skip", batch[0], 0, f"compiled only: {why4}"), ("skip", batch[1], 0, f"compiled only: {why2}")])
 
 
 def test_import_errors_notes_compiled_only(tmp_path, monkeypatch):
