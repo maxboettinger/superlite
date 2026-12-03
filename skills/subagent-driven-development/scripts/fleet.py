@@ -181,7 +181,8 @@ def main_checkout(project: str | Path) -> Path | None:  # the main checkout's ro
 
 
 def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not touch: / Off-limits: lines | O(len)
-    keep, fence = [], None  # O(1)
+    keep: list[str] = []  # O(1)
+    fence: tuple[str, int] | None = None  # O(1)
     for line in text.splitlines(keepends=True):  # fenced code blocks (diffs, logs) are content, not input paths | O(len)
         s = line.strip()  # O(1)
         if fence is None:  # O(1)
