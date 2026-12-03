@@ -1,11 +1,16 @@
 """file: traversal, symlinks, huge files, missing permissions."""
 # Complexity notation:
 #   n = size in bytes of the file a probe creates, t = length of a probe string (constant), e = entries in a table (at most 12)
+from __future__ import annotations  # O(1)
 import os  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
 
 from pack._common import P, Skip  # O(1)
+from typing import TYPE_CHECKING  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    import types  # O(1)
 
 CATEGORY = "file"  # O(1)
 
@@ -42,27 +47,27 @@ for k, v in URL_TRAVERSAL.items():  # O(e) iterations
                     expect=ACCEPT))  # O(1)
 
 
-def _missing(n, ctx):  # O(1)
+def _missing(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1)
     return str(ctx.tmp / "does-not-exist.txt")  # O(1)
 
 
-def _directory(n, ctx):  # O(1)
+def _directory(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1)
     return str(ctx.tmp)  # O(1)
 
 
-def _binary(n, ctx):  # O(1) per call (16 KiB write)
+def _binary(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1) per call (16 KiB write)
     p = ctx.tmp / "binary.bin"  # O(1)
     p.write_bytes(bytes(range(256)) * 64)  # O(1) 16 KiB write
     return str(p)  # O(1)
 
 
-def _empty(n, ctx):  # O(1) per call
+def _empty(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1) per call
     p = ctx.tmp / "empty.txt"  # O(1)
     p.write_bytes(b"")  # O(1)
     return str(p)  # O(1)
 
 
-def _huge(n, ctx):  # O(n) file write (skipped if the file exists)
+def _huge(n: int, ctx: types.SimpleNamespace) -> str:  # O(n) file write (skipped if the file exists)
     p = ctx.tmp / f"huge_{n}.txt"  # O(1)
     if not p.exists():  # O(1) stat
         chunk = b"a" * (1 << 20)  # O(1) 1 MiB buffer
@@ -73,7 +78,7 @@ def _huge(n, ctx):  # O(n) file write (skipped if the file exists)
     return str(p)  # O(1)
 
 
-def _symlink(n, ctx):  # O(1)
+def _symlink(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1)
     jail = ctx.tmp / "jail"  # O(1)
     jail.mkdir(exist_ok=True)  # O(1)
     secret = ctx.tmp / "secret.txt"  # O(1)
@@ -87,7 +92,7 @@ def _symlink(n, ctx):  # O(1)
     return str(link)  # O(1)
 
 
-def _symlink_loop(n, ctx):  # O(1)
+def _symlink_loop(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1)
     a, b = ctx.tmp / "loop_a", ctx.tmp / "loop_b"  # O(1)
     if not a.is_symlink():  # O(1)
         try:  # O(1)
@@ -98,7 +103,7 @@ def _symlink_loop(n, ctx):  # O(1)
     return str(a)  # O(1)
 
 
-def _unreadable(n, ctx):  # O(1)
+def _unreadable(n: int | None, ctx: types.SimpleNamespace) -> str:  # O(1)
     if sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0):  # O(1)
         raise Skip("permission bits not enforced here")  # O(1)
     fd, name = tempfile.mkstemp(dir=ctx.tmp, prefix="unreadable-", suffix=".txt")  # O(1)

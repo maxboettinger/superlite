@@ -8,22 +8,28 @@ CLI: `remote_apply.py snapshot --ref R` prints the sha (exit 0) or one stderr li
 """
 # Complexity notation:
 # f = files, p = changed paths, b = bytes of content
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks  # noqa: E402 | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Iterable, Mapping  # O(1)
 
 TIMEOUT = 30  # O(1)
 _IDENT = {"GIT_AUTHOR_NAME": "superlite", "GIT_AUTHOR_EMAIL": "superlite@localhost",
           "GIT_COMMITTER_NAME": "superlite", "GIT_COMMITTER_EMAIL": "superlite@localhost"}  # O(1)
 
 
-def _git(cwd, args, env_extra=None, data=None, check=True):  # O(b) | bytes out; RuntimeError on failure
+def _git(cwd: str | Path, args: list[str], env_extra: dict[str, str] | None = None, data: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:  # O(b) | bytes out; RuntimeError on failure
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     env.update(env_extra or {})  # O(1)
     try:  # O(1)
@@ -36,11 +42,11 @@ def _git(cwd, args, env_extra=None, data=None, check=True):  # O(b) | bytes out;
     return p  # O(1)
 
 
-def _out(cwd, args, **kw):  # O(b)
-    return _git(cwd, args, **kw).stdout.decode("utf-8", "replace").strip()  # O(b)
+def _out(cwd: str | Path, args: list[str], env_extra: dict[str, str] | None = None, data: bytes | None = None, check: bool = True) -> str:  # O(b)
+    return _git(cwd, args, env_extra=env_extra, data=data, check=check).stdout.decode("utf-8", "replace").strip()  # O(b)
 
 
-def _commit(cwd, idx, parent, ref, msg):  # O(f) | write-tree, commit-tree, update-ref with the temp index
+def _commit(cwd: str | Path, idx: str, parent: str, ref: str, msg: str) -> str:  # O(f) | write-tree, commit-tree, update-ref with the temp index
     env = {"GIT_INDEX_FILE": idx, **_IDENT}  # O(1)
     tree = _out(cwd, ["write-tree"], env_extra=env)  # O(f)
     sha = _out(cwd, ["commit-tree", tree, "-p", parent, "-m", msg], env_extra=env)  # O(1)
@@ -48,7 +54,7 @@ def _commit(cwd, idx, parent, ref, msg):  # O(f) | write-tree, commit-tree, upda
     return sha  # O(1)
 
 
-def start_commit(root, base, files, blobs, ref):  # O(f + b)
+def start_commit(root: str | Path, base: str, files: list[str], blobs: Mapping[str, bytes], ref: str) -> str:  # O(f + b)
     with tempfile.TemporaryDirectory() as td:  # O(1)
         idx = str(Path(td) / "index")  # O(1)
         env = {"GIT_INDEX_FILE": idx}  # O(1)
@@ -70,7 +76,7 @@ def start_commit(root, base, files, blobs, ref):  # O(f + b)
         return _commit(root, idx, base, ref, "superlite remote start")  # O(f)
 
 
-def snapshot(tree, ref):  # O(f + b)
+def snapshot(tree: str | Path, ref: str) -> str:  # O(f + b)
     top, head = _out(tree, ["rev-parse", "--show-toplevel", "HEAD"]).splitlines()  # O(1)
     with tempfile.TemporaryDirectory() as td:  # O(1)
         idx = str(Path(td) / "index")  # O(1)
@@ -85,17 +91,17 @@ def snapshot(tree, ref):  # O(f + b)
         return _commit(top, idx, head, ref, "superlite remote stop")  # O(f)
 
 
-def _blob(root, rev, path):  # O(b) | content of path at rev, None if absent
+def _blob(root: str | Path, rev: str, path: str) -> bytes | None:  # O(b) | content of path at rev, None if absent
     p = _git(root, ["cat-file", "blob", f"{rev}:{path}"], check=False)  # O(b)
     return p.stdout if p.returncode == 0 else None  # O(1)
 
 
-def _mode(root, rev, path):  # O(1) | mode of path at rev, None if absent
+def _mode(root: str | Path, rev: str, path: str) -> str | None:  # O(1) | mode of path at rev, None if absent
     out = _out(root, ["ls-tree", rev, "--", path])  # O(1)
     return out.split()[0] if out else None  # O(1)
 
 
-def _in_way(root, p, gone):  # a folder at p, or a file where one of its folders goes, unless the deletions GONE clear it: the write would fail midway | O(e + depth)
+def _in_way(root: str | Path, p: str, gone: set[str]) -> bool:  # a folder at p, or a file where one of its folders goes, unless the deletions GONE clear it: the write would fail midway | O(e + depth)
     if any(((at := Path(root) / q).is_symlink() or (at.exists() and not at.is_dir())) and q.as_posix() not in gone for q in list(Path(p).parents)[:-1]):  # any symlink: a write would go into its target; the root may be one | O(depth)
         return True  # before the folder check: entries reached through a link are never cleared | O(1)
     lp = Path(root) / p  # O(1)
@@ -105,7 +111,7 @@ def _in_way(root, p, gone):  # a folder at p, or a file where one of its folders
     return False  # O(1)
 
 
-def _judge(root, path, new, mode, old, start_mode, gone):  # "same" already there, "write" local is at start or already new, else "conflict"; never reads or writes through a symlink | O(b + e + depth)
+def _judge(root: str | Path, path: str, new: bytes | None, mode: str | None, old: bytes | None, start_mode: str | None, gone: set[str]) -> str:  # "same" already there, "write" local is at start or already new, else "conflict"; never reads or writes through a symlink | O(b + e + depth)
     lp = Path(root) / path  # O(1)
     first = next((q for q in reversed(list(Path(path).parents)[:-1]) if (Path(root) / q).is_symlink()), None)  # the shallowest symlink parent: no write or deletion goes through a link; a path behind it is absent only when that link is deleted (or the path is a deletion), else it conflicts | O(depth)
     beyond = first is not None and (path in gone or first.as_posix() in gone)  # O(1)
@@ -133,7 +139,7 @@ def _judge(root, path, new, mode, old, start_mode, gone):  # "same" already ther
     return "conflict"  # O(1)
 
 
-def _put(lp, data, mode):  # write data (None deletes) with the manifest's mode, 120000 a symlink | O(b)
+def _put(lp: Path, data: bytes | None, mode: str | None) -> None:  # write data (None deletes) with the manifest's mode, 120000 a symlink | O(b)
     if data is None:  # O(1)
         if lp.is_symlink() or lp.exists():  # O(1)
             lp.unlink()  # O(1)
@@ -151,12 +157,12 @@ def _put(lp, data, mode):  # write data (None deletes) with the manifest's mode,
     lp.chmod(0o755 if mode == "100755" else 0o644)  # O(1)
 
 
-def _write(writes):  # writes: (local path, data or None, mode); deletions first: a file may become a folder | O(p log p + p * b)
+def _write(writes: Iterable[tuple[Path, bytes | None, str | None]]) -> None:  # writes: (local path, data or None, mode); deletions first: a file may become a folder | O(p log p + p * b)
     for lp, data, mode in sorted(writes, key=lambda w: w[1] is not None):  # O(p log p)
         _put(lp, data, mode)  # O(b)
 
 
-def apply(root, start, stop, allowed):  # O(p * b)
+def apply(root: str | Path, start: str, stop: str, allowed: list[str] | None) -> dict[str, list[str]]:  # O(p * b)
     raw = _git(root, ["diff-tree", "-r", "--no-renames", "--raw", "-z", start, stop]).stdout.decode("utf-8", "surrogateescape")  # O(p)
     parts = raw.split("\0")  # O(p)
     changes = []  # O(1)
@@ -183,7 +189,7 @@ def apply(root, start, stop, allowed):  # O(p * b)
     return {"applied": applied, "skipped": skipped, "conflicts": conflicts}  # O(1)
 
 
-def main(argv=None):  # O(f + b)
+def main(argv: list[str] | None = None) -> int:  # O(f + b)
     ap = argparse.ArgumentParser(prog="remote_apply.py",
                                  epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)

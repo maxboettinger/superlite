@@ -410,6 +410,7 @@ def test_budget_makes_a_runaway_walk_unknown(P):
         cmd = "( " + cmd + " )"
     cmd = "".join(f"X=a{i}; " for i in range(16)) + cmd  # 16 values at 6 levels: 16**6 walks without a budget
     alarm = getattr(signal, "SIGALRM", None)
+    old = None
     if alarm is not None:  # the unfixed walk runs for hours: fail instead of hanging
         def stop(*_):
             raise TimeoutError("judge ran past 5 s")

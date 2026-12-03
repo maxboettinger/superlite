@@ -21,9 +21,14 @@ Raise ``Skip`` from ``make`` when the probe cannot apply on this machine.
 """
 # Complexity notation:
 #   s = number of size steps passed to P (at most 3)
+from __future__ import annotations  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Sequence  # O(1)
 
 
-class Seq(list):  # O(1)
+class Seq(list[object]):  # O(1)
     """An ordered list of inputs for one entry kind."""  # O(1)
 
 
@@ -34,6 +39,6 @@ class Skip(Exception):  # O(1)
 DEEP = (100, 2000, 10000)  # O(1)
 
 
-def P(name, entry, make, sizes=(None,), expect=None, check=None, regress=True):  # O(s)
+def P(name: str, entry: str, make: Callable[..., object], sizes: Sequence[int | None] = (None,), expect: dict[str, Any] | None = None, check: Callable[..., str | None] | None = None, regress: bool = True) -> dict[str, Any]:  # O(s)
     return {"name": name, "entry": entry, "make": make, "sizes": list(sizes),  # O(s)
             "expect": expect, "check": check, "regress": regress}  # O(1)

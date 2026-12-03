@@ -1,8 +1,10 @@
 """E5/E9: first-attempt pass rate (p) and retry recovery (q) per model tier on 6 small problems.
 Each attempt is one headless agent run that may run the visible tests; scoring uses hidden tests."""
+from __future__ import annotations
 import json, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 from common import run_claude, pytest_counts, CLAUDE, clean_env
 
@@ -30,7 +32,7 @@ MODELS = ["haiku", "sonnet", "opus"]
 OUT = Path(__file__).parent / "results"; OUT.mkdir(exist_ok=True)
 
 
-def attempt(name, model):
+def attempt(name: str, model: str) -> dict[str, Any]:
     level, spec, visible, hidden = P[name]
     d = Path(tempfile.mkdtemp(prefix=f"e5-{name}-{model}-"))
     (d / "test_visible.py").write_text(visible, encoding="utf-8")
@@ -53,13 +55,18 @@ def attempt(name, model):
     return rec
 
 
-jobs = [(n, m) for n in P for m in MODELS]
-with ThreadPoolExecutor(max_workers=9) as ex:
-    recs = list(ex.map(lambda a: attempt(*a), jobs))
-(OUT / "e5.json").write_text(json.dumps(recs, indent=1), encoding="utf-8")
-for m in MODELS:
-    rs = [r for r in recs if r["model"] == m]
-    fails = [r for r in rs if not r["pass1"]]
-    print(m, "p(first)=", f"{sum(r['pass1'] for r in rs)}/{len(rs)}", "q(retry)=", f"{sum(r.get('pass2', False) for r in fails)}/{len(fails)}",
-          "cost=", round(sum(r['cost1'] + r.get('cost2', 0) for r in rs), 3),
-          [(r["problem"], r["score1"], r.get("score2")) for r in rs])
+def main() -> None:
+    jobs = [(n, m) for n in P for m in MODELS]
+    with ThreadPoolExecutor(max_workers=9) as ex:
+        recs = list(ex.map(lambda a: attempt(*a), jobs))
+    (OUT / "e5.json").write_text(json.dumps(recs, indent=1), encoding="utf-8")
+    for m in MODELS:
+        rs = [r for r in recs if r["model"] == m]
+        fails = [r for r in rs if not r["pass1"]]
+        print(m, "p(first)=", f"{sum(r['pass1'] for r in rs)}/{len(rs)}", "q(retry)=", f"{sum(r.get('pass2', False) for r in fails)}/{len(fails)}",
+              "cost=", round(sum(r['cost1'] + r.get('cost2', 0) for r in rs), 3),
+              [(r["problem"], r["score1"], r.get("score2")) for r in rs])
+
+
+if __name__ == "__main__":
+    main()

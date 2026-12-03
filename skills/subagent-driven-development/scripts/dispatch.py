@@ -44,12 +44,17 @@ records, baseline_k from the READY reply). The plan is parsed once, in this proc
 # Complexity notation:
 # n = tasks in the plan, e = dependency edges, L = plan text size, R = ready tasks returned (<= cap)
 # a = agents in the pool, F = files known per agent, o = Owns paths of one task, c = ledger lines
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import datetime  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Container, Iterable, Mapping, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import assign as asg  # noqa: E402 | O(1)
@@ -65,15 +70,15 @@ except ImportError:  # O(1)
     fleet_state = None  # O(1)
 
 
-def load_pool(path):  # O(pool bytes)
+def load_pool(path: str | Path) -> dict[str, Any]:  # O(pool bytes)
     return poolmod.load(path)  # O(pool bytes) one stderr line on a corrupt file
 
 
-def prime_k(sl_dir, tier):  # O(1)
+def prime_k(sl_dir: str | Path, tier: str) -> float:  # O(1)
     return asg.prime_k(sl_dir, tier)  # O(1)
 
 
-def predictor_prefix_k():  # O(file)
+def predictor_prefix_k() -> float:  # O(file)
     """The predictor's fixed context prefix in k tokens (`context.prefix`); 0.0 when it cannot be read."""
     try:  # O(1)
         import predict  # noqa: E402 | O(1)
@@ -82,7 +87,7 @@ def predictor_prefix_k():  # O(file)
         return 0.0  # O(1)
 
 
-def skip_t0(ledger, plan=None, tid="T0"):  # O(c)
+def skip_t0(ledger: str | Path, plan: str | Path | None = None, tid: str = "T0") -> bool:  # O(c)
     if plan is not None:  # O(1)
         import plan_tools  # noqa: E402 | O(1) lazy
         if plan_tools.wave0_off(plan):  # `**Wave0:** none` header | O(C)
@@ -94,15 +99,17 @@ def skip_t0(ledger, plan=None, tid="T0"):  # O(c)
     return any(pat.match(ln) for ln in p.read_text(encoding="utf-8", errors="replace").splitlines())  # O(c)
 
 
-def fleet_running(sl_dir, committed=()):  # O(w)
+def fleet_running(sl_dir: str | Path, committed: Iterable[str] = ()) -> list[str]:  # O(w)
     """Tasks of the busy or blocked implementer workers fleet.json lists (fleet on), minus the committed ones (#595)."""
     if fleet_state is None:  # O(1)
         return []  # O(1)
     data = fleet_state.load(sl_dir)  # O(w)
     if not data.get("on"):  # O(1)
         return []  # O(1)
-    done, out, here = set(committed), [], str(Path(sl_dir).resolve())  # O(c)
-    for w in (data.get("workers") or {}).values():  # O(w) iterations
+    out: list[str] = []  # O(1)
+    done, here = set(committed), str(Path(sl_dir).resolve())  # O(c)
+    workers: dict[str, Any] = data.get("workers") or {}  # O(1)
+    for w in workers.values():  # O(w) iterations
         if w.get("state_dir") and str(Path(w["state_dir"]).resolve()) != here:  # moved in from another run: its ids are not ours | O(1)
             continue  # O(1)
         if w.get("role", "implementer") != "implementer" or w.get("state") not in ("busy", "blocked"):  # O(1)
@@ -114,12 +121,12 @@ def fleet_running(sl_dir, committed=()):  # O(w)
     return out  # O(w)
 
 
-def running_from_pool(pool, committed=()):  # O(a)
+def running_from_pool(pool: dict[str, Any], committed: Iterable[str] = ()) -> list[str]:  # O(a)
     done = set(committed)  # O(c)
     return [t for ag in pool.get("agents", []) for t in poolmod.currents(ag) if t not in done]  # O(a + tasks)
 
 
-def stable_cp(plan, graph=None, times=None):  # O(stable.json + n*(n + e))
+def stable_cp(plan: str, graph: dict[str, list[str]] | None = None, times: dict[str, float] | None = None) -> set[str]:  # O(stable.json + n*(n + e))
     """Critical-path task ids: stable.json's `critical_path` when it has one, else simulated from the plan."""
     try:  # O(1)
         import plan_tools as pt  # O(1) lazy
@@ -133,21 +140,19 @@ def stable_cp(plan, graph=None, times=None):  # O(stable.json + n*(n + e))
     return set()  # O(1)
 
 
-def predicted_minutes(plan, graph, info):  # O(n * predict)
+def predicted_minutes(plan: str | Path, graph: dict[str, list[str]], info: Mapping[str, dict[str, Any]]) -> dict[str, float]:  # O(n * predict)
     """Per-task minutes: predictor when features exist, else stated Est. time, else default."""
     try:  # O(1)
         import plan_tools as pt  # O(1) lazy
-        class _Args:  # O(1)
-            models = coef = None  # O(1)
-            stated = False  # O(1)
-        times, _ = pt.effective_times(pt.Plan.load(str(plan)), graph, _Args())  # O(n * predict)
+        args = argparse.Namespace(models=None, coef=None, stated=False)  # O(1)
+        times, _ = pt.effective_times(pt.Plan.load(str(plan)), graph, args)  # O(n * predict)
         return {t: float(times.get(t) or info.get(t, {}).get("est_time") or nt.DEFAULT_TIME) for t in graph}  # O(n)
     except Exception:  # noqa: BLE001 | fall back to heading times | O(1)
         return {t: (info[t]["est_time"] if t in info and info[t]["est_time"] is not None  # O(n)
                     else nt.DEFAULT_TIME) for t in graph}
 
 
-def busy_left_tenths(pool, times, committed=()):  # O(a * tasks)
+def busy_left_tenths(pool: dict[str, Any], times: Mapping[str, float], committed: Iterable[str] = ()) -> list[int]:  # O(a * tasks)
     """Remaining minutes (tenths) for each busy implementer, from its unfinished current tasks."""
     import split as sp  # O(1)
     done = set(committed)  # O(c)
@@ -159,7 +164,7 @@ def busy_left_tenths(pool, times, committed=()):  # O(a * tasks)
     return out  # O(a)
 
 
-def make_batches(ready, tier, info, times, max_ctx, cp=(), busy_left=(), solo_mode=False):  # O(tiers * packing)
+def make_batches(ready: list[str], tier: Callable[[str], str], info: Mapping[str, dict[str, Any]], times: Mapping[str, float], max_ctx: Callable[[str], float], cp: Iterable[str] = (), busy_left: Iterable[int] = (), solo_mode: bool = False) -> list[list[str]]:  # O(tiers * packing)
     """[[task ids]] from split.choose per tier. `--batch 1` (solo_mode) returns one task per batch."""
     import split as sp  # O(1)
     if solo_mode or not ready:  # O(1)
@@ -185,18 +190,18 @@ def make_batches(ready, tier, info, times, max_ctx, cp=(), busy_left=(), solo_mo
     return batches  # O(R)
 
 
-def external_hints(lines, info):  # O(R)
+def external_hints(lines: Iterable[tuple[str, str]], info: Mapping[str, dict[str, Any]]) -> list[str]:  # O(R)
     """One stderr hint per external-repository task among the dispatch lines (tasks is "Tn" or "Tn,Tm")."""
     return [f"external={t} root={info[t]['repo']['root']}: the worker edits its tree (plan_tools external {t}); after DONE run "  # O(R)
             f"plan_tools external {t} --commit, the printed ship: line, then --done, not commit_task"  # O(1)
             for tasks, _ in lines for t in tasks.split(",") if (info.get(t) or {}).get("repo")]  # O(R)
 
 
-def is_idle(ag):  # O(1)
+def is_idle(ag: dict[str, Any]) -> bool:  # O(1)
     return not (ag.get("busy") or ag.get("status") == "busy" or ag.get("current"))  # O(1)
 
 
-def resolve_poll(decision, pool):  # O(a)
+def resolve_poll(decision: str, pool: dict[str, Any]) -> str:  # O(a)
     """Fleet mode: 'poll A,B' becomes 'agent=<lowest context_k>' (ties: first listed); other decisions pass through."""
     if not decision.startswith("poll "):  # O(1)
         return decision  # O(1)
@@ -206,7 +211,7 @@ def resolve_poll(decision, pool):  # O(a)
     return "agent=" + ids[best]  # O(1)
 
 
-def plan_dispatch(plan, pool, committed, running, cap, tiers=None, cfg=None, lane_virtual=0, sl_dir=None, batch=None, held=None):  # O(L + n + e + packing + R*a*(F + o))
+def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running: list[str], cap: int, tiers: dict[str, str] | None = None, cfg: dict[str, Any] | None = None, lane_virtual: int = 0, sl_dir: str | Path | None = None, batch: int | None = None, held: Container[str] | None = None) -> tuple[list[tuple[str, str]], dict[str, str]]:  # O(L + n + e + packing + R*a*(F + o))
     """[(tasks, decision)] and {agent id: evict reason}; tasks is "Tn" or a batch "Tn,Tm"; `batch=1` forces one
     task per agent, else split.choose packs them. Decision is 'agent=ID tier=T', 'poll IDS tier=T' or
     'fresh tier=T agent=TYPE'. A task only goes to an idle agent of its own tier; the lane tier (haiku) reuses
@@ -243,7 +248,7 @@ def plan_dispatch(plan, pool, committed, running, cap, tiers=None, cfg=None, lan
     prefix_k = predictor_prefix_k()  # O(file)
     eligible = {}  # task -> {agent id: score} over eligible idle agents of the task's own tier | O(1)
     eligible_somewhere = set()  # O(1)
-    reasons = {}  # O(1)
+    reasons: dict[str, str] = {}  # O(1)
     for t in ready:  # O(R) iterations
         ms = members[t]  # O(1)
         deps = sorted({d for m in ms for d in graph.get(m, [])})  # O(d)
@@ -265,13 +270,13 @@ def plan_dispatch(plan, pool, committed, running, cap, tiers=None, cfg=None, lan
             eligible_somewhere.add(ag["id"])  # O(1)
             eligible[t][ag["id"]] = asg.score(ag, t, deps, owns, info)  # O(F + o*F)
 
-    def rank(t):  # resolve signal first: clear winners, then polls with signal, then none | O(a log a)
+    def rank(t: str) -> int:  # resolve signal first: clear winners, then polls with signal, then none | O(a log a)
         d, top = asg.decide(eligible[t]), max(eligible[t].values(), default=0)  # O(a log a)
         return 0 if d.startswith("agent=") else (1 if top > 0 else 2)  # O(1)
 
     order = {t: i for i, t in enumerate(ready)}  # O(R)
     taken = set()  # agents on an earlier resolved line (agent= or poll) | O(1)
-    decided = {}  # O(1)
+    decided: dict[str, str] = {}  # O(1)
     in_lane = [t for t in ready if lane_tier and tier(t) == lane_tier]  # O(R)
     ctx = {ag["id"]: float(ag.get("context_k", 0)) for ag in agents}  # lowest context first | O(a)
     ntasks = {ag["id"]: len(ag.get("tasks", [])) for ag in agents}  # then fewest tasks done | O(a)
@@ -295,7 +300,7 @@ def plan_dispatch(plan, pool, committed, running, cap, tiers=None, cfg=None, lan
             taken.add(free[0])  # O(1)
         else:  # nothing waits: a fresh lane agent starts this round | O(1)
             decided[t] = "fresh"  # O(1)
-    out = []  # O(1)
+    out: list[tuple[str, str]] = []  # O(1)
     for t in ready:  # O(R) lines stay longest first
         if t not in decided:  # waits for a lane agent | O(1)
             continue  # O(1)
@@ -306,19 +311,19 @@ def plan_dispatch(plan, pool, committed, running, cap, tiers=None, cfg=None, lan
     return out, evict  # O(1)
 
 
-def render(lines, evict):  # O(R + a)
+def render(lines: Iterable[tuple[str, str]], evict: Mapping[str, str]) -> None:  # O(R + a)
     for aid, why in evict.items():  # O(a) iterations
         print(f"evict={aid} {why}", file=sys.stderr)  # O(1)
     for t, decision in lines:  # O(R) iterations
         print(f"{t} {decision}")  # O(1)
 
 
-def tree_root(sd):  # the checkout a run folder `<root>/.superlite` belongs to, else None | O(1)
+def tree_root(sd: str | Path) -> Path | None:  # the checkout a run folder `<root>/.superlite` belongs to, else None | O(1)
     sd = Path(sd).resolve()  # O(1)
     return sd.parent if sd.name == ".superlite" else None  # O(1)
 
 
-def log_fresh(sd, lines, now=None):  # ids of the primed (fresh) lines, appended to sd/dispatch-log.jsonl; never raises | O(R)
+def log_fresh(sd: str | Path, lines: Iterable[tuple[str, str]], now: str | None = None) -> list[str]:  # ids of the primed (fresh) lines, appended to sd/dispatch-log.jsonl; never raises | O(R)
     ids = [t for tasks, d in lines if d.startswith("fresh") for t in tasks.split(",")]  # O(R)
     if ids:  # O(1)
         try:  # fail open: the log is bookkeeping | O(1)
@@ -330,7 +335,7 @@ def log_fresh(sd, lines, now=None):  # ids of the primed (fresh) lines, appended
     return ids  # O(1)
 
 
-def disk_check(sd):  # "ok" | "warn" | "refuse"; sweeps orphaned DerivedData first, prints the gate line to stderr | O(folders + files)
+def disk_check(sd: str | Path) -> str:  # "ok" | "warn" | "refuse"; sweeps orphaned DerivedData first, prints the gate line to stderr | O(folders + files)
     """Free space of the run's checkout (else the run folder) against the floor and warn level (#574)."""
     try:  # best effort: a sweep never blocks dispatch | O(1)
         trees.sweep_derived_data()  # O(folders + files)
@@ -344,7 +349,7 @@ def disk_check(sd):  # "ok" | "warn" | "refuse"; sweeps orphaned DerivedData fir
     return level  # O(1)
 
 
-def reap_trees(sd, done, busy):  # drop the trees of committed tasks and stopped workers that nothing runs in | O(T) + drops
+def reap_trees(sd: str | Path, done: Iterable[str], busy: Iterable[str]) -> list[str]:  # drop the trees of committed tasks and stopped workers that nothing runs in | O(T) + drops
     root = tree_root(sd)  # O(1)
     if root is None:  # a pool outside a .superlite folder: no tree work | O(1)
         return []  # O(1)
@@ -354,7 +359,7 @@ def reap_trees(sd, done, busy):  # drop the trees of committed tasks and stopped
     return dropped  # O(1)
 
 
-def run(plan, pool_path, ledger, committed=None, running=None, cap=10, batch=None, gate=True):  # O(c + L + n + e + R*a*(F + o))
+def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | None = None, running: str | None = None, cap: int = 10, batch: int | None = None, gate: bool = True) -> tuple[list[tuple[str, str]], dict[str, str]]:  # O(c + L + n + e + R*a*(F + o))
     """Library entry for commit_task --dispatch; flags left as None take their defaults. `gate` checks the disk
     first: below the floor it returns ([], {}) after the stderr BLOCKED line (main exits 3 before calling with gate=False)."""
     if gate and disk_check(Path(pool_path).parent) == "refuse":  # O(folders + files)
@@ -388,30 +393,32 @@ def run(plan, pool_path, ledger, committed=None, running=None, cap=10, batch=Non
     gone = drop_evicted(pool_path, evict)  # an evicted agent is never offered by a later round | O(pool bytes)
     sd = Path(pool_path).parent  # O(1)
     for aid in gone:  # an evicted worker's tree is not needed any more | O(len gone)
-        if tree_root(sd) is not None and not trees.is_busy(tree_root(sd), f"worker-{aid}"):  # O(1)
-            trees.drop(tree_root(sd), f"worker-{aid}")  # O(tree size)
+        root = tree_root(sd)  # O(1)
+        if root is not None and not trees.is_busy(root, f"worker-{aid}"):  # O(1)
+            trees.drop(root, f"worker-{aid}")  # O(tree size)
     reap_trees(sd, done, set(busy) | {f"worker-{ag['id']}" for ag in pool.get("agents", []) if not is_idle(ag)})  # O(T)
-    if w0:  # first line, a haiku lane agent | O(R)
+    if w0 and wid is not None:  # first line, a haiku lane agent | O(R)
         cfg = routing.load_cfg()  # O(file)
         lt = (cfg.get("lane") or {}).get("tier", "haiku")  # O(1)
-        lines = [(wid, f"wave0 tier={lt} agent={routing.tier_agent(cfg, lt)}")] + lines  # O(R)
+        first: tuple[str, str] = (str(wid), f"wave0 tier={lt} agent={routing.tier_agent(cfg, lt)}")  # O(1)
+        lines = [first] + lines  # O(R)
     if tree_root(sd) is not None:  # only a pool in <root>/.superlite/ keeps the log (#804) | O(R)
         log_fresh(sd, lines)  # O(R)
     return lines, evict  # O(R)
 
 
-def drop_evicted(pool_path, evict):  # O(pool bytes + a*len(evict))
+def drop_evicted(pool_path: str | Path, evict: Mapping[str, str]) -> list[str]:  # O(pool bytes + a*len(evict))
     """Remove every evicted agent that is still idle from pool.json; one atomic save, only when something was removed."""
     if not evict or not Path(pool_path).exists():  # O(1)
         return []  # O(1)
     data = load_pool(pool_path)  # fresh read: narrows the window to a concurrent pool edit | O(pool bytes)
-    gone = [ag["id"] for ag in data.get("agents") or [] if ag.get("id") in evict and is_idle(ag)]  # one made busy since the plan stays | O(a)
+    gone: list[str] = [ag["id"] for ag in data.get("agents") or [] if ag.get("id") in evict and is_idle(ag)]  # one made busy since the plan stays | O(a)
     if [poolmod.remove(data, aid) for aid in gone].count(True):  # O(a*len(gone))
         poolmod.save(pool_path, data)  # O(pool bytes) atomic
     return gone  # O(1)
 
 
-def main(argv=None):  # O(c + L + n + e + R*a*(F + o))
+def main(argv: Sequence[str] | None = None) -> int:  # O(c + L + n + e + R*a*(F + o))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("--plan")  # O(1)
     ap.add_argument("--pool", help="default: pool.json of the run folder")  # O(1)

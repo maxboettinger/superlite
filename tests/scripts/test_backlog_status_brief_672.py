@@ -1,7 +1,7 @@
 """#672: status names a low disk and the simulators a shipped batch still owes; the lead brief names simulators.txt."""
 import argparse
 import sys
-from collections import namedtuple
+from typing import NamedTuple
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
@@ -11,7 +11,14 @@ import backlog_state  # noqa: E402
 import trees  # noqa: E402
 
 GB = 1024 ** 3
-Usage = namedtuple("Usage", "total used free")
+
+
+class Usage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
 U1 = "4F1A2B3C-0000-4000-8000-00000000000A"
 U2 = "5B2C3D4E-0000-4000-8000-00000000000B"
 

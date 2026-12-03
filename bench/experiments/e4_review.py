@@ -1,7 +1,9 @@
 """E4: review value. Plant 6 SPEC-violating bugs in slug.py + search.py; reviewers on different tiers find them."""
+from __future__ import annotations
 import json, re, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 from common import run_claude, REPO
 
@@ -38,7 +40,7 @@ REVIEWERS = [("sonnet", "medium"), ("sonnet", "high"), ("opus", "max"), ("fable"
 OUT = Path(__file__).parent / "results"; OUT.mkdir(exist_ok=True)
 
 
-def review(model_effort):
+def review(model_effort: tuple[str, str]) -> dict[str, Any]:
     model, effort = model_effort
     r = run_claude(prompt, model=model, effort=effort, cwd=Path(tempfile.mkdtemp()), budget=3,
                    extra_args=["--disable-slash-commands", "--disallowedTools", "Bash Edit Write Read Glob Grep Agent WebFetch WebSearch"], timeout=900)
@@ -50,8 +52,13 @@ def review(model_effort):
             "reported": len(found), "false_or_extra": len(found) - len(hits), "cost": round(r.cost, 3), "secs": round(r.seconds)}
 
 
-with ThreadPoolExecutor(max_workers=4) as ex:
-    recs = list(ex.map(review, REVIEWERS))
-(OUT / "e4.json").write_text(json.dumps({"bug_lines": bug_lines, "results": recs}, indent=1), encoding="utf-8")
-for r in recs:
-    print(r)
+def main() -> None:
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        recs = list(ex.map(review, REVIEWERS))
+    (OUT / "e4.json").write_text(json.dumps({"bug_lines": bug_lines, "results": recs}, indent=1), encoding="utf-8")
+    for r in recs:
+        print(r)
+
+
+if __name__ == "__main__":
+    main()

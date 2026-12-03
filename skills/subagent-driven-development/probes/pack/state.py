@@ -6,18 +6,23 @@ good results must match.
 """
 # Complexity notation:
 #   m = results per probe (at most 9), r = size of one result
+from __future__ import annotations  # O(1)
 from pack._common import P, Seq  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    import types  # O(1)
 
 CATEGORY = "state"  # O(1)
 
 
-def _same_first_last(results, ctx):  # O(r)
+def _same_first_last(results: list[Any], ctx: types.SimpleNamespace) -> str | None:  # O(r)
     if results[0] != results[-1]:  # O(r)
         return f"valid use gave {results[0]} before the errors and {results[-1]} after"  # O(r)
     return None  # O(1)
 
 
-def _all_same(results, ctx):  # O(m*r)
+def _all_same(results: list[Any], ctx: types.SimpleNamespace) -> str | None:  # O(m*r)
     if any(r != results[0] for r in results):  # O(m*r)
         return f"repeated valid use gave different results: {results[:3]}"  # O(m*r)
     return None  # O(1)

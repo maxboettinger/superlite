@@ -33,7 +33,7 @@ VALIDATE = ["claude", "plugin", "validate", "--strict", "."]  # O(1)
 VALIDATE_TIMEOUT = 300  # O(1) seconds, preflight only: a hung claude refuses instead of holding the release
 
 
-def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(command)
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(command)
     """Run one external command; return (exit code, output). A missing binary is 127."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_ENV}  # O(env)
     try:  # O(1)
@@ -45,7 +45,7 @@ def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:  # O(command)
     return p.returncode, p.stdout if p.returncode == 0 else p.stdout + p.stderr  # O(output)
 
 
-def _ver(v: str) -> tuple:  # O(1)
+def _ver(v: str) -> tuple[int, ...]:  # O(1)
     if not re.fullmatch(r"\d+\.\d+\.\d+", v):  # O(1)
         raise ValueError(f"bad version {v!r}")  # O(1)
     return tuple(int(x) for x in v.split("."))  # O(1)
@@ -68,11 +68,12 @@ def _branch(root: Path) -> str:  # O(1)
     return out[len("origin/"):] if rc == 0 and out.startswith("origin/") and len(out) > 7 else "main"  # O(1)
 
 
-def preflight(root: Path, env: Mapping[str, str]) -> list:  # O(files)
+def preflight(root: Path, env: Mapping[str, str]) -> list[str]:  # O(files)
     """Return the reasons a release must not start (empty list: clear)."""
     if env.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return [WORKER_MSG]  # O(1)
-    b, out = _branch(root), []  # O(1)
+    b = _branch(root)  # O(1)
+    out: list[str] = []  # O(1)
     rc, cur = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root)  # O(1)
     if rc != 0 or cur.strip() != b:  # O(1)
         out.append(f"not on {b} (on {cur.strip() or '?'})")  # O(1)
@@ -115,7 +116,7 @@ def _current_version(root: Path) -> str:  # O(1)
     return str(node)  # O(1)
 
 
-def _notes_start(root: Path, tags: list, new: str) -> str | None:  # O(tags)
+def _notes_start(root: Path, tags: list[str], new: str) -> str | None:  # O(tags)
     """Tag the generated notes start at (#1042): the newest tag below `new` that `sl release` made
     (its commit subject is `Release vX.Y.0`), else the newest vX.Y.Z tag below `new`, else None."""
     below = []  # O(1)
@@ -136,7 +137,7 @@ def _err(msg: str) -> None:  # O(1)
     print(msg, file=sys.stderr)  # O(1)
 
 
-def _findings(out: str) -> list:  # O(output)
+def _findings(out: str) -> list[str]:  # O(output)
     """The lines of a failed validate worth printing: those before `Provides:` plus the last one, else the first 40."""
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]  # O(output)
     if "Provides:" not in lines:  # O(lines)
@@ -238,7 +239,7 @@ def _publish(root: Path, new: str, b: str, notes: str | None) -> int:  # O(steps
     return 0  # O(1)
 
 
-def _ship_lock(root: Path):  # O(1)
+def _ship_lock(root: Path) -> Path | None:  # O(1)
     """The path of the ship lock a lead's `sl backlog ship` takes for this repository, or None when the repo is unknown.
 
     backlog_ship locks with `ship_lock.lock_path(backlog.json["repo"])` (the nameWithOwner `sl backlog` records from
@@ -257,7 +258,7 @@ def _ship_lock(root: Path):  # O(1)
         return None  # O(1)
 
 
-def main(argv: list) -> int:  # O(release)
+def main(argv: list[str]) -> int:  # O(release)
     ap = argparse.ArgumentParser(prog="release.py", add_help=True, epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
     ap.add_argument("level", choices=["patch", "minor", "major"])  # O(1)
@@ -327,6 +328,7 @@ def main(argv: list) -> int:  # O(release)
         if notes:  # O(1)
             print(f"release notes start at {notes}")  # O(1)
         return 0  # O(1)
+    assert lock is not None  # a dry run returned above, every other run named the lock | O(1)
     owner = {"batch": "release", "lead": "release", "agent": None}  # O(1)
     r = ship_lock.acquire(lock, owner, None, int(time.time() * 1000))  # O(1)
     if not r["acquired"]:  # O(1)

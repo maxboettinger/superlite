@@ -10,6 +10,8 @@ Errors: `format_edit: <reason>` on stderr, exit 2; exit 1 when a file was left. 
 """
 # Complexity notation:
 #   d = dirty files, n = tasks in the plan, f = files in the run's diff
+from __future__ import annotations  # O(1)
+
 import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -17,6 +19,8 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Sequence  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import commit_task  # noqa: E402 | O(1)
@@ -28,23 +32,23 @@ USAGE = "usage: sl format_edit start [--plan P] | restore [--plan P]"  # O(1)
 FILE = "format-edits.json"  # O(1)
 
 
-def _fail(msg):  # O(1)
+def _fail(msg: str) -> int:  # O(1)
     print(f"format_edit: {msg}", file=sys.stderr)  # O(1)
     return 2  # O(1)
 
 
-def _git(root, *args):  # O(1) + spawn
+def _git(root: str | Path, *args: str) -> subprocess.CompletedProcess[str]:  # O(1) + spawn
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)  # O(1) + spawn
 
 
-def _out(root, *args):  # O(output) + spawn: stdout of a git read; a failure raises, since an empty answer would restore or forget files
+def _out(root: str | Path, *args: str) -> str:  # O(output) + spawn: stdout of a git read; a failure raises, since an empty answer would restore or forget files
     r = _git(root, *args)  # O(1) + spawn
     if r.returncode:  # O(1)
         raise RuntimeError(f"git {args[0]} failed: {r.stderr.strip()}")  # O(1)
     return r.stdout  # O(1)
 
 
-def _hash(path):  # O(size) sha256 of the bytes, of `link:` + target for a symlink, None when missing
+def _hash(path: str | Path) -> str | None:  # O(size) sha256 of the bytes, of `link:` + target for a symlink, None when missing
     p = Path(path)  # O(1)
     try:  # O(1)
         if p.is_symlink():  # O(1)
@@ -54,7 +58,7 @@ def _hash(path):  # O(size) sha256 of the bytes, of `link:` + target for a symli
         return None  # O(1)
 
 
-def _dirty(root):  # O(d + spawn) {path: porcelain code}, `.superlite` left out
+def _dirty(root: str | Path) -> dict[str, str]:  # O(d + spawn) {path: porcelain code}, `.superlite` left out
     text = _out(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")  # O(1) + spawn
     out = {}  # O(1)
     for ent in text.split("\0"):  # O(d) iterations
@@ -67,7 +71,7 @@ def _dirty(root):  # O(d + spawn) {path: porcelain code}, `.superlite` left out
     return out  # O(1)
 
 
-def _read(sd):  # O(file) the record, None when absent or unreadable
+def _read(sd: str | Path) -> dict[str, Any] | None:  # O(file) the record, None when absent or unreadable
     try:  # O(1)
         data = json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -75,7 +79,7 @@ def _read(sd):  # O(file) the record, None when absent or unreadable
     return data if isinstance(data, dict) and isinstance(data.get("dirty"), dict) else None  # O(1)
 
 
-def _plan_file(sd, plan):  # O(file) the plan path: P when a file, else stable.json's plan, else None
+def _plan_file(sd: str | Path, plan: str | None) -> str | None:  # O(file) the plan path: P when a file, else stable.json's plan, else None
     if plan and Path(plan).is_file():  # O(1)
         return str(plan)  # O(1)
     try:  # O(1)
@@ -85,7 +89,7 @@ def _plan_file(sd, plan):  # O(file) the plan path: P when a file, else stable.j
     return got if isinstance(got, str) and got and Path(got).is_file() else None  # O(1)
 
 
-def _owners(sd, planfile):  # O(n + c) {task id: owns entries}
+def _owners(sd: str | Path, planfile: str | None) -> dict[str, list[str]]:  # O(n + c) {task id: owns entries}
     if not planfile:  # O(1)
         return {}  # O(1)
     try:  # O(1)
@@ -96,7 +100,7 @@ def _owners(sd, planfile):  # O(n + c) {task id: owns entries}
     return {tid: t["owns"] for tid, t in info.items()}  # parse_owns already dropped notes; a claimed name may hold ` (` | O(n)
 
 
-def _start(root, sd):  # O(d)
+def _start(root: Path, sd: Path) -> int:  # O(d)
     dirty = {p: _hash(Path(root) / p) for p in _dirty(root)}  # O(d*size)
     Path(sd).mkdir(parents=True, exist_ok=True)  # O(1)
     (Path(sd) / FILE).write_text(json.dumps({"started": time.time(), "dirty": dirty}, indent=1, sort_keys=True), encoding="utf-8")  # O(d)
@@ -104,7 +108,7 @@ def _start(root, sd):  # O(d)
     return 0  # O(1)
 
 
-def _restore(root, sd, plan):  # O(d*(n + spawn) + f)
+def _restore(root: Path, sd: Path, plan: str | None) -> int:  # O(d*(n + spawn) + f)
     rec = _read(sd)  # O(file)
     if rec is None:  # O(1)
         return _fail("no baseline recorded; run sl format_edit start before the format command")  # O(1)
@@ -155,7 +159,7 @@ def _restore(root, sd, plan):  # O(d*(n + spawn) + f)
     return 1 if n["left"] else 0  # O(1)
 
 
-def main(argv=None):  # O(d*(n + spawn))
+def main(argv: Sequence[str] | None = None) -> int:  # O(d*(n + spawn))
     args = list(sys.argv[1:] if argv is None else argv)  # O(k)
     if args and args[0] in ("--help", "-h"):  # O(1)
         print(USAGE)  # O(1)

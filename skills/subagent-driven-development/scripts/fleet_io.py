@@ -48,6 +48,8 @@ A done or idle worker is read from its transcript first, before the screen, when
 """
 # Complexity notation:
 # n = tasks in the plan, k = tasks in a message, w = workers, m = lines of metrics.jsonl, T = transcript lines, s = screen bytes
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import contextlib  # O(1)
 import importlib  # O(1)
@@ -60,6 +62,12 @@ import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Generator, Iterable, Sequence  # O(1)
+    from contextlib import AbstractContextManager  # O(1)
+    from types import ModuleType  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import accounts  # noqa: E402 | O(1)
@@ -103,7 +111,7 @@ TIMEOUT_RE = re.compile(r"^(\d+)(ms|s|m)?$")  # a --timeout value: digits and an
 VANISH_MS = 30000  # O(1) ms a remote worker's name stays missing from its reachable machine before placement skips the machine (#1292)
 
 
-def parse_timeout(v):  # ms of a --timeout value: "540000", "1500ms", "580s", "9m"; a bare 1..999 is seconds; a bare 1000..59999 is refused as ambiguous (#1314); ValueError otherwise | O(len)
+def parse_timeout(v: str | int) -> int:  # ms of a --timeout value: "540000", "1500ms", "580s", "9m"; a bare 1..999 is seconds; a bare 1000..59999 is refused as ambiguous (#1314); ValueError otherwise | O(len)
     m = TIMEOUT_RE.match(str(v).strip())  # O(len)
     if not m:  # O(1)
         raise ValueError(f"--timeout {v} is no time (use ms, or 580s, 9m)")  # O(1)
@@ -117,7 +125,7 @@ def parse_timeout(v):  # ms of a --timeout value: "540000", "1500ms", "580s", "9
     return n  # O(1)
 
 
-def claim(sd, wid, sent):  # True once per send: a busy worker whose SENT matches and is not yet collected is marked collected | O(w)
+def claim(sd: str | Path, wid: str, sent: float | str) -> bool:  # True once per send: a busy worker whose SENT matches and is not yet collected is marked collected | O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         w = data["workers"].get(wid)  # O(1)
@@ -128,11 +136,11 @@ def claim(sd, wid, sent):  # True once per send: a busy worker whose SENT matche
         return True  # O(1)
 
 
-def now_ms():  # O(1)
+def now_ms() -> int:  # O(1)
     return int(time.time() * 1000)  # O(1)
 
 
-def sleep(s):  # O(1)
+def sleep(s: float) -> None:  # O(1)
     time.sleep(s)  # O(s)
 
 
@@ -142,7 +150,7 @@ DOCS = (".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc")  # files that are n
 DEST_RE = re.compile(r"""--?destination[ =]+(?:'([^']*)'|"([^"]*)"|([^\s'"`,;.)]+(?:\.[^\s'"`,;.)]+)*))""")  # a destination flag and its value, quoted or bare | O(1)
 
 
-def named_destinations(text):  # the destinations TEXT names after -destination / --destination, deduped in order | O(len)
+def named_destinations(text: str | None) -> list[str]:  # the destinations TEXT names after -destination / --destination, deduped in order | O(len)
     return list(dict.fromkeys(next(g for g in m.groups() if g is not None) for m in DEST_RE.finditer(text or "")))  # O(len)
 
 
@@ -152,17 +160,17 @@ RUN_ITEM = re.compile(r"^\s*\d+\s+run\b:?\s*(.+)$", re.I)  # a Steps item that r
 PATH_ITEM = re.compile(r"[\w./\\-]+\.\w+")  # a run item that is a file path, not a class or test name | O(1)
 
 
-def steps_runs(steps):  # what a task's Steps line runs beyond its FAIL/PASS runs, deduped in order | O(len)
-    out = []  # O(1)
+def steps_runs(steps: str | None) -> list[str]:  # what a task's Steps line runs beyond its FAIL/PASS runs, deduped in order | O(len)
+    out: list[str] = []  # O(1)
     for item in (steps or "").split(","):  # O(items) iterations
         m = RUN_ITEM.match(item)  # O(len)
-        x = m.group(1).replace("`", "").strip() if m else ""  # O(len)
+        x: str = m.group(1).replace("`", "").strip() if m else ""  # O(len)
         if x and not re.match(r"(?i)(fail|pass)\b", x) and x not in out:  # O(r)
             out.append(x)  # O(1)
     return out  # O(1)
 
 
-def claimed_files(ledger, tasks):  # the files the run's ledger rules to TASKS (`Ruling: Tn also commits F - why`), ledger order | O(c)
+def claimed_files(ledger: str | Path, tasks: Sequence[str]) -> list[str]:  # the files the run's ledger rules to TASKS (`Ruling: Tn also commits F - why`), ledger order | O(c)
     import commit_task as ct  # noqa: E402 | lazy | O(1)
     return [f for f, t in ct.also_owned(ledger).items() if t in tasks]  # O(c)
 
@@ -170,7 +178,7 @@ def claimed_files(ledger, tasks):  # the files the run's ledger rules to TASKS (
 CLAIMED_NOTE = "(ruled to this task in the run's ledger by commit_task --claim or --also; commit_task commits them with this task)"  # O(1)
 
 
-def task_message(plan, tasks, sl_path, superlite_root, tier="sonnet", ledger=None):  # O(n + k*s)
+def task_message(plan: str | Path, tasks: list[str], sl_path: str | Path, superlite_root: str | Path, tier: str = "sonnet", ledger: str | Path | None = None) -> str:  # O(n + k*s)
     plan = Path(plan).resolve()  # O(1)
     pl = pt.Plan.load(str(plan))  # O(L)
     mine = [pl.by_id[t] for t in tasks]  # O(k)
@@ -192,7 +200,7 @@ def task_message(plan, tasks, sl_path, superlite_root, tier="sonnet", ledger=Non
     cmds = {t.id: testcmd.task_command(t.field_text("tests")) for t in mine} if not ext else {}  # O(k*s)
     tail = ", then run the printed `wait:` line in the foreground."  # O(1)
 
-    def line(ts, tid, tests, build, code):  # O(o)
+    def line(ts: object, tid: str, tests: list[str], build: bool, code: bool) -> str | None:  # O(o)
         c = cmds.get(tid)  # O(1)
         t = pl.by_id[tid]  # O(1)
         dest = "".join(f" --destination {shlex.quote(d)}" for d in named_destinations(t.field_text("steps") + " " + t.field_text("notes")))  # O(len)
@@ -225,7 +233,7 @@ RISK = ("deep", "numeric", "state", "protocol")  # the Review Focus categories t
 LEDGER_COMMIT = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # as commit_task.COMMIT_LINE | O(1)
 
 
-def ledger_commits(ledger):  # {task: its `commit Tn <sha> ...` lines, oldest first} | O(lines)
+def ledger_commits(ledger: str | Path) -> dict[str, list[str]]:  # {task: its `commit Tn <sha> ...` lines, oldest first} | O(lines)
     out = {}  # O(1)
     try:  # O(1)
         text = Path(ledger).read_text(encoding="utf-8", errors="replace")  # O(bytes)
@@ -238,7 +246,7 @@ def ledger_commits(ledger):  # {task: its `commit Tn <sha> ...` lines, oldest fi
     return out  # O(1)
 
 
-def review_reasons(plan, tid):  # why TID is worth a package review; KeyError for a task the plan lacks | O(L + e + k*s)
+def review_reasons(plan: str | Path, tid: str) -> list[str]:  # why TID is worth a package review; KeyError for a task the plan lacks | O(L + e + k*s)
     pl = pt.Plan.load(str(plan))  # O(L)
     task = pl.by_id[tid]  # KeyError | O(1)
     why = []  # O(1)
@@ -260,10 +268,10 @@ def review_reasons(plan, tid):  # why TID is worth a package review; KeyError fo
     return why  # O(1)
 
 
-def _sections(pl):  # [(package name, [task ids])] of the plan's unfenced `## ` headings | O(L + n)
+def _sections(pl: pt.Plan) -> list[tuple[str, list[str]]]:  # [(package name, [task ids])] of the plan's unfenced `## ` headings | O(L + n)
     heads = [(i, re.sub(r"\s*\([^()]*\)\s*$", "", re.sub(r"(?i)^package:\s*", "", ln[3:].strip())).strip())  # O(L*s)
              for i, ln in enumerate(pl.lines) if not pl.fenced[i] and re.match(r"^## (?!#)", ln)]  # O(L)
-    out = [(name, []) for _, name in heads]  # O(h)
+    out: list[tuple[str, list[str]]] = [(name, []) for _, name in heads]  # O(h)
     for t in pl.tasks:  # O(n) iterations
         above = [k for k, (i, _) in enumerate(heads) if i <= t.line]  # O(h)
         if above:  # O(1)
@@ -271,20 +279,20 @@ def _sections(pl):  # [(package name, [task ids])] of the plan's unfenced `## ` 
     return out  # O(1)
 
 
-def _pkg_key(name):  # O(s)
+def _pkg_key(name: object) -> str:  # O(s)
     return re.sub(r"\s*\([^()]*\)\s*$", "", str(name).strip()).strip().lower()  # O(s)
 
 
-def package_tasks(plan, name):  # the task ids of the plan section NAME, in plan order | O(L + n*h)
+def package_tasks(plan: str | Path, name: str) -> list[str]:  # the task ids of the plan section NAME, in plan order | O(L + n*h)
     want = _pkg_key(name)  # O(s)
     return [t for sec, ids in _sections(pt.Plan.load(str(plan))) if _pkg_key(sec) == want for t in ids]  # O(h + n)
 
 
-def package_names(plan):  # the section names of the plan that hold tasks, heading case kept | O(L + n*h)
+def package_names(plan: str | Path) -> list[str]:  # the section names of the plan that hold tasks, heading case kept | O(L + n*h)
     return [sec for sec, ids in _sections(pt.Plan.load(str(plan))) if ids]  # O(h)
 
 
-def _hotspots(sd, files):  # the stdout of `incident hotspots` for FILES, or why it failed | O(B + i log i)
+def _hotspots(sd: str | Path, files: list[str]) -> str:  # the stdout of `incident hotspots` for FILES, or why it failed | O(B + i log i)
     import incident  # lazy: only a review brief needs it | O(module)
     buf = _io.StringIO()  # O(1)
     try:  # O(1)
@@ -295,7 +303,7 @@ def _hotspots(sd, files):  # the stdout of `incident hotspots` for FILES, or why
     return buf.getvalue().strip() or "(none)"  # O(out)
 
 
-def worktree_sl(root, superlite_root, files):  # (Root's sl, [tool names]) when Root is another superlite checkout and FILES change its tools, else None (#513) | O(f)
+def worktree_sl(root: str | Path, superlite_root: str | Path, files: Iterable[object]) -> tuple[str, list[str]] | None:  # (Root's sl, [tool names]) when Root is another superlite checkout and FILES change its tools, else None (#513) | O(f)
     root = Path(root).resolve()  # O(d)
     sl = root / "skills" / "subagent-driven-development" / "scripts" / "sl"  # O(1)
     if root == Path(superlite_root).resolve() or not sl.is_file():  # O(d)
@@ -318,27 +326,27 @@ FAIL_WORD = re.compile(r"fail", re.I)  # O(1)
 NAME_SKIP = frozenset({"None", "True", "False", "Self", "Any"})  # O(1)
 
 
-def _red_names_failure(red):  # a red-run line counts a failure (N failed with some N >= 1), else holds a fail word; errors alone are not red | O(len)
+def _red_names_failure(red: str) -> bool:  # a red-run line counts a failure (N failed with some N >= 1), else holds a fail word; errors alone are not red | O(len)
     counts = FAIL_COUNT.findall(red)  # O(len)
     if counts:  # O(1)
         return any(int(n) >= 1 for n in counts)  # O(len)
     return bool(FAIL_WORD.search(red))  # O(len)
 
 
-def _test_file(o):  # a file a test runner runs: prose and fixture data under Tests/ need no red run (#1296) | O(len)
+def _test_file(o: str) -> bool:  # a file a test runner runs: prose and fixture data under Tests/ need no red run (#1296) | O(len)
     return testcmd.is_test_path(o) and not testcmd.is_non_test(o) and not any(d in testcmd.DATA_DIRS for d in o.replace("\\", "/").lower().split("/")[:-1])  # O(len)
 
 
-def _own_red(rep, tid):  # TID's red run line of one report: its reds[tid], else red | O(len)
+def _own_red(rep: dict[str, Any], tid: str) -> str:  # TID's red run line of one report: its reds[tid], else red | O(len)
     reds = rep.get("reds")  # a batch report's red run per task id; older reports have none | O(1)
     return str(reds[tid] if isinstance(reds, dict) and isinstance(reds.get(tid), str) else rep.get("red") or "").strip()  # O(len)
 
 
-def _proven(red):  # a red-run line that names a failure and is no `none ...` | O(len)
+def _proven(red: str) -> bool:  # a red-run line that names a failure and is no `none ...` | O(len)
     return bool(red) and not red.lower().startswith("none") and _red_names_failure(red)  # O(len)
 
 
-def red_gap(sd, tid, owns):  # why TID's implementer reports prove no red run (any report with a proven red, or a reds_before one, counts), else None; the newest's gap (no report: None) | O(r*B + o)
+def red_gap(sd: str | Path, tid: str, owns: Iterable[str]) -> str | None:  # why TID's implementer reports prove no red run (any report with a proven red, or a reds_before one, counts), else None; the newest's gap (no report: None) | O(r*B + o)
     best = None  # (mtime, file name, report) | O(1)
     for p in (Path(sd) / "fleet" / "reports").glob("*.json"):  # O(r) iterations
         try:  # O(1)
@@ -368,7 +376,7 @@ def red_gap(sd, tid, owns):  # why TID's implementer reports prove no red run (a
     return f"its red run `{red[:120]}` names no failing test"  # O(len)
 
 
-def _type_names(task):  # the type names TASK defines: the classes of its Produces and the stems of its non-test owned files | O(k*s)
+def _type_names(task: pt.Task) -> list[str]:  # the type names TASK defines: the classes of its Produces and the stems of its non-test owned files | O(k*s)
     names = []  # O(1)
     for item in task.produces:  # O(k) iterations
         sig = pt.parse_signature(item)  # O(s)
@@ -384,7 +392,7 @@ def _type_names(task):  # the type names TASK defines: the classes of its Produc
     return [n for n in dict.fromkeys(names) if len(n) >= 3 and n not in NAME_SKIP]  # O(k)
 
 
-def contract_mentions(pl, tid, limit=12):  # (type names of TID, [(plan line, "table" | task id, text)] up to LIMIT, all mentions) outside TID's own block | O(L*k)
+def contract_mentions(pl: pt.Plan, tid: str, limit: int = 12) -> tuple[list[str], list[tuple[int, str, str]], int]:  # (type names of TID, [(plan line, "table" | task id, text)] up to LIMIT, all mentions) outside TID's own block | O(L*k)
     task = pl.by_id[tid]  # O(1)
     names = _type_names(task)  # O(k*s)
     if not names:  # O(1)
@@ -409,7 +417,7 @@ def contract_mentions(pl, tid, limit=12):  # (type names of TID, [(plan line, "t
     return names, found[:limit], len(found)  # O(limit)
 
 
-def review_brief(sd, plan, tasks, sl_path, superlite_root, package=None):  # the package-reviewer's brief | O(L + e + k*s + B)
+def review_brief(sd: str | Path, plan: str | Path, tasks: list[str], sl_path: str | Path, superlite_root: str | Path, package: str | None = None) -> str:  # the package-reviewer's brief | O(L + e + k*s + B)
     sd = Path(sd)  # O(1)
     plan_p = Path(plan).resolve()  # O(1)
     pl = pt.Plan.load(str(plan_p))  # O(L)
@@ -461,11 +469,11 @@ def review_brief(sd, plan, tasks, sl_path, superlite_root, package=None):  # the
     return "\n".join(lines) + "\n"  # O(out)
 
 
-def _paths(task):  # the files a task edits, Owns and Also-touches | O(block)
+def _paths(task: pt.Task) -> list[str]:  # the files a task edits, Owns and Also-touches | O(block)
     return list(dict.fromkeys([*task.owns, *taskmod.also_touches(task)]))  # O(block)
 
 
-def share_group(pl, tid):  # task ids sharing a file with TID, transitively, in plan order, TID included | O(n^2*o)
+def share_group(pl: pt.Plan, tid: str) -> list[str]:  # task ids sharing a file with TID, transitively, in plan order, TID included | O(n^2*o)
     paths = {t.id: set(_paths(t)) for t in pl.tasks}  # O(n*block)
     group = {tid}  # O(1)
     grew = True  # O(1)
@@ -479,7 +487,7 @@ def share_group(pl, tid):  # task ids sharing a file with TID, transitively, in 
     return [t.id for t in pl.tasks if t.id in group] if tid in paths else [tid]  # O(n)
 
 
-def _shared_files(pl, group):  # files two or more members of GROUP edit, first seen first | O(n*o)
+def _shared_files(pl: pt.Plan, group: Iterable[str]) -> list[str]:  # files two or more members of GROUP edit, first seen first | O(n*o)
     seen = {}  # O(1)
     for t in pl.tasks:  # O(n) iterations
         if t.id in group:  # O(1)
@@ -488,7 +496,7 @@ def _shared_files(pl, group):  # files two or more members of GROUP edit, first 
     return [f for f, c in seen.items() if c > 1]  # O(o)
 
 
-def _hint_state(sd, plan):  # (hints, held) as review_hints and held_hints return them | O(n*(L + e) + w + n^2*o)
+def _hint_state(sd: str | Path, plan: str | Path) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str], list[str]]]]:  # (hints, held) as review_hints and held_hints return them | O(n*(L + e) + w + n^2*o)
     sd = Path(sd)  # O(1)
     pl = pt.Plan.load(str(plan))  # O(L)
     covered = {t for w in (fs.load(sd).get("workers") or {}).values() for t in (w.get("review") or [])}  # O(w*k)
@@ -524,15 +532,15 @@ def _hint_state(sd, plan):  # (hints, held) as review_hints and held_hints retur
     return sorted(hints, key=lambda x: pt.nkey(x[0].split()[0])), sorted(held, key=lambda x: pt.nkey(x[0]))  # O(n log n)
 
 
-def review_hints(sd, plan):  # [(label, reasons)] for committed tasks that match a review reason, no worker has reviewed and no sharer waits; a share group gives one hint | O(n*(L + e) + w + n^2*o)
+def review_hints(sd: str | Path, plan: str | Path) -> list[tuple[str, list[str]]]:  # [(label, reasons)] for committed tasks that match a review reason, no worker has reviewed and no sharer waits; a share group gives one hint | O(n*(L + e) + w + n^2*o)
     return _hint_state(sd, plan)[0]  # O(n*(L + e) + w + n^2*o)
 
 
-def held_hints(sd, plan):  # [(task, waiting ids, shared files)] for hint-worthy committed tasks held back by an uncommitted sharer | O(n*(L + e) + w + n^2*o)
+def held_hints(sd: str | Path, plan: str | Path) -> list[tuple[str, list[str], list[str]]]:  # [(task, waiting ids, shared files)] for hint-worthy committed tasks held back by an uncommitted sharer | O(n*(L + e) + w + n^2*o)
     return _hint_state(sd, plan)[1]  # O(n*(L + e) + w + n^2*o)
 
 
-def hint_lines(sd, plan, sl_path, only=None):  # the `review:` lines for review_hints and held_hints; ONLY keeps those naming one of its tasks | O(n*(L + e) + w + n^2*o)
+def hint_lines(sd: str | Path, plan: str | Path, sl_path: str | Path, only: set[str] | None = None) -> list[str]:  # the `review:` lines for review_hints and held_hints; ONLY keeps those naming one of its tasks | O(n*(L + e) + w + n^2*o)
     hints, held = review_hints(sd, plan), held_hints(sd, plan)  # O(n*(L + e) + w + n^2*o)
     out = [f"review: {label} ({'; '.join(reasons)}); run {sl_path} fleet spawn --for-review {label} --plan {plan}" for label, reasons in hints if only is None or only & set(label.split())]  # O(n)
     for tid, waiting, files in held:  # O(n) iterations
@@ -541,7 +549,7 @@ def hint_lines(sd, plan, sl_path, only=None):  # the `review:` lines for review_
     return out  # O(1)
 
 
-def last_assistant_text(transcript):  # O(T)
+def last_assistant_text(transcript: str | Path) -> str:  # O(T)
     try:  # O(1)
         lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
     except OSError:  # O(1)
@@ -559,11 +567,11 @@ def last_assistant_text(transcript):  # O(T)
         else:  # O(1)
             text = "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")  # O(len)
         if text.strip():  # O(len)
-            return text  # O(1)
+            return str(text)  # O(1)
     return ""  # O(1)
 
 
-def _records(transcript):  # O(T)
+def _records(transcript: str | Path) -> list[dict[str, Any]]:  # O(T)
     try:  # O(1)
         lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
     except OSError:  # O(1)
@@ -579,17 +587,18 @@ def _records(transcript):  # O(T)
     return out  # O(1)
 
 
-def _blocks_text(e):  # the text blocks of a message joined; None for a message with a tool_result | O(len)
+def _blocks_text(e: dict[str, Any]) -> str | None:  # the text blocks of a message joined; None for a message with a tool_result | O(len)
     content = (e.get("message") or {}).get("content")  # O(1)
     if isinstance(content, str):  # O(1)
         return content  # O(1)
     blocks = [b for b in content or [] if isinstance(b, dict)]  # O(len)
     if any(b.get("type") == "tool_result" for b in blocks):  # O(len)
         return None  # O(1)
-    return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")  # O(len)
+    joined: str = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")  # O(len)
+    return joined  # O(1)
 
 
-def _starts_turn(e):  # a message from the task sender: not a tool result, hook feedback, meta or task-notification message | O(len)
+def _starts_turn(e: dict[str, Any]) -> bool:  # a message from the task sender: not a tool result, hook feedback, meta or task-notification message | O(len)
     if e.get("type") != "user" or e.get("isMeta") or e.get("isCompactSummary"):  # a compaction summary is no sender turn | O(1)
         return False  # O(1)
     origin = e.get("origin")  # O(1)
@@ -602,17 +611,18 @@ def _starts_turn(e):  # a message from the task sender: not a tool result, hook 
     return not head.startswith(("Stop hook feedback", "<task-notification>"))  # O(1)
 
 
-def _is_note(e):  # a task-notification message: a user record, not meta, no tool_result | O(len)
+def _is_note(e: dict[str, Any]) -> bool:  # a task-notification message: a user record, not meta, no tool_result | O(len)
     if e.get("type") != "user" or e.get("isMeta"):  # O(1)
         return False  # O(1)
     text = _blocks_text(e)  # O(len)
     if text is None:  # O(1)
         return False  # O(1)
     origin = e.get("origin")  # O(1)
-    return (isinstance(origin, dict) and origin.get("kind") == "task-notification") or text.lstrip().startswith("<task-notification>")  # O(len)
+    note: bool = (isinstance(origin, dict) and origin.get("kind") == "task-notification") or text.lstrip().startswith("<task-notification>")  # O(len)
+    return note  # O(1)
 
 
-def stop_turn(transcript, t_ms):  # "after": a sender turn began after the stop; "note": it ended a task-notification turn; else "answer" (#1165) | O(T)
+def stop_turn(transcript: str | Path, t_ms: int) -> str:  # "after": a sender turn began after the stop; "note": it ended a task-notification turn; else "answer" (#1165) | O(T)
     recs = _records(transcript)  # O(T)
     t = (t_ms + 999 if t_ms % 1000 == 0 else t_ms) / 1000  # a whole-second t is the date +%s000 fallback: it may lie 999 ms early | O(1)
     stamped = [(e, mx._ts(e)) for e in recs]  # O(T)
@@ -625,11 +635,11 @@ def stop_turn(transcript, t_ms):  # "after": a sender turn began after the stop;
     return "answer"  # O(1)
 
 
-def _has_status(text):  # O(len)
+def _has_status(text: str) -> bool:  # O(len)
     return bool(mx.STATUS.search(text) or mx.LEAD.search(text.lstrip().split("\n", 1)[0]))  # O(len)
 
 
-def _rank(text):  # json-valid report 3, a status with a parsed field 2, a status 1, else 0 | O(len)
+def _rank(text: str) -> int:  # json-valid report 3, a status with a parsed field 2, a status 1, else 0 | O(len)
     rep = fleet_report.parse(text)  # O(len)
     if rep.get("valid"):  # O(1)
         return 3  # O(1)
@@ -638,14 +648,14 @@ def _rank(text):  # json-valid report 3, a status with a parsed field 2, a statu
     return 2 if any(rep.get(k) for k in ("files", "tests", "summary", "findings", "concerns")) else 1  # O(1)
 
 
-def report_text(transcript):  # the best text of the latest sender turn (newest of the best rank), else its last text | O(T)
+def report_text(transcript: str | Path) -> str:  # the best text of the latest sender turn (newest of the best rank), else its last text | O(T)
     recs = _records(transcript)  # O(T)
     start = max((i for i, e in enumerate(recs) if _starts_turn(e)), default=0)  # O(T)
     texts = [t for e in recs[start:] if e.get("type") == "assistant" for t in [_blocks_text(e)] if t and t.strip()]  # O(T)
     return max(reversed(texts), key=_rank) if texts else ""  # first maximum = the newest | O(T)
 
 
-def _stops(sd):  # the stop records of metrics.jsonl in file order | O(m)
+def _stops(sd: str | Path) -> list[dict[str, Any]]:  # the stop records of metrics.jsonl in file order | O(m)
     try:  # O(1)
         lines = (Path(sd) / "metrics.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(m)
     except OSError:  # O(1)
@@ -661,11 +671,11 @@ def _stops(sd):  # the stop records of metrics.jsonl in file order | O(m)
     return out  # O(1)
 
 
-def project_dir(path):  # the folder name Claude Code gives a project path | O(len)
+def project_dir(path: object) -> str:  # the folder name Claude Code gives a project path | O(len)
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))  # O(len)
 
 
-def own_stop(rec, worker):  # False for a stop record a child session of the worker's worktree wrote | O(len)
+def own_stop(rec: dict[str, Any], worker: dict[str, Any] | None) -> bool:  # False for a stop record a child session of the worker's worktree wrote | O(len)
     wt = (worker or {}).get("worktree")  # O(1)
     tr = rec.get("transcript")  # O(1)
     if not wt or not tr:  # O(1)
@@ -678,12 +688,12 @@ def own_stop(rec, worker):  # False for a stop record a child session of the wor
     return False  # O(1)
 
 
-def stop_dir(w):  # the folder worker record W's stop hook writes to: its state_dir, else the run its launch env names (#1444) | O(1)
+def stop_dir(w: dict[str, Any]) -> Path | None:  # the folder worker record W's stop hook writes to: its state_dir, else the run its launch env names (#1444) | O(1)
     own = w.get("state_dir")  # O(1)
     return Path(own) if own else run_of(w)  # O(1)
 
 
-def session_transcript(w):  # the transcript of a local worker's recorded Claude session, None when it is not on this machine (#1444) | O(p)
+def session_transcript(w: dict[str, Any]) -> Path | None:  # the transcript of a local worker's recorded Claude session, None when it is not on this machine (#1444) | O(p)
     launch = w.get("launch") or {}  # O(1)
     sid, cwd = w.get("session"), launch.get("cwd") or w.get("worktree")  # O(1)
     if w.get("machine") or not sid or not cwd:  # O(1)
@@ -702,14 +712,14 @@ def session_transcript(w):  # the transcript of a local worker's recorded Claude
     return None  # O(1)
 
 
-def latest_stop(sd, wid, after_ms, stops=None):  # the newest own stop record of WID at or after AFTER_MS; STOPS is a pre-read _stops list | O(m + w)
+def latest_stop(sd: str | Path, wid: str, after_ms: float, stops: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:  # the newest own stop record of WID at or after AFTER_MS; STOPS is a pre-read _stops list | O(m + w)
     try:  # O(1)
         worker = fs.load(Path(sd))["workers"].get(wid)  # read once | O(w)
     except (OSError, ValueError, KeyError):  # O(1)
         worker = None  # O(1)
     own = stop_dir(worker or {})  # the folder its stop hook writes to (#580, #1444) | O(1)
     other = own is not None and own.resolve() != Path(sd).resolve()  # O(1)
-    sources = [_stops(own)] if other else []  # O(m)
+    sources: list[list[dict[str, Any]] | None] = [_stops(own)] if other else []  # O(m)
     if not other or not (worker or {}).get("state_dir"):  # a folder only the launch env names falls back to SD (#1444) | O(1)
         sources.append(None)  # None: SD's own records, read only when needed | O(1)
     for records in sources:  # O(1) iterations (2)
@@ -724,7 +734,7 @@ def latest_stop(sd, wid, after_ms, stops=None):  # the newest own stop record of
     return None  # O(1)
 
 
-def ready_k(transcript):  # context in thousands after the first turn (READY), from the records before the second turn | O(T)
+def ready_k(transcript: str | Path) -> float | None:  # context in thousands after the first turn (READY), from the records before the second turn | O(T)
     recs = _records(transcript)  # O(T)
     if not recs:  # O(1)
         return None  # O(1)
@@ -733,10 +743,11 @@ def ready_k(transcript):  # context in thousands after the first turn (READY), f
     with tempfile.TemporaryDirectory() as td:  # O(1)
         tp = Path(td) / "ready.jsonl"  # O(1)
         tp.write_text("".join(json.dumps(e) + "\n" for e in cut), encoding="utf-8")  # O(T)
-        return pool.context_k(tp)  # the token formula stays in pool.py | O(T)
+        k: float | None = pool.context_k(tp)  # the token formula stays in pool.py | O(T)
+        return k  # O(1)
 
 
-def baseline_k(sd, wid):  # context after READY, cached in fleet.json; None is never cached | O(m + T + w)
+def baseline_k(sd: str | Path, wid: str) -> float | None:  # context after READY, cached in fleet.json; None is never cached | O(m + T + w)
     sd = Path(sd)  # O(1)
     cached = fs.load(sd)["workers"].get(wid, {}).get("baseline_k")  # O(w)
     if isinstance(cached, (int, float)):  # O(1)
@@ -753,28 +764,29 @@ def baseline_k(sd, wid):  # context after READY, cached in fleet.json; None is n
     return k  # O(1)
 
 
-def machine_of(sd, wid):  # the saved Herdr machine WID runs on; None for a local or unknown worker | O(w)
+def machine_of(sd: str | Path, wid: str) -> str | None:  # the saved Herdr machine WID runs on; None for a local or unknown worker | O(w)
     try:  # O(1)
-        return fs.load(Path(sd))["workers"].get(wid, {}).get("machine") or None  # O(w)
+        machine = fs.load(Path(sd))["workers"].get(wid, {}).get("machine")  # O(w)
+        return str(machine) if machine else None  # O(1)
     except (OSError, ValueError, KeyError):  # O(1)
         return None  # O(1)
 
 
-def _on(machine):  # Herdr calls inside route to MACHINE; a local worker needs no routing | O(1)
+def _on(machine: str | None) -> AbstractContextManager[object]:  # Herdr calls inside route to MACHINE; a local worker needs no routing | O(1)
     return hc.on(machine) if machine else contextlib.nullcontext()  # O(1)
 
 
-def _remote():  # the remote worker module, loaded on demand (it imports this one) | O(1)
+def _remote() -> ModuleType:  # the remote worker module, loaded on demand (it imports this one) | O(1)
     return importlib.import_module("fleet_remote_worker")  # O(1)
 
 
-def pane_title(sd, wid, label, status=""):  # `<full name of label> <worker> [status]`; a lead is named by its worktree, an unknown worker by the run | O(w)
+def pane_title(sd: str | Path, wid: str, label: str, status: str = "") -> str:  # `<full name of label> <worker> [status]`; a lead is named by its worktree, an unknown worker by the run | O(w)
     w = fs.load(Path(sd))["workers"].get(wid) or {}  # O(w)
     root = Path(w["worktree"]) if w.get("worktree") else None  # O(1)
     return " ".join(x for x in (fs.full_name(sd, label, root), wid, status) if x)  # O(depth)
 
 
-def pane_label(sd, wid, text, timeout_ms=None):  # rename the worker's Herdr pane; a Herdr failure or an unknown worker never matters, a wrong verb or a missing hc.call does | O(w)
+def pane_label(sd: str | Path, wid: str, text: str, timeout_ms: int | None = None) -> bool:  # rename the worker's Herdr pane; a Herdr failure or an unknown worker never matters, a wrong verb or a missing hc.call does | O(w)
     try:  # O(1)
         pane = fs.load(Path(sd))["workers"][wid]["pane_id"]  # O(w)
         args = ["pane", "rename", pane, text]  # O(len text)
@@ -785,16 +797,16 @@ def pane_label(sd, wid, text, timeout_ms=None):  # rename the worker's Herdr pan
         return False  # O(1)
 
 
-def waiting_bg(rec):  # True for a stop record of a turn that ended while the worker's own background work runs (#1180) | O(1)
+def waiting_bg(rec: dict[str, Any] | None) -> bool:  # True for a stop record of a turn that ended while the worker's own background work runs (#1180) | O(1)
     return bool(rec) and rec.get("bg") is True  # O(1)
 
 
-def bg_released(rec, st, now):  # True when a held bg stop is the answer: BG_MS old, a json-valid report, pane not working; fleet wait and backlog wait (#1366, #1409) | O(T)
+def bg_released(rec: dict[str, Any], st: str | None, now: float) -> bool:  # True when a held bg stop is the answer: BG_MS old, a json-valid report, pane not working; fleet wait and backlog wait (#1366, #1409) | O(T)
     tr = rec.get("transcript") if waiting_bg(rec) else None  # O(1)
     return bool(tr) and st != "working" and now - int(rec["t"]) >= BG_MS and _rank(report_text(tr)) == 3  # O(T)
 
 
-def stopped(sd, wid, t_ms, bg=False):  # the stop hook: label the pane reported (BG: idle with background work) unless the worker was sent new work after the stop | O(w)
+def stopped(sd: str | Path, wid: str, t_ms: int, bg: bool = False) -> bool:  # the stop hook: label the pane reported (BG: idle with background work) unless the worker was sent new work after the stop | O(w)
     sd = fs.home(sd)  # a worker started before a move labels its pane in the fleet's new folder | O(w)
     w = fs.load(Path(sd))["workers"].get(wid)  # O(w)
     if w is None or int(w.get("sent") or 0) > t_ms:  # O(1)
@@ -804,7 +816,7 @@ def stopped(sd, wid, t_ms, bg=False):  # the stop hook: label the pane reported 
     return pane_label(sd, wid, pane_title(sd, wid, label, status), 3000)  # O(w)
 
 
-def _prompt(name, msg, judge=None):  # prompt NAME; one resend after a stall or a slow reply that did not land; JUDGE() names a slow send's delivery, else a working agent counts as landed | O(len msg)
+def _prompt(name: str, msg: str, judge: Callable[[], str] | None = None) -> None:  # prompt NAME; one resend after a stall or a slow reply that did not land; JUDGE() names a slow send's delivery, else a working agent counts as landed | O(len msg)
     try:  # O(1)
         hc.prompt(name, msg, ["working"], 15000)  # O(len msg)
         return  # O(1)
@@ -831,11 +843,12 @@ def _prompt(name, msg, judge=None):  # prompt NAME; one resend after a stall or 
     hc.prompt(name, msg, ["working"], 15000)  # resent once; a second failure propagates | O(len msg)
 
 
-def _timed_out(e):  # a Herdr error after which the prompt may still have landed | O(len)
-    return getattr(e, "code", "") == "timeout" or "timed out" in str(getattr(e, "message", "") or e)  # O(len)
+def _timed_out(e: hc.HerdrError) -> bool:  # a Herdr error after which the prompt may still have landed | O(len)
+    late: bool = getattr(e, "code", "") == "timeout" or "timed out" in str(getattr(e, "message", "") or e)  # O(len)
+    return late  # O(1)
 
 
-def delivery(sd, wid, name, msg, sent, was_busy=False):  # whether a timed-out send of MSG at SENT landed: "queued", "not delivered" or "unknown"; WAS_BUSY: a working agent proves nothing (#1293) | O(m + w + s + len msg)
+def delivery(sd: str | Path, wid: str, name: str, msg: str, sent: int, was_busy: bool = False) -> str:  # whether a timed-out send of MSG at SENT landed: "queued", "not delivered" or "unknown"; WAS_BUSY: a working agent proves nothing (#1293) | O(m + w + s + len msg)
     states = []  # O(1)
     for again in (False, True):  # O(1) iterations (2)
         if again:  # O(1)
@@ -858,13 +871,13 @@ def delivery(sd, wid, name, msg, sent, was_busy=False):  # whether a timed-out s
     return "unknown" if " ".join(msg.split())[:40] in " ".join(screen.split()) else "not delivered"  # O(s + len msg)
 
 
-def _say_delivery(wid, label, word, why, claimed=True):  # the one stderr line of a judged send; CLAIMED: a repeat of LABEL is refused | O(len)
+def _say_delivery(wid: str, label: str, word: str, why: str, claimed: bool = True) -> None:  # the one stderr line of a judged send; CLAIMED: a repeat of LABEL is refused | O(len)
     tail = "; not resent" if word == "queued" else f"; a resend of {label} is refused until {wid} reports or sl fleet stop {wid}" if word == "unknown" and claimed else ""  # O(len)
     print(f"{wid} {label} {'delivery unknown' if word == 'unknown' else word} (Herdr: {why}){tail}", file=sys.stderr)  # O(len)
 
 
-def _deliver(sd, wid, label, name, msg, sent, was_busy=False, claimed=True):  # prompt NAME, judging a timed-out send once: returns when it counts as sent, else raises with `.delivery` set | O(len msg + m + w + s)
-    def judge(why=SLOW_MSG):  # O(m + w + s)
+def _deliver(sd: str | Path, wid: str, label: str, name: str, msg: str, sent: int, was_busy: bool = False, claimed: bool = True) -> None:  # prompt NAME, judging a timed-out send once: returns when it counts as sent, else raises with `.delivery` set | O(len msg + m + w + s)
+    def judge(why: str = SLOW_MSG) -> str:  # O(m + w + s)
         word = delivery(sd, wid, name, msg, sent, was_busy)  # O(m + w + s)
         _say_delivery(wid, label, word, why, claimed)  # O(len)
         return word  # O(1)
@@ -879,7 +892,7 @@ def _deliver(sd, wid, label, name, msg, sent, was_busy=False, claimed=True):  # 
             raise  # O(1)
 
 
-def claim_send(sd, wid, label, t):  # record LABEL as being sent to WID at T, or the refusal text while an earlier send of it has no report; KeyError for an unknown worker (#1293) | O(m + w)
+def claim_send(sd: str | Path, wid: str, label: str, t: int) -> str | None:  # record LABEL as being sent to WID at T, or the refusal text while an earlier send of it has no report; KeyError for an unknown worker (#1293) | O(m + w)
     with fs.locked(sd):  # the check and the write are one step | O(1) plus wait
         data = fs.load(sd)  # O(w)
         w = data["workers"][wid]  # O(1)
@@ -898,7 +911,7 @@ def claim_send(sd, wid, label, t):  # record LABEL as being sent to WID at T, or
     return None  # O(1)
 
 
-def _unclaim(sd, wid, label):  # drop WID's pending send of LABEL | O(w)
+def _unclaim(sd: str | Path, wid: str, label: str) -> None:  # drop WID's pending send of LABEL | O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         w = data["workers"].get(wid) or {}  # O(1)
@@ -908,7 +921,7 @@ def _unclaim(sd, wid, label):  # drop WID's pending send of LABEL | O(w)
 
 
 @contextlib.contextmanager  # O(1)
-def _claimed(sd, wid, label):  # one guarded send of LABEL: refused as a `send_pending` HerdrError; a failure drops the claim unless the delivery is unknown | O(m + w)
+def _claimed(sd: str | Path, wid: str, label: str) -> Generator[None]:  # one guarded send of LABEL: refused as a `send_pending` HerdrError; a failure drops the claim unless the delivery is unknown | O(m + w)
     why = claim_send(sd, wid, label, now_ms())  # O(m + w)
     if why:  # O(1)
         raise hc.HerdrError("send_pending", why)  # O(1)
@@ -920,7 +933,7 @@ def _claimed(sd, wid, label):  # one guarded send of LABEL: refused as a `send_p
         raise  # O(1)
 
 
-def _remote_send(sd, wid, label, call):  # CALL the remote module's send; its timeout is unknown unjudged (it already resent to an idle agent) | O(CALL)
+def _remote_send(sd: str | Path, wid: str, label: str, call: Callable[[], object]) -> object:  # CALL the remote module's send; its timeout is unknown unjudged (it already resent to an idle agent) | O(CALL)
     try:  # O(1)
         out = call()  # O(CALL)
     except hc.HerdrError as e:  # O(1)
@@ -932,15 +945,15 @@ def _remote_send(sd, wid, label, call):  # CALL the remote module's send; its ti
     return out  # O(1)
 
 
-def _tel(kind, sd, **fields):  # one telemetry line; a failure, SystemExit too, never reaches the caller | O(s)
+def _tel(kind: str, sd: str | Path, **fields: object) -> None:  # one telemetry line; a failure, SystemExit too, never reaches the caller | O(s)
     try:  # O(1)
         import telemetry  # noqa: E402 | O(1) lazy
-        telemetry.emit(kind, sd=sd, **fields)  # O(s)
+        telemetry.emit(kind, sd=sd, **fields)  # O(s)  # ty: ignore[invalid-argument-type]  # no caller passes cwd or session in fields
     except BaseException:  # O(1)
         pass  # O(1)
 
 
-def _tel_dispatch(sd, wid, label, tasks=None):  # a `dispatch` line per task of a send (one for a brief) | O(k + w)
+def _tel_dispatch(sd: str | Path, wid: str, label: str, tasks: list[str] | None = None) -> None:  # a `dispatch` line per task of a send (one for a brief) | O(k + w)
     try:  # O(1)
         w = fs.load(Path(sd))["workers"].get(wid) or {}  # O(w)
         tids = tasks if tasks else [(re.match(r"T\d+", label or "") or [None])[0]]  # O(k)
@@ -951,7 +964,7 @@ def _tel_dispatch(sd, wid, label, tasks=None):  # a `dispatch` line per task of 
         pass  # O(1)
 
 
-def send(sd, plan, wid, tasks, sl_path, superlite_root):  # O(w + n + k*s)
+def send(sd: str | Path, plan: str | Path, wid: str, tasks: list[str], sl_path: str | Path, superlite_root: str | Path) -> str:  # O(w + n + k*s)
     sd = Path(sd)  # O(1)
     data = fs.load(sd)  # O(w)
     if wid not in data["workers"]:  # O(1)
@@ -974,11 +987,11 @@ def send(sd, plan, wid, tasks, sl_path, superlite_root):  # O(w + n + k*s)
     return label  # O(1)
 
 
-def _write_remote(w):  # a worker on a saved machine that writes (implementer, fixer, package-reviewer) | O(1)
+def _write_remote(w: dict[str, Any]) -> bool:  # a worker on a saved machine that writes (implementer, fixer, package-reviewer) | O(1)
     return bool(w.get("machine") and (w.get("remote") or {}).get("write"))  # O(1)
 
 
-def _busy(sd, wid, label, sent, brief=None):  # worker busy on LABEL since SENT, in the pool too (a worker the pool lacks is fine); BRIEF is remembered for a respawn | O(w + pool bytes)
+def _busy(sd: str | Path, wid: str, label: str, sent: int, brief: str | None = None) -> None:  # worker busy on LABEL since SENT, in the pool too (a worker the pool lacks is fine); BRIEF is remembered for a respawn | O(w + pool bytes)
     pp = Path(sd) / "pool.json"  # O(1)
     with fs.locked(sd):  # serialise the fleet.json and pool.json read-change-save | O(1) plus wait
         data = fs.load(sd)  # O(w)
@@ -996,7 +1009,7 @@ def _busy(sd, wid, label, sent, brief=None):  # worker busy on LABEL since SENT,
                 pass  # O(1)
 
 
-def took_brief(sd, wid, name, sent_ms):  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken | O(m + w)
+def took_brief(sd: str | Path, wid: str, name: str, sent_ms: int) -> bool:  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken | O(m + w)
     try:  # O(1)
         hc.wait_state(name, ["idle", "done"], TOOK_MS)  # O(1)
     except hc.HerdrError:  # a timeout means it is still working | O(1)
@@ -1010,7 +1023,7 @@ def took_brief(sd, wid, name, sent_ms):  # False when the pane went idle after t
         sleep(0.5)  # O(1)
 
 
-def send_brief(sd, wid, brief, label="", full=False, preface=""):  # O(w + m + len brief path + pool bytes)
+def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", full: bool = False, preface: str = "") -> object:  # O(w + m + len brief path + pool bytes)
     """Tell worker WID to read the brief file and answer as its role's report contract says; returns the label
     (LABEL, else the brief's stem). FileNotFoundError for a missing brief, KeyError for an unknown worker,
     HerdrError `send_pending` while an earlier send of the label has no report."""
@@ -1048,7 +1061,7 @@ def send_brief(sd, wid, brief, label="", full=False, preface=""):  # O(w + m + l
         return label  # O(1)
 
 
-def _record_review(sd, wid, label):  # O(w) + spawn
+def _record_review(sd: Path, wid: str, label: str) -> None:  # O(w) + spawn
     """Remember the commit a final reviewer was sent to (#1384); an error never fails the send."""
     try:  # O(1)
         w = fs.load(sd)["workers"].get(wid, {})  # O(w)
@@ -1058,7 +1071,7 @@ def _record_review(sd, wid, label):  # O(w) + spawn
         print(f"{wid}: reviewed commit not recorded: {e}", file=sys.stderr)  # O(1)
 
 
-def lead_brief(wrec):  # the brief file a lead was sent (record's brief, else <lead_sd>/briefs/lead.md), or None | O(1)
+def lead_brief(wrec: dict[str, Any]) -> Path | None:  # the brief file a lead was sent (record's brief, else <lead_sd>/briefs/lead.md), or None | O(1)
     b = str(wrec.get("brief") or "")  # O(1)
     if b and Path(b).is_file():  # O(1)
         return Path(b)  # O(1)
@@ -1067,7 +1080,7 @@ def lead_brief(wrec):  # the brief file a lead was sent (record's brief, else <l
     return p if p is not None and p.is_file() else None  # O(1)
 
 
-def report_contract(wrec):  # the contract a worker's texts end with | O(size of the brief)
+def report_contract(wrec: dict[str, Any]) -> str:  # the contract a worker's texts end with | O(size of the brief)
     role = wrec.get("role") or "implementer"  # O(1)
     if role == "layer":  # O(1)
         return ""  # O(1)
@@ -1087,7 +1100,7 @@ def report_contract(wrec):  # the contract a worker's texts end with | O(size of
     return fleet_report.WORK  # O(1)
 
 
-def send_text(sd, wid, text):  # O(w + len text)
+def send_text(sd: str | Path, wid: str, text: str) -> None:  # O(w + len text)
     """Answer a worker with free text. It is busy again on its last task, so a bare `wait` waits for the answer; the pool stays as it was."""
     sd = Path(sd)  # O(1)
     name = fs.worker_name(sd, wid)  # KeyError for an unknown worker | O(w)
@@ -1116,12 +1129,12 @@ def send_text(sd, wid, text):  # O(w + len text)
     print(f"{wid} text sent")  # O(1)
 
 
-def _write(path, text):  # O(len)
+def _write(path: Path, text: str) -> None:  # O(len)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     path.write_text(text, encoding="utf-8")  # O(len)
 
 
-def _ready(sd, wid, label):  # one lock-held write: ready, no task, LABEL remembered as the last task | O(w)
+def _ready(sd: str | Path, wid: str, label: str) -> None:  # one lock-held write: ready, no task, LABEL remembered as the last task | O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         if wid in data["workers"]:  # O(1)
@@ -1129,20 +1142,21 @@ def _ready(sd, wid, label):  # one lock-held write: ready, no task, LABEL rememb
             fs.save(sd, data)  # O(w)
 
 
-def _stop_worker(sd, wid):  # O(w) plus herdr calls
+def _stop_worker(sd: str | Path, wid: str) -> None:  # O(w) plus herdr calls
     try:  # a failed stop must not lose the report | O(1)
         importlib.import_module("fleet").stop(sd, [wid])  # O(w)
     except Exception:  # O(1)
         pass  # O(1)
 
 
-def _lags(text, last, label):  # the transcript text is behind its stop record: empty, or without a status while the cut line has one | O(len)
+def _lags(text: str, last: str, label: str) -> bool:  # the transcript text is behind its stop record: empty, or without a status while the cut line has one | O(len)
     if fleet_report.parse(text, label)["status"] != "UNKNOWN":  # O(len)
         return False  # O(1)
-    return not text.strip() or fleet_report.parse(last, label)["status"] != "UNKNOWN"  # O(len)
+    lags: bool = not text.strip() or fleet_report.parse(last, label)["status"] != "UNKNOWN"  # O(len)
+    return lags  # O(1)
 
 
-def turn_report(sd, wid, w):  # (the report of a local worker's newest transcript turn, "") or ("", why the screen is read instead) (#1180, #1444) | O(m + T + w + p)
+def turn_report(sd: str | Path, wid: str, w: dict[str, Any]) -> tuple[str, str]:  # (the report of a local worker's newest transcript turn, "") or ("", why the screen is read instead) (#1180, #1444) | O(m + T + w + p)
     if w.get("machine"):  # a remote transcript is not on this machine | O(1)
         return "", f"transcript on {w['machine']}"  # O(1)
     tr = (latest_stop(sd, wid, 0) or {}).get("transcript")  # an older stop record names the session transcript | O(m + w)
@@ -1160,11 +1174,11 @@ def turn_report(sd, wid, w):  # (the report of a local worker's newest transcrip
     return text, ""  # O(1)
 
 
-def _turn_report(sd, wid, w):  # the text of turn_report, "" when the transcript holds no report | O(turn_report)
+def _turn_report(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # the text of turn_report, "" when the transcript holds no report | O(turn_report)
     return turn_report(sd, wid, w)[0]  # O(turn_report)
 
 
-def _usage_since(transcript, since_s):  # tokens, cost and tool calls of the transcript from SINCE_S on, else all None | O(T)
+def _usage_since(transcript: str | Path | None, since_s: float) -> dict[str, Any]:  # tokens, cost and tool calls of the transcript from SINCE_S on, else all None | O(T)
     none = {"tokens": None, "cost_usd": None, "tool_calls": None}  # O(1)
     if not transcript:  # O(1)
         return none  # O(1)
@@ -1180,7 +1194,7 @@ def _usage_since(transcript, since_s):  # tokens, cost and tool calls of the tra
     return {"tokens": {"in": t["input"], "out": t["output"], "cache_read": t["cache_read"], "cache_write": t["cache_write"]}, "cost_usd": u["cost_usd"], "tool_calls": calls}  # O(1)
 
 
-def _tel_finish(sd, wid, w, rep, label):  # the `agent_stop` line of a worker's turn end, and a `review` line for a reviewer; once per send | O(T + w)
+def _tel_finish(sd: str | Path, wid: str, w: dict[str, Any], rep: dict[str, Any], label: str) -> None:  # the `agent_stop` line of a worker's turn end, and a `review` line for a reviewer; once per send | O(T + w)
     try:  # O(1)
         sent = int(w.get("sent") or 0)  # O(1)
         key = f"{sent}:{label}"  # O(1)
@@ -1208,7 +1222,7 @@ def _tel_finish(sd, wid, w, rep, label):  # the `agent_stop` line of a worker's 
         pass  # O(1)
 
 
-def report_dir(sd, w):  # the report folder of worker record W: its own run's, else the waiting run's SD | O(1)
+def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:  # the report folder of worker record W: its own run's, else the waiting run's SD | O(1)
     home = Path(sd) / "fleet" / "reports"  # O(1)
     sdir = stop_dir(w)  # O(1)
     if not sdir:  # O(1)
@@ -1221,7 +1235,7 @@ def report_dir(sd, w):  # the report folder of worker record W: its own run's, e
     return run / "fleet" / "reports"  # O(1)
 
 
-def _bg_command(sd, wid, w):  # the command of the worker's own background shell, None for a remote worker, no pane or no such process (#1366) | O(p)
+def _bg_command(sd: str | Path, wid: str, w: dict[str, Any]) -> str | None:  # the command of the worker's own background shell, None for a remote worker, no pane or no such process (#1366) | O(p)
     if w.get("machine") or not w.get("pane_id"):  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -1231,14 +1245,14 @@ def _bg_command(sd, wid, w):  # the command of the worker's own background shell
         return None  # O(1)
 
 
-def _asks_main(w):  # True for a lead whose question.json was written at or after its send (#1180) | O(1)
+def _asks_main(w: dict[str, Any]) -> bool:  # True for a lead whose question.json was written at or after its send (#1180) | O(1)
     if w.get("role") != "lead" or not w.get("lead_sd"):  # O(1)
         return False  # O(1)
     q = Path(w["lead_sd"]) / "question.json"  # O(1)
     return q.is_file() and q.stat().st_mtime * 1000 >= int(w.get("sent") or 0)  # O(1)
 
 
-def _reds_before(jp, w):  # the proven red runs of the implementer report at JP that a new implementer report overwrites, with those it carried already (#1379) | O(len)
+def _reds_before(jp: str | Path, w: dict[str, Any]) -> dict[str, str]:  # the proven red runs of the implementer report at JP that a new implementer report overwrites, with those it carried already (#1379) | O(len)
     if (w.get("role") or "implementer") != "implementer":  # O(1)
         return {}  # O(1)
     try:  # O(1)
@@ -1248,7 +1262,7 @@ def _reds_before(jp, w):  # the proven red runs of the implementer report at JP 
     if not isinstance(old, dict) or old.get("role") != "implementer":  # O(1)
         return {}  # O(1)
     carried = old.get("reds_before")  # O(1)
-    out = dict(carried) if isinstance(carried, dict) else {}  # O(k)
+    out: dict[str, str] = dict(carried) if isinstance(carried, dict) else {}  # O(k)
     for i in [x.strip() for x in str(old.get("label") or "").split(",")]:  # O(k)
         red = _own_red(old, i)  # O(len)
         if _proven(red):  # O(len)
@@ -1256,14 +1270,14 @@ def _reds_before(jp, w):  # the proven red runs of the implementer report at JP 
     return out  # O(k)
 
 
-def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False, screen_why=""):  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
+def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str, label: str, jp: Path, mp: Path, sync: bool = False, bg: bool = False, screen_why: str = "") -> tuple[dict[str, Any], list[str], bool]:  # parse TEXT, bring a remote write worker's snapshot home, write the .json; (report, not-run lines, partial); BG: the turn ended on background work | O(len + w)
     rid = label.split(",")[0]  # O(1)
     rep = fleet_report.parse(text, rid, allow_json=source == "transcript")  # a screen holds no trustworthy json block | O(len)
     if _write_remote(w) and rep["status"] in FINAL:  # its snapshot comes home first (a final turn only): the report holds the collected status and concerns | O(w)
         rep = importlib.import_module("fleet_remote_collect").collect(sd, wid, rep, **({"sync": True} if sync else {}))  # O(1) plus remote calls
     role = w.get("role") or "implementer"  # O(1)
     unrun = [] if role in ("research", "writer") else fleet_report.not_run(text)  # O(len)
-    extra = {}  # O(1)
+    extra: dict[str, Any] = {}  # O(1)
     if unrun:  # O(1)
         extra = {"not_run": unrun}  # O(1)
         if rep["status"] == "DONE":  # O(1)
@@ -1282,7 +1296,7 @@ def _result(sd, wid, w, text, source, label, jp, mp, sync=False, bg=False, scree
     return rep, unrun, part  # O(1)
 
 
-def _release(sd, wid, w, rep):  # stop the worker of a finished report: a one-turn worker, or a remote write worker once its snapshot is collected | O(w)
+def _release(sd: str | Path, wid: str, w: dict[str, Any], rep: dict[str, Any]) -> None:  # stop the worker of a finished report: a one-turn worker, or a remote write worker once its snapshot is collected | O(w)
     if w.get("one_turn") and rep["status"] in FINAL and (not _write_remote(w) or rep.get("collected")):  # NEEDS_CONTEXT, UNKNOWN and BLOCKED-UI keep the worker; a remote write worker only once its snapshot is collected | O(1)
         _stop_worker(sd, wid)  # O(w)
     elif _write_remote(w) and rep["status"] in FINAL and rep.get("collected"):  # a remote write worker takes one task: stopped, its tree dropped, once its snapshot is collected | O(1)
@@ -1292,7 +1306,7 @@ def _release(sd, wid, w, rep):  # stop the worker of a finished report: a one-tu
             pass  # O(1)
 
 
-def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False, screen_why=""):  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind; BG: as _result; SCREEN_WHY: why a screen report is no transcript report | O(len + w)
+def _finish(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str, tail: str | None = None, cut: tuple[str, str] | None = None, bg: bool = False, screen_why: str = "") -> dict[str, Any]:  # " partial" follows an APPROVED that left packet lines unread; TAIL: the last pane lines of a turn that ended without a report; CUT: the stop record line of a transcript that stayed behind; BG: as _result; SCREEN_WHY: why a screen report is no transcript report | O(len + w)
     label = w.get("task") or wid  # O(1)
     rid = label.split(",")[0]  # O(1)
     rdir = report_dir(sd, w)  # O(1)
@@ -1317,12 +1331,12 @@ def _finish(sd, wid, w, text, source, tail=None, cut=None, bg=False, screen_why=
     return {"id": wid, "task": label, "status": rep["status"], "report": str(jp), "source": source, "findings": n, "role": w.get("role") or "implementer", **({"partial": True} if part else {}), **({"question": question} if question else {})}  # O(1)
 
 
-def _refuse(msg):  # O(1)
+def _refuse(msg: str) -> int:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     return 2  # O(1)
 
 
-def recollect(sd, wid):  # bring a remote write worker's late snapshot home from its saved report: 0 collected, 2 refused, 3 still BLOCKED (#984) | O(len + w)
+def recollect(sd: str | Path, wid: str) -> int:  # bring a remote write worker's late snapshot home from its saved report: 0 collected, 2 refused, 3 still BLOCKED (#984) | O(len + w)
     w = fs.workers(Path(sd)).get(wid)  # O(w)
     if w is None:  # O(1)
         return _refuse(f"unknown worker {wid}")  # O(1)
@@ -1362,7 +1376,7 @@ def recollect(sd, wid):  # bring a remote write worker's late snapshot home from
     return 0 if rep.get("collected") else 3  # O(1)
 
 
-def _pane_tail(sd, wid, w):  # the last pane lines, or the reason there are none | O(s)
+def _pane_tail(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # the last pane lines, or the reason there are none | O(s)
     try:  # O(1)
         with _on(w.get("machine")):  # O(1)
             return hc.read_screen(fs.name_of(sd, wid, w), 20, "recent")  # O(s)
@@ -1370,7 +1384,7 @@ def _pane_tail(sd, wid, w):  # the last pane lines, or the reason there are none
         return f"(no screen: {e})"  # O(1)
 
 
-def _finish_layer(sd, wid, w, r):  # a finished layer worker: its result as json and two lines, then the worker is stopped | O(w)
+def _finish_layer(sd: str | Path, wid: str, w: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:  # a finished layer worker: its result as json and two lines, then the worker is stopped | O(w)
     label = w.get("task") or wid  # O(1)
     jp = report_dir(sd, w) / f"{label.split(',')[0]}.json"  # O(1)
     _write(jp, json.dumps({**r, "id": wid, "label": label, "role": "layer"}, indent=2) + "\n")  # O(1)
@@ -1381,7 +1395,7 @@ def _finish_layer(sd, wid, w, r):  # a finished layer worker: its result as json
     return {"id": wid, "task": label, "status": r["status"], "report": str(jp), "source": "layer", "findings": 0}  # O(1)
 
 
-def _ask(sd, wid, w, after=0):  # ask a worker whose turn ended without a report, once per send; None: not askable, False: Herdr failed | O(w + len)
+def _ask(sd: str | Path, wid: str, w: dict[str, Any], after: int = 0) -> bool | None:  # ask a worker whose turn ended without a report, once per send; None: not askable, False: Herdr failed | O(w + len)
     role = w.get("role") or "implementer"  # O(1)
     asked = int(w.get("asked") or 0)  # O(1)
     if role in ("lead", "layer") or (asked and asked == int(w.get("sent") or 0)):  # O(1)
@@ -1403,7 +1417,7 @@ def _ask(sd, wid, w, after=0):  # ask a worker whose turn ended without a report
     return True  # O(1)
 
 
-def _blocked(sd, wid, w, screen=None, signed_out=False):  # O(s + w)
+def _blocked(sd: str | Path, wid: str, w: dict[str, Any], screen: str | None = None, signed_out: bool = False) -> dict[str, Any]:  # O(s + w)
     if screen is None:  # O(1)
         with _on(w.get("machine")):  # O(1)
             screen = hc.read_screen(fs.name_of(sd, wid, w), 40, "visible")  # O(s)
@@ -1419,7 +1433,7 @@ def _blocked(sd, wid, w, screen=None, signed_out=False):  # O(s + w)
     return {"id": wid, "task": task, "status": "BLOCKED-UI", "report": str(sp), "source": "screen"}  # O(1)
 
 
-def _collected(sd, wid, w):  # True (and a line) when another wait already took WID's report | O(1)
+def _collected(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # True (and a line) when another wait already took WID's report | O(1)
     sent = int(w.get("sent") or 0)  # O(1)
     gone = (w.get("state") == "ready" and w.get("last_task")) or (w.get("state") == "busy" and sent and int(w.get("collected") or 0) == sent)  # O(1)
     if not gone:  # O(1)
@@ -1429,15 +1443,15 @@ def _collected(sd, wid, w):  # True (and a line) when another wait already took 
     return True  # O(1)
 
 
-def _take(sd, wid, w):  # claim WID's current send before its report is written; False (and a line) when another wait did | O(w)
+def _take(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # claim WID's current send before its report is written; False (and a line) when another wait did | O(w)
     return claim(sd, wid, int(w.get("sent") or 0)) or not _collected(sd, wid, {**w, "state": "busy", "collected": int(w.get("sent") or 0)})  # O(w)
 
 
-def _fleet():  # the fleet module, loaded on demand | O(1)
+def _fleet() -> ModuleType:  # the fleet module, loaded on demand | O(1)
     return importlib.import_module("fleet")  # O(1)
 
 
-def local_path(tok, project):  # TOK as fleet.outside_paths resolves it: expanduser, a leading ../ joined to PROJECT, normpath, a leading // collapsed | O(len)
+def local_path(tok: str, project: str | Path) -> str:  # TOK as fleet.outside_paths resolves it: expanduser, a leading ../ joined to PROJECT, normpath, a leading // collapsed | O(len)
     p = os.path.expanduser(tok)  # O(len)
     if p.startswith("../"):  # O(1)
         p = os.path.join(str(project), p)  # O(len)
@@ -1445,9 +1459,9 @@ def local_path(tok, project):  # TOK as fleet.outside_paths resolves it: expandu
     return "/" + p.lstrip("/") if p.startswith("//") else p  # O(len)
 
 
-def brief_outside(text, project, sd, role=""):  # outside paths TEXT names that exist on this machine, quoted text read as text; the lead brief's shared paths pass (#1364), and research may name its research-line paths (#1089) | O(len + t)
+def brief_outside(text: str, project: str | Path, sd: str | Path, role: str = "") -> list[str]:  # outside paths TEXT names that exist on this machine, quoted text read as text; the lead brief's shared paths pass (#1364), and research may name its research-line paths (#1089) | O(len + t)
     import backlog_brief as bb  # noqa: E402 | lazy | O(1)
-    out = [t for t in _fleet().outside_paths(findings.unquoted(text, sd), project, sd) if os.path.exists(local_path(t, project))]  # O(len + t)
+    out: list[str] = [t for t in _fleet().outside_paths(findings.unquoted(text, Path(sd)), project, sd) if os.path.exists(local_path(t, project))]  # O(len + t)
     if out:  # O(1)
         shared = {os.path.normpath(s) for s in bb.shared_paths(Path(sd))}  # O(brief)
         out = [t for t in out if t.rstrip(".") not in shared and os.path.normpath(local_path(t, project)) not in shared]  # whole tokens only | O(t)
@@ -1457,7 +1471,7 @@ def brief_outside(text, project, sd, role=""):  # outside paths TEXT names that 
     return out  # O(1)
 
 
-def _brief_bad(sd, real, plan, role=""):  # the outside paths BRIEF (read at REAL, plus PLAN's Global constraints) names, role as brief_outside | O(file)
+def _brief_bad(sd: str | Path, real: Path, plan: str | Path | None, role: str = "") -> list[str]:  # the outside paths BRIEF (read at REAL, plus PLAN's Global constraints) names, role as brief_outside | O(file)
     sd = Path(sd)  # O(1)
     text = real.read_text(encoding="utf-8")  # O(file)
     if plan is not None:  # O(1)
@@ -1468,11 +1482,11 @@ def _brief_bad(sd, real, plan, role=""):  # the outside paths BRIEF (read at REA
     return brief_outside(text, state.project(sd), sd, role)  # O(len)
 
 
-def brief_reads(sd, brief, plan=None):  # the existing outside paths BRIEF (with PLAN's Global constraints) names, strict, no role | O(file)
+def brief_reads(sd: str | Path, brief: str | Path, plan: str | Path | None = None) -> list[str]:  # the existing outside paths BRIEF (with PLAN's Global constraints) names, strict, no role | O(file)
     return _brief_bad(sd, Path(brief).resolve(), plan)  # O(file)
 
 
-def brief_refusal(sd, brief, role="", plan=None, local=False):  # the #1015 error lines ("\n"-joined when both the location and the named paths fail, #1363) when a worker of ROLE could not read BRIEF in full (file outside, or a named outside path), else None; a lead is never checked (#1024); PLAN: the plan whose Global constraints spawn adds before it sends (#635, #1027); a LOCAL research worker may name outside paths (#1158) | O(file)
+def brief_refusal(sd: str | Path, brief: str | Path, role: str = "", plan: str | Path | None = None, local: bool = False) -> str | None:  # the #1015 error lines ("\n"-joined when both the location and the named paths fail, #1363) when a worker of ROLE could not read BRIEF in full (file outside, or a named outside path), else None; a lead is never checked (#1024); PLAN: the plan whose Global constraints spawn adds before it sends (#635, #1027); a LOCAL research worker may name outside paths (#1158) | O(file)
     if role == "lead":  # O(1)
         return None  # O(1)
     import fleet_roles  # noqa: E402 | O(1)
@@ -1494,7 +1508,7 @@ def brief_refusal(sd, brief, role="", plan=None, local=False):  # the #1015 erro
     return "\n".join(why) or None  # O(len)
 
 
-def _output_refusal(sd, wid, w, brief):  # why research worker WID cannot write BRIEF's Output: file, else None (#1363) | O(file + argv)
+def _output_refusal(sd: str | Path, wid: str, w: dict[str, Any], brief: str | Path) -> str | None:  # why research worker WID cannot write BRIEF's Output: file, else None (#1363) | O(file + argv)
     import fleet_roles  # noqa: E402 | O(1)
     sd = Path(sd)  # O(1)
     try:  # O(1)
@@ -1510,7 +1524,7 @@ def _output_refusal(sd, wid, w, brief):  # why research worker WID cannot write 
             f"start one for this brief: {line} (#1363)")  # O(len)
 
 
-def _refusal(sd, wid):  # why a send or keys to WID is refused (a stopped or dead worker), else None; an unknown worker is None | O(w)
+def _refusal(sd: str | Path, wid: str) -> str | None:  # why a send or keys to WID is refused (a stopped or dead worker), else None; an unknown worker is None | O(w)
     w = fs.load(Path(sd))["workers"].get(wid)  # O(w)
     if w is None or w.get("state") != "stopped":  # O(1)
         return None  # O(1)
@@ -1522,7 +1536,7 @@ def _refusal(sd, wid):  # why a send or keys to WID is refused (a stopped or dea
     return f"error: {wid} is {why}; start a fresh one: {_fleet().respawn_hint(sd, wid)}"  # O(w)
 
 
-def _dead(sd, wid, w):  # end a worker whose agent is gone: stopped, dead, off the pool; the result and its line | O(w)
+def _dead(sd: str | Path, wid: str, w: dict[str, Any]) -> dict[str, Any]:  # end a worker whose agent is gone: stopped, dead, off the pool; the result and its line | O(w)
     task = w.get("task") or wid  # O(1)
     fl = _fleet()  # O(1)
     fl.mark_dead(sd, wid)  # O(w)
@@ -1530,26 +1544,28 @@ def _dead(sd, wid, w):  # end a worker whose agent is gone: stopped, dead, off t
     return {"id": wid, "task": task, "status": "DEAD", "report": "", "source": "herdr", "findings": 0}  # O(1)
 
 
-def _probe_dead(sd, wid, w, now, probed):  # True when herdr says an unlisted local worker's agent is gone; probed at most every PROBE_MS | O(1)
+def _probe_dead(sd: str | Path, wid: str, w: dict[str, Any], now: float, probed: dict[str, float]) -> bool:  # True when herdr says an unlisted local worker's agent is gone; probed at most every PROBE_MS | O(1)
     if w.get("machine") or now - probed.get(wid, -PROBE_MS) < PROBE_MS:  # O(1)
         return False  # O(1)
     probed[wid] = now  # O(1)
-    return _fleet().agent_gone(fs.name_of(sd, wid, w), hc)  # only herdr's agent_not_found counts | O(1)
+    gone: bool = _fleet().agent_gone(fs.name_of(sd, wid, w), hc)  # only herdr's agent_not_found counts | O(1)
+    return gone  # O(1)
 
 
-def _reported(results):  # the suffix naming the finishers of this call | O(r)
+def _reported(results: list[dict[str, Any]]) -> str:  # the suffix naming the finishers of this call | O(r)
     return " (reported: " + ", ".join((f"{r['run']}:" if "run" in r else "") + (f"{r['id']} {r['report']}" if r["report"] else r["task"]) for r in results) + ")" if results else ""  # O(r)
 
 
 WAVE_OK = ("DONE", "DONE_WITH_CONCERNS", "APPROVED", "GREEN", "EXITED")  # statuses that let a wave go on | O(1)
 
 
-def wave_failure(r):  # a result that ends a wave: a status outside WAVE_OK, findings, or a partial review | O(1)
+def wave_failure(r: dict[str, Any]) -> bool:  # a result that ends a wave: a status outside WAVE_OK, findings, or a partial review | O(1)
     found = (r.get("findings") or 0) > 0 and r.get("role") not in ("research", "writer")  # a research or writer report lists findings as its result | O(1)
-    return r.get("status") not in WAVE_OK or found or bool(r.get("partial"))  # O(1)
+    failed: bool = r.get("status") not in WAVE_OK or found or bool(r.get("partial"))  # O(1)
+    return failed  # O(1)
 
 
-def test_result(path):  # the finished background test run PATH as a wait result (and its line), else None while it runs | O(summary size)
+def test_result(path: str | Path) -> dict[str, Any] | None:  # the finished background test run PATH as a wait result (and its line), else None while it runs | O(summary size)
     import run_tests  # O(1)
     path = Path(path)  # O(1)
     data = run_tests.finished_summary(path)  # None also for a live record run without its references yet (#1197) | O(summary size)
@@ -1575,7 +1591,7 @@ def test_result(path):  # the finished background test run PATH as a wait result
     return {"id": "tests", "task": str(path), "status": status, "report": str(path), "source": "tests", "findings": 0}  # O(1)
 
 
-def pid_result(pid):  # the exited process PID as a wait result (and its line), else None while it runs | O(1)
+def pid_result(pid: int) -> dict[str, Any] | None:  # the exited process PID as a wait result (and its line), else None while it runs | O(1)
     import full_queue  # O(1)
     if full_queue.pid_alive(pid):  # O(1)
         return None  # O(1)
@@ -1583,11 +1599,11 @@ def pid_result(pid):  # the exited process PID as a wait result (and its line), 
     return {"id": "pid", "task": f"pid:{pid}", "status": "EXITED", "report": "", "source": "pid", "findings": 0}  # O(1)
 
 
-def _posix():  # tests swap it: signal 0 probes a process only on POSIX | O(1)
+def _posix() -> bool:  # tests swap it: signal 0 probes a process only on POSIX | O(1)
     return os.name != "nt"  # O(1)
 
 
-def run_of(w):  # the run folder a worker record belongs to, None when the record names none (#1164) | O(1)
+def run_of(w: dict[str, Any]) -> Path | None:  # the run folder a worker record belongs to, None when the record names none (#1164) | O(1)
     env = (w.get("launch") or {}).get("env") or {}  # O(1)
     if w.get("machine") and w.get("state_dir") and Path(w["state_dir"]).parent.name == "remote":  # a remote record: state_dir is <run>/remote/<wid> | O(1)
         return Path(w["state_dir"]).parent.parent  # O(1)
@@ -1595,12 +1611,12 @@ def run_of(w):  # the run folder a worker record belongs to, None when the recor
     return Path(d) if d else None  # O(1)
 
 
-def of_run(sd, w):  # True when worker record W belongs to run SD, or names no run | O(1)
+def of_run(sd: str | Path, w: dict[str, Any]) -> bool:  # True when worker record W belongs to run SD, or names no run | O(1)
     r = run_of(w)  # O(1)
     return r is None or r.resolve() == Path(sd).resolve()  # O(1)
 
 
-def _lead_lines(sd, pending, task_ids=False):  # print each pending lead's progress line after a TIMEOUT line (#1220); a load or progress error drops only its lines | O(w)
+def _lead_lines(sd: str | Path, pending: list[str], task_ids: bool = False) -> None:  # print each pending lead's progress line after a TIMEOUT line (#1220); a load or progress error drops only its lines | O(w)
     try:  # O(1)
         workers = fs.load(sd)["workers"]  # O(w)
     except (OSError, ValueError):  # O(1)
@@ -1619,19 +1635,19 @@ def _lead_lines(sd, pending, task_ids=False):  # print each pending lead's progr
 
 
 class _Run:  # one run folder of a wait: its pending workers and their per-worker state | O(w * (w + m)) per step
-    def __init__(self, sd, ids):  # O(w)
+    def __init__(self, sd: str | Path, ids: list[str] | None) -> None:  # O(w)
         sd = self.sd = Path(sd)  # O(1)
         workers = fs.load(sd)["workers"]  # O(w)
         self.pending = list(ids) if ids else [k for k, v in workers.items() if v.get("state") == "busy" and of_run(sd, v)]  # O(w)
         self.changed = {}  # wid -> ms the state first read done or idle | O(1)
-        self.seen = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
+        self.seen: dict[str, dict[str, Any]] = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
         self.kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
         self.skipped, self.held = {}, {}  # wid -> t of a stop record that ended an earlier turn; wid -> (t, ms first seen) of one that ended a notification turn | O(1)
         self.probed = {}  # wid -> ms its agent was last probed for existence | O(1)
         self.idle_bg = set()  # workers whose IDLE-BG line this call printed | O(1)
         self.vanished, self.vanish_told = {}, set()  # wid -> ms its remote name was first missing from its machine's listing; workers whose machine was skipped (#1292) | O(1)
 
-    def step(self, states, listed, clock, results):  # one poll of this run's pending workers; finished ones go to RESULTS | O(w * (w + m))
+    def step(self, states: dict[str, Any], listed: bool, clock: Callable[[], float], results: list[dict[str, Any]]) -> None:  # one poll of this run's pending workers; finished ones go to RESULTS | O(w * (w + m))
         sd, pending, changed, seen, kinds = self.sd, self.pending, self.changed, self.seen, self.kinds  # O(1)
         skipped, held, probed, idle_bg = self.skipped, self.held, self.probed, self.idle_bg  # O(1)
         if any(fs.load(sd)["workers"].get(x, {}).get("machine") for x in pending):  # remote workers are listed by their own machine; None: unreachable, never dead | O(w)
@@ -1703,6 +1719,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                 tr = rec.get("transcript")  # O(1)
                 if bg_released(rec, st, now):  # a complete report held this long is the answer (#1366) | O(T)
                     if _take(sd, wid, w):  # O(w)
+                        assert tr is not None  # bg_released is False without a transcript | O(1)
                         results.append(_finish(sd, wid, w, report_text(tr), "transcript", bg=True))  # O(T + w)
                     pending.remove(wid)  # O(w)
                     continue  # O(1)
@@ -1717,7 +1734,8 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
             if rec is not None:  # O(1)
                 sn = seen.get(wid)  # O(1)
                 if sn is None or sn["t"] != rec["t"]:  # a newer stop record resets | O(1)
-                    sn = seen[wid] = {"t": rec["t"], "first": now, "text": "", "lag": True}  # O(1)
+                    fresh: dict[str, Any] = {"t": rec["t"], "first": now, "text": "", "lag": True}  # O(1)
+                    sn = seen[wid] = fresh  # O(1)
                 if sn["lag"]:  # read once per stop record, again only while the transcript lags | O(1)
                     tr = rec.get("transcript")  # O(1)
                     text = (report_text(tr) if tr else "") or ("" if tr else rec.get("last", ""))  # O(T)
@@ -1726,6 +1744,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                         if not _take(sd, wid, w):  # O(w)
                             pending.remove(wid)  # O(w)
                             continue  # O(1)
+                        assert tr is not None  # sn["lag"] is False without a transcript | O(1)
                         results.append(_finish(sd, wid, w, text, "transcript", tail=_pane_tail(sd, wid, w), cut=(tr, rec.get("last", ""))))  # O(len)
                         pending.remove(wid)  # O(w)
                         continue  # O(1)
@@ -1790,7 +1809,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
 
 
 @contextlib.contextmanager  # O(1)
-def _prefixed(run):  # RUN not None: each line printed inside starts "<RUN>: ", also when the block raises | O(len)
+def _prefixed(run: Path | None) -> Generator[None]:  # RUN not None: each line printed inside starts "<RUN>: ", also when the block raises | O(len)
     if run is None:  # O(1)
         yield  # O(1)
         return  # O(1)
@@ -1803,7 +1822,7 @@ def _prefixed(run):  # RUN not None: each line printed inside starts "<RUN>: ", 
             print(f"{run}: {line}")  # O(1)
 
 
-def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None, task_ids=False):  # O(timeout/poll * r * (w + m))
+def wait_runs(sds: Sequence[str | Path], ids: list[str] | None, timeout_ms: float, poll_s: float = 2.0, clock: Callable[[], float] | None = None, any_: bool = False, wave: bool = False, tests: Sequence[str | Path] | None = None, pids: list[int] | None = None, task_ids: bool = False) -> list[dict[str, Any]]:  # O(timeout/poll * r * (w + m))
     distinct = {}  # resolved run folder -> the path as given | O(1)
     for sd in sds:  # O(r)
         distinct.setdefault(Path(sd).resolve(), Path(sd))  # O(1)
@@ -1856,11 +1875,11 @@ def wait_runs(sds, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=Fal
     return results  # O(1)
 
 
-def wait(sd, ids, timeout_ms, poll_s=2.0, clock=None, any_=False, wave=False, tests=None, pids=None, task_ids=False):  # O(wait_runs)
+def wait(sd: str | Path, ids: list[str] | None, timeout_ms: float, poll_s: float = 2.0, clock: Callable[[], float] | None = None, any_: bool = False, wave: bool = False, tests: Sequence[str | Path] | None = None, pids: list[int] | None = None, task_ids: bool = False) -> list[dict[str, Any]]:  # O(wait_runs)
     return wait_runs([sd], ids, timeout_ms, poll_s, clock=clock, any_=any_, wave=wave, tests=tests, pids=pids, task_ids=task_ids)  # O(wait_runs)
 
 
-def main(argv=None):  # O(wait)
+def main(argv: list[str] | None = None) -> int:  # O(wait)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     sp = sub.add_parser("send")  # O(1)
@@ -1894,6 +1913,7 @@ def main(argv=None):  # O(wait)
     wp.add_argument("--task-ids", action="store_true")  # every id in a lead's progress line (#1453) | O(1)
     wp.add_argument("ids", nargs="*")  # O(1)
     a = ap.parse_args(argv)  # O(1)
+    t_ms = 0  # O(1)
     if a.cmd == "stopped":  # the hook calls this: it never fails | O(w)
         try:  # O(1)
             stopped(a.sd, a.wid, a.t if a.t is not None else now_ms(), a.bg)  # O(w)
@@ -1919,6 +1939,8 @@ def main(argv=None):  # O(wait)
             print(f"note: --timeout {a.timeout} read as {a.timeout} s; bare values of 60000 and more are ms", file=sys.stderr)  # O(1)
         if t_ms == 0:  # O(1)
             print("note: --timeout 0 waits without a limit; run it as a background command (a foreground Bash call ends at 600000 ms)", file=sys.stderr)  # O(1)
+    sds: list[Path] = []  # O(1)
+    many = False  # O(1)
     if a.cmd == "wait":  # O(p * d)
         sds = [state.resolve(p) for p in a.plan or [] if p] or [state.resolve()]  # O(p * d)
         many = len({Path(x).resolve() for x in sds}) > 1  # O(p)
@@ -1943,8 +1965,10 @@ def main(argv=None):  # O(wait)
                 hc.send_keys(fs.worker_name(sd, a.wid), a.keys)  # O(w + len keys)
             print(f"{a.wid} keys sent")  # O(1)
         elif a.cmd == "wait":  # O(1)
-            run, where = (wait_runs, sds) if many else (wait, sd)  # O(1)
-            run(where, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid, task_ids=a.task_ids)  # O(wait)
+            if many:  # O(1)
+                wait_runs(sds, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid, task_ids=a.task_ids)  # O(wait)
+            else:  # O(1)
+                wait(sd, a.ids or None, t_ms, a.poll, any_=a.any, wave=a.wave, tests=a.tests, pids=a.pid, task_ids=a.task_ids)  # O(wait)
         elif a.text is not None:  # O(1)
             send_text(sd, a.wid, a.text)  # O(w + len text)
         elif a.brief:  # O(1)

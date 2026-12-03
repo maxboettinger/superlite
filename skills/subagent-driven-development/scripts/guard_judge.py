@@ -31,6 +31,8 @@ A function definition is the literal `function` command word or a one-word `NAME
 # Complexity notation:
 #   n = characters of the command text, s = segments, d = directories the shell may sit in (<= MAX_DIRS),
 #   t = targets of one command, p = path length, b = nesting depth (<= MAX_DEPTH), v = shell variables set so far
+from __future__ import annotations  # O(1)
+
 import glob  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -41,7 +43,13 @@ import sys  # O(1)
 import time  # O(1)
 from dataclasses import dataclass, field, replace  # O(1)
 from fnmatch import fnmatchcase  # O(1)
-from typing import Any  # O(1)
+from typing import TYPE_CHECKING, Any, Literal  # O(1)
+
+if TYPE_CHECKING:  # O(1) names needed for types only
+    import subprocess  # O(1)
+    from collections.abc import Container, Iterable, Mapping, Sequence  # O(1)
+
+    from guard_types import Redirect, Segment  # O(1)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))  # O(1)
 PLUGIN_ROOT = os.path.realpath(os.path.join(_HERE, "..", "..", ".."))  # the superlite plugin tree: no script of it is session-written | O(1)
@@ -60,7 +68,7 @@ MAX_STEPS = 20000  # commands and bodies walked before the whole command counts 
 MAX_SECONDS = 1.5  # wall-clock budget of one judge call, well inside the hook timeout; SUPERLITE_GUARD_SECONDS (0 < v <= 30) replaces it, the test suite's load guard (#739) | O(1)
 
 
-def _seconds():  # O(1) | the wall-clock budget: SUPERLITE_GUARD_SECONDS when 0 < v <= 30 (nan, inf, junk and out of range fall back), else MAX_SECONDS read now
+def _seconds() -> float:  # O(1) | the wall-clock budget: SUPERLITE_GUARD_SECONDS when 0 < v <= 30 (nan, inf, junk and out of range fall back), else MAX_SECONDS read now
     try:  # O(1)
         v = float(os.environ.get("SUPERLITE_GUARD_SECONDS", ""))  # O(1)
     except ValueError:  # O(1)
@@ -133,10 +141,10 @@ class Verdict:  # O(1)
     word: str = field(default="", compare=False)  # for an unknown target: the word the guard could not resolve | O(1)
     cmd: str = field(default="", compare=False)  # the command (segment text) the verdict came from | O(1)
     why: str = field(default="", compare=False)  # why the target is no housekeeping, when that was asked | O(1)
-    also: tuple = field(default=(), compare=False)  # the verdicts for the other places the same target names (#1262): housekeeping must pass each | O(1)
+    also: tuple[Verdict, ...] = field(default=(), compare=False)  # the verdicts for the other places the same target names (#1262): housekeeping must pass each | O(1)
 
 
-def _both(vs):  # O(v^2) | one verdict for a target judged at several places: protected wins, else the first; the rest go to `also`
+def _both(vs: Iterable[Verdict | None]) -> Verdict | None:  # O(v^2) | one verdict for a target judged at several places: protected wins, else the first; the rest go to `also`
     vs = [v for v in vs if v is not None]  # O(v)
     if not vs:  # O(1)
         return None  # O(1)
@@ -148,7 +156,7 @@ def _both(vs):  # O(v^2) | one verdict for a target judged at several places: pr
     return first  # O(1)
 
 
-def inline_owns(sd):  # O(plan) | (realpath of the plan's root, Owns) when the run's plan holds exactly one local task, else None
+def inline_owns(sd: str) -> tuple[str, list[str]] | None:  # O(plan) | (realpath of the plan's root, Owns) when the run's plan holds exactly one local task, else None
     try:  # O(1)
         with open(os.path.join(sd, "stable.json"), encoding="utf-8") as f:  # no stable.json: no import | O(1)
             plan = json.load(f)["plan"]  # O(1)
@@ -162,19 +170,19 @@ def inline_owns(sd):  # O(plan) | (realpath of the plan's root, Owns) when the r
         return None  # O(1)
 
 
-def _inline_for(sd):  # O(plan) | (plan root, Owns) of the run's inline build, wherever the run lives (a linked worktree of the project too), else none
+def _inline_for(sd: str | None) -> tuple[str, list[str]] | tuple[()]:  # O(plan) | (plan root, Owns) of the run's inline build, wherever the run lives (a linked worktree of the project too), else none
     got = inline_owns(sd) if sd else None  # O(plan)
     return got or ()  # O(1)
 
 
 class _Ctx:  # O(p)
     @property
-    def inline(self):  # O(plan) once | Owns of the one task of an inline build; loaded at most once, only when a verdict needs it
+    def inline(self) -> tuple[str, list[str]] | tuple[()]:  # O(plan) once | Owns of the one task of an inline build; loaded at most once, only when a verdict needs it
         if self._inline is None:  # O(1)
             self._inline = _inline_for(self.sd) if self.mode == "active" else ()  # O(plan)
         return self._inline  # O(1)
 
-    def __init__(self, command, project, mode, sds=()):  # O(n + p)
+    def __init__(self, command: str, project: str, mode: str, sds: Sequence[str] = ()) -> None:  # O(n + p)
         self.mode = mode  # O(1)
         self.gitwhy = ""  # git's reason for a target it cannot name, for the command being judged | O(1)
         self.toolwhy = ""  # why a script's subprocess call is unknown (guard_tools.unresolved, #705), for the command being judged | O(1)
@@ -184,7 +192,7 @@ class _Ctx:  # O(p)
         self.projn = _clean(_winpath(project))  # O(p)
         self.projreal = os.path.realpath(self.projn)  # O(p)
         self.text = command  # O(1)
-        self.memo = {}  # whole-text searches asked per segment, answered once per call (#1234) | O(1)
+        self.memo: dict[str, bool] = {}  # whole-text searches asked per segment, answered once per call (#1234) | O(1)
         low = command.lower()  # O(n)
         self.mentions = any(x in low for x in NAMES)  # a protected name in the text | O(n)
         self.kind = "human" if mode == "human" else "code"  # O(1)
@@ -195,28 +203,29 @@ class _Ctx:  # O(p)
         self.steps = 0  # O(1)
         self.ifs = re.search(r"\bIFS\b", command) is not None  # IFS (case-sensitive) may split a loop list's expanded words | O(1)
         self.rolled = 0  # for loops the walk met that it did not unroll (their body runs again from the state it left) | O(1)
-        self.arrays = {}  # id(segment) -> ("head"|"body", NAME, segment) of the array assignments `NAME=(words)` | O(1)
-        self.vglob = set()  # texts a variable's value gave that hold a glob: judged as globs, also when quoted | O(1)
-        self.fresh = set()  # the `<root>/?` values of $(mktemp) assignments: a fresh name, not a glob (#1217) | O(1)
+        self.arrays: dict[int, tuple[str, str, Segment]] = {}  # id(segment) -> ("head"|"body", NAME, segment) of the array assignments `NAME=(words)` | O(1)
+        self.vglob: set[str] = set()  # texts a variable's value gave that hold a glob: judged as globs, also when quoted | O(1)
+        self.fresh: set[str] = set()  # the `<root>/?` values of $(mktemp) assignments: a fresh name, not a glob (#1217) | O(1)
         self.tmpset = False  # some judged text names TMPDIR other than as a read: a mktemp value is unknown (#1217) | O(1)
         self.shadow = False  # some judged text may replace mktemp (function, alias, hash -p): a mktemp value is unknown (#1217) | O(1)
         self.nofolder = False  # a resolved mktemp value may name a file, or nothing: no cd at or below one is sure (#1217) | O(1)
-        self.site, self.sites = None, {}  # (segment, assignment index) of the value being read; every site a mktemp value came from (#1217) | O(1)
+        self.site: tuple[Segment, int] | None = None  # O(1)
+        self.sites: dict[tuple[int, int | None], tuple[Segment, int] | None] = {}  # (segment, assignment index) of the value being read; every site a mktemp value came from (#1217) | O(1)
         self.repeats = False  # some judged text holds mktemp in a loop or function body: one site may make two folders | O(1)
         self.code_links: list[tuple[str, str, bool]] = []  # (source, destination, symbolic) links the last targets() calls read from code | O(1)
         self.code_copies: list[tuple[str, str, bool]] = []  # (source, destination, into) Python moves and link-keeping copies the last targets() calls read from code (#1278) | O(1)
-        self.aliases = {}  # case-folded link destination (and its real path) -> source path, None when unknown: links made in this call (#1242) | O(1)
+        self.aliases: dict[str, str | None] = {}  # case-folded link destination (and its real path) -> source path, None when unknown: links made in this call (#1242) | O(1)
         self.alias_n = 0  # how often the map changed: a loop body that added one walks again | O(1)
-        self.own = set()  # the destination keys of the link-making command being judged: judged as written | O(1)
+        self.own: set[str] = set()  # the destination keys of the link-making command being judged: judged as written | O(1)
         self.hops = 0  # rewrites of the path being judged through the aliases | O(1)
         self.made_link = False  # the last targets() call read code or shell text that makes a link | O(1)
-        self.cmd = None  # base name of the command being judged, for the word of a "?" target | O(1)
+        self.cmd: str | None = None  # base name of the command being judged, for the word of a "?" target | O(1)
         self.deadline = time.monotonic() + _seconds()  # O(1)
-        self.tracked = {}  # (work tree folder, .gitignore source) -> is it tracked? git's answer, kept for the call | O(1)
-        self.wts = None  # the linked worktrees of the project, listed once | O(1)
-        self.transcript = None  # the hook JSON's transcript_path, for the session start | O(1)
-        self._start = False  # the session start (epoch seconds or None), read on first use | O(1)
-        self.disk = {}  # real path of a script file -> (text, why, session-written?) read this call | O(1)
+        self.tracked: dict[tuple[str, str], bool | None] = {}  # (work tree folder, .gitignore source) -> is it tracked? git's answer, kept for the call | O(1)
+        self.wts: list[str] | None = None  # the linked worktrees of the project, listed once | O(1)
+        self.transcript: str | None = None  # the hook JSON's transcript_path, for the session start | O(1)
+        self._start: float | Literal[False] | None = False  # the session start (epoch seconds or None), read on first use | O(1)
+        self.disk: dict[str, tuple[str | None, str | None, bool]] = {}  # real path of a script file -> (text, why, session-written?) read this call | O(1)
         cache = os.environ.get("SUPERLITE_CACHE_DIR") or os.path.join(  # O(p)
             os.environ.get("XDG_CACHE_HOME") or os.path.join(self.home, ".cache"), "superlite")  # O(p)
         dirs = {cache, os.path.join(self.home, ".cache", "superlite")}  # the folder of the Python cache the hook trusts | O(1)
@@ -225,11 +234,13 @@ class _Ctx:  # O(p)
         self.caches = {d.rstrip("/") + "/python" for d in self.cache_dirs}  # protected in every mode | O(1)
         folders = [_clean(_winpath(d)) for d in sds if isinstance(d, str) and d and "\0" not in d]  # O(s * p)
         self.render = _render_files(self.sd) if mode == "active" else frozenset()  # files `sl render_edit start` recorded | O(f)
-        self._inline = None  # the inline Owns, loaded on first use | O(1)
+        self._inline: tuple[str, list[str]] | tuple[()] | None = None  # the inline Owns, loaded on first use | O(1)
         self.prot_abs = {x.lower() for d in folders for n in NAMES for x in (d.rstrip("/") + "/" + n, os.path.realpath(d).rstrip("/") + "/" + n)}  # run files of state folders, by absolute path | O(s * p)
 
 
-def _render_files(sd):  # O(f) | the root-relative files of <sd>/render-edits.json; any doubt is none
+def _render_files(sd: str | None) -> frozenset[str]:  # O(f) | the root-relative files of <sd>/render-edits.json; any doubt is none
+    if sd is None:  # O(1) no state folder: no render edits
+        return frozenset()  # O(1)
     try:  # O(1)
         with open(os.path.join(sd, "render-edits.json"), encoding="utf-8") as f:  # O(f)
             files = json.load(f).get("files")  # O(f)
@@ -242,20 +253,20 @@ class _Unknown(Exception):  # O(1)
     """The command cannot be judged (a NUL in a path, a `..` after an unreadable folder, the step or time budget spent): the whole command is unknown."""
 
 
-def _tick(ctx):  # O(1) | one step of the walk; past the budget the whole command is unknown
+def _tick(ctx: _Ctx) -> None:  # O(1) | one step of the walk; past the budget the whole command is unknown
     ctx.steps += 1  # O(1)
     if ctx.steps > MAX_STEPS or time.monotonic() > ctx.deadline:  # O(1)
         raise _Unknown("budget")  # O(1)
 
 
-def _real(p):  # O(p) syscalls | os.path.realpath; a path the OS cannot take (a NUL in it) makes the command unknown
+def _real(p: str) -> str:  # O(p) syscalls | os.path.realpath; a path the OS cannot take (a NUL in it) makes the command unknown
     try:  # O(1)
         return os.path.realpath(p)  # O(p)
     except ValueError:  # O(1)
         raise _Unknown("path") from None  # O(1)
 
 
-def _land(p):  # O(p) syscalls | where the kernel lands: each existing link before a `..` is followed first (#1262); a folder before the last `..` that cannot be read makes the command unknown
+def _land(p: str) -> str:  # O(p) syscalls | where the kernel lands: each existing link before a `..` is followed first (#1262); a folder before the last `..` that cannot be read makes the command unknown
     parts = p.split("/")  # O(p)
     if ".." in parts:  # O(p)
         last = max(i for i, x in enumerate(parts) if x == "..")  # O(p)
@@ -270,11 +281,11 @@ def _land(p):  # O(p) syscalls | where the kernel lands: each existing link befo
     return _real(p)  # O(p)
 
 
-def _lands(p):  # O(p) syscalls | the real paths a write to p is judged at: the kernel's place, and where `..` folds lexically (#1262)
+def _lands(p: str) -> tuple[str, ...]:  # O(p) syscalls | the real paths a write to p is judged at: the kernel's place, and where `..` folds lexically (#1262)
     return tuple(dict.fromkeys((_land(p), _real(_clean(p)))))  # O(p)
 
 
-def _kplace(raw):  # O(p) syscalls | the key a script text is recorded under: the kernel's place when `..` is a part of raw and lands elsewhere than it folds lexically (#1277)
+def _kplace(raw: str) -> str:  # O(p) syscalls | the key a script text is recorded under: the kernel's place when `..` is a part of raw and lands elsewhere than it folds lexically (#1277)
     lex = _clean(raw)  # O(p)
     parts = raw.split("/")  # O(p)
     if ".." not in parts or "?" in parts or "\0" in raw:  # O(p)
@@ -283,10 +294,10 @@ def _kplace(raw):  # O(p) syscalls | the key a script text is recorded under: th
     return kernel if kernel != _real(lex) else lex  # O(p)
 
 
-def _places(t, base):  # O(p) syscalls | the paths the operand t names from base, its last component not followed: lexical, and after a `..` where the kernel lands too (#1262); () when base is needed and unknown
+def _places(t: str, base: str | None) -> tuple[str, ...]:  # O(p) syscalls | the paths the operand t names from base, its last component not followed: lexical, and after a `..` where the kernel lands too (#1262); () when base is needed and unknown
     if base is None and not t.startswith("/"):  # O(1)
         return ()  # O(1)
-    raw = _winpath(t) if t.startswith("/") else base + "/" + t  # O(p)
+    raw = _winpath(t) if t.startswith("/") else (base or "") + "/" + t  # O(p)
     lex = _clean(raw)  # O(p)
     parts = raw.rstrip("/").split("/")  # O(p)
     if ".." not in parts or "?" in parts or "\0" in raw:  # O(p)
@@ -297,17 +308,21 @@ def _places(t, base):  # O(p) syscalls | the paths the operand t names from base
 
 class _State:  # O(1)
     """The shell: possible directories, previous directories, pushd stack, variables, dirs made by `mkdir -p`."""
-    def __init__(self, dirs):  # O(1)
-        self.dirs, self.old, self.stack, self.vars, self.made = tuple(dirs), tuple(dirs), [], {}, set()  # O(1)
+    def __init__(self, dirs: Iterable[str | None]) -> None:  # O(1)
+        self.dirs, self.old = tuple(dirs), tuple(dirs)  # O(1)
+        self.stack: list[tuple[str | None, ...]] = []  # O(1)
+        self.vars: dict[str, str | None] = {}  # O(1)
+        self.made: set[str] = set()  # O(1)
         self.shared: dict[str, Any] = {"disturbed": False, "written": set(), "wrote": set(), "scripts": {}, "copied": [], "redir": set(), "other": set(), "reused": {}}  # paths written so far; scripts made by heredoc | O(1)
         self.cond = False  # O(1)
-        self.forced = set()  # names made unknown by fork_for; not copied back | O(1)
+        self.forced: set[str] = set()  # names made unknown by fork_for; not copied back | O(1)
         self.nested = False  # a shell's -c body: its cd lands where the guard cannot follow (the old guard's rule) | O(1)
-        self.multi = {}  # variable -> its earlier values in this command (each is judged too) | O(1)
+        self.multi: dict[str, list[str]] = {}  # variable -> its earlier values in this command (each is judged too) | O(1)
         self.here = tuple(dirs)  # the directories the current command runs in (PWD, ~+) | O(1)
-        self.stdin, self.pipe = [], False  # what every command of this walk reads: a block's heredocs and here-strings, a pipe | O(1)
+        self.stdin: list[str] = []  # what every command of this walk reads: a block's heredocs and here-strings | O(1)
+        self.pipe = False  # ... or a pipe | O(1)
 
-    def fork(self, dirs):  # O(v)
+    def fork(self, dirs: Iterable[str | None]) -> _State:  # O(v)
         s = _State(dirs)  # O(1)
         s.old, s.stack, s.vars, s.made = self.old, list(self.stack), dict(self.vars), set(self.made)  # O(v)
         s.multi = {k: list(v) for k, v in self.multi.items()}  # O(v)
@@ -315,7 +330,7 @@ class _State:  # O(1)
         s.stdin, s.pipe = list(self.stdin), self.pipe  # O(docs)
         return s  # O(1)
 
-    def fork_for(self, c):  # O(v) | the shell a command's -c, eval, source or stdin body runs in: its own per-command KNOWN variables are unknown there
+    def fork_for(self, c: _Cmd) -> _State:  # O(v) | the shell a command's -c, eval, source or stdin body runs in: its own per-command KNOWN variables are unknown there
         s = self.fork(c.inn)  # O(v)
         s.forced = set()  # O(1)
         for name in c.cmdenv:  # O(1)
@@ -327,25 +342,27 @@ class _State:  # O(1)
 
 class _Cmd:  # O(1)
     """One simple command as walked: its segment, the directories it runs in, and the directories it leaves."""
-    def __init__(self, seg, inn, persist, piped, docs, cond):  # O(1)
+    def __init__(self, seg: Segment, inn: tuple[str | None, ...], persist: bool, piped: bool, docs: list[str], cond: bool) -> None:  # O(1)
         self.seg, self.inn, self.persist, self.piped, self.docs, self.cond = seg, inn, persist, piped, docs, cond  # O(1)
         self.chained = False  # after && or ||: the command may not run | O(1)
-        self.stdin, self.pipe = [], False  # what the blocks around the command feed it (already part of docs / piped) | O(1)
+        self.stdin: list[str] = []  # what the blocks around the command feed it (already part of docs / piped) | O(1)
+        self.pipe = False  # O(1)
         self.ok = self.fail = inn  # directories after the command succeeds / fails | O(1)
-        self.cmdenv = set()  # KNOWN names set only for this command (NAME=value prefix, env NAME=value): unknown in its nested bodies | O(1)
+        self.cmdenv: set[str] = set()  # KNOWN names set only for this command (NAME=value prefix, env NAME=value): unknown in its nested bodies | O(1)
 
 
-def _winpath(p):  # O(p)
+def _winpath(p: str) -> str:  # O(p)
     m = re.match(r"^([A-Za-z]):[\\/](.*)$", p)  # O(p)
-    return "/" + m.group(1).lower() + "/" + m.group(2).replace("\\", "/") if m else p  # O(p)
+    out: str = "/" + m.group(1).lower() + "/" + m.group(2).replace("\\", "/") if m else p  # O(p)
+    return out  # O(1)
 
 
-def _clean(p):  # O(p) | lexically normalised, one leading slash
+def _clean(p: str) -> str:  # O(p) | lexically normalised, one leading slash
     n = os.path.normpath(p)  # O(p)
     return "/" + n.lstrip("/") if n.startswith("/") else n  # O(p)
 
 
-def _union(*sets):  # O(d) | ordered union, (None,) when too many
+def _union(*sets: Iterable[str | None]) -> tuple[str | None, ...]:  # O(d) | ordered union, (None,) when too many
     out = []  # O(1)
     for s in sets:  # O(1)
         for d in s:  # O(d)
@@ -354,22 +371,22 @@ def _union(*sets):  # O(d) | ordered union, (None,) when too many
     return tuple(out) if len(out) <= MAX_DIRS else (None,)  # O(1)
 
 
-def _base(w):  # O(p) | command name: no folder, no .exe
+def _base(w: str) -> str:  # O(p) | command name: no folder, no .exe
     b = w.replace("\\", "/").rsplit("/", 1)[-1]  # O(p)
     return b[:-4] if b.lower().endswith(".exe") else b  # O(1)
 
 
-def _unknown(ctx, word):  # O(1) | verdict for a target the guard cannot name; next to a protected name it may be that file
+def _unknown(ctx: _Ctx, word: str) -> Verdict | None:  # O(1) | verdict for a target the guard cannot name; next to a protected name it may be that file
     if ctx.mentions:  # O(1)
         return Verdict("?", "?", "protected", word)  # O(1)
     return Verdict("?", "?", ctx.kind, word) if ctx.enforce else None  # O(1)
 
 
-def _allowed(rel, mode):  # O(patterns) | may the coordinator write the project-relative path?
+def _allowed(rel: str, mode: str) -> bool:  # O(patterns) | may the coordinator write the project-relative path?
     return any(fnmatchcase(rel, pat) for pat in (HUMAN_OK if mode == "human" else ACTIVE_OK))  # O(patterns * p)
 
 
-def _wt_rel(rel, projreal):  # O(depth) | the path below the deepest linked worktree root it lies in, or None
+def _wt_rel(rel: str, projreal: str) -> str | None:  # O(depth) | the path below the deepest linked worktree root it lies in, or None
     r, pre, wrel = rel, "", None  # O(1)
     while "/" in r:  # O(depth)
         head, r = r.split("/", 1)  # O(p)
@@ -387,23 +404,23 @@ def _wt_rel(rel, projreal):  # O(depth) | the path below the deepest linked work
     return wrel  # O(1)
 
 
-def _rel(real, projreal):  # O(p) | project-relative (case-insensitive prefix), "" for the root, None outside
+def _rel(real: str, projreal: str) -> str | None:  # O(p) | project-relative (case-insensitive prefix), "" for the root, None outside
     a, b = real.lower(), projreal.lower()  # O(p)
     if a == b:  # O(p)
         return ""  # O(1)
     return real[len(projreal) + 1:] if a.startswith(b.rstrip("/") + "/") else None  # O(p)
 
 
-def _holds(real, projreal):  # O(p) | is the project the folder or below it?
+def _holds(real: str, projreal: str) -> bool:  # O(p) | is the project the folder or below it?
     return (projreal.lower() + "/").startswith(real.lower().rstrip("/") + "/")  # O(p)
 
 
-def _apart(real, projreal):  # O(p) | the folder lies outside the project, and its parent neither lies inside nor holds it
+def _apart(real: str, projreal: str) -> bool:  # O(p) | the folder lies outside the project, and its parent neither lies inside nor holds it
     up = os.path.dirname(real)  # O(p)
     return _rel(real, projreal) is None and _rel(up, projreal) is None and not _holds(up, projreal)  # O(p)
 
 
-def _isdir(p, base):  # O(1) | is p an existing folder from base?
+def _isdir(p: str, base: str | None) -> bool:  # O(1) | is p an existing folder from base?
     try:  # O(1)
         full = p if p.startswith("/") else (base + "/" + p if base else None)  # O(p)
         return full is not None and os.path.isdir(full)  # O(1)
@@ -411,7 +428,7 @@ def _isdir(p, base):  # O(1) | is p an existing folder from base?
         return False  # O(1)
 
 
-def _hardlinked(real):  # O(1) | an existing regular file with more than one name
+def _hardlinked(real: str) -> bool:  # O(1) | an existing regular file with more than one name
     try:  # O(1)
         st = os.stat(real)  # O(1)
     except (OSError, ValueError):  # O(1)
@@ -419,22 +436,24 @@ def _hardlinked(real):  # O(1) | an existing regular file with more than one nam
     return stat.S_ISREG(st.st_mode) and st.st_nlink > 1  # O(1)
 
 
-def _owned(real, ctx):  # O(owns) | does the inline task own the real path, taken relative to the plan's root?
-    rel = _rel(real, ctx.inline[0])  # never "" and never outside the root | O(p)
+def _owned(real: str, ctx: _Ctx) -> bool:  # O(owns) | does the inline task own the real path, taken relative to the plan's root?
+    inline = ctx.inline  # O(plan) once
+    assert inline  # O(1) every caller asks for an inline build first
+    rel = _rel(real, inline[0])  # never "" and never outside the root | O(p)
     if not rel:  # O(1)
         return False  # O(1)
     import next_tasks  # lazy | O(1)
-    return next_tasks.owns_match(rel, ctx.inline[1])  # O(owns)
+    return next_tasks.owns_match(rel, inline[1])  # O(owns)
 
 
-def _judge_path(path, base, ctx, name=None, stays=True):  # O(p + depth) | the policy's verdict for one path from directory base; a path below a link this call made is judged at its source too
+def _judge_path(path: str, base: str | None, ctx: _Ctx, name: str | None = None, stays: bool = True) -> Verdict | None:  # O(p + depth) | the policy's verdict for one path from directory base; a path below a link this call made is judged at its source too
     v = _judge_path0(path, base, ctx, name, stays)  # O(p + depth)
     if not ctx.aliases or (v is not None and (v.kind == "protected" or ".." not in path.split("/"))):  # O(p)
         return v  # O(1)
     return _both((v, _via_alias(path, base, ctx, name, stays)))  # after a `..` a blocked disk place does not stand for the place through a link (#1262) | O(p + depth)
 
 
-def _via_alias(path, base, ctx, name, stays):  # O(p * depth * ups) | the verdict for the path rewritten from a link's destination to its source (#1242), one `..` at a time (#1262)
+def _via_alias(path: str, base: str | None, ctx: _Ctx, name: str | None, stays: bool) -> Verdict | None:  # O(p * depth * ups) | the verdict for the path rewritten from a link's destination to its source (#1242), one `..` at a time (#1262)
     p = _winpath(path)  # O(p)
     if p == "" or p.startswith("/dev/") or "\0" in p:  # O(p)
         return None  # O(1)
@@ -463,7 +482,7 @@ def _via_alias(path, base, ctx, name, stays):  # O(p * depth * ups) | the verdic
     return _both(found)  # O(v^2)
 
 
-def _alias_hit(path, p, forms, tail, ctx, name, stays):  # O(p * depth) | the verdict through the longest link destination that leads a form, tail appended; False when none does; at most 8 rewrites, then unknown
+def _alias_hit(path: str, p: str, forms: Iterable[str], tail: list[str], ctx: _Ctx, name: str | None, stays: bool) -> Verdict | None | Literal[False]:  # O(p * depth) | the verdict through the longest link destination that leads a form, tail appended; False when none does; at most 8 rewrites, then unknown
     for form in forms:  # O(1)
         fp = form.split("/")  # O(p)
         for k in range(len(fp), 0, -1):  # the longest link destination first | O(p)
@@ -487,7 +506,7 @@ def _alias_hit(path, p, forms, tail, ctx, name, stays):  # O(p * depth) | the ve
     return False  # O(1)
 
 
-def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the policy's verdict for one path from directory base
+def _judge_path0(path: str, base: str | None, ctx: _Ctx, name: str | None = None, stays: bool = True) -> Verdict | None:  # O(p + depth) | the policy's verdict for one path from directory base
     p = _winpath(path)  # O(p)
     if p == "" or p.startswith("/dev/"):  # O(1)
         return None  # O(1)
@@ -500,7 +519,7 @@ def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the 
         if not prefix or (base is None and not prefix.startswith("/")) or ".." in parts[k:] or ("/".join(parts[:k + 1]) in ctx.fresh and _may_climb("/".join(parts[k + 1:]))):  # O(MAX_BRACE * p)
             return _unknown(ctx, path)  # O(1)
         through = False  # does a form lie inside the project, below its whole tree? | O(1)
-        for real in _lands(prefix if prefix.startswith("/") else base + "/" + prefix):  # O(p) syscalls
+        for real in _lands(prefix if prefix.startswith("/") else (base or "") + "/" + prefix):  # O(p) syscalls
             rel = _rel(real, ctx.projreal)  # O(p)
             if real.lower() in ctx.cache_dirs:  # an unknown name in the Python cache folder may be the cache | O(p)
                 return Verdict(real, real, "protected")  # O(1)
@@ -521,7 +540,7 @@ def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the 
         if name == "?" and ctx.mode == "human":  # an unknown file in the run folder (rsync dir/, tar -C, unzip -d) may be the human gate | O(p + depth)
             folder = p.rstrip("/") or "/"  # O(p)
             if base is not None or folder.startswith("/"):  # O(1)
-                frs = [_rel(r, ctx.projreal) for r in _lands(folder if folder.startswith("/") else base + "/" + folder)]  # O(p) syscalls
+                frs = [_rel(r, ctx.projreal) for r in _lands(folder if folder.startswith("/") else (base or "") + "/" + folder)]  # O(p) syscalls
             else:  # O(1)
                 frs = [_clean(folder).lstrip("/")]  # O(p)
             for fr in frs:  # O(1)
@@ -542,12 +561,12 @@ def _judge_path0(path, base, ctx, name=None, stays=True):  # O(p + depth) | the 
         if not _allowed("x/" + p, ctx.mode):  # passed on the STAYS exception alone: judge it from the project root (links, protected names, hard links) | O(p)
             return _judge_path(p, ctx.projn, ctx, name, stays)  # O(p + depth)
         return None  # O(1)
-    raw = p if p.startswith("/") else base + "/" + p  # O(p)
+    raw = p if p.startswith("/") else (base or "") + "/" + p  # O(p)
     full = _clean(raw)  # O(p)
     return _both([_judge_real(full, real, ctx) for real in _lands(raw)])  # O(p + depth) syscalls
 
 
-def _judge_real(full, real, ctx):  # O(p + depth) | the policy's verdict for one real path a write to the cleaned path full may reach
+def _judge_real(full: str, real: str, ctx: _Ctx) -> Verdict | None:  # O(p + depth) | the policy's verdict for one real path a write to the cleaned path full may reach
     if real.lower() in ctx.prot_abs or full.lower() in ctx.prot_abs:  # a run file of a state folder, even outside the project | O(1)
         return Verdict(real, real, "protected")  # O(1)
     if real.lower() in ctx.caches:  # the Python cache the hook trusts: a fake interpreter there would pass everything | O(p)
@@ -576,12 +595,12 @@ def _judge_real(full, real, ctx):  # O(p + depth) | the policy's verdict for one
     return Verdict(rel, absolute, ctx.kind)  # O(1)
 
 
-def _ifs(st):  # O(v) | the characters an unquoted expansion splits on; None when IFS may be unknown
+def _ifs(st: _State) -> str | None:  # O(v) | the characters an unquoted expansion splits on; None when IFS may be unknown
     vals = [st.vars.get("IFS", DEFAULT_IFS)] + list(st.multi.get("IFS", []))  # O(v)
     if any(x is None for x in vals):  # O(v)
         return None  # O(1)
-    out = ""  # O(1)
-    for x in vals:  # O(v)
+    out: str = ""  # O(1)
+    for x in (v for v in vals if v is not None):  # O(v)
         out += "".join(ch for ch in x if ch not in out)  # O(p)
     return out  # O(1)
 
@@ -596,7 +615,7 @@ MKTEMP_FUNC_OPEN = re.compile(r"(?:\s*\(\s*\))?\s*\{")  # what follows a header 
 MKTEMP_DO = re.compile(r"(?:^|[;\n&|])[ \t]*do\s")  # a loop body starts | O(1)
 
 
-def _repeats(text):  # O(n) | may the last mktemp in the text run twice: it sits after a `do`, or inside a function body (#1217)
+def _repeats(text: str) -> bool:  # O(n) | may the last mktemp in the text run twice: it sits after a `do`, or inside a function body (#1217)
     last = text.rfind("mktemp")  # O(n)
     d = MKTEMP_DO.search(text)  # O(n)
     if d is not None and d.start() < last:  # O(1)
@@ -630,22 +649,22 @@ def _repeats(text):  # O(n) | may the last mktemp in the text run twice: it sits
     return False  # O(1)
 
 
-def _may_climb(rest):  # O(MAX_BRACE * p) | may a brace word or a dot glob below a mktemp folder expand to `..`?
+def _may_climb(rest: str) -> bool:  # O(MAX_BRACE * p) | may a brace word or a dot glob below a mktemp folder expand to `..`?
     alts = _braces(rest)  # O(MAX_BRACE * p)
     if alts is None:  # a brace the guard cannot expand | O(1)
         return True  # O(1)
     return any(x == ".." or (x.startswith(".") and _is_glob(x) and fnmatchcase("..", x)) for a in alts for x in a.split("/"))  # O(MAX_BRACE * p)
 
 
-def _in_fresh(d, ctx):  # O(f) | a path that is, or lies below, a mktemp value
+def _in_fresh(d: str, ctx: _Ctx) -> bool:  # O(f) | a path that is, or lies below, a mktemp value
     return any(d == f or d.startswith(f + "/") for f in ctx.fresh)  # O(f)
 
 
-def _twin(path, st):  # O(p) | may two mktemp folders of this call both read as this path? (each reads `<root>/?`)
-    return st.shared.get("twin", False) and "?" in path.split("/")  # O(p)
+def _twin(path: str, st: _State) -> bool:  # O(p) | may two mktemp folders of this call both read as this path? (each reads `<root>/?`)
+    return bool(st.shared.get("twin", False)) and "?" in path.split("/")  # O(p)
 
 
-def _made(d, st, ctx):  # O(f + p) | a folder this call surely made: by `mkdir -p`, or a mktemp folder itself (#1217)
+def _made(d: str, st: _State, ctx: _Ctx) -> bool:  # O(f + p) | a folder this call surely made: by `mkdir -p`, or a mktemp folder itself (#1217)
     if not _in_fresh(d, ctx):  # O(f)
         return d in st.made  # O(1)
     if ctx.nofolder:  # the value may be a file or empty: mkdir and cd at or below it may fail | O(1)
@@ -653,7 +672,7 @@ def _made(d, st, ctx):  # O(f + p) | a folder this call surely made: by `mkdir -
     return d in ctx.fresh or (d in st.made and not _twin(d, st))  # below it: made in this folder, not its twin | O(p)
 
 
-def _mktemp_root(ctx):  # O(p) | the folder mktemp makes its names in: an existing absolute folder without a glob character, else None
+def _mktemp_root(ctx: _Ctx) -> str | None:  # O(p) | the folder mktemp makes its names in: an existing absolute folder without a glob character, else None
     env = os.environ.get("TMPDIR") or ""  # O(1)
     root = MKTEMP_FALLBACK if not env else ctx.tmpdir  # O(1)
     if not root:  # O(1)
@@ -665,7 +684,7 @@ def _mktemp_root(ctx):  # O(p) | the folder mktemp makes its names in: an existi
     return root  # O(1)
 
 
-def _mktemp_value(val, st, ctx):  # O(p) | `<root>/?` for a value that is one `$(mktemp [-d] [-q] [-t PREFIX])`, else None (#1217)
+def _mktemp_value(val: str, st: _State, ctx: _Ctx) -> str | None:  # O(p) | `<root>/?` for a value that is one `$(mktemp [-d] [-q] [-t PREFIX])`, else None (#1217)
     site = (id(ctx.site and ctx.site[0]), ctx.site and ctx.site[1])  # O(1)
     path = ("PATH" in st.vars or st.shared.get("path")) and (ctx.repeats or site not in ctx.sites)  # a changed PATH may find another mktemp; a re-walk of a site that runs once ran before it | O(1)
     if ctx.tmpset or ctx.shadow or "TMPDIR" in st.vars or path:  # O(1)
@@ -706,13 +725,13 @@ def _mktemp_value(val, st, ctx):  # O(p) | `<root>/?` for a value that is one `$
     return out  # O(1)
 
 
-def _is_glob_of(val, ctx):  # O(p * f) | a value that is a glob once the fresh `<root>/?` parts are taken out
+def _is_glob_of(val: str, ctx: _Ctx) -> bool:  # O(p * f) | a value that is a glob once the fresh `<root>/?` parts are taken out
     for f in ctx.fresh:  # O(f)
         val = re.sub(re.escape(f) + r"(?=/|$)", "", val)  # O(p)
     return _is_glob(val)  # O(p)
 
 
-def _expand(text, st, ctx, split=True, quoted=False):  # O(p + v) | ~ and the variables the guard knows; unknown ones, and values bash would split (outside double quotes), stay as written
+def _expand(text: str, st: _State, ctx: _Ctx, split: bool = True, quoted: bool = False) -> str:  # O(p + v) | ~ and the variables the guard knows; unknown ones, and values bash would split (outside double quotes), stay as written
     if text[:1] == "~":  # O(1)
         if text == "~+" or text.startswith("~+/"):  # O(1)
             text = "$PWD" + text[2:]  # O(p)
@@ -726,7 +745,7 @@ def _expand(text, st, ctx, split=True, quoted=False):  # O(p + v) | ~ and the va
     cut = split and not quoted  # a quoted expansion is one word whatever its value holds | O(1)
     globbed = []  # O(1)
 
-    def sub(m):  # O(p)
+    def sub(m: re.Match[str]) -> str:  # O(p)
         if m.group(0) == "$$":  # the shell's PID: digits, never a path part | O(1)
             return PID_PLACEHOLDER  # O(1)
         name = m.group(1) or m.group(2)  # O(1)
@@ -751,20 +770,20 @@ def _expand(text, st, ctx, split=True, quoted=False):  # O(p + v) | ~ and the va
     return out  # O(1)
 
 
-def _home_env():  # O(p) | the hook's own HOME when it is an absolute path without a NUL, else None (the word stays as written)
+def _home_env() -> str | None:  # O(p) | the hook's own HOME when it is an absolute path without a NUL, else None (the word stays as written)
     h = os.environ.get("HOME") or ""  # O(1)
     return h if os.path.isabs(h) and "\0" not in h else None  # O(p)
 
 
-def _tilde_user(t):  # O(1) | `~name/...`: a home folder the guard cannot name
+def _tilde_user(t: str) -> bool:  # O(1) | `~name/...`: a home folder the guard cannot name
     return t.startswith("~") and not (t in ("~", "~+", "~-") or t.startswith(("~/", "~+/", "~-/")))  # O(1)
 
 
-def _is_glob(w):  # O(p) | does the text hold a glob: `*`, `?` or `[...]`
+def _is_glob(w: str) -> bool:  # O(p) | does the text hold a glob: `*`, `?` or `[...]`
     return "*" in w or "?" in w or ("[" in w and "]" in w[w.index("[") + 1:])  # O(p)
 
 
-def _braces(w, depth=0):  # O(MAX_BRACE * p) | bash brace expansion of w; None for a sequence {a..b}, too many words or groups
+def _braces(w: str, depth: int = 0) -> list[str] | None:  # O(MAX_BRACE * p) | bash brace expansion of w; None for a sequence {a..b}, too many words or groups
     if depth > MAX_BRACE:  # O(1)
         return None  # O(1)
     i = w.find("{")  # O(p)
@@ -796,7 +815,7 @@ def _braces(w, depth=0):  # O(MAX_BRACE * p) | bash brace expansion of w; None f
     return [w]  # O(1)
 
 
-def _loose(w):  # O(MAX_BRACE * p) | every word a brace word may reach, a comma-less `{x}` read as `x` too
+def _loose(w: str) -> list[str]:  # O(MAX_BRACE * p) | every word a brace word may reach, a comma-less `{x}` read as `x` too
     s = w  # O(1)
     while True:  # O(p) rounds
         s2 = re.sub(r"\{([^{},]*)\}", r"\1", s)  # O(p)
@@ -811,14 +830,14 @@ def _loose(w):  # O(MAX_BRACE * p) | every word a brace word may reach, a comma-
     return out  # O(1)
 
 
-def _flags(seg, ctx):  # O(w + v) | word -> its glob/brace flag ("g", "b", "u"), for the flagged words of the segment and the glob values
+def _flags(seg: Segment, ctx: _Ctx) -> dict[str, str]:  # O(w + v) | word -> its glob/brace flag ("g", "b", "u"), for the flagged words of the segment and the glob values
     fl = {w: f for w, f in zip(seg.words, seg.globs) if f}  # O(w)
     for x in ctx.vglob:  # O(v)
         fl.setdefault(x, "g")  # O(1)
     return fl  # O(1)
 
 
-def _flag_of(t, fl):  # O(w * p) | the flag of the word a target came from ("" for a literal)
+def _flag_of(t: str, fl: Mapping[str, str]) -> str:  # O(w * p) | the flag of the word a target came from ("" for a literal)
     if not fl or not any(ch in t for ch in "*?[{"):  # O(p)
         return ""  # O(1)
     if t in fl:  # O(1)
@@ -826,7 +845,7 @@ def _flag_of(t, fl):  # O(w * p) | the flag of the word a target came from ("" f
     return next((f for w, f in fl.items() if t in w or w in t), "")  # a target cut from a word (of=, --out=) | O(w * p)
 
 
-def _glob_check(t, inn, st, ctx, name=None, protect_only=False):  # O(d * p) | a glob target, from every directory
+def _glob_check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str | None = None, protect_only: bool = False) -> Verdict | None:  # O(d * p) | a glob target, from every directory
     """Protected when the glob may match a protected file (also `orch*` from inside .superlite), in every mode; else the
     glob's part of the path is unknown ("?"): `docs/plans/*` stays in docs/plans, `*/x` may be anywhere."""
     m = re.match(r"^\$(?:\{\w+\}|\w+)/+(.+)$", t)  # `$VAR/rest`: rest judged from an unknown directory | O(p)
@@ -864,7 +883,7 @@ def _glob_check(t, inn, st, ctx, name=None, protect_only=False):  # O(d * p) | a
     return found  # O(1)
 
 
-def _check_flagged(t, inn, st, ctx, name, flag):  # O(MAX_BRACE * d * p) | a glob or brace target
+def _check_flagged(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str | None, flag: str) -> Verdict | None:  # O(MAX_BRACE * d * p) | a glob or brace target
     for a in _loose(t):  # a protected file reached through a glob or brace (orch*, {orchestrator.json}): every mode | O(alts)
         v = _glob_check(a, inn, st, ctx, name, True) if _is_glob(a) else _check(a, inn, st, ctx, name)  # O(d * p)
         if v is not None and v.kind == "protected":  # O(1)
@@ -880,7 +899,7 @@ def _check_flagged(t, inn, st, ctx, name, flag):  # O(MAX_BRACE * d * p) | a glo
     return found  # O(1)
 
 
-def _exclude_sub_ok(text):  # O(len(text)) | True when the text has no `$(` or backtick inside single quotes (there it is a literal file name) and nothing that may redirect or replace git
+def _exclude_sub_ok(text: str) -> bool:  # O(len(text)) | True when the text has no `$(` or backtick inside single quotes (there it is a literal file name) and nothing that may redirect or replace git
     if SHADOW.search(text):  # O(len(text))
         return False  # O(1)
     q = ""  # the open quote
@@ -899,7 +918,7 @@ def _exclude_sub_ok(text):  # O(len(text)) | True when the text has no `$(` or b
     return True  # O(1)
 
 
-def _check(t, inn, st, ctx, name=None, flag="", quoted=False, redir=False):  # O(d * (p + depth)) | verdict for one target from every possible directory
+def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str | None = None, flag: str = "", quoted: bool = False, redir: bool = False) -> Verdict | None:  # O(d * (p + depth)) | verdict for one target from every possible directory
     if _tilde_user(t):  # `~name/x`: a folder the guard cannot name | O(1)
         return _unknown(ctx, t)  # O(1)
     if EXCLUDE_SUB.match(t) and _exclude_sub_ok(ctx.text):  # git's own answer for the local exclude file (#599), unless GIT_* may redirect it | O(p)
@@ -949,7 +968,7 @@ def _check(t, inn, st, ctx, name=None, flag="", quoted=False, redir=False):  # O
     return found  # O(1)
 
 
-def _cd_to(dirs, target, cdpath=False):  # O(d * p) | each directory after `cd target`; None when unreadable
+def _cd_to(dirs: tuple[str | None, ...], target: str | None, cdpath: bool = False) -> tuple[str | None, ...]:  # O(d * p) | each directory after `cd target`; None when unreadable
     if target is None or "$" in target or "`" in target:  # O(p)
         return tuple(None for _ in dirs[:1]) or (None,)  # O(1)
     out = []  # O(1)
@@ -968,8 +987,9 @@ def _cd_to(dirs, target, cdpath=False):  # O(d * p) | each directory after `cd t
     return tuple(out)  # O(d)
 
 
-def _skip_opts(words, i, short_vals, long_vals):  # O(w) | index after the options of a wrapper, and the values found
-    found, n = {}, len(words)  # O(1)
+def _skip_opts(words: list[str], i: int, short_vals: str, long_vals: Sequence[str]) -> tuple[int, dict[str, str]]:  # O(w) | index after the options of a wrapper, and the values found
+    found: dict[str, str] = {}  # O(1)
+    n = len(words)  # O(1)
     while i < n:  # O(w)
         x = words[i]  # O(1)
         if x == "--":  # O(1)
@@ -998,7 +1018,7 @@ def _skip_opts(words, i, short_vals, long_vals):  # O(w) | index after the optio
     return i, found  # O(1)
 
 
-def _unwrap(words, dyn, c, st, ctx, bare):  # O(w) | (command words, dyn, directories, xargs?, shell-on-stdin?, bare)
+def _unwrap(words: list[str], dyn: list[bool], c: _Cmd, st: _State, ctx: _Ctx, bare: list[bool]) -> tuple[list[str], list[bool], tuple[str | None, ...], bool, bool, list[bool]]:  # O(w) | (command words, dyn, directories, xargs?, shell-on-stdin?, bare)
     inn, xargs, sh = c.inn, False, False  # O(1)
     while words:  # O(w) per wrapper
         base = _base(words[0])  # O(p)
@@ -1038,11 +1058,15 @@ def _unwrap(words, dyn, c, st, ctx, bare):  # O(w) | (command words, dyn, direct
         if chdir is not None:  # env -C and sudo -D change the directory of the command | O(1)
             inn = _cd_to(inn, _expand(chdir, st, ctx))  # O(d * p)
         split = got.get("S", got.get("split-string"))  # env -S STRING is a command line | O(1)
-        rest, rdyn, rbare = words[i:], dyn[i:], bare[i:]  # O(w)
+        rest: list[str] = words[i:]  # O(w)
+        rdyn: list[bool] = dyn[i:]  # O(w)
+        rbare: list[bool] = bare[i:]  # O(w)
         if split is not None:  # O(1)
             segs = guard_lex.split(split)  # O(p)
             if segs:  # O(1)
-                sw, sd, sb = list(segs[0].words), list(segs[0].dyn), _bare(segs[0])  # O(w)
+                sw: list[str] = list(segs[0].words)  # O(w)
+                sd: list[bool] = list(segs[0].dyn)  # O(w)
+                sb: list[bool] = _bare(segs[0])  # O(w)
                 n = 0  # O(1)
                 while n < len(sw) and ASSIGN.match(sw[n]):  # leading NAME=value words are env's own: skipped | O(w)
                     nm = sw[n].split("=", 1)[0].rstrip("+")  # O(1)
@@ -1054,14 +1078,15 @@ def _unwrap(words, dyn, c, st, ctx, bare):  # O(w) | (command words, dyn, direct
         words, dyn, bare = rest, rdyn, rbare  # O(1)
     if sh and not words:  # O(1)
         words, dyn, bare = ["sh"], [False], [True]  # O(1)
-    return words, dyn, inn, xargs, sh, bare  # O(1)
+    left: tuple[list[str], list[bool], tuple[str | None, ...], bool, bool, list[bool]] = (words, dyn, inn, xargs, sh, bare)  # O(1)
+    return left  # O(1)
 
 
-def _bare(seg):  # O(w) | per word: does an expansion sit outside double quotes (a missing entry counts as True)
+def _bare(seg: Segment) -> list[bool]:  # O(w) | per word: does an expansion sit outside double quotes (a missing entry counts as True)
     return [seg.bare[k] if k < len(seg.bare) else True for k in range(len(seg.words))]  # O(w)
 
 
-def _defines_function(text, segs):  # O(s + distinct words * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
+def _defines_function(text: str, segs: list[Segment]) -> bool:  # O(s + distinct words * n) | does the command define a function (its body runs later)? the literal `function` command word, or a one-word `NAME` segment that `NAME() {` in the text defines
     seen = set()  # one-word names whose `NAME() {` search came back empty | O(1)
     for seg in segs:  # O(s)
         k = _lead(seg)  # O(w)
@@ -1076,7 +1101,7 @@ def _defines_function(text, segs):  # O(s + distinct words * n) | does the comma
     return False  # O(1)
 
 
-def _walk_text(text, st, ctx, depth, force_cond=False):  # O(n) | verdict for a command line of its own
+def _walk_text(text: str, st: _State, ctx: _Ctx, depth: int, force_cond: bool = False) -> Verdict | None:  # O(n) | verdict for a command line of its own
     if depth > MAX_DEPTH:  # O(1)
         return _unknown(ctx, f"nesting deeper than {MAX_DEPTH}")  # O(1)
     _tick(ctx)  # O(1)
@@ -1124,7 +1149,7 @@ def _walk_text(text, st, ctx, depth, force_cond=False):  # O(n) | verdict for a 
     return v  # O(n)
 
 
-def _copy_back(st, st2):  # O(v) | take a nested shell's variables back; changed ones keep their earlier value, and its extra values stay possible
+def _copy_back(st: _State, st2: _State) -> None:  # O(v) | take a nested shell's variables back; changed ones keep their earlier value, and its extra values stay possible
     for name, val in st2.vars.items():  # O(v)
         if val is None and name in st2.forced:  # a per-command value is no change of the outer shell | O(1)
             continue  # O(1)
@@ -1141,7 +1166,7 @@ def _copy_back(st, st2):  # O(v) | take a nested shell's variables back; changed
             del st.multi[name]  # O(1)
 
 
-def _walk_docs(docs, c, st, ctx, depth, shared=False):  # O(sum of docs) | judge heredoc programs as shell text
+def _walk_docs(docs: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int, shared: bool = False) -> Verdict | None:  # O(sum of docs) | judge heredoc programs as shell text
     for doc in docs:  # O(docs)
         st2 = st.fork_for(c)  # O(v)
         v = _walk_text(doc, st2, ctx, depth + 1)  # O(doc)
@@ -1153,8 +1178,8 @@ def _walk_docs(docs, c, st, ctx, depth, shared=False):  # O(sum of docs) | judge
     return None  # O(1)
 
 
-def _is_sl(words):  # O(w) | an sl call: `$SL`, or a script that really lies in this scripts folder (a name alone proves nothing)
-    def slish(w):  # O(p)
+def _is_sl(words: list[str]) -> bool:  # O(w) | an sl call: `$SL`, or a script that really lies in this scripts folder (a name alone proves nothing)
+    def slish(w: str) -> bool:  # O(p)
         if w in ("$SL", "${SL}"):  # O(1)
             return True  # O(1)
         if not w.startswith("/"):  # a relative path depends on the shell's directory: not trusted | O(1)
@@ -1175,13 +1200,14 @@ def _is_sl(words):  # O(w) | an sl call: `$SL`, or a script that really lies in 
     return False  # O(1)
 
 
-def _session_start(ctx):  # O(1) | the session start in epoch seconds from the transcript, read once; None when unknown
+def _session_start(ctx: _Ctx) -> float | None:  # O(1) | the session start in epoch seconds from the transcript, read once; None when unknown
     if ctx._start is False:  # O(1)
         ctx._start = guard_files.session_start(ctx.transcript)  # O(1)
-    return ctx._start  # O(1)
+    start: float | None = ctx._start  # O(1)
+    return start  # O(1)
 
 
-def _session_written(real, ctx):  # O(git) | is the script file (real path) one this session wrote? its scratch folder, else untracked, outside the plugin (unless in the project) and changed since the session start
+def _session_written(real: str, ctx: _Ctx) -> bool:  # O(git) | is the script file (real path) one this session wrote? its scratch folder, else untracked, outside the plugin (unless in the project) and changed since the session start
     low = real.lower()  # O(p)
     for sd in ctx.sds:  # O(s)
         if low.startswith(os.path.join(os.path.realpath(sd), "scratch").lower().rstrip("/") + "/"):  # O(p)
@@ -1198,7 +1224,7 @@ def _session_written(real, ctx):  # O(git) | is the script file (real path) one 
     return rc != 0  # tracked only on a clean yes; a git error counts as untracked | O(1)
 
 
-def _disk_script(full, operand, lang, argv, c, st, ctx, depth):  # O(n) | verdict for a script file an earlier call of this session wrote; None when the file is no such script
+def _disk_script(full: str, operand: str, lang: str | None, argv: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | verdict for a script file an earlier call of this session wrote; None when the file is no such script
     real = _real(full)  # O(p)
     if real not in ctx.disk:  # each file is read once per call | O(p)
         text, why, mine = None, None, False  # O(1)
@@ -1212,6 +1238,7 @@ def _disk_script(full, operand, lang, argv, c, st, ctx, depth):  # O(n) | verdic
         return None  # O(1)
     if why:  # O(1)
         return _unknown(ctx, f"{operand}: a script this session wrote, {why}")  # O(1)
+    assert text is not None  # O(1) script_text gives a text or a why
     name = lang  # O(1)
     if lang is None:  # O(1)
         lang, name = guard_files.script_lang(text)  # O(m)
@@ -1226,7 +1253,7 @@ def _disk_script(full, operand, lang, argv, c, st, ctx, depth):  # O(n) | verdic
 
 CODE = {"py": ("python3", "-c"), "js": ("node", "-e"), "pl": ("perl", "-e"), "rb": ("ruby", "-e"), "php": ("php", "-r")}  # language -> interpreter and its inline-code flag | O(1)
 
-def _code_run(lang, text, argv, full, c, st, ctx):  # O(len) | verdict for the code of a script file (heredoc-written or on disk) of a non-shell language: its targets judged like inline code, housekeeping included
+def _code_run(lang: str, text: str, argv: list[str], full: str, c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(len) | verdict for the code of a script file (heredoc-written or on disk) of a non-shell language: its targets judged like inline code, housekeeping included
     interp, flag = CODE[lang]  # O(1)
     w = _argv_sub([interp, flag, text] + list(argv))  # O(len)
     pairs = [(t, "?") for t in _tool_targets(ctx, w, text=ctx.text, file=full)]  # O(len)
@@ -1244,11 +1271,11 @@ def _code_run(lang, text, argv, full, c, st, ctx):  # O(len) | verdict for the c
     return v  # O(1)
 
 
-def _lang_of(base):  # O(1) | the language an interpreter command runs
+def _lang_of(base: str) -> str:  # O(1) | the language an interpreter command runs
     return "py" if base.startswith(("python", "pypy")) else {"node": "js", "nodejs": "js", "bun": "js", "perl": "pl", "ruby": "rb", "php": "php"}[base]  # O(1)
 
 
-def _operand(base, w):  # O(w) | index of the script file an interpreter runs, None for code, a module or stdin
+def _operand(base: str, w: list[str]) -> int | None:  # O(w) | index of the script file an interpreter runs, None for code, a module or stdin
     i, n, lang = 1, len(w), _lang_of(base)  # O(1)
     while i < n:  # O(w)
         x = w[i]  # O(1)
@@ -1265,7 +1292,7 @@ def _operand(base, w):  # O(w) | index of the script file an interpreter runs, N
     return None  # O(1)
 
 
-def _uv(words, c, st, ctx, depth):  # O(n) | `uv run [options] X.py` and `uv run --script X` as `python3 X`
+def _uv(words: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | `uv run [options] X.py` and `uv run --script X` as `python3 X`
     i, n = 2, len(words)  # O(1)
     while i < n:  # O(w)
         x = words[i]  # O(1)
@@ -1282,7 +1309,7 @@ def _uv(words, c, st, ctx, depth):  # O(n) | `uv run [options] X.py` and `uv run
     return _run_script(words[i], "py", words[i + 1:], c, st, ctx, depth)  # O(n)
 
 
-def _run_script(operand, lang, argv, c, st, ctx, depth):  # O(n) | verdict for a script file: its text from a heredoc of this call (judged like a -c body), any other write of it is unknown, else a file an earlier call of this session wrote, judged by its text
+def _run_script(operand: str, lang: str | None, argv: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | verdict for a script file: its text from a heredoc of this call (judged like a -c body), any other write of it is unknown, else a file an earlier call of this session wrote, judged by its text
     operand = _expand(operand, st, ctx)  # O(p + v)
     if "$" in operand or "`" in operand:  # O(1)
         return None  # O(1)
@@ -1314,7 +1341,7 @@ def _run_script(operand, lang, argv, c, st, ctx, depth):  # O(n) | verdict for a
     return _both(vs)  # O(v^2)
 
 
-def _after_alias(raw, ctx):  # O(p * a) syscalls | does a prefix of raw before a `..` lie at or below a link this call made? (#1277)
+def _after_alias(raw: str, ctx: _Ctx) -> bool:  # O(p * a) syscalls | does a prefix of raw before a `..` lie at or below a link this call made? (#1277)
     parts = raw.split("/")  # O(p)
     for j, x in enumerate(parts):  # O(p)
         if x == ".." and j:  # O(1)
@@ -1325,7 +1352,7 @@ def _after_alias(raw, ctx):  # O(p * a) syscalls | does a prefix of raw before a
     return False  # O(1)
 
 
-def _run_place(full, kern, operand, lang, argv, c, st, ctx, depth):  # O(n) | the verdict for a script run at one place: recorded text, an unknown write, a copy, or the file on disk
+def _run_place(full: str, kern: bool, operand: str, lang: str | None, argv: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | the verdict for a script run at one place: recorded text, an unknown write, a copy, or the file on disk
     scripts = st.shared["scripts"]  # O(1)
     real = _real(full) if "\0" not in full else full  # O(p) syscalls
     key = next((k for k in (full, real) if k in scripts), None)  # a text recorded at the file's real path is its text, however the run spells it  # O(1)
@@ -1333,7 +1360,7 @@ def _run_place(full, kern, operand, lang, argv, c, st, ctx, depth):  # O(n) | th
         key = next((k for k in scripts if "\0" not in k and _real(k) == real), None)  # O(s * p)
     if key is not None:  # O(1)
         if lang is None and guard_files.script_lang(scripts[key])[0] in CODE:  # run by its path: the shebang names the language | O(len)
-            return _code_run(guard_files.script_lang(scripts[key])[0], scripts[key], argv, full, c, st, ctx)  # O(len)
+            return _code_run(guard_files.script_lang(scripts[key])[0] or "", scripts[key], argv, full, c, st, ctx)  # O(len)
         if lang in CODE:  # O(1)
             return _code_run(lang, scripts[key], argv, full, c, st, ctx)  # O(len)
         st2 = st.fork_for(c)  # O(v)
@@ -1346,7 +1373,7 @@ def _run_place(full, kern, operand, lang, argv, c, st, ctx, depth):  # O(n) | th
     return _disk_script(full, operand, lang, argv, c, st, ctx, depth)  # O(n)
 
 
-def _shell(words, dyn, c, st, ctx, depth):  # O(n) | a shell's -c body, stdin program or process substitution
+def _shell(words: list[str], dyn: list[bool], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | a shell's -c body, stdin program or process substitution
     i, n, body, bi, has_s = 1, len(words), None, -1, False  # O(1)
     while i < n:  # O(w)
         x = words[i]  # O(1)
@@ -1393,8 +1420,9 @@ EVAL_SUBST = re.compile(r"\$\(([^()$`]*)\)|`([^`$()]*)`")  # a command substitut
 EVAL_UNSAFE = re.compile(r"[$`*?\[<>|&;(){}\n]")  # a character that makes a substitution not plainly literal | O(1)
 
 
-def _printf_text(words):  # O(w * p) | the output of printf F W... for %s, %%, \n, \t, \\; None for anything else
-    fmt, args, out, i = words[0], words[1:], [], 0  # O(1)
+def _printf_text(words: list[str]) -> str | None:  # O(w * p) | the output of printf F W... for %s, %%, \n, \t, \\; None for anything else
+    fmt, args, i = words[0], words[1:], 0  # O(1)
+    out: list[str] = []  # O(1)
     while True:  # the format is reused while words remain | O(w)
         j, used = 0, False  # O(1)
         while j < len(fmt):  # O(p)
@@ -1417,7 +1445,7 @@ def _printf_text(words):  # O(w * p) | the output of printf F W... for %s, %%, \
             return "".join(out)  # O(p)
 
 
-def _subst_output(inner):  # O(p) | the text of `echo W...` or `printf F W...` with literal words, else None
+def _subst_output(inner: str) -> str | None:  # O(p) | the text of `echo W...` or `printf F W...` with literal words, else None
     if EVAL_UNSAFE.search(inner):  # a variable, glob, redirect or control operator: not plainly literal | O(p)
         return None  # O(1)
     try:  # O(1)
@@ -1438,8 +1466,8 @@ def _subst_output(inner):  # O(p) | the text of `echo W...` or `printf F W...` w
     return None  # O(1)
 
 
-def _eval_resolve(part):  # O(p) | the part with each resolvable echo/printf substitution replaced by its output
-    def sub(m):  # O(p)
+def _eval_resolve(part: str) -> str:  # O(p) | the part with each resolvable echo/printf substitution replaced by its output
+    def sub(m: re.Match[str]) -> str:  # O(p)
         out = _subst_output(m.group(1) if m.group(1) is not None else m.group(2))  # O(p)
         return m.group(0) if out is None else out.rstrip("\n")  # a substitution cuts trailing newlines | O(p)
     return EVAL_SUBST.sub(sub, part)  # O(p)
@@ -1449,7 +1477,7 @@ SED_SCRIPT = re.compile(r"(?:(?:\d+|\$|/[^/\\]*/)(?:,(?:\d+|\$|/[^/\\]*/))?)?p")
 SHADOWED = re.compile(r"\bPATH\+?=|\b(?:alias|unalias|builtin|command|enable|hash)\b")  # a command that may swap the program | O(1)
 
 
-def _written_below(keys, st, only=None):  # O(k * s) | does a path in keys equal a key this call wrote, lie below one, or match one holding an unknown part (`?`, `$`) whose literal prefix leads it? (#780)
+def _written_below(keys: Iterable[str], st: _State, only: Iterable[str] | None = None) -> bool:  # O(k * s) | does a path in keys equal a key this call wrote, lie below one, or match one holding an unknown part (`?`, `$`) whose literal prefix leads it? (#780)
     for k in (*st.shared["wrote"], *st.shared["scripts"]) if only is None else only:  # O(s)
         k = k.lower()  # O(p)
         pre = re.split(r"[?$]", k, maxsplit=1)[0]  # O(p)
@@ -1459,7 +1487,7 @@ def _written_below(keys, st, only=None):  # O(k * s) | does a path in keys equal
     return False  # O(1)
 
 
-def _print_only(body, c, st, ctx, earlier=False):  # O(t * d + git) | is the body one `cat`/`head`/`tail`/`sed -n 'Np'` of literal git-tracked files (not scratch, not written by this call)? (#781)
+def _print_only(body: str, c: _Cmd, st: _State, ctx: _Ctx, earlier: bool = False) -> bool:  # O(t * d + git) | is the body one `cat`/`head`/`tail`/`sed -n 'Np'` of literal git-tracked files (not scratch, not written by this call)? (#781)
     if st.shared.get("linked"):  # a link made in this call: a read may see a write through its other name (#780) | O(1)
         return False  # O(1)
     segs = guard_lex.split(body)  # O(n)
@@ -1513,7 +1541,7 @@ def _print_only(body, c, st, ctx, earlier=False):  # O(t * d + git) | is the bod
     return True  # O(1)
 
 
-def _source_or_eval(base, words, dyn, c, st, ctx, depth):  # O(n) | eval and source/. run in the shell's own state
+def _source_or_eval(base: str, words: list[str], dyn: list[bool], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | eval and source/. run in the shell's own state
     earlier = st.shared.get("sourced", False)  # a source, . or eval ran before in this call: it may have defined cat, sed, head or tail (#781) | O(1)
     st.shared["sourced"] = True  # O(1)
     if base == "eval":  # O(1)
@@ -1550,7 +1578,7 @@ def _source_or_eval(base, words, dyn, c, st, ctx, depth):  # O(n) | eval and sou
     return _run_script(operand, "sh", words[2:], c, st, ctx, depth) if operand is not None else None  # O(n)
 
 
-def _cd(base, words, c, st, ctx):  # O(d * p) | the directories after cd, pushd, popd
+def _cd(base: str, words: list[str], c: _Cmd, st: _State, ctx: _Ctx) -> None:  # O(d * p) | the directories after cd, pushd, popd
     if not c.persist:  # a cd in a pipeline or a background job does not move the shell | O(1)
         return  # O(1)
     inn = c.inn  # O(1)
@@ -1602,7 +1630,7 @@ def _cd(base, words, c, st, ctx):  # O(d * p) | the directories after cd, pushd,
     c.fail = () if sure else (_union(inn, (None,)) if missing else inn)  # after `cd nope;` the old guard knew no folder | O(d)
 
 
-def _mkdir(words, c, st, ctx):  # O(t) | `mkdir -p X && cd X`: the folder exists after mkdir succeeds
+def _mkdir(words: list[str], c: _Cmd, st: _State, ctx: _Ctx) -> None:  # O(t) | `mkdir -p X && cd X`: the folder exists after mkdir succeeds
     flags = [w for w in words[1:] if w.startswith("-")]  # O(w)
     if not c.persist or c.seg.sep not in ("&&", ";", "\n") or not any(f == "--parents" or (not f.startswith("--") and "p" in f) for f in flags):  # O(w)
         return  # O(1)
@@ -1630,10 +1658,11 @@ def _mkdir(words, c, st, ctx):  # O(t) | `mkdir -p X && cd X`: the folder exists
 GLOB_EXT = re.compile(r"[*?]+(\.[A-Za-z0-9]+)")  # O(1) | `*.md`: any stem, one literal extension
 
 
-def _source_name(w, t):  # O(w) | the file name a cp/mv/ln/install of the first source would give inside folder t
+def _source_name(w: list[str], t: str) -> str:  # O(w) | the file name a cp/mv/ln/install of the first source would give inside folder t
     own = GLOB_EXT.fullmatch(t.rstrip("/").rsplit("/", 1)[-1])  # O(p)
     if own and w[0] == "mv" and t in w[1:]:  # mv removes a glob source: the files it names share the extension | O(w)
-        return "x" + own.group(1)  # O(1)
+        named: str = "x" + own.group(1)  # O(1)
+        return named  # O(1)
     for x in w[1:]:  # O(w)
         if not x.startswith("-") and x.rstrip("/") != t.rstrip("/"):  # O(1)
             if x.endswith("/") and w[0] in ("rsync", "cp") and len(x) > 1:  # `src/` copies its contents (rsync, BSD cp): any name | O(1)
@@ -1642,12 +1671,13 @@ def _source_name(w, t):  # O(w) | the file name a cp/mv/ln/install of the first 
             if nm and any(ch in nm for ch in "*?[") and "$" not in nm and "`" not in nm:  # a glob: the files share its literal extension when every source says so | O(w)
                 exts = {(gm.group(1) if (gm := GLOB_EXT.fullmatch(y.rstrip("/").rsplit("/", 1)[-1])) else None) for y in w[1:] if not y.startswith("-") and y.rstrip("/") != t.rstrip("/")}  # O(w * p)
                 only = next(iter(exts)) if len(exts) == 1 else None  # O(1)
-                return "x" + only if only is not None and w[0] in ("cp", "mv") else "?"  # O(1)
+                shared_ext: str = "x" + only if only is not None and w[0] in ("cp", "mv") else "?"  # O(1)
+                return shared_ext  # O(1)
             return nm if nm and not any(ch in nm for ch in "$`*?[") else "?"  # O(p)
     return "?"  # O(1)
 
 
-def _find(words, c, st, ctx, depth):  # O(w * d) | find -delete, -fprint and -exec over the start paths
+def _find(words: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(w * d) | find -delete, -fprint and -exec over the start paths
     i, n, starts = 1, len(words), []  # O(1)
     while i < n and words[i] in ("-H", "-L", "-P"):  # O(1)
         i += 1  # O(1)
@@ -1686,20 +1716,20 @@ def _find(words, c, st, ctx, depth):  # O(w * d) | find -delete, -fprint and -ex
     return None  # O(1)
 
 
-def _argv_sub(w):  # O(len(w) + code) | Python code with sys.argv[N] replaced by the N-th word after the code, when it is plain
+def _argv_sub(w: list[str]) -> list[str]:  # O(len(w) + code) | Python code with sys.argv[N] replaced by the N-th word after the code, when it is plain
     if "-c" not in w[1:] or w.index("-c", 1) + 1 >= len(w):  # O(w)
         return w  # O(1)
     k = w.index("-c", 1) + 1  # O(w)
     rest = w[k + 1:]  # O(w)
 
-    def sub(m):  # O(1)
+    def sub(m: re.Match[str]) -> str:  # O(1)
         n = int(m.group(1))  # O(1)
         a = rest[n - 1] if 1 <= n <= len(rest) else None  # O(1)
         return m.group(0) if a is None or any(ch in a for ch in "'\"\\\n$`") else repr(a)  # O(len(a))
     return w[:k] + [re.sub(r"\b(?:sys\.)?argv\[(\d+)\]", sub, w[k])] + rest  # O(code)
 
 
-def _patch_dir(w):  # O(w) | the folder `patch -d DIR` works in, "." without -d
+def _patch_dir(w: list[str]) -> str:  # O(w) | the folder `patch -d DIR` works in, "." without -d
     for i, x in enumerate(w[1:], 1):  # O(w)
         if x in ("-d", "--directory") and i + 1 < len(w):  # O(1)
             return w[i + 1]  # O(1)
@@ -1710,7 +1740,7 @@ def _patch_dir(w):  # O(w) | the folder `patch -d DIR` works in, "." without -d
     return "."  # O(1)
 
 
-def _link_hit(src, dests, inn, st, ctx):  # O(d * p) | protected verdict when a link's source is a protected file (or the run folder)
+def _link_hit(src: str, dests: Iterable[str], inn: tuple[str | None, ...], st: _State, ctx: _Ctx) -> Verdict | None:  # O(d * p) | protected verdict when a link's source is a protected file (or the run folder)
     cands = [src]  # a symbolic link's relative source is read from the link's folder, a hard link's from the shell's | O(1)
     if not src.startswith(("/", "~", "$")) and len(src) > 1 and src[1] != ":":  # O(1)
         for t in dests:  # O(t)
@@ -1737,7 +1767,7 @@ def _link_hit(src, dests, inn, st, ctx):  # O(d * p) | protected verdict when a 
     return None  # O(1)
 
 
-def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written) of each link destination whose real path lies outside the project, a folder that holds the project too; a `?` part counts below an outside prefix that does not hold the project
+def _outside_dests(dests: Iterable[str], inn: tuple[str | None, ...], st: _State, ctx: _Ctx) -> list[tuple[str, str | None, bool]]:  # O(d * t * p) | (folder, name written) of each link destination whose real path lies outside the project, a folder that holds the project too; a `?` part counts below an outside prefix that does not hold the project
     out = []  # O(1)
     for t in dests:  # O(t)
         e = _expand(t, st, ctx)  # O(p + v)
@@ -1748,13 +1778,13 @@ def _outside_dests(dests, inn, st, ctx):  # O(d * t * p) | (folder, name written
         for base in inn:  # O(d)
             if (base is None and not pre.startswith("/")) or not pre:  # O(1)
                 continue  # O(1)
-            reals = _lands(pre if pre.startswith("/") else base + "/" + pre)  # O(p) syscalls
+            reals = _lands(pre if pre.startswith("/") else (base or "") + "/" + pre)  # O(p) syscalls
             if any(_rel(r, ctx.projreal) is None and not ("?" in parts and _holds(r, ctx.projreal)) for r in reals):  # O(p)
                 out.append((e, base, "?" in parts))  # O(1)
     return out  # O(d * t)
 
 
-def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made outside the project whose source lies inside it reaches the project from a place the guard does not judge (#1230)
+def _link_escape(src: str, symbolic: bool, outs: list[tuple[str, str | None, bool]], inn: tuple[str | None, ...], st: _State, ctx: _Ctx) -> Verdict | None:  # O(d * p) | a link made outside the project whose source lies inside it reaches the project from a place the guard does not judge (#1230)
     s0 = _expand(src, st, ctx)  # O(p + v)
     if s0 == "?" or "$" in s0 or "`" in s0:  # O(1)
         return _unknown(ctx, src)  # O(1)
@@ -1778,7 +1808,7 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
                 lit = a  # O(1)
             else:  # O(1)
                 pre, lit = a, a  # O(1)
-            for real in _lands(pre if pre.startswith("/") else base + "/" + pre):  # O(p) syscalls
+            for real in _lands(pre if pre.startswith("/") else (base or "") + "/" + pre):  # O(p) syscalls
                 rel = _rel(real, ctx.projreal)  # O(p)
                 if rel is not None:  # O(1)
                     break  # O(1)
@@ -1792,7 +1822,7 @@ def _link_escape(src, symbolic, outs, inn, st, ctx):  # O(d * p) | a link made o
     return None  # O(1)
 
 
-def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MAX_TREE entries, a run or git name, no plain file; a link below is removed, never followed; "" when ok, any doubt is a reason
+def _tree_why(top: str) -> str:  # O(MAX_TREE) | why a folder is no plain tree: more than MAX_TREE entries, a run or git name, no plain file; a link below is removed, never followed; "" when ok, any doubt is a reason
     try:  # O(1)
         n, todo = 0, [top]  # O(1)
         while todo:  # O(MAX_TREE)
@@ -1815,11 +1845,11 @@ def _tree_why(top):  # O(MAX_TREE) | why a folder is no plain tree: more than MA
         return "unreadable folder"  # O(1)
 
 
-def _tree_ok(top):  # O(MAX_TREE) | a folder of plain files, folders and links (removed, never followed), no run or git name; any doubt is False
+def _tree_ok(top: str) -> bool:  # O(MAX_TREE) | a folder of plain files, folders and links (removed, never followed), no run or git name; any doubt is False
     return not _tree_why(top)  # O(MAX_TREE)
 
 
-def _owns_within(rel, owns):  # O(owns * p) | does a task own the folder, a file below it, or a glob that may reach below it?
+def _owns_within(rel: str, owns: list[str]) -> bool:  # O(owns * p) | does a task own the folder, a file below it, or a glob that may reach below it?
     import next_tasks  # lazy | O(1)
     if next_tasks.owns_match(rel, owns):  # the folder or one above it | O(owns)
         return True  # O(1)
@@ -1834,7 +1864,7 @@ def _owns_within(rel, owns):  # O(owns * p) | does a task own the folder, a file
     return False  # O(1)
 
 
-def _git_run(args, cwd, ctx):  # O(git) | a git call without the repository-steering variables, 1 s at most and never past the judge's deadline; None when git cannot run or time is up
+def _git_run(args: list[str], cwd: str, ctx: _Ctx) -> subprocess.CompletedProcess[bytes] | None:  # O(git) | a git call without the repository-steering variables, 1 s at most and never past the judge's deadline; None when git cannot run or time is up
     import subprocess  # lazy | O(1)
     left = ctx.deadline - time.monotonic()  # O(1)
     if left <= 0:  # O(1)
@@ -1846,12 +1876,12 @@ def _git_run(args, cwd, ctx):  # O(git) | a git call without the repository-stee
         return None  # O(1)
 
 
-def _git_rc(args, cwd, ctx):  # O(git) | exit code of a git call; None when git cannot run
+def _git_rc(args: list[str], cwd: str, ctx: _Ctx) -> int | None:  # O(git) | exit code of a git call; None when git cannot run
     r = _git_run(args, cwd, ctx)  # O(git)
     return None if r is None else r.returncode  # O(1)
 
 
-def _tracked_ignore(rel, top, ctx):  # O(git) | True when the last matching ignore pattern of rel is no negation and sits in a tracked .gitignore of the work tree; False when git says no such match or another source; None when git cannot tell
+def _tracked_ignore(rel: str, top: str, ctx: _Ctx) -> bool | None:  # O(git) | True when the last matching ignore pattern of rel is no negation and sits in a tracked .gitignore of the work tree; False when git says no such match or another source; None when git cannot tell
     import re  # lazy | O(1)
     r = _git_run(["check-ignore", "-v", "--", rel], top, ctx)  # O(git)
     if r is None or r.returncode not in (0, 1):  # O(1)
@@ -1882,7 +1912,7 @@ def _tracked_ignore(rel, top, ctx):  # O(git) | True when the last matching igno
     return ctx.tracked[key]  # O(1)
 
 
-def _worktrees(ctx):  # O(git) | the real paths of the linked worktrees of the project (not its own root); None when git cannot tell
+def _worktrees(ctx: _Ctx) -> list[str] | None:  # O(git) | the real paths of the linked worktrees of the project (not its own root); None when git cannot tell
     if ctx.wts is None:  # once per judge call | O(1)
         r = _git_run(["worktree", "list", "--porcelain"], ctx.projreal, ctx)  # O(git)
         if r is None or r.returncode != 0:  # O(1)
@@ -1892,7 +1922,7 @@ def _worktrees(ctx):  # O(git) | the real paths of the linked worktrees of the p
     return ctx.wts  # O(1)
 
 
-def _write_through_why(top, projreal):  # O(MAX_TREE) | why writing into this existing folder could reach a file elsewhere: a hard-linked file or a symlink into the project; "" when ok
+def _write_through_why(top: str, projreal: str) -> str:  # O(MAX_TREE) | why writing into this existing folder could reach a file elsewhere: a hard-linked file or a symlink into the project; "" when ok
     try:  # O(1)
         n, todo = 0, [top]  # O(1)
         while todo:  # O(MAX_TREE)
@@ -1915,11 +1945,11 @@ def _write_through_why(top, projreal):  # O(MAX_TREE) | why writing into this ex
         return "unreadable folder"  # O(1)
 
 
-def _raw(t, d):  # O(p) | the literal target joined to its folder, a trailing slash cut
+def _raw(t: str, d: str) -> str:  # O(p) | the literal target joined to its folder, a trailing slash cut
     return _clean(_winpath(t) if t.startswith("/") else d + "/" + t).rstrip("/") or "/"  # O(p)
 
 
-def _housekeeping(v, ctx, folders, write=False, wrote=(), raw=None, same=()):  # O(v * (p + git)) | (ok, why): housekeeping for every place the target names (#1262): all pass, or the first refusal
+def _housekeeping(v: Verdict, ctx: _Ctx, folders: bool, write: bool = False, wrote: Container[str] = (), raw: str | None = None, same: Container[str] = ()) -> tuple[bool, str]:  # O(v * (p + git)) | (ok, why): housekeeping for every place the target names (#1262): all pass, or the first refusal
     for x in (v, *getattr(v, "also", ())):  # O(v)
         ok, why = _housekeeping_at(x, ctx, folders, write, wrote, raw, same)  # O(p) + git
         if not ok:  # O(1)
@@ -1928,7 +1958,7 @@ def _housekeeping(v, ctx, folders, write=False, wrote=(), raw=None, same=()):  #
     return ok, why  # O(1)
 
 
-def _housekeeping_at(v, ctx, folders, write, wrote, raw, same):  # O(p) + git | (ok, why): may the coordinator remove (folders: a folder too) or write this literal target as housekeeping in an active run? (False, "") when the rule does not apply
+def _housekeeping_at(v: Verdict, ctx: _Ctx, folders: bool, write: bool, wrote: Container[str], raw: str | None, same: Container[str]) -> tuple[bool, str]:  # O(p) + git | (ok, why): may the coordinator remove (folders: a folder too) or write this literal target as housekeeping in an active run? (False, "") when the rule does not apply
     try:  # O(1)
         if ctx.mode != "active" or v.rel in ("?", ".") or "?" in v.abs:  # O(1)
             return False, ""  # O(1)
@@ -1947,7 +1977,7 @@ def _housekeeping_at(v, ctx, folders, write, wrote, raw, same):  # O(p) + git | 
         part = (v.rel if part is None else part).lower()  # O(p)
         if part == ".claude" or part.startswith(".claude/"):  # O(1)
             return False, ".claude settings keep their own rules"  # O(1)
-        plan = None  # O(1)
+        plan = root = None  # O(1)
         try:  # O(1)
             if ctx.sd:  # O(1)
                 with open(os.path.join(ctx.sd, "stable.json"), encoding="utf-8") as f:  # O(1)
@@ -1959,6 +1989,7 @@ def _housekeeping_at(v, ctx, folders, write, wrote, raw, same):  # O(p) + git | 
             tasks = None  # O(1)
         if not tasks or root is None:  # O(1)
             return False, "no run plan to read Owns from"  # O(1)
+        import next_tasks  # lazy, loaded above with the plan | O(1)
         if raw and os.path.islink(raw):  # the literal target is itself a link: v names what it leads to | O(1)
             rtop = os.path.dirname(raw)  # O(p)
             if _tracked_ignore(os.path.basename(raw), rtop, ctx) and (write or _rel(os.path.realpath(raw), os.path.realpath(ctx.projreal)) is not None):  # an ignored link to a project path reaches it | O(git)
@@ -2024,7 +2055,7 @@ def _housekeeping_at(v, ctx, folders, write, wrote, raw, same):  # O(p) + git | 
         return False, "git could not tell"  # O(1)
 
 
-def _alias_set(key, src, ctx, raw=None):  # O(p) | remember that the path key is a link to src (None: unknown), by its own name, its real path and the kernel's place of raw (#1262)
+def _alias_set(key: str, src: str | None, ctx: _Ctx, raw: str | None = None) -> None:  # O(p) | remember that the path key is a link to src (None: unknown), by its own name, its real path and the kernel's place of raw (#1262)
     keys = (key.lower(), _real(key).lower())  # O(p) syscalls
     kernel = _land(raw).lower() if raw is not None else keys[0]  # O(p) syscalls
     for k in dict.fromkeys((*keys, kernel)):  # O(1)
@@ -2038,7 +2069,7 @@ def _alias_set(key, src, ctx, raw=None):  # O(p) | remember that the path key is
             ctx.own.add(k)  # O(1)
 
 
-def _alias_record(made, folder, c, st, ctx, exact=False):  # O(links * d * p) | the links this command makes: (source, destination, symbolic); a destination that may be a folder gives both readings (#1242)
+def _alias_record(made: Sequence[tuple[str, str, bool]], folder: bool, c: _Cmd, st: _State, ctx: _Ctx, exact: bool = False) -> None:  # O(links * d * p) | the links this command makes: (source, destination, symbolic); a destination that may be a folder gives both readings (#1242)
     for src, dst, symbolic in made:  # O(links)
         d0, s0 = _expand(dst, st, ctx), _expand(src, st, ctx)  # O(p + v)
         if d0 == "?" or "$" in d0 or "`" in d0 or "?" in d0.split("/"):  # an unknown destination: no claim | O(p)
@@ -2049,7 +2080,7 @@ def _alias_record(made, folder, c, st, ctx, exact=False):  # O(links * d * p) | 
         for base in c.inn:  # O(d)
             if base is None and not d0.startswith("/"):  # O(1)
                 continue  # O(1)
-            dr = d0 if d0.startswith("/") else base + "/" + d0  # as written: its `..` kept, for the kernel's place (#1262) | O(p)
+            dr = d0 if d0.startswith("/") else (base or "") + "/" + d0  # as written: its `..` kept, for the kernel's place (#1262) | O(p)
             dl = _clean(dr)  # O(p)
             if not known:  # an unknown source: anything below the destination is unknown | O(1)
                 _alias_set(dl, None, ctx, dr)  # O(p)
@@ -2069,7 +2100,7 @@ def _alias_record(made, folder, c, st, ctx, exact=False):  # O(links * d * p) | 
                 _alias_set(loc, sp, ctx, raw)  # O(p)
 
 
-def _code_links(c, st, ctx):  # O(links * d * p) | verdict for the links the code of this call made: ln's gates for each (source, destination)
+def _code_links(c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(links * d * p) | verdict for the links the code of this call made: ln's gates for each (source, destination)
     links, ctx.code_links = ctx.code_links, []  # O(1)
     ctx.own = set()  # O(1)
     _alias_record([(s, d, y) for s, d, y in links if s != "?" and d != "?"] + [("?", d, y) for s, d, y in links if s == "?" and d != "?"], False, c, st, ctx, True)  # O(links * d * p)
@@ -2079,7 +2110,7 @@ def _code_links(c, st, ctx):  # O(links * d * p) | verdict for the links the cod
     return v  # O(1)
 
 
-def _code_links_judge(links, c, st, ctx):  # O(links * d * p) | the gates of ln for each link a call's code made
+def _code_links_judge(links: list[tuple[str, str, bool]], c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(links * d * p) | the gates of ln for each link a call's code made
     for src, dst, symbolic in links:  # O(links)
         if src == "?" or dst == "?":  # a link the guard cannot read | O(1)
             if not ctx.toolwhy:  # O(1)
@@ -2096,8 +2127,8 @@ def _code_links_judge(links, c, st, ctx):  # O(links * d * p) | the gates of ln 
     return None  # O(1)
 
 
-def _tool_targets(ctx, w, **kw):  # O(len) | guard_tools.targets, keeping why a script's subprocess call is unknown for the block's word (#705)
-    ts = guard_tools.targets(w, **kw)  # O(len)
+def _tool_targets(ctx: _Ctx, w: list[str], text: str | None = None, file: str | None = None) -> list[str]:  # O(len) | guard_tools.targets, keeping why a script's subprocess call is unknown for the block's word (#705)
+    ts = guard_tools.targets(w, text=text, file=file)  # O(len)
     ctx.made_link = ctx.made_link or guard_tools.makes_link()  # O(1)
     ctx.code_links.extend(guard_tools.links())  # O(links)
     ctx.code_copies.extend(guard_tools.copies())  # O(copies)
@@ -2106,7 +2137,7 @@ def _tool_targets(ctx, w, **kw):  # O(len) | guard_tools.targets, keeping why a 
     return ts  # O(1)
 
 
-def _prog_pairs(w, flag, progs, ctx):  # O(docs * w) | (target, "?") of each heredoc or here-string read as the interpreter's program
+def _prog_pairs(w: list[str], flag: str, progs: list[str], ctx: _Ctx) -> list[tuple[str, str]]:  # O(docs * w) | (target, "?") of each heredoc or here-string read as the interpreter's program
     out = []  # O(1)
     for doc in progs:  # O(docs)
         k = w.index("-", 1) if "-" in w[1:] else len(w)  # O(w)
@@ -2115,9 +2146,10 @@ def _prog_pairs(w, flag, progs, ctx):  # O(docs * w) | (target, "?") of each her
     return out  # O(docs)
 
 
-def _targets(words, dyn, base, xargs, c, st, ctx, depth):  # O(t * d * p) | judge the paths guard_files and guard_tools name
+def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(t * d * p) | judge the paths guard_files and guard_tools name
     base = "ln" if base == "link" else base  # `link A B` is `ln A B` | O(1)
     w = [base] + list(words[1:]) + (["?"] if xargs else [])  # xargs adds operands read from stdin | O(w)
+    tg: list[str] = []  # the targets guard_files names | O(1)
     pairs, made, several = [], [], False  # (target, file name for a folder target); the links this command makes | O(1)
     wd = [False] + list(dyn[1:]) + ([True] if xargs else [])  # the words holding an expansion the guard could not read (#727) | O(w)
     if base in guard_files.COMMANDS:  # O(1)
@@ -2222,10 +2254,13 @@ def _targets(words, dyn, base, xargs, c, st, ctx, depth):  # O(t * d * p) | judg
 _LONG_BOOL = frozenset({"--force", "--recursive", "--archive", "--verbose", "--preserve", "--update", "--interactive", "--no-clobber", "--backup", "--dry-run", "--links", "--remove-source-files", "--progress", "--parents", "--no-target-directory", "--link", "--symbolic-link", "--attributes-only", "--one-file-system", "--debug", "--reflink", "--strip", "--compare"})  # O(1) | long options that take no value
 
 
-def _copy_words(w, wd, base):  # O(w * m) | split a cp/mv/install/rsync call with guard_files._parse: (option word indexes, [(operand, dyn, word index)], operand indexes an unknown long option after an operand may own as its value) (#975)
-    slots = []  # O(1)
+def _copy_words(w: list[str], wd: list[bool], base: str) -> tuple[list[int], list[tuple[str, bool, int]], set[int]]:  # O(w * m) | split a cp/mv/install/rsync call with guard_files._parse: (option word indexes, [(operand, dyn, word index)], operand indexes an unknown long option after an operand may own as its value) (#975)
+    slots: list[int] = []  # O(1)
     guard_files._parse(w, base, slots=slots)  # O(w * m)
-    sl, optx, ops, maybe = set(slots), [], [], set()  # O(1)
+    sl = set(slots)  # O(w)
+    optx: list[int] = []  # O(1)
+    ops: list[tuple[str, bool, int]] = []  # O(1)
+    maybe: set[int] = set()  # O(1)
     prev_opt, end = False, False  # the word before is an option word that may own the next one; `--` was read | O(1)
     for i in range(1, len(w)):  # O(w)
         x = w[i]  # O(1)
@@ -2246,14 +2281,14 @@ def _copy_words(w, wd, base):  # O(w * m) | split a cp/mv/install/rsync call wit
     return optx, ops, maybe  # O(1)
 
 
-def _glob_name(f, k):  # O(p) | the glob path f against the alias key k: the name f's last part matches in k (k itself or a folder above it), "" when f lies below k, None when f matches no part of k (#1286)
+def _glob_name(f: str, k: str) -> str | None:  # O(p) | the glob path f against the alias key k: the name f's last part matches in k (k itself or a folder above it), "" when f lies below k, None when f matches no part of k (#1286)
     fp, kp = f.rstrip("/").split("/"), k.split("/")  # O(p)
     if not all(fnmatchcase(kp[i], fp[i]) for i in range(min(len(fp), len(kp)))):  # O(p)
         return None  # O(1)
     return kp[len(fp) - 1] if len(kp) >= len(fp) else ""  # O(1)
 
 
-def _alias_touches(s0, c, ctx, skip=frozenset(), names=None):  # O(a * d * p) syscalls | is the path s0 a link this call made (its key not in skip), a folder holding one, or a path below one? A glob s0 matches the keys as a glob; names (a list) takes the base names of the keys or folders it matched (#1286)
+def _alias_touches(s0: str, c: _Cmd, ctx: _Ctx, skip: Container[str] = frozenset(), names: list[str] | None = None) -> bool:  # O(a * d * p) syscalls | is the path s0 a link this call made (its key not in skip), a folder holding one, or a path below one? A glob s0 matches the keys as a glob; names (a list) takes the base names of the keys or folders it matched (#1286)
     glob_src = _is_glob(s0)  # O(p)
     hit = False  # O(1)
     for base_dir in c.inn:  # O(d)
@@ -2272,7 +2307,7 @@ def _alias_touches(s0, c, ctx, skip=frozenset(), names=None):  # O(a * d * p) sy
     return hit  # O(1)
 
 
-def _code_copy_alias(c, st, ctx):  # O(n * a * d * p) | Python code that moves, or copies with links kept, a link this call made (or a source it cannot read): each destination (both readings) is a link with an unknown source, in call order; a verdict only when the copies cannot be read (#1278)
+def _code_copy_alias(c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(n * a * d * p) | Python code that moves, or copies with links kept, a link this call made (or a source it cannot read): each destination (both readings) is a link with an unknown source, in call order; a verdict only when the copies cannot be read (#1278)
     copies, ctx.code_copies = ctx.code_copies, []  # O(1)
     mine = frozenset(ctx.own)  # the links this same code made: guard_tools already carried their source to each new name (#1263) | O(a)
     for src, dst, into in copies:  # O(n)
@@ -2299,7 +2334,7 @@ def _code_copy_alias(c, st, ctx):  # O(n * a * d * p) | Python code that moves, 
     return None  # O(1)
 
 
-def _copy_alias(w, wd, tg, c, st, ctx, base):  # O(a * w * d * p) | a mv, or a cp/rsync that keeps links, of a source that is, holds or lies below a link this call made: each destination (both readings) is a link with an unknown source (#1242)
+def _copy_alias(w: list[str], wd: list[bool], tg: list[str], c: _Cmd, st: _State, ctx: _Ctx, base: str) -> None:  # O(a * w * d * p) | a mv, or a cp/rsync that keeps links, of a source that is, holds or lies below a link this call made: each destination (both readings) is a link with an unknown source (#1242)
     optx, ops, _maybe = _copy_words(w, wd, base)  # O(w * m)
     opts = [w[i] for i in optx]  # O(w)
     if base == "mv":  # a move always keeps links  # O(1)
@@ -2340,7 +2375,7 @@ def _copy_alias(w, wd, tg, c, st, ctx, base):  # O(a * w * d * p) | a mv, or a c
     _alias_record(made, False, c, st, ctx)  # O(links * d * p)
 
 
-def _link_copy(w, wd, c, st, base):  # O(w * d * MAX_TREE) | may this cp/rsync copy a symlink? A copy that keeps links (cp -r -R -a -P -d, rsync -a -l) of a source that is a symlink, a folder holding one, a path this call wrote earlier or one the guard cannot read: a second name for a file (#883)
+def _link_copy(w: list[str], wd: list[bool], c: _Cmd, st: _State, base: str) -> bool:  # O(w * d * MAX_TREE) | may this cp/rsync copy a symlink? A copy that keeps links (cp -r -R -a -P -d, rsync -a -l) of a source that is a symlink, a folder holding one, a path this call wrote earlier or one the guard cannot read: a second name for a file (#883)
     optx, ops, maybe = _copy_words(w, wd, base)  # O(w * m)
     opts = [w[i] for i in optx]  # O(w)
     if base == "cp":  # O(1)
@@ -2382,7 +2417,7 @@ def _link_copy(w, wd, c, st, base):  # O(w * d * MAX_TREE) | may this cp/rsync c
     return False  # O(1)
 
 
-def _copy_text(w, wd, c, st, old, heredocs=None):  # O(w * d) | a cp/mv of one readable file: the copy's text is the source's text, so a later run of it is judged by that; other copies are files this call wrote (#780)
+def _copy_text(w: list[str], wd: list[bool], c: _Cmd, st: _State, old: Iterable[str], heredocs: Mapping[str, str] | None = None) -> None:  # O(w * d) | a cp/mv of one readable file: the copy's text is the source's text, so a later run of it is judged by that; other copies are files this call wrote (#780)
     optx, ops, maybe = _copy_words(w, wd, "cp")  # O(w * m)
     opts = [w[i] for i in optx]  # O(w)
     ops = [(x, dy) for x, dy, _i in ops]  # O(w)
@@ -2405,7 +2440,7 @@ def _copy_text(w, wd, c, st, old, heredocs=None):  # O(w * d) | a cp/mv of one r
             _record_text(full, text, st)  # O(1)
 
 
-def _source_text(sa, st, old, heredocs):  # O(p + len) | the text a copy of source path sa gives: a heredoc of this call, else a plain single-link file nothing wrote before; None when unsure (#780)
+def _source_text(sa: str, st: _State, old: Iterable[str], heredocs: Mapping[str, str] | None) -> str | None:  # O(p + len) | the text a copy of source path sa gives: a heredoc of this call, else a plain single-link file nothing wrote before; None when unsure (#780)
     if heredocs and sa in heredocs:  # a source a heredoc wrote earlier in this call gives that text | O(1)
         return heredocs[sa]  # O(1)
     if os.path.islink(sa) or "\0" in sa or _written_below((sa, _clean(os.path.realpath(sa))), st, old):  # O(p)
@@ -2420,7 +2455,7 @@ def _source_text(sa, st, old, heredocs):  # O(p + len) | the text a copy of sour
     return None  # O(1)
 
 
-def _record_text(full, text, st, other=True):  # O(s) | mark full written and record text as its script text when the copy is sure (#780)
+def _record_text(full: str, text: str | None, st: _State, other: bool = True) -> None:  # O(s) | mark full written and record text as its script text when the copy is sure (#780)
     keys = (full, _clean(os.path.realpath(full))) if "\0" not in full else (full,)  # O(p)
     if st.shared.get("linked") or _twin(full, st):  # a link made in this call, or a path two mktemp folders share: no text is recorded (#780, #1217) | O(p)
         text = None  # O(1)
@@ -2447,7 +2482,7 @@ def _record_text(full, text, st, other=True):  # O(s) | mark full written and re
         st.shared["scripts"][full] = text  # O(1)
 
 
-def _copied(full, st):  # O(c) | may a copy of this call have written the path? (case-folded: below a folder, or a name a pattern matches directly in one)
+def _copied(full: str, st: _State) -> bool:  # O(c) | may a copy of this call have written the path? (case-folded: below a folder, or a name a pattern matches directly in one)
     fl = full.lower()  # O(p)
     for pre, pat, below in st.shared["copied"]:  # O(c)
         if (below and fl.startswith(pre.rstrip("/") + "/")) or (not below and fl.rsplit("/", 1)[0] == pre and fnmatchcase(fl.rsplit("/", 1)[-1], pat)):  # O(p)
@@ -2455,7 +2490,7 @@ def _copied(full, st):  # O(c) | may a copy of this call have written the path? 
     return False  # O(1)
 
 
-def _cluster_flags(x, base):  # O(m) | (the flag letters of a short cluster before its first value-taking letter, that letter's value text or None): -Sbat is -S with the value bat
+def _cluster_flags(x: str, base: str) -> tuple[str, str | None]:  # O(m) | (the flag letters of a short cluster before its first value-taking letter, that letter's value text or None): -Sbat is -S with the value bat
     vals = guard_files._SPEC.get(base, ("", "", None))[0]  # O(1)
     for i, ch in enumerate(x[1:]):  # O(m)
         if ch in vals:  # O(1)
@@ -2463,7 +2498,7 @@ def _cluster_flags(x, base):  # O(m) | (the flag letters of a short cluster befo
     return x[1:], None  # O(1)
 
 
-def _copy_reach(w, wd, c, st, base):  # O(w * d) | note every path a cp/mv/install/rsync may give a file in this call: a glob, an unknown name or a folder tree counts as written, so running one is an unknown target (#883)
+def _copy_reach(w: list[str], wd: list[bool], c: _Cmd, st: _State, base: str) -> None:  # O(w * d) | note every path a cp/mv/install/rsync may give a file in this call: a glob, an unknown name or a folder tree counts as written, so running one is an unknown target (#883)
     optx, allops, maybe = _copy_words(w, wd, base)  # O(w * m)
     opts = [w[i] for i in optx]  # O(w)
     tdir, skip = None, set()  # the -t / --target-directory folder: every other operand is a source | O(1)
@@ -2490,7 +2525,7 @@ def _copy_reach(w, wd, c, st, base):  # O(w * d) | note every path a cp/mv/insta
         st.shared["scripts"].pop(k, None)  # O(1)
 
 
-def _copy_reach_ops(w, wd, c, st, base, opts, ops, tdir):  # O(w * d) | the destination and source reading of _copy_reach for one operand list
+def _copy_reach_ops(w: list[str], wd: list[bool], c: _Cmd, st: _State, base: str, opts: list[str], ops: list[tuple[str, bool]], tdir: tuple[str, bool] | None) -> None:  # O(w * d) | the destination and source reading of _copy_reach for one operand list
     if tdir is not None:  # the folder is the destination and a trailing slash reading: every source lands inside it | O(1)
         ops = ops + [(tdir[0].rstrip("/") + "/" if tdir[0].strip("/") else tdir[0], tdir[1])]  # O(w)
         if len(ops) < 2:  # `cp -t DIR` alone: nothing copied | O(1)
@@ -2535,13 +2570,13 @@ def _copy_reach_ops(w, wd, c, st, base, opts, ops, tdir):  # O(w * d) | the dest
 SHELL_CHARS = re.compile(r"[$`*?\[{~\\]")  # a word that is no plain literal | O(1)
 
 
-def _memo(ctx, key, pat, text):  # O(n) once per key | does pat match text? asked per segment, searched once per call (#1234)
+def _memo(ctx: _Ctx, key: str, pat: re.Pattern[str], text: str) -> bool:  # O(n) once per key | does pat match text? asked per segment, searched once per call (#1234)
     if key not in ctx.memo:  # O(1)
         ctx.memo[key] = pat.search(text) is not None  # O(n)
     return ctx.memo[key]  # O(1)
 
 
-def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | record the text of `cat F... > D` and `git show REV:F > D` as D's script text when every part is sure; else D stays written without text (#884)
+def _redirect_text(seg: Segment, r: Redirect, tgt: str, c: _Cmd, st: _State, ctx: _Ctx, before: Iterable[str], scr0: Mapping[str, str]) -> None:  # O(d * len) | record the text of `cat F... > D` and `git show REV:F > D` as D's script text when every part is sure; else D stays written without text (#884)
     w = seg.words  # O(w)
     if not w or any(seg.dyn) or any(not x for x in w) or "PATH" in c.cmdenv or _memo(ctx, "shadowed", SHADOWED, ctx.text) or st.shared.get("linked") or SHELL_CHARS.search(tgt):  # O(n)
         return  # O(1)
@@ -2597,7 +2632,7 @@ def _redirect_text(seg, r, tgt, c, st, ctx, before, scr0):  # O(d * len) | recor
             _record_text(kkey, text, st, other=False)  # O(s)
 
 
-def _judge_pairs(pairs, base, m, code, c, st, ctx):  # O(t * d * p) | judge the (target, file name) pairs a command or an interpreter's script names, housekeeping included
+def _judge_pairs(pairs: Sequence[tuple[str, str | None]], base: str, m: bool, code: str, c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(t * d * p) | judge the (target, file name) pairs a command or an interpreter's script names, housekeeping included
     inn = c.inn  # O(1)
     if m and "chdir" in code:  # the code moves: unknown | O(n)
         inn = (None,)  # O(1)
@@ -2625,7 +2660,7 @@ def _judge_pairs(pairs, base, m, code, c, st, ctx):  # O(t * d * p) | judge the 
     return None  # O(1)
 
 
-def _run_words(words, dyn, c, st, ctx, depth, bare=None):  # O(n) | judge one command's words (after keywords and assignments)
+def _run_words(words: list[str], dyn: list[bool], c: _Cmd, st: _State, ctx: _Ctx, depth: int, bare: Sequence[bool] | None = None) -> Verdict | None:  # O(n) | judge one command's words (after keywords and assignments)
     bare = list(bare) if bare is not None else [True] * len(words)  # O(w)
     words, dyn, inn, xargs, _sh, bare = _unwrap(list(words), list(dyn), c, st, ctx, bare)  # O(w)
     if not words:  # O(1)
@@ -2676,11 +2711,11 @@ CLOBBER = frozenset({"read", "mapfile", "readarray", "getopts", "let", "unset"})
 ARITH = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\+\+|--)\s*([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+\+|--)")  # O(1)
 
 
-def _arith_names(text):  # O(p) | every variable an arithmetic text assigns: `=`, `op=`, `++`/`--` before or after the name
+def _arith_names(text: str) -> list[str]:  # O(p) | every variable an arithmetic text assigns: `=`, `op=`, `++`/`--` before or after the name
     return [a or b or c for a, b, c in ARITH.findall(text)]  # O(p)
 
 
-def _clobber(words, sub, st):  # O(w + p) | a builtin or `((...))` that sets variables: they become unknown
+def _clobber(words: list[str], sub: str | None, st: _State) -> None:  # O(w + p) | a builtin or `((...))` that sets variables: they become unknown
     names = []  # O(1)
     if not words and sub and sub.startswith("(") and sub.endswith(")"):  # `((v=1))` | O(1)
         names = _arith_names(sub)  # O(p)
@@ -2694,7 +2729,7 @@ def _clobber(words, sub, st):  # O(w + p) | a builtin or `((...))` that sets var
         _assign(st, n, None)  # O(1)
 
 
-def _dyn_name(words):  # O(w * p) | does a declare-family, read or printf -v word make a nameref or name a variable the walk cannot read?
+def _dyn_name(words: list[str]) -> bool:  # O(w * p) | does a declare-family, read or printf -v word make a nameref or name a variable the walk cannot read?
     if not words:  # O(1)
         return False  # O(1)
     if words[0] in DECLARE:  # O(1)
@@ -2706,7 +2741,7 @@ def _dyn_name(words):  # O(w * p) | does a declare-family, read or printf -v wor
     return False  # O(1)
 
 
-def _assign(st, name, new):  # O(1) | set a shell variable; a reassigned one keeps its earlier value to be judged too
+def _assign(st: _State, name: str, new: str | None) -> None:  # O(1) | set a shell variable; a reassigned one keeps its earlier value to be judged too
     old = st.vars.get(name, new)  # O(1)
     if old != new:  # reassigned: every value is judged (_alternatives) | O(1)
         if old is None or new is None:  # O(1)
@@ -2716,20 +2751,20 @@ def _assign(st, name, new):  # O(1) | set a shell variable; a reassigned one kee
     st.vars[name] = new  # O(1)
 
 
-def _seg_text(seg):  # O(w + redirects) | the segment's words, then each write redirect as `op target`
+def _seg_text(seg: Segment) -> str:  # O(w + redirects) | the segment's words, then each write redirect as `op target`
     parts = list(seg.words)  # O(w)
     parts += [f"{r.op} {r.target}" for r in seg.redirects if r.op in WRITE_REDIRECTS]  # O(redirects)
     return " ".join(parts)  # O(n)
 
 
-def _run(c, st, ctx, depth):  # O(n) | one segment; a verdict not yet named gets this segment's text (the innermost wins)
+def _run(c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | one segment; a verdict not yet named gets this segment's text (the innermost wins)
     v = _run_seg(c, st, ctx, depth)  # O(n)
     if v is not None and not v.cmd:  # O(1)
         return replace(v, cmd=_seg_text(c.seg))  # O(n)
     return v  # O(1)
 
 
-def _run_seg(c, st, ctx, depth):  # O(n) | one segment: nested bodies, redirects, then the command
+def _run_seg(c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(n) | one segment: nested bodies, redirects, then the command
     seg = c.seg  # O(1)
     _tick(ctx)  # O(1)
     st.here = c.inn  # O(1)
@@ -2790,7 +2825,7 @@ def _run_seg(c, st, ctx, depth):  # O(n) | one segment: nested bodies, redirects
             t = _expand(tgt, st, ctx)  # a script written here may run later in the command | O(p)
             for d in c.inn:  # O(d)
                 if t.startswith("/") or d:  # O(1)
-                    key = _kplace(_winpath(t) if t.startswith("/") else d + "/" + t)  # O(p)
+                    key = _kplace(_winpath(t) if t.startswith("/") else (d or "") + "/" + t)  # O(p)
                     if st.shared.get("linked") or _twin(key, st):  # a path two mktemp folders share: its text may be the other one's (#1217) | O(p)
                         continue  # O(1)
                     if r.op != ">>":  # O(1)
@@ -2840,7 +2875,8 @@ def _run_seg(c, st, ctx, depth):  # O(n) | one segment: nested bodies, redirects
                 mk = None if plus or not d else _mktemp_value(val, st, ctx)  # O(p)
                 val = mk if mk is not None else _expand(val, st, ctx, False) if d else val  # O(p)
                 if plus:  # `NAME+=x` appends to the value; one this command never set is unknown | O(1)
-                    val = "$" if st.vars.get(name) is None else st.vars[name] + val  # O(p)
+                    prev = st.vars.get(name)  # O(1)
+                    val = "$" if prev is None else prev + val  # O(p)
                 new = None if ("$" in val or "`" in val) else val  # O(p)
                 if plus and not (c.cond or c.chained):  # the appended value replaces the old one; the old is not a second value | O(1)
                     st.vars[name] = new  # O(1)
@@ -2853,14 +2889,15 @@ def _run_seg(c, st, ctx, depth):  # O(n) | one segment: nested bodies, redirects
     return v  # O(1)
 
 
-def _array_parts(seg):  # O(n) | the segments of an array body when it holds only words and substitutions, else None
+def _array_parts(seg: Segment) -> list[Segment] | None:  # O(n) | the segments of an array body when it holds only words and substitutions, else None
+    assert seg.subshell is not None  # O(1) only an array body is asked
     parts = guard_lex.split(seg.subshell)  # O(n)
     if all(not x.redirects and not x.heredocs and x.subshell is None and x.sep in ("\n", "") for x in parts):  # O(parts)
         return parts  # O(1)
     return None  # O(1)
 
 
-def _arrays(text, segs):  # O(s * n) | id(segment) -> ("head"|"body", NAME, segment) for each `NAME=(words)` the lexer split in two
+def _arrays(text: str, segs: list[Segment]) -> dict[int, tuple[str, str, Segment]]:  # O(s * n) | id(segment) -> ("head"|"body", NAME, segment) for each `NAME=(words)` the lexer split in two
     out = {}  # O(1)
     for e in range(len(segs) - 1):  # O(s)
         head, body = segs[e], segs[e + 1]  # O(1)
@@ -2882,7 +2919,7 @@ def _arrays(text, segs):  # O(s * n) | id(segment) -> ("head"|"body", NAME, segm
     return out  # O(s)
 
 
-def _alternatives(seg, st):  # O(w * v + MAX_BRACE * v) | every mix of earlier values ({name: value}) of the reassigned variables the segment uses; None when over MAX_BRACE
+def _alternatives(seg: Segment, st: _State) -> list[dict[str, str]] | None:  # O(w * v + MAX_BRACE * v) | every mix of earlier values ({name: value}) of the reassigned variables the segment uses; None when over MAX_BRACE
     if not st.multi:  # O(1)
         return []  # O(1)
     text = " ".join(seg.words + [r.target for r in seg.redirects] + seg.heredocs + seg.bodies + [seg.subshell or ""])  # O(w)
@@ -2899,7 +2936,7 @@ def _alternatives(seg, st):  # O(w * v + MAX_BRACE * v) | every mix of earlier v
     return [c for c in combos if c]  # the all-current mix is already judged | O(MAX_BRACE)
 
 
-def _maybe_unset(st, name):  # O(v) | past a block or chain that may not have run the first assignment of a name: its value is one possible value
+def _maybe_unset(st: _State, name: str) -> None:  # O(v) | past a block or chain that may not have run the first assignment of a name: its value is one possible value
     if name not in st.vars:  # O(1)
         return  # O(1)
     val = st.vars[name]  # O(1)
@@ -2916,34 +2953,34 @@ def _maybe_unset(st, name):  # O(v) | past a block or chain that may not have ru
         have.append(val)  # O(1)
 
 
-def _snap(st):  # O(v) | the variables and their earlier values, comparable between two walks
+def _snap(st: _State) -> tuple[frozenset[tuple[str, str | None]], frozenset[tuple[str, frozenset[str]]]]:  # O(v) | the variables and their earlier values, comparable between two walks
     return frozenset(st.vars.items()), frozenset((k, frozenset(v)) for k, v in st.multi.items())  # O(v)
 
 
-def _loopy(seg, fors=True):  # O(w) | does the segment start a loop (`for`, `while`, `until`, `select`, after `time`)?
+def _loopy(seg: Segment, fors: bool = True) -> bool:  # O(w) | does the segment start a loop (`for`, `while`, `until`, `select`, after `time`)?
     k = _lead(seg)  # O(w)
     while _lit(seg, k) and seg.words[k] == "time":  # O(w)
         k += 1  # O(1)
     return _lit(seg, k) and seg.words[k] in (("for",) if fors else ()) + ("while", "until", "select")  # O(1)
 
 
-def _lit(seg, k):  # O(1) | is word k there, not dynamic and not quoted (a missing quoted entry counts as False)?
+def _lit(seg: Segment, k: int) -> bool:  # O(1) | is word k there, not dynamic and not quoted (a missing quoted entry counts as False)?
     return k < len(seg.words) and not seg.dyn[k] and not (seg.quoted[k] if k < len(seg.quoted) else False)  # O(1)
 
 
-def _lead(seg):  # O(w) | index of the first word after the leading `do`, `then`, `!` ... keywords
+def _lead(seg: Segment) -> int:  # O(w) | index of the first word after the leading `do`, `then`, `!` ... keywords
     k = 0  # O(1)
     while _lit(seg, k) and seg.words[k] in LEAD_KW and seg.words[k] not in OPEN_KW:  # `if`, `while`, `until` open a block themselves | O(w)
         k += 1  # O(1)
     return k  # O(1)
 
 
-def _opens(seg):  # O(w) | does the segment open a block (`if`, `for` ... after leading keywords)?
+def _opens(seg: Segment) -> bool:  # O(w) | does the segment open a block (`if`, `for` ... after leading keywords)?
     k = _lead(seg)  # O(w)
     return _lit(seg, k) and seg.words[k] in OPEN_KW  # O(1)
 
 
-def _closes(seg):  # O(1) | does the segment close a block (`fi`, `done`, `esac`)?
+def _closes(seg: Segment) -> bool:  # O(1) | does the segment close a block (`fi`, `done`, `esac`)?
     return _lit(seg, 0) and seg.words[0] in CLOSE_KW  # O(1)
 
 
@@ -2951,7 +2988,7 @@ SEQ_WORD = re.compile(r"\$\(seq( -?\d+){1,3}\)")  # O(1)
 SEQ_TAMPER = re.compile(r"\b(?:alias|unalias|hash|enable|function|builtin|command)\b|\bseq\s*\(|\bPATH\b")  # a seq that may not be the program: O(1)
 
 
-def _numbers(w, brace, ctx):  # O(MAX_BRACE + p) | the words of an unquoted `{a..b}` (brace word) or `$(seq [a [s]] b)` of plain integers, bash's own order and zero padding; None when anything else
+def _numbers(w: str, brace: bool, ctx: _Ctx) -> list[str] | None:  # O(MAX_BRACE + p) | the words of an unquoted `{a..b}` (brace word) or `$(seq [a [s]] b)` of plain integers, bash's own order and zero padding; None when anything else
     if brace:  # O(1)
         m = re.fullmatch(r"\{(-?\d+)\.\.(-?\d+)\}", w)  # O(p)
         if not m:  # O(1)
@@ -2972,7 +3009,7 @@ def _numbers(w, brace, ctx):  # O(MAX_BRACE + p) | the words of an unquoted `{a.
     return [str(x) for x in range(first, last + 1, step)]  # O(MAX_BRACE)
 
 
-def _loop_values(seg, k, st, ctx):  # O(MAX_BRACE * w * p) | the words bash binds for a for header's list (from word k), None when unreadable
+def _loop_values(seg: Segment, k: int, st: _State, ctx: _Ctx) -> list[str] | None:  # O(MAX_BRACE * w * p) | the words bash binds for a for header's list (from word k), None when unreadable
     vals = []  # O(1)
     for x in range(k, len(seg.words)):  # O(w)
         w, q = seg.words[x], (seg.quoted[x] if x < len(seg.quoted) else False)  # O(1)
@@ -3007,19 +3044,19 @@ def _loop_values(seg, k, st, ctx):  # O(MAX_BRACE * w * p) | the words bash bind
 _MISSING = object()  # O(1)
 
 
-def _after_loop(st, name, vals, pre):  # O(v) | past the last done: the loop may have run fewer times, or in a subshell
+def _after_loop(st: _State, name: str, vals: list[str], pre: object) -> None:  # O(v) | past the last done: the loop may have run fewer times, or in a subshell
     if pre is None:  # O(1)
         st.vars[name] = None  # O(1)
         return  # O(1)
     cur = st.vars.get(name)  # O(1)
     if cur is None:  # O(1)
         return  # O(1)
-    for old in list(vals) + ([] if pre is _MISSING else [pre]):  # O(v)
+    for old in list(vals) + ([pre] if isinstance(pre, str) else []):  # O(v)
         if old != cur and old not in st.multi.get(name, []):  # O(v)
             st.multi.setdefault(name, []).append(old)  # O(1)
 
 
-def _unroll(segs, i, st, ctx):  # O(s + MAX_BRACE * s) | (index of done, segments with the body once per value, binds) for a readable for loop
+def _unroll(segs: list[Segment], i: int, st: _State, ctx: _Ctx) -> tuple[int, list[Segment], dict[int, tuple[str, str]], dict[int, tuple[str, list[str], object]]] | None:  # O(s + MAX_BRACE * s) | (index of done, segments with the body once per value, binds) for a readable for loop
     seg = segs[i]  # O(1)
     p, w = _lead(seg), seg.words  # O(w)
     if not (_lit(seg, p) and _lit(seg, p + 1) and _lit(seg, p + 2) and w[p] == "for" and w[p + 2] == "in" and NAME.match(w[p + 1])):  # O(1)
@@ -3043,7 +3080,9 @@ def _unroll(segs, i, st, ctx):  # O(s + MAX_BRACE * s) | (index of done, segment
         return None  # O(1)
     if any(re.search(r"\$\{?" + name + r"\b", r.target) for r in segs[end].redirects):  # bash reads it before the loop binds NAME | O(redirects * p)
         return None  # O(redirects * p)
-    new, binds, done, last = [], {}, segs[end], None  # O(1)
+    new: list[Segment] = []  # O(1)
+    binds: dict[int, tuple[str, str]] = {}  # O(1)
+    done, last = segs[end], None  # O(1)
     pre = st.vars.get(name, _MISSING)  # the value before the loop | O(1)
     cut = lambda xs, pad: (list(xs) + [pad] * p)[:p] + [pad] * 4  # O(p)
     for n, val in enumerate(vals):  # O(MAX_BRACE)
@@ -3056,11 +3095,11 @@ def _unroll(segs, i, st, ctx):  # O(s + MAX_BRACE * s) | (index of done, segment
     return end, new, binds, {id(last): (name, vals, pre)}  # O(MAX_BRACE * s)
 
 
-def _docs_of(seg):  # O(docs) | the heredocs and here-string texts a segment feeds its command
+def _docs_of(seg: Segment) -> list[str]:  # O(docs) | the heredocs and here-string texts a segment feeds its command
     return list(seg.heredocs) + [r.target + "\n" for r in seg.redirects if r.op == "<<<"]  # O(docs)
 
 
-def _block_stdin(segs):  # O(s * w) | id(segment) -> [docs, piped] it takes from the blocks and groups of this list
+def _block_stdin(segs: list[Segment]) -> dict[int, list[Any]]:  # O(s * w) | id(segment) -> [docs, piped] it takes from the blocks and groups of this list
     out, stack = {}, []  # O(1)
     for e, seg in enumerate(segs):  # O(s)
         if _opens(seg):  # O(w)
@@ -3092,9 +3131,10 @@ def _block_stdin(segs):  # O(s * w) | id(segment) -> [docs, piped] it takes from
     return out  # O(s)
 
 
-def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segments in order; st.dirs follows the cds
+def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bool = False) -> Verdict | None:  # O(s * n) | judge the segments in order; st.dirs follows the cds
     segs, heads, dones = list(segs), {}, {}  # a for loop is unrolled in the copy; heads: header copy -> (variable, value) | O(s)
-    n, i, ok, fail, depth_c = len(segs), 0, None, None, 0  # O(1)
+    n, i, ok, depth_c = len(segs), 0, None, 0  # O(1)
+    fail: tuple[str | None, ...] = ()  # read only while ok is set | O(1)
     start = st.dirs  # O(1)
     bstdin = _block_stdin(segs)  # O(s * w)
     pend = []  # (name, block depth, chained) of first assignments that may not have run | O(1)
@@ -3107,7 +3147,7 @@ def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segme
         if op in ("&&", "||") and ok is not None:  # O(1)
             inn = ok if op == "&&" else fail  # O(1)
         else:  # a new chain | O(1)
-            inn, ok, fail, start = st.dirs, None, None, st.dirs  # O(1)
+            inn, ok, fail, start = st.dirs, None, (), st.dirs  # O(1)
         st.here = inn  # a for header's list is read from here | O(1)
         un = _unroll(segs, i, st, ctx) if id(segs[i]) not in heads and segs[i].sep != "|" else None  # O(MAX_BRACE * s)
         if un is not None:  # O(1)
@@ -3200,7 +3240,7 @@ def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segme
             ran = _union(u_ok, u_fail)  # O(d)
             if skip is not None and ran and i == j and _opens(segs[i]) and segs[i].words[_lead(segs[i])] in BODY_KW:  # `cd x && for ...; do`: the body runs only where the header ran | O(d)
                 st.dirs, skips[depth_c] = ran, _union(skips.get(depth_c, ()), skip)  # O(d)
-            ok = fail = None  # O(1)
+            ok, fail = None, ()  # O(1)
             for e in [e for e in pend if e[2]]:  # O(p)
                 pend.remove(e)  # O(p)
                 _maybe_unset(st, e[0])  # O(v)
@@ -3212,7 +3252,7 @@ def _walk(segs, st, ctx, depth, force_cond=False):  # O(s * n) | judge the segme
     return None  # O(1)
 
 
-def judge(command, cwd, project, mode, sds=(), transcript=None):  # O(s * n * d) | Verdict for the first write the policy denies, else None
+def judge(command: str, cwd: str | None, project: str, mode: str, sds: Sequence[str] = (), transcript: str | None = None) -> Verdict | None:  # O(s * n * d) | Verdict for the first write the policy denies, else None
     ctx = _Ctx(command, project, mode, sds)  # O(n + p)
     ctx.transcript = transcript  # O(1)
     here = _clean(_winpath(cwd)) if cwd else ctx.projn  # O(p)
@@ -3222,7 +3262,8 @@ def judge(command, cwd, project, mode, sds=(), transcript=None):  # O(s * n * d)
         st = _State((here,))  # O(1)
         v = _walk_text(command, st, ctx, 0)  # O(s * n * d)
         if v is None:  # a write later in the text may precede a repeat of a redirect (loops, find -exec, xargs): re-check each reused key (#1161) | O(r * s)
-            for k, rv in st.shared["reused"].items():  # O(r)
+            reused: dict[str, Verdict] = st.shared["reused"]  # O(1)
+            for k, rv in reused.items():  # O(r)
                 if _written_below((k,), st, only=st.shared["other"]) or _copied(k, st):  # O(s + c)
                     rv.why = "a path another command of this call writes too"  # O(1)
                     return rv  # O(1)
@@ -3266,11 +3307,11 @@ MESSAGES = {  # O(1)
 }  # O(1)
 
 
-def _scratch_hint(project, sd):  # O(p) | the coordinator's throwaway-script folder: project-relative when the state folder lies in the project
+def _scratch_hint(project: str, sd: str) -> str:  # O(p) | the coordinator's throwaway-script folder: project-relative when the state folder lies in the project
     return sd[len(project) + 1:] + "/scratch" if sd.startswith(project + "/") else sd + "/scratch"  # O(p)
 
 
-def _hint(word):  # O(1) | the way out for the kind of word the guard could not resolve
+def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guard could not resolve
     if word.startswith(("<(", ">(")):  # O(1)
         return SOURCE_HINT  # O(1)
     if word.startswith("eval ") and word.endswith(": text the guard cannot resolve"):  # O(1)
@@ -3278,12 +3319,12 @@ def _hint(word):  # O(1) | the way out for the kind of word the guard could not 
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
 
 
-def _flat(s, limit=120):  # O(len) | one line, no control characters
+def _flat(s: str, limit: int = 120) -> str:  # O(len) | one line, no control characters
     s = re.sub(r"[\r\n\t]", " ", s)  # O(len)
     return re.sub(r"[\x00-\x1f\x7f]", "", s)[:limit].strip()  # O(len)
 
 
-def _incident(sd, kind, tool, target, rule=None, cwd=None, command=None):  # O(1) | append one incident line; never raises
+def _incident(sd: str, kind: str, tool: str, target: str, rule: str | None = None, cwd: str | None = None, command: str | None = None) -> None:  # O(1) | append one incident line; never raises
     try:  # O(1)
         row = {"kind": kind, "agent": "coordinator", "tool": tool, "target": _flat(target, 400 if rule else 120)}  # O(len)
         if rule:  # a rule-block row names the rule and the directory | O(1)
@@ -3296,7 +3337,7 @@ def _incident(sd, kind, tool, target, rule=None, cwd=None, command=None):  # O(1
         pass  # O(1)
 
 
-def _args(argv):  # O(a) | (mode, project, sd, owns or None)
+def _args(argv: Sequence[str]) -> tuple[str, str, str, str | None]:  # O(a) | (mode, project, sd, owns or None)
     opts = {}  # O(1)
     it = iter(argv)  # O(1)
     for a in it:  # O(a)
@@ -3309,7 +3350,7 @@ def _args(argv):  # O(a) | (mode, project, sd, owns or None)
     return opts["mode"], opts["project"], opts["sd"], opts.get("owns")  # O(1)
 
 
-def _owns_ok(path, project, sd):  # O(p + owns) | may the coordinator write this file as the inline task's Owns? any doubt is no
+def _owns_ok(path: str, project: str, sd: str) -> bool:  # O(p + owns) | may the coordinator write this file as the inline task's Owns? any doubt is no
     try:  # O(1)
         ctx = _Ctx("", project, "active", (sd,))  # O(p)
         if not ctx.inline or "\0" in path:  # O(1)
@@ -3321,14 +3362,14 @@ def _owns_ok(path, project, sd):  # O(p + owns) | may the coordinator write this
         return False  # O(1)
 
 
-def _err(text):  # O(len) | print on stderr whatever the stream's encoding
+def _err(text: str) -> None:  # O(len) | print on stderr whatever the stream's encoding
     try:  # O(1)
         print(text, file=sys.stderr)  # O(len)
     except UnicodeEncodeError:  # O(1)
         print(text.encode("ascii", "replace").decode("ascii"), file=sys.stderr)  # O(len)
 
 
-def _ack():  # O(1) | the allow line the hook waits for: an exit 0 without it was no judge (a fake cached Python)
+def _ack() -> None:  # O(1) | the allow line the hook waits for: an exit 0 without it was no judge (a fake cached Python)
     nonce = os.environ.get("SUPERLITE_GUARD_NONCE", "")  # O(1)
     print("guard: ok" + (" " + nonce if nonce else ""))  # O(1)
 
@@ -3336,14 +3377,14 @@ def _ack():  # O(1) | the allow line the hook waits for: an exit 0 without it wa
 _PY_BL = re.compile(r"backlog(\.py)?\s+(decide|answer|start|plan)(?![A-Za-z0-9_-])", re.I)  # O(1)
 
 
-def py_data(code):  # O(len(code)) | #1142: True when a Python program holds the backlog words only in string literals and comments and cannot run text
+def py_data(code: str) -> bool:  # O(len(code)) | #1142: True when a Python program holds the backlog words only in string literals and comments and cannot run text
     masked = guard_tools._mask(code)  # O(len(code))
     if masked is None or any(r.search(masked) for r in guard_tools._RUNS_TEXT):  # O(len(code))
         return False  # O(1)
     return not _PY_BL.search(masked.replace("\\", "").replace('"', "").replace("'", ""))  # O(len(code))
 
 
-def _py_data_main():  # O(len) | --py-data: the program on stdin; exit 0 and the ack only for data, any error or doubt is 1
+def _py_data_main() -> int:  # O(len) | --py-data: the program on stdin; exit 0 and the ack only for data, any error or doubt is 1
     try:  # O(1)
         ok = py_data(sys.stdin.read())  # O(len)
     except Exception:  # noqa: BLE001  O(1)
@@ -3354,7 +3395,7 @@ def _py_data_main():  # O(len) | --py-data: the program on stdin; exit 0 and the
     return 1  # O(1)
 
 
-def main(argv=None):  # O(s * n * d) | hook entry: 2 blocks, 0 passes and every internal error
+def main(argv: list[str] | None = None) -> int:  # O(s * n * d) | hook entry: 2 blocks, 0 passes and every internal error
     if (sys.argv[1:] if argv is None else argv) == ["--py-data"]:  # O(1)
         return _py_data_main()  # O(len)
     try:  # O(1)

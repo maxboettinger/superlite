@@ -7,9 +7,13 @@ reviewer, a `review` line. Only counts and labels leave the transcript; no text 
 """
 # Complexity notation:
 # T = transcript entries, m = metrics rows
+from __future__ import annotations  # O(1)
+
+import argparse  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import metrics as mx  # noqa: E402 | O(1)
@@ -18,31 +22,33 @@ TASK = re.compile(r"^\s*([A-Z]{1,3}\d+[A-Za-z]?)\b")  # a plan task id at the st
 REVIEWERS = {"package-reviewer": "package", "final-reviewer": "final"}  # O(1)
 
 
-def role_of(agent_type) -> str | None:  # `superlite:implementer` -> implementer | O(1)
+def role_of(agent_type: str | None) -> str | None:  # `superlite:implementer` -> implementer | O(1)
     return (agent_type or "").rsplit(":", 1)[-1] or None  # O(1)
 
 
-def _task(sd, agent_id) -> str | None:  # the task id of this agent's launch row in metrics.jsonl | O(m)
+def _task(sd: str | Path | None, agent_id: str | None) -> str | None:  # the task id of this agent's launch row in metrics.jsonl | O(m)
     if not sd or not agent_id:  # O(1)
         return None  # O(1)
     for r in mx.read_jsonl(Path(sd) / "metrics.jsonl"):  # O(m)
         if r.get("ev") == "launch" and r.get("agent_id") == agent_id:  # O(1)
             m = TASK.match(r.get("desc") or "")  # O(1)
-            return m.group(1) if m else None  # O(1)
+            return str(m.group(1)) if m else None  # O(1)
     return None  # O(1)
 
 
-def _scan(transcript) -> dict | None:  # facts of one transcript, or None when it holds no assistant turn | O(T)
+def _scan(transcript: str | Path) -> dict[str, Any] | None:  # facts of one transcript, or None when it holds no assistant turn | O(T)
     rows = mx.read_jsonl(transcript)  # O(T)
     stamps = [t for t in (mx._ts(e) for e in rows) if t is not None]  # O(T)
-    calls, seen, models, text = 0, set(), {}, ""  # O(1)
+    calls, text = 0, ""  # O(1)
+    seen: set[Any] = set()  # O(1)
+    models: dict[str, int] = {}  # O(1)
     for e in rows:  # O(T)
         if e.get("type") != "assistant":  # O(1)
             continue  # O(1)
         msg = e.get("message") or {}  # O(1)
         if msg.get("model"):  # O(1)
             models[msg["model"]] = models.get(msg["model"], 0) + 1  # O(1)
-        parts = []  # O(1)
+        parts: list[str] = []  # O(1)
         for b in msg.get("content") or []:  # O(blocks)
             if not isinstance(b, dict):  # O(1)
                 continue  # O(1)
@@ -59,7 +65,7 @@ def _scan(transcript) -> dict | None:  # facts of one transcript, or None when i
             "duration": round(max(stamps) - min(stamps), 1) if stamps else None}
 
 
-def agent_stop(transcript, agent_type, sd=None, agent_id=None) -> dict | None:  # the `agent_stop` fields, None for an unreadable transcript | O(T + m)
+def agent_stop(transcript: str | Path, agent_type: str | None, sd: str | Path | None = None, agent_id: str | None = None) -> dict[str, Any] | None:  # the `agent_stop` fields, None for an unreadable transcript | O(T + m)
     import fleet_report  # noqa: E402 | O(1)
     facts = _scan(transcript)  # O(T)
     if facts is None:  # O(1)
@@ -73,7 +79,7 @@ def agent_stop(transcript, agent_type, sd=None, agent_id=None) -> dict | None:  
             "cost_usd": u["cost_usd"], "tool_calls": facts["calls"], "status": None if status == "UNKNOWN" else status}
 
 
-def _review(transcript, role, sd, fields, cwd) -> None:  # one `review` line for a reviewer stop | O(T + n)
+def _review(transcript: str | Path, role: str | None, sd: str | Path | None, fields: dict[str, Any], cwd: str | None) -> None:  # one `review` line for a reviewer stop | O(T + n)
     import fleet_report  # noqa: E402 | O(1)
     import telemetry  # noqa: E402 | O(1)
     kind = REVIEWERS.get(role)  # O(1)
@@ -90,7 +96,7 @@ def _review(transcript, role, sd, fields, cwd) -> None:  # one `review` line for
     telemetry.emit("review", sd=sd, cwd=cwd, review_kind=kind, verdict=fields["status"], findings=len(rep["findings"]), round=rnd)  # O(s)
 
 
-def main(a) -> int:  # emit the lines of one agent stop; never raises, always 0 | O(T + m + n)
+def main(a: argparse.Namespace) -> int:  # emit the lines of one agent stop; never raises, always 0 | O(T + m + n)
     try:  # O(1)
         import telemetry  # noqa: E402 | O(1)
         sd = a.sd or None  # O(1)

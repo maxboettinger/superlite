@@ -23,11 +23,15 @@ idle <= 50 min. Busy agents are never candidates.
 # a = agents in the pool (<= ~10), t = tasks done per agent (< 3), F = files known per agent (own files + owned by its tasks)
 # o = Owns paths of the task being assigned, d = its dependencies, len = path length
 # "process spawn" = fork/exec of sl/bash; dominates wall time over the O(...) CPU term
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import posixpath  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Iterable, Mapping, Sequence  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -40,16 +44,16 @@ MARGIN = 3  # O(1)
 DEFAULT_CONTEXT_K = 20.0  # O(1)
 
 
-def package(path):  # O(len path)
+def package(path: str) -> str:  # O(len path)
     return posixpath.dirname(path.replace("\\", "/"))  # O(len path)
 
 
-def _base_k(agent, prime_k):  # what the worker held at READY; a missing value falls back to the prime's size | O(1)
+def _base_k(agent: Mapping[str, Any], prime_k: float) -> float:  # what the worker held at READY; a missing value falls back to the prime's size | O(1)
     base = agent.get("baseline_k")  # O(1)
     return prime_k if base is None else float(base)  # O(1)
 
 
-def eligibility(agent, est_context, limits=None, prime_k=0.0, reuse_prefix_k=0.0):  # O(1)
+def eligibility(agent: Mapping[str, Any], est_context: float, limits: Mapping[str, Any] | None = None, prime_k: float = 0.0, reuse_prefix_k: float = 0.0) -> str | None:  # O(1)
     """None when eligible, else a short reason. `limits` (config/routing.json, per tier) overrides the defaults.
     `reuse_prefix_k`: the predictor's fixed prefix a running worker already holds in its baseline (#901)."""
     lim = limits or {}  # O(1)
@@ -66,7 +70,7 @@ def eligibility(agent, est_context, limits=None, prime_k=0.0, reuse_prefix_k=0.0
     return None  # O(1)
 
 
-def context_note(agent, est_context, prime_k=0.0, reuse_prefix_k=0.0):  # O(1)
+def context_note(agent: Mapping[str, Any], est_context: float, prime_k: float = 0.0, reuse_prefix_k: float = 0.0) -> str:  # O(1)
     """The numbers behind a `context over` reason: held, at READY, next (whole k)."""
     held = f"{round(float(agent.get('context_k', 0))):g}k"  # O(1)
     base = agent.get("baseline_k")  # O(1)
@@ -74,13 +78,13 @@ def context_note(agent, est_context, prime_k=0.0, reuse_prefix_k=0.0):  # O(1)
     return f"held {held}, at READY {ready}, next {round(max(0.0, est_context - reuse_prefix_k)):g}k"  # O(1)
 
 
-def prime_k(sl_dir, tier):  # O(1)
+def prime_k(sl_dir: str | Path, tier: str) -> float:  # O(1)
     """k tokens of the prime file (bytes / 4000); `prime-haiku.md` for haiku; 0.0 when missing."""
     f = Path(sl_dir) / ("prime-haiku.md" if tier == "haiku" else "prime.md")  # O(1)
     return f.stat().st_size / 4000 if f.is_file() else 0.0  # O(1)
 
 
-def score(agent, task_id, deps, owns, info):  # O(t + d + o*F*len)
+def score(agent: Mapping[str, Any], task_id: str, deps: Iterable[str], owns: Sequence[str], info: Mapping[str, Mapping[str, Any]]) -> int:  # O(t + d + o*F*len)
     s = 0  # O(1)
     built = set(agent.get("tasks", []))  # O(t)
     if built & set(deps):  # O(t + d)
@@ -95,7 +99,7 @@ def score(agent, task_id, deps, owns, info):  # O(t + d + o*F*len)
     return s  # O(1)
 
 
-def decide(scores):  # O(a log a)
+def decide(scores: Mapping[str, int]) -> str:  # O(a log a)
     """scores: {id: score} of eligible agents -> 'agent=<id>' | 'poll' | 'fresh'."""
     if not scores:  # O(1)
         return "fresh"  # O(1)
@@ -108,7 +112,7 @@ def decide(scores):  # O(a log a)
     return "poll"  # O(1)
 
 
-def main(argv=None):  # O(L + a*o*F*len) + process spawn
+def main(argv: Sequence[str] | None = None) -> int:  # O(L + a*o*F*len) + process spawn
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("--task", required=True)  # O(1)
     ap.add_argument("--pool", default=state.pool_path())  # the session's run, else ./.superlite | O(d)

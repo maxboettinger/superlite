@@ -30,6 +30,8 @@ Reference re-record (#1176): `drop_references` removes the owned snapshot files 
 Stdlib only.
 """
 # Complexity notation: f = changed files in the main tree, o = Owns globs, T = trees
+from __future__ import annotations  # O(1)
+
 import contextlib  # O(1)
 import json  # O(1)
 import math  # O(1)
@@ -42,7 +44,9 @@ import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import threading  # O(1)
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(path list)
 import next_tasks as nt  # noqa: E402  # O(1) module load
@@ -54,7 +58,7 @@ KEY = re.compile(r"[A-Za-z0-9_-]+")  # O(1) a tree key that may be removed
 STAGE_TIMEOUT = 240  # O(1) seconds one stage git call may run; below the 300 s tree lock wait
 
 
-def git(root, *args):  # O(output) + process spawn
+def git(root: str | Path, *args: str) -> str:  # O(output) + process spawn
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(output)
     if r.returncode:  # O(1)
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")  # O(1)
@@ -66,7 +70,7 @@ _MOVED_LOCK = threading.Lock()  # O(1) guards the check-and-fill of _MOVED
 _WARNED = set()  # O(1) memo keys whose fallback line was printed
 
 
-def _git_env(root, args, env=None, stdin=None):  # git with extra environment and optional stdin; stdout | O(output) + spawn
+def _git_env(root: str | Path, args: list[str], env: dict[str, str] | None = None, stdin: str | None = None) -> str:  # git with extra environment and optional stdin; stdout | O(output) + spawn
     full = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
     full.update(env or {})  # O(env)
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=full, input=stdin)  # O(output)
@@ -75,9 +79,10 @@ def _git_env(root, args, env=None, stdin=None):  # git with extra environment an
     return r.stdout  # O(1)
 
 
-def _tree_changes(root, a, b):  # {path: (mode, sha)} of a..b; mode "0" marks a deletion | O(changes) + spawn
+def _tree_changes(root: str | Path, a: str, b: str) -> dict[str, tuple[str, str]]:  # {path: (mode, sha)} of a..b; mode "0" marks a deletion | O(changes) + spawn
     parts = git(root, "diff-tree", "-r", "-z", "--no-renames", a, b).split("\0")  # O(output)
-    out, i = {}, 0  # O(1)
+    out: dict[str, tuple[str, str]] = {}  # O(1)
+    i = 0  # O(1)
     while i < len(parts) and parts[i].startswith(":"):  # O(changes) iterations
         meta = parts[i][1:].split()  # O(1) oldmode newmode oldsha newsha status
         path = parts[i + 1] if i + 1 < len(parts) else ""  # O(1)
@@ -86,7 +91,7 @@ def _tree_changes(root, a, b):  # {path: (mode, sha)} of a..b; mode "0" marks a 
     return out  # O(1)
 
 
-def _build_moved(root, base, newest, head):  # the moved-base dict for one memo key | O(changes) + spawns
+def _build_moved(root: Path, base: str, newest: str, head: str) -> dict[str, Any]:  # the moved-base dict for one memo key | O(changes) + spawns
     info = {"base": base, "head": head, "checkpoint": newest, "sha": "", "files": [], "overlap": [], "error": ""}  # O(1)
     idx = Path(root) / ".superlite" / "trees" / f"base-{os.getpid()}-{threading.get_ident()}.index"  # O(1)
     try:  # O(1)
@@ -118,7 +123,7 @@ def _build_moved(root, base, newest, head):  # the moved-base dict for one memo 
     return info  # O(1)
 
 
-def moved_base(root):  # None, or the base rebuilt on a HEAD that moved off checkpoints.json's base; memoized | O(changes) + spawns
+def moved_base(root: str | Path) -> dict[str, Any] | None:  # None, or the base rebuilt on a HEAD that moved off checkpoints.json's base; memoized | O(changes) + spawns
     root = Path(root).resolve()  # O(1)
     try:  # O(1)
         st = json.loads((root / STATE).read_text(encoding="utf-8"))  # O(file)
@@ -141,43 +146,46 @@ def moved_base(root):  # None, or the base rebuilt on a HEAD that moved off chec
         return dict(_MOVED[key])  # O(1)
 
 
-def base_commit(root):  # O(checkpoints) + spawns when HEAD moved off the base, or no checkpoint
+def base_commit(root: str | Path) -> str:  # O(checkpoints) + spawns when HEAD moved off the base, or no checkpoint
     root = Path(root)  # O(1)
     mb = moved_base(root)  # O(1) memoized
     if mb and mb["sha"]:  # O(1)
-        return mb["sha"]  # O(1)
+        return str(mb["sha"])  # O(1)
     if mb:  # O(1) the rebuild failed: today's behaviour, said once
         key = (str(root.resolve()), mb["base"], mb["checkpoint"], mb["head"])  # O(1)
         if key not in _WARNED:  # O(1)
             _WARNED.add(key)  # O(1)
             print(f"trees: base not rebuilt on HEAD {mb['head'][:7]}: {mb['error']}; trees use the newest checkpoint {mb['checkpoint'][:7]}", file=sys.stderr)  # O(1)
-        return mb["checkpoint"]  # O(1)
+        checkpoint: str = mb["checkpoint"]  # O(1)
+        return checkpoint  # O(1)
     try:  # O(1)
         entries = json.loads((root / STATE).read_text(encoding="utf-8")).get("entries") or []  # O(file)
         if entries and entries[-1].get("sha"):  # O(1)
-            return entries[-1]["sha"]  # O(1)
+            last: str = entries[-1]["sha"]  # O(1)
+            return last  # O(1)
     except (OSError, ValueError, AttributeError):  # O(1)
         pass  # O(1)
     return git(root, "rev-parse", "HEAD").strip()  # O(1) + spawn
 
 
-def tree_path(root, task):  # O(1)
+def tree_path(root: str | Path, task: str) -> Path:  # O(1)
     return Path(root) / TREES / task  # O(1)
 
 
-def overlay_file(root, task):  # O(1)
+def overlay_file(root: str | Path, task: str) -> Path:  # O(1)
     return Path(root) / TREES / f"{task}.overlay.json"  # O(1)
 
 
-def split_z(text):  # O(len text)
+def split_z(text: str) -> list[str]:  # O(len text)
     return [p for p in text.split("\0") if p]  # O(len text)
 
 
-def own_changes(root, base, owns):  # O(f * o) + two spawns
+def own_changes(root: str | Path, base: str, owns: Sequence[str]) -> tuple[list[str], list[str]]:  # O(f * o) + two spawns
     """-> (paths to copy, paths to delete): owned files that differ from base in the main tree."""
     changed = split_z(git(root, "diff", "--name-only", "--no-renames", "-z", base))  # tracked: modified or deleted | O(f)
     changed += split_z(git(root, "ls-files", "-o", "--exclude-standard", "-z"))  # untracked | O(f)
-    copy, delete = [], []  # O(1)
+    copy: list[str] = []  # O(1)
+    delete: list[str] = []  # O(1)
     for p in dict.fromkeys(changed):  # O(f) iterations
         if p.startswith(".superlite/") or not nt.owns_match(p, owns):  # O(o)
             continue  # O(1)
@@ -185,7 +193,7 @@ def own_changes(root, base, owns):  # O(f * o) + two spawns
     return copy, delete  # O(1)
 
 
-def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/__Snapshots__ with the test stem as a folder segment; sorted paths | O(tests * files * o)
+def drop_references(tree: str | Path, tests: Sequence[str], owns: Sequence[str]) -> list[str]:  # unlink owned files below <test dir>/__Snapshots__ with the test stem as a folder segment; sorted paths | O(tests * files * o)
     gone = []  # O(1)
     files = [x.partition("::")[0] for x in tests]  # a File::test selector records its file | O(tests)
     recorded = {Path(x).as_posix() for x in files}  # O(tests)
@@ -207,22 +215,22 @@ def drop_references(tree, tests, owns):  # unlink owned files below <test dir>/_
     return sorted(set(gone))  # O(n log n)
 
 
-def _oid(tree, *args):  # the object id git prints for args in the tree, None when git fails | O(size) + spawn
+def _oid(tree: str | Path, *args: str) -> str | None:  # the object id git prints for args in the tree, None when git fails | O(size) + spawn
     r = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(size)
     return r.stdout.strip() if r.returncode == 0 else None  # O(1)
 
 
-def _root_moved(root, tree, p):  # the root file differs from the tree index; clean filters (git-lfs) applied | O(size) + spawns
+def _root_moved(root: str | Path, tree: str | Path, p: str) -> bool:  # the root file differs from the tree index; clean filters (git-lfs) applied | O(size) + spawns
     src = Path(root).resolve() / p  # absolute: git runs in the tree | O(1)
     before = _oid(tree, "rev-parse", "--verify", "-q", f":{p}")  # O(1) + spawn
     return before is None or _oid(tree, "hash-object", f"--path={p}", "--", str(src)) != before  # O(size) + spawn
 
 
-def _read(path):  # bytes of a file, None when it is no file | O(size)
+def _read(path: Path) -> bytes | None:  # bytes of a file, None when it is no file | O(size)
     return path.read_bytes() if path.is_file() else None  # O(size)
 
 
-def _sync_one(root, tree, p, deletions):  # -> (list name or None, message); raises OSError | O(size) + spawn
+def _sync_one(root: str | Path, tree: str | Path, p: str, deletions: bool) -> tuple[str | None, str]:  # -> (list name or None, message); raises OSError | O(size) + spawn
     mine, theirs = _read(Path(tree) / p), _read(Path(root) / p)  # O(size)
     moved = f"{p}: changed in the run root while the run ran"  # O(1)
     if mine is not None:  # O(1)
@@ -243,8 +251,8 @@ def _sync_one(root, tree, p, deletions):  # -> (list name or None, message); rai
     return "removed", p  # O(1)
 
 
-def sync_back(root, tree, owns, deletions=True):  # copy a run's tree changes inside owns to the root | O(f * (o + size)) + spawns
-    out = {"copied": [], "removed": [], "not_copied": []}  # O(1)
+def sync_back(root: str | Path, tree: str | Path, owns: Sequence[str], deletions: bool = True) -> dict[str, list[str]]:  # copy a run's tree changes inside owns to the root | O(f * (o + size)) + spawns
+    out: dict[str, list[str]] = {"copied": [], "removed": [], "not_copied": []}  # O(1)
     changed = split_z(git(tree, "diff", "--name-only", "--no-renames", "-z"))  # modified or deleted | O(f)
     changed += split_z(git(tree, "ls-files", "-o", "--exclude-standard", "-z"))  # untracked | O(f)
     for p in sorted(set(changed)):  # O(f log f)
@@ -263,7 +271,7 @@ def sync_back(root, tree, owns, deletions=True):  # copy a run's tree changes in
 
 
 @contextlib.contextmanager
-def lock(root, task, wait=300.0, stale=600.0):  # one prepare per task at a time | O(wait / 0.05)
+def lock(root: str | Path, task: str, wait: float = 300.0, stale: float = 600.0) -> Generator[None]:  # one prepare per task at a time | O(wait / 0.05)
     path = Path(root) / TREES / f"{task}.lock"  # O(1)
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     t0 = time.monotonic()  # O(1)
@@ -287,7 +295,7 @@ def lock(root, task, wait=300.0, stale=600.0):  # one prepare per task at a time
         path.unlink(missing_ok=True)  # O(1)
 
 
-def _stage_git(tree, args, paths):  # one git call with NUL pathspecs on stdin; "" or one stderr line | O(paths) + spawn
+def _stage_git(tree: str | Path, args: list[str], paths: Sequence[str]) -> str:  # one git call with NUL pathspecs on stdin; "" or one stderr line | O(paths) + spawn
     try:  # O(1)
         p = subprocess.Popen(["git", "-C", str(tree), "--literal-pathspecs", *args, "--pathspec-from-file=-", "--pathspec-file-nul"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=True)  # own process group | O(1)
     except OSError as e:  # O(1)
@@ -329,7 +337,7 @@ def _stage_git(tree, args, paths):  # one git call with NUL pathspecs on stdin; 
     return ""  # O(1)
 
 
-def stage(tree, copy, delete):  # stage the overlay in the tree's index; "" or one error line; never raises | O(paths) + two spawns
+def stage(tree: str | Path, copy: Sequence[str], delete: Sequence[str]) -> str:  # stage the overlay in the tree's index; "" or one error line; never raises | O(paths) + two spawns
     for args, paths in ((["add", "-A", "-f"], copy), (["rm", "-q", "--cached", "--ignore-unmatch"], delete)):  # O(2)
         if paths:  # O(1)
             err = _stage_git(tree, args, paths)  # O(paths)
@@ -338,13 +346,13 @@ def stage(tree, copy, delete):  # stage the overlay in the tree's index; "" or o
     return ""  # O(1)
 
 
-def prepare(root, task, owns):  # O(f * o) + git checkout of the tree
+def prepare(root: str | Path, task: str, owns: Sequence[str]) -> Path:  # O(f * o) + git checkout of the tree
     root = Path(root).resolve()  # absolute: git -C and the tree path must agree | O(1)
     with lock(root, task):  # O(1)
         return _prepare(root, task, owns)  # O(f * o)
 
 
-def prepare_at(root, key, rev):  # a detached tree at rev with no overlay; its path | O(files) + git checkout
+def prepare_at(root: str | Path, key: str, rev: str) -> Path:  # a detached tree at rev with no overlay; its path | O(files) + git checkout
     root = Path(root).resolve()  # O(1)
     with lock(root, key):  # O(1)
         tree = tree_path(root, key)  # O(1)
@@ -357,7 +365,7 @@ def prepare_at(root, key, rev):  # a detached tree at rev with no overlay; its p
         return tree  # O(1)
 
 
-def _prepare(root, task, owns):  # O(f * o) + git checkout of the tree
+def _prepare(root: Path, task: str, owns: Sequence[str]) -> Path:  # O(f * o) + git checkout of the tree
     tree = tree_path(root, task)  # O(1)
     base = base_commit(root)  # O(1) + spawn
     tree.parent.mkdir(parents=True, exist_ok=True)  # O(1)
@@ -396,7 +404,7 @@ def _prepare(root, task, owns):  # O(f * o) + git checkout of the tree
     return tree  # O(1)
 
 
-def clean(root):  # O(T) + spawns
+def clean(root: str | Path) -> int:  # O(T) + spawns
     root = Path(root)  # O(1)
     base = root / TREES  # O(1)
     n = 0  # O(1)
@@ -417,11 +425,11 @@ def clean(root):  # O(T) + spawns
     return n  # O(1)
 
 
-def derived_data_path(tree):  # O(1)
+def derived_data_path(tree: str | Path) -> Path:  # O(1)
     return Path(tree) / ".build" / "DerivedData"  # O(1)
 
 
-def _pid_alive(pid):  # O(1)
+def _pid_alive(pid: int) -> bool:  # O(1)
     try:  # O(1)
         os.kill(pid, 0)  # O(1)
     except ProcessLookupError:  # O(1)
@@ -432,7 +440,7 @@ def _pid_alive(pid):  # O(1)
 
 
 @contextlib.contextmanager
-def busy(root, key):  # marks the tree in use by this process | O(1)
+def busy(root: str | Path, key: str) -> Generator[None]:  # marks the tree in use by this process | O(1)
     marker = Path(root) / TREES / f"{key}.busy.{os.getpid()}"  # O(1)
     marker.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     marker.write_text("", encoding="utf-8")  # O(1)
@@ -442,7 +450,7 @@ def busy(root, key):  # marks the tree in use by this process | O(1)
         marker.unlink(missing_ok=True)  # O(1)
 
 
-def is_busy(root, key):  # a marker of a dead pid is removed | O(markers of key)
+def is_busy(root: str | Path, key: str) -> bool:  # a marker of a dead pid is removed | O(markers of key)
     found = False  # O(1)
     for m in (Path(root) / TREES).glob(f"{key}.busy.*"):  # O(markers) iterations
         tail = m.name.rsplit(".", 1)[-1]  # O(1)
@@ -453,7 +461,7 @@ def is_busy(root, key):  # a marker of a dead pid is removed | O(markers of key)
     return found  # O(1)
 
 
-def drop(root, key):  # remove one tree and its overlay list; True when a tree was removed | O(tree size)
+def drop(root: str | Path, key: str) -> bool:  # remove one tree and its overlay list; True when a tree was removed | O(tree size)
     if not isinstance(key, str) or not KEY.fullmatch(key):  # O(len key)
         return False  # O(1)
     root = Path(root)  # O(1)
@@ -472,7 +480,7 @@ def drop(root, key):  # remove one tree and its overlay list; True when a tree w
     return not tree.exists()  # O(1)
 
 
-def reap(root, committed, stopped, keep=frozenset()):  # drop unneeded, idle trees; never raises | O(T) + drops
+def reap(root: str | Path, committed: Iterable[str], stopped: Iterable[str], keep: Iterable[str] = frozenset()) -> list[str]:  # drop unneeded, idle trees; never raises | O(T) + drops
     dropped = []  # O(1)
     try:  # O(1)
         keys = sorted(d.name for d in (Path(root) / TREES).iterdir() if d.is_dir())  # O(T log T)
@@ -490,7 +498,7 @@ def reap(root, committed, stopped, keep=frozenset()):  # drop unneeded, idle tre
     return dropped  # O(1)
 
 
-def clean_idle(root):  # drop every tree nothing runs in; the dropped keys; never raises | O(T) + drops
+def clean_idle(root: str | Path) -> list[str]:  # drop every tree nothing runs in; the dropped keys; never raises | O(T) + drops
     dropped = []  # O(1)
     try:  # O(1)
         keys = sorted(d.name for d in (Path(root) / TREES).iterdir() if d.is_dir())  # O(T log T)
@@ -505,7 +513,7 @@ def clean_idle(root):  # drop every tree nothing runs in; the dropped keys; neve
     return dropped  # O(1)
 
 
-def scratch_home(home=None):  # O(1)
+def scratch_home(home: str | Path | None = None) -> Path:  # O(1)
     if home is not None:  # O(1)
         return Path(home)  # O(1)
     env = os.environ.get("SUPERLITE_SCRATCH_HOME")  # O(1)
@@ -514,11 +522,11 @@ def scratch_home(home=None):  # O(1)
     return Path(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp") / f"claude-{os.getuid()}"  # O(1)
 
 
-def _slug(path):  # O(len path)
+def _slug(path: str | Path) -> str:  # O(len path)
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))  # O(len path)
 
 
-def _is_build_folder(d):  # a real directory that holds Xcode build output | O(1)
+def _is_build_folder(d: Path) -> bool:  # a real directory that holds Xcode build output | O(1)
     if d.is_symlink() or not d.is_dir():  # O(1)
         return False  # O(1)
     if (d / "ModuleCache.noindex").is_dir():  # O(1)
@@ -526,7 +534,7 @@ def _is_build_folder(d):  # a real directory that holds Xcode build output | O(1
     return (d / "Build").is_dir() and ((d / "Logs").is_dir() or (d / "info.plist").is_file())  # O(1)
 
 
-def _sweep_below(folder, depth):  # remove build folders at most depth levels below folder -> (folders, bytes) | O(entries + files)
+def _sweep_below(folder: Path, depth: int) -> tuple[int, int]:  # remove build folders at most depth levels below folder -> (folders, bytes) | O(entries + files)
     n = freed = 0  # O(1)
     try:  # O(1)
         entries = sorted(folder.iterdir())  # O(entries)
@@ -551,7 +559,7 @@ def _sweep_below(folder, depth):  # remove build folders at most depth levels be
     return n, freed  # O(1)
 
 
-def sweep_scratch_builds(worktree, home=None):  # Xcode build folders in the worktree's session scratchpads -> (folders, bytes) | O(entries + files)
+def sweep_scratch_builds(worktree: str | Path, home: str | Path | None = None) -> tuple[int, int]:  # Xcode build folders in the worktree's session scratchpads -> (folders, bytes) | O(entries + files)
     n = freed = 0  # O(1)
     try:  # O(1)
         base = scratch_home(home)  # O(1)
@@ -569,7 +577,7 @@ def sweep_scratch_builds(worktree, home=None):  # Xcode build folders in the wor
     return n, freed  # O(1)
 
 
-def stopped_workers(sd):  # ids of workers whose state is stopped | O(workers)
+def stopped_workers(sd: str | Path) -> set[str]:  # ids of workers whose state is stopped | O(workers)
     try:  # O(1)
         workers = json.loads((Path(sd) / "fleet.json").read_text(encoding="utf-8")).get("workers") or {}  # O(file)
         return {w for w, v in workers.items() if isinstance(v, dict) and v.get("state") == "stopped"}  # O(workers)
@@ -577,13 +585,13 @@ def stopped_workers(sd):  # ids of workers whose state is stopped | O(workers)
         return set()  # O(1)
 
 
-def derived_data_home(home=None):  # O(1)
+def derived_data_home(home: str | Path | None = None) -> Path:  # O(1)
     if home is not None:  # O(1)
         return Path(home)  # O(1)
     return Path(os.environ.get("SUPERLITE_DERIVED_DATA_HOME") or "~/Library/Developer/Xcode/DerivedData").expanduser()  # O(1)
 
 
-def _size(path):  # bytes of every file below path | O(files)
+def _size(path: Path) -> int:  # bytes of every file below path | O(files)
     total = 0  # O(1)
     for dp, _dn, fns in os.walk(path):  # O(dirs) iterations
         for fn in fns:  # O(files) iterations
@@ -597,7 +605,7 @@ def _size(path):  # bytes of every file below path | O(files)
 TRASH = ".superlite-trash"  # O(1) suffix of a DerivedData folder renamed for removal
 
 
-def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<key> or .superlite/mutate/<name> belongs to, else None | O(len path)
+def _orphan_tree(workspace: str) -> Path | None:  # the tree folder a path inside .superlite/trees/<key> or .superlite/mutate/<name> belongs to, else None | O(len path)
     parts = Path(workspace).parts  # O(len path)
     for i in range(len(parts) - 2):  # O(len path) iterations
         if parts[i] == ".superlite" and parts[i + 1] in ("trees", "mutate"):  # O(1) a mutation tree builds there too (#1326)
@@ -605,7 +613,7 @@ def _orphan_tree(workspace):  # the tree folder a path inside .superlite/trees/<
     return None  # O(1)
 
 
-def _orphaned_derived_data(base):  # yield (folder, is_trash) for each DerivedData folder a sweep removes: a leftover trash folder or one of a tree that is gone | O(folders)
+def _orphaned_derived_data(base: Path) -> Iterator[tuple[Path, bool]]:  # yield (folder, is_trash) for each DerivedData folder a sweep removes: a leftover trash folder or one of a tree that is gone | O(folders)
     try:  # O(1)
         entries = sorted(base.iterdir())  # O(folders)
     except OSError:  # O(1)
@@ -626,7 +634,7 @@ def _orphaned_derived_data(base):  # yield (folder, is_trash) for each DerivedDa
             yield d, False  # O(1)
 
 
-def sweep_derived_data(home=None):  # remove DerivedData folders of trees that are gone -> (folders, bytes) | O(folders + files)
+def sweep_derived_data(home: str | Path | None = None) -> tuple[int, int]:  # remove DerivedData folders of trees that are gone -> (folders, bytes) | O(folders + files)
     base = derived_data_home(home)  # O(1)
     n = freed = 0  # O(1)
     for d, is_trash in _orphaned_derived_data(base):  # O(folders) iterations
@@ -647,7 +655,7 @@ def sweep_derived_data(home=None):  # remove DerivedData folders of trees that a
     return n, freed  # O(1)
 
 
-def _newest_mtime(path):  # newest mtime of path and everything below it | O(files)
+def _newest_mtime(path: Path) -> float:  # newest mtime of path and everything below it | O(files)
     newest = os.lstat(path).st_mtime  # O(1)
     for dp, dn, fns in os.walk(path):  # O(dirs) iterations
         for name in dn + fns:  # O(entries) iterations
@@ -658,7 +666,7 @@ def _newest_mtime(path):  # newest mtime of path and everything below it | O(fil
     return newest  # O(1)
 
 
-def prune_module_cache(hours, home=None):  # remove ModuleCache.noindex entries untouched for hours -> (entries, bytes) | O(files)
+def prune_module_cache(hours: float, home: str | Path | None = None) -> tuple[int, int]:  # remove ModuleCache.noindex entries untouched for hours -> (entries, bytes) | O(files)
     mc = derived_data_home(home) / "ModuleCache.noindex"  # O(1)
     n = freed = 0  # O(1)
     try:  # O(1)
@@ -690,7 +698,7 @@ NO_GAIN_STAMP = ".superlite-module-cache-no-gain"  # O(1) in the DerivedData hom
 NO_GAIN_PAUSE = 3600  # O(1) seconds without eviction after one that freed no disk space
 
 
-def _fresh(path, seconds):  # the file was written within the last seconds; a time in the future does not count | O(1)
+def _fresh(path: Path, seconds: float) -> bool:  # the file was written within the last seconds; a time in the future does not count | O(1)
     try:  # O(1)
         age = time.time() - path.stat().st_mtime  # O(1)
     except OSError:  # O(1)
@@ -698,7 +706,7 @@ def _fresh(path, seconds):  # the file was written within the last seconds; a ti
     return 0 <= age < seconds  # O(1)
 
 
-def _stamp(path):  # set the file's mtime to now; best effort | O(1)
+def _stamp(path: Path) -> None:  # set the file's mtime to now; best effort | O(1)
     try:  # O(1)
         os.utime(path)  # O(1)
     except OSError:  # O(1)
@@ -706,7 +714,7 @@ def _stamp(path):  # set the file's mtime to now; best effort | O(1)
 
 
 @contextlib.contextmanager  # O(1)
-def module_cache_turn(home=None, every=PRUNE_EVERY, force=False):  # yields True to the one process that may walk the module cache now; force waits for a running walk and ignores the interval | O(1)
+def module_cache_turn(home: str | Path | None = None, every: float = PRUNE_EVERY, force: bool = False) -> Generator[bool]:  # yields True to the one process that may walk the module cache now; force waits for a running walk and ignores the interval | O(1)
     base = derived_data_home(home)  # O(1)
     stamp = base / PRUNE_STAMP  # O(1)
     if not force and _fresh(stamp, every):  # O(1)
@@ -738,7 +746,7 @@ def module_cache_turn(home=None, every=PRUNE_EVERY, force=False):  # yields True
         fh.close()  # O(1)
 
 
-def relieve_module_cache(keep_hours, home=None):  # evict toward the warn level of the volume the cache is on; pauses after an eviction that freed no space -> (entries, bytes) | O(files)
+def relieve_module_cache(keep_hours: float, home: str | Path | None = None) -> tuple[int, int]:  # evict toward the warn level of the volume the cache is on; pauses after an eviction that freed no space -> (entries, bytes) | O(files)
     base = derived_data_home(home)  # O(1)
     need = disk_shortfall(base)  # O(1) another volume's shortfall is not this cache's to relieve
     if need <= 0 or _fresh(base / NO_GAIN_STAMP, NO_GAIN_PAUSE):  # O(1)
@@ -756,7 +764,7 @@ def relieve_module_cache(keep_hours, home=None):  # evict toward the warn level 
     return n, freed  # O(1)
 
 
-def evict_module_cache(need, keep_hours, home=None):  # remove the least recently written entries until need bytes are freed, never one written in the last keep_hours -> (entries, bytes) | O(files + entries log entries)
+def evict_module_cache(need: int, keep_hours: float, home: str | Path | None = None) -> tuple[int, int]:  # remove the least recently written entries until need bytes are freed, never one written in the last keep_hours -> (entries, bytes) | O(files + entries log entries)
     mc = derived_data_home(home) / "ModuleCache.noindex"  # O(1)
     n = freed = 0  # O(1)
     if need <= 0:  # O(1)
@@ -791,11 +799,11 @@ def evict_module_cache(need, keep_hours, home=None):  # remove the least recentl
     return n, freed  # O(1)
 
 
-def free_gb(path):  # O(1)
+def free_gb(path: str | Path) -> float:  # O(1)
     return shutil.disk_usage(path).free / GIB  # O(1)
 
 
-def _env_gb(name, default):  # O(1)
+def _env_gb(name: str, default: float) -> float:  # O(1)
     try:  # O(1)
         return float(os.environ.get(name, default))  # O(1)
     except ValueError:  # O(1)
@@ -806,7 +814,7 @@ DEFAULT_FLOOR_GB = 20.0  # O(1)
 _PIN_NOTED = False  # O(1) the ignored-floor line prints once per process
 
 
-def floor_of(env):  # the disk floor an env holds, 20 when unset or unparsable | O(1)
+def floor_of(env: Mapping[str, str]) -> float:  # the disk floor an env holds, 20 when unset or unparsable | O(1)
     try:  # O(1)
         v = float(env.get("SUPERLITE_DISK_FLOOR_GB", DEFAULT_FLOOR_GB))  # O(1)
     except ValueError:  # O(1)
@@ -814,7 +822,7 @@ def floor_of(env):  # the disk floor an env holds, 20 when unset or unparsable |
     return DEFAULT_FLOOR_GB if math.isnan(v) else v  # O(1) nan compares false with everything: it would switch the gate and the pin off
 
 
-def remeasure_s():  # seconds between the low reading and the second one | O(1)
+def remeasure_s() -> float:  # seconds between the low reading and the second one | O(1)
     try:  # O(1)
         v = float(os.environ.get("SUPERLITE_DISK_REMEASURE_S", 5.0))  # O(1)
     except ValueError:  # O(1)
@@ -822,7 +830,7 @@ def remeasure_s():  # seconds between the low reading and the second one | O(1)
     return v if math.isfinite(v) and v >= 0 else 5.0  # O(1) sleep(inf) raises
 
 
-def disk_levels():  # -> (floor GB, warn GB); a floor below SUPERLITE_DISK_FLOOR_MIN_GB is lifted to it | O(1)
+def disk_levels() -> tuple[float, float]:  # -> (floor GB, warn GB); a floor below SUPERLITE_DISK_FLOOR_MIN_GB is lifted to it | O(1)
     floor = floor_of(os.environ)  # O(1)
     global _PIN_NOTED  # O(1)
     try:  # O(1)
@@ -839,7 +847,7 @@ def disk_levels():  # -> (floor GB, warn GB); a floor below SUPERLITE_DISK_FLOOR
     return floor, _env_gb("SUPERLITE_DISK_WARN_GB", 50)  # O(1)
 
 
-def cleanable(root):  # idle trees plus orphaned DerivedData folders sl trees clean would remove; removes nothing | O(trees + folders)
+def cleanable(root: str | Path) -> int:  # idle trees plus orphaned DerivedData folders sl trees clean would remove; removes nothing | O(trees + folders)
     n = 0  # O(1)
     try:  # O(1)
         keys = [d.name for d in (Path(root) / TREES).iterdir() if d.is_dir()]  # O(T)
@@ -849,7 +857,7 @@ def cleanable(root):  # idle trees plus orphaned DerivedData folders sl trees cl
     return n + sum(1 for _ in _orphaned_derived_data(derived_data_home()))  # O(folders)
 
 
-def disk_shortfall(path):  # bytes missing to the warn level, 0 at or above it | O(1)
+def disk_shortfall(path: str | Path) -> int:  # bytes missing to the warn level, 0 at or above it | O(1)
     _floor, warn = disk_levels()  # O(1)
     try:  # O(1)
         free = free_gb(Path(path).resolve())  # O(len path)
@@ -858,7 +866,7 @@ def disk_shortfall(path):  # bytes missing to the warn level, 0 at or above it |
     return max(0, int((warn - free) * GIB)) if warn > 0 else 0  # O(1)
 
 
-def disk_gate(path):  # -> ("ok" | "warn" | "refuse", one line) | O(1)
+def disk_gate(path: str | Path) -> tuple[str, str]:  # -> ("ok" | "warn" | "refuse", one line) | O(1)
     floor, warn = disk_levels()  # O(1)
     shown = Path(path).resolve()  # O(len path)
     try:  # O(1)
@@ -885,7 +893,7 @@ UDID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-
 SIMCTL_TIMEOUT = 60  # O(1) seconds per simctl call
 
 
-def listed_simulators(worktree):  # -> entries in order, deduplicated | O(lines)
+def listed_simulators(worktree: str | Path) -> list[str]:  # -> entries in order, deduplicated | O(lines)
     try:  # O(1)
         text = (Path(worktree) / SIMULATORS).read_text(encoding="utf-8")  # O(size)
     except (OSError, UnicodeDecodeError):  # O(1)
@@ -902,17 +910,17 @@ def listed_simulators(worktree):  # -> entries in order, deduplicated | O(lines)
     return out  # O(1)
 
 
-def simctl_argv():  # O(len env)
+def simctl_argv() -> list[str]:  # O(len env)
     raw = os.environ.get("SUPERLITE_SIMCTL", "")  # O(1)
     return shlex.split(raw) if raw.strip() else ["xcrun", "simctl"]  # O(len raw)
 
 
-def _last_line(text):  # O(len text)
+def _last_line(text: str) -> str:  # O(len text)
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]  # O(len text)
     return (lines[-1] if lines else "")[:120]  # O(1)
 
 
-def simulator_devices():  # -> {UDID: name}; raises RuntimeError(one-line reason) | O(devices)
+def simulator_devices() -> dict[str, str]:  # -> {UDID: name}; raises RuntimeError(one-line reason) | O(devices)
     try:  # O(1)
         r = subprocess.run(simctl_argv() + ["list", "devices", "-j"], capture_output=True, text=True, timeout=SIMCTL_TIMEOUT)  # O(simctl)
     except OSError as e:  # O(1)
@@ -928,7 +936,7 @@ def simulator_devices():  # -> {UDID: name}; raises RuntimeError(one-line reason
         raise RuntimeError("simctl list gave no device JSON")  # O(1)
 
 
-def _matches(entry, devices):  # -> UDIDs of the devices an entry names | O(devices)
+def _matches(entry: str, devices: Mapping[str, str]) -> list[str]:  # -> UDIDs of the devices an entry names | O(devices)
     if UDID.fullmatch(entry) and entry.upper() in devices:  # O(1)
         return [entry.upper()]  # O(1)
     if UDID.fullmatch(entry):  # O(1)
@@ -936,7 +944,7 @@ def _matches(entry, devices):  # -> UDIDs of the devices an entry names | O(devi
     return [u for u, n in devices.items() if n == entry]  # O(devices)
 
 
-def remove_simulators(worktree):  # -> (removed, already gone, [{"sim", "why"}]); never raises | O(entries x devices)
+def remove_simulators(worktree: str | Path) -> tuple[list[str], list[str], list[dict[str, str]]]:  # -> (removed, already gone, [{"sim", "why"}]); never raises | O(entries x devices)
     entries = listed_simulators(worktree)  # O(file)
     if not entries:  # O(1)
         return [], [], []  # O(1)
@@ -944,7 +952,9 @@ def remove_simulators(worktree):  # -> (removed, already gone, [{"sim", "why"}])
         devices = simulator_devices()  # O(simctl)
     except RuntimeError as e:  # O(1)
         return [], [], [{"sim": x, "why": str(e)} for x in entries]  # O(entries)
-    removed, gone, owed = [], [], []  # O(1)
+    removed: list[str] = []  # O(1)
+    gone: list[str] = []  # O(1)
+    owed: list[dict[str, str]] = []  # O(1)
     for entry in entries:  # O(entries)
         found = _matches(entry, devices)  # O(devices)
         if not found:  # O(1)
@@ -973,7 +983,7 @@ def remove_simulators(worktree):  # -> (removed, already gone, [{"sim", "why"}])
     return removed, gone, owed  # O(1)
 
 
-def present_simulators(sims):  # -> the entries a device still matches, or None when the list fails | O(entries x devices)
+def present_simulators(sims: Sequence[str]) -> list[str] | None:  # -> the entries a device still matches, or None when the list fails | O(entries x devices)
     try:  # O(1)
         devices = simulator_devices()  # O(simctl)
     except RuntimeError:  # O(1)
@@ -981,16 +991,16 @@ def present_simulators(sims):  # -> the entries a device still matches, or None 
     return [s for s in sims if _matches(s, devices)]  # O(entries x devices)
 
 
-def _tree_count(root):  # task trees (folders holding .git) under .superlite/trees | O(T)
+def _tree_count(root: str | Path) -> int:  # task trees (folders holding .git) under .superlite/trees | O(T)
     base = Path(root) / TREES  # O(1)
     return sum(1 for d in base.iterdir() if (d / ".git").exists()) if base.is_dir() else 0  # O(T)
 
 
-def _some(paths):  # the first 8 paths, comma-separated, " ..." when more | O(1)
+def _some(paths: Sequence[str]) -> str:  # the first 8 paths, comma-separated, " ..." when more | O(1)
     return ", ".join(paths[:8]) + (" ..." if len(paths) > 8 else "")  # O(1)
 
 
-def _report(root):  # print what the moved base means for the trees; the exit code | O(changes) + spawns
+def _report(root: Path) -> int:  # print what the moved base means for the trees; the exit code | O(changes) + spawns
     try:  # O(1)
         head = git(root, "rev-parse", "--verify", "-q", "HEAD").strip()  # O(1) + spawn
     except RuntimeError:  # O(1)
@@ -1019,7 +1029,7 @@ def _report(root):  # print what the moved base means for the trees; the exit co
     return 0  # O(1)
 
 
-def _run_files(root, mb_rev, head, onto_has_head):  # paths the run touches: working changes, untracked, checkpoints, own commits | O(f) + spawns
+def _run_files(root: Path, mb_rev: str, head: str, onto_has_head: bool) -> set[str]:  # paths the run touches: working changes, untracked, checkpoints, own commits | O(f) + spawns
     files = split_z(git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD"))  # O(f)
     files += split_z(git(root, "ls-files", "-o", "--exclude-standard", "-z"))  # O(f)
     try:  # O(1)
@@ -1034,12 +1044,12 @@ def _run_files(root, mb_rev, head, onto_has_head):  # paths the run touches: wor
     return {p for p in files if not p.startswith(".superlite/")}  # O(f)
 
 
-def _try(root, args):  # (returncode, last stderr line) of one git call | O(output) + spawn
+def _try(root: str | Path, args: list[str]) -> tuple[int, str]:  # (returncode, last stderr line) of one git call | O(output) + spawn
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(output)
     return r.returncode, (r.stderr.strip().splitlines() or [""])[-1]  # O(1)
 
 
-def refresh(root, onto):  # move the run onto REV when safe, then report the trees; the exit code | O(f) + spawns
+def refresh(root: str | Path, onto: str | None) -> int:  # move the run onto REV when safe, then report the trees; the exit code | O(f) + spawns
     root = Path(root).resolve()  # O(1)
     try:  # O(1)
         head = git(root, "rev-parse", "--verify", "-q", "HEAD").strip()  # O(1) + spawn
@@ -1072,6 +1082,7 @@ def refresh(root, onto):  # move the run onto REV when safe, then report the tre
     if ff:  # O(1)
         rc, err = _try(root, ["merge", "--ff-only", rev])  # O(changed files)
         kind = "fast-forward"  # O(1)
+        n = ""  # O(1) only the rebase path counts commits
     else:  # O(1)
         if _try(root, ["diff", "--cached", "--quiet"])[0]:  # O(files) staged changes would come back unstaged
             print("trees refresh: refused, staged changes would come back unstaged after the rebase: commit or unstage them, then rerun", file=sys.stderr)  # O(1)
@@ -1092,7 +1103,7 @@ def refresh(root, onto):  # move the run onto REV when safe, then report the tre
     return _report(root)  # O(changes)
 
 
-def main(argv=None):  # O(T) + spawns
+def main(argv: list[str] | None = None) -> int:  # O(T) + spawns
     import autocommit  # O(1) lazy: run_tests imports this module
     import state  # O(1) lazy
     argv = list(sys.argv[1:] if argv is None else argv)  # O(len argv)

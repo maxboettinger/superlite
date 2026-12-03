@@ -1,11 +1,13 @@
 """sl backlog followups (#1411): one issue draft per open follow-up of the round, private text refused (#1388 lint),
 printed by default; --file files each clean draft through gh and marks it filed. backlog imports this module lazily."""
 # Complexity notation: i = owed items, b = batches, w = width of a text, n = private names
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import os  # O(1)
 import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+from typing import Any  # O(1)
 
 import backlog  # O(1)
 import backlog_state as bs  # O(1)
@@ -17,16 +19,18 @@ ISSUE_RE = re.compile(r"/issues/(\d+)")  # O(1)
 
 def title_of(text: str, limit: int = 80) -> str:
     """The first sentence without its period, cut at a word with `...` when longer than limit."""
-    title = re.split(r"(?<=[.!?])\s", " ".join(text.split()), maxsplit=1)[0].rstrip(".")  # O(w)
+    title: str = re.split(r"(?<=[.!?])\s", " ".join(text.split()), maxsplit=1)[0].rstrip(".")  # O(w)
     if len(title) <= limit:  # O(1)
         return title  # O(1)
     cut = title[:limit - 2]  # one over the room for "...", so a word ending exactly there stays | O(limit)
-    return cut[:cut.rfind(" ") if " " in cut else limit - 3].rstrip() + "..."  # O(limit)
+    short: str = cut[:cut.rfind(" ") if " " in cut else limit - 3].rstrip() + "..."  # O(limit)
+    return short  # O(1)
 
 
 def other_repository(text: str) -> str | None:
     m = OTHER_RE.match(text)  # O(w)
-    return m.group(1) if m else None  # O(1)
+    name: str | None = m.group(1) if m else None  # O(1)
+    return name  # O(1)
 
 
 def other_slug(text: str, repo: str) -> str:
@@ -37,7 +41,7 @@ def other_slug(text: str, repo: str) -> str:
     return f"{text[:m.start(1)]}{owner}/{text[m.start(1):]}"  # O(w)
 
 
-def draft(item: dict, b: dict) -> dict:
+def draft(item: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     """{"id", "title", "body"} of one follow-up; the footer names the batch, PR and version."""
     pr, version = str(b.get("pr") or "").lstrip("#"), b.get("version")  # O(1)
     ship = ", ".join(p for p in (f"PR #{pr}" if pr else "", f"version {version}" if version else "") if p)  # O(1)

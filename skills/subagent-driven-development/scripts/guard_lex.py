@@ -15,6 +15,8 @@ target carries a glob/brace flag (Segment.globs, Redirect.glob): its decoded tex
 """
 # Complexity notation:
 #   n = characters of the text, w = words, d = nesting depth (at most MAX_DEPTH), h = heredocs on one line
+from __future__ import annotations  # O(1)
+
 import re  # O(1)
 
 from guard_types import Redirect, Segment  # O(1)
@@ -52,7 +54,7 @@ def _new() -> Segment:  # O(1)
 
 
 class _Lex:  # O(n) over one text, each character read once per nesting level it sits in
-    def __init__(self, text: str):  # O(1)
+    def __init__(self, text: str) -> None:  # O(1)
         self.s = text  # O(1)
         self.n = len(text)  # O(1)
         self.i = 0  # O(1)
@@ -404,7 +406,7 @@ class _Lex:  # O(n) over one text, each character read once per nesting level it
                 seg.bodies.extend(self._substitutions(body))  # O(len(body))
 
     # ---- segments ----------------------------------------------------------------------------------------------
-    def _redirect(self, cur: Segment, op: str, pending: list) -> None:  # O(n)
+    def _redirect(self, cur: Segment, op: str, pending: list[tuple[Segment, str, bool, bool]]) -> None:  # O(n)
         """self.i is after the operator: read the target word and record the redirect (and a heredoc to read later)."""
         s, n = self.s, self.n  # O(1)
         while self.i < n and (s[self.i] in _BLANK or s.startswith("\\\n", self.i)):  # O(n)

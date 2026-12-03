@@ -9,6 +9,8 @@ Errors: `hold: <reason>` on stderr, exit 2. Stdlib only.
 """
 # Complexity notation:
 #   R = lines in the ledger, k = ids given, n = tasks in the plan
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import re  # O(1)
 import sys  # O(1)
@@ -23,12 +25,12 @@ import state  # noqa: E402 | O(1)
 TASK_ID = re.compile(r"^[A-Z]{1,3}\d+[A-Za-z]?$")  # O(1)
 
 
-def _fail(msg):  # O(1)
+def _fail(msg: str) -> int:  # O(1)
     print(f"hold: {msg}", file=sys.stderr)  # O(1)
     return 2  # O(1)
 
 
-def main(argv=None):  # O(R + k + n)
+def main(argv: list[str] | None = None) -> int:  # O(R + k + n)
     ap = argparse.ArgumentParser(prog="hold.py", description=__doc__)  # O(1)
     ap.add_argument("ids", nargs="*")  # O(1)
     ap.add_argument("--reason")  # O(1)

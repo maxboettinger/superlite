@@ -21,6 +21,8 @@ Stdlib only; another run's plan is read through plan_tools.
 """
 # Complexity notation: n = length of the topic, w = registered worktrees, e = lines of info/exclude, i = ignored entries,
 # r = length of the reason, f = size of the marker file, b = backlog batches, k = files a run owns
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import fnmatch  # O(1)
 import json  # O(1)
@@ -32,6 +34,11 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Iterable, Mapping, Sequence  # O(1)
+    from types import FrameType  # O(1)
 
 PARENT = ".claude/worktrees"  # O(1)
 INTERNAL = {".git", ".superlite", ".claude", "__pycache__", ".DS_Store"}  # (.DS_Store: OS noise a global gitignore lists) never listed as missing (#141) | O(1)
@@ -56,12 +63,12 @@ class BadFolder(Exception):  # O(1)
     """The --dir name is not a valid folder name."""
 
 
-def git(root, *args):  # O(output) + process spawn
+def git(root: str | Path, *args: str) -> tuple[int, str, str]:  # O(output) + process spawn
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(output)
     return r.returncode, r.stdout.strip(), r.stderr.strip()  # O(1)
 
 
-def _bare_common(start):  # O(1) + spawns
+def _bare_common(start: str | Path) -> Path | None:  # O(1) + spawns
     """-> the common git dir (Path) when `start` is a bare-flagged normal checkout, else None."""
     if git(start, "rev-parse", "--is-bare-repository")[1] != "true":  # O(1) + spawn
         return None  # O(1)
@@ -70,18 +77,18 @@ def _bare_common(start):  # O(1) + spawns
     return common if common is not None and common.name == ".git" else None  # O(1) a real bare repo is not named .git
 
 
-def bare_flag(start):  # O(1) + spawns
+def bare_flag(start: str | Path) -> str:  # O(1) + spawns
     """-> 'core.bare=true in <config>' when `start` sits in a normal checkout flagged bare, else ''."""
     common = _bare_common(start)  # O(1) + spawns
     return "" if common is None else f"core.bare=true in {common / 'config'}"  # O(1)
 
 
-def slug(topic):  # O(n)
+def slug(topic: str) -> str:  # O(n)
     s = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40].strip("-")  # O(n)
     return s or "change"  # O(1)
 
 
-def is_linked(root):  # O(1) file read
+def is_linked(root: str | Path) -> bool:  # O(1) file read
     try:  # O(1)
         text = (Path(root) / ".git").read_text(encoding="utf-8", errors="replace")  # O(file)
     except OSError:  # O(1) no .git file (a directory raises too)
@@ -93,7 +100,7 @@ def is_linked(root):  # O(1) file read
     return False  # O(1)
 
 
-def no_repo_reason(start):  # O(1) + spawns
+def no_repo_reason(start: str | Path) -> str:  # O(1) + spawns
     """-> why `start` is not usable as a repository ('' when it is)."""
     if git(start, "rev-parse", "--show-toplevel")[0]:  # O(1) + spawn
         return "no git repository"  # O(1)
@@ -102,7 +109,7 @@ def no_repo_reason(start):  # O(1) + spawns
     return ""  # O(1)
 
 
-def add_exclude(root, rel, probe):  # O(e) + spawns
+def add_exclude(root: str | Path, rel: str, probe: str) -> None:  # O(e) + spawns
     if git(root, "check-ignore", "-q", probe)[0] == 0:  # O(1) + spawn
         return  # O(1) already ignored
     rc, out, _ = git(root, "rev-parse", "--git-common-dir")  # O(1) + spawn
@@ -118,7 +125,7 @@ def add_exclude(root, rel, probe):  # O(e) + spawns
     f.write_text(old + ("" if not old or old.endswith("\n") else "\n") + line + "\n", encoding="utf-8")  # O(file)
 
 
-def missing_ignored(main, wt):  # O(i) + one process spawn
+def missing_ignored(main: str | Path, wt: str | Path) -> list[str]:  # O(i) + one process spawn
     """-> sorted names (`.env`, `.venv/`) of the ignored top-level entries of the main checkout that `wt` lacks."""
     rc, out, _ = git(main, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")  # O(i) + spawn
     if rc:  # O(1)
@@ -131,7 +138,7 @@ def missing_ignored(main, wt):  # O(i) + one process spawn
     return sorted(names)  # O(i log i)
 
 
-def missing_line(names):  # O(1)
+def missing_line(names: list[str]) -> str:  # O(1)
     """-> the stderr line for `missing_ignored` names, '' when there are none."""
     if not names:  # O(1)
         return ""  # O(1)
@@ -139,7 +146,7 @@ def missing_line(names):  # O(1)
     return "worktree: ignored in the main checkout, missing here: " + ", ".join(names[:SHOWN]) + more  # O(1)
 
 
-def listed_branch(top, target):  # O(w) + spawn
+def listed_branch(top: str | Path, target: Path) -> str | None:  # O(w) + spawn
     """-> None when no registered worktree sits at `target`, else its short branch name ('' when detached)."""
     found = None  # O(1)
     here = False  # O(1)
@@ -152,7 +159,7 @@ def listed_branch(top, target):  # O(w) + spawn
     return found  # O(1)
 
 
-def ensure(topic, start, branch=None, folder=None):  # O(w) + spawns
+def ensure(topic: str, start: str | Path, branch: str | None = None, folder: str | None = None) -> tuple[Path, str]:  # O(w) + spawns
     """-> (run folder, state): created / exists / linked / no-repo. `branch` names the branch and the folder (superlite-<slug of branch>); `folder` names the folder as given."""
     if folder is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", folder):  # O(len folder)
         raise BadFolder(f"invalid folder name: {folder}")  # O(1)
@@ -194,7 +201,7 @@ def ensure(topic, start, branch=None, folder=None):  # O(w) + spawns
     return target, "created"  # O(1)
 
 
-def run_plan(root):  # O(f) file read
+def run_plan(root: str | Path) -> Path | None:  # O(f) file read
     """-> the plan file named by `root/.superlite/stable.json` (key `plan`) when it exists, else None."""
     try:  # O(1)
         data = json.loads((Path(root) / ".superlite" / "stable.json").read_text(encoding="utf-8"))  # O(f)
@@ -204,7 +211,7 @@ def run_plan(root):  # O(f) file read
         return None  # O(1)
 
 
-def _plan_owns(plan):  # O(plan) parse
+def _plan_owns(plan: str | Path) -> list[str]:  # O(plan) parse
     """-> every Owns entry of the plan's tasks ([] when the plan is unreadable)."""
     try:  # O(1)
         import plan_tools  # noqa: E402  # O(1) lazy: only an open run's plan needs it
@@ -213,7 +220,7 @@ def _plan_owns(plan):  # O(plan) parse
         return []  # O(1)
 
 
-def _batches(main):  # O(f + b)
+def _batches(main: str | Path) -> list[dict[str, Any]]:  # O(f + b)
     """-> the batches of `main/.superlite/backlog.json` ([] when absent or broken)."""
     try:  # O(1)
         data = json.loads((Path(main) / ".superlite" / "backlog.json").read_text(encoding="utf-8"))  # O(f)
@@ -223,11 +230,11 @@ def _batches(main):  # O(f + b)
         return []  # O(1)
 
 
-def _not_a_run(path, me):  # O(d) #1324: below any .superlite folder (task, worker, scratch or mutation tree; its linked .superlite shows its owner's plan)
+def _not_a_run(path: Path, me: Path | None) -> bool:  # O(d) #1324: below any .superlite folder (task, worker, scratch or mutation tree; its linked .superlite shows its owner's plan)
     return any(a.name == ".superlite" for a in path.parents)  # O(d)
 
 
-def make_run_folder(path):  # O(1) + spawns #1381
+def make_run_folder(path: str | Path) -> Path:  # O(1) + spawns #1381
     """-> `<path>/.superlite`, made when missing and added to info/exclude; OSError propagates."""
     sd = Path(path) / ".superlite"  # O(1)
     sd.mkdir(exist_ok=True)  # O(1)
@@ -235,16 +242,17 @@ def make_run_folder(path):  # O(1) + spawns #1381
     return sd  # O(1)
 
 
-def default_ref(top):  # O(1) + spawns #1421
+def default_ref(top: str | Path) -> str | None:  # O(1) + spawns #1421
     """-> the default branch ref of the repository of `top` (origin/HEAD, origin/main, main, master), None when none resolves or on any failure."""
     try:  # O(1)
         import finish  # noqa: E402  # O(1) lazy
-        return finish._default_ref(git, top)  # O(1) + spawns
+        ref: str | None = finish._default_ref(git, top)  # O(1) + spawns
+        return ref  # O(1)
     except Exception:  # O(1)
         return None  # O(1)
 
 
-def idle_run(path, ref):  # O(w + d) + spawns #1421
+def idle_run(path: str | Path, ref: str | None) -> bool:  # O(w + d) + spawns #1421
     """-> True when the worktree `path` is idle: `ref` resolves, HEAD has no commit beyond it, `git status` shows no change outside `.superlite/`,
     no live session owns its `.superlite` (a binding without a recorded pid counts as live) and no fleet worker is starting or busy. Any doubt gives False."""
     try:  # O(1)
@@ -276,7 +284,7 @@ def idle_run(path, ref):  # O(w + d) + spawns #1421
         return False  # O(1)
 
 
-def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
+def open_runs(top: str | Path, here: str | Path | None = None) -> list[dict[str, Any]]:  # O(w*(plan + d) + b*d) + spawn
     """-> the other open runs of the repository of `top`: [{label, path, files}] sorted by path; [] on any failure.
     A stable.json run no live batch names is dropped when `idle_run` holds (#1421)."""
     try:  # O(1)
@@ -320,14 +328,14 @@ def open_runs(top, here=None):  # O(w*(plan + d) + b*d) + spawn
         return []  # O(1)
 
 
-def _norm(entry):  # O(len entry)
+def _norm(entry: str) -> str:  # O(len entry)
     e = entry.replace("\\", "/")  # O(len)
     while e.startswith("./"):  # O(1)
         e = e[2:]  # O(len)
     return e  # O(1)
 
 
-def _same(a, b):  # O(len a + len b)
+def _same(a: str, b: str) -> bool:  # O(len a + len b)
     if a == b:  # O(1)
         return True  # O(1)
     if (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b)):  # O(len)
@@ -335,22 +343,22 @@ def _same(a, b):  # O(len a + len b)
     return fnmatch.fnmatchcase(a, b) or fnmatch.fnmatchcase(b, a)  # O(len a * len b)
 
 
-def overlaps(mine, theirs):  # O(k*j)
+def overlaps(mine: Iterable[str], theirs: Iterable[str]) -> list[str]:  # O(k*j)
     """-> the entries of `mine` (as written, sorted, unique) that equal, sit under, or glob-match an entry of `theirs`."""
     other = [_norm(t) for t in theirs]  # O(j)
     return sorted({m for m in mine if any(_same(_norm(m), t) for t in other)})  # O(k*j)
 
 
-def shown_list(items, limit=5):  # O(limit)
+def shown_list(items: Sequence[str], limit: int = 5) -> str:  # O(limit)
     more = f" (+{len(items) - limit} more)" if len(items) > limit else ""  # O(1)
     return ", ".join(items[:limit]) + more  # O(limit)
 
 
-def overlap_line(run, shared):  # O(limit)
+def overlap_line(run: Mapping[str, Any], shared: Sequence[str]) -> str:  # O(limit)
     return f"OVERLAP: {shown_list(shared)} also owned by open run {run['label']} at {run['path']}" + TAIL  # O(limit)
 
 
-def ensure_lines(path, state):  # O(w*plan) + spawn
+def ensure_lines(path: str | Path, state: str) -> list[str]:  # O(w*plan) + spawn
     """-> the stderr lines about other open runs for the run folder `path`; [] for no-repo or on any failure."""
     if state == "no-repo":  # O(1)
         return []  # O(1)
@@ -365,7 +373,7 @@ def ensure_lines(path, state):  # O(w*plan) + spawn
         return []  # O(1)
 
 
-def inplace(reason, sd):  # O(f + r)
+def inplace(reason: str, sd: str | Path) -> bool:  # O(f + r)
     """Record the in-place opt-out in the inline-flow marker of state folder `sd` and the ledger -> False when no marker."""
     f = Path(sd) / MARKER  # O(1)
     try:  # O(1)
@@ -386,7 +394,7 @@ SCRATCH_HELP = ("Run COMMAND (the arguments after --; one item is a shell string
                 "COMMAND runs with SUPERLITE_RUN_ROOT (the run root), SUPERLITE_SCRATCH_TREE, SUPERLITE_SCRATCH_SHA, SUPERLITE_DERIVED_DATA_PATH and SUPERLITE_SOURCE_PACKAGES set.")  # O(1)
 
 
-def scratch_command(command, tree, packages):  # O(len command) + xcodebuild segments
+def scratch_command(command: str, tree: str | Path, packages: str | Path) -> str:  # O(len command) + xcodebuild segments
     """-> `command` with -clonedSourcePackagesDirPath (segments naming -scheme) and -derivedDataPath (the tree's) added to its xcodebuild calls."""
     import run_tests  # noqa: E402  # O(1) lazy module load
     flag = f"-clonedSourcePackagesDirPath {shlex.quote(str(packages))}"  # O(len packages)
@@ -396,20 +404,22 @@ def scratch_command(command, tree, packages):  # O(len command) + xcodebuild seg
         words = rest[:end.start() if end else len(rest)].split()  # O(len)
         if "-scheme" in words and "-clonedSourcePackagesDirPath" not in words:  # O(w)
             command = command[:m.end()] + " " + flag + command[m.end():]  # O(len)
-    return run_tests.with_derived_data(command, tree)  # O(len)
+    full: str = run_tests.with_derived_data(command, tree)  # O(len)
+    return full  # O(len)
 
 
-def scratch_rev(root, rev=None):  # O(1) + spawns
+def scratch_rev(root: str | Path, rev: str | None = None) -> tuple[str, str]:  # O(1) + spawns
     """-> (sha, label): the commit `rev` names, else the run's start SHA; ('', reason) when none."""
     import run_tests  # noqa: E402  # O(1) lazy module load
     if rev is None:  # O(1)
-        sha, reason = run_tests.base_commit_of(root)  # O(1) + spawns
+        base: tuple[str, str] = run_tests.base_commit_of(root)  # O(1) + spawns
+        sha, reason = base  # O(1)
         return (sha, "start SHA") if sha else ("", reason)  # O(1)
     rc, out, _ = git(root, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}")  # O(1) + spawn
     return (out, f"--rev {rev}") if not rc and out else ("", f"unknown revision {rev}")  # O(1)
 
 
-def _stop_group(proc):  # O(1) + up to 10 s wait
+def _stop_group(proc: subprocess.Popen[bytes]) -> None:  # O(1) + up to 10 s wait
     """End the command's whole process group (SIGTERM, then SIGKILL after 10 s); later SIGTERM/SIGHUP/SIGINT are ignored meanwhile."""
     posix = os.name == "posix"  # O(1)
     for name in ("SIGTERM", "SIGHUP", "SIGINT"):  # the scratch finally restores them | O(1)
@@ -441,11 +451,11 @@ def _stop_group(proc):  # O(1) + up to 10 s wait
     proc.wait()  # O(1)
 
 
-def _on_signal(signum, frame):  # O(1)
+def _on_signal(signum: int, frame: FrameType | None) -> NoReturn:  # O(1)
     raise SystemExit(128 + signum)  # O(1)
 
 
-def scratch(root, command, rev=None):  # O(files) + the command
+def scratch(root: str | Path, command: str, rev: str | None = None) -> int:  # O(files) + the command
     """Run `command` in a scratch tree at the start SHA, remove the tree afterwards -> the exit code."""
     import trees  # noqa: E402  # O(1) lazy module load
     top = git(root, "rev-parse", "--show-toplevel")[1] if not no_repo_reason(root) else ""  # O(1) + spawns
@@ -503,7 +513,7 @@ def scratch(root, command, rev=None):  # O(files) + the command
             signal.signal(num, handler)  # O(1)
 
 
-def main(argv=None):  # O(w) + spawns
+def main(argv: list[str] | None = None) -> int:  # O(w) + spawns
     import autocommit  # O(1) lazy, as trees.main
     argv = list(sys.argv[1:] if argv is None else argv)  # O(len argv)
     command = None  # the argv after `--` of scratch, kept out of --plan stripping and argparse | O(1)

@@ -3,12 +3,15 @@
 
 # Complexity notation:
 # i = issues, f = files, a = answers, n = lines
+from __future__ import annotations  # O(1)
 import os  # O(1)
 import re  # O(1)
 import shutil  # O(1)
 import stat  # O(1)
 import subprocess  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Iterable  # O(1)
+from typing import Any  # O(1)
 
 import backlog_checks as bc  # O(1)
 
@@ -19,7 +22,7 @@ QUESTION_LIMIT = 300  # O(1) characters kept of one decision question in a lead 
 ANSWER_LIMIT = 2000  # O(1) characters kept of one decision answer in a lead brief (#1368)
 NOTE_LIMIT = 400  # O(1) characters kept of one lead note line
 SUMMARY_LINES = 10  # O(1)
-STANDING: dict = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
+STANDING: dict[str, Any] = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
 ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no other started batch holds it (a shared root doc such as "
                  "CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list), edit it and name it in "
                  ".superlite/notes.md; if another started batch holds it, write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
@@ -40,7 +43,7 @@ REF_READ = "Standing note: a research worker may read these outside paths read-o
 REF_READ_1089 = "Standing note: a research worker may read these outside paths read-only; name them in its brief and spawn it with --machine local, since a remote machine lacks them: {items} (#1089)."  # O(1) parsing only: the line a lead brief written before #1132 holds
 
 
-def research_reads(sd):  # the outside paths the lead brief's REF_READ or REF_READ_1089 line lists for research (#1089, #1132) | O(brief)
+def research_reads(sd: str | Path) -> list[str]:  # the outside paths the lead brief's REF_READ or REF_READ_1089 line lists for research (#1089, #1132) | O(brief)
     try:  # O(1)
         rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8", errors="replace").splitlines()  # O(brief)
     except OSError:  # O(1)
@@ -54,7 +57,7 @@ def research_reads(sd):  # the outside paths the lead brief's REF_READ or REF_RE
     return []  # O(1)
 
 
-def shared_paths(sd):  # the shared machine-wide paths the lead brief's REF_SHARED line lists (#1364) | O(brief)
+def shared_paths(sd: str | Path) -> list[str]:  # the shared machine-wide paths the lead brief's REF_SHARED line lists (#1364) | O(brief)
     try:  # O(1)
         rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8").splitlines()  # O(brief)
     except (OSError, UnicodeDecodeError):  # O(1)
@@ -67,11 +70,11 @@ def shared_paths(sd):  # the shared machine-wide paths the lead brief's REF_SHAR
     return []  # O(1)
 
 
-def _raise(e):  # os.walk onerror: an unreadable folder fails the copy instead of being skipped | O(1)
+def _raise(e: OSError) -> None:  # os.walk onerror: an unreadable folder fails the copy instead of being skipped | O(1)
     raise e  # O(1)
 
 
-def _ref_files(p, limit=None):  # regular non-symlink files of path P as relative paths ("" for a file); more than LIMIT files means over the cap, the walk stops there | O(min(files, limit))
+def _ref_files(p: str, limit: int | None = None) -> list[str]:  # regular non-symlink files of path P as relative paths ("" for a file); more than LIMIT files means over the cap, the walk stops there | O(min(files, limit))
     if os.path.isfile(p):  # O(1)
         return [""]  # a named file is copied even when it is a link; links inside a folder are skipped | O(1)
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
@@ -81,7 +84,7 @@ def _ref_files(p, limit=None):  # regular non-symlink files of path P as relativ
         names = [n.decode("utf-8", "surrogateescape") for n in r.stdout.split(b"\0") if n] if r.returncode == 0 else []  # O(files)
     except (OSError, subprocess.SubprocessError):  # O(1)
         names = []  # O(1)
-    kept = []  # O(1)
+    kept: list[str] = []  # O(1)
     for n in names:  # listed names that are regular non-symlink files; a vanished one is dropped, any other error (an unreadable folder) propagates | O(min(files, limit))
         try:  # O(1)
             st = os.lstat(os.path.join(p, n))  # O(1)
@@ -93,7 +96,7 @@ def _ref_files(p, limit=None):  # regular non-symlink files of path P as relativ
             return kept  # one past the limit is enough to be over the cap | O(limit)
     if kept:  # O(1)
         return kept  # O(1)
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for d, dirs, files in os.walk(p, followlinks=False, onerror=_raise):  # O(files)
         dirs[:] = [x for x in dirs if x not in REF_SKIP and not os.path.islink(os.path.join(d, x))]  # O(dirs)
         out += [os.path.relpath(os.path.join(d, f), p) for f in files if os.path.isfile(os.path.join(d, f)) and not os.path.islink(os.path.join(d, f))]  # regular files only (#1279) | O(files)
@@ -102,9 +105,9 @@ def _ref_files(p, limit=None):  # regular non-symlink files of path P as relativ
     return out  # O(files)
 
 
-def lock_args(note):  # the paths NOTE passes to lockf or flock, options and numbers skipped (#1279) | O(note)
+def lock_args(note: str) -> set[str]:  # the paths NOTE passes to lockf or flock, options and numbers skipped (#1279) | O(note)
     import fleet  # noqa: E402 | O(1)
-    found = set()  # O(1)
+    found: set[str] = set()  # O(1)
     for line in note.splitlines():  # O(lines)
         words = [x.strip("`'\"()[]{}<>,;:") for x in line.split()]  # O(len)
         for i, word in enumerate(words):  # O(len)
@@ -120,7 +123,7 @@ def lock_args(note):  # the paths NOTE passes to lockf or flock, options and num
     return found  # O(1)
 
 
-def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279) | O(note + copied files)
+def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279) | O(note + copied files)
     wt = Path(wt)  # O(1)
     if not wt.is_dir():  # O(1)
         return note, []  # O(1)
@@ -130,6 +133,7 @@ def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite
     home = os.path.normpath(os.path.expanduser("~"))  # O(1)
     wtr = wt.resolve()  # O(1)
     mapped, skipped, copied, readable, shared = {}, [], [], [], []  # O(1)
+    lines: list[str] = []  # O(1)
     shared_args = lock_args(note)  # O(note)
     nbytes = nfiles = 0  # O(1)
     for tok in fleet.outside_paths(note, wt, sd):  # O(t)
@@ -174,12 +178,13 @@ def note_refs(note, wt):  # copy the outside paths NOTE names into WT/.superlite
         mapped[tok] = dest  # O(1)
         readable.append(tok)  # O(1)
 
-    def sub(m):  # O(len)
-        tok = m.group(1).rstrip("./")  # O(len)
+    def sub(m: re.Match[str]) -> str:  # O(len)
+        tok: str = m.group(1).rstrip("./")  # O(len)
         if tok not in mapped:  # O(1)
-            return m.group(0)  # O(1)
-        return m.group(0)[:m.start(1) - m.start()] + str(mapped[tok]) + m.group(1)[len(tok):]  # O(len)
-    lines = []  # O(1)
+            whole: str = m.group(0)  # O(1)
+            return whole  # O(1)
+        new: str = m.group(0)[:m.start(1) - m.start()] + str(mapped[tok]) + m.group(1)[len(tok):]  # O(len)
+        return new  # O(1)
     if mapped:  # O(1)
         note = fleet.OUT_TOKEN.sub(sub, note)  # O(len)
         lines.append(REF_COPIED.format(n=len(mapped), ref=ref))  # O(1)
@@ -278,12 +283,12 @@ ACCEPT_DEPLOY = ("Acceptance: a step your issue's acceptance asks for that needs
                  "\"Ship without <step>?\" in .superlite/question.json and end with Status: NEEDS_DECISION.")  # O(1)
 
 
-def clean(s, limit=LIMIT):  # O(len(s))
+def clean(s: object, limit: int | None = LIMIT) -> str:  # O(len(s))
     t = SPACE.sub(" ", str(s))  # O(len)
     return CTRL.sub("", t)[:limit]  # O(len)
 
 
-def approval_text(ap):  # O(1)
+def approval_text(ap: dict[str, Any]) -> str:  # O(1)
     by = ap.get("by")  # O(1)
     if by == "AskUserQuestion":  # O(1)
         by = "Max in AskUserQuestion"  # O(1)
@@ -292,7 +297,7 @@ def approval_text(ap):  # O(1)
     return f"{by} at {ap.get('time')}"  # O(1)
 
 
-def cut_note(text, bid, limit=NOTE_LIMIT):  # O(len)
+def cut_note(text: str, bid: str, limit: int = NOTE_LIMIT) -> str:  # O(len)
     if len(text) <= limit:  # O(1)
         return text  # O(1)
     ends = [m.end() for m in SENTENCE.finditer(text[:limit + 1]) if limit // 2 < m.end() <= limit]  # O(len)
@@ -300,19 +305,19 @@ def cut_note(text, bid, limit=NOTE_LIMIT):  # O(len)
     return f"{head} [cut: sl backlog ship {bid} notes prints the full text]"  # O(1)
 
 
-def _title(ctx, n):  # O(1)
+def _title(ctx: dict[str, Any], n: int | str) -> str:  # O(1)
     return clean((ctx.get("titles") or {}).get(str(n), ""))  # O(1)
 
 
-def ref(n):  # O(1)
+def ref(n: int | str) -> str:  # O(1)
     return clean(n) if isinstance(n, str) else f"#{n}"  # O(1) a str issue is a Jira key
 
 
-def _jira(items):  # O(i)
+def _jira(items: Iterable[object]) -> bool:  # O(i)
     return any(isinstance(n, str) for n in items)  # O(i)
 
 
-def _files(o):  # O(f)
+def _files(o: dict[str, Any]) -> str:  # O(f)
     app = o.get("append_only") or []  # O(1)
     return ", ".join(clean(f) + (" (append-only)" if f in app else "") for f in o.get("files") or [])  # O(f * a)
 
@@ -374,7 +379,7 @@ BUILD_ROLE = ("A planning lead wrote and linted the plan {plan}; you run it: dis
 BUILD_HEAD = "Build (build lead, plan {plan}): no superlite:brainstorming and no superlite:writing-plans; run "  # O(1)
 
 
-def step_text(x):  # O(len)
+def step_text(x: dict[str, Any]) -> str:  # O(len)
     """One steps line: the step, then its source (issues, or the decision) and why in parentheses; every stored text cleaned."""
     why = clean(x["why"], 200) if x.get("why") else ""  # O(len)
     nums = " ".join(ref(n) for n in x.get("issues") or [] if isinstance(n, (int, str)))  # O(i)
@@ -382,12 +387,12 @@ def step_text(x):  # O(len)
     return bc.step_line({"runs": x["runs"], "command": clean(x["command"], 300)}) + (f" ({src})" if src else "")  # O(len)
 
 
-def lead_variant(batch, ctx):  # O(L)
+def lead_variant(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(L)
     """`lean` for a lean config text, one issue and no batch decision; else `default`. Text: ctx["text"], else the layered run config."""
     text = ctx.get("text")  # O(1)
     if text is None:  # O(1)
+        import run_config  # lazy: only the lean choice needs it | O(1)
         try:  # O(1)
-            import run_config  # lazy: only the lean choice needs it | O(1)
             root = None  # O(1)
             wt = ctx.get("worktree")  # O(1)
             if wt:  # O(1)
@@ -401,12 +406,12 @@ def lead_variant(batch, ctx):  # O(L)
     return "lean" if text == "lean" and one else "default"  # O(1)
 
 
-def pick_summaries(batch, shipped, last=5):  # O(s * f)
+def pick_summaries(batch: dict[str, Any], shipped: list[dict[str, Any]], last: int = 5) -> tuple[list[str], int]:  # O(s * f)
     """Paths of the shipped summaries that touch the batch's files (shared file, or a file path or name in the text) plus the last `last`; and how many were left out.
     A file's tokens are its full path and its basename only when that has a dot (`sl` would match everything). A file matching more than max(10, s // 4) entries is shared and selects none."""
     files = set(batch.get("files") or [])  # O(f)
 
-    def hit(f, e):  # O(1)
+    def hit(f: str, e: dict[str, Any]) -> bool:  # O(1)
         toks = {f} | ({Path(f).name} if "." in Path(f).name else set())  # O(1)
         return f in (e.get("files") or []) or any(t and t in (e.get("text") or "") for t in toks)  # O(1)
 
@@ -416,11 +421,11 @@ def pick_summaries(batch, shipped, last=5):  # O(s * f)
     for i, e in enumerate(shipped):  # O(s * f)
         if any(hit(f, e) for f in use):  # O(f)
             keep.add(i)  # O(1)
-    paths = [shipped[i]["path"] for i in sorted(keep)]  # O(s)
+    paths: list[str] = [shipped[i]["path"] for i in sorted(keep)]  # O(s)
     return paths, len(shipped) - len(paths)  # O(1)
 
 
-def lead_brief(batch, ctx):  # O(i + f + a)
+def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(i + f + a)
     ctx = {**STANDING, **ctx}  # O(1)
     bid, sl = batch["id"], ctx["sl"]  # O(1)
     phase = ctx.get("phase")  # O(1) None (one lead), "plan" or "build"
@@ -562,7 +567,7 @@ def lead_brief(batch, ctx):  # O(i + f + a)
     return "\n".join(out) + "\n"  # O(n)
 
 
-def carry_line(issues, carry):  # O(i)
+def carry_line(issues: list[dict[str, Any]], carry: dict[Any, int]) -> str | None:  # O(i)
     """One brief line naming the carried issues in issue order, or None."""
     parts = []  # O(1)
     for t in issues:  # O(i)
@@ -575,7 +580,7 @@ def carry_line(issues, carry):  # O(i)
             + ". Plan them before the other issues, unless one is an umbrella or tracking issue.")  # O(1)
 
 
-def pinned_line(head, version):  # O(len)
+def pinned_line(head: str | None, version: str | None) -> str:  # O(len)
     """The triage brief's `Pinned:` line; head (default-branch sha) and version name where the default branch is, when known."""
     head, version = (clean(head, 40) if head else None), (clean(version, 40) if version else None)  # O(len)
     at = ", ".join(x for x in (f"at {head}" if head else "", f"version {version}" if version else "") if x)  # O(1)
@@ -585,13 +590,13 @@ def pinned_line(head, version):  # O(len)
             f"work already on the default branch{where} is not missing.")  # O(1)
 
 
-def triage_run(jira):  # O(1)
+def triage_run(jira: bool) -> str:  # O(1)
     return TRIAGE_RUN if not jira else TRIAGE_RUN.replace('{"issues": [<n>], ', '{"issues": ["<KEY>"], ')  # O(len)
 
 
-def triage_brief(issues, ctx):  # O(i)
+def triage_brief(issues: list[dict[str, Any]], ctx: dict[str, Any]) -> str:  # O(i)
     read = "The bodies and each issue's latest comments are quoted" if any("comments" in i for i in issues) else "The bodies are quoted"  # O(i)
-    out = ["# Triage brief",
+    out: list[str] = ["# Triage brief",
            f"You are the triage worker of {ctx['repo']}, read-only. Propose at most {ctx['max_batches']} batches from these open "
            f"issues. {read} in this brief (you have no shell); read the code they touch with Read, Grep and Glob."]  # O(1)
     out.append(DATA_RULE)  # O(1)
@@ -638,7 +643,7 @@ def triage_brief(issues, ctx):  # O(i)
     return "\n".join(out) + "\n"  # O(n)
 
 
-def decisions_line(batch):  # O(a)
+def decisions_line(batch: dict[str, Any]) -> str | None:  # O(a)
     by = batch.get("answered_by") or {}  # O(1)
     items = []  # O(1)
     for q, a in (batch.get("answers") or {}).items():  # O(a)
@@ -653,7 +658,7 @@ def decisions_line(batch):  # O(a)
     return "Decisions: " + "; ".join(items[:DECISIONS_MAX]) + (f"; +{rest} more" if rest > 0 else "")  # O(a)
 
 
-def scope_rulings(notes):  # O(len(notes))
+def scope_rulings(notes: str | None) -> list[str]:  # O(len(notes))
     """The text of every `Ruling: [scope] ...` line of a lead's notes."""
     out = []  # O(1)
     for line in (notes or "").splitlines():  # O(lines)
@@ -665,7 +670,7 @@ def scope_rulings(notes):  # O(len(notes))
     return out  # O(lines)
 
 
-def summary(batch, notes):  # O(n)
+def summary(batch: dict[str, Any], notes: object) -> str:  # O(n)
     nums = " ".join(ref(n) for n in batch.get("issues", []))  # O(i)
     bid = batch["id"]  # O(1)
     nc = batch.get("no_change")  # O(1)

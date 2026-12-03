@@ -18,11 +18,14 @@ Exit 2 for an unknown task or a missing plan. Language-neutral. Stdlib only.
 """
 # Complexity notation:
 #   L = plan text size, n = tasks, q = Produces/Consumes items overall
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import Iterable  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
@@ -31,14 +34,15 @@ import state  # noqa: E402 | O(1)
 import wave0  # noqa: E402 | O(1)
 
 
-def producers_of(plan, task) -> tuple[list[str], list[str]]:  # O(n*q*s)
+def producers_of(plan: pt.Plan, task: pt.Task) -> tuple[list[str], list[str]]:  # O(n*q*s)
     """(ids of the tasks that produce what `task` consumes in task order, consumed items nothing produces)."""
-    produced = {}  # signature key or item text -> [task id] | O(1)
+    produced: dict[str, list[str]] = {}  # signature key or item text -> [task id] | O(1)
     for t in plan.tasks:  # O(n) iterations
         for item in t.produces:  # O(q) iterations
             sig = pt.parse_signature(item)  # O(s)
             produced.setdefault(pt.sig_key(sig) if sig else pt.strip_ticks(item), []).append(t.id)  # O(1)
-    found, missing = [], []  # O(1)
+    found: list[str] = []  # O(1)
+    missing: list[str] = []  # O(1)
     for item in task.consumes:  # O(q) iterations
         sig = pt.parse_signature(item)  # O(s)
         ref = re.search(pt.REF_TAIL, pt.strip_ticks(item))  # O(s)
@@ -78,26 +82,27 @@ def _names(phrase: str, text: str, word: str = "", cased: str = "") -> bool:  # 
     return re.search(pat, text) is not None  # O(L)
 
 
-def referenced_sections(plan, task) -> list:  # O(L + sections*L)
+def referenced_sections(plan: pt.Plan, task: pt.Task) -> list[str]:  # O(L + sections*L)
     """Text of each plan section (`##`/`###`, not a task heading) whose heading phrase the task block names."""
     lines, task_lines = plan.lines, {t.line for t in plan.tasks}  # O(n)
     in_task = {i for t in plan.tasks for i in range(t.line, t.line + len(t.text.split("\n")))}  # O(L)
     n = len(task.text.split("\n"))  # O(block)
     mine = [ln for i, ln in enumerate(lines[task.line:task.line + n], task.line) if not plan.fenced[i]]  # O(block)
     text = " ".join(" ".join(re.sub(r"[`*]", "", "\n".join(mine)).lower().split()).split())  # O(block)
-    cl = []  # case-kept view: field values only, code spans and asterisks dropped | O(1)
+    cl: list[str] = []  # case-kept view: field values only, code spans and asterisks dropped | O(1)
     for ln in mine:  # O(block) iterations
         ln = ln.strip()  # O(s)
         fm = pt.FIELD_RE.match(ln)  # O(s)
         ln = fm.group(2) if fm else ln  # O(1)
         cl.append(re.sub(r"`[^`]*`", " ", ln).replace("*", ""))  # O(s)
     cased = " ".join(" ".join(cl).split())  # O(block)
-    heads = []  # (index, level) of unfenced headings | O(1)
+    heads: list[tuple[int, int, str]] = []  # (index, level) of unfenced headings | O(1)
     for i, ln in enumerate(lines):  # O(L) iterations
         m = None if plan.fenced[i] else SEC_HEAD.match(ln)  # O(s)
         if m:  # O(1)
             heads.append((i, len(m.group(1)), m.group(2)))  # O(1)
-    out, last_end = [], -1  # O(1)
+    out: list[str] = []  # O(1)
+    last_end = -1  # O(1)
     for k, (i, level, title) in enumerate(heads):  # O(H) iterations
         if level not in (2, 3) or i in in_task or i < last_end:  # O(1)
             continue  # O(1)
@@ -117,16 +122,16 @@ def referenced_sections(plan, task) -> list:  # O(L + sections*L)
     return out  # O(1)
 
 
-def also_touches(task) -> list[str]:  # O(len body)
+def also_touches(task: pt.Task) -> list[str]:  # O(len body)
     """The task's `**Also-touches:**` files as `commit_task.add_also_owns` reads them, minus repeats and files it owns."""
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for f in nt.parse_owns(nt._field(task.text, "Also-touches")):  # O(len body) iterations
         if f not in out and f not in task.owns:  # O(o)
             out.append(f)  # O(1)
     return out  # O(1)
 
 
-def also_line(files) -> str:  # O(f)
+def also_line(files: Iterable[str]) -> str:  # O(f)
     """The `Also edit:` line that names files another task owns but this task edits too."""
     return "Also edit: " + ", ".join(files) + " (Also-touches: files another task owns that this task edits too; commit_task commits them with this task)"  # O(f)
 
@@ -137,7 +142,7 @@ CONSTRAINTS_POINTER = "Global constraints: in your prime or brief; `sl task {tid
 STALE_NOTE = "Global constraints changed after your prime was built; this section is current and wins over your prime's."  # O(1)
 
 
-def render(plan, tid, constraints=True, stale=False) -> str:  # O(n*q*s)
+def render(plan: pt.Plan, tid: str, constraints: bool = True, stale: bool = False) -> str:  # O(n*q*s)
     task = plan.by_id.get(tid)  # O(1)
     if task is None:  # O(1)
         raise KeyError(tid)  # O(1)
@@ -169,7 +174,7 @@ def render(plan, tid, constraints=True, stale=False) -> str:  # O(n*q*s)
     return "\n".join(out) + "\n"  # O(out)
 
 
-def main(argv=None):  # O(L + n*q*s)
+def main(argv: list[str] | None = None) -> int:  # O(L + n*q*s)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("task", help="task id, e.g. T5")  # O(1)
     ap.add_argument("--plan")  # O(1)

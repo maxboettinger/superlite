@@ -8,6 +8,8 @@
 
 Every subprocess and model call goes through `_run` or `_ask`; tests patch those two.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -16,7 +18,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -43,7 +47,7 @@ class LiveError(RuntimeError):
     """A subprocess or model call of the live eval failed."""
 
 
-def _run(cmd, cwd, env=None, timeout=600):
+def _run(cmd: Sequence[str], cwd: str | Path, env: Mapping[str, str] | None = None, timeout: int = 600) -> subprocess.CompletedProcess[str]:
     """subprocess.run with captured text output; git's hook variables never leak in."""
     base = dict(os.environ if env is None else env)
     for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
@@ -52,14 +56,14 @@ def _run(cmd, cwd, env=None, timeout=600):
                           errors="replace", timeout=timeout)
 
 
-def _ask(prompt, cwd, model="opus"):
+def _ask(prompt: str, cwd: str | Path, model: str = "opus") -> common.Run:
     """One tool-less model call, as bench/experiments/e4_review.py makes it."""
     return common.run_claude(prompt, model=model, cwd=Path(cwd), budget=GRADE_BUDGET, timeout=900,
                              extra_args=["--disable-slash-commands", "--disallowedTools",
                                          "Bash Edit Write Read Glob Grep Agent WebFetch WebSearch"])
 
 
-def _git(cmd, cwd):
+def _git(cmd: Sequence[str], cwd: str | Path) -> str:
     try:
         out = _run(["git", *cmd], cwd)
     except subprocess.TimeoutExpired as exc:
@@ -69,10 +73,10 @@ def _git(cmd, cwd):
     return out.stdout
 
 
-def checkout(case: dict, work: Path) -> Path:
+def checkout(case: dict[str, Any], work: Path) -> Path:
     if Path(str(case["id"])).name != str(case["id"]) or str(case["id"]) in ("", ".", ".."):
         raise LiveError(f"case id {case['id']!r} is not a plain folder name")
-    dest = Path(work) / case["id"]
+    dest: Path = Path(work) / case["id"]
     if dest.exists():
         shutil.rmtree(dest)
     Path(work).mkdir(parents=True, exist_ok=True)
@@ -82,7 +86,7 @@ def checkout(case: dict, work: Path) -> Path:
     return dest
 
 
-def packet(clone: Path, case: dict) -> Path:
+def packet(clone: Path, case: dict[str, Any]) -> Path:
     sd = Path(clone) / ".superlite"
     sd.mkdir(exist_ok=True)
     (sd / "spec.md").write_text(f"# {case['title']}\n\n{case['body']}\n", encoding="utf-8")
@@ -96,7 +100,7 @@ def packet(clone: Path, case: dict) -> Path:
     return sd / "review-packet.md"
 
 
-def _with_effort(cmd: list, effort: str) -> list:
+def _with_effort(cmd: list[str], effort: str) -> list[str]:
     cmd = list(cmd)
     if "--effort" in cmd:
         cmd[cmd.index("--effort") + 1] = effort
@@ -105,7 +109,7 @@ def _with_effort(cmd: list, effort: str) -> list:
     return cmd
 
 
-def _relative(clone: Path, name) -> str:
+def _relative(clone: Path, name: object) -> str:
     text = str(name or "").strip().replace("\\", "/")
     p = Path(text)
     if p.is_absolute():
@@ -118,7 +122,7 @@ def _relative(clone: Path, name) -> str:
     return Path(os.path.normpath(text)).as_posix() if text else text
 
 
-def review(case: dict, variant: dict, work: Path) -> dict:
+def review(case: dict[str, Any], variant: dict[str, Any], work: Path) -> dict[str, Any]:
     where = f"case {case['id']}, variant {variant['name']}"
     clone = checkout(case, work)
     pkt = packet(clone, case)
@@ -145,7 +149,7 @@ def review(case: dict, variant: dict, work: Path) -> dict:
             "cost_usd": run.cost, "seconds": run.seconds}
 
 
-def grade(case: dict, pooled: list[dict], model: str = "opus") -> dict:
+def grade(case: dict[str, Any], pooled: list[dict[str, Any]], model: str = "opus") -> dict[str, dict[str, Any]]:
     try:
         out = _run(["git", "diff", case["base"], case["merge"]], case["repo"])
     except subprocess.TimeoutExpired as exc:

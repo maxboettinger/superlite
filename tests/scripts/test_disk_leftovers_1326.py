@@ -4,8 +4,8 @@ import plistlib
 import subprocess
 import sys
 import time
-from collections import namedtuple
 from pathlib import Path
+from typing import NamedTuple
 
 from test_plan_tools import SCRIPTS
 from test_run_tests_disk_574 import run_env
@@ -15,7 +15,14 @@ sys.path.insert(0, str(SCRIPTS))
 import trees  # noqa: E402
 
 GiB = 1024 ** 3
-U = namedtuple("U", "total used free")
+
+
+class U(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
 GIT_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
 LOW = {"SUPERLITE_DISK_FLOOR_GB": "0", "SUPERLITE_DISK_WARN_GB": "1000000"}
 

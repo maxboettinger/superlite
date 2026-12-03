@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -21,7 +22,7 @@ import history  # noqa: E402
 import taskmetrics as tm  # noqa: E402
 
 
-def rows_from_scores(paths: list[str | Path]) -> list[dict]:
+def rows_from_scores(paths: list[str | Path]) -> list[dict[str, Any]]:
     """History rows for score JSONs, via history.import_file; the agent type of each task comes from the record."""
     out = []
     for p in paths:
@@ -48,7 +49,7 @@ def import_scores(paths: list[str | Path], hist: str | Path | None = None) -> in
     return len(new)
 
 
-def _task(r: dict) -> dict:
+def _task(r: dict[str, Any]) -> dict[str, Any]:
     tk = r.get("tokens") or {}
     slack = r.get("slack_min")
     t = {"task": r["task"], "kind": r.get("kind"), "loc": r.get("loc"), "components": r.get("components"), "tests": r.get("tests"),
@@ -64,10 +65,10 @@ def _task(r: dict) -> dict:
     return t
 
 
-def runs_from_history(path: str | Path | None = None, baseline: str = "sonnet") -> list[dict]:
+def runs_from_history(path: str | Path | None = None, baseline: str = "sonnet") -> list[dict[str, Any]]:
     """The report's `runs` structure (run, tasks, mechanical block) rebuilt from history rows, one run per run id."""
     import harness
-    by: dict[str, list[dict]] = {}
+    by: dict[str, list[dict[str, Any]]] = {}
     for r in history.read_rows(path):
         if r.get("task"):
             by.setdefault(str(r.get("run")), []).append(_task(r))

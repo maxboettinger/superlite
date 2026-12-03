@@ -13,6 +13,8 @@ A lead resumed after a crash has no fleet env: its ship call parks the batch and
 
 Exit 0 done, 2 refused, 3 BLOCKED, 4 WAIT/RERUN, 5 CONFLICT, 6 RED. Stdlib only.
 """
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -21,6 +23,10 @@ import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Container, Iterable, Mapping, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 MAX_RUNS = 5  # O(1)
@@ -28,7 +34,7 @@ MAX_WAITS = 30  # healthy maxapp timeouts that are not counted as runs | O(1)
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}  # O(1)
 
 
-def _root():  # O(1)
+def _root() -> Path:  # O(1)
     import backlog_state  # O(1)
     try:  # O(1)
         return backlog_state.main_root(Path.cwd())  # O(1)
@@ -39,7 +45,7 @@ def _root():  # O(1)
         raise  # O(1)
 
 
-def _run(cmd, cwd, timeout=None):  # O(output)
+def _run(cmd: Sequence[str], cwd: str | Path, timeout: float | None = None) -> tuple[int, str]:  # O(output)
     try:  # O(1)
         r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)  # O(output)
     except (OSError, subprocess.TimeoutExpired) as e:  # O(1)
@@ -47,7 +53,7 @@ def _run(cmd, cwd, timeout=None):  # O(output)
     return r.returncode, (r.stdout or "") + (r.stderr or "")  # O(output)
 
 
-def _live():  # O(a)
+def _live() -> set[str] | None:  # O(a)
     import herdr_client  # O(1)
     try:  # O(1)
         return {a["name"] for a in herdr_client.agents()}  # O(a)
@@ -55,20 +61,20 @@ def _live():  # O(a)
         return None  # O(1)
 
 
-def _now_ms():  # O(1)
+def _now_ms() -> int:  # O(1)
     return int(time.time() * 1000)  # O(1)
 
 
-def _sleep(s):  # O(s)
+def _sleep(s: float) -> None:  # O(s)
     time.sleep(s)  # O(s)
 
 
-def _out(rc, text):  # O(len(text))
+def _out(rc: int, text: str) -> int:  # O(len(text))
     print(text)  # O(len(text))
     return rc  # O(1)
 
 
-def _layers(wt):  # O(output)
+def _layers(wt: str | Path) -> list[str]:  # O(output)
     """Names of the stale layers (empty when the checker is absent or clean)."""
     if not (Path(wt) / "scripts" / "test_layers.py").is_file():  # O(1)
         return []  # O(1)
@@ -78,13 +84,13 @@ def _layers(wt):  # O(output)
     return [m.group(1) for m in re.finditer(r"^(\S+) stale:", out, re.M)]  # O(lines)
 
 
-def _dotted(obj, field):  # O(depth)
+def _dotted(obj: object, field: str) -> object:  # O(depth)
     for k in field.split("."):  # O(depth)
         obj = obj.get(k) if isinstance(obj, dict) else None  # O(1)
     return obj  # O(1)
 
 
-def _current_version(wt):  # O(file)
+def _current_version(wt: str | Path) -> str | None:  # O(file)
     try:  # O(1)
         cfg = json.loads((Path(wt) / ".version-bump.json").read_text())  # O(file)
         ent = next(f for f in cfg["files"] if str(f.get("path", "")).endswith(".json"))  # O(files)
@@ -95,7 +101,7 @@ def _current_version(wt):  # O(file)
         return None  # O(1)
 
 
-def _next_version(wt):  # O(file)
+def _next_version(wt: str | Path) -> str | None:  # O(file)
     cur = _current_version(wt)  # O(file)
     if not cur:  # O(1)
         return None  # O(1)
@@ -103,11 +109,11 @@ def _next_version(wt):  # O(file)
     return f"{a}.{b}.{int(c) + 1}"  # O(1)
 
 
-def _tail(out, n=3):  # O(lines)
+def _tail(out: str, n: int = 3) -> str:  # O(lines)
     return " / ".join([x.strip() for x in out.splitlines() if x.strip()][-n:])  # O(lines)
 
 
-def _incident(sd, lead, text):  # O(1)
+def _incident(sd: str | Path, lead: str, text: str) -> None:  # O(1)
     import incident  # O(1)
     e = incident.make_entry("backlog_ship.py", 0, text, agent=lead, kind="workaround")  # O(1)
     Path(sd).mkdir(parents=True, exist_ok=True)  # O(1)
@@ -125,11 +131,11 @@ CTRL_KEEP = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # O(1)
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # O(1)
 
 
-def _item(text):  # O(len(text))
+def _item(text: str) -> str:  # O(len(text))
     return CTRL.sub("", re.sub(r"\s+", " ", text)).strip()  # O(len(text))
 
 
-def note_items(notes):  # O(len(notes))
+def note_items(notes: str | None) -> dict[str, Any]:  # O(len(notes))
     """Follow-up, left-undone and unverified lines of a lead's notes, and kind ("design" or None)."""
     out = {"followups": [], "undone": [], "unverified": [], "scope": [], "kind": None}  # O(1)
     cont = False  # O(1) the last line was a follow-up item or its continuation (#1369)
@@ -159,7 +165,7 @@ def note_items(notes):  # O(len(notes))
     return out  # O(1)
 
 
-def _keep_notes(sd, bid, notes):  # O(len(notes))
+def _keep_notes(sd: str | Path, bid: str, notes: str | None) -> dict[str, Any]:  # O(len(notes))
     """Write the full notes to <sd>/backlog/<bid>.notes.md (non-blank only); return the parsed items."""
     clean = CTRL_KEEP.sub("", (notes or "").replace("\r\n", "\n"))  # O(len(notes))
     if clean.strip():  # O(1)
@@ -169,16 +175,16 @@ def _keep_notes(sd, bid, notes):  # O(len(notes))
     return note_items(clean)  # O(len(notes))
 
 
-def _set(root, bid, **kw):  # O(batches)
+def _set(root: Path, bid: str, **kw: object) -> None:  # O(batches)
     import backlog_state as bs  # O(1)
     bs.update(bs.path(root), lambda d: bs.batch(d, bid).update(kw))  # O(batches)
 
 
-def _acquire(a, ctx, owner, again):  # O(wait)
+def _acquire(a: argparse.Namespace, ctx: dict[str, Any], owner: dict[str, Any], again: str) -> int | None:  # O(wait)
     import ship_lock  # O(1)
     bid, waited = ctx["batch"]["id"], 0  # O(1)
     while True:  # O(wait / 15)
-        r = ship_lock.acquire(ctx["lock"], owner, _live(), _now_ms())  # O(1)
+        r: dict[str, Any] = ship_lock.acquire(ctx["lock"], owner, _live(), _now_ms())  # O(1)
         if r["acquired"]:  # O(1)
             break  # O(1)
         h, f = r["holder"], r["first"]  # O(1)
@@ -194,7 +200,7 @@ def _acquire(a, ctx, owner, again):  # O(wait)
     return None  # O(1)
 
 
-def _sync(ctx, default, abort):  # O(output)
+def _sync(ctx: dict[str, Any], default: str, abort: bool) -> str | None:  # O(output)
     """Bring the worktree up to origin/<default>: a branch already on origin is merged (#587), an unpushed one rebased. -> None, or the CONFLICT text."""
     wt, bid = ctx["wt"], ctx["batch"]["id"]  # O(1)
     branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], wt)[1].strip()  # O(1)
@@ -216,7 +222,7 @@ def _sync(ctx, default, abort):  # O(output)
     return None  # O(1)
 
 
-def tree_line(wt, before):  # O(output)
+def tree_line(wt: str | Path, before: str | None) -> str | None:  # O(output)
     """The TREE: line saying whether the ship sync changed the tested tree (None when it cannot be told)."""
     if not before:  # O(1)
         return None  # O(1)
@@ -240,12 +246,12 @@ def tree_line(wt, before):  # O(output)
 TRANSIENT = re.compile(r"(?i)something went wrong|submitted too quickly|HTTP 5\d\d|returned error: 5\d\d|internal server error|bad gateway|service unavailable|gateway time-?out")  # O(1)
 
 
-def transient(out):  # O(len(out))
+def transient(out: str | None) -> bool:  # O(len(out))
     """True when a failed maxapp ship run's output names a transient GitHub error (#1075)."""
     return bool(TRANSIENT.search(out or ""))  # O(len(out))
 
 
-def _lock(a, ctx):  # O(wait)
+def _lock(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(wait)
     b, wt = ctx["batch"], ctx["wt"]  # O(1)
     owner = {"batch": b["id"], "lead": b["lead"], "agent": b.get("agent"), "repo": ctx["repo"]}  # O(1)
     lines = ctx["pre"] = []  # O(1)
@@ -286,7 +292,7 @@ def _lock(a, ctx):  # O(wait)
     return _out(0, "\n".join(lines))  # O(1)
 
 
-def _bump(a, ctx):  # O(1)
+def _bump(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
     b, wt = ctx["batch"], ctx["wt"]  # O(1)
     stale = _layers(wt)  # O(output)
     if stale:  # O(1)
@@ -312,11 +318,11 @@ def _bump(a, ctx):  # O(1)
     return _out(0, f"{b['id']} version {v}")  # O(1)
 
 
-def _ref_pat(n):  # O(1)
+def _ref_pat(n: int | str) -> str:  # O(1)
     return rf"#{n}(?!\d)" if isinstance(n, int) else rf"\b{re.escape(str(n))}\b"  # O(1)
 
 
-def kept_open(text, issues, items):  # O(len(text) * issues)
+def kept_open(text: str, issues: Iterable[int | str], items: Mapping[str, Any]) -> list[int | str]:  # O(len(text) * issues)
     """Issues that stay open: all of them for a design batch, else those the text Refs and those an Unverified item names."""
     if items.get("kind") == "design":  # O(1)
         return list(issues)  # O(issues)
@@ -324,11 +330,11 @@ def kept_open(text, issues, items):  # O(len(text) * issues)
     return [n for n in issues if re.search(rf"(?i)\brefs?:?\s+{_ref_pat(n)}", text) or re.search(_ref_pat(n), unv)]  # O(len(text) * issues)
 
 
-def _closes(text, n):  # O(len(text))
+def _closes(text: str, n: int) -> re.Match[str] | None:  # O(len(text))
     return re.search(rf"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#{n}\b", text)  # O(len(text))
 
 
-def with_closes(text, issues, keep_open=()):  # O(len(text) * issues)
+def with_closes(text: str, issues: Iterable[int | str], keep_open: Container[int | str] = ()) -> str:  # O(len(text) * issues)
     """text plus one `Closes #N` line per GitHub issue number it does not already close or Ref and that is not kept open (Jira keys are ignored)."""
     miss = [n for n in issues if isinstance(n, int) and n not in keep_open and not _closes(text, n) and not re.search(rf"(?i)\brefs?:?\s+#{n}\b", text)]  # O(len(text) * issues)
     if not miss:  # O(1)
@@ -337,12 +343,12 @@ def with_closes(text, issues, keep_open=()):  # O(len(text) * issues)
     return head + ("\n\n" if head else "") + "".join(f"Closes #{n}\n" for n in miss)  # O(issues)
 
 
-def _gh_open(repo, n, root):  # O(output)
+def _gh_open(repo: str, n: int, root: str | Path) -> bool:  # O(output)
     rc, out = _run(["gh", "issue", "view", str(n), "-R", repo, "--json", "state", "-q", ".state"], root, timeout=60)  # O(output)
     return rc != 0 or out.strip() == "OPEN"  # O(1)
 
 
-def _status_done(out):  # O(len(out))
+def _status_done(out: str) -> bool:  # O(len(out))
     """True when acli's view JSON holds a status category of done."""
     try:  # O(1)
         d = json.loads(out)  # O(len(out))
@@ -354,12 +360,12 @@ def _status_done(out):  # O(len(out))
     return isinstance(cat, dict) and str(cat.get("key") or cat.get("name") or "").lower().replace(" ", "") == "done"  # O(1)
 
 
-def _jira_open(key, root):  # O(output)
+def _jira_open(key: str, root: str | Path) -> bool:  # O(output)
     rc, out = _run(["acli", "jira", "workitem", "view", key, "--fields", "status", "--json"], root, timeout=60)  # O(output)
     return rc != 0 or not _status_done(out)  # O(len(out))
 
 
-def open_issues(repo, issues, root, retry=True):  # O(issues)
+def open_issues(repo: str, issues: Iterable[int | str], root: str | Path, retry: bool = True) -> list[int | str]:  # O(issues)
     """The issues still open: GitHub numbers through gh (one retry after 10 s), Jira keys through acli; a failed read counts as open."""
     left = [n for n in issues if (_gh_open(repo, n, root) if isinstance(n, int) else _jira_open(n, root))]  # O(issues)
     if retry and any(isinstance(n, int) for n in left):  # O(issues)
@@ -368,7 +374,7 @@ def open_issues(repo, issues, root, retry=True):  # O(issues)
     return left  # O(1)
 
 
-def jira_report(jira, left, keep):  # O(issues * lines)
+def jira_report(jira: Iterable[str], left: Iterable[int | str], keep: Container[int | str]) -> list[str]:  # O(issues * lines)
     """The jira lines to print and store: the failed steps, plus a line for each kept-closed key still not Done without one (#1369)."""
     lines = list(jira)  # O(lines)
     for k in left:  # O(issues)
@@ -377,7 +383,7 @@ def jira_report(jira, left, keep):  # O(issues * lines)
     return lines  # O(lines)
 
 
-def close_jira(repo, issues, pr, b, root, keep=()):  # O(issues)
+def close_jira(repo: str, issues: Iterable[int | str], pr: int, b: dict[str, Any], root: str | Path, keep: Container[int | str] = ()) -> list[str]:  # O(issues)
     """Comment the PR link on each Jira key that is not done yet and move it to Done; one line per failed step."""
     lines = []  # O(1)
     ver = f", version {b['version']}" if b.get("version") else ""  # O(1)
@@ -394,14 +400,14 @@ def close_jira(repo, issues, pr, b, root, keep=()):  # O(issues)
     return lines  # O(issues)
 
 
-def _refuse(ctx, text):  # O(1)
+def _refuse(ctx: dict[str, Any], text: str) -> int:  # O(1)
     if ctx.get("main"):  # O(1)
         import ship_lock  # O(1)
         ship_lock.release(ctx["lock"], ctx["batch"]["id"])  # O(1)
     return _out(2, text)  # O(1)
 
 
-def _give_up(ctx, rc, text):  # O(1)
+def _give_up(ctx: dict[str, Any], rc: int, text: str) -> int:  # O(1)
     """Main's ship stopped: release the lock, keep the batch parked with the reason."""
     import ship_lock  # O(1)
     bid = ctx["batch"]["id"]  # O(1)
@@ -411,14 +417,14 @@ def _give_up(ctx, rc, text):  # O(1)
     return _out(rc, "\n".join(ctx["pre"] + [f"{text}; lock released, {bid} parked: {nxt}"]))  # O(1)
 
 
-def _version_tuple(v):  # O(1)
+def _version_tuple(v: object) -> tuple[int, ...] | None:  # O(1)
     try:  # O(1)
         return tuple(int(x) for x in str(v).split("."))  # O(1)
     except ValueError:  # O(1)
         return None  # O(1)
 
 
-def _second_bump(ctx, default):  # O(file)
+def _second_bump(ctx: dict[str, Any], default: str) -> int | None:  # O(file)
     """After the rebase: bump again when origin/<default> is at or above the batch version. None when fine."""
     b, wt = ctx["batch"], ctx["wt"]  # O(1)
     if not (Path(wt) / "scripts" / "bump-version.sh").is_file():  # O(1)
@@ -453,7 +459,7 @@ def _second_bump(ctx, default):  # O(file)
     return None  # O(1)
 
 
-def _from_main(a, root, data, b):  # O(wait)
+def _from_main(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:  # O(wait)
     """merge --from-main: main ships a parked batch under the ship lock; a rerun after RERUN goes straight to maxapp ship."""
     import ship_lock  # O(1)
     bid, repo, wt = b["id"], data.get("repo"), b.get("worktree")  # O(1)
@@ -497,7 +503,7 @@ def _from_main(a, root, data, b):  # O(wait)
     return _merge(a, ctx)  # O(1)
 
 
-def _stuck(items, repo):  # O(checks * len(url))
+def _stuck(items: Iterable[dict[str, Any]], repo: str) -> str:  # O(checks * len(url))
     """-> 'stuck check: <names>; rerun: <commands>' for check runs with a conclusion but a status other than COMPLETED, else ''."""
     names, reruns = [], {}  # O(1)
     for i in items:  # O(checks)
@@ -513,7 +519,7 @@ def _stuck(items, repo):  # O(checks * len(url))
     return f"stuck check{'s' if len(names) > 1 else ''}: {', '.join(names)}; rerun: {', '.join(reruns)}"  # O(checks)
 
 
-def _pr_wait(ctx):  # O(output)
+def _pr_wait(ctx: dict[str, Any]) -> tuple[str, str]:  # O(output)
     """-> (healthy, stuck): healthy is 'PR #12 BEHIND, 2 checks pending' when the PR of the batch branch is open, not DIRTY and has no red check; stuck is 'PR #12 stuck check: ...' when it is open with a stuck check; each else ''."""
     b, wt = ctx["batch"], ctx["wt"]  # O(1)
     cmd = ["gh", "pr", "view"] + ([b["branch"]] if b.get("branch") else []) + ["-R", ctx["repo"], "--json", "number,state,mergeStateStatus,statusCheckRollup"]  # O(1)
@@ -532,7 +538,7 @@ def _pr_wait(ctx):  # O(output)
     return text, f"PR #{n} {stuck}" if stuck else ""  # O(1)
 
 
-def _merge(a, ctx):  # O(1)
+def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
     import backlog_brief  # O(1)
     import ship_lock  # O(1)
     b, wt, root, sd, bid = ctx["batch"], ctx["wt"], ctx["root"], ctx["sd"], ctx["batch"]["id"]  # O(1)
@@ -642,7 +648,7 @@ def _merge(a, ctx):  # O(1)
     return _out(3, "\n".join(ctx.get("pre", []) + [f"BLOCKED: maxapp ship failed ({_tail(out)}); lock held"]))  # O(1)
 
 
-def _release(a, ctx):  # O(1)
+def _release(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
     import ship_lock  # O(1)
     bid = ctx["batch"]["id"]  # O(1)
     held = ship_lock.release(ctx["lock"], bid)  # O(1)
@@ -654,7 +660,7 @@ def _release(a, ctx):  # O(1)
     return _out(0, text)  # O(1)
 
 
-def _done(a, root, data, b):  # O(issues)
+def _done(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:  # O(issues)
     import backlog_brief  # O(1)
     import backlog_run  # O(1)
     import backlog_state as bs  # O(1)
@@ -699,7 +705,7 @@ def _done(a, root, data, b):  # O(issues)
     return _out(0, "\n".join(lines + jira))  # O(lines)
 
 
-def _notes(root, b):  # O(file)
+def _notes(root: Path, b: dict[str, Any]) -> int:  # O(file)
     """Print the full reason, no-change text and notes of a batch (read-only, any session)."""
     lines = [f"reason: {CTRL_KEEP.sub('', str(b['reason']))}"] if b.get("reason") else []  # O(1)
     if b.get("no_change"):  # O(1)
@@ -714,7 +720,7 @@ def _notes(root, b):  # O(file)
     return _out(0, "\n".join(lines + [CTRL_KEEP.sub("", text).rstrip("\n") or "no notes"]))  # O(file)
 
 
-def _add_notes(a, root, data, b):  # O(file + batches)
+def _add_notes(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:  # O(file + batches)
     """notes --add: the batch's lead appends note lines after its merge, before the wait line is out (#1282)."""
     import backlog_state as bs  # O(1)
     bid = b["id"]  # O(1)
@@ -745,7 +751,7 @@ def _add_notes(a, root, data, b):  # O(file + batches)
         if not (it["followups"] or it["undone"] or it["unverified"]):  # O(1)
             new["late"].append(line)  # O(1)
 
-    def mark(d):  # O(batches)
+    def mark(d: dict[str, Any]) -> dict[str, Any]:  # O(batches)
         x = bs.batch(d, bid)  # O(batches)
         for k, v in new.items():  # O(len(add))
             x[k] = list(x.get(k) or []) + v  # O(items)
@@ -756,7 +762,7 @@ def _add_notes(a, root, data, b):  # O(file + batches)
     return _out(0, "\n".join(f"{bid} note added: {x}" for x in lines))  # O(len(add))
 
 
-def _env_lost(b):  # O(1)
+def _env_lost(b: dict[str, Any]) -> bool:  # O(1)
     if os.environ.get("SUPERLITE_FLEET_ROLE") or os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return False  # O(1)
     if b.get("state") != "running" or not b.get("worktree"):  # O(1)
@@ -765,7 +771,7 @@ def _env_lost(b):  # O(1)
     return cwd == wt or wt in cwd.parents  # O(depth)
 
 
-def main(argv=None):  # O(1)
+def main(argv: list[str] | None = None) -> int:  # O(1)
     import backlog_state as bs  # O(1)
     import ship_lock  # O(1)
     p = argparse.ArgumentParser(prog="sl backlog ship")  # O(1)

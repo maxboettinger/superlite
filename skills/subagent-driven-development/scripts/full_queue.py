@@ -13,7 +13,9 @@ import json  # O(1)
 import os  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
+from collections.abc import Callable, Generator  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 try:  # O(1)
     import fcntl  # O(1)
@@ -23,7 +25,7 @@ except ImportError:  # O(1)
 STALE = 600.0  # O(1) seconds a waiter may go unseen before its place is dropped
 
 
-def pid_alive(pid):  # O(1) True when a process with this pid exists; PermissionError counts alive
+def pid_alive(pid: object) -> bool:  # O(1) True when a process with this pid exists; PermissionError counts alive
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:  # O(1)
         return False  # O(1)
     try:  # O(1)
@@ -35,11 +37,11 @@ def pid_alive(pid):  # O(1) True when a process with this pid exists; Permission
     return True  # O(1)
 
 
-def queue_path(lock):  # O(1) the queue file next to a lock file
+def queue_path(lock: str | Path) -> Path:  # O(1) the queue file next to a lock file
     return Path(str(lock) + ".queue")  # O(1)
 
 
-def read(lock):  # O(file) the queue entries, [] when the file is missing or broken
+def read(lock: str | Path) -> list[dict[str, Any]]:  # O(file) the queue entries, [] when the file is missing or broken
     if queue_path(lock).is_symlink():  # O(1)
         return []  # O(1)
     try:  # O(1)
@@ -49,7 +51,7 @@ def read(lock):  # O(file) the queue entries, [] when the file is missing or bro
     return [e for e in data if isinstance(e, dict) and isinstance(e.get("id"), str)] if isinstance(data, list) else []  # O(n)
 
 
-def write(lock, entries):  # O(n) replace the queue file through a temp file
+def write(lock: str | Path, entries: list[dict[str, Any]]) -> None:  # O(n) replace the queue file through a temp file
     path = queue_path(lock)  # O(1)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")  # O(1)
     try:  # O(1)
@@ -63,7 +65,7 @@ def write(lock, entries):  # O(n) replace the queue file through a temp file
 
 
 @contextlib.contextmanager
-def guarded(lock):  # O(1) hold the flock on `<lock>.guard`
+def guarded(lock: str | Path) -> Generator[None, None, None]:  # O(1) hold the flock on `<lock>.guard`
     Path(lock).parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # O(1)
     fd = os.open(str(lock) + ".guard", os.O_RDWR | os.O_CREAT, 0o600)  # O(1)
     try:  # O(1)
@@ -74,17 +76,17 @@ def guarded(lock):  # O(1) hold the flock on `<lock>.guard`
         os.close(fd)  # O(1)
 
 
-def seen_ok(entry, now):  # O(1) True when the entry was seen within STALE seconds
+def seen_ok(entry: dict[str, Any], now: float) -> bool:  # O(1) True when the entry was seen within STALE seconds
     seen = entry.get("seen", entry.get("time"))  # O(1)
     return isinstance(seen, (int, float)) and not isinstance(seen, bool) and now - seen <= STALE  # O(1)
 
 
-def snapshot(entries, entry_id):  # O(n) place, queued and first entry for an id
+def snapshot(entries: list[dict[str, Any]], entry_id: str) -> dict[str, Any]:  # O(n) place, queued and first entry for an id
     ids = [e["id"] for e in entries]  # O(n)
     return {"place": ids.index(entry_id) + 1 if entry_id in ids else len(ids) + 1, "queued": len(ids), "first": entries[0] if entries else None}  # O(n)
 
 
-def join(lock, entry, alive=pid_alive, now=None):  # O(n) add or refresh a waiter; returns {"place", "queued", "first"}
+def join(lock: str | Path, entry: dict[str, Any], alive: Callable[[object], bool] = pid_alive, now: float | None = None) -> dict[str, Any]:  # O(n) add or refresh a waiter; returns {"place", "queued", "first"}
     now = time.time() if now is None else now  # O(1)
     with guarded(lock):  # O(1)
         old = read(lock)  # O(file)
@@ -101,7 +103,7 @@ def join(lock, entry, alive=pid_alive, now=None):  # O(n) add or refresh a waite
         return snapshot(kept, entry["id"])  # O(n)
 
 
-def leave(lock, entry_id):  # O(n) remove a waiter; an unknown id changes nothing
+def leave(lock: str | Path, entry_id: str) -> None:  # O(n) remove a waiter; an unknown id changes nothing
     with guarded(lock):  # O(1)
         old = read(lock)  # O(file)
         kept = [e for e in old if e["id"] != entry_id]  # O(n)

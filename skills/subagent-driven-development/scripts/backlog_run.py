@@ -25,6 +25,8 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 `start` lets two batches share a file both list in `append_only` (#602). Exit 0 done, 2 refused, 3 BLOCKED. Fleet modules are imported inside functions so tests can swap them.
 """
 # Complexity notation: b = batches, w = workers, m = lines of metrics.jsonl
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import json  # O(1)
 import re  # O(1)
@@ -33,6 +35,11 @@ import sys  # O(1)
 import os  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Container, Iterable, Mapping, Sequence  # O(1)
+    from types import ModuleType  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 sys.path.insert(0, str(HERE))  # O(1)
@@ -89,7 +96,7 @@ def _now_ms() -> int:
     return int(time.time() * 1000)  # O(1)
 
 
-def _run(cmd, cwd):
+def _run(cmd: Sequence[str], cwd: str | Path) -> tuple[int, str]:
     try:  # O(1)
         r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)  # O(cmd)
     except OSError as e:  # O(1)
@@ -113,7 +120,7 @@ LEDGER_COMMIT = re.compile(r"^- commit ([A-Z]{1,3}\d+[A-Za-z]?) (\S+) (.*)$")  #
 REVIEW_ROLES = ("package-reviewer", "final-reviewer")  # O(1)
 
 
-def _json(path: Path):  # O(file size)
+def _json(path: Path) -> object:  # O(file size)
     try:  # O(file size)
         return json.loads(path.read_text(encoding="utf-8", errors="replace"))  # O(file size)
     except (OSError, ValueError, RecursionError):  # O(1)
@@ -122,7 +129,7 @@ def _json(path: Path):  # O(file size)
 
 def _progress_lines(sd: Path) -> list[str]:  # O(ledger + reports log reports)
     """What the parked lead already did: checkpoints, reviews, the last full run and the steps left (#829)."""
-    done: dict = {}  # O(1)
+    done: dict[str, str] = {}  # O(1)
     try:  # O(ledger size)
         for ln in (sd / "progress.md").read_text(encoding="utf-8", errors="replace").splitlines():  # O(lines)
             m = LEDGER_COMMIT.match(ln)  # O(len)
@@ -169,7 +176,7 @@ def _progress_lines(sd: Path) -> list[str]:  # O(ledger + reports log reports)
     return lines  # O(1)
 
 
-def _resume_state(batch: dict, wt: Path, branch: str) -> list:
+def _resume_state(batch: dict[str, Any], wt: Path, branch: str) -> list[str]:
     cut = _clean  # O(1)
     rc, ref = _run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], wt)  # O(cmd)
     base = ref.split("/", 1)[1] if rc == 0 and "/" in ref else "main"  # O(1)
@@ -191,14 +198,14 @@ def _resume_state(batch: dict, wt: Path, branch: str) -> list:
     return out  # O(1)
 
 
-def _holds_task(w: dict) -> bool:  # O(1)
+def _holds_task(w: dict[str, Any]) -> bool:  # O(1)
     if not w.get("task") or w.get("state") not in ("busy", "blocked"):  # O(1)
         return False  # O(1)
     sent = w.get("sent")  # O(1)
     return not (sent and int(w.get("collected") or 0) == int(sent))  # a taken report holds no task | O(1)
 
 
-def _gone(p, sd, b: dict, states: dict) -> list:
+def _gone(p: Path, sd: Path, b: dict[str, Any], states: Mapping[str, object]) -> list[str]:
     import fleet_io
     import fleet_state
     lsd, bid = Path(b["worktree"]) / ".superlite", b["id"]  # O(1)
@@ -206,8 +213,9 @@ def _gone(p, sd, b: dict, states: dict) -> list:
     done = list(b.get("gone_workers") or [])  # O(1)
     now = _now_ms()  # O(1)
     seen = {}  # O(1)
-    cands = {wid: w for wid, w in fleet_state.load(lsd).get("workers", {}).items() if _holds_task(w) and w.get("role") != "layer" and wid not in done}  # O(w)
-    remote: dict = {}  # O(1) set below whenever a worker has a machine
+    fstate: dict[str, Any] = fleet_state.load(lsd)  # O(w)
+    cands = {wid: w for wid, w in fstate.get("workers", {}).items() if _holds_task(w) and w.get("role") != "layer" and wid not in done}  # O(w)
+    remote: dict[str, Any] = {}  # O(1) set below whenever a worker has a machine
     if any(w.get("machine") for w in cands.values()):  # one listing per call, asked of the workers' own machines, no sync | O(1)
         import fleet_remote_worker
         remote = fleet_remote_worker.states(lsd, sync=False)  # O(w + a)
@@ -238,7 +246,7 @@ def _gone(p, sd, b: dict, states: dict) -> list:
     return out  # O(1)
 
 
-def _lead_pid(sid: str, wt: Path):
+def _lead_pid(sid: str, wt: Path) -> int | None:
     import state
     try:  # O(1)
         lines = (state.home() / "sessions" / sid).read_text(encoding="utf-8").splitlines()  # O(1)
@@ -251,7 +259,7 @@ def _lead_pid(sid: str, wt: Path):
     return pid if own.get("owner_session") == sid and isinstance(pid, int) else None  # O(1)
 
 
-def _probe(sd, data: dict, b: dict, states: dict):
+def _probe(sd: Path, data: dict[str, Any], b: dict[str, Any], states: dict[str, Any]) -> int | None:
     import fleet
     import fleet_io
     import fleet_state
@@ -269,7 +277,8 @@ def _probe(sd, data: dict, b: dict, states: dict):
     if "rows" not in states:  # O(1)
         states["rows"] = fleet.hc.agents()  # O(w)
     row = next((r for r in states["rows"] if r.get("name") == b.get("agent")), None)  # O(w)
-    w = fleet_state.load(sd).get("workers", {}).get(b["lead"]) or {}  # O(w)
+    fstate: dict[str, Any] = fleet_state.load(sd)  # O(w)
+    w = fstate.get("workers", {}).get(b["lead"]) or {}  # O(w)
     sid = fleet.hc.session_of(row) if row else None  # O(1)
     if not row or not (sid or w.get("session")):  # O(1)
         return None  # O(1)
@@ -298,7 +307,7 @@ def _probe(sd, data: dict, b: dict, states: dict):
     return sil  # O(1)
 
 
-def idle_silence(sd, data: dict, b: dict, states: dict):
+def idle_silence(sd: Path, data: dict[str, Any], b: dict[str, Any], states: dict[str, Any]) -> int | None:
     """Silence in ms when the lead is idle (no shell child, no session-file write, no ship lock, no open question), else None; never raises."""
     try:  # O(1)
         return _probe(sd, data, b, states)  # O(w + files + p)
@@ -306,12 +315,13 @@ def idle_silence(sd, data: dict, b: dict, states: dict):
         return None  # O(1)
 
 
-def _idle(p, sd, data: dict, b: dict, states: dict) -> list:
+def _idle(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], states: dict[str, Any]) -> list[str]:
     sil = idle_silence(sd, data, b, states)  # O(w + files + p)
     if sil is None:  # O(1)
         return []  # O(1)
     import fleet_io
-    bid, m, out = b["id"], sil // 60000, []  # O(1)
+    bid, m = b["id"], sil // 60000  # O(1)
+    out: list[str] = []  # O(1)
     if b.get("idle_reprompted"):  # O(1)
         _park(p, sd, data.get("repo", ""), b, f"idle {m} min after an idle re-prompt (no child process, no session-file write, no stop event)", out)  # O(size)
         return out  # O(1)
@@ -322,7 +332,7 @@ def _idle(p, sd, data: dict, b: dict, states: dict) -> list:
     return [f"{bid} idle {m} min: re-prompted"]  # O(1)
 
 
-def _stop(sd, lead):  # O(w)
+def _stop(sd: Path, lead: str) -> None:  # O(w)
     import fleet
     try:  # O(1)
         fleet.stop(sd, [lead])  # O(w)
@@ -330,7 +340,7 @@ def _stop(sd, lead):  # O(w)
         pass  # O(1)
 
 
-def _unanswered(b: dict) -> bool:
+def _unanswered(b: dict[str, Any]) -> bool:
     return any(not b.get("answers", {}).get(q["question"]) for d in b.get("decisions", []) for q in d.get("questions", []))  # O(q)
 
 
@@ -339,10 +349,11 @@ def _refuse(msg: str, code: int = 2) -> int:
     return code  # O(1)
 
 
-def _pick(data: dict, bids: list, cap: int, live: dict) -> tuple:
+def _pick(data: dict[str, Any], bids: list[str], cap: int, live: Mapping[str, object]) -> tuple[list[str], list[str]]:
     """-> (ids to start, refusal messages); a passed id counts as active for the later ids."""
     active = [x for x in data["batches"] if x["state"] in ACTIVE]  # O(b)
-    ids, msgs = [], []  # O(1)
+    ids: list[str] = []  # O(1)
+    msgs: list[str] = []  # O(1)
     if not bids and cap < 1:  # O(1) cap 0: name the batch that waits for room (#1114)
         first = bs.startable(data, len(active) + 1)  # O(b * files)
         if first:  # O(1)
@@ -382,7 +393,7 @@ MACHINE = [("runner offline", re.compile(r"runner offline|offline runner", re.I)
            ("login session", re.compile(r"login session", re.I)), ("WindowServer", re.compile(r"WindowServer", re.I))]  # O(1)
 
 
-def machine_park_line(lines: list):  # O(lines * patterns)
+def machine_park_line(lines: Sequence[object]) -> str | None:  # O(lines * patterns)
     """One `machine: ...` line naming the batches a round parked for a machine reason, else None."""
     by, ids = {}, []  # O(1)
     for ln in lines:  # O(lines)
@@ -397,18 +408,18 @@ def machine_park_line(lines: list):  # O(lines * patterns)
     return f"machine: {parts}; fix the machine first, then sl backlog start {' '.join(ids)}"  # O(lines)
 
 
-def planned_path(text: str):  # the plan path of a `Status: DONE planned: <path>` line, else None | O(len)
+def planned_path(text: object) -> str | None:  # the plan path of a `Status: DONE planned: <path>` line, else None | O(len)
     m = PLANNED.search(str(text))  # O(len)
-    return (m.group(1).rstrip("*.,;)") or None) if m else None  # O(len)
+    return (str(m.group(1)).rstrip("*.,;)") or None) if m else None  # O(len)
 
 
-def lead_phase(batch: dict, rc: dict) -> str:  # "single", "plan" or "build" | O(k)
+def lead_phase(batch: dict[str, Any], rc: dict[str, Any]) -> str:  # "single", "plan" or "build" | O(k)
     if run_config.build_lead(rc) is None:  # O(k)
         return "single"  # O(1)
     return "build" if batch.get("phase") == "build" and batch.get("plan") else "plan"  # O(1)
 
 
-def plan_errors(wt: Path, plan: str) -> list:  # why the plan does not run in wt; [] when it does | O(size) + spawn
+def plan_errors(wt: str | Path, plan: str) -> list[str]:  # why the plan does not run in wt; [] when it does | O(size) + spawn
     wt = Path(wt)  # O(1)
     f = (wt / plan).resolve()  # O(1)
     if not f.is_file() or wt.resolve() not in f.parents:  # O(1)
@@ -436,7 +447,7 @@ def plan_errors(wt: Path, plan: str) -> list:  # why the plan does not run in wt
     return errs  # O(t)
 
 
-def _summaries(sd, data: dict, batch: dict, backlog_brief) -> tuple:  # (picked paths, count left out) | O(b)
+def _summaries(sd: str | Path, data: dict[str, Any], batch: dict[str, Any], backlog_brief: ModuleType) -> tuple[list[str], int]:  # (picked paths, count left out) | O(b)
     shipped = []  # O(1)
     for x in data["batches"]:  # O(b)
         f = Path(sd) / "backlog" / f"{x['id']}.md"  # O(1)
@@ -448,16 +459,17 @@ def _summaries(sd, data: dict, batch: dict, backlog_brief) -> tuple:  # (picked 
             txt = ""  # O(1)
         shipped.append({"id": x["id"], "path": str(f), "files": list(x.get("files") or []), "text": txt})  # O(1)
     picked, rest = backlog_brief.pick_summaries(batch, shipped)  # O(b)
-    return list(picked), rest  # O(b)
+    left: int = rest  # O(1)
+    return list(picked), left  # O(b)
 
 
-def _owned(sd, starting) -> list:  # the open batches' files as stored now; the ids this start round still starts count as running | O(size)
+def _owned(sd: str | Path, starting: Container[str]) -> list[dict[str, Any]]:  # the open batches' files as stored now; the ids this start round still starts count as running | O(size)
     import backlog
     rows = backlog.open_batches(bs.load(Path(sd) / "backlog.json"))  # O(size)
     return [{**o, "state": "running"} if o["id"] in starting else o for o in rows]  # O(b * ids)
 
 
-def _write_brief(sd, data: dict, batch: dict, wt: Path, branch: str, brc: dict, phase: str, summaries: tuple, starting: tuple = ()) -> Path:  # O(size) + spawns
+def _write_brief(sd: Path, data: dict[str, Any], batch: dict[str, Any], wt: Path, branch: str, brc: dict[str, Any], phase: str, summaries: tuple[list[str], int], starting: tuple[str, ...] = ()) -> Path:  # O(size) + spawns
     import backlog_brief
     picked, rest = summaries  # O(1)
     ctx = {"sl": str(HERE / "sl"), "backlog_md": str(HERE.parent / "backlog.md"), "repo": data.get("repo", ""),
@@ -484,7 +496,7 @@ def _write_brief(sd, data: dict, batch: dict, wt: Path, branch: str, brc: dict, 
     return brief  # O(1)
 
 
-def cmd_start(a) -> int:
+def cmd_start(a: argparse.Namespace) -> int:
     """_start_once; with --room-wait S, retry the ids that only lack a slot (#1365)."""
     import contextlib
     import io
@@ -530,7 +542,7 @@ def cmd_start(a) -> int:
         time.sleep(min(a.retry, left))  # O(retry)
 
 
-def _start_once(a) -> int:
+def _start_once(a: argparse.Namespace) -> int:
     import fleet
     import machine_load
     import fleet_io
@@ -657,7 +669,7 @@ def _start_once(a) -> int:
             code = 2  # O(1)
             continue  # O(1)
 
-        def mark(d, bid=bid, rec=rec, wt=wt, branch=branch, brc=brc, arm=arm, phase=phase, lrc=lrc, replan=replan):  # O(b)
+        def mark(d: dict[str, Any], bid: str = bid, rec: dict[str, Any] = rec, wt: Path = wt, branch: str = branch, brc: dict[str, Any] = brc, arm: dict[str, Any] | None = arm, phase: str = phase, lrc: dict[str, Any] = lrc, replan: bool = replan) -> None:  # O(b)
             x = bs.batch(d, bid)
             x.update({"state": "running", "lead": rec["id"], "agent": rec["name"], "worktree": str(wt), "branch": branch,
                       "since": _now_ms(), "run_config": brc["id"], "reason": "", "ship_runs": 0, "ship_waits": 0, "reprompted": False, "question_reprompted": False, "idle_reprompted": False, "idle_at": 0,
@@ -673,11 +685,11 @@ def _start_once(a) -> int:
     return code  # O(1)
 
 
-def _flat(t: str) -> str:  # O(len)
+def _flat(t: object) -> str:  # O(len)
     return " ".join(CTRL.sub(" ", str(t)).split())[:REASON_MAX]  # O(len)
 
 
-def status_reason(text: str, last: str) -> str:  # O(len)
+def status_reason(text: object, last: str) -> str:  # O(len)
     """The last Status line of text that has text after the status word, from `Status:` on, else last; whole up to 2000 characters, one line."""
     hit = None  # O(1)
     for ln in str(text).splitlines():  # O(lines)
@@ -687,20 +699,21 @@ def status_reason(text: str, last: str) -> str:  # O(len)
     return _flat(hit if hit is not None else last) or "lead stopped"  # O(len)
 
 
-def no_change_reason(text: str):  # O(len)
+def no_change_reason(text: object) -> str | None:  # O(len)
     m = NO_CHANGE.search(str(text))  # O(len)
     return (_flat(m.group(1).strip("* ")) or None) if m else None  # O(len)
 
 
-def _cut(reason, bid):  # O(len)
-    return bb.cut_note(reason, bid, 200)  # O(len)
+def _cut(reason: str, bid: str) -> str:  # O(len)
+    note: str = bb.cut_note(reason, bid, 200)  # O(len)
+    return note
 
 
-def _lags(text, last) -> bool:
+def _lags(text: str, last: str) -> bool:
     return not STATUS.search(text) and (not text.strip() or bool(STATUS.search(last)))  # O(len)
 
 
-def _stop_text(rec) -> str:
+def _stop_text(rec: dict[str, Any]) -> str:
     import fleet_io
     text = ""  # O(1)
     if rec.get("transcript"):  # O(1)
@@ -711,7 +724,7 @@ def _stop_text(rec) -> str:
     return text or str(rec.get("last") or "")  # O(len)
 
 
-def _cost(fn, *args):  # O(1)
+def _cost(fn: str, *args: object) -> None:  # O(1)
     """Cost recording never changes a ship or park outcome."""
     try:  # O(1)
         import batch_cost  # O(1)
@@ -720,12 +733,12 @@ def _cost(fn, *args):  # O(1)
         pass  # O(1)
 
 
-def _park(p, sd, repo, b, reason, out):  # O(size)
+def _park(p: Path, sd: Path, repo: str, b: dict[str, Any], reason: str, out: list[str]) -> None:  # O(size)
     import fleet  # noqa: F401
     import ship_lock
     bid, lead = b["id"], b["lead"]  # O(1)
 
-    def mark(d):  # O(b)
+    def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)
         x["state"], x["reason"] = "parked", reason
     bs.update(p, mark)  # O(size)
@@ -738,7 +751,7 @@ def _park(p, sd, repo, b, reason, out):  # O(size)
     out.append(f"{bid} parked: {_cut(reason, bid)}")  # O(len)
 
 
-def cleanup_cmd(root: Path):  # O(size)
+def cleanup_cmd(root: str | Path) -> str | None:  # O(size)
     f = Path(root) / CLEANUP  # O(1)
     if not f.is_file():  # O(1)
         return None  # O(1)
@@ -754,12 +767,12 @@ def cleanup_cmd(root: Path):  # O(size)
     return c  # O(1)
 
 
-def simulators_owed_line(bid: str, owed: list) -> str:  # O(owed)
+def simulators_owed_line(bid: str, owed: list[dict[str, Any]]) -> str:  # O(owed)
     items = ", ".join(f"{o['sim']} ({o['why']})" for o in owed)  # O(owed)
     return f"{bid} simulators owed: {items}; delete each with xcrun simctl delete <udid>, then sl backlog status"  # O(owed)
 
 
-def _remove_sims(root: Path, wt: Path, bid: str):  # records simulators_owed; best effort | O(sims)
+def _remove_sims(root: Path, wt: Path, bid: str) -> None:  # records simulators_owed; best effort | O(sims)
     try:  # O(1)
         import trees  # O(1) lazy
         removed, gone, owed = trees.remove_simulators(wt)  # O(sims) + spawns
@@ -770,7 +783,7 @@ def _remove_sims(root: Path, wt: Path, bid: str):  # records simulators_owed; be
     if not (removed or gone or owed):  # O(1)
         return None  # O(1)
 
-    def mark(d):  # O(b)
+    def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)
         if owed:
             x["simulators_owed"] = owed
@@ -783,7 +796,7 @@ def _remove_sims(root: Path, wt: Path, bid: str):  # records simulators_owed; be
     return None  # O(1)
 
 
-def stored_owed_line(root: Path, bid: str):  # the owed line of the batch's stored simulators_owed, else None | O(size)
+def stored_owed_line(root: Path, bid: str) -> str | None:  # the owed line of the batch's stored simulators_owed, else None | O(size)
     try:  # O(1)
         owed = bs.batch(bs.load(bs.path(root)), bid).get("simulators_owed") or []  # O(size)
     except Exception:  # O(1)
@@ -791,7 +804,7 @@ def stored_owed_line(root: Path, bid: str):  # the owed line of the batch's stor
     return simulators_owed_line(bid, owed) if owed else None  # O(owed)
 
 
-def project_cleanup(root: Path, wt: Path, branch: str, bid: str):  # O(cmd)
+def project_cleanup(root: Path, wt: Path, branch: str, bid: str) -> str | None:  # O(cmd)
     if str(wt) in ("", "."):  # O(1)
         return None  # O(1)
     try:  # Xcode build folders in the worktree's session scratchpads; best effort (#614) | O(files)
@@ -805,7 +818,7 @@ def project_cleanup(root: Path, wt: Path, branch: str, bid: str):  # O(cmd)
     return _run_cleanup_cmd(root, wt, branch, bid)  # O(cmd)
 
 
-def _run_cleanup_cmd(root: Path, wt: Path, branch: str, bid: str):  # O(cmd)
+def _run_cleanup_cmd(root: Path, wt: Path, branch: str, bid: str) -> str | None:  # O(cmd)
     cmd = cleanup_cmd(root)  # O(size)
     if not cmd:  # O(1)
         return None  # O(1)
@@ -825,7 +838,7 @@ def _run_cleanup_cmd(root: Path, wt: Path, branch: str, bid: str):  # O(cmd)
     return f"{bid} project cleanup: exit {r.returncode}" + (f": {lines[-1].strip()[:120]}" if lines else "")  # O(1)
 
 
-def _archive_lead(root, wt, bid: str) -> list:  # O(files)
+def _archive_lead(root: Path, wt: str | Path, bid: str) -> list[str]:  # O(files)
     import orchestrator  # O(1)
     if orchestrator.lead_batch(Path(wt) / ".superlite") != bid:  # no run of this batch's lead to archive | O(1)
         return []  # O(1)
@@ -834,7 +847,7 @@ def _archive_lead(root, wt, bid: str) -> list:  # O(files)
     return [line] if line else []  # O(1)
 
 
-def drop_worktree(root: Path, b: dict) -> list:  # O(cmd)
+def drop_worktree(root: Path, b: dict[str, Any]) -> list[str]:  # O(cmd)
     bid, wt, br = b.get("id", "?"), b.get("worktree"), b.get("branch") or ""  # O(1)
     if not wt or not Path(wt).is_dir():  # O(1)
         return []  # O(1)
@@ -858,7 +871,7 @@ def _git_err(msg: str) -> str:  # the last fatal:/error: line of git's output, e
     return ls[-1][:200] if ls else ""  # O(1)
 
 
-def remove_worktree(root: Path, wt: Path, branch: str, bid: str, head: str | None = None) -> list:  # O(cmd)
+def remove_worktree(root: Path, wt: Path, branch: str, bid: str, head: str | None = None) -> list[str]:  # O(cmd)
     rc, msg = _run(["git", "worktree", "remove", str(wt)], root)  # O(cmd)
     if rc:  # O(1)
         last = _git_err(msg) or ([x for x in msg.splitlines() if x.strip()] or ["failed"])[-1].strip()[:200]  # O(out)
@@ -922,7 +935,7 @@ def removes_worktree(text: str, wt: str, root: str) -> bool:  # O(len + targets)
     return hit  # O(1)
 
 
-def _drop_done_steps(p, root, b, out: list) -> list:  # O(size)
+def _drop_done_steps(p: Path, root: Path, b: dict[str, Any], out: list[str]) -> list[str]:  # O(size)
     """Drop worktree-removal steps already done from the lines, the count and the record (#1369)."""
     bid, wt, un = b["id"], b.get("worktree"), list(b.get("undone") or [])  # O(k)
     if not wt or Path(wt).exists():  # O(1)
@@ -935,7 +948,7 @@ def _drop_done_steps(p, root, b, out: list) -> list:  # O(size)
     head = re.sub(r" undone=\d+", f" undone={len(keep)}" if keep else "", out[0], count=1)  # O(len)
     moved = {f"d{old}": f"d{new}" for new, old in enumerate((n for n, t in enumerate(un, 1) if t not in done), 1)}  # O(k^2)
 
-    def drop(d):  # O(b + k)
+    def drop(d: dict[str, Any]) -> None:  # O(b + k)
         x = bs.batch(d, bid)  # O(b)
         x["undone"] = keep  # O(1)
         if x.get("filed"):  # O(1) d<n> keys are positions in undone: renumber them, drop a dropped step's mark
@@ -944,19 +957,19 @@ def _drop_done_steps(p, root, b, out: list) -> list:  # O(size)
     return [head] + [x for x in out[1:] if x not in gone]  # O(out)
 
 
-def route_followups(batches: list, bid: str, texts: list) -> list:  # O(texts * files * len)
+def route_followups(batches: list[dict[str, Any]], bid: str, texts: list[str]) -> list[tuple[str, str, str, str]]:  # O(texts * files * len)
     """(batch id, state, file, text) for each follow-up naming a file of a batch not yet shipped (#1389)."""
     live = [o for o in batches if o.get("id") != bid and o.get("state") != "shipped"]  # O(b)
     names = [Path(f).name for f in {f for o in batches for f in o.get("files") or []}]  # O(files) every batch counts, the shipping one too
 
-    def named(path, text):  # O(len)
+    def named(path: str, text: str) -> bool:  # O(len)
         return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text) is not None  # O(len)
 
-    def hit(f, text):  # O(files + len)
+    def hit(f: str, text: str) -> bool:  # O(files + len)
         base = Path(f).name  # O(1)
         return named(f, text) or ("/" in f and names.count(base) == 1 and named(base, text))  # O(files + len)
 
-    out = []  # O(1)
+    out: list[tuple[str, str, str, str]] = []  # O(1)
     for text in texts:  # O(texts)
         for o in live:  # O(b)
             f = next((f for f in o.get("files") or [] if hit(f, str(text))), None)  # O(files * len)
@@ -965,12 +978,13 @@ def route_followups(batches: list, bid: str, texts: list) -> list:  # O(texts * 
     return out  # O(texts * b)
 
 
-def _route(p, bid: str, texts: list) -> list:  # O(size)
+def _route(p: Path, bid: str, texts: list[str]) -> list[str]:  # O(size)
     """Routing lines for the shipping batch's follow-ups; planned and parked targets store them (#1389)."""
     if not texts:  # O(1)
         return []  # O(1)
     hits = route_followups(bs.load(p)["batches"], bid, texts)  # O(size)
-    lines, store = [], []  # O(1)
+    lines: list[str] = []  # O(1)
+    store: list[tuple[str, str]] = []  # O(1)
     for tid, state, f, text in hits:  # O(hits)
         if state in ("planned", "parked"):  # O(1)
             lines.append(f"{bid} follow-up routed: {tid} ({state}) holds {f}; its lead brief carries it")  # O(1)
@@ -979,7 +993,7 @@ def _route(p, bid: str, texts: list) -> list:  # O(size)
             how = f"works after sl backlog answer {tid} --file F" if state == "needs_decision" else "gives it to its lead"  # O(1)
             lines.append(f"{bid} follow-up routable: {tid} ({state}) holds {f}; sl backlog tell {tid} --text T {how}")  # O(1)
 
-    def mark(d):  # O(hits * k)
+    def mark(d: dict[str, Any]) -> None:  # O(hits * k)
         for tid, entry in store:  # O(hits)
             have = bs.batch(d, tid).setdefault("routed_followups", [])  # O(b)
             if entry not in have:  # O(k)
@@ -989,7 +1003,7 @@ def _route(p, bid: str, texts: list) -> list:  # O(size)
     return lines  # O(hits)
 
 
-def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> list:  # O(size)
+def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | None, push: bool = True, head: str | None = None) -> list[str]:  # O(size)
     bid = b["id"]
     bs.update(p, lambda d: bs.batch(d, bid).__setitem__("state", "shipped"))  # O(size)
     _cost("record", root, b, "no-change" if b.get("no_change") else "shipped")  # O(size)
@@ -1047,7 +1061,7 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
         out.extend(lines)  # O(1)
         owed = lines[0] if " kept: " in lines[0] or (b.get("no_change") and "kept (not merged)" in lines[0]) else None  # O(1)
 
-    def mark(d):  # O(b)
+    def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)
         if owed:
             x["cleanup_owed"] = owed
@@ -1057,10 +1071,11 @@ def _shipped(p, sd, root, b, wt, push: bool = True, head: str | None = None) -> 
     return _drop_done_steps(p, root, b, out)  # O(size)
 
 
-def _build_start(p, sd, data, b, wt, plan, fleet_io) -> list:  # the planning lead is done: check the plan, start the build lead | O(size) + spawns
+def _build_start(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: Path, plan: str, fleet_io: ModuleType) -> list[str]:  # the planning lead is done: check the plan, start the build lead | O(size) + spawns
     import fleet
     import fleet_lead
-    out, repo, bid = [], data.get("repo", ""), b["id"]  # O(1)
+    out: list[str] = []  # O(1)
+    repo, bid = data.get("repo", ""), b["id"]  # O(1)
     errs = plan_errors(wt, plan)  # O(size) + spawn
     if errs and b.get("plan_returned"):  # O(1)
         _park(p, sd, repo, b, "plan does not run: " + "; ".join(errs), out)  # O(size)
@@ -1093,7 +1108,7 @@ def _build_start(p, sd, data, b, wt, plan, fleet_io) -> list:  # the planning le
         return out  # O(1)
     _stop(sd, b["lead"])  # O(w)
 
-    def mark(d):  # O(b)
+    def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)
         x.update({"lead": rec["id"], "agent": rec["name"], "since": _now_ms(), "phase": "build", "plan": plan,
                   "leads": list(x.get("leads") or []) + [{"id": rec["id"], "phase": "build", "model": model}],
@@ -1103,12 +1118,12 @@ def _build_start(p, sd, data, b, wt, plan, fleet_io) -> list:  # the planning le
     return out  # O(1)
 
 
-def _round(root, sd, p, states) -> list:
+def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
     import fleet_io
     import fleet
     import ship_lock
     data = bs.load(p)  # O(size)
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for b in [x for x in data["batches"] if x["state"] == "parked" and x.get("agent") and x.get("lead")]:  # O(b)
         if states.get("v") is None:  # O(1)
             try:  # O(1)
@@ -1225,7 +1240,7 @@ def _round(root, sd, p, states) -> list:
     return out  # O(b)
 
 
-def _git(root, args, timeout=30) -> tuple:  # -> (rc, stdout, last stderr line cut to 200)
+def _git(root: str | Path, args: Sequence[str], timeout: float = 30) -> tuple[int, str, str]:  # -> (rc, stdout, last stderr line cut to 200)
     try:  # O(1)
         r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout)  # O(repo)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:  # O(1) ValueError: UnicodeDecodeError on undecodable output
@@ -1234,7 +1249,7 @@ def _git(root, args, timeout=30) -> tuple:  # -> (rc, stdout, last stderr line c
     return r.returncode, r.stdout.strip(), (err[-1].strip()[:200] if err else "")  # O(1)
 
 
-def sync_main(root: Path, repo: str = "") -> list:
+def sync_main(root: Path, repo: str = "") -> list[str]:
     """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1) a lead or worker never moves main's checkout
         return []  # O(1)
@@ -1281,7 +1296,7 @@ def sync_main(root: Path, repo: str = "") -> list:
     return [f"sync: main checkout fast-forwarded {old}..{new} to origin/{d} ({behind} new)"]  # O(1)
 
 
-def run_end(root: Path, sd: Path, p: Path) -> list:
+def run_end(root: Path, sd: Path, p: Path) -> list[str]:
     """The run end line (#590): every batch shipped or parked and the fleet still on; never stops a live worker.
     A stored standing note adds one more line after it (#777). A fleet another run's live worker uses stays on (#1459)."""
     data = bs.load(p)  # O(size)
@@ -1295,7 +1310,7 @@ def run_end(root: Path, sd: Path, p: Path) -> list:
                     "still goes into every later lead brief; sl backlog note /dev/null clears it"]  # O(len)
 
 
-def ship_lines(data: dict) -> list[str]:
+def ship_lines(data: dict[str, Any]) -> list[str]:
     """One line per parked batch whose from-main ship holds or waits for the ship lock; [] on any error (#1365)."""
     try:  # O(1)
         import ship_lock  # O(1)
@@ -1303,7 +1318,7 @@ def ship_lines(data: dict) -> list[str]:
         if not parked:  # O(1)
             return []  # O(1)
         path, now = ship_lock.lock_path(data["repo"]), _now_ms()  # O(1)
-        h = ship_lock.holder(path)  # O(1)
+        h: dict[str, Any] | None = ship_lock.holder(path)  # O(1)
         held = h["batch"] if h and now - h["time"] <= ship_lock.STALE_MS else None  # O(1)
         queued = {e.get("batch") for e in ship_lock.waiters(path, now)}  # O(q)
         out = []  # O(1)
@@ -1316,7 +1331,7 @@ def ship_lines(data: dict) -> list[str]:
         return []  # O(1)
 
 
-def _leave_fleet(sd: Path):  # take run `sd` out of a shared fleet: its stopped workers and its link go (#1459); the count, None without a link | O(w)
+def _leave_fleet(sd: Path) -> int | None:  # take run `sd` out of a shared fleet: its stopped workers and its link go (#1459); the count, None without a link | O(w)
     import fleet_io  # O(1)
     import fleet_state  # O(1)
     link = sd / "fleet.json"  # O(1)
@@ -1333,7 +1348,7 @@ def _leave_fleet(sd: Path):  # take run `sd` out of a shared fleet: its stopped 
     return len(gone)  # O(1)
 
 
-def _session_fleet():  # the folder of the session's fleet pointer (#1464); None without one | O(w)
+def _session_fleet() -> Path | None:  # the folder of the session's fleet pointer (#1464); None without one | O(w)
     try:  # a hint: it never fails the run end | O(1)
         import fleet_state  # O(1)
         d = fleet_state.session_fleet()  # O(w)
@@ -1342,7 +1357,7 @@ def _session_fleet():  # the folder of the session's fleet pointer (#1464); None
         return None  # O(1)
 
 
-def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
+def _run_end_lines(root: Path, sd: Path, data: dict[str, Any]) -> list[str]:
     import contextlib
     import io
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
@@ -1362,7 +1377,8 @@ def _run_end_lines(root: Path, sd: Path, data: dict) -> list:
         pass  # O(1)
     head = "run end: every batch shipped or parked; "  # O(1)
     ships = ship_lines(data)  # O(b * q)
-    workers = fleet_state.load(sd).get("workers", {})  # O(w)
+    fstate: dict[str, Any] = fleet_state.load(sd)  # O(w)
+    workers = fstate.get("workers", {})  # O(w)
     num = lambda w: int(re.sub(r"\D", "", w) or 0)  # O(len)
     live = sorted((w for w, v in workers.items() if v.get("state") != "stopped"), key=num)  # O(w log w)
     own = [w for w in live if fleet_io.of_run(sd, workers[w])]  # O(w)
@@ -1398,7 +1414,7 @@ def retry_refusal(line: str) -> bool:  # a start refusal that a later start can 
     return any(x in line for x in ("waiting for disk:", "is still running", "no free slot", " waits for ", "shares files with running")) or line.endswith(", or --over-limit")  # O(len)
 
 
-def parked_lines(p, skip=()) -> list[str]:  # O(b^2 + len): one line per parked batch with the way back (#1313)
+def parked_lines(p: Path, skip: Container[str] = ()) -> list[str]:  # O(b^2 + len): one line per parked batch with the way back (#1313)
     out = []  # O(1)
     batches = bs.load(p)["batches"]  # O(size)
     done = {b["id"] for b in batches if b.get("state") == "shipped"}  # O(b)
@@ -1438,23 +1454,23 @@ def planned_lines(p: Path) -> list[str]:  # one line per planned batch: what it 
     return out  # O(b)
 
 
-def slot_waits(data: dict, cap: int) -> list[str]:  # the startable batches that only lack a slot (#1365) | O(b log b * files)
+def slot_waits(data: dict[str, Any], cap: int) -> list[str]:  # the startable batches that only lack a slot (#1365) | O(b log b * files)
     active = sum(1 for b in data["batches"] if b["state"] in ACTIVE)  # O(b)
     return [] if cap > active else bs.startable(data, active + len(data["batches"]))  # O(b log b * files)
 
 
-def _with_parked(p, ends, lines=()) -> list:  # O(b + lines): run end lines plus the parked batches no round line named
+def _with_parked(p: Path, ends: list[str], lines: Iterable[str] = ()) -> list[str]:  # O(b + lines): run end lines plus the parked batches no round line named
     if not ends:  # O(1)
         return ends  # O(1)
     return ends + parked_lines(p, skip=tuple(m.group(1) for m in (re.match(r"(B\d+) parked:", x) for x in lines) if m))  # O(b + lines)
 
 
-def _no_running(root, sd, p, extra=(), head="no running batch"):  # O(w)
+def _no_running(root: Path, sd: Path, p: Path, extra: Iterable[str] = (), head: str = "no running batch") -> int:  # O(w)
     print("\n".join([head, *parked_lines(p), *planned_lines(p), *extra, *run_end(root, sd, p)]), flush=True)  # O(w)
     return 0  # O(1)
 
 
-def cmd_wait(a) -> int:
+def cmd_wait(a: argparse.Namespace) -> int:
     root = _root()  # O(1)
     try:  # O(1)
         import main_cost  # O(1)
@@ -1497,7 +1513,7 @@ def cmd_wait(a) -> int:
         time.sleep(a.poll)  # O(poll)
 
 
-def cmd_run(a) -> int:
+def cmd_run(a: argparse.Namespace) -> int:
     """Start, wait, start again until a batch needs main (#673)."""
     import contextlib
     import io
@@ -1583,7 +1599,7 @@ def cmd_run(a) -> int:
         time.sleep(a.poll)  # O(poll)
 
 
-def _answers(f, questions=()) -> tuple:  # -> (answers, by map, steps, error)
+def _answers(f: str | Path, questions: Sequence[object] = ()) -> tuple[dict[str, str] | None, dict[str, str], dict[str, Any], str]:  # -> (answers, by map, steps, error)
     try:  # O(1)
         obj = json.loads(Path(f).read_text(encoding="utf-8"))  # O(size)
     except (OSError, ValueError) as e:  # O(1)
@@ -1607,7 +1623,7 @@ def _answers(f, questions=()) -> tuple:  # -> (answers, by map, steps, error)
     return (out, by, steps, "") if not err else (None, {}, {}, err)  # O(1)
 
 
-def cmd_answer(a) -> int:
+def cmd_answer(a: argparse.Namespace) -> int:
     import fleet_io
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
         return _refuse("sl backlog_run answer runs only in the main session")  # O(1)
@@ -1634,7 +1650,7 @@ def cmd_answer(a) -> int:
     af = ed / f"answer-{n}.json"  # O(1)
     af.write_text(json.dumps({"answers": ans, "by": by, **({"steps": steps} if steps else {})}, indent=2), encoding="utf-8")  # O(size)
 
-    def mark(d):  # O(b)
+    def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, a.batch)
         x.setdefault("answers", {}).update(ans)
         x.setdefault("answered_by", {}).update(by)
@@ -1654,7 +1670,7 @@ def cmd_answer(a) -> int:
     return 0  # O(1)
 
 
-def cmd_tell(a) -> int:
+def cmd_tell(a: argparse.Namespace) -> int:
     import fleet_io
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
         return _refuse("sl backlog tell runs only in the main session")  # O(1)
@@ -1676,7 +1692,7 @@ def cmd_tell(a) -> int:
     return 0  # O(1)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="backlog_run", epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)

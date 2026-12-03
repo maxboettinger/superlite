@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 dev = [
     "pytest>=8",
     "pytest-xdist>=3.8",
+    "ruff==0.17.6",
     "ty==1.0.0",
 ]
 
@@ -25,9 +26,20 @@ extra-paths = [  # folders the code puts on sys.path at runtime; ty does not add
     "skills/subagent-driven-development/probes",
     "scripts",
     "tests/scripts",
+    "tests/bench",
+    "tests/regression",
     "bench",
     "bench/experiments",
 ]
+
+[tool.ty.rules]  # the strict-like set of the migration guide; tests relax theirs in the override below
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "warn"
+unsound-return = "error"
+
+[tool.ty.analysis]
+return-type-inference = "always"
 
 [tool.ty.src]
 include = ["skills", "scripts", "tests", "bench"]
@@ -50,3 +62,24 @@ no-matching-overload = "ignore"  # subprocess.run and Popen with the Optional BA
 invalid-argument-type = "ignore"  # module_from_spec with an Optional spec, Optional values passed on
 unsupported-operator = "ignore"  # `in` and arithmetic on Optional results
 invalid-assignment = "ignore"  # monkeypatched functions and module attributes replaced by fakes with other signatures
+missing-type-argument = "ignore"  # helper signatures in tests stay untyped (dict, list, CompletedProcess without arguments)
+unsound-return = "ignore"  # fakes and helpers return Any or parsed JSON
+
+[tool.ruff]
+include = ["skills/**/*.py", "scripts/**/*.py", "tests/**/*.py", "bench/**/*.py"]
+extend-exclude = [  # fixture trees, as in [tool.ty.src]
+    "bench/tasks",
+    "bench/reference",
+    "bench/ladder10",
+    "bench/hidden_tests",
+    "tests/scripts/fixtures",
+]
+
+[tool.ruff.lint]
+select = ["ANN", "PYI"]  # the canonical table's ANN and PYI families (#1360)
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "ANN",  # tests: helpers and fakes stay untyped
+    "PYI034",  # typing.Self needs Python 3.11, the lower bound is 3.10
+]

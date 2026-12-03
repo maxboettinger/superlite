@@ -10,6 +10,8 @@ Library: ConfigError, load_text, resolve, write_active, active. Stdlib only.
 """
 # Complexity notation:
 #   k = keys in a config, c = configs in a file, L = file size
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import copy  # O(1)
 import hashlib  # O(1)
@@ -17,6 +19,8 @@ import json  # O(1)
 import os  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Sequence  # O(1)
+from typing import Any, NoReturn  # O(1)
 
 BUILTIN = Path(__file__).resolve().parent.parent / "config" / "run-configs.json"  # O(1)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # O(1)
@@ -31,15 +35,15 @@ class ConfigError(ValueError):  # O(1)
     pass  # O(1)
 
 
-def _bad(src, name, where, why):  # O(1)
+def _bad(src: str, name: str, where: str, why: str) -> NoReturn:  # O(1)
     raise ConfigError(f"{src}: {name}: {where}: {why}")  # O(1)
 
 
-def _strs(v) -> bool:  # O(k)
+def _strs(v: object) -> bool:  # O(k)
     return isinstance(v, list) and all(isinstance(s, str) and s for s in v)  # O(k)
 
 
-def _lead(src, name, lead):  # O(k)
+def _lead(src: str, name: str, lead: dict[str, Any]) -> None:  # O(k)
     for k, v in lead.items():  # O(k)
         w = f"lead.{k}"  # O(1)
         if k not in LEAD_KEYS:  # O(1)
@@ -64,7 +68,7 @@ def _lead(src, name, lead):  # O(k)
             _bad(src, name, w, f"{v} is not one of {', '.join(VARIANTS)}")  # O(1)
 
 
-def _check(src, name, cfg):  # O(k)
+def _check(src: str, name: str, cfg: object) -> None:  # O(k)
     if not isinstance(cfg, dict):  # O(1)
         _bad(src, name, "config", "not an object")  # O(1)
     for sec, val in cfg.items():  # O(k)
@@ -85,7 +89,7 @@ def _check(src, name, cfg):  # O(k)
             _bad(src, name, f"workers.{k}", "must be null or a model string")  # O(1)
 
 
-def load_text(text: str, source: str = "<text>") -> dict:  # O(L)
+def load_text(text: str, source: str = "<text>") -> dict[str, Any]:  # O(L)
     try:  # O(1)
         data = json.loads(text)  # O(L)
     except ValueError as e:  # O(1)
@@ -103,7 +107,7 @@ def load_text(text: str, source: str = "<text>") -> dict:  # O(L)
     return {"default": d, "configs": cfgs}  # O(1)
 
 
-def _read(path, source) -> dict:  # O(L)
+def _read(path: str | Path, source: str) -> dict[str, Any]:  # O(L)
     try:  # O(1)
         text = Path(path).read_text(encoding="utf-8")  # O(L)
     except FileNotFoundError:  # O(1)
@@ -113,7 +117,7 @@ def _read(path, source) -> dict:  # O(L)
     return load_text(text, str(path))  # O(L)
 
 
-def _layers(project, only_builtin=False) -> list:  # O(L)
+def _layers(project: str | Path | None, only_builtin: bool = False) -> list[tuple[str, dict[str, Any]]]:  # O(L)
     out = [("builtin", _read(BUILTIN, "builtin"))]  # O(L)
     if only_builtin:  # O(1)
         return out  # O(1)
@@ -124,12 +128,12 @@ def _layers(project, only_builtin=False) -> list:  # O(L)
     return out  # O(1)
 
 
-def _id(name, cfg) -> str:  # O(k)
+def _id(name: str, cfg: dict[str, Any]) -> str:  # O(k)
     body = json.dumps({s: cfg[s] for s in SECTIONS}, sort_keys=True, separators=(",", ":"))  # O(k)
     return f"{name}-{hashlib.sha256(body.encode('utf-8')).hexdigest()[:8]}"  # O(k)
 
 
-def _resolve(layers, name, overrides) -> dict:  # O(L)
+def _resolve(layers: list[tuple[str, dict[str, Any]]], name: str | None, overrides: dict[str, Any] | None) -> dict[str, Any]:  # O(L)
     known = sorted({n for _, d in layers for n in d["configs"]})  # O(c)
     if name is None:  # O(1)
         name = next((d["default"] for _, d in reversed(layers) if d["default"]), "default")  # O(1)
@@ -152,11 +156,11 @@ def _resolve(layers, name, overrides) -> dict:  # O(L)
     return {"name": name, "id": _id(name, cfg), "sources": sources, **cfg}  # O(k)
 
 
-def resolve(name: str | None = None, project: str | Path | None = None, overrides: dict | None = None) -> dict:  # O(L)
+def resolve(name: str | None = None, project: str | Path | None = None, overrides: dict[str, Any] | None = None) -> dict[str, Any]:  # O(L)
     return _resolve(_layers(project), name, overrides)  # O(L)
 
 
-def write_active(sd: str | Path, cfg: dict) -> Path:  # O(k)
+def write_active(sd: str | Path, cfg: dict[str, Any]) -> Path:  # O(k)
     dest = Path(sd) / "run-config.json"  # O(1)
     dest.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     tmp = dest.with_name(f"run-config.json.{os.getpid()}.tmp")  # O(1)
@@ -165,7 +169,7 @@ def write_active(sd: str | Path, cfg: dict) -> Path:  # O(k)
     return dest  # O(1)
 
 
-def active(sd: str | Path, project: str | Path | None = None) -> dict:  # O(L)
+def active(sd: str | Path, project: str | Path | None = None) -> dict[str, Any]:  # O(L)
     snap = Path(sd) / "run-config.json"  # O(1)
     if snap.exists():  # O(1)
         try:  # O(1)
@@ -183,7 +187,7 @@ def active(sd: str | Path, project: str | Path | None = None) -> dict:  # O(L)
         return _resolve(_layers(None, True), None, None)  # O(L)
 
 
-def main(argv=None) -> int:  # O(L)
+def main(argv: Sequence[str] | None = None) -> int:  # O(L)
     ap = argparse.ArgumentParser(prog="run_config.py",
                                  epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
@@ -216,7 +220,7 @@ if __name__ == "__main__":  # O(1)
     sys.exit(main())  # O(1)
 
 
-def build_lead(rc: dict) -> dict | None:  # O(k)
+def build_lead(rc: dict[str, Any]) -> dict[str, Any] | None:  # O(k)
     """Copy of a resolved config with the lead on build_model (and build_effort when set); None without build_model."""
     lead = rc.get("lead", {})  # O(1)
     if not lead.get("build_model"):  # O(1)

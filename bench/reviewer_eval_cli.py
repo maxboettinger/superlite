@@ -8,6 +8,8 @@
 A set lives in `$SUPERLITE_HOME/reviewer-eval/<set>/` (default `~/.superlite/`): `cases.json` and `results/<UTC timestamp>.json`.
 Exit codes: 0 done, 1 a case failed, 2 usage error.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -18,6 +20,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -35,7 +38,7 @@ def set_dir(name: str) -> Path:
     return Path(home) / "reviewer-eval" / name
 
 
-def _gh(repo, pr):
+def _gh(repo: str, pr: int) -> dict[str, Any]:
     out = subprocess.run(["gh", "pr", "view", str(pr), "--json", "mergeCommit,title,body"], cwd=repo,
                          capture_output=True, text=True, encoding="utf-8", timeout=120)
     if out.returncode != 0:
@@ -43,7 +46,7 @@ def _gh(repo, pr):
     return json.loads(out.stdout)
 
 
-def _first_parent(repo, sha):
+def _first_parent(repo: str, sha: str) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     out = subprocess.run(["git", "rev-parse", f"{sha}^1"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
@@ -51,12 +54,12 @@ def _first_parent(repo, sha):
     return out.stdout.strip()
 
 
-def _err(msg):
+def _err(msg: str) -> int:
     print(msg, file=sys.stderr)
     return 2
 
 
-def make_case(a):
+def make_case(a: argparse.Namespace) -> int:
     d = set_dir(a.set)
     cases = ev.load_cases(d) if (d / "cases.json").exists() else []
     cid = f"pr-{a.pr}"
@@ -74,7 +77,7 @@ def make_case(a):
     return 0
 
 
-def default_variant():
+def default_variant() -> dict[str, str]:
     text = AGENT.read_text(encoding="utf-8")
     model = re.search(r"^model:\s*(\S+)", text, re.M)
     effort = re.search(r"^effort:\s*(\S+)", text, re.M)
@@ -83,7 +86,7 @@ def default_variant():
     return {"name": "current", "model": model.group(1), "effort": effort.group(1)}
 
 
-def run(a):
+def run(a: argparse.Namespace) -> int:
     d = set_dir(a.set)
     cases = ev.load_cases(d)
     if a.limit is not None:
@@ -95,7 +98,8 @@ def run(a):
     if len(set(names)) != len(names):
         return _err("variant names must be unique")
     work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix="reviewer-eval-"))
-    rows, failed = [], []
+    rows: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
     try:
         for case in cases:
             try:
@@ -116,7 +120,7 @@ def run(a):
     return 1 if failed else 0
 
 
-def report(a):
+def report(a: argparse.Namespace) -> int:
     results = sorted((set_dir(a.set) / "results").glob("*.json"))
     if not results:
         return _err(f"no results in {a.set}")
@@ -124,7 +128,7 @@ def report(a):
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="reviewer_eval_cli")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make-case")

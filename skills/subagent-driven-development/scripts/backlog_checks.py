@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Checks for backlog questions and batch proposals; one cut rule for plan and lead questions; merging of clashing batches; a file two batches only append to does not clash (append_only, #602)."""
+from __future__ import annotations
+
 import copy
 import json
 import re
-from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, TypeVar
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Container, Mapping, Sequence
+
+_T = TypeVar("_T")
 
 ID_RE = re.compile(r"^B[1-9][0-9]{0,5}$")
 TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -17,7 +24,7 @@ def _ctrl(s: str) -> bool:
     return any((ord(c) < 32 and c not in "\n\t") or ord(c) == 127 for c in s)  # O(len)
 
 
-def _text(errs: list, where: str, v, lo: int, hi: int, msg: str) -> bool:
+def _text(errs: list[str], where: str, v: object, lo: int, hi: int, msg: str) -> bool:
     if not isinstance(v, str) or not lo <= len(v) <= hi:  # O(1)
         errs.append(f"{where}: {msg}")
         return False
@@ -34,7 +41,7 @@ def _line(v: object, hi: int, lo: int) -> bool:
     return isinstance(v, str) and lo <= len(v) <= hi and not any(ord(c) < 32 or ord(c) == 127 for c in v)  # O(len)
 
 
-def _step_keys(got: object, where: str, issues: list, keys: dict) -> tuple:
+def _step_keys(got: object, where: str, issues: list[int], keys: Mapping[int, str]) -> tuple[list[str] | None, str | None]:
     """Jira-source step issues (#1095): (matched keys, None) or (None, error); None error text means the generic message."""
     have = [keys[n] for n in issues if n in keys]  # O(issues)
     if not isinstance(got, list) or not got:  # O(1)
@@ -57,12 +64,12 @@ def _step_keys(got: object, where: str, issues: list, keys: dict) -> tuple:
     return list(dict.fromkeys(out)), None  # O(items)
 
 
-def check_step(obj: object, where: str, issues: list | None = None, keys: dict | None = None) -> tuple:
+def check_step(obj: object, where: str, issues: list[int] | None = None, keys: Mapping[int, str] | None = None) -> tuple[dict[str, Any] | None, list[str]]:
     """A step a lead cannot run (#674): (clean step, []) or (None, errors). Unknown keys are dropped. With keys (stand-in -> Jira key, #1095) step issues are batch keys or numbers matching one."""
     if not isinstance(obj, dict):  # O(1)
         return None, [f"{where}: not an object"]
     errs: list[str] = []
-    out: dict = {}
+    out: dict[str, Any] = {}
     if issues is not None:
         got = obj.get("issues")
         if keys is not None:  # O(1)
@@ -91,11 +98,11 @@ def check_step(obj: object, where: str, issues: list | None = None, keys: dict |
     return (None, errs) if errs else (out, [])
 
 
-def step_line(step: dict) -> str:
+def step_line(step: dict[str, Any]) -> str:
     return f"{RUNS[step['runs']]} runs this: {step['command']}"  # O(1)
 
 
-def ask_shape(q: dict) -> tuple:
+def ask_shape(q: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """The question without the step keys of its options (AskUserQuestion rejects them) and one line per option that had a step."""
     out = copy.deepcopy(q)
     lines: list[str] = []
@@ -107,7 +114,7 @@ def ask_shape(q: dict) -> tuple:
     return out, lines
 
 
-def as_batch(q):
+def as_batch(q: _T) -> _T | dict[str, list[_T]]:
     """A bare question object {"question", "header", "options"} becomes {"questions": [q]}; anything else passes through."""
     if isinstance(q, dict) and "questions" not in q and "question" in q:  # O(1)
         return {"questions": [q]}
@@ -127,13 +134,13 @@ def _word(v: str, hi: int) -> str:
 
 
 def _cut(v: str, hi: int, word: bool = False) -> str:
-    cut = _word if word else (lambda s, n: s[:n].rstrip())  # O(1)
+    cut: Callable[[str, int], str] = _word if word else (lambda s, n: s[:n].rstrip())  # O(1)
     if v.endswith(REC) and hi > len(REC):  # O(len)
         return cut(v[:len(v) - len(REC)], hi - len(REC)) + REC  # O(hi)
     return cut(v, hi)  # O(hi)
 
 
-def _fit(holder: dict, key: str, hi: int, name: str, what: str, notes: list) -> None:
+def _fit(holder: dict[str, Any], key: str, hi: int, name: str, what: str, notes: list[str]) -> None:
     v = holder.get(key)
     if not isinstance(v, str) or len(v) <= hi:  # O(1)
         return
@@ -143,7 +150,7 @@ def _fit(holder: dict, key: str, hi: int, name: str, what: str, notes: list) -> 
         notes.append(f'"{name}" {what}: {len(v)} -> {len(c)} characters')
 
 
-def _fit_label(o: dict, name: str, what: str, notes: list) -> None:
+def _fit_label(o: dict[str, Any], name: str, what: str, notes: list[str]) -> None:
     """Cut an over-long option label (60) at its last whole word; its full text, without the ` (Recommended)` suffix, goes in front of the description (#370)."""
     v = o.get("label")
     if not isinstance(v, str) or len(v) <= 60:  # O(1)
@@ -192,7 +199,7 @@ def cut_lines(notes: list[str], prefix: str = "") -> list[str]:
     return lines
 
 
-def _fit_topic(b: dict, k: int, notes: list) -> None:
+def _fit_topic(b: dict[str, Any], k: int, notes: list[str]) -> None:
     """Cut a topic over 40 characters at its last dash (plain cut without one); the note names the batch id, or `batch k` (#483)."""
     v = b.get("topic")
     if not isinstance(v, str) or len(v) <= 40:  # O(1)
@@ -252,7 +259,7 @@ def fit_proposal(obj: object) -> list[str]:
     return notes
 
 
-def check_question(q: dict) -> list[str]:
+def check_question(q: object) -> list[str]:
     q = as_batch(q)
     if not isinstance(q, dict) or not isinstance(q.get("questions"), list):  # O(1)
         return ["not an object with questions"]
@@ -260,7 +267,7 @@ def check_question(q: dict) -> list[str]:
     errs: list[str] = []
     if not 1 <= len(qs) <= 4:
         return ["questions: 1 to 4 entries"]
-    seen: set = set()
+    seen: set[str] = set()
     for i, e in enumerate(qs, 1):  # O(4 * options)
         p = f"q{i}"
         if not isinstance(e, dict):
@@ -275,7 +282,7 @@ def check_question(q: dict) -> list[str]:
         if not isinstance(opts, list) or not 2 <= len(opts) <= 4:
             errs.append(f"{p} options: 2 to 4 entries")
         else:
-            labels: set = set()
+            labels: set[str] = set()
             for n, o in enumerate(opts, 1):  # O(options)
                 if not isinstance(o, dict):
                     errs.append(f"{p} options: not an object")
@@ -292,7 +299,7 @@ def check_question(q: dict) -> list[str]:
     return errs
 
 
-def clean_question(q: dict) -> dict:
+def clean_question(q: dict[str, Any]) -> dict[str, Any]:
     """Rebuild a question that check_question accepted from its validated fields only: unknown keys never pass."""
     out = []
     for e in as_batch(q)["questions"]:  # O(4 * options)
@@ -304,7 +311,7 @@ def clean_question(q: dict) -> dict:
     return {"questions": out}
 
 
-def _plain(f) -> str | None:
+def _plain(f: object) -> str | None:
     if not isinstance(f, str) or not f or "\0" in f or "\\" in f or f[0] in "/~":  # O(len)
         return None
     parts = f.split("/")
@@ -324,12 +331,12 @@ def _why(v: str) -> str:
     return _word(" ".join(re.sub(r"[\x00-\x1f\x7f]", " ", v).split()), DEPENDS_WHY_MAX)  # O(len)
 
 
-def _depends(raw: object) -> tuple:
+def _depends(raw: object) -> tuple[list[str] | None, dict[str, str]]:
     """(ids, {id: reason}) of a proposal's depends list, or (None, {}) when an entry is neither an id nor {"id", "why"}."""
     if not isinstance(raw, list):  # O(1)
         return None, {}
-    ids: list = []
-    why: dict = {}
+    ids: list[str] = []
+    why: dict[str, str] = {}
     for e in raw:  # O(deps)
         d, w = (e, None) if isinstance(e, str) else (e.get("id"), e.get("why")) if isinstance(e, dict) else (None, None)
         if not isinstance(d, str) or not (w is None or isinstance(w, str)):
@@ -340,11 +347,11 @@ def _depends(raw: object) -> tuple:
     return ids, why
 
 
-def _reach(batches: list[dict]) -> dict:
-    deps = {b["id"]: set(b["depends"]) for b in batches}
-    out = {}
+def _reach(batches: list[dict[str, Any]]) -> dict[str, set[str]]:
+    deps: dict[str, set[str]] = {b["id"]: set(b["depends"]) for b in batches}
+    out: dict[str, set[str]] = {}
     for s in deps:  # O(n * edges)
-        seen: set = set()
+        seen: set[str] = set()
         stack = list(deps[s])
         while stack:
             x = stack.pop()
@@ -356,16 +363,16 @@ def _reach(batches: list[dict]) -> dict:
     return out
 
 
-def check_proposal(obj: dict, known: set, batches: frozenset = frozenset(), keys: dict | None = None) -> tuple[list[dict], list[str]]:
+def check_proposal(obj: object, known: Container[int], batches: frozenset[str] = frozenset(), keys: Mapping[int, str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     if not isinstance(obj, dict) or not isinstance(obj.get("batches"), list):  # O(1)
         return [], ["proposal: not an object with batches"]
     raw = obj["batches"]
     if not 1 <= len(raw) <= 20:
         return [], ["batches: 1 to 20 entries"]
     errs: list[str] = []
-    out: list[dict] = []
-    ids: set = set()
-    owner: dict = {}
+    out: list[dict[str, Any]] = []
+    ids: set[str] = set()
+    owner: dict[int, str] = {}
     for n, b in enumerate(raw, 1):  # O(batches * fields)
         if not isinstance(b, dict):
             errs.append(f"batch {n}: not an object")
@@ -393,7 +400,7 @@ def check_proposal(obj: dict, known: set, batches: frozenset = frozenset(), keys
             else:
                 owner[i] = bid
         files = b.get("files", [])
-        clean: set = set()
+        clean: set[str] = set()
         if not isinstance(files, list):
             errs.append(f"{bid}: files must be a list")
             files = None
@@ -406,7 +413,7 @@ def check_proposal(obj: dict, known: set, batches: frozenset = frozenset(), keys
         if files is not None and not files:
             errs.append(f"{bid}: files must list at least one repo-relative file")
         app = b.get("append_only", [])
-        aclean: set = set()
+        aclean: set[str] = set()
         if not isinstance(app, list):
             errs.append(f"{bid}: append_only must be a list")
             app = []
@@ -459,26 +466,26 @@ def check_proposal(obj: dict, known: set, batches: frozenset = frozenset(), keys
     return ([], errs) if errs else (out, [])
 
 
-def _num(b: dict) -> int:
+def _num(b: dict[str, Any]) -> int:
     return int(b["id"][1:])
 
 
-def serial_files(a: dict, b: dict) -> list[str]:
+def serial_files(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Files both batches list, minus those both only append to."""
     return sorted((set(a.get("files") or []) & set(b.get("files") or [])) - (set(a.get("append_only") or []) & set(b.get("append_only") or [])))  # O(files)
 
 
-def appended_files(a: dict, b: dict) -> list[str]:
+def appended_files(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Files both batches list and both only append to."""
     return sorted(set(a.get("files") or []) & set(b.get("files") or []) & set(a.get("append_only") or []) & set(b.get("append_only") or []))  # O(files)
 
 
-def _shares(a: dict, b: dict) -> str:
+def _shares(a: dict[str, Any], b: dict[str, Any]) -> str:
     f = serial_files(a, b)  # O(files)
     return f"shares {f[0]}" + (f" (+{len(f) - 1} more)" if len(f) > 1 else "") if f else ""  # O(1)
 
 
-def _put_why(b: dict, why: dict) -> None:
+def _put_why(b: dict[str, Any], why: Mapping[str, str]) -> None:
     """Set b's depends_why to why restricted to b's depends, right after depends; an empty map drops the key."""
     why = {d: why[d] for d in b["depends"] if why.get(d)}  # O(deps)
     items = [(k, v) for k, v in b.items() if k != "depends_why"]  # O(keys)
@@ -489,14 +496,14 @@ def _put_why(b: dict, why: dict) -> None:
             b["depends_why"] = why
 
 
-def prune_depends(batches: list[dict], backlog: Sequence = ()) -> tuple[list[dict], list[str]]:
+def prune_depends(batches: list[dict[str, Any]], backlog: Sequence[object] = ()) -> tuple[list[dict[str, Any]], list[str]]:
     """Keep a dependency only where the batches share a file or the triage gave a why; return (batches, repair lines) (#742)."""
     bs = copy.deepcopy(batches)  # O(n)
     by = {b["id"]: b for b in bs}
     other = {b["id"]: b for b in backlog if isinstance(b, dict) and "id" in b}
     orig = _reach(bs)  # O(n * edges)
     lines: list[str] = []
-    whys: dict = {}
+    whys: dict[str, dict[str, str]] = {}
     for b in bs:  # O(n * deps)
         w = dict(b.get("depends_why") or {})
         keep = []
@@ -524,7 +531,7 @@ def prune_depends(batches: list[dict], backlog: Sequence = ()) -> tuple[list[dic
     return bs, lines
 
 
-def separate(batches: list[dict]) -> list[dict]:
+def separate(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     bs = sorted(copy.deepcopy(batches), key=_num)  # O(n log n)
     while True:  # O(n^3) worst case, n <= 20
         r = _reach(bs)
@@ -565,7 +572,7 @@ def separate(batches: list[dict]) -> list[dict]:
                 _put_why(x, wx)
 
 
-def proposal_from(text: str) -> dict | None:
+def proposal_from(text: str) -> dict[str, Any] | None:
     for m in reversed(FENCE_RE.findall(text or "")):  # O(blocks * len)
         try:
             o = json.loads(m)
@@ -595,7 +602,7 @@ def proposal_error(text: str) -> str | None:
     return err  # O(1)
 
 
-def _ref(i):
+def _ref(i: object) -> int | str | None:
     """A left-out issue ref as a number or an upper-case key; None for anything else (bool included)."""
     if isinstance(i, int) and not isinstance(i, bool):  # O(1)
         return i
@@ -605,11 +612,11 @@ def _ref(i):
     return int(t) if t.isdigit() else (t.upper() or None)  # O(len)
 
 
-def left_out_reasons(obj: object, known: set) -> dict:
+def left_out_reasons(obj: object, known: Container[int | str]) -> dict[int | str, str]:
     """{issue: reason} from a proposal's `left_out` list ({"issues": [...], "reason": "..."} entries); the first reason per issue wins.
 
     A reason loses control characters and runs of blanks and is cut to 60 characters at a whole word. Entries that are not objects, a non-list `issues`, a non-string or blank reason, and issues not in known are ignored."""
-    out: dict = {}
+    out: dict[int | str, str] = {}
     entries = obj.get("left_out") if isinstance(obj, dict) else None
     for e in entries if isinstance(entries, list) else []:  # O(entries * issues)
         if not isinstance(e, dict) or not isinstance(e.get("issues"), list) or not isinstance(e.get("reason"), str):  # O(1)
@@ -630,7 +637,7 @@ BY_MISSING = ('by: missing; name who answered: "by": "user" for AskUserQuestion 
 BY_ERR = 'by: "user", "main" or a {question: "user"|"main"} map'
 
 
-def answer_by(obj: dict, answers: dict) -> tuple[dict, str]:
+def answer_by(obj: object, answers: Mapping[str, object]) -> tuple[dict[str, str], str]:
     if not isinstance(obj, dict) or "by" not in obj:  # O(1)
         return {}, BY_MISSING  # O(1)
     by = obj["by"]  # O(1)

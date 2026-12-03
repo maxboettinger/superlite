@@ -9,6 +9,8 @@ a free lock goes to the queue head only; a waiter whose agent Herdr no longer li
 queue file reads empty; `release` also drops the batch's entry.
 Library: lock_path, acquire, release, holder, waiters. Stdlib only.
 """
+from __future__ import annotations  # O(1)
+
 import contextlib  # O(1)
 import fcntl  # O(1)
 import json  # O(1)
@@ -17,6 +19,8 @@ import re  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
 from pathlib import Path  # O(1)
+from collections.abc import Collection, Generator, Mapping  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 STALE_MS = 2 * 3600 * 1000  # O(1)
@@ -24,7 +28,7 @@ QUEUE_STALE_MS = 600000  # a waiter unseen this long leaves the queue | O(1)
 LIVE_GRACE_MS = 120000  # a waiter unseen this long and missing from the Herdr agent list leaves the queue | O(1)
 
 
-def lock_path(repo, home=None):  # O(len(repo))
+def lock_path(repo: str, home: str | Path | None = None) -> Path:  # O(len(repo))
     slug = re.sub(r"[^a-z0-9]+", "-", repo.lower()).strip("-")  # O(len(repo))
     if not slug:  # O(1)
         raise ValueError(f"no usable repo name in {repo!r}")  # O(1)
@@ -35,7 +39,7 @@ def lock_path(repo, home=None):  # O(len(repo))
 
 
 @contextlib.contextmanager
-def _guard(p):  # O(1)
+def _guard(p: Path) -> Generator[None]:  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # O(1)
     fd = os.open(str(p) + ".guard", os.O_RDWR | os.O_CREAT, 0o600)  # O(1)
     try:  # O(1)
@@ -45,7 +49,7 @@ def _guard(p):  # O(1)
         os.close(fd)  # O(1) releases the flock
 
 
-def _read(p):  # O(size of the lock file)
+def _read(p: Path) -> dict[str, Any] | None:  # O(size of the lock file)
     try:  # O(1)
         st = os.lstat(p)  # O(1)
     except FileNotFoundError:  # O(1)
@@ -60,14 +64,15 @@ def _read(p):  # O(size of the lock file)
     return obj if isinstance(obj, dict) and obj.get("batch") and isinstance(obj.get("time"), int) else unknown  # O(1)
 
 
-def _stale(h, live, now_ms):  # O(1)
+def _stale(h: dict[str, Any], live: Collection[str] | None, now_ms: int) -> bool:  # O(1)
     agent = h.get("agent")  # O(1)
     if agent not in (None, "?") and live is not None:  # O(1) Herdr readable: only a gone agent makes it stale
         return agent not in live  # O(1)
-    return now_ms - h["time"] > STALE_MS  # O(1)
+    age: int = now_ms - h["time"]  # O(1)
+    return age > STALE_MS  # O(1)
 
 
-def _write(p, obj):  # O(1)
+def _write(p: Path, obj: object) -> None:  # O(1)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".")  # O(1) mode 0600
     try:  # O(1)
         with os.fdopen(fd, "w") as f:  # O(1)
@@ -79,11 +84,11 @@ def _write(p, obj):  # O(1)
         raise  # O(1)
 
 
-def _qpath(p):  # O(1)
+def _qpath(p: Path) -> Path:  # O(1)
     return Path(str(p) + ".queue")  # O(1)
 
 
-def _qread(p):  # O(size of the queue file)
+def _qread(p: Path) -> list[dict[str, Any]]:  # O(size of the queue file)
     try:  # O(1)
         fd = os.open(_qpath(p), os.O_RDONLY | os.O_NOFOLLOW)  # O(1)
         with os.fdopen(fd, "r") as f:  # O(1)
@@ -93,7 +98,7 @@ def _qread(p):  # O(size of the queue file)
     return obj if isinstance(obj, list) and all(isinstance(e, dict) for e in obj) else []  # O(q)
 
 
-def _prune(q, holder_batch, live, now_ms):  # O(q)
+def _prune(q: list[dict[str, Any]], holder_batch: str | None, live: Collection[str] | None, now_ms: int) -> list[dict[str, Any]]:  # O(q)
     keep = []  # O(1)
     for e in q:  # O(q)
         agent = e.get("agent")  # O(1)
@@ -106,7 +111,7 @@ def _prune(q, holder_batch, live, now_ms):  # O(q)
     return keep  # O(q)
 
 
-def acquire(p, owner, live, now_ms):  # O(q)
+def acquire(p: str | Path, owner: Mapping[str, Any], live: Collection[str] | None, now_ms: int) -> dict[str, Any]:  # O(q)
     """Take the lock in request order; {"acquired", "holder" (previous or blocking one), "took_over", "place" (1-based wait, 0 when acquired), "queued", "first" (queue head or None)}."""
     p = Path(p)  # O(1)
     with _guard(p):  # O(q)
@@ -137,7 +142,7 @@ def acquire(p, owner, live, now_ms):  # O(q)
         return {"acquired": True, "holder": h, "took_over": h is not None, "place": 0, "queued": len(others), "first": None}  # O(1)
 
 
-def release(p, batch):  # O(q)
+def release(p: str | Path, batch: str) -> bool:  # O(q)
     p = Path(p)  # O(1)
     with _guard(p):  # O(q)
         old = _qread(p)  # O(q)
@@ -151,7 +156,7 @@ def release(p, batch):  # O(q)
         return True  # O(1)
 
 
-def holder(p):  # O(1)
+def holder(p: str | Path) -> dict[str, Any] | None:  # O(1)
     p = Path(p)  # O(1)
     if not p.parent.exists():  # O(1)
         return None  # O(1)
@@ -159,7 +164,7 @@ def holder(p):  # O(1)
         return _read(p)  # O(1)
 
 
-def waiters(p, now_ms):  # O(q)
+def waiters(p: str | Path, now_ms: int) -> list[dict[str, Any]]:  # O(q)
     """The queue as it reads now, pruned but not written: [] when the lock folder is missing."""
     p = Path(p)  # O(1)
     if not p.parent.exists():  # O(1)

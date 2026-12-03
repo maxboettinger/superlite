@@ -131,5 +131,5 @@ def test_write_config_takes_servers_keyword(tmp_path):
 def test_signatures_match_the_plan():
     import typing
 
-    assert typing.get_type_hints(fleet_mcp.servers)["return"] == tuple[dict, list[str]]
+    assert typing.get_type_hints(fleet_mcp.servers)["return"] in (tuple[dict, list[str]], tuple[dict[str, typing.Any], list[str]])
     assert typing.get_type_hints(fleet_mcp.deny) == {"names": list[str], "return": list[str]}

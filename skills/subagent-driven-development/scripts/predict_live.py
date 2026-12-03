@@ -25,6 +25,7 @@ import statistics  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(path list)
 import finish  # noqa: E402  # O(1) module load
@@ -37,12 +38,12 @@ MARKERS = ("progress.md", "stable.json", "pool.json", "prime.md", "fleet.json") 
 SOURCES = {"test-cmd.json": "test-cmd.json", "user": "user test-cmd.json"}  # config_source label to the shown label | O(1)
 
 
-def _num(v) -> bool:  # a positive int or float, not a bool | O(1)
+def _num(v: object) -> bool:  # a positive int or float, not a bool | O(1)
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0  # O(1)
 
 
-def config_minutes(config: dict | None) -> tuple[dict, int | None]:  # ({mode: minutes}, slots) from a test-cmd.json dict | O(1)
-    mins: dict = {}  # O(1)
+def config_minutes(config: dict[str, Any] | None) -> tuple[dict[str, Any], int | None]:  # ({mode: minutes}, slots) from a test-cmd.json dict | O(1)
+    mins: dict[str, Any] = {}  # O(1)
     slots = None  # O(1)
     if isinstance(config, dict):  # O(1)
         rm = config.get("run_min")  # O(1)
@@ -91,8 +92,8 @@ def ledger_paths(root: Path, limit: int = 20) -> list[Path]:  # the newest ledge
     return found[:limit]  # O(limit)
 
 
-def ledger_minutes(paths: list[Path], keep: int = 50) -> dict:  # {"fast": [min...], "full": [min...]}, newest first | O(L)
-    out: dict = {"fast": [], "full": []}  # O(1)
+def ledger_minutes(paths: list[Path], keep: int = 50) -> dict[str, Any]:  # {"fast": [min...], "full": [min...]}, newest first | O(L)
+    out: dict[str, Any] = {"fast": [], "full": []}  # O(1)
     for p in paths:  # O(f) iterations
         try:  # O(1)
             lines = Path(p).read_text(encoding="utf-8", errors="replace").splitlines()  # O(file)
@@ -107,16 +108,16 @@ def ledger_minutes(paths: list[Path], keep: int = 50) -> dict:  # {"fast": [min.
     return out  # O(1)
 
 
-def project_tests(root: Path, cfg: dict) -> dict:  # minutes per mode, their source, the slots | O(L) when a mode lacks a config value
+def project_tests(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:  # minutes per mode, their source, the slots | O(L) when a mode lacks a config value
     cfg = cfg or {}  # O(1)
     config, source, _ = testcmd.config_source(Path(root))  # O(m + f)
     mins, slots = config_minutes(config) if source in SOURCES else ({}, None)  # O(1)
     label = SOURCES.get(source)  # O(1)
-    out: dict = {"slots": slots}  # O(1)
+    out: dict[str, Any] = {"slots": slots}  # O(1)
     lacking = [m for m in ("fast", "full") if m not in mins]  # O(1)
     hist = ledger_minutes(ledger_paths(Path(root), int(cfg.get("history_files", 20))), int(cfg.get("history_keep", 50))) if lacking else {}  # O(L)
     need = int(cfg.get("history_min_runs", 3))  # O(1)
-    res: dict = {}  # O(1)
+    res: dict[str, Any] = {}  # O(1)
     for m in ("fast", "full"):  # O(1) iterations (2)
         if m in mins:  # O(1)
             res[m] = (mins[m], label, 0)  # O(1)
@@ -128,7 +129,7 @@ def project_tests(root: Path, cfg: dict) -> dict:  # minutes per mode, their sou
             "fast_runs": res["fast"][2], "full_runs": res["full"][2], "slots": out["slots"]}  # O(1)
 
 
-def is_alive(pid) -> bool:  # O(1) syscall
+def is_alive(pid: object) -> bool:  # O(1) syscall
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:  # O(1)
         return False  # O(1)
     try:  # O(1)
@@ -160,7 +161,7 @@ def other_runs(root: Path, window_min: float, now: float | None = None) -> int: 
     sessions = state.home() / "sessions"  # O(1)
     now = time.time() if now is None else now  # O(1)
     root = Path(root).resolve()  # O(1)
-    seen: set = set()  # O(1)
+    seen: set[Path] = set()  # O(1)
     try:  # O(1)
         entries = sorted(sessions.iterdir())  # O(s log s)
     except OSError:  # O(1)
@@ -244,7 +245,7 @@ def full_lock_held(root: Path) -> bool:  # a live process outside root holds any
     return admission_waiting(mine)  # O(s + c + n)
 
 
-def contention(root: Path, cfg: dict, slots: int | None = None) -> dict:  # others, lock, factors | O(s)
+def contention(root: Path, cfg: dict[str, Any], slots: int | None = None) -> dict[str, Any]:  # others, lock, factors | O(s)
     cfg = cfg or {}  # O(1)
     if not (isinstance(slots, int) and not isinstance(slots, bool) and slots >= 1):  # O(1)
         slots = max(1, int(cfg.get("slots", 2)))  # O(1)

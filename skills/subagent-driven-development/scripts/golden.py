@@ -10,6 +10,8 @@ A started row names the plugin its lead loaded as `lead_plugin` (`<version>+<sha
 
 from __future__ import annotations
 
+from types import FrameType, ModuleType
+from typing import Any
 import argparse
 import json
 import os
@@ -42,7 +44,7 @@ SHIP_STOP = re.compile(r"\bship[^.!?\n]{0,60}approv|approv[^.!?\n]{0,60}\bship",
 HIDDEN_TAIL = 1200  # chars of a red hidden run's output kept in the row
 
 
-def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:
     try:  # O(1)
         r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout)  # O(cmd)
@@ -51,7 +53,7 @@ def _run(cmd: list, cwd=None, timeout=None) -> tuple[int, str]:
     return r.returncode, (r.stdout + r.stderr).strip()  # O(out)
 
 
-def score(case: dict, facts: dict) -> dict:
+def score(case: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
     row = facts.get("row")  # O(1)
     why, warn = [], []  # O(1)
     state, reason = facts.get("state", ""), facts.get("reason", "") or ""  # O(1)
@@ -99,7 +101,7 @@ def score(case: dict, facts: dict) -> dict:
     return res  # O(1)
 
 
-def result_line(x: dict) -> str:  # O(why + warn) the printed line of a started case
+def result_line(x: dict[str, Any]) -> str:  # O(why + warn) the printed line of a started case
     h = x.get("hidden")  # O(1)
     hid = f"{h.get('passed', 0)}/{h.get('passed', 0) + h.get('failed', 0) + h.get('errors', 0)}" if isinstance(h, dict) else "n/a"  # O(1)
     total = "unmeasured" if x.get("total_usd") is None else f"${x['total_usd']:.2f}"  # O(1)
@@ -111,14 +113,14 @@ def result_line(x: dict) -> str:  # O(why + warn) the printed line of a started 
     return line  # O(1)
 
 
-def hidden_share(hid) -> float:  # passed / (passed + failed + errors), 0.0 when nothing ran or could not collect | O(1)
+def hidden_share(hid: dict[str, Any] | None) -> float:  # passed / (passed + failed + errors), 0.0 when nothing ran or could not collect | O(1)
     hid = hid or {}  # O(1)
     n = hid.get("passed", 0)  # O(1)
     total = n + hid.get("failed", 0) + hid.get("errors", 0)  # O(1)
     return round(n / total, 2) if total else 0.0  # O(1)
 
 
-def _earlier(out: Path, cid: str) -> list:  # hidden shares of the case's earlier started runs in the results file | O(lines)
+def _earlier(out: str | Path, cid: str) -> list[float]:  # hidden shares of the case's earlier started runs in the results file | O(lines)
     shares = []  # O(1)
     try:  # O(1)
         lines = Path(out).read_text(encoding="utf-8", errors="replace").splitlines()  # O(size)
@@ -140,7 +142,7 @@ def _count(out: str, word: str) -> int:
     return int(m.group(1)) if m else 0  # O(1)
 
 
-def results_file(root) -> Path:  # the main checkout's results file, also for a linked worktree's root, so rows and patches outlive the worktree (#925); outside git root's own | O(1)
+def results_file(root: str | Path) -> Path:  # the main checkout's results file, also for a linked worktree's root, so rows and patches outlive the worktree (#925); outside git root's own | O(1)
     import backlog_state
     try:  # O(1)
         base = backlog_state.main_root(Path(root))  # O(1)
@@ -149,7 +151,7 @@ def results_file(root) -> Path:  # the main checkout's results file, also for a 
     return base / ".superlite" / "golden-results.jsonl"  # O(1)
 
 
-def hidden_run(case: dict, wt) -> dict:
+def hidden_run(case: dict[str, Any], wt: str | Path) -> dict[str, Any]:
     paths = []  # O(1)
     for t in case.get("hidden_tests", []):  # O(tests)
         p = Path(wt) / t["path"]  # O(1)
@@ -161,17 +163,20 @@ def hidden_run(case: dict, wt) -> dict:
             "skipped": _count(out, "skipped"), "errors": _count(out, "errors?"), "out": out[-HIDDEN_TAIL:]}  # tests_green is the check golden_case verify uses | O(out)
 
 
-def hidden_ok(case: dict, wt) -> bool:
-    return hidden_run(case, wt)["ok"]  # O(tests)
+def hidden_ok(case: dict[str, Any], wt: str | Path) -> bool:
+    ok: bool = hidden_run(case, wt)["ok"]  # O(tests)
+    return ok  # O(1)
 
 
 def _plugin(src: Path) -> str:
+    v: str  # O(1)
     try:  # O(1)
         v = json.loads((Path(src) / ".claude-plugin" / "plugin.json").read_text()).get("version", "?")  # O(1)
     except (OSError, ValueError):  # O(1)
         v = "?"  # O(1)
     code, sha = _run(["git", "rev-parse", "--short", "HEAD"], cwd=src)  # O(1)
-    return f"{v}+{sha.strip()}" if code == 0 and sha.strip() else v  # O(1)
+    plugin: str = f"{v}+{sha.strip()}" if code == 0 and sha.strip() else v  # O(1)
+    return plugin  # O(1)
 
 
 def lead_plugin(clone: Path) -> str | None:  # O(workers + argv) the plugin the clone's lead loaded, read from its recorded launch argv
@@ -196,7 +201,7 @@ def lead_plugin(clone: Path) -> str | None:  # O(workers + argv) the plugin the 
 ABORT = threading.Event()  # set on Ctrl-C: waits end at their next slice
 
 
-def _await(seal, clone: Path, case: dict, timeout_s: int) -> dict:
+def _await(seal: ModuleType, clone: Path, case: dict[str, Any], timeout_s: int) -> dict[str, Any]:
     left = timeout_s  # O(1)
     cap = (case.get("baseline") or {}).get("lead_usd", 0) * COST_CAP  # O(1)
     while True:  # O(timeout/slice)
@@ -214,7 +219,7 @@ def _await(seal, clone: Path, case: dict, timeout_s: int) -> dict:
 PATCH_CAP = 2 * 1024 * 1024  # bytes of a saved patch file
 
 
-def _save_patch(seal, case: dict, wt, out_dir, n: int) -> str:  # the lead's change, saved before the clone goes | O(diff)
+def _save_patch(seal: ModuleType, case: dict[str, Any], wt: str | Path | None, out_dir: str | Path | None, n: int) -> str:  # the lead's change, saved before the clone goes | O(diff)
     fn = getattr(seal, "patch", None)  # O(1)
     if not fn or not wt or out_dir is None:  # O(1)
         return ""  # O(1)
@@ -234,7 +239,7 @@ def _save_patch(seal, case: dict, wt, out_dir, n: int) -> str:  # the lead's cha
         return ""  # O(1)
 
 
-def _attempt(case: dict, src: Path, work: Path, timeout_s: int, seal, n: int, plugin: str, out_dir=None, earlier=None) -> dict:
+def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: ModuleType, n: int, plugin: str, out_dir: str | Path | None = None, earlier: list[float] | None = None) -> dict[str, Any]:
     clone = None  # O(1)
     try:  # O(1)
         clone = seal.seal(case, src, work)  # O(clone)
@@ -276,7 +281,7 @@ def _attempt(case: dict, src: Path, work: Path, timeout_s: int, seal, n: int, pl
     return {"v": 1, "row": "golden", "case": case["id"], "attempt": n, **res, "plugin": plugin}  # O(1)
 
 
-def _case(case: dict, src: Path, work: Path, rerun: bool, timeout_s: int, seal, plugin: str, out_dir=None, earlier=None, machine=None) -> list:
+def _case(case: dict[str, Any], src: Path, work: Path, rerun: bool, timeout_s: int, seal: ModuleType, plugin: str, out_dir: str | Path | None = None, earlier: list[float] | None = None, machine: str | None = None) -> list[dict[str, Any]]:
     rows = []  # O(1)
     for n in (1, 2) if rerun else (1,):  # O(2)
         if ABORT.is_set():  # O(1)
@@ -291,7 +296,7 @@ def _case(case: dict, src: Path, work: Path, rerun: bool, timeout_s: int, seal, 
     return rows  # O(1)
 
 
-def run(cases: list, src: Path, out: Path, rerun: bool = True, timeout_s: int = 5400, seal=None, machine=None) -> list:
+def run(cases: list[dict[str, Any]], src: Path, out: Path, rerun: bool = True, timeout_s: int = 5400, seal: ModuleType | None = None, machine: str | None = None) -> list[dict[str, Any]]:
     seal = seal or golden_seal  # O(1)
     ABORT.clear()  # O(1)
     plugin = _plugin(src)  # O(1)
@@ -334,8 +339,8 @@ def _history(out: Path, cid: str | None) -> int:
                 continue  # O(1)
             if isinstance(r, dict):  # O(1)
                 rows.append(r)  # O(1)
-    by: dict = {}  # O(1)
-    shares: dict = {}  # O(1)
+    by: dict[str, list[float]] = {}  # O(1)
+    shares: dict[str, list[float]] = {}  # O(1)
     for r in rows:  # O(rows)
         usd = r.get("lead_usd")  # O(1)
         if not isinstance(usd, (int, float)) or isinstance(usd, bool) or usd <= 0:  # a row with no cost is no run to count | O(1)
@@ -353,11 +358,11 @@ def _history(out: Path, cid: str | None) -> int:
     return 0  # O(1)
 
 
-def _hangup(signum, frame) -> None:  # the host workspace closed: end the attempt so its finally stops the clone | O(1)
+def _hangup(signum: int, frame: FrameType | None) -> None:  # the host workspace closed: end the attempt so its finally stops the clone | O(1)
     raise KeyboardInterrupt
 
 
-def _host_attempt(a) -> int:  # one attempt on this machine, the row written whole to a file | O(attempt)
+def _host_attempt(a: argparse.Namespace) -> int:  # one attempt on this machine, the row written whole to a file | O(attempt)
     try:  # O(1)
         case = json.loads(Path(a.case).read_text(encoding="utf-8"))  # O(size)
         earlier = [float(x) for x in a.earlier.split(",") if x.strip()]  # O(1)
@@ -385,7 +390,7 @@ def _host_attempt(a) -> int:  # one attempt on this machine, the row written who
     return 0  # O(1)
 
 
-def main(argv: list) -> int:
+def main(argv: list[str]) -> int:
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         print("golden: refused inside a lead or worker", file=sys.stderr)  # O(1)
         return 2  # O(1)

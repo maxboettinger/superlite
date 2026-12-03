@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from plan_tools import Plan, Task
 
 FAMILIES = ("haiku", "sonnet", "opus")
 _TID = re.compile(r"\bT(\d+)\b")
@@ -27,7 +31,7 @@ def family(model: str | None) -> str | None:
     return next((f for f in FAMILIES if f in m), None)
 
 
-def _ts(e: dict) -> float | None:
+def _ts(e: dict[str, Any]) -> float | None:
     s = e.get("timestamp")
     if not isinstance(s, str):
         return None
@@ -41,23 +45,23 @@ def _tid(*texts: str) -> str | None:
     for t in texts:
         m = _TID.search(t or "")
         if m:
-            return "T" + m.group(1)
+            return f"T{m.group(1)}"
     return None
 
 
-def cost_of(tok: dict, price: tuple) -> float:
+def cost_of(tok: dict[str, Any], price: tuple[float, ...]) -> float:
     """USD for one token dict {input, output, cache_read, cache_write_5m, cache_write_1h} at one price tuple
     (input, output, write 5m, write 1h, read), as `harness.load_prices` returns."""
     pi, po, w5, w1, pr = price
-    return (tok.get("input", 0) * pi + tok.get("output", 0) * po + tok.get("cache_write_5m", 0) * w5
+    return float(tok.get("input", 0) * pi + tok.get("output", 0) * po + tok.get("cache_write_5m", 0) * w5
             + tok.get("cache_write_1h", 0) * w1 + tok.get("cache_read", 0) * pr)
 
 
-def _empty_tokens() -> dict:
+def _empty_tokens() -> dict[str, Any]:
     return {"input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0}
 
 
-def segments(events: list[dict]) -> list[dict]:
+def segments(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Assignments with their tokens, tool calls, times and reported status."""
     stamps = [t for t in map(_ts, events) if t is not None]
     t0 = min(stamps) if stamps else 0.0
@@ -69,7 +73,7 @@ def segments(events: list[dict]) -> list[dict]:
         rel.append(last)
     starts = [i for i, e in enumerate(events) if e.get("type") == "system" and e.get("subtype") == "task_started"
               and e.get("task_type", "local_agent") == "local_agent"]
-    parents: dict[str | None, set] = {}   # a resumed agent's events keep the parent id of its first Agent call
+    parents: dict[str | None, set[Any]] = {}   # a resumed agent's events keep the parent id of its first Agent call
     for i in starts:
         parents.setdefault(events[i].get("task_id"), set()).add(events[i].get("tool_use_id"))
     out: list[dict[str, Any]] = []
@@ -89,7 +93,7 @@ def segments(events: list[dict]) -> list[dict]:
         tok = _empty_tokens()
         models: dict[str, int] = {}
         calls: set[str] = set()
-        by_msg: dict[str, dict] = {}
+        by_msg: dict[str, dict[str, Any]] = {}
         stamped = [k for k in range(i + 1, end) if events[k].get("parent_tool_use_id") in parent and _ts(events[k]) is not None]
         for e in mine:
             if e.get("type") != "assistant":
@@ -168,7 +172,7 @@ def segments(events: list[dict]) -> list[dict]:
     return out
 
 
-def _incidents(run_dir: Path | None) -> tuple[list[dict], list[str]]:
+def _incidents(run_dir: Path | None) -> tuple[list[dict[str, Any]], list[str]]:
     inc, notes = [], []
     if run_dir is None:
         return inc, notes
@@ -191,7 +195,8 @@ def _norm(p: str) -> str:
     return p.replace("\\", "/").strip().lower()
 
 
-def _topo_forward(order, deps, dur, lag, start0):
+def _topo_forward(order: list[str], deps: dict[str, list[str]], dur: dict[str, float], lag: dict[str, float],
+                  start0: dict[str, float]) -> dict[str, float]:
     done: dict[str, float] = {}
     for t in order:
         ds = [done[d] for d in deps.get(t, []) if d in done]
@@ -200,30 +205,30 @@ def _topo_forward(order, deps, dur, lag, start0):
     return done
 
 
-def planned_tier(task, prompt_head: str, rules: dict | None, kind: str | None) -> tuple[str, str]:
+def planned_tier(task: Task, prompt_head: str, rules: dict[str, Any] | None, kind: str | None) -> tuple[str, str]:
     """(tier, source): `tier=` on the dispatch line, else the routing rules (routing-recommendation.json
     `rules`: first band whose bounds all hold wins), else Kind (mechanical -> haiku, else sonnet)."""
     m = re.search(r"\btier[=:]\s*(haiku|sonnet|opus)", prompt_head or "", re.I)
     if m:
-        return m.group(1).lower(), "dispatch"
+        return str(m.group(1)).lower(), "dispatch"
     f = task.explicit_features
     for rule in (rules or {}).get("table") or []:
         w = rule.get("when") or {}
         if (f.get("loc", 0) <= w.get("loc_max", 10**9) and f.get("components", 1) <= w.get("components_max", 10**9)
                 and (not w.get("tests") or f.get("tests", "fast") == w["tests"])
                 and (kind == "mechanical" or not w.get("kind_mechanical"))):
-            return rule["tier"], "rules"
+            return str(rule["tier"]), "rules"
     return ("haiku" if kind == "mechanical" else "sonnet"), "kind"
 
 
-def load_rules(path: Path | None) -> dict | None:
+def load_rules(path: Path | None) -> dict[str, Any] | None:
     if path and Path(path).is_file():
         return json.loads(Path(path).read_text(encoding="utf-8")).get("rules")
     return None
 
 
-def task_metrics(events: list[dict], base: list[dict], plan, graph: dict, run_dir: Path | None,
-                 prices: dict, tier_rules: dict | None = None) -> list[dict]:
+def task_metrics(events: list[dict[str, Any]], base: list[dict[str, Any]], plan: Plan, graph: dict[str, list[str]], run_dir: Path | None,
+                 prices: dict[str, tuple[float, ...]], tier_rules: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Extend the base task records (task_records) with the per-run measurements. `plan` is a
     plan_tools.Plan, `graph` its parse_taskgraph result ({} when the plan has none)."""
     segs = segments(events)
@@ -231,7 +236,7 @@ def task_metrics(events: list[dict], base: list[dict], plan, graph: dict, run_di
     owned = {t: {_norm(p) for p in plan.by_id[t].owns} for t in plan.by_id}
     recs = {r["task"]: dict(r) for r in base}
 
-    def pricing(fam):
+    def pricing(fam: str | None) -> tuple[float, ...]:
         return prices.get(fam or "sonnet") or prices["sonnet"]
 
     for tid, r in recs.items():
@@ -334,12 +339,12 @@ def task_metrics(events: list[dict], base: list[dict], plan, graph: dict, run_di
     return sorted(recs.values(), key=lambda r: [int(x) for x in re.findall(r"\d+", r["task"])])
 
 
-def group_of(t: dict) -> str:
+def group_of(t: dict[str, Any]) -> str:
     """The reporting group of a task record: `agent type:model` (e.g. implementer-haiku:haiku)."""
     return f"{t.get('agent_type') or 'agent'}:{t.get('model')}"
 
 
-def parse_select(spec: str | None):
+def parse_select(spec: str | None) -> Callable[[dict[str, Any]], bool]:
     """A task selector: `kind=mechanical` (default), `tier=haiku`, `model=opus`, `agent=fixer-sonnet`, `ids=T1,T4` or `all`;
     several joined with `;` must all hold."""
     spec = spec or "kind=mechanical"
@@ -357,11 +362,11 @@ def parse_select(spec: str | None):
     return lambda t: all(str(t.get(f)) in vs for f, vs in tests)
 
 
-def _avg(xs):
+def _avg(xs: list[float]) -> float | None:
     return round(sum(xs) / len(xs), 1) if xs else None
 
 
-def group_stats(ts: list[dict]) -> dict:
+def group_stats(ts: list[dict[str, Any]]) -> dict[str, Any]:
     """First-time pass, rework, time, cost, slack for one group of task records."""
     obs = [t for t in ts if t.get("first_time_pass") is not None]
     passed = [t for t in obs if t["first_time_pass"]]
@@ -382,15 +387,15 @@ def group_stats(ts: list[dict]) -> dict:
     }
 
 
-def mechanical_block(tasks: list[dict], graph: dict, prices: dict, speeds: dict, plan=None,
-                     other_haiku: list[dict] | None = None, baseline: str = "sonnet", select: str | None = None) -> dict:
+def mechanical_block(tasks: list[dict[str, Any]], graph: dict[str, list[str]], prices: dict[str, tuple[float, ...]], speeds: dict[str, float], plan: Plan | None = None,
+                     other_haiku: list[dict[str, Any]] | None = None, baseline: str = "sonnet", select: str | None = None) -> dict[str, Any]:
     """The per-run `mechanical` block of the score JSON. Tasks are grouped by (agent type, model); `baseline` is the
     model the counterfactual re-prices to; `select` (see parse_select) picks the tasks it is computed for."""
     n = len(tasks)
     loc_total = sum(t.get("loc") or 0 for t in tasks)
 
-    def share(key):
-        out: dict[str, dict] = {}
+    def share(key: str) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
         for t in tasks:
             k = str(t.get(key))
             o = out.setdefault(k, {"tasks": 0, "loc": 0})
@@ -402,7 +407,7 @@ def mechanical_block(tasks: list[dict], graph: dict, prices: dict, speeds: dict,
         return out
 
     mech = [t for t in tasks if t.get("kind") == "mechanical"]
-    block: dict = {
+    block: dict[str, Any] = {
         "plan_tasks": len(plan.by_id) if plan is not None else None,
         "plan_mechanical": (sum(1 for t in plan.by_id.values() if t.explicit_features.get("kind") == "mechanical")
                             if plan is not None else None),
@@ -457,8 +462,8 @@ def mechanical_block(tasks: list[dict], graph: dict, prices: dict, speeds: dict,
     return block
 
 
-def counterfactual(tasks: list[dict], graph: dict, prices: dict, speeds: dict, baseline: str = "sonnet",
-                   subject: list[dict] | None = None) -> dict:
+def counterfactual(tasks: list[dict[str, Any]], graph: dict[str, list[str]], prices: dict[str, tuple[float, ...]], speeds: dict[str, float], baseline: str = "sonnet",
+                   subject: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """ESTIMATE of the subject tasks had they run on `baseline` (default Sonnet): their tokens re-priced at the baseline's
     models.json prices; duration = measured duration - generation time at the task model's speed + the same output
     at the baseline's speed; the baseline is assumed to pass first time (no rework). TOKENS ONLY: a different model also
@@ -515,9 +520,10 @@ def counterfactual(tasks: list[dict], graph: dict, prices: dict, speeds: dict, b
 
 
 def _order(deps: dict[str, list[str]]) -> list[str]:
-    seen, out = set(), []
+    seen: set[str] = set()
+    out: list[str] = []
 
-    def visit(t):
+    def visit(t: str) -> None:
         if t in seen:
             return
         seen.add(t)
@@ -529,7 +535,7 @@ def _order(deps: dict[str, list[str]]) -> list[str]:
     return out
 
 
-def other_haiku(events: list[dict], prices: dict, plan_tids: set[str]) -> list[dict]:
+def other_haiku(events: list[dict[str, Any]], prices: dict[str, tuple[float, ...]], plan_tids: set[str]) -> list[dict[str, Any]]:
     """Haiku assignments that belong to no plan task (e.g. the Wave 0 script run): description, time, cost."""
     out = []
     for s in segments(events):

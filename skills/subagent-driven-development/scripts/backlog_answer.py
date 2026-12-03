@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The one answer rule for backlog decide and answer: an option label, a label plus a note, or free text."""
+from __future__ import annotations
 from backlog_checks import REC, check_step, step_line
+from typing import Any
 
 RULE = ('an answer is an option label, a label plus a note ("<label>; note: <text>" or {"label": L, "note": N}), '
         'or your own text: 1 to 2000 characters, no control characters but newline and tab')
 MAX = 2000
 
 
-def labels_of(question: dict) -> list[str]:
+def labels_of(question: dict[str, Any]) -> list[str]:
     """Option labels of a question, without the recommended suffix."""
     out = []  # O(1)
     for o in question.get("options") or []:  # O(options)
@@ -57,12 +59,12 @@ def answer_text(value: object, labels: list[str], fixed: bool = False) -> tuple[
     return (None, RULE) if len(text) > MAX else (text, "")  # O(1)
 
 
-def answer_steps(obj: dict, answers: dict, questions: dict) -> tuple:
+def answer_steps(obj: dict[str, Any], answers: dict[str, Any], questions: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """(steps by question, "") from an answers file: its explicit steps map, else the step of the picked option (#674); ({}, error) otherwise."""
     raw = obj.get("steps", {}) if isinstance(obj, dict) else {}  # O(1)
     if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):  # O(steps)
         return {}, "steps: an object {question: {runs, command, why}}"  # O(1)
-    out: dict = {}  # O(1)
+    out: dict[Any, Any] = {}  # O(1)
     for k, v in raw.items():  # O(steps)
         if k not in answers:  # O(1)
             return {}, f"steps: {k[:60]} is not answered in this file"  # O(1)
@@ -85,7 +87,7 @@ def answer_steps(obj: dict, answers: dict, questions: dict) -> tuple:
     return out, ""  # O(1)
 
 
-def add_steps(batch: dict, steps: dict) -> int:
+def add_steps(batch: dict[str, Any], steps: dict[str, Any]) -> int:
     """Append each step not yet listed (same runs and command) to the batch's main_steps with its question; returns the count added."""
     have = batch.setdefault("main_steps", [])  # O(1)
     n = 0  # O(1)
@@ -99,7 +101,7 @@ def add_steps(batch: dict, steps: dict) -> int:
     return n  # O(1)
 
 
-def steps_text(steps: dict) -> str:
+def steps_text(steps: dict[str, Any]) -> str:
     """The sentence appended to the lead message when an answer carries steps; "" without steps."""
     if not steps:  # O(1)
         return ""  # O(1)

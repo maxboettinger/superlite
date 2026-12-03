@@ -17,6 +17,7 @@ Prints a short summary (default) or the full text (--full); always writes the fu
 """
 # Complexity notation:
 #   M = metrics lines, B = bytes of agent transcripts, n = tasks, e = dependency edges, I = incident lines
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
@@ -26,6 +27,10 @@ import sys  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
+from typing import TYPE_CHECKING  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Sequence  # O(1)
 
 HERE = Path(__file__).resolve().parent  # O(1)
 if str(HERE) not in sys.path:  # O(1)
@@ -42,11 +47,11 @@ PROJECTION = "projection.json"  # O(1)
 TOP_MISSES = 5  # O(1)
 
 
-def _sha(path) -> str:  # O(file)
+def _sha(path: str | Path) -> str:  # O(file)
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]  # O(file)
 
 
-def build_projection(plan_path) -> dict:  # O(n*(n + e) + n*M)
+def build_projection(plan_path: str | Path | None) -> dict[str, Any]:  # O(n*(n + e) + n*M)
     """The forecast: per-task minutes and cost, run totals, wall-clock (CPM build minutes) and the critical path."""
     plan = pt.Plan.load(str(plan_path))  # O(L)
     rep = pt.schedule_report(plan, pt.build_parser().parse_args(["schedule", "--plan", "x"]))  # O(n*(n + e))
@@ -54,14 +59,14 @@ def build_projection(plan_path) -> dict:  # O(n*(n + e) + n*M)
     times = rep["times"]  # O(1)
     tasks = {t: {"pred_min": round(times[t], 3), "model": (pred["tasks"].get(t) or {}).get("model"),  # O(n)
                  "cost_usd": ((pred["tasks"].get(t) or {}).get("cost") or {}).get("total")} for t in times}
-    return {"v": 1, "saved": datetime.now().isoformat(timespec="seconds"), "plan_sha": _sha(plan_path),  # O(1)
+    return {"v": 1, "saved": datetime.now().isoformat(timespec="seconds"), "plan_sha": _sha(str(plan_path)),  # O(1)
             "wall_min": round(rep["build_min"], 3), "critical_path": list(rep["critical_path"]),
             "critical_path_min": round(rep["critical_path_min"], 3), "peak_width": rep["peak_width"],
             "sum_task_min": round(sum(times.values()), 3), "cost_usd": pred["totals"]["cost_usd"]["total"],
             "agents": len(times), "tasks": tasks}
 
 
-def save_projection(plan_path, sl_dir, force=False) -> Path | None:  # O(n*(n + e)) once, O(1) after
+def save_projection(plan_path: str | Path, sl_dir: str | Path, force: bool = False) -> Path | None:  # O(n*(n + e)) once, O(1) after
     """Write `.superlite/projection.json` once (the first successful stable lint); later calls keep the forecast."""
     out = Path(sl_dir) / PROJECTION  # O(1)
     if out.is_file() and not force:  # O(1)
@@ -71,7 +76,7 @@ def save_projection(plan_path, sl_dir, force=False) -> Path | None:  # O(n*(n + 
     return out  # O(1)
 
 
-def load_projection(plan_path, sl_dir) -> tuple[dict | None, str]:  # O(file) saved; O(n*(n + e)) recomputed
+def load_projection(plan_path: str | Path | None, sl_dir: str | Path) -> tuple[dict[str, Any] | None, str]:  # O(file) saved; O(n*(n + e)) recomputed
     """(projection, note). The saved forecast first; else recomputed from the plan now, with a note."""
     p = Path(sl_dir) / PROJECTION  # O(1)
     try:  # O(1)
@@ -88,7 +93,7 @@ def load_projection(plan_path, sl_dir) -> tuple[dict | None, str]:  # O(file) sa
         return None, f"projection: n/a ({e})"  # O(1)
 
 
-def delta(proj, act) -> dict[str, Any]:  # O(1)
+def delta(proj: float | None, act: float | None) -> dict[str, Any]:  # O(1)
     """Absolute and percent difference actual - projected; None where the projection is missing or zero."""
     if proj is None or act is None:  # O(1)
         return {"abs": None, "pct": None}  # O(1)
@@ -96,8 +101,8 @@ def delta(proj, act) -> dict[str, Any]:  # O(1)
     return {"abs": round(d, 4), "pct": round(100.0 * d / proj, 1) if proj else None}  # O(1)
 
 
-def peak_concurrency(rows) -> int:  # O(n log n)
-    ev = []  # O(1)
+def peak_concurrency(rows: list[dict[str, Any]]) -> int:  # O(n log n)
+    ev: list[tuple[float, int]] = []  # O(1)
     for r in rows:  # O(n)
         if r["start_s"] is not None and r["done_s"] is not None:  # O(1)
             ev += [(r["start_s"], 1), (r["done_s"], -1)]  # O(1)
@@ -108,14 +113,14 @@ def peak_concurrency(rows) -> int:  # O(n log n)
     return peak  # O(1)
 
 
-def _read_json(p):  # O(file)
+def _read_json(p: str | Path) -> dict[str, Any] | None:  # O(file)
     try:  # O(1)
         return json.loads(Path(p).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
         return None  # O(1)
 
 
-def collect(plan_path, sl_dir) -> dict:  # O(M + B + n*(n + e))
+def collect(plan_path: str | Path | None, sl_dir: str | Path) -> dict[str, Any]:  # O(M + B + n*(n + e))
     sl = Path(sl_dir)  # O(1)
     rows = metrics.task_records(sl, plan_path)  # O(M + B)
     agents = metrics.agent_records(sl)  # O(M + B)
@@ -128,7 +133,7 @@ def collect(plan_path, sl_dir) -> dict:  # O(M + B + n*(n + e))
     agents_usd = sum(r["cost_usd"] for r in rows)  # O(n)
     rework_usd = sum(r["rework_cost"] or 0 for r in rows)  # O(n)
     coord_usd = co["cost_usd"] if co else None  # O(1)
-    mix: dict[str, dict] = {}  # O(1)
+    mix: dict[str, dict[str, Any]] = {}  # O(1)
     for r in rows:  # O(n)
         m = mix.setdefault(r["model"] or "unknown", {"tasks": 0, "cost_usd": 0.0})  # O(1)
         m["tasks"] += 1  # O(1)
@@ -186,33 +191,35 @@ def collect(plan_path, sl_dir) -> dict:  # O(M + B + n*(n + e))
     }  # O(1)
 
 
-def _num(v, fmt) -> str:  # O(1)
+def _num(v: float | None, fmt: str) -> str:  # O(1)
     return "n/a" if v is None else format(v, fmt)  # O(1)
 
 
-def _delta(d, unit="", fmt="+.1f") -> str:  # O(1)
+def _delta(d: dict[str, Any], unit: str = "", fmt: str = "+.1f") -> str:  # O(1)
     if d["abs"] is None:  # O(1)
         return "n/a"  # O(1)
     return f"{format(d['abs'], fmt)}{unit} ({format(d['pct'], '+.0f') + '%' if d['pct'] is not None else 'n/a'})"  # O(1)
 
 
-def _partial(c) -> tuple[int, int] | None:  # (k, n) when the forecast covers only some tasks; old saved reports lack coverage | O(1)
+def _partial(c: dict[str, Any]) -> tuple[int, int] | None:  # (k, n) when the forecast covers only some tasks; old saved reports lack coverage | O(1)
     cov = c.get("coverage") or {}  # O(1)
     k, n = cov.get("covered", 0), cov.get("tasks", 0)  # O(1)
-    return (k, n) if 0 < k < n else None  # O(1)
+    part: tuple[int, int] = (k, n)  # O(1)
+    return part if 0 < k < n else None  # O(1)
 
 
-def _cost_miss(c) -> dict | None:  # the task with the largest cost difference | O(n)
+def _cost_miss(c: dict[str, Any]) -> dict[str, Any] | None:  # the task with the largest cost difference | O(n)
     rows = [t for t in c["tasks"] if (t.get("cost_delta") or {}).get("abs") is not None]  # O(n)
     return max(rows, key=lambda t: abs(t["cost_delta"]["abs"])) if rows else None  # O(n)
 
 
-def _usd_diff(v) -> str:  # O(1)
+def _usd_diff(v: float) -> str:  # O(1)
     return f"{'-' if v < 0 else '+'}${abs(v):.2f}"  # O(1)
 
 
-def takeaway(c) -> str:  # O(n)
-    h, parts = c["headline"], []  # O(1)
+def takeaway(c: dict[str, Any]) -> str:  # O(n)
+    h = c["headline"]  # O(1)
+    parts: list[str] = []  # O(1)
     part = _partial(c)  # O(1)
     if part:  # O(1)
         parts.append(f"partial forecast {part[0]} of {part[1]}")  # O(1)
@@ -231,7 +238,7 @@ def takeaway(c) -> str:  # O(n)
     return "; ".join(parts) if parts else "no projection to compare against"  # O(1)
 
 
-def render(c) -> str:  # O(n)
+def render(c: dict[str, Any]) -> str:  # O(n)
     h, cs, q = c["headline"], c["cost_split"], c["quality"]  # O(1)
     out = ["# superlite build report", "", c["projection_note"], "",  # O(1)
            f"{'':24}{'Projected':>10}{'Actual':>10}  Delta"]  # O(1)
@@ -267,7 +274,7 @@ def render(c) -> str:  # O(n)
     return "\n".join(out) + "\n"  # O(n)
 
 
-def _tests_text(q, none):  # O(1) the tests phrase of render and summary; old saved reports lack tests_newer and tests_from
+def _tests_text(q: dict[str, Any], none: str) -> str:  # O(1) the tests phrase of render and summary; old saved reports lack tests_newer and tests_from
     t = q["tests"]  # O(1)
     if not isinstance(t, dict):  # O(1)
         return none  # O(1)
@@ -280,7 +287,7 @@ def _tests_text(q, none):  # O(1) the tests phrase of render and summary; old sa
     return s  # O(1)
 
 
-def summary(c, path) -> str:  # O(n)
+def summary(c: dict[str, Any], path: str) -> str:  # O(n)
     """At most 10 lines: headline, tests and first-time pass, the biggest miss, the takeaway and the path of the full report."""
     h, q = c["headline"], c["quality"]  # O(1)
     out = ["build report (projected -> actual)"]  # O(1)
@@ -306,20 +313,20 @@ def summary(c, path) -> str:  # O(n)
     return "\n".join(out) + "\n"  # O(1)
 
 
-def stored_paths(plan_path) -> tuple[Path, Path]:  # O(1)
+def stored_paths(plan_path: str | Path) -> tuple[Path, Path]:  # O(1)
     """`<plan dir>/<plan basename>.build-report.md` and `.build-report.json`: one pair per build, next to the archived plan.
     Not `<plan>.report.md`: a plan task may own that name."""
     p = Path(plan_path)  # O(1)
     return p.with_name(p.stem + ".build-report.md"), p.with_name(p.stem + ".build-report.json")  # O(1)
 
 
-def legacy_paths(plan_path) -> tuple[Path, Path]:  # O(1)
+def legacy_paths(plan_path: str | Path) -> tuple[Path, Path]:  # O(1)
     """The pair older builds wrote: `<plan basename>.report.md` and `.report.json`."""
     p = Path(plan_path)  # O(1)
     return p.with_name(p.stem + ".report.md"), p.with_name(p.stem + ".report.json")  # O(1)
 
 
-def write_report(plan_path, sl_dir) -> tuple[dict, Path]:  # O(M + B + n*(n + e))
+def write_report(plan_path: str | Path, sl_dir: str | Path) -> tuple[dict[str, Any], Path]:  # O(M + B + n*(n + e))
     """Collect and write the full report and its json next to the plan, plus a copy of the latest as `<dir>/report.md`
     and `report.json`; return (data, per-plan report.md path)."""
     c = collect(plan_path, sl_dir)  # O(M + B + n*(n + e))
@@ -332,7 +339,7 @@ def write_report(plan_path, sl_dir) -> tuple[dict, Path]:  # O(M + B + n*(n + e)
     return c, md  # O(1)
 
 
-def list_reports(plans_dir, archive=None) -> str:  # O(R log R)
+def list_reports(plans_dir: str | Path, archive: str | Path | None = None) -> str:  # O(R log R)
     """Stored reports under plans_dir, newest first: plan name, date, wall-clock and cost deltas."""
     seen: dict[str, Path] = {}  # name -> json, the new name wins | O(1)
     for pat, suf in (("*.build-report.json", ".build-report.json"), ("*.report.json", ".report.json")):  # O(1) iterations
@@ -348,7 +355,7 @@ def list_reports(plans_dir, archive=None) -> str:  # O(R log R)
                    f"time {_delta(delta(w.get('projected'), w.get('actual')), '', '+.1f')}  "
                    f"cost {_delta(delta(k.get('projected'), k.get('actual')), '', '+.2f')}")  # O(1)
     out = out or [f"no stored reports in {plans_dir}"]  # O(1)
-    arch = run_archive.runs(archive) if archive else []  # O(R)
+    arch = run_archive.runs(Path(archive)) if archive else []  # O(R)
     if arch:  # O(1)
         out.append(f"archived runs in {archive}:")  # O(1)
     for r in arch:  # O(R)
@@ -366,7 +373,7 @@ def list_reports(plans_dir, archive=None) -> str:  # O(R log R)
     return "\n".join(out) + "\n"  # O(R)
 
 
-def show_report(name, plans_dir, full=False, archive=None) -> str:  # O(file)
+def show_report(name: str, plans_dir: str | Path, full: bool = False, archive: str | Path | None = None) -> str:  # O(file)
     """A stored build's summary (or its full file); NAME is a plan name or basename, with or without extension."""
     stem = Path(name).name
     for suf in (".md", ".json", ".build-report", ".report"):  # O(1)
@@ -376,7 +383,7 @@ def show_report(name, plans_dir, full=False, archive=None) -> str:  # O(file)
         if md.is_file() and js.is_file():  # O(1)
             break  # O(1)
     if (not md.is_file() or not js.is_file()) and archive:  # O(1)
-        rs = run_archive.runs(archive)  # O(R)
+        rs = run_archive.runs(Path(archive))  # O(R)
         hit = next((r for r in rs if r["id"] == Path(name).name), None) or next(
             (r for r in rs if r.get("plan") and Path(str(r["plan"])).stem == stem
              and (r["dir"] / "build-report.json").is_file()), None)  # O(R)
@@ -387,16 +394,18 @@ def show_report(name, plans_dir, full=False, archive=None) -> str:  # O(file)
                 return f"report: archived run {hit['id']} has no build report; files in {hit['dir']}: {names}\n"  # O(F)
     if not md.is_file() or not js.is_file():  # O(1)
         return f"report: no stored report for {stem} in {plans_dir}" + chr(10)  # O(1)
-    return md.read_bytes().decode("utf-8") if full else summary(_read_json(js), md.as_posix())  # O(file)
+    data: Any = _read_json(js)  # O(file)
+    text: str = md.read_bytes().decode("utf-8") if full else summary(data, md.as_posix())  # O(file)
+    return text  # O(file)
 
 
-def report_text(plan_path, sl_dir) -> str:  # O(M + B + n*(n + e))
+def report_text(plan_path: str | Path, sl_dir: str | Path) -> str:  # O(M + B + n*(n + e))
     """The summary block (what finish prints); the full report is saved next to it."""
     c, md = write_report(plan_path, sl_dir)  # O(M + B + n*(n + e))
     return summary(c, md.as_posix())  # O(n)
 
 
-def _latest(rows) -> list:  # O(n)
+def _latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(n)
     last, order = {}, []  # O(1)
     for r in rows:  # O(n)
         if r.get("row") != "batch":  # O(1)
@@ -408,7 +417,7 @@ def _latest(rows) -> list:  # O(n)
     return [last[b] for b in order]  # O(n)
 
 
-def batches_json(rows) -> dict:  # O(n)
+def batches_json(rows: list[dict[str, Any]]) -> dict[str, Any]:  # O(n)
     bs = _latest(rows)  # O(n)
     ms = [r for r in rows if r.get("row") == "main"]  # O(n)
     lead = sum((r.get("lead") or {}).get("cost_usd", 0) or 0 for r in bs)  # O(n)
@@ -422,19 +431,19 @@ def batches_json(rows) -> dict:  # O(n)
                                                  "unmeasured": len(bs) - len(measured)}}  # O(1)
 
 
-def _kinds(kinds, top=4) -> str:  # O(k log k)
+def _kinds(kinds: dict[str, Any] | None, top: int = 4) -> str:  # O(k log k)
     ks = sorted((kinds or {}).items(), key=lambda kv: -((kv[1] or {}).get("cost_usd", 0) or 0))[:top]  # O(k log k)
     return ", ".join(f"{k} ${(v or {}).get('cost_usd', 0) or 0:.2f}" for k, v in ks)  # O(1)
 
 
-def compactions_text(d) -> str:  # ", N compaction(s), largest X.Xk tokens" (#844), empty without a compaction | O(1)
+def compactions_text(d: dict[str, Any]) -> str:  # ", N compaction(s), largest X.Xk tokens" (#844), empty without a compaction | O(1)
     n = (d or {}).get("compactions")  # O(1)
     if not n:  # O(1)
         return ""  # O(1)
     return f", {n} compaction{'' if n == 1 else 's'}, largest {(d.get('pre_tokens') or 0) / 1000:.1f}k tokens"  # O(1)
 
 
-def batches_text(rows) -> str:  # O(n log n)
+def batches_text(rows: list[dict[str, Any]]) -> str:  # O(n log n)
     j = batches_json(rows)  # O(n)
     if not j["batches"] and not j["main"]:  # O(1)
         return "report: no batch rows\n"  # O(1)
@@ -470,7 +479,7 @@ def batches_text(rows) -> str:  # O(n log n)
 TOKENS = ("input", "cache_read", "cache_write", "output", "thinking")  # O(1)
 
 
-def quality_of(row) -> float | None:  # O(1)
+def quality_of(row: dict[str, Any]) -> float | None:  # O(1)
     """Quality 0..100 of a batch row: its `quality` key, else 100 - 10 x grade points (an assumption), else None."""
     q = row.get("quality")  # O(1)
     if isinstance(q, (int, float)) and not isinstance(q, bool):  # O(1)
@@ -481,11 +490,11 @@ def quality_of(row) -> float | None:  # O(1)
     return None  # O(1)
 
 
-def _mean(xs) -> float:  # O(n)
+def _mean(xs: Sequence[float]) -> float:  # O(n)
     return sum(xs) / len(xs) if xs else 0.0  # O(n)
 
 
-def bootstrap_diff(a, b, seed, n=2000) -> tuple:  # O(n * (len(a) + len(b)))
+def bootstrap_diff(a: Sequence[float], b: Sequence[float], seed: int | str, n: int = 2000) -> tuple[float, float, float]:  # O(n * (len(a) + len(b)))
     """(mean(b) - mean(a), lo, hi): a 95% percentile interval from n resamples of both lists."""
     if not a or not b:  # O(1)
         return (0.0, 0.0, 0.0)  # O(1)
@@ -494,18 +503,18 @@ def bootstrap_diff(a, b, seed, n=2000) -> tuple:  # O(n * (len(a) + len(b)))
     return (_mean(b) - _mean(a), ds[int(0.025 * n)], ds[max(0, int(0.975 * n) - 1)])  # O(1)
 
 
-def _row_cost(r) -> float | None:  # O(1) None: unmeasured worker cost
+def _row_cost(r: dict[str, Any]) -> float | None:  # O(1) None: unmeasured worker cost
     if scoreboard.workers_unmeasured(r):  # O(1)
         return None  # O(1)
     return float((r.get("lead") or {}).get("cost_usd", 0) or 0) + float((r.get("workers_total") or {}).get("cost_usd", 0) or 0)  # O(1)
 
 
-def _row_tokens(r) -> dict:  # O(1)
+def _row_tokens(r: dict[str, Any]) -> dict[str, Any]:  # O(1)
     lt, wt = (r.get("lead") or {}).get("tokens") or {}, (r.get("workers_total") or {}).get("tokens") or {}  # O(1)
     return {k: (lt.get(k, 0) or 0) + (wt.get(k, 0) or 0) for k in TOKENS}  # O(1)
 
 
-def _arm_stats(rs) -> dict:  # O(n)
+def _arm_stats(rs: list[dict[str, Any]]) -> dict[str, Any]:  # O(n)
     qs = [q for q in (quality_of(r) for r in rs) if q is not None]  # O(n)
     letters = {}  # O(1)
     for r in rs:  # O(n)
@@ -520,7 +529,7 @@ def _arm_stats(rs) -> dict:  # O(n)
             "quality": _mean(qs) if qs else None, "n_quality": len(qs), "letters": letters}  # O(n)
 
 
-def _arm_values(rs, metric) -> list:  # O(n)
+def _arm_values(rs: list[dict[str, Any]], metric: str) -> list[float]:  # O(n)
     if metric == "cost_usd":  # O(1)
         return [c for c in (_row_cost(r) for r in rs) if c is not None]  # O(n)
     if metric == "wall_min":  # O(1)
@@ -528,7 +537,7 @@ def _arm_values(rs, metric) -> list:  # O(n)
     return [q for q in (quality_of(r) for r in rs) if q is not None]  # O(n)
 
 
-def experiment_report(rows, exp) -> dict:  # O(arms * 3 * 2000 * n)
+def experiment_report(rows: list[dict[str, Any]], exp: dict[str, Any]) -> dict[str, Any]:  # O(arms * 3 * 2000 * n)
     """Per-arm means, bootstrap differences against the first arm and a verdict for one experiment."""
     arms, configs = list(exp["arms"]), exp.get("configs") or {}  # O(1)
     margin, need = float(exp.get("margin", 10.0)), int(exp.get("min_per_arm", 5))  # O(1)
@@ -582,11 +591,11 @@ def experiment_report(rows, exp) -> dict:  # O(arms * 3 * 2000 * n)
             "arms": stats, "diffs": diffs, "excluded": excluded}  # O(1)
 
 
-def _ci(d, fmt) -> str:  # O(1)
+def _ci(d: dict[str, Any] | None, fmt: str) -> str:  # O(1)
     return "n/a" if d is None else f"{d['diff']:{fmt}} [{d['lo']:{fmt}}, {d['hi']:{fmt}}]"  # O(1)
 
 
-def experiment_text(rep) -> str:  # O(arms)
+def experiment_text(rep: dict[str, Any]) -> str:  # O(arms)
     out = [f"experiment {rep['experiment']} (baseline {rep['baseline']})"]  # O(1)
     for a, s in rep["arms"].items():  # O(arms)
         q = f"{s['quality']:.1f}" if s["quality"] is not None else "n/a"  # O(1)
@@ -609,7 +618,7 @@ def experiment_text(rep) -> str:  # O(arms)
     return "\n".join(out) + "\n"  # O(arms)
 
 
-def main(argv=None):  # O(M + B + n*(n + e))
+def main(argv: list[str] | None = None) -> int:  # O(M + B + n*(n + e))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("--plan", help="the plan of the build to report on")  # O(1)
     ap.add_argument("--dir", default=None, help="the .superlite folder itself (default: the state folder)")  # O(1)

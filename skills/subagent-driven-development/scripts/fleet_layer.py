@@ -11,12 +11,15 @@ Exit 2 for a bad layer or a missing scripts/test_layers.py, 3 with a `BLOCKED: .
 
 # Complexity notation:
 # w = workers in the fleet, a = accounts, l = log size
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import os  # O(1)
 import shlex  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import accounts as ac  # noqa: E402 | O(1)
@@ -26,24 +29,27 @@ import herdr_client as hc  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 from herdr_client import HerdrError  # noqa: E402 | O(1)
 
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Sequence  # O(1)
+
 LAYERS = ("headless", "tui", "evals")  # O(1)
 LAST_MAX = 200  # O(1) longest `last` line
 
 
-def _dir(sd):  # O(1)
+def _dir(sd: str | Path) -> Path:  # O(1)
     return Path(sd) / "fleet" / "layers"  # O(1)
 
 
-def _files(sd, wid, layer):  # O(1)
+def _files(sd: str | Path, wid: str, layer: str) -> tuple[Path, Path]:  # O(1)
     d = _dir(sd)  # O(1)
     return d / f"{wid}-{layer}.log", d / f"{wid}-{layer}.exit"  # O(1)
 
 
-def _pid_file(sd, wid, layer):  # O(1)
+def _pid_file(sd: str | Path, wid: str, layer: str) -> Path:  # O(1)
     return _dir(sd) / f"{wid}-{layer}.pid"  # O(1)
 
 
-def alive(sd, wid, w):  # O(1)
+def alive(sd: str | Path, wid: str, w: dict[str, Any]) -> bool | None:  # O(1)
     """Whether the layer shell of worker `wid` still runs: True or False by its pid file, None when there is none or it is unreadable."""
     try:  # O(1)
         pid = int(_pid_file(sd, wid, w.get("layer", "")).read_text().strip())  # O(1)
@@ -62,7 +68,7 @@ def alive(sd, wid, w):  # O(1)
     return True  # O(1)
 
 
-def run(sd, layer, root, env=None):  # O(a + w) plus herdr calls
+def run(sd: str | Path, layer: str, root: str | Path, env: dict[str, str] | None = None) -> dict[str, Any]:  # O(a + w) plus herdr calls
     sd = Path(sd)  # as given, never resolved: main passes a resolved one | O(1)
     if layer not in LAYERS:  # O(1)
         raise ValueError(f"unknown layer {layer} ({', '.join(LAYERS)})")  # O(1)
@@ -108,7 +114,7 @@ def run(sd, layer, root, env=None):  # O(a + w) plus herdr calls
     return {"id": wid, "account": account, "pane_id": pane, "layer": layer, "log": str(log), "exit": str(ex)}  # O(1)
 
 
-def result(sd, wid, w):  # O(l)
+def result(sd: str | Path, wid: str, w: dict[str, Any]) -> dict[str, Any] | None:  # O(l)
     """The finished layer of worker `wid` as {"status": GREEN|RED, "exit", "last", "log"}, or None while it still runs."""
     log, ex = _files(sd, wid, w.get("layer", ""))  # O(1)
     try:  # a missing or half-written (empty) exit file reads as still running | O(1)
@@ -125,7 +131,7 @@ def result(sd, wid, w):  # O(l)
     return {"status": "GREEN" if code == 0 else "RED", "exit": code, "last": last, "log": str(log)}  # O(1)
 
 
-def main(argv):  # O(a + w) plus herdr calls
+def main(argv: Sequence[str]) -> int:  # O(a + w) plus herdr calls
     p = argparse.ArgumentParser(prog="fleet_layer.py")  # O(1)
     p.add_argument("--layer", required=True)  # O(1)
     p.add_argument("--plan")  # O(1)

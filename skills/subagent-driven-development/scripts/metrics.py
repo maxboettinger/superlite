@@ -19,6 +19,7 @@ of each file, well under a second for a normal run.
 """
 # Complexity notation:
 #   M = metrics lines, A = agents, B = bytes of agent transcripts, n = tasks, e = dependency edges
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import io  # O(1)
 import json  # O(1)
@@ -26,14 +27,18 @@ import re  # O(1)
 import sys  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Iterable, Mapping  # O(1)
+    import plan_tools as pt  # O(1)
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"  # O(1)
 FAMILIES = ("fable", "mythos", "haiku", "sonnet", "opus")  # O(1)
 T_ID = r"T\d+[a-z]?"  # O(1)
 
 
-def id_re(known=None) -> "re.Pattern":  # O(k log k)
+def id_re(known: Iterable[str] | None = None) -> re.Pattern[str]:  # O(k log k)
     """Pattern for task ids: `T<n>` always, plus each id in `known` (the plan's own: D1, P2, UI3a); group 1 is the whole id."""
     extra = sorted({k for k in known or () if not re.fullmatch(T_ID, k)}, key=lambda k: (-len(k), k))  # longest first | O(k log k)
     return re.compile(r"\b(" + "|".join([T_ID] + [re.escape(k) for k in extra]) + r")\b")  # O(k)
@@ -49,7 +54,7 @@ CUE = re.compile(r"(?:^[\s#>*_-]*|[.!?;]\s+)(?:(tasks|batch)|task|next)\b", re.I
 POLL = re.compile(r"\bRelevance\s+0-10\s+for\b", re.I)  # dispatch's relevance poll: names a task it does not hand over | O(1)
 
 
-def handover(text, tid=TID) -> list | None:  # O(400)
+def handover(text: str | None, tid: re.Pattern[str] = TID) -> list[str] | None:  # O(400)
     """Task ids (`tid` matches them: `T<n>` or the plan's own) a user message hands over, in order, read from its first line that names a Tn (first 400 characters).
     A cue counts at the start of the line or of a sentence: every id after `Tasks`/`Batch` (a batch; ids in a `(…)`
     aside or possessive `T4's` are dependencies, not members), else the first id after `Task`/`Next` (`T1 recorded.
@@ -71,13 +76,13 @@ def handover(text, tid=TID) -> list | None:  # O(400)
     return None  # O(1)
 
 
-def status_of(text) -> str | None:  # O(len)
+def status_of(text: str | None) -> str | None:  # O(len)
     """`Status: X` anywhere, else an upper-case status token on the first line (about a quarter of real reports)."""
     m = STATUS.search(text or "") or LEAD.search(text or "")  # O(len)
-    return m.group(1).upper() if m else None  # O(1)
+    return str(m.group(1)).upper() if m else None  # O(1)
 
 
-def msg_chars(msg) -> int:  # O(content)
+def msg_chars(msg: dict[str, Any]) -> int:  # O(content)
     """Characters the message produced: text, thinking and tool-call input (one message id spans several entries)."""
     n = 0  # O(1)
     for b in msg.get("content") or []:  # O(content)
@@ -94,7 +99,7 @@ REVIEWER_TYPE = re.compile(r"reviewer\Z", re.I)  # superlite:package-reviewer, s
 REVIEWER_DESC = re.compile(r"\A\s*(?:package|final) review\b", re.I)  # `Package review …`; not when it names a fix | O(1)
 
 
-def is_reviewer(agent_type, desc) -> bool:  # O(len)
+def is_reviewer(agent_type: str | None, desc: str | None) -> bool:  # O(len)
     """A reviewer by type, or by a description that starts `Package review`/`Final review` and is no fixer's
     (`Final review fixes T1` is rework)."""
     return bool(REVIEWER_TYPE.search(agent_type or "")  # O(len)
@@ -102,14 +107,14 @@ def is_reviewer(agent_type, desc) -> bool:  # O(len)
 TASK_STATUS = r"\b{}\b(?:(?!\bT\d)[^\n]){{0,80}}?\b(DONE_WITH_CONCERNS|DONE|NEEDS_CONTEXT|NEEDS_DECISION|BLOCKED)\b"  # `T4: DONE. T5: …` | O(1)
 
 
-def own_status(tid, report) -> str:  # O(len)
+def own_status(tid: str, report: str) -> str:  # O(len)
     """A batch report as one task reads it: `Status: <its own status>` first when the report gives it one on the
     task's line (`T4: DONE. T5: DONE_WITH_CONCERNS.`), else the report unchanged (its overall status)."""
     m = re.search(TASK_STATUS.format(re.escape(tid)), report or "")  # upper-case tokens only, as LEAD: `could not be done` is none | O(len)
     return f"Status: {m.group(1).upper()}\n{report}" if m else report  # O(len)
 
 
-def split_batch(tids, tok, calls, start, end, text, reports) -> list:  # O(k * (len(text) + reports))
+def split_batch(tids: list[str], tok: dict[str, int], calls: int, start: float, end: float, text: str, reports: list[str]) -> list[dict[str, Any]]:  # O(k * (len(text) + reports))
     """One build per task of a segment, in order. A batch (k tasks) gives each 1/k of the tokens and tool calls (the
     remainder to the first ones, so sums stay exact), the i-th slice of its time window and its own status
     (`own_status`)."""
@@ -122,17 +127,17 @@ def split_batch(tids, tok, calls, start, end, text, reports) -> list:  # O(k * (
              "text": own_status(tid, text), "reports": [own_status(tid, r) for r in reports]} for i, tid in enumerate(tids)]
 
 
-def family(model) -> str | None:  # O(1)
+def family(model: object) -> str | None:  # O(1)
     m = str(model or "").lower()  # O(1)
     return next((f for f in FAMILIES if f in m), None)  # O(1)
 
 
-def fam_key(model) -> str:  # O(1)
+def fam_key(model: object) -> str:  # O(1)
     """Pricing key: a known family, else `unknown:<model id>` for a model the table does not know, else sonnet (no model)."""
     return family(model) or (f"unknown:{model}" if model else "sonnet")  # O(1)
 
 
-def price_for(prices: dict, fam: str) -> tuple:  # O(F)
+def price_for(prices: dict[str, tuple[float, ...]], fam: str) -> tuple[float, ...]:  # O(F)
     """Price of a fam_key: an unknown model takes the known family with the highest input price (first one on a tie)."""
     if fam in prices:  # O(1)
         return prices[fam]  # O(1)
@@ -141,11 +146,11 @@ def price_for(prices: dict, fam: str) -> tuple:  # O(F)
     return prices["sonnet"]  # O(1)
 
 
-def load_prices(path=None) -> dict:  # O(file)
+def load_prices(path: str | Path | None = None) -> dict[str, tuple[float, ...]]:  # O(file)
     cfg = json.loads(Path(path or CONFIG_DIR / "models.json").read_text(encoding="utf-8"))  # O(file)
     per = float(cfg.get("per_tokens") or 1_000_000)  # O(1)
     mult = cfg.get("cache_write_multipliers") or {}  # O(1)
-    out = {}  # O(1)
+    out: dict[str, tuple[float, ...]] = {}  # O(1)
     for name, m in (cfg.get("models") or {}).items():  # O(models)
         w5 = m.get("cache_write_5m", m["input"] * mult.get("5m", 1.25))  # O(1)
         w1 = m.get("cache_write_1h", m["input"] * mult.get("1h", 2.0))  # O(1)
@@ -153,13 +158,13 @@ def load_prices(path=None) -> dict:  # O(file)
     return out  # O(1)
 
 
-def cost_of(tok: dict, price: tuple) -> float:  # O(1)
+def cost_of(tok: Mapping[str, float], price: tuple[float, ...]) -> float:  # O(1)
     pi, po, w5, w1, pr = price  # O(1)
     return (tok["input"] * pi + tok["output"] * po + tok["cache_write_5m"] * w5 + tok["cache_write_1h"] * w1  # O(1)
             + tok["cache_read"] * pr)
 
 
-def _ts(e) -> float | None:  # O(1)
+def _ts(e: dict[str, Any]) -> float | None:  # O(1)
     s = e.get("timestamp")  # O(1)
     try:  # O(1)
         return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if isinstance(s, str) else None  # O(1)
@@ -167,7 +172,7 @@ def _ts(e) -> float | None:  # O(1)
         return None  # O(1)
 
 
-def compaction(e) -> dict | None:  # O(1)
+def compaction(e: dict[str, Any]) -> dict[str, Any] | None:  # O(1)
     """One `compact_boundary` transcript entry (#844) as {t, pre_tokens, trigger}, else None. pre_tokens is
     `compactMetadata.preTokens` when an int >= 0 (not a bool), else 0; trigger is `compactMetadata.trigger` when a str."""
     if e.get("type") != "system" or e.get("subtype") != "compact_boundary":  # O(1)
@@ -179,17 +184,17 @@ def compaction(e) -> dict | None:  # O(1)
             "trigger": tr if isinstance(tr, str) else None}
 
 
-def _empty() -> dict:  # O(1)
+def _empty() -> dict[str, Any]:  # O(1)
     return {"input": 0, "output": 0, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0}  # O(1)
 
 
-def _text_of(content) -> str:  # O(content)
+def _text_of(content: str | list[Any] | None) -> str:  # O(content)
     if isinstance(content, str):  # O(1)
         return content  # O(1)
-    return " ".join(b.get("text") or "" for b in content or [] if isinstance(b, dict) and b.get("type") == "text")  # O(content)
+    return " ".join(str(b.get("text") or "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")  # O(content)
 
 
-def read_jsonl(path) -> list:  # O(bytes)
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:  # O(bytes)
     out = []  # O(1)
     try:  # O(1)
         lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()  # O(bytes)
@@ -205,20 +210,20 @@ def read_jsonl(path) -> list:  # O(bytes)
     return out  # O(1)
 
 
-def _segment(tids, t, **flags) -> dict:  # O(1)
+def _segment(tids: list[str], t: float | None, **flags: object) -> dict[str, Any]:  # O(1)
     return {"tids": tids, "tok": _empty(), "calls": set(), "first": t, "last": t, "model": "", "text": "", "reports": [], **flags}  # O(1)
 
 
-def transcript_segments(path, tasks_hint: list, tid=TID) -> list:  # O(bytes of one transcript)
+def transcript_segments(path: str | Path, tasks_hint: list[str], tid: re.Pattern[str] = TID) -> list[dict[str, Any]]:  # O(bytes of one transcript)
     """[{tids, tokens, tool_calls, first, last, model, text, reports}] split at user messages that hand over a task
     (`handover`): a message whose tasks are all in the current segment's continues it; a batch gives one segment with
     several tids. The prime (work before the first handover, on tasks_hint[0] until then) takes the first tasks handed
     over. A relevance poll opens a segment with none and pauses the one before it: a handover of that one's tasks
     resumes it. reports: the segment's SubagentHandback messages in order; text is the last of them, else the last
     assistant text. Output tokens are the message's own count (the maximum seen per message id)."""
-    segs: list[dict] = []  # O(1)
+    segs: list[dict[str, Any]] = []  # O(1)
     cur = None  # O(1)
-    seen: dict[str, dict] = {}  # message id -> its segment record | O(1)
+    seen: dict[str, dict[str, Any]] = {}  # message id -> its segment record | O(1)
     for e in read_jsonl(path):  # O(entries)
         msg = e.get("message") or {}  # O(1)
         t = _ts(e)  # O(1)
@@ -286,11 +291,11 @@ def transcript_segments(path, tasks_hint: list, tid=TID) -> list:  # O(bytes of 
     return segs  # O(1)
 
 
-def agent_records(sl_dir: Path, known=None) -> list:  # O(M + B)
+def agent_records(sl_dir: Path, known: Iterable[str] | None = None) -> list[dict[str, Any]]:  # O(M + B)
     """One record per agent: launch/stop joined, its transcript segments."""
     tid = id_re(known)  # O(k)
-    launches: dict[str, dict] = {}  # O(1)
-    stops: dict[str, list] = {}  # O(1)
+    launches: dict[str, dict[str, Any]] = {}  # O(1)
+    stops: dict[str, list[Any]] = {}  # O(1)
     mirrored = [e for f in sorted(Path(sl_dir).glob("remote/*/metrics.jsonl")) for e in read_jsonl(f)]  # stop records mirrored from remote machines | O(M)
     for e in [*read_jsonl(sl_dir / "metrics.jsonl"), *mirrored]:  # O(M)
         aid = e.get("agent_id")  # O(1)
@@ -300,7 +305,7 @@ def agent_records(sl_dir: Path, known=None) -> list:  # O(M + B)
             launches.setdefault(aid, e)  # O(1)
         elif e.get("ev") == "stop":  # O(1)
             stops.setdefault(aid, []).append(e)  # O(1)
-    pool: dict[str, list] = {}  # O(1)
+    pool: dict[str, list[Any]] = {}  # O(1)
     try:  # O(1)
         for ag in json.loads((sl_dir / "pool.json").read_text(encoding="utf-8")).get("agents", []):  # O(a)
             pool[str(ag.get("id"))] = [t for t in ag.get("tasks") or [] if isinstance(t, str)]  # O(tasks)
@@ -312,7 +317,7 @@ def agent_records(sl_dir: Path, known=None) -> list:  # O(M + B)
             continue  # O(1)
         la, sts = launches.get(aid, {}), stops.get(aid, [])  # O(1)
         desc = la.get("desc") or ""  # O(1)
-        hint = pool.get(aid) or ([tid.search(desc).group(1)] if tid.search(desc) else [])  # O(1)
+        hint = pool.get(aid) or ([found.group(1)] if (found := tid.search(desc)) else [])  # O(1)
         segs = []  # O(1)
         for s in sts:  # O(stops)
             if s.get("transcript"):  # O(1)
@@ -332,7 +337,7 @@ def session_transcript(sl_dir: Path) -> str | None:  # O(M)
     for e in lines:  # O(M)
         for k in ("session_transcript", "transcript_path"):  # O(1)
             if e.get(k) and Path(e[k]).is_file():  # O(1)
-                return e[k]  # O(1)
+                return str(e[k])  # O(1)
     for e in lines:  # O(M)
         pp = Path(e.get("transcript") or "")  # O(1)
         if pp.parent.name == "subagents":  # O(1)
@@ -345,14 +350,14 @@ def session_transcript(sl_dir: Path) -> str | None:  # O(M)
 DISPATCH_TOOLS = ("Agent", "Task")  # the tool calls that launch a subagent (capture-agent-launch's matcher) | O(1)
 
 
-def run_start(agents) -> float | None:  # O(A)
+def run_start(agents: Iterable[dict[str, Any]]) -> float | None:  # O(A)
     """Epoch seconds of the earliest evidence of a run agent: its launch hook or its transcript's first message (the
     hook can be logged late, never early); None before any agent ran. The capture hooks log only during a run."""
-    ts = [x for a in agents for x in (a.get("first_abs"), (a["start_ms"] / 1000.0) if a.get("start_ms") else None) if x]  # O(A)
+    ts: list[float] = [x for a in agents for x in (a.get("first_abs"), (a["start_ms"] / 1000.0) if a.get("start_ms") else None) if x]  # O(A)
     return min(ts) if ts else None  # O(A)
 
 
-def _coordinator_line(msgs: list, prices: dict) -> dict:  # O(turns log turns)
+def _coordinator_line(msgs: list[dict[str, Any]], prices: dict[str, tuple[float, ...]]) -> dict[str, Any]:  # O(turns log turns)
     """Turns, tokens, cost by model, context median and peak (input + cache read + cache write per message) and the
     first-to-last message time of the given coordinator messages."""
     tok, by_model, ctx = _empty(), {}, []  # O(1)
@@ -372,7 +377,7 @@ def _coordinator_line(msgs: list, prices: dict) -> dict:  # O(turns log turns)
             "duration_s": round(max(times) - min(times), 1) if times else None}
 
 
-def coordinator_record(sl_dir, prices=None, agents=None) -> dict | None:  # O(main transcript + M + B), O(main + A) given agents
+def coordinator_record(sl_dir: str | Path, prices: dict[str, tuple[float, ...]] | None = None, agents: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:  # O(main transcript + M + B), O(main + A) given agents
     """The coordinator as one line: usage per assistant message (deduplicated by message id), turns, context peak and
     median, cost by model and duration of the run alone, from the first dispatch (the last Agent/Task call at or before
     `run_start`) to the transcript's end (`finish` writes the report); `session` holds turns, cost and duration of the
@@ -384,9 +389,9 @@ def coordinator_record(sl_dir, prices=None, agents=None) -> dict | None:  # O(ma
     if not path:  # O(1)
         return None  # O(1)
     prices = prices or load_prices()  # O(file)
-    seen: dict[str, dict] = {}  # O(1)
-    comps: list[dict] = []  # O(1)
-    cuuids: set = set()  # O(1)
+    seen: dict[str, dict[str, Any]] = {}  # O(1)
+    comps: list[dict[str, Any]] = []  # O(1)
+    cuuids: set[object] = set()  # O(1)
     for e in read_jsonl(path):  # O(entries)
         c = None if e.get("isSidechain") else compaction(e)  # O(1)
         if c is not None:  # O(1)
@@ -441,11 +446,11 @@ def coordinator_record(sl_dir, prices=None, agents=None) -> dict | None:  # O(ma
     return out  # O(1)
 
 
-def _thinking_chars(msg) -> int:  # O(content)
+def _thinking_chars(msg: dict[str, Any]) -> int:  # O(content)
     return sum(len(b.get("thinking") or "") for b in msg.get("content") or [] if isinstance(b, dict))  # O(content)
 
 
-def session_usage(path, since=None, until=None, kind=None, prices=None, sidechain=False) -> dict:  # O(entries + turns)
+def session_usage(path: str | Path, since: float | None = None, until: float | None = None, kind: Callable[[list[Any]], str] | None = None, prices: dict[str, tuple[float, ...]] | None = None, sidechain: bool = False) -> dict[str, Any]:  # O(entries + turns)
     """One session transcript as tokens {input, cache_read, cache_write (5 m + 1 h), output, thinking}, cost, turns,
     model (the family with most turns), first/last timestamp and wall_s. A message id counts once (the largest of each
     counter over its streamed snapshots; output tops up from content length); thinking is
@@ -456,9 +461,9 @@ def session_usage(path, since=None, until=None, kind=None, prices=None, sidechai
     kind(blocks) -> label groups turns into kinds {label: {turns, cost_usd}} from the
     message's merged content blocks. A missing or unreadable file gives the empty result."""
     prices = prices or load_prices()  # O(file)
-    seen: dict[str, dict] = {}  # O(1)
+    seen: dict[str, dict[str, Any]] = {}  # O(1)
     comps: list[int] = []  # O(1)
-    cuuids: set = set()  # O(1)
+    cuuids: set[object] = set()  # O(1)
     for e in read_jsonl(path):  # O(entries)
         c = None if e.get("isSidechain") and not sidechain else compaction(e)  # O(1)
         if c is not None:  # O(1)
@@ -501,7 +506,7 @@ def session_usage(path, since=None, until=None, kind=None, prices=None, sidechai
     tok = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}  # O(1)
     cost, turns, firsts, lasts = 0.0, 0, [], []  # O(1)
     fams: dict[str, int] = {}  # O(1)
-    kinds: dict[str, dict] = {}  # O(1)
+    kinds: dict[str, dict[str, Any]] = {}  # O(1)
     for r in seen.values():  # O(turns)
         f = r["first"]  # O(1)
         if f is None and (since is not None or until is not None):  # no timestamp: only an unwindowed read counts it, so windows never double count | O(1)
@@ -536,14 +541,14 @@ def session_usage(path, since=None, until=None, kind=None, prices=None, sidechai
             "kinds": {k: {"turns": v["turns"], "cost_usd": round(v["cost_usd"], 6)} for k, v in sorted(kinds.items())}}
 
 
-def agents_cost(sl_dir, prices=None) -> float:  # O(M + B)
+def agents_cost(sl_dir: str | Path, prices: dict[str, tuple[float, ...]] | None = None) -> float:  # O(M + B)
     """Cost of every agent segment in metrics.jsonl, including ones not mapped to a plan task."""
     prices = prices or load_prices()  # O(file)
     return sum(cost_of(s["tok"], price_for(prices, family(s["model"]) or family(a["type"]) or fam_key(s["model"])))  # O(segments)
                for a in agent_records(Path(sl_dir)) for s in a["segments"])  # O(M + B)
 
 
-def reconcile(sl_dir, stream_log, prices=None) -> dict:  # O(M + B + log)
+def reconcile(sl_dir: str | Path, stream_log: str | Path, prices: dict[str, tuple[float, ...]] | None = None) -> dict[str, Any]:  # O(M + B + log)
     """The whole session (coordinator session + agents) from the transcripts against the stream-json log's cumulative
     total_cost_usd, which covers the whole session too; coordinator_usd is the run alone."""
     truth = None  # O(1)
@@ -560,7 +565,7 @@ def reconcile(sl_dir, stream_log, prices=None) -> dict:  # O(M + B + log)
             "higher": None if diff is None else ("metrics" if diff > 0 else "stream" if diff < 0 else "equal")}
 
 
-def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n + e))
+def task_records(sl_dir: str | Path, plan_path: str | Path | None = None, prices: dict[str, tuple[float, ...]] | None = None) -> list[dict[str, Any]]:  # O(M + B + n*(n + e))
     sl_dir = Path(sl_dir)  # O(1)
     prices = prices or load_prices()  # O(file)
     plan = None  # O(1)
@@ -569,9 +574,9 @@ def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n
         import plan_tools as pt  # O(1)
         plan = pt.Plan.load(str(plan_path))  # O(L)
     agents = agent_records(sl_dir, {t.id for t in plan.tasks} if plan else None)  # O(M + B)
-    recs: dict[str, dict] = {}  # O(1)
+    recs: dict[str, dict[str, Any]] = {}  # O(1)
 
-    def rec(tid):  # O(1)
+    def rec(tid: str) -> dict[str, Any]:  # O(1)
         return recs.setdefault(tid, {"task": tid, "builds": [], "fixes": []})  # O(1)
 
     for a in agents:  # O(A)
@@ -648,7 +653,7 @@ def task_records(sl_dir, plan_path=None, prices=None) -> list:  # O(M + B + n*(n
     return out  # O(1)
 
 
-def timing(rows: list, plan) -> None:  # O(n*(n + e))
+def timing(rows: list[dict[str, Any]], plan: pt.Plan | None) -> None:  # O(n*(n + e))
     """slack_s, start_lag_s and on_critical_path from the actual start and finish times (as bench/mechanical.py)."""
     graph = {}  # O(1)
     if plan is not None:  # O(1)
@@ -659,7 +664,7 @@ def timing(rows: list, plan) -> None:  # O(n*(n + e))
             graph = {}  # O(1)
     known = {r["task"]: r for r in rows if r["start_s"] is not None and r["done_s"] is not None}  # O(n)
     deps = {t: [d for d in graph.get(t, []) if d in known] for t in known}  # O(n + e)
-    succ: dict[str, list] = {t: [] for t in known}  # O(n)
+    succ: dict[str, list[Any]] = {t: [] for t in known}  # O(n)
     for t, ds in deps.items():  # O(n)
         for d in ds:  # O(deg)
             succ[d].append(t)  # O(1)
@@ -684,7 +689,7 @@ def timing(rows: list, plan) -> None:  # O(n*(n + e))
             r.update({"start_lag_s": None, "slack_s": None, "on_critical_path": None})  # O(1)
 
 
-def main(argv=None):  # O(M + B)
+def main(argv: list[str] | None = None) -> int:  # O(M + B)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("--dir", default=None, help="the .superlite folder itself (not the project root; default: the state folder)")  # O(1)
     ap.add_argument("--plan")  # O(1)

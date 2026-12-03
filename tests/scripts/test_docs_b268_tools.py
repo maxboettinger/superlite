@@ -47,9 +47,9 @@ CODE = [  # (script, literal its source holds)
     ("fleet_report.py", 'print(f"brief check: {path}: {item}"'),
     ("pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
     ("pt_review.py", '"Read in full before your verdict (section 8 cut their diff; one Read each): "'),
-    ("trees.py", "def prepare_at(root, key, rev):"),
-    ("fleet_io.py", "def recollect(sd, wid):"),
-    ("fleet_io.py", "def report_dir(sd, w):"),
+    ("trees.py", "def prepare_at(root: str | Path, key: str, rev: str) -> Path:"),
+    ("fleet_io.py", "def recollect(sd: str | Path, wid: str) -> int:"),
+    ("fleet_io.py", "def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:"),
     ("fleet_roles.py", "def research_bash_refusal(command: str)"),
     ("testcmd.py", "def _pytest_skipped(lines"),
 ]
@@ -79,3 +79,17 @@ def test_in_progress_paragraph_names_the_switch():
 @pytest.mark.parametrize("script,literal", CODE)
 def test_quoted_texts_match_the_code(script, literal):
     assert literal in (SCRIPTS / script).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("script,name,param", [("trees.py", "prepare_at", "rev"), ("fleet_io.py", "recollect", "wid"),
+                                               ("fleet_io.py", "report_dir", "w")])
+def test_changed_parameter_is_noticed_1360(script, name, param, tmp_path, monkeypatch):
+    source = (SCRIPTS / script).read_text(encoding="utf-8")
+    head = next(x for x in source.splitlines() if x.startswith(f"def {name}("))
+    changed = head.replace(f" {param}:", f" {param}_x:", 1)
+    assert changed != head
+    (tmp_path / script).write_text(source.replace(head, changed), encoding="utf-8")
+    literal = next(text for _, text in CODE if text.startswith(f"def {name}("))
+    monkeypatch.setitem(globals(), "SCRIPTS", tmp_path)
+    with pytest.raises(AssertionError):
+        test_quoted_texts_match_the_code(script, literal)

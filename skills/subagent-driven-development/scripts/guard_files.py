@@ -22,10 +22,17 @@ options; GNU permutes options after operands, perl stops its switches at the fir
 """
 # Complexity notation:
 #   n = words in the command, m = length of the longest word
+from __future__ import annotations  # O(1)
+
 import datetime  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
+from typing import TYPE_CHECKING  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Iterable, Sequence  # O(1)
+    from pathlib import Path  # O(1)
 
 COMMANDS = frozenset({"cp", "mv", "rm", "rmdir", "unlink", "shred", "tee", "install", "ln", "touch", "dd",  # O(1)
                       "truncate", "rsync", "patch", "sed", "perl"})  # O(1)
@@ -65,9 +72,10 @@ _SPEC = {  # O(1)
 _HELP = ("--help", "--version")  # O(1)
 
 
-def _parse(words, name, permute=True, slots=None):  # O(n*m) | (opts [(name, value or None)], operands); short names are bare chars
+def _parse(words: list[str], name: str, permute: bool = True, slots: list[int] | None = None) -> tuple[list[tuple[str, str | None]], list[str]]:  # O(n*m) | (opts [(name, value or None)], operands); short names are bare chars
     sv, sr, lv = _SPEC[name]  # O(1)
-    opts, ops = [], []  # O(1)
+    opts: list[tuple[str, str | None]] = []  # O(1)
+    ops: list[str] = []  # O(1)
     end = False  # O(1)
     i, n = 1, len(words)  # O(1)
     while i < n:  # O(n)
@@ -122,7 +130,7 @@ _MAY_BE = {"sed": ("-i", "-e1"), "perl": ("-i", "-e1"), "cp": ("-t", "-s"), "mv"
 _MAX_UNKNOWN = 8  # O(1) | more unknown option words than this: the target is unknown
 
 
-def _unknown(w, d):  # O(m) | a word the guard cannot read that may be an option: "?", or (dynamic) an expansion first or in an option's name
+def _unknown(w: str, d: bool) -> bool:  # O(m) | a word the guard cannot read that may be an option: "?", or (dynamic) an expansion first or in an option's name
     if w == "?":  # O(1)
         return True  # O(1)
     if not d or not w:  # O(1)
@@ -131,13 +139,13 @@ def _unknown(w, d):  # O(m) | a word the guard cannot read that may be an option
     return w[0] in "$`" or (w[0] == "-" and ("$" in head or "`" in head))  # O(m)
 
 
-def _slots(words, dyn, name):  # O(n*m) | indices of the unknown words _parse reads where an option may stand
+def _slots(words: list[str], dyn: Sequence[bool], name: str) -> list[int]:  # O(n*m) | indices of the unknown words _parse reads where an option may stand
     pos = []  # O(1)
     _parse(words, name, permute=(name != "perl"), slots=pos)  # O(n*m)
     return [k for k in pos if _unknown(words[k], k < len(dyn) and dyn[k])]  # O(n*m)
 
 
-def _readings(words, dyn, name):  # O(u^2 * n*m) | word lists: as written, then each unknown option word as each _MAY_BE option, alone and with a second; None over _MAX_UNKNOWN
+def _readings(words: list[str], dyn: Sequence[bool] | None, name: str) -> list[list[str]] | None:  # O(u^2 * n*m) | word lists: as written, then each unknown option word as each _MAY_BE option, alone and with a second; None over _MAX_UNKNOWN
     may = _MAY_BE.get(name, ())  # O(1)
     dyn = list(dyn) if dyn is not None else []  # O(n)
     first = _slots(words, dyn, name) if may else []  # O(n*m)
@@ -154,7 +162,7 @@ def _readings(words, dyn, name):  # O(u^2 * n*m) | word lists: as written, then 
     return out  # O(1)
 
 
-def _union(lists):  # O(r * t^2) | the items of every list, first-seen order, no repeats
+def _union(lists: Iterable[list[str]]) -> list[str]:  # O(r * t^2) | the items of every list, first-seen order, no repeats
     out = []  # O(1)
     for ts in lists:  # O(r)
         for t in ts:  # O(t)
@@ -163,11 +171,11 @@ def _union(lists):  # O(r * t^2) | the items of every list, first-seen order, no
     return out  # O(1)
 
 
-def _has(opts, *names):  # O(len(opts) * len(names))
+def _has(opts: list[tuple[str, str | None]], *names: str) -> bool:  # O(len(opts) * len(names))
     return any(k in names for k, _ in opts)  # O(len(opts) * len(names))
 
 
-def _val(opts, *names):  # O(len(opts) * len(names)) | the last value of any of the options, or None
+def _val(opts: list[tuple[str, str | None]], *names: str) -> str | None:  # O(len(opts) * len(names)) | the last value of any of the options, or None
     found = None  # O(1)
     for k, v in opts:  # O(len(opts))
         if k in names and v is not None:  # O(len(names))
@@ -175,15 +183,15 @@ def _val(opts, *names):  # O(len(opts) * len(names)) | the last value of any of 
     return found  # O(1)
 
 
-def _real(p):  # O(m) | a word that names a file (/dev/../x leaves /dev)
+def _real(p: str) -> bool:  # O(m) | a word that names a file (/dev/../x leaves /dev)
     return bool(p) and p != "-" and (not p.startswith("/dev/") or ".." in p.replace("\\", "/").split("/"))  # O(m)
 
 
-def _dir(d):  # O(m)
+def _dir(d: str) -> str:  # O(m)
     return d if d.endswith("/") else d + "/"  # O(m)
 
 
-def _remote(p):  # O(m) | an rsync operand on another host (host:path, host::module, rsync://), not a drive letter
+def _remote(p: str) -> bool:  # O(m) | an rsync operand on another host (host:path, host::module, rsync://), not a drive letter
     if p.startswith("rsync://"):  # O(m)
         return True  # O(1)
     k = p.find(":")  # O(m)
@@ -192,7 +200,7 @@ def _remote(p):  # O(m) | an rsync operand on another host (host:path, host::mod
     return not (k == 1 and p[0].isalpha())  # O(1)
 
 
-def _copy(words, name):  # O(n*m) | cp, mv, install, ln
+def _copy(words: list[str], name: str) -> list[str]:  # O(n*m) | cp, mv, install, ln
     opts, ops = _parse(words, name)  # O(n*m)
     if _has(opts, *_HELP):  # O(1)
         return []  # O(1)
@@ -215,12 +223,12 @@ def _copy(words, name):  # O(n*m) | cp, mv, install, ln
     return [p for p in srcs + out if _real(p)]  # O(n*m)
 
 
-def _is_link_opt(k):  # O(m) | -l, -s or a (GNU-abbreviated) --link / --symbolic-link of cp
+def _is_link_opt(k: str) -> bool:  # O(m) | -l, -s or a (GNU-abbreviated) --link / --symbolic-link of cp
     return k in ("l", "s") or (k.startswith("--") and (len(k) >= 3 and "--link".startswith(k)
                                                         or len(k) >= 4 and "--symbolic-link".startswith(k)))  # O(m)
 
 
-def link_sources(words, dyn=None):  # O(n*m) | the sources a link-making ln or cp -l/-s names, as written (the link's content)
+def link_sources(words: list[str], dyn: Sequence[bool] | None = None) -> list[str]:  # O(n*m) | the sources a link-making ln or cp -l/-s names, as written (the link's content)
     if not words:  # O(1)
         return []  # O(1)
     name = words[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".exe")  # O(m)
@@ -232,7 +240,7 @@ def link_sources(words, dyn=None):  # O(n*m) | the sources a link-making ln or c
     return _union(_link_one(w, name) for w in rs)  # O(r * n*m)
 
 
-def _link_one(words, name):  # O(n*m) | link_sources for one reading
+def _link_one(words: list[str], name: str) -> list[str]:  # O(n*m) | link_sources for one reading
     opts, ops = _parse(words, name)  # O(n*m)
     if _has(opts, *_HELP) or (name == "cp" and not any(_is_link_opt(k) for k, _ in opts)):  # O(n*m)
         return []  # O(1)
@@ -241,18 +249,18 @@ def _link_one(words, name):  # O(n*m) | link_sources for one reading
     return [p for p in ops if _real(p)]  # O(n*m)
 
 
-def _every(words, name):  # O(n*m) | rm, rmdir, unlink, shred, tee, touch, truncate: every operand
+def _every(words: list[str], name: str) -> list[str]:  # O(n*m) | rm, rmdir, unlink, shred, tee, touch, truncate: every operand
     opts, ops = _parse(words, name)  # O(n*m)
     if _has(opts, *_HELP):  # O(1)
         return []  # O(1)
     return [p for p in ops if _real(p)]  # O(n*m)
 
 
-def _dd(words):  # O(n*m) | each of= value
+def _dd(words: list[str]) -> list[str]:  # O(n*m) | each of= value
     return [w[3:] for w in words[1:] if w.startswith("of=") and _real(w[3:])]  # O(n*m)
 
 
-def _rsync(words):  # O(n*m) | a local last operand
+def _rsync(words: list[str]) -> list[str]:  # O(n*m) | a local last operand
     opts, ops = _parse(words, "rsync")  # O(n*m)
     if _has(opts, *_HELP, "V") or len(ops) < 2:  # a listing writes nothing | O(1)
         return []  # O(1)
@@ -262,7 +270,7 @@ def _rsync(words):  # O(n*m) | a local last operand
     return out  # O(1)
 
 
-def _patch(words):  # O(n*m) | -o FILE, else the file operand, else "?" (the files are named inside the patch)
+def _patch(words: list[str]) -> list[str]:  # O(n*m) | -o FILE, else the file operand, else "?" (the files are named inside the patch)
     opts, ops = _parse(words, "patch")  # O(n*m)
     if _has(opts, *_HELP, "v", "--dry-run"):  # O(1)
         return []  # O(1)
@@ -282,15 +290,15 @@ _SED_SW = re.compile(r"(?:^|[;{}\n])[^;\n]*?\bs([^\w\s\\])(?:\[[^\]\n]*\]|(?!\1)
 _SED_E = re.compile(r"(?:^|[;{}\n])[ \t]*(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)?[ \t]*!?[ \t]*e[ \t]+\S|\bs([^\w\s\\])(?:\[[^\]\n]*\]|(?!\1)[^\\\n]|\\.)*\1(?:\[[^\]\n]*\]|(?!\1)[^\\\n]|\\.)*\1[a-zA-Z0-9]*e")  # O(1)
 
 
-def _sed_scripts(opts, ops):  # O(n*m) | the script texts: every -e / --expression value, else the first operand
+def _sed_scripts(opts: list[tuple[str, str | None]], ops: list[str]) -> tuple[list[str], list[str]]:  # O(n*m) | the script texts: every -e / --expression value, else the first operand
     sc = [v for k, v in opts if k in ("e", "--expression") and v is not None]  # O(len(opts))
     if sc:  # O(1)
         return sc, ops  # O(1)
     return ([ops[0]], ops[1:]) if ops else ([], ops)  # O(1)
 
 
-def _sed_writes(opts, ops):  # O(n*m) | files a sed script writes without -i (w, W, s///w) or "?" for e (a shell command)
-    out = []  # O(1)
+def _sed_writes(opts: list[tuple[str, str | None]], ops: list[str]) -> list[str]:  # O(n*m) | files a sed script writes without -i (w, W, s///w) or "?" for e (a shell command)
+    out: list[str] = []  # O(1)
     for sc in _sed_scripts(opts, ops)[0]:  # O(n)
         for rx in (_SED_W, _SED_SW):  # O(1)
             out.extend(m.group(m.lastindex or 0).strip() for m in rx.finditer(sc))  # O(m)
@@ -299,7 +307,7 @@ def _sed_writes(opts, ops):  # O(n*m) | files a sed script writes without -i (w,
     return out  # O(1)
 
 
-def _inplace(words, name):  # O(n*m) | sed, perl: the operands after the script, only with -i
+def _inplace(words: list[str], name: str) -> list[str]:  # O(n*m) | sed, perl: the operands after the script, only with -i
     opts, ops = _parse(words, name, permute=(name == "sed"))  # O(n*m)
     if _has(opts, *_HELP):  # O(1)
         return []  # O(1)
@@ -310,7 +318,7 @@ def _inplace(words, name):  # O(n*m) | sed, perl: the operands after the script,
     return wr + [p for p in (ops if script else ops[1:]) if _real(p)]  # O(n*m)
 
 
-def targets(words, dyn=None):  # O(n*m) | the paths `words` (one simple command, decoded) writes, as written; "?" when unknown
+def targets(words: list[str], dyn: Sequence[bool] | None = None) -> list[str]:  # O(n*m) | the paths `words` (one simple command, decoded) writes, as written; "?" when unknown
     if not words:  # O(1)
         return []  # O(1)
     name = words[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".exe")  # O(m)
@@ -324,7 +332,7 @@ def targets(words, dyn=None):  # O(n*m) | the paths `words` (one simple command,
     return _union(_one(w, name) for w in rs)  # O(r * n*m)
 
 
-def _one(words, name):  # O(n*m) | targets for one reading
+def _one(words: list[str], name: str) -> list[str]:  # O(n*m) | targets for one reading
     if name in ("cp", "mv", "install", "ln"):  # O(1)
         return _copy(words, name)  # O(n*m)
     if name == "dd":  # O(1)
@@ -342,7 +350,7 @@ _MAGIC = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\x
           b"\xca\xfe\xba\xbe", b"MZ")  # O(1)
 
 
-def script_text(path, limit=65536):  # O(limit) | (text, None), or (None, why): "binary", "over N characters", ...
+def script_text(path: str | Path, limit: int = 65536) -> tuple[str, None] | tuple[None, str]:  # O(limit) | (text, None), or (None, why): "binary", "over N characters", ...
     try:  # O(1)
         with open(path, "rb") as f:  # O(1)
             data = f.read(4 * limit + 1)  # O(limit)
@@ -366,7 +374,7 @@ _LANGS = {"sh": "sh", "bash": "sh", "zsh": "sh", "ksh": "sh", "dash": "sh", "uv"
           "bun": "js", "perl": "pl", "ruby": "rb", "php": "php"}  # O(1)
 
 
-def script_lang(text):  # O(m) | (language, interpreter name) from the first line: sh, py, js, pl, rb, php; None if unknown
+def script_lang(text: str) -> tuple[str | None, str]:  # O(m) | (language, interpreter name) from the first line: sh, py, js, pl, rb, php; None if unknown
     first = text.split("\n", 1)[0]  # O(m)
     if not first.startswith("#!"):  # O(1)
         return "sh", "sh"  # O(1)
@@ -393,7 +401,7 @@ def script_lang(text):  # O(m) | (language, interpreter name) from the first lin
     return _LANGS.get(name), name  # O(1)
 
 
-def session_start(transcript):  # O(1) | epoch seconds: the earlier of the file's birth time and its first timestamp
+def session_start(transcript: str | Path | None) -> float | None:  # O(1) | epoch seconds: the earlier of the file's birth time and its first timestamp
     if not transcript:  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -402,7 +410,7 @@ def session_start(transcript):  # O(1) | epoch seconds: the earlier of the file'
             head = f.read(65536)  # O(1)
     except OSError:  # O(1)
         return None  # O(1)
-    found = []  # O(1)
+    found: list[float] = []  # O(1)
     birth = getattr(st, "st_birthtime", None)  # O(1)
     if birth is not None:  # O(1)
         found.append(birth)  # O(1)

@@ -62,18 +62,36 @@ def test_dev_group_pins_ty_1356():
     assert "ty" in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
 
 
+def test_dev_group_pins_ruff_1360():
+    assert "ruff==0.17.6" in _toml("pyproject.toml")["dependency-groups"]["dev"]
+    pkgs = {p["name"]: p for p in _toml("uv.lock")["package"]}
+    assert pkgs["ruff"]["version"] == "0.17.6"
+    assert "ruff" in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
+
+
 def test_ty_config_1356():
     data = _toml("pyproject.toml")
     ty = data["tool"]["ty"]
     assert ty["environment"]["python-version"] == data["project"]["requires-python"].removeprefix(">=")
     assert ty["environment"]["python-platform"] == "all"
     assert ty["src"]["include"] == ["skills", "scripts", "tests", "bench"]
-    assert "rules" not in ty  # ty's default rule set
+    assert ty["rules"] == {"dynamic-function-decorator-return": "error", "missing-type-argument": "error", "possibly-unresolved-reference": "warn", "unsound-return": "error"}  # the strict-like set (#1360)
+    assert ty["analysis"]["return-type-inference"] == "always"
     (override,) = ty["overrides"]
     assert override["include"] == ["tests/**"]
     assert set(override["rules"].values()) == {"ignore"}
-    kept = {"invalid-syntax", "missing-argument", "unknown-argument", "too-many-positional-arguments", "not-callable", "invalid-raise", "import-not-found", "unresolved-import", "unresolved-reference"}
+    assert {"missing-type-argument", "unsound-return"} <= set(override["rules"])
+    kept = {"invalid-syntax", "missing-argument", "unknown-argument", "too-many-positional-arguments", "not-callable", "invalid-raise", "import-not-found", "unresolved-import", "unresolved-reference", "possibly-unresolved-reference", "not-iterable", "index-out-of-bounds"}
     assert not kept & set(override["rules"])
+
+
+def test_ruff_config_1360():
+    ruff = _toml("pyproject.toml")["tool"]["ruff"]
+    assert ruff["lint"]["select"] == ["ANN", "PYI"]
+    assert "ANN" in ruff["lint"]["per-file-ignores"]["tests/**"]
+    assert ruff["include"][0] == "skills/**/*.py"
+    assert "bench/tasks" in ruff["extend-exclude"]
+    assert "format" not in ruff  # no format gate (#1360)
 
 
 def test_full_run_passes_no_path():

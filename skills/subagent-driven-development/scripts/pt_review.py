@@ -59,6 +59,10 @@ import types  # O(1)
 from collections.abc import Generator, Sequence, Set as AbstractSet  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from pathlib import Path  # O(1)
+from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402 | O(1)
@@ -352,13 +356,13 @@ def parse_sig(item: str) -> tuple[str, str | None, str | None] | None:  # O(m) t
         except SyntaxError:  # O(m)
             ret = None  # O(m)
     if args in ("...", "…"):  # O(m)
-        return m.group(1), None, ret  # O(m)
+        return str(m.group(1)), None, ret  # O(m)
     try:  # O(m)
         ast.parse(f"def _f({args}): pass")  # O(m)
     except SyntaxError:  # O(m)
         if _bases_only(args) is None:  # a dotted class bases list is not a def list | O(m)
             return None  # O(m)
-    return m.group(1), args, ret  # O(m)
+    return str(m.group(1)), args, ret  # O(m)
 
 
 LONE_TYPE_RE = re.compile(r"[A-Za-z_]\w*(?:<[^>]*>|\[[^\]]*\]|[?!]|\.[A-Za-z_]\w*)*\s*(?:$|[-=(\{\[<|&?!,;])")  # a lone type after `name:`; a second prose word is none | O(1)
@@ -370,7 +374,8 @@ UNLABELLED_EXTS = SWIFT_KT + (".ts", ".tsx", ".java", ".cs")  # O(1)
 
 
 def _top_scan(s: str, sep: str) -> list[int]:  # indexes of `sep` outside brackets and quotes | O(m) total
-    out, depth, quote, i = [], 0, "", 0  # O(1)
+    out: list[int] = []  # O(1)
+    depth, quote, i = 0, "", 0  # O(1)
     angle = 0  # open generic `<`, counted for a `,` split only | O(1)
     while i < len(s):  # O(m) iterations
         c = s[i]  # O(1)
@@ -446,7 +451,7 @@ def _value_slot(slot: str, exts: tuple[str, ...], labelled: bool = False) -> boo
     return _is_value(slot, exts, labelled)  # O(m)
 
 
-def _passes_value(rest: str, name_end: int, sig: re.Match, exts: tuple[str, ...], quoted: bool) -> bool:  # O(m) total
+def _passes_value(rest: str, name_end: int, sig: re.Match[str], exts: tuple[str, ...], quoted: bool) -> bool:  # O(m) total
     """True when the span is an expression or passes a value (call with a value argument, `name: value`): a use."""
     if rest[sig.end() - 1:sig.end()] == ":":  # `name: tail`; unquoted, prose may follow the type, so its lead decides | O(1)
         tail = rest[sig.end():]  # O(m)
@@ -567,11 +572,11 @@ def planned_items(plan: Plan, task_ids: list[str] | None = None) -> list[Planned
     return out  # O(1)
 
 
-def _params_from_src(args_src: str) -> list[dict]:  # O(m + p) total
+def _params_from_src(args_src: str) -> list[dict[str, Any]]:  # O(m + p) total
     fn = ast.parse(f"def _f({args_src}): pass").body[0]  # O(m)
     assert isinstance(fn, ast.FunctionDef)  # the source is one `def` | O(1)
     a = fn.args  # O(m)
-    out: list[dict] = []  # O(m)
+    out: list[dict[str, Any]] = []  # O(m)
 
     def add(arg: ast.arg, kind: str, default: ast.expr | None) -> None:  # O(m) per param
         out.append({"name": arg.arg, "kind": kind,  # O(m)
@@ -592,13 +597,14 @@ def _params_from_src(args_src: str) -> list[dict]:  # O(m + p) total
 
 
 class _Norm(ast.NodeTransformer):  # O(1)
-    def visit_Attribute(self, node: ast.Attribute):  # typing.List -> List, http.server.X -> X | O(1) total
+    def visit_Attribute(self, node: ast.Attribute) -> ast.Name:  # typing.List -> List, http.server.X -> X | O(1) total
         return ast.Name(id=node.attr, ctx=ast.Load())  # O(1)
 
-    def visit_Constant(self, node: ast.Constant):  # forward-ref strings | O(m) total
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:  # forward-ref strings | O(m) total
         if isinstance(node.value, str):  # O(m)
             try:  # O(m)
-                return self.visit(ast.parse(node.value, mode="eval").body)  # O(m)
+                visited: ast.AST = self.visit(ast.parse(node.value, mode="eval").body)  # O(m)
+                return visited  # O(m)
             except SyntaxError:  # O(m)
                 return node  # O(m)
         return node  # O(m)
@@ -723,12 +729,12 @@ def _expand_aliases(ann: str | None, aliases: dict[str, str]) -> str | None:  # 
     return ann  # O(1)
 
 
-def _drop_self(params: list[dict]) -> list[dict]:  # O(p) total
+def _drop_self(params: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(p) total
     """PARAMS without a leading `self` or `cls` (#1370): the introspection drops it for a method, a Produces line may keep it."""  # O(1)
     return params[1:] if params and params[0].get("name") in ("self", "cls") else params  # O(p)
 
 
-def compare_sig(p: Planned, real: dict) -> list[str]:  # O(p^2 + p*m) total
+def compare_sig(p: Planned, real: dict[str, Any]) -> list[str]:  # O(p^2 + p*m) total
     """Differences between a planned signature and the real one (empty = match)."""  # O(m)
     if not real.get("ok"):  # O(m)
         return [f"{p.qual}: {real.get('error', 'cannot read the real signature')}"]  # O(m)
@@ -1038,9 +1044,9 @@ def locate(root: Path, plan: Plan, p: Planned) -> tuple[str, list[str], Path | N
     return "", parts, owned[0] if owned else None  # O(d)
 
 
-def read_real(root: Path, located: list[tuple[str, list[str]]]) -> list[dict]:  # O(P) + 1 subprocess spawn + import time
+def read_real(root: Path, located: list[tuple[str, list[str]]]) -> list[dict[str, Any]]:  # O(P) + 1 subprocess spawn + import time
     todo = [(m, c) for m, c in located if m]  # O(1)
-    results: list[dict] = []  # O(1)
+    results: list[dict[str, Any]] = []  # O(1)
     if todo:  # O(1)
         try:  # O(1)
             proc = subprocess.run([pyrun.tree_python(root, "pt_review"), "-c", _INTROSPECT, json.dumps(todo)], cwd=root,  # O(1)
@@ -1291,7 +1297,7 @@ class Call:  # O(1)
     prefix: bool  # O(1)
 
 
-def parse_shape(text: str):  # O(m*depth) total
+def parse_shape(text: str) -> object:  # O(m*depth) total
     text = text.strip()  # O(m)
     if text.startswith("{") and text.endswith("}"):  # O(m)
         shape: dict[str, tuple[bool, object]] = {}  # O(m)
@@ -1319,7 +1325,7 @@ _TYPE_CHECKS = {  # O(1)
 }  # O(1)
 
 
-def check_shape(value, shape, where: str = "$") -> list[str]:  # O(size of value + shape), arrays capped at 20 items
+def check_shape(value: object, shape: object, where: str = "$") -> list[str]:  # O(size of value + shape), arrays capped at 20 items
     if isinstance(shape, dict):  # O(1)
         if not isinstance(value, dict):  # O(1)
             return [f"{where} is {type(value).__name__}, expected object"]  # O(1)
@@ -1592,7 +1598,7 @@ def _make_server(target, args_src):
     return fn(*pos, **kw), fn
 '''  # O(1)
 
-_SV_NS: dict = {}  # the shared shape walker, exec'd once | O(1)
+_SV_NS: dict[str, Any] = {}  # the shared shape walker, exec'd once | O(1)
 
 
 def _module_names(module_file: Path | None) -> tuple[set[str] | None, dict[str, str]]:  # O(file size) total
@@ -1636,7 +1642,7 @@ def serve_args_problem(target: str, args_src: str, module_file: Path | None = No
     class Refused(Exception):  # O(1)
         pass  # O(1)
 
-    def bad(why: str):  # O(1)
+    def bad(why: str) -> NoReturn:  # O(1)
         raise Refused(why)  # O(1)
 
     def name(n: ast.Name) -> None:  # O(1)
@@ -1647,7 +1653,7 @@ def serve_args_problem(target: str, args_src: str, module_file: Path | None = No
         if n.attr.startswith("__"):  # O(1)
             bad("attribute %r" % n.attr)  # O(1)
 
-    def own(_callee, label: str) -> None:  # O(1)
+    def own(_callee: object, label: str) -> None:  # O(1)
         root = label.split(".")[0]  # O(m)
         if root in std:  # O(1)
             bad(f"{root} is imported from the standard library ({std[root]}), not the project's own code")  # O(1)
@@ -1683,7 +1689,9 @@ def parse_serve(entry: str) -> tuple[str, str | None]:  # O(m) total
     m = re.match(r"^\s*([\w.]+)\s*(?:\((.*)\))?\s*$", entry, re.S)  # O(m)
     if not m:  # O(m)
         raise ToolError(f"bad serve entry: {entry!r}")  # O(m)
-    return m.group(1), m.group(2)  # O(m)
+    target: str = m.group(1)  # O(m)
+    args: str | None = m.group(2)  # O(m)
+    return target, args  # O(m)
 
 
 def parse_probe_entry(text: str) -> dict[str, str]:  # O(m) total
@@ -1699,7 +1707,7 @@ def parse_probe_entry(text: str) -> dict[str, str]:  # O(m) total
 class ServerHandle:  # O(1)
     """A real server in its own process (own PID), port 0; killed by PID in close()."""  # O(1)
 
-    def __init__(self, root: Path, target: str, args: str | None, timeout: float = 20.0):  # O(T/0.05 * X) poll worst + process spawn
+    def __init__(self, root: Path, target: str, args: str | None, timeout: float = 20.0) -> None:  # O(T/0.05 * X) poll worst + process spawn
         self.tmp = tempfile.mkdtemp(prefix="pt_review_")  # O(1)
         self.out_path = Path(self.tmp) / "out.txt"  # O(1)
         self.err_path = Path(self.tmp) / "err.txt"  # O(1)
@@ -1708,7 +1716,7 @@ class ServerHandle:  # O(1)
         self.proc = subprocess.Popen(  # O(1)
             [pyrun.tree_python(root, "pt_review"), "-c", _SERVER_RUNNER, json.dumps({"target": target, "args": args})],  # O(1)
             cwd=root, env=project_env(root), stdout=self._out, stderr=self._err, stdin=subprocess.DEVNULL)  # O(1)
-        self.info: dict | None = None  # O(1)
+        self.info: dict[str, Any] | None = None  # O(1)
         self.error: str | None = None  # O(1)
         deadline = time.time() + timeout  # O(1)
         while time.time() < deadline:  # O(T/0.05) polls worst
@@ -1725,7 +1733,7 @@ class ServerHandle:  # O(1)
             tail = self.err_path.read_text(encoding="utf-8", errors="replace").strip()[-200:]  # O(1)
             self.error = "server did not start" + (f": {tail}" if tail else "")  # O(1)
 
-    def request(self, method: str, path: str, body) -> tuple[int, bytes]:  # O(response size) + network round trip
+    def request(self, method: str, path: str, body: object) -> tuple[int, bytes]:  # O(response size) + network round trip
         info = self.info  # O(1)
         assert info is not None  # the caller checked `info` before any request | O(1)
         host = info["host"] if info["host"] not in ("", "0.0.0.0") else "127.0.0.1"  # O(1)
@@ -1909,7 +1917,7 @@ def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[li
         env = project_env(root, SUPERLITE_REAL="1")  # O(env)
         if own:  # as run_tests does: a literal {junit} would write a file of that name into the project | O(1)
             junit = str(Path(tmp) / "junit.xml")  # O(1)
-            spec = run_tests.project_spec(root)  # O(m + f)
+            spec: dict[str, Any] = run_tests.project_spec(root)  # O(m + f)
             env = {k: v for k, v in project_env(root).items() if not k.startswith(run_tests.FLEET_PREFIX)}  # O(env)
             env.update({k: str(v).replace("{junit}", junit) for k, v in (spec.get("env") or {}).items()})  # O(env)
             env["SUPERLITE_REAL"] = "1"  # last: the seam swap is never turned off by config | O(1)
@@ -1993,7 +2001,7 @@ def resolve_seam(plan: Plan, seam: str) -> tuple[Task, Task]:  # O(E + m) total
     raise ToolError(f"no seam between {a} and {b} (no edge in %% taskgraph, no Consumes tag)")  # O(1)
 
 
-def append_log(path: Path, entry: dict) -> None:  # O(len(entry)) + file open total
+def append_log(path: Path, entry: dict[str, Any]) -> None:  # O(len(entry)) + file open total
     path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     with open(path, "a", encoding="utf-8") as fh:  # O(1)
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")  # O(1)
@@ -2276,9 +2284,9 @@ def close():
 '''  # O(1)
 
 
-def plan_entries(plan: Plan) -> list[dict]:  # O(E_p*m) total
+def plan_entries(plan: Plan) -> list[dict[str, Any]]:  # O(E_p*m) total
     """The plan's Probe entry lines as the adapter records them (`ENTRIES`); probe_run compares the two to spot a stale adapter."""
-    entries: list[dict] = []  # O(1)
+    entries: list[dict[str, Any]] = []  # O(1)
     for text in plan.probe_entries:  # O(E_p) iterations
         parsed = parse_probe_entry(text)  # O(1)
         if not parsed:  # O(1)
@@ -2286,7 +2294,7 @@ def plan_entries(plan: Plan) -> list[dict]:  # O(E_p*m) total
         first = parsed.get("call") or parsed.get("serve") or parsed.get("run", "")  # O(1)
         first = re.sub(r"^(?:\S*[/\\])?(python3?|py)\s+-m\s+", "", first.split("(")[0].strip())  # O(1)
         word = re.split(r"[/\\]", (first.split() or [""])[0])[-1].split(".")[0]  # O(1)
-        entry: dict = {"package": word or f"p{len(entries)}"}  # O(1)
+        entry: dict[str, Any] = {"package": word or f"p{len(entries)}"}  # O(1)
         if "call" in parsed:  # O(1)
             entry["call"] = parsed["call"]  # O(1)
         if "run" in parsed:  # O(1)
@@ -2360,10 +2368,10 @@ def on_disk(root: Path, file: str) -> bool:  # O(1) stat calls
     return (root / file).exists() or (root / "src" / file).exists()  # a directory counts as present | O(1)
 
 
-def split_gone(root: Path, entries: list[dict], changed: set[str] | None) -> tuple[list[dict], list[dict]]:  # O(K*F)
+def split_gone(root: Path, entries: list[dict[str, Any]], changed: set[str] | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:  # O(K*F)
     """(kept, gone): verified entries are always kept; an entry whose file is missing but is the one changed path ending in `/file` is rewritten to it."""
-    kept: list[dict] = []  # O(1)
-    gone: list[dict] = []  # O(1)
+    kept: list[dict[str, Any]] = []  # O(1)
+    gone: list[dict[str, Any]] = []  # O(1)
     for e in entries:  # O(K) iterations
         f = str(e["file"])  # O(1)
         if e.get("kind") == "verified" or on_disk(root, f) or f in (changed or ()):  # a file this run's diff deleted is still an open finding | O(1)
@@ -2389,7 +2397,7 @@ def ledger_rulings(path: Path) -> list[str]:  # O(file size) total
     return out  # O(L)
 
 
-def ruled(entry: dict, rulings: list[str]) -> bool:  # O(R*m) total
+def ruled(entry: dict[str, Any], rulings: list[str]) -> bool:  # O(R*m) total
     """A ledger ruling names the entry's `file:line` (no digit after the line) or, for a test failure, its `file::test`."""
     file, line = str(entry.get("file", "")), entry.get("line", 0)  # O(1)
     if file in ("", "-"):  # O(1)
@@ -2401,13 +2409,13 @@ def ruled(entry: dict, rulings: list[str]) -> bool:  # O(R*m) total
     return any(re.search(pt_, r) for r in rulings for pt_ in pats)  # O(R*m)
 
 
-def killed(summary: dict) -> bool:  # O(1)
+def killed(summary: dict[str, Any]) -> bool:  # O(1)
     """A run that was stopped or killed (its `error` says so): no result."""
     err = str(summary.get("error") or "")  # O(1)
     return bool(err) and ("stopped by" in err or "were killed" in err or "SIGTERM" in err)  # O(1)
 
 
-def norm_summary(d: dict, root: Path) -> dict:  # O(F*m) total
+def norm_summary(d: dict[str, Any], root: Path) -> dict[str, Any]:  # O(F*m) total
     """A copy of a test summary whose `files` keys and failure file parts went through norm_path."""
     out = dict(d)  # O(F)
     if isinstance(d.get("files"), dict):  # O(1)
@@ -2417,8 +2425,8 @@ def norm_summary(d: dict, root: Path) -> dict:  # O(F*m) total
     return out  # O(1)
 
 
-def read_incidents(path: Path, root: Path | None = None) -> list[dict]:  # O(file size) total, single pass
-    out: list[dict] = []  # O(m)
+def read_incidents(path: Path, root: Path | None = None) -> list[dict[str, Any]]:  # O(file size) total, single pass
+    out: list[dict[str, Any]] = []  # O(m)
     if path.is_file():  # O(m)
         for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():  # O(K) iterations
             ln = ln.strip()  # O(m)
@@ -2461,7 +2469,7 @@ def excerpt(root: Path, file: str, line: int, ctx: int = 12) -> str:  # O(B) per
 @dataclass  # O(1)
 class Item:  # O(1)
     section: str  # incidents | probes | uncovered | contract | claimed | O(1)
-    rank: tuple  # O(1)
+    rank: tuple[Any, ...]  # O(1)
     title: str  # O(1)
     body: str  # O(1)
     file: str = ""  # O(1)
@@ -2480,13 +2488,13 @@ def _checker(agents: list[str]) -> tuple[str, bool]:  # O(a log a) total
     return label + (f", +{len(names) - 3} more" if len(names) > 3 else ""), all(a in TOOL_AGENTS for a in names)  # O(a)
 
 
-def is_ruling(entry: dict) -> bool:  # O(1)
+def is_ruling(entry: dict[str, Any]) -> bool:  # O(1)
     """True for the record `sl incident resolve` writes: a resolved resolution whose context starts with it."""
     res = str(entry.get("resolution", "")).lower()  # O(1)
     return res in RESOLVED and str(entry.get("context", "")).lower().startswith(res + ": ")  # O(1)
 
 
-def superseded(entries: list[dict]) -> set[tuple[str, int]]:  # O(K) total
+def superseded(entries: list[dict[str, Any]]) -> set[tuple[str, int]]:  # O(K) total
     """Locations whose newest non-verified entry (the log is append-only) is resolved."""
     newest: dict[tuple[str, int], bool] = {}  # O(1)
     for e in entries:  # O(K) iterations
@@ -2524,9 +2532,9 @@ def _rel(file: str, root: Path | None) -> str:  # O(len(file))
     return f  # O(len(file))
 
 
-def claimed_fix_items(entries: list[dict], changed: set[str], root: Path | None = None) -> list[Item]:  # O(K) total
+def claimed_fix_items(entries: list[dict[str, Any]], changed: set[str], root: Path | None = None) -> list[Item]:  # O(K) total
     """Locations whose newest entry says fixed while the file shows no change since base."""
-    newest: dict[tuple[str, int], dict] = {}  # O(1)
+    newest: dict[tuple[str, int], dict[str, Any]] = {}  # O(1)
     for e in entries:  # O(K) iterations
         if e.get("kind") != "verified":  # O(1)
             newest[(_rel(e.get("file", ""), root), e.get("line", 0))] = e  # a later entry overwrites | O(1)
@@ -2546,9 +2554,9 @@ def claimed_fix_items(entries: list[dict], changed: set[str], root: Path | None 
     return items  # O(groups)
 
 
-def incident_items(entries: list[dict]) -> list[Item]:  # O(K) total
+def incident_items(entries: list[dict[str, Any]]) -> list[Item]:  # O(K) total
     done = superseded(entries)  # O(K)
-    groups: dict[tuple[str, int], list[dict]] = {}  # O(1)
+    groups: dict[tuple[str, int], list[dict[str, Any]]] = {}  # O(1)
     for e in entries:  # O(K) iterations
         if e.get("kind") != "verified":  # O(1)
             groups.setdefault((e["file"], e["line"]), []).append(e)  # O(1)
@@ -2557,7 +2565,7 @@ def incident_items(entries: list[dict]) -> list[Item]:  # O(K) total
         newest = es[-1]  # the newest entry, taken before the dedupe | O(1)
         if (file, line) in done and is_ruling(newest):  # an `incident resolve` record closes the location, also when repeated | O(1)
             continue  # O(1)
-        seen: set[tuple] = set()  # identical entries (same kind, context, resolution, agent) count once | O(1)
+        seen: set[tuple[Any, ...]] = set()  # identical entries (same kind, context, resolution, agent) count once | O(1)
         kept = []  # O(1)
         for e in es:  # O(entries)
             k = tuple(str(e.get(f, "")) for f in ("kind", "context", "resolution", "agent"))  # O(1)
@@ -2630,7 +2638,7 @@ def package_dir(root: Path, pkg: str) -> Path | None:  # O(1) stat calls total
     return None  # O(1)
 
 
-def uncovered_items(plan: Plan, root: Path, entries: list[dict]) -> list[Item]:  # O(pkgs*cats*(V + F_pkg*stat + B)) total (rglob + parse repeated per category)
+def uncovered_items(plan: Plan, root: Path, entries: list[dict[str, Any]]) -> list[Item]:  # O(pkgs*cats*(V + F_pkg*stat + B)) total (rglob + parse repeated per category)
     verified = [e for e in entries if e.get("kind") == "verified"]  # O(K)
     items: list[Item] = []  # O(1)
     for pkg, cats in focus_packages(plan):  # O(pkgs) iterations
@@ -2718,7 +2726,7 @@ def cross_package_calls(root: Path) -> list[str]:  # O(S*B) total, reads+parses 
     return [f"- {f}:{ln}  {a} -> {b}: {full}()" for f, ln, a, b, full in sorted(rows)]  # O(R log R) sort of rows
 
 
-def _state_sha(root: Path, pick) -> str | None:  # O(file size) total
+def _state_sha(root: Path, pick: Callable[[dict[str, Any]], object]) -> str | None:  # O(file size) total
     """`pick(checkpoints.json)` when it is a hex id (never an option or None), else None."""  # O(1)
     try:  # O(1)
         sha = pick(json.loads((root / autocommit.STATE).read_text(encoding="utf-8")))  # O(file size)
@@ -3125,7 +3133,7 @@ def source_excerpts(root: Path, base: str | None, files: list[str], per_file: in
     return render_excerpts(*got, per_file=per_file, budget=budget, floor=floor, hot=files)  # O(X)
 
 
-def load_summary(path: Path) -> dict | None:  # O(file size) total
+def load_summary(path: Path) -> dict[str, Any] | None:  # O(file size) total
     try:  # O(1)
         d = json.loads(path.read_text(encoding="utf-8"))  # O(file size)
     except (OSError, ValueError):  # O(1)
@@ -3133,15 +3141,15 @@ def load_summary(path: Path) -> dict | None:  # O(file size) total
     return d if isinstance(d, dict) else None  # O(1)
 
 
-def _failure_test(entry: dict) -> tuple[str, str]:  # O(m) total
+def _failure_test(entry: dict[str, Any]) -> tuple[str, str]:  # O(m) total
     """(file, test name) of a test-failure incident: the node id after `::` wins; else the first `test_x` outside any path."""
     ctx = str(entry.get("context", ""))  # O(m)
     m = re.search(r"\.py::(\w+(?:::\w+)*)", ctx)  # `tests/test_a.py::test_x failed`, `...::TestK::test_x` | O(m)
     name = m.group(1) if m else (re.search(r"\btest_\w+", re.sub(r"[\w./\\-]*\.py\b\S*", " ", ctx)) or [""])[0]  # a `test_` inside a file path is not a test name | O(m)
-    return str(entry.get("file", "")), name  # O(1)
+    return str(entry.get("file", "")), str(name)  # O(1)
 
 
-def stale_test_failure(entry: dict, summary: dict | None) -> bool:  # O(F) total
+def stale_test_failure(entry: dict[str, Any], summary: dict[str, Any] | None) -> bool:  # O(F) total
     """A test-failure incident is stale when the newest summary shows its file or test green."""
     if entry.get("kind") != "test-failure" or not summary:  # O(1)
         return False  # O(1)
@@ -3158,7 +3166,7 @@ def stale_test_failure(entry: dict, summary: dict | None) -> bool:  # O(F) total
     return not counts[1]  # O(1)
 
 
-def _pointer(summary: Path) -> dict | None:  # O(1) total
+def _pointer(summary: Path) -> dict[str, Any] | None:  # O(1) total
     d = load_summary(summary.with_name(summary.stem + ".latest"))  # O(1)
     return d if d and d.get("summary") else None  # O(1)
 
@@ -3207,7 +3215,7 @@ def base_skipped(summary_path: Path, base: str | None) -> set[str] | None:  # O(
     return {str(t) for t in d["skipped_tests"]}  # O(S)
 
 
-def run_summaries(path: Path) -> list[dict]:  # O(S log S + S*file size) total
+def run_summaries(path: Path) -> list[dict[str, Any]]:  # O(S log S + S*file size) total
     """Every readable test summary of the run, newest first: the one the packet reads, then `path` and `test-summary-*.json` by mtime."""
     first = newest_summary_path(path)  # O(1)
     rest = [path] + [p for p in path.parent.glob("test-summary-*.json") if p.name != BASE_SKIPS_FILE]  # the base-skips file is no run (#886) | O(S)
@@ -3218,7 +3226,7 @@ def run_summaries(path: Path) -> list[dict]:  # O(S log S + S*file size) total
         except OSError:  # O(1)
             return 0.0  # O(1)
     rest.sort(key=mtime, reverse=True)  # O(S log S)
-    out: list[dict] = []  # O(1)
+    out: list[dict[str, Any]] = []  # O(1)
     seen: set[Path] = set()  # O(1)
     for p in [first] + rest:  # O(S)
         if p in seen:  # O(1)
@@ -3230,7 +3238,7 @@ def run_summaries(path: Path) -> list[dict]:  # O(S log S + S*file size) total
     return out  # O(1)
 
 
-def _listed(entry: dict, summary: dict) -> bool:  # O(F*m) total
+def _listed(entry: dict[str, Any], summary: dict[str, Any]) -> bool:  # O(F*m) total
     """The summary lists this failure: a `file::test: message` line for the entry's test, under the entry's file or,
     for a run_tests entry, under any file key (runs may key a JUnit file differently). The 200-char cuts of
     make_entry (an ellipsis) and write_summary (a short line) still match."""
@@ -3249,31 +3257,31 @@ def _listed(entry: dict, summary: dict) -> bool:  # O(F*m) total
     return False  # O(1)
 
 
-def _full_ran(summary: dict) -> bool:  # O(F) total
+def _full_ran(summary: dict[str, Any]) -> bool:  # O(F) total
     """A full run that ran tests: a crash (an `error` key; older summaries: a bare error line without `::`) decides nothing."""
     fails = summary.get("failures") or []  # O(1)
-    return (summary.get("mode") == "full" and not summary.get("error") and isinstance(fails, list)  # O(1)
+    return bool((summary.get("mode") == "full" and not summary.get("error") and isinstance(fails, list)  # O(1)
             and not summary.get("recorded")  # a recorded run (run_tests --record) never closes incidents | O(1)
             and all("::" in str(f) for f in fails)  # O(F)
-            and any(isinstance(summary.get(k), int) and summary[k] > 0 for k in ("passed", "failed", "skipped")))  # O(1)
+            and any(isinstance(summary.get(k), int) and summary[k] > 0 for k in ("passed", "failed", "skipped"))))  # O(1)
 
 
-def _num(v) -> float | None:  # O(1) total
+def _num(v: object) -> float | None:  # O(1) total
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # O(1)
 
 
-def _started_before(summary: dict, entry: dict) -> bool:  # O(1) total
+def _started_before(summary: dict[str, Any], entry: dict[str, Any]) -> bool:  # O(1) total
     """The run started before the entry was logged, so it never ran the failing code; unknown times: False (#101)."""
     started, logged = _num(summary.get("started")), _num(entry.get("epoch"))  # O(1)
     return started is not None and logged is not None and started <= logged  # O(1)
 
 
-def _has_result(summary: dict) -> bool:  # O(1) total
+def _has_result(summary: dict[str, Any]) -> bool:  # O(1) total
     """A run that ran tests: no `error`, and passed + failed + skipped above zero."""
-    return not summary.get("error") and sum(v for k in ("passed", "failed", "skipped") if isinstance((v := summary.get(k)), int)) > 0  # O(1)
+    return bool(not summary.get("error") and sum(v for k in ("passed", "failed", "skipped") if isinstance((v := summary.get(k)), int)) > 0)  # O(1)
 
 
-def stale_in_run(entry: dict, summaries: list[dict]) -> bool:  # O(S*F) total
+def stale_in_run(entry: dict[str, Any], summaries: list[dict[str, Any]]) -> bool:  # O(S*F) total
     """The newest summary that covers the entry decides; none covers it: not stale. A summary covers an entry when
     it holds the entry's file or lists the failure; a full run also covers every `run_tests` failure, so a later
     full run closes each one it does not list, `-` entries from runners without JUnit included (#81). A run that
@@ -3286,7 +3294,7 @@ def stale_in_run(entry: dict, summaries: list[dict]) -> bool:  # O(S*F) total
             if not isinstance(s, dict) or _started_before(s, entry) or not _has_result(s) or s.get("recorded"):  # O(1)
                 continue  # O(1)
             if (task and s.get("task") == task) or (kind == "no-result" and s.get("mode") == "full"):  # the newest matching run decides | O(1)
-                return kind == "no-result" or (not s.get("failed") and not s.get("failures"))  # a `-` failure needs it green | O(1)
+                return bool(kind == "no-result" or (not s.get("failed") and not s.get("failures")))  # a `-` failure needs it green | O(1)
         if kind == "no-result":  # O(1)
             return False  # O(1)
     if kind != "test-failure":  # O(1)
@@ -3379,13 +3387,13 @@ def warning_rows(value: object) -> list[str]:  # O(w) total
     return warning_rows(text)  # O(w)
 
 
-def _summary_rows(d: dict, root: Path | None, changed: set[str] | None, base_skips: set[str] | None = None) -> tuple[list[str], int]:  # O(F*(B + d)) total
+def _summary_rows(d: dict[str, Any], root: Path | None, changed: set[str] | None, base_skips: set[str] | None = None) -> tuple[list[str], int]:  # O(F*(B + d)) total
     failed = d.get("failures") or d.get("failed_tests") or []  # O(1)
     skipped = d.get("skipped_tests") or []  # O(1)
     started = _num(d.get("started"))  # a summary without a start time is never outdated | O(1)
     stale: dict[str, str | None] = {}  # test file -> the file that changed after the run | O(1)
     old: list[tuple[str, str]] = []  # O(1)
-    cur: list = []  # O(1)
+    cur: list[Any] = []  # O(1)
     for t in failed:  # O(F) iterations
         tf = str(t).split("::", 1)[0] if "::" in str(t) else ""  # O(m)
         if root is not None and started is not None and tf:  # O(1)
@@ -3410,15 +3418,15 @@ def _summary_rows(d: dict, root: Path | None, changed: set[str] | None, base_ski
     return rows, nfail  # O(1)
 
 
-def _started(d: dict) -> float | None:  # O(1)
+def _started(d: dict[str, Any]) -> float | None:  # O(1)
     return _num(d.get("started"))  # O(1)
 
 
-def _run_key(r: dict) -> tuple:  # O(1)
+def _run_key(r: dict[str, Any]) -> tuple[Any, ...]:  # O(1)
     return (r.get("started"), r.get("mode"), r.get("passed"), r.get("failed"), r.get("skipped"), r.get("task"))  # O(1)
 
 
-def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S log S + S^2) total
+def full_and_newer(runs: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:  # O(S log S + S^2) total
     """The newest full run with a result (a recorded run is none, #593) and the distinct runs newer than it: timed ones started
     after it, newest first, then untimed ones (or any run when the full run is untimed) listed before it, in list order."""
     fulls = [r for r in runs if isinstance(r, dict) and r.get("mode") == "full" and not r.get("recorded") and _has_result(r)]  # O(S)
@@ -3427,8 +3435,8 @@ def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S l
     full = max(fulls, key=lambda r: s if (s := _started(r)) is not None else float("-inf"))  # first of equals | O(S)
     t0 = _started(full)  # O(1)
     pos = next(i for i, r in enumerate(runs) if r is full)  # O(S)
-    timed: list[dict] = []  # O(1)
-    untimed: list[dict] = []  # O(1)
+    timed: list[dict[str, Any]] = []  # O(1)
+    untimed: list[dict[str, Any]] = []  # O(1)
     for i, r in enumerate(runs):  # O(S) iterations
         if not isinstance(r, dict) or r is full:  # O(1)
             continue  # O(1)
@@ -3438,8 +3446,8 @@ def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S l
         elif i < pos and _run_key(r) != _run_key(full):  # O(1)
             (timed if _started(r) is not None else untimed).append(r)  # O(1)
     timed.sort(key=lambda r: -(_started(r) or 0.0))  # O(S log S)
-    newer: list[dict] = []  # O(1)
-    keys: set[tuple] = set()  # O(1)
+    newer: list[dict[str, Any]] = []  # O(1)
+    keys: set[tuple[Any, ...]] = set()  # O(1)
     for r in timed + untimed:  # O(S) iterations
         k = _run_key(r)  # O(1)
         if k not in keys:  # O(1)
@@ -3448,19 +3456,19 @@ def full_and_newer(runs: list[dict]) -> tuple[dict | None, list[dict]]:  # O(S l
     return full, newer  # O(1)
 
 
-def _run_label(r: dict) -> str:  # O(1)
+def _run_label(r: dict[str, Any]) -> str:  # O(1)
     if r.get("mode") == "recorded":  # O(1)
         return f"recorded {r.get('scope') or 'external'}"  # O(1)
     return f"recorded {r.get('mode')}" if r.get("recorded") else str(r.get("mode"))  # O(1)
 
 
-def _run_counts(r: dict) -> str:  # O(1)
+def _run_counts(r: dict[str, Any]) -> str:  # O(1)
     err = f"; error: {clip_text(str(r['error']), 120)}" if r.get("error") else ""  # O(1)
     return f"{r.get('passed', 0)} passed, {r.get('failed', 0)} failed, {r.get('skipped', 0)} skipped{err}"  # O(1)
 
 
 def read_test_summary(path: Path, root: Path | None = None, changed: set[str] | None = None,  # O(file size + F*(B + d)) total
-                      runs: list[dict] | None = None, ledger: Path | None = None, base_skips: set[str] | None = None) -> tuple[str, int]:  # O(1)
+                      runs: list[dict[str, Any]] | None = None, ledger: Path | None = None, base_skips: set[str] | None = None) -> tuple[str, int]:  # O(1)
     full, newer = full_and_newer(runs or [])  # the full run is the result, whatever ran later (#593) | O(S log S)
     if full is None and not path.is_file():  # O(1)
         return "- no test summary recorded (`run_tests.py --full` runs alongside this review)", 0  # O(1)
@@ -3490,7 +3498,7 @@ def read_test_summary(path: Path, root: Path | None = None, changed: set[str] | 
     return "\n".join(rows), nfail  # O(1)
 
 
-def _newer_and_after(full: dict, newer: list[dict], ledger: Path | None) -> list[str]:  # O(S + C) total
+def _newer_and_after(full: dict[str, Any], newer: list[dict[str, Any]], ledger: Path | None) -> list[str]:  # O(S + C) total
     rows: list[str] = []  # O(1)
     if len(newer) == 1:  # O(1)
         rows.append(f"- newer {_run_label(newer[0])} run (not the full run's result): {_run_counts(newer[0])}")  # O(1)
@@ -3506,16 +3514,16 @@ def _newer_and_after(full: dict, newer: list[dict], ledger: Path | None) -> list
     return rows  # O(1)
 
 
-def _full_run_text(full: dict, newer: list[dict], root: Path | None, changed: set[str] | None, ledger: Path | None,  # O(F*(B + d))
+def _full_run_text(full: dict[str, Any], newer: list[dict[str, Any]], root: Path | None, changed: set[str] | None, ledger: Path | None,  # O(F*(B + d))
                    base_skips: set[str] | None = None) -> tuple[str, int]:  # O(1)
     rows, nfail = _summary_rows(norm_summary(full, root) if root is not None else full, root, changed, base_skips)  # O(F*(B + d))
     rows += _newer_and_after(full, newer, ledger)  # O(S + C)
     return "\n".join(rows), nfail  # O(1)
 
 
-def outdated_incidents(root: Path, entries: list[dict], changed: set[str] | None) -> list[tuple[dict, str]]:  # O(K*(B + F*d)) total
+def outdated_incidents(root: Path, entries: list[dict[str, Any]], changed: set[str] | None) -> list[tuple[dict[str, Any], str]]:  # O(K*(B + F*d)) total
     """run_tests test-failure incidents whose test inputs changed after they were logged; agent-logged ones never."""
-    out: list[tuple[dict, str]] = []  # O(1)
+    out: list[tuple[dict[str, Any], str]] = []  # O(1)
     for e in entries:  # O(K) iterations
         epoch = e.get("epoch")  # O(1)
         if e.get("kind") != "test-failure" or e.get("agent") != "run_tests" or _num(epoch) is None or e.get("file") in ("", "-"):  # O(1)
@@ -3587,6 +3595,7 @@ def spec_section(plan: Plan, spec: Path, limit: int = SPEC_CHARS) -> tuple[str, 
         total = len(idx)  # O(1)
         keep = total  # O(1)
         size = len(text)  # O(1)
+        marker = ""  # O(1) | set in the loop before any use
         while keep >= 0:  # drop rulings from the last one back until text and marker fit | O(R) iterations
             if keep == total:  # O(1)
                 keep -= 1  # O(1)
@@ -3810,7 +3819,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     if skips_at_base is None and "- SKIPPED: " in tests_text:  # O(len)
         print(f"note: skipped tests not compared with the base; run {Path(__file__).resolve().parent / 'sl'} run_tests --base-skips, then rebuild the packet")  # O(1)
     shown_old = tests_text.count("\n- OUTDATED: ") + tests_text.startswith("- OUTDATED: ")  # O(len)
-    seen_loc: set[tuple] = set()  # O(1)
+    seen_loc: set[tuple[Any, ...]] = set()  # O(1)
     for e, why in gone:  # O(K) iterations
         loc = (e.get("file"), e.get("line"))  # O(1)
         if loc in seen_loc or shown_old >= OUTDATED_LINES:  # O(1)

@@ -124,10 +124,10 @@ def test_version_with_suffix_or_control_chars():
 def test_signatures_match_plan_produces():
     import inspect
     want = {
-        "merged_refs": "(lines: list[str], jira: bool) -> dict",
-        "split_shipped": "(trusted: list[dict], batches: list[dict], merged: dict, pin: list) -> tuple[list[dict], list[dict], list[str]]",
+        "merged_refs": "(lines: list[str], jira: bool) -> dict[Any, str]",
+        "split_shipped": "(trusted: list[dict[str, Any]], batches: list[dict[str, Any]], merged: dict[Any, str], pin: list[Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]",
         "named_files": "(body: str, tracked: list[str]) -> list[str]",
-        "blocked_lines": "(prop: dict, pin: list, version: str | None) -> list[str]",
+        "blocked_lines": "(prop: dict[str, Any], pin: list[Any], version: str | None) -> list[str]",
     }
     for name, sig in want.items():
         assert str(inspect.signature(getattr(bi, name))).replace("'", "") == sig, name

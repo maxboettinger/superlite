@@ -227,7 +227,7 @@ def test_review_keeps_the_unverified_findings(repo, tmp_path, faked):
 
 
 def test_grade_pooled_annotated_list_of_dict():
-    assert live.grade.__annotations__["pooled"] in (list[dict], "list[dict]")
+    assert live.grade.__annotations__["pooled"] in (list[dict], "list[dict]", "list[dict[str, Any]]")
 
 
 def test_review_makes_paths_relative_to_the_clone_before_fingerprinting(repo, tmp_path, faked):

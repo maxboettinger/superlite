@@ -24,6 +24,7 @@ Deterministic: the same files give the same text. Stdlib only.
 # Complexity notation:
 #   R = lines in the progress ledger, I = lines in the incident log, C = commits and G = rulings found,
 #   w = width of one line, F = failures listed in the newest test summary
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 from datetime import datetime, timedelta  # O(1)
@@ -34,6 +35,11 @@ import sys  # O(1)
 import time  # O(1)
 from collections import Counter  # O(1)
 from pathlib import Path  # O(1)
+from types import ModuleType  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence  # O(1)
 
 DEFAULT_LEDGER = ".superlite/progress.md"  # O(1)
 DEFAULT_LOG = ".superlite/incidents.jsonl"  # O(1)
@@ -50,8 +56,8 @@ TESTS = re.compile(r"^\s*[-*+]?\s*tests\s+(\w+)\s+passed=(\d+)\s+failed=(\d+)"  
 SCOPE = re.compile(r"^\[scope\]\s*(.*)$", re.I | re.S)  # O(1)
 
 
-def scope_rulings(rulings):  # O(G*w) the texts of the rulings tagged `[scope]`; an empty text is not one
-    out = []  # O(1)
+def scope_rulings(rulings: Iterable[str]) -> list[str]:  # O(G*w) the texts of the rulings tagged `[scope]`; an empty text is not one
+    out: list[str] = []  # O(1)
     for r in rulings:  # O(G)
         m = SCOPE.match(r.strip())  # O(w)
         if m and m.group(1).strip():  # O(1)
@@ -59,7 +65,7 @@ def scope_rulings(rulings):  # O(G*w) the texts of the rulings tagged `[scope]`;
     return out  # O(1)
 
 
-def read_ledger(path):  # O(R*w)
+def read_ledger(path: str | Path) -> tuple[list[str], list[tuple[str | Any, ...]], tuple[str | Any, ...] | None]:  # O(R*w)
     p = Path(path)  # O(1)
     if not p.exists():  # O(1) stat
         return [], [], None  # O(1)
@@ -79,7 +85,7 @@ def read_ledger(path):  # O(R*w)
     return rulings, commits, tests  # O(1)
 
 
-def test_result(ledger):  # O(R*w) (result, newer run, count of runs after the result); (None, None, 0) when no tests line
+def test_result(ledger: str | Path) -> tuple[dict[str, Any] | None, dict[str, Any] | None, int]:  # O(R*w) (result, newer run, count of runs after the result); (None, None, 0) when no tests line
     p = Path(ledger)  # O(1)
     try:  # O(1)
         text = p.read_text(encoding="utf-8", errors="replace")  # O(ledger bytes)
@@ -98,17 +104,19 @@ def test_result(ledger):  # O(R*w) (result, newer run, count of runs after the r
     return runs[i], (after[-1] if after else None), len(after)  # O(1)
 
 
-def commits_after_full(ledger):  # O(R*w) task ids committed after the last full (non-recorded) tests line, first-seen order; [] when none
+def commits_after_full(ledger: str | Path) -> list[str]:  # O(R*w) task ids committed after the last full (non-recorded) tests line, first-seen order; [] when none
     try:  # O(1)
         text = Path(ledger).read_text(encoding="utf-8", errors="replace")  # O(ledger bytes)
     except OSError:  # O(1)
         return []  # O(1)
-    out, seen_full = [], False  # O(1)
+    out: list[str] = []  # O(1)
+    seen_full = False  # O(1)
     for line in text.replace("\r\n", "\n").split("\n"):  # O(R)
         m = TESTS.match(line)  # O(w) regex
         if m:  # O(1)
             if m.group(1) == "full" and not m.group(6):  # O(1)
-                out, seen_full = [], True  # O(1)
+                out = []  # O(1)
+                seen_full = True  # O(1)
             continue  # O(1)
         m = COMMIT.match(line)  # O(w) regex
         if m and seen_full and m.group(1) not in out:  # O(C)
@@ -116,7 +124,7 @@ def commits_after_full(ledger):  # O(R*w) task ids committed after the last full
     return out  # O(1)
 
 
-def _pt_review():  # O(1) after the first import; None when pt_review cannot be imported
+def _pt_review() -> ModuleType | None:  # O(1) after the first import; None when pt_review cannot be imported
     """pt_review (it pulls in plan_tools and more), or None: the closing summary must not die over its filter."""
     here = str(Path(__file__).resolve().parent)  # O(1)
     if here not in sys.path:  # O(path entries)
@@ -128,29 +136,30 @@ def _pt_review():  # O(1) after the first import; None when pt_review cannot be 
     return pt_review  # O(1)
 
 
-def load_test_summary(sl_dir):  # O(file) the newest test summary, as the review packet reads it; None when absent or unreadable
+def load_test_summary(sl_dir: str | Path) -> dict[str, Any] | None:  # O(file) the newest test summary, as the review packet reads it; None when absent or unreadable
     pt = _pt_review()  # O(1)
     if pt is None:  # O(1)
         return None  # O(1)
     return pt.load_summary(pt.newest_summary_path(Path(sl_dir) / "test-summary.json"))  # O(file)
 
 
-def load_run_summaries(sl_dir):  # O(S*file) every test summary of the run, newest first; [] when none
+def load_run_summaries(sl_dir: str | Path) -> list[dict[str, Any]]:  # O(S*file) every test summary of the run, newest first; [] when none
     pt = _pt_review()  # O(1)
     if pt is None:  # O(1)
         return []  # O(1)
     return pt.run_summaries(Path(sl_dir) / "test-summary.json")  # O(S*file)
 
 
-def _stale(pt, entry, summary):  # O(S*F) summary: one summary dict, or a newest-first list of them
+def _stale(pt: ModuleType, entry: dict[str, Any], summary: dict[str, Any] | list[dict[str, Any]] | None) -> bool:  # O(S*F) summary: one summary dict, or a newest-first list of them
     try:  # O(1)
         runs = summary if isinstance(summary, list) else [summary]  # O(1)
-        return pt.stale_in_run(entry, [r for r in runs if r])  # O(S*F)
+        stale: bool = pt.stale_in_run(entry, [r for r in runs if r])  # O(S*F)
+        return stale  # O(1)
     except (TypeError, ValueError, AttributeError):  # a structurally malformed summary keeps the incident open | O(1)
         return False  # O(1)
 
 
-def _logged_open(path):  # O(I*w) the plain filter, used when pt_review cannot be imported
+def _logged_open(path: str | Path) -> list[dict[str, Any]]:  # O(I*w) the plain filter, used when pt_review cannot be imported
     p = Path(path)  # O(1)
     out = []  # O(1)
     if not p.exists():  # O(1) stat
@@ -166,7 +175,7 @@ def _logged_open(path):  # O(I*w) the plain filter, used when pt_review cannot b
     return out  # O(1)
 
 
-def _git_top(path):  # O(1) + spawn; the git toplevel of the log's folder, None outside git or on any error
+def _git_top(path: Path) -> Path | None:  # O(1) + spawn; the git toplevel of the log's folder, None outside git or on any error
     try:  # O(1)
         import worktree  # O(1)
         rc, top, _ = worktree.git(path.resolve().parent, "rev-parse", "--show-toplevel")  # O(1) + spawn
@@ -175,7 +184,7 @@ def _git_top(path):  # O(1) + spawn; the git toplevel of the log's folder, None 
         return None  # O(1)
 
 
-def _drop_gone_and_ruled(pt, path, entries, top, ledger=None):  # O(I*R*m + I) outside git (top None) the gone-file filter is skipped
+def _drop_gone_and_ruled(pt: ModuleType, path: Path, entries: list[dict[str, Any]], top: Path | None, ledger: str | Path | None = None) -> list[dict[str, Any]]:  # O(I*R*m + I) outside git (top None) the gone-file filter is skipped
     try:  # O(1)
         if top is not None:  # O(1)
             entries = pt.split_gone(top, entries, None)[0]  # O(I)
@@ -185,7 +194,7 @@ def _drop_gone_and_ruled(pt, path, entries, top, ledger=None):  # O(I*R*m + I) o
         return entries  # O(1)
 
 
-def open_incidents(path, summary=None, ledger=None):  # O(I*w + I*F)
+def open_incidents(path: str | Path, summary: dict[str, Any] | list[dict[str, Any]] | None = None, ledger: str | Path | None = None) -> list[dict[str, Any]]:  # O(I*w + I*F)
     """Open incidents as the review packet counts them: a location whose newest entry is resolved is not open,
     and (with a test summary) neither is a test-failure the newest run shows green."""
     pt = _pt_review()  # O(1)
@@ -201,7 +210,7 @@ def open_incidents(path, summary=None, ledger=None):  # O(I*w + I*F)
             and (e["file"], e["line"]) not in gone]  # O(1)
 
 
-def ranked_incidents(incidents):  # O(I) hashing + O(G log G) sort
+def ranked_incidents(incidents: Iterable[dict[str, Any]]) -> list[tuple[tuple[Any, ...], int]]:  # O(I) hashing + O(G log G) sort
     """Distinct (file, line, kind, context) groups with their counts, most frequent first, ties in log order."""
     counts = {}  # group -> count, insertion order is log order | O(1)
     for e in incidents:  # O(I) iterations
@@ -210,7 +219,7 @@ def ranked_incidents(incidents):  # O(I) hashing + O(G log G) sort
     return sorted(counts.items(), key=lambda kv: -kv[1])  # O(G log G); stable sort keeps log order on ties
 
 
-def group_incidents(incidents, limit=15):  # O(I + G log G + limit*w)
+def group_incidents(incidents: Iterable[dict[str, Any]], limit: int = 15) -> list[str]:  # O(I + G log G + limit*w)
     """Summary lines for the open incidents: identical ones collapse to `Nx`, at most `limit` lines then a more line."""
     ranked = ranked_incidents(incidents)  # O(I + G log G)
     lines = []  # O(1)
@@ -226,7 +235,7 @@ STOP_KINDS = ("rule-block", "rule-rewrite", "guard-error", "no-result")  # incid
 UNRESOLVED = ("", "none", "open", "unresolved")  # as commit_task reads a block's state | O(1)
 
 
-def _error_target(file, line, context):  # O(w) a commit_task block's target: file[:line] plus the error, cut at 150 chars
+def _error_target(file: str, line: str | int | None, context: object) -> str:  # O(w) a commit_task block's target: file[:line] plus the error, cut at 150 chars
     reason = re.sub(r"^[A-Z]{1,3}\d+[A-Za-z]?:\s*", "", " ".join(str(context or "").split()))  # drop the task prefix | O(w)
     reason = reason.removesuffix("; nothing committed").strip()  # O(w)
     if reason.startswith("change outside Owns") or "blocked by commit_task" in reason:  # a scope block names no error | O(1)
@@ -239,14 +248,14 @@ def _error_target(file, line, context):  # O(w) a commit_task block's target: fi
     return f"{head} {reason[:150]}" if reason else head  # O(1)
 
 
-def read_stops(path, commands=False):  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]]:  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
     """Superlite-side stops from the incident log: the kinds in STOP_KINDS, and an open `exception` of commit_task (a
     commit scope block or a refused commit). `tool` is the entry's `tool` (the hook or command that stopped), else its
     `agent`; hook entries carry no file, so `target` is the entry's `target`, else its file.
     A rule-block row's `rule` and `cwd` follow the target as ` (rule R, cwd C)`, ` (rule R)` or ` (cwd C)` (#233).
     With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398)."""
     p = Path(path)  # O(1)
-    out = []  # O(1)
+    out: list[tuple[str, ...]] = []  # O(1)
     if not p.is_file():  # O(1)
         return out  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(I) iterations
@@ -271,12 +280,12 @@ def read_stops(path, commands=False):  # O(I*w) the stops of a run: (kind, tool,
         extra = [f"{k} {' '.join(str(e[k]).split())}" for k in ("rule", "cwd") if e.get(k)]  # O(w)
         if extra:  # O(1)
             target += " (" + ", ".join(extra) + ")"  # O(w)
-        row = (kind, str(e.get("tool") or e.get("agent") or "unknown"), target)  # O(1)
+        row: tuple[str, ...] = (kind, str(e.get("tool") or e.get("agent") or "unknown"), target)  # O(1)
         out.append(row + (" ".join(str(e.get("command") or "").split()),) if commands else row)  # O(w)
     return out  # O(1)
 
 
-def stops_line(stops):  # O(I + G log G) None when the run had no stops
+def stops_line(stops: Iterable[Sequence[str]]) -> str | None:  # O(I + G log G) None when the run had no stops
     """`superlite stops this run: 2 rule-block (block-coordinator-edits), 1 no-result (run_tests)`: most frequent first."""
     counts = {}  # (kind, tool) -> count, insertion order is log order | O(1)
     for kind, tool, *_ in stops:  # O(I) iterations
@@ -287,7 +296,7 @@ def stops_line(stops):  # O(I + G log G) None when the run had no stops
     return "superlite stops this run: " + ", ".join(f"{n} {kind} ({tool})" for (kind, tool), n in ranked)  # O(G)
 
 
-def log_auto(stops, run=""):  # O(I*w) one `feedback.add_auto` per stop; the number written; never raises
+def log_auto(stops: Iterable[Sequence[str]], run: str = "") -> int:  # O(I*w) one `feedback.add_auto` per stop; the number written; never raises
     """Each stop becomes one `auto` feedback entry (tool, kind as the reason, target); triage groups the repeats.
     The target already carries a rule-block's ` (rule R, cwd C)` suffix from `read_stops` (#233)."""
     try:  # feedback is optional here: finish must not die over it | O(1)
@@ -306,6 +315,7 @@ def log_auto(stops, run=""):  # O(I*w) one `feedback.add_auto` per stop; the num
     seen = {}  # stops of this call per key | O(1)
     written = 0  # O(1)
     for s in stops:  # O(I) iterations
+        k = ""  # stays empty for a stop that fails before its key is built | O(1)
         try:  # O(1)
             kind, tool, target = s[:3]  # O(1)
             cmd = s[3] if len(s) > 3 else ""  # O(1)
@@ -319,7 +329,8 @@ def log_auto(stops, run=""):  # O(I*w) one `feedback.add_auto` per stop; the num
             else:  # not written: a later finish tries again | O(1)
                 seen[k] -= 1  # O(1)
         except Exception:  # noqa: BLE001 | O(1)
-            seen[k] = seen.get(k, 1) - 1  # O(1)
+            if k:  # only a counted stop gives its count back | O(1)
+                seen[k] -= 1  # O(1)
     if marker:  # O(1)
         try:  # O(1)
             marker.write_text(json.dumps({k: max(n, int(have.get(k, 0))) for k, n in seen.items()}), encoding="utf-8")  # O(k)
@@ -328,11 +339,11 @@ def log_auto(stops, run=""):  # O(I*w) one `feedback.add_auto` per stop; the num
     return written  # O(1)
 
 
-def _clock(t):  # O(1) HH:MM:SS
+def _clock(t: datetime) -> str:  # O(1) HH:MM:SS
     return t.strftime("%H:%M:%S")  # O(1)
 
 
-def _dispatched(path):  # O(D*w) task -> time of its first prime dispatch in dispatch-log.jsonl; bad lines are skipped, {} when no file
+def _dispatched(path: str | Path) -> dict[str, datetime]:  # O(D*w) task -> time of its first prime dispatch in dispatch-log.jsonl; bad lines are skipped, {} when no file
     out = {}  # O(1)
     try:  # O(1)
         lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()  # O(size)
@@ -350,7 +361,7 @@ def _dispatched(path):  # O(D*w) task -> time of its first prime dispatch in dis
     return out  # O(D)
 
 
-def unblocked_report(ledger, lint_log, dispatch_log=None):  # O(R*w + L*n + D*w)
+def unblocked_report(ledger: str | Path, lint_log: str | Path, dispatch_log: str | Path | None = None) -> str:  # O(R*w + L*n + D*w)
     """One line: were all stable tasks dispatched before the next patch, with the lint and ledger times behind a NO."""
     lp = Path(lint_log)  # O(1)
     if not lp.exists():  # O(1)
@@ -416,7 +427,7 @@ def unblocked_report(ledger, lint_log, dispatch_log=None):  # O(R*w + L*n + D*w)
     return f"unblocked: yes - every stable task was dispatched before the next patch; {worst}"  # O(1)
 
 
-def _default_ref(g, top):  # O(1) + spawns: the default branch ref a run branched from, None when none exists
+def _default_ref(g: Callable[..., tuple[int, str, str]], top: str | Path) -> str | None:  # O(1) + spawns: the default branch ref a run branched from, None when none exists
     rc, out, _ = g(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")  # O(1) + spawn
     names = ([out] if not rc and out else []) + ["origin/main", "main", "master"]  # O(1)
     for n in names:  # O(1) iterations
@@ -425,7 +436,7 @@ def _default_ref(g, top):  # O(1) + spawns: the default branch ref a run branche
     return None  # O(1)
 
 
-def inline_commits(sd):  # O(C) + git spawns
+def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None:  # O(C) + git spawns
     """-> (base, [(sha, subject), ...]) the branch commits since the run's base, oldest first (an inline run has no commit lines, #668);
     base = checkpoints.json `base`, else the merge-base of HEAD with the default branch. None when there is no base, no commit or any error."""
     try:  # O(1)
@@ -455,7 +466,7 @@ def inline_commits(sd):  # O(C) + git spawns
         return None  # O(1)
 
 
-def spec_rulings(sd):  # O(spec bytes) the `Ruling:` lines of <run folder>/spec.md, in order; [] when none or unreadable
+def spec_rulings(sd: str | Path) -> list[str]:  # O(spec bytes) the `Ruling:` lines of <run folder>/spec.md, in order; [] when none or unreadable
     try:  # O(1)
         text = (Path(sd) / "spec.md").read_text(encoding="utf-8", errors="replace")  # O(size)
     except OSError:  # O(1)
@@ -463,14 +474,15 @@ def spec_rulings(sd):  # O(spec bytes) the `Ruling:` lines of <run folder>/spec.
     return [m.group(1) for m in (RULING.match(ln) for ln in text.replace("\r\n", "\n").split("\n")) if m]  # O(lines)
 
 
-def plan_rulings(plan):  # O(plan bytes) the `Ruling:` lines of the plan outside fenced code blocks, in order; [] when none or unreadable
+def plan_rulings(plan: str | Path | None) -> list[str]:  # O(plan bytes) the `Ruling:` lines of the plan outside fenced code blocks, in order; [] when none or unreadable
     if not plan:  # O(1)
         return []  # O(1)
     try:  # O(1)
         text = Path(plan).read_text(encoding="utf-8", errors="replace")  # O(size)
     except OSError:  # O(1)
         return []  # O(1)
-    out, fence = [], None  # O(1)
+    out: list[str] = []  # O(1)
+    fence = None  # O(1)
     for ln in text.replace("\r\n", "\n").split("\n"):  # O(lines)
         mark = ln.lstrip()[:3]  # O(1)
         if mark in ("```", "~~~"):  # O(1)
@@ -485,7 +497,7 @@ def plan_rulings(plan):  # O(plan bytes) the `Ruling:` lines of the plan outside
 OK_CONCLUSIONS = ("success", "skipped", "neutral")  # O(1)
 
 
-def ci_full_run(top, sha):  # O(runs) + spawn (timeout 15 s)
+def ci_full_run(top: str | Path, sha: str) -> dict[str, Any] | None:  # O(runs) + spawn (timeout 15 s)
     """-> {"name", "id", "url", "more"} when `gh run list --commit SHA` shows every run completed with success, skipped or neutral
     and one success; None on any error, timeout or other result. Never raises."""
     try:  # O(1)
@@ -507,7 +519,7 @@ def ci_full_run(top, sha):  # O(runs) + spawn (timeout 15 s)
         return None  # O(1)
 
 
-def ci_line(sd):  # O(runs) + git spawns; the `tests (full, CI)` line when HEAD is clean, pushed and its CI runs are green, else None
+def ci_line(sd: str | Path) -> str | None:  # O(runs) + git spawns; the `tests (full, CI)` line when HEAD is clean, pushed and its CI runs are green, else None
     try:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import worktree  # O(1)
@@ -533,7 +545,7 @@ def ci_line(sd):  # O(runs) + git spawns; the `tests (full, CI)` line when HEAD 
         return None  # O(1)
 
 
-def history_section(plan, sl_dir):  # O(M + B + n*(n + e))
+def history_section(plan: str | None, sl_dir: str | Path) -> str:  # O(M + B + n*(n + e))
     """Append the run's rows to history (global and project), refresh stats, and report predicted against actual."""
     sl = Path(sl_dir)  # O(1)
     if plan == "":  # a run without a plan document (#668) | O(1)
@@ -555,7 +567,7 @@ def history_section(plan, sl_dir):  # O(M + B + n*(n + e))
     return chr(10).join(out)  # O(n)
 
 
-def checkpoint_note(ledger):  # O(files) + git spawns; [] unless this run took hidden checkpoints
+def checkpoint_note(ledger: str | Path) -> list[str]:  # O(files) + git spawns; [] unless this run took hidden checkpoints
     """Lines saying nothing was committed and how to commit, when state is in checkpoint mode."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import autocommit  # O(1)
@@ -583,18 +595,19 @@ def checkpoint_note(ledger):  # O(files) + git spawns; [] unless this run took h
             "to discard the checkpoints: `sl autocommit clean`"]
 
 
-def _ended(d):  # O(1) a summary's end time (started + seconds); None when it has none
+def _ended(d: Mapping[str, Any]) -> float | None:  # O(1) a summary's end time (started + seconds); None when it has none
     st, sec = d.get("started"), d.get("seconds")  # O(1)
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in (st, sec)):  # O(1)
         return None  # O(1)
+    assert isinstance(st, (int, float)) and isinstance(sec, (int, float))  # checked above | O(1)
     return st + sec  # O(1)
 
 
-def _fail_ids(d):  # O(F)
+def _fail_ids(d: Mapping[str, Any]) -> set[str]:  # O(F)
     return {str(x).split(": ", 1)[0] for x in d.get("failures") or []}  # O(F)
 
 
-def packet_lines(sl_dir):  # O(S*F + F log F)
+def packet_lines(sl_dir: str | Path) -> list[str]:  # O(S*F + F log F)
     """Say so when the review packet predates a full run that changed the test results (#416); [] otherwise."""
     try:  # O(1)
         mtime = (Path(sl_dir) / "review-packet.md").stat().st_mtime  # O(1)
@@ -621,7 +634,7 @@ def packet_lines(sl_dir):  # O(S*F + F log F)
         return []  # O(1)
 
 
-def review_lines(sl_dir):  # see review_gap.gap
+def review_lines(sl_dir: str | Path) -> list[str]:  # see review_gap.gap
     """The commits made after the last final review (#1384); [] without any."""
     here = str(Path(__file__).resolve().parent)  # O(1)
     if here not in sys.path:  # O(path entries)
@@ -631,7 +644,7 @@ def review_lines(sl_dir):  # see review_gap.gap
     return [text] if text else []  # O(1)
 
 
-def bulk_close_line(incidents):  # O(I)
+def bulk_close_line(incidents: Iterable[dict[str, Any]]) -> str | None:  # O(I)
     """The `sl incident resolve --kind K` offer with the open kinds and agents, one per (file, line); None for none."""
     last = {(e["file"], e["line"]): e for e in incidents}  # O(I)
     if not last:  # O(1)
@@ -645,13 +658,13 @@ def bulk_close_line(incidents):  # O(I)
             f"({'; '.join(parts)})")
 
 
-def _git_files(top, *args):  # O(files) + spawn: NUL-separated names of a git command, [] on failure
+def _git_files(top: str | Path, *args: str) -> list[str]:  # O(files) + spawn: NUL-separated names of a git command, [] on failure
     import worktree  # O(1)
     rc, out, _ = worktree.git(top, *args)  # O(files) + spawn
     return [f for f in out.split("\0") if f] if not rc else []  # O(files)
 
 
-def moved_lines(sd, plan=None):  # O(files) + git spawns
+def moved_lines(sd: str | Path, plan: str | None = None) -> list[str]:  # O(files) + git spawns
     """-> WARNING lines for the default branch moving in files the run owns (local ref, then origin/<name>); [] on any failure."""
     try:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -692,7 +705,7 @@ def moved_lines(sd, plan=None):  # O(files) + git spawns
         return []  # O(1)
 
 
-def corrections_line(ledger, plan=None):  # O(file) + spawn; size of the project's corrections file and the capture reminder
+def corrections_line(ledger: str | Path, plan: str | Path | None = None) -> str:  # O(file) + spawn; size of the project's corrections file and the capture reminder
     try:  # fail open | O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import corrections  # O(1)
@@ -712,14 +725,14 @@ def corrections_line(ledger, plan=None):  # O(file) + spawn; size of the project
         return "corrections: unreadable"  # O(1)
 
 
-def _run_plan(run_sd):  # O(1) the plan file of the run folder as a string, "" when none
+def _run_plan(run_sd: Path) -> str:  # O(1) the plan file of the run folder as a string, "" when none
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import orchestrator  # O(1)
     found = orchestrator.plan_file(run_sd)  # O(1)
     return str(found) if found else ""  # O(1)
 
 
-def archive_files(root, plan_path, kept):  # O(F) kept plus the plan and its build report, each when in the checkout outside .superlite/
+def archive_files(root: Path, plan_path: str | Path, kept: Iterable[str]) -> list[str]:  # O(F) kept plus the plan and its build report, each when in the checkout outside .superlite/
     plan = Path(plan_path).resolve()  # O(d)
     beside = (plan, plan.with_name(plan.stem + ".build-report.md"), plan.with_name(plan.stem + ".build-report.json"))  # O(1)
     extra = [p.relative_to(root).as_posix() for p in beside  # O(1) iterations
@@ -753,7 +766,7 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
     return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
 
 
-def stamp_line(root, sha, state="committed"):  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
+def stamp_line(root: Path, sha: str, state: str = "committed") -> str:  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
     try:  # a read error means no gates | O(1)
         import testcmd  # O(1)
         kv = testcmd.read_maxapp(root)  # O(file)
@@ -773,7 +786,7 @@ def stamp_line(root, sha, state="committed"):  # O(file) the one `stamp:` line o
     return f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
 
 
-def dirty_line(root, files):  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails
+def dirty_line(root: Path, files: Collection[str]) -> str | None:  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails
     try:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import worktree  # O(1)
@@ -824,7 +837,7 @@ def archive_subject(plan: str, root: Path, stem: str) -> str:  # O(file) convent
     return f"Archive run {stem}: plan, build report and ledger"  # O(1)
 
 
-def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes*F) + spawns; commits the archives and says what is left to do
+def archive_lines(root: Path, plan_path: str, kept: Iterable[str], checkpoints: bool, trailers: Iterable[str] = ()) -> list[str]:  # O(changes*F) + spawns; commits the archives and says what is left to do
     files = archive_files(root, plan_path, kept)  # O(F)
     listed = f"archived: {', '.join(files)}"  # O(F)
     if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
@@ -832,6 +845,7 @@ def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes
                 stamp_line(root, "", "checkpoints")]  # O(file)
     subject = archive_subject(plan_path, root, Path(plan_path).stem)  # O(file)
     state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
+    out: list[str | None]  # O(1)
     if state == "committed":  # O(1)
         out = [f"{listed} (committed {detail[:10]}: they outlive the worktree)", stamp_line(root, detail)]  # O(file)
     elif state == "unchanged":  # O(1)
@@ -842,7 +856,7 @@ def archive_lines(root, plan_path, kept, checkpoints, trailers=()):  # O(changes
     return [ln for ln in out if ln]  # O(1)
 
 
-def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, archive=False, trailers=()):  # O(R*w + I*w + C + G)
+def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = None, plan: str | None = None, sl_dir: str | Path | None = None, end_plan: str | None = None, archive: bool = False, trailers: Iterable[str] = ()) -> str:  # O(R*w + I*w + C + G)
     if lint_log is None:  # the state folder's lint log (#1131) | O(d)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import state  # O(1)
@@ -944,7 +958,9 @@ def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, a
     out += group_incidents(incidents)  # O(I + G log G)
     if incidents:  # the close form for one an obsolete or fixed one (#116) | O(1)
         out.append("- close one: sl incident resolve --file F --line N --ruling \"TEXT\" (file and line as listed)")  # O(1)
-        out.append(bulk_close_line(incidents))  # O(I)
+        bulk = bulk_close_line(incidents)  # O(I)
+        assert bulk is not None  # None only without incidents | O(1)
+        out.append(bulk)  # O(1)
     try:  # warn only (#493) | O(files) + spawns
         out += moved_lines(Path(ledger).resolve().parent, plan or None)  # O(files) + spawns
     except Exception:  # O(1)
@@ -962,7 +978,7 @@ def summary(ledger, log, lint_log=None, plan=None, sl_dir=None, end_plan=None, a
     return "\n".join(out) + "\n"  # O(R + C + G + I) join
 
 
-def drop_trees(sd):  # best effort: drop the run's idle test trees and orphaned DerivedData, one stderr line (#614) | O(T + folders)
+def drop_trees(sd: str | Path) -> None:  # best effort: drop the run's idle test trees and orphaned DerivedData, one stderr line (#614) | O(T + folders)
     try:  # O(1)
         if Path(sd).name != ".superlite":  # O(1)
             return  # O(1)
@@ -975,7 +991,7 @@ def drop_trees(sd):  # best effort: drop the run's idle test trees and orphaned 
         pass  # O(1)
 
 
-def open_render_edits(sd):  # O(a) the root-relative files of `.superlite/render-edits.json` still applied (#547); [] when none or unreadable
+def open_render_edits(sd: str | Path) -> list[str]:  # O(a) the root-relative files of `.superlite/render-edits.json` still applied (#547); [] when none or unreadable
     try:  # O(1)
         files = json.loads((Path(sd) / "render-edits.json").read_text(encoding="utf-8")).get("files")  # O(file)
     except (OSError, ValueError, AttributeError):  # O(1)
@@ -983,7 +999,7 @@ def open_render_edits(sd):  # O(a) the root-relative files of `.superlite/render
     return sorted(files) if isinstance(files, dict) else []  # O(a log a)
 
 
-def main(argv=None):  # O(R*w + I*w)
+def main(argv: Sequence[str] | None = None) -> int:  # O(R*w + I*w)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import state  # O(1)

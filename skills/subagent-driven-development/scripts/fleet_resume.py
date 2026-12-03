@@ -12,9 +12,12 @@ touch nothing; a relaunch that fails prints `BLOCKED: ...`, exit 3, and leaves t
 
 # Complexity notation:
 # w = workers in the fleet, m = metrics lines, len = text length
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_io  # noqa: E402 | O(1)
@@ -24,21 +27,21 @@ import state  # noqa: E402 | O(1)
 CMD = "sl fleet resume"  # the spelling every hint prints | O(1)
 
 
-def _refuse(msg):  # O(1)
+def _refuse(msg: str) -> int:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     return 2  # O(1)
 
 
-def _blocked(msg):  # O(1)
+def _blocked(msg: str) -> int:  # O(1)
     print(f"BLOCKED: {msg}")  # O(1)
     return 3  # O(1)
 
 
-def _msg(e):  # O(1)
+def _msg(e: BaseException) -> object:  # O(1)
     return getattr(e, "message", "") or getattr(e, "code", "") or str(e)  # O(1)
 
 
-def resume(sd, wid, text):  # 0 resumed, 2 refused (nothing touched), 3 blocked (record stays stopped) | O(w + m) plus herdr calls
+def resume(sd: str | Path, wid: str, text: str) -> int:  # 0 resumed, 2 refused (nothing touched), 3 blocked (record stays stopped) | O(w + m) plus herdr calls
     import accounts  # noqa: E402 | O(1) lazy
     import fleet  # noqa: E402 | O(1) lazy
     import fleet_restore  # noqa: E402 | O(1) lazy
@@ -95,7 +98,7 @@ def resume(sd, wid, text):  # 0 resumed, 2 refused (nothing touched), 3 blocked 
     return 0  # O(1)
 
 
-def main(argv=None):  # O(w + m) plus herdr calls
+def main(argv: Sequence[str] | None = None) -> int:  # O(w + m) plus herdr calls
     p = argparse.ArgumentParser(prog="sl fleet resume")  # O(1)
     p.add_argument("wid")  # O(1)
     p.add_argument("--text", default="")  # O(1)

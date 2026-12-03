@@ -13,6 +13,7 @@ Headings and fields inside fenced code blocks are ignored by the plan parser.
 # R = ready tasks (<= n), cap = max parallel tasks, c = committed/running ids passed in
 # f = Owns paths per task, P = paths after brace expansion, len = length of the string at hand
 # "process spawn" = fork/exec of sl/bash; dominates wall time over the O(...) CPU term
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -20,7 +21,11 @@ import re  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from types import ModuleType  # O(1)
+from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Collection, Container, Iterable, Mapping, Sequence  # O(1)
 
 SCRIPTS = Path(__file__).resolve().parent  # O(1)
 DEFAULT_PLAN = ".superlite/plan.md"  # O(1)
@@ -30,18 +35,18 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")  # O(1)
 _TASK_HEADING = re.compile(r"^###\s+([A-Z]{1,3}\d+[A-Za-z]?)\b(.*)$")  # O(1)
 
 
-def default_plan():  # the running run's plan file, else <state folder>/plan.md (#1131) | O(d)
+def default_plan() -> str:  # the running run's plan file, else <state folder>/plan.md (#1131) | O(d)
     st = sibling("state")  # O(1)
     found = sibling("plan_tools").run_plan(st.resolve(strict=False))  # O(d)
     return str(found) if found else str(st.default_dir() / "plan.md")  # O(d)
 
 
-def die(msg, code=2):  # O(len msg)
+def die(msg: object, code: int = 2) -> NoReturn:  # O(len msg)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     sys.exit(code)  # O(1)
 
 
-def sl_command(tool, *args):  # O(args)
+def sl_command(tool: str, *args: object) -> list[str]:  # O(args)
     """Command line that runs another superlite tool through the `sl` launcher (D18).
 
     SUPERLITE_SL replaces the launcher (tests); SUPERLITE_BASH picks the bash."""
@@ -50,29 +55,29 @@ def sl_command(tool, *args):  # O(args)
             *map(str, args)]  # O(args)
 
 
-def run_tool(tool, *args):  # O(output) + process spawn
+def run_tool(tool: str, *args: object) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}  # cp1252 pipes on Windows | O(env)
     return subprocess.run(sl_command(tool, *args), capture_output=True, text=True,  # O(output) + process spawn
                           encoding="utf-8", errors="replace", env=env)  # O(1)
 
 
-def in_process():  # O(1)
+def in_process() -> bool:  # O(1)
     """Sibling tools run inside this process (no spawn) unless SUPERLITE_SL swaps the
     launcher, which tests use to put fakes in their place."""
     return not os.environ.get("SUPERLITE_SL")  # O(1)
 
 
-def sibling(name):  # O(1) after the first import
+def sibling(name: str) -> ModuleType:  # O(1) after the first import
     """Import a sibling tool module (plan_tools, incident) from this directory."""
     if str(SCRIPTS) not in sys.path:  # O(len sys.path)
         sys.path.insert(0, str(SCRIPTS))  # O(len sys.path)
     return __import__(name)  # O(1) cached after first import
 
 
-_GRAPHS = {}  # resolved plan path -> {"graph", "seams"}; one parse per process | O(1)
+_GRAPHS: dict[str, dict[str, Any]] = {}  # resolved plan path -> {"graph", "seams"}; one parse per process | O(1)
 
 
-def taskgraph_full(plan):  # O(L + n + e) once per plan per process; O(1) after
+def taskgraph_full(plan: str | Path) -> dict[str, Any]:  # O(L + n + e) once per plan per process; O(1) after
     """{"graph": task -> dependencies, "seams": ["Ta↔Tb", ...]} for the plan.
 
     In process: plan_tools.parse_taskgraph, parsed once and memoized. With SUPERLITE_SL:
@@ -104,12 +109,12 @@ def taskgraph_full(plan):  # O(L + n + e) once per plan per process; O(1) after
     return data  # O(1)
 
 
-def taskgraph(plan):  # O(n + e) (memoized parse, see taskgraph_full)
+def taskgraph(plan: str | Path) -> dict[str, list[str]]:  # O(n + e) (memoized parse, see taskgraph_full)
     """Task -> dependencies."""
     return {k: list(v) for k, v in taskgraph_full(plan)["graph"].items()}  # O(n + e)
 
 
-def add_incidents(log, items):  # O(total context) + one append; or one spawn per item with SUPERLITE_SL
+def add_incidents(log: str | Path, items: Sequence[tuple[Any, ...]]) -> None:  # O(total context) + one append; or one spawn per item with SUPERLITE_SL
     """Log incidents; items are (file, line, context, kind, agent, resolution). In process
     they go through incident.append in one locked write; failures only warn."""
     if not items:  # O(1)
@@ -139,19 +144,19 @@ def add_incidents(log, items):  # O(total context) + one append; or one spawn pe
                   file=sys.stderr)  # O(1)
 
 
-def add_incident(log, file, line, context, kind, agent, resolution=None):  # O(context) + one append
+def add_incident(log: str | Path, file: str | Path, line: int | str, context: str, kind: str, agent: str, resolution: str | None = None) -> None:  # O(context) + one append
     """Log one incident; failures only warn."""
     add_incidents(log, [(file, line, context, kind, agent, resolution)])  # O(context)
 
 
-def read_text(path):  # O(L)
+def read_text(path: str | Path) -> str:  # O(L)
     p = Path(path)  # O(1)
     if not p.exists():  # O(1)
         die(f"file not found: {path}")  # O(1)
     return p.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")  # O(L)
 
 
-def parse_plan(plan):  # O(L)
+def parse_plan(plan: str | Path) -> dict[str, dict[str, Any]]:  # O(L)
     """{task id: info}, in plan order.
 
     info: title, est_time (min), est_context (k tokens), owns (list), repo, body.
@@ -202,7 +207,7 @@ def parse_plan(plan):  # O(L)
     return out  # O(1)
 
 
-def _num(pattern, head, body):  # O(len text)
+def _num(pattern: str, head: str, body: str) -> float | None:  # O(len text)
     for text in (head, body):  # O(1) iterations (2 texts)
         m = re.search(pattern, text, re.I)  # O(len text)
         if m:  # O(1)
@@ -210,17 +215,20 @@ def _num(pattern, head, body):  # O(len text)
     return None  # O(1)
 
 
-def _field(body, name):  # O(len body)
+def _field(body: str, name: str) -> str:  # O(len body)
     lines = body.split("\n")  # O(len body)
     fenced, _ = sibling("plan_tools").scan_fences(lines)  # O(len body)
     plain = "\n".join(ln for ln, f in zip(lines, fenced) if not f)  # O(len body)
     m = re.search(rf"^\*\*{name}:\*\*[ \t]*(.*)$", plain, re.M)  # O(len body)
-    return m.group(1) if m else ""  # O(1)
+    value: str = m.group(1) if m else ""  # O(1)
+    return value  # O(1)
 
 
-def split_top(text, sep=","):  # O(len text)
+def split_top(text: str, sep: str = ",") -> list[str]:  # O(len text)
     """Split on `sep` outside braces, parentheses and backtick spans."""
-    parts, depth, tick, cur = [], 0, False, []  # O(1)
+    parts: list[str] = []  # O(1)
+    cur: list[str] = []  # O(1)
+    depth, tick = 0, False  # O(1)
     for ch in text:  # O(len text) iterations
         if ch == "`":  # O(1)
             tick = not tick  # O(1)
@@ -237,7 +245,7 @@ def split_top(text, sep=","):  # O(len text)
     return parts  # O(1)
 
 
-def brace_expand(s):  # O(P * len), P = number of expansions
+def brace_expand(s: str) -> list[str]:  # O(P * len), P = number of expansions
     m = re.search(r"\{([^{}]*)\}", s)  # O(len)
     if not m:  # O(1)
         return [s]  # O(1)
@@ -247,7 +255,7 @@ def brace_expand(s):  # O(P * len), P = number of expansions
     return out  # O(1)
 
 
-def parse_owns(text):  # O(len + P * len)
+def parse_owns(text: str) -> list[str]:  # O(len + P * len)
     """Owned paths from an `**Owns:**` line. A trailing `/` means a directory."""
     text = re.sub(r"\([^()]*\)", "", text)  # parenthetical notes and children | O(len)
     paths = []  # O(1)
@@ -262,7 +270,7 @@ def parse_owns(text):  # O(len + P * len)
     return paths  # O(1)
 
 
-def _glob_rx(g):  # O(len)
+def _glob_rx(g: str) -> str:  # O(len)
     out, i = "", 0  # O(1)
     while i < len(g):  # O(len)
         if g.startswith("**/", i):  # O(1)
@@ -274,7 +282,7 @@ def _glob_rx(g):  # O(len)
     return out  # O(1)
 
 
-def owns_match(path, owns):  # O(f * len)
+def owns_match(path: str, owns: Iterable[str]) -> bool:  # O(f * len)
     path = path.replace("\\", "/")  # O(1)
     for o in owns:  # O(f) iterations
         if "*" in o:  # glob (Wave 0 owns): `**/` also matches the root | O(len)
@@ -288,7 +296,7 @@ def owns_match(path, owns):  # O(f * len)
     return False  # O(1)
 
 
-def wave0_waiting(sl_dir, committed=None):  # O(ledger + brief + c) | stub owners held until T0 commits
+def wave0_waiting(sl_dir: str | Path, committed: Iterable[str] | None = None) -> set[str]:  # O(ledger + brief + c) | stub owners held until T0 commits
     """Task ids in briefs/wave0.json `wait` while its `id` (default T0) has no commit line, no skip ruling
     and is not in `committed` (the caller's own committed list)."""
     sl_dir = Path(sl_dir)  # O(1)
@@ -317,7 +325,7 @@ _TASK_ID = re.compile(r"[A-Z]{1,3}\d+[A-Za-z]?")  # O(1)
 _DEPENDS = re.compile(r"^depends on unstable\s+((?:[A-Z]{1,3}\d+[A-Za-z]?)(?:\s*,\s*[A-Z]{1,3}\d+[A-Za-z]?)*)$")  # only an id list follows; any other text keeps the entry held | O(1)
 
 
-def _stable_data(plan):  # O(S) read | (stable.json dir, parsed dict) or None when absent or unreadable
+def _stable_data(plan: str | Path) -> tuple[Path, dict[str, Any]] | None:  # O(S) read | (stable.json dir, parsed dict) or None when absent or unreadable
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import state  # O(1)
     f = state.plan_dir(plan) / "stable.json"  # where lint --stable wrote it | O(d)
@@ -330,9 +338,9 @@ def _stable_data(plan):  # O(S) read | (stable.json dir, parsed dict) or None wh
     return (f.parent, data) if isinstance(data, dict) else None  # O(1)
 
 
-def lapsed_fix(fix, committed):  # O(F * reasons + c) | fix ids whose only reasons are `depends on unstable X` with every X committed
+def lapsed_fix(fix: object, committed: Iterable[str] | None) -> set[str]:  # O(F * reasons + c) | fix ids whose only reasons are `depends on unstable X` with every X committed
     done = set(committed or ())  # O(c)
-    out = set()  # O(1)
+    out: set[str] = set()  # O(1)
     for e in fix if isinstance(fix, list) else ():  # O(F)
         if not isinstance(e, dict) or not isinstance(e.get("task"), str):  # O(1)
             continue  # O(1)
@@ -352,7 +360,7 @@ def lapsed_fix(fix, committed):  # O(F * reasons + c) | fix ids whose only reaso
     return out  # O(F)
 
 
-def stable_filter(plan, committed=None):  # O(S + c) read, or None when the plan has no stable.json
+def stable_filter(plan: str | Path, committed: Iterable[str] | None = None) -> set[str] | None:  # O(S + c) read, or None when the plan has no stable.json
     """Stable task ids from .superlite/stable.json for this plan plus `fix` tasks that lapsed (only reason:
     `depends on unstable X`, every X committed), or None if the file is absent or unreadable (then every
     non-draft task is offered, as before)."""
@@ -361,12 +369,13 @@ def stable_filter(plan, committed=None):  # O(S + c) read, or None when the plan
         return None  # O(1)
     sl_dir, data = got  # O(1)
     try:  # O(1)
-        return (set(data.get("stable") or []) | lapsed_fix(data.get("fix"), committed)) - wave0_waiting(sl_dir, committed)  # O(S + c)
+        stable: set[str] = set(data.get("stable") or [])  # O(S)
+        return (stable | lapsed_fix(data.get("fix"), committed)) - wave0_waiting(sl_dir, committed)  # O(S + c)
     except TypeError:  # O(1)
         return None  # O(1)
 
 
-def stable_blocked(plan, graph, committed, running, status=None, held=None):  # O(n + e + S) | {task id: reason} stable.json still holds back
+def stable_blocked(plan: str | Path, graph: Mapping[str, list[str]], committed: Iterable[str] | None, running: Iterable[str] | None, status: Mapping[str, str] | None = None, held: Container[str] | None = None) -> dict[str, str]:  # O(n + e + S) | {task id: reason} stable.json still holds back
     """Graph-ready tasks that stable_filter leaves out (and wave0 does not hold), with the reason."""
     got = _stable_data(plan)  # O(S)
     if got is None:  # O(1)
@@ -378,7 +387,8 @@ def stable_blocked(plan, graph, committed, running, status=None, held=None):  # 
         return {}  # O(1)
     waiting = wave0_waiting(sl_dir, done)  # O(ledger)
     reasons = {}  # O(1)
-    for e in data.get("fix") if isinstance(data.get("fix"), list) else ():  # O(F)
+    fix = data.get("fix")  # O(1)
+    for e in fix if isinstance(fix, list) else ():  # O(F)
         if isinstance(e, dict) and isinstance(e.get("task"), str) and isinstance(e.get("reasons"), list):  # O(1)
             reasons[e["task"]] = " ".join("; ".join(str(r) for r in e["reasons"]).split())  # O(len)
     blocked = draft_blocked(graph, status)  # O(n + e)
@@ -395,13 +405,13 @@ _HOLD = re.compile(r"^\s*[-*+]?\s*Hold\s+([A-Z]{1,3}\d+[A-Za-z]?)\b\s*:\s*(.*?)\
 _RELEASE = re.compile(r"^\s*[-*+]?\s*Release\s+([A-Z]{1,3}\d+[A-Za-z]?)(?![A-Za-z0-9])")  # O(1)
 
 
-def held_tasks(ledger):  # O(ledger)
+def held_tasks(ledger: str | Path) -> dict[str, str]:  # O(ledger)
     """{task id: reason} for tasks the ledger holds (`- Hold T5: why`) and has not released (`- Release T5`)."""
     try:  # O(1)
         lines = Path(ledger).read_text(encoding="utf-8", errors="replace").splitlines()  # O(ledger)
     except OSError:  # O(1)
         return {}  # O(1)
-    held = {}  # O(1)
+    held: dict[str, str] = {}  # O(1)
     for ln in lines:  # O(ledger lines) iterations
         m = _HOLD.match(ln)  # O(len line)
         if m:  # O(1)
@@ -413,29 +423,29 @@ def held_tasks(ledger):  # O(ledger)
     return held  # O(1)
 
 
-def csv(value):  # O(len)
+def csv(value: str | None) -> list[str]:  # O(len)
     return [x.strip() for x in (value or "").split(",") if x.strip()]  # O(len)
 
 
-def task_ids(value):  # O(len) | ids split on commas and whitespace, no empties or repeats, in order
+def task_ids(value: str | None) -> list[str]:  # O(len) | ids split on commas and whitespace, no empties or repeats, in order
     return list(dict.fromkeys((value or "").replace(",", " ").split()))  # O(len)
 
 
-def unknown_ids(ids, graph):  # O(ids)
+def unknown_ids(ids: Iterable[str], graph: Container[str]) -> list[str]:  # O(ids)
     return [i for i in ids if i not in graph and i != "T0"]  # O(ids)
 
 
-def warn_unknown(flag, ids, graph):  # O(ids)
+def warn_unknown(flag: str, ids: Iterable[str], graph: Container[str]) -> None:  # O(ids)
     for i in unknown_ids(ids, graph):  # O(ids)
         print(f"warning: --{flag}: {i} is not a task of the plan", file=sys.stderr)  # O(1)
 
 
-def print_unstable(blocked):  # O(blocked)
+def print_unstable(blocked: Mapping[str, str]) -> None:  # O(blocked)
     for t, why in blocked.items():  # O(blocked)
         print(f"unstable={t} {why}; rerun sl plan_tools lint --stable", file=sys.stderr)  # O(1)
 
 
-def draft_blocked(graph, status):  # O(n + e)
+def draft_blocked(graph: Mapping[str, list[str]], status: Mapping[str, str] | None) -> set[str]:  # O(n + e)
     """Draft tasks plus every task that depends on one, directly or transitively."""
     blocked = {t for t in graph if (status or {}).get(t) == "draft"}  # O(n)
     changed = True  # O(1)
@@ -448,7 +458,7 @@ def draft_blocked(graph, status):  # O(n + e)
     return blocked  # O(1)
 
 
-def ready_tasks(graph, times, committed, running, cap, status=None, stable=None, held=None):  # O(n*(n + e) + R log R) worst case (draft closure); O(n + e + R log R) without drafts
+def ready_tasks(graph: Mapping[str, list[str]], times: Mapping[str, float], committed: Iterable[str], running: Collection[str], cap: int, status: Mapping[str, str] | None = None, stable: Container[str] | None = None, held: Container[str] | None = None) -> list[str]:  # O(n*(n + e) + R log R) worst case (draft closure); O(n + e + R log R) without drafts
     free = cap - len(running)  # O(1)
     if free <= 0:  # O(1)
         return []  # O(1)
@@ -463,7 +473,7 @@ def ready_tasks(graph, times, committed, running, cap, status=None, stable=None,
     return ready[:free]  # O(cap)
 
 
-def main(argv=None):  # O(L + n + e + R log R) + process spawn
+def main(argv: Sequence[str] | None = None) -> int:  # O(L + n + e + R log R) + process spawn
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     ap.add_argument("--plan")  # O(1)
     ap.add_argument("--committed", default="")  # O(1)

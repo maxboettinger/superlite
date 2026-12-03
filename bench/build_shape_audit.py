@@ -28,6 +28,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from plan_tools import Plan, Task
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -43,10 +47,10 @@ TAG = re.compile(r"\(\s*(T\d+(?:\s*,\s*T\d+)*)\s*\)\s*$")
 # ---- plan graph ----------------------------------------------------------------------------------
 def name_key(item: str) -> str | None:
     m = re.match(r"\s*([\w.]+)", item)
-    return m.group(1).split(".")[-1] if m else None
+    return str(m.group(1)).split(".")[-1] if m else None
 
 
-def consumed_from(plan, graph: dict, producer: str, consumer: str) -> list[str]:
+def consumed_from(plan: Plan, graph: dict[str, list[str]], producer: str, consumer: str) -> list[str]:
     """Consumer's Consumes items attributed to the producer (tagged, or untagged with a matching Produces name)."""
     pkeys = {name_key(i) for i in plan.by_id[producer].produces}
     items = []
@@ -60,15 +64,15 @@ def consumed_from(plan, graph: dict, producer: str, consumer: str) -> list[str]:
     return items
 
 
-def sequential_rulings(plan) -> list[str]:
+def sequential_rulings(plan: Plan) -> list[str]:
     return [ln.strip() for ln in plan.text.splitlines() if SEQ.match(ln)] if hasattr(plan, "text") else []
 
 
-def packages(task) -> set[str]:
+def packages(task: Task) -> set[str]:
     return {m.group(1).lower() for p in task.owns for m in [re.match(r"(?:src/)?([\w-]+)/", p.replace("\\", "/"))] if m}
 
 
-def ruled(plan, rulings: list[str], producer: str, consumer: str) -> bool:
+def ruled(plan: Plan, rulings: list[str], producer: str, consumer: str) -> bool:
     """An edge is held by a `Ruling: sequential` line that names both task ids, or a package both tasks own files in."""
     shared = packages(plan.by_id[producer]) & packages(plan.by_id[consumer])
     for ln in rulings:
@@ -78,7 +82,7 @@ def ruled(plan, rulings: list[str], producer: str, consumer: str) -> bool:
     return False
 
 
-def classify_edges(plan, graph: dict) -> list[dict]:
+def classify_edges(plan: Plan, graph: dict[str, list[str]]) -> list[dict[str, Any]]:
     rulings = sequential_rulings(plan)
     out = []
     for consumer, deps in graph.items():
@@ -94,10 +98,10 @@ def classify_edges(plan, graph: dict) -> list[dict]:
     return out
 
 
-def longest_path(graph: dict, w: dict) -> tuple[float, list[str]]:
+def longest_path(graph: dict[str, list[str]], w: dict[str, float]) -> tuple[float, list[str]]:
     best: dict[str, tuple[float, list[str]]] = {}
 
-    def go(t):
+    def go(t: str) -> tuple[float, list[str]]:
         if t not in best:
             pre = max((go(d) for d in graph.get(t, []) if d in w), key=lambda x: x[0], default=(0.0, []))
             best[t] = (pre[0] + w.get(t, 0.0), pre[1] + [t])
@@ -105,7 +109,7 @@ def longest_path(graph: dict, w: dict) -> tuple[float, list[str]]:
     return max((go(t) for t in graph if t in w), key=lambda x: x[0], default=(0.0, []))
 
 
-def pruned_text(plan_path: Path, graph: dict, drop: set[tuple[str, str]]) -> str:
+def pruned_text(plan_path: Path, graph: dict[str, list[str]], drop: set[tuple[str, str]]) -> str:
     """The plan with the dropped (producer, consumer) edges removed from the `%% taskgraph` block."""
     lines = Path(plan_path).read_text(encoding="utf-8-sig").splitlines()
     i = next(k for k, ln in enumerate(lines) if re.match(r"^\s*%%\s*taskgraph\b", ln))
@@ -116,7 +120,7 @@ def pruned_text(plan_path: Path, graph: dict, drop: set[tuple[str, str]]) -> str
     return "\n".join(lines[:i + 1] + block + lines[j:]) + "\n"
 
 
-def schedule(text: str) -> dict:
+def schedule(text: str) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / "plan.md"
         p.write_text(text, encoding="utf-8")
@@ -124,7 +128,7 @@ def schedule(text: str) -> dict:
     return json.loads(r.stdout)
 
 
-def plan_report(plan_path: Path) -> dict | None:
+def plan_report(plan_path: Path) -> dict[str, Any] | None:
     plan = pt.Plan(Path(plan_path).read_text(encoding="utf-8-sig"), Path(plan_path))
     try:
         graph = pt.parse_taskgraph(plan)
@@ -159,7 +163,7 @@ def plan_report(plan_path: Path) -> dict | None:
 
 
 # ---- real runs -----------------------------------------------------------------------------------
-def replay(graph: dict, w: dict, cap: int, lag: float, order: list[str]) -> float:
+def replay(graph: dict[str, list[str]], w: dict[str, float], cap: int, lag: float, order: list[str]) -> float:
     """Span of a list-scheduling replay: tasks start when their dependencies are done (plus the coordinator's measured
     dispatch lag) and an agent is free; `cap` agents; node weight = the task's measured active seconds."""
     done: dict[str, float] = {}
@@ -176,7 +180,7 @@ def replay(graph: dict, w: dict, cap: int, lag: float, order: list[str]) -> floa
     return max(done.values(), default=0.0)
 
 
-def run_actuals(name: str, rep: dict) -> dict | None:
+def run_actuals(name: str, rep: dict[str, Any]) -> dict[str, Any] | None:
     """Measured wait and a validated replay. Node weights are ACTIVE seconds (build assignments plus rework), not
     start-to-done spans, which include idle time between resumed assignments. Only edges the run honoured (consumer
     started after its producer was done) are used: the plan file can differ from what was executed."""
@@ -227,7 +231,7 @@ def run_actuals(name: str, rep: dict) -> dict | None:
     }
 
 
-def rulings(name: str) -> dict | None:
+def rulings(name: str) -> dict[str, Any] | None:
     """`Ruling: sequential` lines in the first plan draft versus added after it, from Write/Edit calls in the transcript."""
     log = harness.RESULTS / f"{name}.jsonl"
     if not log.is_file():
@@ -272,7 +276,7 @@ def final_plan(run_dir: Path) -> Path | None:
     return (withg or [None])[-1]
 
 
-def audit(run_dirs: list[Path]) -> list[dict]:
+def audit(run_dirs: list[Path]) -> list[dict[str, Any]]:
     out = []
     for d in run_dirs:
         pp = final_plan(d)
@@ -285,7 +289,7 @@ def audit(run_dirs: list[Path]) -> list[dict]:
     return out
 
 
-def md(rows: list[dict]) -> str:
+def md(rows: list[dict[str, Any]]) -> str:
     L = ["# Build-shape audit (generated by bench/build_shape_audit.py)", "",
          "Heuristic and assumptions are in the script header. Predicted minutes come from `sl plan_tools schedule` on copies of each plan; "
          "'actual' numbers come from the run's transcript and per-task records. Savings are upper bounds with the error range stated beside them.", "",

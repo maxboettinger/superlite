@@ -27,13 +27,19 @@ listed in. Stdlib only.
 #   B = bytes of plan + spec read, L = lines in the spec, H = headings in the spec, w = width of one line,
 #   n = length of the text being processed, S = sections requested (--sections), K = sections chosen,
 #   out = bytes of the prime written
+from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import hashlib  # O(1)
 import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
-from typing import NoReturn  # O(1)
+from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Iterable, Sequence  # O(1)
+
+    from plan_tools import Plan  # O(1)
 
 DEFAULT_OUT = ".superlite/prime.md"  # O(1)
 MINI_OUT = ".superlite/prime-haiku.md"  # O(1)
@@ -112,40 +118,42 @@ Rules:
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")  # O(1)
 
 
-def die(msg, code=2) -> NoReturn:  # O(1)
+def die(msg: object, code: int = 2) -> NoReturn:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     sys.exit(code)  # O(1)
 
 
-def normalize(text):  # O(n)
+def normalize(text: str) -> str:  # O(n)
     text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")  # O(n)
     return "\n".join(ln.rstrip(" \t") for ln in text.split("\n")).strip("\n")  # O(n)
 
 
-def read(path):  # O(bytes read)
+def read(path: str | Path) -> str:  # O(bytes read)
     p = Path(path)  # O(1)
     if not p.is_file():  # O(1) stat
         die(f"file not found: {path}")  # O(1)
     return normalize(p.read_text(encoding="utf-8"))  # O(bytes read)
 
 
-def _heading_key(text):  # O(w)
+def _heading_key(text: str) -> str | None:  # O(w)
     """Leading section number of a heading (`5.`, `4.1`, `§10`), else None."""  # O(1)
     m = re.match(r"^(?:§\s*)?(\d+(?:\.\d+)*)(?=[.\s:)]|$)", text)  # O(w)
-    return m.group(1) if m else None  # O(1)
+    key: str | None = m.group(1) if m else None  # O(1)
+    return key  # O(1)
 
 
-def split_sections(spec):  # O(L + H^2): the inner scan is quadratic for nested headings
+def split_sections(spec: str) -> tuple[list[str], list[tuple[int, str, int, int]]]:  # O(L + H^2): the inner scan is quadratic for nested headings
     """[(level, heading text, start, end)] over lines; end is exclusive."""  # O(1)
     lines = spec.split("\n")  # O(B)
-    heads, fence = [], False  # O(1)
+    heads: list[tuple[int, str, int]] = []  # O(1)
+    fence = False  # O(1)
     for i, ln in enumerate(lines):  # O(L) iterations
         if ln.lstrip().startswith(("```", "~~~")):  # O(w)
             fence = not fence  # O(1)
         m = None if fence else _HEADING.match(ln)  # O(w)
         if m:  # O(1)
             heads.append((len(m.group(1)), m.group(2), i))  # O(1)
-    out = []  # O(1)
+    out: list[tuple[int, str, int, int]] = []  # O(1)
     for n, (lvl, text, start) in enumerate(heads):  # O(H) iterations
         end = len(lines)  # O(1)
         for lvl2, _, s2 in heads[n + 1:]:  # O(H) iterations worst case (scan to next same-or-higher heading)
@@ -156,7 +164,7 @@ def split_sections(spec):  # O(L + H^2): the inner scan is quadratic for nested 
     return lines, out  # O(1)
 
 
-def top_sections(secs):  # O(H)
+def top_sections(secs: Sequence[tuple[int, str, int, int]]) -> list[int]:  # O(H)
     """Indexes of the top section level, below a lone title heading: the sections a number counts when none is numbered."""
     levels = sorted({lvl for lvl, _, _, _ in secs})  # O(H)
     if not levels:  # O(1)
@@ -167,7 +175,7 @@ def top_sections(secs):  # O(H)
     return [i for i, (lvl, _, _, _) in enumerate(secs) if lvl == top]  # O(H)
 
 
-def select_sections(spec, wanted):  # O(L + H^2 + S*H*w + K^2 + out)
+def select_sections(spec: str, wanted: Iterable[str]) -> list[str]:  # O(L + H^2 + S*H*w + K^2 + out)
     lines, secs = split_sections(spec)  # O(L + H^2)
     chosen = {}  # O(1)
     numbered = any(_heading_key(text) for _, text, _, _ in secs)  # O(H*w)
@@ -205,11 +213,11 @@ LAUNCH_HEAD = ("## Running the app\n\nHow a worker reaches the app's states, per
                "never launch the app on a platform marked no.")
 
 
-def _flat(s):  # O(n)
+def _flat(s: str) -> str:  # O(n)
     return " ".join(s.split())  # O(n)
 
 
-def launch_section(root):  # O(file + p*n)
+def launch_section(root: str | Path) -> str:  # O(file + p*n)
     """`## Running the app` from the run root's test-cmd.json `launch` map (the main checkout's from a linked worktree); "" when none."""
     import testcmd  # O(1)
     cfg, source, _ = testcmd.config_source(Path(root))  # O(file)
@@ -243,7 +251,7 @@ READ_FIRST_HEAD = ("## Read first\n\nRead each of these files in full before you
 READ_FIRST_NOTE = 'test-cmd.json "read_first" must be a list of paths; ignored'  # O(1)
 
 
-def read_first_entries(text):  # O(w)
+def read_first_entries(text: str) -> list[str]:  # O(w)
     """The entries of a Read first line: split at commas outside parentheses, stripped, empty ones dropped."""
     out, depth, start = [], 0, 0  # O(1)
     for i, ch in enumerate(text):  # O(w) iterations
@@ -258,7 +266,7 @@ def read_first_entries(text):  # O(w)
     return [x.strip() for x in out if x.strip()]  # O(w)
 
 
-def split_note(entry, root):  # O(w)
+def split_note(entry: str, root: str | Path) -> tuple[str, str]:  # O(w)
     """(path, note) of one Read first entry; note "" when it has none or the whole entry names an existing file."""
     whole = entry.strip().strip("`").strip()  # O(w)
     if not whole.endswith(")") or os.path.exists(Path(root) / Path(os.path.expanduser(whole))):  # O(w) + stat
@@ -274,7 +282,7 @@ def split_note(entry, root):  # O(w)
     return whole, ""  # O(1)
 
 
-def read_first_section(plan, root):  # O(L + file + r*w)
+def read_first_section(plan: str, root: str | Path) -> str:  # O(L + file + r*w)
     """`## Read first` from the plan header's `**Read first:**` line (before the first `## ` heading) and test-cmd.json `read_first`; "" when none."""
     import testcmd  # O(1)
     raw = []  # O(1)
@@ -306,7 +314,7 @@ def read_first_section(plan, root):  # O(L + file + r*w)
     return READ_FIRST_HEAD + "\n\n" + "\n".join(lines) if lines else ""  # O(r*w)
 
 
-def note_section(sd, skip=()):  # O(file + k)
+def note_section(sd: str | Path | None, skip: Iterable[str] = ()) -> str:  # O(file + k)
     """`## Standing note` from the standing-note lines of `<sd>/briefs/lead.md`, minus lines equal (stripped) to one in `skip`; "" when none is left."""
     import findings  # O(1)
     lines = findings.standing_note(Path(sd)) if sd is not None else []  # O(file)
@@ -315,7 +323,7 @@ def note_section(sd, skip=()):  # O(file + k)
     return "## Standing note\n\n" + "\n".join(lines) if lines else ""  # O(n)
 
 
-def rules_section(sd, skip=()):  # O(file + r*k*w)
+def rules_section(sd: str | Path | None, skip: Iterable[str] = ()) -> str:  # O(file + r*k*w)
     """`## Worker rules` of the lead brief's sentences, minus those standing in a line of `skip`; "" when none is left."""
     import findings  # O(1)
     rules = findings.worker_rules(Path(sd)) if sd is not None else []  # O(file)
@@ -324,7 +332,7 @@ def rules_section(sd, skip=()):  # O(file + r*k*w)
     return "## Worker rules (from the lead brief)\n\n" + "\n".join(rules) if rules else ""  # O(r*w)
 
 
-def corrections_section(root):  # O(file)
+def corrections_section(root: str | Path) -> str:  # O(file)
     """`## Corrections (binding, from the user)` of the project's corrections file; "" when absent, oversize or on any error."""
     try:  # fail open | O(1)
         import corrections  # O(1)
@@ -333,11 +341,11 @@ def corrections_section(root):  # O(file)
         return ""  # O(1)
 
 
-def verdict_line(root):  # O(file)
+def verdict_line(root: str | Path) -> str:  # O(file)
     """The `- Verdict:` rule for a Swift project (the resolved test command, 80 characters at most); "" otherwise or when resolve fails."""
     import testcmd  # O(1)
     try:  # O(1)
-        spec = testcmd.resolve(root)  # O(file)
+        spec: dict[str, Any] | None = testcmd.resolve(root)  # O(file)
     except Exception:  # a broken config adds no line | O(1)
         return ""  # O(1)
     if not spec or spec.get("language") != "swift" or not spec.get("command"):  # O(1)
@@ -346,7 +354,7 @@ def verdict_line(root):  # O(file)
             "A product build, simulator or device run stays on this machine and is no proof unless your task names it.")  # O(1)
 
 
-def preview_line(root):  # O(file)
+def preview_line(root: str | Path) -> str:  # O(file)
     """The `- Previews:` rule for a linked worktree whose workers get the xcode server; "" otherwise or on any error."""
     try:  # fail open | O(1)
         import fleet_mcp  # O(1)
@@ -360,7 +368,7 @@ def preview_line(root):  # O(file)
             "the checker renders this run's previews into .superlite/render/ (plan section Running-app checks, reach: preview).")  # O(1)
 
 
-def with_root(preamble, plan):  # O(n + d)
+def with_root(preamble: str, plan: str | Path) -> str:  # O(n + d)
     """The preamble with one `Root: <abs run root>` line before its `Rules:` paragraph (the plan's toplevel, POSIX)."""
     import plan_tools as pt  # O(1)
     root = pt.stable_root(str(plan)).resolve().as_posix()  # O(d)
@@ -369,7 +377,7 @@ def with_root(preamble, plan):  # O(n + d)
     return text.replace(FG + "\n", FG + "\n" + line + "\n", 1) if line else text  # O(n)
 
 
-def build(plan, spec, sections, sd=None):  # O(B + out)
+def build(plan: str, spec: str | None, sections: list[str], sd: str | Path | None = None) -> bytes:  # O(B + out)
     parts = [with_root(PREAMBLE, plan)]  # O(B)
     import plan_tools as pt  # O(1)
     rf = read_first_section(read(plan), pt.stable_root(str(plan)))  # O(B + file)
@@ -383,6 +391,7 @@ def build(plan, spec, sections, sd=None):  # O(B + out)
     launch = launch_section(pt.stable_root(str(plan)))  # O(file)
     parts += ([launch] if launch else []) + ["## Plan\n\n" + read(plan)]  # O(B)
     if sections:  # O(1)
+        assert spec is not None  # main refuses --sections without --spec | O(1)
         chunks = select_sections(read(spec), sections)  # O(B + H^2)
         parts.append("## Spec sections\n\n" + "\n\n".join(normalize(c) for c in chunks))  # O(out)
     return ("\n\n".join(parts) + "\n").encode("utf-8")  # O(out)
@@ -391,14 +400,14 @@ def build(plan, spec, sections, sd=None):  # O(B + out)
 PRIME_KINDS = ("full", "slim", "mini")  # O(1)
 
 
-def prime_kind(tier):  # O(file)
+def prime_kind(tier: str) -> str:  # O(file)
     """The tier's `prime` value in config/routing.json; `full` when the tier or value is absent or unknown."""
     import routing  # O(1)
-    kind = (routing.load_cfg().get("tiers", {}).get(tier) or {}).get("prime")  # O(file)
-    return kind if kind in PRIME_KINDS else "full"  # O(1)
+    kind: str | None = (routing.load_cfg().get("tiers", {}).get(tier) or {}).get("prime")  # O(file)
+    return kind if kind is not None and kind in PRIME_KINDS else "full"  # O(1)
 
 
-def header_lines(plan):  # O(L)
+def header_lines(plan: Plan) -> list[str]:  # O(L)
     """The plan's header block verbatim: the title line through the `**Spec:**` line. With no Spec line, the
     title and the lines after it up to the first section heading, fence or task heading."""
     lines = plan.lines  # O(1)
@@ -417,7 +426,7 @@ def header_lines(plan):  # O(L)
     return out  # O(1)
 
 
-def build_slim(plan, sd=None):  # O(B + n*s)
+def build_slim(plan: str, sd: str | Path | None = None) -> bytes:  # O(B + n*s)
     """Slim prime: rules, plan header, Global constraints and the stable tasks' titles and Owns."""
     import next_tasks as nt  # lazy | O(1)
     import plan_tools as pt  # O(1)
@@ -452,7 +461,7 @@ def build_slim(plan, sd=None):  # O(B + n*s)
     return ((nl + nl).join(parts) + nl).encode("utf-8")  # O(out)
 
 
-def build_mini(plan, tier, sd=None):  # O(B + n*s)
+def build_mini(plan: str, tier: str, sd: str | Path | None = None) -> bytes:  # O(B + n*s)
     """Mini prime for the lane tier: constraints, the stub spec and the interfaces of that tier's tasks, from the plan alone."""
     import plan_tools as pt  # lazy | O(1)
     import routing  # O(1)
@@ -480,13 +489,13 @@ def build_mini(plan, tier, sd=None):  # O(B + n*s)
 DIGEST_FILE = "prime-constraints.sha256"  # O(1)
 
 
-def constraints_digest(plan) -> str:  # O(L)
+def constraints_digest(plan: Plan) -> str:  # O(L)
     """sha256 of the plan's Global constraints lines (`wave0.constraint_lines`), the text a prime carries."""
     import wave0  # O(1)
     return hashlib.sha256("\n".join(wave0.constraint_lines(plan)).encode()).hexdigest()  # O(L)
 
 
-def prime_stale(plan_path) -> bool:  # O(L + d)
+def prime_stale(plan_path: str | Path) -> bool:  # O(L + d)
     """True when the plan's Global constraints differ from those the last build_prime wrote; False when unknown (#1380)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     try:  # O(1)
@@ -501,7 +510,7 @@ def prime_stale(plan_path) -> bool:  # O(L + d)
         return False  # O(1)
 
 
-def main(argv=None):  # O(B + H^2 + out)
+def main(argv: Sequence[str] | None = None) -> int:  # O(B + H^2 + out)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1) parser setup
     ap.add_argument("--plan", required=True)  # O(1)
     ap.add_argument("--spec")  # O(1)

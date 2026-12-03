@@ -7,12 +7,15 @@ Library: servers, write_config, deny, usage_note, worktree_previews. Stdlib only
 """
 # Complexity notation:
 #   n = server names, f = size of the config files read, k = servers written
+from __future__ import annotations  # O(1)
+
 import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 import testcmd  # O(1)
 
@@ -30,7 +33,7 @@ XCODE_NOTE = (XCODE_HEAD + "Render every Preview you add or change with RenderPr
               "the main checkout, so there skip it and never report a preview as unrendered. " + XCODE_TAIL)  # O(1)
 
 
-def _load(path) -> dict:  # a JSON object from path, {} when missing, unreadable or not an object | O(f)
+def _load(path: str | Path) -> dict[str, Any]:  # a JSON object from path, {} when missing, unreadable or not an object | O(f)
     try:  # O(1)
         d = json.loads(Path(path).read_text(encoding="utf-8"))  # O(f)
     except (OSError, ValueError):  # O(1)
@@ -38,12 +41,12 @@ def _load(path) -> dict:  # a JSON object from path, {} when missing, unreadable
     return d if isinstance(d, dict) else {}  # O(1)
 
 
-def _names(project: Path, quiet: bool = False) -> list:  # server names from test-cmd.json "mcp", else the stack default | O(n + f)
+def _names(project: Path, quiet: bool = False) -> list[str]:  # server names from test-cmd.json "mcp", else the stack default | O(n + f)
     cfg, _, _ = testcmd.config_source(project)  # O(f)
     if isinstance(cfg, dict) and "mcp" in cfg:  # O(1)
         v = cfg["mcp"]  # O(1)
         if isinstance(v, list) and all(isinstance(x, str) for x in v):  # O(n)
-            out = []  # O(1)
+            out: list[str] = []  # O(1)
             for x in (s.strip() for s in v):  # O(n)
                 if x and x not in out:  # O(n)
                     out.append(x)  # O(1)
@@ -60,7 +63,7 @@ def _names(project: Path, quiet: bool = False) -> list:  # server names from tes
     return ["xcode"] if swift or xc else []  # O(1)
 
 
-def _main_key(project: Path):  # the main checkout's path when project is a linked worktree, else None | O(1)
+def _main_key(project: Path) -> Path | None:  # the main checkout's path when project is a linked worktree, else None | O(1)
     try:  # O(1)
         out = subprocess.run(["git", "-C", str(project), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                              capture_output=True, text=True, timeout=10)  # O(1)
@@ -73,7 +76,7 @@ def _main_key(project: Path):  # the main checkout's path when project is a link
     return None if main == project else main  # O(1)
 
 
-def worktree_previews(project) -> Path | None:  # the main checkout when project is a linked worktree whose workers get xcode, else None | O(n + f)
+def worktree_previews(project: str | Path) -> Path | None:  # the main checkout when project is a linked worktree whose workers get xcode, else None | O(n + f)
     try:  # O(1)
         import state  # O(1)
         p = Path(project)  # O(1)
@@ -84,25 +87,25 @@ def worktree_previews(project) -> Path | None:  # the main checkout when project
         return None  # O(1)
 
 
-def _scope(cj: dict, key) -> dict:  # the mcpServers of one project entry in .claude.json | O(1)
+def _scope(cj: dict[str, Any], key: object) -> dict[str, Any]:  # the mcpServers of one project entry in .claude.json | O(1)
     projects = cj.get("projects")  # O(1)
     entry = projects.get(str(key)) if isinstance(projects, dict) else None  # O(1)
     ms = entry.get("mcpServers") if isinstance(entry, dict) else None  # O(1)
     return ms if isinstance(ms, dict) else {}  # O(1)
 
 
-def servers(role: str, project, claude_json) -> tuple[dict, list[str]]:  # (name -> definition kept for role, notes for names left out) | O(n + f)
+def servers(role: str, project: str | Path, claude_json: str | Path | None) -> tuple[dict[str, Any], list[str]]:  # (name -> definition kept for role, notes for names left out) | O(n + f)
     if role not in MCP_ROLES:  # O(1)
         return {}, []  # O(1)
     return named(_names(Path(project)), project, claude_json)  # O(n + f)
 
 
-def named(names: list, project, claude_json) -> tuple:  # (name -> definition for the given names, notes for names left out) | O(n + f)
+def named(names: list[str], project: str | Path, claude_json: str | Path | None) -> tuple[dict[str, Any], list[str]]:  # (name -> definition for the given names, notes for names left out) | O(n + f)
     project = Path(project)  # O(1)
     resolved = project.resolve()  # O(1)
     cj = _load(claude_json) if claude_json else {}  # O(f)
     main = _main_key(resolved)  # O(1)
-    layers = [_scope(cj, resolved)]  # O(1)
+    layers: list[dict[str, Any]] = [_scope(cj, resolved)]  # O(1)
     if main is not None:  # O(1)
         layers.append(_scope(cj, main))  # O(1)
     ms = _load(project / ".mcp.json").get("mcpServers")  # O(f)
@@ -110,7 +113,8 @@ def named(names: list, project, claude_json) -> tuple:  # (name -> definition fo
     us = cj.get("mcpServers")  # O(1)
     layers.append(us if isinstance(us, dict) else {})  # O(1)
     layers.append(BUILTIN)  # O(1)
-    kept, notes = {}, []  # O(1)
+    kept: dict[str, Any] = {}  # O(1)
+    notes: list[str] = []  # O(1)
     for name in names:  # O(n)
         d = next((layer[name] for layer in layers if isinstance(layer.get(name), dict)), None)  # O(1)
         if d is None:  # O(1)
@@ -120,7 +124,7 @@ def named(names: list, project, claude_json) -> tuple:  # (name -> definition fo
     return kept, notes  # O(1)
 
 
-def write_config(sd, servers: dict):  # <sd>/fleet/mcp-<hash>.json for the servers, None when there are none | O(k)
+def write_config(sd: str | Path, servers: dict[str, Any]) -> Path | None:  # <sd>/fleet/mcp-<hash>.json for the servers, None when there are none | O(k)
     if not servers:  # O(1)
         return None  # O(1)
     body = json.dumps({"mcpServers": servers}, sort_keys=True, indent=2)  # O(k)

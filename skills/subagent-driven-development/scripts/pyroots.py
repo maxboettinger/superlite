@@ -9,6 +9,8 @@ holding `__init__.py` is a package, never a root, and nothing is searched below 
 """
 # Complexity notation:
 #   d = directories walked (depth <= 8), p = Produces names in the plan
+from __future__ import annotations  # O(1)
+from collections.abc import Container, Iterable  # O(1)
 import ast  # O(1)
 import configparser  # O(1)
 import json  # O(1)
@@ -23,18 +25,19 @@ MAX_DEPTH = 8  # O(1)
 PRODUCES = re.compile(r"^\*\*Produces:\*\*\s*`?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*\(", re.M)  # O(1)
 
 
-def configured(root):  # O(file) | list or None
+def configured(root: str | Path) -> list[str] | None:  # O(file) | list or None
     try:  # O(1)
         data = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8", errors="replace"))  # O(file)
     except (OSError, ValueError):  # O(1)
         return None  # O(1)
     key = data.get("pythonpath") if isinstance(data, dict) else None  # O(1)
     if isinstance(key, list) and all(isinstance(k, str) for k in key):  # O(len)
-        return key  # O(1)
+        names: list[str] = key  # O(1)
+        return names  # O(1)
     return None  # O(1)
 
 
-def produced_names(root, plan):  # O(plan text) | list of dotted names
+def produced_names(root: str | Path, plan: str | Path | None) -> list[str]:  # O(plan text) | list of dotted names
     if not plan:  # O(1)
         return []  # O(1)
     p = Path(plan)  # O(1)
@@ -46,16 +49,16 @@ def produced_names(root, plan):  # O(plan text) | list of dotted names
     return sorted(set(PRODUCES.findall(text)))  # O(p log p)
 
 
-def candidates(name):  # O(parts) | relative file/dir stems whose existence makes a dir a root
+def candidates(name: str) -> list[str]:  # O(parts) | relative file/dir stems whose existence makes a dir a root
     parts = name.split(".")  # O(parts)
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for n in range(len(parts) - 1, 0, -1):  # O(parts) longest module first
         stem = "/".join(parts[:n])  # O(parts)
         out += [stem + ".py", stem + "/__init__.py"]  # O(1)
     return out  # O(parts)
 
 
-def derive(root, names):  # O(d * p) | set of relative dirs
+def derive(root: str | Path, names: list[str]) -> set[str]:  # O(d * p) | set of relative dirs
     root = Path(root)  # O(1)
     found = set()  # O(1)
     cands = [c for n in names for c in candidates(n)]  # O(p * parts)
@@ -73,7 +76,7 @@ def derive(root, names):  # O(d * p) | set of relative dirs
     return found  # O(d)
 
 
-def import_roots(root, plan=None):  # O(d * p) | sorted, deduped, repository-relative POSIX
+def import_roots(root: str | Path, plan: str | Path | None = None) -> list[str]:  # O(d * p) | sorted, deduped, repository-relative POSIX
     key = configured(root)  # O(file)
     if key is not None:  # O(1)
         return sorted(set(key))  # O(k log k)
@@ -81,14 +84,14 @@ def import_roots(root, plan=None):  # O(d * p) | sorted, deduped, repository-rel
     return sorted(derive(root, names)) if names else []  # O(d * p)
 
 
-def advice(root, dirs):  # O(k log k) | the config change that makes dirs importable
+def advice(root: str | Path, dirs: Iterable[str]) -> str:  # O(k log k) | the config change that makes dirs importable
     names = sorted(set(dirs))  # O(k log k)
     if configured(root) is not None:  # O(file)
         return "add " + ", ".join(json.dumps(n) for n in names) + ' to "pythonpath" in ' + CONFIG  # O(k)
     return 'add "pythonpath": ' + json.dumps(names) + " to " + CONFIG  # O(k)
 
 
-def _holds(d, name):  # O(entries) | does directory d offer the module `name`
+def _holds(d: str | Path, name: str) -> bool:  # O(entries) | does directory d offer the module `name`
     d = Path(d)  # O(1)
     if (d / (name + ".py")).is_file() or (d / name / "__init__.py").is_file():  # O(1)
         return True  # O(1)
@@ -98,11 +101,11 @@ def _holds(d, name):  # O(entries) | does directory d offer the module `name`
         return False  # O(1)
 
 
-def _resolves(d, name):  # O(1) | a file or folder `name` in d: a namespace package resolves
+def _resolves(d: str | Path, name: str) -> bool:  # O(1) | a file or folder `name` in d: a namespace package resolves
     return (Path(d) / (name + ".py")).is_file() or (Path(d) / name).is_dir()  # O(1)
 
 
-def hint(root, name, roots, near, walk=True):  # O(d) | directory that would make `name` importable, or None
+def hint(root: str | Path, name: str, roots: Iterable[str], near: str, walk: bool = True) -> str | None:  # O(d) | directory that would make `name` importable, or None
     root = Path(root)  # O(1)
     skip = {".", "src", *roots}  # O(r)
     if any(_resolves(root / r, name) for r in ("", "src", *roots)):  # O(r)
@@ -124,12 +127,12 @@ def hint(root, name, roots, near, walk=True):  # O(d) | directory that would mak
     return best[1] if best else None  # O(1)
 
 
-def _ancestors(near):  # O(depth) | folders of a path, nearest first, never "."
+def _ancestors(near: str) -> list[str]:  # O(depth) | folders of a path, nearest first, never "."
     p = PurePosixPath(near).parent  # O(1)
     return [a.as_posix() for a in [p, *p.parents] if a.as_posix() != "."]  # O(depth)
 
 
-def _top_names(path):  # O(file) | level-0 imported top names, or None when unreadable
+def _top_names(path: str | Path) -> list[str] | None:  # O(file) | level-0 imported top names, or None when unreadable
     try:  # O(1)
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))  # O(file)
     except (OSError, SyntaxError, ValueError):  # O(1)
@@ -143,15 +146,15 @@ def _top_names(path):  # O(file) | level-0 imported top names, or None when unre
     return sorted(out - set(sys.stdlib_module_names))  # O(n log n)
 
 
-def config_roots(root, rel):  # O(depth) | import roots of a file from the nearest conftest.py folders and pytest.ini folder below the repo root, nearest first
+def config_roots(root: str | Path, rel: str) -> list[str]:  # O(depth) | import roots of a file from the nearest conftest.py folders and pytest.ini folder below the repo root, nearest first
     root = Path(root)  # O(1)
     out: list[str] = []  # O(1)
 
-    def add(d):  # O(1)
+    def add(d: str) -> None:  # O(1)
         if d and d != "." and d != ".." and not d.startswith("../") and not d.startswith("/") and d not in out:  # inside the repo, never the root itself, no duplicates | O(r)
             out.append(d)  # O(1)
 
-    def add_folder(d):  # a package folder is never a root: its first non-package ancestor is, as pytest inserts it | O(depth)
+    def add_folder(d: str) -> None:  # a package folder is never a root: its first non-package ancestor is, as pytest inserts it | O(depth)
         p = PurePosixPath(d)  # O(depth)
         while p.parts and (root / p / "__init__.py").is_file():  # O(depth)
             p = p.parent  # O(1)
@@ -174,7 +177,7 @@ def config_roots(root, rel):  # O(depth) | import roots of a file from the neare
     return out  # O(depth)
 
 
-def owned_hint(root, rel, roots, packages=frozenset()):  # O(d) | directory a task's own python file needs on the path
+def owned_hint(root: str | Path, rel: str, roots: Iterable[str], packages: Container[str] = frozenset()) -> str | None:  # O(d) | directory a task's own python file needs on the path
     root = Path(root)  # O(1)
     roots = [*roots, *config_roots(root, rel)]  # a nested pytest.ini or conftest.py folder is a root of its own files (#1387) | O(depth)
     if not rel.endswith(".py") or any(rel == r or rel.startswith(r.rstrip("/") + "/") for r in roots):  # O(r)
@@ -189,7 +192,7 @@ def owned_hint(root, rel, roots, packages=frozenset()):  # O(d) | directory a ta
     if not all(p.isidentifier() for p in below[:-1]) or not below[-1][:-3].isidentifier():  # O(depth)
         return None  # O(depth)
 
-    def is_pkg(d):  # O(1)
+    def is_pkg(d: str) -> bool:  # O(1)
         return (root / d / "__init__.py").exists() or (d + "/__init__.py") in packages  # O(1)
 
     folder = pure.parent  # O(1)

@@ -13,6 +13,7 @@ A project keeps machines out of its fleet with `.superlite/placement.json` `{"ex
 """
 # Complexity notation:
 # w = workers, m = machines, k = keys of a json file, n = probe words
+from __future__ import annotations  # O(1)
 import contextlib  # O(1)
 import fcntl  # O(1)
 import json  # O(1)
@@ -26,13 +27,16 @@ import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_roles  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Generator, Iterable, Sequence  # O(1)
 
 MARGIN = 2  # O(1) a remote must beat local by this much: the push and the pull cost something
 TIMEOUT = 20  # O(1) seconds for the room command
@@ -53,7 +57,7 @@ PROBE_POLL_S = 1.0  # O(1) seconds between two reads of that answer
 LOCK_LINE = 'placement: {role} worker stays local: test-cmd.json sets "lock": false, so its test command runs through another machine and may not start on a remote one (#1265)'  # O(1)
 
 
-def _machine_cfg(key):  # O(k): an argv list of machine.json or None
+def _machine_cfg(key: str) -> list[str] | None:  # O(k): an argv list of machine.json or None
     try:  # O(1)
         v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))[key]  # O(k)
     except (OSError, ValueError, KeyError, TypeError):  # O(1)
@@ -61,7 +65,7 @@ def _machine_cfg(key):  # O(k): an argv list of machine.json or None
     return list(v) if isinstance(v, list) and v and all(isinstance(x, str) for x in v) else None  # O(1)
 
 
-def _margin():  # O(k): remote_margin of machine.json, an int (negative allowed); anything else means MARGIN
+def _margin() -> int:  # O(k): remote_margin of machine.json, an int (negative allowed); anything else means MARGIN
     try:  # O(1)
         v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))["remote_margin"]  # O(k)
     except (OSError, ValueError, KeyError, TypeError):  # O(1)
@@ -69,7 +73,7 @@ def _margin():  # O(k): remote_margin of machine.json, an int (negative allowed)
     return v if isinstance(v, int) and not isinstance(v, bool) else MARGIN  # O(1)
 
 
-def _json(p):  # O(k): the object in a file, {} when unreadable
+def _json(p: str | Path) -> dict[str, Any]:  # O(k): the object in a file, {} when unreadable
     try:  # O(1)
         v = json.loads(Path(p).read_text(encoding="utf-8"))  # O(k)
     except (OSError, ValueError):  # O(1)
@@ -77,7 +81,7 @@ def _json(p):  # O(k): the object in a file, {} when unreadable
     return v if isinstance(v, dict) else {}  # O(1)
 
 
-def _local_names():  # O(1)
+def _local_names() -> set[str]:  # O(1)
     try:  # O(1)
         h = socket.gethostname().strip().lower()  # O(1)
     except OSError:  # O(1)
@@ -85,7 +89,7 @@ def _local_names():  # O(1)
     return {h, h.split(".")[0]} - {""}  # O(1)
 
 
-def _write(p, data):  # O(k): replace a json file whole through a temp file in its folder, so a reader sees the old or the new content
+def _write(p: str | Path, data: object) -> None:  # O(k): replace a json file whole through a temp file in its folder, so a reader sees the old or the new content
     p = Path(p)  # O(1)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")  # O(1)
     try:  # O(1)
@@ -99,13 +103,13 @@ def _write(p, data):  # O(k): replace a json file whole through a temp file in i
 
 
 @contextlib.contextmanager
-def _lock(sd):  # O(1) plus wait: its own lock file, so a caller holding fs.locked(sd) cannot deadlock here
+def _lock(sd: str | Path) -> Generator[None]:  # O(1) plus wait: its own lock file, so a caller holding fs.locked(sd) cannot deadlock here
     with open(Path(sd) / "room-skip.json.lock", "a") as lf:  # O(1)
         fcntl.flock(lf, fcntl.LOCK_EX)  # O(1) blocks until free
         yield  # O(1)
 
 
-def _fetch():  # O(m): the mapped room of one command run, or None
+def _fetch() -> dict[str, Any] | None:  # O(m): the mapped room of one command run, or None
     argv = _machine_cfg("remote_room")  # O(k)
     if not argv:  # O(1)
         return None  # O(1)
@@ -125,7 +129,7 @@ def _fetch():  # O(m): the mapped room of one command run, or None
     return out  # O(1)
 
 
-def room(sd, ttl=60.0, now=None):  # O(m)
+def room(sd: str | Path, ttl: float = 60.0, now: float | None = None) -> dict[str, Any]:  # O(m)
     now = time.time() if now is None else now  # O(1)
     cache = Path(sd) / "room.json"  # O(1)
     c = _json(cache)  # O(k)
@@ -141,12 +145,12 @@ def room(sd, ttl=60.0, now=None):  # O(m)
     return got  # O(1)
 
 
-def enabled(sd):  # O(w)
-    mode = fs.load(sd).get("placement")  # O(w)
+def enabled(sd: str | Path) -> bool:  # O(w)
+    mode: object = fs.load(sd).get("placement")  # O(w)
     return bool(_machine_cfg("remote_room") and _machine_cfg("remote_tree")) and mode != "local"  # O(k)
 
 
-def set_mode(sd, mode):  # O(w)
+def set_mode(sd: str | Path, mode: str) -> None:  # O(w)
     if mode not in MODES:  # O(1)
         raise ValueError("placement mode must be one of %s, not %r" % (", ".join(MODES), mode))  # O(1)
     with fs.locked(sd):  # O(1)
@@ -155,17 +159,17 @@ def set_mode(sd, mode):  # O(w)
         fs.save(sd, data)  # O(w)
 
 
-def _skips(sd):  # O(k)
+def _skips(sd: str | Path) -> dict[str, Any]:  # O(k)
     return _json(Path(sd) / "room-skip.json")  # O(k)
 
 
-def signed_out_pairs(sd, label, now=None):  # O(k): accounts recorded signed out on a machine and not yet expired
+def signed_out_pairs(sd: str | Path, label: str, now: float | None = None) -> set[str]:  # O(k): accounts recorded signed out on a machine and not yet expired
     now = time.time() if now is None else now  # O(1)
     accs = (_skips(sd).get(label) or {}).get("accounts")  # O(k)
     return {a for a, t in accs.items() if isinstance(t, (int, float)) and t > now} if isinstance(accs, dict) else set()  # O(a)
 
 
-def skip(sd, label, why, minutes=10.0, now=None):  # O(k): a sign-in reason skips the (machine, account) pair, any other reason the machine
+def skip(sd: str | Path, label: str, why: str, minutes: float = 10.0, now: float | None = None) -> None:  # O(k): a sign-in reason skips the (machine, account) pair, any other reason the machine
     import fleet_remote_account as fra  # noqa: PLC0415 | O(1)
     now = time.time() if now is None else now  # O(1)
     name, named = fra.signed_out_account(why), False  # O(len)
@@ -189,22 +193,23 @@ def skip(sd, label, why, minutes=10.0, now=None):  # O(k): a sign-in reason skip
               f"sign {name} in there once (claude, then /login)", file=sys.stderr)  # O(1)
 
 
-def skip_gone(sd, label, wids, now=None, minutes=10.0):  # O(k): skip a machine whose worker panes vanished before their reports (#1292); the notice line
+def skip_gone(sd: str | Path, label: str, wids: Sequence[str], now: float | None = None, minutes: float = 10.0) -> str:  # O(k): skip a machine whose worker panes vanished before their reports (#1292); the notice line
     skip(sd, label, "panes of " + " ".join(wids) + " vanished", minutes=minutes, now=now)  # O(k)
     return f"placement: {label} skipped for {int(minutes)} min: panes of {' '.join(wids)} vanished before their reports"  # O(w)
 
 
-def _swift(project):  # O(entries)
+def _swift(project: str | Path) -> bool:  # O(entries)
     p = Path(project)  # O(1)
     try:  # O(1)
         if (p / "Package.swift").exists() or any(c.suffix in (".xcodeproj", ".xcworkspace") for c in p.iterdir()):  # O(entries)
             return True  # O(1)
     except OSError:  # O(1)
         return False  # O(1)
-    return _json(p / ".superlite" / "test-cmd.json").get("language") == "swift"  # O(k)
+    language: object = _json(p / ".superlite" / "test-cmd.json").get("language")  # O(k)
+    return language == "swift"  # O(1)
 
 
-def _run_file(out, sd):  # O(f): OUT plus the run folder's placement.json unless it is already listed
+def _run_file(out: list[Path], sd: str | Path | None) -> list[Path]:  # O(f): OUT plus the run folder's placement.json unless it is already listed
     if sd is not None:  # O(1)
         f = Path(sd) / "placement.json"  # O(1)
         if f.resolve() not in {x.resolve() for x in out}:  # O(f)
@@ -212,7 +217,7 @@ def _run_file(out, sd):  # O(f): OUT plus the run folder's placement.json unless
     return out  # O(1)
 
 
-def config_files(project, sd=None):  # O(1): the project's placement.json, then the main checkout's when project is a linked worktree, then the run folder's
+def config_files(project: str | Path, sd: str | Path | None = None) -> list[Path]:  # O(1): the project's placement.json, then the main checkout's when project is a linked worktree, then the run folder's
     p = Path(project)  # O(1)
     out = [p / ".superlite" / "placement.json"]  # O(1)
     try:  # O(1)
@@ -227,8 +232,10 @@ def config_files(project, sd=None):  # O(1): the project's placement.json, then 
     return _run_file(out, sd)  # O(f)
 
 
-def excluded(project, sd=None):  # O(f * k): (excluded names, config files that exist, first error or None)
-    names, files, err = set(), [], None  # O(1)
+def excluded(project: str | Path, sd: str | Path | None = None) -> tuple[set[str], list[Path], str | None]:  # O(f * k): (excluded names, config files that exist, first error or None)
+    names: set[str] = set()  # O(1)
+    files: list[Path] = []  # O(1)
+    err: str | None = None  # O(1)
     for path in config_files(project, sd):  # O(f)
         if not path.exists():  # O(1)
             continue  # O(1)
@@ -252,7 +259,7 @@ def excluded(project, sd=None):  # O(f * k): (excluded names, config files that 
     return names, files, err  # O(1)
 
 
-def add_excluded(sd, labels):  # O(k + n): add LABELS to the run folder's placement.json exclude list -> (file, the whole list); ValueError when the file is not usable
+def add_excluded(sd: str | Path, labels: Iterable[str]) -> tuple[Path, list[str]]:  # O(k + n): add LABELS to the run folder's placement.json exclude list -> (file, the whole list); ValueError when the file is not usable
     path = Path(sd) / "placement.json"  # O(1)
     data = {}  # O(1)
     if path.exists():  # O(1)
@@ -267,7 +274,7 @@ def add_excluded(sd, labels):  # O(k + n): add LABELS to the run folder's placem
     items = data.get("exclude", [])  # O(1)
     if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):  # O(k)
         raise ValueError(f"{path}: exclude must be a list of machine names")  # O(1)
-    out = [i.strip().lower() for i in items]  # O(k)
+    out: list[str] = [i.strip().lower() for i in items]  # O(k)
     for label in labels:  # O(n)
         name = label.strip().lower()  # O(1)
         if name and not is_excluded(name, set(out)):  # O(k)
@@ -277,11 +284,11 @@ def add_excluded(sd, labels):  # O(k + n): add LABELS to the run folder's placem
     return path, out  # O(1)
 
 
-def is_excluded(label, names):  # O(n)
+def is_excluded(label: str, names: Iterable[str]) -> bool:  # O(n)
     return label.strip().lower().split(".")[0] in {n.split(".")[0] for n in names}  # O(n)
 
 
-def machine_refusal(project, machine, sd=None):  # O(f * k): why an explicit --machine is refused, or None
+def machine_refusal(project: str | Path, machine: str | None, sd: str | Path | None = None) -> str | None:  # O(f * k): why an explicit --machine is refused, or None
     if not machine or machine == "local":  # O(1)
         return None  # O(1)
     names, files, err = excluded(project, sd)  # O(f * k)
@@ -292,15 +299,15 @@ def machine_refusal(project, machine, sd=None):  # O(f * k): why an explicit --m
     return None  # O(1)
 
 
-def _live(sd):  # O(w): live workers per machine, None key = local
-    out = {}  # O(1)
+def _live(sd: str | Path) -> dict[str | None, int]:  # O(w): live workers per machine, None key = local
+    out: dict[str | None, int] = {}  # O(1)
     for w in fs.load(sd).get("workers", {}).values():  # O(w)
         if isinstance(w, dict) and w.get("state") in LIVE:  # O(1)
             out[w.get("machine") or None] = out.get(w.get("machine") or None, 0) + 1  # O(1)
     return out  # O(1)
 
 
-def research_local(sd, project, brief=None):  # O(len + t * r): True when a research worker may need a read-only reference path only this machine has (#1111)
+def research_local(sd: str | Path, project: str | Path, brief: str | Path | None = None) -> bool:  # O(len + t * r): True when a research worker may need a read-only reference path only this machine has (#1111)
     try:  # O(1)
         import backlog_brief as bb  # noqa: PLC0415 | O(1)
         reads = [Path(x).resolve() for x in getattr(bb, "research_reads", lambda _sd: [])(Path(sd))]  # O(r)
@@ -322,8 +329,9 @@ def research_local(sd, project, brief=None):  # O(len + t * r): True when a rese
     return False  # O(1)
 
 
-def _unfenced(text):  # O(len): TEXT without fenced code blocks
-    keep, fence = [], None  # O(1)
+def _unfenced(text: str) -> str:  # O(len): TEXT without fenced code blocks
+    keep: list[str] = []  # O(1)
+    fence: tuple[str, int] | None = None  # O(1)
     for line in text.splitlines(keepends=True):  # O(len)
         s = line.strip()  # O(1)
         if fence is None:  # O(1)
@@ -336,12 +344,12 @@ def _unfenced(text):  # O(len): TEXT without fenced code blocks
     return "".join(keep)  # O(len)
 
 
-def _resolve(tok, project):  # O(len)
+def _resolve(tok: str, project: str | Path) -> Path:  # O(len)
     p = os.path.expanduser(tok)  # O(len)
     return Path(p if os.path.isabs(p) else os.path.join(str(project), p)).resolve()  # O(len)
 
 
-def local_only(sd, project, brief):  # O(len + c): paths a brief names that a remote tree neither carries nor brings back (#1177)
+def local_only(sd: str | Path, project: str | Path, brief: str | Path) -> list[str]:  # O(len + c): paths a brief names that a remote tree neither carries nor brings back (#1177)
     try:  # O(1)
         text = Path(brief).read_text(encoding="utf-8", errors="replace")  # O(len)
     except OSError:  # O(1)
@@ -370,7 +378,7 @@ def local_only(sd, project, brief):  # O(len + c): paths a brief names that a re
                 ignored = {x for x in r.stdout.split("\0") if x} if r.returncode == 0 else (set() if r.returncode == 1 else set(rels))  # O(c)
             except (OSError, subprocess.SubprocessError):  # O(1)
                 ignored = set(rels)  # O(c)
-        out = []  # O(1)
+        out: list[str] = []  # O(1)
         for p in cands:  # O(c)
             if p in inside:  # O(c)
                 rel = p.relative_to(proj).as_posix()  # O(1)
@@ -383,12 +391,12 @@ def local_only(sd, project, brief):  # O(len + c): paths a brief names that a re
         return [str(brief)]  # O(1)
 
 
-def test_cmd(sd, project):  # O(k): the run folder's test-cmd.json, else the project's; {} when unreadable or not an object
+def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k): the run folder's test-cmd.json, else the project's; {} when unreadable or not an object
     p = Path(sd) / "test-cmd.json"  # O(1)
     return _json(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
 
 
-def probe_words(sd, project, keys=PROBE_KEYS):  # O(k): the first words of the test commands that a remote machine has to provide itself
+def probe_words(sd: str | Path, project: str | Path, keys: Iterable[str] = PROBE_KEYS) -> list[str]:  # O(k): the first words of the test commands that a remote machine has to provide itself
     cfg, words = test_cmd(sd, project), set()  # O(k)
     mapped = (project, sd, Path(__file__).resolve().parents[3])  # O(1) folders a remote worker gets under another path
     roots = {r for f in mapped for r in (Path(os.path.abspath(f)), Path(f).resolve())}  # O(1)
@@ -415,7 +423,7 @@ def probe_words(sd, project, keys=PROBE_KEYS):  # O(k): the first words of the t
     return sorted(words)  # O(n log n)
 
 
-def _probe_remote(label, words):  # O(n + B): the words `command -v` does not find on the machine; raises when it cannot tell
+def _probe_remote(label: str, words: list[str]) -> list[str]:  # O(n + B): the words `command -v` does not find on the machine; raises when it cannot tell
     import fleet_remote as fr  # noqa: PLC0415 | O(1)
     import fleet_remote_worker as rw  # noqa: PLC0415 | O(1) imports this module at its top
     plugin = fr.plugin(label, rw.SUPERLITE_ROOT)  # O(1)
@@ -440,7 +448,7 @@ def _probe_remote(label, words):  # O(n + B): the words `command -v` does not fi
     return [w for w in words if w in lines]  # O(n)
 
 
-def probe(sd, label, words, now=None):  # O(k + n): "" when the test command can start on the machine, else why not
+def probe(sd: str | Path, label: str, words: list[str], now: float | None = None) -> str:  # O(k + n): "" when the test command can start on the machine, else why not
     now = time.time() if now is None else now  # O(1)
     cache = Path(sd) / "probe.json"  # O(1)
     e: Any = _json(cache).get(label)  # O(k)
@@ -466,7 +474,7 @@ def probe(sd, label, words, now=None):  # O(k + n): "" when the test command can
     return ""  # O(1)
 
 
-def choose(sd, role, project, now=None, brief=None):  # O(w + m log m + m * probe)
+def choose(sd: str | Path, role: str, project: str | Path, now: float | None = None, brief: str | Path | None = None) -> str | None:  # O(w + m log m + m * probe)
     try:  # O(1)
         if role not in ROLES or not enabled(sd) or _swift(project):  # O(entries)
             return None  # O(1)

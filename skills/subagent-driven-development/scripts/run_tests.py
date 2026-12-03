@@ -84,6 +84,8 @@ Stdlib only.
 #   T = testcases in the junit XML, X = bytes of the XML, F = distinct test files, k = failing tests,
 #   sk = skipped tests, I = lines in the incident log (B = its bytes), d = depth of a dotted classname,
 #   p = pytest path args, O = bytes of pytest output, c = length of an incident context, w = width of one line
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import ast  # O(1)
 import contextlib  # O(1)
@@ -104,7 +106,9 @@ import tempfile  # O(1)
 import time  # O(1)
 import traceback  # O(1)
 import uuid  # O(1)
-from typing import Any  # O(1)
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence  # O(1)
+from types import ModuleType  # O(1)
+from typing import Any, NoReturn  # O(1)
 import xml.etree.ElementTree as ET  # O(1)
 try:  # O(1)
     import fcntl  # O(1)
@@ -127,6 +131,9 @@ import trees  # noqa: E402  # O(1) module load
 import mutate  # noqa: E402  # O(1) module load
 
 
+Failure = tuple[str, int, str]  # O(1) (file, line, context) of one failing test
+Counts = dict[str, Any]  # O(1) passed, failed, skipped, skipped_tests
+FileCounts = dict[str, list[int]]  # O(1) file -> [passed, failed]
 DEFAULT_SUMMARY = ".superlite/test-summary.json"  # O(1)
 FULL_COPY = "test-summary-full.json"  # O(1) the newest foreground full result, beside the summary (#593)
 POLL_SECONDS = 0.5  # O(1)
@@ -152,23 +159,23 @@ TESTED: dict[str, Any] | None = None  # the isolated tree of this run (tree, lac
 ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
 ENV_MODE = "env"  # the summary mode of a full run given --env: no suite verdict (#1413) | O(1)
-ENV_RUN: list = []  # the caller's --env keys of this run; main sets it | O(1)
+ENV_RUN: list[str] = []  # the caller's --env keys of this run; main sets it | O(1)
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
 
 
 GATE_WAIT = re.compile(r"\bwaiting for (?:the build gate|a build slot|this checkout's build lock|a free job slot)\b")  # a line of a command queued at a build gate (#1372) | O(1)
 
 
-def not_started(text):  # O(len text) the build gate wait line a run's output ends on (no later line), else None: the run was still queued (#1372)
+def not_started(text: str | None) -> str | None:  # O(len text) the build gate wait line a run's output ends on (no later line), else None: the run was still queued (#1372)
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]  # O(len text)
     return lines[-1] if lines and GATE_WAIT.search(lines[-1]) else None  # O(1)
 
 
 class QueueSpans:  # O(1) per line: the time a command spent queued at a build gate, from output lines fed with the time they arrived (#1372)
-    def __init__(self):  # O(1)
+    def __init__(self) -> None:  # O(1)
         self.total, self.opened, self.rest = 0.0, None, ""  # O(1) closed seconds, open span start, an unfinished line
 
-    def feed(self, now, chunk):  # O(len chunk) a wait line opens a span, the next other non-blank line closes it
+    def feed(self, now: float, chunk: str) -> None:  # O(len chunk) a wait line opens a span, the next other non-blank line closes it
         *lines, self.rest = (self.rest + chunk).split("\n")  # O(len chunk)
         for ln in lines:  # O(lines)
             if not ln.strip():  # O(1)
@@ -179,32 +186,32 @@ class QueueSpans:  # O(1) per line: the time a command spent queued at a build g
                 self.total += now - self.opened  # O(1)
                 self.opened = None  # O(1)
 
-    def closed(self):  # O(1) seconds of closed spans; an open span is not counted
+    def closed(self) -> float:  # O(1) seconds of closed spans; an open span is not counted
         return float(self.total)  # O(1)
 
-    def waiting(self):  # O(1) True while a span is open
+    def waiting(self) -> bool:  # O(1) True while a span is open
         return self.opened is not None  # O(1)
 
 
 class LimitHit(Exception):  # O(1) a test command ran past --limit and its process tree was killed
     waiting = True  # False when output followed the build gate wait line (#1372) | O(1)
 
-    def __init__(self, seconds, text, command=""):  # O(1)
+    def __init__(self, seconds: float, text: str, command: str = "") -> None:  # O(1)
         super().__init__(f"limit {seconds:g} s")  # O(1)
         self.seconds, self.text, self.command = seconds, text, command  # O(1)
 
 
 class LockBusy(Exception):  # O(1) the full-suite lock stayed held past --lock-wait
-    def __init__(self, seconds, holder):  # O(1)
+    def __init__(self, seconds: float, holder: dict[str, Any] | None) -> None:  # O(1)
         super().__init__(f"lock wait {seconds:g} s")  # O(1)
         self.seconds, self.holder = seconds, holder  # O(1)
 
 
-def full_lock_path(toolchain):  # O(1) read at call time, so SUPERLITE_HOME moves it; one lock file per toolchain (#550)
+def full_lock_path(toolchain: str) -> Path:  # O(1) read at call time, so SUPERLITE_HOME moves it; one lock file per toolchain (#550)
     return state.home() / "locks" / f"full-suite-{toolchain}.lock"  # O(1)
 
 
-def lock_toolchain(spec):  # O(len command) the toolchain a full run's lock is named for: python, xcode, or the spec's language
+def lock_toolchain(spec: dict[str, Any]) -> str:  # O(len command) the toolchain a full run's lock is named for: python, xcode, or the spec's language
     if spec.get("python"):  # O(1)
         return "python"  # O(1)
     command = str(spec.get("command") or "")  # O(1)
@@ -214,7 +221,7 @@ def lock_toolchain(spec):  # O(len command) the toolchain a full run's lock is n
     return language or "shell"  # O(1)
 
 
-def lock_holder(path):  # O(file) the holder record in the lock file, None when missing, empty, half-written or not a record
+def lock_holder(path: str | Path) -> dict[str, Any] | None:  # O(file) the holder record in the lock file, None when missing, empty, half-written or not a record
     try:  # O(1)
         info = json.loads(Path(path).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -222,7 +229,7 @@ def lock_holder(path):  # O(file) the holder record in the lock file, None when 
     return info if isinstance(info, dict) and isinstance(info.get("pid"), int) and not isinstance(info.get("pid"), bool) else None  # O(1)
 
 
-def holder_text(info):  # O(1) `pid P in ROOT (task T) since HH:MM:SS`
+def holder_text(info: dict[str, Any] | None) -> str:  # O(1) `pid P in ROOT (task T) since HH:MM:SS`
     if not info:  # O(1)
         return "another run"  # O(1)
     text = f"pid {info.get('pid')} in {info.get('root')}"  # O(1)
@@ -234,7 +241,7 @@ def holder_text(info):  # O(1) `pid P in ROOT (task T) since HH:MM:SS`
     return text  # O(1)
 
 
-def wait_detail(holder):  # O(file) `pid P in ROOT (task T) since HH:MM:SS, N min ago` plus the holder root's last full run length when known
+def wait_detail(holder: dict[str, Any] | None) -> str:  # O(file) `pid P in ROOT (task T) since HH:MM:SS, N min ago` plus the holder root's last full run length when known
     text = holder_text(holder)  # O(1)
     if not holder:  # O(1)
         return text  # O(1)
@@ -250,7 +257,7 @@ def wait_detail(holder):  # O(file) `pid P in ROOT (task T) since HH:MM:SS, N mi
     return text  # O(1)
 
 
-def note_holder(note):  # O(file) the lock's current holder named by a .lockwait note; the note's own copy, or a bare old-style holder dict, when the lock is free
+def note_holder(note: str | Path) -> dict[str, Any] | None:  # O(file) the lock's current holder named by a .lockwait note; the note's own copy, or a bare old-style holder dict, when the lock is free
     try:  # O(1)
         data = json.loads(Path(note).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -264,7 +271,7 @@ def note_holder(note):  # O(file) the lock's current holder named by a .lockwait
     return current or (inner if isinstance(inner, dict) and isinstance(inner.get("pid"), int) else None)  # O(1)
 
 
-def admission_note(note):  # O(file) the .lockwait note of a run waiting for the admission command, None for any other note or a dead pid
+def admission_note(note: str | Path) -> dict[str, Any] | None:  # O(file) the .lockwait note of a run waiting for the admission command, None for any other note or a dead pid
     try:  # O(1)
         data = json.loads(Path(note).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -274,7 +281,7 @@ def admission_note(note):  # O(file) the .lockwait note of a run waiting for the
     return data if full_queue.pid_alive(data["pid"]) else None  # O(1)
 
 
-def lock_name(note):  # O(file) the toolchain in a .lockwait note's lock path, python for an old-style note
+def lock_name(note: str | Path) -> str:  # O(file) the toolchain in a .lockwait note's lock path, python for an old-style note
     try:  # O(1)
         name = Path(json.loads(Path(note).read_text(encoding="utf-8"))["lock"]).stem  # O(file)
     except (OSError, ValueError, KeyError, TypeError):  # O(1)
@@ -282,7 +289,7 @@ def lock_name(note):  # O(file) the toolchain in a .lockwait note's lock path, p
     return name[len("full-suite-"):] if name.startswith("full-suite-") else "python"  # O(1)
 
 
-def is_ancestor(pid):  # O(64) ps calls; True when pid is a parent, grandparent... of this process
+def is_ancestor(pid: int) -> bool:  # O(64) ps calls; True when pid is a parent, grandparent... of this process
     cur = os.getppid()  # O(1)
     for _ in range(64):  # O(64)
         if cur <= 1:  # O(1)
@@ -298,7 +305,7 @@ def is_ancestor(pid):  # O(64) ps calls; True when pid is a parent, grandparent.
 
 
 @contextlib.contextmanager
-def full_suite_lock(a, label, toolchain="python", enabled=True):  # O(wait / LOCK_POLL) polls; a full run holds the machine-wide lock around its test command
+def full_suite_lock(a: argparse.Namespace, label: str, toolchain: str = "python", enabled: bool = True) -> Generator[None]:  # O(wait / LOCK_POLL) polls; a full run holds the machine-wide lock around its test command
     if label == "full" and not enabled:  # O(1)
         print('run_tests: no full-suite lock: test-cmd.json sets "lock": false (its test command runs on another machine)', file=sys.stderr)  # O(1)
         yield  # O(1)
@@ -319,7 +326,7 @@ def full_suite_lock(a, label, toolchain="python", enabled=True):  # O(wait / LOC
         yield  # O(1)
         return  # O(1)
     note = Path(a.summary).with_suffix(".lockwait")  # O(1)
-    me = {"id": uuid.uuid4().hex, "pid": os.getpid(), "root": str(Path.cwd()), "task": a.task, "time": time.time(), "seen": time.time()}  # O(1)
+    me: dict[str, Any] = {"id": uuid.uuid4().hex, "pid": os.getpid(), "root": str(Path.cwd()), "task": a.task, "time": time.time(), "seen": time.time()}  # O(1)
     try:  # the finally frees the lock, leaves the queue and deletes the note | O(1)
         t0 = time.monotonic()  # O(1)
         waited = False  # O(1)
@@ -328,6 +335,7 @@ def full_suite_lock(a, label, toolchain="python", enabled=True):  # O(wait / LOC
         while True:  # O(wait / LOCK_POLL) iterations
             if time.monotonic() - last_seen >= QUEUE_SEEN:  # O(1)
                 me["seen"], last_seen = time.time(), time.monotonic()  # O(1)
+            snap: dict[str, Any]  # O(1)
             try:  # O(1)
                 snap = full_queue.join(path, me)  # O(queue)
             except OSError:  # an unwritable queue never blocks the run | O(1)
@@ -341,7 +349,8 @@ def full_suite_lock(a, label, toolchain="python", enabled=True):  # O(wait / LOC
                 holder = lock_holder(path)  # O(file)
                 if not waited:  # O(1)
                     waited = True  # O(1)
-                    detail = wait_detail(holder) if holder else "next in line: " + holder_text(snap["first"])  # O(file)
+                    first: Any = snap["first"]  # O(1)
+                    detail = wait_detail(holder) if holder else "next in line: " + holder_text(first)  # O(file)
                     print(f"run_tests: waiting for the {toolchain} full-suite lock (held by {detail}); {toolchain} full runs on one machine run one at a time, in arrival order: queue place {snap['place']} of {snap['queued']}".replace("(held by next in line:", "(next in line:"), file=sys.stderr)  # O(1)
                 if shown != (snap["place"], snap["queued"]):  # O(1)
                     shown = (snap["place"], snap["queued"])  # O(1)
@@ -381,14 +390,15 @@ def full_suite_lock(a, label, toolchain="python", enabled=True):  # O(wait / LOC
 
 
 class Gate:  # O(1) where a full run's commands run: through the admission command, or under the full-suite lock (#655)
-    def __init__(self, a: Any = None, toolchain="python", prefix=None, stack: Any = None):  # O(1)
+    def __init__(self, a: argparse.Namespace | None = None, toolchain: str = "python", prefix: list[str] | None = None, stack: contextlib.ExitStack | None = None) -> None:  # O(1)
         self.a, self.toolchain, self.prefix, self.stack = a, toolchain, prefix, stack  # O(1)
         self.waited = 0.0  # seconds the admission command held the run before its tests started | O(1)
 
-    def run(self, cmd, limit=None, shell=False, env=None, cwd=None):  # O(o) + the run; LimitHit past `limit` seconds
+    def run(self, cmd: str | list[str], limit: float | None = None, shell: bool = False, env: Mapping[str, str] | None = None, cwd: str | Path | None = None) -> subprocess.CompletedProcess[Any]:  # O(o) + the run; LimitHit past `limit` seconds
         if self.prefix:  # O(1)
+            assert self.a is not None and self.stack is not None  # a prefix is set only with an argparse namespace and an exit stack (full_run_gate) | O(1)
             try:  # O(1)
-                r = full_gate.run_admitted(self.prefix, cmd, limit, self.a.lock_wait, {**(env if env is not None else os.environ), LOCK_ENV: str(os.getpid())}, cwd,  # O(o)
+                r = full_gate.run_admitted(self.prefix, cmd, limit, self.a.lock_wait, {**(env if env is not None else os.environ), LOCK_ENV: str(os.getpid())}, str(cwd) if cwd else None,  # O(o)
                                            Path(self.a.summary).with_suffix(".lockwait"))  # O(1)
                 self.waited += r.waited  # O(1)
                 return r  # O(1)
@@ -397,12 +407,13 @@ class Gate:  # O(1) where a full run's commands run: through the admission comma
                 self.prefix = None  # O(1)
                 self.stack.enter_context(full_suite_lock(self.a, "full", self.toolchain))  # O(wait / LOCK_POLL)
             except subprocess.TimeoutExpired as e:  # O(o)
+                assert limit is not None  # a timeout fires only with a limit | O(1)
                 raise LimitHit(limit, (e.output or b"").decode("utf-8", errors="replace"), cmd if isinstance(cmd, str) else shlex.join(cmd)) from None  # O(o)
         return run_captured(cmd, limit=limit, **({"shell": True} if shell else {}), **({"env": env} if env is not None else {}), **({"cwd": cwd} if cwd else {}))  # O(o) + the run
 
 
 @contextlib.contextmanager
-def full_run_gate(a, label, toolchain="python", enabled=True):  # O(wait / LOCK_POLL); per machine.json "admission": the admission command, the machine itself ("self") or the full-suite lock (#659)
+def full_run_gate(a: argparse.Namespace, label: str, toolchain: str = "python", enabled: bool = True) -> Generator[Gate]:  # O(wait / LOCK_POLL); per machine.json "admission": the admission command, the machine itself ("self") or the full-suite lock (#659)
     adm = full_gate.Admission(None, None, None, None)  # O(1)
     if label == "full" and enabled:  # O(1)
         adm = full_gate.admission_for(toolchain)  # O(file)
@@ -439,7 +450,7 @@ class Stopped(Exception):  # O(1) SIGTERM or SIGHUP reached run_tests; run_tree 
     pass  # O(1)
 
 
-def project_root(start):  # O(d) stats, d = depth of start
+def project_root(start: str | Path) -> Path | None:  # O(d) stats, d = depth of start
     """Nearest ancestor-or-self of start holding a `.superlite/` directory, else None.
 
     The walk stops at the first directory holding `.git` (file or directory): a nested
@@ -456,7 +467,7 @@ def project_root(start):  # O(d) stats, d = depth of start
 ALSO_RULING = "declared before the test run (run_tests --also)"  # the ledger text of an --also claim
 
 
-def root_relative(x, cwd, root):  # O(len x) x against cwd, unless only the root holds it: then x is already root-relative (#548)
+def root_relative(x: str, cwd: str | Path, root: str | Path) -> str:  # O(len x) x against cwd, unless only the root holds it: then x is already root-relative (#548)
     mine = os.path.relpath(os.path.join(cwd, x), root)  # O(len)
     bare = x.split("::", 1)[0]  # O(len)
     prefix = os.path.relpath(cwd, root).replace(os.sep, "/") + "/"  # O(len) the cwd's own root-relative prefix; only a doubled prefix is read from the root
@@ -466,9 +477,9 @@ def root_relative(x, cwd, root):  # O(len x) x against cwd, unless only the root
     return x  # O(1)
 
 
-def to_root(a, argv, cwd, root):  # O(len argv + p) rewrite --fast paths against cwd, then chdir to root
+def to_root(a: argparse.Namespace, argv: list[str], cwd: str | Path, root: str | Path) -> None:  # O(len argv + p) rewrite --fast paths against cwd, then chdir to root
     """Relative --fast paths are rewritten (in a.fast and in argv) so they stay valid from the root."""
-    def fix(chunk):  # O(len chunk)
+    def fix(chunk: str) -> str:  # O(len chunk)
         parts = [x if os.path.isabs(x) else root_relative(x, cwd, root) for x in split_fast(chunk, cwd)]  # O(len chunk)
         return ",".join(parts)  # O(len chunk)
     eq = [j for j, x in enumerate(argv) if x.startswith("--fast=")]  # --fast=PATH spelling | O(len argv)
@@ -511,7 +522,7 @@ def to_root(a, argv, cwd, root):  # O(len argv + p) rewrite --fast paths against
     print(f"run_tests: running from {root}", file=sys.stderr)  # O(1)
 
 
-def env_keys(a):  # the keys of the caller's --env list (K=V, key before the first =), order kept, each once; a record run's own entries never count | O(e)
+def env_keys(a: argparse.Namespace) -> list[str]:  # the keys of the caller's --env list (K=V, key before the first =), order kept, each once; a record run's own entries never count | O(e)
     if getattr(a, "record", False):  # O(1)
         return []  # O(1)
     keys: list[str] = []  # O(1)
@@ -522,12 +533,12 @@ def env_keys(a):  # the keys of the caller's --env list (K=V, key before the fir
     return keys  # O(1)
 
 
-def pointer_path(summary):  # O(1)
+def pointer_path(summary: str | Path) -> Path:  # O(1)
     p = Path(summary)  # O(1)
     return p.with_name(p.stem + ".latest")  # O(1)
 
 
-def task_pointer_path(summary, task):  # O(1) `<stem>-<task>.latest` beside the summary
+def task_pointer_path(summary: str | Path, task: str) -> Path:  # O(1) `<stem>-<task>.latest` beside the summary
     p = Path(summary)  # O(1)
     return p.with_name(f"{p.stem}-{task}.latest")  # O(1)
 
@@ -535,22 +546,22 @@ def task_pointer_path(summary, task):  # O(1) `<stem>-<task>.latest` beside the 
 RUN_NAME = re.compile(r"^(.*)-\d{8}T\d{6}-\d+-[0-9a-f]{6}\.json$")  # O(1)
 
 
-def run_stem(mine):  # O(len name) the stem before the run id in a run summary's name, else None
+def run_stem(mine: str | Path) -> str | None:  # O(len name) the stem before the run id in a run summary's name, else None
     m = RUN_NAME.match(Path(mine).name)  # O(len name)
-    return m.group(1) if m else None  # O(1)
+    return str(m.group(1)) if m else None  # O(1)
 
 
-def run_summary_path(summary, run_id):  # O(1)
+def run_summary_path(summary: str | Path, run_id: str) -> Path:  # O(1)
     p = Path(summary)  # O(1)
     return p.with_name(f"{p.stem}-{run_id}{p.suffix}")  # O(1)
 
 
-def output_log_path(summary):  # O(1) `<stem>.output.log` beside the summary
+def output_log_path(summary: str | Path) -> Path:  # O(1) `<stem>.output.log` beside the summary
     p = Path(summary)  # O(1)
     return p.with_name(p.stem + ".output.log")  # O(1)
 
 
-def keep_output(summary, command, rc, text):  # O(n log n) n = logs kept, + file write; keeps the newest 20 logs
+def keep_output(summary: str | Path, command: str, rc: int, text: str) -> str:  # O(n log n) n = logs kept, + file write; keeps the newest 20 logs
     """Write the run's full output (command, exit, blank line, text) to output_log_path(summary); return its path, "" on OSError."""
     try:  # O(1)
         path = output_log_path(Path(summary).resolve())  # O(1)
@@ -564,14 +575,14 @@ def keep_output(summary, command, rc, text):  # O(n log n) n = logs kept, + file
         return ""  # O(1)
 
 
-def save_output(a, command, rc, text):  # O(len text) keep the run's output, remember it for the summary, name it on stderr
+def save_output(a: argparse.Namespace, command: str, rc: int, text: str) -> None:  # O(len text) keep the run's output, remember it for the summary, name it on stderr
     global OUTPUT  # O(1)
     OUTPUT = keep_output(a.summary, command, rc, text)  # O(len text)
     if OUTPUT:  # O(1)
         print(f"run_tests: output {OUTPUT}", file=sys.stderr)  # O(1)
 
 
-def atomic_write(path, text):  # O(len text) + file write
+def atomic_write(path: str | Path, text: str) -> None:  # O(len text) + file write
     p = Path(path)  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1) unique per process
@@ -579,7 +590,7 @@ def atomic_write(path, text):  # O(len text) + file write
     tmp.replace(p)  # O(1) atomic rename
 
 
-def read_pointer(summary):  # O(1)
+def read_pointer(summary: str | Path) -> dict[str, Any] | None:  # O(1)
     try:  # O(1)
         d = json.loads(pointer_path(summary).read_text(encoding="utf-8"))  # O(1)
         return d if isinstance(d, dict) and d.get("id") else None  # O(1)
@@ -587,7 +598,7 @@ def read_pointer(summary):  # O(1)
         return None  # O(1)
 
 
-def call_cap(env=None) -> float:  # seconds one --wait may last: the harness call length (BASH_MAX_TIMEOUT_MS, else 600 s) less 60 s, half of it under 120 s | O(1)
+def call_cap(env: Mapping[str, str] | None = None) -> float:  # seconds one --wait may last: the harness call length (BASH_MAX_TIMEOUT_MS, else 600 s) less 60 s, half of it under 120 s | O(1)
     raw = (os.environ if env is None else env).get("BASH_MAX_TIMEOUT_MS")  # O(1)
     try:  # O(1)
         call = float(raw) / 1000.0 if raw is not None else 600.0  # O(1)
@@ -598,7 +609,7 @@ def call_cap(env=None) -> float:  # seconds one --wait may last: the harness cal
     return call / 2 if call < 120 else call - 60  # O(1)
 
 
-def predicted_length(root, mode: str) -> tuple:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None) | O(L)
+def predicted_length(root: str | Path, mode: str) -> tuple[float | None, str | None]:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None) | O(L)
     try:  # O(1)
         import predict_live  # predict_live imports run_tests, so not at module level | O(1)
         t = predict_live.project_tests(Path(root), {})  # O(L)
@@ -612,7 +623,7 @@ def predicted_length(root, mode: str) -> tuple:  # (seconds, source text) the pl
         return None, None  # O(1)
 
 
-def tree_has_run(tree) -> bool:  # True when the tree's ledger holds a `- tests` line | O(L)
+def tree_has_run(tree: str | Path) -> bool:  # True when the tree's ledger holds a `- tests` line | O(L)
     try:  # O(1)
         import finish  # O(1)
         lines = (Path(tree) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()  # O(L)
@@ -621,7 +632,7 @@ def tree_has_run(tree) -> bool:  # True when the tree's ledger holds a `- tests`
         return False  # O(1)
 
 
-def cold_tree(a) -> tuple:  # (factor, kind) for the predicted length: factor above 1 for the first run in a fresh mutation, task or worker tree on a compiled stack (#1205, #1215), else (1.0, None) | O(m + f)
+def cold_tree(a: argparse.Namespace) -> tuple[float, str | None]:  # (factor, kind) for the predicted length: factor above 1 for the first run in a fresh mutation, task or worker tree on a compiled stack (#1205, #1215), else (1.0, None) | O(m + f)
     try:  # O(1)
         if getattr(a, "mutate", None):  # O(1)
             if tree_has_run(a.mutate[1]):  # O(L)
@@ -644,7 +655,7 @@ def cold_tree(a) -> tuple:  # (factor, kind) for the predicted length: factor ab
         return 1.0, None  # O(1)
 
 
-def write_run_meta(mine, started: float, mode: str, limit: float, root, cold: float = 1.0, kind: str = "mutation", env: list | None = None) -> tuple:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
+def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, root: str | Path, cold: float = 1.0, kind: str | None = "mutation", env: list[str] | None = None) -> tuple[float | None, str | None]:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
     predicted, source = predicted_length(root, mode)  # O(L)
     if predicted is not None and cold > 1:  # the first build in a fresh mutation, task or worker tree (#1205, #1215) | O(1)
         predicted, source = predicted * cold, f"{source} x {cold:g}, first build in a fresh {kind} tree"  # O(1)
@@ -653,7 +664,7 @@ def write_run_meta(mine, started: float, mode: str, limit: float, root, cold: fl
     return predicted, source  # O(1)
 
 
-def run_meta(mine):  # the run's .meta as a dict, else None | O(1)
+def run_meta(mine: str | Path) -> dict[str, Any] | None:  # the run's .meta as a dict, else None | O(1)
     try:  # O(1)
         data = json.loads(Path(mine).with_suffix(".meta").read_text(encoding="utf-8"))  # O(1)
     except (OSError, ValueError):  # O(1)
@@ -661,11 +672,11 @@ def run_meta(mine):  # the run's .meta as a dict, else None | O(1)
     return data if isinstance(data, dict) else None  # O(1)
 
 
-def _pos(v):  # a number above 0, else None | O(1)
+def _pos(v: object) -> float | None:  # a number above 0, else None | O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None  # O(1)
 
 
-def wait_seconds(meta, now: float, cap: float) -> tuple:  # (seconds the default --wait lasts, whether the cap cut it) | O(1)
+def wait_seconds(meta: dict[str, Any] | None, now: float, cap: float) -> tuple[float, bool]:  # (seconds the default --wait lasts, whether the cap cut it) | O(1)
     expected = [v for v in (_pos((meta or {}).get("predicted")), _pos((meta or {}).get("limit"))) if v is not None]  # O(1)
     started = _pos((meta or {}).get("started"))  # O(1)
     if not expected or started is None:  # O(1)
@@ -683,7 +694,7 @@ GATE_FLAGS = ("-x", "--exitfirst")  # O(1) pass-through flags that only stop ear
 GATE_VALUE_OPTIONS = ("--cov-report", "--cov-fail-under", "--cov-config", "--cov-context", "--maxfail", "--pythonwarnings", "-W", "-p")  # O(1) these take the next word unless glued with =
 
 
-def selects_tests(args, gates=True):  # True when a pass-through word may narrow which tests run: any word that is no gate or warning option or its value; with gates False (a runner that is not pytest) every word narrows (#1199) | O(n)
+def selects_tests(args: Sequence[str], gates: bool = True) -> bool:  # True when a pass-through word may narrow which tests run: any word that is no gate or warning option or its value; with gates False (a runner that is not pytest) every word narrows (#1199) | O(n)
     if not gates:  # the gate list is pytest's: any other runner may read any word as a selector | O(1)
         return bool(args)  # O(1)
     i = 0  # O(1)
@@ -701,33 +712,33 @@ def selects_tests(args, gates=True):  # True when a pass-through word may narrow
     return False  # O(1)
 
 
-def gates_are_pytest(a):  # True when the resolved full-run command is pytest (the built-in runner or a pytest test-cmd.json command), cached on a; False when it is anything else or cannot be resolved | O(m + f) once
+def gates_are_pytest(a: argparse.Namespace) -> bool:  # True when the resolved full-run command is pytest (the built-in runner or a pytest test-cmd.json command), cached on a; False when it is anything else or cannot be resolved | O(m + f) once
     if getattr(a, "gate_pytest", None) is None:  # O(1)
         try:  # O(1)
             spec = fast_spec([], quiet=True)  # O(m + f)
             a.gate_pytest = bool(spec and (spec["python"] or is_pytest_command(spec["command"])))  # O(len command)
         except Exception:  # an unresolvable runner narrows on any word, as before #1199 | O(1)
             a.gate_pytest = False  # O(1)
-    return a.gate_pytest  # O(1)
+    return bool(a.gate_pytest)  # O(1)
 
 
-def passthrough_selects(a):  # True when a's pass-through words may narrow the run | O(n)
+def passthrough_selects(a: argparse.Namespace) -> bool:  # True when a's pass-through words may narrow the run | O(n)
     words = getattr(a, "passthrough", None) or []  # O(1)
     return bool(words) and selects_tests(words, gates_are_pytest(a))  # O(n)
 
 
-def narrowed(a):  # a run limited by paths, a marker or test-selecting pass-through args is fast, not full | O(n)
+def narrowed(a: argparse.Namespace) -> bool:  # a run limited by paths, a marker or test-selecting pass-through args is fast, not full | O(n)
     return bool(a.fast or a.affected or a.marker or passthrough_selects(a))  # O(n)
 
 
-def start_background(a, argv):  # O(len argv) + one detached spawn
+def start_background(a: argparse.Namespace, argv: list[str]) -> int:  # O(len argv) + one detached spawn
     run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{os.urandom(3).hex()}"  # O(1) unique id
     mine = run_summary_path(a.summary, run_id).resolve()  # O(1) absolute: --wait may run from another cwd
     child = [sys.executable, str(Path(__file__).resolve()),  # O(len argv)
              *[x for x in argv if x != "--background"],  # O(len argv)
              "--summary", str(mine), "--publish", str(Path(a.summary).resolve()), "--run-id", run_id,  # O(1) last flag wins
              *(["--", *a.passthrough] if a.passthrough else [])]  # the pass-through stays last, after the child's own flags | O(t)
-    ptr = {"id": run_id, "summary": str(mine), "started": time.time(),  # O(1)
+    ptr: dict[str, Any] = {"id": run_id, "summary": str(mine), "started": time.time(),  # O(1)
            "mode": "fast" if narrowed(a) else ENV_MODE if env_keys(a) else "full"}  # O(1)
     atomic_write(pointer_path(a.summary), json.dumps(ptr) + "\n")  # O(1)
     if a.task:  # a wait on an earlier run of this task finds its newest run (#507) | O(1)
@@ -751,7 +762,7 @@ def start_background(a, argv):  # O(len argv) + one detached spawn
     return 0  # O(1)
 
 
-def pid_alive(mine):  # O(1) True when the pid recorded for a background run is a live process, False when gone or unknown (never claim a dead pid runs)
+def pid_alive(mine: Path) -> bool:  # O(1) True when the pid recorded for a background run is a live process, False when gone or unknown (never claim a dead pid runs)
     if os.name == "nt":  # O(1) no cheap liveness probe: say nothing
         return False  # O(1)
     try:  # O(1)
@@ -766,21 +777,22 @@ def pid_alive(mine):  # O(1) True when the pid recorded for a background run is 
     return True  # O(1)
 
 
-def wait_line(path):  # O(1)
+def wait_line(path: str | Path) -> str:  # O(1)
     sl = str(Path(__file__).resolve().with_name("sl"))  # O(1) absolute: shell variables do not persist between calls
     return f'wait: {json.dumps(sl) if " " in sl else sl} run_tests --wait {path}'  # O(1)
 
 
-def wait_target(a):  # O(1)
+def wait_target(a: argparse.Namespace) -> Path | None:  # O(1)
     if a.wait_path:  # O(1) an explicit run
         return Path(a.wait_path)  # O(1)
     ptr = read_pointer(a.summary)  # O(1) bare --wait: the shared pointer
     return Path(ptr["summary"]) if ptr else None  # O(1)
 
 
-def pid_gone(mine):  # O(1) the pid recorded for a background run, when that process no longer exists (POSIX only), else None
+def pid_gone(mine: Path) -> int | None:  # O(1) the pid recorded for a background run, when that process no longer exists (POSIX only), else None
     if os.name == "nt":  # O(1)
         return None  # O(1)
+    pid = 0  # O(1)
     try:  # O(1)
         pid = int(mine.with_suffix(".pid").read_text(encoding="utf-8").strip())  # O(1)
         if pid <= 0:  # O(1)
@@ -793,7 +805,7 @@ def pid_gone(mine):  # O(1) the pid recorded for a background run, when that pro
     return None  # O(1)
 
 
-def failing_text(f):  # `<head>: <reason>` of one failure for the --wait line: the head cut to 60, the reason to 90 (a build error keeps 140) | O(len f)
+def failing_text(f: object) -> str:  # `<head>: <reason>` of one failure for the --wait line: the head cut to 60, the reason to 90 (a build error keeps 140) | O(len f)
     head, _, rest = str(f).partition(": ")  # O(len)
     head = head.removeprefix("-::")  # O(len)
     if head.endswith("build error") or head == "build error":  # O(1)
@@ -804,28 +816,28 @@ def failing_text(f):  # `<head>: <reason>` of one failure for the --wait line: t
 WAIT_STDERR_KEYS = ("output", "warning", "tree", "lacks", "drift", "result_bundles", "references")  # the keys --wait's stderr lines print (#1085)
 
 
-def wait_shown(data, summary):  # --wait's stdout JSON: no per-file counts, no key its stderr prints | O(keys)
+def wait_shown(data: dict[str, Any], summary: str) -> dict[str, Any]:  # --wait's stdout JSON: no per-file counts, no key its stderr prints | O(keys)
     drop = set(WAIT_STDERR_KEYS) | {"files"}  # O(1)
     return {**{k: v for k, v in data.items() if k not in drop}, "summary": summary}  # O(keys)
 
 
-def snapshot_artifacts_path(home) -> Path:  # where a tree run's failed-snapshot images go (#1203) | O(1)
+def snapshot_artifacts_path(home: str | Path) -> Path:  # where a tree run's failed-snapshot images go (#1203) | O(1)
     return Path(home) / ".build" / "snapshot-artifacts"  # O(1)
 
 
-def snapshot_artifacts(folder) -> dict | None:  # the summary entry of a folder holding at least one regular file, else None | O(files)
+def snapshot_artifacts(folder: str | Path) -> dict[str, Any] | None:  # the summary entry of a folder holding at least one regular file, else None | O(files)
     count = sum(1 for p in Path(folder).rglob("*") if p.is_file() and not p.is_symlink())  # O(files)
     return {"path": str(folder), "files": count} if count else None  # O(1)
 
 
-def artifacts_line(data: dict) -> str | None:  # the stderr line naming a summary's failed-snapshot images | O(1)
+def artifacts_line(data: dict[str, Any]) -> str | None:  # the stderr line naming a summary's failed-snapshot images | O(1)
     found = data.get("snapshot_artifacts")  # O(1)
     if not found:  # O(1)
         return None  # O(1)
     return f"run_tests: failed-snapshot images: {found['path']} ({found['files']} file{'' if found['files'] == 1 else 's'})"  # O(1)
 
 
-def summary_line(data):  # the last line of --wait: counts, mode and error | O(1)
+def summary_line(data: dict[str, Any]) -> str:  # the last line of --wait: counts, mode and error | O(1)
     head = f"tests ({data['mode']})" if data.get("mode") else "tests"  # O(1)
     if data.get("paths_dropped"):  # the command took no paths and ran whole (#708) | O(1)
         head = f"tests (whole command, {data['paths_dropped']})"  # O(1)
@@ -852,7 +864,7 @@ def summary_line(data):  # the last line of --wait: counts, mode and error | O(1
 BUNDLE_HEADS = ("Test session results, code coverage, and logs:", "Writing result bundle at path:")  # the xcodebuild lines before a bundle path | O(1)
 
 
-def result_bundles(commands, text, cwd):  # O(c * len + lines) the .xcresult paths a run's commands and output name: at most 5, in order, absolute
+def result_bundles(commands: Iterable[str], text: str, cwd: str | Path) -> list[str]:  # O(c * len + lines) the .xcresult paths a run's commands and output name: at most 5, in order, absolute
     found = []  # O(1)
     for cmd in commands:  # O(c)
         try:  # an unparsable command is skipped | O(1)
@@ -873,7 +885,7 @@ def result_bundles(commands, text, cwd):  # O(c * len + lines) the .xcresult pat
     return out[:5]  # O(1)
 
 
-def outside_bundles(bundles, tree, command):  # O(b + len) the bundles that lie outside the tree; none for a maxapp command (its own build pool)
+def outside_bundles(bundles: Iterable[str], tree: str | Path, command: str) -> list[str]:  # O(b + len) the bundles that lie outside the tree; none for a maxapp command (its own build pool)
     try:  # O(1)
         words = shlex.split(command)  # O(len)
     except ValueError:  # O(1)
@@ -891,8 +903,8 @@ def outside_bundles(bundles, tree, command):  # O(b + len) the bundles that lie 
     return out  # O(1)
 
 
-def tested_tail(data):  # O(1) what a run tested: its tree, the changed files that tree lacks and those that changed while it ran, its result bundle; "" for none
-    def names(items, more=3):  # O(1)
+def tested_tail(data: dict[str, Any]) -> str:  # O(1) what a run tested: its tree, the changed files that tree lacks and those that changed while it ran, its result bundle; "" for none
+    def names(items: list[str], more: int = 3) -> str:  # O(1)
         return ", ".join(items[:more]) + (f" (+{len(items) - more} more)" if len(items) > more else "")  # O(1)
     parts = []  # O(1)
     if data.get("tree"):  # O(1)
@@ -907,35 +919,35 @@ def tested_tail(data):  # O(1) what a run tested: its tree, the changed files th
     return "; ".join(parts)  # O(1)
 
 
-def dropped_note(spec):  # why a fast run's paths were not passed (#708) | O(1)
+def dropped_note(spec: dict[str, Any]) -> str:  # why a fast run's paths were not passed (#708) | O(1)
     slot = "{only_testing}" if spec.get("language") == "swift" else "{files}"  # O(1)
     return f"--fast paths not passed, {spec.get('origin') or 'the test config'} has no {slot}"  # O(1)
 
 
-def skip_non_test(paths):  # O(p) (test paths, non-test paths): docs, config and assets are no tests
+def skip_non_test(paths: Iterable[str]) -> tuple[list[str], list[str]]:  # O(p) (test paths, non-test paths): docs, config and assets are no tests
     skipped = [p for p in paths if testcmd.is_non_test(p)]  # O(p)
     return [p for p in paths if p not in skipped], skipped  # O(p)
 
 
-def non_test_reason(kept, skipped):  # O(p) the refusal text when --fast named only non-test files, else None
+def non_test_reason(kept: list[str], skipped: list[str]) -> str | None:  # O(p) the refusal text when --fast named only non-test files, else None
     return None if kept or not skipped else f"no test paths left: --fast named only non-test files ({', '.join(skipped)})"  # O(p)
 
 
-def read_summary(mine):  # the summary, or None when missing or half-written | O(summary size)
+def read_summary(mine: Path) -> dict[str, Any] | None:  # the summary, or None when missing or half-written | O(summary size)
     try:  # O(1)
         return json.loads(mine.read_text(encoding="utf-8"))  # O(summary size)
     except (OSError, ValueError):  # O(1)
         return None  # O(1)
 
 
-def finished_summary(mine):  # read_summary, but None for a live run's record summary without references: record_finish adds them after sync_back (#1176) | O(summary size)
+def finished_summary(mine: Path) -> dict[str, Any] | None:  # read_summary, but None for a live run's record summary without references: record_finish adds them after sync_back (#1176) | O(summary size)
     alive = pid_alive(mine)  # asked before the read: a run that was gone then has written its last summary | O(1)
     data = read_summary(mine)  # O(summary size)
     pending = alive and data is not None and data.get("mode") == "record" and "references" not in data  # O(1)
     return None if pending else data  # O(1)
 
 
-def newest_run(mine, data):  # O(1) the summary a later run of mine's task started, else None
+def newest_run(mine: Path, data: dict[str, Any]) -> Path | None:  # O(1) the summary a later run of mine's task started, else None
     task, stem = data.get("task"), run_stem(mine)  # O(1)
     if not task or not stem:  # O(1)
         return None  # O(1)
@@ -948,7 +960,7 @@ def newest_run(mine, data):  # O(1) the summary a later run of mine's task start
     return other if later and other.resolve() != Path(mine).resolve() else None  # O(1)
 
 
-def wait_background(a):  # O(timeout / POLL_SECONDS) polls
+def wait_background(a: argparse.Namespace) -> int:  # O(timeout / POLL_SECONDS) polls
     mine = wait_target(a)  # O(1)
     if mine is None:  # O(1)
         print("run_tests: no background run to wait for", file=sys.stderr)  # O(1)
@@ -1027,7 +1039,7 @@ def wait_background(a):  # O(timeout / POLL_SECONDS) polls
     return 0 if green else 1  # O(1)
 
 
-def publish_summary(a):  # O(summary size)
+def publish_summary(a: argparse.Namespace) -> None:  # O(summary size)
     """After a background run: copy its summary to the published path unless a newer run started."""
     if not (a.run_id and a.publish):  # O(1)
         return  # O(1)
@@ -1037,7 +1049,7 @@ def publish_summary(a):  # O(summary size)
     atomic_write(a.publish, Path(a.summary).read_text(encoding="utf-8"))  # O(summary size)
 
 
-def case_file(case):  # O(d) stats, O(d^2) path work (stats are uncached)
+def case_file(case: ET.Element) -> str:  # O(d) stats, O(d^2) path work (stats are uncached)
     f = case.get("file")  # O(1)
     if f:  # O(1)
         return f.replace("\\", "/")  # O(len(f))
@@ -1052,7 +1064,7 @@ def case_file(case):  # O(d) stats, O(d^2) path work (stats are uncached)
     return case.get("name") or "unknown"  # O(1)
 
 
-def failure_line(case, text, fallback):  # O(len(text) + d)
+def failure_line(case: ET.Element, text: str | None, fallback: int) -> int:  # O(len(text) + d)
     base = re.escape(Path(case_file(case)).name)  # O(d) stats + O(len)
     hits = re.findall(rf"{base}:(\d+)", text or "")  # O(len(text))
     return int(hits[-1]) if hits else fallback  # O(1)
@@ -1061,14 +1073,14 @@ def failure_line(case, text, fallback):  # O(len(text) + d)
 COLLECTION_FAILURE = "collection failure"  # pytest's junit <error> message for a test module that fails to import | O(1)
 
 
-def raised(text):  # O(len text)
+def raised(text: str | None) -> str:  # O(len text)
     """The error in a pytest traceback: its last `E ` line, else its last non-blank line."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]  # O(len text)
     errs = [ln[1:].strip() for ln in lines if ln.startswith("E ")]  # O(len text)
     return (errs or lines or ["no error text"])[-1]  # O(1)
 
 
-def collection_report(xml_path):  # O(X + T*(d + len(failure text)))
+def collection_report(xml_path: str | Path) -> tuple[Counts, list[Failure], FileCounts] | None:  # O(X + T*(d + len(failure text)))
     """pytest exit 2 from collection errors: the report's parse (the errors are its failures); None for any other interrupt."""
     try:  # O(1)
         root = ET.parse(xml_path).getroot()  # O(X)
@@ -1079,7 +1091,7 @@ def collection_report(xml_path):  # O(X + T*(d + len(failure text)))
     return parse_junit(xml_path)  # O(X + T*d)
 
 
-def parse_junit(xml_path):  # O(X + T*(d + len(failure text)))
+def parse_junit(xml_path: str | Path) -> tuple[Counts, list[Failure], FileCounts]:  # O(X + T*(d + len(failure text)))
     """-> (counts dict, failures [(file, line, context)], files {file: [ok, bad]});
     skipped test ids are in counts["skipped_tests"]"""
     root = ET.parse(xml_path).getroot()  # O(X) XML parse
@@ -1111,11 +1123,11 @@ def parse_junit(xml_path):  # O(X + T*(d + len(failure text)))
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")  # CSI and OSC escape sequences | O(1)
 
 
-def strip_ansi(text):  # O(len text)
+def strip_ansi(text: str) -> str:  # O(len text)
     return ANSI_RE.sub("", text)  # O(len text)
 
 
-def junit_reports(xml_path, literal):  # O(n log n) for n files next to xml_path
+def junit_reports(xml_path: str | Path, literal: str | Path | None) -> list[Path]:  # O(n log n) for n files next to xml_path
     """Every non-empty `<stem>*.xml` beside xml_path (sidecars) plus the literal report, sorted."""
     found = {p for p in Path(xml_path).parent.glob(Path(xml_path).stem + "*.xml")}  # O(n)
     if literal is not None:  # O(1)
@@ -1123,7 +1135,7 @@ def junit_reports(xml_path, literal):  # O(n log n) for n files next to xml_path
     return sorted(p for p in found if p.exists() and p.stat().st_size)  # O(n log n)
 
 
-def merge_junit(paths):  # O(sum of parse_junit)
+def merge_junit(paths: Iterable[str | Path]) -> tuple[Counts, list[Failure], FileCounts]:  # O(sum of parse_junit)
     """Sum parse_junit over the reports; a file that is not XML is skipped. -> (counts, failures, files)"""
     counts = {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}  # O(1)
     failures, files = [], {}  # O(1)
@@ -1143,7 +1155,7 @@ def merge_junit(paths):  # O(sum of parse_junit)
     return counts, failures, files  # O(1)
 
 
-def existing_verified(log):  # O(B)
+def existing_verified(log: str | Path) -> set[tuple[object, object]]:  # O(B)
     seen = set()  # O(1)
     p = Path(log)  # O(1)
     if p.exists():  # O(1)
@@ -1157,7 +1169,7 @@ def existing_verified(log):  # O(B)
     return seen  # O(1)
 
 
-def write_summary(path, mode, counts, failures, seconds, error=None, files=None, started=None, queued=None):  # O(k + sk) + file write; `queued`: the build gate wait line of a run that never started (#1372)
+def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Failure], seconds: float, error: str | None = None, files: Mapping[str, Sequence[int]] | None = None, started: float | None = None, queued: str | None = None) -> None:  # O(k + sk) + file write; `queued`: the build gate wait line of a run that never started (#1372)
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""  # O(1)
     mode = "record" if RECORDING else mode  # a reference re-record is no test verdict | O(1)
     mode = ENV_MODE if mode == "full" and ENV_RUN else mode  # an --env full run is no suite verdict (#1413) | O(1)
@@ -1223,7 +1235,7 @@ def write_summary(path, mode, counts, failures, seconds, error=None, files=None,
         atomic_write(p.with_name(f"{p.stem}-full{p.suffix}"), p.read_text(encoding="utf-8"))  # O(summary size)
 
 
-def add_incidents(log, items, task=None, extra=None, raw=None):  # O(total c) + one locked append (no spawn in process)
+def add_incidents(log: str | Path, items: Iterable[tuple[Any, ...]], task: str | None = None, extra: dict[str, Any] | None = None, raw: list[dict[str, Any]] | None = None) -> None:  # O(total c) + one locked append (no spawn in process)
     """items: (file, line, context, kind, resolution). A --task run stamps `task` on each entry; `extra` (a dict) is merged
     into every entry after `kind` and `task`; a kind outside
     incident.KINDS (`no-result`) is set after make_entry, as the hooks write theirs. Never spawns `incident add`,
@@ -1254,7 +1266,7 @@ def add_incidents(log, items, task=None, extra=None, raw=None):  # O(total c) + 
         print(f"warning: incidents not logged: {err}", file=sys.stderr)  # O(1)
 
 
-def no_result_log(summary, command, cwd, rc, lines):  # O(L) + file write, keeps the newest 20 logs
+def no_result_log(summary: str | Path, command: str, cwd: str | Path, rc: int, lines: list[str]) -> str:  # O(L) + file write, keeps the newest 20 logs
     """Write `<dir of summary>/no-result-<time>-<ns>.log` (command, cwd, exit, the last 40 lines); return its absolute path, "" on OSError."""
     try:  # O(1)
         d = Path(summary).resolve().parent  # O(1)
@@ -1272,16 +1284,16 @@ def no_result_log(summary, command, cwd, rc, lines):  # O(L) + file write, keeps
 JUNIT_FLAGS = re.compile(r"(?:--junit-?xml|--outputFile\.junit)[= ]\s*(\S+)|--reporter[= ]\s*junit\b.*?--outputFile[= ]\s*(\S+\.xml)|--outputFile[= ]\s*(\S+\.xml)\b.*?--reporter[= ]\s*junit\b")  # O(1) compiled
 
 
-def command_junit(command):  # O(len command) the JUnit path a test command line names (--junitxml, --junit-xml, --outputFile.junit, junit reporter with --outputFile), else None
+def command_junit(command: str) -> str | None:  # O(len command) the JUnit path a test command line names (--junitxml, --junit-xml, --outputFile.junit, junit reporter with --outputFile), else None
     m = JUNIT_FLAGS.search(command)  # O(len)
     return next((g.strip("'\"") for g in m.groups() if g), None) if m else None  # O(1)
 
 
-def no_result_target(command, rc, log, cause=None, kind=None):  # O(1) the feedback target of a no-result stop: the kind (why there was no result) leads
+def no_result_target(command: str, rc: int, log: str, cause: str | None = None, kind: str | None = None) -> str:  # O(1) the feedback target of a no-result stop: the kind (why there was no result) leads
     return (f"nothing collected: {cause}; " if cause else f"{kind}; " if kind else "") + f"exit {rc} from `{command[:TARGET_COMMAND_CHARS]}`; log {log or 'not written'}"  # O(1)
 
 
-def signal_name(rc):  # O(1) the signal a return code means (-9 or 128+9 -> SIGKILL), None for an ordinary exit code
+def signal_name(rc: int) -> str | None:  # O(1) the signal a return code means (-9 or 128+9 -> SIGKILL), None for an ordinary exit code
     num = -rc if rc < 0 else rc - 128 if 128 < rc <= 128 + 64 else 0  # O(1)
     try:  # O(1)
         name = signal.Signals(num).name if num else None  # O(1)
@@ -1290,7 +1302,7 @@ def signal_name(rc):  # O(1) the signal a return code means (-9 or 128+9 -> SIGK
         return None  # O(1)
 
 
-def killed_reason(sig, rc):  # O(1) the summary error of a run whose test processes a signal ended, with the machine snapshot when known
+def killed_reason(sig: str, rc: int) -> str:  # O(1) the summary error of a run whose test processes a signal ended, with the machine snapshot when known
     try:  # a snapshot failure never stops a run | O(registry + p)
         import machine_load  # noqa: PLC0415  # O(module)
         snap = machine_load.snapshot_text()  # O(registry + p)
@@ -1299,7 +1311,7 @@ def killed_reason(sig, rc):  # O(1) the summary error of a run whose test proces
     return f"test run killed by {sig} (exit {rc}): its test processes were killed, not failed" + (f"; {snap}" if snap else "")  # O(1)
 
 
-def record_no_result(a, reason, command, rc, lines, tree=None, cause=None, sig=None, kind=None):  # O(L + c) log the stop's trace, print its path, log the incident
+def record_no_result(a: argparse.Namespace, reason: str, command: str, rc: int, lines: list[str], tree: str | Path | None = None, cause: str | None = None, sig: str | None = None, kind: str | None = None) -> None:  # O(L + c) log the stop's trace, print its path, log the incident
     log = no_result_log(a.summary, command, str(tree) if tree else str(Path.cwd()), rc, lines)  # O(L)
     print(f"run_tests: no-result log {log}", file=sys.stderr)  # O(1)
     extra = {"target": no_result_target(command, rc, log, cause, kind), "command": command[:INCIDENT_COMMAND_CHARS], "exit": rc, "log": log}  # O(1)
@@ -1310,7 +1322,7 @@ def record_no_result(a, reason, command, rc, lines, tree=None, cause=None, sig=N
     add_incidents(a.log, [("-", 0, reason, "no-result", "open")], a.task, extra)  # a run with nothing to read is a stop, not a pass (#140) | O(c)
 
 
-def resolve_passed(log, task, failures, files, green=False, full=False, started=None, covered=None):  # O(B + I + k) read the log once, one append (#180, #380)
+def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], files: Mapping[str, Sequence[int]], green: bool = False, full: bool = False, started: float | None = None, covered: list[str] | bool | None = None) -> None:  # O(B + I + k) read the log once, one append (#180, #380)
     """Close open test-failure incidents logged before this run: a --task run closes its tests that pass now (`fixed: passed on a later run`);
     a green --task run also closes that task's `-` failures (`fixed: a green <task> run`) and re-logs other tasks' open ones there, so a sibling's red stays open; a green --full run without --task closes every
     run_tests failure (`fixed: the full suite passed`). The entry is what `sl incident resolve` writes (kind of the open entry, resolution `fixed`)."""
@@ -1339,11 +1351,11 @@ def resolve_passed(log, task, failures, files, green=False, full=False, started=
     cov = {norm(c) for c in covered} if covered and covered is not True else set()  # O(p) a counted run's covered files count as ran (#499)
     failing = {(norm(f), ctx.split(": ", 1)[0]) for f, _line, ctx in failures}  # (file, test name) still red | O(k)
 
-    def before(e):  # O(1) logged before this run started
+    def before(e: dict[str, Any]) -> bool:  # O(1) logged before this run started
         ep = e.get("epoch")  # O(1)
-        return started is None or isinstance(ep, bool) or not isinstance(ep, (int, float)) or ep < started  # O(1)
+        return bool(started is None or isinstance(ep, bool) or not isinstance(ep, (int, float)) or ep < started)  # O(1)
 
-    def context(f, e):  # O(len) the closing context for the entry, or None to keep it open
+    def context(f: str, e: dict[str, Any]) -> str | None:  # O(len) the closing context for the entry, or None to keep it open
         if e.get("kind") != "test-failure" or str(e.get("resolution", "")).lower() in resolved or not before(e):  # no rule closes an entry logged at or after this run's start | O(1)
             return None  # O(1)
         if task and e.get("task") == task and (norm(f) in ran or norm(f) in cov or covered is True and f != "-") and (norm(f), str(e.get("context", "")).split(": ", 1)[0]) not in failing:  # O(len)
@@ -1371,8 +1383,8 @@ def resolve_passed(log, task, failures, files, green=False, full=False, started=
 NODE_TEST_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")  # O(1) --fast paths of a non-Python project that are checked for existence
 
 
-def split_fast(chunk, base="."):  # O(len chunk) the --fast chunk as paths: commas split, a part with spaces is a space list unless it is one existing path under base
-    out = []  # O(1)
+def split_fast(chunk: str, base: str | Path = ".") -> list[str]:  # O(len chunk) the --fast chunk as paths: commas split, a part with spaces is a space list unless it is one existing path under base
+    out: list[str] = []  # O(1)
     for part in nt.csv(chunk):  # O(len chunk)
         if re.search(r"\s", part) and not (Path(base) / part.split("::", 1)[0]).exists():  # O(1)
             out.extend(part.split())  # O(len part)
@@ -1381,7 +1393,7 @@ def split_fast(chunk, base="."):  # O(len chunk) the --fast chunk as paths: comm
     return out  # O(1)
 
 
-def is_pytest_command(command):  # O(len command) True when a word of the command is pytest or py.test
+def is_pytest_command(command: str) -> bool:  # O(len command) True when a word of the command is pytest or py.test
     try:  # O(1)
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)  # O(1)
         lex.whitespace_split = True  # O(1)
@@ -1391,7 +1403,7 @@ def is_pytest_command(command):  # O(len command) True when a word of the comman
     return any(Path(w.replace("\\", "/")).name in ("pytest", "py.test") for w in words)  # O(len)
 
 
-def gate_exit_red(a, returncode, counts, failures, text):  # O(o) pytest exit 1 over a green result with pass-through words: one red failure naming the gate line
+def gate_exit_red(a: argparse.Namespace, returncode: int, counts: Counts, failures: list[Failure], text: str) -> None:  # O(o) pytest exit 1 over a green result with pass-through words: one red failure naming the gate line
     if returncode != 1 or not getattr(a, "passthrough", None) or counts["failed"] or failures:  # O(1)
         return  # O(1)
     m = re.search(r"^.*(?:FAIL Required test coverage|Required test coverage of .* not reached).*$", strip_ansi(text), re.M)  # O(o)
@@ -1399,22 +1411,22 @@ def gate_exit_red(a, returncode, counts, failures, text):  # O(o) pytest exit 1 
     counts["failed"] += 1  # O(1)
 
 
-def uncollectable_paths(paths):  # O(p) existing files that are not .py: pytest cannot collect them
+def uncollectable_paths(paths: Iterable[str]) -> list[str]:  # O(p) existing files that are not .py: pytest cannot collect them
     return [p for p in paths if "..." not in p and not p.split("::", 1)[0].endswith(".py") and Path(p.split("::", 1)[0]).is_file()]  # O(p)
 
 
-def uncollectable_line(paths):  # O(p) the usage-error text for such paths, else None
+def uncollectable_line(paths: Iterable[str]) -> str | None:  # O(p) the usage-error text for such paths, else None
     bad = uncollectable_paths(paths)  # O(p)
     if not bad:  # O(1)
         return None  # O(1)
     return f"pytest cannot collect {', '.join(bad)} (not a .py file): run it through the task's **Tests:** cmd=<command> or a .superlite/test-cmd.json command that runs it"  # O(p)
 
 
-def missing_fast_paths(paths, python=True, pytest=False):  # O(p) the --fast paths that do not exist (a `::node` suffix is dropped; a `...` pattern is never checked; a non-Python project checks Node test files only)
+def missing_fast_paths(paths: Iterable[str], python: bool = True, pytest: bool = False) -> list[str]:  # O(p) the --fast paths that do not exist (a `::node` suffix is dropped; a `...` pattern is never checked; a non-Python project checks Node test files only)
     return [p for p in paths if "..." not in p and (python or p.split("::", 1)[0].endswith(NODE_TEST_SUFFIXES + ((".py",) if pytest else ()))) and not Path(p.split("::", 1)[0]).exists()]  # O(p)
 
 
-def missing_line(paths, cwd, root, python=True, pytest=False):  # O(p) the usage-error text for missing --fast paths, else None
+def missing_line(paths: Iterable[str], cwd: str | Path, root: str | Path, python: bool = True, pytest: bool = False) -> str | None:  # O(p) the usage-error text for missing --fast paths, else None
     gone = missing_fast_paths(paths, python, pytest)  # O(p)
     if not gone:  # O(1)
         return None  # O(1)
@@ -1424,7 +1436,7 @@ def missing_line(paths, cwd, root, python=True, pytest=False):  # O(p) the usage
 NODE_RUNNERS = {"npm", "npx", "pnpm", "yarn", "bun", "bunx", "vitest", "jest", "mocha"}  # O(1)
 
 
-def node_install_line(root, spec):  # O(m + f) the usage-error text for a Node runner without node_modules, else None
+def node_install_line(root: str | Path, spec: dict[str, Any] | None) -> str | None:  # O(m + f) the usage-error text for a Node runner without node_modules, else None
     if not spec or spec.get("python") or not spec.get("command") or (spec.get("setup") or "").strip():  # O(1)
         return None  # O(1)
     try:  # O(1)
@@ -1459,7 +1471,7 @@ def node_install_line(root, spec):  # O(m + f) the usage-error text for a Node r
     return line  # O(1)
 
 
-def node_search_folders(root):  # O(d) root and its parents up to and including the nearest folder whose .git is a directory; root alone when none (#1120)
+def node_search_folders(root: str | Path) -> list[Path]:  # O(d) root and its parents up to and including the nearest folder whose .git is a directory; root alone when none (#1120)
     root = Path(root)  # O(1)
     found = []  # O(d)
     for folder in (root, *root.parents):  # O(d)
@@ -1469,7 +1481,7 @@ def node_search_folders(root):  # O(d) root and its parents up to and including 
     return [root]  # O(1)
 
 
-def _link_dir(src, dst):  # O(d) symlink dst to src (relative); True when the link changed
+def _link_dir(src: Path, dst: Path) -> bool:  # O(d) symlink dst to src (relative); True when the link changed
     if dst.is_symlink():  # O(1)
         try:  # a link loop must not crash the run | O(1)
             same = dst.resolve() == src.resolve()  # O(d)
@@ -1490,7 +1502,7 @@ def _link_dir(src, dst):  # O(d) symlink dst to src (relative); True when the li
     return True  # O(1)
 
 
-def refresh_mtimes(tree, task, paths):  # O(P * size) touch the overlaid files whose bytes changed since the last run; returns the count touched
+def refresh_mtimes(tree: str | Path, task: str, paths: Iterable[str]) -> int:  # O(P * size) touch the overlaid files whose bytes changed since the last run; returns the count touched
     tree = Path(tree)  # O(1)
     store = tree.parent / f"{task}.digests.json"  # O(1)
     try:  # O(1)
@@ -1517,13 +1529,13 @@ def refresh_mtimes(tree, task, paths):  # O(P * size) touch the overlaid files w
     return touched  # O(1)
 
 
-def outside_tree(root, overlay):  # O(f * o) + two spawns: changed files of the main tree that are not in the task's tree
+def outside_tree(root: str | Path, overlay: Iterable[str]) -> list[str]:  # O(f * o) + two spawns: changed files of the main tree that are not in the task's tree
     copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
     have = set(overlay)  # O(f)
     return sorted((set(copy) | set(delete)) - have)  # O(f log f)
 
 
-def also_claims(a):  # O(c + k) ledger rulings for the --also files this run declares
+def also_claims(a: argparse.Namespace) -> None:  # O(c + k) ledger rulings for the --also files this run declares
     for raw in a.also:  # O(k) iterations
         f = Path(raw).as_posix() if not os.path.isabs(raw) else os.path.relpath(raw, Path.cwd()).replace(os.sep, "/") + ("/" if raw.endswith("/") else "")  # O(len)
         if ct.also_owned(a.ledger).get(f) == a.task:  # already claimed by this task | O(c)
@@ -1532,7 +1544,7 @@ def also_claims(a):  # O(c + k) ledger rulings for the --also files this run dec
         print(f"run_tests: {a.task} also commits {f} (ledger ruling; commit_task {a.task} commits it)", file=sys.stderr)  # O(1)
 
 
-def package_dirs(tree):  # O(F log F) the tree's package folders (posix, sorted), outside node_modules; [] on a git error
+def package_dirs(tree: str | Path) -> list[str]:  # O(F log F) the tree's package folders (posix, sorted), outside node_modules; [] on a git error
     try:  # O(1)
         names = trees.split_z(trees.git(tree, "ls-files", "-co", "--exclude-standard", "-z"))  # O(F)
     except (RuntimeError, OSError):  # not a git tree, or no git binary | O(1)
@@ -1545,7 +1557,7 @@ def package_dirs(tree):  # O(F log F) the tree's package folders (posix, sorted)
     return sorted(out)  # O(F log F)
 
 
-def unlink_node_modules(root, tree):  # O(F log F) remove the tree's links to the root's node_modules folders; True when any went (#1419)
+def unlink_node_modules(root: str | Path, tree: str | Path) -> bool:  # O(F log F) remove the tree's links to the root's node_modules folders; True when any went (#1419)
     root, tree = Path(root).resolve(), Path(tree)  # O(1)
     dirs = {"", *package_dirs(tree)}  # O(F log F)
     try:  # a link whose folder has no package.json any more | O(1)
@@ -1567,7 +1579,7 @@ def unlink_node_modules(root, tree):  # O(F log F) remove the tree's links to th
     return gone > 0  # O(1)
 
 
-def link_node_modules(root, tree, spec):  # O(F log F) link the root's and each package's node_modules into an isolated task tree, or remove those links for a maxapp remote command; True when any link changed
+def link_node_modules(root: str | Path, tree: str | Path, spec: dict[str, Any]) -> bool:  # O(F log F) link the root's and each package's node_modules into an isolated task tree, or remove those links for a maxapp remote command; True when any link changed
     if is_remote_command(spec.get("command") or ""):  # maxapp remote ships a link, and a `node_modules/` ignore does not match it (#1419) | O(len)
         return unlink_node_modules(root, tree)  # O(F log F)
     if (spec.get("setup") or "").strip():  # a setup command installs inside the tree itself | O(1)
@@ -1583,7 +1595,7 @@ def link_node_modules(root, tree, spec):  # O(F log F) link the root's and each 
     return changed  # O(1)
 
 
-def has_swift(root):  # does the git tree (tracked or untracked, not ignored) hold Swift sources or an Xcode project; None when git cannot say | O(files)
+def has_swift(root: str | Path) -> bool | None:  # does the git tree (tracked or untracked, not ignored) hold Swift sources or an Xcode project; None when git cannot say | O(files)
     try:  # O(1)
         r = subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard", "--",  # O(files)
                             "*.swift", "*.xcodeproj/*", "*.xcworkspace/*"], capture_output=True, text=True, timeout=30)  # O(1)
@@ -1594,12 +1606,12 @@ def has_swift(root):  # does the git tree (tracked or untracked, not ignored) ho
     return bool(r.stdout.strip())  # O(1)
 
 
-def placeholder_line(root, spec):  # the refusal text for a test-cmd.json {only_testing} placeholder in a project without Swift files, else None | O(m + f)
+def placeholder_line(root: str | Path, spec: dict[str, Any] | None) -> str | None:  # the refusal text for a test-cmd.json {only_testing} placeholder in a project without Swift files, else None | O(m + f)
     if not spec or spec.get("python") or spec.get("source") not in ("test-cmd.json", "user"):  # O(1)
         return None  # O(1)
     root = Path(root)  # O(1)
     cfg = testcmd.config_source(root)[0]  # O(m + f)
-    if not isinstance(cfg, dict) or not any(isinstance(cfg.get(k), str) and "{only_testing}" in cfg[k] for k in ("test", "test_file")):  # O(1)
+    if not isinstance(cfg, dict) or not any(isinstance(v := cfg.get(k), str) and "{only_testing}" in v for k in ("test", "test_file")):  # O(1)
         return None  # O(1)
     if has_swift(root) is not False:  # O(files)
         return None  # O(1)
@@ -1619,11 +1631,11 @@ def placeholder_line(root, spec):  # the refusal text for a test-cmd.json {only_
     return f'{head} {lang} project has no Swift files: in {where} write the {lang} form {{files}} (e.g. "test_file": "{det["test_file"]}")'  # O(1)
 
 
-def run_captured(cmd, limit=None, **kw):  # run_tree with both outputs in temp files, so a leftover child holding a pipe cannot block the run; LimitHit past `limit` seconds, less the time queued at a build gate | O(o) + the run
+def run_captured(cmd: str | list[str], limit: float | None = None, **kw: object) -> subprocess.CompletedProcess[str]:  # run_tree with both outputs in temp files, so a leftover child holding a pipe cannot block the run; LimitHit past `limit` seconds, less the time queued at a build gate | O(o) + the run
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:  # O(1)
         spans, seen = QueueSpans(), {}  # O(1)
 
-        def queued():  # O(new bytes) feed the files' new bytes to the spans, read at offsets so the child's write position stays; seconds closed so far
+        def queued() -> float:  # O(new bytes) feed the files' new bytes to the spans, read at offsets so the child's write position stays; seconds closed so far
             for f in (out, err):  # O(1)
                 if not hasattr(os, "pread"):  # no positional read here: no queue time is left out | O(1)
                     return 0.0  # O(1)
@@ -1637,6 +1649,7 @@ def run_captured(cmd, limit=None, **kw):  # run_tree with both outputs in temp f
         try:  # O(1)
             r = pyrun.run_tree(cmd, stdout=out, stderr=err, timeout=limit, extend=queued, **kw)  # O(1) + the run
         except subprocess.TimeoutExpired:  # the process group is already killed | O(1)
+            assert limit is not None  # a timeout fires only with a limit | O(1)
             queued()  # O(new bytes)
             out.seek(0)  # O(1)
             err.seek(0)  # O(1)
@@ -1657,7 +1670,7 @@ SEGMENT_END = re.compile(r"[|;&\n]")  # O(1) a command segment ends at a pipe, s
 BUILDS = ("-scheme", "-xctestrun", "-testProductsPath")  # O(1) xcodebuild exits 65 on -derivedDataPath without one of these
 
 
-def with_args(command, args):  # O(len command) the pass-through args joined onto the test command: end of each xcodebuild segment, else before the first single pipe, else the end
+def with_args(command: str, args: Sequence[str] | None) -> str:  # O(len command) the pass-through args joined onto the test command: end of each xcodebuild segment, else before the first single pipe, else the end
     if not args:  # O(1)
         return command  # O(1)
     text = shlex.join(args)  # O(len)
@@ -1675,7 +1688,7 @@ def with_args(command, args):  # O(len command) the pass-through args joined ont
     return command + " " + text  # O(len)
 
 
-def with_derived_data(command, tree):  # O(len command) build in the tree: -derivedDataPath after each xcodebuild whose segment names a scheme or test run
+def with_derived_data(command: str, tree: str | Path) -> str:  # O(len command) build in the tree: -derivedDataPath after each xcodebuild whose segment names a scheme or test run
     flag = f"-derivedDataPath {shlex.quote(str(trees.derived_data_path(tree)))}"  # O(1)
     for m in reversed(list(XCODEBUILD.finditer(command))):  # last to first keeps earlier offsets valid | O(len)
         rest = command[m.end():]  # O(len)
@@ -1694,8 +1707,8 @@ PROJECT_SKIP = {"node_modules", ".build", "DerivedData"}  # O(1) folders not sea
 SCRIPT_MAX = 1024 * 1024  # O(1) a script larger than this is not read
 
 
-def has_xcode_project(root):  # an .xcodeproj or .xcworkspace in root or one or two folder levels below | O(entries)
-    def scan(folder, depth):  # O(entries)
+def has_xcode_project(root: str | Path) -> bool:  # an .xcodeproj or .xcworkspace in root or one or two folder levels below | O(entries)
+    def scan(folder: Path, depth: int) -> bool:  # O(entries)
         try:  # O(1)
             entries = sorted(folder.iterdir())  # O(entries)
         except OSError:  # O(1)
@@ -1709,7 +1722,7 @@ def has_xcode_project(root):  # an .xcodeproj or .xcworkspace in root or one or 
     return scan(Path(root), 2)  # O(entries)
 
 
-def wrapped_build_warning(command, tree, root, language):  # the warning line for a wrapped xcodebuild the tree path cannot reach, else None | O(len + files)
+def wrapped_build_warning(command: str, tree: str | Path, root: str | Path, language: str | None) -> str | None:  # the warning line for a wrapped xcodebuild the tree path cannot reach, else None | O(len + files)
     if language != "swift" or not has_xcode_project(root) or "SUPERLITE_DERIVED_DATA_PATH" in command or suite_stamp.maxapp_test(command):  # a maxapp test command builds in the pool, with no -derivedDataPath, whatever options follow (#627, #1281)  # O(entries)
         return None  # O(1)
     try:  # O(1)
@@ -1728,7 +1741,7 @@ def wrapped_build_warning(command, tree, root, language):  # the warning line fo
     return f'run_tests: WARNING: the test command `{shown}` has no xcodebuild word to rewrite and no script it names reads SUPERLITE_DERIVED_DATA_PATH, so it builds in the shared DerivedData; pass -derivedDataPath "$SUPERLITE_DERIVED_DATA_PATH" to xcodebuild in that script'  # O(1)
 
 
-def warn_once(command, line):  # print the line unless the command was warned about before; remember it | O(warned)
+def warn_once(command: str, line: str) -> None:  # print the line unless the command was warned about before; remember it | O(warned)
     path = state.default_dir() / Path(WARNED).name  # O(d)
     try:  # O(1)
         seen = json.loads(path.read_text(encoding="utf-8"))  # O(warned)
@@ -1745,17 +1758,17 @@ def warn_once(command, line):  # print the line unless the command was warned ab
         pass  # O(1)
 
 
-def check_due(a, spec, label):  # O(1) whether this run runs the project's check: a full run of the whole tree, no task, no plan cmd, no record, no mutation tree (#1299)
+def check_due(a: argparse.Namespace, spec: dict[str, Any] | None, label: str) -> bool:  # O(1) whether this run runs the project's check: a full run of the whole tree, no task, no plan cmd, no record, no mutation tree (#1299)
     return bool(spec and spec.get("check") and label == "full" and not a.task and spec.get("source") != "plan" and not RECORDING and not getattr(a, "mutate", None))  # O(1)
 
 
-def run_check(a, spec, cwd, env, gate, counts, failures):  # O(o) + the run: run spec["check"]; a non-zero exit or a timeout adds one failure and 1 to failed; returns its output (#1299)
+def run_check(a: argparse.Namespace, spec: dict[str, Any], cwd: str | Path | None, env: Mapping[str, str], gate: Gate | None, counts: Counts, failures: list[Failure]) -> str:  # O(o) + the run: run spec["check"]; a non-zero exit or a timeout adds one failure and 1 to failed; returns its output (#1299)
     global CHECK  # O(1)
     cmd = spec["check"]  # O(1)
     t0 = time.monotonic()  # O(1)
     try:  # O(1)
         r = (gate.run if gate else run_captured)(cmd, limit=a.limit, shell=True, env=env, cwd=cwd)  # O(o) + the run
-        rc, out = r.returncode, (r.stdout or "") + (r.stderr or "")  # O(o)
+        rc, out = r.returncode, str((r.stdout or "") + (r.stderr or ""))  # O(o)
         why = f"exit {rc}"  # O(1)
     except LimitHit as e:  # O(1)
         rc, out, why = 124, e.text, f"timed out after {e.seconds:g}s"  # O(1)
@@ -1778,7 +1791,7 @@ def run_check(a, spec, cwd, env, gate, counts, failures):  # O(o) + the run: run
     return out  # O(1)
 
 
-def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `maxapp test` stamp covers (no run), else None
+def stamp_hit(a: argparse.Namespace, spec: dict[str, Any], label: str) -> int | None:  # O(d + n) the exit code of a full run a green `maxapp test` stamp covers (no run), else None
     global STAMP  # O(1)
     if label != "full" or spec.get("python"):  # O(1)
         return None  # O(1)
@@ -1803,7 +1816,7 @@ def stamp_hit(a, spec, label):  # O(d + n) the exit code of a full run a green `
     return finish_run(a, label, counts, failures, {}, 0.0, 0)  # O(k + F + B)
 
 
-def free_disk(a, keep):  # O(T) + drops: reap, then gate; a removal or a low level sweeps DerivedData and gates again. The refusal line, else None
+def free_disk(a: argparse.Namespace, keep: set[str]) -> str | None:  # O(T) + drops: reap, then gate; a removal or a low level sweeps DerivedData and gates again. The refusal line, else None
     removed = 0  # O(1)
     try:  # cleanup is best effort | O(1)
         gone = trees.reap(".", ct.committed_tasks(a.ledger), trees.stopped_workers(state.default_dir()), keep=keep)  # O(T + c)
@@ -1839,7 +1852,7 @@ def free_disk(a, keep):  # O(T) + drops: reap, then gate; a removal or a low lev
 WORKER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # O(1) a --worker NAME (#826)
 
 
-def drop_unfiltered(paths):  # O(p*files) (kept paths, dropped paths): a --fast path that maps to no test filter is never widened to the whole suite (#1119)
+def drop_unfiltered(paths: list[str]) -> tuple[list[str], list[str]]:  # O(p*files) (kept paths, dropped paths): a --fast path that maps to no test filter is never widened to the whole suite (#1119)
     try:  # O(1)
         gone = set(testcmd.unfiltered_paths(".", paths)) if has_swift(Path(".")) is not False else set()  # a project without Swift files meets the placeholder refusal instead | O(p*files)
     except Exception:  # a crash in resolve never breaks today's run | O(1)
@@ -1847,8 +1860,10 @@ def drop_unfiltered(paths):  # O(p*files) (kept paths, dropped paths): a --fast 
     return [p for p in paths if p not in gone], [p for p in paths if p in gone]  # O(p)
 
 
-def passthrough_only(passthrough):  # O(n) the pass-through test selector (`--only X`, `--only=X`, `-only-testing:X`) as written, None for none (#1371)
-    for i, w in enumerate(passthrough or []):  # O(n)
+def passthrough_only(passthrough: Sequence[str] | None) -> str | None:  # O(n) the pass-through test selector (`--only X`, `--only=X`, `-only-testing:X`) as written, None for none (#1371)
+    if not passthrough:  # O(1)
+        return None  # O(1)
+    for i, w in enumerate(passthrough):  # O(n)
         if w == "--only":  # O(1)
             return f"--only {passthrough[i + 1]}" if i + 1 < len(passthrough) else w  # O(1)
         if w.startswith(("--only=", "-only-testing:")):  # O(1)
@@ -1856,11 +1871,11 @@ def passthrough_only(passthrough):  # O(n) the pass-through test selector (`--on
     return None  # O(1)
 
 
-def passthrough_only_reason(only):  # O(1) the refusal text for a pass-through selector next to --fast paths (#1371)
+def passthrough_only_reason(only: str) -> str:  # O(1) the refusal text for a pass-through selector next to --fast paths (#1371)
     return f"pass-through `{only}` conflicts with the --fast filter: the --fast paths already select the tests; pass the target as a --fast path (--fast Tests/<Target> or --fast <Target>) instead of `{only}` (#1371)"  # O(1)
 
 
-def unfiltered_reason(dropped):  # O(p) the refusal text for --fast paths left with nothing to run (#1119)
+def unfiltered_reason(dropped: Iterable[str]) -> str:  # O(p) the refusal text for --fast paths left with nothing to run (#1119)
     return f"--fast paths map to no test filter (in no test target): {', '.join(dropped)}; nothing to run: name a test file in a test target, or use --affected or --full (#1119)"  # O(p)
 
 
@@ -1875,20 +1890,20 @@ def pytest_usage_line(text: str) -> str:  # O(len text) the line of a pytest usa
     return line[:200]  # O(1)
 
 
-def pytest_usage_reason(text: str, cwd) -> str:  # O(len text) cwd: the folder the command ran in
+def pytest_usage_reason(text: str, cwd: str | Path) -> str:  # O(len text) cwd: the folder the command ran in
     return f"pytest usage error (exit 4): {pytest_usage_line(text)} (cwd {cwd})"[:300]  # O(len text)
 
 
 REMOTE_FULL = 'a full run does not start on this remote machine: test-cmd.json sets "lock": false, so its test command runs through another machine; run --fast PATHS (with --task Tn) here, and the lead runs the full suite (#1362)'  # O(1)
 
 
-def remote_full_refusal(spec: dict, label: str, whole: bool, tspec, env=None) -> str:  # REMOTE_FULL for a remote write worker's full run under "lock": false, else "" | O(1)
+def remote_full_refusal(spec: dict[str, Any], label: str, whole: bool, tspec: dict[str, Any] | None, env: Mapping[str, str] | None = None) -> str:  # REMOTE_FULL for a remote write worker's full run under "lock": false, else "" | O(1)
     env = os.environ if env is None else env  # O(1)
     refused = env.get("SUPERLITE_REMOTE_SNAPSHOT") and spec.get("lock") is False and tspec is None and (label == "full" or whole)  # O(1)
     return REMOTE_FULL if refused else ""  # O(1)
 
 
-def usage_error(a, label, reason):  # O(summary size) a usage error: stderr, zero summary, exit 2
+def usage_error(a: argparse.Namespace, label: str, reason: str) -> int:  # O(summary size) a usage error: stderr, zero summary, exit 2
     print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
     write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)  # O(1)
     publish_summary(a)  # O(summary size)
@@ -1896,7 +1911,7 @@ def usage_error(a, label, reason):  # O(summary size) a usage error: stderr, zer
     return 2  # O(1)
 
 
-def unit_snapshot(a, label):  # the unit layer's digests before a full run, None when it cannot be stamped | O(n * size) n = repo files
+def unit_snapshot(a: argparse.Namespace, label: str) -> tuple[ModuleType, Path, Any, Any] | None:  # the unit layer's digests before a full run, None when it cannot be stamped | O(n * size) n = repo files
     if label != "full" or a.task or env_keys(a):  # an --env run is no suite verdict (#1413) | O(1)
         return None  # O(1)
     try:  # O(1)
@@ -1921,7 +1936,7 @@ def unit_snapshot(a, label):  # the unit layer's digests before a full run, None
         return None  # O(1)
 
 
-def stamp_unit(snap):  # stamp the unit layer green from a snapshot; an error never changes the exit code | O(n)
+def stamp_unit(snap: tuple[ModuleType, Path, Any, Any] | None) -> None:  # stamp the unit layer green from a snapshot; an error never changes the exit code | O(n)
     if snap is None:  # O(1)
         return  # O(1)
     try:  # O(1)
@@ -1932,7 +1947,7 @@ def stamp_unit(snap):  # stamp the unit layer green from a snapshot; an error ne
         print(f"run_tests: unit layer not stamped: {e}", file=sys.stderr)  # O(1)
 
 
-def enter_mutation_tree(project, tree):  # state and test command of a run in a mutation tree live in the tree's .superlite/ (#1178) | O(file)
+def enter_mutation_tree(project: Path, tree: Path) -> None:  # state and test command of a run in a mutation tree live in the tree's .superlite/ (#1178) | O(file)
     sd = tree / ".superlite"  # O(1)
     sd.mkdir(exist_ok=True)  # O(1)
     src, dst = project / testcmd.CONFIG, tree / testcmd.CONFIG  # O(1)
@@ -1955,7 +1970,7 @@ def enter_mutation_tree(project, tree):  # state and test command of a run in a 
     print(f"run_tests: mutation tree {rel}: runs in place, no worker tree; state in {rel}/.superlite", file=sys.stderr)  # O(1)
 
 
-def link_mutation_modules(project, tree, spec=None):  # the project's node_modules in a mutation tree, before the install guard looks; spec: the command this run executes, else the full one | O(F log F)
+def link_mutation_modules(project: Path, tree: Path, spec: dict[str, Any] | None = None) -> None:  # the project's node_modules in a mutation tree, before the install guard looks; spec: the command this run executes, else the full one | O(F log F)
     try:  # O(1)
         spec = spec or testcmd.resolve(".", ())  # O(m + f)
         if spec and not spec.get("python"):  # O(1)
@@ -1964,7 +1979,7 @@ def link_mutation_modules(project, tree, spec=None):  # the project's node_modul
         pass  # O(1)
 
 
-def main(argv=None):  # a mutation tree's SUPERLITE_STATE_DIR lasts for this call only: an in-process caller keeps its env (#1178) | O(main)
+def main(argv: Sequence[str] | None = None) -> int:  # a mutation tree's SUPERLITE_STATE_DIR lasts for this call only: an in-process caller keeps its env (#1178) | O(main)
     had = os.environ.get("SUPERLITE_STATE_DIR")  # O(1)
     try:  # O(1)
         return run_main(argv)  # O(main)
@@ -1975,7 +1990,7 @@ def main(argv=None):  # a mutation tree's SUPERLITE_STATE_DIR lasts for this cal
             os.environ["SUPERLITE_STATE_DIR"] = had  # O(1)
 
 
-def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident append
+def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log F) + pytest run + one incident append
     ap =argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     mode = ap.add_mutually_exclusive_group()  # O(1)
     mode.add_argument("--fast", nargs="+", metavar="PATH",  # O(1)
@@ -2135,7 +2150,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
                 return 2  # O(1)
         return start_background(a, argv)  # O(len argv) + spawn
     if os.name != "nt":  # a killed run_tests must not leave its test processes running (#489) | O(1)
-        def stop(num, _frame):  # O(1)
+        def stop(num: int, _frame: object) -> NoReturn:  # O(1)
             raise Stopped(signal.Signals(num).name)  # O(1)
         signal.signal(signal.SIGTERM, stop)  # O(1)
         signal.signal(signal.SIGHUP, stop)  # O(1)
@@ -2205,7 +2220,7 @@ def run_main(argv=None):  # O(X + T*d + B + F log F) + pytest run + one incident
 BASE_KEY = "base-skips"  # O(1) the scratch tree key under .superlite/trees
 
 
-def base_commit_of(root_dir):  # O(1) + spawns: (sha, "") of the run's base commit: checkpoints.json `base`, else the merge-base of HEAD with the default branch; ("", reason) when none
+def base_commit_of(root_dir: str | Path) -> tuple[str, str]:  # O(1) + spawns: (sha, "") of the run's base commit: checkpoints.json `base`, else the merge-base of HEAD with the default branch; ("", reason) when none
     try:  # O(1)
         import autocommit  # O(1) module load
         named = autocommit.base_of(json.loads((Path(root_dir) / trees.STATE).read_text(encoding="utf-8")))  # O(file)
@@ -2229,7 +2244,7 @@ def base_commit_of(root_dir):  # O(1) + spawns: (sha, "") of the run's base comm
     return "", "no base commit: no checkpoints.json base and no default branch to merge-base with"  # O(1)
 
 
-def declared_session_files(source):  # the glob patterns of a top-level SESSION_FILES literal (tuple or list of str) in a Python file, read by ast; [] when absent or not such a literal | O(file)
+def declared_session_files(source: str | Path) -> list[str]:  # the glob patterns of a top-level SESSION_FILES literal (tuple or list of str) in a Python file, read by ast; [] when absent or not such a literal | O(file)
     try:  # O(1)
         module = ast.parse(Path(source).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):  # O(1)
@@ -2251,7 +2266,7 @@ def declared_session_files(source):  # the glob patterns of a top-level SESSION_
     return list(dict.fromkeys(got))  # O(n)
 
 
-def session_files(root, tree, paths):  # the extra files a narrowed base run collects: what the SESSION_FILES of each path (root's declaration, then tree's) name, globbed in tree | O(paths * patterns * glob)
+def session_files(root: str | Path, tree: str | Path, paths: Iterable[str]) -> list[str]:  # the extra files a narrowed base run collects: what the SESSION_FILES of each path (root's declaration, then tree's) name, globbed in tree | O(paths * patterns * glob)
     tree = Path(tree)  # O(1)
     top = tree.resolve()  # O(1)
     known = set(paths)  # O(p)
@@ -2280,12 +2295,12 @@ def session_files(root, tree, paths):  # the extra files a narrowed base run col
     return out  # O(1)
 
 
-def full_for_base(runs, env):  # the run --base-skips reads: the first `env` run when --env is given, else the first `full` one, and no error | O(S)
+def full_for_base(runs: Iterable[dict[str, Any]], env: object) -> dict[str, Any] | None:  # the run --base-skips reads: the first `env` run when --env is given, else the first `full` one, and no error | O(S)
     want = ENV_MODE if env else "full"  # O(1)
     return next((d for d in runs if d.get("mode") == want and not d.get("error")), None)  # O(S)
 
 
-def base_skips(a):  # --base-skips: the full run's skipped ids run at the base commit in a scratch tree -> test-summary-base.json | O(X) + the base run
+def base_skips(a: argparse.Namespace) -> int:  # --base-skips: the full run's skipped ids run at the base commit in a scratch tree -> test-summary-base.json | O(X) + the base run
     folder = Path(a.summary).parent  # O(1)
     runs = nt.sibling("pt_review").run_summaries(Path(a.summary))  # O(S log S + S*file)
     full = (full_for_base(runs, True) if env_keys(a) else None) or full_for_base(runs, False)  # an --env rerun prefers the --env run, else the plain full one (#1405) | the full run the packet's test section shows | O(S log S + S*file)
@@ -2346,7 +2361,7 @@ _remote_at = testcmd.remote_at  # O(1)
 is_remote_command = testcmd.is_remote_command  # O(1)
 
 
-def _has_shell_op(text):  # O(len) True when text holds an unquoted shell operator (or a quoted operator-only word)
+def _has_shell_op(text: str) -> bool:  # O(len) True when text holds an unquoted shell operator (or a quoted operator-only word)
     try:  # O(1)
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)  # O(1)
         lex.whitespace_split = True  # O(1)
@@ -2364,7 +2379,7 @@ def remote_junit(command: str, cwd: Path) -> tuple[str, Path | None]:  # a maxap
         return command, None  # O(1)
     name = f".superlite-junit-{uuid.uuid4().hex[:12]}.xml"  # O(1)
     named = command.replace("{junit}", name)  # O(len)
-    fetched = testcmd.remote_fetch(named, name)  # O(len * m)
+    fetched: str | None = testcmd.remote_fetch(named, name)  # O(len * m)
     if fetched is None:  # O(1)
         print("run_tests: WARNING: cannot add --fetch to the maxapp remote command; its JUnit report stays on the remote host, so its printed output is read", file=sys.stderr)  # O(1)
         return named, None  # O(1)
@@ -2405,7 +2420,7 @@ def remote_args(command: str, args: list[str]) -> tuple[str, str]:  # -- ARGS in
     words, j, rest = _remote_word(command)  # O(len)
     text = shlex.join(args)  # O(len)
 
-    def refuse(why):  # O(len)
+    def refuse(why: str) -> tuple[str, str]:  # O(len)
         return command, f"-- {text} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests puts them inside it (#1413)"  # O(len)
 
     if not rest:  # O(1)
@@ -2421,7 +2436,7 @@ def remote_args(command: str, args: list[str]) -> tuple[str, str]:  # -- ARGS in
     tail = command[p + len(raw):]  # O(1)
     want = words[:j] + [new_word]  # O(w)
 
-    def ok(new):  # O(len)
+    def ok(new: str) -> bool:  # O(len)
         try:  # O(len)
             return shlex.split(new) == want  # O(len)
         except ValueError:  # O(1)
@@ -2450,14 +2465,14 @@ def remote_args(command: str, args: list[str]) -> tuple[str, str]:  # -- ARGS in
     return refuse("its command word cannot be rewritten in place")  # O(len)
 
 
-def remote_env(command: str, env: dict) -> tuple[str, str]:  # a maxapp remote command with env as a prefix of its one quoted remote word, and a refusal text ("" when none) (#1405) | O(len^2)
+def remote_env(command: str, env: dict[str, str]) -> tuple[str, str]:  # a maxapp remote command with env as a prefix of its one quoted remote word, and a refusal text ("" when none) (#1405) | O(len^2)
     if not env or not is_remote_command(command):  # O(len)
         return command, ""  # O(1)
     words, j, rest = _remote_word(command)  # O(len)
     names = ", ".join(env)  # O(env)
     assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())  # O(env)
 
-    def refuse(why):  # O(len)
+    def refuse(why: str) -> tuple[str, str]:  # O(len)
         return command, f"--env {names} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests prefixes {assigns} to it, or run maxapp remote [options] '{assigns} <command>' yourself (#1405)"  # O(len)
 
     if not rest:  # O(1)
@@ -2544,10 +2559,11 @@ def narrowed_remote(command: str, paths: list[str], tree: Path) -> str | None:  
     return " ".join(quoted) + " " + tail  # O(len)
 
 
-def run_base_tests(a, root, tree, paths):  # the project's fast test command for paths, in the tree -> (skipped ids, counts, seconds, host, command), or an exit code after a message | O(X) + the run
+def run_base_tests(a: argparse.Namespace, root: Path, tree: Path, paths: list[str]) -> int | tuple[list[str], dict[str, int], float, str, str]:  # the project's fast test command for paths, in the tree -> (skipped ids, counts, seconds, host, command), or an exit code after a message | O(X) + the run
     host = "local"  # O(1)
+    spec: dict[str, Any] | None  # O(1)
     try:  # O(1)
-        full = testcmd.resolve(".", [])  # the full run's command | O(m + f)
+        full: dict[str, Any] | None = testcmd.resolve(".", [])  # the full run's command | O(m + f)
         if full and not full.get("python") and isinstance(full.get("command"), str) and is_remote_command(full["command"]):  # O(len)
             host = "remote"  # O(1)
             narrowed = narrowed_remote(full["command"], paths, tree)  # O(len)
@@ -2555,13 +2571,14 @@ def run_base_tests(a, root, tree, paths):  # the project's fast test command for
                 print(f"run_tests: --base-skips runs on the full run's host: {narrowed}", file=sys.stderr)  # O(1)
             else:  # O(1)
                 print(f"run_tests: --base-skips: the remote test command cannot be narrowed to the skipped tests' files; it runs whole at the base: {full['command']}", file=sys.stderr)  # O(1)
-            spec: dict[str, Any] = {**full, "command": narrowed or full["command"]}  # O(1)
+            spec = {**full, "command": narrowed or full["command"]}  # O(1)
         else:  # O(1)
             spec = fast_spec(paths, quiet=True)  # O(m + f)
     except (testcmd.UnknownTestName, RunFolderError, ValueError, FileNotFoundError) as e:  # O(1)
         print(f"run_tests: --base-skips: {e}", file=sys.stderr)  # O(1)
         return 2  # O(1)
     ran = ""  # O(1)
+    skipped: list[str] = []  # O(1)
     with tempfile.TemporaryDirectory() as tmp:  # O(1)
         xml = Path(tmp) / "junit.xml"  # O(1)
         t0 = time.monotonic()  # O(1)
@@ -2596,15 +2613,15 @@ def run_base_tests(a, root, tree, paths):  # the project's fast test command for
             return 2  # O(1)
         seconds = time.monotonic() - t0  # O(1)
         text = (r.stdout or "") + (r.stderr or "")  # O(o)
-        counts = None  # O(1)
+        counts: dict[str, Any] | None = None  # O(1)
         if xml.exists() and xml.stat().st_size:  # O(1)
             c, _failures, _files = merge_junit([xml])  # O(X)
             if c["passed"] + c["failed"] + c["skipped"]:  # O(1)
-                counts, skipped = c, c["skipped_tests"]  # O(1)
+                counts, skipped = c, list[str](c["skipped_tests"])  # O(1)
         if counts is None:  # no JUnit: the runner's own output | O(o)
             p = testcmd.parse_output(strip_ansi(text), r.returncode)  # O(o)
             if p["passed"] + p["failed"] + p["skipped"]:  # O(1)
-                counts, skipped = p, list(p.get("skipped_names") or [])  # O(sk)
+                counts, skipped = p, list[str](p.get("skipped_names") or [])  # O(sk)
         if counts is None:  # O(1)
             tail = " | ".join(text.strip().splitlines()[-3:]) or "no output"  # O(o)
             print(f"run_tests: --base-skips: base run gave no result (exit {r.returncode}): {tail}", file=sys.stderr)  # O(o)
@@ -2612,7 +2629,7 @@ def run_base_tests(a, root, tree, paths):  # the project's fast test command for
         return skipped, {k: counts[k] for k in ("passed", "failed", "skipped")}, seconds, host, ran  # O(1)
 
 
-def record_run(a):  # a full result the agent ran outside run_tests: reports only, closes no incidents | O(1)
+def record_run(a: argparse.Namespace) -> int:  # a full result the agent ran outside run_tests: reports only, closes no incidents | O(1)
     for flag, val in (("--passed", a.passed), ("--command", a.command)):  # O(1)
         if val is None or val == "":  # O(1)
             print(f"run_tests: --record needs {flag}, or --task Tn to re-record the task's reference files", file=sys.stderr)  # O(1)
@@ -2639,28 +2656,28 @@ def record_run(a):  # a full result the agent ran outside run_tests: reports onl
 FLEET_PREFIX = "SUPERLITE_FLEET_"  # O(1) a fleet pane (lead, worker) exports these; no test subprocess inherits them (#219)
 
 
-def child_env(extra=None):  # O(env) the test subprocess environment: os.environ without SUPERLITE_FLEET_*, then extra on top (test-cmd.json env wins)
+def child_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:  # O(env) the test subprocess environment: os.environ without SUPERLITE_FLEET_*, then extra on top (test-cmd.json env wins)
     env = {k: v for k, v in os.environ.items() if not k.startswith(FLEET_PREFIX)}  # O(env)
     env.update(extra or {})  # O(e)
     return env  # O(1)
 
 
-def root_superlite(s, root, raw=False):  # O(len s) a tree has no .superlite/ (git-ignored): point its word-initial uses at the project root
-    def at(m):  # O(1) raw root for env values and inside quotes, shell-quoted otherwise
+def root_superlite(s: str, root: str | Path, raw: bool = False) -> str:  # O(len s) a tree has no .superlite/ (git-ignored): point its word-initial uses at the project root
+    def at(m: re.Match[str]) -> str:  # O(1) raw root for env values and inside quotes, shell-quoted otherwise
         quoted = m.start() > 0 and s[m.start() - 1] in "\"'"  # O(1)
         return (str(root) if raw or quoted else shlex.quote(str(root))) + "/.superlite/"  # O(1)
     return re.sub(r"(?<![\w./~-])\.superlite/", at, s)  # O(len s)
 
 
-def chosen_destinations(a, spec, label):  # O(d) the destinations to run: --destination flags (`all` = every configured one), else all configured on a full run, the first on a fast run
-    configured = list(spec.get("destinations") or [])  # O(d)
+def chosen_destinations(a: argparse.Namespace, spec: dict[str, Any], label: str) -> list[str]:  # O(d) the destinations to run: --destination flags (`all` = every configured one), else all configured on a full run, the first on a fast run
+    configured: list[str] = list(spec.get("destinations") or [])  # O(d)
     flags = list(getattr(a, "destination", None) or [])  # O(d)
     if flags:  # O(d)
         return [x for f in flags for x in (configured if f == "all" else [f])]  # O(d)
     return configured if label == "full" else configured[:1]  # O(d)
 
 
-def built_platforms(root, command, dests):  # O(d + repo) the platforms a full run builds: destinations, else a maxapp test command (plain follows .maxapp test_full), else the command's own (#1076)
+def built_platforms(root: str | Path, command: str, dests: list[str]) -> list[str]:  # O(d + repo) the platforms a full run builds: destinations, else a maxapp test command (plain follows .maxapp test_full), else the command's own (#1076)
     if dests:  # O(1)
         return [p for p in dict.fromkeys(testcmd.destination_platform(d) for d in dests) if p]  # O(d)
     plats = suite_stamp.maxapp_platforms(command)  # O(len)
@@ -2675,13 +2692,13 @@ def built_platforms(root, command, dests):  # O(d + repo) the platforms a full r
     return plats  # O(1)
 
 
-def platform_warning_applies(spec, command, dests):  # O(len) whether the declared-platforms warning fits this full run: a Swift run, or a command that builds for Apple platforms (#1321)
+def platform_warning_applies(spec: dict[str, Any], command: str, dests: list[str]) -> bool:  # O(len) whether the declared-platforms warning fits this full run: a Swift run, or a command that builds for Apple platforms (#1321)
     if spec.get("language") in (None, "", "unknown", "swift") or dests:  # a language the project names other than swift is no Apple build by itself | O(1)
         return True  # O(1)
     return bool(XCODEBUILD.search(command) or testcmd.SWIFT_TEST_WORD.search(command) or suite_stamp.maxapp_test(command) or testcmd.is_remote_command(command))  # O(len)
 
 
-def platform_warning(declared, built):  # O(d + b) the warning text for declared platforms a full run did not build, else ""
+def platform_warning(declared: list[str], built: list[str]) -> str:  # O(d + b) the warning text for declared platforms a full run did not build, else ""
     missing = [p for p in declared if p not in built]  # O(d * b)
     if not missing:  # O(1)
         return ""  # O(1)
@@ -2690,7 +2707,7 @@ def platform_warning(declared, built):  # O(d + b) the warning text for declared
             'add "destinations" to .superlite/test-cmd.json, e.g. ["platform=macOS", "platform=iOS Simulator,name=iPhone 16"]')  # O(1)
 
 
-def behind_main():  # O(1) spawns: (commits, branch) when this linked worktree lacks commits of the main checkout's HEAD, else None
+def behind_main() -> tuple[int, str] | None:  # O(1) spawns: (commits, branch) when this linked worktree lacks commits of the main checkout's HEAD, else None
     try:  # O(1)
         main = testcmd._main_checkout_root(Path("."))  # O(1)
         if main is None:  # O(1)
@@ -2710,14 +2727,14 @@ class RunFolderError(ValueError):  # a test-cmd.json "cwd" the project cannot us
     pass  # O(1)
 
 
-def run_folder(cfg, command, base):  # O(len command + depth) the folder (POSIX, relative to base) the project's command runs in, "" for none; ValueError with the usage text
+def run_folder(cfg: dict[str, Any] | None, command: str, base: str | Path) -> str:  # O(len command + depth) the folder (POSIX, relative to base) the project's command runs in, "" for none; ValueError with the usage text
     base = Path(base)  # O(1)
     if cfg is not None and "cwd" in cfg:  # O(1)
         v = cfg["cwd"]  # O(1)
         bad = f'test-cmd.json "cwd" must be a relative folder inside the project: {v}'  # O(1)
         if not isinstance(v, str) or not v.strip() or v.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", v):  # O(len)
             raise RunFolderError(bad)  # O(1)
-        rel = posixpath.normpath(v.replace("\\", "/"))  # O(len)
+        rel: str = posixpath.normpath(v.replace("\\", "/"))  # O(len)
         if rel == ".":  # the project root itself | O(1)
             return ""  # O(1)
         if rel == ".." or rel.startswith("../"):  # O(1)
@@ -2733,7 +2750,7 @@ def run_folder(cfg, command, base):  # O(len command + depth) the folder (POSIX,
     return maxapp_folder(command, base)  # O(len + file)
 
 
-def maxapp_folder(command, base):  # O(len command + file) .maxapp's package folder for a command whose xcodebuild segment names -scheme <package_scheme> (no -project, -workspace or cd)
+def maxapp_folder(command: str, base: Path) -> str:  # O(len command + file) .maxapp's package folder for a command whose xcodebuild segment names -scheme <package_scheme> (no -project, -workspace or cd)
     kv = testcmd.read_maxapp(base)  # O(file)
     package, scheme = kv.get("package"), kv.get("package_scheme")  # O(1)
     if not package or not scheme or not XCODEBUILD.search(command) or re.search(r"(?<![\w.-])cd(?=\s)", command):  # O(len)
@@ -2749,12 +2766,12 @@ def maxapp_folder(command, base):  # O(len command + file) .maxapp's package fol
             return ""  # O(1)
         named = any(w == "-scheme" and i + 1 < len(words) and words[i + 1] == scheme for i, w in enumerate(words))  # O(w)
         if named:  # O(1)
-            rel = posixpath.normpath(package.replace("\\", "/"))  # O(len)
+            rel: str = posixpath.normpath(package.replace("\\", "/"))  # O(len)
             return rel if rel != "." and not rel.startswith(("/", "..")) and (base / rel).is_dir() else ""  # O(1)
     return ""  # O(1)
 
 
-def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command (any language) | O(X + o) + the run
+def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], label: str, cwd: str | Path | None = None, gate: Gate | None = None) -> int:  # one runner command (any language) | O(X + o) + the run
     """Run the resolved non-Python command: JUnit when the runner wrote one, else exit code plus output parsing."""
     if getattr(a, "passthrough", None):  # O(1)
         wrapped, why = remote_args(spec["command"], a.passthrough)  # -- ARGS go inside a maxapp remote command's one word (#1413) | O(len^2)
@@ -2778,7 +2795,7 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             print(f"run_tests: runs in {folder} ({why})", file=sys.stderr)  # O(1)
         moved = bool(workdir) and Path(workdir).resolve() != root  # the command runs outside the project root: a tree or a run folder | O(1)
         anchor = Path(cwd) if cwd else root  # the tree or the project root | O(1)
-        def placed(rel):  # O(1) the stored path of a reported relative path: <folder>/<rel> when the run folder has that file, else rel when the tree or root has it, else None
+        def placed(rel: str) -> str | None:  # O(1) the stored path of a reported relative path: <folder>/<rel> when the run folder has that file, else rel when the tree or root has it, else None
             if folder and (anchor / folder / rel).is_file():  # O(1)
                 return posixpath.join(folder, rel)  # O(len)
             return rel if (anchor / rel).is_file() else None  # O(1)
@@ -2866,6 +2883,10 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             literal = alt  # O(1)
         reports = [] if len(results) > 1 else junit_reports(xml_path, literal)  # the main report plus sidecars; several destinations are read from their output | O(n log n)
         report = None  # O(1)
+        counts: Counts = {}  # O(1) set by merge_junit or the output parse below
+        failures: list[Failure] = []  # O(1)
+        files: FileCounts = {}  # O(1)
+        covered: list[str] | bool | None = None  # O(1)
         if reports:  # O(1)
             counts, failures, files = merge_junit(reports)  # O(X + T*d)
             if folder:  # a `file` attribute is relative to the run folder: store it root-relative | O(k + F)
@@ -2900,7 +2921,7 @@ def run_other(a, spec, paths, label, cwd=None, gate=None):  # one runner command
             if p.get("format") == "xcsift":  # xcsift JSON: failures at their file, no xcodebuild lines to scan | O(k)
                 base = (Path(cwd) if cwd else root).resolve()  # a relative or symlinked tree still prefixes its sites | O(1)
                 failures = []  # O(1)
-                def rel_at(sf):  # O(1) (path relative to the tree as given or None, stored path or None) of a reported file
+                def rel_at(sf: str | None) -> tuple[Path | None, str | None]:  # O(1) (path relative to the tree as given or None, stored path or None) of a reported file
                     sp = Path(sf) if sf else None  # O(1)
                     rel = None  # O(1)
                     if sp is not None and sp.is_absolute():  # O(1)
@@ -3030,16 +3051,16 @@ owning_test_target = testcmd.owning_test_target  # O(1)
 xcode_only_testing = testcmd.xcode_only_testing  # O(1)
 
 
-def folder_paths(cfg, template, paths, defaults=False):  # O(len + file + p) the {files} of a command template, relative to the folder the command runs in; defaults: the pytest default paths when none are given. The one place a path list meets the run folder
+def folder_paths(cfg: dict[str, Any] | None, template: str, paths: list[str], defaults: bool = False) -> list[str]:  # O(len + file + p) the {files} of a command template, relative to the folder the command runs in; defaults: the pytest default paths when none are given. The one place a path list meets the run folder
     if "{files}" not in template:  # O(1)
         return paths  # O(1)
     folder = run_folder(cfg, template, Path.cwd())  # ValueError: the usage text | O(len + file)
     if paths:  # O(p)
         return [posixpath.relpath(p, folder) for p in paths] if folder else paths  # O(p)
-    return testcmd.python_full_args(Path(folder) if folder else Path(".")) if defaults else paths  # the folder's own config and tests, not the root's | O(file)
+    return list[str](testcmd.python_full_args(Path(folder) if folder else Path("."))) if defaults else paths  # the folder's own config and tests, not the root's | O(file)
 
 
-def fast_spec(paths: list[str], quiet: bool = False):  # testcmd.resolve plus its notes under a `run_tests:` prefix | O(m + f)
+def fast_spec(paths: list[str], quiet: bool = False) -> dict[str, Any] | None:  # testcmd.resolve plus its notes under a `run_tests:` prefix | O(m + f)
     cfg = testcmd.config_source(Path("."))[0]  # O(m + f)
     tpl = [cfg.get(k) for k in ("test_file", "test")] if cfg else []  # O(1)
     own = next((t for t in tpl if isinstance(t, str) and t), "")  # the template resolve picks: test_file, else test | O(1)
@@ -3055,7 +3076,7 @@ def fast_spec(paths: list[str], quiet: bool = False):  # testcmd.resolve plus it
     return spec  # O(1)
 
 
-def marker_spec(spec, paths, marker):  # O(m + f) (spec, note) running `-m MARKER` for a test command that is not pytest: the config's test_file, else the local pytest runner; None for neither
+def marker_spec(spec: dict[str, Any], paths: list[str], marker: str) -> tuple[dict[str, Any], str] | None:  # O(m + f) (spec, note) running `-m MARKER` for a test command that is not pytest: the config's test_file, else the local pytest runner; None for neither
     cfg = testcmd.config_source(Path("."))[0]  # O(m + f)
     template = cfg.get("test_file") if cfg else None  # O(1)
     if isinstance(template, str) and template:  # O(1)
@@ -3070,7 +3091,7 @@ def marker_spec(spec, paths, marker):  # O(m + f) (spec, note) running `-m MARKE
     return local, "run_tests: -m runs the local pytest runner, not the remote test command"  # O(1)
 
 
-def with_marker(command, marker):  # O(len command) the pytest command plus `-m MARKER` (shell-quoted), None when the command is not pytest
+def with_marker(command: str, marker: str) -> str | None:  # O(len command) the pytest command plus `-m MARKER` (shell-quoted), None when the command is not pytest
     try:  # O(1)
         lex = shlex.shlex(command, posix=True, punctuation_chars=True)  # O(1)
         lex.whitespace_split = True  # O(1)
@@ -3086,7 +3107,7 @@ def with_marker(command, marker):  # O(len command) the pytest command plus `-m 
     return f"{command} -m {shlex.quote(marker)}"  # O(1)
 
 
-def addopts_text(root, name):  # O(file) the addopts of one pytest config file as argv words: (file owns the pytest config, words)
+def addopts_text(root: str | Path, name: str) -> tuple[bool, list[str]]:  # O(file) the addopts of one pytest config file as argv words: (file owns the pytest config, words)
     path = Path(root) / name  # O(1)
     if not path.is_file():  # O(1)
         return False, []  # O(1)
@@ -3112,7 +3133,7 @@ def addopts_text(root, name):  # O(file) the addopts of one pytest config file a
         return True, []  # O(1)
 
 
-def addopts_marker(root):  # O(file) (marker expression, config file name) of the `-m` in the project's pytest addopts, else None
+def addopts_marker(root: str | Path) -> tuple[str, str] | None:  # O(file) (marker expression, config file name) of the `-m` in the project's pytest addopts, else None
     for name in ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"):  # pytest's own precedence | O(1)
         found, words = addopts_text(root, name)  # O(file)
         if not found:  # O(1)
@@ -3127,7 +3148,7 @@ def addopts_marker(root):  # O(file) (marker expression, config file name) of th
     return None  # O(1)
 
 
-def file_markers(path):  # O(file) the `<x>.mark.X` and `mark.X` names a test file uses (decorators, pytestmark); empty when unreadable or unparsable
+def file_markers(path: str | Path) -> set[str]:  # O(file) the `<x>.mark.X` and `mark.X` names a test file uses (decorators, pytestmark); empty when unreadable or unparsable
     try:  # O(1)
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))  # O(file)
     except (OSError, SyntaxError, ValueError):  # O(1)
@@ -3140,7 +3161,7 @@ def file_markers(path):  # O(file) the `<x>.mark.X` and `mark.X` names a test fi
     return found  # O(1)
 
 
-def honoured_marker(paths, root="."):  # O(p + files) (-m expression, notice) for test files marked with a marker the addopts `-m` deselects, else None
+def honoured_marker(paths: Iterable[str], root: str | Path = ".") -> tuple[str, str] | None:  # O(p + files) (-m expression, notice) for test files marked with a marker the addopts `-m` deselects, else None
     found = addopts_marker(root)  # O(file)
     if not found:  # O(1)
         return None  # O(1)
@@ -3166,7 +3187,7 @@ def honoured_marker(paths, root="."):  # O(p + files) (-m expression, notice) fo
     return new, f"run_tests: {first[0]} is marked {shown}, which addopts -m '{expr}' in {cfg} deselects; running with -m '{new}'"  # O(1)
 
 
-def nothing_collected(output, paths, marker, root):  # O(len output + file) why a pytest run (exit 5) collected nothing
+def nothing_collected(output: str, paths: list[str], marker: str | None, root: str | Path) -> str:  # O(len output + file) why a pytest run (exit 5) collected nothing
     m = re.search(r"(\d+) deselected", output)  # O(len output)
     if m:  # O(1)
         n = m.group(1)  # O(1)
@@ -3181,9 +3202,9 @@ def nothing_collected(output, paths, marker, root):  # O(len output + file) why 
     return "no tests found (check testpaths and python_files in the pytest config)"  # O(1)
 
 
-def expand_fast_paths(paths):  # O(p) source paths -> related tests; test paths kept
+def expand_fast_paths(paths: Iterable[str]) -> list[str]:  # O(p) source paths -> related tests; test paths kept
     """--fast accepts source or test paths; a source path maps via testcmd.resolve_related."""
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     spec = testcmd.resolve(".")  # O(m + f)
     py = spec is None or bool(spec["python"])  # .py maps only for a Python runner | O(1)
     for p in paths:  # O(p)
@@ -3196,25 +3217,27 @@ def expand_fast_paths(paths):  # O(p) source paths -> related tests; test paths 
     return out  # O(p)
 
 
-def stable_plan():  # O(S) the plan path `plan_tools lint --stable` recorded, else None
+def stable_plan() -> str | None:  # O(S) the plan path `plan_tools lint --stable` recorded, else None
     try:  # O(1)
-        return json.loads((state.default_dir() / "stable.json").read_text(encoding="utf-8")).get("plan") or None  # O(S)
+        data: dict[str, Any] = json.loads((state.default_dir() / "stable.json").read_text(encoding="utf-8"))  # O(S)
+        return data.get("plan") or None  # ty: ignore[unsound-return]  # raw JSON value on purpose: a non-string plan must fail in task_plan as at base (#1360) | O(1)
     except (OSError, ValueError, AttributeError):  # O(1)
         return None  # O(1)
 
 
-def task_plan(a):  # O(1) (plan path or None, the `tried` text): --plan a file, --plan a folder (its run's plan), else stable.json's plan, else the default
-    if a.plan:  # O(1)
-        if Path(a.plan).is_dir():  # O(1)
-            found = nt.sibling("plan_tools").run_plan(Path(a.plan))  # O(1)
-            return (str(found) if found else None), a.plan  # O(1)
-        return (a.plan if Path(a.plan).is_file() else None), a.plan  # O(1)
+def task_plan(a: argparse.Namespace) -> tuple[str | None, str]:  # O(1) (plan path or None, the `tried` text): --plan a file, --plan a folder (its run's plan), else stable.json's plan, else the default
+    given: str | None = a.plan  # O(1)
+    if given:  # O(1)
+        if Path(given).is_dir():  # O(1)
+            found = nt.sibling("plan_tools").run_plan(Path(given))  # O(1)
+            return (str(found) if found else None), given  # O(1)
+        return (given if Path(given).is_file() else None), given  # O(1)
     sp = stable_plan()  # O(S)
-    plan = next((p for p in (sp, nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
+    plan: str | None = next((p for p in (sp, nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
     return plan, ", ".join(x for x in (sp and f"{sp} (.superlite/stable.json)", nt.DEFAULT_PLAN) if x)  # O(1)
 
 
-def mutation_plan(project):  # O(S) the plan a mutation tree reads: the project's stable.json plan, else <project>/.superlite/plan.md, else None (#1387)
+def mutation_plan(project: str | Path) -> str | None:  # O(S) the plan a mutation tree reads: the project's stable.json plan, else <project>/.superlite/plan.md, else None (#1387)
     try:  # O(1)
         named = json.loads((Path(project) / ".superlite" / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(S)
     except (OSError, ValueError, AttributeError):  # O(1)
@@ -3222,7 +3245,7 @@ def mutation_plan(project):  # O(S) the plan a mutation tree reads: the project'
     return next((str(p) for p in (named and str(Path(project) / named), Path(project) / nt.DEFAULT_PLAN) if p and Path(p).is_file()), None)  # O(1)
 
 
-def mutation_task(plan, paths):  # O(L + p * T * o) the one task that owns every path and has a `cmd=`, else None (#1387)
+def mutation_task(plan: str, paths: list[str]) -> str | None:  # O(L + p * T * o) the one task that owns every path and has a `cmd=`, else None (#1387)
     try:  # an unreadable plan picks no task | O(1)
         info = nt.parse_plan(plan)  # O(L)
     except Exception:  # O(1)
@@ -3233,25 +3256,25 @@ def mutation_task(plan, paths):  # O(L + p * T * o) the one task that owns every
     return owners[0]  # O(1)
 
 
-def task_note(a, text):  # O(1) the one stderr line for a --task run that got no cmd= lookup; it joins the summary warning
+def task_note(a: argparse.Namespace, text: str) -> None:  # O(1) the one stderr line for a --task run that got no cmd= lookup; it joins the summary warning
     global WARNING  # O(1)
     note = f"--task {a.task}: {text}; ran the project's test command, not a **Tests:** cmd="  # O(1)
     print(f"run_tests: {note}", file=sys.stderr)  # O(1)
     WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
 
 
-def project_spec(root="."):  # O(m + f) the project's resolved test config, {} when none or unreadable
+def project_spec(root: str | Path = ".") -> dict[str, Any]:  # O(m + f) the project's resolved test config, {} when none or unreadable
     try:  # O(1)
         return testcmd.resolve(root, ()) or {}  # O(m + f)
     except Exception:  # O(1)
         return {}  # O(1)
 
 
-def setup_marker(cwd=None):  # O(1) the once-per-run-directory setup marker: the tree's own, else the state dir's
+def setup_marker(cwd: str | Path | None = None) -> Path:  # O(1) the once-per-run-directory setup marker: the tree's own, else the state dir's
     return Path(cwd) / ".superlite-setup.done" if cwd else state.default_dir() / "setup.done"  # O(1)
 
 
-def task_cmd_spec(a):  # O(L + m + f) the spec of the `cmd=` in --task's plan **Tests:** field, else None
+def task_cmd_spec(a: argparse.Namespace) -> dict[str, Any] | None:  # O(L + m + f) the spec of the `cmd=` in --task's plan **Tests:** field, else None
     if not getattr(a, "task", None):  # O(1)
         return None  # O(1)
     plan, tried = task_plan(a)  # O(S)
@@ -3273,12 +3296,12 @@ def task_cmd_spec(a):  # O(L + m + f) the spec of the `cmd=` in --task's plan **
             "source": "plan", "origin": f"{plan}: {a.task} **Tests:** cmd=", "isolate": bool(base.get("isolate"))}  # O(1)
 
 
-def affected_files(a):  # O(f) + two spawns: (base or None, changed files) for --affected; raises ValueError with the usage-error text
+def affected_files(a: argparse.Namespace) -> tuple[str | None, list[str]]:  # O(f) + two spawns: (base or None, changed files) for --affected; raises ValueError with the usage-error text
     if a.files:  # --files replaces git | O(f)
         root = os.getcwd()  # O(1)
         rel = lambda p: os.path.relpath(p, root).replace(os.sep, "/") if os.path.isabs(p) and os.path.commonpath([root, p]) == root and p != root else p  # an absolute path under the root becomes root-relative | O(len)
         return None, [rel(p) for chunk in a.files for p in split_fast(chunk)]  # O(f)
-    base = a.base  # O(1)
+    base: str | None = a.base  # O(1)
     if not base and a.task:  # the run's start, so a re-run after the task's checkpoint still sees its change | O(1)
         import autocommit  # noqa: E402  # lazy: only --affected --task needs it | O(1)
         st = autocommit.load_state()  # O(1)
@@ -3290,7 +3313,7 @@ def affected_files(a):  # O(f) + two spawns: (base or None, changed files) for -
         why = str(e).split("failed: ", 1)[-1].strip().splitlines()  # O(1)
         raise ValueError(f"--affected: cannot diff against {base}: {why[0] if why else 'git failed'}")  # O(1)
     keep = (".superlite/test-cmd.json", ".superlite/test-map.json")  # O(1)
-    changed = list(dict.fromkeys(p for p in listed if not p.startswith(".superlite/") or p in keep))  # O(f)
+    changed: list[str] = list(dict.fromkeys(p for p in listed if not p.startswith(".superlite/") or p in keep))  # O(f)
     if a.task:  # only the task's own files, the owns the --task tree code uses (also-claims included) | O(f * o)
         plan, tried = task_plan(a)  # O(S)
         if not plan or not Path(plan).is_file():  # O(1)
@@ -3302,10 +3325,10 @@ def affected_files(a):  # O(f) + two spawns: (base or None, changed files) for -
         changed = [p for p in changed if nt.owns_match(p, info[a.task]["owns"])]  # O(f * o)
     if not changed:  # O(1)
         raise ValueError(f"--affected: no changed files since {base[:12]}")  # O(1)
-    return base, changed  # O(1)
+    return str(base), changed  # O(1)
 
 
-def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast paths or a full run: (paths, label, error text or None)
+def run_affected(a: argparse.Namespace, tspec: dict[str, Any] | None) -> tuple[list[str], str, str | None]:  # O(f + selection) turns --affected into a.fast paths or a full run: (paths, label, error text or None)
     global AFFECTED  # O(1)
     if tspec:  # the task's own command runs as today | O(1)
         print(f"run_tests: --affected: {a.task} runs its **Tests:** cmd=; no selection", file=sys.stderr)  # O(1)
@@ -3336,7 +3359,7 @@ def run_affected(a, tspec):  # O(f + selection) turns --affected into a.fast pat
     return list(sel["selected"]), "fast", None  # O(1)
 
 
-def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
+def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
     if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
@@ -3376,8 +3399,8 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
         paths, skipped = skip_non_test(paths)  # O(p)
         if skipped:  # O(1)
             print(f"run_tests: --fast skips non-test paths: {', '.join(skipped)}", file=sys.stderr)  # O(p)
-        if non_test_reason(paths, skipped):  # O(1)
-            return usage_error(a, label, non_test_reason(paths, skipped))  # O(summary size)
+        if (refusal_text := non_test_reason(paths, skipped)):  # O(1)
+            return usage_error(a, label, refusal_text)  # O(summary size)
     if paths:  # O(1)
         try:  # O(1)
             paths = expand_fast_paths(paths)  # O(p)
@@ -3388,21 +3411,22 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
             publish_summary(a)  # O(summary size)
             print("0 0 0 0.0")  # O(1)
             return 1  # O(1)
-    unmapped = []  # --fast paths in no test target, named in the summary warning (#1119) | O(1)
+    unmapped: list[str] = []  # --fast paths in no test target, named in the summary warning (#1119) | O(1)
     if paths and not tspec:  # O(p*files)
         paths, unmapped = drop_unfiltered(paths)  # O(p*files)
         for p in unmapped:  # O(p)
             print(f"run_tests: --fast {p} is in no test target, so it maps to no test filter; skipped, never widened to the whole suite (#1119)", file=sys.stderr)  # O(1)
         if unmapped and not paths:  # O(1)
             return usage_error(a, label, unfiltered_reason(unmapped))  # O(summary size)
-    if paths and not tspec and passthrough_only(getattr(a, "passthrough", None)):  # the --fast filter and a pass-through selector would disagree (#1371) | O(n)
-        return usage_error(a, label, passthrough_only_reason(passthrough_only(a.passthrough)))  # O(summary size)
+    if paths and not tspec and (only := passthrough_only(getattr(a, "passthrough", None))):  # the --fast filter and a pass-through selector would disagree (#1371) | O(n)
+        return usage_error(a, label, passthrough_only_reason(only))  # O(summary size)
     if unmapped:  # the summary names what was skipped | O(p)
         global WARNING  # O(1)
         note = f"skipped --fast paths in no test target: {', '.join(unmapped)} (#1119)"  # O(p)
         WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
     in_place = getattr(a, "mutate", None)  # a mutation tree is the run's own tree: no worker tree, no suite stamp (#1178) | O(1)
     a.unit_snap = None if tspec or in_place else unit_snapshot(a, label)  # before the runner touches anything | O(n * size)
+    spec: dict[str, Any] | None  # O(1)
     try:  # a test name no Swift target declares is refused, never widened | O(m + f)
         spec = tspec or fast_spec(paths)  # .superlite/test-cmd.json, else marker files | O(m + f)
     except (testcmd.UnknownTestName, RunFolderError) as e:  # O(1)
@@ -3443,11 +3467,11 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     elif not a.marker and not spec["python"] and paths and spec.get("source") != "plan":  # a --fast test file with a deselected marker, in a pytest test-cmd.json command (#593) | O(p + files)
         honoured = honoured_marker(paths, ".")  # O(p + files)
         marked = with_marker(spec["command"], honoured[0]) if honoured else None  # O(len)
-        if marked is not None:  # O(1)
+        if marked is not None and honoured:  # O(1)
             spec = {**spec, "command": marked}  # O(1)
             print(honoured[1], file=sys.stderr)  # O(1)
     if paths and (spec["python"] or label == "fast"):  # a missing path is a usage error, not a no-result stop (#235) | O(p)
-        gone = missing_line(paths, getattr(a, "cwd", Path.cwd()), Path.cwd(), spec["python"], pytest=not spec["python"] and is_pytest_command(spec["command"]))  # O(p)
+        gone = missing_line(paths, getattr(a, "cwd", Path.cwd()), Path.cwd(), bool(spec["python"]), pytest=not spec["python"] and is_pytest_command(spec["command"]))  # O(p)
         if gone:  # O(1)
             return usage_error(a, label, gone)  # O(summary size)
         bad = uncollectable_line(paths) if spec["python"] else None  # the built-in pytest runner cannot run a .sh test | O(p)
@@ -3475,21 +3499,24 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     if not spec["python"]:  # O(1)
         with contextlib.ExitStack() as stack:  # the tree is busy from before prepare to the end of the run (#574) | O(1)
             tree = None  # O(1)
+            overlay_now: list[str] = []  # O(1)
+            info: dict[str, dict[str, Any]] = {}  # O(1)
             key = a.task or (worker if paths and spec.get("isolate", False) else None)  # a fleet worker's --fast run without --task gets worker-<Wn> (#479) | O(env)
             if key and spec.get("isolate", False):  # compiled stack: test own files only, in an isolated tree | O(1)
                 plan, tried = task_plan(a)  # --plan (a file or a run folder), else the first existing of stable.json's plan and the default | O(S)
                 if not a.task:  # a worker has no task of its own: no plan just means no unfinished tasks to hold back | O(1)
-                    info = nt.parse_plan(plan) if plan and Path(plan).is_file() else {}  # O(L)
+                    info = dict[str, dict[str, Any]](nt.parse_plan(plan)) if plan and Path(plan).is_file() else {}  # O(L)
                 elif not plan or not Path(plan).is_file():  # O(1)
                     reason = f"--task {a.task} needs its plan: pass --plan PLAN (tried {tried}, not found)"  # O(1)
                     return usage_error(a, label, reason)  # O(summary size)
                 else:  # O(1)
-                    info = nt.parse_plan(plan)  # O(L)
+                    info = dict[str, dict[str, Any]](nt.parse_plan(plan))  # O(L)
                     if a.task not in info:  # O(1)
                         return usage_error(a, label, f"unknown task {a.task} in {plan}")  # O(summary size)
                 ct.add_also_owns(info, a.ledger)  # --also and --claim rulings own their files too (#239) | O(c + o)
                 add_report_owns(info, ct.committed_tasks(a.ledger), Path(".superlite"))  # an unfinished task's fleet report files count as its owns (#1179) | O(T * (r*B + o))
-                held = {}  # O(1)
+                held: dict[str, list[str]] = {}  # O(1)
+                overlay: list[str] = []  # O(1)
                 try:  # O(1)
                     if paths:  # a --fast run tests every working-tree change except the files of unfinished siblings | O(1)
                         overlay, kept = fast_overlay(".", a.task, info, a.ledger) if a.task else worker_overlay(".", key, info, a.ledger)  # O(c + f * T * o)
@@ -3573,7 +3600,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
                     more = f" (+{len(drift) - 5} more)" if len(drift) > 5 else ""  # O(1)
                     print(f"run_tests: changed in the run root while the tests ran: {', '.join(drift[:5])}{more}; the tree tested the earlier copy, rerun to test the current files", file=sys.stderr)  # O(1)
             if RECORDING and tree:  # O(1)
-                return record_finish(a, tree, info[a.task]["owns"], rc)  # O(files)
+                return record_finish(a, tree, list[str](info[a.task]["owns"]), rc)  # O(files)
             return rc  # O(1)
 
     with tempfile.TemporaryDirectory() as tmp:  # O(1) mkdtemp
@@ -3623,7 +3650,7 @@ def run(a):  # O(X + T*d + B + F log F) + the runner + one incident append
     return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
 
 
-def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed and dropped references back to the run root; the exit code of a record run
+def record_finish(a: argparse.Namespace, tree: str | Path, owns: list[str], rc: int) -> int:  # O(files) copy the tree's new, changed and dropped references back to the run root; the exit code of a record run
     data = read_summary(Path(a.summary)) or {}  # O(summary size)
     real = [f for f in data.get("failures") or [] if not str(f).startswith("-::") and not str(f).partition("::")[2].startswith("build error:")]  # a failure of a test, not of the run (exit code, build error, also one located in a file) | O(k)
     counted = (data.get("passed", 0) + data.get("skipped", 0) + len(real)) > 0 and not data.get("error")  # a run that counted a test | O(k)
@@ -3646,7 +3673,7 @@ def record_finish(a, tree, owns, rc):  # O(files) copy the tree's new, changed a
     return 0 if done else 1  # O(1)
 
 
-def rel_under_root(p):  # O(len) an absolute path below the working folder as a root-relative one, else p unchanged
+def rel_under_root(p: str) -> str:  # O(len) an absolute path below the working folder as a root-relative one, else p unchanged
     head, sep, tail = p.partition("::")  # O(len)
     try:  # O(1)
         return Path(head).resolve().relative_to(Path.cwd().resolve()).as_posix() + sep + tail if Path(head).is_absolute() else p  # O(len)
@@ -3654,9 +3681,9 @@ def rel_under_root(p):  # O(len) an absolute path below the working folder as a 
         return p  # O(1)
 
 
-def keep_unwritten(tree):  # O(dropped * (files + size)): restore the dropped references whose folder the run never wrote a file in; their paths
+def keep_unwritten(tree: str | Path) -> list[str]:  # O(dropped * (files + size)): restore the dropped references whose folder the run never wrote a file in; their paths
     stamp, gone = REF_DROP["at"], REF_DROP["paths"]  # O(1)
-    keep = [p for p in gone if not any(f.is_file() and f.stat().st_mtime >= stamp for f in (Path(tree) / Path(p).parent).glob("*"))]  # O(dropped * files)
+    keep: list[str] = [p for p in gone if not any(f.is_file() and f.stat().st_mtime >= stamp for f in (Path(tree) / Path(p).parent).glob("*"))]  # O(dropped * files)
     if keep:  # O(1)
         for p in keep:  # the run root's copy, not the tree index: an unstaged overlay leaves the index at base | O(dropped)
             if (Path.cwd() / p).is_file():  # one deleted in the root during the run stays gone | O(1)
@@ -3667,11 +3694,11 @@ def keep_unwritten(tree):  # O(dropped * (files + size)): restore the dropped re
     return keep  # O(1)
 
 
-def record_green(refs):  # a record run is green when it copied or removed a file, whatever its error (#1176) | O(1)
+def record_green(refs: dict[str, Any]) -> bool:  # a record run is green when it copied or removed a file, whatever its error (#1176) | O(1)
     return bool(refs.get("copied") or refs.get("removed"))  # O(1)
 
 
-def record_lines(refs):  # the stderr lines of a record result: the counts, then up to 5 entries of each non-empty list | O(1)
+def record_lines(refs: dict[str, Any]) -> list[str]:  # the stderr lines of a record result: the counts, then up to 5 entries of each non-empty list | O(1)
     out = [f"run_tests: record: copied {len(refs['copied'])}, removed {len(refs['removed'])}, not copied {len(refs['not_copied'])}"]  # O(1)
     for key in ("copied", "removed", "not_copied"):  # O(1)
         if refs[key]:  # O(1)
@@ -3680,13 +3707,13 @@ def record_lines(refs):  # the stderr lines of a record result: the counts, then
     return out  # O(1)
 
 
-def unfinished_owners(path, task, info, done):  # O(T * o) the other uncommitted plan tasks owning path; [] when task owns it too (done: committed task ids)
+def unfinished_owners(path: str, task: str, info: dict[str, dict[str, Any]], done: Collection[str]) -> list[str]:  # O(T * o) the other uncommitted plan tasks owning path; [] when task owns it too (done: committed task ids)
     if nt.owns_match(path, info[task]["owns"]):  # O(o)
         return []  # O(1)
     return sorted(t for t in info if t != task and t not in done and nt.owns_match(path, info[t]["owns"]))  # O(T * o)
 
 
-def add_report_owns(info, done, sd):  # O(T * (r*B + o)) append the newest fleet report files of each unfinished task to its owns, once each (#1179)
+def add_report_owns(info: dict[str, dict[str, Any]], done: Collection[str], sd: Path) -> None:  # O(T * (r*B + o)) append the newest fleet report files of each unfinished task to its owns, once each (#1179)
     for t in info:  # O(T)
         if t in done:  # O(1)
             continue  # O(1)
@@ -3695,7 +3722,7 @@ def add_report_owns(info, done, sd):  # O(T * (r*B + o)) append the newest fleet
                 info[t]["owns"] = info[t]["owns"] + [f]  # O(o)
 
 
-def named_by_started(paths, task, info, done, pulled):  # O(f * T * o) {changed path no task owns: started unfinished siblings whose plan text names it}; empty when the task's own text names it (#1179)
+def named_by_started(paths: list[str], task: str, info: dict[str, dict[str, Any]], done: Collection[str], pulled: Mapping[str, str]) -> dict[str, list[str]]:  # O(f * T * o) {changed path no task owns: started unfinished siblings whose plan text names it}; empty when the task's own text names it (#1179)
     started = [t for t in sorted(info) if t != task and t not in done and t not in pulled and any(nt.owns_match(p, info[t]["owns"]) for p in paths)]  # O(T * f * o)
     out = {}  # O(1)
     for p in paths:  # O(f)
@@ -3707,8 +3734,9 @@ def named_by_started(paths, task, info, done, pulled):  # O(f * T * o) {changed 
     return out  # O(1)
 
 
-def shared_siblings(paths, task, info, done):  # O(f * T * o) {unfinished sibling id: first shared changed path} for the siblings a changed file of task, or of an already pulled sibling, ties to; repeats until nothing changes
-    pulled, group = {}, {task}  # O(1)
+def shared_siblings(paths: list[str], task: str, info: dict[str, dict[str, Any]], done: Collection[str]) -> dict[str, str]:  # O(f * T * o) {unfinished sibling id: first shared changed path} for the siblings a changed file of task, or of an already pulled sibling, ties to; repeats until nothing changes
+    pulled: dict[str, str] = {}  # O(1)
+    group = {task}  # O(1)
     grew = True  # O(1)
     while grew:  # O(T) rounds
         grew = False  # O(1)
@@ -3723,12 +3751,12 @@ def shared_siblings(paths, task, info, done):  # O(f * T * o) {unfinished siblin
     return pulled  # O(1)
 
 
-def say_pulled(task, pulled):  # O(s) one stderr line per sibling the task's tree takes whole
+def say_pulled(task: str, pulled: Mapping[str, str]) -> None:  # O(s) one stderr line per sibling the task's tree takes whole
     for t, p in sorted(pulled.items()):  # O(s log s)
         print(f"run_tests: {task}'s tree takes {t} whole: it shares {p}", file=sys.stderr)  # O(1)
 
 
-def fast_overlay(root, task, info, ledger):  # O(f * T * o) + two spawns: (paths to overlay, paths kept at base), both sorted
+def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + two spawns: (paths to overlay, paths kept at base), both sorted
     copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
     done = ct.committed_tasks(ledger)  # one ledger read per run | O(c)
     paths = sorted(set(copy) | set(delete))  # O(f log f)
@@ -3736,7 +3764,8 @@ def fast_overlay(root, task, info, ledger):  # O(f * T * o) + two spawns: (paths
     say_pulled(task, pulled)  # O(s)
     named = named_by_started(paths, task, info, done, pulled)  # O(f * T * o)
     busy = busy_held(Path(root) / ".superlite", os.environ.get("SUPERLITE_FLEET_WORKER", ""), paths)  # O(w + p * w)
-    overlay, held = [], {}  # O(1)
+    overlay: list[str] = []  # O(1)
+    held: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(f)
         owners = sorted(set([t for t in unfinished_owners(p, task, info, done) if t not in pulled]) | set(named.get(p, [])))  # O(T * o)
         if not nt.owns_match(p, info[task]["owns"]) and not any(nt.owns_match(p, info[t]["owns"]) for t in pulled):  # the task's and a pulled sibling's own files are never held | O(o + s * o)
@@ -3748,7 +3777,7 @@ def fast_overlay(root, task, info, ledger):  # O(f * T * o) + two spawns: (paths
     return overlay, held  # O(1)
 
 
-def tree_drift(root, tree, paths):  # O(p * size) sorted overlaid paths whose bytes differ between tree and root now; a path on one side only counts
+def tree_drift(root: str | Path, tree: str | Path, paths: Iterable[str]) -> list[str]:  # O(p * size) sorted overlaid paths whose bytes differ between tree and root now; a path on one side only counts
     out = []  # O(1)
     for p in paths:  # O(p)
         a, b = Path(root) / p, Path(tree) / p  # O(1)
@@ -3761,16 +3790,17 @@ def tree_drift(root, tree, paths):  # O(p * size) sorted overlaid paths whose by
     return sorted(out)  # O(p log p)
 
 
-def full_overlay(root, task, info, ledger):  # O(f * T * o) + two spawns: task's owns plus the changed files of the siblings its tree takes whole
+def full_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path) -> list[str]:  # O(f * T * o) + two spawns: task's owns plus the changed files of the siblings its tree takes whole
     copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
     paths = sorted(set(copy) | set(delete))  # O(f log f)
     pulled = shared_siblings(paths, task, info, ct.committed_tasks(ledger))  # O(f * T * o)
     say_pulled(task, pulled)  # O(s)
     extra = [p for p in paths if any(nt.owns_match(p, info[t]["owns"]) for t in pulled)]  # O(f * s * o)
-    return list(info[task]["owns"]) + [p for p in extra if p not in info[task]["owns"]]  # O(f)
+    owns: list[str] = list(info[task]["owns"])  # O(o)
+    return owns + [p for p in extra if p not in info[task]["owns"]]  # O(f)
 
 
-def worker_tree_name(env=None, worker=None):  # O(1) `worker-<Wn>` for a fleet worker that tests (not a lead), else `worker-<worker>` from --worker (#826), else None
+def worker_tree_name(env: Mapping[str, str] | None = None, worker: str | None = None) -> str | None:  # O(1) `worker-<Wn>` for a fleet worker that tests (not a lead), else `worker-<worker>` from --worker (#826), else None
     env = os.environ if env is None else env  # O(1)
     wid, agent = env.get("SUPERLITE_FLEET_WORKER") or "", (env.get("SUPERLITE_FLEET_AGENT") or "").split(":")[-1]  # O(1)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", wid) or env.get("SUPERLITE_FLEET_ROLE") == "lead" or agent in ("", "lead"):  # O(1)
@@ -3778,7 +3808,7 @@ def worker_tree_name(env=None, worker=None):  # O(1) `worker-<Wn>` for a fleet w
     return f"worker-{wid}"  # O(1)
 
 
-def fleet_label(env=None, sd=".superlite"):  # O(w) the task label of this fleet worker in fleet.json (read only), None for none (#1372)
+def fleet_label(env: Mapping[str, str] | None = None, sd: str | Path = ".superlite") -> str | None:  # O(w) the task label of this fleet worker in fleet.json (read only), None for none (#1372)
     env = os.environ if env is None else env  # O(1)
     wid = env.get("SUPERLITE_FLEET_WORKER") or ""  # O(1)
     try:  # an unreadable fleet.json names no label | O(1)
@@ -3789,7 +3819,7 @@ def fleet_label(env=None, sd=".superlite"):  # O(w) the task label of this fleet
     return label if isinstance(label, str) and label else None  # O(1)
 
 
-def caller_owns(info, task, worker, fleet_label, paths):  # O(T * o) (first task id or None, sorted own files + paths): the files the caller is on the hook for (#1372)
+def caller_owns(info: dict[str, dict[str, Any]], task: str | None, worker: str | None, fleet_label: str | None, paths: Iterable[str]) -> tuple[str | None, list[str]]:  # O(T * o) (first task id or None, sorted own files + paths): the files the caller is on the hook for (#1372)
     ids = [task] if task else [t.strip() for t in (fleet_label or "").split(",") if t.strip() in info]  # O(len)
     if not ids and worker in info:  # a --worker that names a plan task | O(1)
         ids = [worker]  # O(1)
@@ -3798,15 +3828,15 @@ def caller_owns(info, task, worker, fleet_label, paths):  # O(T * o) (first task
     return (ids[0] if ids else None), sorted(set(owned) | set(paths))  # O(f log f)
 
 
-def lacks_own_note(task, files):  # O(f) the summary-line warning for own files a tree run lacks (#1372)
+def lacks_own_note(task: str, files: list[str]) -> str:  # O(f) the summary-line warning for own files a tree run lacks (#1372)
     shown = ", ".join(files[:3]) + (f" +{len(files) - 3} more" if len(files) > 3 else "")  # O(1)
     return f"tested without your changes to {len(files)} file{'' if len(files) == 1 else 's'} ({shown}); rerun with --task {task}"  # O(1)
 
 
-def busy_held(sd, me, paths):  # O(w + p * w) the paths another busy fixer's or reviewer's brief names, {path: [worker ids]}; a path me's own brief names is not held
+def busy_held(sd: Path, me: str, paths: Iterable[str]) -> dict[str, list[str]]:  # O(w + p * w) the paths another busy fixer's or reviewer's brief names, {path: [worker ids]}; a path me's own brief names is not held
     briefs = ct.busy_briefs(sd, None)  # O(w + brief size)
     mine = briefs.pop(me, None)  # O(1)
-    out = {}  # O(1)
+    out: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(p) iterations
         if mine and ct.brief_names(mine[1], p):  # O(brief size)
             continue  # O(1)
@@ -3816,12 +3846,13 @@ def busy_held(sd, me, paths):  # O(w + p * w) the paths another busy fixer's or 
     return out  # O(1)
 
 
-def worker_overlay(root, key, info, ledger):  # O(f * T * o) + two spawns: (paths to overlay, {path: owners}) for a worker's tree; owners are unfinished task ids and `busy Wn`
+def worker_overlay(root: str | Path, key: str, info: dict[str, dict[str, Any]], ledger: str | Path) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + two spawns: (paths to overlay, {path: owners}) for a worker's tree; owners are unfinished task ids and `busy Wn`
     copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
     done = ct.committed_tasks(ledger)  # O(c)
     paths = sorted(set(copy) | set(delete))  # O(f log f)
     busy = busy_held(Path(root) / ".superlite", key.removeprefix("worker-"), paths)  # O(w + p * w)
-    overlay, held = [], {}  # O(1)
+    overlay: list[str] = []  # O(1)
+    held: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(f)
         owners = sorted(t for t in info if t not in done and nt.owns_match(p, info[t]["owns"])) + [f"busy {w}" for w in busy.get(p, [])]  # O(T * o)
         if owners:  # O(1)
@@ -3831,7 +3862,7 @@ def worker_overlay(root, key, info, ledger):  # O(f * T * o) + two spawns: (path
     return overlay, held  # O(1)
 
 
-def announce_tree(tree, task, fast, held=None):  # O(f) name the isolated tree and how many files it overlays on stderr
+def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, list[str]] | None = None) -> None:  # O(f) name the isolated tree and how many files it overlays on stderr
     try:  # O(1)
         n = len(json.loads(trees.overlay_file(".", task).read_text(encoding="utf-8")))  # O(f)
     except (OSError, ValueError, TypeError):  # an unreadable overlay counts 0 | O(1)
@@ -3850,7 +3881,7 @@ def announce_tree(tree, task, fast, held=None):  # O(f) name the isolated tree a
     print(f"run_tests: tree {rel} = base + {what}: {n} file{'' if n == 1 else 's'}{kept}", file=sys.stderr)  # O(1)
 
 
-def finish_run(a, label, counts, failures, files, seconds, returncode, covered=None):  # O(k + F + B) one incident append
+def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list[Failure], files: FileCounts, seconds: float, returncode: int, covered: list[str] | bool | None = None) -> int:  # O(k + F + B) one incident append
     write_summary(a.summary, label, counts, failures, seconds, files=files, started=getattr(a, "started", None))  # O(k + sk + F)
     publish_summary(a)  # O(summary size)
     items: list[tuple[Any, ...]] = [(f, line, ctx, "test-failure", "open") for f, line, ctx in failures]  # O(k)

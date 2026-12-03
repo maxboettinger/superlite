@@ -6,9 +6,12 @@
 """
 # Complexity notation:
 # l = length of a text, a = accounts, w = workers
+from __future__ import annotations  # O(1)
+
 import re  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
+from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import accounts as ac  # noqa: E402 | O(1)
@@ -20,17 +23,18 @@ SIGNED_OUT = re.compile(r"account (\S+) is not signed in on ")  # O(1) the one r
 AUTH_ERRORS = ("Login reached its time limit", "Not logged in", "Invalid API key")  # O(1) the texts a turn that ended on an expired login starts with (#1093)
 
 
-def signed_out_stop(rec):  # True when a stop record's last line is one sign-in error line, not a report quoting one (#1093) | O(l)
-    last = ((rec or {}).get("last") or "").strip()  # O(l)
+def signed_out_stop(rec: dict[str, Any] | None) -> bool:  # True when a stop record's last line is one sign-in error line, not a report quoting one (#1093) | O(l)
+    last: str = ((rec or {}).get("last") or "").strip()  # O(l)
     return "\n" not in last and last.startswith(AUTH_ERRORS) and "/login" in last  # O(l)
 
 
-def signed_out_account(why):  # O(l): the account name a sign-in failure reason names, else None
+def signed_out_account(why: str | None) -> str | None:  # O(l): the account name a sign-in failure reason names, else None
     m = SIGNED_OUT.search(why or "")  # O(l)
-    return m.group(1) if m else None  # O(1)
+    account: str | None = m.group(1) if m else None  # O(1)
+    return account  # O(1)
 
 
-def pick(sd, label, model, env, remote_home, local_home=None):  # O(a * e + w) plus herdr and usage calls
+def pick(sd: str | Path, label: str, model: str, env: dict[str, str], remote_home: str, local_home: str | Path | None = None) -> tuple[str, str | None]:  # O(a * e + w) plus herdr and usage calls
     import fleet  # noqa: PLC0415 | O(1) fleet imports this module's callers
     import fleet_placement  # noqa: PLC0415 | O(1)
     account, cdir, _ = fleet.choose_account(sd, model, env, avoid=fleet_placement.signed_out_pairs(sd, label))  # O(a * e + w)
@@ -44,5 +48,5 @@ def pick(sd, label, model, env, remote_home, local_home=None):  # O(a * e + w) p
     return name, remote_home.rstrip("/") + cdir[len(local):]  # O(l)
 
 
-def login_screen(text):  # O(l)
+def login_screen(text: str) -> bool:  # O(l)
     return ac.sign_in_screen(text) or any(m in (text or "") for m in LOGIN_MARKS)  # O(l)

@@ -23,17 +23,22 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from plan_tools import Plan
 
 import taskmetrics as mechanical  # old name `mechanical` is a thin alias module
 
 if os.name == "nt":  # every child (claude, bash, uv, git, pytest) gets a hidden console: no popup windows
     _Popen = subprocess.Popen
 
-    class _NoWindowPopen(_Popen):
-        def __init__(self, *args, **kwargs):
-            kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
-            super().__init__(*args, **kwargs)
+    class _NoWindowPopen(_Popen[Any]):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            flags = kwargs.get("creationflags", 0)
+            kwargs["creationflags"] = (flags if isinstance(flags, int) else 0) | subprocess.CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)  # ty: ignore[no-matching-overload]  # the Popen overloads cannot match untyped pass-through arguments
 
     subprocess.Popen = _NoWindowPopen  # ty: ignore[invalid-assignment]  # ty types the attribute as the class literal, which no subclass matches
 
@@ -69,7 +74,7 @@ SMOKE_PROMPT = (
     "(one per line, no commentary), then end with the line BENCHMARK-COMPLETE."
 )
 
-def load_task_cfg(task_dir: Path | None) -> dict:
+def load_task_cfg(task_dir: Path | None) -> dict[str, Any]:
     """Language settings from <task>/task.yaml (flat `key: value` lines, lists as `[a, b]`);
     without one a task is Python: .py files under src/, no Node."""
     cfg = {"language": "python", "extensions": [".py"], "src_dirs": ["src"], "needs_node": False}
@@ -97,7 +102,7 @@ def node_dir() -> Path:
     return Path(os.environ.get("BENCH_NODE_DIR", Path.home() / "tools" / "node"))
 
 
-def with_node(env: dict[str, str], cfg: dict | None = None) -> dict[str, str]:
+def with_node(env: dict[str, str], cfg: dict[str, Any] | None = None) -> dict[str, str]:
     """env with the user-local Node first on PATH when the task needs it; else env unchanged."""
     if not (cfg or TASK_CFG)["needs_node"] or not node_dir().is_dir():
         return env
@@ -118,7 +123,7 @@ def bash_exe() -> str:
     return shutil.which("bash") or "bash"
 
 
-def junit_counts(junit: Path) -> tuple[int, list[str], dict]:
+def junit_counts(junit: Path) -> tuple[int, list[str], dict[str, Any]]:
     """(total, failed ids, {file: [passed, total]}) from a JUnit XML file."""
     total, failed, by_file = 0, [], {}
     for case in ET.parse(junit).getroot().iter("testcase"):
@@ -135,7 +140,7 @@ def junit_counts(junit: Path) -> tuple[int, list[str], dict]:
     return total, failed, by_file
 
 
-def count_src_loc(run_dir: Path, cfg: dict | None = None) -> int:
+def count_src_loc(run_dir: Path, cfg: dict[str, Any] | None = None) -> int:
     """Lines in the task's source files: its extensions under its src_dirs (default .py under src/)."""
     cfg = cfg or TASK_CFG
     total = 0
@@ -198,7 +203,7 @@ def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def read_events(log: Path) -> list[dict]:
+def read_events(log: Path) -> list[dict[str, Any]]:
     events = []
     if not log.exists():
         return events
@@ -212,7 +217,7 @@ def read_events(log: Path) -> list[dict]:
     return events
 
 
-def results_of(events: list[dict]) -> list[dict]:
+def results_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [e for e in events if e.get("type") == "result"]
 
 
@@ -258,7 +263,7 @@ def decide(claude: str, question: str, cwd: Path) -> tuple[str, float, float]:
     secs = time.time() - t0
     try:
         out = json.loads(proc.stdout)
-        return (out.get("result") or "Continue.").strip(), secs, out.get("total_cost_usd") or 0.0
+        return str(out.get("result") or "Continue.").strip(), secs, float(out.get("total_cost_usd") or 0.0)
     except json.JSONDecodeError:
         return "Approved. Continue, and decide anything else yourself.", secs, 0.0
 
@@ -324,7 +329,7 @@ def cmd_run(arm: str, rep: str, smoke: bool, human: bool = False) -> None:
     print(json.dumps(meta))
 
 
-def stream_stats(events: list[dict]) -> dict:
+def stream_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
     agent_calls, models, coord_tools = 0, {}, 0
     for e in events:
         if e.get("type") != "assistant":
@@ -342,7 +347,7 @@ def stream_stats(events: list[dict]) -> dict:
     return {"agent_dispatches": agent_calls, "dispatch_models": models, "coordinator_tool_calls": coord_tools}
 
 
-def _ts(e: dict) -> float | None:
+def _ts(e: dict[str, Any]) -> float | None:
     s = e.get("timestamp")
     if not isinstance(s, str):
         return None
@@ -352,9 +357,9 @@ def _ts(e: dict) -> float | None:
         return None
 
 
-def _ctx(u: dict) -> int:
-    return ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
-            + (u.get("cache_creation_input_tokens") or 0))
+def _ctx(u: dict[str, Any]) -> int:
+    return int((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+               + (u.get("cache_creation_input_tokens") or 0))
 
 
 # ---- 0.3 benchmark metrics (T7) -------------------------------------------------------------
@@ -362,14 +367,14 @@ SKILL_DIR = ROOT / "skills" / "subagent-driven-development"
 MODELS_JSON = SKILL_DIR / "config" / "models.json"
 
 
-def load_prices(path: Path = MODELS_JSON) -> dict[str, tuple]:
+def load_prices(path: Path = MODELS_JSON) -> dict[str, tuple[float, ...]]:
     """Per model: (input, output, cache write 5m, cache write 1h, cache read) in USD per token, read from
     config/models.json (the one price table; predict.py reads it too). A cache write price that is
     omitted defaults to input x cache_write_multipliers, as there."""
     cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     per = float(cfg.get("per_tokens") or 1_000_000)
     mult = cfg.get("cache_write_multipliers") or {}
-    out = {}
+    out: dict[str, tuple[float, ...]] = {}
     for name, m in (cfg.get("models") or {}).items():
         w5 = m.get("cache_write_5m", m["input"] * mult.get("5m", 1.25))
         w1 = m.get("cache_write_1h", m["input"] * mult.get("1h", 2.0))
@@ -498,7 +503,7 @@ _SEAM_OK_ENTRY = re.compile(r"^verified:\s*seam\s+(\S+)")
 _SEAM_BAD_ENTRY = re.compile(r"^seam\s+([^\s:]+):")
 
 
-def _text_of(x) -> str:
+def _text_of(x: object) -> str:
     if isinstance(x, str):
         return x
     if isinstance(x, list):
@@ -508,10 +513,10 @@ def _text_of(x) -> str:
 
 def _task_key(text: str) -> str | None:
     m = _TASK_KEY_RE.search(text or "")
-    return m.group(1).lower() if m else None
+    return str(m.group(1)).lower() if m else None
 
 
-def _call_kind(inp: dict) -> str:
+def _call_kind(inp: dict[str, Any]) -> str:
     """Classify an Agent dispatch: fix | final_review | review | test | build | other."""
     desc = inp.get("description") or ""
     words = ((inp.get("subagent_type") or "") + " " + desc).lower()
@@ -526,7 +531,7 @@ def _call_kind(inp: dict) -> str:
     return "other"
 
 
-def _plan_numbers(plan_text: str, results_text: str) -> tuple[dict, float | None, float | None]:
+def _plan_numbers(plan_text: str, results_text: str) -> tuple[dict[str, Any], float | None, float | None]:
     """Predicted per-task Est. time (s), predicted total (s) and predicted critical path (s).
 
     Sources, best first: `plan_tools.py schedule` output (the predictor's per-task times: a
@@ -568,8 +573,8 @@ def _plan_numbers(plan_text: str, results_text: str) -> tuple[dict, float | None
     return est, (tot[-1] if tot else None), (cp[-1] if cp else None)
 
 
-def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinator_turns: int,
-                 incident_log: list[dict] | None = None, prime_bytes: bytes | None = None) -> dict:
+def flow_metrics(events: list[dict[str, Any]], t0: float, last_t: float | None, coordinator_turns: int,
+                 incident_log: list[dict[str, Any]] | None = None, prime_bytes: bytes | None = None) -> dict[str, Any]:
     """Agent-flow metrics from one pass over the stream: assignments to agents (idle reuse, queued
     work, polls), per-assignment segments (system task_started .. task_notification, the only
     reliable busy/idle markers), the build/review/fix tail, and 0.3 script and safety signals.
@@ -589,16 +594,16 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         cur = (t - t0) if t is not None else (cur if stamped else float(i))
         tf.append(cur)
 
-    agents: dict[str | None, dict] = {}    # ids come from the stream and may be absent
+    agents: dict[str | None, dict[str, Any]] = {}    # ids come from the stream and may be absent
     agent_of_call: dict[str | None, str | None] = {}
     name_of_agent: dict[str | None, str] = {}
-    calls: dict[str, dict] = {}           # coordinator Agent tool_use id -> {idx, t, inp}
-    msgs: dict[str, dict] = {}            # coordinator SendMessage tool_use id -> message record
-    segs: list[dict] = []
-    assigns: list[dict] = []
-    polls: dict[str, dict] = {}
+    calls: dict[str, dict[str, Any]] = {}           # coordinator Agent tool_use id -> {idx, t, inp}
+    msgs: dict[str, dict[str, Any]] = {}            # coordinator SendMessage tool_use id -> message record
+    segs: list[dict[str, Any]] = []
+    assigns: list[dict[str, Any]] = []
+    polls: dict[str, dict[str, Any]] = {}
     seen_tu: set[str] = set()
-    usage: dict[str, dict] = {}
+    usage: dict[str, dict[str, Any]] = {}
     watch: dict[str, str] = {}            # tool_use id of a command whose output we read
     results: dict[str, str] = {}
     plan_writes: list[str] = []
@@ -606,15 +611,15 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
     unsafe = graphify = 0
     seam_ids: list[str] = []
     top_assist: list[int] = []
-    notifs: list[tuple[int, dict]] = []
+    notifs: list[tuple[int, dict[str, Any]]] = []
 
-    def new_agent(aid: str | None, call: str | None, pseudo: bool = False) -> dict:
+    def new_agent(aid: str | None, call: str | None, pseudo: bool = False) -> dict[str, Any]:
         ag = {"id": aid, "call": call, "tasks": 0, "ctx": 0, "open": None, "pseudo": pseudo, "n": 0}
         agents[aid] = ag
         agent_of_call[call] = aid
         return ag
 
-    def open_seg(ag: dict, idx: int, kind: str, text: str, call: str | None) -> None:
+    def open_seg(ag: dict[str, Any], idx: int, kind: str, text: str, call: str | None) -> None:
         s = {"agent": ag["id"], "call": call, "kind": kind, "start": tf[idx], "end": None, "first": None,
              "last": None, "key": _task_key(text[:300]) if kind == "build" else None,
              "first_of_agent": ag["n"] == 0, "report": ""}
@@ -622,7 +627,7 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         ag["open"] = s
         segs.append(s)
 
-    def touch(ag: dict | None, idx: int) -> None:
+    def touch(ag: dict[str, Any] | None, idx: int) -> None:
         s = ag["open"] if ag else None
         if s:
             s["first"] = tf[idx] if s["first"] is None else s["first"]
@@ -888,7 +893,7 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
         if nxt is not None:
             lags.append(max(0.0, tf[nxt] - s["end"]))
 
-    def r1(x):
+    def r1(x: float | None) -> float | None:
         return round(x, 1) if x is not None else None
 
     return {
@@ -925,7 +930,7 @@ def flow_metrics(events: list[dict], t0: float, last_t: float | None, coordinato
     }
 
 
-def read_run_artifacts(run_dir: Path | None) -> tuple[list[dict] | None, bytes | None]:
+def read_run_artifacts(run_dir: Path | None) -> tuple[list[dict[str, Any]] | None, bytes | None]:
     """(incident entries, prime bytes) from a run dir's .superlite/, None where the file is absent."""
     if run_dir is None:
         return None, None
@@ -945,7 +950,7 @@ def read_run_artifacts(run_dir: Path | None) -> tuple[list[dict] | None, bytes |
     return entries, (prime.read_bytes() if prime.is_file() else None)
 
 
-def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
+def dispatch_stats(events: list[dict[str, Any]], run_dir: Path | None = None) -> dict[str, Any]:
     """Per-dispatch cache/context metrics, coordinator context, concurrency and a phase timeline.
     Assistant events are deduped by message.id; output_tokens is deliberately not used (it is an
     early-stream snapshot). Subagent events carry parent_tool_use_id == the coordinator's Agent
@@ -954,8 +959,8 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
     t0 = min(stamps) if stamps else 0.0
     seen: set[str | None] = set()
     coord: list[int] = []
-    agent_inputs: dict[str, dict] = {}   # Agent tool_use id -> input
-    calls: dict[str, list[dict]] = {}    # dispatch id -> its API calls, in order
+    agent_inputs: dict[str, dict[str, Any]] = {}   # Agent tool_use id -> input
+    calls: dict[str, list[dict[str, Any]]] = {}    # dispatch id -> its API calls, in order
     span: dict[str, list[float]] = {}
     evtype: dict[str, str] = {}
     plan_write: float | None = None
@@ -1016,7 +1021,7 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
         })
 
     # Cache sharing: a sibling's first call that reads well beyond its type's bare system prefix.
-    by_type: dict[str, list[dict]] = {}
+    by_type: dict[str, list[dict[str, Any]]] = {}
     for d in dispatches:
         if d["api_calls"]:
             by_type.setdefault(d["subagent_type"], []).append(d)
@@ -1034,7 +1039,7 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
         cur += delta
         peak = max(peak, cur)
 
-    def kind(d: dict, word: str) -> bool:
+    def kind(d: dict[str, Any], word: str) -> bool:
         return word in ((d["subagent_type"] or "") + " " + (d["description"] or "")).lower()
 
     impls = [d for d in dispatches if d["start_s"] is not None and
@@ -1070,7 +1075,7 @@ def dispatch_stats(events: list[dict], run_dir: Path | None = None) -> dict:
     }
 
 
-def _score_from_junit(junit: Path, key: str) -> dict:
+def _score_from_junit(junit: Path, key: str) -> dict[str, Any]:
     if not junit.is_file() or junit.stat().st_size == 0:
         return {f"{key}_passed": 0, f"{key}_total": None, f"{key}_failed_ids": ["(no junit)"]}
     total, failed, by_file = junit_counts(junit)
@@ -1078,7 +1083,7 @@ def _score_from_junit(junit: Path, key: str) -> dict:
             f"{key}_by_file": {k: f"{p}/{t}" for k, (p, t) in sorted(by_file.items())}}
 
 
-def hidden_score(run_dir: Path, suite: Path | None = None, key: str = "hidden") -> dict:
+def hidden_score(run_dir: Path, suite: Path | None = None, key: str = "hidden") -> dict[str, Any]:
     suite = suite or TASK_HIDDEN
     with tempfile.TemporaryDirectory() as tmp:
         ignore = [".git", ".venv", "__pycache__"]
@@ -1107,7 +1112,7 @@ def hidden_score(run_dir: Path, suite: Path | None = None, key: str = "hidden") 
         return _score_from_junit(junit, key)
 
 
-def own_tests(run_dir: Path) -> dict:
+def own_tests(run_dir: Path) -> dict[str, Any]:
     script = TASK_HIDDEN / "own_tests.sh"
     if script.is_file():  # task-supplied runner (cwd = the run dir), JUnit XML via $JUNIT
         with tempfile.TemporaryDirectory() as tmp:
@@ -1127,7 +1132,7 @@ def own_tests(run_dir: Path) -> dict:
     return {"own_tests_summary": tail[0]}
 
 
-def _load_plan_tools():
+def _load_plan_tools() -> ModuleType:
     sdir = str(ROOT / "skills" / "subagent-driven-development" / "scripts")
     if sdir not in sys.path:
         sys.path.insert(0, sdir)
@@ -1135,7 +1140,7 @@ def _load_plan_tools():
     return plan_tools
 
 
-def _run_plan(run_dir: Path):
+def _run_plan(run_dir: Path) -> Plan | None:
     """The run's plan (the newest plan with a `%% taskgraph` block, else the newest plan) or None."""
     plans = sorted((run_dir / "docs" / "plans").glob("*.md"), key=lambda p: (p.stat().st_mtime, p.name))
     texts = {p: p.read_text(encoding="utf-8-sig", errors="replace") for p in plans}
@@ -1143,10 +1148,11 @@ def _run_plan(run_dir: Path):
     chosen = (with_graph or plans)[-1:]
     if not chosen:
         return None
-    return _load_plan_tools().Plan(texts[chosen[0]], chosen[0])
+    plan: Plan = _load_plan_tools().Plan(texts[chosen[0]], chosen[0])
+    return plan
 
 
-def task_records(run_dir: Path, dispatches: list[dict], events: list[dict] | None = None) -> list[dict]:
+def task_records(run_dir: Path, dispatches: list[dict[str, Any]], events: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Per-task observations for `predict.py --refit`: each implementer dispatch (task id from its
     description, e.g. "T4 sitegen search/links" or "Implementer G (T8)") joined to that task's plan
     features. Re-dispatches of one task sum their durations. Tasks with no plan match are skipped.
@@ -1166,7 +1172,7 @@ def task_records(run_dir: Path, dispatches: list[dict], events: list[dict] | Non
         tid = m.group(1)
         secs[tid] = secs.get(tid, 0.0) + (d["end_s"] - d["start_s"])
         models.setdefault(tid, d.get("model"))
-    out = []
+    out: list[dict[str, Any]] = []
     for tid, s in secs.items():
         task = plan.by_id.get(tid)
         feats = task.explicit_features if task else {}
@@ -1190,8 +1196,8 @@ def load_speeds(path: Path = MODELS_JSON) -> dict[str, float]:
             if m.get("output_tps")}
 
 
-def mechanical_score(run_dir: Path, events: list[dict], dispatches: list[dict], baseline: str = "sonnet",
-                     select: str | None = None) -> tuple[list[dict], dict]:
+def mechanical_score(run_dir: Path, events: list[dict[str, Any]], dispatches: list[dict[str, Any]], baseline: str = "sonnet",
+                     select: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """(`tasks` records, `mechanical` block) for one run, from its stream, plan and .superlite/ notes."""
     tasks = task_records(run_dir, dispatches, events)
     plan = _run_plan(run_dir)
@@ -1225,7 +1231,7 @@ def cmd_rescore_tasks(arm: str, rep: str) -> None:
     print(f"{path.name}: {len(score['tasks'])} task records")
 
 
-def cmd_score(arm: str, rep: str) -> dict:
+def cmd_score(arm: str, rep: str) -> dict[str, Any]:
     name = f"{PREFIX}{arm}-{rep}"
     run_dir = RUNS / name
     meta_path = RESULTS / f"{name}.meta.json"
@@ -1238,12 +1244,12 @@ def cmd_score(arm: str, rep: str) -> dict:
     # A session emits a result event each time the coordinator idles while background agents
     # run; cost and modelUsage in each are cumulative for the session, so keep only the last
     # result per session (resumes start new sessions). num_turns is per segment, so it sums.
-    last_per_session: dict[str, dict] = {}
+    last_per_session: dict[str, dict[str, Any]] = {}
     for r in res:
         last_per_session[r.get("session_id") or ""] = r
     turns = sum(r.get("num_turns") or 0 for r in res)
     res_all, res = res, list(last_per_session.values())
-    model_usage: dict[str, dict] = {}
+    model_usage: dict[str, dict[str, Any]] = {}
     for r in res:
         for model, u in (r.get("modelUsage") or {}).items():
             agg = model_usage.setdefault(model, {})

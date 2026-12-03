@@ -43,6 +43,8 @@ Library: route, plan_free, screen, standing_note, worker_rules, with_note, main.
 """
 # Complexity notation:
 #   r = reports, k = findings overall, n = plan tasks, o = owned paths overall, f = files in <sd>/fixes and <sd>/briefs
+from __future__ import annotations  # O(1)
+from collections.abc import Callable  # O(1)
 import argparse  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
@@ -90,7 +92,7 @@ TASK_ID = re.compile(r"^[A-Z]{1,3}\d+[A-Za-z]?$")  # O(1)
 NOISE = {"tests", "test", "src", "py", ""}  # path words that tell nothing about a task | O(1)
 
 
-def _json(path: Path):  # O(file)
+def _json(path: Path) -> object:  # O(file)
     try:  # O(1)
         return json.loads(path.read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError):  # O(1)
@@ -124,7 +126,7 @@ def tokens(path: str) -> set[str]:  # O(s)
     return {w for w in words if w not in NOISE}  # O(s)
 
 
-def closest_task(path: str, tasks: list, committed: set[str], running: set[str]):  # O(n*o)
+def closest_task(path: str, tasks: list[pt.Task], committed: set[str], running: set[str]) -> pt.Task | None:  # O(n*o)
     """The committed, not running task sharing most path words with the file (later task on a tie), else None."""
     mine = tokens(path)  # O(s)
     best, key = None, None  # O(1)
@@ -142,7 +144,7 @@ class ReportError(Exception):  # O(1)
     """A report file that cannot be read or is not a JSON object."""
 
 
-def load_report(path: str) -> dict:  # O(file)
+def load_report(path: str) -> dict[str, Any]:  # O(file)
     try:  # O(1)
         data = json.loads(Path(path).read_text(encoding="utf-8"))  # O(file)
     except (OSError, ValueError) as exc:  # O(1)
@@ -166,16 +168,16 @@ def rel(file: str, root: Path) -> str:  # O(s)
     return s  # O(1)
 
 
-def one_line(s) -> str:  # O(s)
+def one_line(s: object) -> str:  # O(s)
     return " ".join(str(s).split())  # O(s)
 
 
-def report_src(label: str, items) -> str:  # a report's source: its label and a hash of its findings list | O(k)
+def report_src(label: str, items: object) -> str:  # a report's source: its label and a hash of its findings list | O(k)
     blob = json.dumps(items if isinstance(items, list) else [], sort_keys=True, ensure_ascii=False)  # O(k)
     return f"{label}@{hashlib.sha256(blob.encode('utf-8')).hexdigest()[:12]}"  # O(k)
 
 
-def collect(reports: list[str], root: Path) -> list[dict]:  # O(r + k log k)
+def collect(reports: list[str], root: Path) -> list[dict[str, Any]]:  # O(r + k log k)
     """Findings of all reports, normalized and deduped on (file, line, problem); the first report wins."""
     seen, out, kept = set(), [], {}  # O(1)
     for rp in reports:  # O(r) iterations
@@ -313,7 +315,7 @@ def unquoted(text: str, sd: Path | None = None) -> str:  # TEXT with the standin
     return ROUND_TEXT.sub(r"\1\2", FINDING_TEXT.sub(r"\1\2", QUOTE_SPAN.sub(" quote: ``", "\n".join(out))))  # O(len * line)
 
 
-def task_cmd(task) -> str | None:  # the task's **Tests:** cmd= command, or None | O(len)
+def task_cmd(task: object) -> str | None:  # the task's **Tests:** cmd= command, or None | O(len)
     field = getattr(task, "field_text", None)  # O(1)
     return testcmd.task_command(field("tests")) if field else None  # O(len)
 
@@ -349,7 +351,7 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
                   FORMAT_RULE]  # O(1)
 
 
-def head_lines(sl_path: str, plan: Path, note: Sequence[str], wt, root: Path | None = None) -> list[str]:  # the sl, PLAN and worktree-sl lines | O(1)
+def head_lines(sl_path: str, plan: Path, note: Sequence[str], wt: tuple[str, list[str]] | None, root: Path | None = None) -> list[str]:  # the sl, PLAN and worktree-sl lines | O(1)
     import fleet_io  # lazy: it imports herdr_client | O(1)
     out = [f"sl (type it literally in every command): {sl_path}"]  # O(1)
     if wt:  # O(1)
@@ -359,7 +361,7 @@ def head_lines(sl_path: str, plan: Path, note: Sequence[str], wt, root: Path | N
 
 
 
-def checkpoint_line(st: dict | None, task_id: str | None = None) -> str:  # the reviewed-version line of a fix brief | O(e)
+def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> str:  # the reviewed-version line of a fix brief | O(e)
     entries = st.get("entries") if isinstance(st, dict) and st.get("run") else None  # O(1)
     entries = [e for e in entries if isinstance(e, dict) and e.get("task") and e.get("sha")] if isinstance(entries, list) else []  # O(e)
     if not entries:  # O(1)
@@ -381,7 +383,7 @@ TREE_RULE = ("Edit only files under Root, by absolute paths; a copy elsewhere (t
 CURRENT: Any = object()  # checkpoints default: the current checkout's state | O(1)
 
 
-def run_checkpoints(plan: Path):  # the checkpoint state commit_task writes for this plan's checkout, or None | O(d + file)
+def run_checkpoints(plan: Path) -> dict[str, Any] | None:  # the checkpoint state commit_task writes for this plan's checkout, or None | O(d + file)
     gr = state.git_root(plan)  # O(d)
     try:  # O(1)
         return json.loads((Path(gr) / commit_task.autocommit.STATE).read_text(encoding="utf-8")) if gr else None  # O(file)
@@ -389,18 +391,18 @@ def run_checkpoints(plan: Path):  # the checkpoint state commit_task writes for 
         return None  # O(1)
 
 
-def finding_line(i: dict) -> str:  # one finding of a brief, ending in its quote and fingerprint | O(s)
+def finding_line(i: dict[str, Any]) -> str:  # one finding of a brief, ending in its quote and fingerprint | O(s)
     rep = f", repeat of {i['repeat']}" if i.get("repeat") else ""  # O(1)
     quote = f" quote: `{i['quote']}`" if i.get("quote") else ""  # O(s)
     fp = f" fp: {i['fp']}" if i.get("fp") else ""  # O(1)
     return f"- {i['id']} {i['file']}:{i['line']} - {i['problem']} - {i['fix']} (tier {i['tier']}, from {i['label']}{rep}){quote}{fp}"  # O(s)
 
 
-def corr_lines(corr) -> list[str]:  # the corrections block after the standing note | O(s)
+def corr_lines(corr: str | None) -> list[str]:  # the corrections block after the standing note | O(s)
     return [corr, ""] if corr else []  # O(1)
 
 
-def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, note=(), wt=None, extras=(), checkpoints=CURRENT, plan_file: Path | None = None, root: Path | None = None, corr=None, forced=()) -> str:  # O(k + o)
+def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = ()) -> str:  # O(k + o)
     ids = ", ".join(i["id"] for i in items)  # O(k)
     owns = task.owns  # O(o)
     outside = sorted({i["file"] for i in items if not nt.owns_match(i["file"], owns)})  # files no Owns of this task lists | O(k)
@@ -430,7 +432,7 @@ def brief_text(sl_path: str, plan: Path, task, items: list[dict], tier: int, not
     return "\n".join(lines) + "\n"  # O(k)
 
 
-def coordinator_text(sl_path: str, plan: Path, items: list[dict], tier: int, running: list[str], note=(), wt=None, checkpoints=CURRENT, root: Path | None = None, corr=None, extras=(), plan_free: bool = False) -> str:  # O(k + e)
+def coordinator_text(sl_path: str, plan: Path, items: list[dict[str, Any]], tier: int, running: list[str], note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, checkpoints: dict[str, Any] | None = CURRENT, root: Path | None = None, corr: str | None = None, extras: Sequence[str] = (), plan_free: bool = False) -> str:  # O(k + e)
     ids = ", ".join(i["id"] for i in items)  # O(k)
     held = ", ".join(running) or "-"  # O(n)
     lines = [f"# Fix {ids} · tier {tier} · coordinator commit",  # O(1)
@@ -456,7 +458,7 @@ def coordinator_text(sl_path: str, plan: Path, items: list[dict], tier: int, run
     return "\n".join(lines) + "\n"  # O(k)
 
 
-def _screen(found: list[dict], root: Path, rows: list[dict]) -> tuple[list[dict], list[str], list[dict]]:  # O(k*(L+s) + k*r)
+def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:  # O(k*(L+s) + k*r)
     """Survivors, stderr notes and the dropped unverified findings (each with a `reason`)."""
     notes, bad, merged = [], [], {}  # O(1)
     for f in found:  # O(k) iterations
@@ -505,13 +507,13 @@ def _screen(found: list[dict], root: Path, rows: list[dict]) -> tuple[list[dict]
     return out, notes, bad  # O(1)
 
 
-def screen(found: list[dict], root: Path, sd: Path) -> tuple[list[dict], list[str]]:  # O(k*(L+s) + r)
+def screen(found: list[dict[str, Any]], root: Path, sd: Path) -> tuple[list[dict[str, Any]], list[str]]:  # O(k*(L+s) + r)
     """Verify, fingerprint, merge and ledger-check findings; return the survivors and the stderr notes."""
     out, notes, _ = _screen(found, Path(root), fc.load(sd))  # O(k*(L+s) + r)
     return out, notes  # O(1)
 
 
-def _row(f: dict, rnd: int, state: str) -> dict:  # one ledger row | O(1)
+def _row(f: dict[str, Any], rnd: int, state: str) -> dict[str, Any]:  # one ledger row | O(1)
     return {"round": rnd, "id": f.get("id", ""), "fp": f.get("fp") or fc.fingerprint(f["file"], f.get("quote", ""), f["problem"]),  # O(q)
             "file": f["file"], "line": f["line"], "problem": f["problem"], "tier": f["tier"], "label": f["label"],  # O(1)
             "state": state, "reason": f.get("reason", ""), "srcs": list(f.get("srcs") or [])}  # O(1)
@@ -532,12 +534,13 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     committed = commit_task.committed_tasks(sd / "progress.md")  # O(c)
     running = running_tasks(sd)  # O(file)
     held = [t.id for t in tasks if t.id in running]  # plan order | O(n)
-    every, per = None, {}  # --task: the task for every finding, and file -> task | O(1)
-    def target(path):  # a task id, or "C" for the coordinator | O(n*o)
+    every: str | None = None  # O(1)
+    per: dict[str, str] = {}  # --task: the task for every finding, and file -> task | O(1)
+    def target(path: str) -> str:  # a task id, or "C" for the coordinator | O(n*o)
         if path in per:  # O(1)
             return per[path]  # O(1)
         if every:  # O(1)
-            return every  # O(1)
+            return str(every)  # O(1)
         owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # O(n*o)
         if owners:  # O(1)
             free = [t for t in owners if t.id not in running]  # O(n)
@@ -609,7 +612,8 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         corr = corrections.section(root)  # O(b)
     except Exception:  # O(1)
         corr = None  # O(1)
-    lines, ledger = [], []  # O(1)
+    lines: list[str] = []  # O(1)
+    ledger = []  # O(1)
     for t in [*tasks, None]:  # O(n) iterations
         tid = t.id if t else "C"  # O(1)
         items = sorted(groups[tid], key=lambda f: (f["file"], f["line"]))  # O(k_t log k_t)
@@ -666,21 +670,21 @@ def dismiss(sd: Path, fp: str, ruling: str) -> tuple[int, str]:  # O(r)
     return 0, f"dismissed {fp}"  # O(1)
 
 
-def _state(r: dict, root: Path | None) -> str:  # a row's state; a routed finding whose quote left its file shows as fixed | O(L*q + s)
+def _state(r: dict[str, Any], root: Path | None) -> str:  # a row's state; a routed finding whose quote left its file shows as fixed | O(L*q + s)
     if root is None or r.get("state") != "routed" or not r.get("quote"):  # O(1)
         return str(r.get("state"))  # O(1)
     why = fc.verify(root, r)["reason"]  # O(L*q + s)
     return {"quote not in file": "fixed (quote gone)", "file not found": "fixed (file gone)"}.get(why, str(r.get("state")))  # O(1)
 
 
-def rounds_text(rows: list[dict], root: Path | None = None) -> str:  # the ledger as markdown, one section per round, one line per fingerprint and round | O(r log r + r*(L*q + s))
+def rounds_text(rows: list[dict[str, Any]], root: Path | None = None) -> str:  # the ledger as markdown, one section per round, one line per fingerprint and round | O(r log r + r*(L*q + s))
     if not rows:  # O(1)
         return "rounds: none"  # O(1)
     newest = {r["fp"]: r for r in rows if r.get("fp")}  # the last ledger row of each fingerprint | O(r)
-    out = []  # O(1)
+    out: list[str] = []  # O(1)
     for rn in sorted({int(r.get("round") or 0) for r in rows}):  # O(r log r)
         out += [f"## Round {rn}", ""]  # O(1)
-        shown: dict = {}  # fingerprint (or row index without one) -> its newest row; insertion keeps the first row's place | O(1)
+        shown: dict[object, dict[str, Any]] = {}  # fingerprint (or row index without one) -> its newest row; insertion keeps the first row's place | O(1)
         for i, r in enumerate(rows):  # O(r) iterations
             if int(r.get("round") or 0) == rn:  # O(1)
                 shown[r.get("fp") or i] = r  # O(1)
@@ -694,7 +698,7 @@ def rounds_text(rows: list[dict], root: Path | None = None) -> str:  # the ledge
     return "\n".join(out).rstrip() + "\n"  # O(r)
 
 
-def send_lines(lines: list[str], sl_path: str, plan: str, run=subprocess.run) -> int:  # O(n) spawns; start one fixer worker per `fixer tier= brief=` line, first non-zero exit code (a timeout is 3)
+def send_lines(lines: list[str], sl_path: str, plan: str, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> int:  # O(n) spawns; start one fixer worker per `fixer tier= brief=` line, first non-zero exit code (a timeout is 3)
     code = 0  # O(1)
     for line in lines:  # O(n) iterations
         tier = re.search(r"\btier=(\S+)", line)  # O(len)
@@ -717,7 +721,7 @@ def send_lines(lines: list[str], sl_path: str, plan: str, run=subprocess.run) ->
     return code  # O(1)
 
 
-def main(argv=None) -> int:  # O(d + route)
+def main(argv: list[str] | None = None) -> int:  # O(d + route)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     r = sub.add_parser("route", help="write one fixer brief per owning task and print the fixer lines")  # O(1)

@@ -35,9 +35,15 @@ import shlex  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
+from collections.abc import Iterable  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
+from types import ModuleType  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from typing_extensions import Self  # O(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # O(1)
 CONFIG_DIR = SCRIPT_DIR.parent / "config"  # O(1)
@@ -60,7 +66,7 @@ FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")  # O(1)
 
 
 class PlanError(Exception):  # O(1)
-    def __init__(self, message: str, code: int = 2):  # O(1)
+    def __init__(self, message: str, code: int = 2) -> None:  # O(1)
         super().__init__(message)  # O(1)
         self.code = code  # O(1)
 
@@ -120,9 +126,9 @@ def is_task(tid: str, has_owns: bool) -> bool:  # O(1)
     return bool(re.match(r"T\d", tid)) or has_owns  # O(1)
 
 
-def nkey(tid: str):  # O(1)
+def nkey(tid: str) -> tuple[str, int, str]:  # O(1)
     m = re.match(r"([A-Z]{1,3})(\d+)([a-z]*)$", tid)  # O(1)
-    return (m.group(1), int(m.group(2)), m.group(3)) if m else ("\uffff", 10**9, tid)  # O(1)
+    return (str(m.group(1)), int(m.group(2)), str(m.group(3))) if m else ("\uffff", 10**9, tid)  # O(1)
 
 
 # --------------------------------------------------------------------------
@@ -178,7 +184,7 @@ def ref_headings(lines: list[str], fenced: list[bool]) -> set[int]:  # O(L * r) 
     return out  # O(1)
 
 
-def scan_fences(lines: list[str]):  # O(L+C) total
+def scan_fences(lines: list[str]) -> tuple[list[bool], list[FenceBlock]]:  # O(L+C) total
     """Return (fenced flags per line, top-level fence blocks)."""  # O(1)
     flags: list[bool] = []  # O(1)
     blocks: list[FenceBlock] = []  # O(1)
@@ -206,7 +212,7 @@ def hidden_tasks(plan: "Plan") -> tuple[int, list[str]] | None:  # O(block len)
     b = plan.blocks[-1] if plan.blocks else None  # O(1)
     if b is None or len(b.content) != b.end - b.start:  # terminated blocks hold end - start - 1 lines | O(1)
         return None  # O(1)
-    ids = [m.group(1) for m in (HEADING_RE.match(ln) for ln in b.content) if m]  # O(block len)
+    ids: list[str] = [m.group(1) for m in (HEADING_RE.match(ln) for ln in b.content) if m]  # O(block len)
     return (b.start + 1, ids) if ids else None  # O(1)
 
 
@@ -259,7 +265,7 @@ class Task:  # O(1)
         return " ".join(x for x in self.fields.get(name, []) if x).strip()  # O(k*s)
 
     @property  # O(1)
-    def repo(self) -> dict | None:  # O(k*s) the external repository this task changes, None for a local task
+    def repo(self) -> dict[str, Any] | None:  # O(k*s) the external repository this task changes, None for a local task
         if not self.fields.get("repo"):  # O(1)
             return None  # O(1)
         return {"root": strip_ticks(self.field_text("repo")), "test": strip_ticks(self.field_text("repo test")), "ship": strip_ticks(self.field_text("repo ship"))}  # O(k*s)
@@ -340,12 +346,12 @@ class Task:  # O(1)
         return int(m.group(1)) if m else None  # O(1)
 
     @property  # O(1)
-    def features(self) -> dict:  # O(k*s)
+    def features(self) -> dict[str, Any]:  # O(k*s)
         """Measurable features incl. the legacy Est. time parenthetical as a fallback."""  # O(1)
         return self._features(True)  # O(k*s)
 
     @property  # O(1)
-    def explicit_features(self) -> dict:  # O(k*s)
+    def explicit_features(self) -> dict[str, Any]:  # O(k*s)
         """Only what the plan states as fields: **Features:** or **Components/LOC owned/Tests/Model/Kind:**."""  # O(1)
         return self._features(False)  # O(k*s)
 
@@ -354,10 +360,10 @@ class Task:  # O(1)
         """True when the coordinator wrote features; then the predictor's value wins over Est. time."""  # O(1)
         return bool(set(self.explicit_features) & {"components", "loc", "tests"})  # O(k*s)
 
-    def _features(self, parenthetical: bool) -> dict:  # O(k*s) total
-        f: dict = {}  # O(1)
+    def _features(self, parenthetical: bool) -> dict[str, Any]:  # O(k*s) total
+        f: dict[str, Any] = {}  # O(1)
 
-        def take(text: str):  # O(s) per call
+        def take(text: str) -> None:  # O(s) per call
             for key, pat in (  # O(1) iterations (4 patterns)
                 ("components", r"components?\s*[=:]?\s*(\d+)|(\d+)\s+components?"),  # O(1)
                 ("loc", r"\bloc(?:\s+owned)?\s*[=:]?\s*~?(\d+)|(?:about\s+|~)?(\d+)\s*loc\b"),  # O(1)
@@ -395,7 +401,7 @@ class Task:  # O(1)
 
 
 class Plan:  # O(1)
-    def __init__(self, text: str, path: Path | None = None):  # O(C+L) total
+    def __init__(self, text: str, path: Path | None = None) -> None:  # O(C+L) total
         self.path = path  # O(1)
         self.eol = "\r\n" if "\r\n" in text else "\n"  # O(C)
         self.text = text.replace("\r\n", "\n")  # O(C)
@@ -421,7 +427,7 @@ class Plan:  # O(1)
         eg_parent: str | None = None  # the field an `e.g.` line sits in; None for one outside a field | O(1)
         body: list[str] = []  # O(1)
 
-        def close():  # O(body chars)
+        def close() -> None:  # O(body chars)
             if cur is not None:  # O(1)
                 cur.text = "\n".join(body)  # O(body chars); O(C) over all calls
 
@@ -591,7 +597,7 @@ def find_cycle(graph: dict[str, list[str]]) -> list[str] | None:  # O(n+e) total
     state: dict[str, int] = {}  # O(1)
     stack: list[str] = []  # O(1)
 
-    def visit(n: str):  # O(deg) + recursion
+    def visit(n: str) -> list[str] | None:  # O(deg) + recursion
         state[n] = 1  # O(1)
         stack.append(n)  # O(1)
         for d in graph.get(n, []):  # O(deg) iterations
@@ -649,7 +655,7 @@ def seams_of(graph: dict[str, list[str]], plan: Plan | None = None) -> list[str]
 # Predictor glue and scheduling
 # --------------------------------------------------------------------------
 
-def _predict():  # O(1)
+def _predict() -> ModuleType:  # O(1)
     if str(SCRIPT_DIR) not in sys.path:  # O(1)
         sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
     import predict  # noqa: WPS433 (lazy: predict imports this module) | O(1) import (cached after first)
@@ -659,12 +665,12 @@ def _predict():  # O(1)
 EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))  # #1121: extra_min's parts, in NOTE order | O(1)
 
 
-def extra_parts(p: dict) -> list[str]:  # O(1)
+def extra_parts(p: dict[str, Any]) -> list[str]:  # O(1)
     """The names of the parts of a prediction's extra_min that are present (slow tests, existing tests, review rounds)."""
     return [name for key, name in EXTRA_PARTS if p.get(key)]  # O(1)
 
 
-def effective_times(plan: Plan, graph: dict[str, list[str]], args, extra: dict | None = None, parts: dict | None = None) -> tuple[dict[str, float], dict[str, str]]:  # O(n*p) total + config I/O
+def effective_times(plan: Plan, graph: dict[str, list[str]], args: argparse.Namespace, extra: dict[str, Any] | None = None, parts: dict[str, Any] | None = None) -> tuple[dict[str, float], dict[str, str]]:  # O(n*p) total + config I/O
     """Per-task minutes. Features present: the predictor's value wins. A stated `Est. time` is used only
     for a task with no features, or for every task with --stated. Given `extra`, it gets each predicted task's
     suite, review and slow-test minutes (the `extra_min` key, #787, #1121), which SIZE leaves out. Given `parts`,
@@ -690,7 +696,7 @@ def effective_times(plan: Plan, graph: dict[str, list[str]], args, extra: dict |
     return times, source  # O(1)
 
 
-def effective_context(task: Task, models: dict, coef: dict, force_stated: bool = False) -> tuple[int | None, str]:  # O(k*s + p)
+def effective_context(task: Task, models: dict[str, Any], coef: dict[str, Any], force_stated: bool = False) -> tuple[int | None, str]:  # O(k*s + p)
     """Per-task context tokens. Features present: the predictor's value wins, as for Est. time. A stated
     `Est. context` is used only for a task with no features, or with --stated. (None, "none") if neither."""
     predict = _predict()  # O(1)
@@ -698,11 +704,12 @@ def effective_context(task: Task, models: dict, coef: dict, force_stated: bool =
     if stated is not None and (force_stated or not task.has_features):  # O(k*s)
         return stated, "stated"  # O(1)
     if task.has_features:  # O(k*s)
-        return predict.predict_task(task, models, coef)["est_context"], "predicted"  # O(p)
+        est: int | None = predict.predict_task(task, models, coef)["est_context"]  # O(p)
+        return est, "predicted"  # O(p)
     return None, "none"  # O(1)
 
 
-def simulate(times: dict[str, float], graph: dict[str, list[str]], cap: int) -> dict:  # O(n*(n+e) + n*c) total
+def simulate(times: dict[str, float], graph: dict[str, list[str]], cap: int) -> dict[str, Any]:  # O(n*(n+e) + n*c) total
     order = {t: i for i, t in enumerate(sorted(graph, key=nkey))}  # O(n log n)
     done: dict[str, float] = {}  # O(1)
     start: dict[str, float] = {}  # O(1)
@@ -770,7 +777,7 @@ def simulate(times: dict[str, float], graph: dict[str, list[str]], cap: int) -> 
     }  # O(1)
 
 
-def schedule_report(plan: Plan, args) -> dict:  # O(n*(n+e) + n*p) total
+def schedule_report(plan: Plan, args: argparse.Namespace) -> dict[str, Any]:  # O(n*(n+e) + n*p) total
     graph = parse_taskgraph(plan)  # O(L*s + R*M + e log n)
     drafts = draft_ids(plan)  # O(n*k*s) draft tasks are not scheduled
     graph = {t: [d for d in deps if d not in drafts] for t, deps in graph.items() if t not in drafts}  # O(n+e)
@@ -793,7 +800,7 @@ def schedule_report(plan: Plan, args) -> dict:  # O(n*(n+e) + n*p) total
     return sim  # O(1)
 
 
-def summary_line(rep: dict) -> str:  # O(path)
+def summary_line(rep: dict[str, Any]) -> str:  # O(path)
     path = " → ".join(rep["critical_path"]) or "-"  # O(path)
     line = (f"critical path: {path} ({rep['critical_path_min']:.1f} min) · peak width {rep['peak_width']} · "  # O(path)
             f"predicted build {rep['build_min']:.1f} min · predicted total ≈ {rep['total_min']:.1f} min")  # O(1)
@@ -802,7 +809,7 @@ def summary_line(rep: dict) -> str:  # O(path)
     return line  # O(1)
 
 
-def gantt_block(plan: Plan, rep: dict) -> list[str]:  # O(n log n + n*s) total
+def gantt_block(plan: Plan, rep: dict[str, Any]) -> list[str]:  # O(n log n + n*s) total
     lines = ["```mermaid", "%% schedule", "gantt", "  title Predicted schedule (mm:ss)",  # O(1)
              "  dateFormat X", "  axisFormat %M:%S"]  # O(1)
     by_lane: dict[int, list[str]] = {}  # O(1)
@@ -821,7 +828,7 @@ def gantt_block(plan: Plan, rep: dict) -> list[str]:  # O(n log n + n*s) total
     return lines  # O(1)
 
 
-def insert_schedule(plan: Plan, rep: dict) -> None:  # O(L+C+n log n) total + file I/O
+def insert_schedule(plan: Plan, rep: dict[str, Any]) -> None:  # O(L+C+n log n) total + file I/O
     new = gantt_block(plan, rep) + ["", summary_line(rep)]  # O(n log n)
     old = None  # O(1)
     for b in plan.mermaid_blocks():  # O(b) iterations
@@ -855,7 +862,7 @@ def insert_schedule(plan: Plan, rep: dict) -> None:  # O(L+C+n log n) total + fi
 REF_TAIL = rf"\s+\(({TASK_ID}(?:\s*[,/]\s*{TASK_ID})*)(?:\s*[,;:]\s*[^()]*)?\)\s*$"  # O(1)
 
 
-def parse_signature(item: str) -> dict | None:  # O(s) total
+def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
     s = strip_ticks(item)  # O(1)
     s = re.sub(REF_TAIL, "", s)  # O(s)
     m = re.match(r"^([A-Za-z_][\w.]*)\s*\(", s)  # O(1)
@@ -888,7 +895,7 @@ def parse_signature(item: str) -> dict | None:  # O(s) total
 
 
 def param_names(args: str) -> list[str]:  # O(s) total
-    names = []  # O(1)
+    names: list[str] = []  # O(1)
     for p in split_top_level(args):  # O(params) iterations
         p = p.strip()  # O(s)
         if p in ("/", "*"):  # O(1)
@@ -923,7 +930,7 @@ def _doc(text: str, indent: str) -> str:  # O(s)
     return f'{indent}"""{text}"""'  # O(s)
 
 
-def _def_source(sig: dict, indent: str, tid: str, contract: str, is_method: bool) -> str:  # O(s) total
+def _def_source(sig: dict[str, Any], indent: str, tid: str, contract: str, is_method: bool) -> str:  # O(s) total
     args = sig["args"]  # O(1)
     if is_method:  # O(1)
         first = param_names(args)[:1]  # O(s)
@@ -935,7 +942,7 @@ def _def_source(sig: dict, indent: str, tid: str, contract: str, is_method: bool
     return body  # O(1)
 
 
-def build_stub_defs(task: Task, warnings: list[str]):  # O(q*(k*s + s)) total
+def build_stub_defs(task: Task, warnings: list[str]) -> list[tuple[str, dict[str, Any]]]:  # O(q*(k*s + s)) total
     """Yield (relative path, sig, source-for-def, contract) for each Produces signature."""  # O(1)
     out = []  # O(1)
     for item in task.produces:  # O(q) iterations
@@ -961,9 +968,9 @@ def build_stub_defs(task: Task, warnings: list[str]):  # O(q*(k*s + s)) total
     return out  # O(1)
 
 
-def render_module(path: str, entries: list[tuple[Task, dict]], warnings: list[str]) -> str:  # O(E*s) total
-    funcs: list[tuple[Task, dict]] = []  # O(1)
-    classes: dict[str, list[tuple[Task, dict]]] = {}  # O(1)
+def render_module(path: str, entries: list[tuple[Task, dict[str, Any]]], warnings: list[str]) -> str:  # O(E*s) total
+    funcs: list[tuple[Task, dict[str, Any]]] = []  # O(1)
+    classes: dict[str, list[tuple[Task, dict[str, Any]]]] = {}  # O(1)
     seen = set()  # O(1)
     for task, sig in entries:  # O(E) iterations
         key = (sig["cls"], sig["member"])  # O(1)
@@ -1015,11 +1022,11 @@ def draft_ids(plan: Plan) -> set[str]:  # O(n*k*s)
     return {t.id for t in plan.tasks if t.status == "draft"}  # O(n*k*s)
 
 
-def cmd_stubs(args) -> int:  # O(C+L + E*s) total + file I/O
+def cmd_stubs(args: argparse.Namespace) -> int:  # O(C+L + E*s) total + file I/O
     plan = Plan.load(args.plan)  # O(C+L) + file read
     root = Path(args.root)  # O(1)
     warnings: list[str] = []  # O(1)
-    per_file: dict[str, list[tuple[Task, dict]]] = {}  # O(1)
+    per_file: dict[str, list[tuple[Task, dict[str, Any]]]] = {}  # O(1)
     drafts = draft_ids(plan)  # O(n*k*s)
     for task in plan.tasks:  # O(n) iterations
         if task.id in drafts:  # O(1) draft tasks get no stubs
@@ -1054,7 +1061,7 @@ def cmd_stubs(args) -> int:  # O(C+L + E*s) total + file I/O
 # taskgraph
 # --------------------------------------------------------------------------
 
-def mergeable_tasks(plan: Plan, graph, times, args) -> list[dict]:  # O(n*p + e*n + n*(n+e) + n^2*k*s) total
+def mergeable_tasks(plan: Plan, graph: dict[str, list[str]], times: dict[str, float], args: argparse.Namespace) -> list[dict[str, Any]]:  # O(n*p + e*n + n*(n+e) + n^2*k*s) total
     predict = _predict()  # O(1)
     models = predict.load_models(getattr(args, "models", None))  # O(config size) file I/O
     coef = predict.load_coef(getattr(args, "coef", None))  # O(config size) file I/O
@@ -1102,7 +1109,7 @@ def mergeable_tasks(plan: Plan, graph, times, args) -> list[dict]:  # O(n*p + e*
     return res  # O(1)
 
 
-def cmd_taskgraph(args) -> int:  # O(C+L + parse + n*p + merge) total
+def cmd_taskgraph(args: argparse.Namespace) -> int:  # O(C+L + parse + n*p + merge) total
     plan = Plan.load(args.plan)  # O(C+L)
     graph = parse_taskgraph(plan)  # O(L*s + R*M + e log n)
     seams = seams_of(graph, plan)  # O(n+e)
@@ -1131,7 +1138,7 @@ def cmd_taskgraph(args) -> int:  # O(C+L + parse + n*p + merge) total
 # schedule
 # --------------------------------------------------------------------------
 
-def cmd_schedule(args) -> int:  # O(C+L + schedule) total
+def cmd_schedule(args: argparse.Namespace) -> int:  # O(C+L + schedule) total
     plan = Plan.load(args.plan)  # O(1)
     rep = schedule_report(plan, args)  # O(n*(n+e) + n*p)
     if args.insert:  # O(1)
@@ -1202,8 +1209,8 @@ def check_diagram(block: FenceBlock) -> str | None:  # O(B) total, B = block cha
     return None  # O(1)
 
 
-def sig_key(sig: dict) -> str:  # O(1)
-    return f"{sig['cls']}.{sig['member']}" if sig["cls"] else sig["member"]  # O(1)
+def sig_key(sig: dict[str, Any]) -> str:  # O(1)
+    return f"{sig['cls']}.{sig['member']}" if sig["cls"] else str(sig["member"])  # O(1)
 
 
 def review_focus_cases(plan: Plan) -> dict[str, set[str]]:  # O(L)
@@ -1222,7 +1229,7 @@ def review_focus_cases(plan: Plan) -> dict[str, set[str]]:  # O(L)
     return out  # O(1)
 
 
-def testcmd_doc_ext() -> tuple:  # O(1) testcmd imported lazily, as tests_issues does
+def testcmd_doc_ext() -> tuple[str, ...]:  # O(1) testcmd imported lazily, as tests_issues does
     if str(SCRIPT_DIR) not in sys.path:  # O(1)
         sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
     import testcmd  # lazy | O(1)
@@ -1265,17 +1272,17 @@ class Issue(str):  # O(1) a lint message that also records which tasks it is abo
     """A str, so callers and tests that print or match messages are unaffected. `tasks` names the
     subject tasks structurally; `scope` is "task" (blocks those tasks) or "plan" (never blocks a
     stable task by itself); `chain` marks a flagged CHAIN, whose member tasks are unstable."""
-    tasks: tuple
+    tasks: tuple[str, ...]
     scope: str
     chain: bool
 
-    def __new__(cls, msg: str, tasks=(), scope: str = "task", chain: bool = False):  # O(s)
+    def __new__(cls, msg: str, tasks: Iterable[str] = (), scope: str = "task", chain: bool = False) -> Self:  # O(s)
         o = super().__new__(cls, msg)  # O(s)
         o.tasks, o.scope, o.chain = tuple(tasks), scope, chain  # O(t)
         return o  # O(1)
 
 
-def size_band(coef: dict, args=None) -> tuple[float, float]:  # O(1)
+def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:  # O(1)
     b = coef.get("size_band") or {}  # O(1)
     low = float(b.get("low_min", DEFAULT_SIZE_BAND["low_min"]))  # O(1)
     high = float(b.get("high_min", DEFAULT_SIZE_BAND["high_min"]))  # O(1)
@@ -1285,7 +1292,7 @@ def size_band(coef: dict, args=None) -> tuple[float, float]:  # O(1)
     return low, high  # O(1)
 
 
-def load_coverage():  # O(1) after the first call; the PyPI `coverage` package may already own sys.modules["coverage"]
+def load_coverage() -> ModuleType:  # O(1) after the first call; the PyPI `coverage` package may already own sys.modules["coverage"]
     """Load this directory's coverage.py under the private name sl_coverage, so a same-named installed package never shadows it."""
     mod = sys.modules.get("sl_coverage")  # O(1)
     if mod is None:  # O(1)
@@ -1354,7 +1361,7 @@ def text_param_issue(args: str, method: bool = False) -> str | None:  # O(s) | t
     return None  # O(1)
 
 
-def forecast_inputs_note(coef: dict) -> str:  # O(1) | which forecast inputs are missing or defaulted (B145)
+def forecast_inputs_note(coef: dict[str, Any]) -> str:  # O(1) | which forecast inputs are missing or defaulted (B145)
     live = coef.get("live")  # O(1)
     if not live:  # O(1)
         return "inputs: live inputs off (test minutes and contention not read)"  # O(1)
@@ -1424,11 +1431,11 @@ def run_effect(cmd: str) -> tuple[str, str] | None:  # O(s) #711: a `run=` entry
         return ("issue", f"runs {prog}")  # O(1)
     for w in [*re.split(r"[-_.]", prog), *(t.lower() for t in toks[j + 1:] if not t.startswith("-") and "/" not in t and "\\" not in t)]:  # O(t*s)
         if w in RUN_WORDS:  # O(1)
-            return ("warning", w)  # O(1)
+            return ("warning", str(w))  # O(1)
     return None  # O(1)
 
 
-def _run_entries(plan: Plan) -> list:  # O(L*s + n) (holder, command) of every unfenced `run=` Probe entry part
+def _run_entries(plan: Plan) -> list[tuple[str | None, str]]:  # O(L*s + n) (holder, command) of every unfenced `run=` Probe entry part
     spans = [(t.line, t.line + t.text.count("\n"), t.id) for t in plan.tasks]  # O(n)
     out = []  # O(1)
     for i, ln in enumerate(plan.lines):  # O(L)
@@ -1479,12 +1486,13 @@ def serve_args_issue(plan: Plan, holder: str | None, entry: str) -> str:  # O(s 
     return f"PROBE: serve={entry} arguments: {why}; write literals, names of {mod} and calls of the project's own code" if why else ""  # O(s)
 
 
-def probe_issues(plan: Plan) -> list:  # O(L*s + n*q)
+def probe_issues(plan: Plan) -> list[Issue]:  # O(L*s + n*q)
     """PROBE: a `call=` Probe entry must name a Produces of this plan that takes exactly one required parameter (probes pass
     one text argument). The entry's task is a fix task; an entry outside every task block (plan header, a section) is plan-scoped."""
     sigs = [(t.id, sig) for t in plan.tasks for sig in (parse_signature(i) for i in t.produces) if sig]  # O(n*q*s)
     spans = [(t.line, t.line + t.text.count("\n"), t.id) for t in plan.tasks]  # O(n)
-    issues, seen = [], set()  # O(1)
+    issues: list[Issue] = []  # O(1)
+    seen: set[tuple[str | None, str]] = set()  # O(1)
     for i, ln in enumerate(plan.lines):  # O(L)
         fm = None if plan.fenced[i] else FIELD_RE.match(ln.strip())  # O(s)
         if not fm or fm.group(1).strip().lower() != "probe entry":  # O(1)
@@ -1548,7 +1556,7 @@ SWIFT_DECL = re.compile(r"^\s*(?:(?:public|open|internal|private|fileprivate|fin
 SWIFT_FILE_ONLY = re.compile(r"\b(?:private|fileprivate)\s")  # O(1) | a SWIFT_DECL match's modifier that hides the type from every other file (#1166)
 
 
-class _Deps(set):  # O(1) a set that remembers the manifest order for messages
+class _Deps(set[str]):  # O(1) a set that remembers the manifest order for messages
     order: list[str]  # O(1)
 
 
@@ -1627,9 +1635,9 @@ def _swift_args(inner: str) -> list[str]:  # O(s) the top-level arguments of a c
     return [a for a in args if a]  # O(args)
 
 
-def swift_targets(root: Path) -> dict[str, dict]:  # O(F + M*s) F = folders walked to depth 3, M = manifests
+def swift_targets(root: Path) -> dict[str, dict[str, Any]]:  # O(F + M*s) F = folders walked to depth 3, M = manifests
     """Every SwiftPM target of the Package.swift files under root: its folder, its dependencies, its manifest."""  # O(1)
-    found: dict[str, dict] = {}  # O(1)
+    found: dict[str, dict[str, Any]] = {}  # O(1)
     base = len(root.parts)  # O(1)
     for cur, dirs, files in os.walk(root):  # O(F) iterations
         dirs[:] = sorted(d for d in dirs if d not in SWIFT_SKIP)  # O(d log d)
@@ -1696,7 +1704,7 @@ def swift_generic_params(text: str) -> set[str]:  # O(s) the generic parameter n
     return out  # O(1)
 
 
-def signature_types(sig: dict) -> list[str]:  # O(s) the capitalised type names in a signature's arguments and return, in order
+def signature_types(sig: dict[str, Any]) -> list[str]:  # O(s) the capitalised type names in a signature's arguments and return, in order
     seen: list[str] = []  # O(1)
     parts = [a.split(":", 1)[1] for a in split_top_level(sig["args"]) if ":" in a]  # O(s)
     for text in parts + [sig.get("ret") or ""]:  # O(parts) iterations
@@ -1707,7 +1715,7 @@ def signature_types(sig: dict) -> list[str]:  # O(s) the capitalised type names 
     return seen  # O(1)
 
 
-def _target_of(path: Path, targets: dict[str, dict]) -> str | None:  # O(T*d) the target whose folder holds the path, the deepest one
+def _target_of(path: Path, targets: dict[str, dict[str, Any]]) -> str | None:  # O(T*d) the target whose folder holds the path, the deepest one
     best = None  # O(1)
     for name, t in targets.items():  # O(T) iterations
         if t["dir"] in path.parents and (best is None or len(t["dir"].parts) > len(targets[best]["dir"].parts)):  # O(d)
@@ -1725,14 +1733,14 @@ def _swift_owned(plan: Plan, t: Task, root: Path) -> list[Path]:  # O(o*s) the n
     return out  # O(o)
 
 
-def _seam_pairs(plan: Plan) -> list[tuple[Task, dict, str, dict]]:  # O(n*q*cands) | (consumer, consumed signature, producer id, producer signature)
-    produced: dict[str, list[tuple[str, dict]]] = {}  # O(1)
+def _seam_pairs(plan: Plan) -> list[tuple[Task, dict[str, Any], str, dict[str, Any]]]:  # O(n*q*cands) | (consumer, consumed signature, producer id, producer signature)
+    produced: dict[str, list[tuple[str, dict[str, Any]]]] = {}  # O(1)
     for t in plan.tasks:  # O(n) iterations
         for item in t.produces:  # O(q) iterations
             sig = parse_signature(item)  # O(s)
             if sig:  # O(1)
                 produced.setdefault(sig_key(sig), []).append((t.id, sig))  # O(1)
-    pairs: list[tuple[Task, dict, str, dict]] = []  # O(1)
+    pairs: list[tuple[Task, dict[str, Any], str, dict[str, Any]]] = []  # O(1)
     for t in plan.tasks:  # O(n) iterations
         for item in t.consumes:  # O(q) iterations
             sig = parse_signature(item)  # O(s)
@@ -1804,12 +1812,12 @@ def swift_import_issues(plan: Plan, root: Path) -> list[str]:  # O(T*d + files*s
 IL_LISTS = ("layers", "containers", "ignore_imports", "modules", "source_modules", "forbidden_modules", "protected_modules", "allowed_importers", "ancestors", "skip_descendants")  # O(1) | contract keys that hold lists
 
 
-def _il_list(v) -> list[str]:  # O(s) | an INI value's lines or a TOML list as clean strings
+def _il_list(v: str | list[object] | None) -> list[str]:  # O(s) | an INI value's lines or a TOML list as clean strings
     items = v.splitlines() if isinstance(v, str) else list(v or [])  # O(s)
     return [str(x).strip() for x in items if str(x).strip() and not str(x).strip().startswith("#")]  # O(s)
 
 
-def _il_contract(raw: dict, name: str) -> dict:  # O(k*s) | one contract in the normal shape
+def _il_contract(raw: dict[str, Any], name: str) -> dict[str, Any]:  # O(k*s) | one contract in the normal shape
     out = {"name": str(raw.get("name") or name), "type": str(raw.get("type") or "").strip()}  # O(1)
     for k in ("layers", "containers", "ignore_imports"):  # O(1) iterations
         out[k] = _il_list(raw.get(k))  # O(s)
@@ -1826,7 +1834,7 @@ def _il_contract(raw: dict, name: str) -> dict:  # O(k*s) | one contract in the 
     return out  # O(1)
 
 
-def importlinter_config(root: Path) -> dict | None:  # O(files*s) | the first import-linter config in setup.cfg, .importlinter, pyproject.toml
+def importlinter_config(root: Path) -> dict[str, Any] | None:  # O(files*s) | the first import-linter config in setup.cfg, .importlinter, pyproject.toml
     for fname in ("setup.cfg", ".importlinter", "pyproject.toml"):  # O(1) iterations
         p = root / fname  # O(1)
         try:  # O(1)
@@ -1895,7 +1903,7 @@ def module_within(expr: str, module: str, as_packages: bool = True) -> str | Non
     return None  # O(1)
 
 
-def _il_layer_at(entries: list[str], containers: list[str], module: str, ap: bool):  # O(L*C*s) | (container, layer index, item prefix, is "|" entry) or None
+def _il_layer_at(entries: list[str], containers: list[str], module: str, ap: bool) -> tuple[str, int, str, bool] | None:  # O(L*C*s) | (container, layer index, item prefix, is "|" entry) or None
     for c in (containers or [""]):  # O(C) iterations
         cm = module_within(c, module, ap) if c else ""  # O(s)
         if cm is None:  # O(1)
@@ -1952,7 +1960,7 @@ def py_import_graph(root: Path, roots: list[str]) -> dict[str, set[str]]:  # O(f
     return graph  # O(M)
 
 
-def _il_ignored(contract: dict, src: str, dst: str) -> bool:  # O(k*s) | True when ignore_imports names the import src -> dst
+def _il_ignored(contract: dict[str, Any], src: str, dst: str) -> bool:  # O(k*s) | True when ignore_imports names the import src -> dst
     for ln in contract.get("ignore_imports") or []:  # O(k) iterations
         a, _, b = ln.partition("->")  # O(s)
         if module_within(a.strip(), src, False) and module_within(b.strip(), dst, False):  # O(s)
@@ -1960,7 +1968,7 @@ def _il_ignored(contract: dict, src: str, dst: str) -> bool:  # O(k*s) | True wh
     return False  # O(1)
 
 
-def sibling_cycle(contract: dict, importer: str, imported: str, graph: dict[str, set[str]]) -> list[str] | None:  # O(M*e) | [s1, s2, ..., s1] when importer -> imported closes a cycle among the siblings of their common package
+def sibling_cycle(contract: dict[str, Any], importer: str, imported: str, graph: dict[str, set[str]]) -> list[str] | None:  # O(M*e) | [s1, s2, ..., s1] when importer -> imported closes a cycle among the siblings of their common package
     a, b = importer.split("."), imported.split(".")  # O(s)
     n = 0  # O(1)
     while n < min(len(a), len(b)) and a[n] == b[n]:  # O(s)
@@ -2011,7 +2019,7 @@ def sibling_cycle(contract: dict, importer: str, imported: str, graph: dict[str,
     return [s1] + path[::-1]  # O(siblings)
 
 
-def contract_blocks(contract: dict, importer: str, imported: str, graph: dict[str, set[str]] | None = None) -> bool:  # O(L*C*s) | True when the contract forbids importer importing imported
+def contract_blocks(contract: dict[str, Any], importer: str, imported: str, graph: dict[str, set[str]] | None = None) -> bool:  # O(L*C*s) | True when the contract forbids importer importing imported
     ap = contract.get("as_packages", True)  # O(1)
     for ln in contract.get("ignore_imports") or []:  # O(k) iterations
         a, _, b = ln.partition("->")  # O(s)
@@ -2145,8 +2153,8 @@ TS_EXT = (".ts", ".tsx", ".mts", ".cts")  # O(1)
 TS_DEP_KEYS = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")  # O(1)
 
 
-def ts_packages(root: Path) -> dict[str, dict]:  # O(F + M*s) | every named package.json under root to depth 3; {} under two packages (#404)
-    found: dict[str, dict] = {}  # O(1)
+def ts_packages(root: Path) -> dict[str, dict[str, Any]]:  # O(F + M*s) | every named package.json under root to depth 3; {} under two packages (#404)
+    found: dict[str, dict[str, Any]] = {}  # O(1)
     base = len(root.parts)  # O(1)
     for cur, dirs, files in os.walk(root):  # O(F) iterations
         dirs[:] = sorted(d for d in dirs if d not in TS_SKIP)  # O(d log d)
@@ -2212,7 +2220,7 @@ def jsonc_loads(text: str) -> object:  # O(s) | json with // and /* */ comments 
     return json.loads("".join(out))  # O(s)
 
 
-def _ts_config(path: Path, depth: int = 0, seen: tuple[Path, ...] = ()) -> dict:  # O(L*s) | {"data": own json, "base": baseUrl dir or None, "paths": (dict, anchor dir) or None} through relative extends
+def _ts_config(path: Path, depth: int = 0, seen: tuple[Path, ...] = ()) -> dict[str, Any]:  # O(L*s) | {"data": own json, "base": baseUrl dir or None, "paths": (dict, anchor dir) or None} through relative extends
     if depth > 5 or path in seen:  # O(1)
         return {}  # O(1)
     try:  # O(1)
@@ -2221,7 +2229,7 @@ def _ts_config(path: Path, depth: int = 0, seen: tuple[Path, ...] = ()) -> dict:
         return {}  # O(1)
     if not isinstance(data, dict):  # O(1)
         return {}  # O(1)
-    res: dict = {"data": data, "base": None, "paths": None}  # O(1)
+    res: dict[str, Any] = {"data": data, "base": None, "paths": None}  # O(1)
     ext = data.get("extends")  # O(1)
     for v in (ext if isinstance(ext, list) else [ext]):  # O(e) iterations
         if not isinstance(v, str) or not v.startswith(("./", "../", "/")):  # O(1)
@@ -2242,11 +2250,11 @@ def _ts_config(path: Path, depth: int = 0, seen: tuple[Path, ...] = ()) -> dict:
     return res  # O(1)
 
 
-def tsconfig_allows(root: Path, pkgs: dict[str, dict]) -> dict[str, dict]:  # O(P*(L*s + paths*P*d)) | package -> {"names": packages its tsconfig references and path aliases reach, "config": nearest tsconfig.json}; only packages with a link
+def tsconfig_allows(root: Path, pkgs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(P*(L*s + paths*P*d)) | package -> {"names": packages its tsconfig references and path aliases reach, "config": nearest tsconfig.json}; only packages with a link
     def at(p: Path, me: str) -> str | None:  # O(P*d)
         hit = _target_of(Path(os.path.normpath(p)) / "_", pkgs)  # O(P*d)
         return hit if hit and hit != me else None  # O(1)
-    found: dict[str, dict] = {}  # O(1)
+    found: dict[str, dict[str, Any]] = {}  # O(1)
     for name, info in pkgs.items():  # O(P) iterations
         names: set[str] = set()  # O(1)
         own = _ts_config(info["dir"] / "tsconfig.json")  # O(L*s)
@@ -2369,7 +2377,9 @@ def import_issues(plan: Plan, root: Path) -> list[str]:  # O(swift + python) | e
 
 def covers_entries(text: str) -> list[str]:  # O(s) one pass
     """Split a Covers value at , · ; outside double quotes; entries are lowercased without spaces, backticks and §."""
-    out, cur, quoted = [], [], False  # O(1)
+    out: list[str] = []  # O(1)
+    cur: list[str] = []  # O(1)
+    quoted = False  # O(1)
     if text.count('"') % 2:  # O(s) an unmatched quote is dropped, its text still splits
         i = text.rindex('"')  # O(s)
         text = text[:i] + text[i + 1:]  # O(s)
@@ -2393,10 +2403,11 @@ def spec_gaps(spec_text: str, plan: "Plan") -> list[str]:  # O(S*(d+covers) + C)
     plan_l = plan.text.lower()  # O(C) a plain mention, a Covers line included, covers the heading itself, never its children
     covers = [c for t in plan.tasks for c in covers_entries(t.field_text("covers"))]  # O(n*k*s)
 
-    def named(num, title):  # O(covers) a Covers entry equals the title or holds the number
+    def named(num: str | None, title: str) -> bool:  # O(covers) a Covers entry equals the title or holds the number
         return any((title and c == title) or (num and (num == c or num.startswith(c + "."))) for c in covers)  # O(covers)
 
-    gaps, stack = [], []  # O(1) stack: (level, covered-by-name)
+    gaps: list[str] = []  # O(1)
+    stack: list[tuple[int, bool]] = []  # O(1) stack: (level, covered-by-name)
     for ln, fenced in zip(lines, flags):  # O(S)
         m = None if fenced else re.match(r"^(#{1,6})\s+(.*?)\s*#*$", ln)  # O(s)
         if not m:  # O(1)
@@ -2424,7 +2435,7 @@ PLATFORM_COND_RE = re.compile(r"\b(os|canImport|targetEnvironment)\(([^()]*)\)")
 PLATFORM_BUILD_RE = re.compile(r"-destination\b|\s-sdk\s|--swift-sdk\b|--triple\b")  # O(1)
 
 
-def _platform_conds(lines) -> list[str]:  # O(L*s) os/canImport/targetEnvironment conditions on #if/#elseif lines, first-seen order
+def _platform_conds(lines: list[str]) -> list[str]:  # O(L*s) os/canImport/targetEnvironment conditions on #if/#elseif lines, first-seen order
     out: list[str] = []  # O(1)
     for ln in lines:  # O(L)
         if PLATFORM_IF_RE.match(ln):  # O(s)
@@ -2569,7 +2580,8 @@ def types_issues(plan: Plan, graph: dict[str, list[str]], root: Path | None) -> 
         stubbed = wave0.stubbed_ids(plan, root)  # O(n*q*s)
     except Exception:  # noqa: BLE001 | O(1)
         stubbed = set()  # O(1)
-    decl, anc, out = declared_types(plan), ancestors(graph), []  # O(n*q*s + e*n)
+    decl, anc = declared_types(plan), ancestors(graph)  # O(n*q*s + e*n)
+    out: list[Issue] = []  # O(1)
     for t in plan.tasks:  # O(n)
         if t.status == "draft" or t.id not in graph:  # O(1)
             continue  # O(1)
@@ -2684,7 +2696,7 @@ def preview_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(L*s) #910
 def reach_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(L*s + n*o) #601: a Running-app check names no way in
     if not any(t.status != "draft" and any(ui_file(e) for e in t.owns) for t in plan.tasks):  # O(n*o*s)
         return []  # O(1)
-    launch: dict = {}  # O(1)
+    launch: dict[str, Any] = {}  # O(1)
     if root is not None:  # O(1)
         try:  # O(1)
             import testcmd  # lazy | O(1)
@@ -2888,7 +2900,7 @@ REVIEW_HEAD_RE = re.compile(r"^##\s+(.*?)\s*#*\s*$")  # O(1)
 REVIEW_END_RE = re.compile(r"^#{1,2}\s")  # O(1)
 
 
-def is_review_plan(path) -> bool:  # O(s)
+def is_review_plan(path: str | Path | None) -> bool:  # O(s)
     return bool(path) and Path(path).name.lower().endswith(".review.md")  # O(s)
 
 
@@ -2910,8 +2922,8 @@ def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) tot
         at = ", ".join(str(s[0] + 1) for s in secs)  # O(sections)
         issues.append(f"REVIEW: ## Key code changes appears {len(secs)} times (lines {at}); keep one section")  # O(sections)
     per_sec = [0] * len(secs)  # O(sections)
-    snippets: list = []  # O(1)
-    outside: list = []  # O(1)
+    snippets: list[Any] = []  # O(1)
+    outside: list[Any] = []  # O(1)
     for b in plan.blocks:  # O(b)
         if len(b.content) == b.end - b.start:  # unterminated | O(1)
             issues.append(f"REVIEW: code fence at line {b.start + 1} is never closed")  # O(1)
@@ -2938,7 +2950,7 @@ def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) tot
     return issues, []  # O(1)
 
 
-def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e*n + C*P + n*p + merge/simulate) total
+def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e*n + C*P + n*p + merge/simulate) total
     issues: list[str] = []  # O(1)
     warnings: list[str] = []  # O(1)
     ids = [t.id for t in plan.tasks]  # O(n)
@@ -3022,7 +3034,7 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
     issues.extend(repo_issues(plan))  # O(n*k*s)
 
     # Consumes / Produces consistency
-    produced: dict[str, list[tuple[str, dict]]] = {}  # O(1)
+    produced: dict[str, list[tuple[str, dict[str, Any]]]] = {}  # O(1)
     for t in plan.tasks:  # O(n) iterations
         for item in t.produces:  # O(q) iterations; produces O(k*s)
             sig = parse_signature(item)  # O(s)
@@ -3132,9 +3144,9 @@ def lint_plan(plan: Plan, args) -> tuple[list[str], list[str]]:  # O(n^2*k*s + e
     low_min, high_min = size_band(coef, args)  # O(1)
     miss: str | None = None  # O(1)
     if graph is not None and not find_cycle(graph):  # O(n+e) redundant, parse_taskgraph already checked
+        ex: dict[str, float] = {}  # O(1)
+        why: dict[str, list[str]] = {}  # O(1)
         try:  # O(1)
-            ex: dict[str, float] = {}  # O(1)
-            why: dict[str, list[str]] = {}  # O(1)
             times, _ = effective_times(plan, graph, args, extra=ex, parts=why)  # O(n*p) recomputed in schedule_report
         except PlanError as exc:  # O(1)
             issues.append(Issue(str(exc), scope="plan"))  # O(1)
@@ -3225,11 +3237,11 @@ def sig_text(item: str) -> str:  # O(s)
     return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
 
 
-def task_interface(task: Task) -> dict:  # O(k*s)
+def task_interface(task: Task) -> dict[str, Any]:  # O(k*s)
     return {"consumes": [sig_text(i) for i in task.consumes], "produces": [sig_text(i) for i in task.produces]}  # O(k*s)
 
 
-def stable_partition(plan: Plan, issues: list, warnings: list[str]):  # O(n + issues + e*n)
+def stable_partition(plan: Plan, issues: list[str], warnings: list[str]) -> tuple[list[str], list[dict[str, Any]], list[str]]:  # O(n + issues + e*n)
     """STABLE: no task-scoped issue of its own, no edge to an unstable task, not on a flagged CHAIN.
     Issues carry their subject tasks (Issue.tasks); plan-scoped ones never block a stable task."""
     ids = [t.id for t in plan.tasks]  # O(n)
@@ -3267,7 +3279,7 @@ def stable_partition(plan: Plan, issues: list, warnings: list[str]):  # O(n + is
     return stable, fix, plan_issues  # O(1)
 
 
-def wave0_off(plan_path) -> bool:  # O(L) the plan header says `**Wave0:** none`
+def wave0_off(plan_path: str | Path) -> bool:  # O(L) the plan header says `**Wave0:** none`
     try:  # O(1)
         return Plan.load(str(plan_path)).header_wave0_off()  # O(L)
     except (OSError, ValueError):  # O(1)
@@ -3303,13 +3315,13 @@ def _repo_key(plan: Plan, t: Task) -> str:  # O(d) the resolved external root of
     if not t.repo:  # O(1)
         return ""  # O(1)
     try:  # O(1)
-        return str(repo_root(str(plan.path), t.repo["root"])) if plan.path else t.repo["root"]  # O(d)
+        return str(repo_root(str(plan.path), t.repo["root"])) if plan.path else str(t.repo["root"])  # O(d)
     except (OSError, ValueError):  # O(1)
-        return t.repo["root"]  # O(1)
+        return str(t.repo["root"])  # O(1)
 
 
-def repo_issues(plan: Plan) -> list:  # O(n*k*s) lint the **Repo:** fields of every task
-    out: list = []  # O(1)
+def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** fields of every task
+    out: list[Issue] = []  # O(1)
     for t in plan.tasks:  # O(n) iterations
         repo = t.repo  # O(k*s)
         if repo is None:  # O(1)
@@ -3356,7 +3368,7 @@ def external_brief(plan_path: str | None, task: Task, sl: str = "sl") -> list[st
     ]
 
 
-def _git(root, *args) -> subprocess.CompletedProcess:  # O(git) run git in a folder, never raising on a failed exit
+def _git(root: str | Path, *args: object) -> subprocess.CompletedProcess[str]:  # O(git) run git in a folder, never raising on a failed exit
     return subprocess.run(["git", "-C", str(root), *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")  # O(git)
 
 
@@ -3380,21 +3392,21 @@ def _ext_paths(plan_path: str, task: Task) -> tuple[Path, Path, Path, str]:  # O
 
 
 def _ext_expand(text: str, root: Path, tree: Path) -> str:  # O(s)
-    def sub(m):  # a path is shell-quoted unless the command already wraps the placeholder in quotes | O(1)
+    def sub(m: re.Match[str]) -> str:  # a path is shell-quoted unless the command already wraps the placeholder in quotes | O(1)
         before, after = text[:m.start()][-1:], text[m.end():][:1]  # O(1)
         val = str(tree if m.group(0) == "{tree}" else root)  # O(1)
         return val if before in "'\"" and before and before == after else shlex.quote(val)  # O(s)
     return re.sub(r"\{tree\}|\{root\}", sub, text)  # O(s)
 
 
-def _ext_record(rec_path: Path) -> dict:  # O(r) the saved tree record, {} when absent
+def _ext_record(rec_path: Path) -> dict[str, Any]:  # O(r) the saved tree record, {} when absent
     try:  # O(1)
         return json.loads(rec_path.read_text(encoding="utf-8"))  # O(r)
     except (OSError, ValueError):  # O(1)
         return {}  # O(1)
 
 
-def ensure_tree(plan_path: str, task: Task) -> dict:  # O(git) make or reuse the task's worktree of the external repository
+def ensure_tree(plan_path: str, task: Task) -> dict[str, Any]:  # O(git) make or reuse the task's worktree of the external repository
     root, tree, rec_path, branch = _ext_paths(plan_path, task)  # O(d)
     assert task.repo is not None  # _ext_paths just read it | O(1)
     if not (root / ".git").exists():  # O(1)
@@ -3418,7 +3430,7 @@ def ensure_tree(plan_path: str, task: Task) -> dict:  # O(git) make or reuse the
     return info  # O(1)
 
 
-def _ext_test(task: Task, info: dict, timeout: float) -> int:  # O(test run) run the task's test command in its tree
+def _ext_test(task: Task, info: dict[str, Any], timeout: float) -> int:  # O(test run) run the task's test command in its tree
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_")}  # O(env)
     assert task.repo is not None  # callers pass an external-repo task | O(1)
     cmd = _ext_expand(task.repo["test"], Path(info["root"]), Path(info["tree"]))  # O(s)
@@ -3444,7 +3456,7 @@ def _ext_test(task: Task, info: dict, timeout: float) -> int:  # O(test run) run
     return 0 if code == 0 else 1  # O(1)
 
 
-def _ext_commit(plan_path: str, task: Task, info: dict, rec_path: Path) -> int:  # O(git) commit the Owns files of the tree
+def _ext_commit(plan_path: str, task: Task, info: dict[str, Any], rec_path: Path) -> int:  # O(git) commit the Owns files of the tree
     import next_tasks  # O(1)
     tree = Path(info["tree"])  # O(1)
     if not (tree / ".git").exists():  # O(1)
@@ -3477,7 +3489,7 @@ def _ext_commit(plan_path: str, task: Task, info: dict, rec_path: Path) -> int: 
     return 0  # O(1)
 
 
-def _ext_done(args, plan_path: str, task: Task, rec: dict, root: Path) -> int:  # O(ledger + pool) record the task in the ledger once
+def _ext_done(args: argparse.Namespace, plan_path: str, task: Task, rec: dict[str, Any], root: Path) -> int:  # O(ledger + pool) record the task in the ledger once
     import commit_task  # O(1)
     import state  # O(1)
     sha = args.sha or rec.get("sha")  # O(1)
@@ -3497,7 +3509,7 @@ def _ext_done(args, plan_path: str, task: Task, rec: dict, root: Path) -> int:  
     return 0  # O(1)
 
 
-def cmd_external(args) -> int:  # O(git + test run) the tree, test, commit and done steps of an external repository task
+def cmd_external(args: argparse.Namespace) -> int:  # O(git + test run) the tree, test, commit and done steps of an external repository task
     plan, task = _ext_task(args.plan, args.task)  # O(C+L)
     root, tree, rec_path, branch = _ext_paths(args.plan, task)  # O(d)
     if args.done:  # O(1)
@@ -3549,12 +3561,12 @@ def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)
     hard = hard_edges(plan)  # a hard edge needs the producer built, so it waits for the commit | O(L*s)
     w0 = not plan.header_wave0_off()  # the Wave 0 skeleton stubs each produced interface, so a consumer need not wait for its producer | O(L)
 
-    def covered(t, d: str) -> bool:  # O(k*s)
+    def covered(t: Task, d: str) -> bool:  # O(k*s)
         return w0 and (d, t.id) not in hard and d in plan.by_id and not plan.by_id[d].repo and bool({sig_text(i) for i in t.consumes} & {sig_text(i) for i in plan.by_id[d].produces})  # O(k*s)
     return {t.id for t in plan.tasks if t.id not in drafts and all(d in done or covered(t, d) for d in graph.get(t.id, []))}  # O(n + e*k*s)
 
 
-def _iface_str(i: dict) -> str:  # O(s)
+def _iface_str(i: dict[str, Any]) -> str:  # O(s)
     return f"Produces: {', '.join(i.get('produces') or []) or '-'}; Consumes: {', '.join(i.get('consumes') or []) or '-'}"  # O(s)
 
 
@@ -3562,7 +3574,7 @@ def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive dige
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
 
-def _sent_records(path: Path) -> dict:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
+def _sent_records(path: Path) -> dict[str, Any]:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
     try:  # O(1)
         data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
     except (OSError, ValueError):  # O(1)
@@ -3600,9 +3612,9 @@ def log_refusal(sl_dir: Path, tool: str, target: str) -> None:  # O(len) | appen
         pass  # O(1)
 
 
-def _adapter_literals(src: str) -> dict:  # O(s) | the top-level literal ENTRIES, PLAN and IMPORT_ROOTS of a generated adapter
+def _adapter_literals(src: str) -> dict[str, Any]:  # O(s) | the top-level literal ENTRIES, PLAN and IMPORT_ROOTS of a generated adapter
     import ast  # O(1)
-    found: dict = {}  # O(1)
+    found: dict[str, Any] = {}  # O(1)
     for node in ast.parse(src).body:  # O(s) iterations
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("ENTRIES", "PLAN", "IMPORT_ROOTS"):  # O(1)
             found[node.targets[0].id] = ast.literal_eval(node.value)  # O(s)
@@ -3655,7 +3667,7 @@ def refresh_adapter(plan_path: str, write: bool = True) -> str:  # O(file + entr
         pt_review.IMPORT_ROOTS[:] = saved  # O(r)
 
 
-def _telemetry_run(old: dict, sl_dir: Path):  # (run_id/run_session keys for stable.json, whether a run starts) | O(S)
+def _telemetry_run(old: dict[str, Any], sl_dir: Path) -> tuple[dict[str, Any], bool]:  # (run_id/run_session keys for stable.json, whether a run starts) | O(S)
     """Keep the run id of `old`; mint one when it has none or another session wrote it (that run is then written as abandoned).
     A /clear or compact handoff (the folder owner is this session and the old session's binding is gone) keeps the run and moves run_session."""
     try:  # telemetry never changes a lint | O(1)
@@ -3678,12 +3690,12 @@ def _telemetry_run(old: dict, sl_dir: Path):  # (run_id/run_session keys for sta
         return {k: old[k] for k in ("run_id", "run_session") if k in old}, False  # O(1)
 
 
-def _head_branch(root: Path):  # the checked-out branch name (also before the first commit), None when detached | O(1) git
+def _head_branch(root: Path) -> str | None:  # the checked-out branch name (also before the first commit), None when detached | O(1) git
     r = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True)  # O(1) git
     return r.stdout.strip() or None if r.returncode == 0 else None  # O(1)
 
 
-def _telemetry_run_start(run_keys: dict, sl_dir: Path, plan_path: str, plan) -> None:  # O(file)
+def _telemetry_run_start(run_keys: dict[str, Any], sl_dir: Path, plan_path: str, plan: Plan) -> None:  # O(file)
     try:  # never raises | O(1)
         import orchestrator  # O(1)
         import telemetry  # O(1)
@@ -3701,7 +3713,7 @@ def _telemetry_run_start(run_keys: dict, sl_dir: Path, plan_path: str, plan) -> 
         pass  # O(1)
 
 
-def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
+def cmd_lint_stable(args: argparse.Namespace) -> int:  # O(lint + n*k*s)
     import orchestrator  # human mode: no lint --stable (and so no dispatch) before approval | O(1)
     import state  # O(1)
     resolve_plan(args.plan)  # a plan that exists nowhere never binds, mkdirs or moves (#998) | O(d)
@@ -3726,7 +3738,7 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     sl_dir = stable_root(args.plan) / ".superlite"  # O(d)
     out = sl_dir / "stable.json"  # O(1)
     interfaces = {t: task_interface(plan.by_id[t]) for t in stable if t in plan.by_id}  # O(n*k*s)
-    old: dict = {}  # O(1)
+    old: dict[str, Any] = {}  # O(1)
     if out.is_file():  # O(1)
         try:  # O(1)
             old = json.loads(out.read_text(encoding="utf-8"))  # O(S)
@@ -3768,6 +3780,7 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     ready = startable(plan, sl_dir)  # drafts and tasks with an uncommitted dependency wait | O(L + n + e)
     pending = [t for t in stable if t not in sent and t in ready]  # O(n)
     notes: dict[str, str] = {}  # " (planned haiku: reason)" per task off its planned tier | O(1)
+    stats_line, pred = "", ""  # O(1)
     tiers: dict[str, str] = {}  # per-task tier from config/routing.json, computed here once | O(1)
     try:  # O(1)
         import routing  # O(1) lazy
@@ -3870,7 +3883,8 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     except Exception:  # noqa: BLE001 | O(1)
         pass  # O(1)
     if tiers:  # O(n)
-        print(stats_line + "; " + pred)  # O(1)
+        if stats_line:  # empty when routing failed after the tiers were computed (#1360) | O(1)
+            print(stats_line + "; " + pred)  # O(1)
         print("TIERS: " + " ".join(f"{t}={tiers[t]}" + notes.get(t, "") for t in stable if t in tiers))  # O(n)
     if held:  # O(1)
         print(f"WAIT FOR {wid}: " + " ".join(held) + f" (they hold {wid}'s stub files; dispatch offers them once commit_task {wid} succeeds or the ledger has - Ruling: skip {wid})")  # O(n)
@@ -3900,14 +3914,14 @@ def cmd_lint_stable(args) -> int:  # O(lint + n*k*s)
     return 0 if stable and not frozen else 1  # O(1)
 
 
-def cmd_prune(args) -> int:  # O(prune)
+def cmd_prune(args: argparse.Namespace) -> int:  # O(prune)
     import shape  # O(1)
     edges = shape.prune(args.plan, None, getattr(args, "dir", None))  # O(e*n*(n + e))
     print("pruned: " + (", ".join(f"{a}->{b}" for a, b in edges) if edges else "no removable edges"))  # O(e)
     return 0  # O(1)
 
 
-def cmd_lint(args) -> int:  # O(lint) total
+def cmd_lint(args: argparse.Namespace) -> int:  # O(lint) total
     if getattr(args, "stable", False):
         return cmd_lint_stable(args)
     plan = Plan.load(args.plan)  # O(C+L)
@@ -3931,14 +3945,14 @@ def cmd_lint(args) -> int:  # O(lint) total
 # CLI
 # --------------------------------------------------------------------------
 
-def add_predictor_args(p):  # O(1)
+def add_predictor_args(p: argparse.ArgumentParser) -> None:  # O(1)
     p.add_argument("--models", help="models.json (default: config/models.json)")  # O(1)
     p.add_argument("--coef", help="predictor.json (default: config/predictor.json)")  # O(1)
     p.add_argument("--stated", action="store_true",  # O(1)
                    help="use stated Est. time lines even where features exist (default: features win)")  # O(1)
 
 
-def build_parser():  # O(1) total
+def build_parser() -> argparse.ArgumentParser:  # O(1) total
     ap = argparse.ArgumentParser(prog="plan_tools.py", description=__doc__.splitlines()[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
 
@@ -4000,7 +4014,7 @@ def build_parser():  # O(1) total
     return ap  # O(1)
 
 
-def _utf8_streams():  # O(1)
+def _utf8_streams() -> None:  # O(1)
     for s in (sys.stdout, sys.stderr):  # O(1)
         if isinstance(s, io.TextIOWrapper):  # O(1)
             try:  # O(1)
@@ -4009,7 +4023,7 @@ def _utf8_streams():  # O(1)
                 pass  # O(1)
 
 
-def main(argv=None):  # O(1) + dispatch
+def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
     """Dispatch. adapter/packet/contract go to pt_review.main(argv) with the subcommand name kept in argv."""  # O(1)
     argv = list(sys.argv[1:] if argv is None else argv)  # O(1)
     _utf8_streams()  # O(1)
@@ -4040,7 +4054,8 @@ def main(argv=None):  # O(1) + dispatch
             args.plan = anchor_plan(args.plan)  # O(d)
             if Path(args.plan).is_dir():  # O(1)
                 args.plan = str(resolve_plan(args.plan))  # O(d)
-        return args.func(args)  # O(1)
+        rc: int = args.func(args)  # O(1)
+        return rc  # O(1)
     except PlanError as exc:  # O(1)
         print(f"error: {exc}", file=sys.stderr)  # O(1)
         return exc.code  # O(1)

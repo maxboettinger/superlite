@@ -14,6 +14,8 @@ Library: `section(root) -> str | None` is the text the primes, briefs, packet an
 """
 # Complexity notation:
 #   b = bytes of the corrections file (at most 2048), n = lines in it
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
@@ -31,7 +33,7 @@ HEADER = ("# Corrections\n\nOne line per correction from the user; superlite giv
           "Managed by sl corrections.\n\n")  # O(1)
 
 
-def _read(root: Path):  # O(b)
+def _read(root: Path) -> str | None:  # O(b)
     """The file's text, or None when it is absent, unreadable or over the cap."""
     try:  # O(1)
         p = Path(root) / FILE  # O(1)
@@ -49,7 +51,7 @@ def lines(root: Path) -> list[str]:  # O(b)
     return [ln[2:] for ln in text.split("\n") if ln.startswith("- ")]  # O(b)
 
 
-def section(root: Path):  # O(b)
+def section(root: Path) -> str | None:  # O(b)
     try:  # fail open | O(1)
         got = lines(root)  # O(b)
     except Exception:  # O(1)
@@ -59,11 +61,11 @@ def section(root: Path):  # O(b)
     return "## Corrections (binding, from the user)\n\n" + "\n".join("- " + ln for ln in got)  # O(b)
 
 
-def _render(items: list) -> str:  # O(b)
+def _render(items: list[str]) -> str:  # O(b)
     return HEADER + "".join("- " + ln + "\n" for ln in items)  # O(b)
 
 
-def _write(root: Path, items: list) -> None:  # O(b)
+def _write(root: Path, items: list[str]) -> None:  # O(b)
     p = Path(root) / FILE  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".corrections-")  # O(1)
@@ -79,7 +81,7 @@ def _write(root: Path, items: list) -> None:  # O(b)
         raise  # O(1)
 
 
-def _git(root: Path, *args) -> subprocess.CompletedProcess:  # O(1) + one git process
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:  # O(1) + one git process
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(1)
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env)  # O(1)
 
@@ -149,7 +151,7 @@ def remove(root: Path, n: int, commit: bool = True) -> tuple[int, str]:  # O(b) 
     return 0, msg + (_commit(root, "remove " + gone) if commit else "")  # O(1)
 
 
-def _root(given) -> Path:  # O(1) + one git process
+def _root(given: str | Path | None) -> Path:  # O(1) + one git process
     if given:  # O(1)
         return Path(given)  # O(1)
     try:  # O(1)
@@ -161,7 +163,7 @@ def _root(given) -> Path:  # O(1) + one git process
     return Path.cwd()  # O(1)
 
 
-def main(argv=None) -> int:  # O(b) + git processes
+def main(argv: list[str] | None = None) -> int:  # O(b) + git processes
     ap = argparse.ArgumentParser(prog="corrections", description="Project corrections the user gave superlite.",
                                  epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
     ap.add_argument("--root", default=None, help="project folder (default: the git top level, else here)")  # O(1)

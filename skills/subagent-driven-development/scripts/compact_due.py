@@ -61,7 +61,8 @@ def context_tokens(transcript_path: str) -> int | None:  # O(T)
         vals = [usage.get(k) for k in _INPUT_FIELDS]  # O(1)
         if not any(isinstance(v, int) and not isinstance(v, bool) for v in vals):  # O(1)
             continue  # O(1)
-        return sum(v for v in vals if isinstance(v, int) and not isinstance(v, bool))  # O(1)
+        total: int = sum(v for v in vals if isinstance(v, int) and not isinstance(v, bool))  # O(1)
+        return total  # O(1)
     return None  # O(1)
 
 

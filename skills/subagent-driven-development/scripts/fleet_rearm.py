@@ -3,6 +3,8 @@
 
     fleet_rearm.test_run_lines(sd) -> ["test run ended|running|died: <summary> ..."]
 """
+from __future__ import annotations  # O(1)
+
 import json  # O(1)
 import sys  # O(1)
 import time  # O(1)
@@ -15,15 +17,15 @@ SL = str(Path(__file__).resolve().parent / "sl")  # O(1) absolute path of the sl
 RECENT_S = 12 * 3600  # O(1) runs older than this are left out
 
 
-def _mtime(p):  # O(1) file mtime or None
+def _mtime(p: Path) -> float | None:  # O(1) file mtime or None
     try:  # O(1)
         return p.stat().st_mtime  # O(1)
     except OSError:  # O(1)
         return None  # O(1)
 
 
-def _summaries(sd):  # O(p) distinct summary paths named by the test-summary*.latest pointers
-    out = set()  # O(1)
+def _summaries(sd: str | Path) -> list[str]:  # O(p) distinct summary paths named by the test-summary*.latest pointers
+    out: set[str] = set()  # O(1)
     for ptr in Path(sd).glob("test-summary*.latest"):  # O(p)
         try:  # O(1)
             name = json.loads(ptr.read_text(encoding="utf-8")).get("summary")  # O(1)
@@ -34,9 +36,9 @@ def _summaries(sd):  # O(p) distinct summary paths named by the test-summary*.la
     return sorted(out)  # O(p log p)
 
 
-def test_run_lines(sd, now_s=None):  # O(p) one line per recent background run, sorted by summary path
+def test_run_lines(sd: str | Path, now_s: float | None = None) -> list[str]:  # O(p) one line per recent background run, sorted by summary path
     now = time.time() if now_s is None else now_s  # O(1)
-    lines = []  # O(1)
+    lines: list[str] = []  # O(1)
     for name in _summaries(sd):  # O(p)
         p = Path(name)  # O(1)
         stamp = _mtime(p)  # O(1)

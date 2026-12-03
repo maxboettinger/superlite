@@ -34,12 +34,15 @@ older than 14 days are pruned on each bind. Library: launch_dir, owner_launch_di
 """
 # Complexity notation:
 #   d = depth of a path (parents walked), b = bindings in $SUPERLITE_HOME/sessions
+from __future__ import annotations  # O(1)
+
 import argparse  # O(1)
 import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
+from typing import NoReturn, Sequence  # O(1)
 
 OWNER = "session"  # .superlite/session: the id of the session bound to this folder | O(1)
 GATE_FILES = ("orchestrator.json", "human-replies.jsonl")  # a pending gate follows its session to the plan's folder | O(1)
@@ -49,7 +52,7 @@ RUN_STATE = ACTIVE_MARKERS + ("fleet.json", OWNER)  # a state folder holding one
 PLUGIN_SKILLS = Path(__file__).resolve().parents[2]  # the plugin's skills folder: no state folder lives at or below it (#1116) | O(1)
 PRUNE_S = 14 * 24 * 3600  # O(1)
 _SID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")  # a session id is also a file name | O(1)
-_ENV_SAID: set = set()  # (value, cwd top) pairs whose "SUPERLITE_STATE_DIR ignored" line this process printed (#1221) | O(1)
+_ENV_SAID: set[tuple[str, Path]] = set()  # (value, cwd top) pairs whose "SUPERLITE_STATE_DIR ignored" line this process printed (#1221) | O(1)
 
 
 class Owned(Exception):  # O(1)
@@ -59,7 +62,7 @@ class Owned(Exception):  # O(1)
 class Foreign(SystemExit):  # O(1)
     """resolve refused: the session binding names a folder outside the linked worktree the cwd is in (exit 2, `line` says why)."""
 
-    def __init__(self, sd, top):  # O(1)
+    def __init__(self, sd: str | Path, top: str | Path) -> None:  # O(1)
         super().__init__(2)  # O(1)
         self.line = (f"superlite: cwd is in worktree {top}, but the session binding names {sd}; not used. "  # O(1)
                      f"Pass --plan {top}/.superlite for this worktree's run, --plan {sd}, or set SUPERLITE_STATE_DIR")
@@ -68,7 +71,7 @@ class Foreign(SystemExit):  # O(1)
 class Refused(SystemExit):  # O(1)
     """A state folder inside the plugin's skills folder was asked for (exit 2, `line` says why)."""
 
-    def __init__(self, sd):  # O(1)
+    def __init__(self, sd: str | Path) -> None:  # O(1)
         super().__init__(2)  # O(1)
         self.line = (f"superlite: {sd} lies inside the superlite plugin ({PLUGIN_SKILLS}); no run state is created there. "  # O(1)
                      f"Run sl from your project folder, or pass --plan <project>/.superlite")
@@ -78,7 +81,7 @@ def home() -> Path:  # O(1)
     return Path(os.environ.get("SUPERLITE_HOME") or Path.home() / ".superlite")  # O(1)
 
 
-def session_id():  # O(1)
+def session_id() -> str | None:  # O(1)
     """The session id: $SUPERLITE_SESSION_ID (set by the SessionStart hook), else CLAUDE_CODE_SESSION_ID; else None."""
     for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):  # O(1) iterations (2)
         sid = os.environ.get(var, "")  # O(1)
@@ -87,7 +90,7 @@ def session_id():  # O(1)
     return None  # O(1)
 
 
-def _abs(path) -> Path:  # O(d)
+def _abs(path: str | Path) -> Path:  # O(d)
     """Absolute, `..` collapsed, symlinks kept: the form Claude Code and the hooks pass around. A relative path joins
     the logical $PWD (os.getcwd() is the physical one) while both name the same folder."""
     p = os.fspath(path)  # O(1)
@@ -101,7 +104,7 @@ def _abs(path) -> Path:  # O(d)
     return Path(os.path.abspath(p))  # O(d)
 
 
-def in_plugin(sd) -> bool:  # O(d)
+def in_plugin(sd: str | Path) -> bool:  # O(d)
     """True when sd is the plugin's skills folder or lies below it (compared logical, then resolved)."""
     p = _abs(sd)  # O(d)
     if p == PLUGIN_SKILLS or PLUGIN_SKILLS in p.parents:  # O(d)
@@ -110,13 +113,13 @@ def in_plugin(sd) -> bool:  # O(d)
     return rp == rs or rs in rp.parents  # O(d)
 
 
-def _refuse(sd):  # O(d)
+def _refuse(sd: str | Path) -> NoReturn:  # O(d)
     e = Refused(_abs(sd))  # O(d)
     print(e.line, file=sys.stderr)  # O(1)
     raise e  # O(1)
 
 
-def session_project():  # O(d)
+def session_project() -> Path | None:  # O(d)
     """The session's launch folder from $CLAUDE_PROJECT_DIR, else $SUPERLITE_PROJECT_DIR; empty, relative values and
     folders whose `.superlite` lies in the plugin are skipped; None when neither is usable."""
     for var in ("CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR"):  # O(1) iterations (2)
@@ -126,7 +129,7 @@ def session_project():  # O(d)
     return None  # O(1)
 
 
-def _outside_plugin(sid):  # O(d)
+def _outside_plugin(sid: str | None) -> Path:  # O(d)
     """The state folder for a cwd inside the plugin: the session project's, unless another live session owns it; then the
     private folder; without a session id Refused."""
     proj = session_project()  # O(d)
@@ -140,7 +143,7 @@ def _outside_plugin(sid):  # O(d)
     _refuse(_abs(".superlite"))  # O(d)
 
 
-def git_root(path):  # O(d)
+def git_root(path: str | Path) -> Path | None:  # O(d)
     """The nearest folder at or above path holding `.git` (a directory, or a worktree's file), or None."""
     p = _abs(path)  # O(d)
     if not p.is_dir():  # O(1)
@@ -151,7 +154,7 @@ def git_root(path):  # O(d)
     return None  # O(1)
 
 
-def common_dir(top) -> Path | None:  # O(d)
+def common_dir(top: str | Path) -> Path | None:  # O(d)
     """The git common dir of the checkout at top, read from `.git` without running git: the folder itself, or what a
     `gitdir:` file leads to (its `commondir`, else the folder above `worktrees/<name>`, else the gitdir); else None."""
     dot = Path(top) / ".git"  # O(1)
@@ -170,7 +173,7 @@ def common_dir(top) -> Path | None:  # O(d)
         return (gd.parent.parent if gd.parent.name == "worktrees" else gd).resolve()  # O(d)
 
 
-def foreign_project(sd) -> Path | None:  # O(d)
+def foreign_project(sd: str | Path) -> Path | None:  # O(d)
     """The cwd's checkout top when it belongs to another project than the state folder sd, else None (#1221, #1229).
     Same project, so None: a cwd or sd outside git (or a deleted cwd), a private folder, a top equal to sd's git top, a
     direct child of `<sd>/repos/` (an external-repo task tree), or a git common dir equal to sd's project's or below it
@@ -212,7 +215,7 @@ def state_env() -> str:  # O(d)
     return ""  # O(1)
 
 
-def plan_dir(plan_or_dir) -> Path:  # O(d)
+def plan_dir(plan_or_dir: str | Path) -> Path:  # O(d)
     """The .superlite folder for an explicit plan, review plan, project folder or .superlite folder; never one inside the plugin (#1116)."""
     if os.path.normpath(os.fspath(plan_or_dir)) == ".superlite" and in_plugin(_abs(plan_or_dir)):  # O(d)
         return _outside_plugin(session_id())  # O(d)
@@ -222,7 +225,7 @@ def plan_dir(plan_or_dir) -> Path:  # O(d)
     return r  # O(1)
 
 
-def _plan_dir(plan_or_dir) -> Path:  # O(d)
+def _plan_dir(plan_or_dir: str | Path) -> Path:  # O(d)
     bare = os.path.normpath(os.fspath(plan_or_dir)) == ".superlite"  # the bare value walks up to the nearest run (#707) | O(1)
     p = _abs(plan_or_dir)  # O(d)
     if p.name == ".superlite":  # O(1)
@@ -252,21 +255,21 @@ def _plan_dir(plan_or_dir) -> Path:  # O(d)
     return root / ".superlite"  # O(1)
 
 
-def holds_run_state(sd) -> bool:  # O(1)
+def holds_run_state(sd: str | Path) -> bool:  # O(1)
     """Whether the state folder sd holds a plan, pool, prime, orchestrator, inline-flow, fleet or session file."""
     return any((Path(sd) / m).is_file() for m in RUN_STATE)  # O(1) iterations (7)
 
 
-def _binding(sid) -> Path:  # O(1)
+def _binding(sid: str) -> Path:  # O(1)
     return home() / "sessions" / sid  # O(1)
 
 
-def private_dir(sid) -> Path:  # O(1)
+def private_dir(sid: str) -> Path:  # O(1)
     """The session's own folder, for state set before any plan while ./.superlite belongs to another session."""
     return home() / "sessions" / f"{sid}.d" / ".superlite"  # O(1)
 
 
-def private(sd) -> bool:  # O(d)
+def private(sd: str | Path) -> bool:  # O(d)
     """True when sd lies at or under <superlite home>/sessions: a session's private state folder (#1088)."""
     p, base = _abs(sd), _abs(home() / "sessions")  # O(d)
     if p == base or base in p.parents:  # O(d)
@@ -275,7 +278,7 @@ def private(sd) -> bool:  # O(d)
     return rp == rb or rb in rp.parents  # O(d)
 
 
-def project(sd) -> Path:  # O(d)
+def project(sd: str | Path) -> Path:  # O(d)
     """The project a run folder belongs to: a private folder takes the launch folder's git root (#1088), else sd's git root or its parent."""
     if private(sd):  # the private check comes first, so a home inside a checkout still gives the launch project | O(d)
         launch = _abs(os.environ.get("CLAUDE_PROJECT_DIR") or ".")  # O(d)
@@ -283,7 +286,7 @@ def project(sd) -> Path:  # O(d)
     return git_root(sd) or Path(sd).parent  # O(d)
 
 
-def _target(sid):  # O(1)
+def _target(sid: str) -> Path | None:  # O(1)
     try:  # O(1)
         lines = _binding(sid).read_text(encoding="utf-8").splitlines()  # O(1)
         target = Path(lines[0].strip()) if lines else Path()  # O(1)
@@ -292,7 +295,7 @@ def _target(sid):  # O(1)
     return target if target.is_absolute() else None  # O(1)
 
 
-def owner(sd):  # O(1)
+def owner(sd: str | Path) -> str | None:  # O(1)
     """The session id recorded in sd/session, or None."""
     try:  # O(1)
         sid = (Path(sd) / OWNER).read_text(encoding="utf-8").strip()  # O(1)
@@ -301,7 +304,7 @@ def owner(sd):  # O(1)
     return sid or None  # O(1)
 
 
-def live_owner(sd, sid=None):  # O(d)
+def live_owner(sd: str | Path, sid: str | None = None) -> str | None:  # O(d)
     """Another session that owns sd and is still bound to it, or None (no owner, this session, or a stale owner)."""
     o = owner(sd)  # O(1)
     if not o or o == (sid or session_id()) or not _SID.match(o):  # O(1)
@@ -325,7 +328,7 @@ def launch_dir() -> Path:  # O(d)
     return _abs(os.getcwd())  # O(d)
 
 
-def owner_launch_dir(sid):  # O(1)
+def owner_launch_dir(sid: str) -> Path | None:  # O(1)
     """The launch directory recorded on line 3 of the session's binding, or None (old binding, unreadable)."""
     try:  # O(1)
         lines = _binding(sid).read_text(encoding="utf-8").splitlines()  # O(1)
@@ -334,12 +337,12 @@ def owner_launch_dir(sid):  # O(1)
     return Path(lines[2].strip()) if len(lines) > 2 and os.path.isabs(lines[2].strip()) else None  # O(1)
 
 
-def own_project(sd) -> bool:  # O(d)
+def own_project(sd: str | Path) -> bool:  # O(d)
     """True when this session was launched in sd's project (the folder's parent)."""
     return launch_dir() == _abs(sd).parent  # O(d)
 
 
-def _hands_over(sd, other) -> bool:  # O(d)
+def _hands_over(sd: str | Path, other: str) -> bool:  # O(d)
     """True when this session may take sd from its live owner without force: launched in sd's project, owner elsewhere."""
     if not own_project(sd):  # O(d)
         return False  # O(1)
@@ -347,14 +350,14 @@ def _hands_over(sd, other) -> bool:  # O(d)
     return ol is not None and _abs(ol) != _abs(sd).parent  # O(d)
 
 
-def _raw_bound(sid):  # O(1)
+def _raw_bound(sid: str) -> Path | None:  # O(1)
     t = _target(sid)  # O(1)
     if t is None or not t.is_dir() or owner(t) not in (None, sid):  # O(1)
         return None  # O(1)
     return t  # O(1)
 
 
-def bound(sid=None):  # O(d)
+def bound(sid: str | None = None) -> Path | None:  # O(d)
     """The .superlite folder bound to the session, while it exists, no other session took it over and it lies outside the plugin; else None."""
     sid = sid or session_id()  # O(1)
     if not sid:  # O(1)
@@ -363,17 +366,17 @@ def bound(sid=None):  # O(d)
     return None if t is None or in_plugin(t) else t  # O(d)
 
 
-def has_run(sd) -> bool:  # O(1)
+def has_run(sd: str | Path) -> bool:  # O(1)
     """True when the .superlite folder sd holds a run marker (stable.json, prime.md or pool.json)."""
     return any((Path(sd) / m).is_file() for m in RUN_MARKERS)  # O(1) iterations (3)
 
 
-def run_markers(sd) -> list[str]:  # O(1)
+def run_markers(sd: str | Path) -> list[str]:  # O(1)
     """The names of ACTIVE_MARKERS that are files in sd, in ACTIVE_MARKERS order."""
     return [m for m in ACTIVE_MARKERS if (Path(sd) / m).is_file()]  # O(1) iterations (5)
 
 
-def linked_worktree(top) -> bool:  # O(1)
+def linked_worktree(top: str | Path) -> bool:  # O(1)
     """True when top/.git is a file whose gitdir is `<common>/worktrees/<name>`: a linked worktree. A submodule or a
     separate-git-dir checkout also has a `.git` file but points elsewhere (#225); a folder, garbage or no `.git` give False."""
     try:  # O(1)
@@ -384,13 +387,13 @@ def linked_worktree(top) -> bool:  # O(1)
     return gd.replace(chr(92), "/").rstrip("/").rsplit("/", 2)[-2:-1] == ["worktrees"]  # O(1)
 
 
-def worktree_top(path=".") -> Path | None:  # O(d)
+def worktree_top(path: str | Path = ".") -> Path | None:  # O(d)
     """The nearest `.git` holder at or above path when it is a linked worktree, else None."""
     top = git_root(path)  # O(d)
     return top if top is not None and linked_worktree(top) else None  # O(d)
 
 
-def worktree_run():  # O(d)
+def worktree_run() -> Path | None:  # O(d)
     """The `.superlite` of the linked worktree the cwd is in, while it holds a run marker; else None. A main checkout,
     a submodule, a folder outside git and a worktree with no run give None."""
     top = worktree_top(".")  # O(d)
@@ -400,7 +403,7 @@ def worktree_run():  # O(d)
     return sd if has_run(sd) else None  # O(1)
 
 
-def foreign_worktree(sd) -> Path | None:  # O(d)
+def foreign_worktree(sd: str | Path) -> Path | None:  # O(d)
     """The cwd's worktree top when the cwd is in a linked worktree and sd lies outside it, else None.
     The session's private folder always passes; paths compare logical, then resolved (symlinks)."""
     top = worktree_top(".")  # O(d)
@@ -416,7 +419,7 @@ def foreign_worktree(sd) -> Path | None:  # O(d)
     return top  # O(1)
 
 
-def for_plan(plan) -> Path:  # O(d)
+def for_plan(plan: str | Path) -> Path:  # O(d)
     """The run folder of an explicit plan: its `.superlite` (`plan_dir`) once that holds a run marker, else what `resolve()`
     names, so a plan whose run has not started keeps the session's folder (#178), unless that is a binding into another
     worktree: then the plan's own folder (#224)."""
@@ -449,7 +452,7 @@ def default_root() -> Path:  # O(d)
     return _abs(sd).parent  # O(d)
 
 
-def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
+def resolve(plan_or_dir: str | Path | None = None, strict: bool = True) -> Path:  # O(d)
     """An explicit plan or folder wins; else $SUPERLITE_STATE_DIR, the cwd's worktree run, the session's binding,
     ./.superlite or the private folder. A binding outside the cwd's linked worktree raises Foreign after one stderr
     line; strict=False follows it (readers, `where`, the #199 check). A variable `state_env` ignores counts as unset,
@@ -478,7 +481,7 @@ def resolve(plan_or_dir=None, strict: bool = True) -> Path:  # O(d)
     if in_plugin(_abs(".superlite")):  # O(d)
         return _outside_plugin(sid)  # O(d)
     other = live_owner(".superlite", sid) if sid else None  # O(d)
-    if other and not _hands_over(".superlite", other):  # ./.superlite is another session's run | O(d)
+    if sid and other and not _hands_over(".superlite", other):  # ./.superlite is another session's run | O(d)
         return private_dir(sid)  # O(1)
     return Path(".superlite")  # O(1)
 
@@ -498,7 +501,7 @@ def incident_log() -> str:  # O(d)
     return str(resolve() / "incidents.jsonl")  # O(d)
 
 
-def _prune(now) -> None:  # O(b)
+def _prune(now: float) -> None:  # O(b)
     try:  # O(1)
         entries = list((home() / "sessions").iterdir())  # O(b)
     except OSError:  # O(1)
@@ -520,7 +523,7 @@ def _move_gate(old: Path, new: Path) -> None:  # O(1)
             (old / f).replace(new / f)  # O(1)
 
 
-def bind(sd, sid=None, force=False):  # O(b + d)
+def bind(sd: str | Path, sid: str | None = None, force: bool = False) -> str | None:  # O(b + d)
     """Bind the session to sd (its binding file and sd/session); returns the session id, or None without one or when
     the binding cannot be written (a warning on stderr). A session that moved takes its fleet along (#580). Raises Owned when another live session owns sd (unless force)."""
     sid = sid or session_id()  # O(1)
@@ -562,18 +565,18 @@ def bind(sd, sid=None, force=False):  # O(b + d)
     return sid  # O(1)
 
 
-def unbind(sd, sid=None) -> None:  # O(d)
+def unbind(sd: str | Path, sid: str | None = None) -> None:  # O(d)
     """Release sd: drop sd/session when this session (or nobody) owns it, and the session's binding when it points at sd."""
     sid = sid or session_id()  # O(1)
     sd = _abs(sd)  # O(d)
     if owner(sd) in (None, sid):  # never another session's folder | O(1)
         (sd / OWNER).unlink(missing_ok=True)  # O(1)
     t = _target(sid) if sid else None  # O(1)
-    if t is not None and _abs(t) == sd:  # O(d)
+    if sid and t is not None and _abs(t) == sd:  # O(d)
         _binding(sid).unlink(missing_ok=True)  # O(1)
 
 
-def main(argv=None):  # O(d)
+def main(argv: Sequence[str] | None = None) -> int:  # O(d)
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])  # O(1)
     sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
     w = sub.add_parser("where")  # O(1)
@@ -593,7 +596,7 @@ def main(argv=None):  # O(d)
         if how == "current directory" and in_plugin(_abs(".superlite")):  # O(d)
             how = "cwd inside the plugin; " + ("private folder" if private(sd) else "session project")  # O(d)
         skipped = foreign_project(b) if b is not None and how != "session binding" else None  # O(d)
-        if skipped is not None:  # O(1)
+        if b is not None and skipped is not None:  # O(1)
             how += f"; session binding {_abs(b)} skipped: cwd is in another project {skipped}"  # O(d)
         top = foreign_worktree(sd) if how == "session binding" else None  # O(d)
         if top is not None:  # O(1)

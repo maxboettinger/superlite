@@ -5,8 +5,8 @@ import plistlib
 import subprocess
 import sys
 import time
-from collections import namedtuple
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -15,7 +15,12 @@ sys.path.insert(0, str(SCRIPTS))
 import trees  # noqa: E402
 
 GiB = 1024 ** 3
-U = namedtuple("U", "total used free")
+
+
+class U(NamedTuple):
+    total: int
+    used: int
+    free: int
 
 
 def git(root, *a):

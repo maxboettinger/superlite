@@ -13,6 +13,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 CLAUDE = shutil.which("claude") or "claude"
@@ -29,19 +30,19 @@ def clean_env(fork: bool = False, extra: dict[str, str] | None = None) -> dict[s
 
 @dataclass
 class Run:
-    events: list[dict]
+    events: list[dict[str, Any]]
     seconds: float
-    result: dict = field(default_factory=dict)
+    result: dict[str, Any] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
-        return self.result.get("result") or ""
+        return str(self.result.get("result") or "")
 
     @property
     def cost(self) -> float:
-        return self.result.get("total_cost_usd") or 0.0
+        return float(self.result.get("total_cost_usd") or 0.0)
 
-    def dispatches(self) -> dict[str, dict]:
+    def dispatches(self) -> dict[str, dict[str, Any]]:
         """Coordinator Agent tool_use id -> {type, model, prompt_len}."""
         out = {}
         for e in self.events:
@@ -53,7 +54,7 @@ class Run:
                                         "prompt_len": len(i.get("prompt") or "")}
         return out
 
-    def calls_by_agent(self) -> dict[str, list[dict]]:
+    def calls_by_agent(self) -> dict[str, list[dict[str, Any]]]:
         """parent_tool_use_id -> list of unique API calls (deduped by message id), in order,
         each {model, read, write, input, ts}."""
         seen, out = set(), {}

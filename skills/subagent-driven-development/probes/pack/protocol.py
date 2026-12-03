@@ -1,7 +1,13 @@
 """protocol: unknown methods, a bad Content-Length, oversize and malformed bodies, unknown CLI commands."""
 # Complexity notation:
 #   n = probe size step (up to 3 million bytes for bodies and headers), e = entries in a table, h = length of a request head (constant)
+from __future__ import annotations  # O(1)
 from pack._common import P  # O(1)
+from typing import TYPE_CHECKING  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Callable  # O(1)
+    import types  # O(1)
 
 CATEGORY = "protocol"  # O(1)
 
@@ -27,7 +33,7 @@ PROBES.append(P("path_dot_segments", "request",  # O(1)
                 lambda n, ctx: ("GET", "/./../a//b/", None), expect=ACCEPT))  # O(1)
 
 
-def _raw(head, body=b""):  # O(1) to build; lambda O(h + body) per call
+def _raw(head: str, body: bytes = b"") -> Callable[[int | None, types.SimpleNamespace], bytes]:  # O(1) to build; lambda O(h + body) per call
     return lambda n, ctx: (head.replace("{p}", ctx.good_path) + "\r\n\r\n").encode("latin-1") + body  # O(h + body) per call (lambda)
 
 

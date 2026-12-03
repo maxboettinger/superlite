@@ -1,5 +1,6 @@
 import copy
 import sys
+from typing import Any
 
 from test_plan_tools import SCRIPTS
 
@@ -18,7 +19,7 @@ TRIAGE_HINT = "cap: a plan round triages only the first 200 open issues; the res
 
 
 def data(**kw):
-    d = {"outside": copy.deepcopy(OUT), "batches": [], "approved_ship": None, "admitted": [], "skipped": []}
+    d: dict[str, Any] = {"outside": copy.deepcopy(OUT), "batches": [], "approved_ship": None, "admitted": [], "skipped": []}
     d.update(kw)
     return d
 

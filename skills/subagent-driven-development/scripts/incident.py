@@ -4,6 +4,9 @@
 # Complexity notation:
 #   i = entries in the log, B = bytes of the log, f = distinct files in the log, d = distinct values of one field,
 #   k = entries printed (--max), c = length of the context text, w = width of one log line, a = length of --files
+from __future__ import annotations  # O(1)
+from types import ModuleType  # O(1)
+from typing import Any, IO, NoReturn  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -20,7 +23,7 @@ MAX_CONTEXT = 200  # O(1)
 if os.name == "nt":  # O(1)
     import msvcrt  # O(1)
 
-    def _lock(f):  # O(1) per attempt
+    def _lock(f: IO[Any]) -> None:  # O(1) per attempt
         f.seek(0)  # O(1)
         while True:  # O(1) per attempt: retries until the lock is free (contention wait)
             try:  # O(1)
@@ -29,32 +32,32 @@ if os.name == "nt":  # O(1)
             except OSError:  # O(1)
                 time.sleep(0.01)  # O(1) 10 ms sleep per retry
 
-    def _unlock(f):  # O(1)
+    def _unlock(f: IO[Any]) -> None:  # O(1)
         f.seek(0)  # O(1)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)  # O(1)
 else:  # O(1)
     import fcntl  # O(1)
 
-    def _lock(f):  # O(1)
+    def _lock(f: IO[Any]) -> None:  # O(1)
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)  # O(1) + blocks until the lock is free
 
-    def _unlock(f):  # O(1)
+    def _unlock(f: IO[Any]) -> None:  # O(1)
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)  # O(1)
 
 
-def _die(msg):  # O(1)
+def _die(msg: str) -> NoReturn:  # O(1)
     print(f"error: {msg}", file=sys.stderr)  # O(1)
     sys.exit(2)  # O(1)
 
 
-def _clean(s):  # O(len(s))
+def _clean(s: str | None) -> str | None:  # O(len(s))
     return s.encode("utf-8", "surrogateescape").decode("utf-8", "replace") if isinstance(s, str) else s  # O(len(s))
 
 
-def make_entry(file, line, context, agent=None, kind=None, resolution=None,  # O(c)
-               confidence=None):
+def make_entry(file: str, line: int, context: str, agent: str | None = None, kind: str | None = None, resolution: str | None = None, confidence: str | None = None) -> dict[str, Any]:  # O(c)
     """One validated log entry; ValueError on bad input."""
-    file, context, agent, resolution = _clean(file), _clean(context), _clean(agent), _clean(resolution)  # O(c)
+    file, context = _clean(file) or "", _clean(context) or ""  # O(c)
+    agent, resolution = _clean(agent), _clean(resolution)  # O(c)
     if line < 0:  # O(1)
         raise ValueError("line must be >= 0")  # O(1)
     if kind is not None and kind not in KINDS:  # O(1)
@@ -77,7 +80,7 @@ def make_entry(file, line, context, agent=None, kind=None, resolution=None,  # O
     return entry  # O(1)
 
 
-def append(log, entries):  # O(total c) + one open, lock and fsync for the whole batch
+def append(log: str | Path, entries: list[dict[str, Any]]) -> None:  # O(total c) + one open, lock and fsync for the whole batch
     """Append entries (dicts from make_entry) under one lock: one open and one fsync."""
     if not entries:  # O(1)
         return  # O(1)
@@ -95,7 +98,7 @@ def append(log, entries):  # O(total c) + one open, lock and fsync for the whole
             _unlock(f)  # O(1)
 
 
-def cmd_add(a):  # O(c) + file append O(c) + fsync
+def cmd_add(a: argparse.Namespace) -> int:  # O(c) + file append O(c) + fsync
     try:  # O(1)
         entry = make_entry(a.file, a.line, a.context, a.agent, a.kind, a.resolution,  # O(c)
                            a.confidence)
@@ -105,7 +108,7 @@ def cmd_add(a):  # O(c) + file append O(c) + fsync
     return 0  # O(1)
 
 
-def _read(log):  # O(B)
+def _read(log: str | Path) -> list[dict[str, Any]]:  # O(B)
     path = Path(log)  # O(1)
     if not path.exists():  # O(1)
         return []  # O(1)
@@ -124,14 +127,14 @@ def _read(log):  # O(B)
     return out  # O(1)
 
 
-def _norm(p):  # O(len(path))
+def _norm(p: object) -> str:  # O(len(path))
     return str(p).replace("\\", "/")  # O(len(path))
 
 
 TOOL_KINDS = {"probe": "probe_run", "contract": "pt_review"}  # --kind names for the tools that log without a kind | O(1)
 
 
-def _newest(entries):  # O(i)
+def _newest(entries: list[dict[str, Any]]) -> dict[tuple[str, int], dict[str, Any]]:  # O(i)
     """Location -> its newest entry (the one the packet and `finish` count), in first-seen order."""
     newest = {}  # O(1)
     for e in entries:  # O(i)
@@ -139,11 +142,12 @@ def _newest(entries):  # O(i)
     return newest  # O(1)
 
 
-def _tool(e):  # O(1)
-    return e.get("agent") or e.get("tool")  # O(1)
+def _tool(e: dict[str, Any]) -> str | None:  # O(1)
+    tool: str | None = e.get("agent") or e.get("tool")  # O(1)
+    return tool  # O(1)
 
 
-def _bulk_resolve(a, entries, pt_review):  # O(i) + one locked append
+def _bulk_resolve(a: argparse.Namespace, entries: list[dict[str, Any]], pt_review: ModuleType) -> int:  # O(i) + one locked append
     """Close every open location whose newest entry has kind K or was logged by tool K (#416)."""
     want = TOOL_KINDS.get(a.kind, a.kind)  # O(1)
     is_open = lambda e: str(e.get("resolution", "")).lower() not in pt_review.RESOLVED  # O(1)
@@ -172,7 +176,7 @@ def _bulk_resolve(a, entries, pt_review):  # O(i) + one locked append
     return 0  # O(1)
 
 
-def cmd_resolve(a):  # O(B) + one locked append
+def cmd_resolve(a: argparse.Namespace) -> int:  # O(B) + one locked append
     """Close the incident at --file/--line (or every open one of --kind K) with a ruling: append an entry with that
     location's kind and a resolved resolution, so the packet and `finish` (newest non-verified entry per location)
     stop counting it as open."""
@@ -206,7 +210,7 @@ def cmd_resolve(a):  # O(B) + one locked append
     return 0  # O(1)
 
 
-def cmd_hotspots(a):  # O(B + i log i)
+def cmd_hotspots(a: argparse.Namespace) -> int:  # O(B + i log i)
     entries = _read(a.log)  # O(B)
     if a.files:  # O(1)
         wanted = {_norm(x.strip()) for arg in a.files for x in arg.split(",") if x.strip()}  # O(a + f)
@@ -223,7 +227,7 @@ def cmd_hotspots(a):  # O(B + i log i)
                or (newest[(_norm(e["file"]), e["line"])] is e
                    and str(e.get("resolution", "")).lower() not in pt_review.RESOLVED)]
 
-    def key(e):  # O(1) per call
+    def key(e: dict[str, Any]) -> tuple[int, int, int, str, object]:  # O(1) per call
         loc = (_norm(e["file"]), e["line"])  # O(1)
         verified = e.get("kind") == "verified"  # O(1)
         repeated = not verified and counts[loc] > 1  # O(1)
@@ -238,7 +242,7 @@ def cmd_hotspots(a):  # O(B + i log i)
     return 0  # O(1)
 
 
-def cmd_summary(a):  # O(B + i + d log d + f)
+def cmd_summary(a: argparse.Namespace) -> int:  # O(B + i + d log d + f)
     entries = _read(a.log)  # O(B)
     print(f"total: {len(entries)}")  # O(1)
     for name in ("kind", "resolution"):  # O(1) iterations (2)
@@ -249,7 +253,7 @@ def cmd_summary(a):  # O(B + i + d log d + f)
     return 0  # O(1)
 
 
-def main(argv=None):  # O(1) parser setup + command cost
+def main(argv: list[str] | None = None) -> int:  # O(1) parser setup + command cost
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
     import autocommit  # O(1)
     import state  # O(1)
@@ -289,7 +293,8 @@ def main(argv=None):  # O(1) parser setup + command cost
     s.add_argument("--log", default=log)  # O(1)
     s.set_defaults(fn=cmd_summary)  # O(1)
     a = p.parse_args(argv)  # O(len(argv))
-    return a.fn(a)  # O(cmd cost)
+    code: int = a.fn(a)  # O(cmd cost)
+    return code  # O(1)
 
 
 if __name__ == "__main__":  # O(1)
