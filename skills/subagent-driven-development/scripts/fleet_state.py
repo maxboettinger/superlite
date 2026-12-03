@@ -229,6 +229,16 @@ def session_fleet(sid: str | None = None) -> Path | None:  # O(w)
         return None  # O(1)
 
 
+def session_fleets(sid: str) -> list[Path]:  # O(n * w)
+    """The session's fleets that are on and that it owns, lowest folder number first; [] when they cannot be listed."""
+    name = re.compile(re.escape(sid) + r"(?:-(\d+))?")  # O(1)
+    try:  # O(1)
+        found = [(int(m.group(1) or 1), d) for d in _fleets().iterdir() if (m := name.fullmatch(d.name))]  # O(n)
+        return [d for _, d in sorted(found) if _owned(d, sid)]  # O(n * w)
+    except OSError:  # O(1)
+        return []  # O(1)
+
+
 def _point(sd: str | Path, sid: str) -> None:  # O(w)
     """Point the session at the fleet of `sd` unless the pointer names another fleet of the session that is on (#1464)."""
     first = session_fleet(sid)  # O(w)
@@ -242,12 +252,8 @@ def _hand_over(sid: str) -> None:  # O(n * w)
         with claim(sid):  # O(1)
             if session_fleet(sid) is not None:  # O(w)
                 return  # O(1)
-            name = re.compile(re.escape(sid) + r"(?:-(\d+))?")  # O(1)
-            found = [(int(m.group(1) or 1), d) for d in _fleets().iterdir() if (m := name.fullmatch(d.name))]  # O(n)
-            for _, d in sorted(found):  # O(n log n)
-                if _owned(d, sid):  # O(w)
-                    remember(d, sid)  # O(1)
-                    return  # O(1)
+            for d in session_fleets(sid)[:1]:  # O(n * w)
+                remember(d, sid)  # O(1)
     except OSError:  # O(1)
         return  # O(1)
 

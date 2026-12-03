@@ -1,0 +1,177 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-03T04:57:38",
+ "coverage": {
+  "covered": 6,
+  "tasks": 6
+ },
+ "headline": {
+  "wall_min": {
+   "projected": 38.594,
+   "actual": 26.908
+  },
+  "cost_usd_agents": {
+   "projected": 1.719397,
+   "actual": 1.422757
+  },
+  "task_min": {
+   "projected": 76.057,
+   "actual": 4.442
+  },
+  "agents": {
+   "projected": 6,
+   "actual": 10
+  }
+ },
+ "cost_split": {
+  "agents_usd": 1.117068,
+  "rework_usd": 0.305689,
+  "coordinator_usd": null,
+  "coordinator_session_usd": null,
+  "coordinator": null,
+  "total_usd": 1.422757
+ },
+ "concurrency": {
+  "peak": 3,
+  "projected_peak": 3
+ },
+ "critical_path": {
+  "actual": [
+   "T3",
+   "T5",
+   "T6"
+  ],
+  "projected": [
+   "T3",
+   "T5",
+   "T6"
+  ],
+  "projected_min": 38.594
+ },
+ "model_mix": {
+  "sonnet": {
+   "tasks": 6,
+   "cost_usd": 1.422757
+  }
+ },
+ "coordinator_cost_by_model": null,
+ "quality": {
+  "tests": {
+   "mode": "full",
+   "passed": 18272,
+   "failed": 0,
+   "skipped": 12,
+   "seconds": 597.4,
+   "recorded": false
+  },
+  "tests_newer": null,
+  "tests_from": "progress.md",
+  "first_time_pass": 4,
+  "first_time_n": 6,
+  "rework_dispatches": 2,
+  "open_incidents": 0
+ },
+ "tasks": [
+  {
+   "task": "T5",
+   "model": "sonnet",
+   "pred_min": 13.32,
+   "actual_min": 0.965,
+   "delta": {
+    "abs": -12.355,
+    "pct": -92.8
+   },
+   "cost_usd": 0.256625,
+   "pred_cost": 0.386656,
+   "cost_delta": {
+    "abs": -0.13,
+    "pct": -33.6
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T3",
+   "model": "sonnet",
+   "pred_min": 13.268,
+   "actual_min": 0.92,
+   "delta": {
+    "abs": -12.348,
+    "pct": -93.1
+   },
+   "cost_usd": 0.351464,
+   "pred_cost": 0.363717,
+   "cost_delta": {
+    "abs": -0.0123,
+    "pct": -3.4
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T2",
+   "model": "sonnet",
+   "pred_min": 12.384,
+   "actual_min": 0.568,
+   "delta": {
+    "abs": -11.8157,
+    "pct": -95.4
+   },
+   "cost_usd": 0.137093,
+   "pred_cost": 0.295145,
+   "cost_delta": {
+    "abs": -0.1581,
+    "pct": -53.6
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 12.591,
+   "actual_min": 0.847,
+   "delta": {
+    "abs": -11.7443,
+    "pct": -93.3
+   },
+   "cost_usd": 0.198509,
+   "pred_cost": 0.343648,
+   "cost_delta": {
+    "abs": -0.1451,
+    "pct": -42.2
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T6",
+   "model": "sonnet",
+   "pred_min": 12.006,
+   "actual_min": 0.295,
+   "delta": {
+    "abs": -11.711,
+    "pct": -97.5
+   },
+   "cost_usd": 0.280568,
+   "pred_cost": 0.025728,
+   "cost_delta": {
+    "abs": 0.2548,
+    "pct": 990.5
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T4",
+   "model": "sonnet",
+   "pred_min": 12.488,
+   "actual_min": 0.847,
+   "delta": {
+    "abs": -11.6413,
+    "pct": -93.2
+   },
+   "cost_usd": 0.198498,
+   "pred_cost": 0.304503,
+   "cost_delta": {
+    "abs": -0.106,
+    "pct": -34.8
+   },
+   "first_time_pass": true
+  }
+ ]
+}

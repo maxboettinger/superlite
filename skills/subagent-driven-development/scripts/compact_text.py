@@ -20,7 +20,7 @@ from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
-__all__ = ["instructions", "continuation"]
+__all__ = ["instructions", "continuation", "own_lead"]
 
 _LINE_MAX = 300
 _STATE_MAX = 3000
@@ -115,12 +115,36 @@ def _state(sd: Path) -> tuple[bool, str]:  # O(B)
     return has_run, "\n".join(out)  # O(s)
 
 
+def own_lead(sl_dir: str, sid: str | None) -> str | None:  # O(n * w) the id of this session's stopped lead whose run folder is sl_dir, else None (#1471)
+    """None too while any lead of that folder is not stopped (a respawn). Never raises: a failing lookup gives None."""
+    if not sid:  # O(1)
+        return None  # O(1)
+    found = None  # O(1)
+    try:  # O(1)
+        import fleet_state  # noqa: PLC0415 | O(1)
+        want = Path(sl_dir).resolve()  # O(1)
+        for fleet in fleet_state.session_fleets(sid):  # O(n)
+            for wid, w in (fleet_state.load(fleet).get("workers") or {}).items():  # O(w)
+                if w.get("role") == "lead" and w.get("lead_sd") and Path(str(w["lead_sd"])).resolve() == want:  # O(1)
+                    if w.get("state") != "stopped":  # the folder has a live lead | O(1)
+                        return None  # O(1)
+                    found = found or str(wid)  # O(1)
+    except Exception:  # noqa: BLE001 | O(1)
+        return None  # O(1)
+    return found  # O(1)
+
+
 def continuation(sl_dir: str, sid: str | None = None) -> str:  # O(B)
     """What a session reads after compaction: how to go on, then the run state when it could be read.
     A folder owned by another session (or by one when sid is unknown) gives only that fact; a folder with no run says so."""
     import state as session_state  # O(1)
     own = session_state.owner(sl_dir)  # O(1)
     if own is not None and own != sid:  # O(1)
+        lead = own_lead(sl_dir, sid)  # O(n * w)
+        if lead:  # this session's own stopped lead: name the way to archive its run (#1471) | O(1)
+            return (_PREFIX + f"The run folder {sl_dir} is the run of lead {lead}, which this session spawned and stopped; it is still owned by "
+                    f"that lead's session ({own}). Do not continue or ship its build from here; to archive the run: sl orchestrator takeover "
+                    f"--plan {sl_dir}, then sl orchestrator end --plan {sl_dir}; then follow the summary.")  # O(1)
         return (_PREFIX + f"The run folder {sl_dir} is owned by another session ({own}), not this one: its plan, "
                 "backlog, workers and leads are not this session's. Do not start, continue or ship anything from it; "
                 "follow the summary.")  # O(1)
