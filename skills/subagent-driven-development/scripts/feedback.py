@@ -9,6 +9,8 @@
                                                    --session also matches a fleet worker's entry by its `owner_session`
                                                    (the session whose fleet spawned it, #1424) or its `root_session`
                                                    (main's session for a batch lead's worker, #1430)
+    feedback.py show ID... [--host H]...           print entries in full by id or id prefix; the hosts are read only
+                                                   for an id not found here, an unknown or ambiguous id is exit 2
     feedback.py triage [--host H]... [--all] [--since VERSION] [--json] [--issues FILE | --repo OWNER/NAME]
                                                    untriaged entries of this machine and the listed hosts, duplicates
                                                    grouped, ranked by count, each matched against the open issues;
@@ -479,11 +481,72 @@ def cmd_list(a: argparse.Namespace) -> int:  # O(i*w + i log i) + h ssh processe
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
     print(f"feedback list: {len(es)} entries")  # O(1)
+    cut = 0  # O(1)
     for e in es:  # O(i) iterations
         text = scrub(e["text"])  # O(w)
-        text = text if len(text) <= 100 else text[:99] + "…"  # O(w)
+        if len(text) > 100:  # O(1)
+            text, cut = text[:99] + "…", cut + 1  # O(1)
         print(f"{e['id']}  {e.get('kind', '?')}  {str(e.get('date', '?'))[:10]}  {text}" + ("  (triaged)" if e["id"] in done else ""))  # O(w)
+    if cut:  # O(1)
+        print(f"next: {cut} of {len(es)} entries cut at 100 characters; sl feedback show <id> [<id> ...] prints an entry in full"  # O(1)
+              " (an id prefix works)")
     return 0  # O(1)
+
+
+def _matches(token: str, entries: dict[str, dict[str, Any]]) -> list[str]:  # O(i)
+    """The ids `token` names: itself when it is one, else every id it is a prefix of, sorted."""
+    return [token] if token in entries else sorted(i for i in entries if i.startswith(token))  # O(i log i)
+
+
+def _show_entry(e: dict[str, Any], done: set[str]) -> None:  # O(w)
+    head = ("kind", "date", "version")  # O(1)
+    print(f"\n## {e['id']}")  # O(1)
+    for k in head:  # O(1) iterations
+        print(f"- {k}: {scrub(str(e.get(k) or '?'))}")  # O(w)
+    print(f"- status: {'triaged' if e['id'] in done else 'untriaged'}")  # O(1)
+    for k, v in e.items():  # O(w) iterations
+        if k in ("v", "id", "text", *head) or v in (None, ""):  # O(1)
+            continue  # O(1)
+        print(f"- {k}: {scrub_command(str(v)) if k == 'command' else scrub(str(v))}")  # O(w)
+    print("- text:")  # O(1)
+    print("\n".join(scrub(ln) for ln in e["text"].splitlines()))  # per line: scrub joins line breaks | O(w)
+
+
+def cmd_show(a: argparse.Namespace) -> int:  # O(n*i + i*w) + h ssh processes only when an id matches nothing locally
+    want = list(dict.fromkeys(t for x in a.ids for t in x.split()))  # O(n)
+    if not want:  # O(1)
+        print("feedback show: no feedback ids given", file=sys.stderr)  # O(1)
+        return 2  # O(1)
+    entries: dict[str, dict[str, Any]] = {}  # O(1)
+    for e in local_entries():  # O(i) iterations
+        entries.setdefault(e["id"], e)  # O(1)
+    missing = [t for t in want if not _matches(t, entries)]  # O(n*i)
+    hs = hosts(a.host) if missing else []  # O(h)
+    remote: dict[str, dict[str, Any]] = {}  # O(1)
+    for h in hs:  # O(h) iterations
+        for e in remote_entries(h):  # O(i) iterations
+            remote.setdefault(e["id"], e)  # O(1)
+    found: dict[str, dict[str, Any]] = {}  # O(1)
+    errors: list[str] = []  # O(1)
+    where = f" (searched hosts: {', '.join(hs)})" if hs else ""  # O(h)
+    for t in want:  # O(n) iterations
+        pool = remote if t in missing else entries  # O(n)
+        ids = _matches(t, pool)  # O(i log i)
+        if len(ids) == 1:  # O(1)
+            found.setdefault(ids[0], pool[ids[0]])  # O(1)
+        elif ids:  # O(1)
+            more = f" (+{len(ids) - 5} more)" if len(ids) > 5 else ""  # O(1)
+            errors.append(f"ambiguous feedback id {t}: matches {len(ids)} entries: {', '.join(ids[:5])}{more}")  # O(1)
+        else:  # O(1)
+            errors.append(f"unknown feedback id {t}{where}")  # O(1)
+    done = triaged()  # O(x)
+    print(f"feedback show: {len(found)} {'entry' if len(found) == 1 else 'entries'}")  # O(1)
+    for e in found.values():  # O(n) iterations
+        _show_entry(e, done)  # O(w)
+    sys.stdout.flush()  # O(1)
+    for msg in errors:  # O(n) iterations
+        print(f"feedback show: {msg}", file=sys.stderr)  # O(1)
+    return 2 if errors else 0  # O(1)
 
 
 def group_commands(entries: list[dict[str, Any]]) -> list[str]:  # O(i*w)
@@ -617,6 +680,10 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    p = sub.add_parser("show", help="print entries in full by id or id prefix")  # O(1)
+    p.add_argument("ids", nargs="+")  # O(1)
+    p.add_argument("--host", action="append", help="ssh host to read for an id not found here (default: feedback-hosts)")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     p = sub.add_parser("triage", help="group and rank untriaged entries")  # O(1)
     p.add_argument("--since", help="only entries of this superlite version on (numeric, such as 1.6.8)")  # O(1)
     p.add_argument("--json", action="store_true", help="print one JSON object instead of text")  # O(1)
@@ -643,7 +710,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     a = ap.parse_args(argv)  # O(1)
     if isinstance(sys.stdout, io.TextIOWrapper):  # O(1)
         sys.stdout.reconfigure(encoding="utf-8")  # O(1)
-    return {"add": cmd_add, "list": cmd_list, "triage": cmd_triage, "mark": cmd_mark, "check": cmd_check, "file": cmd_file}[a.cmd](a)  # O(1) + the subcommand
+    return {"add": cmd_add, "list": cmd_list, "show": cmd_show, "triage": cmd_triage, "mark": cmd_mark, "check": cmd_check, "file": cmd_file}[a.cmd](a)  # O(1) + the subcommand
 
 
 if __name__ == "__main__":  # O(1)
