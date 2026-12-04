@@ -55,18 +55,35 @@ def test_lock_matches_pyproject():
     assert {"pytest", "pytest-xdist"} <= {d["name"] for d in root["dev-dependencies"]["dev"]}
 
 
-def test_dev_group_pins_ty_1356():
-    assert "ty==1.0.0" in _toml("pyproject.toml")["dependency-groups"]["dev"]
+def _exact_pin(name: str) -> str:
+    """The version the dev group pins `name` to. The pin must be an exact `==`, so a new release reaches the repo only
+    through a Renovate PR (#1359); which version it is stays Renovate's business, so no test names one (#1500)."""
+    pins = [d for d in _toml("pyproject.toml")["dependency-groups"]["dev"] if re.match(rf"{name}\s*[=<>~!]", d)]
+    assert len(pins) == 1, f"dev group entries for {name}: {pins}"
+    m = re.fullmatch(rf"{name}==(\d+(?:\.\d+)*)", pins[0])
+    assert m, f"{pins[0]}: the dev group pins {name} with an exact =="
+    return m.group(1)
+
+
+def _assert_locked_at_pin(name: str) -> None:
     pkgs = {p["name"]: p for p in _toml("uv.lock")["package"]}
-    assert pkgs["ty"]["version"] == "1.0.0"
-    assert "ty" in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
+    assert pkgs[name]["version"] == _exact_pin(name)
+    assert name in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
+
+
+def test_dev_group_pins_ty_1356():
+    _assert_locked_at_pin("ty")
 
 
 def test_dev_group_pins_ruff_1360():
-    assert "ruff==0.17.6" in _toml("pyproject.toml")["dependency-groups"]["dev"]
-    pkgs = {p["name"]: p for p in _toml("uv.lock")["package"]}
-    assert pkgs["ruff"]["version"] == "0.17.6"
-    assert "ruff" in {d["name"] for d in pkgs["superlite"]["dev-dependencies"]["dev"]}
+    _assert_locked_at_pin("ruff")
+
+
+@pytest.mark.parametrize("entries", [["ty>=1.0.0"], ["ty"], ["ty==1.0.0", "ty==1.1.0"]])
+def test_exact_pin_refuses_a_loose_missing_or_double_pin(monkeypatch: pytest.MonkeyPatch, entries: list[str]) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_toml", lambda _name: {"dependency-groups": {"dev": ["typer>=0.1", *entries]}})
+    with pytest.raises(AssertionError):
+        _exact_pin("ty")
 
 
 def test_ty_config_1356():
