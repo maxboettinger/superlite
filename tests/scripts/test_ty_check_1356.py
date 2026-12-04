@@ -1,7 +1,7 @@
 """#1356: `uv run ty check` passes. ty, pinned in the uv dev group, checks skills/, scripts/, tests/ and bench/ with the
 [tool.ty] config in pyproject.toml; this test makes the unit layer run it on every change that layer requires.
 It runs the ty of the Python environment the suite runs in (`uv run --group dev` installs it there): no nested uv, no network.
-Without that binary it skips and names why; test_pyproject_dev_group_848 pins ty==1.0.0, so a lost pin fails there."""
+Without that binary it skips and names why; test_pyproject_dev_group_848 requires an exact ty== pin that uv.lock matches, so a lost pin fails there."""
 import subprocess
 import sys
 import sysconfig
