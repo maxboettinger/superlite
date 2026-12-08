@@ -1,5 +1,4 @@
 # tests/scripts/test_backlog_plan_602.py
-import sys
 import pytest
 import test_backlog_cli as tc
 from test_backlog_cli import bk, cli, BATCH, bs, bl  # noqa: F401

@@ -1,5 +1,4 @@
 import json
-import pytest
 from test_fleet_io import assistant, io, rec, stop_at, user, world, HOOK  # noqa: F401  (world is a fixture)
 
 REPORT_JSON = {"status": "DONE", "files": ["src/c.py"], "tests": "3 passed", "red": "", "findings": [], "summary": "ok"}

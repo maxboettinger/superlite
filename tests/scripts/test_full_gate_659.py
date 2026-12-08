@@ -1,6 +1,5 @@
 """admission_for: machine.json "admission" per toolchain (#659)."""
 import json
-import os
 import sys
 from pathlib import Path
 

@@ -1,7 +1,6 @@
 """Package review, run tooling batch 6: a repeated `finish` adds no duplicate `auto` feedback entries (#140), and two plans
 of one session each keep their own run folder (#178)."""
 import json
-import os
 import sys
 from pathlib import Path
 

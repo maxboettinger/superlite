@@ -2,7 +2,6 @@
 import json
 import sys
 
-import pytest
 from test_plan_tools import SCRIPTS
 from test_backlog_status_1377 import STOPPED, WAIT, doc, row_next, running
 from test_bg_release_1409 import LEAD, transcript

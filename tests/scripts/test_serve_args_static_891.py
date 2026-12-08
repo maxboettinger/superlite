@@ -1,7 +1,6 @@
 """#891: serve= arguments pt_review is certain to refuse fail plan lint, with the runtime's reasons."""
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 

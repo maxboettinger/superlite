@@ -1,7 +1,6 @@
 """Every send records the block as sent: fleet send, remote send and the dispatch CLI call plan_tools.record_sent (#1315)."""
 import json
 import sys
-from pathlib import Path
 
 import pytest
 

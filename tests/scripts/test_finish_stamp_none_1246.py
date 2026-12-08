@@ -5,7 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 
 from test_finish_archive_commit_1175 import git, head, hook, line, quiet, repo, run  # noqa: F401
 from test_plan_tools import SCRIPTS

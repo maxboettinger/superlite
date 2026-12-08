@@ -22,7 +22,7 @@ agents) for the updated ledger, with the run's batch setting (`--batch`, else th
 `--also FILE` (several tasks: the first gets the files; needs `--ruling TEXT`) commits FILE with that task though
 another task owns it or nobody does, and writes `- Ruling: Tn also commits FILE - TEXT` to
 the ledger, after which that task owns FILE for the rest of the run; a FILE with no change is noted on stderr and ignored. The commit message is
-`autocommit.message()`: `KEY Tn: title` with a `**Ticket:** KEY` (the task's own, else the plan header's), or the plan's subject template.
+`autocommit.subject()`: `KEY Tn: title` with a `**Ticket:** KEY` (the task's own, else the plan header's), or the plan's subject template.
 With autocommit on, the run's stored trailer lines (`sl autocommit trailers`) end the commit message (#1218).
 A FILE holding whitespace is backticked in its ledger line (#1214).
 
@@ -1452,7 +1452,7 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
     reused = False  # O(1)
     if autocommit.is_on():  # opt-in: a real commit on the user's branch | O(1)
         git("add", "-A", "--", *mine)  # O(m) + process spawn
-        title = autocommit.message(tid, task["title"], a.plan)  # O(L) file read
+        title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
         trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
         r = git("commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else []), check=False)  # O(1) + process spawn
         if r.returncode != 0:  # O(1)

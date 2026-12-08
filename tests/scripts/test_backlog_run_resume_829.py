@@ -1,6 +1,5 @@
 # tests/scripts/test_backlog_run_resume_829.py
 import json, os, sys
-from pathlib import Path
 from test_backlog_run import GIT, bk, brief_of, git, parked, run  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))

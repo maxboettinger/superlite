@@ -1,6 +1,4 @@
 """fleet spawn: the writer role needs a brief with an Output: line; --note adds coordinator notes to a review brief (#604)."""
-import sys
-from pathlib import Path
 import pytest
 from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
 import fleet  # noqa: E402

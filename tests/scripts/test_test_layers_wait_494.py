@@ -1,6 +1,5 @@
 """#494: the unit layer passes a wait limit and reports a still-running run as running, not red."""
 import subprocess
-import sys
 import types
 
 from test_test_layers import cli, repo, stale_names, store_file, tl  # noqa: F401

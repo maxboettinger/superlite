@@ -1,6 +1,4 @@
 """fleet spawn --web and a research brief's Output: line (#1252)."""
-import sys
-from pathlib import Path
 import pytest
 from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
 import fleet  # noqa: E402

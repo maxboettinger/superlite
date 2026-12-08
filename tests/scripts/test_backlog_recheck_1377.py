@@ -1,7 +1,6 @@
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-import pytest
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog
 import backlog_in_progress

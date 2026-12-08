@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 import subprocess
-from pathlib import Path
 
 from test_plan_tools import SCRIPTS, run
 from test_slim_prime import make

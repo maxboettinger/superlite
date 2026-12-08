@@ -1,6 +1,5 @@
 """fleet.py records the launch and session of a worker, delegates restore, names it after a death (#577)."""
 import json, sys, types
-from pathlib import Path
 import pytest
 from test_fleet import world, FakeHerdr, SCRIPTS, REAL  # noqa: F401
 import fleet  # noqa: E402

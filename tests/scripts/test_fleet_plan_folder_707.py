@@ -1,5 +1,5 @@
 """#707: --plan names a missing state folder -> exit 2; bare `.superlite` walks to the nearest run; the fleet follows only into a run."""
-import json, sys
+import sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))

@@ -234,7 +234,7 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     seen = ""  # the screen after a start with no trust dialog; a failed read is an empty screen | O(1)
     try:  # O(1)
         try:  # O(1)
-            retried = fleet.start_on_shell(name, pane, argv)  # O(1)
+            fleet.start_on_shell(name, pane, argv)  # O(1)
         except hc.HerdrError as e:  # O(1)
             screen = ""  # O(1)
             try:  # O(1)

@@ -1,7 +1,6 @@
 """Windows: background launches must not make console children pop up windows."""
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path

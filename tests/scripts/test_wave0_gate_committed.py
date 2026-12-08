@@ -1,6 +1,5 @@
 import json
 import sys
-from pathlib import Path
 
 from test_plan_tools import SCRIPTS, run
 from test_wave0 import PY, plan

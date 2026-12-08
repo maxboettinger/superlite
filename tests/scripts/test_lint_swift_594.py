@@ -6,7 +6,6 @@ import os
 import subprocess
 import sys
 
-import pytest
 
 from test_plan_lint_imports_388 import PLAN_TOOLS, imports, plan_tools, write
 

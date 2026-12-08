@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import sys
 
-import pytest
 
 from test_fleet import world  # noqa: F401
 from test_packet_inline import git, inline, repo, run  # noqa: F401

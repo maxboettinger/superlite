@@ -3,7 +3,6 @@ import json
 import os
 import time
 
-import pytest
 from test_fleet import fleet, world  # noqa: F401  (world is a fixture)
 from test_plan_lead_stop_archive_1418 import lead  # noqa: F401  (lead is a fixture)
 import orchestrator  # noqa: E402

@@ -1,6 +1,5 @@
 # tests/scripts/test_fleet_io_state_dir_580.py: a worker's stop records live in its state_dir (#580)
 import json, sys
-import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402

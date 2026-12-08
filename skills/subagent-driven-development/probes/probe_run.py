@@ -1119,12 +1119,6 @@ def _log_incidents(log: Path, jobs: list[tuple[Any, ...]]) -> None:  # O(j + byt
         _append_incident(log, f, line, ctx, kind, res)  # O(1) + file append
 
 
-def _log_incident(log: Path, file: str, line: int, context: str, kind: str,  # O(1) one append
-                  resolution: str | None = None) -> None:  # O(1)
-    """Write one incident (see _log_incidents)."""  # O(1)
-    _log_incidents(log, [(file, line, context, kind, resolution)])  # O(1)
-
-
 def read_log(log: Path) -> list[dict[str, Any]]:  # O(log bytes) total
     out = []  # O(1)
     if log.is_file():  # O(1)

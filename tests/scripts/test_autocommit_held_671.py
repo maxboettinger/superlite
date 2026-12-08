@@ -1,5 +1,4 @@
 """autocommit.held_files: checkpointed files a hook can skip, read-only (#671)."""
-import subprocess
 import sys
 
 import pytest

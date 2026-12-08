@@ -1,5 +1,4 @@
 """#1457: commit_task's import check compiles, never imports, a file whose module-level code starts work."""
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace

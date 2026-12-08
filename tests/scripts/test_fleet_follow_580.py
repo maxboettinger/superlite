@@ -1,4 +1,4 @@
-import json, sys
+import sys
 import pytest
 from pathlib import Path
 from test_plan_tools import SCRIPTS

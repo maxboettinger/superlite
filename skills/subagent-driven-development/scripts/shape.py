@@ -119,10 +119,6 @@ def drop(graph: dict[str, list[str]], edges: Iterable[tuple[str, str]]) -> dict[
     return {t: [d for d in deps if (d, t) not in gone] for t, deps in graph.items()}  # O(n + e)
 
 
-def _path_text(rep: dict[str, Any]) -> str:  # O(path)
-    return f"{' -> '.join(rep['critical_path'])} {rep['critical_path_min']:.1f} min"  # O(path)
-
-
 def edge_notes(plan: pt.Plan, graph: dict[str, list[str]], rep: dict[str, Any]) -> list[str]:  # O(e*(n*(n + e)))
     """One advisory EDGE line per removable edge, with the critical path once that edge is dropped."""
     out = []  # O(1)

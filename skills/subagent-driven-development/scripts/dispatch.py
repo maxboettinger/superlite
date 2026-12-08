@@ -70,10 +70,6 @@ except ImportError:  # O(1)
     fleet_state = None  # O(1)
 
 
-def load_pool(path: str | Path) -> dict[str, Any]:  # O(pool bytes)
-    return poolmod.load(path)  # O(pool bytes) one stderr line on a corrupt file
-
-
 def prime_k(sl_dir: str | Path, tier: str) -> float:  # O(1)
     return asg.prime_k(sl_dir, tier)  # O(1)
 
@@ -364,7 +360,7 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
     first: below the floor it returns ([], {}) after the stderr BLOCKED line (main exits 3 before calling with gate=False)."""
     if gate and disk_check(Path(pool_path).parent) == "refuse":  # O(folders + files)
         return [], {}  # O(1)
-    pool = load_pool(pool_path)  # O(pool bytes)
+    pool = poolmod.load(pool_path)  # O(pool bytes)
     if Path(pool_path).exists():  # real context_k, idle_min, busy from the stop records; saved only when a value changed | O(a*m + a*T)
         before = json.dumps(pool, sort_keys=True)  # O(pool bytes)
         poolmod.sync(pool, Path(pool_path).parent)  # O(a*m + a*T)
@@ -411,7 +407,7 @@ def drop_evicted(pool_path: str | Path, evict: Mapping[str, str]) -> list[str]: 
     """Remove every evicted agent that is still idle from pool.json; one atomic save, only when something was removed."""
     if not evict or not Path(pool_path).exists():  # O(1)
         return []  # O(1)
-    data = load_pool(pool_path)  # fresh read: narrows the window to a concurrent pool edit | O(pool bytes)
+    data = poolmod.load(pool_path)  # fresh read: narrows the window to a concurrent pool edit | O(pool bytes)
     gone: list[str] = [ag["id"] for ag in data.get("agents") or [] if ag.get("id") in evict and is_idle(ag)]  # one made busy since the plan stays | O(a)
     if [poolmod.remove(data, aid) for aid in gone].count(True):  # O(a*len(gone))
         poolmod.save(pool_path, data)  # O(pool bytes) atomic

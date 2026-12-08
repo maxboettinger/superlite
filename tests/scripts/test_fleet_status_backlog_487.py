@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 import pytest
 from backlog_fixtures import batch
 from test_plan_tools import SCRIPTS

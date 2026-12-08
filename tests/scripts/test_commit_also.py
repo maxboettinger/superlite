@@ -107,11 +107,11 @@ def test_message_and_ticket_unit(tmp_path):
     p = tmp_path / "p.md"
     p.write_text("# P\n\n**Ticket:** PIX-9\n\n## 1\n", encoding="utf-8")
     assert autocommit.ticket(str(p)) == "PIX-9"
-    assert autocommit.message("T2", "tag counts", str(p)) == "PIX-9 T2: tag counts"
+    assert autocommit.subject("T2", "tag counts", str(p)) == "PIX-9 T2: tag counts"
     p.write_text("# P\n", encoding="utf-8")
     assert autocommit.ticket(str(p)) is None
-    assert autocommit.message("T2", "tag counts", str(p)) == "T2: tag counts"
-    assert autocommit.message("T2", "tag counts", None) == "T2: tag counts"
+    assert autocommit.subject("T2", "tag counts", str(p)) == "T2: tag counts"
+    assert autocommit.subject("T2", "tag counts", None) == "T2: tag counts"
     assert autocommit.ticket(str(tmp_path / "missing.md")) is None
 
 
@@ -128,7 +128,7 @@ def test_ticket_header_and_task_block(tmp_path):
     p = tmp_path / "plan.md"
     p.write_text("# P\n\n## Section\n\n### T1 x\n**Ticket:** BODY-1\n", encoding="utf-8")
     assert autocommit.ticket(str(p)) is None
-    assert autocommit.message("T1", "x", str(p)) == "BODY-1 T1: x"
+    assert autocommit.subject("T1", "x", str(p)) == "BODY-1 T1: x"
 
 
 def test_also_directory_with_untracked_files(tmp_path):

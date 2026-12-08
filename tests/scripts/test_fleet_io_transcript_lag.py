@@ -1,6 +1,5 @@
 # tests/scripts/test_fleet_io_transcript_lag.py
-import json, sys
-import pytest
+import json
 from test_fleet_io import world, transcript, FakeHerdr, rec, user, assistant  # noqa: F401
 import fleet_io as io
 

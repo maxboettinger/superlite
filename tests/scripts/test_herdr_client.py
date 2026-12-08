@@ -1,5 +1,4 @@
-import json, os, subprocess, sys
-from pathlib import Path
+import json, subprocess, sys
 import pytest
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS

@@ -33,7 +33,6 @@ A function definition is the literal `function` command word or a one-word `NAME
 #   t = targets of one command, p = path length, b = nesting depth (<= MAX_DEPTH), v = shell variables set so far
 from __future__ import annotations  # O(1)
 
-import glob  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -1808,9 +1807,8 @@ def _link_escape(src: str, symbolic: bool, outs: list[tuple[str, str | None, boo
             if _is_glob(a):  # the part before the first glob: in the project, refuse; holds it, unknown | O(p)
                 head = re.split(r"[*?\[{]", a, maxsplit=1)[0]  # O(p)
                 pre = (head.rsplit("/", 1)[0] or "/") if "/" in head else "."  # no `/` before the first glob: the folder it reads from | O(p)
-                lit = a  # O(1)
             else:  # O(1)
-                pre, lit = a, a  # O(1)
+                pre = a  # O(1)
             for real in _lands(pre if pre.startswith("/") else (base or "") + "/" + pre):  # O(p) syscalls
                 rel = _rel(real, ctx.projreal)  # O(p)
                 if rel is not None:  # O(1)
@@ -2529,6 +2527,7 @@ def _copy_reach(w: list[str], wd: list[bool], c: _Cmd, st: _State, base: str) ->
 
 
 def _copy_reach_ops(w: list[str], wd: list[bool], c: _Cmd, st: _State, base: str, opts: list[str], ops: list[tuple[str, bool]], tdir: tuple[str, bool] | None) -> None:  # O(w * d) | the destination and source reading of _copy_reach for one operand list
+    import glob  # lazy: only a cp/mv/install/rsync reading needs glob.escape; a top-level import costs every hook call | O(1)
     if tdir is not None:  # the folder is the destination and a trailing slash reading: every source lands inside it | O(1)
         ops = ops + [(tdir[0].rstrip("/") + "/" if tdir[0].strip("/") else tdir[0], tdir[1])]  # O(w)
         if len(ops) < 2:  # `cp -t DIR` alone: nothing copied | O(1)

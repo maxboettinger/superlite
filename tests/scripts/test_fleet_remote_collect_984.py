@@ -75,7 +75,6 @@ def test_hook_took_none_without_plugin_tree(env, monkeypatch):
 import json
 import os
 import shutil
-import subprocess
 import pytest
 import commit_task
 import fleet_io

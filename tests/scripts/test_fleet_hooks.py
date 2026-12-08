@@ -1,6 +1,5 @@
 # tests/scripts/test_fleet_hooks.py
-import json, os, subprocess, sys
-from pathlib import Path
+import json, os, subprocess
 import pytest
 from test_plan_tools import ROOT
 HOOKS = ROOT / "hooks"

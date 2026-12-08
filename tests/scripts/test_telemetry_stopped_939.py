@@ -1,5 +1,5 @@
 # tests/scripts/test_telemetry_stopped_939.py: a fleet worker stopped on purpose writes one agent_stop STOPPED line; fleet-worker agent_stop lines carry agent_session (#939)
-import json, sys
+import sys
 from test_fleet import world, FakeHerdr  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))

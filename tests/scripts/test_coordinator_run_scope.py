@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 
 from test_metrics_history import BUDGET, METRICS, transcript
 from test_plan_tools import SCRIPTS, run

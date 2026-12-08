@@ -1,6 +1,5 @@
 # tests/scripts/test_backlog_status_machine_627.py
 import argparse
-import os
 import sys
 from typing import NamedTuple
 from test_plan_tools import SCRIPTS

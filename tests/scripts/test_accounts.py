@@ -1,5 +1,4 @@
 import json, os, sys
-from pathlib import Path
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS
 from typing import Any

@@ -1,5 +1,4 @@
 """Docs contract: absolute sl path, prime file pointer, new flags."""
-import re
 import sys
 from pathlib import Path
 

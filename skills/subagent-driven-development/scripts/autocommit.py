@@ -382,11 +382,6 @@ def entry_subjects(entries: Sequence[dict[str, Any]], plan: str | Path | None, r
             if e.get("task") in tasks else e["title"] for e in entries]
 
 
-def message(tid: str, title: str, plan: str | Path | None) -> str:
-    """Commit message of a task: `subject(tid, title, plan)`."""
-    return subject(tid, title, plan)
-
-
 def plan_key(plan: str | Path | None) -> str | Path | None:
     """The plan as an absolute path: `plan.md`, `./plan.md` and `/abs/plan.md` name one run."""
     return str(Path(plan).resolve()) if plan else plan
@@ -446,7 +441,7 @@ def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> t
         if same:
             reused: str = same[-1]["sha"]
             return reused, True
-    msg = message(tid, title, plan)
+    msg = subject(tid, title, plan)
     cmd = ["commit-tree", tree, "-m", msg] + (["-p", parent] if parent else [])
     sha = git(*cmd).stdout.strip()
     git("update-ref", f"{REF_ROOT}/{st['run']}/{tid}", sha)

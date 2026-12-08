@@ -1,5 +1,5 @@
 # tests/regression/test_fleet_roles_review_b.py -- package review B of fleet roles T1-T5 (seams against the real producers)
-import json, sys, os
+import json, sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))

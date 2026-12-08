@@ -1,7 +1,6 @@
 """Tests for worktree.py: slug, is_linked, ensure and the CLI (temp repositories only)."""
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
