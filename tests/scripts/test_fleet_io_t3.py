@@ -124,3 +124,22 @@ def test_one_turn_release_retires(world, fake, monkeypatch):
     out = io.wait_runs([world.sd], None, io.SETTLE_MS * 3)
     assert out[0]["status"] == "DONE" and stops == [(str(world.sd), ["W1"])]
     assert record(world)["state"] == "ready"
+
+
+def test_wait_drops_stopped_worker(world, fake, monkeypatch, capsys):  # finish_stopping turns a waited worker stopped: the wait ends with one STOPPED line
+    stopping(world)
+    monkeypatch.setattr(wb, "states", lambda sds, client=None: ({"t3:thr-1": "idle"}, True))
+
+    def finish(sd):
+        edit(world, state="stopped", task=None)
+        return ["W1 stopped (thread thr-1 idle)"]
+    monkeypatch.setattr(fleet, "finish_stopping", finish)
+    out = io.wait_runs([world.sd], None, io.SETTLE_MS * 20)
+    assert [(r["id"], r["status"]) for r in out] == [("W1", "STOPPED")]
+    text = capsys.readouterr().out
+    assert "W1 W1 STOPPED" in text and "TIMEOUT" not in text
+
+
+def test_ask_skips_stopped(world, fake):
+    edit(world, state="stopped", task=None, sent=world.clock.t[0])
+    assert io._ask(world.sd, "W1", record(world)) is None and fake.of("send") == []
