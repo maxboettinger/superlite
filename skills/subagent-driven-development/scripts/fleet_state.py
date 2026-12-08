@@ -350,7 +350,7 @@ def _result(origin: str, target: Path, held: Path, lines: list[str]) -> dict[str
     return {"from": origin, "to": str(target), "home": str(held), "workers": _count(held), "line": "\n".join(lines)}  # O(w)
 
 
-def set_on(sd: str | Path, label: str, accounts: Iterable[str]) -> dict[str, Any]:  # O(w)
+def set_on(sd: str | Path, label: str, accounts: Iterable[str], backend: str = "herdr") -> dict[str, Any]:  # O(w)
     import state  # O(1)
     sid = state.session_id()  # O(1)
     with claim(sid) if sid is not None else contextlib.nullcontext() as held:  # O(1)
@@ -359,7 +359,7 @@ def set_on(sd: str | Path, label: str, accounts: Iterable[str]) -> dict[str, Any
             _adopt(sd, sid, claimed=True)  # O(w) a run without a live linked fleet gets one in its session folder
         with locked(sd):  # O(1)
             data = load(sd)  # O(w)
-            data.update({"on": True, "label": label, "accounts": list(accounts)})  # O(a)
+            data.update({"on": True, "label": label, "accounts": list(accounts), "backend": backend})  # O(a)
             data.pop("owner_session", None)  # O(1)
             data.pop("owner_pid", None)  # O(1)
             data.pop("moved_to", None)  # O(1)

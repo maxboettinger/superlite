@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# t3-claude-launch <claude args...>: what `claude-t3` runs before `exec claude`. T3 starts every thread with no
+# environment and no flags of ours, so a superlite worker thread (title `<agent> <role> <nonce>`) gets its identity here:
+# the registry entry <SUPERLITE_HOME>/harness/workers/<nonce>/ holds its env and argv (NUL-separated). Steps (spec 4):
+#   1 no T3CODE_THREAD_ID, or SUPERLITE_FLEET_WORKER set: plain claude.   2 a binding by-thread/<key>: that entry.
+#   3 the profile cache says t3 or t3-child: plain.   4 else one probe (superlite_t3_probe).
+#   5 a worker title: check, bind, export, exec claude "$@" <argv>; a missing, retired or foreign entry or a failed
+#     check refuses (exit 1, one stderr line).   6 any other title: cache the word, plain claude.
+# bash 3.2: no associative arrays, no ${x,,}. No `set -e`/`-u`: an empty array under -u fails in 3.2.
+# Complexity notation:
+# n = items in the registry argv and env; t = T3's own arguments
+
+# allowlist:begin  (the same sets as t3_registry.ARGV_FLAGS and ENV_KEYS; a unit test compares them)
+SL_ARGV_FLAGS=(--agent --permission-mode --allowedTools --disallowedTools --strict-mcp-config --no-chrome --disable-slash-commands --mcp-config --add-dir)  # O(1)
+SL_ENV_KEYS=(SUPERLITE_FLEET_WORKER SUPERLITE_FLEET_AGENT SUPERLITE_STATE_DIR SUPERLITE_FINAL_REVIEW CLAUDE_CODE_PLUGIN_CACHE_DIR GH_CONFIG_DIR SUPERLITE_FLEET_ROOT_SESSION SUPERLITE_FLEET_ROLE CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION CLAUDE_CODE_PROMPT_CACHE_TTL SUPERLITE_FLEET_MCP_NOTE)  # O(1)
+# allowlist:end
+SL_ONE_VALUE=(--agent --permission-mode --mcp-config --add-dir)  # O(1) flags with exactly one value; the tool lists run to the next `--` word
+
+die() {  # O(1)
+  printf 't3-claude-launch: %s\n' "$1" >&2  # O(1)
+  exit 1  # O(1)
+}
+
+plain() {  # O(t)
+  exec claude "$@"  # O(1)
+}
+
+in_list() {  # in_list WORD ITEM...: 0 when WORD is one of ITEMs | O(n)
+  local w="$1" x  # O(1)
+  shift  # O(1)
+  for x in "$@"; do  # O(n)
+    [ "$x" = "$w" ] && return 0  # O(1)
+  done  # O(1)
+  return 1  # O(1)
+}
+
+# read_nul FILE ARRAY: the NUL-separated items of FILE into the global array ARRAY.
+read_nul() {  # O(n)
+  local x  # O(1)
+  eval "$2=()"  # O(1)
+  while IFS= read -r -d '' x; do  # O(n)
+    eval "$2+=(\"\$x\")"  # O(1)
+  done < "$1"  # O(1)
+  return 0  # O(1)
+}
+
+# worker NONCE ARGS...: steps 5: check the entry, bind it to this thread, export its env and exec claude. Never returns.
+worker() {  # O(n + t)
+  local nonce="$1" d key f k v value=0 a bound by tmp skip  # O(1)
+  local reg_argv=() reg_env=() t3args=() keep=()  # O(1)
+  shift  # O(1)
+  [[ $nonce =~ ^[0-9a-f]{16}$ ]] || die "bad worker id $nonce"  # O(1)
+  d="${SUPERLITE_HOME:-$HOME/.superlite}/harness/workers/$nonce"  # O(1)
+  [ -d "$d" ] && [ -f "$d/argv" ] && [ -f "$d/env" ] || die "no registry entry for worker $nonce"  # O(1)
+  [ ! -e "$d/retired" ] || die "worker $nonce is retired"  # O(1)
+  read_nul "$d/argv" reg_argv  # O(n)
+  read_nul "$d/env" reg_env  # O(n)
+  for a in ${reg_argv[@]+"${reg_argv[@]}"}; do  # a flag's value is no flag | O(n)
+    if [ "$value" = 1 ]; then  # O(1)
+      value=0  # O(1)
+    elif [[ $a == --* ]]; then  # O(1)
+      in_list "$a" "${SL_ARGV_FLAGS[@]}" || die "worker $nonce: argv flag $a is not allowed"  # O(1)
+      ! in_list "$a" "${SL_ONE_VALUE[@]}" || value=1  # O(1)
+    fi  # O(1)
+  done  # O(1)
+  for a in ${reg_env[@]+"${reg_env[@]}"}; do  # O(n)
+    [[ $a == *=* ]] || die "worker $nonce: bad env entry"  # O(1)
+    in_list "${a%%=*}" "${SL_ENV_KEYS[@]}" || die "worker $nonce: env key ${a%%=*} is not allowed"  # O(1)
+  done  # O(1)
+  bound="$d/thread"  # O(1)
+  if ! { set -C; printf '%s' "$T3CODE_THREAD_ID" > "$bound"; } 2>/dev/null; then  # noclobber: the first launch wins | O(1)
+    set +C  # O(1)
+    IFS= read -r v < "$bound" 2>/dev/null || true  # O(1)
+    [ "$v" = "$T3CODE_THREAD_ID" ] || die "worker $nonce is bound to another thread"  # O(1)
+  fi  # O(1)
+  set +C  # O(1)
+  key="${T3CODE_THREAD_ID//[^A-Za-z0-9_-]/_}"  # O(1)
+  by="${d%/*}/by-thread"  # O(1)
+  mkdir -p "$by" 2>/dev/null || die "cannot write $by"  # O(1)
+  key="${key:0:200}"  # O(1)
+  tmp="$by/.$key.$$"  # O(1)
+  { printf '%s\n' "$nonce" > "$tmp" && mv -f "$tmp" "$by/$key"; } 2>/dev/null || die "cannot bind worker $nonce"  # O(1)
+  for a in ${reg_env[@]+"${reg_env[@]}"}; do  # O(n)
+    export "$a"  # O(1)
+  done  # O(1)
+  # A role without its own --permission-mode drops T3's bypass flags, so the user's default mode applies.
+  if in_list --permission-mode ${reg_argv[@]+"${reg_argv[@]}"}; then  # O(n)
+    t3args=("$@")  # O(t)
+  else  # O(1)
+    skip=0  # O(1)
+    for a in "$@"; do  # O(t)
+      if [ "$skip" = 1 ]; then  # O(1)
+        skip=0  # O(1)
+        [ "$a" = bypassPermissions ] || keep+=(--permission-mode "$a")  # O(1)
+        continue  # O(1)
+      fi  # O(1)
+      case "$a" in  # O(1)
+        --permission-mode=bypassPermissions|--allow-dangerously-skip-permissions) ;;  # O(1)
+        --permission-mode) skip=1 ;;  # O(1)
+        *) keep+=("$a") ;;  # O(1)
+      esac  # O(1)
+    done  # O(1)
+    t3args=(${keep[@]+"${keep[@]}"})  # O(t)
+  fi  # O(1)
+  exec claude ${t3args[@]+"${t3args[@]}"} ${reg_argv[@]+"${reg_argv[@]}"}  # O(1)
+}
+
+# The hooks folder: where this file lives, symlinks followed.
+self="${BASH_SOURCE[0]}"  # O(1)
+while [ -L "$self" ]; do  # O(1)
+  link="$(readlink "$self")"  # O(1)
+  case "$link" in /*) self="$link" ;; *) self="${self%/*}/$link" ;; esac  # O(1)
+done  # O(1)
+H="$(cd "$(dirname "$self")" && pwd)"  # O(1)
+
+[ -n "${T3CODE_THREAD_ID:-}" ] && [ -z "${SUPERLITE_FLEET_WORKER:-}" ] || plain "$@"  # step 1 | O(1)
+. "$H/superlite-state.sh"  # O(1)
+W="${SUPERLITE_HOME:-$HOME/.superlite}/harness/workers"  # O(1)
+key="${T3CODE_THREAD_ID//[^A-Za-z0-9_-]/_}"  # O(1)
+nonce=""  # O(1)
+[ -f "$W/by-thread/${key:0:200}" ] && IFS= read -r nonce < "$W/by-thread/${key:0:200}"  # step 2 | O(1)
+[ -z "$nonce" ] || worker "$nonce" "$@"  # O(n + t)
+superlite_harness_file  # O(1)
+word=""  # O(1)
+[ -f "$SL_HARNESS_FILE" ] && IFS= read -r word < "$SL_HARNESS_FILE"  # O(1)
+word="${word%$'\r'}"  # O(1)
+case "$word" in t3|t3-child) plain "$@" ;; esac  # step 3 | O(1)
+superlite_t3_probe  # step 4 | O(1)
+if [[ $SL_T3_TITLE =~ ^sl-[^\ ]+\ [a-z-]+\ ([0-9a-f]{16})$ ]]; then  # step 5 | O(1)
+  worker "${BASH_REMATCH[1]}" "$@"  # O(n + t)
+fi  # O(1)
+case "$SL_T3_WORD" in t3|t3-child) superlite_harness_write "$SL_T3_WORD" ;; esac  # step 6 | O(1)
+plain "$@"  # O(t)
