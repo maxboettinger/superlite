@@ -199,6 +199,7 @@ def test_docs_row_names_launcher_time():
     docs = (SCRIPTS.parents[2] / "docs" / "tools.md").read_text(encoding="utf-8")
     row = next(line for line in docs.splitlines() if "(#1509)" in line and "suite time" in line)
     assert "wall time" in row and "maxapp remote" in row
+    assert "600" in row and "newest 500" in row
 
 
 def test_passthrough_args_are_part_of_the_command(repo):
