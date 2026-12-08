@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench"))
 
 from guard_replay import corpus, replay  # noqa: E402
@@ -36,6 +38,16 @@ def test_matching_hooks_real():
     assert names == ["block-unsafe-kill", "block-coordinator-edits", "rewrite-test-runs", "researcher-bash"]
     assert [n for n, _ in replay.matching_hooks(ROOT, "Monitor")] == names[:-1]
     assert replay.matching_hooks(ROOT, "Read") == []
+
+
+@pytest.mark.parametrize("matcher", [None, "", "*"])
+def test_matching_hooks_match_all(tmp_path, matcher):
+    root = fake_root(tmp_path, "cat >/dev/null")
+    entry: dict[str, object] = {"hooks": [{"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/stub"'}]}
+    if matcher is not None:
+        entry["matcher"] = matcher
+    (root / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [entry]}}))
+    assert [n for n, _ in replay.matching_hooks(root, "Read")] == ["stub"]
 
 
 def test_stub_refusal_from_telemetry(tmp_path):

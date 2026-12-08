@@ -28,7 +28,8 @@ def matching_hooks(root: Path, tool: str) -> list[tuple[str, str]]:
     index = 0  # counts every command hook, so a name does not depend on the tool
     for entry in data.get("hooks", {}).get("PreToolUse", []):
         matcher = entry.get("matcher")
-        fits = matcher is None or re.fullmatch(matcher, tool) is not None
+        # Claude Code matches every tool for an omitted, "" or "*" matcher
+        fits = matcher in (None, "", "*") or re.fullmatch(matcher, tool) is not None
         for hook in entry.get("hooks", []):
             command = hook.get("command", "")
             if not command:
