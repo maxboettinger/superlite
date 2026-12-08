@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Edit, Write, NotebookEdit, Bash, PowerShell, Monitor, Agent): guards the COORDINATOR, i.e.
-# the main session (a Monitor command runs in the Bash shell and is judged as Bash), whose calls carry no agent_id. Subagent calls and fleet worker sessions always pass. Four rules, in order
-# (rule 4 is checked first for an Agent call):
+# the main session (a Monitor command runs in the Bash shell and is judged as Bash), whose calls carry no agent_id. Subagent calls and fleet worker sessions always pass, except rule 0. Four rules, in order
+# (rule 4 is checked first for an Agent call; rule 0, research models, before all four):
+#  0. Research models, in every session and for every caller (subagents and fleet workers too, also without .superlite):
+#     an Agent call of Explore whose tool_input model is missing or names haiku, or of superlite:researcher whose model
+#     names haiku, is refused with exit 2 (Explore defaults to haiku; research agents run on sonnet or above).
 #  1. Protected files, in every state: .superlite/orchestrator.json (changed only by `sl orchestrator`)
 #     and .superlite/human-replies.jsonl (written only by hooks/record-human-reply) are never written
 #     by the model, also inside a linked worktree in the project.
@@ -33,7 +36,7 @@
 # `$'...'`, or a glob or brace near .superlite); an idle command that does not is never judged, so no Python starts.
 # The sl dispatch gate of the human state and the Agent gate stay here.
 # The hook fails open: when Python is missing or the judge fails (any exit other than 0 and 2) it appends a guard-error
-# incident to <state folder>/incidents.jsonl and exits 0. Sessions without a .superlite directory are never touched.
+# incident to <state folder>/incidents.jsonl and exits 0. Sessions without a .superlite directory are never touched, except by rule 0.
 # Bash builtins only until the judge starts (each spawn costs ~250 ms on Windows), cheap exits first. Exit 2 blocks
 # (message on stderr); anything else, including malformed input, exits 0 (fail open).
 
@@ -515,6 +518,38 @@ if [[ $input =~ $re_et ]] && { [[ $input =~ $re_ag ]] || [ -n "${SUPERLITE_FLEET
     exit 2  # O(1)
   fi  # O(1)
 fi  # O(1)
+re_rtool='"tool_name"[[:space:]]*:[[:space:]]*"(Agent|Task)"'
+if [[ $input =~ $re_rtool ]]; then   # rule 0, every session and caller: research agents run on sonnet or above; Explore defaults to haiku
+  jstr subagent_type; ragent="$REPLY"
+  lower "$ragent"; rname="${LOWER#superlite:}"
+  if [ "$rname" = explore ] || [ "$rname" = researcher ]; then
+    # the call's own model: the "model" key of the tool_input object (its strings read as JSON strings), never a key outside it
+    rmodel=""; re_ti='"tool_input"[[:space:]]*:[[:space:]]*[{](.*)$'
+    re_obj='^(([^"{}]|"([^"\\]|\\.)*")*)[}]'
+    re_key='"model"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'   # an unescaped "model" followed by a colon is a key
+    if [[ $input =~ $re_ti ]]; then
+      robj="${BASH_REMATCH[1]}"
+      if [[ $robj =~ $re_obj ]]; then
+        robj="${BASH_REMATCH[1]}"
+        [[ $robj =~ $re_key ]] && rmodel="${BASH_REMATCH[1]}"
+      fi
+    fi
+    lower "$rmodel"
+    if [ "$rname" = explore ]; then
+      case "$LOWER" in
+        ""|*haiku*)
+          printf '%s\n' 'Blocked: Explore runs on haiku unless the call sets a model: add model: "sonnet" (or opus) and call again. Research agents never run on haiku.' >&2
+          exit 2 ;;
+      esac
+    else
+      case "$LOWER" in
+        *haiku*)
+          printf '%s\n' 'Blocked: superlite:researcher runs on sonnet or above: drop model or set model: "sonnet" (or opus) and call again. Research agents never run on haiku.' >&2
+          exit 2 ;;
+      esac
+    fi
+  fi
+fi
 re_agent='"agent_id"[[:space:]]*:[[:space:]]*"'
 [[ $input =~ $re_agent ]] && exit 0   # subagent call
 [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && exit 0   # fleet worker session; a lead is guarded like a coordinator

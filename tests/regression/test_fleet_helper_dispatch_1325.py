@@ -21,7 +21,7 @@ def test_helper_roles_are_fleet_roles():
 
 def test_brainstorming_names_the_fleet_route():
     step2 = BRAIN.split("## 2. Explore and ask, once")[1].split("**Coverage pass**")[0]
-    assert "(broad sweeps: an Explore agent, effort low)" in step2
+    assert "(broad sweeps: Explore on sonnet, effort low)" in step2
     assert BRAIN_LINE in step2
     assert step2.index("`sl` below is ") < step2.index(BRAIN_LINE)
     assert len(BRAIN) <= 10000

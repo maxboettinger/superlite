@@ -30,7 +30,7 @@ if TYPE_CHECKING:  # O(1)
 AGENTS = Path(__file__).resolve().parents[3] / "agents"  # O(1)
 SKILLS = Path(__file__).resolve().parents[2]  # O(1) the plugin's skills folder (scripts -> subagent-driven-development -> skills)
 RESEARCH_TIERS = {"1": ("sonnet", None), "sonnet": ("sonnet", None), "2": ("sonnet", "high"), "sonnet-high": ("sonnet", "high"),  # O(1) research tiers of fixing.md: tier -> (model, effort or None for the agent file's) (#1072)
-                  "3": ("opus", None), "opus": ("opus", None), "haiku": ("haiku", None)}  # O(1)
+                  "3": ("opus", None), "opus": ("opus", None)}  # O(1) no haiku: research runs on sonnet or above
 ROLES = ("implementer", "fixer", "package-reviewer", "final-reviewer", "research", "checker", "writer")  # O(1)
 FIXER_AGENTS = {"1": "superlite:fixer-sonnet", "sonnet": "superlite:fixer-sonnet",  # O(1) tiers of fixing.md
                 "2": "superlite:fixer-sonnet-high", "sonnet-high": "superlite:fixer-sonnet-high",
@@ -111,7 +111,7 @@ def launch(role: str, tier: str | None, cfg: dict[str, Any], agents_dir: Path = 
     elif role == "research":  # O(1)
         agent = "superlite:researcher"  # O(1)
         if tier and tier not in RESEARCH_TIERS:  # O(1)
-            raise ValueError("research tier must be 1, 2, 3, sonnet, sonnet-high, opus or haiku")  # O(1)
+            raise ValueError("research tier must be 1, 2, 3, sonnet, sonnet-high or opus")  # O(1)
         pin, over = RESEARCH_TIERS[tier or "sonnet"]  # researchers default to sonnet | O(1)
     elif role == "writer":  # O(1)
         if not output:  # O(1)

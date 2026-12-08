@@ -85,7 +85,7 @@ def test_human_agent_calls(human):
         assert r.returncode == 2, t
         assert NEXT in r.stderr
     for t in ("Explore", "Plan", "claude-code-guide"):
-        assert guard(human, "Agent", {"subagent_type": t, "prompt": "x"}).returncode == 0, t
+        assert guard(human, "Agent", {"subagent_type": t, "prompt": "x", "model": "sonnet"}).returncode == 0, t
 
 
 def test_subagents_untouched(human):

@@ -30,7 +30,8 @@ class Env:
 
     def call(self, cwd, agent="superlite:final-reviewer", env=None):
         stdin = json.dumps({"session_id": "s1", "tool_name": "Agent", "cwd": str(cwd),
-                            "tool_input": {"subagent_type": agent, "description": "d", "prompt": "p"}})
+                            "tool_input": {"subagent_type": agent, "description": "d", "prompt": "p",
+                                           **({"model": "sonnet"} if agent == "Explore" else {})}})
         e = {"SUPERLITE_HOME": str(self.home), "CLAUDE_PROJECT_DIR": "", "CLAUDE_PID": "999", **(env or {})}
         return run_hook("block-coordinator-edits", stdin, e, cwd)
 
