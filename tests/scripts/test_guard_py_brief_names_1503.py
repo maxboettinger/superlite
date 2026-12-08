@@ -51,7 +51,9 @@ def test_brief_name_passes(P, tmp_path, monkeypatch, capsys, body):
     "for t in sys.argv[1:]: open(f'.superlite/other/{t}.md', 'w')",
     "for t in sys.argv[1:]: open(f'src/{t}.py', 'w')",
     "for t in sys.argv[1:]: open(f'.superlite/briefs/../../src/{t}.py', 'w')",
-], ids=["traversal_suffix", "unknown_folder", "other_state_folder", "src_name", "dotdot_folder"])
+    "for t in sys.argv[1:]: open('.superlite/briefs/' + t + '\\\\..\\\\..\\\\src\\\\a.py', 'w')",
+    "for t in sys.argv[1:]:\n    p = '.superlite/briefs/' + t\n    open(p + '\\\\..\\\\..\\\\src\\\\a.py', 'w')",
+], ids=["traversal_suffix", "unknown_folder", "other_state_folder", "src_name", "dotdot_folder", "backslash_suffix", "backslash_suffix_name"])
 def test_other_targets_block(P, tmp_path, monkeypatch, capsys, body):
     assert _run(P, tmp_path, monkeypatch, capsys, body) == 2
 

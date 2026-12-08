@@ -814,7 +814,7 @@ class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, na
                 right = self.prod()  # O(len(s))
                 if right is None:  # O(1)
                     return None  # O(1)
-                left = self._cross(left, right, lambda x, y: (x + y if "/" in y else x) if _UNK in x else x + y)  # plain concatenation, a suffix with a folder stays visible to _final  # O(64)
+                left = self._cross(left, right, lambda x, y: (x + y if "/" in y or "\\" in y else x) if _UNK in x else x + y)  # plain concatenation, a suffix with a folder (either separator) stays visible to _final  # O(64)
             else:  # O(1)
                 break  # O(1)
         return left  # O(1)
