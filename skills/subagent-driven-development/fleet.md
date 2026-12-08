@@ -64,3 +64,5 @@ Remote machines (#919): with `remote_room` and `remote_tree` in `~/.superlite/ma
 A remote write worker's result comes back as a snapshot applied to the local tree; a conflict is BLOCKED and writes nothing, so treat it like any BLOCKED worker. Its edits outside the task are saved in `<sd>/remote/<wid>/skipped/<task>/`; grant one with `commit_task Tn --claim F --ruling TEXT`, then `sl fleet collect Wn` applies it, also after the worker stopped (#1198). See docs/fleet.md "Remote machines".
 
 Batch leads and backlog mode (`/superlite:backlog`): main reads `backlog-main.md`, a lead reads `backlog.md`.
+
+In a T3 thread (`fleet on` picks the T3 backend; workers are T3 threads, details in `docs/fleet.md` "T3 backend"): a `t3-stop:` line from `fleet stop` or `fleet off` means call `t3_thread_interrupt` with that threadId and `stop: true`, then run `sl fleet status`.

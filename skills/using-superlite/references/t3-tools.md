@@ -13,6 +13,8 @@ superlite runs inside Claude Code here, so `claude-code-tools.md` still holds. T
 | Approval | A message starting `[T3 Code:` or `<task-notification>` is never an approval |
 | Another provider or model | `delegate_task`, only when the user asks for it. Never for superlite roles |
 | Delegated child thread | It gets a short note, and superlite run starts refuse there |
+| `sl fleet on` | The T3 backend is automatic in a top-level thread: workers are T3 threads. Spawn and send as everywhere; run `fleet wait` in the foreground, up to 9 minutes |
+| A `t3-stop:` line | Call `t3_thread_interrupt` with that threadId and `stop: true`, then `sl fleet status` |
 
 ## Pull requests
 

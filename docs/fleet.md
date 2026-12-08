@@ -247,6 +247,20 @@ A remote write worker gets this Mac's git identity (`git config user.name` and `
 
 `fleet send` and a remote task send re-sync the run's `test-cmd.json` and `stable.json`: when their bytes (local paths named as the host's) changed since the last push, recorded as sha256 in `<sd>/remote/<wid>/config-sent.json` at spawn and after each push, they are pushed to `.superlite/` of the worker's tree first, from a temporary folder whose `.git` file names the project's git dir; stderr says `Wn: .superlite/test-cmd.json re-synced to <label> (#1177)`; a failed push fails the send.
 
+## T3 backend
+
+Inside a top-level T3 Code thread, workers are T3 threads instead of Herdr panes. Spawn, send, wait, report and the stop records work as they do under Herdr. Herdr stays the backend everywhere else.
+
+- Backend choice. `fleet on [--backend herdr|t3]` stores the choice in `fleet.json`. The default is `t3` in a top-level T3 thread and `herdr` otherwise. A `t3-child` or `t3-unknown` thread refuses fleet (exit 2) unless it passes `--backend herdr`.
+- Run project. The first spawn for a checkout runs `t3 project add <checkout> --title "superlite <repo>-<worktree>"`, because a T3 thread runs in its project's root. When T3 already has that root as a project, the existing one is reused and left alone. `fleet off` removes a project this fleet added, with `--force`, only when every thread in it is a retired worker of this fleet. Otherwise it keeps the project and prints why.
+- Registry and launcher. T3 passes a thread no environment and no flags, so each worker has a registry entry in `<SUPERLITE_HOME>/harness/workers/<nonce>/` (`env`, `argv`, `meta`, `thread`, `retired`; `by-thread/<key>` holds the nonce). The thread title is `<agent name> <role> <nonce>`. `hooks/t3-claude-launch` reads the entry when the `claude-t3` wrapper starts the thread, binds it to the thread id, exports the env and runs `claude` with the entry's flags. T3 drops `--model`, `--effort`, `--settings`, `--plugin-dir` and `--append-system-prompt`, so the entry omits them; the MCP usage note travels as `SUPERLITE_FLEET_MCP_NOTE`.
+- The `claude-t3` line. Every Claude instance's `binaryPath` in `~/.t3/userdata/settings.json` must be a wrapper that runs the launcher. The wrapper needs this line before its `exec claude`, with the path of this checkout's launcher: `[ -x "<plugin>/hooks/t3-claude-launch" ] && exec "<plugin>/hooks/t3-claude-launch" "$@"`. Until the wrapper has it, `fleet on --backend t3` refuses with exit 2 and prints the exact line per instance.
+- Handshake. A spawn starts the thread with `Read <sd>/prime.md, then reply READY` (`prime-haiku.md` for haiku) or, for a one-turn role, `Reply READY only. Your brief comes in the next message.` It needs READY and the registry binding within 90 seconds, else it retires the thread and tries once on another account.
+- Accounts. T3 can move a thread to another instance when an account hits its limit, so the live count per account reads `providerInstanceId` from `t3 thread list`. An account with no T3 instance is skipped.
+- Stop. A script cannot stop a running T3 thread. `fleet stop Wn` on an idle worker retires it. On a working one it prints `t3-stop: call t3_thread_interrupt threadId=<id> stop=true`, marks the worker `stopping` and exits 3. The lead calls the tool, then runs `sl fleet status`. A send to a `stopping` worker is refused, its task stays reserved, and `fleet status`, `fleet wait` and `fleet stop` finish the stop once the thread is idle or gone. `fleet off` also exits 3 while an interrupt is pending.
+- Refused under T3 with one `error: ` line and exit 2: `--machine` and remote workers, `--role lead` and backlog mode, `fleet restore`, `fleet resume`, `fleet keys`, `fleet run --layer` (run `python3 scripts/test_layers.py run <layer>` as a background command and wait with `t3_background_wait`) and sealed runs (`GH_CONFIG_DIR` set). `fleet status` prints no restore hint.
+- A foreground `fleet wait` runs up to 9 minutes (`--timeout 540000`), as under Herdr.
+
 ## Limits
 
 - Workers share the checkout, so tasks must own disjoint files (the plan already guarantees this).
