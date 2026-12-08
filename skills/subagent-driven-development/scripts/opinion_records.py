@@ -6,12 +6,12 @@
 from __future__ import annotations  # O(1)
 
 import contextlib  # O(1)
-import fcntl  # O(1)
 import json  # O(1)
 import os  # O(1)
 import time  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
+import incident  # its lock works on Windows too | O(1)
 import t3_registry  # O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -27,8 +27,11 @@ def locked(sd: Path) -> Generator[None]:  # O(1) plus wait for the lock
     d = sd / "opinions"  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
     with open(d / "lock", "a") as lf:  # O(1)
-        fcntl.flock(lf, fcntl.LOCK_EX)  # O(1) blocks until free
-        yield  # O(1)
+        incident._lock(lf)  # O(1) blocks until free
+        try:  # O(1)
+            yield  # O(1)
+        finally:  # msvcrt wants an explicit unlock before the close | O(1)
+            incident._unlock(lf)  # O(1)
 
 
 def path(sd: Path, nonce: str) -> Path:  # O(1)
@@ -88,8 +91,11 @@ def move(sd: Path, nonce: str, expect: str, **fields: Any) -> bool:  # noqa: ANN
 
 
 def pid_alive(pid: object) -> bool:  # O(1)
+    """True when the process may run. Windows has no probe here (signal 0 is CTRL_C_EVENT there): unknown counts as alive, as in worktree.py."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:  # 0 and negatives name process groups | O(1)
         return False  # O(1)
+    if os.name == "nt":  # every caller keeps the record or round open on True | O(1)
+        return True  # O(1)
     try:  # O(1)
         os.kill(pid, 0)  # signal 0 only checks | O(1)
     except PermissionError:  # another user's process: alive | O(1)

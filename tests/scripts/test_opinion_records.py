@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 
+import _codexfake
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
@@ -113,6 +114,37 @@ def test_update_under_lock_from_threads(tmp_path):
     assert [rec.get(f"f{i}") for i in range(20)] == list(range(20))
 
 
+WINDOWS_CLI = """
+import argparse, json, os, pathlib, subprocess, sys, time, types
+calls = []
+sys.modules["fcntl"] = None  # `import fcntl` raises ImportError, as on Windows
+sys.modules["msvcrt"] = types.SimpleNamespace(LK_LOCK=1, LK_UNLCK=0, locking=lambda fd, mode, n: calls.append(mode))
+sys.path.insert(0, sys.argv[1])
+os.name = "nt"  # only while the lock module loads: pathlib cannot build paths under it here
+import incident
+os.name = "posix"
+import opinion
+code = opinion.main(sys.argv[2:])
+print("locks:", calls.count(1), calls.count(0))
+sys.exit(code)
+"""
+
+
+def test_opinion_cli_runs_codex_without_fcntl(tmp_path):
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n", encoding="utf-8")
+    dropped = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE", "SUPERLITE_STATE_DIR")
+    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    env.update(SUPERLITE_HARNESS="claude-code", SUPERLITE_CODEX_BIN=str(_codexfake.FAKE),
+               FAKE_CODEX_OUTPUT='{"verdict": "APPROVE", "findings": []}')
+    r = subprocess.run([sys.executable, "-c", WINDOWS_CLI, str(SCRIPTS), "run", "--stage", "plan", "--plan", str(plan),
+                        "--input", str(plan), "--member", "sol"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert "opinion: sol APPROVE findings=0" in r.stdout
+    taken, released = map(int, r.stdout.rsplit("locks: ", 1)[1].split())
+    assert taken == released > 0
+
+
 def test_pid_alive():
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait(timeout=30)
@@ -120,3 +152,16 @@ def test_pid_alive():
     assert opinion_records.pid_alive(child.pid) is False
     for bad in (None, "x", 0, -1, True):
         assert opinion_records.pid_alive(bad) is False
+
+
+def test_pid_alive_on_windows_never_signals(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(opinion_records.os, "kill", lambda pid, sig: sent.append((pid, sig)))  # on nt, signal 0 is CTRL_C_EVENT
+    monkeypatch.setattr(opinion_records.os, "name", "nt")
+    assert opinion_records.pid_alive(4242) is True  # no probe: unknown counts as alive, so no caller closes a live record
+    for bad in (None, "x", 0, -1, True):
+        assert opinion_records.pid_alive(bad) is False
+    import opinion_cleanup
+    rec = opinion_records.claim(tmp_path, "sol", "review", {"root": str(tmp_path), "project": "p1"})
+    assert opinion_cleanup.clean_one(tmp_path, rec) == (False, [])  # a starting record with an unknown launcher stays open
+    assert sent == []
