@@ -130,7 +130,7 @@ def claim(sd: str | Path, wid: str, sent: float | str) -> bool:  # True once per
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         w = data["workers"].get(wid)  # O(1)
-        if not w or w.get("state") not in ("busy", "blocked") or int(w.get("sent") or 0) != int(sent) or int(w.get("collected") or 0) == int(sent):  # O(1)
+        if not w or w.get("state") not in ("busy", "blocked", "stopping") or int(w.get("sent") or 0) != int(sent) or int(w.get("collected") or 0) == int(sent):  # O(1)
             return False  # O(1)
         w["collected"] = int(sent)  # O(1)
         fs.save(sd, data)  # O(w)
@@ -874,10 +874,21 @@ def _deliver(sd: str | Path, wid: str, label: str, name: str, msg: str, sent: in
             raise  # O(1)
 
 
+def _stopping_text(sd: str | Path, wid: str) -> str:  # O(len)
+    return f"{wid} is stopping: its t3-stop interrupt is pending; send nothing until sl fleet status --plan {sd} shows it stopped"  # O(len)
+
+
+def stopping_refusal(sd: str | Path, wid: str) -> str | None:  # the refusal text for a send to a `stopping` worker, else None (an unknown worker too) | O(w)
+    w = fs.load(Path(sd))["workers"].get(wid)  # O(w)
+    return _stopping_text(sd, wid) if w is not None and w.get("state") == "stopping" else None  # O(len)
+
+
 def claim_send(sd: str | Path, wid: str, label: str, t: int) -> str | None:  # record LABEL as being sent to WID at T, or the refusal text while an earlier send of it has no report; KeyError for an unknown worker (#1293) | O(m + w)
     with fs.locked(sd):  # the check and the write are one step | O(1) plus wait
         data = fs.load(sd)  # O(w)
         w = data["workers"][wid]  # O(1)
+        if w.get("state") == "stopping":  # a stop is pending: no send, whatever the caller read before the lock | O(1)
+            return _stopping_text(sd, wid)  # O(len)
         pending = w.get("pending") or {}  # O(1)
         t0 = None  # O(1)
         if pending.get("label") == label:  # O(1)
@@ -1109,6 +1120,8 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:  # O(w + len text)
     """Answer a worker with free text. It is busy again on its last task, so a bare `wait` waits for the answer; the pool stays as it was."""
     sd = Path(sd)  # O(1)
     fs.worker_name(sd, wid)  # KeyError for an unknown worker | O(w)
+    if (why := stopping_refusal(sd, wid)) is not None:  # O(w)
+        raise hc.HerdrError("send_pending", why)  # O(1)
     sent = now_ms()  # O(1)
     wrec = fs.load(sd)["workers"].get(wid, {})  # O(w)
     role = wrec.get("role") or "implementer"  # O(1)
@@ -1133,8 +1146,9 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:  # O(w + len text)
         w = data["workers"].get(wid)  # O(1)
         if w is not None:  # O(1)
             task = w.get("task") or w.get("last_task") or wid  # O(1)
-            w.update({"state": "busy", "task": task, "sent": sent})  # O(1)
-            fs.save(sd, data)  # O(w)
+            if w.get("state") != "stopping":  # a stop that landed during the send stays | O(1)
+                w.update({"state": "busy", "task": task, "sent": sent})  # O(1)
+                fs.save(sd, data)  # O(w)
     if task:  # O(1)
         pane_label(sd, wid, pane_title(sd, wid, task))  # O(w)
     print(f"{wid} text sent")  # O(1)
@@ -1149,7 +1163,10 @@ def _ready(sd: str | Path, wid: str, label: str) -> None:  # one lock-held write
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         if wid in data["workers"]:  # O(1)
-            data["workers"][wid].update({"state": "ready", "task": None, "last_task": label})  # O(1)
+            if data["workers"][wid].get("state") == "stopping":  # a late report of a stopping worker: it stays stopping with its task until the thread is idle or gone | O(1)
+                data["workers"][wid]["last_task"] = label  # O(1)
+            else:  # O(1)
+                data["workers"][wid].update({"state": "ready", "task": None, "last_task": label})  # O(1)
             fs.save(sd, data)  # O(w)
 
 
@@ -1304,6 +1321,8 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
 
 
 def _release(sd: str | Path, wid: str, w: dict[str, Any], rep: dict[str, Any]) -> None:  # stop the worker of a finished report: a one-turn worker, or a remote write worker once its snapshot is collected | O(w)
+    if w.get("state") == "stopping":  # its stop is already out | O(1)
+        return  # O(1)
     if w.get("one_turn") and rep["status"] in FINAL and (not _write_remote(w) or rep.get("collected")):  # NEEDS_CONTEXT, UNKNOWN and BLOCKED-UI keep the worker; a remote write worker only once its snapshot is collected | O(1)
         _stop_worker(sd, wid)  # O(w)
     elif _write_remote(w) and rep["status"] in FINAL and rep.get("collected"):  # a remote write worker takes one task: stopped, its tree dropped, once its snapshot is collected | O(1)
@@ -1407,7 +1426,7 @@ def _finish_layer(sd: str | Path, wid: str, w: dict[str, Any], r: dict[str, Any]
 def _ask(sd: str | Path, wid: str, w: dict[str, Any], after: int = 0) -> bool | None:  # ask a worker whose turn ended without a report, once per send; None: not askable, False: Herdr failed | O(w + len)
     role = w.get("role") or "implementer"  # O(1)
     asked = int(w.get("asked") or 0)  # O(1)
-    if role in ("lead", "layer") or (asked and asked == int(w.get("sent") or 0)):  # O(1)
+    if role in ("lead", "layer") or (asked and asked == int(w.get("sent") or 0)) or stopping_refusal(sd, wid) is not None:  # a stopping worker is never asked | O(w)
         return None  # O(1)
     sent = max(now_ms(), after + 1)  # newer than the stop record it answers, whatever the clocks say | O(1)
     try:  # O(1)
@@ -1449,7 +1468,7 @@ def _blocked(sd: str | Path, wid: str, w: dict[str, Any], screen: str | None = N
 
 def _collected(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # True (and a line) when another wait already took WID's report | O(1)
     sent = int(w.get("sent") or 0)  # O(1)
-    gone = (w.get("state") == "ready" and w.get("last_task")) or (w.get("state") == "busy" and sent and int(w.get("collected") or 0) == sent)  # O(1)
+    gone = (w.get("state") == "ready" and w.get("last_task")) or (w.get("state") in ("busy", "stopping") and sent and int(w.get("collected") or 0) == sent)  # O(1)
     if not gone:  # O(1)
         return False  # O(1)
     label = (w.get("task") or w.get("last_task") or wid).split(",")[0]  # O(1)
@@ -1654,7 +1673,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
     def __init__(self, sd: str | Path, ids: list[str] | None) -> None:  # O(w)
         sd = self.sd = Path(sd)  # O(1)
         workers = fs.load(sd)["workers"]  # O(w)
-        self.pending = list(ids) if ids else [k for k, v in workers.items() if v.get("state") == "busy" and of_run(sd, v)]  # O(w)
+        self.pending = list(ids) if ids else [k for k, v in workers.items() if (v.get("state") == "busy" or (v.get("state") == "stopping" and v.get("sent") and int(v.get("collected") or 0) != int(v.get("sent") or 0))) and of_run(sd, v)]  # busy, or stopping with a send not yet collected | O(w)
         self.changed = {}  # wid -> ms the state first read done or idle | O(1)
         self.seen: dict[str, dict[str, Any]] = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
         self.kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
@@ -1860,6 +1879,9 @@ def wait_runs(sds: Sequence[str | Path], ids: list[str] | None, timeout_ms: floa
             before = len(results)  # O(1)
             with _prefixed(run.sd if many else None):  # O(len)
                 run.step(states, listed, clock, results)  # O(w * (w + m))
+                if any(x.get("state") == "stopping" for x in fs.load(run.sd)["workers"].values()):  # a pending t3-stop interrupt: finish it once its thread is idle or gone | O(w)
+                    for line in _fleet().finish_stopping(run.sd):  # O(w)
+                        print(line)  # O(len)
             if many:  # O(1)
                 for r in results[before:]:  # O(r)
                     r["run"] = str(run.sd)  # O(1)
