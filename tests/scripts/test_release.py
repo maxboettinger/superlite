@@ -232,8 +232,8 @@ def test_push_failure_exit_3(fx, capsys):
 
 def test_main_moved_during_golden_refused(fx, capsys, monkeypatch):
     real = release._golden
-    def moved(root, level):
-        rc = real(root, level); fx["count"] = "0\t2\n"; return rc
+    def moved(root, level, machine=None):
+        rc = real(root, level, machine); fx["count"] = "0\t2\n"; return rc
     monkeypatch.setattr(release, "_golden", moved)
     assert go(fx, "minor") == 2
     assert "main moved during the golden run" in capsys.readouterr().err
@@ -549,3 +549,34 @@ def test_docs_name_the_stop_1489():
     assert "130 stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run" in tools
     assert "Ctrl-C, SIGTERM and SIGHUP stop the leads and their workers, remove the copies and exit 130 (#1489)" in tools
     assert "130 stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run" in " ".join(release.__doc__.split())
+
+
+def test_machine_passes_to_golden_run(fx, monkeypatch):
+    import golden_remote
+    seen = []
+
+    def gold(cases, src, out, rerun=True, timeout_s=5400, seal=None, machine=None):
+        seen.append(machine)
+        return [{"case": c["id"], "passed": True, "why": []} for c in cases]
+    monkeypatch.setattr(release.golden, "run", gold)
+    monkeypatch.setattr(golden_remote, "ready", lambda label: "")
+    assert go(fx, "minor", "--machine", "mxn") == 0
+    assert seen == ["mxn"]
+
+
+def test_machine_not_ready_refused_before_golden(fx, monkeypatch, capsys):
+    import golden_remote
+    monkeypatch.setattr(golden_remote, "ready", lambda label: f"no enabled Herdr machine {label} (herdr machine list)")
+    assert go(fx, "minor", "--machine", "nope") == 2
+    assert "refused: machine nope: no enabled Herdr machine nope (herdr machine list)" in capsys.readouterr().err
+    assert fx["golden"] == [] and _no_publish(fx)
+
+
+def test_machine_local_runs_golden_here(fx):
+    assert go(fx, "minor", "--machine", "local") == 0
+    assert fx["golden"] == [["small", "typical"]]
+
+
+def test_docs_name_the_machine_flag():
+    doc = (SCRIPTS.parents[2] / "docs" / "release.md").read_text()
+    assert "`--machine M`" in doc

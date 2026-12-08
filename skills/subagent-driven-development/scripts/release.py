@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release command: minor and major bumps through `sl release`.
 
-`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--root R]`. Order: preflight (with claude plugin
+`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--machine M] [--root R]`. Order: preflight (with claude plugin
 validate --strict .), scoreboard, golden run, then bump, validate, commit, tag, push, GitHub release, stable. Exit
 codes: 0 released or dry run fine, 1 golden red, 2 refused (also machine busy: a golden case did not start and none is
 red), 3 a step failed after the bump, 4 scoreboard flags need --accept-flags, 130 stopped by Ctrl-C, SIGTERM or SIGHUP
@@ -159,7 +159,7 @@ def validate(root: Path) -> str:  # O(command)
     return f"claude plugin validate --strict . failed (exit {rc}):{found or ' no output'}"  # O(output)
 
 
-def _golden(root: Path, level: str) -> int:  # O(cases)
+def _golden(root: Path, level: str, machine: str | None = None) -> int:  # O(cases)
     want = LEVEL_CASES[level]  # O(1)
     have = {c["id"]: c for c in golden_case.cases(root)}  # O(cases)
     missing = [i for i in want if i not in have]  # O(1)
@@ -168,7 +168,8 @@ def _golden(root: Path, level: str) -> int:  # O(cases)
         return 2  # O(1)
     out = golden.results_file(root)  # O(1)
     try:  # O(1)
-        rows = golden.run([have[i] for i in want], root, out)  # O(cases * run)
+        picked = [have[i] for i in want]  # O(cases)
+        rows = golden.run(picked, root, out, machine=machine) if machine else golden.run(picked, root, out)  # O(cases * run)
     except KeyboardInterrupt:  # O(1)
         _err("golden run stopped: its leads and workers are stopped, nothing is released")  # O(1)
         return 130  # O(1)
@@ -269,6 +270,7 @@ def main(argv: list[str]) -> int:  # O(release)
     ap.add_argument("--dry-run", action="store_true", help="print what would be released and change nothing; it still runs the paid golden cases (minor 2, major 3 lead runs, a red one once more); add --no-golden to skip them")  # O(1)
     ap.add_argument("--no-golden", action="store_true", help="skip the paid golden cases; only with --dry-run")  # O(1)
     ap.add_argument("--accept-flags", action="store_true")  # O(1)
+    ap.add_argument("--machine", help="run the golden cases on this saved Herdr machine (as `sl golden run --machine`); local or empty: this machine")  # O(1)
     ap.add_argument("--root", default=".")  # O(1)
     try:  # O(1)
         a = ap.parse_args(argv)  # O(1)
@@ -308,6 +310,13 @@ def main(argv: list[str]) -> int:  # O(release)
     if flags and not a.accept_flags:  # O(1)
         _err(f"scoreboard flags: {'; '.join(flags)}; rerun with --accept-flags")  # O(1)
         return 4  # O(1)
+    machine = None if a.machine in (None, "", "local") else a.machine  # O(1)
+    if machine and not a.no_golden:  # O(1) before any golden batch is paid for
+        import golden_remote  # lazy: only a machine run needs it | O(1)
+        why = golden_remote.ready(machine)  # O(1)
+        if why:  # O(1)
+            _err(f"refused: machine {machine}: {why}")  # O(1)
+            return 2  # O(1)
     lock = None  # O(1)
     if not a.dry_run:  # O(1) fail before the golden batch when a lead's ship holds the lock
         lock = _ship_lock(root)  # O(1)
@@ -319,7 +328,7 @@ def main(argv: list[str]) -> int:  # O(release)
             _err(f"refused: ship lock held by {h.get('batch', '?')}")  # O(1)
             return 2  # O(1)
     if not a.no_golden:  # O(1)
-        rc = _golden(root, a.level)  # O(cases * run)
+        rc = _golden(root, a.level, machine)  # O(cases * run)
         if rc:  # O(1)
             return rc  # O(1)
     notes = _notes_start(root, tags, new)  # O(tags)

@@ -12,7 +12,9 @@
 
 ## `sl release minor|major`
 
-Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--root R`.
+Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--machine M`, `--root R`.
+
+`--machine M` runs the golden cases on the saved Herdr machine `M`, as `sl golden run --machine M` does. Use it when this machine has no free cores. A machine that cannot run golden attempts refuses with exit 2 before any golden batch is paid for. `local` or an empty value runs them here.
 
 Steps:
 1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch is paid for; a missing `claude` skips it (#1253).
