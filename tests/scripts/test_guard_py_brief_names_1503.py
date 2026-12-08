@@ -81,3 +81,21 @@ def test_guard_error_fails_a_pass_assertion(P, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("guard_judge.judge", boom)
     with pytest.raises(AssertionError):
         _run(P, tmp_path, monkeypatch, capsys, "pass")
+
+
+@pytest.mark.parametrize("body", [
+    "for t in sys.argv[1:]:\n    p = f'.superlite/briefs/{t}.md'\n    open(p, 'w').write('x')",
+    "for t in sys.argv[1:]:\n    p = Path('.superlite/briefs') / f'{t}.md'\n    p.write_text('x')",
+    "import os\nfor t in sys.argv[1:]: os.open(f'.superlite/briefs/{t}.md', os.O_WRONLY | os.O_CREAT)",
+], ids=["assigned_fstring", "assigned_path", "os_open"])
+def test_assigned_and_os_open_brief_names_pass(P, tmp_path, monkeypatch, capsys, body):
+    assert _run(P, tmp_path, monkeypatch, capsys, body) == 0
+
+
+@pytest.mark.parametrize("body", [
+    "import os\nfor t in sys.argv[1:]:\n    p = f'.superlite/briefs/{t}.md'\n    os.remove(p)",
+    "for d in sys.argv[1:]:\n    p = f'.superlite/{d}/x.md'\n    open(p, 'w')",
+    "import os\nfor d in sys.argv[1:]: os.open(f'.superlite/{d}/x.md', os.O_WRONLY | os.O_CREAT)",
+], ids=["assigned_removal", "assigned_unknown_folder", "os_open_unknown_folder"])
+def test_assigned_and_os_open_other_targets_block(P, tmp_path, monkeypatch, capsys, body):
+    assert _run(P, tmp_path, monkeypatch, capsys, body) == 2

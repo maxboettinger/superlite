@@ -678,6 +678,7 @@ class _Name(str):  # O(1) | an argument that stands for several literals (a name
 
 
 _NAMES: list[dict[str, list[str]]] = [{}]  # O(1) | the names of the code in hand that are assigned only literals
+_PARTS: list[dict[str, list[str]]] = [{}]  # O(1) | the names whose value has an unknown piece (_UNK): read only by a content writer's file name (#1503)
 _ASSIGN = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*([-+*/%|&^@]|//|\*\*|<<|>>)?=(?![=>])\s*")  # O(1)
 _TUP = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)+)[ \t]*=(?![=>])[ \t]*")  # O(1) | a, b = x, y
 _FOR = re.compile(r"(?<![\w.])for\s+([A-Za-z_][\w\s,()]*?)\s+in\s+")  # O(1)
@@ -1108,10 +1109,12 @@ def _split_top(text: str) -> list[str]:  # O(len(text)) | the top-level comma-se
 
 
 def _assigned(code: str, lang: str, scan: str | None = None,
-              params: list[tuple[int, str, list[str] | None]] | None = None) -> dict[str, list[str]]:  # O(len(code)) | name -> its literals; any other assignment drops it
+              params: list[tuple[int, str, list[str] | None]] | None = None,
+              part_out: dict[str, list[str]] | None = None) -> dict[str, list[str]]:  # O(len(code)) | name -> its literals; any other assignment drops it
     scan = code if scan is None else scan  # the text the events are found in (strings and comments masked)  # O(1)
     lits: dict[str, list[str]] = {}  # O(1)
     bad: set[str] = set()  # O(1)
+    partial: dict[str, list[str]] = {}  # a name assigned a value with an unknown piece: the values, for a writer's file name only  # O(1)
     events: list[Any] = [(m.start(), _ASSIGN.match(code, m.start())) for m in _ASSIGN.finditer(scan)]  # found in scan, read in code  # O(len(code))
     events += [(m.start(), _FOR.match(code, m.start())) for m in _FOR.finditer(scan)] if lang == "py" else []  # O(len(code))
     tups = [(m.start(), m) for m in _TUP.finditer(scan)] if lang == "py" else []  # tuple unpacking at a statement start  # O(len(code))
@@ -1133,7 +1136,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
                 return {}  # O(1)
     events.sort(key=lambda e: e[0])  # O(events * log events)
     for _, m in events:  # O(events)
-        known = {k: v for k, v in lits.items() if k not in bad}  # O(len(lits))
+        known = {k: v for k, v in lits.items() if k not in bad and k not in partial}  # O(len(lits))
         if isinstance(m, tuple) and len(m) == 3:  # a `with` header: `EXPR as NAME` items  # O(1)
             head = _with_header(code, m[0])  # O(len(code))
             if head.lstrip().startswith("("):  # O(1)
@@ -1205,13 +1208,20 @@ def _assigned(code: str, lang: str, scan: str | None = None,
             tail = code[end:].lstrip(" \t") if end >= 0 else "x"  # O(len(code))
             if not tail or tail[0] in ";\n,)":  # the statement ends here  # O(1)
                 vals = [_unq(pm, lang)]  # type: ignore[list-item]  # O(1)
+        pv = None  # O(1)
         if vals is None and lang == "py" and not m.group(2):  # a composition of literals and known names  # O(len(code))
             raw = _compose_raw(code[m.end():_stmt_end(code, m.end())], known)  # O(len(code))
             if raw is not None and all(_UNK not in v for v in raw):  # O(len(raw))
                 vals = raw  # O(1)
-        if vals is None or None in vals:  # O(1)
+            elif raw is not None and name not in bad:  # a partly known value  # O(1)
+                pv = raw  # O(1)
+        if pv is not None:  # O(1)
+            partial.setdefault(name, []).extend(v for v in pv if v not in partial.get(name, []))  # O(len(pv))
+        elif vals is None or None in vals:  # O(1)
             bad.add(name)  # O(1)
         else:  # O(1)
+            if name in partial:  # O(1)
+                partial[name].extend(v for v in vals if v is not None and v not in partial[name])  # O(len(vals))
             lits.setdefault(name, []).extend(v for v in vals if v is not None and v not in lits.get(name, []))  # O(len(vals))
     for k in [k for k in lits if k.endswith(".name")]:  # NAME.name holds only while NAME is bound once, never set and no setattr  # O(len(lits) * len(scan))
         n = k[:-5]  # O(1)
@@ -1220,7 +1230,9 @@ def _assigned(code: str, lang: str, scan: str | None = None,
         plain = len(re.findall(r"(?<![\w.])" + e + r"(?:\s*=\s*tempfile\.TemporaryDirectory\(|\.name(?![\w(])|\.cleanup\()", scan))  # its binding, a read of .name, cleanup()  # O(len(scan))
         if n in other or uses != plain or not _td_name_ok(code, n) or re.search(r"(?<![\w.])" + e + r"\.name(?:" + _AUG + r"|\s*(?:,[^\n()=]*)+=(?!=))|\bfor\s[^\n:]*(?<![\w.])" + e + r"\.name\b|\bas\s+" + e + r"\.name", scan) or re.search(r"\bsetattr\b", scan):  # O(len(scan))
             del lits[k]  # O(1)
-    return {k: v for k, v in lits.items() if k not in bad}  # O(len(lits))
+    if part_out is not None:  # O(len(partial))
+        part_out.update({k: v for k, v in partial.items() if k not in bad})  # O(len(partial))
+    return {k: v for k, v in lits.items() if k not in bad and k not in partial}  # O(len(lits))
 
 
 # A call's arguments are parsed from the literal code: (keyword or None, literal text or None when not literal).
@@ -1306,7 +1318,7 @@ def _parse_args(code: str, pos: int, lang: str, bare: bool, named: bool = False)
                 val = _Name(ident)  # O(1)
                 val.alts = _NAMES[0][ident]  # O(1)
         if val is None and lang == "py":  # a composition of literals and names: the path, or one with a `?` component  # O(n)
-            alts = _compose(code[start:i], _NAMES[0], named=named)  # O(n)
+            alts = _compose(code[start:i], {**_NAMES[0], **_PARTS[0]} if named else _NAMES[0], named=named)  # O(n)
             if alts and len(alts) == 1:  # O(1)
                 val = None if alts[0] == "?" else alts[0]  # O(1)
             elif alts:  # O(1)
@@ -2414,7 +2426,7 @@ def _receiver(code: str, pos: int, named: bool = False) -> list[str] | None:  # 
             continue  # O(1)
         if _STR_OPEN.match(code, k):  # O(1)
             continue  # O(1)
-        r = _compose_raw(code[k:j], _NAMES[0], True)  # O(len(code))
+        r = _compose_raw(code[k:j], {**_NAMES[0], **_PARTS[0]} if named else _NAMES[0], True)  # O(len(code))
         if r is not None:  # an object this knows nothing about (gzip, a call) keeps the module-function reading  # O(1)
             return None if all(v == _UNK for v in r) else _uniq([_final(v, named) for v in r])  # O(len(r))
     return None  # O(1)
@@ -2820,7 +2832,7 @@ def _code(code: str, lang: str, root: str | None = None, file: str | None = None
         code, clash = _unaliased(code)  # O(len(code) + |tree|)
         if clash:  # one name for two targets: which one a call reaches is unknown  # O(1)
             return ["?"]  # O(1)
-    prev, prev_t, prev_c, prev_s = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0]  # O(1)
+    prev, prev_t, prev_c, prev_s, prev_p = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0]  # O(1)
     _SRC[0] = code  # O(1)
     _TEMP[0] = root  # O(1)
     _CODE[0] = (source if loads else code) if lang == "py" else None  # O(1)
@@ -2832,18 +2844,20 @@ def _code(code: str, lang: str, root: str | None = None, file: str | None = None
         unread = _DYN_IMPORT.search(code if masked is None else masked) is not None  # O(len(code))
         if masked is not None and not loads and not any(r.search(masked) for r in _RUNS_TEXT):  # O(len(code))
             scan, data = masked, True  # O(1)
-    _NAMES[0] = _assigned(code, lang, scan)  # O(len(code))
+    _PARTS[0] = {}  # O(1)
+    _NAMES[0] = _assigned(code, lang, scan, part_out=_PARTS[0])  # O(len(code))
     try:  # O(1)
         if lang == "py" and data:  # O(1)
             params = _params(code, _NAMES[0])  # O(len(code))
             if params:  # O(1)
-                _NAMES[0] = _assigned(code, lang, scan, params)  # O(len(code))
+                _PARTS[0] = {}  # O(1)
+                _NAMES[0] = _assigned(code, lang, scan, params, _PARTS[0])  # O(len(code))
         if lang == "py" and file is not None and not re.search(r"(?<![\w.])__file__\s*(?:[-+*/%|&^@]|//|\*\*|<<|>>)?=(?!=)|\bfor\s+__file__\b|\bas\s+__file__\b", code):  # O(len(code))
             _NAMES[0] = {**_NAMES[0], "__file__": [file]}  # O(len(names))
         out = _code1(code, lang, scan)  # O(len(code) * |patterns|)
         return _uniq(out + _why("dynamic import of a module the guard cannot read")) if unread else out  # O(len(out))
     finally:  # O(1)
-        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0] = prev, prev_t, prev_c, prev_s  # O(1)
+        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0] = prev, prev_t, prev_c, prev_s, prev_p  # O(1)
 
 
 def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
@@ -2884,7 +2898,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
             pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
-            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"), pat == _PY_OPEN)  # O(len(code))
+            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"), pat in (_PY_OPEN, r"\bos\.open\s*\("))  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
             for c in _expand(args):  # O(64)
                 out.extend(action(c, code[pos:end]))  # O(len(args))
