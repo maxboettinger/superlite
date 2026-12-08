@@ -9,7 +9,7 @@ from test_slim_prime import make
 
 BUILD_PRIME = SCRIPTS / "build_prime.py"
 AGENTS = SCRIPTS.parents[2] / "agents"
-OWNED = ["implementer", "implementer-haiku", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer"]
+OWNED = ["implementer", "implementer-haiku", "implementer-opus", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer"]
 
 
 def build(tmp_path, plan, *extra):

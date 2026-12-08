@@ -10,5 +10,5 @@ def _has(rel, phrase):
 
 def test_implementer_rules_941():
     _has("agents/implementer.md", "the task needs an architecture choice the plan does not make")
-    for f in ("implementer", "implementer-haiku"):
+    for f in ("implementer", "implementer-haiku", "implementer-opus"):
         _has(f"agents/{f}.md", "never split or restructure files on your own")

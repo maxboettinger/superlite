@@ -17,6 +17,7 @@ def guard(sd, agent, env=None, **extra):
 @pytest.mark.parametrize("agent,hint", [
     ("superlite:implementer", "sl fleet spawn --role implementer "),
     ("superlite:implementer-haiku", "sl fleet spawn --role implementer --tier haiku"),
+    ("superlite:implementer-opus", "sl fleet spawn --role implementer --tier opus"),
     ("superlite:fixer-sonnet", "sl fleet spawn --role fixer --tier sonnet "),
     ("superlite:fixer-sonnet-high", "sl fleet spawn --role fixer --tier sonnet-high"),
     ("superlite:fixer-opus", "sl fleet spawn --role fixer --tier opus"),

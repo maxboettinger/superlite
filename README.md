@@ -118,7 +118,7 @@ How it works, in [docs/](docs/): [how a run works](docs/how-a-run-works.md) · [
 
 superlite runs on Claude Code and Pi. If you use both, install superlite separately for each one. Every integration loads `using-superlite` at session start; to verify, open a fresh session and send `Let's make a react todo list`. A working install triggers `brainstorming` before any code is written.
 
-Each harness has a tool-mapping file in `skills/using-superlite/references/` (Pi, plus Claude Code notes). Where a harness has no plugin agents, each agent in `agents/` (`implementer`, `implementer-haiku`, `package-reviewer`, `final-reviewer` and the three fixers) runs as that harness's generic subagent with `agents/<name>.md` as its instructions.
+Each harness has a tool-mapping file in `skills/using-superlite/references/` (Pi, plus Claude Code notes). Where a harness has no plugin agents, each agent in `agents/` (`implementer`, `implementer-haiku`, `implementer-opus`, `package-reviewer`, `final-reviewer` and the three fixers) runs as that harness's generic subagent with `agents/<name>.md` as its instructions.
 
 ### Claude Code
 

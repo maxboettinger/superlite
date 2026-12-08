@@ -6,7 +6,7 @@ from tests.e2e import harness
 
 pytestmark = pytest.mark.e2e
 
-AGENTS = ["implementer", "implementer-haiku", "package-reviewer", "final-reviewer",
+AGENTS = ["implementer", "implementer-haiku", "implementer-opus", "package-reviewer", "final-reviewer",
           "fixer-sonnet", "fixer-sonnet-high", "fixer-opus"]
 PONG = "Reply with the single word PONG. Do not use tools."
 
