@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`sl opinion`: second opinions from astra and sol, through T3 Codex threads in a `t3` thread, else `codex exec`.
+"""`sl opinion`: second opinions from astra and sol, each as a step of the `member-call` T3 workflow in a `t3` thread, else `codex exec`.
 
   run --stage plan|review --plan P --input FILE --member astra,sol [--round N]
   reject --plan P --id ID --why TEXT
@@ -93,11 +93,9 @@ def _via_t3(name: str, stage: str, sd: Path, root: Path, run: str, brief: str, s
     instance = opinion_t3.codex_instance()  # O(i)
     if not instance:  # O(1)
         return fall("no codex instance")  # O(1)
-    project = opinion_t3.calling_project()  # O(1)
+    project = opinion_t3.repo_folder(root)  # O(git)
     if not project:  # O(1)
-        return fall("no T3 project for this thread")  # O(1)
-    if opinion_t3.fleet_owned(project):  # O(e)
-        return fall(f"fleet-owned project {project}")  # O(1)
+        return fall(f"no git checkout for {root}")  # O(1)
     rec = opinion_records.claim(sd, name, stage, {"root": str(root), "project": project, "run": run})  # O(o)
     if rec is None:  # O(1)
         return {"status": "skipped", "why": "previous thread not finished", "output": None, "worktree": None, "lines": []}  # O(1)
@@ -112,8 +110,6 @@ def _via_t3(name: str, stage: str, sd: Path, root: Path, run: str, brief: str, s
     rec = opinion_records.update(sd, nonce, ref=snap["ref"], sha=snap["sha"], tree=snap["tree"], head=snap["head"],  # O(1)
                                  checkpoints=checkpoints)  # O(1)
     res = opinion_t3.ask(sd, rec, brief, schema, instance, MEMBERS[name], TIMEOUT_S)  # O(b + r)
-    if opinion_cleanup.pending_line(name, nonce) in res["lines"]:  # T3 may list the thread later: an empty list proves nothing | O(1)
-        opinion_records.move(sd, nonce, "submitted", state="pending")  # a `starting` one never reached T3: cleanup closes it | O(1)
     return {**res, "nonce": nonce}  # O(1)
 
 
