@@ -22,7 +22,8 @@ def _cause(entry: corpus.Entry, outcome: corpus.Outcome) -> str:
         return "hook-crash"
     if any(hook != entry.hook for hook in [*refusing, *(r.hook for r in outcome.refusals)]):
         return "out-of-scope-refusal"
-    if not refusing and not outcome.refusals:
+    # A logged refusal counts only when a run of the entry's own hook refused too.
+    if entry.hook not in refusing:
         return "no-refusal"
     if not outcome.refusals or any(r.rule != entry.rule for r in outcome.refusals):
         return "rule-changed"
@@ -61,9 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
 
-    # Private rows never land in a checkout, so --force does not lift this.
-    if args.dir.resolve().is_relative_to(args.root.resolve()):
-        print("--dir is inside --root", file=sys.stderr)
+    # Private rows never land in a checkout, the compared one or this one, so --force does not lift this.
+    if any(args.dir.resolve().is_relative_to(root.resolve()) for root in (args.root, corpus.ROOT)):
+        print("--dir is inside --root or this checkout", file=sys.stderr)
         return 2
     if not (args.force or args.dry_run) and (args.dir / "manifest.json").exists():
         print("--dir holds a frozen corpus; --force overwrites it", file=sys.stderr)
@@ -94,14 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         by_rule.setdefault(rule, {})[cause] = n
     corpus.write_jsonl(args.dir / "corpus.jsonl", [corpus.entry_to_row(e) for e in sampled])
     summary = {"drops": by_rule, "eligible": eligible_by_rule, "sampled": sampled_by_rule}
-    report_path = args.dir / "extract-report.json"
-    tmp = report_path.with_name(report_path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        # Private also when the .tmp file or the folder already existed with wider modes.
-        os.fchmod(f.fileno(), 0o600)
-        f.write(json.dumps(summary, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, report_path)
+    corpus.write_private(args.dir / "extract-report.json", json.dumps(summary, indent=2, sort_keys=True) + "\n")
     return 0
 
 

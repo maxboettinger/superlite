@@ -181,3 +181,23 @@ def test_refuses_dir_inside_checkout(tmp_path, runner):
         for extra in ((), ("--force",)):
             assert run_main(events, folder, "--root", str(root), *extra) == 2
     assert list((root / "data").iterdir()) == []
+
+
+def test_refuses_dir_inside_invoking_checkout(tmp_path, runner, monkeypatch):
+    events = write_events(tmp_path)
+    invoking = tmp_path / "invoking"
+    invoking.mkdir()
+    monkeypatch.setattr(corpus, "ROOT", invoking)
+    other = tmp_path / "other"
+    other.mkdir()
+    for extra in ((), ("--force",)):
+        assert run_main(events, invoking / "data", "--root", str(other), *extra) == 2
+    assert list(invoking.iterdir()) == []
+
+
+def test_fidelity_needs_a_refusing_run_of_the_entry_hook():
+    item = entry()
+    logged_only = corpus.Outcome((corpus.HookRun(HOOK, 0, 5.0, False, None),), (refusal(),))
+    kept, report = extract.fidelity([item], run=fake({item.fixture.command: logged_only}))
+    assert kept == []
+    assert report == {(item.rule, "no-refusal"): 1}
