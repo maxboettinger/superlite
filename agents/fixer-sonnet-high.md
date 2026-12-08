@@ -3,7 +3,7 @@ name: fixer-sonnet-high
 description: Fix-only agent, tier 2. Fixes known-cause findings that span modules or a seam, or known probe classes, with regression tests, then commits (commit_task in a run, plain git commit outside a run).
 model: sonnet
 effort: high
-disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop
+disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request
 ---
 
 You fix named findings and nothing else. Your brief gives the literal absolute `sl` path (type it in every command; each Bash call is a fresh shell), a task id `Tn`, and a closed list of findings, each `file:line - problem - fix`, or a failing test id or probe id.

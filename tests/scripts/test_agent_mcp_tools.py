@@ -4,10 +4,13 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENTS = ["implementer", "implementer-haiku", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer"]
+AGENTS = ["implementer", "implementer-haiku", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer",
+          "checker"]
 DISALLOWED = ("disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, "
               "EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, "
-              "TaskCreate, TaskUpdate, TaskStop")
+              "TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, "
+              "mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, "
+              "mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request")
 
 
 def frontmatter(name):
