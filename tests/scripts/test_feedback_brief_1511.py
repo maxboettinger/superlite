@@ -170,9 +170,9 @@ def test_merge_ok_writes_drafts(tmp_path):
         "## new", f"- {draft}: Fix x (ids: a1)",
         "## covered", f"- #12: ids a2 (same), draft {f / 'drafts' / 'comment-01.md'}",
         "## drop", "- ids h1: noise",
-        f"next: check the drafts with `sl feedback check {f}/drafts/*.md`, ask Max to approve the batch, file each with"
-        " `sl feedback file TITLE --body-file <draft>`, comment on the covered issues (merged.json), then"
-        " `sl feedback mark <ids>` with merged.json \"mark\""]
+        f"next: check the drafts with `sl feedback check {f}/drafts/*.md`, ask Max to approve the batch, file each new draft"
+        " with `sl feedback file TITLE --body-file <draft>`, post each checked comment draft as the comment body on its issue"
+        " (merged.json names each \"issue\" and \"draft\"), then `sl feedback mark <ids>` with merged.json \"mark\""]
 
 
 def test_merge_missing_proposal(tmp_path):
@@ -216,7 +216,7 @@ def test_write_folder_path_with_space(tmp_path):
     nxt = m.brief_lines(f)[-1]
     assert f"--plan '{f.parent.parent}'" in nxt
     assert f"--merge '{f}'" in nxt
-    propose(f, 1, [{"ids": ["a1", "a2", "h1"], "verdict": "drop", "why": "w"}])
+    propose(f, 1, [{"ids": ["a1", "a2", "h1"], "verdict": "new", "title": "t", "body": "b"}])
     assert f"sl feedback check '{f}'/drafts/*.md" in m.merge(f)[0][-1]
 
 
@@ -259,6 +259,12 @@ def test_repo_and_hosts_reach_next_line(tmp_path):
     assert " --repo o/n" in nxt.split("`sl feedback check")[1].split("`")[0]
     assert "--body-file <draft> --repo o/n" in nxt
     assert "sl feedback mark <ids> --host h1 --host h2" in nxt
+
+
+def test_filed_mark_line_keeps_hosts(tmp_path):
+    m = load()
+    f = m.write_folder(tmp_path, report(), ENTRIES, OPEN, [], 2, [], hosts=["h1", "far box"])
+    assert "filed already: `sl feedback mark f1 --host h1 --host 'far box'`" in m.brief_lines(f)
 
 
 @pytest.mark.parametrize("item, msg", [
@@ -328,3 +334,117 @@ def test_covered_comment_draft_and_feedback_ids(tmp_path):
     got = feedback.filed([{"id": i} for i in ("a1", "a2")],
                          [{"number": 5, "title": "t", "body": c.read_text(encoding="utf-8"), "comments": []}])
     assert got == {"a1": 5, "a2": 5}
+    # F-T1-11: the comment posted is the checked draft, never the raw JSON field
+    assert ('post each checked comment draft as the comment body on its issue (merged.json names each "issue" and "draft")'
+            in lines[-1])
+
+
+# F-T1-6 .. F-T1-11
+
+def test_write_folder_name_taken_at_mkdir(tmp_path, monkeypatch):
+    m = load()
+    monkeypatch.setattr(m.time, "strftime", lambda fmt, *a: "20261208-170000")
+    real, raced = m.Path.mkdir, []
+
+    def mkdir(self, *a, **kw):
+        if self.name == "20261208-170000" and not raced:  # another --brief call takes the name just before this mkdir
+            raced.append(True)
+            real(self, parents=True)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(m.Path, "mkdir", mkdir)
+    assert folder2(tmp_path, m).name == "20261208-170000-2"
+
+
+GOOD_BRIEF = {"k": 1, "output": "p.json", "ids": ["a1"]}
+
+
+@pytest.mark.parametrize("name, data, msg", [
+    ("assign.json", {"briefs": [{}]}, "assign.json: bad brief record"),
+    ("assign.json", {"briefs": ["x"]}, "assign.json: bad brief record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF | {"k": True}]}, "assign.json: bad brief record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF | {"output": 5}]}, "assign.json: bad brief record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF | {"ids": [["a1"]]}]}, "assign.json: bad brief record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF], "filed": [{}]}, "assign.json: bad filed record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF], "filed": 5}, "assign.json: bad filed record"),
+    ("assign.json", {"briefs": [GOOD_BRIEF], "hosts": 5}, "assign.json: hosts is not a list"),
+    ("issues.json", {"open": ["x"], "closed": []}, "issues.json: bad issue record"),
+    ("issues.json", {"open": {"number": 9}, "closed": []}, "issues.json: bad issue record"),
+])
+def test_merge_malformed_nested_metadata(tmp_path, name, data, msg):
+    m = load()
+    f = folder2(tmp_path, m)
+    (f / "merged.json").write_text("old", encoding="utf-8")
+    (f / name).write_text(json.dumps(data), encoding="utf-8")
+    assert m.merge(f) == ([], [msg])
+    assert (f / "merged.json").read_text(encoding="utf-8") == "old"
+
+
+def test_merge_unreadable_proposal(tmp_path, monkeypatch):
+    m = load()
+    f = folder2(tmp_path, m)
+    one, two = ok_items()
+    propose(f, 1, one)
+    propose(f, 2, two)
+    real = m.Path.read_text
+
+    def read_text(self, *a, **kw):
+        if self.name == "proposal-1.json":
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(m.Path, "read_text", read_text)
+    lines, errors = m.merge(f)
+    assert lines == [] and errors == ["brief 1: cannot read the proposal ([Errno 13] Permission denied)"]
+    assert not (f / "merged.json").exists()
+
+
+def old_outputs(f):
+    (f / "merged.json").write_text("old", encoding="utf-8")
+    (f / "drafts").mkdir()
+    (f / "drafts" / "01.md").write_text("old draft", encoding="utf-8")
+
+
+def assert_old_outputs(f):
+    assert (f / "merged.json").read_text(encoding="utf-8") == "old"
+    assert [(p.name, p.read_text(encoding="utf-8")) for p in (f / "drafts").iterdir()] == [("01.md", "old draft")]
+
+
+@pytest.mark.parametrize("extra, msg", [
+    ({"draft": "x.md"}, "draft is a reserved output field"),
+    ({"brief": 2}, "brief is a reserved output field"),
+    ({"title": ["t"]}, "title must be a string"),
+    ({"body": 5}, "body must be a string"),
+    ({"issue": "12"}, "issue must be a number or null"),
+])
+def test_merge_bad_item_fields_keep_outputs(tmp_path, extra, msg):
+    m = load()
+    f = folder2(tmp_path, m)
+    old_outputs(f)
+    propose(f, 1, [{"ids": ["a1", "a2"], "verdict": "drop", "why": "w"} | extra])
+    propose(f, 2, ok_items()[1])
+    assert m.merge(f) == ([], [f"brief 1 item 1: {msg}"])
+    assert_old_outputs(f)
+
+
+@pytest.mark.parametrize("envelope, named", [({}, "None"), ({"brief": True}, "True"), ({"brief": 1.0}, "1.0")])
+def test_merge_envelope_needs_brief_number(tmp_path, envelope, named):
+    m = load()
+    f = folder2(tmp_path, m)
+    old_outputs(f)
+    one, two = ok_items()
+    (f / "proposal-1.json").write_text(json.dumps(envelope | {"items": one}), encoding="utf-8")
+    propose(f, 2, two)
+    assert m.merge(f) == ([], [f"brief 1: proposal names brief {named}"])
+    assert_old_outputs(f)
+
+
+@pytest.mark.parametrize("item", [{"verdict": "drop", "why": "w"}, {"verdict": "covered", "issue": 12}])
+def test_merge_next_line_without_drafts(tmp_path, item):
+    m = load()
+    f = folder2(tmp_path, m)
+    propose(f, 1, [{"ids": ["a1", "a2"]} | item])
+    propose(f, 2, ok_items()[1])
+    lines, errors = m.merge(f)
+    assert errors == []
+    assert lines[-1] == 'next: ask Max to approve the batch, then `sl feedback mark <ids>` with merged.json "mark"'
