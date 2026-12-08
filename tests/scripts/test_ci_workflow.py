@@ -157,3 +157,29 @@ def test_workflow_pins_and_permissions():
     assert "--locked" in text and "--shard ${{ matrix.shard }}/4" in text
     assert "fail-fast: false" in text
 
+
+def test_workflow_sets_up_node_24_gated_like_uv():
+    steps = re.split(r"^      - ", workflow_text(), flags=re.M)
+
+    def step(name):
+        found = [s for s in steps if s.startswith(f"uses: {name}@")]
+        assert len(found) == 1, name
+        return found[0]
+
+    node, uv = step("actions/setup-node"), step("astral-sh/setup-uv")
+    gate = "if: steps.scope.outputs.suite == 'true'"
+    assert gate in node and gate in uv
+    assert re.search(r"^\s+node-version: \"?24\"?$", node, re.M)
+    assert "package-manager-cache: false" in node
+    assert not re.search(r"^\s+cache:", node, re.M)
+
+
+
+def test_workflow_main_runs_get_their_own_concurrency_group():
+    text = workflow_text()
+    block = re.search(r"^concurrency:\n((?:  .*\n)+)", text, re.M)
+    assert block
+    assert (
+        "  group: ci-${{ github.ref != 'refs/heads/main' && github.ref || github.run_id }}\n" in block.group(1)
+    )
+    assert "  cancel-in-progress: true\n" in block.group(1)

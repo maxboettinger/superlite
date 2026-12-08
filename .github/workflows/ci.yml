@@ -9,8 +9,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   unit:
@@ -44,6 +44,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
           save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.suite == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: pytest
         if: steps.scope.outputs.suite == 'true'
         run: uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4 --shard ${{ matrix.shard }}/4
