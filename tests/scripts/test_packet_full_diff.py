@@ -98,3 +98,15 @@ def test_full_diff_lists_201st_untracked_file(tmp_path):
     assert all(f"diff --git a/{n} b/{n}" in full for n in names)
     assert "spec.md" not in full
     assert "out/packet.md" not in full
+
+
+def test_full_diff_keeps_both_sides_of_committed_rename(tmp_path):
+    """F-T6-1: a committed rename shows the source's deletion and the destination's addition, not only the latter."""
+    repo, base = make(tmp_path, "X = 1\nY = 2\nZ = 3\n")
+    git(repo, "mv", "a.py", "b.py")
+    git(repo, "commit", "-qm", "rename")
+    full = pt_review.full_diff(repo, base)
+    gone = file_hunk(full, "a.py")
+    assert "deleted file mode" in gone and "-X = 1\n" in gone
+    born = file_hunk(full, "b.py")
+    assert "new file mode" in born and "+X = 1\n" in born

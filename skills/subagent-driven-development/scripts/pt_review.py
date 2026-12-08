@@ -3065,7 +3065,7 @@ def full_diff(root: Path, base: str | None, ranges: RunRanges | None = None,  # 
         return ""  # O(1)
     changed: list[str] = []  # O(1)
     try:  # O(1)
-        nm = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", *rr.rng],  # O(X) + git spawn
+        nm = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", *rr.rng],  # both rename sides | O(X) + git spawn
                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)  # O(1)
         changed = [c for c in nm.stdout.split("\0") if c] if nm.returncode == 0 else []  # -z: git quotes no path | O(X)
     except (OSError, subprocess.TimeoutExpired):  # O(1)
