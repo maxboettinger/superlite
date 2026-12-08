@@ -11,10 +11,13 @@
                                                    (main's session for a batch lead's worker, #1430)
     feedback.py show ID... [--host H]...           print entries in full by id or id prefix; the hosts are read only
                                                    for an id not found here, an unknown or ambiguous id is exit 2
-    feedback.py triage [--host H]... [--all] [--since VERSION] [--json] [--issues FILE | --repo OWNER/NAME]
+    feedback.py triage [--host H]... [--all] [--since VERSION] [--json | --brief N] [--issues FILE | --repo OWNER/NAME] [--plan P]
                                                    untriaged entries of this machine and the listed hosts, duplicates
                                                    grouped, ranked by count, each matched against the open issues;
-                                                   --since keeps entries of that superlite version on (numeric compare), --json prints one object
+                                                   --since keeps entries of that superlite version on (numeric compare), --json prints one object;
+                                                   --brief N writes the inputs and N research briefs into <run>/feedback-triage/<time>/ (#1511)
+    feedback.py triage --merge DIR                 check that every id of a --brief folder comes back exactly once in its
+                                                   proposals, then write merged.json and drafts/<nn>.md; exit 2 and nothing written otherwise
     feedback.py check FILE... [--repo OWNER/NAME] [--allow W]...
                                                    name private text (project, host, home path) in a draft
     feedback.py file TITLE --body-file FILE [--repo OWNER/NAME] [--allow W]...
@@ -311,7 +314,7 @@ def _repo(a: argparse.Namespace) -> str | None:  # O(1) + up to two git processe
 
 
 def open_issues(a: argparse.Namespace) -> list[dict[str, Any]] | None:  # O(t) + up to two git processes and one gh process (network)
-    """Open issues as [{number, title}], or None when they could not be read (matching is then unknown, not new)."""
+    """Open issues as [{number, title, body, comments}], or None when they could not be read (matching is then unknown, not new)."""
     if a.issues:  # O(1)
         try:  # O(1)
             data = json.loads(Path(a.issues).read_text(encoding="utf-8"))  # O(t)
@@ -570,36 +573,97 @@ def _group_json(n: int, g: dict[str, Any], issues: list[dict[str, Any]] | None) 
             "issue": {"number": iss.get("number"), "title": iss.get("title", "")} if iss else None, "ids": [e["id"] for e in es]}
 
 
-def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
+def collect(a: argparse.Namespace) -> dict[str, Any] | None:  # O(i*g*w + i*t*w) + h ssh processes + up to two gh processes
+    """The triage's inputs, shared by the text, --json and --brief output: None after a bad --since (one stderr line).
+    Keys: total, read (entries after --all and --since), issues (open, None when unread), closed, by_id, groups, held."""
     since = None  # O(1)
     if a.since:  # O(1)
         since = version_key(a.since)  # O(1)
         if not since:  # O(1)
             print("error: --since takes a version such as 1.6.8", file=sys.stderr)  # O(1)
-            return 2  # O(1)
+            return None  # O(1)
     entries = all_entries(a.host)  # O(i*w) + spawns
     done = set() if a.all else triaged()  # O(x)
     entries = [e for e in entries if e["id"] not in done]  # O(i)
     if since:  # entries of an unknown version stay: they cannot be placed | O(1)
         entries = [e for e in entries if not version_key(e.get("version", "")) or _padded(version_key(e["version"])) >= _padded(since)]  # O(i)
-    total = len(entries)  # O(1)
+    c: dict[str, Any] = {"total": len(entries), "read": entries, "issues": None, "closed": [], "by_id": {}, "groups": [], "held": []}  # O(1)
     if not entries:  # O(1)
+        return c  # O(1)
+    issues = open_issues(a)  # O(t) + spawn
+    closed = closed_issues(a) if issues is not None else []  # O(t) + spawn
+    known = (issues or []) + closed  # open and recently closed: an id in either is filed | O(t)
+    by_id = filed(entries, known) if known else {}  # O(i*t*w)
+    groups, held = split_groups([e for e in entries if e["id"] not in by_id])  # O(i*g*w)
+    c.update(issues=issues, closed=closed, by_id=by_id, groups=groups, held=held)  # O(1)
+    return c  # O(1)
+
+
+def triage_json(a: argparse.Namespace, c: dict[str, Any]) -> dict[str, Any]:  # O(i*g*w + g*t*w)
+    by_id = c["by_id"]  # O(1)
+    return {"entries": c["total"], "since": a.since, "issues_read": c["issues"] is not None,  # O(i*g*w)
+            "groups": [_group_json(n, g, c["issues"]) for n, g in enumerate(c["groups"], 1)],
+            "filed": [{"issue": num, "ids": [k for k in by_id if by_id[k] == num]} for num in sorted(set(by_id.values()))],
+            "held": [e["id"] for e in c["held"]]}
+
+
+def triage_merge(folder: str) -> int:  # O(merge) | reads no inbox and no gh
+    import feedback_brief  # lazy: only --merge and --brief load it | O(1)
+    lines, errors = feedback_brief.merge(Path(folder))  # O(merge)
+    for err in errors:  # O(e) iterations
+        print(f"feedback triage merge: {err}", file=sys.stderr)  # O(1)
+    for ln in lines:  # O(l) iterations
+        print(ln)  # O(1)
+    return 2 if errors else 0  # O(1)
+
+
+def triage_brief(a: argparse.Namespace, c: dict[str, Any]) -> int:  # O(i*g*w + g*t*w + writes)
+    filed_ids = list(c["by_id"])  # O(i)
+    if c["total"] and c["issues"] is None:  # covered needs the open issues | O(1)
+        print("feedback triage: --brief needs the open issues; pass --issues FILE or --repo OWNER/NAME", file=sys.stderr)  # O(1)
+        return 2  # O(1)
+    if not c["groups"] and not c["held"]:  # O(1)
+        print("feedback triage: no group or held-back entry to brief")  # O(1)
+        if filed_ids:  # O(1)
+            print("filed already: `sl feedback mark " + " ".join(filed_ids) + "`")  # O(i)
+        return 0  # O(1)
+    import feedback_brief  # lazy | O(1)
+    import findings  # lazy | O(1)
+    import state  # lazy | O(1)
+    sd = state.resolve(a.plan).absolute()  # the briefs name paths for workers in any folder; the ./.superlite fallback is relative | O(d)
+    entries = [e | {"text": scrub(str(e.get("text") or ""))} | ({"command": scrub_command(str(e["command"]))} if e.get("command") else {})  # O(i*w)
+               for e in c["read"]]
+    tail = findings.standing_note(sd) + findings.worker_rules(sd)  # O(file)
+    folder = feedback_brief.write_folder(sd, triage_json(a, c), entries, c["issues"], c["closed"], a.brief, tail,  # O(i*w + t*w)
+                                       repo=a.repo, hosts=a.host)
+    for ln in feedback_brief.brief_lines(folder):  # O(n) iterations
+        print(ln)  # O(1)
+    return 0  # O(1)
+
+
+def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
+    if a.merge is not None:  # O(1)
+        if not a.merge:  # Path("") is the working folder | O(1)
+            print("feedback triage: --merge takes a --brief folder", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        return triage_merge(a.merge)  # O(merge)
+    if a.brief is not None and a.brief < 1:  # O(1)
+        print("feedback triage: --brief takes a number from 1 on", file=sys.stderr)  # O(1)
+        return 2  # O(1)
+    c = collect(a)  # O(i*g*w + i*t*w) + spawns
+    if c is None:  # O(1)
+        return 2  # O(1)
+    if a.brief is not None:  # O(1)
+        return triage_brief(a, c)  # O(writes)
+    total, issues, by_id, groups, held = c["total"], c["issues"], c["by_id"], c["groups"], c["held"]  # O(1)
+    if not total:  # O(1)
         if a.json:  # O(1)
             print(json.dumps({"entries": 0, "since": a.since, "issues_read": False, "groups": [], "filed": [], "held": []}, ensure_ascii=False))  # O(1)
         else:  # O(1)
             print(f"feedback triage: 0 {'' if a.all else 'untriaged '}entries" + (f" since {a.since}" if a.since else "") + ", 0 groups")  # O(1)
         return 0  # O(1)
-    issues = open_issues(a)  # O(t) + spawn
-    known = (issues or []) + (closed_issues(a) if issues is not None else [])  # open and recently closed: an id in either is filed | O(t) + spawn
-    by_id = filed(entries, known) if known else {}  # O(i*t*w)
-    entries = [e for e in entries if e["id"] not in by_id]  # O(i)
-    groups, held = split_groups(entries)  # O(i*g*w)
     if a.json:  # O(1)
-        out = {"entries": total, "since": a.since, "issues_read": issues is not None,  # O(i*g*w)
-               "groups": [_group_json(n, g, issues) for n, g in enumerate(groups, 1)],
-               "filed": [{"issue": num, "ids": [k for k in by_id if by_id[k] == num]} for num in sorted(set(by_id.values()))],
-               "held": [e["id"] for e in held]}
-        print(json.dumps(out, ensure_ascii=False))  # O(i*w)
+        print(json.dumps(triage_json(a, c), ensure_ascii=False))  # O(i*w)
         return 0  # O(1)
     print(f"feedback triage: {total} {'' if a.all else 'untriaged '}entries" + (f" since {a.since}" if a.since else "")  # O(1)
           + f", {len(groups) + len({by_id[k] for k in by_id})} groups" + (f", {len(held)} held back" if held else ""))
@@ -690,12 +754,15 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     p = sub.add_parser("triage", help="group and rank untriaged entries")  # O(1)
     p.add_argument("--since", help="only entries of this superlite version on (numeric, such as 1.6.8)")  # O(1)
-    p.add_argument("--json", action="store_true", help="print one JSON object instead of text")  # O(1)
+    x = p.add_mutually_exclusive_group()  # O(1)
+    x.add_argument("--json", action="store_true", help="print one JSON object instead of text")  # O(1)
+    x.add_argument("--brief", type=int, metavar="N", help="write the triage inputs and N research briefs into a folder of the run (#1511)")  # O(1)
+    x.add_argument("--merge", metavar="DIR", help="check and merge the proposals of a --brief folder into merged.json and drafts/ (#1511)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--all", action="store_true", help="include triaged entries")  # O(1)
     p.add_argument("--issues", help="JSON file of open issues (number, title) instead of gh")  # O(1)
     p.add_argument("--repo", help="OWNER/NAME for gh (default: origin of superlite's checkout, else of the working folder)")  # O(1)
-    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    p.add_argument("--plan", help="run folder for --brief (default: this session's run); ignored otherwise")  # O(1)
     p = sub.add_parser("mark", help="record entries as triaged")  # O(1)
     p.add_argument("ids", nargs="+")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox may hold the ids (default: feedback-hosts)")  # O(1)
