@@ -3181,11 +3181,17 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     if miss:  # O(1)
         warnings.append(miss)  # O(1)
 
-    # no Opus implementers (approved tasks only)
+    # Model: opus only on design tasks, never fable (D9)
     for t in plan.tasks:  # O(n) iterations
-        if t.status != "draft" and re.search(r"\bopus\b", t.field_text("model"), re.I):  # O(k*s)
-            issues.append(Issue(f"OPUS-TASK: {t.id} uses Model: opus; split it, or leave it on Sonnet and let a fixer-opus "  # O(1)
-                                "handle what Sonnet can't", [t.id]))  # O(1)
+        if t.status == "draft":  # O(1)
+            continue  # O(1)
+        model = t.explicit_features.get("model") or ""  # O(k*s)
+        if model == "fable":  # O(1)
+            issues.append(Issue(f"OPUS-TASK: {t.id} uses Model: fable; Fable cost 4.2x Sonnet on replayed tasks and passed no more "  # O(1)
+                                "hidden tests, implementer-models 2026-12-08", [t.id]))  # O(1)
+        elif model == "opus" and t.explicit_features.get("kind") == "mechanical":  # O(1)
+            issues.append(Issue(f"OPUS-TASK: {t.id} uses Model: opus but is Kind: mechanical; a mechanical task runs on haiku or sonnet",  # O(1)
+                                [t.id]))  # O(1)
 
     # Kind / Model: haiku is for mechanical tasks only (approved tasks only)
     focus = review_focus_cases(plan)  # O(L)
