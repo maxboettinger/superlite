@@ -234,6 +234,39 @@ def _not_a_run(path: Path, me: Path | None) -> bool:  # O(d) #1324: below any .s
     return any(a.name == ".superlite" for a in path.parents)  # O(d)
 
 
+def other_checkout(root: str | Path, plan: str | None, env: Mapping[str, str]) -> Path | None:  # O(d) file reads, no spawn #1508
+    """-> the resolved top of the checkout holding the run's state folder when it is another checkout of the same
+    repository than root's, else None. It checks `plan` (relative: against root; a file: its folder), then env
+    SUPERLITE_STATE_DIR, and returns the first that is another checkout. A checkout below a `.superlite` folder (task,
+    worker, scratch, mutation tree) is never compared.
+    e.g.: other_checkout(main, None, {"SUPERLITE_STATE_DIR": "<main>/.claude/worktrees/b1/.superlite"}) -> Path("<main>/.claude/worktrees/b1")
+    e.g.: other_checkout(main, "<main>/.superlite", {"SUPERLITE_STATE_DIR": "<wt>/.superlite"}) -> Path("<wt>")
+    e.g.: other_checkout(wt, None, {"SUPERLITE_STATE_DIR": "<wt>/.superlite"}) -> None"""
+    import state  # noqa: E402  # O(1) lazy
+    mine = state.git_root(root)  # O(d)
+    if mine is None:  # O(1)
+        return None  # O(1)
+    mine = mine.resolve()  # O(d)
+    if _not_a_run(mine, None):  # O(d)
+        return None  # O(1)
+    for named in (plan, env.get("SUPERLITE_STATE_DIR")):  # the explicit --plan first, then the variable | O(1) iterations
+        if not named:  # O(1)
+            continue  # O(1)
+        folder = Path(root) / named  # an absolute path replaces root | O(1)
+        if folder.is_file():  # a plan file names its folder | O(1)
+            folder = folder.parent  # O(1)
+        theirs = state.git_root(folder)  # O(d)
+        if theirs is None:  # O(1)
+            continue  # O(1)
+        theirs = theirs.resolve()  # O(d)
+        if theirs == mine or _not_a_run(theirs, None):  # O(d)
+            continue  # O(1)
+        same = state.common_dir(theirs)  # O(d)
+        if same is not None and same == state.common_dir(mine):  # O(d)
+            return theirs  # O(1)
+    return None  # O(1)
+
+
 def make_run_folder(path: str | Path) -> Path:  # O(1) + spawns #1381
     """-> `<path>/.superlite`, made when missing and added to info/exclude; OSError propagates."""
     sd = Path(path) / ".superlite"  # O(1)
