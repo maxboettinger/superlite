@@ -90,7 +90,7 @@ def test_commit_scope_blocks_count_and_resolved_ones_do_not(tmp_path, capsys, au
              "kind": "exception", "agent": "commit_task", "resolution": "open"}
     plan = run_folder(tmp_path, [scope, {**scope, "context": "T1: src/x.py committed with T1; earlier block resolved", "resolution": "resolved"},
                                  {**scope, "file": "src/y.py", "kind": "workaround", "resolution": "accepted",
-                                  "context": "T1: shared test adjusted"},
+                                  "context": "T1: a workaround the user accepted"},
                                  {"file": "a.py", "line": 1, "context": "boom", "kind": "exception", "agent": "implementer", "resolution": "open"}])
     out = finish_out(capsys, "--plan", str(plan))
     assert "superlite stops this run: 1 exception (commit_task)" in out.splitlines()

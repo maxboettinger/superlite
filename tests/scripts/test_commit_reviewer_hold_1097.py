@@ -188,20 +188,20 @@ def test_two_reviewers_named(run, capsys):
     assert checkpoint_files(sd) == ["src/b.py"]
 
 
-def test_shared_test_under_scope_dir_held_without_shared_line(run, capsys):
+def test_also_test_under_scope_dir_held(run, capsys):
     repo, sd, plan = run
     reviewer(sd, "src/a.py, tests/")
     write(repo, SHARED, "def test_x():\n    assert 2\n")
     write(repo, "src/b.py", "X = 2\n")
-    assert commit_task.main(["T1", "--plan", plan]) == 0
+    assert commit_task.main(["T1", "--plan", plan, "--also", SHARED, "--ruling", "T1 updates it"]) == 0
     err = capsys.readouterr().err
     assert NOTE + SHARED in err
-    assert "shared-test" not in err
+    assert "a test outside" not in err
     assert checkpoint_files(sd) == ["src/b.py"]
 
 
 def test_read_only_roles_hold_nothing(run, capsys):
-    """A busy research worker and final reviewer read files, never edit them: their briefs hold no shared test."""
+    """A busy research worker and final reviewer read files, never edit them: their briefs hold no test the task commits."""
     repo, sd, plan = run
     for wid, role, label, name in (("W5", "research", "R1", "research-r1.md"), ("W6", "final-reviewer", "FR1", "review-packet.md")):
         brief = sd / name
@@ -209,8 +209,7 @@ def test_read_only_roles_hold_nothing(run, capsys):
         add_worker(sd, wid, {"state": "busy", "role": role, "task": label, "brief": str(brief)})
     assert commit_task.busy_briefs(str(sd), None) == {}
     write(repo, SHARED, "def test_x():\n    assert 2\n")
-    assert commit_task.main(["T1", "--plan", plan]) == 0
+    assert commit_task.main(["T1", "--plan", plan, "--also", SHARED, "--ruling", "T1 updates it"]) == 0
     err = capsys.readouterr().err
-    assert "shared-test" in err
     assert "left uncommitted" not in err
     assert checkpoint_files(sd) == [SHARED]

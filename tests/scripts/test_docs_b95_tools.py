@@ -47,6 +47,20 @@ def test_commit_task_row():
     assert "(`left uncommitted (claimed by Tn): F`)" not in r
 
 
+def test_tools_commit_task_unowned_test_note_1505():
+    r = row("commit_task")
+    has(r, "left uncommitted (a test outside Tn's Owns; if Tn changed it: commit_task Tn --also F --ruling TEXT): F")
+    assert "joins the task (logged)" not in r
+    assert "a modified, tracked test under `tests/` that no task owns joins the task" not in TOOLS
+    assert "shared-test" not in TOOLS and "changed while busy" not in TOOLS
+    assert "a `docs.md` in the folder of an owned path or a parent joins the task" in r
+
+
+def test_tools_incident_resolve_location_1506():
+    has(row("incident"), "closes every kind at that location", "matches any open entry of kind K",
+        "stale test failures left out")
+
+
 def test_testcmd_row():
     has(row("testcmd"), "membership", "not in a test target")
 
