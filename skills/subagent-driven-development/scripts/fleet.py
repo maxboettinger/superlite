@@ -1957,7 +1957,7 @@ def _t3_refusal(argv: Sequence[str]) -> str | None:  # the T3_REFUSALS line for 
     if cmd == "run":  # O(1)
         return T3_REFUSALS["run"].format(layer=_flag_arg(argv, "--layer") or "<layer>")  # O(n)
     if cmd == "spawn":  # O(1)
-        if _flag_arg(argv, "--machine") is not None:  # O(n)
+        if _flag_arg(argv, "--machine") not in (None, "local"):  # local is this machine; another one is Herdr-only | O(n)
             return T3_REFUSALS["machine"]  # O(1)
         if _role_arg(argv) == "lead":  # O(n)
             return T3_REFUSALS["lead"]  # O(n)

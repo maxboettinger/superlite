@@ -245,3 +245,12 @@ def test_placement_skipped_under_t3(world, monkeypatch):
     assert fleet._placed(world.sd, "implementer", world.proj) == "box"
     _fleet(world, backend="t3")
     assert fleet._placed(world.sd, "implementer", world.proj) is None
+
+
+def test_spawn_machine_local_not_refused(world, monkeypatch, capsys):  # local is this machine: only another machine is Herdr-only
+    _fleet(world, {"W1": _rec()})
+    with pytest.raises(SystemExit):  # it fails later for other reasons
+        fleet.main(["spawn", "--machine", "local"])
+    assert fleet.T3_REFUSALS["machine"] not in capsys.readouterr().err
+    assert fleet._t3_refusal(["spawn", "--machine", "local"]) is None
+    assert fleet._t3_refusal(["spawn", "--machine", "box"]) == fleet.T3_REFUSALS["machine"]
