@@ -5,6 +5,10 @@ Knobs: FAKE_T3_START_STATUS (completed), FAKE_T3_REPLY (READY), FAKE_T3_SWITCH_T
 FAKE_T3_SEND_REPLY (Status: DONE), FAKE_T3_SEND_STATUS (running), FAKE_T3_FAIL ("<cmd> <sub>"), FAKE_T3_BIND=1.
 `thread start`: FAKE_T3_NO_THREAD=1; with --wait FAKE_T3_WAIT (done | fail | ask | hang), FAKE_T3_WAIT_DELAY (0),
 FAKE_T3_END_STATUS (completed), FAKE_T3_OUTPUT_<TITLE WORD>, FAKE_T3_OUTPUT. --worktree REF uses $T3CODE_HOME.
+`workflow start|show|cancel`: runs keyed by --key, FAKE_T3_WF_END (completed | failed | paused | hang),
+FAKE_T3_WF_ERROR (start exits 1 with this line, creates nothing). The step thread uses add_worktree at baseRef.
+`workflow start` takes a project id or the folder of a registered project; any other folder makes a run that is `paused` with
+detail "No project is registered at <folder>." and has no step thread (T3 0.1.16 does the same).
 """
 import fcntl
 import json
@@ -75,6 +79,14 @@ def project_for(st, ref):
     if best is None:
         die(f"error: no project matches {ref}")
     return best
+
+
+def registered(st, ref):
+    """The live project a workflow start names by id or by exact folder; None when none is registered there."""
+    for p in st["projects"].values():
+        if not p["archived"] and ref in (p["id"], p["root"].rstrip("/")):
+            return p
+    return None
 
 
 def harness_key(thread_id):  # copy of state.harness_key
@@ -150,6 +162,67 @@ def wait(tid):
         die(f"error: thread {tid} waits for an answer", 2)
     print(json.dumps({"threadId": tid, "runId": t["latestRunId"], "status": t["status"],
                       "reply": t["messages"][-1]["text"], "output": output_for(t["title"])}))
+
+
+def run_view(st, run):
+    if run["threadId"] is None:
+        return {"run": {"runId": run["runId"], "status": run["status"], "result": None, "detail": run.get("detail")}, "steps": []}
+    t = st["threads"][run["threadId"]]
+    step = {"name": "member", "status": t["status"], "threadId": t["threadId"]}
+    result = {"value": output_for(t["title"]), "thread": {"threadId": t["threadId"]}} if run["status"] == "completed" else None
+    detail = f"member {t['status']}" if run["status"] in ("failed", "paused") else None
+    return {"run": {"runId": run["runId"], "status": run["status"], "result": result, "detail": detail}, "steps": [step]}
+
+
+def workflow_start(st, rest):
+    wf, key, raw = positionals(rest, {"--key", "--input"})[0], opt(rest, "--key"), opt(rest, "--input")
+    if os.environ.get("FAKE_T3_WF_ERROR"):
+        die(os.environ["FAKE_T3_WF_ERROR"])
+
+    def initial(r):
+        return {"run": {"runId": r["runId"], "status": "running", "result": None, "detail": None}, "steps": []}
+
+    st.setdefault("runs", {})
+    st.setdefault("keys", {})
+    if key in st["keys"]:
+        print(json.dumps(initial(st["runs"][st["keys"][key]])))
+        return
+    payload = json.loads(raw)
+    proj = registered(st, payload["project"])
+    if proj is None:
+        st["next_run"] = st.get("next_run", 0) + 1
+        rid = f"wf-{st['next_run']}"
+        detail = f"No project is registered at {payload['project']}."
+        st["runs"][rid] = {"runId": rid, "threadId": None, "status": "paused", "key": key, "detail": detail}
+        st["keys"][key] = rid
+        save(st)
+        print(json.dumps(initial(st["runs"][rid])))
+        return
+    st["next_thread"] += 1
+    st["next_run"] = st.get("next_run", 0) + 1
+    n, rid, tid = st["next_thread"], f"wf-{st['next_run']}", f"thr-{st['next_thread']}"
+    path, branch = add_worktree(proj["root"], payload["baseRef"], n)
+    end = os.environ.get("FAKE_T3_WF_END") or "completed"
+    run_status = {"completed": "completed", "failed": "failed", "paused": "paused"}.get(end, "running")
+    thread_status = {"completed": "completed", "failed": "failed", "paused": "failed"}.get(end, "running")
+    st["threads"][tid] = {
+        "threadId": tid, "projectId": proj["id"], "title": payload["title"], "status": thread_status, "link": f"t3://thread/{tid}",
+        "providerInstanceId": payload["instance"], "latestRunId": f"run-{n}-1", "pendingRequestCount": 0,
+        "pendingBackgroundTasks": [], "runs": 1, "worktreePath": path, "branch": branch,
+        "messages": [{"role": "user", "runId": f"run-{n}-1", "text": payload["brief"]}],
+    }
+    st["runs"][rid] = {"runId": rid, "threadId": tid, "status": run_status, "key": key}
+    st["keys"][key] = rid
+    save(st)
+    print(json.dumps(initial(st["runs"][rid])))
+
+
+def workflow_known(st, rest):
+    rid = positionals(rest, set())[0]
+    run = st.get("runs", {}).get(rid)
+    if run is None:
+        die(f"Workflow run {rid} was not found.")
+    return run
 
 
 def main():
@@ -249,6 +322,18 @@ def main():
                 row.pop("pendingRequestCount")
                 rows.append(row)
         print(json.dumps(rows))
+    elif (cmd, sub) == ("workflow", "start"):
+        workflow_start(st, rest)
+    elif (cmd, sub) == ("workflow", "show"):
+        print(json.dumps(run_view(st, workflow_known(st, rest))))
+    elif (cmd, sub) == ("workflow", "cancel"):
+        run = workflow_known(st, rest)
+        if run["status"] in ("running", "waiting", "paused"):
+            run["status"] = "cancelled"
+            if run["threadId"] is not None:
+                st["threads"][run["threadId"]]["status"] = "interrupted"
+            save(st)
+        print(json.dumps(run_view(st, run)))
     else:
         die(f"error: unknown command {cmd} {sub}", 2)
 
