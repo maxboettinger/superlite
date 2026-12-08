@@ -83,6 +83,20 @@ def run(cmd: list[str], timeout: float = CALL_TIMEOUT, env: dict[str, str] | Non
     return res.stdout.decode("utf-8", "replace")  # O(o)
 
 
+def job_log(repo: str, job_id: object) -> str:  # O(o)
+    """A job's log. gh 2.103+ refuses terminal escape sequences unless told otherwise; an older gh has no such flag."""
+    cmd = ["gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs"]  # O(1)
+    try:  # O(1)
+        res = subprocess.run([*cmd[:2], "--allow-escape-sequences", *cmd[2:]], capture_output=True, timeout=CALL_TIMEOUT)  # O(o)
+    except (OSError, subprocess.TimeoutExpired) as exc:  # O(1)
+        raise Fallback(f"gh api failed ({type(exc).__name__})") from exc  # O(1)
+    if res.returncode == 0:  # O(1)
+        return res.stdout.decode("utf-8", "replace")  # O(o)
+    if b"unknown flag" in res.stderr:  # an older gh: retry once without it | O(1)
+        return run(cmd)  # O(o)
+    raise Fallback(f"gh api failed ({res.returncode})")  # O(1)
+
+
 def probe(cmd: list[str]) -> subprocess.CompletedProcess[str]:  # O(o)
     """A git call whose exit code is the answer; a hang or a missing binary is a Fallback."""
     try:  # O(1)
@@ -231,7 +245,7 @@ def ci(argv: list[str]) -> int:  # O(o)
     total = total or SHARDS  # O(1)
     results: dict[int, tuple[dict[str, int], float, list[str]]] = {}  # O(1)
     for k, job in sorted(jobs.items()):  # O(j)
-        raw = run(["gh", "api", f"repos/{repo}/actions/jobs/{job['databaseId']}/logs"])  # O(o)
+        raw = job_log(repo, job["databaseId"])  # O(o)
         got = shard_result(clean_log(raw), testcmd.PYTEST_SUMMARY)  # O(o)
         if got and k <= total:  # O(1)
             results[k] = got  # O(1)

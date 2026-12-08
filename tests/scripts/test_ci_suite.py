@@ -35,6 +35,12 @@ line = " ".join(args)
 if any(f in line for f in sc.get("fail", [])):
     sys.stderr.write("gh: boom\\n")
     sys.exit(1)
+if args[0] == "api" and "/jobs/" in line and sc.get("escape") and "--allow-escape-sequences" not in args:
+    sys.stderr.write("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n")
+    sys.exit(1)
+if args[0] == "api" and "/jobs/" in line and sc.get("old_gh") and "--allow-escape-sequences" in args:
+    sys.stderr.write("unknown flag: --allow-escape-sequences\\n")
+    sys.exit(1)
 if args[0] == "api" and "/jobs/" in line:
     sys.stdout.write(sc["logs"][line.split("/jobs/")[1].split("/")[0]])
 elif args[0] == "api" and "actions/runs" in line:
@@ -188,6 +194,29 @@ def test_red_run_lists_failures(tmp_path):
     assert parsed["names"] == ["tests/b.py::boom"]
     assert (parsed["failed"], parsed["skipped"]) == (1, 1)
     assert "FAILED tests/b.py::boom" in res.stdout and "SKIPPED tests/c.py::s" in res.stdout
+
+
+def test_gh_escape_sequence_refusal_is_not_a_fallback(tmp_path):
+    sc = green_scenario()
+    sc["escape"] = True
+    sc["views"] = [view([job(1, "failure"), job(2), job(3), job(4)], "failure")]
+    sc["logs"]["101"] = log("1 failed, 4 passed in 3.00s", ("FAILED tests/b.py::boom - assert 1 == 2",))
+    rig = Rig(tmp_path, sc)
+    res = rig.suite()
+    assert res.returncode == 1 and not rig.real_argv(), res.stderr
+    assert testcmd.parse_output(res.stdout, res.returncode)["names"] == ["tests/b.py::boom"]
+    logs = [c for c in rig.gh() if c[0] == "api" and "/jobs/" in " ".join(c)]
+    assert all("--allow-escape-sequences" in c for c in logs)
+
+
+def test_old_gh_without_the_flag_still_reads_logs(tmp_path):
+    sc = green_scenario()
+    sc["old_gh"] = True
+    rig = Rig(tmp_path, sc)
+    res = rig.suite()
+    assert res.returncode == 0 and not rig.real_argv(), res.stderr
+    assert res.stdout.splitlines()[-1] == "91 passed, 1 skipped in 12.00s"
+    assert any(c[0] == "api" and "/jobs/101/" in " ".join(c) and "--allow-escape-sequences" not in c for c in rig.gh())
 
 
 def test_captured_output_is_not_read(tmp_path):
