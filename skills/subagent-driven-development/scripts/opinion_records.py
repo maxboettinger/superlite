@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Records of T3 opinion threads: one JSON file per call in <sd>/opinions/threads, changed under one lock, and the launcher."""
+"""Records of T3 opinion members: one JSON file per call in <sd>/opinions/threads, changed under one lock."""
 
 # Complexity notation:
-# r = record files, s = bytes of one record, a = launcher argv length
+# r = record files, s = bytes of one record
 from __future__ import annotations  # O(1)
 
 import contextlib  # O(1)
@@ -15,7 +15,7 @@ import incident  # its lock works on Windows too | O(1)
 import t3_registry  # O(1)
 
 if TYPE_CHECKING:  # O(1)
-    from collections.abc import Generator, Sequence  # O(1)
+    from collections.abc import Generator  # O(1)
     from pathlib import Path  # O(1)
 
 OPEN = ("starting", "submitted", "pending")  # O(1)
@@ -23,7 +23,7 @@ OPEN = ("starting", "submitted", "pending")  # O(1)
 
 @contextlib.contextmanager  # O(1)
 def locked(sd: Path) -> Generator[None]:  # O(1) plus wait for the lock
-    """Hold <sd>/opinions/lock. Not reentrant: claim, update and launch take it themselves, so call none of them inside."""
+    """Hold <sd>/opinions/lock. Not reentrant: claim, update and move take it themselves, so call none of them inside."""
     d = sd / "opinions"  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
     with open(d / "lock", "a") as lf:  # O(1)
@@ -65,7 +65,7 @@ def claim(sd: Path, member: str, stage: str, fields: dict[str, Any]) -> dict[str
         if any(x["member"] == member for x in open_records(sd)):  # O(r * s)
             return None  # O(1)
         rec = {"nonce": t3_registry.new_nonce(), "member": member, "stage": stage, "state": "starting",  # O(1)
-               "opinion_pid": os.getpid(), "client_pid": None, "thread": None, "created": time.time(), **fields}  # O(s)
+               "opinion_pid": os.getpid(), "thread": None, "created": time.time(), **fields}  # O(s)
         _save(sd, rec)  # O(s)
     return rec  # O(1)
 
@@ -103,13 +103,3 @@ def pid_alive(pid: object) -> bool:  # O(1)
     except (OSError, OverflowError):  # O(1)
         return False  # O(1)
     return True  # O(1)
-
-
-def launch(sd: Path, nonce: str, argv: Sequence[str]) -> int:  # O(s + a)
-    """Exec `argv` for a record still `starting`, with this pid as its client_pid; return 0 without running it otherwise."""
-    with locked(sd):  # O(1)
-        rec = load(sd, nonce)  # O(s)
-        if rec is None or rec.get("state") != "starting":  # O(1)
-            return 0  # O(1)
-        _save(sd, {**rec, "client_pid": os.getpid(), "state": "submitted"})  # O(s)
-    os.execvp(argv[0], list(argv))  # replaces this process, which keeps its pid | O(a)

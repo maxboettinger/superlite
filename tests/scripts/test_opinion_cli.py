@@ -19,6 +19,7 @@ import opinion  # noqa: E402
 import opinion_codex  # noqa: E402
 import opinion_git  # noqa: E402
 import opinion_records  # noqa: E402
+import opinion_t3  # noqa: E402
 import t3_client  # noqa: E402
 
 GIT_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
@@ -57,18 +58,26 @@ class World:
         return self.main("run", "--stage", "review", "--plan", str(self.plan), "--round", str(rnd),
                          "--input", str(self.packet), "--member", member)
 
-    def t3_mode(self, instance: bool = True) -> None:
+    def t3_mode(self, instance: bool = True, register: bool = True, lead_in: Path | None = None) -> None:
         self.mp.setenv("SUPERLITE_HARNESS", "t3")
         settings = self.tmp / "settings.json"
         rows = {"codex": {"driver": "codex"}} if instance else {"claude": {"driver": "claudeAgent"}}
         settings.write_text(json.dumps({"providerInstances": rows}), encoding="utf-8")
         self.mp.setenv("SUPERLITE_T3_SETTINGS", str(settings))
-        self.project = self.t3.add_project(str(self.root))
-        out = subprocess.run([str(_t3fake.FAKE), "thread", "start", self.project, "-", "--title", "lead", "--json"],
+        self.project = self.t3.add_project(str(self.root)) if register else ""
+        if lead_in is not None:  # the lead's thread lives in another project than the reviewed repository
+            lead_in.mkdir(exist_ok=True)
+            lead_project = self.t3.add_project(str(lead_in))
+        else:
+            lead_project = self.project or self.t3.add_project(str(self.tmp / "lead-project"))
+        out = subprocess.run([str(_t3fake.FAKE), "thread", "start", lead_project, "-", "--title", "lead", "--json"],
                              input="hi", capture_output=True, text=True, check=True, timeout=30).stdout
         self.mp.setenv("T3CODE_THREAD_ID", json.loads(out)["threadId"])
 
     def opinion_starts(self) -> list[list[str]]:
+        return [c for c in self.t3.calls() if c[:3] == ["workflow", "start", "member-call"]]
+
+    def thread_starts(self) -> list[list[str]]:
         return [c for c in self.t3.calls() if c[:2] == ["thread", "start"] and "--worktree" in c]
 
     def records(self) -> list[dict[str, Any]]:
@@ -88,8 +97,7 @@ def w(tmp_path: Path, monkeypatch: Any, capsys: Any) -> World:
     monkeypatch.setenv("SUPERLITE_HARNESS", "claude-code")
     monkeypatch.setenv("FAKE_CODEX_OUTPUT", APPROVED)
     monkeypatch.setenv("FAKE_T3_OUTPUT", APPROVED)
-    for name in ("FAKE_T3_NO_THREAD", "FAKE_T3_WAIT", "FAKE_T3_WAIT_DELAY", "FAKE_T3_END_STATUS", "FAKE_T3_OUTPUT_SOL",
-                 "FAKE_T3_OUTPUT_ASTRA"):
+    for name in ("FAKE_T3_WF_END", "FAKE_T3_WF_ERROR", "FAKE_T3_OUTPUT_SOL", "FAKE_T3_OUTPUT_ASTRA"):
         monkeypatch.delenv(name, raising=False)
     root = (tmp_path / "r").resolve()
     root.mkdir()
@@ -134,17 +142,17 @@ def test_claude_code_runs_codex_exec(w: World) -> None:
     assert f"results: {w.sd / 'opinions' / 'review-1.json'}" in out.splitlines()
 
 
-def test_t3_runs_threads_and_leaves_nothing(w: World) -> None:
+def test_t3_run_end_to_end_workflow(w: World) -> None:
     w.t3_mode()
     (w.root / "a.txt").write_text("alpha\nbeta\ndirty\n", encoding="utf-8")
     before = w.git("status", "--porcelain")
     code, out, err = w.review(1)
     assert code == 0, out + err
-    starts = w.opinion_starts()
-    assert len(starts) == 1
-    argv = starts[0]
-    assert argv[argv.index("--provider") + 1] == "codex"
-    assert re.fullmatch(r"[0-9a-f]{40}", argv[argv.index("--worktree") + 1])
+    [argv] = w.opinion_starts()
+    payload = json.loads(argv[argv.index("--input") + 1])
+    assert (payload["instance"], payload["project"]) == ("codex", str(w.root))
+    assert re.fullmatch(r"[0-9a-f]{40}", payload["baseRef"])
+    assert w.thread_starts() == []
     assert w.codex.calls() == []
     assert w.opinion_refs() == ""
     assert w.git("branch", "--list", "t3/*") == ""
@@ -153,19 +161,21 @@ def test_t3_runs_threads_and_leaves_nothing(w: World) -> None:
     assert w.git("status", "--porcelain") == before
     assert "opinion: sol APPROVED findings=0" in out.splitlines()
     assert f"report: {w.sd / 'opinions' / 'FR1-sol.json'}" in out.splitlines()
+    assert not any(x.startswith("t3-stop:") for x in out.splitlines())
 
 
-@pytest.mark.parametrize("case", ["no-instance", "fleet", "no-thread", "snapshot"])
+@pytest.mark.parametrize("case", ["no-instance", "unregistered", "no-checkout", "no-workflow", "snapshot"])
 def test_fallbacks_to_codex_exec(w: World, case: str) -> None:
-    w.t3_mode(instance=case != "no-instance")
-    why = {"no-instance": "no codex instance", "fleet": f"fleet-owned project {w.project}",
-           "no-thread": "No thread was created", "snapshot": "snapshot failed: boom"}[case]
-    if case == "fleet":
-        d = Path(os.environ["SUPERLITE_HOME"]) / "harness" / "workers" / "0123456789abcdef"
-        d.mkdir(parents=True)
-        (d / "meta").write_text(json.dumps({"project": w.project}), encoding="utf-8")
-    if case == "no-thread":
-        w.mp.setenv("FAKE_T3_NO_THREAD", "1")
+    if case != "unregistered":
+        w.t3_mode(instance=case != "no-instance")
+    why = {"no-instance": "no codex instance", "unregistered": f"No project is registered at {w.root}.", "no-checkout": f"no git checkout for {w.root}",
+           "no-workflow": "No workflow named member-call is registered.", "snapshot": "snapshot failed: boom"}[case]
+    if case == "unregistered":
+        w.t3_mode(register=False)
+    if case == "no-checkout":
+        w.mp.setattr(opinion_t3, "repo_folder", lambda _root: None)
+    if case == "no-workflow":
+        w.mp.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
     if case == "snapshot":
         def boom(*_a: Any) -> dict[str, str]:
             raise opinion_git.SnapshotError("boom")
@@ -177,6 +187,19 @@ def test_fallbacks_to_codex_exec(w: World, case: str) -> None:
     assert "opinion: sol APPROVED findings=0" in out.splitlines()
     assert w.opinion_refs() == ""
     assert all(r["state"] not in opinion_records.OPEN for r in w.records()) if w.sd.joinpath("opinions", "threads").is_dir() else True
+
+
+def test_reviewing_another_repository_than_the_threads_project(w: World) -> None:
+    w.t3_mode(lead_in=w.tmp / "project-a")
+    code, out, err = w.review(1)
+    assert code == 0, out + err
+    [argv] = w.opinion_starts()
+    assert json.loads(argv[argv.index("--input") + 1])["project"] == str(w.root)
+    assert "opinion: sol APPROVED findings=0" in out.splitlines()
+    assert [r["state"] for r in w.records()] == ["done"]
+    assert w.opinion_refs() == ""
+    assert not [p for p in (w.t3home / "worktrees").rglob("*") if p.is_dir() and p.name.startswith("t3-")]
+    assert not any("is not a working tree" in x for x in (out + err).splitlines())
 
 
 def test_checkpoint_failure_after_snapshot_leaves_no_ref(w: World) -> None:
@@ -233,73 +256,78 @@ def test_skip_lines_and_report_none(w: World) -> None:
     assert any(x.startswith("report: none (sol skipped: malformed output: ") for x in out.splitlines())
 
 
-def test_t3_timeout_then_cleanup_wait(w: World) -> None:
+def test_t3_timeout_holds_report(w: World) -> None:
     w.t3_mode()
-    w.mp.setenv("FAKE_T3_WAIT", "hang")
+    w.mp.setenv("FAKE_T3_WF_END", "hang")
     w.mp.setattr(opinion, "TIMEOUT_S", 1)
+    w.mp.setattr(opinion_t3, "POLL_S", 0.1)
     code, out, _ = w.review(1)
     assert code == 0
-    assert "t3-stop: call t3_thread_interrupt threadId=thr-" in out
+    assert ["workflow", "cancel", "wf-1", "--json"] in w.t3.calls()
     assert "opinion: sol skipped: timed out after 1 s" in out.splitlines()
-    w.mp.setattr(opinion, "WAIT_LIMIT_S", 1)
-    code, out, _ = w.main("cleanup", "--plan", str(w.plan), "--wait")
-    assert code == 3
-    assert "still running: sol thr-" in out
-    [rec] = w.records()
-    tid = rec["thread"]
-    worktree = Path(w.t3.state()["threads"][tid]["worktreePath"])
-    assert worktree.is_dir()
-    w.t3.set_thread(tid, status="interrupted")
-    code, out, _ = w.main("cleanup", "--plan", str(w.plan), "--wait")
-    assert code == 0, out
-    assert not worktree.exists()
-    assert [r["state"] for r in w.records()] == ["done"]
+    assert "report: none (sol skipped: timed out after 1 s)" in out.splitlines()
+    assert not any(x.startswith(("t3-stop:", "report: held")) for x in out.splitlines())
+    assert [r["state"] for r in w.records()] == ["done"]  # the run's own cleanup closed the cancelled run
     assert w.opinion_refs() == ""
+    assert not [p for p in (w.t3home / "worktrees").rglob("*") if p.is_dir() and p.name.startswith("t3-")]
 
 
-def test_unlisted_thread_stays_open_through_run_cleanup(w: World) -> None:
+def test_t3_failed_cancel_keeps_record_and_prints_stop_line(w: World) -> None:
     w.t3_mode()
-    w.mp.setenv("FAKE_T3_WAIT", "hang")
+    w.mp.setenv("FAKE_T3_WF_END", "hang")
     w.mp.setattr(opinion, "TIMEOUT_S", 1)
-    real = t3_client.thread_list
-    w.mp.setattr(t3_client, "thread_list", lambda _project: [])  # T3 does not list the new thread yet
+    w.mp.setattr(opinion_t3, "POLL_S", 0.1)
+
+    def boom(run: str) -> dict[str, Any]:
+        raise t3_client.T3Error("exit", "cancel refused")
+
+    w.mp.setattr(t3_client, "workflow_cancel", boom)
     code, out, _ = w.review(1)
     assert code == 0
     [rec] = w.records()
-    assert f"t3-stop: pending sol nonce {rec['nonce']}" in out.splitlines()
-    assert (rec["state"], rec["thread"]) == ("pending", None)
+    assert rec["state"] == "pending" and rec["run_id"] == "wf-1"
+    assert out.splitlines().count(f"t3-stop: call t3_thread_interrupt threadId={rec['thread']} stop=true") == 1
     assert w.opinion_refs() != ""
-    w.mp.setattr(t3_client, "thread_list", real)
-    code, out, _ = w.main("cleanup", "--plan", str(w.plan))
+
+
+def test_two_ambiguous_starts_print_the_pending_line_once_and_hold_the_report(w: World) -> None:
+    w.t3_mode()
+
+    def silent(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        raise t3_client.T3Error("timeout", "t3 workflow start timed out")
+
+    w.mp.setattr(t3_client, "workflow_start", silent)
+    code, out, _ = w.review(1)
+    assert code == 0
     [rec] = w.records()
-    assert code == 0 and rec["thread"]
-    assert f"t3-stop: call t3_thread_interrupt threadId={rec['thread']} stop=true" in out.splitlines()
+    assert rec["state"] == "submitted"
+    lines = out.splitlines()
+    assert lines.count(f"t3-stop: pending sol nonce {rec['nonce']}") == 1
+    assert "opinion: sol skipped: t3 workflow start timed out" in lines
+    assert "report: none (sol skipped: t3 workflow start timed out)" in lines  # no report exists to route; the open record keeps the guard pending
+    assert [x["state"] for x in w.records()] == ["submitted"]
 
 
-@pytest.mark.parametrize("case", ["queued", "show-fails"])
-def test_report_held_until_the_guard_runs(w: World, case: str) -> None:
+def test_report_held_until_the_guard_runs(w: World) -> None:
     w.t3_mode()
     lead = os.environ["T3CODE_THREAD_ID"]
     real = t3_client.thread_show
-    if case == "queued":
-        w.mp.setenv("FAKE_T3_END_STATUS", "queued")
-    else:
-        def show(thread: str, messages: int = 3) -> dict[str, Any]:
-            if thread != lead:
-                raise t3_client.T3Error("failed", "boom")
-            return real(thread, messages)
-        w.mp.setattr(t3_client, "thread_show", show)
+
+    def show(thread: str, messages: int = 3) -> dict[str, Any]:
+        if thread != lead:
+            raise t3_client.T3Error("failed", "boom")
+        return real(thread, messages)
+
+    w.mp.setattr(t3_client, "thread_show", show)
     code, out, _ = w.review(1)
     assert code == 0
     assert "opinion: sol APPROVED findings=0" in out.splitlines()
     [rec] = w.records()
     assert rec["state"] == "pending"
-    assert out.splitlines().count(f"t3-stop: call t3_thread_interrupt threadId={rec['thread']} stop=true") == 1
     fr = w.sd / "opinions" / "FR1-sol.json"
     assert [x for x in out.splitlines() if x.startswith("report:")] == [
         f"report: held until `sl opinion cleanup --plan {w.plan} --wait` exits 0: {fr}"]
     w.mp.setattr(t3_client, "thread_show", real)
-    w.t3.set_thread(rec["thread"], status="interrupted")
     code, out, _ = w.main("cleanup", "--plan", str(w.plan), "--wait")
     assert code == 0, out
     assert [r["state"] for r in w.records()] == ["done"]
@@ -308,12 +336,18 @@ def test_report_held_until_the_guard_runs(w: World, case: str) -> None:
 def test_guard_reports_changed_dirty_file(w: World) -> None:
     w.t3_mode()
     (w.root / "a.txt").write_text("alpha\nbeta\ndirty\n", encoding="utf-8")
-    w.mp.setenv("FAKE_T3_WAIT", "hang")
-    w.mp.setattr(opinion, "TIMEOUT_S", 1)
+    real = t3_client.thread_show
+    lead = os.environ["T3CODE_THREAD_ID"]
+
+    def show(thread: str, messages: int = 3) -> dict[str, Any]:  # the run's own cleanup cannot reach the thread: the record stays open
+        if thread != lead:
+            raise t3_client.T3Error("failed", "boom")
+        return real(thread, messages)
+
+    w.mp.setattr(t3_client, "thread_show", show)
     assert w.review(1)[0] == 0
     (w.root / "a.txt").write_text("alpha\nbeta\nchanged\n", encoding="utf-8")
-    [rec] = w.records()
-    w.t3.set_thread(rec["thread"], status="completed")
+    w.mp.setattr(t3_client, "thread_show", real)
     code, out, _ = w.main("cleanup", "--plan", str(w.plan))
     assert code == 0
     assert "opinion: sol changed the checkout: a.txt" in out.splitlines()
@@ -323,12 +357,13 @@ def test_second_run_skips_open_member(w: World) -> None:
     w.t3_mode()
     rec = opinion_records.claim(w.sd, "sol", "review", {"root": str(w.root), "project": w.project, "run": "r"})
     assert rec is not None
-    opinion_records.update(w.sd, rec["nonce"], state="submitted", client_pid=os.getpid())
+    opinion_records.update(w.sd, rec["nonce"], state="submitted", key=rec["nonce"], input={"title": "x"})  # a run record whose caller is alive
     code, out, _ = w.review(1)
     assert code == 0
     assert "opinion: sol skipped: previous thread not finished" in out.splitlines()
     assert "report: none (sol skipped: previous thread not finished)" in out.splitlines()
     assert w.opinion_starts() == []
+    assert w.thread_starts() == []
     assert w.codex.calls() == []
 
 
@@ -440,7 +475,7 @@ def test_full_diff_is_the_one_beside_the_packet(w: World) -> None:
 
 def test_private_run_folder_reviews_the_launch_repository(w: World) -> None:
     w.t3_mode()
-    w.mp.setenv("FAKE_T3_NO_THREAD", "1")  # the snapshot runs, then codex exec answers
+    w.mp.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")  # the snapshot runs, then codex exec answers
     w.mp.setenv("CLAUDE_PROJECT_DIR", str(w.root))
     w.sd = Path(os.environ["SUPERLITE_HOME"]) / "sessions" / "s1.d" / ".superlite"
     w.sd.mkdir(parents=True)

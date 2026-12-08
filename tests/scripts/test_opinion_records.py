@@ -11,19 +11,6 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import opinion_records  # noqa: E402
 
-LAUNCH = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import opinion_records; "
-          "sys.exit(opinion_records.launch(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))")
-PRINT_PID = [sys.executable, "-c", "import os; print(os.getpid())"]
-
-
-def marker_argv(marker):
-    return [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()", str(marker)]
-
-
-def launcher(sd, nonce, argv):
-    return subprocess.Popen([sys.executable, "-c", LAUNCH, str(SCRIPTS), str(sd), nonce, *argv], stdout=subprocess.PIPE, text=True)
-
-
 def test_claim_writes_starting_record(tmp_path):
     rec = opinion_records.claim(tmp_path, "sol", "review", {"root": "/r/ü", "project": "p1"})
     p = opinion_records.path(tmp_path, rec["nonce"])
@@ -31,7 +18,8 @@ def test_claim_writes_starting_record(tmp_path):
     assert json.loads(p.read_text(encoding="utf-8")) == rec == opinion_records.load(tmp_path, rec["nonce"])
     assert len(rec["nonce"]) == 16 and isinstance(rec["created"], float)
     assert (rec["member"], rec["stage"], rec["state"], rec["opinion_pid"]) == ("sol", "review", "starting", os.getpid())
-    assert (rec["client_pid"], rec["thread"], rec["root"], rec["project"]) == (None, None, "/r/ü", "p1")
+    assert (rec["thread"], rec["root"], rec["project"]) == (None, "/r/ü", "p1")
+    assert "client_pid" not in rec
 
 
 def test_second_claim_skipped_while_open(tmp_path):
@@ -69,38 +57,8 @@ def test_open_records_and_missing(tmp_path):
     assert [(r["nonce"], r["state"], r["thread"]) for r in opinion_records.open_records(tmp_path)] == [(s["nonce"], "pending", "thr-1")]
 
 
-def test_launch_exits_when_record_closed(tmp_path):
-    rec = opinion_records.claim(tmp_path, "sol", "review", {})
-    opinion_records.update(tmp_path, rec["nonce"], state="failed")
-    marker = tmp_path / "ran"
-    for nonce in (rec["nonce"], "0123456789abcdef"):
-        p = launcher(tmp_path, nonce, marker_argv(marker))
-        p.communicate(timeout=30)
-        assert p.returncode == 0
-    assert not marker.exists()
-    assert opinion_records.load(tmp_path, rec["nonce"])["client_pid"] is None
-
-
-def test_launch_waits_for_lock_and_sees_late_close(tmp_path):
-    rec = opinion_records.claim(tmp_path, "sol", "review", {})
-    marker = tmp_path / "ran"
-    with opinion_records.locked(tmp_path):
-        p = launcher(tmp_path, rec["nonce"], marker_argv(marker))
-        time.sleep(0.5)
-        assert p.poll() is None and not marker.exists()
-        opinion_records.path(tmp_path, rec["nonce"]).write_text(json.dumps({**rec, "state": "failed"}))
-    p.communicate(timeout=30)
-    assert p.returncode == 0 and not marker.exists()
-
-
-def test_launch_marks_submitted_and_execs(tmp_path):
-    rec = opinion_records.claim(tmp_path, "sol", "review", {})
-    p = launcher(tmp_path, rec["nonce"], PRINT_PID)
-    out, _ = p.communicate(timeout=30)
-    got = opinion_records.load(tmp_path, rec["nonce"])
-    assert p.returncode == 0
-    assert (got["state"], got["client_pid"]) == ("submitted", int(out))
-    assert int(out) == p.pid
+def test_records_have_no_launcher():
+    assert not hasattr(opinion_records, "launch")
 
 
 def test_update_under_lock_from_threads(tmp_path):

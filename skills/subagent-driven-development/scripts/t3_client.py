@@ -17,7 +17,7 @@ if TYPE_CHECKING:  # O(1)
     from collections.abc import Sequence  # O(1)
 
 
-class T3Error(herdr_client.HerdrError):  # code is missing, timeout, exit or parse | O(1)
+class T3Error(herdr_client.HerdrError):  # code is missing, timeout, signal, exit or parse | O(1)
     pass  # O(1)
 
 
@@ -32,6 +32,10 @@ def _run(args: Sequence[str], stdin: str | None = None) -> str:  # O(n + m + out
         raise T3Error("missing", str(e))  # O(1)
     except subprocess.TimeoutExpired:  # O(1)
         raise T3Error("timeout", f"t3 {' '.join(args[:2])} timed out")  # O(1)
+    if p.returncode < 0:  # killed by a signal: the backend may have accepted the call | O(1)
+        raise T3Error("signal", f"t3 {' '.join(args[:2])} was killed by signal {-p.returncode}")  # O(1)
+    if p.returncode >= 128:  # 1-127 mean the CLI answered; 128+ is a signal exit seen through a shell, so a run may exist | O(1)
+        raise T3Error("signal", f"t3 {' '.join(args[:2])} exited {p.returncode}")  # O(1)
     if p.returncode != 0:  # O(1)
         for text in (p.stderr, p.stdout):  # O(1)
             line = next((x.strip() for x in text.splitlines() if x.strip()), "")  # O(output)
@@ -76,6 +80,18 @@ def thread_list(project: str) -> list[dict[str, Any]]:  # O(r)
     if not isinstance(rows, list):  # O(1)
         raise T3Error("parse", str(rows)[:200])  # O(1)
     return [x for x in rows if isinstance(x, dict)]  # O(r)
+
+
+def workflow_start(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:  # O(m + output)
+    return _obj(["workflow", "start", workflow, "--key", key, "--input", json.dumps(payload), "--json"])  # O(m + output)
+
+
+def workflow_show(run: str) -> dict[str, Any]:  # O(output)
+    return _obj(["workflow", "show", run, "--json"])  # O(output)
+
+
+def workflow_cancel(run: str) -> dict[str, Any]:  # O(output)
+    return _obj(["workflow", "cancel", run, "--json"])  # O(output)
 
 
 def project_add(path: str, title: str) -> tuple[str | None, str]:  # (project id or None, added | unarchived | exists) | O(output)

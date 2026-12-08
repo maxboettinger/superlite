@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import pytest
 import _t3fake
@@ -30,6 +31,31 @@ def test_binary_resolution(monkeypatch):
     assert t3_client.binary() == "/b"
     monkeypatch.delenv("T3CODE_CLI_PATH")
     assert t3_client.binary() == "t3"
+
+
+def test_signal_kill_is_a_signal_error(monkeypatch):
+    done = subprocess.CompletedProcess(["t3"], -9, "", "")
+    monkeypatch.setattr(t3_client.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(t3_client.T3Error) as e:
+        t3_client.workflow_show("wf-1")
+    assert e.value.code == "signal"
+
+
+def test_nonzero_exit_stays_an_exit_error(monkeypatch):
+    done = subprocess.CompletedProcess(["t3"], 1, "", "boom\n")
+    monkeypatch.setattr(t3_client.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(t3_client.T3Error) as e:
+        t3_client.workflow_show("wf-1")
+    assert (e.value.code, e.value.message) == ("exit", "boom")
+
+
+@pytest.mark.parametrize(("rc", "code"), [(2, "exit"), (127, "exit"), (128, "signal"), (137, "signal")])
+def test_exit_codes_split_at_128(monkeypatch, rc, code):
+    done = subprocess.CompletedProcess(["t3"], rc, "", "boom\n")
+    monkeypatch.setattr(t3_client.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(t3_client.T3Error) as e:
+        t3_client.workflow_show("wf-1")
+    assert e.value.code == code
 
 
 def test_thread_start(world):
@@ -157,3 +183,56 @@ def test_utf8_message_and_non_executable_binary(world, monkeypatch, tmp_path):
     with pytest.raises(t3_client.T3Error) as e:
         t3_client.thread_list("proj-1")
     assert e.value.code == "missing"
+
+
+@pytest.fixture
+def repo(world, tmp_path, monkeypatch):
+    import subprocess
+    root = tmp_path / "repo"
+    root.mkdir()
+    env = {k: v for k, v in __import__("os").environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    run = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@e.invalid", *a], capture_output=True, text=True, check=True, env=env).stdout
+    run("init", "-q")
+    run("commit", "-q", "--allow-empty", "-m", "one")
+    world.add_project(str(root))
+    monkeypatch.setenv("T3CODE_HOME", str(tmp_path / "t3home"))
+    return root, run("rev-parse", "HEAD").strip()
+
+
+def wf_payload(repo):
+    root, sha = repo
+    return {"project": str(root), "baseRef": sha, "instance": "codex", "model": "m", "options": [{"id": "reasoningEffort", "value": "high"}],
+            "title": TITLE, "brief": "b", "schema": "{}", "caller": "", "timeout": "15 minutes"}
+
+
+def test_workflow_start_args(world, repo):
+    payload = wf_payload(repo)
+    got = t3_client.workflow_start("member-call", "n1", payload)
+    assert got == {"run": {"runId": "wf-1", "status": "running", "result": None, "detail": None}, "steps": []}
+    call = [c for c in world.calls() if c[0] == "workflow"][0]
+    assert call[:6] == ["workflow", "start", "member-call", "--key", "n1", "--input"]
+    assert (__import__("json").loads(call[6]), call[7:]) == (payload, ["--json"])
+
+
+def test_workflow_show_and_cancel(world, repo):
+    t3_client.workflow_start("member-call", "n1", wf_payload(repo))
+    shown = t3_client.workflow_show("wf-1")
+    assert shown["run"]["status"] == "completed"
+    assert shown["run"]["result"] == {"value": {"verdict": "APPROVE", "findings": []}, "thread": {"threadId": "thr-1"}}
+    assert shown["steps"] == [{"name": "member", "status": "completed", "threadId": "thr-1"}]
+    assert t3_client.workflow_cancel("wf-1")["run"]["status"] == "completed"
+    assert [c[:3] for c in world.calls() if c[0] == "workflow"][1:] == [["workflow", "show", "wf-1"], ["workflow", "cancel", "wf-1"]]
+
+
+def test_workflow_unknown_run_is_t3error(world):
+    for fn in (t3_client.workflow_show, t3_client.workflow_cancel):
+        with pytest.raises(t3_client.T3Error) as e:
+            fn("nope")
+        assert (e.value.code, e.value.message) == ("exit", "Workflow run nope was not found.")
+
+
+def test_workflow_not_registered_is_t3error(world, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
+    with pytest.raises(t3_client.T3Error) as e:
+        t3_client.workflow_start("member-call", "n1", wf_payload(repo))
+    assert e.value.message == "No workflow named member-call is registered."

@@ -60,7 +60,8 @@ def install(tmp_path: Path, monkeypatch: Any) -> T3World:
     monkeypatch.setenv("FAKE_T3_LOG", str(log))
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
     for name in ("FAKE_T3_FAIL", "FAKE_T3_BIND", "FAKE_T3_START_STATUS", "FAKE_T3_REPLY", "FAKE_T3_SWITCH_TO", "FAKE_T3_SEND_REPLY", "FAKE_T3_SEND_STATUS",
-                 "FAKE_T3_NO_THREAD", "FAKE_T3_WAIT", "FAKE_T3_END_STATUS", "FAKE_T3_OUTPUT", "FAKE_T3_WAIT_DELAY"):
+                 "FAKE_T3_NO_THREAD", "FAKE_T3_WAIT", "FAKE_T3_END_STATUS", "FAKE_T3_OUTPUT", "FAKE_T3_WAIT_DELAY",
+                 "FAKE_T3_WF_END", "FAKE_T3_WF_ERROR"):
         monkeypatch.delenv(name, raising=False)
     for name in [k for k in os.environ if k.startswith("FAKE_T3_OUTPUT_")]:
         monkeypatch.delenv(name)

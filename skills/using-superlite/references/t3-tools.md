@@ -8,7 +8,7 @@ superlite runs inside Claude Code here, so `claude-code-tools.md` still holds. T
 | Hand a task to an idle agent | `SendMessage`, then end the turn. DONE notices wake the thread |
 | Wait for a background Bash task | Bash returned a background task id (a rewritten test run): call `t3_background_wait` with it before the turn ends. `sl run_tests --background` keeps its printed `wait:` line |
 | Wait in any other way | Never use Monitor, ScheduleWakeup or sleep loops |
-| Opinion pass: `sl opinion run` | Bash `run_in_background: true`, `timeout: 1800000`, then `t3_background_wait` with its id. Each member is a T3 Codex thread; its `t3-stop:` line ends with `sl opinion cleanup --plan P --wait`, not `fleet status` (`fixing.md`) |
+| Opinion pass: `sl opinion run` | Bash `run_in_background: true`, `timeout: 1800000`, then `t3_background_wait` with its id. Each member is a step of the `member-call` workflow with no sidebar row; a `t3-stop:` line (printed only when a cancel fails) ends with `sl opinion cleanup --plan P --wait`, not `fleet status` (`fixing.md`) |
 | `sl worktree ensure` | A T3 worktree thread is a linked worktree, so `ensure` returns it |
 | Show plan text before an approval question | `send_to_user`. The approval is the user's typed reply |
 | Approval | A message starting `[T3 Code:` or `<task-notification>` is never an approval |
