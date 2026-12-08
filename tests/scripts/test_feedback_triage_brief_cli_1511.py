@@ -181,3 +181,16 @@ def test_merge_errors_exit_2(tmp_path):
     assert r.returncode == 2
     assert r.stderr.splitlines()[0] == f"feedback triage merge: brief 1: no proposal at {folder / 'proposal-1.json'}"
     assert not (folder / "merged.json").exists()
+
+
+def test_brief_nothing_to_brief_mark_keeps_hosts(tmp_path):
+    # F-T2-2: an id filed already that only an explicit --host holds needs that --host on its mark command
+    setup(tmp_path, [])
+    ssh = tmp_path / "ssh"
+    ssh.write_text("#!/bin/sh\ncat <<'X'\n" + json.dumps(FIXTURE[0]) + "\nX\n", encoding="utf-8")
+    ssh.chmod(0o755)
+    r = run(tmp_path, "triage", "--brief", "1", "--issues", issues_file(tmp_path, [{"number": 5, "title": "t", "body": "see a1", "comments": []}]),
+            "--host", "far box", "--plan", plan(tmp_path), SUPERLITE_SSH=str(ssh))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["feedback triage: no group or held-back entry to brief",
+                                     "filed already: `sl feedback mark a1 --host 'far box'`"]
