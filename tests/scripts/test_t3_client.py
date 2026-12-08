@@ -47,7 +47,8 @@ def test_thread_show(world):
     got = t3_client.thread_show("thr-1", 2)
     assert got == {
         "thread": {"threadId": "thr-1", "status": "completed", "link": "t3://thread/thr-1", "providerInstanceId": "claudeAgent_c1",
-                   "latestRunId": "run-1-1", "pendingRequestCount": 0, "pendingBackgroundTasks": []},
+                   "latestRunId": "run-1-1", "pendingRequestCount": 0, "pendingBackgroundTasks": [],
+                   "projectId": "proj-1", "title": TITLE, "worktreePath": None, "branch": None},
         "messages": [{"role": "user", "runId": "run-1-1", "text": HANDSHAKE}, {"role": "assistant", "runId": "run-1-1", "text": "READY"}],
         "error": None,
     }
@@ -57,7 +58,7 @@ def test_thread_list(world):
     start()
     assert t3_client.thread_list("proj-1") == [{
         "threadId": "thr-1", "projectId": "proj-1", "title": TITLE, "status": "completed", "providerInstanceId": "claudeAgent_c1",
-        "pendingBackgroundTasks": [], "latestRunId": "run-1-1", "link": "t3://thread/thr-1"}]
+        "pendingBackgroundTasks": [], "latestRunId": "run-1-1", "link": "t3://thread/thr-1", "worktreePath": None, "branch": None}]
 
 
 def test_project_add(tmp_path, monkeypatch):

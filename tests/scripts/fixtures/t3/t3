@@ -3,11 +3,16 @@
 
 Knobs: FAKE_T3_START_STATUS (completed), FAKE_T3_REPLY (READY), FAKE_T3_SWITCH_TO (provider instance),
 FAKE_T3_SEND_REPLY (Status: DONE), FAKE_T3_SEND_STATUS (running), FAKE_T3_FAIL ("<cmd> <sub>"), FAKE_T3_BIND=1.
+`thread start`: FAKE_T3_NO_THREAD=1; with --wait FAKE_T3_WAIT (done | fail | ask | hang), FAKE_T3_WAIT_DELAY (0),
+FAKE_T3_END_STATUS (completed), FAKE_T3_OUTPUT_<TITLE WORD>, FAKE_T3_OUTPUT. --worktree REF uses $T3CODE_HOME.
 """
+import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 EMPTY = {"projects": {}, "threads": {}, "next_project": 0, "next_thread": 0}
@@ -26,7 +31,16 @@ def load():
 
 
 def save(st):
-    Path(os.environ["FAKE_T3_STATE"]).write_text(json.dumps(st))
+    tmp = Path(os.environ["FAKE_T3_STATE"] + ".tmp")
+    tmp.write_text(json.dumps(st))
+    os.replace(tmp, os.environ["FAKE_T3_STATE"])
+
+
+def lock():
+    """Calls can overlap (two opinion members): hold this from load() to the last save(); close() releases."""
+    f = open(os.environ["FAKE_T3_STATE"] + ".lock", "a")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
 
 
 def opt(args, name):
@@ -91,7 +105,51 @@ def thread_view(t):
         "threadId": t["threadId"], "status": t["status"], "link": t["link"],
         "providerInstanceId": t["providerInstanceId"], "latestRunId": t["latestRunId"],
         "pendingRequestCount": t["pendingRequestCount"], "pendingBackgroundTasks": t["pendingBackgroundTasks"],
+        "projectId": t["projectId"], "title": t["title"],
+        "worktreePath": t.get("worktreePath"), "branch": t.get("branch"),
     }
+
+
+def add_worktree(root, ref, n):
+    home = os.environ.get("T3CODE_HOME") or str(Path.home() / ".t3")
+    path, branch = Path(home) / "worktrees" / Path(root).name / f"t3-fake-{n}", f"t3/fake-{n}"
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    p = subprocess.run(["git", "-C", root, "worktree", "add", "-q", "-b", branch, str(path), ref],
+                       capture_output=True, text=True, env=env, timeout=30)
+    if p.returncode != 0:
+        lines = p.stderr.strip().splitlines()
+        die(f"error: No thread was created: {lines[-1] if lines else 'git worktree add failed'}")
+    return str(path), branch
+
+
+def output_for(title):
+    keys = (f"FAKE_T3_OUTPUT_{w.upper()}" for w in title.split())
+    text = next((os.environ[k] for k in keys if k in os.environ), None)
+    if text is None:
+        text = os.environ.get("FAKE_T3_OUTPUT", '{"verdict":"APPROVE","findings":[]}')
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def wait(tid):
+    time.sleep(float(os.environ.get("FAKE_T3_WAIT_DELAY") or 0))
+    mode = os.environ.get("FAKE_T3_WAIT") or "done"
+    if mode == "hang":
+        time.sleep(3600)
+    with lock():
+        st = load()
+        t = st["threads"][tid]
+        t["status"] = {"fail": "failed", "ask": "waiting"}.get(mode) or os.environ.get("FAKE_T3_END_STATUS") or "completed"
+        t["pendingRequestCount"] = 1 if mode == "ask" else 0
+        save(st)
+    if mode == "fail":
+        die(f"error: thread {tid} failed")
+    if mode == "ask":
+        die(f"error: thread {tid} waits for an answer", 2)
+    print(json.dumps({"threadId": tid, "runId": t["latestRunId"], "status": t["status"],
+                      "reply": t["messages"][-1]["text"], "output": output_for(t["title"])}))
 
 
 def main():
@@ -103,6 +161,9 @@ def main():
     if os.environ.get("FAKE_T3_FAIL") and " ".join(argv[:2]) == os.environ["FAKE_T3_FAIL"]:
         die(f"error: fake t3 failure: {os.environ['FAKE_T3_FAIL']}")
     cmd, sub, rest = (argv + ["", ""])[0], (argv + ["", ""])[1], argv[2:]
+    # read the brief before the lock: a client that is slow to send it must not block the other calls
+    message = sys.stdin.read() if (cmd, sub) in (("thread", "start"), ("thread", "send")) else ""
+    held = lock()
     st = load()
     if (cmd, sub) == ("project", "add"):
         path, title = positionals(rest, {"--title"})[0], opt(rest, "--title") or ""
@@ -132,17 +193,21 @@ def main():
         save(st)
         print(f"Removed project {ref} ({title}).")
     elif (cmd, sub) == ("thread", "start"):
-        proj = project_for(st, positionals(rest, {"--title", "--provider", "--model", "--option"})[0])
-        message = sys.stdin.read()
+        valued = {"--title", "--provider", "--model", "--option", "--worktree", "--branch", "--output-schema"}
+        proj = project_for(st, positionals(rest, valued)[0])
+        if os.environ.get("FAKE_T3_NO_THREAD") == "1":
+            die("error: No thread was created: fake t3 refused the start")
         st["next_thread"] += 1
         n = st["next_thread"]
+        ref, waits = opt(rest, "--worktree"), "--wait" in rest
+        path, branch = add_worktree(proj["root"], ref, n) if ref else (None, None)
         tid, run = f"thr-{n}", f"run-{n}-1"
         provider = os.environ.get("FAKE_T3_SWITCH_TO") or opt(rest, "--provider") or ""
         st["threads"][tid] = {
             "threadId": tid, "projectId": proj["id"], "title": opt(rest, "--title") or "",
-            "status": os.environ.get("FAKE_T3_START_STATUS", "completed"), "link": f"t3://thread/{tid}",
+            "status": "running" if waits else os.environ.get("FAKE_T3_START_STATUS", "completed"), "link": f"t3://thread/{tid}",
             "providerInstanceId": provider, "latestRunId": run, "pendingRequestCount": 0,
-            "pendingBackgroundTasks": [], "runs": 1,
+            "pendingBackgroundTasks": [], "runs": 1, "worktreePath": path, "branch": branch,
             "messages": [
                 {"role": "user", "runId": run, "text": message},
                 {"role": "assistant", "runId": run, "text": os.environ.get("FAKE_T3_REPLY", "READY")},
@@ -151,11 +216,14 @@ def main():
         save(st)
         if os.environ.get("FAKE_T3_BIND") == "1":
             bind(tid, st["threads"][tid]["title"])
-        print(json.dumps({"threadId": tid, "runId": run}))
+        if waits:
+            held.close()
+            wait(tid)
+        else:
+            print(json.dumps({"threadId": tid, "runId": run}))
     elif (cmd, sub) == ("thread", "send"):
         tid = positionals(rest, set())[0]
         t = st["threads"].get(tid) or die(f"error: no thread {tid}")
-        message = sys.stdin.read()
         t["runs"] += 1
         n = tid.split("-")[1]
         run, mid = f"run-{n}-{t['runs']}", f"msg-{n}-{t['runs']}"
@@ -179,7 +247,6 @@ def main():
             if t["projectId"] == proj["id"]:
                 row = thread_view(t)
                 row.pop("pendingRequestCount")
-                row.update(projectId=t["projectId"], title=t["title"])
                 rows.append(row)
         print(json.dumps(rows))
     else:
