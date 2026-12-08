@@ -98,11 +98,11 @@ def test_protected_names_each_mentioned_file(P, tmp_path, monkeypatch, capsys):
 
 
 def test_code_unresolved_tail_unchanged(P, tmp_path, monkeypatch, capsys):
-    cmd = "echo x > .superlite/briefs/$name.md"
+    cmd = "echo x > .superlite/other/$name.md"
     code, err, _ = _main(P, tmp_path, monkeypatch, capsys, cmd)
     lines = err.splitlines()
     assert code == 2 and "Why protected" not in err and "never written directly" not in err
-    assert lines[-2:] == ["Unresolved word: .superlite/briefs/$name.md", "Blocked command: " + cmd]
+    assert lines[-2:] == ["Unresolved word: .superlite/other/$name.md", "Blocked command: " + cmd]
 
 
 def test_named_protected_block_unchanged(P, tmp_path, monkeypatch, capsys):
