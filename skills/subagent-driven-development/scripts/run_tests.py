@@ -4019,10 +4019,14 @@ def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bo
     return not counts["failed"] and bool(counts["passed"])  # O(1)
 
 
+def suite_dirty() -> str:  # O(f) + spawn: the whole checkout's porcelain status, not only the project folder's; the checkout's and the project's .superlite left out (#1509)
+    return trees.git(".", "status", "--porcelain", "--", ":/", ":(top,exclude).superlite", ":(exclude).superlite").strip()  # O(f) + spawn
+
+
 def suite_start(a: argparse.Namespace) -> None:  # O(f) + two spawns: a.suite_start = (HEAD sha, clean tree) before the test command of a full run (#1509); None on a git error
     try:  # O(1)
         head = trees.git(".", "rev-parse", "HEAD").strip()  # O(1) + spawn
-        clean = not trees.git(".", "status", "--porcelain", "--", ".", ":(exclude).superlite").strip()  # O(f) + spawn
+        clean = not suite_dirty()  # O(f) + spawn
         a.suite_start = (head, clean)  # O(1)
     except (RuntimeError, OSError):  # O(1)
         a.suite_start = None  # O(1)
@@ -4033,7 +4037,8 @@ def suite_time_check(a: argparse.Namespace, label: str, counts: Counts, seconds:
     if not suite_time_eligible(a, label, counts):  # O(1)
         return  # O(1)
     try:  # never changes the exit code | O(1)
-        repo = state.common_dir(Path.cwd())  # O(d)
+        top = state.git_root(Path.cwd())  # the checkout root: a project may sit below it | O(d)
+        repo = state.common_dir(top) if top else None  # O(d)
         if repo is None:  # O(1)
             return  # O(1)
         host = socket.gethostname()  # O(1)
@@ -4049,10 +4054,11 @@ def suite_time_check(a: argparse.Namespace, label: str, counts: Counts, seconds:
                 WARNING = f"{WARNING}; {warning}" if WARNING else warning  # O(1)
         else:  # O(1)
             print(f"run_tests: suite time {seconds:.1f} s, no base commit: {why}", file=sys.stderr)  # O(1)
+            SUITE_TIME = {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None}  # O(1)
         start = getattr(a, "suite_start", None)  # (HEAD, clean) before the test command | O(1)
         if not start or not start[1]:  # a tree dirty at the start never becomes a base | O(1)
             return  # O(1)
-        if trees.git(".", "status", "--porcelain", "--", ".", ":(exclude).superlite").strip():  # a dirty tree never becomes a base | O(f) + spawn
+        if suite_dirty():  # a dirty checkout never becomes a base | O(f) + spawn
             return  # O(1)
         head = trees.git(".", "rev-parse", "HEAD").strip()  # O(1) + spawn
         if head != start[0]:  # HEAD moved during the run: the time belongs to no one commit | O(1)
