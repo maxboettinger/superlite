@@ -10,7 +10,7 @@ agents                           3        14  +11 (+367%)
 cost split: agents $0.73, rework $1.61, coordinator n/a, total $2.34
 concurrency: peak 3 at once (projected 2); critical path actual T3; projected T1 > T2 (12.5 min)
 model mix: haiku 1 tasks $0.13, sonnet 2 tasks $2.21
-quality: tests 19374 passed, 0 failed; first-time pass 0/3 (0%); rework dispatches 6; open incidents 3
+quality: tests 19374 passed, 0 failed; first-time pass 0/3 (0%); rework dispatches 6; open incidents 0
 
 task  model      pred  actual  delta             cost
 T1    sonnet      6.9     2.0  -4.9 (-71%)     $1.503  first-time miss
