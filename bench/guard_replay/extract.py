@@ -94,7 +94,14 @@ def main(argv: list[str] | None = None) -> int:
         by_rule.setdefault(rule, {})[cause] = n
     corpus.write_jsonl(args.dir / "corpus.jsonl", [corpus.entry_to_row(e) for e in sampled])
     summary = {"drops": by_rule, "eligible": eligible_by_rule, "sampled": sampled_by_rule}
-    (args.dir / "extract-report.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    report_path = args.dir / "extract-report.json"
+    tmp = report_path.with_name(report_path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        # Private also when the .tmp file or the folder already existed with wider modes.
+        os.fchmod(f.fileno(), 0o600)
+        f.write(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, report_path)
     return 0
 
 

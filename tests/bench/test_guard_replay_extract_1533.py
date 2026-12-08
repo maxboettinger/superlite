@@ -132,6 +132,18 @@ def test_main_writes_corpus_and_report(tmp_path, runner, capsys):
     assert "pkill" not in captured.err + captured.out
 
 
+def test_report_is_private_and_atomic_in_existing_folder(tmp_path, runner):
+    folder = tmp_path / "data"
+    folder.mkdir(mode=0o755)
+    old = os.umask(0o022)
+    try:
+        assert run_main(write_events(tmp_path), folder) == 0
+    finally:
+        os.umask(old)
+    assert (folder / "extract-report.json").stat().st_mode & 0o777 == 0o600
+    assert not [p.name for p in folder.iterdir() if p.name.endswith(".tmp")]
+
+
 def test_dry_run_writes_nothing(tmp_path, runner, capsys):
     events = write_events(tmp_path)
     assert run_main(events, tmp_path / "real") == 0
