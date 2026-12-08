@@ -119,7 +119,7 @@ SUBPROCESS_HINT = ("The guard reads a subprocess call when it can resolve the pr
                    "to a literal list counts too), and no `+` tail or `*` splat of a list built at run time. Or run one literal "
                    "`sl ...` Bash call per brief.")  # O(1)
 SUBPROCESS_WORD = re.compile(r"^\? \(from [^:()]+: subprocess (?:program|argument \d+) is not a string literal\)$")  # the unresolved word of a subprocess call the guard cannot read (#1503) | O(1)
-NODE_RUNS = frozenset({"-e", "--eval", "-p", "--print", "-pe", "-ep", "-r", "--require", "--import", "--loader", "--experimental-loader"})  # node options that run code beside --check (#1504) | O(1)
+NODE_CHECK = frozenset({"--check", "-c"})  # the only node options beside which a check stays a read (#1504) | O(1)
 NAME_PART = re.compile(r"\$(?:\{\w+\}|\w+)")  # a plain `$NAME` or `${NAME}` in a file name | O(1)
 CHANGED = ": this call changed the script"  # ends the unresolved word of a script this call wrote by a route whose text is not recorded (#1469) | O(1)
 CHANGED_HINT = ("This call changed the script, so its text is unknown to the guard: change the script in one Bash call and run it "
@@ -2232,7 +2232,8 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
             if x == "--" or not x.startswith("-"):  # `--` or the file operand ends node's options | O(1)
                 break  # O(1)
             opts.append(x)  # O(1)
-        if any(x in ("--check", "-c") for x in opts) and not any(x.split("=", 1)[0] in NODE_RUNS for x in opts):  # O(w)
+        node_options = "NODE_OPTIONS" in os.environ or "NODE_OPTIONS" in st.vars or "NODE_OPTIONS" in ctx.text or any("NODE_OPTIONS" in x for x in c.seg.words)  # it can preload code: hook environment, assignment, prefix or env word | O(n + w)
+        if opts and NODE_CHECK.issuperset(opts) and not node_options:  # an allow list: any other option may run code or write | O(w)
             has_code = True  # its file operand is a read: no script run to judge | O(1)
     if m and not has_code:  # an interpreter's script file: written by heredoc in this call, or by this session | O(w)
         i = _operand(base, w)  # O(w)

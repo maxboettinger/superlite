@@ -40,6 +40,7 @@ def _no_guard_error(P):  # main exits 0 after an internal error too; a pass must
     "node --check -- .superlite/scratch/x.mjs",  # `--` ends the options after --check
 ], ids=["check", "c", "check_dashdash"])
 def test_node_check_passes(P, monkeypatch, cmd):
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
     assert _main(P, monkeypatch, cmd) == 0
     _no_guard_error(P)
 
@@ -48,9 +49,21 @@ def test_node_check_passes(P, monkeypatch, cmd):
     "node .superlite/scratch/x.mjs",  # test_node_run_still_judged
     "node --check -e \"require('fs').writeFileSync('src/a.js','x')\"",  # test_node_check_eval_judged
     "node -r ./.superlite/scratch/x.mjs --check .superlite/scratch/x.mjs",  # test_node_check_preload_judged
-], ids=["run", "eval", "preload"])
+    "node --env-file=.env --check .superlite/scratch/x.mjs",
+    "node --experimental-config-file=c.json --check .superlite/scratch/x.mjs",
+    "NODE_OPTIONS=--require=./y.js node --check .superlite/scratch/x.mjs",
+    "env NODE_OPTIONS=--require=./y.js node --check .superlite/scratch/x.mjs",
+    "export NODE_OPTIONS=--require=./y.js; node --check .superlite/scratch/x.mjs",
+    "export NODE_OPT''IONS=--require=./y.js; node --check .superlite/scratch/x.mjs",
+], ids=["run", "eval", "preload", "env_file", "config_file", "prefix", "env", "export", "export_quoted"])
 def test_node_still_judged(P, monkeypatch, cmd):
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
     assert _main(P, monkeypatch, cmd) == 2
+
+
+def test_node_options_in_hook_environment_judged(P, monkeypatch):
+    monkeypatch.setenv("NODE_OPTIONS", "--require=./y.js")
+    assert _main(P, monkeypatch, "node --check .superlite/scratch/x.mjs") == 2
 
 
 @pytest.mark.parametrize("cmd", [
