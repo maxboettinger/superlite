@@ -230,3 +230,32 @@ def test_two_open_kinds_one_record(repo):
     assert cp.returncode == 0, cp.both
     assert len(log_lines(log)) == n + 1
     assert open_locs(log, repo) == set()
+
+
+def test_outdated_failure_is_not_bulk_resolved_as_in_the_packet(repo):
+    log = repo / ".superlite" / "incidents.jsonl"
+    t = time.time() - 100
+    put(log, kind="exception", epoch=t)
+    put(log, kind="test-failure", agent="run_tests", context=f"{FILE}::test_x: boom", epoch=t + 1)
+    (log.parent / "test-summary.json").write_text(json.dumps(
+        {"started": t + 2, "mode": "fast", "passed": 0, "failed": 1, "files": {FILE: [0, 1]}, "failures": [f"{FILE}::test_x: boom"]}),
+        encoding="utf-8")
+    (repo / FILE).write_text("def test_x():\n    assert 1\n", encoding="utf-8")  # edited after the failing run, not rerun
+    section1 = packet_section1(repo, log)
+    assert f"{FILE}:5" in section1 and "test_x: boom" not in section1  # the packet moved the failure out
+    before = log.read_text(encoding="utf-8")
+    cp = resolve(log, "--kind", "test-failure", "--reason", "R")
+    assert cp.returncode == 2 and "no open incident of kind test-failure" in cp.err, cp.both
+    assert log.read_text(encoding="utf-8") == before
+
+
+def test_numeric_failures_summary_keeps_explicit_resolve(repo):
+    log = repo / ".superlite" / "incidents.jsonl"
+    t = time.time() - 100
+    os.utime(repo / FILE, (t - 100, t - 100))  # the test file is older than the failure: not outdated
+    put(log, kind="test-failure", agent="run_tests", context=f"{FILE}::test_x: boom", epoch=t)
+    (log.parent / "test-summary.json").write_text(json.dumps(
+        {"started": t + 1, "mode": "fast", "passed": 0, "failed": 1, "files": {FILE: [0, 1]}, "failures": 3}), encoding="utf-8")
+    cp = resolve(log, "--file", FILE, "--line", 5, "--ruling", "R")
+    assert cp.returncode == 0, cp.both
+    assert pt_review.is_ruling(log_lines(log)[-1])

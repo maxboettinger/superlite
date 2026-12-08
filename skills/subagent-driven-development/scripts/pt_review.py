@@ -3332,6 +3332,7 @@ def stale_in_run(entry: dict[str, Any], summaries: list[dict[str, Any]]) -> bool
     cannot drop it and surface an older entry at its spot (#1506)."""
     if is_ruling(entry):  # O(1)
         return False  # O(1)
+    summaries = [s for s in summaries if isinstance(s, dict) and isinstance(s.get("failures") or [], list)]  # a malformed summary (`failures` no list) decides nothing | O(S)
     kind = entry.get("kind")  # O(1)
     file = str(entry.get("file", ""))  # O(1)
     if kind == "no-result" or (kind == "test-failure" and file == "-"):  # a later run with a result closes it | O(1)
