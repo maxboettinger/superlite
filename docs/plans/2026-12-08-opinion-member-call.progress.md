@@ -1,0 +1,60 @@
+- start 5974dc7a3c05e88e143a1fedb15475e9dcc1a18c
+- unblocked: dispatched T1 T2 at 16:37:05; waiting on fixes: T3 T4 T5 T6
+- tests fast passed=0 failed=1 skipped=0 seconds=0.5
+- tests fast passed=13 failed=0 skipped=0 seconds=0.2
+- Ruling: skip the plan-stage opinion pass - its T3 transport is the top-level thread start this run replaces (two more sidebar rows), and the design behind the plan had four council rounds - cost if wrong: a plan defect found later by the package or final reviewer
+- lint clean at 16:38:13: T3 T4 T5 T6 stable, waiting on T1 T2
+- commit T2 4f80ea3903 opinion_run
+- tests fast passed=32 failed=14 skipped=0 seconds=11.5
+- tests fast passed=46 failed=0 skipped=0 seconds=11.8
+- tests fast passed=33 failed=0 skipped=0 seconds=21.2
+- commit T1 bb859f401f t3_client and fake
+- tests fast passed=12 failed=15 skipped=0 seconds=3.6
+- tests fast passed=10 failed=17 skipped=0 seconds=2.5
+- tests fast passed=13 failed=14 skipped=0 seconds=2.5
+- tests fast passed=26 failed=1 skipped=0 seconds=6.5
+- tests fast passed=27 failed=11 skipped=0 seconds=16.0
+- tests fast passed=27 failed=0 skipped=0 seconds=6.6
+- commit T3 b70e802fd1 opinion_t3 ask over a run
+- tests fast passed=38 failed=0 skipped=0 seconds=15.7
+- tests fast passed=29 failed=0 skipped=0 seconds=8.0
+- commit T3 a2b8ac4f02 opinion_t3 ask over a run
+- commit T4 6bf273d3fa opinion_cleanup for run records
+- tests fast passed=38 failed=0 skipped=0 seconds=16.2
+- tests fast passed=82 failed=1 skipped=0 seconds=34.0
+- tests fast passed=83 failed=0 skipped=0 seconds=33.3
+- commit T5 29758e3448 opinion wiring
+- tests fast passed=0 failed=1 skipped=0 seconds=0.0
+- commit T6 7a6ed9cfac docs
+- Ruling: T6's cmd= check uses bare python3 without pytest; ran it through uv (9 passed); the full suite covers it - cost if wrong: none
+- tests full passed=19350 failed=0 skipped=12 seconds=580.1
+- tests fast passed=37 failed=2 skipped=0 seconds=17.2
+- tests fast passed=65 failed=0 skipped=0 seconds=28.1
+- commit T4 3c5bf6b979 opinion_cleanup for run records
+- tests fast passed=29 failed=0 skipped=0 seconds=9.9
+- tests fast passed=83 failed=12 skipped=0 seconds=40.5
+- tests fast passed=140 failed=0 skipped=0 seconds=49.8
+- tests fast passed=9 failed=0 skipped=0 seconds=0.6
+- commit T1 4f9feceb79 t3_client and fake
+- commit T3 f4becc6fe4 opinion_t3 ask over a run
+- commit T4 a8c0b6b00c opinion_cleanup for run records
+- commit T5 a9de49c0b3 opinion wiring
+- commit T6 2490004f30 docs
+- tests full passed=19364 failed=0 skipped=12 seconds=787.8
+- Ruling: fleet_owned removed in round 1, superseding the plan's earlier ruling - members now run in the reviewed repository's main-checkout project, which a fleet never registers or removes, and design §2 deletes the check - cost if wrong: a member in a fleet-registered main checkout could lose its project on fleet off
+- tests fast passed=99 failed=15 skipped=0 seconds=46.7
+- tests fast passed=142 failed=0 skipped=0 seconds=68.2
+- commit T1 59e8a152a6 t3_client and fake
+- commit T2 e31b819553 opinion_run
+- commit T3 2cbfea5ebe opinion_t3 ask over a run
+- commit T4 0193566850 opinion_cleanup for run records
+- commit T6 4d0c951ade docs
+- tests full passed=19379 failed=0 skipped=12 seconds=703.2
+- Ruling: plan ruling on fleet_owned amended to match the code (FR3 finding) - see the plan's Rulings - cost if wrong: as stated there
+- tests fast passed=56 failed=4 skipped=0 seconds=25.7
+- tests fast passed=102 failed=1 skipped=0 seconds=48.0
+- tests fast passed=103 failed=0 skipped=0 seconds=45.5
+- commit T3 e2ff5a03f5 opinion_t3 ask over a run
+- commit T5 397f366250 opinion wiring
+- commit T6 a30950ded5 docs
+- tests full passed=19383 failed=0 skipped=12 seconds=1557.8
