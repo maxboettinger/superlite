@@ -18,7 +18,6 @@ import opinion_cleanup
 import opinion_records
 import opinion_t3
 import t3_client
-import t3_registry
 
 APPROVED = {"verdict": "APPROVED", "findings": []}
 
@@ -27,6 +26,8 @@ class World:
     def __init__(self, t3: _t3fake.T3World, root: Path, project: str) -> None:
         self.t3, self.root, self.project, self.sd = t3, root, project, root / ".superlite"
         self.schema = self.sd / "opinions" / "schema-review.json"
+        self.schema.parent.mkdir(parents=True)
+        self.schema.write_text('{"type": "object"}', encoding="utf-8")
 
     def git(self, *args: str) -> str:
         base = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
@@ -52,7 +53,7 @@ class World:
         return self.git("for-each-ref", rec["ref"]) != ""
 
     def starts(self) -> list[list[str]]:
-        return [c for c in self.t3.calls() if c[:2] == ["thread", "start"]]
+        return [c for c in self.t3.calls() if c[:2] == ["workflow", "start"]]
 
 
 @pytest.fixture
@@ -76,14 +77,6 @@ def until(check: Any) -> None:
         time.sleep(0.05)
 
 
-def test_start_argv_exact() -> None:
-    got = opinion_t3.start_argv("p1", "sl opinion review sol 0123456789abcdef", "codex", "gpt-6.2-sol", "a" * 40,
-                                Path("/r/.superlite/opinions/schema-review.json"))
-    assert got == [t3_client.binary(), "thread", "start", "p1", "-", "--title", "sl opinion review sol 0123456789abcdef",
-                   "--provider", "codex", "--model", "gpt-6.2-sol", "--option", "reasoningEffort=high", "--worktree", "a" * 40,
-                   "--output-schema", "/r/.superlite/opinions/schema-review.json", "--wait", "--json"]
-
-
 def test_codex_instance(tmp_path: Path, monkeypatch: Any) -> None:
     f = tmp_path / "settings.json"
     rows = {"claude": {"driver": "claudeAgent"}, "codex": {"driver": "codex", "enabled": True}}
@@ -98,19 +91,40 @@ def test_codex_instance(tmp_path: Path, monkeypatch: Any) -> None:
     assert opinion_t3.codex_instance(f) is None
 
 
-def test_calling_project(world: World, monkeypatch: Any) -> None:
-    assert opinion_t3.calling_project() is None
-    monkeypatch.setenv("T3CODE_THREAD_ID", world.t3.add_thread(str(world.root), "lead"))
-    assert opinion_t3.calling_project() == world.project
-    monkeypatch.setenv("T3CODE_THREAD_ID", "thr-99")
-    assert opinion_t3.calling_project() is None
+def test_repo_folder(world: World, tmp_path: Path) -> None:
+    assert opinion_t3.repo_folder(world.root) == str(world.root)
+    (world.root / "sub").mkdir()
+    assert opinion_t3.repo_folder(world.root / "sub") == str(world.root)
+    linked = tmp_path / "linked"
+    world.git("worktree", "add", "-q", "-b", "side", str(linked))
+    assert opinion_t3.repo_folder(linked) == str(world.root)
+    assert opinion_t3.repo_folder(tmp_path / "t3home") is None
 
 
-def test_fleet_owned(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-    t3_registry.write(t3_registry.new_nonce(), {}, [], {"project": "p1"})
-    assert opinion_t3.fleet_owned("p1") is True
-    assert opinion_t3.fleet_owned("p2") is False
+def test_unregistered_folder_falls_back(world: World, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    rec = world.claim()
+    rec = opinion_records.update(world.sd, rec["nonce"], project=str(other))
+    got = world.ask(rec)
+    assert got == {"status": "fallback", "output": None, "why": f"No project is registered at {other}.", "thread": None,
+                   "worktree": None, "lines": []}
+    assert ["workflow", "cancel", "wf-1", "--json"] in world.t3.calls()
+    assert world.record(rec)["state"] == "failed"
+    assert not world.has_ref(rec)
+    assert world.t3.state()["threads"] == {}
+
+
+def test_unregistered_folder_with_failed_cancel_stays_open(world: World, tmp_path: Path, monkeypatch: Any) -> None:
+    def boom(run: str) -> dict[str, Any]:
+        raise t3_client.T3Error("exit", "cancel refused")
+
+    monkeypatch.setattr(t3_client, "workflow_cancel", boom)
+    rec = opinion_records.update(world.sd, world.claim()["nonce"], project=str(tmp_path / "other"))
+    got = world.ask(rec)
+    assert (got["status"], got["lines"]) == ("skipped", [opinion_cleanup.pending_line("sol", rec["nonce"])])
+    assert world.record(rec)["state"] == "pending"
+    assert world.has_ref(rec)
 
 
 def test_ask_ok(world: World, monkeypatch: Any) -> None:
@@ -121,134 +135,229 @@ def test_ask_ok(world: World, monkeypatch: Any) -> None:
     assert worktree
     assert got == {"status": "ok", "output": APPROVED, "why": "", "thread": "thr-1", "worktree": worktree, "lines": []}
     saved = world.record(rec)
-    assert (saved["state"], saved["thread"]) == ("pending", "thr-1")
-    assert isinstance(saved["client_pid"], int)
+    assert (saved["state"], saved["thread"], saved["run_id"]) == ("pending", "thr-1", "wf-1")
     [call] = world.starts()
-    sha = call[call.index("--worktree") + 1]
-    assert re.fullmatch(r"[0-9a-f]{40}", sha) and sha == rec["sha"]
-    assert call[call.index("--title") + 1] == f"sl opinion review sol {rec['nonce']}"
+    assert call[:6] == ["workflow", "start", "member-call", "--key", rec["nonce"], "--input"]
+    payload = json.loads(call[6])
+    assert (payload["baseRef"], payload["title"], payload["brief"]) == (rec["sha"], f"sl opinion review sol {rec['nonce']}", "brief")
     assert world.t3.state()["threads"]["thr-1"]["messages"][0]["text"] == "brief"
 
 
-def test_ask_records_the_thread_while_the_client_waits(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT_DELAY", "3")
-    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
+def test_record_holds_key_and_input_before_start(world: World, monkeypatch: Any) -> None:
+    seen: list[dict[str, Any]] = []
+    real = t3_client.workflow_start
+
+    def spy(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        seen.append(world.record(rec))
+        return real(workflow, key, payload)
+
+    monkeypatch.setattr(t3_client, "workflow_start", spy)
     rec = world.claim()
-    got: list[dict[str, Any]] = []
-    t = threading.Thread(target=lambda: got.append(world.ask(rec)))
-    t.start()
-    try:
-        until(lambda: world.record(rec)["state"] == "pending")
-        assert world.record(rec)["thread"] == "thr-1"
-        assert t.is_alive()
-    finally:
-        t.join(30)
-    assert got[0]["status"] == "ok"
+    world.ask(rec)
+    [before] = seen
+    assert (before["state"], before["key"], "run_id" in before) == ("submitted", rec["nonce"], False)
+    assert "client_pid" not in before
+    assert before["input"] == json.loads(world.starts()[0][6])
+    assert sorted(before["input"]) == sorted(["project", "baseRef", "instance", "model", "options", "title", "brief", "schema", "caller", "timeout"])
+
+
+def test_ask_polls_until_terminal(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.05)
+    shows = {"n": 0}
+    real = t3_client.workflow_show
+
+    def slow(run: str) -> dict[str, Any]:
+        shows["n"] += 1
+        got = real(run)
+        if shows["n"] < 3:
+            got["run"]["status"] = "running"
+            got["run"]["result"] = None
+        return got
+
+    monkeypatch.setattr(t3_client, "workflow_show", slow)
+    got = world.ask(world.claim())
+    assert (got["status"], got["thread"], shows["n"]) == ("ok", "thr-1", 3)
 
 
 def test_ask_never_reopens_a_record_closed_meanwhile(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT_DELAY", "2")
-    monkeypatch.setattr(opinion_t3, "POLL_S", 60.0)
     rec = world.claim()
-    t = threading.Thread(target=lambda: world.ask(rec))
-    t.start()
-    try:
-        until(lambda: world.record(rec)["state"] == "submitted")
+    real = t3_client.workflow_start
+
+    def close_then_start(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
         opinion_records.update(world.sd, rec["nonce"], state="done")
-    finally:
-        t.join(30)
+        return real(workflow, key, payload)
+
+    monkeypatch.setattr(t3_client, "workflow_start", close_then_start)
+    world.ask(rec)
     assert world.record(rec)["state"] == "done"
 
 
-def test_ask_id_found_by_title_after_client_died(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT", "hang")
-    kept: list[object] = []  # a dropped Popen reaps its dead child by itself and would hide a missing wait()
-
-    class Kept(subprocess.Popen):
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs)
-            kept.append(self)
-
-    rec = world.claim()
-    monkeypatch.setattr(subprocess, "Popen", Kept)
-    got = world.ask(rec, timeout=1)
-    assert got == {"status": "skipped", "output": None, "why": "timed out after 1 s", "thread": "thr-1", "worktree": None,
-                   "lines": [opinion_cleanup.stop_line("thr-1")]}
-    saved = world.record(rec)
-    assert (saved["state"], saved["thread"]) == ("pending", "thr-1")
-    assert not opinion_records.pid_alive(saved["client_pid"])  # reaped: a zombie would keep the record open
-
-
-def test_ask_unknown_id_prints_nonce_line(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT", "hang")
-    monkeypatch.setattr(opinion_cleanup, "find_thread", lambda project, nonce: None)
-    rec = world.claim()
-    got = world.ask(rec, timeout=1)
-    assert (got["status"], got["thread"], got["lines"]) == ("skipped", None, [opinion_cleanup.pending_line("sol", rec["nonce"])])
-    assert world.record(rec)["state"] in opinion_records.OPEN
-
-
-def test_ask_client_done_during_a_slow_last_poll_is_no_timeout(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT_DELAY", "1")
-    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
-
-    def slow(project: str, nonce: str) -> None:  # one thread list that outlasts the deadline
-        time.sleep(6)
-
-    monkeypatch.setattr(opinion_cleanup, "find_thread", slow)
-    got = world.ask(world.claim(), timeout=4)
-    assert (got["status"], got["thread"], got["lines"]) == ("ok", "thr-1", [])
-
-
-def test_ask_no_thread_created_falls_back(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_NO_THREAD", "1")
+def test_fallback_on_refused_start(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
     rec = world.claim()
     assert world.has_ref(rec)
     got = world.ask(rec)
-    assert got == {"status": "fallback", "output": None, "why": "No thread was created", "thread": None, "worktree": None, "lines": []}
+    assert got == {"status": "fallback", "output": None, "why": "No workflow named member-call is registered.", "thread": None,
+                   "worktree": None, "lines": []}
     assert world.record(rec)["state"] == "failed"
     assert not world.has_ref(rec)
 
 
-def test_ask_other_start_error_without_thread_skips(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_FAIL", "thread start")
+@pytest.mark.parametrize("code", ["missing", "timeout", "parse", "signal"])
+def test_ambiguous_start_is_repeated_once(world: World, monkeypatch: Any, code: str) -> None:
+    real = t3_client.workflow_start
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def flaky(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        seen.append((key, payload))
+        answer = real(workflow, key, payload)  # the start reaches T3 every time
+        if len(seen) == 1:
+            raise t3_client.T3Error(code, "no answer")  # but its reply is lost the first time
+        return answer
+
+    monkeypatch.setattr(t3_client, "workflow_start", flaky)
     rec = world.claim()
     got = world.ask(rec)
-    assert (got["status"], got["why"]) == ("skipped", "error: fake t3 failure: thread start")
-    assert world.record(rec)["state"] == "failed"
-    assert not world.has_ref(rec)
+    assert (got["status"], got["thread"]) == ("ok", "thr-1")
+    assert len(seen) == 2 and seen[0] == seen[1] and seen[0][0] == rec["nonce"]
+    assert world.record(rec)["run_id"] == "wf-1"
+    assert len(world.t3.state()["threads"]) == 1  # the repeat returned the first run, no second one
 
 
-def test_ask_keeps_the_record_open_when_the_list_fails(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_NO_THREAD", "1")
-    monkeypatch.setenv("FAKE_T3_FAIL", "thread list")
+@pytest.mark.parametrize("code", ["missing", "timeout", "signal", "parse"])
+def test_second_ambiguous_start_keeps_submitted(world: World, monkeypatch: Any, code: str) -> None:
+    calls = {"n": 0}
+
+    def silent(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        calls["n"] += 1
+        raise t3_client.T3Error(code, "t3 workflow start timed out")
+
+    monkeypatch.setattr(t3_client, "workflow_start", silent)
     rec = world.claim()
     got = world.ask(rec)
-    assert (got["status"], got["lines"]) == ("skipped", [opinion_cleanup.pending_line("sol", rec["nonce"])])
+    pending = [] if code == "missing" else [f"t3-stop: pending {rec['member']} nonce {rec['nonce']}"]  # a run may exist: the lead runs cleanup --wait
+    assert (got["status"], got["why"], got["lines"], calls["n"]) == ("skipped", "t3 workflow start timed out", pending, 2)
     assert world.record(rec)["state"] == "submitted"
     assert world.has_ref(rec)
 
 
-def test_ask_failed_run_keeps_record_pending(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT", "fail")
+def test_refused_start_is_not_repeated(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
+    world.ask(world.claim())
+    assert len(world.starts()) == 1
+
+
+def test_deadline_counts_from_before_the_start(world: World, monkeypatch: Any) -> None:
+    real = t3_client.workflow_start
+    shows: list[str] = []
+
+    def slow(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        time.sleep(1.2)
+        return real(workflow, key, payload)
+
+    monkeypatch.setattr(t3_client, "workflow_start", slow)
+    monkeypatch.setattr(t3_client, "workflow_show", lambda run: shows.append(run) or {})
+    rec = world.claim()
+    got = world.ask(rec, timeout=1)
+    assert (got["status"], got["why"]) == ("skipped", "timed out after 1 s")
+    assert shows == []
+    assert ["workflow", "cancel", "wf-1", "--json"] in world.t3.calls()
+
+
+def test_show_started_before_the_deadline_still_counts(world: World, monkeypatch: Any) -> None:
+    real = t3_client.workflow_show
+
+    def late(run: str) -> dict[str, Any]:
+        time.sleep(1.2)
+        return real(run)
+
+    monkeypatch.setattr(t3_client, "workflow_show", late)
+    got = world.ask(world.claim(), timeout=1)
+    assert (got["status"], got["thread"]) == ("ok", "thr-1")
+
+
+def test_unreachable_start_keeps_submitted(world: World, monkeypatch: Any, tmp_path: Path) -> None:
+    monkeypatch.setenv("SUPERLITE_T3_BIN", str(tmp_path / "missing-t3"))
     rec = world.claim()
     got = world.ask(rec)
-    assert (got["status"], got["thread"], got["lines"]) == ("skipped", "thr-1", [])
-    assert got["why"].startswith("run failed")
-    saved = world.record(rec)
-    assert (saved["state"], saved["thread"]) == ("pending", "thr-1")
+    assert (got["status"], got["lines"], got["thread"]) == ("skipped", [], None)
+    assert world.record(rec)["state"] == "submitted"
     assert world.has_ref(rec)
 
 
-def test_ask_waiting_prints_interrupt_line(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT", "ask")
+def test_timeout_cancels_run(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_END", "hang")
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
+    rec = world.claim()
+    got = world.ask(rec, timeout=1)
+    assert (got["status"], got["why"], got["lines"]) == ("skipped", "timed out after 1 s", [])
+    assert ["workflow", "cancel", "wf-1", "--json"] in world.t3.calls()
+    assert world.record(rec)["state"] == "pending"
+    assert world.has_ref(rec)
+
+
+def test_cancel_failure_prints_stop_line(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_END", "hang")
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
+
+    def boom(run: str) -> dict[str, Any]:
+        raise t3_client.T3Error("exit", "cancel refused")
+
+    monkeypatch.setattr(t3_client, "workflow_cancel", boom)
+    rec = world.claim()
+    got = world.ask(rec, timeout=1)
+    assert (got["status"], got["thread"], got["lines"]) == ("skipped", "thr-1", [opinion_cleanup.stop_line("thr-1")])
+    assert world.record(rec)["state"] in opinion_records.OPEN
+
+
+def test_cancel_failure_without_thread_prints_pending_line(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
+    monkeypatch.setattr(t3_client, "workflow_show", lambda run: {"run": {"runId": run, "status": "running", "result": None, "detail": None}, "steps": []})
+
+    def boom(run: str) -> dict[str, Any]:
+        raise t3_client.T3Error("exit", "cancel refused")
+
+    monkeypatch.setattr(t3_client, "workflow_cancel", boom)
+    rec = world.claim()
+    got = world.ask(rec, timeout=1)
+    assert (got["status"], got["thread"], got["lines"]) == ("skipped", None, [opinion_cleanup.pending_line("sol", rec["nonce"])])
+
+
+def test_paused_run_cancelled_and_skipped(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_END", "paused")
     rec = world.claim()
     got = world.ask(rec)
-    assert (got["status"], got["why"], got["lines"]) == ("skipped", "thread waits for an answer", [opinion_cleanup.stop_line("thr-1")])
+    assert (got["status"], got["why"], got["thread"], got["lines"]) == ("skipped", "run paused: member failed", "thr-1", [])
+    assert ["workflow", "cancel", "wf-1", "--json"] in world.t3.calls()
     assert world.record(rec)["state"] == "pending"
 
 
-def test_ask_closed_record_never_calls_t3(world: World) -> None:
+def test_failed_run_skipped(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_END", "failed")
+    rec = world.claim()
+    got = world.ask(rec)
+    assert (got["status"], got["why"], got["thread"], got["lines"]) == ("skipped", "run failed: member failed", "thr-1", [])
+    saved = world.record(rec)
+    assert (saved["state"], saved["thread"]) == ("pending", "thr-1")
+    assert world.has_ref(rec)
+    assert not any(c[:2] == ["workflow", "cancel"] for c in world.t3.calls())
+
+
+def test_cancelled_run_skipped(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setenv("FAKE_T3_WF_END", "hang")
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.05)
+    real = t3_client.workflow_show
+
+    def cancelled(run: str) -> dict[str, Any]:
+        t3_client.workflow_cancel(run)
+        return real(run)
+
+    monkeypatch.setattr(t3_client, "workflow_show", cancelled)
+    got = world.ask(world.claim())
+    assert (got["status"], got["why"]) == ("skipped", "run cancelled")
+
+
+def test_closed_record_not_started(world: World) -> None:
     rec = world.claim()
     opinion_records.update(world.sd, rec["nonce"], state="failed")
     got = world.ask(rec)
@@ -256,16 +365,43 @@ def test_ask_closed_record_never_calls_t3(world: World) -> None:
     assert world.starts() == []
 
 
-def test_two_members_in_parallel(world: World, monkeypatch: Any) -> None:
-    monkeypatch.setenv("FAKE_T3_WAIT_DELAY", "3")
+def test_two_members_in_parallel(world: World) -> None:
     recs = [world.claim("astra"), world.claim("sol")]
     got: dict[str, dict[str, Any]] = {}
     threads = [threading.Thread(target=lambda r=r: got.__setitem__(r["member"], world.ask(r))) for r in recs]
     for t in threads:
         t.start()
-    until(lambda: len(world.t3.state()["threads"]) == 2)
-    assert all(t.is_alive() for t in threads)
     for t in threads:
         t.join(30)
     assert {m: g["status"] for m, g in got.items()} == {"astra": "ok", "sol": "ok"}
     assert len({g["thread"] for g in got.values()}) == 2
+    assert len({world.record(r)["run_id"] for r in recs}) == 2
+
+
+def test_show_error_while_polling_is_retried(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.05)
+    real = t3_client.workflow_show
+    shows = {"n": 0}
+
+    def flaky(run: str) -> dict[str, Any]:
+        shows["n"] += 1
+        if shows["n"] < 3:
+            raise t3_client.T3Error("timeout", "t3 workflow show timed out")
+        return real(run)
+
+    monkeypatch.setattr(t3_client, "workflow_show", flaky)
+    got = world.ask(world.claim())
+    assert (got["status"], got["thread"], shows["n"]) == ("ok", "thr-1", 3)
+
+
+def test_show_always_failing_times_out_and_cancels(world: World, monkeypatch: Any) -> None:
+    monkeypatch.setattr(opinion_t3, "POLL_S", 0.1)
+
+    def boom(run: str) -> dict[str, Any]:
+        raise t3_client.T3Error("exit", "show refused")
+
+    monkeypatch.setattr(t3_client, "workflow_show", boom)
+    rec = world.claim()
+    got = world.ask(rec, timeout=1)
+    assert (got["status"], got["why"], got["lines"]) == ("skipped", "timed out after 1 s", [])
+    assert ["workflow", "cancel", "wf-1", "--json"] in world.t3.calls()
