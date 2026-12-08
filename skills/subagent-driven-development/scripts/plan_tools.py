@@ -1416,8 +1416,9 @@ def _pin_status(root: Path, rel: str, sha: str, task: bool, pins: list[str], rul
     return f"changed after the pin (+{add} -{rem})" + note, 1, 0  # O(1)
 
 
-def _pin_none(pins: list[str], why: str) -> PinReport:  # O(p)
-    return PinReport([PIN_HEAD, "Pin point: none", *[f"- {f}: no pin point ({why})" for f in pins], ""], len(pins), 0)  # O(p)
+def _pin_none(pins: list[str], why: str, rulings: dict[str, str]) -> PinReport:  # O(p)
+    lines = [f"- {f}: no pin point ({why})" + (f", ruled: {rulings[f]}" if f in rulings else "") for f in pins]  # O(p*s)
+    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins))  # O(p)
 
 
 def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> PinReport:  # O(C+L + n*p*o*s + p*(B + L^2)) + git spawns
@@ -1454,6 +1455,8 @@ def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> 
         lines, n_open, n_ruled = [PIN_HEAD, f"Pin point: {label} {sha[:10]}"], 0, 0  # O(1)
         for f in pins:  # O(p) iterations
             status, o, r = _pin_status(root, f, sha, bool(owners), pins, rulings)  # O(B + L^2) + git spawns
+            if o and f in rulings:  # a ruling clears every open status of its file | O(1)
+                status, o, r = f"{status}, ruled: {rulings[f]}", 0, 1  # O(s)
             lines.append(f"- {f}: {status}")  # O(s)
             n_open, n_ruled = n_open + o, n_ruled + r  # O(1)
         return PinReport([*lines, ""], n_open, n_ruled)  # O(p)

@@ -188,6 +188,29 @@ def test_new_pin_with_source_change(repo):
     assert r.open == 1
 
 
+def test_new_pin_after_docs_only_commit_ruled(repo):
+    base = base_of(repo)
+    (repo / "NOTES.md").write_text("notes\n", encoding="utf-8")
+    commit(repo, "docs only")
+    spec, sha = new_pin(repo, with_source=False)
+    why = "the docs commit is no source change"
+    with ledger(repo).open("a", encoding="utf-8") as f:
+        f.write(f"- Ruling: pin tests/test_new.py - {why}\n")
+    r = section(repo, spec, base)
+    assert f"- tests/test_new.py: no pin point (source changed with or before the pin in {sha[:10]}), ruled: {why}" in r.lines
+    assert (r.open, r.ruled) == (0, 1)
+
+
+def test_missing_ruled(pinned):
+    repo, plan, _ = pinned
+    (repo / "tests" / "test_a.py").unlink()
+    with ledger(repo).open("a", encoding="utf-8") as f:
+        f.write("- Ruling: pin tests/test_a.py - the test moved to tests/test_b.py\n")
+    r = section(repo, plan)
+    assert "- tests/test_a.py: missing, ruled: the test moved to tests/test_b.py" in r.lines
+    assert (r.open, r.ruled) == (0, 1)
+
+
 def test_no_pin_point(repo):
     plan = write_plan(repo)
     r = section(repo, plan)
