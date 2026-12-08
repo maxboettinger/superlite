@@ -215,13 +215,55 @@ def test_powershell_backtick_escape_666():
     assert run('Write-Output "a"; Stop-Process -Name x', "PowerShell").returncode == 2
 
 
+def _long_inputs(lines):
+    body = "\n".join(f"pkill -f server{i}  # kill {i}" for i in range(lines))
+    code = "\n".join(f'print("pkill -f server{i}")' for i in range(lines))
+    plain = "\n".join(f"echo x{i} 'a b' $(date) | wc -l" for i in range(lines)) + "\necho kill"   # no heredoc: the line split
+    return (f"cat > notes.txt <<'EOF'\n{body}\nEOF\necho done", f"python3 -c '{code}'", plain)
+
+
 def test_long_inputs_stay_fast_666():
-    body = "\n".join(f"pkill -f server{i}  # kill {i}" for i in range(3000))
-    code = "\n".join(f'print("pkill -f server{i}")' for i in range(3000))
-    for cmd in (f"cat > notes.txt <<'EOF'\n{body}\nEOF\necho done", f"python3 -c '{code}'"):
-        r, seconds = _child_seconds(lambda: run(cmd))
-        assert r.returncode == 0
-        assert seconds < 10, seconds
+    """The cost must grow with the input, not with its square (CI: a 3000-line input took 10.6 CPU seconds).
+    Compares 3000 lines with 1000 lines of the same input, so no bound depends on how fast the host is:
+    linear is about 3.5x, quadratic 9x (the plain multi-line input: 7x without the line split in lex)."""
+    for small, large in zip(_long_inputs(1000), _long_inputs(3000)):
+        r1, base = _child_seconds(lambda: run(small))
+        r2, seconds = _child_seconds(lambda: run(large))
+        assert r1.returncode == 0 and r2.returncode == 0
+        assert seconds < 6 * max(base, 0.05), (base, seconds)
+
+
+def _filler(n):
+    return "\n".join(f"echo filler line {i} with some padding words" for i in range(n))
+
+
+@pytest.mark.parametrize(
+    "command, worker",
+    [
+        ("ps \\\n-o pid,comm", True),
+        ("ps -p 4 \\\n  -o pid,comm", True),
+        ("gps | spps \\\n-id 5", False),
+    ],
+)
+def test_long_input_continued_command_is_judged_whole_666(monkeypatch, command, worker):
+    """A text of 4096+ characters is lexed line by line; a line that ends in a backslash must not be judged
+    on its own (`ps \\` alone is a bare ps, the next line makes it `ps -o pid,comm`). Same verdict as a short text."""
+    if worker:
+        monkeypatch.setenv("SUPERLITE_FLEET_WORKER", "W2")
+        monkeypatch.setenv("SUPERLITE_FLEET_ROLE", "fixer")
+    text = _filler(150) + "\n" + command + "\n" + _filler(5)
+    assert len(text) > 4096
+    assert run(command).returncode == 0
+    assert run(text).returncode == 0
+
+
+def test_long_input_still_blocks_666(monkeypatch):
+    text = _filler(300) + "\npkill x"
+    assert len(text) > 4096
+    assert run(text).returncode == 2
+    monkeypatch.setenv("SUPERLITE_FLEET_WORKER", "W2")
+    monkeypatch.setenv("SUPERLITE_FLEET_ROLE", "fixer")
+    assert run(_filler(150) + "\nps aux\n" + _filler(5)).returncode == 2
 
 
 def test_docs_name_the_command_word_rule_666():

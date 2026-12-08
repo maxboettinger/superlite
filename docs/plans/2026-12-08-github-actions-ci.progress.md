@@ -1,0 +1,88 @@
+- start 5974dc7a3c05e88e143a1fedb15475e9dcc1a18c
+- Ruling: the build starts during council round 4 at Max's request (2026-12-08) - round 3 found no design change - a round-4 finding on a dispatched task becomes a fix task
+- unblocked: dispatched T1 T2 T3 T5 at 20:21:59; waiting on fixes: none
+- tests fast passed=0 failed=12 skipped=0 seconds=6.8
+- tests fast passed=8 failed=3 skipped=0 seconds=3.3
+- tests fast passed=11 failed=0 skipped=0 seconds=3.0
+- tests fast passed=11 failed=0 skipped=0 seconds=3.4
+- tests fast passed=30 failed=4 skipped=0 seconds=74.5
+- tests fast passed=16 failed=3 skipped=0 seconds=12.1
+- tests fast passed=19 failed=0 skipped=0 seconds=13.7
+- commit T2 e31d12b3ca ci_suite script
+- tests fast passed=19 failed=2 skipped=0 seconds=16.0
+- tests fast passed=21 failed=0 skipped=0 seconds=16.2
+- tests fast passed=34 failed=0 skipped=0 seconds=124.1
+- commit T2 90eb81e082 ci_suite script
+- tests fast passed=0 failed=8 skipped=0 seconds=0.4
+- tests fast passed=27 failed=0 skipped=0 seconds=0.8
+- tests fast passed=28 failed=0 skipped=0 seconds=1.3
+- commit T3 bf8c4018a1 workflow and Renovate
+- commit T1 1daaf9baeb shard option
+- commit T5 001551f541 golden remote maxapp
+- Ruling: council plan run ends at round 5 without round 6 - the continue vote failed (2 of 6) and all 10 round-5 findings are fixed in the plan, T2's code or T5's amendments; Max was pre-approved through merge and the AI orchestrator asks nothing after the first dispatch - cost if wrong: a defect a round 6 would have named surfaces in the sol loop instead
+- Ruling: T4 to a8ee6d43447385819 without a relevance poll - it built T2, whose SUITE, JOB and shim T4 checks; both agents hold about 113k - cost: none
+- tests fast passed=61 failed=2 skipped=0 seconds=11.0
+- tests fast passed=11 failed=0 skipped=0 seconds=4.6
+- tests fast passed=63 failed=0 skipped=0 seconds=29.6
+- tests fast passed=62 failed=0 skipped=0 seconds=160.0
+- commit T4 8d15b6b8fa docs and contract
+- tests fast passed=5 failed=2 skipped=0 seconds=0.5
+- tests fast passed=65 failed=0 skipped=0 seconds=9.3
+- commit T4 1cfcda085a docs and contract
+- Ruling: final-review format step skipped - superlite names no format command (ruff check only, run by the unit layer) - cost: none
+- tests fast passed=22 failed=1 skipped=0 seconds=19.2
+- tests fast passed=23 failed=0 skipped=0 seconds=20.9
+- commit T2 dae583c60b ci_suite script
+- tests fast passed=32 failed=1 skipped=0 seconds=8.0
+- tests full passed=19367 failed=0 skipped=12 seconds=1088.6
+- Ruling: T1 also commits hooks/block-unsafe-kill - declared before the test run (run_tests --also)
+- tests fast passed=33 failed=0 skipped=0 seconds=6.4
+- tests fast passed=200 failed=0 skipped=0 seconds=8.7
+- commit T1 79e36a7f40 shard option
+- Ruling: T1 also commits tests/scripts/test_block_unsafe_kill.py - fixer: CI-only timing failure of test_long_inputs_stay_fast_666
+- Ruling: T1 also commits hooks/block-unsafe-kill - fixer: CI-only timing failure of test_long_inputs_stay_fast_666
+- Ruling: [scope] adjacent fix: hooks/block-unsafe-kill made linear on long inputs (CI showed test_long_inputs_stay_fast_666 at 10.65 s; 3000/1000-line cost ratio 8.3 to 3.7; 700 fuzzed inputs equal on bash 5.3 and 3.2); the test compares 3000 with 1000 lines - why: the guard was quadratic and a looser bound would hide it - cost if wrong: a guard behaviour change in a CI PR; a fresh review checks it
+- tests fast passed=10 failed=0 skipped=0 seconds=2.9
+- tests fast passed=10 failed=1 skipped=0 seconds=3.0
+- tests fast passed=19 failed=0 skipped=0 seconds=4.0
+- commit T3 9724ca03ee workflow and Renovate
+- tests fast passed=33 failed=0 skipped=0 seconds=4.7
+- tests fast passed=166 failed=0 skipped=0 seconds=3.7
+- tests fast passed=18 failed=1 skipped=0 seconds=2.2
+- tests fast passed=19 failed=0 skipped=0 seconds=2.1
+- commit T3 48d17ec65b workflow and Renovate
+- Ruling: T3 also commits docs/testing.md - fixer: main runs get their own concurrency group
+- tests full passed=19371 failed=0 skipped=15 seconds=191.0
+- tests fast passed=23 failed=1 skipped=0 seconds=17.5
+- tests fast passed=30 failed=1 skipped=0 seconds=17.3
+- tests fast passed=31 failed=0 skipped=0 seconds=12.1
+- commit T2 4be6e65530 ci_suite script
+- tests fast passed=25 failed=1 skipped=0 seconds=13.4
+- tests fast passed=37 failed=0 skipped=0 seconds=14.6
+- commit T2 b24bde9a21 ci_suite script
+- Ruling: T2 also commits docs/testing.md - fixer: a shard that failed before pytest falls back
+- Ruling: T2 also commits docs/testing.md - fixer: a shard that failed before pytest falls back
+- tests fast passed=26 failed=1 skipped=0 seconds=21.8
+- tests fast passed=37 failed=1 skipped=0 seconds=14.0
+- tests fast passed=38 failed=0 skipped=0 seconds=13.4
+- commit T2 27f9837bc6 ci_suite script
+- Ruling: T2 also commits docs/testing.md - fixer: keep a CI red verdict when another shard failed before pytest
+- tests fast passed=35 failed=4 skipped=0 seconds=16.1
+- tests fast passed=39 failed=0 skipped=0 seconds=16.1
+- commit T2 fb0560fdcd ci_suite script
+- tests fast passed=34 failed=3 skipped=0 seconds=13.1
+- tests fast passed=176 failed=1 skipped=0 seconds=17.1
+- tests fast passed=177 failed=0 skipped=0 seconds=11.2
+- commit T1 89f73a11cf shard option
+- Ruling: T1 also commits hooks/block-unsafe-kill - fixer: review round 5 on the hook speedup
+- Ruling: T1 also commits tests/scripts/test_block_unsafe_kill.py - fixer: review round 5 on the hook speedup
+- Ruling: sol loop ends after round 5 without round 6 - Sol approved in round 4; round 5's one should (sol-5.1) is fixed in fb0560f and its nits are fixed or declined; the vote was 1 of 2; the AI orchestrator asks nothing after the first dispatch - cost if wrong: a defect a round 6 would name ships and surfaces in CI or review
+- tests fast passed=4 failed=0 skipped=0 seconds=17.6
+- tests full passed=19383 failed=1 skipped=12 seconds=188.5
+- tests fast passed=32 failed=0 skipped=0 seconds=20.5
+- tests fast passed=32 failed=0 skipped=0 seconds=21.3
+- tests fast passed=31 failed=1 skipped=0 seconds=22.7
+- tests fast passed=32 failed=0 skipped=0 seconds=20.2
+- commit T2 935d0847bf ci_suite script
+- Ruling: keep the rebase onto origin/main and update the published branch with --force-with-lease against its last pushed SHA 8f3a0744 - ci_suite never forces, and the coordinator guard refuses a reset back to a merge; only this session pushed the branch - cost: none, the lease refuses if anyone else pushed
+- tests full passed=19813 failed=0 skipped=12 seconds=171.4
