@@ -12,9 +12,9 @@ TEMPLATE = ROOT / "skills" / "systematic-debugging" / "scripts" / "hitl-loop.tem
 EDIT_BELOW = "# --- edit below"
 EDIT_ABOVE = "# --- edit above"
 
-# the first bash on PATH, plus the system one: macOS ships bash 3.2, where an empty array under `set -u` fails
-BASHES = [b for b in dict.fromkeys(os.path.realpath(p) for p in (shutil.which("bash"), "/bin/bash") if p)
-          if os.path.exists(b)]
+# the first bash on PATH, plus the one in the system folder: macOS ships bash 3.2, where an empty array under
+# `set -u` fails; `which` finds nothing in /bin on Windows, and test_hooks_bash32 bans a literal /bin/bash path
+BASHES = list(dict.fromkeys(os.path.realpath(p) for p in (shutil.which("bash"), shutil.which("bash", path="/bin")) if p))
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="pty is POSIX only")
 
