@@ -5,12 +5,12 @@
 # m = brief length, output = bytes codex prints or writes
 from __future__ import annotations  # O(1)
 
-import contextlib  # O(1)
 import json  # O(1)
 import os  # O(1)
-import signal  # O(1)
 import subprocess  # O(1)
 from typing import TYPE_CHECKING  # O(1)
+
+import _pyrun  # O(1)
 
 if TYPE_CHECKING:  # O(1)
     from pathlib import Path  # O(1)
@@ -41,8 +41,7 @@ def ask(model: str, brief: str, schema: Path, out: Path, checkout: Path, timeout
         return None, f"timed out after {int(timeout)} s"  # O(1)
     finally:  # O(1)
         if p.returncode is None:  # timeout or interrupt: the new session gets no Ctrl-C of its own | O(1)
-            with contextlib.suppress(OSError):  # O(1)
-                os.killpg(p.pid, signal.SIGKILL)  # O(1)
+            _pyrun.kill_tree(p)  # the process group; taskkill /T on Windows | O(d) descendants
             p.wait()  # O(1)
     if p.returncode != 0:  # O(1)
         lines = [x.strip() for x in err.splitlines() if x.strip()]  # O(output)

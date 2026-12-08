@@ -1,5 +1,7 @@
 """`opinion_codex`: the `codex exec` transport for a second opinion."""
+import contextlib
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -109,6 +111,27 @@ def test_ask_timeout_kills_the_whole_group(tmp_path: Path, codex: _codexfake.Cod
     assert ask(tmp_path, timeout=2) == (None, "timed out after 2 s")
     pid = int(child.read_text())
     assert gone(lambda: os.kill(pid, 0))
+
+
+def test_ask_timeout_on_windows_uses_taskkill(tmp_path: Path, codex: _codexfake.CodexWorld, monkeypatch: Any,
+                                              spawned: list[int]) -> None:
+    log = tmp_path / "taskkill.log"
+    fake = tmp_path / "bin" / "taskkill"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\necho \"$@\" > '{log}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CODEX_HANG", "1")
+    try:
+        with monkeypatch.context() as windows:  # os.name is back before pytest formats a failure
+            windows.setattr(os, "name", "nt")
+            windows.delattr(os, "killpg")
+            got = ask(tmp_path, timeout=1)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(spawned[0], signal.SIGKILL)  # a failed run must not leave the fake hanging
+    assert got == (None, "timed out after 1 s")
+    assert log.read_text() == f"/T /F /PID {spawned[0]}\n"
 
 
 def test_ask_malformed_output(tmp_path: Path, codex: _codexfake.CodexWorld, monkeypatch: Any) -> None:
