@@ -1,19 +1,38 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "enabledManagers": ["pep621"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "enabledManagers": [
+    "pep621",
+    "github-actions"
+  ],
   "packageRules": [
     {
       "description": "Only the dev group moves by Renovate; requires-python and other pep621 entries stay manual.",
-      "matchManagers": ["pep621"],
+      "matchManagers": [
+        "pep621"
+      ],
       "enabled": false
     },
     {
       "description": "Dev tool pins (ty, ruff, pytest): an in-range release updates uv.lock only, a pinned release (ty, ruff) opens a PR that moves the pin.",
-      "matchManagers": ["pep621"],
-      "matchDepTypes": ["dependency-groups"],
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchDepTypes": [
+        "dependency-groups"
+      ],
       "enabled": true,
       "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "GitHub Actions pins move only after a release is 7 days old.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "minimumReleaseAge": "7 days"
     }
   ]
 }
