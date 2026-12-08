@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Fake `t3` CLI for the tests: state in $FAKE_T3_STATE, one JSON argv line per call in $FAKE_T3_LOG.
+
+Knobs: FAKE_T3_START_STATUS (completed), FAKE_T3_REPLY (READY), FAKE_T3_SWITCH_TO (provider instance),
+FAKE_T3_SEND_REPLY (Status: DONE), FAKE_T3_SEND_STATUS (running), FAKE_T3_FAIL ("<cmd> <sub>"), FAKE_T3_BIND=1.
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+EMPTY = {"projects": {}, "threads": {}, "next_project": 0, "next_thread": 0}
+
+
+def die(msg, code=1):
+    sys.stderr.write(msg + "\n")
+    sys.exit(code)
+
+
+def load():
+    p = Path(os.environ["FAKE_T3_STATE"])
+    if not p.exists():
+        return json.loads(json.dumps(EMPTY))
+    return json.loads(p.read_text())
+
+
+def save(st):
+    Path(os.environ["FAKE_T3_STATE"]).write_text(json.dumps(st))
+
+
+def opt(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def positionals(args, valued):
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in valued:
+            skip = True
+        elif a.startswith("--") and a != "-":
+            continue
+        else:
+            out.append(a)
+    return out
+
+
+def project_for(st, ref):
+    if ref in st["projects"]:
+        return st["projects"][ref]
+    best = None
+    for p in st["projects"].values():
+        if p["archived"]:
+            continue
+        root = p["root"].rstrip("/")
+        if ref == root or ref.startswith(root + "/"):
+            if best is None or len(root) > len(best["root"].rstrip("/")):
+                best = p
+    if best is None:
+        die(f"error: no project matches {ref}")
+    return best
+
+
+def harness_key(thread_id):  # copy of state.harness_key
+    raw = thread_id.encode("utf-8", "surrogateescape")
+    return re.sub(rb"[^A-Za-z0-9_-]", b"_", raw)[:200].decode("ascii")
+
+
+def bind(thread_id, title):
+    nonce = title.split(" ")[-1]
+    if not re.fullmatch(r"[0-9a-f]{16}", nonce):
+        return
+    home = Path(os.environ.get("SUPERLITE_HOME") or Path.home() / ".superlite")
+    d = home / "harness" / "workers" / nonce
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(d / "thread", os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        with os.fdopen(fd, "w") as f:
+            f.write(thread_id)
+    except FileExistsError:
+        pass
+    by = home / "harness" / "workers" / "by-thread"
+    by.mkdir(parents=True, exist_ok=True)
+    (by / harness_key(thread_id)).write_text(nonce)
+
+
+def thread_view(t):
+    return {
+        "threadId": t["threadId"], "status": t["status"], "link": t["link"],
+        "providerInstanceId": t["providerInstanceId"], "latestRunId": t["latestRunId"],
+        "pendingRequestCount": t["pendingRequestCount"], "pendingBackgroundTasks": t["pendingBackgroundTasks"],
+    }
+
+
+def main():
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_T3_LOG")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps(argv) + "\n")
+    if os.environ.get("FAKE_T3_FAIL") and " ".join(argv[:2]) == os.environ["FAKE_T3_FAIL"]:
+        die(f"error: fake t3 failure: {os.environ['FAKE_T3_FAIL']}")
+    cmd, sub, rest = (argv + ["", ""])[0], (argv + ["", ""])[1], argv[2:]
+    st = load()
+    if (cmd, sub) == ("project", "add"):
+        path, title = positionals(rest, {"--title"})[0], opt(rest, "--title") or ""
+        for p in st["projects"].values():
+            if p["root"] == path:
+                if not p["archived"]:
+                    die("error: ProjectAlreadyExistsError: project already exists at " + path)
+                p["archived"] = False
+                save(st)
+                print(f"Unarchived project {p['id']} ({p['title']}) at {path}.")
+                return
+        st["next_project"] += 1
+        pid = f"proj-{st['next_project']}"
+        st["projects"][pid] = {"id": pid, "root": path, "title": title, "archived": False}
+        save(st)
+        print(f"Added project {pid} ({title}) at {path}.")
+    elif (cmd, sub) == ("project", "remove"):
+        ref = positionals(rest, set())[0]
+        if ref not in st["projects"]:
+            die(f"error: no project {ref}")
+        mine = [t for t in st["threads"].values() if t["projectId"] == ref]
+        if mine and "--force" not in rest:
+            die(f"error: project {ref} has {len(mine)} threads; use --force")
+        for t in mine:
+            del st["threads"][t["threadId"]]
+        title = st["projects"].pop(ref)["title"]
+        save(st)
+        print(f"Removed project {ref} ({title}).")
+    elif (cmd, sub) == ("thread", "start"):
+        proj = project_for(st, positionals(rest, {"--title", "--provider", "--model", "--option"})[0])
+        message = sys.stdin.read()
+        st["next_thread"] += 1
+        n = st["next_thread"]
+        tid, run = f"thr-{n}", f"run-{n}-1"
+        provider = os.environ.get("FAKE_T3_SWITCH_TO") or opt(rest, "--provider") or ""
+        st["threads"][tid] = {
+            "threadId": tid, "projectId": proj["id"], "title": opt(rest, "--title") or "",
+            "status": os.environ.get("FAKE_T3_START_STATUS", "completed"), "link": f"t3://thread/{tid}",
+            "providerInstanceId": provider, "latestRunId": run, "pendingRequestCount": 0,
+            "pendingBackgroundTasks": [], "runs": 1,
+            "messages": [
+                {"role": "user", "runId": run, "text": message},
+                {"role": "assistant", "runId": run, "text": os.environ.get("FAKE_T3_REPLY", "READY")},
+            ],
+        }
+        save(st)
+        if os.environ.get("FAKE_T3_BIND") == "1":
+            bind(tid, st["threads"][tid]["title"])
+        print(json.dumps({"threadId": tid, "runId": run}))
+    elif (cmd, sub) == ("thread", "send"):
+        tid = positionals(rest, set())[0]
+        t = st["threads"].get(tid) or die(f"error: no thread {tid}")
+        message = sys.stdin.read()
+        t["runs"] += 1
+        n = tid.split("-")[1]
+        run, mid = f"run-{n}-{t['runs']}", f"msg-{n}-{t['runs']}"
+        t["messages"] += [
+            {"role": "user", "runId": run, "text": message},
+            {"role": "assistant", "runId": run, "text": os.environ.get("FAKE_T3_SEND_REPLY", "Status: DONE")},
+        ]
+        t["latestRunId"] = run
+        t["status"] = os.environ.get("FAKE_T3_SEND_STATUS", "running")
+        save(st)
+        print(json.dumps({"threadId": tid, "runId": run, "delivery": "queued", "status": t["status"], "messageId": mid}))
+    elif (cmd, sub) == ("thread", "show"):
+        tid = positionals(rest, {"--messages"})[0]
+        t = st["threads"].get(tid) or die(f"error: no thread {tid}")
+        n = int(opt(rest, "--messages") or 3)
+        print(json.dumps({"thread": thread_view(t), "messages": t["messages"][-n:] if n else [], "error": None}))
+    elif (cmd, sub) == ("thread", "list"):
+        proj = project_for(st, opt(rest, "--project") or die("error: --project is required"))
+        rows = []
+        for t in st["threads"].values():
+            if t["projectId"] == proj["id"]:
+                row = thread_view(t)
+                row.pop("pendingRequestCount")
+                row.update(projectId=t["projectId"], title=t["title"])
+                rows.append(row)
+        print(json.dumps(rows))
+    else:
+        die(f"error: unknown command {cmd} {sub}", 2)
+
+
+main()
