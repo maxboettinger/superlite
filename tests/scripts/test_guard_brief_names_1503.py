@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 
 import guard_judge  # noqa: E402
+import guard_tools  # noqa: E402
 from guard_judge import main  # noqa: E402
 
 
@@ -129,3 +130,19 @@ def test_pins_that_pass(P, monkeypatch, capsys, cmd):
     code, err = _main(P, monkeypatch, capsys, cmd)
     assert code == 0, err
     _no_guard_error(P)
+
+
+def test_variable_name_write_changes_folder_script(P, monkeypatch, capsys):  # a `?` name written into the folder may be the script, so its disk text is stale (B464)
+    (Path(P) / ".superlite/scratch/x.sh").write_text("echo hi\n")
+    code, err = _main(P, monkeypatch, capsys, "printf 'rm -rf src' > .superlite/scratch/$n.sh; bash .superlite/scratch/x.sh")
+    lines = err.splitlines()
+    assert code == 2
+    assert guard_judge.CHANGED_HINT in lines
+    assert "Unresolved word: .superlite/scratch/x.sh" + guard_judge.CHANGED in lines
+
+
+def test_eval_capture_keeps_also_hint(P, monkeypatch, capsys):  # the capture hint wins, but the `--also PATH` sentence stays
+    code, err = _main(P, monkeypatch, capsys, "ALSO=$(sl findings route x --plan .superlite); eval sl findings route $ALSO")
+    assert code == 2
+    assert guard_tools.ROUTE_CAPTURE_HINT in err
+    assert "For several paths, write one `--also PATH` per path in the command." in err

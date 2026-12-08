@@ -111,8 +111,9 @@ UNRESOLVED_HINT = ("The guard cannot resolve this target: name the path literall
 SOURCE_HINT = ("The guard cannot read a program given as `<(...)`: `source <(...)` passes only as a print-only `sed -n`, `cat`, "
                "`head` or `tail` of git-tracked files. Else write the lines to {scratch}/defs.sh in one call, then run "
                "`. {scratch}/defs.sh` in the next; a script there is judged by its text.")  # O(1)
+EVAL_ALSO = "For several paths, write one `--also PATH` per path in the command."  # EVAL_HINT's last sentence, kept after a capture hint (#1503) | O(1)
 EVAL_HINT = ("eval runs text the guard cannot read (a captured `wait:` line, a variable): print the text in one call, then run "
-             "the printed command literally in the next. For several paths, write one `--also PATH` per path in the command.")  # O(1)
+             "the printed command literally in the next. " + EVAL_ALSO)  # O(1)
 SUBPROCESS_HINT = ("The guard reads a subprocess call when it can resolve the program and every argument that names code or a write "
                    "target: write the program as a string literal (`['sl', 'fleet', 'spawn', '--brief', p]`; a list name bound once "
                    "to a literal list counts too), and no `+` tail or `*` splat of a list built at run time. Or run one literal "
@@ -1414,6 +1415,8 @@ def _run_place(full: str, kern: bool, operand: str, lang: str | None, argv: list
         return _walk_text(scripts[key], st2, ctx, depth + 1)  # O(n)
     if {full.lower(), real.lower()} & {k.lower() for k in st.shared["wrote"]}:  # O(s)
         return _unknown(ctx, operand + CHANGED)  # O(p)
+    if any(k.endswith("/?") and x.startswith(k[:-1].lower()) for k in st.shared["wrote"] for x in (full.lower(), real.lower())):  # a folder this call wrote a file of unknown name into (#1503): the script may be that file | O(s * p)
+        return _unknown(ctx, operand + CHANGED)  # O(p)
     if _copied(full, st):  # O(c)
         return _unknown(ctx, f"{operand}: a copy in this call may have written it; copy it by its literal name to have its text judged")  # O(1)
     return _disk_script(full, operand, lang, argv, c, st, ctx, depth)  # O(n)
@@ -2226,7 +2229,7 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
     if m and not has_code and base in ("node", "nodejs"):  # `node --check FILE` reads the file (#1504); only node's own options before the file count, a later `-c` is the script's argument | O(w)
         opts = []  # O(1)
         for x in w[1:]:  # O(w)
-            if not x.startswith("-"):  # the file operand ends node's options | O(1)
+            if x == "--" or not x.startswith("-"):  # `--` or the file operand ends node's options | O(1)
                 break  # O(1)
             opts.append(x)  # O(1)
         if any(x in ("--check", "-c") for x in opts) and not any(x.split("=", 1)[0] in NODE_RUNS for x in opts):  # O(w)
@@ -3110,8 +3113,9 @@ def _after_loop(st: _State, name: str, vals: list[str], pre: object) -> None:  #
             st.multi.setdefault(name, []).append(old)  # O(1)
 
 
-def _hold_back(st: _State, held: dict[str, list[str]], name: str) -> None:  # O(v) | past a loop: the earlier values its copies set aside are possible again
-    for old in held.pop(name, []):  # O(v)
+def _hold_back(st: _State, held: dict[int, tuple[str, list[str]]], loop: int) -> None:  # O(v) | past a loop: the earlier values its copies set aside are possible again
+    name, vals = held.pop(loop, ("", []))  # O(1)
+    for old in vals:  # O(v)
         if old != st.vars.get(name) and old not in st.multi.get(name, []):  # O(v)
             st.multi.setdefault(name, []).append(old)  # O(1)
 
@@ -3199,7 +3203,8 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
     bstdin = _block_stdin(segs)  # O(s * w)
     pend = []  # (name, block depth, chained) of first assignments that may not have run | O(1)
     skips = {}  # block depth -> the directories where the chain before its header skipped the block | O(1)
-    held: dict[str, list[str]] = {}  # loop variable -> its earlier values, set aside while an unrolled copy runs its own value | O(1)
+    held: dict[int, tuple[str, list[str]]] = {}  # unrolled loop (its last done copy) -> (variable, earlier values set aside while a copy runs its own value) | O(1)
+    loops: dict[int, int] = {}  # header copy -> its unrolled loop: a nested loop on the same variable keeps its own held values | O(1)
     while i < n:  # O(s)
         op = segs[i - 1].sep if i > 0 else ""  # O(1)
         if _closes(segs[i]) and depth_c in skips and not (i + 1 < n and id(segs[i + 1]) in heads):  # the block's last close: the skipped directories come back | O(d)
@@ -3216,6 +3221,7 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             segs[i:un[0] + 1] = un[1]  # O(s)
             n = len(segs)  # O(1)
             heads.update(un[2])  # O(MAX_BRACE)
+            loops.update(dict.fromkeys(un[2], next(iter(un[3]))))  # O(MAX_BRACE)
             old = {id(x) for x in orig[1:]}  # the body segments are reused; the header and done copies are new | O(s)
             for x in un[1]:  # O(MAX_BRACE * s)
                 if id(x) not in old and id(x) not in bstdin:  # O(1)
@@ -3242,12 +3248,12 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             if not inn:  # a branch that cannot run | O(1)
                 continue  # O(1)
             if id(seg) in dones:  # the last done copy: the earlier values stay possible | O(1)
-                _hold_back(st, held, dones[id(seg)][0])  # O(v)
+                _hold_back(st, held, id(seg))  # O(v)
                 _after_loop(st, *dones[id(seg)])  # O(v)
             if id(seg) in heads:  # an unrolled header: it binds its variable to this copy's value | O(1)
                 _tick(ctx)  # O(1)
                 st.vars[heads[id(seg)][0]] = heads[id(seg)][1]  # O(1)
-                held.setdefault(heads[id(seg)][0], []).extend(st.multi.pop(heads[id(seg)][0], []))  # the copy's body sees only its own value | O(v)
+                held.setdefault(loops[id(seg)], (heads[id(seg)][0], []))[1].extend(st.multi.pop(heads[id(seg)][0], []))  # the copy's body sees only its own value | O(v)
                 if i == j:  # O(1)
                     u_ok, u_fail = inn, inn  # O(1)
                 continue  # O(1)
@@ -3308,8 +3314,8 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
                 pend.remove(e)  # O(p)
                 _maybe_unset(st, e[0])  # O(v)
         i = j + 1  # O(1)
-    for name in list(held):  # a loop whose last done did not run: its earlier values stay possible | O(v)
-        _hold_back(st, held, name)  # O(v)
+    for loop in list(held):  # a loop whose last done did not run: its earlier values stay possible | O(v)
+        _hold_back(st, held, loop)  # O(v)
     for d in skips.values():  # a block left open: its skipped directories stay possible | O(d)
         st.dirs = _union(st.dirs, d)  # O(d)
     for e in pend:  # O(p)
@@ -3387,6 +3393,14 @@ def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guar
     if SUBPROCESS_WORD.match(word):  # a subprocess program or argument list built at run time (#1503) | O(len)
         return SUBPROCESS_HINT  # O(1)
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
+
+
+def _way_out(cmd: str, word: str) -> str:  # O(len) | the hint line for an unresolved word: a capture hint wins, and an eval word keeps EVAL_HINT's `--also` sentence after it (#1503); a captured run_tests wait line takes no paths
+    hint = _hint(word)  # O(1)
+    cap = guard_tools.capture_hint(cmd, word)  # O(len)
+    if not cap:  # O(1)
+        return hint  # O(1)
+    return cap + " " + EVAL_ALSO if hint == EVAL_HINT and cap != guard_tools.RUN_TESTS_CAPTURE_HINT else cap  # O(len)
 
 
 def _flat(s: str, limit: int = 120) -> str:  # O(len) | one line, no control characters
@@ -3509,14 +3523,14 @@ def main(argv: list[str] | None = None) -> int:  # O(s * n * d) | hook entry: 2 
     if v.kind == "protected" and v.word and not v.tag:  # a protected block from a word the guard cannot resolve: the cause, the way out and the word | O(len)
         found = [n for n in NAMES if n in cmd.lower()] or NAMES  # the protected names the command mentions, in NAMES order; all when the mention came from another text | O(n)
         _err("Why protected: the command names a protected file (" + ", ".join(found) + "); the target the guard cannot resolve may be one of them.")  # O(len)
-        _err((guard_tools.capture_hint(cmd, v.word) or _hint(v.word)).replace("{scratch}", _scratch_hint(project, sd)))  # O(len)
+        _err(_way_out(cmd, v.word).replace("{scratch}", _scratch_hint(project, sd)))  # O(len)
         _err(f"Unresolved word: {_flat(v.word, 500)}")  # O(len)
         _err(f"Blocked command: {_flat(cmd)}")  # O(len)
     if v.kind != "protected":  # the protected message names no target | O(1)
         if v.why:  # why the target is no housekeeping, right after the refused line | O(len)
             _err(f"Not housekeeping: {_flat(v.why, 300)}")  # O(len)
         if v.word:  # the word the guard could not resolve | O(len)
-            _err((guard_tools.capture_hint(cmd, v.word) or _hint(v.word)).replace("{scratch}", _scratch_hint(project, sd)))  # the way out for the cause, right before the word so the last lines stay as before | O(len)
+            _err(_way_out(cmd, v.word).replace("{scratch}", _scratch_hint(project, sd)))  # the way out for the cause, right before the word so the last lines stay as before | O(len)
             _err(f"Unresolved word: {_flat(v.word, 500)}")  # O(len)
         if named:  # the absolute path on its own line; the last line stays `Blocked target: <rel>` as before | O(len)
             _err(f"Absolute target: {_flat(v.abs, 500)}")  # O(len)

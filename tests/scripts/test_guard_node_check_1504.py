@@ -37,7 +37,8 @@ def _no_guard_error(P):  # main exits 0 after an internal error too; a pass must
 @pytest.mark.parametrize("cmd", [
     "node --check .superlite/scratch/x.mjs",  # test_node_check_passes
     "node -c .superlite/scratch/x.mjs",  # test_node_c_passes
-], ids=["check", "c"])
+    "node --check -- .superlite/scratch/x.mjs",  # `--` ends the options after --check
+], ids=["check", "c", "check_dashdash"])
 def test_node_check_passes(P, monkeypatch, cmd):
     assert _main(P, monkeypatch, cmd) == 0
     _no_guard_error(P)
@@ -58,3 +59,8 @@ def test_node_still_judged(P, monkeypatch, cmd):
 ], ids=["script_arg_c", "script_arg_check"])
 def test_check_flag_after_script_is_an_argument(P, monkeypatch, cmd):  # --check after the script file is the script's argument: the run is still judged
     assert _main(P, monkeypatch, cmd) == 2
+
+
+def test_dash_c_after_double_dash_is_a_script(P, monkeypatch):  # `--` ends node's options: a file named -c after it is run
+    (Path(P) / ".superlite/scratch/-c").write_text((Path(P) / ".superlite/scratch/x.mjs").read_text())
+    assert _main(P, monkeypatch, "cd .superlite/scratch; node -- -c") == 2
