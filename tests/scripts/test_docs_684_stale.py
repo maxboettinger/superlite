@@ -20,11 +20,11 @@ def test_skill_md_cap():
     assert len(_text(SDD / "SKILL.md")) <= 13500
 
 
-def test_researcher_names_fleet_pin():
+def test_researcher_runs_on_sonnet_never_haiku():
     text = _text(ROOT / "agents" / "researcher.md")
     front, body = text.split("---", 2)[1:]
-    assert "model: haiku" in front
-    assert "sonnet" in body
+    assert "model: sonnet" in front and "haiku" not in front
+    assert "never haiku" in body
 
 
 def test_reference_files_name_reader():

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.parametrize("tier,model,effort", [
     (None, "sonnet", "low"), ("", "sonnet", "low"), ("1", "sonnet", "low"), ("sonnet", "sonnet", "low"),
     ("2", "sonnet", "high"), ("sonnet-high", "sonnet", "high"),
-    ("3", "opus", "low"), ("opus", "opus", "low"), ("haiku", "haiku", "low")])
+    ("3", "opus", "low"), ("opus", "opus", "low")])
 def test_research_tier_maps_to_a_model(tier, model, effort):
     r = fr.launch("research", tier, CFG)
     assert (r["agent"], r["model"], r["effort"]) == ("superlite:researcher", model, effort)
@@ -27,9 +27,9 @@ def test_research_tier_maps_to_a_model(tier, model, effort):
     assert r["one_turn"] and not r["prime"] and not r["pool"]
 
 
-@pytest.mark.parametrize("tier", ["4", "0", "fast", "Opus", "claude-opus-5-5"])
+@pytest.mark.parametrize("tier", ["4", "0", "fast", "Opus", "claude-opus-5-5", "haiku"])
 def test_research_unknown_tier_is_refused_naming_the_valid_tiers(tier):
-    with pytest.raises(ValueError, match=r"^research tier must be 1, 2, 3, sonnet, sonnet-high, opus or haiku$"):
+    with pytest.raises(ValueError, match=r"^research tier must be 1, 2, 3, sonnet, sonnet-high or opus$"):
         fr.launch("research", tier, CFG)
 
 
@@ -48,7 +48,7 @@ def test_implementer_known_tiers_still_launch(tier, agent, model):
 
 def test_fleet_md_research_row_names_the_tiers():
     row = next(x for x in (ROOT / "docs" / "fleet.md").read_text(encoding="utf-8").splitlines() if x.startswith("| `research` |"))
-    for part in ("`--tier 1|sonnet`", "`2|sonnet-high`", "`3|opus`", "`haiku`", "exits 2"):
+    for part in ("`--tier 1|sonnet`", "`2|sonnet-high`", "`3|opus`", "no haiku tier", "exits 2"):
         assert part.replace("|", "\\|") in row, part
 
 
@@ -58,6 +58,6 @@ def test_spawn_research_bad_tier_exits_2_before_any_pane(world, capsys):
     n = len(world.fh.calls)
     capsys.readouterr()
     assert fleet.main(["spawn", "--role", "research", "--tier", "3x", "--brief", str(b), "--plan", str(world.sd)]) == 2
-    assert capsys.readouterr().err == "error: research tier must be 1, 2, 3, sonnet, sonnet-high, opus or haiku\n"
+    assert capsys.readouterr().err == "error: research tier must be 1, 2, 3, sonnet, sonnet-high or opus\n"
     assert len(world.fh.calls) == n
     assert json.loads((world.sd / "fleet.json").read_text()).get("workers", {}) == {}

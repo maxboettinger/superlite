@@ -131,5 +131,5 @@ def test_report_dead_worker_prints_last_report(world, capsys):
 
 
 def test_respawn_hint_keeps_research_tier(world):
-    (world.sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {"W3": {"role": "research", "tier": "haiku"}}}))
-    assert fleet.respawn_hint(world.sd, "W3") == f"sl fleet spawn --role research --tier haiku --plan {world.sd}"
+    (world.sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {"W3": {"role": "research", "tier": "opus"}}}))
+    assert fleet.respawn_hint(world.sd, "W3") == f"sl fleet spawn --role research --tier opus --plan {world.sd}"

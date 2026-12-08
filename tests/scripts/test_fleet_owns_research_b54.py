@@ -1,5 +1,7 @@
 """Fleet task message: own files never under Do not touch (#364); research workers default to sonnet (#374)."""
 import sys
+
+import pytest
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402
@@ -20,8 +22,8 @@ def test_batch_owns_cover_every_member(tmp_path):
     assert "Do not touch: (nothing else is owned)" in io.task_message(plan, ["T1", "T2"], "/sl/sl", "/sl").splitlines()
 
 
-def test_research_defaults_to_sonnet_and_takes_a_haiku_pin():
+def test_research_defaults_to_sonnet_and_refuses_haiku():
     r = fr.launch("research", None, routing.load_cfg())
     assert r["model"] == "sonnet" and r["argv"][:4] == ["--agent", "superlite:researcher", "--model", "sonnet"]
-    h = fr.launch("research", "haiku", routing.load_cfg())
-    assert h["model"] == "haiku" and h["argv"][:4] == ["--agent", "superlite:researcher", "--model", "haiku"]
+    with pytest.raises(ValueError, match="research tier must be"):
+        fr.launch("research", "haiku", routing.load_cfg())

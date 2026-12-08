@@ -22,8 +22,8 @@ def test_model_rule_stated_once_for_superlite_agents_841():
     assert "Never pass `model` to a superlite agent." in hits[0][1]
 
 
-def test_no_skill_sets_a_model_on_explore_841():
+def test_explore_sweeps_run_on_sonnet_never_haiku_841():
     brain = (ROOT / "skills" / "brainstorming" / "SKILL.md").read_text(encoding="utf-8")
-    assert "(broad sweeps: an Explore agent, effort low)" in brain
+    assert "(broad sweeps: Explore on sonnet, effort low)" in brain
     for p in sorted((ROOT / "skills").rglob("*.md")):
         assert "model haiku" not in p.read_text(encoding="utf-8"), p
