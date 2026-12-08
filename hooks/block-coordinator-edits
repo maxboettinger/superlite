@@ -443,10 +443,13 @@ fi
 re_agent='"agent_id"[[:space:]]*:[[:space:]]*"'
 [[ $input =~ $re_agent ]] && exit 0   # subagent call
 [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && exit 0   # fleet worker session; a lead is guarded like a coordinator
-re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
+if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; then   # a delegated T3 child passes like a subagent
+  . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null && { superlite_harness; [ "$SL_HARNESS" = t3-child ] && exit 0; }
+fi
+re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
 [[ $input =~ $re_tool ]] || exit 0
 tool="${BASH_REMATCH[1]}"
-case "$tool" in Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Monitor|Agent|Task) ;; *) exit 0 ;; esac
+case "$tool" in Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Monitor|Agent|Task|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads) ;; *) exit 0 ;; esac
 tool_name="$tool"   # the payload's own name, for the incident rows
 [ "$tool" = Monitor ] && tool=Bash   # Monitor runs its command in the Bash shell: judged as Bash
 
@@ -601,6 +604,9 @@ if [ "$tool" = Agent ] || [ "$tool" = Task ]; then
   case "$REPLY" in Explore|Plan|claude-code-guide) exit 0 ;; esac
   hit="Agent ${REPLY:-general-purpose}"
 fi
+case "$tool" in   # T3 tools that start another thread: denied like an Agent call until a human orchestrator approves
+  mcp__t3-code__*) [ "$human" = 1 ] || exit 0; hit="$tool" ;;
+esac
 
 norm "$proj"; projn="$NORM"; lower "$projn"; projl="$LOWER"
 
@@ -628,6 +634,30 @@ cache_hit() {
     norm "$c"; lower "$NORM"
     case "$lc" in "$LOWER"|"$LOWER"/*) return 0 ;; esac
   done
+  return 1
+}
+
+# harness_hit PATH: succeeds when PATH (absolute, or ~/...) lies in the T3 identity cache folder
+# ${SUPERLITE_HOME:-$HOME/.superlite}/harness, as written or, while the folder exists, resolved (links followed). Judged in every state.
+harness_hit() {
+  local p="$1" h lp lh rp rh rest base d
+  case "$p" in '~/'*) p="$HOME/${p#\~/}" ;; esac
+  case "$p" in /*) ;; *) return 1 ;; esac
+  case "$p/" in */../*|*/./*) dotres "$p"; p="$RES" ;; esac
+  h="${SUPERLITE_HOME:-$HOME/.superlite}/harness"
+  norm "$p"; lower "$NORM"; lp="$LOWER"
+  norm "$h"; h="$NORM"; lower "$h"; lh="$LOWER"
+  case "$lp" in "$lh"|"$lh"/*) return 0 ;; esac
+  [ -d "$h" ] || return 1
+  rh="$(cd -P "$h" 2>/dev/null && pwd -P)" || return 1
+  lower "$rh"; rh="$LOWER"
+  case "$lp" in "$rh"|"$rh"/*) return 0 ;; esac
+  norm "$p"; d="${NORM%/*}"; rest="${NORM##*/}"
+  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d##*/}/$rest"; d="${d%/*}"; done
+  [ -n "$d" ] || d=/
+  rp="$(cd -P "$d" 2>/dev/null && pwd -P)" || return 1
+  lower "$rp/$rest"; rp="$LOWER"
+  case "$rp" in "$rh"|"$rh"/*) return 0 ;; esac
   return 1
 }
 
@@ -734,6 +764,7 @@ project_code() {
   norm "$1"; p="$NORM"; p="${p%\"}"; p="${p#\"}"; p="${p%\'}"; p="${p#\'}"
   p="${p//"$v2"/$projn}"; p="${p//"$v1"/$projn}"
   cache_hit "$p" && { prot=2; return 0; }
+  harness_hit "$p" && { prot=3; return 0; }
   prot_abs "$p" && { prot=1; return 0; }
   if [[ $p == /* && -L $p ]]; then   # an absolute link (also outside the project) to a protected run file
     rl="$(readlink -f "$p" 2>/dev/null || realpath "$p" 2>/dev/null)"
@@ -930,6 +961,11 @@ elif [ -z "$hit" ]; then
   mentions=0
   [[ $bare == *human-replies.jsonl* || $bare == *orchestrator.json* || $bare == *backlog.json* || $bare == *render-edits.json* || $bare == *.superlite* ]] && mentions=1
   [[ $bare == *superlite* && $bare == *python* ]] && mentions=1   # the Python cache folder: ~/.cache/superlite/python
+  if [[ $bare == *harness* ]]; then   # the T3 identity cache folder: SUPERLITE_HOME/harness; its files are thread ids, so the folder name is the only mention (a link to its parent or a relative path hides the rest)
+    [[ $bare == *superlite* ]] && mentions=1
+    if [ -n "${SUPERLITE_HOME:-}" ]; then lower "$SUPERLITE_HOME"; [[ $bare == *"$LOWER"* ]] && mentions=1; fi
+    { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; } && mentions=1   # under T3 the folder name alone counts
+  fi
   if [ "$enforce" = 0 ] && [ "$mentions" = 0 ]; then
     # $'\x6f...' may spell a protected name, and a glob or brace near .superlite may reach one (.superlite/orch*)
     re_g='[][*?{]'; re_w='[^[:space:];&|<>()]*'
@@ -973,10 +1009,13 @@ rule=code
 [ "$human" = 1 ] && rule=human
 [ "$prot" = 1 ] && rule=protected
 [ "$prot" = 2 ] && rule=cache
+[ "$prot" = 3 ] && rule=harness
 printf '{"kind":"rule-block","agent":"coordinator","tool":"%s","target":"%s","rule":"%s","cwd":"%s"}\n' "$tool_name" "$hit" "$rule" "$cwdv" \
   >> "$sd/incidents.jsonl" 2>/dev/null
 
-if [ "$prot" = 2 ]; then
+if [ "$prot" = 3 ]; then
+  printf '%s\n' "Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks." >&2
+elif [ "$prot" = 2 ]; then
   printf '%s\n' 'Blocked: the Python interpreter cache of superlite (~/.cache/superlite) is never written by the coordinator.' >&2
 elif [ "$prot" = 1 ]; then
   printf '%s\n' \

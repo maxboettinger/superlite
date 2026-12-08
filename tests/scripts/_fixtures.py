@@ -14,6 +14,7 @@ HOST_VARS = ("CLAUDE_CODE_SESSION_ID", "SUPERLITE_SESSION_ID", "SUPERLITE_STATE_
              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_FORK_SUBAGENT",  # the budget's agent-summary note reads these
              "SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_AGENT",  # the SessionStart hook injects the worker note on these
              "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_PARENT_DIR",  # a batch lead pane exports these
+             "T3CODE_THREAD_ID", "T3CODE_CLI_PATH",  # the T3 harness profile reads these
              "SUPERLITE_DISK_FLOOR_MIN_GB")  # a lead's floor pin (#1374) would lift the tests' floor 0
 
 # On first import, before any ENV snapshot (test_run_scripts imports this first): a host session id there would send a

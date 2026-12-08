@@ -10,7 +10,8 @@
 # genehmigt, freigegeben, leg los, sieht gut aus) or the reply is short (<= 80 chars, no ?) and made
 # only of yes-words (ok, sure, ja, passt, mach, ...) and fillers (so, bitte, thanks, ...), one at least
 # a yes-word. JSON \uXXXX umlaut escapes and curly apostrophes are decoded first so a veto cannot hide.
-# Only this hook writes the file.
+# T3 Code: a prompt starting with `[T3 Code:` or `<task-notification>` is an agent message and never recorded; a t3-child
+# thread records nothing. Only this hook writes the file.
 # Bash builtins only (each external process costs ~250 ms on Windows). Never blocks: exit 0 always.
 # stdin is bounded three ways: a terminal exits at once, the read gives up after 5 s, input is cut at 1 MiB.
 
@@ -31,6 +32,8 @@ jstr() {
 }
 
 . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null || exit 0
+superlite_harness_check   # T3: asks T3 who this thread is when the cache does not say yet (fleet panes exited above)
+[ "$SL_HARNESS" = t3-child ] && exit 0   # a delegated child's prompt is never a human reply
 superlite_state || exit 0
 sd="$SL_SD"
 [ -f "$sd/orchestrator.json" ] || exit 0
@@ -40,6 +43,11 @@ re_unappr='"approved"[[:space:]]*:[[:space:]]*false'
 [[ $oj =~ $re_human && $oj =~ $re_unappr ]] || exit 0
 
 jstr prompt; text="$REPLY"
+# T3 banners and task notifications are agent messages, never human replies (every profile).
+t="$text"   # JSON \uXXXX spellings of the banner's first characters and of blanks are decoded first (jstr decodes the short escapes only)
+t="${t//\\u005[bB]/[}"; t="${t//\\u003[cC]/<}"; t="${t//\\u0020/ }"; t="${t//\\u000[aA]/ }"; t="${t//\\u000[dD]/ }"; t="${t//\\u0009/ }"
+t="${t#"${t%%[![:space:]]*}"}"
+case "$t" in "[T3 Code:"*|"<task-notification>"*) exit 0 ;; esac
 # bash 3.2 (stock macOS) has no ${var,,}: use tr (C locale: umlauts and curly quotes are folded below).
 lc="$(printf '%s' "$text" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 lc="${lc//Ä/ä}"; lc="${lc//Ö/ö}"; lc="${lc//Ü/ü}"

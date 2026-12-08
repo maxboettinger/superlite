@@ -73,6 +73,10 @@ def dirty(root: str | Path, plan: str | Path) -> list[str]:  # O(f) + two spawns
 
 
 def check(root: str | Path, plan: str | Path, cwd: str | Path, sl: str | Path) -> Gate:  # O(f + h) + spawns
+    import state  # noqa: E402  # O(1) module load
+    refusal = state.run_entry_refusal()  # a T3 child or unknown thread starts no run, even a resumed one | O(1)
+    if refusal:  # O(1)
+        return Gate(False, state.harness_profile(), [refusal], [])  # O(1)
     root = Path(root)  # O(1)
     if (root / ".superlite" / "stable.json").exists():  # O(1)
         return Gate(True, "resumed", [], [])  # O(1)

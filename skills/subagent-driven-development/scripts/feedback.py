@@ -98,6 +98,10 @@ def version() -> str:  # O(size of package.json)
 def harness() -> str:  # O(1)
     if os.environ.get("SUPERLITE_HARNESS"):  # O(1)
         return os.environ["SUPERLITE_HARNESS"]  # O(1)
+    import state  # lazy: keeps the import cost off every feedback command  # O(1)
+    profile = state.harness_profile()  # O(1)
+    if profile.startswith("t3"):  # O(1)
+        return profile  # O(1)
     return next((name for var, name in HARNESS_ENV if os.environ.get(var)), "unknown")  # O(1)
 
 

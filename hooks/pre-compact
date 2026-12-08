@@ -15,6 +15,8 @@ input=""
 IFS= read -r -d '' input || true
 
 . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null || exit 0
+superlite_harness
+[ "$SL_HARNESS" = t3-child ] && exit 0   # a delegated T3 child
 superlite_state || exit 0
 superlite_has_run || exit 0
 superlite_tools

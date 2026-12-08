@@ -71,6 +71,17 @@ superlite_state || exit 0
 sd="$SL_SD"
 [ -f "$sd/stable.json" ] || [ -f "$sd/prime.md" ] || [ -f "$sd/pool.json" ] || exit 0
 
+# T3 profile (only when the session can be under T3): a delegated child takes the worker path, keyed by its cache key;
+# a coordinator under t3 or t3-unknown gets the wait reminder. Outside T3 nothing runs here.
+t3_wait=0
+if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; then
+  superlite_harness
+  case "$SL_HARNESS" in
+    t3-child) superlite_harness_file; fleet_worker="${SL_HARNESS_FILE##*/}"; [ -n "$fleet_worker" ] || fleet_worker=t3-child ;;
+    t3|t3-unknown) t3_wait=1 ;;
+  esac
+fi
+
 # Directory walk: where each segment runs. here = normalized absolute directory ("" = unknown), here_in = 1 when a run
 # there counts as inside the plan root (the root or below, or a directory above it such as the main checkout).
 # norm_path P: absolute P with \ to /, // collapsed, . dropped, .. resolved, no trailing /, into REPLY.
@@ -841,6 +852,7 @@ if [ "$used_fast" = 1 ]; then mode=fast; else mode=full; fi
 ctx="raw test run rewritten to a background sl run_tests --$mode; its result arrives as a notification and in .superlite/test-summary.json; use \`sl run_tests --wait\` only at the final gate"
 if [ -n "$pass_all" ]; then tidy pass_all; ctx="$ctx; passed to pytest after --: $pass_all (run_tests counts a run with pass-through args as a fast run)"; fi
 if [ -n "$drop_all" ]; then tidy drop_all; ctx="$ctx; dropped: $drop_all (not passed on; to pass one, run \`sl run_tests --full -- <args>\`)"; fi
+[ "$t3_wait" = 1 ] && ctx="$ctx; under T3 call t3_background_wait with this command's background task id before you end the turn"
 esc ctx
 printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"'"$out"'","run_in_background":true,"description":"sl run_tests --'"$mode"' (rewritten from a raw test run)"},"additionalContext":"'"$ctx"'"}}'
 printf '\n'

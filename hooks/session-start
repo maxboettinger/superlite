@@ -13,6 +13,12 @@ input=""  # O(1)
 re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'  # O(1)
 sid=""  # O(1)
 [[ $input =~ $re_sid ]] && sid="${BASH_REMATCH[1]}"  # O(input)
+# T3 identity (top-level, delegated child, unknown): one cached probe per thread; builtins only outside T3.
+SL_HARNESS=claude-code  # O(1)
+if . "${0%/*}/superlite-state.sh" 2>/dev/null; then superlite_harness_check || true; fi  # O(1) outside T3; the probe spawns only under T3
+# A resumed session only runs the probe above (it fills the cache for the hooks): no context, no exports, no telemetry.
+re_resume='"source"[[:space:]]*:[[:space:]]*"resume"'  # O(1)
+if [[ $input =~ $re_resume ]]; then exit 0; fi  # O(input)
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$sid" ]; then  # O(1)
   printf 'export SUPERLITE_SESSION_ID=%s\n' "$sid" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true  # O(1)
 fi  # O(1)
@@ -67,12 +73,21 @@ if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ 
   fi  # O(1)
 fi  # O(1)
 
+# A closed stdout (EPIPE) must not fail the hook: ignore SIGPIPE, hide the write error, exit 0.
+emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }  # O(s)
+
+# A delegated T3 child does the brief itself: the note only, and its folder's marker stays.
+if [ "$SL_HARNESS" = t3-child ]; then  # O(1)
+  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no subagents unless the brief asks for them."  # O(1)
+  exit 0  # O(1)
+fi  # O(1)
+
 # A compaction (manual, automatic or idle): the continuation text is added to the context further down.
 re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'  # O(1)
 
 # A new session (startup or /clear) ends any inline-flow marker (#148); /compact keeps it.
 re_new='"source"[[:space:]]*:[[:space:]]*"(startup|clear)"'  # O(1)
-if [ -n "$sid" ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
+if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
   if superlite_state 2>/dev/null && [ -n "$SL_SD" ] && [ -d "$SL_SD" ]; then  # O(1)
     rm -f "$SL_SD/inline-flow.json" 2>/dev/null || true  # O(1)
     # Drop the nudge stamps (last-compact, last-compact.<sid>) and the hint markers (compact-hint.<sid>) of sessions that
@@ -104,9 +119,6 @@ if [ -n "$sid" ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>
     fi  # O(1)
   fi  # O(1)
 fi  # O(1)
-
-# A closed stdout (EPIPE) must not fail the hook: ignore SIGPIPE, hide the write error, exit 0.
-emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }  # O(s)
 
 # Fleet worker: a short worker note instead of the start menu. printf only (no heredoc).
 if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ]; then  # O(1)
@@ -143,6 +155,18 @@ escape_for_json() {  # sets escaped, prints nothing | O(s)
     s="${s//$'\t'/\\t}"  # O(s)
     escaped="$s"  # O(s)
 }  # O(1)
+
+# T3 Code: its tool notes follow the skill text; an unidentified thread also gets the unknown note.
+if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then  # O(1)
+  t3page=""  # O(1)
+  if [ -r "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" ] && IFS= read -r -d '' t3page 2>/dev/null < "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" || [ -n "$t3page" ]; then  # O(p)
+    while [[ $t3page == *$'\n' ]]; do t3page="${t3page%$'\n'}"; done  # O(p)
+    content="${content}"$'\n\n'"${t3page}"  # O(s)
+  fi  # O(1)
+  if [ "$SL_HARNESS" = t3-unknown ]; then  # O(1)
+    content="${content}"$'\n\n'"superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the check succeeds, which every prompt retries; if it keeps failing, run /clear."  # O(s)
+  fi  # O(1)
+fi  # O(1)
 
 # Project state hint for the start menu: bash builtins only (no spawned process).
 state="empty folder"  # O(1)

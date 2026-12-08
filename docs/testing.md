@@ -58,6 +58,10 @@ The repo's `.claude/settings.json` registers a Stop hook that runs `python3 "$CL
 
 To turn the hook off for one session, set `SUPERLITE_TEST_LAYERS=off`.
 
+## T3 acceptance
+
+The T3 harness profile has a manual acceptance check, not a layer: the Stop hook does not enforce it and the layer table stays as it is. In a T3 Code thread, start a fresh top-level thread with `t3 thread start` and send `Let's make a react todo list`. Check that the session loads superlite and runs brainstorming before it writes any code. Then start a delegated T3 child and check that its session-start context holds the delegated T3 child note and that it starts no superlite run. Run it after the merge, because T3 loads the plugin from the main checkout, so a branch cannot be checked before.
+
 ## Rules of thumb
 
 - Run e2e and evals once per change, not once per edit. They spend quota.

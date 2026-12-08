@@ -553,6 +553,11 @@ def main(argv: list[str] | None = None) -> int:  # O(w) + spawns
             return 0  # O(1)
         print(f"worktree: in place - {reason}; edits in this checkout are no longer refused")  # O(r)
         return 0  # O(1)
+    import state as host  # noqa: E402  # O(1) module load
+    refusal = host.run_entry_refusal()  # a T3 child or unknown thread starts no run | O(1)
+    if refusal:  # O(1)
+        print(refusal, file=sys.stderr)  # O(1)
+        return 2  # O(1)
     try:  # O(1)
         path, state = ensure(a.topic, Path(a.repo), a.branch, a.folder)  # O(w) + spawns
     except (Taken, BadBranch, BadFolder, BareCheckout) as ex:  # O(1)

@@ -74,7 +74,9 @@ def test_hooks_json_appends_the_entry():
     assert pre[-1] == {"matcher": "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch", "hooks": [{"type": "command", "shell": "bash",
                        "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/researcher-bash"'}]}
     assert [e["matcher"] for e in pre[:3]] == ["Bash|PowerShell|Monitor",
-                                              "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent", "Bash|Monitor"]
+                                              "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
+                                              "|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch"
+                                              "|mcp__t3-code__create_threads", "Bash|Monitor"]
     assert len(pre) == 6
 
 
