@@ -34,6 +34,7 @@ Agents using superlite log its own friction with `sl feedback add` into `~/.supe
 |---|---|
 | Claude Code | `.claude-plugin/`, `hooks/hooks.json` |
 | Pi | `.pi/extensions/superlite.ts`, `package.json` |
+| T3 Code | hooks/session-start (thread check), skills/using-superlite/references/t3-tools.md |
 
 ## Testing layers
 
