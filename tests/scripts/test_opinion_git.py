@@ -116,6 +116,20 @@ def test_ignored_state_folder_snapshot_and_guard_work(tmp_path: Path, where: str
     assert opinion_git.guard(root, sd, rec) == ["opinion: sol changed the checkout: a.txt"]
 
 
+@pytest.mark.parametrize("ignored", [False, True])
+def test_committed_state_folder_left_out_of_snapshot(tmp_path: Path, ignored: bool) -> None:
+    root = make_repo(tmp_path / "r", {"a.txt": "one\n", ".superlite/old.json": "{}"})
+    if ignored:
+        (root / ".gitignore").write_text(".superlite/\n")
+    sd = root / ".superlite"
+    (sd / "new.json").write_text("{}")
+    snap = opinion_git.snapshot(root, sd, "c1")
+    files = tree_files(root, snap["tree"])
+    assert "a.txt" in files
+    assert not any(f.startswith(".superlite") for f in files)
+    assert ".superlite/old.json" in git(root, "ls-files").splitlines()
+
+
 def test_two_snapshots_use_separate_indexes(tmp_path: Path) -> None:
     root = make_repo(tmp_path / "r")
     (root / "new.txt").write_text("n\n")
@@ -235,6 +249,26 @@ def test_drop_keeps_outside_and_non_t3(tmp_path: Path) -> None:
     assert lines[1] == "opinion: kept branch feature (not a t3/ branch)"
     assert wt.is_dir()
     assert git(root, "rev-parse", "--verify", "refs/heads/feature")
+
+
+def test_drop_keeps_both_when_one_guard_fails(tmp_path: Path) -> None:
+    root = make_repo(tmp_path / "r")
+    wt = tmp_path / "t3home" / "worktrees" / "r" / "in"
+    git(root, "worktree", "add", "-q", "-b", "feature", str(wt))
+    (wt / "dirty.txt").write_text("d")
+    lines = opinion_git.drop_thread_checkout(root, str(wt), "feature")
+    assert lines == [f"opinion: kept worktree {wt} (its branch feature is kept)",
+                     "opinion: kept branch feature (not a t3/ branch)"]
+    assert (wt / "dirty.txt").read_text() == "d"
+    assert git(root, "rev-parse", "--verify", "refs/heads/feature")
+    out = tmp_path / "elsewhere" / "wt"
+    git(root, "worktree", "add", "-q", "-b", "t3/y", str(out))
+    lines = opinion_git.drop_thread_checkout(root, str(out), "t3/y")
+    assert len(lines) == 2
+    assert lines[0].startswith(f"opinion: kept worktree {out} (not under ")
+    assert lines[1] == f"opinion: kept branch t3/y (its worktree {out} is kept)"
+    assert out.is_dir()
+    assert git(root, "rev-parse", "--verify", "refs/heads/t3/y")
 
 
 def test_drop_removes_t3_worktree_and_branch(tmp_path: Path) -> None:
