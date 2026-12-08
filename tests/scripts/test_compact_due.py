@@ -187,7 +187,10 @@ def _start(tmp_path, source="startup", sid="s1", **extra):
     r = subprocess.run([BASH, str(START)], input=json.dumps(inp), capture_output=True, text=True,
                        encoding="utf-8", env=env, cwd=str(tmp_path))
     assert r.returncode == 0, r.stderr
-    json.loads(r.stdout)
+    if source == "resume":
+        assert r.stdout == ""   # a resumed session only runs the T3 probe
+    else:
+        json.loads(r.stdout)
     return r
 
 

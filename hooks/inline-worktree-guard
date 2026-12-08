@@ -18,6 +18,9 @@ IFS= read -r -d '' input   # builtin; returns 1 at EOF, which is fine
 re_agent='"agent_id"[[:space:]]*:[[:space:]]*"'
 [[ $input =~ $re_agent ]] && exit 0   # subagent call
 [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && exit 0   # fleet worker session
+if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; then   # a delegated T3 child passes like a subagent
+  . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null && { superlite_harness; [ "$SL_HARNESS" = t3-child ] && exit 0; }
+fi
 re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
 [[ $input =~ $re_tool ]] || exit 0
 tool="${BASH_REMATCH[1]}"

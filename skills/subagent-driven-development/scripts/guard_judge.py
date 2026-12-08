@@ -144,6 +144,14 @@ class Verdict:  # O(1)
     cmd: str = field(default="", compare=False)  # the command (segment text) the verdict came from | O(1)
     why: str = field(default="", compare=False)  # why the target is no housekeeping, when that was asked | O(1)
     also: tuple[Verdict, ...] = field(default=(), compare=False)  # the verdicts for the other places the same target names (#1262): housekeeping must pass each | O(1)
+    tag: str = field(default="", compare=False)  # "harness" for the T3 identity cache folder: a protected verdict with its own rule and message | O(1)
+
+
+def _harness(path: str, ctx: _Ctx) -> Verdict | None:  # O(p) | a protected verdict when path is the T3 identity cache folder or lies below it
+    low = path.lower().rstrip("/")  # O(p)
+    if any(low == d or low.startswith(d + "/") for d in ctx.harness_dirs):  # O(1)
+        return Verdict(path, path, "protected", tag="harness")  # O(1)
+    return None  # O(1)
 
 
 def _both(vs: Iterable[Verdict | None]) -> Verdict | None:  # O(v^2) | one verdict for a target judged at several places: protected wins, else the first; the rest go to `also`
@@ -234,6 +242,8 @@ class _Ctx:  # O(p)
         dirs = {_clean(_winpath(d)) for d in dirs if "\0" not in d}  # O(p)
         self.cache_dirs = {x.lower() for d in dirs for x in (d, os.path.realpath(d))}  # as written and resolved | O(p)
         self.caches = {d.rstrip("/") + "/python" for d in self.cache_dirs}  # protected in every mode | O(1)
+        hd = _clean(_winpath(os.path.join(os.environ.get("SUPERLITE_HOME") or os.path.join(self.home, ".superlite"), "harness")))  # the T3 thread identity cache | O(p)
+        self.harness_dirs = {x.lower() for x in (hd, os.path.realpath(hd))}  # as written and resolved; the folder and all below it are protected in every mode | O(1)
         folders = [_clean(_winpath(d)) for d in sds if isinstance(d, str) and d and "\0" not in d]  # O(s * p)
         self.render = _render_files(self.sd) if mode == "active" else frozenset()  # files `sl render_edit start` recorded | O(f)
         self._inline: tuple[str, list[str]] | tuple[()] | None = None  # the inline Owns, loaded on first use | O(1)
@@ -525,6 +535,9 @@ def _judge_path0(path: str, base: str | None, ctx: _Ctx, name: str | None = None
             rel = _rel(real, ctx.projreal)  # O(p)
             if real.lower() in ctx.cache_dirs:  # an unknown name in the Python cache folder may be the cache | O(p)
                 return Verdict(real, real, "protected")  # O(1)
+            hv = _harness(real, ctx)  # an unknown name in the T3 identity cache folder | O(p)
+            if hv is not None:  # O(1)
+                return hv  # O(1)
             if rel is None:  # outside: allowed unless the folder holds the project, where the unknown part may lead in | O(p)
                 if _holds(real, ctx.projreal):  # O(p)
                     return _unknown(ctx, path)  # O(1)
@@ -573,6 +586,9 @@ def _judge_real(full: str, real: str, ctx: _Ctx) -> Verdict | None:  # O(p + dep
         return Verdict(real, real, "protected")  # O(1)
     if real.lower() in ctx.caches:  # the Python cache the hook trusts: a fake interpreter there would pass everything | O(p)
         return Verdict(real, real, "protected")  # O(1)
+    hv = _harness(real, ctx) or _harness(full, ctx)  # the T3 identity cache: a rewritten word would change the thread's profile | O(p)
+    if hv is not None:  # O(1)
+        return hv  # O(1)
     rel = _rel(real, ctx.projreal)  # O(p)
     if rel is None:  # outside the project | O(1)
         return None  # O(1)
@@ -868,6 +884,8 @@ def _glob_check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name
             return Verdict(t, full, "protected")  # O(1)
         if full.startswith("/") and any(fnmatchcase(cf, full.lower()) for cf in ctx.caches):  # O(p)
             return Verdict(t, full, "protected")  # O(1)
+        if full.startswith("/") and any(fnmatchcase(hd, full.lower()) or fnmatchcase(hd + "/x", full.lower()) for hd in ctx.harness_dirs):  # a glob onto the T3 identity cache | O(p)
+            return Verdict(t, full, "protected", tag="harness")  # O(1)
         if protect_only:  # O(1)
             continue  # O(1)
         if k is not None:  # a part at or after the first glob that may be `..`: the path may climb out of where the glob points (#1230) | O(p)
@@ -3275,6 +3293,7 @@ def judge(command: str, cwd: str | None, project: str, mode: str, sds: Sequence[
 
 
 MESSAGES = {  # O(1)
+    "harness": ["Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks."],
     "protected": ["Blocked: .superlite/orchestrator.json and .superlite/human-replies.jsonl are never written directly. "
                   "Change the orchestrator state only with `sl orchestrator ...` (for example `sl orchestrator approve "
                   "--review <path>`); human-replies.jsonl is written only by the hook that records the human's replies. "
@@ -3434,12 +3453,13 @@ def main(argv: list[str] | None = None) -> int:  # O(s * n * d) | hook entry: 2 
         return 0  # O(1)
     named = v.rel not in ("?", ".")  # O(1)
     target = v.rel if named and not v.word else f"unresolved {_flat(v.word)} in: {cmd}" if v.word else cmd  # the word first: the incident cuts the rest | O(len)
-    _incident(sd, "rule-block", tool, target, rule=v.kind, cwd=cwd or project, command=(v.cmd or cmd) if named and not v.word else None)  # O(len)
-    for line in MESSAGES[v.kind]:  # O(1)
+    rule = v.tag or v.kind  # O(1)
+    _incident(sd, "rule-block", tool, target, rule=rule, cwd=cwd or project, command=(v.cmd or cmd) if named and not v.word else None)  # O(len)
+    for line in MESSAGES[rule]:  # O(1)
         _err(line.replace("{scratch}", _scratch_hint(project, sd)))  # the scratch folder line (#690) names its folder | O(len)
     if v.cmd:  # the one command of the chain that was refused | O(1)
         _err(REFUSED.format(_flat(v.cmd, 300)))  # O(len)
-    if v.kind == "protected" and v.word:  # a protected block from a word the guard cannot resolve: the cause, the way out and the word | O(len)
+    if v.kind == "protected" and v.word and not v.tag:  # a protected block from a word the guard cannot resolve: the cause, the way out and the word | O(len)
         found = [n for n in NAMES if n in cmd.lower()] or NAMES  # the protected names the command mentions, in NAMES order; all when the mention came from another text | O(n)
         _err("Why protected: the command names a protected file (" + ", ".join(found) + "); the target the guard cannot resolve may be one of them.")  # O(len)
         _err((guard_tools.capture_hint(cmd, v.word) or _hint(v.word)).replace("{scratch}", _scratch_hint(project, sd)))  # O(len)
