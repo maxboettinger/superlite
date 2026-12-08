@@ -1350,7 +1350,7 @@ def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n 
 class PinReport(NamedTuple):  # O(1) the review packet's Pin section (#1514)
     lines: list[str]  # O(1) the section, heading first, a blank line last; [] without a `**Pin:**` line
     open: int  # O(1) pin files changed after the pin, missing, without a pin point, or a failed check
-    ruled: int  # O(1) pin files changed under a `Ruling: pin <file> - <why>` line
+    ruled: int  # O(1) pin files with an open status cleared by a `Ruling: pin <file> - <why>` line
 
 
 PIN_HEAD = "## 0d. Pin (tests that hold the behaviour; a pin file changed after the pin without a ruling is a finding)"  # O(1)
@@ -1438,19 +1438,19 @@ def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> 
         owned = pin_owners(Plan(text, Path(plan_path)), pins)  # O(C+L + n*p*o*s)
         owners = list(dict.fromkeys(i for ids in owned.values() for i in ids))  # O(p*n)
         if len(owners) > 1:  # O(1)
-            return _pin_none(pins, f"owned by {', '.join(owners)}")  # O(p)
+            return _pin_none(pins, f"owned by {', '.join(owners)}", rulings)  # O(p)
         if owners:  # the pin point is the pin task's first commit; a later fix commit under it is a change | O(1)
             commits: dict[str, str] = {}  # O(1)
             for m in PIN_COMMIT_RE.finditer(led):  # O(file size)
                 commits.setdefault(m.group(1), m.group(2))  # O(1)
             if owners[0] not in commits:  # O(1)
-                return _pin_none(pins, f"{owners[0]} has no commit in the ledger")  # O(p)
+                return _pin_none(pins, f"{owners[0]} has no commit in the ledger", rulings)  # O(p)
             ref, label = commits[owners[0]], owners[0]  # O(1)
         else:  # O(1)
             start = PIN_START_RE.search(led)  # O(file size)
             ref, label = base or (start.group(1) if start else ""), "base"  # O(1)
             if not ref:  # O(1)
-                return _pin_none(pins, "no --base and no start line in the ledger")  # O(p)
+                return _pin_none(pins, "no --base and no start line in the ledger", rulings)  # O(p)
         sha = _pin_git(root, "rev-parse", "--verify", "-q", ref + "^{commit}").decode().strip()  # O(1) + git spawn
         lines, n_open, n_ruled = [PIN_HEAD, f"Pin point: {label} {sha[:10]}"], 0, 0  # O(1)
         for f in pins:  # O(p) iterations
