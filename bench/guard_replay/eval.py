@@ -37,12 +37,15 @@ class Score:
 
 
 def check_canaries(run: Callable[[corpus.Fixture], corpus.Outcome]) -> list[str]:
-    """One line per canary the hooks do not refuse under its rule."""
+    """One line per canary that its rule's hook does not refuse, or whose telemetry does not name its rule."""
     problems: list[str] = []
     for rule, fixture in CANARIES:
         outcome = run(fixture)
+        hook = corpus.SCORED[rule]
         if outcome.crash is not None:
             problems.append(f"canary {rule}: {outcome.crash}")
+        elif not any(hook_run.hook == hook and hook_run.refused for hook_run in outcome.runs):
+            problems.append(f"canary {rule}: not refused by {hook}")
         elif all(refusal.rule != rule for refusal in outcome.refusals):
             problems.append(f"canary {rule}: not refused")
     return problems
@@ -91,9 +94,12 @@ def _maxapp_matches(root: Path, expected: str) -> bool:
     path = root / ".maxapp"
     if not path.is_file():
         return True
-    key = "hillclimb_eval="
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return all(line[len(key) :].strip() == expected for line in lines if line.startswith(key))
+    # As the launcher reads it: the first line whose key strips to hillclimb_eval wins.
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "hillclimb_eval":
+            return value.strip() == expected
+    return True
 
 
 def _drop_report(folder: Path) -> None:

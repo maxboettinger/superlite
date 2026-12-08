@@ -15,8 +15,9 @@ CANARY_RULES = {fx.command: rule for rule, fx in guard_eval.CANARIES}
 
 
 def outcome(rule: str | None = None, crash: str | None = None, ms: float = 5.0) -> corpus.Outcome:
-    run = corpus.HookRun("block-unsafe-kill", 2 if rule else 0, ms, rule is not None, crash)
-    refusals = (corpus.Refusal("block-unsafe-kill", rule, "t"),) if rule else ()
+    hook = corpus.SCORED.get(rule or "", "block-unsafe-kill")
+    run = corpus.HookRun(hook, 2 if rule else 0, ms, rule is not None, crash)
+    refusals = (corpus.Refusal(hook, rule, "t"),) if rule else ()
     return corpus.Outcome((run,), refusals)
 
 
@@ -92,6 +93,27 @@ def test_check_canaries_crash_is_a_problem():
         return outcome(CANARY_RULES[fx.command], crash="block-unsafe-kill: traceback")
 
     assert len(guard_eval.check_canaries(run)) == len(corpus.SCORED)
+
+
+def test_check_canaries_needs_a_refusal_from_the_rules_hook():
+    """F-T7-1: telemetry alone, or a refusal by another hook, does not pass a canary."""
+
+    def logged_but_allowed(fx):
+        rule = CANARY_RULES[fx.command]
+        hook = corpus.SCORED[rule]
+        return corpus.Outcome((corpus.HookRun(hook, 0, 5.0, False, None),), (corpus.Refusal(hook, rule, "t"),))
+
+    def other_hook_refused(fx):
+        rule = CANARY_RULES[fx.command]
+        hook = corpus.SCORED[rule]
+        runs = (corpus.HookRun(hook, 0, 5.0, False, None), corpus.HookRun("other-hook", 2, 5.0, True, None))
+        return corpus.Outcome(runs, (corpus.Refusal(hook, rule, "t"),))
+
+    for run in (logged_but_allowed, other_hook_refused):
+        problems = guard_eval.check_canaries(run)
+        assert len(problems) == len(corpus.SCORED)
+        for rule, problem in zip(corpus.SCORED, problems):
+            assert rule in problem
 
 
 def test_score_counts():
@@ -177,6 +199,29 @@ def test_maxapp_line_checked(frozen, tmp_path, monkeypatch, capsys):
         code, out, err = check()
         assert (code, out) == (2, "")
         assert ".maxapp" in err
+
+
+def test_maxapp_line_parsed_as_the_launcher_does(frozen, tmp_path, monkeypatch, capsys):
+    """F-T7-2: whitespace around the key counts, and the first assignment wins."""
+    folder, digest, _ = frozen
+    use(monkeypatch, Fake())
+    root = tmp_path / "root"
+    root.mkdir()
+    line = freeze.eval_line(digest, folder)
+    stale = freeze.eval_line("0" * 64, folder)
+    cases = (
+        (f"  hillclimb_eval = {stale}\n", 2),
+        (f"\thillclimb_eval\t={line}\n", 0),
+        (f"hillclimb_eval={line}\nhillclimb_eval={stale}\n", 0),
+        (f"  hillclimb_eval ={stale}\nhillclimb_eval={line}\n", 2),
+    )
+    for text, expected in cases:
+        (root / ".maxapp").write_text(text)
+        code = run_main(folder, digest, "--root", str(root))
+        out, err = capsys.readouterr()
+        assert code == expected, text
+        if expected == 2:
+            assert out == "" and ".maxapp" in err
 
 
 def test_drop_report_on_stderr(frozen, monkeypatch, capsys):
