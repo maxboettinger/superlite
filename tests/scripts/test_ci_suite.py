@@ -144,8 +144,11 @@ def log(summary: str, detail: tuple = (), above: tuple = ()) -> str:
     return "\ufeff" + "".join(f"2026-12-08T10:00:00.1234567Z \x1b[1m{r}\x1b[0m\r\n" for r in rows)
 
 
-def job(k: int, conclusion: str = "success", total: int = 4) -> dict:
-    return {"name": f"unit {k}/{total}", "databaseId": 100 + k, "conclusion": conclusion, "status": "completed", "url": f"https://x/job/{k}"}
+def job(k: int, conclusion: str = "success", total: int = 4, pytest: str | None = "success") -> dict:
+    steps = [{"name": "Set up job", "status": "completed", "conclusion": "success"}]
+    if pytest is not None:
+        steps.append({"name": "pytest", "status": "completed", "conclusion": pytest})
+    return {"name": f"unit {k}/{total}", "databaseId": 100 + k, "conclusion": conclusion, "status": "completed", "url": f"https://x/job/{k}", "steps": steps}
 
 
 def view(jobs: list, conclusion: str = "success", status: str = "completed") -> dict:
@@ -181,6 +184,21 @@ def test_green_run_sums_the_shards(tmp_path):
     assert res.stdout.splitlines()[-1] == "91 passed, 1 skipped in 12.00s"
     assert rig.pushed_sha() == rig.sha
     assert not rig.real_argv()
+
+
+def test_file_level_skip_is_counted_once(tmp_path):
+    sc = green_scenario()
+    file_skip = "SKIPPED tests/e2e/test_tui.py - Skipped: SUPERLITE_E2E not set"
+    for k in (1, 2, 3, 4):
+        sc["logs"][str(100 + k)] = log(f"{k} passed, 2 skipped in 3.00s", (file_skip, f"SKIPPED tests/a.py::t{k} - why"))
+    res = Rig(tmp_path, sc).suite()
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.count("SKIPPED tests/e2e/test_tui.py") == 1
+    assert res.stdout.splitlines()[-1] == "10 passed, 5 skipped in 3.00s"
+    parsed = testcmd.parse_output(res.stdout, res.returncode)
+    assert (parsed["passed"], parsed["skipped"]) == (10, 5)
+    assert len(parsed["skipped_names"]) == 5
+    assert sum("test_tui" in n for n in parsed["skipped_names"]) == 1
 
 
 def test_red_run_lists_failures(tmp_path):
@@ -240,6 +258,76 @@ def test_incomplete_run_is_an_error(tmp_path):
     parsed = testcmd.parse_output(res.stdout, res.returncode)
     assert parsed["failed"] >= 1
     assert res.stdout.splitlines()[-1] == "21 passed, 1 skipped, 2 errors in 12.00s"
+
+
+def test_shard_that_failed_before_pytest_falls_back(tmp_path):
+    sc = green_scenario()
+    sc["views"] = [view([job(1), job(2, "failure", pytest="skipped"), job(3), job(4)], "failure")]
+    res = Rig(tmp_path, sc, FAKE_MAXAPP_RC="3").suite()
+    assert res.returncode == 3
+    assert "shard 2/4 failed before pytest; running maxapp on mxn" in res.stderr
+    assert "ERROR ci::unit" not in res.stdout
+
+
+def test_real_failure_in_one_shard_beats_a_setup_failure_in_another(tmp_path):
+    sc = green_scenario()
+    sc["views"] = [view([job(1, "failure"), job(2, "failure", pytest="skipped"), job(3), job(4)], "failure")]
+    sc["logs"]["101"] = log("1 failed, 4 passed in 3.00s", ("FAILED tests/b.py::boom - assert 1 == 2",))
+    sc["logs"]["102"] = "2026-12-08T10:00:00.1234567Z checkout failed\n"
+    rig = Rig(tmp_path, sc)
+    res = rig.suite()
+    assert res.returncode == 1
+    assert "tests/b.py::boom" in testcmd.parse_output(res.stdout, res.returncode)["names"]
+    assert "ERROR ci::unit 2/4 - failure, no pytest summary: https://x/job/2" in res.stdout
+    assert "failed before pytest" not in res.stderr
+    assert not rig.argv_file.exists()
+
+
+def test_pytest_step_failure_without_summary_stays_an_error(tmp_path):
+    sc = green_scenario()
+    sc["views"] = [view([job(1), job(2, "failure", pytest="failure"), job(3), job(4)], "failure")]
+    sc["logs"]["102"] = "2026-12-08T10:00:00.1234567Z uv: lockfile needs to be updated\n"
+    res = Rig(tmp_path, sc).suite()
+    assert res.returncode == 1
+    assert "ERROR ci::unit 2/4 - failure, no pytest summary: https://x/job/2" in res.stdout
+
+
+@pytest.mark.parametrize("pytest_step", [None, "skipped"])
+def test_timeout_before_pytest_falls_back(tmp_path, pytest_step):
+    sc = green_scenario()
+    sc["views"] = [view([job(1), job(2, "timed_out", pytest=pytest_step), job(3), job(4)], "failure")]
+    res = Rig(tmp_path, sc, FAKE_MAXAPP_RC="3").suite()
+    assert res.returncode == 3
+    assert "shard 2/4 failed before pytest; running maxapp on mxn" in res.stderr
+
+
+def test_timeout_during_pytest_stays_an_error(tmp_path):
+    sc = green_scenario()
+    sc["views"] = [view([job(1), job(2, "timed_out", pytest="cancelled"), job(3), job(4)], "failure")]
+    sc["logs"]["102"] = "2026-12-08T10:00:00.1234567Z started\n"
+    res = Rig(tmp_path, sc).suite()
+    assert res.returncode == 1
+    assert "ERROR ci::unit 2/4 - timed_out, no pytest summary: https://x/job/2" in res.stdout
+
+
+def test_untracked_files_are_seen_when_status_hides_them(tmp_path):
+    rig = Rig(tmp_path, green_scenario(), FAKE_MAXAPP_RC="7")
+    sh([REAL_GIT, "config", "status.showUntrackedFiles", "no"], rig.repo, rig.env)
+    (rig.repo / "new.txt").write_text("x")
+    res = rig.suite()
+    assert res.returncode == 7, res.stderr
+    assert "uncommitted or untracked files" in res.stderr
+    assert not rig.pushes()
+
+
+def test_branch_push_never_follows_tags(tmp_path):
+    rig = Rig(tmp_path, green_scenario())
+    sh([REAL_GIT, "config", "push.followTags", "true"], rig.repo, rig.env)
+    sh([REAL_GIT, "tag", "-a", "-m", "local", "v1"], rig.repo, rig.env)
+    assert rig.suite().returncode == 0
+    assert "--no-follow-tags" in rig.pushes()[0]
+    tags = sh([REAL_GIT, "--git-dir", str(rig.bare), "tag"], tmp_path, rig.env)
+    assert tags.strip() == ""
 
 
 def test_red_run_is_not_rerun(tmp_path):

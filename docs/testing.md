@@ -53,7 +53,7 @@ Any other command goes to the real `maxapp` (the first one on PATH outside `scri
 - `git status --porcelain` lists anything, so no commit would match the tree, or HEAD has no `.github/workflows/ci.yml`;
 - the push URL is not one github.com repository (`git remote get-url --push --all origin` must give exactly one URL), or the push fails or times out;
 - a `gh` call fails (auth, API, expired logs), no run appears within 180 s, or the run is not complete within 1200 s;
-- the run was cancelled or ended with a conclusion other than success or failure, or a green run has a shard without a pytest summary (a version-only run).
+- the run was cancelled or ended with a conclusion other than success or failure, a green run has a shard without a pytest summary (a version-only run), or a failed run has a shard whose `pytest` step never ran (setup or checkout failed) and no shard reported a failing test.
 
 The run lookup uses the runs API by head SHA, event `push` and branch, filtered by the workflow path `.github/workflows/ci.yml`, never `gh run list --workflow`: that fails before `ci.yml` reaches the default branch.
 
