@@ -16,7 +16,7 @@ ROW SCHEMA (v1), one JSON object per line:
   kind (mechanical|design), loc, components, tests (fast|slow), focus (sorted Review Focus categories
   of the task's package), band (see band_of), critical_path (bool; predicted for source=run, actual for
   imports), slack_min (predicted slack in minutes, or actual slack_s / 60 for imports),
-  tier (haiku|sonnet), agent_type, model, prime_bytes, duration_s, tokens {in,out,cache_read,cache_write},
+  tier (haiku|sonnet|opus), agent_type, model, prime_bytes, duration_s, tokens {in,out,cache_read,cache_write},
   cost_usd, tool_calls, first_time_pass (true|false|null), rework_s, rework_cost, pred_min,
   experiment (the `sl experiment` id the run claimed, else null; source=run only), run_config (the run config id the
   run ran under, from its run-config.json, else null; source=run only).
@@ -217,7 +217,7 @@ def run_rows(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: st
     tiers = routing.read_tiers(str(plan_path))  # O(file)
     focus = pt.review_focus_cases(plan)  # O(L)
     lang = detect_language(Path(sl).resolve().parent)  # O(entries)
-    prime = {t: (sl / name).stat().st_size if (sl / name).is_file() else None for t, name in (("sonnet", "prime.md"), ("haiku", "prime-haiku.md"))}  # O(1)
+    prime = {t: (sl / name).stat().st_size if (sl / name).is_file() else None for t, name in (("sonnet", "prime.md"), ("haiku", "prime-haiku.md"), ("opus", "prime.md"))}  # O(1)
     rid = run_id or datetime.now().strftime("%Y%m%d-%H%M%S")  # O(1)
     import experiment  # O(1)
     exp = (experiment.for_plan(plan_path, sl) or {}).get("id")  # the experiment this run claimed (#53) | O(f)
@@ -231,7 +231,7 @@ def run_rows(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: st
         parts = {s.lower() for o in (task.owns if task else []) for s in __import__("re").split("[/.]", o)}  # O(o)
         cats = sorted({c for pkg, cs in focus.items() if pkg in parts for c in cs})  # O(pkgs)
         f = flags.get(r["task"], {})  # O(1)
-        tier = tiers.get(r["task"]) or ("haiku" if r["model"] == "haiku" else "sonnet")  # O(1)
+        tier = tiers.get(r["task"]) or (r["model"] if r["model"] in ("haiku", "opus") else "sonnet")  # O(1)
         tk = r["tokens"]  # O(1)
         rows.append({"v": 1, "date": date.today().isoformat(), "run": rid, "source": "run", "language": lang, "task": r["task"],
                      "kind": r["kind"], "loc": r["loc"], "components": r["components"], "tests": r["tests"], "focus": cats,
@@ -287,7 +287,7 @@ def import_file(path: str | Path) -> list[dict[str, Any]]:  # O(n)
                      "kind": r.get("kind"), "loc": r.get("loc"), "components": r.get("components"), "tests": r.get("tests"),
                      "focus": [], "band": band_of(r.get("kind"), r.get("loc"), r.get("tests")),
                      "critical_path": r.get("on_critical_path"), "slack_min": round(slack / 60, 3) if isinstance(slack, (int, float)) else None,
-                     "tier": r.get("tier_planned") or ("haiku" if r.get("model") == "haiku" else "sonnet"), "agent_type": None,
+                     "tier": r.get("tier_planned") or (r.get("model") if r.get("model") in ("haiku", "opus") else "sonnet"), "agent_type": None,
                      "model": r.get("model"), "prime_bytes": None, "duration_s": r.get("duration_s"),
                      "tokens": {"in": tk.get("in"), "out": tk.get("out"), "cache_read": tk.get("cache_read"), "cache_write": tk.get("cache_write")},
                      "cost_usd": r.get("cost_usd"), "tool_calls": r.get("tool_calls"), "first_time_pass": r.get("first_time_pass"),
