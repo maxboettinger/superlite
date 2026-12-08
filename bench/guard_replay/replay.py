@@ -25,21 +25,25 @@ def matching_hooks(root: Path, tool: str) -> list[tuple[str, str]]:
     """(name, command) of every PreToolUse hook whose matcher fits the tool, in file order."""
     data = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     found: list[tuple[str, str]] = []
+    index = 0  # counts every command hook, so a name does not depend on the tool
     for entry in data.get("hooks", {}).get("PreToolUse", []):
         matcher = entry.get("matcher")
-        if matcher is not None and not re.fullmatch(matcher, tool):
-            continue
+        fits = matcher is None or re.fullmatch(matcher, tool) is not None
         for hook in entry.get("hooks", []):
             command = hook.get("command", "")
+            if not command:
+                continue
             m = _HOOK_NAME.search(command)
-            if m:
-                found.append((m.group(1), command))
+            if fits:
+                found.append((m.group(1) if m else f"hook{index}", command))
+            index += 1
     return found
 
 
-def _payload(fx: Fixture) -> bytes:
+def _payload(fx: Fixture, cwd: Path) -> bytes:
     payload: dict[str, object] = {
         "session_id": "guard-replay",
+        "cwd": str(cwd),
         "hook_event_name": "PreToolUse",
         "tool_name": fx.tool,
         "tool_input": {"command": fx.command},
@@ -79,6 +83,7 @@ def _refusals(events: Path) -> tuple[Refusal, ...]:
 
 
 def replay(fx: Fixture, root: Path = ROOT, timeout: float = 30.0) -> Outcome:
+    root = root.resolve()  # the hooks run in the scratch repository, not in the caller's folder
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         repo, home, bin_dir = base / "repo", base / "home", base / "bin"
@@ -101,7 +106,7 @@ def replay(fx: Fixture, root: Path = ROOT, timeout: float = 30.0) -> Outcome:
             env["SUPERLITE_FLEET_ROLE"] = fx.role
         if fx.worker is not None:
             env["SUPERLITE_FLEET_WORKER"] = fx.worker
-        payload = _payload(fx)
+        payload = _payload(fx, repo)
         runs = [
             _run(name, command, payload, repo, env, timeout, hook=True)
             for name, command in matching_hooks(root, fx.tool)

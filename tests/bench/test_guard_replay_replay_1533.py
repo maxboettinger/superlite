@@ -79,6 +79,33 @@ def test_state_dir_not_created(tmp_path):
     assert dump.read_text().split() == ["same", "git"]
 
 
+def test_relative_root_runs_hooks(tmp_path, monkeypatch):
+    fake_root(tmp_path, "cat >/dev/null; exit 2")
+    monkeypatch.chdir(tmp_path)
+    out = replay.replay(Fixture(tool="Bash", command="ls"), root=Path("fake"))
+    assert out.crash is None
+    assert out.refused is True
+
+
+def test_payload_cwd_is_hook_cwd(tmp_path):
+    dump, pwd = tmp_path / "in.json", tmp_path / "pwd.txt"
+    run_stub(tmp_path, f'cat > "{dump}"; pwd -P > "{pwd}"')
+    assert json.loads(dump.read_bytes()).get("cwd") == pwd.read_text().rstrip("\n")
+
+
+def test_inline_command_hook_runs(tmp_path):
+    root = fake_root(tmp_path, "cat >/dev/null")
+    deny = '{"hookSpecificOutput":{"permissionDecision":"deny"}}'
+    hooks = [{"type": "command", "command": f"cat >/dev/null; echo '{deny}'"}]
+    config = root / "hooks" / "hooks.json"
+    data = json.loads(config.read_text())
+    data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": hooks})
+    config.write_text(json.dumps(data))
+    out = replay.replay(Fixture(tool="Bash", command="ls"), root=root)
+    assert out.refused is True
+    assert [r.hook for r in out.runs] == ["stub", "hook1"]
+
+
 def test_payload_non_ascii_raw(tmp_path):
     dump = tmp_path / "in.bin"
     fx = Fixture(tool="Bash", command="echo é", agent_type="superlite:researcher", agent_id="a1")
