@@ -1090,7 +1090,7 @@ lex() {
       ((lx_off + lx_w >= lx_len)) && break
       lx_w=$((lx_w * 2))
     done
-    if [[ $lx_line != *'<<'* ]]; then
+    if [[ $lx_line != *'<<'* && $lx_line != *\\ ]]; then   # a heredoc or a continued line goes through lex1 whole
       lx_qn=$qn
       lx_pids=$PIDS
       LEXSPLIT=0
