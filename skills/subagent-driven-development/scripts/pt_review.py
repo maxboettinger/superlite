@@ -3056,6 +3056,36 @@ def changed_diffs(root: Path, base: str | None, files: list[str], ranges: RunRan
     return changed, diffs  # O(1)
 
 
+def full_diff(root: Path, base: str | None, ranges: RunRanges | None = None,  # O(X) + one git spawn per file
+              extra: Sequence[str] = ()) -> str:
+    """The run's whole diff, unclipped: each changed file over its own range (RunRanges.of), then every untracked
+    file in extra as an added file; "" outside git. The same files changed_diffs lists, without clip_diff_lines."""
+    rr = ranges or run_ranges(root, base)  # O(F + file size) + git spawns
+    if rr is None:  # O(1)
+        return ""  # O(1)
+    changed: list[str] = []  # O(1)
+    try:  # O(1)
+        nm = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", *rr.rng],  # O(X) + git spawn
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)  # O(1)
+        changed = [c for c in nm.stdout.split("\0") if c] if nm.returncode == 0 else []  # -z: git quotes no path | O(X)
+    except (OSError, subprocess.TimeoutExpired):  # O(1)
+        pass  # O(1)
+    seen = set(changed)  # O(F)
+    parts: list[str] = []  # O(1)
+    for f in changed:  # O(F) iterations
+        try:  # O(1)
+            r = subprocess.run(["git", "-C", str(root), "diff", "-U3", *rr.of(f), "--", f],  # O(X) + git spawn
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)  # O(1)
+        except (OSError, subprocess.TimeoutExpired):  # O(1)
+            continue  # O(1)
+        if r.returncode == 0:  # O(1)
+            parts.append(r.stdout)  # O(X)
+    for f in extra:  # untracked files, no MAX_UNTRACKED cap | O(E) iterations
+        if f not in seen:  # O(1)
+            parts.append(_new_file(root, f, "-U3") or "")  # O(file size) + git spawn
+    return "".join(parts)  # O(X)
+
+
 def _file_cap(f: str, per_file: int, n_lines: int) -> int:  # O(m) total
     return n_lines if _is_hook(f) else per_file  # hooks are uncapped, the token budget limits them | O(m)
 
@@ -4014,6 +4044,8 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     text = body + f"\n\nEnd of packet ({n_lines} lines)\n"  # O(output size)
     out.parent.mkdir(parents=True, exist_ok=True)  # O(1)
     out.write_text(text, encoding="utf-8", newline="\n")  # O(1)
+    if getattr(a, "full_diff", False):  # the whole diff, unclipped, next to the packet; no stdout line | O(1)
+        (out.parent / "review-full.diff").write_text(full_diff(root, a.base, ranges, fresh), encoding="utf-8", newline="\n")  # O(X) + git spawns
     print(f"wrote {out} ({len(text)} chars, ~{int(len(text) / CHARS_PER_TOKEN)} tokens) - "  # O(1)
           f"{'FAST PATH' if fast else f'{n_open} open item(s)'}{', inline build' if inline else ''}"  # O(1)
           f"{f', {len(cut_code)} cut code diff(s)' if cut_code else ''}")  # O(1)
@@ -4063,6 +4095,8 @@ def build_parser() -> argparse.ArgumentParser:  # O(1) total
                             help="inline build: never the fast path, the spec as section 0, untracked files in the diff")  # O(1)
             sp.add_argument("--spec", help="with --inline: spec, rulings and Review Focus (markdown), in place of --plan")  # O(1)
             sp.add_argument("--previous", help="earlier review rounds' findings and fixes (markdown), as section 0b")  # O(1)
+            sp.add_argument("--full-diff", action="store_true",  # O(1)
+                            help="also write the run's whole diff, unclipped, to review-full.diff next to --out")  # O(1)
         else:  # O(1)
             sp.add_argument("--seam", help="Ta,Tb: run parts 1-3 for that seam")  # O(1)
             sp.add_argument("--ledger", help="run ledger whose `- commit Tn <sha>` lines mark removing tasks committed (default <root>/.superlite/progress.md)")  # O(1)
