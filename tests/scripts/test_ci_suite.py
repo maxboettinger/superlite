@@ -108,6 +108,8 @@ class Rig:
         self.sha = sh([REAL_GIT, "rev-parse", "HEAD"], self.repo, git_env).strip()
         self.env = {
             **base,
+            "HOME": str(tmp / "home"), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true",
             "PATH": os.pathsep.join([str(self.bin), str(SHIM.parent), str(self.real), base.get("PATH", "")]),
             "FAKE_GH": str(self.scenario), "FAKE_GH_CALLS": str(self.gh_calls), "FAKE_GIT_CALLS": str(self.git_calls),
             "FAKE_REAL_GIT": REAL_GIT, "FAKE_BARE": str(self.bare), "FAKE_MAXAPP_ARGV": str(self.argv_file),
@@ -323,7 +325,8 @@ def test_untracked_files_are_seen_when_status_hides_them(tmp_path):
 def test_branch_push_never_follows_tags(tmp_path):
     rig = Rig(tmp_path, green_scenario())
     sh([REAL_GIT, "config", "push.followTags", "true"], rig.repo, rig.env)
-    sh([REAL_GIT, "tag", "-a", "-m", "local", "v1"], rig.repo, rig.env)
+    tagger = {**rig.env, "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    sh([REAL_GIT, "tag", "-a", "-m", "local", "v1"], rig.repo, tagger)
     assert rig.suite().returncode == 0
     assert "--no-follow-tags" in rig.pushes()[0]
     tags = sh([REAL_GIT, "--git-dir", str(rig.bare), "tag"], tmp_path, rig.env)
