@@ -88,7 +88,7 @@ def compare(seconds: float, base: dict[str, Any] | None, limit: float = LIMIT) -
         then = float(base.get("seconds") or 0) if base else 0.0  # O(1)
     except (TypeError, ValueError, OverflowError):  # O(1)
         then = 0.0  # O(1)
-    if not 0 < then < math.inf:  # no base, or one with no usable time (NaN fails both) | O(1)
+    if base is None or not 0 < then < math.inf:  # no base, or one with no usable time (NaN fails both) | O(1)
         return (f"run_tests: suite time {seconds:.1f} s, no base run recorded at or before the base commit", "",  # O(1)
                 {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None})  # O(1)
     commit = str(base.get("commit") or "")  # O(1)
