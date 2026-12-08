@@ -193,6 +193,15 @@ def own_changes(root: str | Path, base: str, owns: Sequence[str]) -> tuple[list[
     return copy, delete  # O(1)
 
 
+def new_files(root: str | Path, base: str) -> set[str]:  # paths absent at base: added or untracked | O(f + r) + three spawns
+    added = split_z(git(root, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base))  # O(f)
+    untracked = split_z(git(root, "ls-files", "-o", "--exclude-standard", "-z"))  # O(f)
+    if untracked:  # a checkpoint off the branch holds files the index calls untracked | O(1)
+        there = set(split_z(git(root, "ls-tree", "-r", "--name-only", "-z", base)))  # O(r) + spawn
+        untracked = [p for p in untracked if p not in there]  # O(f)
+    return set(added + untracked)  # O(f)
+
+
 def drop_references(tree: str | Path, tests: Sequence[str], owns: Sequence[str]) -> list[str]:  # unlink owned files below <test dir>/__Snapshots__ with the test stem as a folder segment; sorted paths | O(tests * files * o)
     gone = []  # O(1)
     files = [x.partition("::")[0] for x in tests]  # a File::test selector records its file | O(tests)
