@@ -16,8 +16,10 @@ SCRIPTS = Path(__file__).parents[2] / "skills" / "subagent-driven-development" /
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402
 import opinion  # noqa: E402
+import opinion_codex  # noqa: E402
 import opinion_git  # noqa: E402
 import opinion_records  # noqa: E402
+import t3_client  # noqa: E402
 
 GIT_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
 CLEARED = (*GIT_VARS, "T3CODE_THREAD_ID", "SUPERLITE_T3_SETTINGS", "SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE",
@@ -255,6 +257,54 @@ def test_t3_timeout_then_cleanup_wait(w: World) -> None:
     assert w.opinion_refs() == ""
 
 
+def test_unlisted_thread_stays_open_through_run_cleanup(w: World) -> None:
+    w.t3_mode()
+    w.mp.setenv("FAKE_T3_WAIT", "hang")
+    w.mp.setattr(opinion, "TIMEOUT_S", 1)
+    real = t3_client.thread_list
+    w.mp.setattr(t3_client, "thread_list", lambda _project: [])  # T3 does not list the new thread yet
+    code, out, _ = w.review(1)
+    assert code == 0
+    [rec] = w.records()
+    assert f"t3-stop: pending sol nonce {rec['nonce']}" in out.splitlines()
+    assert (rec["state"], rec["thread"]) == ("pending", None)
+    assert w.opinion_refs() != ""
+    w.mp.setattr(t3_client, "thread_list", real)
+    code, out, _ = w.main("cleanup", "--plan", str(w.plan))
+    [rec] = w.records()
+    assert code == 0 and rec["thread"]
+    assert f"t3-stop: call t3_thread_interrupt threadId={rec['thread']} stop=true" in out.splitlines()
+
+
+@pytest.mark.parametrize("case", ["queued", "show-fails"])
+def test_report_held_until_the_guard_runs(w: World, case: str) -> None:
+    w.t3_mode()
+    lead = os.environ["T3CODE_THREAD_ID"]
+    real = t3_client.thread_show
+    if case == "queued":
+        w.mp.setenv("FAKE_T3_END_STATUS", "queued")
+    else:
+        def show(thread: str, messages: int = 3) -> dict[str, Any]:
+            if thread != lead:
+                raise t3_client.T3Error("failed", "boom")
+            return real(thread, messages)
+        w.mp.setattr(t3_client, "thread_show", show)
+    code, out, _ = w.review(1)
+    assert code == 0
+    assert "opinion: sol APPROVED findings=0" in out.splitlines()
+    [rec] = w.records()
+    assert rec["state"] == "pending"
+    assert out.splitlines().count(f"t3-stop: call t3_thread_interrupt threadId={rec['thread']} stop=true") == 1
+    fr = w.sd / "opinions" / "FR1-sol.json"
+    assert [x for x in out.splitlines() if x.startswith("report:")] == [
+        f"report: held until `sl opinion cleanup --plan {w.plan} --wait` exits 0: {fr}"]
+    w.mp.setattr(t3_client, "thread_show", real)
+    w.t3.set_thread(rec["thread"], status="interrupted")
+    code, out, _ = w.main("cleanup", "--plan", str(w.plan), "--wait")
+    assert code == 0, out
+    assert [r["state"] for r in w.records()] == ["done"]
+
+
 def test_guard_reports_changed_dirty_file(w: World) -> None:
     w.t3_mode()
     (w.root / "a.txt").write_text("alpha\nbeta\ndirty\n", encoding="utf-8")
@@ -329,3 +379,95 @@ def test_round_rules(w: World) -> None:
     assert code == 2
     assert f"opinion: review round 1 already ran ({w.sd / 'opinions' / 'review-1.json'})" in err.splitlines()
     assert len(w.codex.calls()) == 1
+
+
+def test_running_review_holds_its_round_until_it_dies(w: World) -> None:
+    second: list[tuple[int, str, str]] = []
+    asked: list[str] = []
+
+    def ask(model: str, *_a: Any) -> tuple[Any, str]:
+        asked.append(model)
+        if len(asked) == 1:  # the second run of round 1 starts while the first one's member still works
+            second.append(w.review(1))
+        return json.loads(APPROVED), ""
+    w.mp.setattr(opinion_codex, "ask", ask)
+    assert w.review(1)[0] == 0
+    [(code, _, err)] = second
+    assert code == 2
+    assert f"opinion: review round 1 already ran ({w.sd / 'opinions' / 'review-1.json'})" in err.splitlines()
+    assert len(asked) == 1
+
+    def die(*_a: Any) -> tuple[Any, str]:
+        raise RuntimeError("killed")
+    w.mp.setattr(opinion_codex, "ask", die)
+    with pytest.raises(RuntimeError):
+        w.review(2)
+    w.mp.setattr(opinion_codex, "ask", ask)
+    w.mp.setattr(opinion_records, "pid_alive", lambda _pid: False)  # the killed run's process is gone
+    assert w.review(2)[0] == 0
+
+
+def test_overlapping_review_runs_take_different_numbers(w: World) -> None:
+    dests: list[str] = []
+
+    def ask(_model: str, _brief: str, _schema: Path, dest: Path, *_a: Any) -> tuple[Any, str]:
+        dests.append(dest.name)
+        if len(dests) == 1:  # the second run starts and ends while the first one's member still works
+            assert w.review(2)[0] == 0
+        return json.loads(APPROVED), ""
+    w.mp.setattr(opinion_codex, "ask", ask)
+    assert w.review(1)[0] == 0
+    assert dests == ["out-review-1-sol.json", "out-review-2-sol.json"]
+    assert sorted(p.name for p in (w.sd / "opinions").glob("review-*.json")) == ["review-1.json", "review-2.json"]
+
+
+def test_full_diff_is_the_one_beside_the_packet(w: World) -> None:
+    stale = w.sd / "review-full.diff"
+    stale.write_text("diff --git a/old b/old\n", encoding="utf-8")
+    elsewhere = w.tmp / "elsewhere"
+    elsewhere.mkdir()
+    w.packet = elsewhere / "review-packet.md"
+    w.packet.write_text("# Review packet\n", encoding="utf-8")
+    _, _, err = w.review(1)
+    assert f"opinion: no {elsewhere / 'review-full.diff'}; build the packet with --full-diff" in err.splitlines()
+    assert str(stale) not in w.codex.calls()[0]["stdin"]
+    full = elsewhere / "review-full.diff"
+    full.write_text("diff --git a/a.txt b/a.txt\n", encoding="utf-8")
+    assert w.review(2)[0] == 0
+    stdin = w.codex.calls()[1]["stdin"]
+    assert str(full) in stdin and str(stale) not in stdin
+
+
+def test_private_run_folder_reviews_the_launch_repository(w: World) -> None:
+    w.t3_mode()
+    w.mp.setenv("FAKE_T3_NO_THREAD", "1")  # the snapshot runs, then codex exec answers
+    w.mp.setenv("CLAUDE_PROJECT_DIR", str(w.root))
+    w.sd = Path(os.environ["SUPERLITE_HOME"]) / "sessions" / "s1.d" / ".superlite"
+    w.sd.mkdir(parents=True)
+    w.plan = w.sd / "plan.md"
+    w.plan.write_text(PLAN, encoding="utf-8")
+    sources: list[Path] = []
+    real = opinion_git.snapshot
+
+    def snapshot(root: Path, sd: Path, nonce: str) -> dict[str, str]:
+        sources.append(root)
+        return real(root, sd, nonce)
+    w.mp.setattr(opinion_git, "snapshot", snapshot)
+    code, out, err = w.review(1)
+    assert code == 0, out + err
+    assert sources == [w.root]
+    [call] = w.codex.calls()
+    assert call["argv"][call["argv"].index("-C") + 1] == str(w.root)
+
+
+def test_t3_brief_names_the_thread_directory_not_the_lead_checkout(w: World) -> None:
+    w.t3_mode()
+    assert w.review(1)[0] == 0
+    [thread] = [t for t in w.t3.state()["threads"].values() if t["title"] != "lead"]
+    sent = thread["messages"][0]["text"]
+    assert "Repository root: your current working directory." in sent
+    assert f"Repository root: {w.root}" not in sent
+    assert str(w.packet) in sent
+    w.mp.setenv("SUPERLITE_HARNESS", "claude-code")
+    assert w.review(2)[0] == 0
+    assert f"Repository root: {w.root}." in w.codex.calls()[0]["stdin"]
