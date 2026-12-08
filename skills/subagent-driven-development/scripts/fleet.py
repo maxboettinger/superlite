@@ -88,6 +88,7 @@ import pool  # noqa: E402 | O(1)
 import routing  # noqa: E402 | O(1)
 import run_config  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
+import worker_backend  # noqa: E402 | O(1)
 
 TRUST = "Yes, I trust this folder"  # O(1)
 SHELL_PAUSE_S = 3.0  # O(1)
@@ -470,12 +471,12 @@ def _launch_line(sd: str | Path, wid: str, agent: str, model: str, account: str,
         f.write(json.dumps(line) + "\n")  # O(1)
 
 
-def _register_pool(sd: str | Path, wid: str, tier: str | None, account: str | None, current: str | None = None, machine: str | None = None) -> None:  # O(w)
+def _register_pool(sd: str | Path, wid: str, tier: str | None, account: str | None, current: str | None = None, machine: str | None = None, backend: str = "herdr") -> None:  # O(w)
     with fs.locked(sd):  # two parallel spawns must not drop each other's entry; callers hold no fs lock here | O(1) plus wait
         p = Path(sd) / "pool.json"  # O(1)
         data = pool.load(p)  # O(w)
         ag = pool.add(data, wid, tier, current)  # O(w)
-        ag.update({"backend": "herdr", "account": account, **({"machine": machine} if machine else {})})  # O(1)
+        ag.update({"backend": backend, "account": account, **({"machine": machine} if machine else {})})  # O(1)
         pool.save(p, data)  # O(w)
 
 
@@ -553,10 +554,7 @@ def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | N
     entry_of = {ac.entry_name(e): e for e in entries}  # O(a)
     alias = ac.aliases(listing, entries, env)  # `current` and config dir entries -> the claude-profile account they use | O(a * e)
     own = {fs.name_of(sd, k, v) for k, v in data["workers"].items()}  # herdr agents of this run: counted below from fleet.json, not from the agent list | O(w)
-    try:  # O(1)
-        machine = fs.live_by_account(hc.agents(), own)  # live workers of every other session on the machine: account -> count | O(a)
-    except hc.HerdrError:  # no agent list: count this run only | O(1)
-        machine = {}  # O(1)
+    machine = worker_backend.live_by_account(own, hc)  # live workers of every other session on the machine: account -> count; no herdr agent list counts this run only | O(a)
     running = {}  # live workers of this run per account: a stopped or blocked worker holds no pane | O(1)
     for v in data["workers"].values():  # O(w)
         if v.get("state") not in ("stopped", "blocked"):  # O(1)
@@ -713,9 +711,9 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
         raise SystemExit(3)  # O(1) before any pane
     kw: dict[str, Any] = {**({"output": output} if output is not None else {}), **({"brief": True} if brief else {}), **({"plain": False} if not plain else {}), **({"web": True} if web else {})}  # only the non-default flags, so an older _spawn signature still fits | O(1)
     try:  # O(1)
-        return _spawn(sd, plan, tier, project, cfg, env, role, None, **kw)  # O(a * e + w)
+        return worker_backend.for_run(sd, hc).spawn(Path(sd), plan, tier, project, cfg, env, role, None, **kw)  # O(a * e + w)
     except (_Slow, NoShell) as first:  # _SignedOut is a _Slow  # O(1)
-        return _spawn(sd, plan, tier, project, cfg, env, role, first, **kw)  # O(a * e + w)
+        return worker_backend.for_run(sd, hc).spawn(Path(sd), plan, tier, project, cfg, env, role, first, **kw)  # O(a * e + w)
 
 
 def with_model(argv: Sequence[str], model: str) -> list[str]:  # a copy of argv pinned to `model`: replace the value of --model, else insert after --agent NAME, else prepend | O(n)
@@ -1299,14 +1297,7 @@ def stop(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, k
                 stop(Path(live[wid]["lead_sd"]), all_=True)  # O(w)
             except Exception:  # noqa: BLE001 | O(1)
                 pass  # O(1)
-        try:  # O(1)
-            hc.exit_agent(fs.name_of(sd, wid, live[wid]), slash=slash_commands(live[wid]))  # a lean agent gets no /exit: close_pane ends it (#930) | O(1)
-        except hc.HerdrError:  # O(1)
-            pass  # O(1)
-        try:  # O(1)
-            hc.close_pane(live[wid]["pane_id"])  # O(1)
-        except hc.HerdrError:  # O(1)
-            pass  # O(1)
+        worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])  # herdr: exit the agent (a lean agent gets no /exit: close_pane ends it, #930), close the pane | O(1)
         fs.set_state(sd, wid, "stopped")  # O(w)
         if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418) | O(files)
             try:  # O(1)
@@ -1573,6 +1564,12 @@ def _is_dropped(w: dict[str, Any]) -> bool:  # stopped before its report was col
 
 
 def _pane_state(sd: str | Path, wid: str, w: dict[str, Any], cache: dict[str, Any]) -> str | None:  # the pane's herdr state from one agent listing per command in CACHE; None when herdr is unreachable or lacks the agent (#1415) | O(a)
+    if worker_backend.of_worker(w) != "herdr":  # a T3 worker: its backend lists the states, once per command | O(a)
+        be = worker_backend.for_worker(w, hc)  # O(1)
+        if be.name not in cache:  # O(1)
+            cache[be.name] = be.states([Path(sd)])  # O(a)
+        st, _known = worker_backend.lookup(*cache[be.name], sd, wid, w)  # O(1)
+        return st  # O(1)
     if "v" not in cache:  # O(1)
         states = _hc_call("agent_states")  # O(a)
         cache["v"] = states if isinstance(states, dict) else {}  # O(1)
@@ -2004,7 +2001,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
                 return 2  # O(1)
             run_config.write_active(sd, cfg_rc)  # O(1)
             print(f"fleet: run config {cfg_rc['id']}", file=sys.stderr)  # O(1)
-        fs.set_on(sd, fs.full_name(sd), accts)  # O(w)
+        fs.set_on(sd, fs.full_name(sd), accts, backend="herdr")  # O(w)
         if any(not ac.is_path(x) and x != "current" for x in accts) and not ac.read_listing().get("accounts"):  # O(a) plus subprocess time
             print("fleet: warning: claude-profile list unavailable; account names cannot be resolved, pass config dir paths instead", file=sys.stderr)  # O(1)
         print(f"fleet: on accounts={','.join(accts) or 'auto'}", file=sys.stderr)  # O(a) stdout stays clean for worker lines
@@ -2044,7 +2041,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
         pooled = {x["id"]: x for x in pool.load(sd / "pool.json").get("agents") or []}  # O(w)
         newly, ended, states = [], [], {}  # STATES: one herdr listing for the whole status (#1415) | O(1)
         for wid, w in fs.workers(sd).items():  # probe: a gone agent is dead, an unreachable herdr changes nothing | O(w)
-            if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and agent_gone(fs.name_of(sd, wid, w)):  # O(1)
+            if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and (agent_gone(fs.name_of(sd, wid, w)) if worker_backend.of_worker(w) == "herdr" else worker_backend.for_worker(w, hc).gone(sd, wid, w)):  # herdr keeps its own probe line | O(1)
                 mark_dead(sd, wid)  # O(w)
                 newly.append(wid)  # O(1)
         try:  # what a busy worker waits on; never stops the status | O(w + p)
