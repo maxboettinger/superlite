@@ -120,3 +120,16 @@ def test_reassigned_var_combos_kept(P, tmp_path, monkeypatch, capsys, cmd):
     code, err = _main(P, tmp_path, monkeypatch, capsys, cmd)
     assert code == 2
     assert "src/a.py" in err
+
+
+def test_nested_same_var_steps_grow_linearly(P, tmp_path, monkeypatch, capsys, steps):  # an inner loop on the outer loop's variable keeps the outer values set aside
+    def count(n):
+        words = " ".join(f"w{i}" for i in range(n))
+        steps[0] = 0
+        code, err = _main(P, tmp_path, monkeypatch, capsys, f'for f in {words}; do for f in a b; do echo $f; done; echo "$(grep x $f.md)"; done')
+        return steps[0], code, err
+
+    four, sixteen = count(4), count(16)
+    assert sixteen[0] <= 5 * four[0], (four[0], sixteen[0])
+    assert four[1] == 0 and sixteen[1] == 0, (four[2], sixteen[2])
+    _no_guard_error(tmp_path)
