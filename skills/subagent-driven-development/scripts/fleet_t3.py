@@ -13,7 +13,7 @@ from __future__ import annotations  # O(1)
 import importlib  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
-from typing import TYPE_CHECKING, Any, cast  # O(1)
+from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
@@ -75,7 +75,7 @@ class T3Backend:  # O(1)
 
     def spawn(self, sd: Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: Exception | None, **kw: Any) -> dict[str, Any]:  # noqa: ANN401 | O(t3_spawn.spawn)
         t3_spawn = importlib.import_module("t3_spawn")  # not committed yet, and loaded on demand | O(1)
-        return cast("dict[str, Any]", t3_spawn.spawn(sd, plan, tier, project, cfg, env, role, after, **kw))  # O(t3_spawn.spawn)
+        return t3_spawn.spawn(sd, plan, tier, project, cfg, env, role, after, **kw)  # O(t3_spawn.spawn)
 
     def send(self, sd: Path, wid: str, w: Mapping[str, Any], label: str, msg: str, sent: int, was_busy: bool = False, claimed: bool = True) -> None:  # T3Error when the send fails | O(w)
         got = t3_client.thread_send(str(w["thread"]), msg)  # O(len msg)
