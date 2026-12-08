@@ -104,9 +104,10 @@ def check_output(stage: str, obj: object) -> dict[str, Any]:  # O(s)
     return obj  # O(1)
 
 
-def brief(stage: str, root: Path, inputs: Sequence[Path]) -> str:  # O(i)
+def brief(stage: str, root: Path | None, inputs: Sequence[Path]) -> str:  # O(i)
     files = "\n".join(f"- {p}" for p in inputs)  # O(i)
-    where = f"Repository root: {root}. Give every file path relative to the root."  # O(1)
+    top = root or "your current working directory"  # None: a T3 thread reads its own snapshot worktree | O(1)
+    where = f"Repository root: {top}. Give every file path relative to the root."  # O(1)
     return f"{OPENING}\n\n{where}\n\n{RUBRICS[stage]}\n\nRead these files in full:\n{files}\n\n{ANSWER}\n"  # O(i)
 
 
@@ -146,14 +147,13 @@ def _report(sd: Path, rnd: int, sol: Mapping[str, Any]) -> Path:  # O(k + s)
     return p  # O(1)
 
 
-def write_fr(sd: Path, rnd: int) -> Path | None:  # O(f + s)
-    """The `findings route` report of round `rnd` from the latest review run, or None without a usable sol answer.
+def write_fr(sd: Path, rnd: int, n: int) -> Path | None:  # O(k + s)
+    """The `findings route` report of round `rnd` from review run `n`, or None without a usable sol answer.
 
     Round and run number can differ, so the run's results keep the round for `reject`."""
-    runs = _runs(sd, "review", "json")  # O(f)
-    if not runs:  # O(1)
+    results = _dir(sd) / f"review-{n}.json"  # O(1)
+    if not results.is_file():  # O(1)
         return None  # O(1)
-    results = _dir(sd) / f"review-{max(runs)}.json"  # O(f)
     data = _load(results)  # O(s)
     sol = data["members"].get("sol")  # O(1)
     if not sol or sol["status"] != "ok":  # O(1)

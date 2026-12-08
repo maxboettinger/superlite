@@ -136,7 +136,7 @@ def test_reject_unknown_and_twice(tmp_path):
 def test_fr_report_shape_and_reject_rewrite(tmp_path):
     items = [finding(1, tier=1), {**finding(2, tier=2), "file": "dir/ü.py", "quote": "s = \"é\""}]
     opinion_results.write_results(tmp_path, "review", 2, tmp_path / "packet.md", {"sol": ok(*items, verdict="CHANGES_REQUESTED")})
-    fr = opinion_results.write_fr(tmp_path, 2)
+    fr = opinion_results.write_fr(tmp_path, 2, 2)
     assert fr == tmp_path / "opinions" / "FR2-sol.json"
     assert load(fr) == {"label": "FR2-sol", "findings": items}
     opinion_results.reject(tmp_path, "review-2-sol-1", "wrong")
@@ -147,16 +147,25 @@ def test_fr_report_shape_and_reject_rewrite(tmp_path):
 
 def test_fr_round_differs_from_run_number(tmp_path):
     opinion_results.write_results(tmp_path, "review", 1, tmp_path / "p.md", {"sol": ok(finding(1, tier=1), finding(2, tier=1))})
-    fr = opinion_results.write_fr(tmp_path, 3)
+    fr = opinion_results.write_fr(tmp_path, 3, 1)
     assert fr.name == "FR3-sol.json"
     opinion_results.reject(tmp_path, "review-1-sol-2", "wrong")
     assert load(fr) == {"label": "FR3-sol", "findings": [finding(1, tier=1)]}
 
 
+def test_fr_reads_the_calling_run_not_the_latest(tmp_path):
+    for n in (1, 2):
+        opinion_results.write_results(tmp_path, "review", n, tmp_path / "p.md", {"sol": ok(finding(n, tier=1))})
+    fr = opinion_results.write_fr(tmp_path, 1, 1)
+    assert load(fr) == {"label": "FR1-sol", "findings": [finding(1, tier=1)]}
+    assert load(tmp_path / "opinions" / "review-1.json")["round"] == 1
+    assert "round" not in load(tmp_path / "opinions" / "review-2.json")
+
+
 def test_fr_none_when_sol_skipped(tmp_path):
-    assert opinion_results.write_fr(tmp_path, 1) is None
+    assert opinion_results.write_fr(tmp_path, 1, 1) is None
     opinion_results.write_results(tmp_path, "review", 1, tmp_path / "p.md", {"sol": SKIPPED})
-    assert opinion_results.write_fr(tmp_path, 1) is None
+    assert opinion_results.write_fr(tmp_path, 1, 1) is None
     assert not (tmp_path / "opinions" / "FR1-sol.json").exists()
 
 
@@ -166,3 +175,13 @@ def test_write_results_refuses_overwrite(tmp_path):
     with pytest.raises(FileExistsError):
         opinion_results.write_results(tmp_path, "plan", 1, tmp_path / "p.md", {"astra": SKIPPED})
     assert p.read_bytes() == before
+
+
+def test_brief_without_root_points_at_the_working_directory(tmp_path):
+    copy = tmp_path / "state" / "plan-1.md"
+    t3 = opinion_results.brief("plan", None, [copy])
+    assert "Repository root: your current working directory." in t3 and "relative to the root" in t3
+    assert "None" not in t3.split("\n\n")[1]
+    assert str(copy) in t3
+    codex = opinion_results.brief("plan", tmp_path, [copy])
+    assert f"Repository root: {tmp_path}." in codex and "current working directory" not in codex
