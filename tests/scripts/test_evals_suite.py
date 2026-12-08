@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EVALS = ROOT / "evals"
 CASES = {"brainstorm-first", "setup-report", "debug-flow", "brainstorm-coverage",
-         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing"}
+         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing"}
 PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs", "expected_outcome", "model",
                "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env"}
 GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
@@ -56,7 +56,8 @@ def test_frontmatter_keys_are_known():
 def test_scaffold_scripts_are_executable_bash(tmp_path):
     scripts = sorted(EVALS.glob("*/scaffold.sh"))
     assert {s.parent.name for s in scripts} == {"setup-report", "debug-flow", "brainstorm-coverage", "ai-asks-once",
-                                                     "ai-bounded-quiet", "feature-routing", "mvp-routing"}
+                                                     "ai-bounded-quiet", "feature-routing", "mvp-routing",
+                                                     "refactor-routing"}
     for s in scripts:
         assert s.read_text().startswith("#!/usr/bin/env bash")
         assert os.access(s, os.X_OK), s
@@ -77,6 +78,11 @@ def test_scaffold_scripts_are_executable_bash(tmp_path):
     mvp = tmp_path / "mvp-routing"
     assert 'name = "readinglist"' in (mvp / "pyproject.toml").read_text()
     assert not (mvp / "src").exists()
+    refactor = tmp_path / "refactor-routing"
+    assert 'name = "orders"' in (refactor / "pyproject.toml").read_text()
+    report = (refactor / "src/orders/report.py").read_text()
+    assert "def invoice_total" in report and "def quote_total" in report
+    assert (refactor / "tests/test_report.py").exists()
 
 
 def test_runner_flags():
@@ -140,7 +146,8 @@ def test_ai_prompts_name_the_orchestrator():
 
 
 def test_routing_cases_grade_the_brainstorming_load():
-    for name, command in (("feature-routing", "/superlite:feature "), ("mvp-routing", "/superlite:mvp ")):
+    for name, command in (("feature-routing", "/superlite:feature "), ("mvp-routing", "/superlite:mvp "),
+                          ("refactor-routing", "/superlite:refactor ")):
         graders = sorted((EVALS / name / "graders").glob("*.md"))
         assert [g.name for g in graders] == ["skill-fired.md"], name
         fm = frontmatter(graders[0])
