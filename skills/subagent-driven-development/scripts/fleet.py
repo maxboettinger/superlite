@@ -537,10 +537,11 @@ def _is_ready(screen: str) -> bool:  # O(s)
     return False  # O(1)
 
 
-def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | None, avoid: str | Iterable[str] | None = None, lead: bool = False) -> tuple[str, str, str]:  # O(a * e + w) plus herdr and usage calls
+def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | None, avoid: str | Iterable[str] | None = None, lead: bool = False, instances: Mapping[str, str] | None = None) -> tuple[str, str, str]:  # O(a * e + w) plus herdr and usage calls
     """The account a new worker starts on: (account, its config dir, the claude-profile account other sessions count it on).
 
     A lead (`lead`, or SUPERLITE_FLEET_ROLE=lead in os.environ) skips accounts at or above `lead_weekly_max` while another is usable.
+    INSTANCES (T3 instance id -> config dir) keeps only the accounts whose config dir is one of its values.
     Exit 3 with a `BLOCKED: ...` line when no account has headroom or no config dir is known."""
     sd = Path(sd)  # O(1)
     data = fs.load(sd)  # O(w)
@@ -548,12 +549,15 @@ def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | N
     entries = data.get("accounts") or [a["name"] for a in (usage.get("accounts") or listing.get("accounts") or [])] or ["current"]  # O(a)
     skip = {avoid} if isinstance(avoid, str) else set(avoid or ())  # a str is one name | O(a)
     entries = [e for e in entries if ac.entry_name(e) not in skip]  # the accounts of a slow first try or a signed-out pair | O(a)
+    if instances is not None:  # a T3 worker runs on an account that has an instance | O(a)
+        dirs = {os.path.normpath(os.path.expanduser(d)) for d in instances.values()}  # O(i)
+        entries = [e for e in entries if (cd := ac.account_dir(listing, e, env)) is not None and os.path.normpath(os.path.expanduser(cd)) in dirs]  # O(a)
     out = signed_out_accounts(sd)  # O(a)
     entries = [e for e in entries if ac.entry_name(e) not in out]  # accounts that showed the sign-in screen lately | O(a)
     allowed = [ac.entry_name(e) for e in entries]  # config dir paths go by basename | O(a)
     entry_of = {ac.entry_name(e): e for e in entries}  # O(a)
     alias = ac.aliases(listing, entries, env)  # `current` and config dir entries -> the claude-profile account they use | O(a * e)
-    own = {fs.name_of(sd, k, v) for k, v in data["workers"].items()}  # herdr agents of this run: counted below from fleet.json, not from the agent list | O(w)
+    own = {fs.name_of(sd, k, v) for k, v in data["workers"].items()} | {str(v["thread"]) for v in data["workers"].values() if v.get("backend") == "t3" and v.get("thread")}  # herdr agents and T3 threads of this run: counted below from fleet.json, not from the agent list | O(w)
     machine = worker_backend.live_by_account(own, hc)  # live workers of every other session on the machine: account -> count; no herdr agent list counts this run only | O(a)
     running = {}  # live workers of this run per account: a stopped or blocked worker holds no pane | O(1)
     for v in data["workers"].values():  # O(w)
@@ -648,14 +652,15 @@ def open_pane(sd: str | Path, wid: str, cwd: str, env: Mapping[str, str], record
     return pane  # O(1)
 
 
-def _retry_account(sd: str | Path, model: str, env: Mapping[str, str] | None, avoid: str, lead: bool = False) -> tuple[str, str, str]:  # O(a * e + w): another account than `avoid`, else the same one
+def _retry_account(sd: str | Path, model: str, env: Mapping[str, str] | None, avoid: str, lead: bool = False, instances: Mapping[str, str] | None = None) -> tuple[str, str, str]:  # O(a * e + w): another account than `avoid`, else the same one
+    inst: dict[str, Any] = {} if instances is None else {"instances": instances}  # only a set filter is passed on, so a plain double of choose_account still fits | O(1)
     try:  # O(1)
         with contextlib.redirect_stdout(io.StringIO()):  # O(1)
-            return choose_account(sd, model, env, avoid={avoid}, lead=lead)  # O(a * e + w)
+            return choose_account(sd, model, env, avoid={avoid}, lead=lead, **inst)  # O(a * e + w)
     except SystemExit as e:  # no other account has headroom | O(1)
         if e.code != 3:  # O(1)
             raise  # O(1)
-    return choose_account(sd, model, env, lead=lead)  # O(a * e + w)
+    return choose_account(sd, model, env, lead=lead, **inst)  # O(a * e + w)
 
 
 def claude_json(config_dir: str, env: Mapping[str, str] | None = None) -> Path:  # O(1) the .claude.json of a worker account: next to the default dir's home, else inside the dir
@@ -740,7 +745,7 @@ def fleet_roles_text(w: dict[str, Any]) -> str:  # the brief-only preface for a 
     return fleet_roles.BRIEF_ONLY if w.get("brief_only") else ""  # O(1)
 
 
-def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: _Slow | NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False) -> dict[str, Any]:  # O(a * e + w) plus herdr calls
+def worker_spec(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: _Slow | NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False, instances: Mapping[str, str] | None = None) -> dict[str, Any]:  # everything a worker needs before a pane or thread exists: account, ids, env, argv, record | O(a * e + w)
     import fleet_roles  # noqa: E402 | O(1)
     sd = Path(sd)  # O(1)
     base = dict(os.environ) if env is None else env  # O(env)
@@ -763,7 +768,8 @@ def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pa
     pin = rcfg["workers"].get(role)  # a per-role model of the run config | O(1)
     if pin:  # O(1)
         model = pin  # O(1) the prime file above was chosen from the tier's own model
-    account, cdir, shared = choose_account(sd, model, base) if after is None or fresh else _retry_account(sd, model, base, after.account)  # O(a * e + w)
+    inst: dict[str, Any] = {} if instances is None else {"instances": instances}  # O(1)
+    account, cdir, shared = choose_account(sd, model, base, **inst) if after is None or fresh else _retry_account(sd, model, base, after.account, instances=instances)  # O(a * e + w)
     if fresh:  # O(1)
         print(f"{after.wid} {after.why}; retrying in a fresh pane", file=sys.stderr)  # O(1)
     elif after is not None:  # O(1)
@@ -815,6 +821,15 @@ def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pa
         record["brief_only"] = True  # O(1)
     if names:  # O(1)
         record["mcp"] = names  # O(1)
+    return {"wid": wid, "name": name, "account": account, "cdir": cdir, "shared": shared, "agent": agent, "model": model, "effort": launch["effort"], "launch": launch, "argv": argv, "wenv": wenv, "cwd": cwd, "record": record, "names": names, "note": note, "prime": prime, "solo": solo, "pool_tier": pool_tier, "tail": tail}  # O(1)
+
+
+def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: _Slow | NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False) -> dict[str, Any]:  # O(a * e + w) plus herdr calls
+    sd = Path(sd)  # O(1)
+    base = dict(os.environ) if env is None else env  # O(env)
+    spec = worker_spec(sd, plan, tier, project, cfg, env, role, after, output=output, brief=brief, plain=plain, web=web)  # O(a * e + w)
+    wid, name, account, cdir, agent, model, launch, argv, wenv, cwd, record = (spec[k] for k in ("wid", "name", "account", "cdir", "agent", "model", "launch", "argv", "wenv", "cwd", "record"))  # O(1)
+    names, prime, solo, pool_tier, tail, shared = (spec[k] for k in ("names", "prime", "solo", "pool_tier", "tail", "shared"))  # O(1)
     try:  # O(1)
         pane = open_pane(sd, wid, cwd, wenv, record)  # O(w + p)
         _inflight(sd, wid, pane)  # a stop from here on blocks this worker and closes its pane (#783) | O(1)
@@ -1043,7 +1058,7 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
     if pp.exists():  # a worker's baseline is what it held at READY; read outside the lock, written under it | O(w)
         found = {}  # O(1)
         for ag in pool.load(pp).get("agents") or []:  # O(w) iterations
-            if ag.get("backend") == "herdr" and ag.get("baseline_k") is None:  # O(1)
+            if ag.get("backend") in ("herdr", "t3") and ag.get("baseline_k") is None:  # O(1)
                 k = fio.baseline_k(sd, ag["id"])  # O(file)
                 if k is not None:  # O(1)
                     found[ag["id"]] = k  # O(1)
