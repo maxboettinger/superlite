@@ -112,7 +112,14 @@ SOURCE_HINT = ("The guard cannot read a program given as `<(...)`: `source <(...
                "`head` or `tail` of git-tracked files. Else write the lines to {scratch}/defs.sh in one call, then run "
                "`. {scratch}/defs.sh` in the next; a script there is judged by its text.")  # O(1)
 EVAL_HINT = ("eval runs text the guard cannot read (a captured `wait:` line, a variable): print the text in one call, then run "
-             "the printed command literally in the next.")  # O(1)
+             "the printed command literally in the next. For several paths, write one `--also PATH` per path in the command.")  # O(1)
+SUBPROCESS_HINT = ("The guard reads a subprocess call when it can resolve the program and every argument that names code or a write "
+                   "target: write the program as a string literal (`['sl', 'fleet', 'spawn', '--brief', p]`; a list name bound once "
+                   "to a literal list counts too), and no `+` tail or `*` splat of a list built at run time. Or run one literal "
+                   "`sl ...` Bash call per brief.")  # O(1)
+SUBPROCESS_WORD = re.compile(r"^\? \(from [^:()]+: subprocess (?:program|argument \d+) is not a string literal\)$")  # the unresolved word of a subprocess call the guard cannot read (#1503) | O(1)
+NODE_RUNS = frozenset({"-e", "--eval", "-p", "--print", "-pe", "-ep", "-r", "--require", "--import", "--loader", "--experimental-loader"})  # node options that run code beside --check (#1504) | O(1)
+NAME_PART = re.compile(r"\$(?:\{\w+\}|\w+)")  # a plain `$NAME` or `${NAME}` in a file name | O(1)
 CHANGED = ": this call changed the script"  # ends the unresolved word of a script this call wrote by a route whose text is not recorded (#1469) | O(1)
 CHANGED_HINT = ("This call changed the script, so its text is unknown to the guard: change the script in one Bash call and run it "
                 "in the next Bash call, where it is judged by its text.")  # O(1)
@@ -938,6 +945,22 @@ def _exclude_sub_ok(text: str) -> bool:  # O(len(text)) | True when the text has
     return True  # O(1)
 
 
+def _brief_name(t: str, inn: tuple[str | None, ...], ctx: _Ctx) -> bool:  # O(d * s * p) | #1503: is t `<dir>/<name>` with plain $NAME parts only in the name, and dir <sd>/briefs or <sd>/scratch (or below) from every directory, with no `..`?
+    if ctx.mentions or "/" not in t or "`" in t:  # a protected name in the command wins: the target stays unknown, so the block names it | O(p)
+        return False  # O(1)
+    d, last = t.rsplit("/", 1)  # O(p)
+    if not d or "$" in d or "?" in d or _is_glob(d) or ".." in d.split("/") or "$" not in last or "$" in NAME_PART.sub("", last) or not last.strip("."):  # O(p)
+        return False  # O(1)
+    roots = [r for sd in ctx.sds for x in (_clean(_winpath(sd)), os.path.realpath(sd)) for r in (x.rstrip("/") + "/briefs", x.rstrip("/") + "/scratch")]  # O(s * p)
+    for base in inn:  # O(d)
+        if not d.startswith("/") and not base:  # an unknown directory | O(1)
+            return False  # O(1)
+        full = _clean(_winpath(d)) if d.startswith("/") else _clean((base or "") + "/" + d)  # O(p)
+        if not any(x == r or x.startswith(r + "/") for x in (full, os.path.realpath(full)) for r in roots):  # O(s * p)
+            return False  # O(1)
+    return bool(inn)  # O(1)
+
+
 def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str | None = None, flag: str = "", quoted: bool = False, redir: bool = False) -> Verdict | None:  # O(d * (p + depth)) | verdict for one target from every possible directory
     if _tilde_user(t):  # `~name/x`: a folder the guard cannot name | O(1)
         return _unknown(ctx, t)  # O(1)
@@ -954,6 +977,9 @@ def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str
     cut = bool(m) and "$" not in m.group(1) and "`" not in m.group(1)  # O(p)
     if cut:  # O(1)
         t, inn = m.group(1), (None,)  # O(1)
+    named = redir and not cut and _brief_name(t, inn, ctx)  # a redirect into the briefs or scratch folder whose file name only holds $NAME (#1503) | O(d * s * p)
+    if named:  # O(1)
+        t = t.rsplit("/", 1)[0] + "/?"  # judged as an unknown file in that folder | O(p)
     if t == "?" or "$" in t or "`" in t:  # not a literal: unknown | O(p)
         return _unknown(ctx, word)  # O(1)
     found = None  # O(1)
@@ -983,7 +1009,7 @@ def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str
         v = _judge_path(t, base, ctx, name, stays=not cut)  # O(p + depth)
         if v is not None and (found is None or v.kind == "protected"):  # protected wins | O(1)
             found = v  # O(1)
-    if cut and found is not None:  # blocked only because $VAR was unknown: the verdict names that word too | O(1)
+    if (cut or named) and found is not None:  # blocked only because $VAR was unknown: the verdict names that word too | O(1)
         found.word = word  # O(1)
     return found  # O(1)
 
@@ -2197,6 +2223,14 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
     if m:  # O(1)
         flag = {"node": "-e", "nodejs": "-e", "bun": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}.get(base, "-c")  # O(1)
     has_code = m is not None and (flag in w[1:] or (flag == "-c" and "-m" in w[1:]))  # O(w)
+    if m and not has_code and base in ("node", "nodejs"):  # `node --check FILE` reads the file (#1504); only node's own options before the file count, a later `-c` is the script's argument | O(w)
+        opts = []  # O(1)
+        for x in w[1:]:  # O(w)
+            if not x.startswith("-"):  # the file operand ends node's options | O(1)
+                break  # O(1)
+            opts.append(x)  # O(1)
+        if any(x in ("--check", "-c") for x in opts) and not any(x.split("=", 1)[0] in NODE_RUNS for x in opts):  # O(w)
+            has_code = True  # its file operand is a read: no script run to judge | O(1)
     if m and not has_code:  # an interpreter's script file: written by heredoc in this call, or by this session | O(w)
         i = _operand(base, w)  # O(w)
         lang = _lang_of(base)  # O(1)
@@ -3076,6 +3110,12 @@ def _after_loop(st: _State, name: str, vals: list[str], pre: object) -> None:  #
             st.multi.setdefault(name, []).append(old)  # O(1)
 
 
+def _hold_back(st: _State, held: dict[str, list[str]], name: str) -> None:  # O(v) | past a loop: the earlier values its copies set aside are possible again
+    for old in held.pop(name, []):  # O(v)
+        if old != st.vars.get(name) and old not in st.multi.get(name, []):  # O(v)
+            st.multi.setdefault(name, []).append(old)  # O(1)
+
+
 def _unroll(segs: list[Segment], i: int, st: _State, ctx: _Ctx) -> tuple[int, list[Segment], dict[int, tuple[str, str]], dict[int, tuple[str, list[str], object]]] | None:  # O(s + MAX_BRACE * s) | (index of done, segments with the body once per value, binds) for a readable for loop
     seg = segs[i]  # O(1)
     p, w = _lead(seg), seg.words  # O(w)
@@ -3159,6 +3199,7 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
     bstdin = _block_stdin(segs)  # O(s * w)
     pend = []  # (name, block depth, chained) of first assignments that may not have run | O(1)
     skips = {}  # block depth -> the directories where the chain before its header skipped the block | O(1)
+    held: dict[str, list[str]] = {}  # loop variable -> its earlier values, set aside while an unrolled copy runs its own value | O(1)
     while i < n:  # O(s)
         op = segs[i - 1].sep if i > 0 else ""  # O(1)
         if _closes(segs[i]) and depth_c in skips and not (i + 1 < n and id(segs[i + 1]) in heads):  # the block's last close: the skipped directories come back | O(d)
@@ -3201,10 +3242,12 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             if not inn:  # a branch that cannot run | O(1)
                 continue  # O(1)
             if id(seg) in dones:  # the last done copy: the earlier values stay possible | O(1)
+                _hold_back(st, held, dones[id(seg)][0])  # O(v)
                 _after_loop(st, *dones[id(seg)])  # O(v)
             if id(seg) in heads:  # an unrolled header: it binds its variable to this copy's value | O(1)
                 _tick(ctx)  # O(1)
                 st.vars[heads[id(seg)][0]] = heads[id(seg)][1]  # O(1)
+                held.setdefault(heads[id(seg)][0], []).extend(st.multi.pop(heads[id(seg)][0], []))  # the copy's body sees only its own value | O(v)
                 if i == j:  # O(1)
                     u_ok, u_fail = inn, inn  # O(1)
                 continue  # O(1)
@@ -3265,6 +3308,8 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
                 pend.remove(e)  # O(p)
                 _maybe_unset(st, e[0])  # O(v)
         i = j + 1  # O(1)
+    for name in list(held):  # a loop whose last done did not run: its earlier values stay possible | O(v)
+        _hold_back(st, held, name)  # O(v)
     for d in skips.values():  # a block left open: its skipped directories stay possible | O(d)
         st.dirs = _union(st.dirs, d)  # O(d)
     for e in pend:  # O(p)
@@ -3339,6 +3384,8 @@ def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guar
         return EVAL_HINT  # O(1)
     if word.endswith(CHANGED):  # O(1)
         return CHANGED_HINT  # O(1)
+    if SUBPROCESS_WORD.match(word):  # a subprocess program or argument list built at run time (#1503) | O(len)
+        return SUBPROCESS_HINT  # O(1)
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
 
 
