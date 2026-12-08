@@ -1,0 +1,66 @@
+- start 5974dc7a3c05e88e143a1fedb15475e9dcc1a18c
+- unblocked: dispatched T1 T2 at 17:38:10; waiting on fixes: none
+- tests fast passed=5 failed=4 skipped=0 seconds=0.6
+- tests fast passed=9 failed=0 skipped=0 seconds=0.3
+- tests fast passed=609 failed=0 skipped=0 seconds=8.5
+- tests fast passed=32 failed=11 skipped=0 seconds=0.5
+- tests fast passed=43 failed=0 skipped=0 seconds=0.7
+- tests fast passed=23 failed=1 skipped=0 seconds=0.4
+- tests fast passed=43 failed=0 skipped=0 seconds=0.5
+- commit T1 1a6036e3b1 python brief names
+- tests fast passed=20 failed=0 skipped=0 seconds=0.8
+- tests fast passed=19 failed=1 skipped=0 seconds=0.9
+- tests fast passed=20 failed=0 skipped=0 seconds=0.8
+- tests fast passed=44 failed=0 skipped=0 seconds=1.4
+- commit T2 40ff4ca5d2 shell brief names, hints, node check
+- tests fast passed=4 failed=2 skipped=0 seconds=1.0
+- tests fast passed=144 failed=0 skipped=0 seconds=1.2
+- tests fast passed=6 failed=0 skipped=0 seconds=0.5
+- tests fast passed=6 failed=0 skipped=0 seconds=0.3
+- tests fast passed=5 failed=2 skipped=0 seconds=0.4
+- tests fast passed=145 failed=0 skipped=0 seconds=1.3
+- commit T3 cd5a6d1426 loop step growth
+- tests fast passed=5 failed=2 skipped=0 seconds=0.3
+- tests fast passed=191 failed=0 skipped=0 seconds=1.3
+- commit T2 b21feda809 shell brief names, hints, node check
+- tests fast passed=20 failed=1 skipped=0 seconds=0.8
+- tests fast passed=58 failed=0 skipped=0 seconds=1.0
+- tests fast passed=12 failed=4 skipped=0 seconds=0.3
+- commit T2 0d1d38101a shell brief names, hints, node check
+- commit T3 5e344c7874 loop step growth
+- tests fast passed=11 failed=6 skipped=0 seconds=0.3
+- tests fast passed=341 failed=0 skipped=0 seconds=3.1
+- tests fast passed=341 failed=0 skipped=0 seconds=3.3
+- tests fast passed=25 failed=0 skipped=0 seconds=1.0
+- commit T1 1942ce2361 python brief names
+- tests full passed=19365 failed=1 skipped=12 seconds=1495.0
+- tests fast passed=20 failed=3 skipped=0 seconds=0.5
+- tests fast passed=355 failed=17 skipped=0 seconds=5.6
+- tests fast passed=40 failed=4 skipped=0 seconds=1.0
+- tests fast passed=372 failed=0 skipped=0 seconds=4.9
+- commit T1 b76c19a956 python brief names
+- tests fast passed=227 failed=1 skipped=0 seconds=9.1
+- tests fast passed=11 failed=1 skipped=0 seconds=0.9
+- tests fast passed=228 failed=0 skipped=0 seconds=9.6
+- tests fast passed=895 failed=0 skipped=0 seconds=65.6
+- commit T2 73f5a49081 shell brief names, hints, node check
+- commit T3 8f6c31424b loop step growth
+- final review round 1: CHANGES_REQUESTED (2 Claude findings: a load flake in test_run_tests_gate_queue_1372, which passed 7/7 alone on mxn, and the docs/hooks.md Python sentence; sol 6 of 8 kept)
+- tests full passed=19377 failed=0 skipped=12 seconds=1500.1
+- final review round 2: CHANGES_REQUESTED (1 finding: backslash suffix after an unknown Python piece)
+- commit T1 1ee7499509 python brief names
+- tests full passed=19379 failed=0 skipped=12 seconds=1837.5
+- final review round 3: CHANGES_REQUESTED (2 findings: a literal dropped before a partial Python value; the node --check deny list)
+- tests fast passed=28 failed=1 skipped=0 seconds=0.6
+- tests fast passed=27 failed=3 skipped=0 seconds=0.7
+- tests fast passed=9 failed=7 skipped=0 seconds=0.3
+- tests fast passed=285 failed=1 skipped=0 seconds=2.0
+- tests fast passed=286 failed=0 skipped=0 seconds=2.1
+- tests fast passed=70 failed=0 skipped=0 seconds=4.1
+- commit T1 fa55826e04 python brief names
+- commit T2 3c9a8d9ea9 shell brief names, hints, node check
+- final review round 4: CHANGES_REQUESTED (1 finding: StopIteration on an empty unroll could fail open)
+- tests fast passed=138 failed=0 skipped=0 seconds=1.7
+- commit T3 de182f8638 loop step growth
+- final review round 5: APPROVED
+- tests full passed=19393 failed=0 skipped=12 seconds=1111.3
