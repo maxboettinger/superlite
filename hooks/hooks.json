@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|clear|compact",
+        "matcher": "startup|clear|compact|resume",
         "hooks": [
           {
             "type": "command",
@@ -36,7 +36,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent",
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads",
         "hooks": [
           {
             "type": "command",
