@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shlex
 import sys
 from dataclasses import dataclass
@@ -134,12 +133,7 @@ def _cluster_lines(labels: list[dict[str, Any]]) -> list[str]:
 
 
 def _write_json(path: Path, value: object) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    corpus.write_private(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
 def freeze(folder: Path) -> str:
@@ -150,6 +144,15 @@ def freeze(folder: Path) -> str:
         labelled = {lab.get("id") for lab in labels}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise FreezeError(2, [f"unreadable corpus or labels file: {type(exc).__name__}"]) from exc
+    # A row eval cannot load must not get a digest: load_frozen builds an Entry from every labelled row.
+    bad_rows: list[str] = []
+    for r in rows:
+        try:
+            corpus.entry_from_row(r)
+        except (KeyError, TypeError, ValueError) as exc:
+            bad_rows.append(f"corpus row {r.get('id')}: malformed row or fixture: {type(exc).__name__}")
+    if bad_rows:
+        raise FreezeError(2, bad_rows)
     problems = _label_problems(ids, labels)
     if problems:
         raise FreezeError(2, problems)
@@ -205,7 +208,10 @@ def load_frozen(folder: Path, expected: str) -> Frozen:
         cls = score_class(lab)
         if cls is not None:
             classes[lab["id"]] = cls
-    entries = [corpus.entry_from_row(r) for r in rows if r["id"] in classes]
+    try:
+        entries = [corpus.entry_from_row(r) for r in rows if r["id"] in classes]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DigestMismatch(f"malformed frozen rows: {type(exc).__name__}") from exc
     return Frozen(entries, classes, splits, d)
 
 

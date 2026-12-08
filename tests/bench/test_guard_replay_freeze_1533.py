@@ -266,3 +266,32 @@ def test_main_exit_codes(tmp_path, low_floors, capsys):
     assert freeze.main(["--dir", str(bad)]) == 2
     out, _ = capsys.readouterr()
     assert out == ""
+
+
+def test_freeze_rejects_empty_fixture(tmp_path, low_floors):
+    """F-T6-1: a labelled row whose fixture is {} must fail freeze with code 2, not publish a digest."""
+    entries = good_folder(tmp_path)
+    rows = [corpus.entry_to_row(e) for e in entries]
+    rows[0]["fixture"] = {}
+    corpus.write_jsonl(tmp_path / "corpus.jsonl", rows)
+    with pytest.raises(freeze.FreezeError) as info:
+        freeze.freeze(tmp_path)
+    assert info.value.code == 2
+    assert info.value.lines
+    assert not (tmp_path / "manifest.json").exists()
+    assert not (tmp_path / "splits.json").exists()
+
+
+def test_load_frozen_empty_fixture_is_mismatch(tmp_path, low_floors):
+    """F-T6-1: a frozen folder whose digest matches but whose row fixture is {} raises DigestMismatch."""
+    entries = good_folder(tmp_path)
+    rows = [corpus.entry_to_row(e) for e in entries]
+    rows[0]["fixture"] = {}
+    corpus.write_jsonl(tmp_path / "corpus.jsonl", rows)
+    labels = corpus.read_jsonl(tmp_path / "labels.jsonl")
+    splits = {e.id: freeze.split_of(e.id) for e in entries}
+    d = freeze.digest(rows, labels, splits)
+    (tmp_path / "splits.json").write_text(json.dumps(splits))
+    (tmp_path / "manifest.json").write_text(json.dumps({"digest": d}))
+    with pytest.raises(freeze.DigestMismatch):
+        freeze.load_frozen(tmp_path, d)
