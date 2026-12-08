@@ -1220,8 +1220,6 @@ def _assigned(code: str, lang: str, scan: str | None = None,
         elif vals is None or None in vals:  # O(1)
             bad.add(name)  # O(1)
         else:  # O(1)
-            if name in partial:  # O(1)
-                partial[name].extend(v for v in vals if v is not None and v not in partial[name])  # O(len(vals))
             lits.setdefault(name, []).extend(v for v in vals if v is not None and v not in lits.get(name, []))  # O(len(vals))
     for k in [k for k in lits if k.endswith(".name")]:  # NAME.name holds only while NAME is bound once, never set and no setattr  # O(len(lits) * len(scan))
         n = k[:-5]  # O(1)
@@ -1231,7 +1229,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
         if n in other or uses != plain or not _td_name_ok(code, n) or re.search(r"(?<![\w.])" + e + r"\.name(?:" + _AUG + r"|\s*(?:,[^\n()=]*)+=(?!=))|\bfor\s[^\n:]*(?<![\w.])" + e + r"\.name\b|\bas\s+" + e + r"\.name", scan) or re.search(r"\bsetattr\b", scan):  # O(len(scan))
             del lits[k]  # O(1)
     if part_out is not None:  # O(len(partial))
-        part_out.update({k: v for k, v in partial.items() if k not in bad})  # O(len(partial))
+        part_out.update({k: v if _UNK in v else _uniq(lits.get(k, []) + v) for k, v in partial.items() if k not in bad})  # a writer judges every value the name may hold, literals bound before or after too; a wholly unknown one blocks alone  # O(len(partial) * values)
     return {k: v for k, v in lits.items() if k not in bad and k not in partial}  # O(len(lits))
 
 

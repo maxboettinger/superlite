@@ -101,3 +101,18 @@ def test_assigned_and_os_open_brief_names_pass(P, tmp_path, monkeypatch, capsys,
 ], ids=["assigned_removal", "assigned_unknown_folder", "os_open_unknown_folder"])
 def test_assigned_and_os_open_other_targets_block(P, tmp_path, monkeypatch, capsys, body):
     assert _run(P, tmp_path, monkeypatch, capsys, body) == 2
+
+
+@pytest.mark.parametrize("body", [
+    "for t in sys.argv[1:]:\n    p = 'src/a.py'\n    if t: p = f'.superlite/briefs/{t}.md'\n    open(p, 'w')",
+    "for t in sys.argv[1:]:\n    p = f'.superlite/briefs/{t}.md'\n    if t: p = 'src/a.py'\n    open(p, 'w')",
+    "for t in sys.argv[1:]:\n    p = f'.superlite/briefs/{t}.md'\n    for p in ['src/a.py']: open(p, 'w')",
+    "for t in sys.argv[1:]:\n    p = 'src/a.py'\n    if t: p = Path('.superlite/briefs') / f'{t}.md'\n    p.write_text('x')",
+], ids=["literal_then_partial", "partial_then_literal", "partial_then_for", "literal_then_partial_receiver"])
+def test_every_value_of_a_partial_name_is_judged(P, tmp_path, monkeypatch, capsys, body):
+    assert _run(P, tmp_path, monkeypatch, capsys, body) == 2
+
+
+def test_two_partial_brief_values_pass(P, tmp_path, monkeypatch, capsys):
+    body = "for t in sys.argv[1:]:\n    p = f'.superlite/briefs/{t}.md'\n    if t: p = f'.superlite/scratch/{t}.md'\n    open(p, 'w')"
+    assert _run(P, tmp_path, monkeypatch, capsys, body) == 0
