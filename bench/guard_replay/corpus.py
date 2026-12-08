@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 SCORED: dict[str, str] = {
     "research-bash": "researcher-bash",
@@ -98,12 +101,30 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+@contextmanager
+def _private_temp(path: Path) -> Generator[TextIO, None, None]:
+    """Yield a fresh private temp file next to `path`; replace `path` with it on success, remove it on failure."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        # Private before the first row lands, also in a folder that already existed with wider modes.
-        os.chmod(tmp, 0o600)
+    # A unique name per write, so overlapping writers never share one temp file.
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        # Private before the first byte lands, also in a folder that already existed with wider modes.
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            yield f
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def write_private(path: Path, text: str) -> None:
+    with _private_temp(path) as f:
+        f.write(text)
+
+
+def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    # Streams rows into the private temp file; write_private takes the same path for a whole text.
+    with _private_temp(path) as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
-    os.replace(tmp, path)
