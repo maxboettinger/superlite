@@ -70,6 +70,7 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
         address = t3_projects.ensure(sd, spec["cwd"])  # O(w)
     except t3_client.T3Error as e:  # O(1)
         _fail(sd, spec, nonce, f"startup: {e.message or e.code}", after)  # O(w)
+    t3_registry.write(nonce, renv, t3_registry.strip_argv(spec["argv"]), {**meta, "project": address})  # the project address joins the meta once known | O(e + n)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
         data["workers"][wid] = {**record, "pane_id": None, "state_dir": str(sd.resolve()), "backend": "t3", "nonce": nonce, "project": address, "instance": instance, "thread": None}  # O(1)

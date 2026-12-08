@@ -167,3 +167,16 @@ def test_start_failure_retires(env, monkeypatch):
     assert "W1" not in fs.load(env.sd)["workers"]
     assert reg.entries()[0]["retired"] is True
     assert env.ready["calls"] == []
+
+
+def test_spawn_records_project_in_meta(env):
+    _go(env)
+    assert _entry()["meta"]["project"] == "proj-1"
+
+
+def test_spawn_worker_counted_by_live_counts(env):
+    _go(env)
+    env.set_thread("thr-1", status="running", providerInstanceId="claudeAgent_c1")
+    inst = {"claudeAgent_c1": "/u/.claude-account1"}
+    listing = {"accounts": [{"name": "claude1", "dir": "/u/.claude-account1"}]}
+    assert t3_accounts.live_counts(set(), listing, inst) == {"claude1": 1}
