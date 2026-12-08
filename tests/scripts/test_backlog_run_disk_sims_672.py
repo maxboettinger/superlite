@@ -1,5 +1,5 @@
 # tests/scripts/test_backlog_run_disk_sims_672.py: start disk floor and simulator cleanup (#672)
-import json, sys, types
+import json, sys
 from pathlib import Path
 import pytest
 from backlog_fixtures import batch as b

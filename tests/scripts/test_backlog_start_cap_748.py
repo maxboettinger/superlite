@@ -1,5 +1,4 @@
 import stat
-import sys
 
 import pytest
 

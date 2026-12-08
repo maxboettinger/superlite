@@ -1,6 +1,5 @@
 # tests/scripts/test_backlog_tracker.py
 import json
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace

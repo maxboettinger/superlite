@@ -1,5 +1,4 @@
 import json, sys, types
-from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))

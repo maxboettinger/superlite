@@ -1,7 +1,6 @@
 # tests/scripts/test_review_hold_741.py
 """#741: a committed task that shares a file with an uncommitted one gets a held line, then one group hint."""
 import json, sys
-import pytest
 from test_fleet_for_review_422 import rw  # noqa: F401
 from test_fleet import world  # noqa: F401
 from test_commit_task_b94 import run  # noqa: F401

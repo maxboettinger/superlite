@@ -1,6 +1,5 @@
 """An empty triage proposal reads as nothing to plan; plan reads new issues by number (#1148)."""
 import json
-import re
 
 import pytest
 

@@ -1,5 +1,5 @@
 # tests/scripts/test_fleet_trust_plan_b87.py: trust dialog after the prime (#515) and a run folder as --plan (#508)
-import json, os, sys
+import json, sys
 import pytest
 from test_fleet import world, REAL  # noqa: F401
 from test_plan_tools import SCRIPTS

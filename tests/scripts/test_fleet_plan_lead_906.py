@@ -1,5 +1,4 @@
 import json
-import sys
 from pathlib import Path
 import pytest
 from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)

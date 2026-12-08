@@ -5,7 +5,6 @@ fixtures/make_fixtures.py). Signals the old logs can't contain (polls, seams, pr
 predictions) are tested on small synthetic event streams.
 """
 import itertools
-import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

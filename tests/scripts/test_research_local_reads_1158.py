@@ -1,6 +1,5 @@
 """A research worker on this machine may name existing paths outside the project, read-only; the brief file stays checked (#1158)."""
 import json
-import pytest
 from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
 from test_plan_tools import make_plan
 

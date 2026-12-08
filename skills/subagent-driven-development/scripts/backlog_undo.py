@@ -22,17 +22,13 @@ def _ref(n: int | str) -> str:  # O(1)
     return f"#{n}" if isinstance(n, int) else str(n)  # O(1)
 
 
-def _arg(n: int | str) -> str:  # O(1)
-    return str(n)  # O(1)
-
-
 def unskip_issue(data: dict[str, Any], n: int | str) -> str:  # O(skipped)
     sk = data.get("skipped", [])  # O(1)
     if n not in sk:  # O(skipped)
         raise ValueError(f"{_ref(n)} is not skipped")  # O(1)
     sk.remove(n)  # O(skipped)
     return (f"unskipped {_ref(n)}: the next sl backlog plan triages it again; "
-            f"sl backlog plan --issues {_arg(n)} --add plans it now")  # O(1)
+            f"sl backlog plan --issues {n} --add plans it now")  # O(1)
 
 
 def _last(msg: object) -> str:  # O(len)

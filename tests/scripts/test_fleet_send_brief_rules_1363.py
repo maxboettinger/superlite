@@ -1,5 +1,4 @@
 """`fleet send --brief` holds a brief to the worker's fixed rules and prints every refusal (#1363)."""
-import pytest
 from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
 from test_fleet_send_brief_outside_1024 import _brief, _other, prompts, setw
 import fleet  # noqa: E402

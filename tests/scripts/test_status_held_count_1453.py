@@ -1,7 +1,6 @@
 """#1453: a lead's progress line counts held tasks per reason; `--task-ids` prints every id."""
 import json
 
-import pytest
 from test_fleet_io import world  # noqa: F401  (fixture)
 from test_status_lead_progress_906 import lead
 import fleet  # noqa: E402

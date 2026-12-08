@@ -1,4 +1,3 @@
-import sys
 from pathlib import Path
 from backlog_fixtures import batch as b
 from test_backlog_run import bk, put, get, run  # noqa: F401

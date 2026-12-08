@@ -1,5 +1,4 @@
 """commit_task ignores the plan's own folder (sibling spec, review) but still commits owned paths there."""
-import shutil
 import sys
 from pathlib import Path
 

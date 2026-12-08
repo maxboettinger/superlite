@@ -3,7 +3,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 SD = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SD))

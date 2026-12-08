@@ -1,5 +1,4 @@
 """#1413: run_tests -- ARGS reach a `maxapp remote` command inside its one quoted word; a command it cannot rewrite exits 2."""
-import json
 import shlex
 import sys
 from pathlib import Path

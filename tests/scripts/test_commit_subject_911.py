@@ -21,12 +21,9 @@ def plan(tmp_path, head, *blocks):
 def test_default_subject_unchanged(tmp_path):
     p = plan(tmp_path, "**Ticket:** PIX-9", "### T2 tag counts\n**Owns:** `a`\n")
     assert autocommit.subject("T2", "tag counts", p) == "PIX-9 T2: tag counts"
-    assert autocommit.message("T2", "tag counts", p) == "PIX-9 T2: tag counts"
     q = plan(tmp_path, "", "### T2 tag counts\n**Owns:** `a`\n")
     assert autocommit.subject("T2", "tag counts", q) == "T2: tag counts"
-    assert autocommit.message("T2", "tag counts", q) == "T2: tag counts"
     assert autocommit.subject("T2", "tag counts", None) == "T2: tag counts"
-    assert autocommit.message("T2", "tag counts", None) == "T2: tag counts"
 
 
 def test_missing_plan_default(tmp_path, capsys):

@@ -1,6 +1,5 @@
 """fleet send --text to a lead whose run ended starts with a reopen line (#1471)."""
 import json
-import time
 from datetime import datetime
 
 from test_fleet_io import world  # noqa: F401

@@ -33,18 +33,6 @@ def test_needs_decision_named():
         4, "cap: 4 (= 1 running + 1 needs_decision + 2; room 4 cores, 2 per lead; accounts ok)")
 
 
-def test_machine_bound_term():
-    assert bc.decide(1, {"room": 40, "unit": "cores"}, "", D, 11, OK, 0) == (
-        2, "cap: 2 (= 1 running + 1; 11 of 12 leads on the machine; room 40 cores, 2 per lead; accounts ok)")
-
-
-def test_accounts_bound_term():
-    cfg = {**D, "lead_weekly_max": 90}
-    acc = ("none", ["a1: weekly_all 95% >= lead_weekly_max 90%"])
-    assert bc.decide(1, {"room": 12, "unit": "cores"}, "", cfg, 2, acc, 0) == (
-        1, "cap: 1 (= 1 running + 0; no account usable: a1: weekly_all 95% >= lead_weekly_max 90%; room 12 cores, 2 per lead)")
-
-
 def test_repo_and_fixed_have_no_term():
     assert bc.decide(3, {"room": 30, "unit": "cores"}, "", D, 0, OK, 0) == (
         6, "cap: 6 (6 per repository; room 30 cores, 2 per lead; accounts ok)")

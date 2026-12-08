@@ -7,7 +7,6 @@ import sys
 import types
 from pathlib import Path
 
-import pytest
 from _fixtures import FIXTURES as _FIXTURES
 
 HERE = Path(__file__).resolve().parent

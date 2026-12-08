@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations  # O(1)
 import argparse  # O(1)
+import functools  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -51,6 +52,7 @@ COMMANDS = {  # O(1)
 }  # O(1)
 
 
+@functools.lru_cache(maxsize=None)  # each glob compiles once: matches() runs per file and layer
 def to_regex(pattern: str) -> re.Pattern[str]:  # O(1)
     parts = re.split(r"(\*\*|\*)", pattern)  # O(p)
     body = "".join(".*" if p == "**" else "[^/]*" if p == "*" else re.escape(p) for p in parts)  # O(p)
@@ -89,8 +91,12 @@ def read_text(path: Path) -> str:  # O(1)
         return ""  # O(1)
 
 
-def layer_files(layer: str, root: Path) -> list[str]:  # O(1)
-    files = [p for p in repo_files(root) if (root / p).is_file()]  # O(n)
+def existing_files(root: Path) -> list[str]:  # the repository's files that exist on disk: one listing shared by every layer of one check | O(n)
+    return [p for p in repo_files(root) if (root / p).is_file()]  # O(n)
+
+
+def layer_files(layer: str, root: Path, files: list[str] | None = None) -> list[str]:  # O(1)
+    files = existing_files(root) if files is None else files  # O(n)
     chosen = [p for p in files if matches(layer, p)]  # O(n)
     if layer == "tui":  # O(1)
         extra = [p for p in files if p not in chosen and not p.startswith(SKIP_SCAN) and any(k in read_text(root / p) for k in KEYWORDS)]  # O(n * size)
@@ -112,9 +118,9 @@ def file_digest(path: str, root: Path, keyword_lines: bool = False) -> str:  # O
     return hashlib.sha256(data).hexdigest()  # O(size)
 
 
-def layer_digests(layer: str, root: Path) -> dict[str, str]:  # O(1)
+def layer_digests(layer: str, root: Path, files: list[str] | None = None) -> dict[str, str]:  # O(1)
     root = Path(root)  # O(1)
-    return {p: file_digest(p, root, layer == "tui" and not matches(layer, p)) for p in layer_files(layer, root)}  # O(n * size)
+    return {p: file_digest(p, root, layer == "tui" and not matches(layer, p)) for p in layer_files(layer, root, files)}  # O(n * size)
 
 
 def hash_digests(digests: dict[str, str]) -> str:  # O(1)
@@ -180,8 +186,9 @@ def evals_red(results: Path) -> list[str]:  # O(1)
 def layer_states(root: Path, state: Path) -> list[tuple[str, str, str]]:  # O(1)
     out = []  # O(1)
     checkout = checkout_key(root)  # O(1)
+    files = existing_files(Path(root))  # O(n) one git listing for all layers
     for layer in LAYERS:  # O(L)
-        digests = layer_digests(layer, Path(root))  # O(n * size)
+        digests = layer_digests(layer, Path(root), files)  # O(n * size)
         digest = hash_digests(digests)  # O(n)
         if not digests:  # O(1)
             out.append((layer, "none", ""))  # O(1)
@@ -198,8 +205,9 @@ def layer_states(root: Path, state: Path) -> list[tuple[str, str, str]]:  # O(1)
 def stale_changes(root: Path, state: Path) -> dict[str, list[str]]:  # each stale layer's files changed since this checkout's last green run, all its files without one (#914) | O(L * n)
     checkout = checkout_key(root)  # O(1)
     out = {}  # O(1)
+    files = existing_files(Path(root))  # O(n) one git listing for all layers
     for layer in LAYERS:  # O(L)
-        digests = layer_digests(layer, Path(root))  # O(n * size)
+        digests = layer_digests(layer, Path(root), files)  # O(n * size)
         digest = hash_digests(digests)  # O(n)
         if not digests or layer_store.is_green(state, layer, digest) or layer_store.running(state, layer, digest):  # O(1)
             continue  # O(1)

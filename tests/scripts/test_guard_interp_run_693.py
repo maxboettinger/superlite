@@ -1,5 +1,4 @@
 """#693 T5: the guard judges a script file this session wrote when an interpreter or uv run runs it."""
-import os
 import sys
 
 import pytest

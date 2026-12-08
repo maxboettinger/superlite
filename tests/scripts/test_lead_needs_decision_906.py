@@ -1,6 +1,5 @@
 # tests/scripts/test_lead_needs_decision_906.py
 import json, sys
-from pathlib import Path
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io  # noqa: E402

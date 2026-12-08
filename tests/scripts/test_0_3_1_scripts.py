@@ -11,7 +11,6 @@ import time
 from pathlib import Path
 from _fixtures import FIXTURES  # noqa: E402
 
-import pytest
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"

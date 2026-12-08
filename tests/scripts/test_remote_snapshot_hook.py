@@ -1,6 +1,5 @@
 # tests/scripts/test_remote_snapshot_hook.py
 import json, os, re, subprocess
-from pathlib import Path
 import pytest
 from test_plan_tools import ROOT
 HOOKS = ROOT / "hooks"

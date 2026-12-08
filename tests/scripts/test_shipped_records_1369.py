@@ -1,7 +1,5 @@
 """#1369: shipped lines report jira failures and drop done worktree-removal steps."""
 import sys
-from pathlib import Path
-import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402

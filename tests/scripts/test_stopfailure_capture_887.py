@@ -2,7 +2,6 @@
 # #887: a turn that ends on an API error fires StopFailure, not Stop; it is bound to capture-worker-stop so the
 # worker's stop record still lands in metrics.jsonl (the record carries the API error text in `last`).
 import json
-from pathlib import Path
 import pytest
 from test_fleet_hooks import HOOKS, run_hook
 

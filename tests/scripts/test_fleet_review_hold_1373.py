@@ -1,5 +1,4 @@
 """#1373: a held task does not block its sharers' review; a released hold waits again."""
-import pytest
 from test_fleet_for_review_422 import rw  # noqa: F401
 from test_fleet import world  # noqa: F401
 from test_review_hold_741 import PLAN

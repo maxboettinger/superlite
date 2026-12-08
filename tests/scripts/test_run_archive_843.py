@@ -1,7 +1,6 @@
 """run_archive: where runs go (the main checkout's archive), how readers find them, the size rule."""
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess

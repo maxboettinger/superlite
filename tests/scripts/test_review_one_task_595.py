@@ -1,6 +1,5 @@
 # tests/scripts/test_review_one_task_595.py: a one-task plan reviews its only task (#595)
-import json, subprocess, sys
-import pytest
+import json, sys
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from pathlib import Path
 
 from test_plan_tools import CONFIG, PREDICT, SCRIPTS, make_plan, pt, run
 

@@ -7,7 +7,6 @@ import shutil
 import sys
 import time
 
-import pytest
 
 from test_plan_tools import SCRIPTS, run
 from test_stable_split import DISPATCH

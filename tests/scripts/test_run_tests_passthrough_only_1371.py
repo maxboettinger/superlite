@@ -1,8 +1,6 @@
 """#1371: a passthrough --only that conflicts with the --fast filter is refused (GitHub #1371)."""
 from __future__ import annotations
 
-import json
-import sys
 
 from test_run_tests_swift_only_testing import SCRIPTS, rt, xcode_repo  # noqa: F401  # puts the scripts folder on sys.path
 

@@ -1,7 +1,6 @@
 """fleet spawn --brief and brief check name every failing rule, parse Output: lines one way and warn on web and simulator asks (#1363)."""
 import os
 import subprocess
-import pytest
 from test_fleet import world  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402

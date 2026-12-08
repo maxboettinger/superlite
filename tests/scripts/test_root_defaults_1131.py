@@ -5,7 +5,6 @@ import os
 import subprocess
 from pathlib import Path
 
-import pytest
 
 from test_session_state import state  # noqa: F401
 from test_state_plugin_folder_1116 import plug  # noqa: F401

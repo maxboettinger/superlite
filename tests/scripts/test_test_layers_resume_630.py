@@ -1,6 +1,5 @@
 """#630: `test_layers.py run unit` waits on its own pending background run and stamps it from the digests taken before it."""
 import subprocess
-from pathlib import Path
 
 from test_test_layers import cli, repo, stale_names  # noqa: F401  (puts scripts/ on sys.path)
 import layer_store  # noqa: E402

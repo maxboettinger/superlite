@@ -549,28 +549,6 @@ def hint_lines(sd: str | Path, plan: str | Path, sl_path: str | Path, only: set[
     return out  # O(1)
 
 
-def last_assistant_text(transcript: str | Path) -> str:  # O(T)
-    try:  # O(1)
-        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
-    except OSError:  # O(1)
-        return ""  # O(1)
-    for line in reversed(lines):  # O(T) iterations
-        try:  # O(1)
-            e = json.loads(line)  # O(len line)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        if not isinstance(e, dict) or e.get("type") != "assistant":  # O(1)
-            continue  # O(1)
-        content = (e.get("message") or {}).get("content")  # O(1)
-        if isinstance(content, str):  # O(1)
-            text = content  # O(1)
-        else:  # O(1)
-            text = "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")  # O(len)
-        if text.strip():  # O(len)
-            return str(text)  # O(1)
-    return ""  # O(1)
-
-
 def _records(transcript: str | Path) -> list[dict[str, Any]]:  # O(T)
     try:  # O(1)
         lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
@@ -1201,10 +1179,6 @@ def turn_report(sd: str | Path, wid: str, w: dict[str, Any]) -> tuple[str, str]:
     if fleet_report.parse(text, label)["status"] == "UNKNOWN":  # O(len)
         return "", "transcript turn holds no status"  # O(1)
     return text, ""  # O(1)
-
-
-def _turn_report(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # the text of turn_report, "" when the transcript holds no report | O(turn_report)
-    return turn_report(sd, wid, w)[0]  # O(turn_report)
 
 
 def _usage_since(transcript: str | Path | None, since_s: float) -> dict[str, Any]:  # tokens, cost and tool calls of the transcript from SINCE_S on, else all None | O(T)

@@ -16,7 +16,6 @@ import os
 import posixpath
 import re
 import shlex
-import tempfile
 import tokenize
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -2517,30 +2516,29 @@ def _py_method(name: str, lit: str | None, args: list[Arg], is_os: bool) -> list
     out: list[str] = []  # O(1)
     if name in _PATH_LINKS:  # O(1)
         _path_link(name, lit, args)  # O(len(args))
-    if True:  # O(1)
-        if name in ("rename", "replace"):  # str.replace has no Path receiver: judged only on a literal Path  # O(1)
-            if lit is not None:  # O(1)
-                out.extend(_a_arg(0)(args, ""))  # O(1)
-        elif name == "link_to":  # Path(src).link_to(target): the argument is the link  # O(1)
+    if name in ("rename", "replace"):  # str.replace has no Path receiver: judged only on a literal Path  # O(1)
+        if lit is not None:  # O(1)
             out.extend(_a_arg(0)(args, ""))  # O(1)
-        elif name == "open":  # O(1)
-            if lit is not None:  # Path('p').open('w'): the mode comes first  # O(1)
+    elif name == "link_to":  # Path(src).link_to(target): the argument is the link  # O(1)
+        out.extend(_a_arg(0)(args, ""))  # O(1)
+    elif name == "open":  # O(1)
+        if lit is not None:  # Path('p').open('w'): the mode comes first  # O(1)
+            p = _pos(args)  # O(len(args))
+            mode = p[0] if p else dict(a for a in args if a[0]).get("mode", "")  # O(len(args))
+            if mode is None or any(c in mode for c in "wax+"):  # O(len(mode))
+                out.append(lit)  # O(1)
+        else:  # io.open('p', 'w'), codecs.open, gzip.open, tarfile.open, x.open('w')  # O(1)
+            if is_os:  # os.open  # O(1)
+                pass  # handled by the os.open pattern  # O(1)
+            else:  # O(1)
                 p = _pos(args)  # O(len(args))
-                mode = p[0] if p else dict(a for a in args if a[0]).get("mode", "")  # O(len(args))
-                if mode is None or any(c in mode for c in "wax+"):  # O(len(mode))
-                    out.append(lit)  # O(1)
-            else:  # io.open('p', 'w'), codecs.open, gzip.open, tarfile.open, x.open('w')  # O(1)
-                if is_os:  # os.open  # O(1)
-                    pass  # handled by the os.open pattern  # O(1)
+                if p and p[0] is not None and re.fullmatch(r"[rwaxbt+U]{1,4}(:\w+)?", p[0]):  # O(len(p[0]))
+                    if any(c in p[0] for c in "wax+"):  # O(len(p[0]))
+                        out.append("?")  # O(1)
                 else:  # O(1)
-                    p = _pos(args)  # O(len(args))
-                    if p and p[0] is not None and re.fullmatch(r"[rwaxbt+U]{1,4}(:\w+)?", p[0]):  # O(len(p[0]))
-                        if any(c in p[0] for c in "wax+"):  # O(len(p[0]))
-                            out.append("?")  # O(1)
-                    else:  # O(1)
-                        out.extend(_a_open(0, 1)(args, ""))  # O(len(args))
-        else:  # write_text, write_bytes, touch, unlink  # O(1)
-            out.append(lit if lit is not None else "?")  # O(1)
+                    out.extend(_a_open(0, 1)(args, ""))  # O(len(args))
+    else:  # write_text, write_bytes, touch, unlink  # O(1)
+        out.append(lit if lit is not None else "?")  # O(1)
     return out  # O(len(out))
 
 
@@ -2711,6 +2709,7 @@ def _params(code: str, known: dict[str, list[str]]) -> list[tuple[int, str, list
 def temp_root(text: str | None) -> str | None:  # O(len(text)) | tempfile's temp root, unless the command text names or sets it
     if text is None or _TEMP_NAMED.search(_TEMP_ENV.sub("", text)):  # O(len(text))
         return None  # O(1)
+    import tempfile  # lazy: only Python code that may make a temp folder needs it; the import costs every hook call ~5 ms | O(1)
     root = tempfile.gettempdir().replace("\\", "/")  # O(1)
     if len(root) > 1:  # O(1)
         root = root.rstrip("/")  # O(1)

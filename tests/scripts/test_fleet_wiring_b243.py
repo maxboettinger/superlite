@@ -1,6 +1,5 @@
 """#902/#909 wiring in fleet.py: --over-limit bounds and rank reach the machine gate, live_workers, the not-sent line,
 the skipped-accounts line and the waits-on suffix of `fleet status`."""
-import json
 import sys
 
 import pytest

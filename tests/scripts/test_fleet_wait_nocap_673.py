@@ -1,7 +1,5 @@
 # tests/scripts/test_fleet_wait_nocap_673.py: fleet wait --timeout 0 waits without a limit (#673)
-import json, sys
-from pathlib import Path
-import pytest
+import json
 from test_fleet_io import world, rec, user, assistant, io  # noqa: F401
 
 

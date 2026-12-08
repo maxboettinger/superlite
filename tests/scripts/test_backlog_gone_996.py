@@ -1,7 +1,6 @@
 """The fleet 'panes are gone' notice asks the worker's own machine and skips reported workers (#996)."""
 import json, sys, types
 from pathlib import Path
-import pytest
 from test_backlog_run import bk, fleet_of, get, run, running  # noqa: F401
 from test_fleet_remote_worker import world, started, record  # noqa: F401
 import backlog_run as br  # noqa: E402

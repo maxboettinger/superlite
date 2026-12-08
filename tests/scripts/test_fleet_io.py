@@ -58,10 +58,6 @@ def test_task_message_shape(world):
 def test_haiku_message_inlines_block(world):
     assert "### T3" in io.task_message(world.plan, ["T3"], "/sl/sl", "/sl", tier="haiku")
 
-def test_last_assistant_text(tmp_path):
-    p = tmp_path / "t.jsonl"; transcript(p, "Status: DONE\nFiles: a.py"); assert io.last_assistant_text(p) == "Status: DONE\nFiles: a.py"
-    p.write_text("not json\n"); assert io.last_assistant_text(p) == ""
-
 def rec(path, *items):
     path.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
 

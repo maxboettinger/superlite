@@ -1,7 +1,6 @@
 """Mini (haiku) prime: whole plan lines, the Global constraints bullets, balanced backticks."""
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 

@@ -1,4 +1,3 @@
-import pytest
 
 from test_block_coordinator_edits import bash, proj  # noqa: F401
 

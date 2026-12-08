@@ -1076,7 +1076,6 @@ def cmd_note(a: argparse.Namespace) -> int:
 def _start(argv: list[str]) -> int:
     """Route start: strip --note FILE, store it, hand the note and the open batches' files to the lead brief, then run it."""
     import backlog_run  # O(1)
-    import backlog_state as bs  # O(1)
     rest, f, i = [], None, 0  # O(1)
     while i < len(argv):  # O(args)
         x = argv[i]  # O(1)

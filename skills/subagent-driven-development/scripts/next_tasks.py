@@ -144,11 +144,6 @@ def add_incidents(log: str | Path, items: Sequence[tuple[Any, ...]]) -> None:  #
                   file=sys.stderr)  # O(1)
 
 
-def add_incident(log: str | Path, file: str | Path, line: int | str, context: str, kind: str, agent: str, resolution: str | None = None) -> None:  # O(context) + one append
-    """Log one incident; failures only warn."""
-    add_incidents(log, [(file, line, context, kind, agent, resolution)])  # O(context)
-
-
 def read_text(path: str | Path) -> str:  # O(L)
     p = Path(path)  # O(1)
     if not p.exists():  # O(1)
