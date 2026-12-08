@@ -97,6 +97,14 @@ def test_rel_file():
     assert opinion_results.rel_file("/r2/a.py", Path("/r"), None) == "/r2/a.py"
 
 
+def test_rel_file_strips_t3_worktree_when_thread_show_failed(tmp_path, monkeypatch):
+    # F-T10-1: a failed thread show leaves worktree None; the T3 worktree path must still not reach the report
+    monkeypatch.setenv("T3CODE_HOME", str(tmp_path / "t3home"))
+    wt = f"{tmp_path}/t3home/worktrees/proj/t3-abc"
+    assert opinion_results.rel_file(f"{wt}/src/a.py", Path("/r"), None) == "src/a.py"
+    assert opinion_results.rel_file(f"{tmp_path}/t3home/worktrees/proj/a.py", Path("/r"), None) == f"{tmp_path}/t3home/worktrees/proj/a.py"
+
+
 def test_next_run_counts_copies_and_results(tmp_path):
     assert opinion_results.next_run(tmp_path, "plan") == 1
     d = tmp_path / "opinions"

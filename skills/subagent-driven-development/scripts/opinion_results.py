@@ -10,6 +10,8 @@ import os  # O(1)
 import re  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
+import opinion_git  # O(1)
+
 if TYPE_CHECKING:  # O(1)
     from collections.abc import Mapping, Sequence  # O(1)
     from pathlib import Path  # O(1)
@@ -116,7 +118,9 @@ def rel_file(file: str, root: Path, worktree: str | None) -> str:  # O(len file)
     for base in (worktree, str(root)):  # O(1) iterations (2)
         if base and file.startswith(base.rstrip("/") + "/"):  # O(len file)
             return file[len(base.rstrip("/")) + 1:]  # O(len file)
-    return file  # O(1)
+    t3 = str(opinion_git.t3_worktrees()).rstrip("/") + "/"  # worktree None (thread show failed): <t3 worktrees>/<project>/<worktree>/ | O(1)
+    parts = file[len(t3):].split("/", 2) if file.startswith(t3) else []  # O(len file)
+    return parts[2] if len(parts) == 3 and parts[0] and parts[1] and parts[2] else file  # O(1)
 
 
 def _runs(sd: Path, stage: str, suffixes: str) -> list[int]:  # O(f)
