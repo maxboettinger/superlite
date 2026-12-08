@@ -87,8 +87,8 @@ def _busy_part(ag: dict[str, Any]) -> str:  # O(len current)
 
 
 def _remote(ag: dict[str, Any], w: dict[str, Any]) -> bool:  # O(1)
-    """True when the pool record `ag` or its fleet.json record `w` names the machine the worker runs on."""
-    return bool(ag.get("machine") or w.get("machine"))  # O(1)
+    """True when the pool record `ag` or its fleet.json record `w` names the machine the worker runs on, or a T3 backend (T12)."""
+    return bool(ag.get("machine") or w.get("machine") or ag.get("backend") == "t3" or w.get("backend") == "t3")  # O(1)
 
 
 def prune(data: dict[str, Any], workers: dict[str, dict[str, Any]], sid: str | None, live: set[str] | None) -> tuple[list[tuple[Any, str]], list[tuple[Any, str]]]:  # O(a)
@@ -141,7 +141,7 @@ def _workers(sd: str | Path) -> tuple[dict[str, dict[str, Any]], ContextManager[
         return {}, contextlib.nullcontext()  # O(1)
     ws = fleet_state.load(sd).get("workers")  # O(w)
     ws = ws if isinstance(ws, dict) else {}  # O(1)
-    return {wid: {"name": fleet_state.name_of(sd, wid, w), "state": w.get("state"), "machine": w.get("machine")}
+    return {wid: {"name": fleet_state.name_of(sd, wid, w), "state": w.get("state"), "machine": w.get("machine"), "backend": w.get("backend")}
             for wid, w in ws.items() if isinstance(w, dict)}, fleet_state.locked(sd)  # O(w)
 
 
@@ -284,7 +284,7 @@ def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None) 
     stops = latest_stops(sl_dir)  # O(m)
     has_fleet = (Path(sl_dir) / "fleet.json").is_file()  # O(1)
     for ag in data.setdefault("agents", []):  # O(a) iterations
-        if has_fleet and ag.get("backend") == "herdr" and ag.get("baseline_k") is None:  # O(1)
+        if has_fleet and ag.get("backend") in ("herdr", "t3") and ag.get("baseline_k") is None:  # O(1)
             try:  # a Herdr agent's READY baseline, so eligibility counts only what it added | O(1)
                 import fleet_io  # lazy | O(1)
                 base = fleet_io.baseline_k(sl_dir, ag.get("id"))  # O(m + T + w)
@@ -296,7 +296,7 @@ def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None) 
         if st is None:  # O(1)
             continue  # O(1)
         t, tr = st  # O(1)
-        if ag.get("backend") != "herdr" and ag.get("baseline_k") is None and tr:  # an in-process agent's READY baseline, kept once set | O(1)
+        if ag.get("backend") not in ("herdr", "t3") and ag.get("baseline_k") is None and tr:  # an in-process agent's READY baseline, kept once set | O(1)
             base = ready_k(tr)  # O(T)
             if base is not None:  # O(1)
                 ag["baseline_k"] = base  # O(1)
