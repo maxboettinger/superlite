@@ -54,13 +54,13 @@ A T3 member falls back to `codex exec`, with one stderr line `opinion: <member> 
 
 ## Records, the launcher and cleanup
 
-Each T3 member has a record `.superlite/opinions/threads/<nonce>.json` with the keys `nonce, member, stage, state, opinion_pid, client_pid, thread, created, root, project, ref, sha, tree, head, run, checkpoints`. Its state is `starting`, `submitted`, `pending`, `failed` or `done`. Records change only under `.superlite/opinions/lock`.
+Each T3 member has a record `.superlite/opinions/threads/<nonce>.json` with the keys `nonce, member, stage, state, opinion_pid, client_pid, thread, created, root, project, ref, sha, tree, head, run, checkpoints, guarded`. `guarded` is set once the checkout guard ran for a review-stage record, so a retry after a failed removal does not judge the tree again. Its state is `starting`, `submitted`, `pending`, `failed` or `done`. Records change only under `.superlite/opinions/lock`.
 
 1. `run` claims a `starting` record with its own pid in one hold of the lock. A member with a record still `starting`, `submitted` or `pending` is skipped with `previous thread not finished`.
 2. The launcher, `opinion_records.launch`, which `opinion_t3` starts as a child process, finds its record still `starting`, writes its pid as `client_pid`, sets `submitted` and `exec`s `t3 thread start`, which keeps that pid. A launcher whose record is no longer `starting` exits without calling T3.
 3. While the thread runs, `run` finds its id by the nonce in `t3 thread list --project <projectId> --json` and sets `pending`.
 
-A record closes once `t3 thread show --json` reports a terminal status: `completed`, `failed`, `cancelled`, `interrupted` or `rolled_back`. Every other status keeps the record open and prints the raw status. Closing runs the checkout guard for a review-stage record, removes the thread's `worktreePath` and `t3/` branch, deletes the snapshot ref and marks the record `done`. A worktree outside `$T3CODE_HOME/worktrees` (default `~/.t3/worktrees`), the run root or a folder holding it, and a branch without the `t3/` prefix, are kept with one line.
+A record closes once `t3 thread show --json` reports a terminal status: `completed`, `failed`, `cancelled`, `interrupted` or `rolled_back`. Every other status keeps the record open and prints the raw status. Closing runs the checkout guard for a review-stage record, removes the thread's `worktreePath` and `t3/` branch, deletes the snapshot ref and marks the record `done`. A failed removal prints its error and keeps the record open; the next cleanup retries it, and until then that member is skipped. A worktree outside `$T3CODE_HOME/worktrees` (default `~/.t3/worktrees`), the run root or a folder holding it, and a branch without the `t3/` prefix, are kept with one line.
 
 `run` calls cleanup first, then cleans its own records before it prints results, so a normal pass leaves nothing open. `sl opinion cleanup --plan P` handles the rest. With `--wait` it polls each open record until its thread stops and exits 3 with `still running: <member> <thread id or nonce>` for any that did not.
 
@@ -80,9 +80,9 @@ At the review stage the tree is frozen. When a record closes, cleanup computes t
 - `.superlite/opinions/<stage>-<n>.json`: `{stage, input, members: {<member>: {status, why, verdict, findings, rejected}}}`, plus `round` at the review stage. `<n>` counts runs of that stage, not review rounds. Each finding has an id such as `plan-1-astra-1` or `review-2-sol-3`.
 - `.superlite/opinions/plan-<n>.md`: the plan copy both members read at the plan stage.
 - `.superlite/opinions/FR<round>-sol.json`: sol's accepted review findings in `findings route` shape.
-- The review stage reads `.superlite/review-full.diff`, which `plan_tools packet --full-diff` writes next to the packet. Without it `run` prints a stderr line and briefs the packet alone.
+- The review stage reads `review-full.diff` from the folder of the `--input` packet, where `plan_tools packet --full-diff` writes it. Without it `run` prints a stderr line and briefs the packet alone.
 
-`run` prints, in order: cleanup lines, `opinion: <member> <VERDICT> findings=<n>` or `opinion: <member> skipped: <why>` per member, any `t3-stop:` lines, `results: <path>`, and at the review stage `report: <path>` or `report: none (sol skipped: <why>)`, or `report: none (sol not asked)` when `--member` leaves sol out.
+`run` prints, in order: cleanup lines, `opinion: <member> <VERDICT> findings=<n>` or `opinion: <member> skipped: <why>` per member, any `t3-stop:` lines, `results: <path>`, and at the review stage `report: <path>` or `report: none (sol skipped: <why>)`, or `report: none (sol not asked)` when `--member` leaves sol out. When a thread of this run is still open, the report line reads `report: held until `sl opinion cleanup --plan P --wait` exits 0: <path>`, and the lead routes nothing before that.
 
 `sl opinion reject --plan P --id review-1-sol-2 --why "quote is not in the diff"` moves that finding to `rejected` with the reason, rewrites the FR file without it and prints `rejected review-1-sol-2`. Later ids never shift. The lead checks every finding against the code and rejects the false ones before it routes the report.
 
