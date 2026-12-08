@@ -103,9 +103,19 @@ sl_tel_emit() {
     d=${d%/*}
     [[ -z $d && -e /.git ]] && root=/
   done
+  harn=
   if [[ -n ${SUPERLITE_HARNESS-} ]]; then harn=$SUPERLITE_HARNESS
-  elif [[ -n ${CLAUDECODE-} ]]; then harn=claude-code
-  else harn=; fi
+  else
+    if [[ ${CLAUDE_CODE_ENTRYPOINT-} == t3-code ]]; then   # T3 thread: the cached profile (superlite-state.sh), no probe
+      type superlite_harness >/dev/null 2>&1 || . "$_SL_TEL_LIB_DIR/superlite-state.sh" 2>/dev/null || :
+      if type superlite_harness >/dev/null 2>&1; then
+        superlite_harness 2>/dev/null || :
+        [[ ${SL_HARNESS-} == t3* ]] && harn=$SL_HARNESS
+      fi
+    fi
+    if [[ -n $harn ]]; then :
+    elif [[ -n ${CLAUDECODE-} ]]; then harn=claude-code; fi
+  fi
   ver=$_SL_TEL_VERSION
   _sl_tel_now
   sl_tel_json sess "$sess"; sl_tel_json run "$run"; sl_tel_json root "$root" 1000

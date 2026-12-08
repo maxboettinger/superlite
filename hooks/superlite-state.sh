@@ -289,3 +289,88 @@ superlite_tools() {
     if command -v python >/dev/null 2>&1; then SL_PY=python; else SL_PY=python3; fi
   fi
 }
+
+# Harness profile (T3 Code identity). The word is one of fleet-lead, fleet-worker, t3, t3-child, t3-unknown, claude-code.
+# Cache: ${SUPERLITE_HOME:-$HOME/.superlite}/harness/<key>, key = $T3CODE_THREAD_ID with every byte outside
+# [A-Za-z0-9_-] turned into `_`, cut to 200 characters; the file holds one word and a newline. Sourcing defines functions only.
+
+# superlite_harness_file: SL_HARNESS_FILE := the cache file of this T3 thread (empty when T3CODE_THREAD_ID is empty).
+# Builtins only.
+superlite_harness_file() {
+  local LC_ALL=C key="${T3CODE_THREAD_ID:-}"
+  SL_HARNESS_FILE=""
+  [ -n "$key" ] || return 0
+  key="${key//[^A-Za-z0-9_-]/_}"
+  SL_HARNESS_FILE="${SUPERLITE_HOME:-$HOME/.superlite}/harness/${key:0:200}"
+  return 0
+}
+
+# superlite_harness: SL_HARNESS := the profile word. First match wins: fleet env, SUPERLITE_HARNESS, a non-T3 entrypoint,
+# then the cache's first line (t3 or t3-child, else t3-unknown). Builtins only: no process, no probe.
+# O(1): one file read, under T3 only.
+superlite_harness() {
+  local w
+  SL_HARNESS=claude-code
+  if [ -n "${SUPERLITE_FLEET_WORKER:-}" ]; then
+    if [ "${SUPERLITE_FLEET_ROLE:-}" = lead ]; then SL_HARNESS=fleet-lead; else SL_HARNESS=fleet-worker; fi
+    return 0
+  fi
+  case "${SUPERLITE_HARNESS:-}" in
+    "") ;;
+    t3|t3-child|t3-unknown) SL_HARNESS="$SUPERLITE_HARNESS"; return 0 ;;
+    *) return 0 ;;
+  esac
+  [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || return 0
+  SL_HARNESS=t3-unknown
+  superlite_harness_file
+  [ -n "$SL_HARNESS_FILE" ] && [ -f "$SL_HARNESS_FILE" ] || return 0
+  w=""
+  IFS= read -r w < "$SL_HARNESS_FILE" 2>/dev/null || true
+  w="${w%$'\r'}"
+  case "$w" in t3|t3-child) SL_HARNESS="$w" ;; esac
+  return 0
+}
+
+# superlite_harness_check: like superlite_harness, but first asks T3 who this thread is when the cache does not say
+# t3 or t3-child yet: `t3 thread show <id> --json --messages 0` under a 2 s perl alarm, stdout kept in the tmp file
+# (no pipe, so a child that outlives the alarm cannot hold us), exit status ignored. A `relationshipToParent` of
+# "subagent" is t3-child, any other answer with a threadId is t3, no usable answer is t3-unknown. The word is written
+# to <file>.$$ and renamed onto the cache; a failed write leaves the old file. Only mkdir, perl and mv are spawned.
+superlite_harness_check() {
+  local w="" out="" tmp dir re
+  if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] && [ -z "${SUPERLITE_HARNESS:-}" ] \
+     && [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then
+    superlite_harness_file
+    if [ -n "$SL_HARNESS_FILE" ]; then
+      if [ -f "$SL_HARNESS_FILE" ]; then
+        IFS= read -r w < "$SL_HARNESS_FILE" 2>/dev/null || true
+        w="${w%$'\r'}"
+      fi
+      case "$w" in
+        t3|t3-child) ;;
+        *)
+          dir="${SL_HARNESS_FILE%/*}"; tmp="$SL_HARNESS_FILE.$$"
+          mkdir -p "$dir" 2>/dev/null || true
+          perl -e 'alarm 2; exec @ARGV' "${T3CODE_CLI_PATH:-t3}" thread show "$T3CODE_THREAD_ID" --json --messages 0 \
+            2>/dev/null >"$tmp" || true
+          IFS= read -r -d '' out < "$tmp" 2>/dev/null || true
+          w=t3-unknown
+          re='"relationshipToParent"[[:space:]]*:[[:space:]]*"subagent"'
+          if [[ $out =~ $re ]]; then
+            w=t3-child
+          else
+            re='"threadId"[[:space:]]*:[[:space:]]*"'
+            [[ $out =~ $re ]] && w=t3
+          fi
+          if { printf '%s\n' "$w" > "$tmp"; } 2>/dev/null; then
+            mv -f "$tmp" "$SL_HARNESS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+          else
+            rm -f "$tmp" 2>/dev/null || true
+          fi
+          ;;
+      esac
+    fi
+  fi
+  superlite_harness
+  return 0
+}
