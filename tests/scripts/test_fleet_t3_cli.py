@@ -95,8 +95,6 @@ def test_on_backend_flag(world, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("argv", [
-    ["spawn", "--machine", "box"],
-    ["spawn", "--role", "lead", "--plan", "P"],
     ["restore"],
     ["resume", "W1", "--text", "x"],
     ["keys", "W1", "Enter"],
@@ -107,8 +105,6 @@ def test_refusals_under_t3(world, monkeypatch, capsys, argv):
     _fleet(world, {"W1": _rec()})
     if argv == ["spawn"]:
         monkeypatch.setenv("GH_CONFIG_DIR", "/empty-gh")
-    if "--plan" in argv:
-        argv = argv[:-1] + [str(world.plan)]
     assert fleet.main(argv) == 2
     cap = capsys.readouterr()
     lines = cap.err.strip().splitlines()
@@ -119,7 +115,7 @@ def test_refusals_under_t3(world, monkeypatch, capsys, argv):
 
 
 def test_refusal_table_has_every_command():
-    assert set(fleet.T3_REFUSALS) >= {"machine", "lead", "restore", "resume", "keys", "run", "sealed"}
+    assert set(fleet.T3_REFUSALS) == {"restore", "resume", "keys", "run", "sealed"}  # --machine and --role lead start on Herdr (#1534, #1535)
     assert all(v.startswith("error: ") and "\n" not in v for v in fleet.T3_REFUSALS.values())
 
 
@@ -237,20 +233,6 @@ def test_status_finishes_stopping(world, monkeypatch, capsys):
     assert _workers(world)["W2"]["state"] == "stopped"
 
 
-def test_placement_skipped_under_t3(world, monkeypatch):
-    import fleet_placement as fp
-    monkeypatch.setattr(fp, "enabled", lambda sd: True)
-    monkeypatch.setattr(fp, "choose", lambda sd, role, project, brief=None: "box")
-    _fleet(world, backend="herdr")
-    assert fleet._placed(world.sd, "implementer", world.proj) == "box"
-    _fleet(world, backend="t3")
-    assert fleet._placed(world.sd, "implementer", world.proj) is None
-
-
-def test_spawn_machine_local_not_refused(world, monkeypatch, capsys):  # local is this machine: only another machine is Herdr-only
-    _fleet(world, {"W1": _rec()})
-    with pytest.raises(SystemExit):  # it fails later for other reasons
-        fleet.main(["spawn", "--machine", "local"])
-    assert fleet.T3_REFUSALS["machine"] not in capsys.readouterr().err
-    assert fleet._t3_refusal(["spawn", "--machine", "local"]) is None
-    assert fleet._t3_refusal(["spawn", "--machine", "box"]) == fleet.T3_REFUSALS["machine"]
+def test_spawn_machine_and_lead_not_refused():  # a remote worker and a lead start on Herdr inside a T3 run (#1534, #1535)
+    for argv in (["spawn", "--machine", "local"], ["spawn", "--machine", "box"], ["spawn", "--role", "lead", "--plan", "P"]):
+        assert fleet._t3_refusal(argv) is None

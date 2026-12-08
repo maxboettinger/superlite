@@ -99,15 +99,14 @@ PASS_THROUGH = ("CLAUDE_CODE_PLUGIN_CACHE_DIR", "GH_CONFIG_DIR")  # O(1) GH_CONF
 GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")  # O(1)
 GH_SEAL_FILE = "gh-seal-settings.json"  # O(1)
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]  # O(1) the checkout these scripts belong to
-T3_REFUSALS = {  # O(1) the one stderr line a Herdr-only command prints under a T3 fleet (spec 1); `run` takes the layer name
-    "machine": "error: fleet spawn --machine: remote workers are Herdr-only; a T3 fleet starts every worker in this checkout",  # O(1)
-    "lead": "error: fleet spawn --role lead: leads and backlog mode are Herdr-only; a T3 fleet takes implementers, reviewers and the other one-task roles",  # O(1)
+T3_REFUSALS = {  # O(1) the one stderr line a Herdr-only command prints under a T3 fleet (spec 1); `run` takes the layer name. A lead and a remote worker start on Herdr inside a T3 run, as backlog leads do (#1534, #1535)
     "restore": "error: fleet restore: Herdr-only; a T3 worker keeps its own thread, so there is no pane to bring back",  # O(1)
     "resume": "error: fleet resume: Herdr-only; to continue a T3 worker send to its thread with sl fleet send",  # O(1)
     "keys": "error: fleet keys: Herdr-only; a T3 worker has no pane to type into, use sl fleet send",  # O(1)
     "run": "error: fleet run --layer: Herdr-only; run `python3 scripts/test_layers.py run {layer}` as a background command and wait for it with t3_background_wait",  # O(1)
     "sealed": "error: fleet spawn: a sealed run (GH_CONFIG_DIR is set) is Herdr-only; its gh seal has no T3 path",  # O(1)
 }  # O(1)
+T3_PLACEMENT = "backend: t3 (a worker placed on a machine runs in a Herdr pane there; workers on this machine are T3 threads)"  # O(1) `fleet placement`'s second line under a T3 run (#1534)
 
 
 def gh_seal_env(base_env: Mapping[str, str], gh_dir: str | None = None) -> dict[str, str]:  # O(1) the settings env of a sealed spawner: {} unless it pins GH_CONFIG_DIR; a token it carries is left out
@@ -1000,9 +999,7 @@ def _dispatch_machine(sd: str | Path, plan: str | Path, project: str | Path, mac
 
 def _placed(sd: str | Path, role: str, project: str | Path, tier: str | None = None, brief: str | None = None) -> str | None:  # O(w + m): the machine placement picks for a new worker, or None for local; off, or any failure, means local
     try:  # O(1)
-        if worker_backend.of_run(sd) == "t3":  # remote placement is Herdr-only | O(w)
-            return None  # O(1)
-        import fleet_placement as fp  # noqa: E402 | O(1) lazy
+        import fleet_placement as fp  # noqa: E402 | O(1) lazy; a T3 run places too: the remote worker is a Herdr pane on its machine (#1534)
         if tier == "haiku" or not fp.enabled(sd):  # O(w)
             return None  # O(1)
         return fp.choose(sd, role, project, brief=brief)  # O(w + m)
@@ -1956,11 +1953,7 @@ def _t3_refusal(argv: Sequence[str]) -> str | None:  # the T3_REFUSALS line for 
         return T3_REFUSALS[cmd]  # O(1)
     if cmd == "run":  # O(1)
         return T3_REFUSALS["run"].format(layer=_flag_arg(argv, "--layer") or "<layer>")  # O(n)
-    if cmd == "spawn":  # O(1)
-        if _flag_arg(argv, "--machine") not in (None, "local"):  # local is this machine; another one is Herdr-only | O(n)
-            return T3_REFUSALS["machine"]  # O(1)
-        if _role_arg(argv) == "lead":  # O(n)
-            return T3_REFUSALS["lead"]  # O(n)
+    if cmd == "spawn":  # O(1) --machine and --role lead start on Herdr inside the T3 run (#1534, #1535)
         if os.environ.get("GH_CONFIG_DIR"):  # a sealed run pins an empty gh folder for its workers | O(1)
             return T3_REFUSALS["sealed"]  # O(1)
     return None  # O(1)
@@ -2096,6 +2089,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             print(f"placement: {a.mode}")  # O(1)
             return 0  # O(1)
         print(f"placement: {fs.load(sd).get('placement') or 'spread'}" + ("" if fp.enabled(sd) else " (off: machine.json names no remote_room and remote_tree, or the mode is local)"))  # O(w)
+        if worker_backend.of_run(sd) == "t3":  # O(w)
+            print(T3_PLACEMENT)  # O(1)
         names, files, err = fp.excluded(state.project(sd), sd)  # O(f * k)
         if err:  # O(1)
             print(f"excluded: {err}; every worker of this project stays local")  # O(1)
