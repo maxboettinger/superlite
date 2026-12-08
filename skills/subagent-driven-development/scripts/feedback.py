@@ -67,6 +67,7 @@ SCRUB = [(re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/\s]+"), "~")
          (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "<secret>"),
          (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}"), "<secret>"),
          (re.compile(r"(?i)\b(bearer|token|password|api[_-]?key)([\s:=]+)\S{8,}"), r"\1\2<secret>"),
+         (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1<secret>@"),  # O(1)
          (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>")]
 ENV_SECRET = re.compile(r"""\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY)[A-Z0-9_]*=)(?!\$)(?:"[^"]*"|'[^']*'|[^\s;|&]+)""")  # O(1)
 STOP = {"the", "and", "for", "with", "this", "that", "from", "when", "again", "its", "was", "are", "not", "but",  # O(1)
@@ -80,7 +81,7 @@ def home() -> Path:  # O(1)
 
 def scrub(text: str) -> str:  # O(w)
     text = " ".join(text.split())  # O(w)
-    for rx, repl in SCRUB:  # O(1) iterations (7)
+    for rx, repl in SCRUB:  # O(1) iterations (8)
         text = rx.sub(repl, text)  # O(w)
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"  # O(w)
 
@@ -88,6 +89,11 @@ def scrub(text: str) -> str:  # O(w)
 def scrub_command(command: str) -> str:  # O(w)
     """`scrub` for a refused command: also hides the value of an upper-case secret variable (`GITHUB_TOKEN=...`)."""
     return scrub(ENV_SECRET.sub(r"\1<secret>", command))  # O(w)
+
+
+def has_secret(text: str) -> bool:  # O(w)
+    """True when `text` holds a credential: a `SCRUB` rule that replaces with `<secret>` matches it, or an upper-case secret variable has a value."""
+    return ENV_SECRET.search(text) is not None or any(rx.search(text) for rx, repl in SCRUB if "<secret>" in repl)  # O(w)
 
 
 def version() -> str:  # O(size of package.json)
