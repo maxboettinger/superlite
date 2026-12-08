@@ -12,6 +12,19 @@ Read this before you order the tasks.
 6. **Mark the easy ones.** A task that meets the `Kind: mechanical` rules gets `Kind: mechanical` and `Model: haiku` when you write it.
 7. **Contract examples.** Under every `Produces` another task consumes that returns structured data, add 2-3 `e.g.` lines: a call and its result with concrete values, in the plan's own language, for example `e.g. parse("1+2") -> Binary("+", Num(1), Num(2))`. One source, two uses: the consumer's fake returns exactly these examples, and the producer's tests assert them. Lint reports `EXAMPLE:` for a consumer whose producer has none (a fix task until it does), and `EDGE:` for an edge that exists only for interfaces with examples: drop it, or run `plan_tools prune` before the first dispatch. Prune keeps an edge whose producer gets no Wave 0 stub (`**Wave0:** none`, or no new file to stub). Never say stubs cannot compute values: examples are the values.
 
+## AI plan pass
+
+AI orchestrator with a plan only: a human orchestrator gets no superlite pass, and a build without a taskgraph plan gets only the review pass (`../subagent-driven-development/fixing.md`).
+
+After the plan's last Write, its `lint --stable` and the dispatch of its `DISPATCH NOW:` line, start `sl opinion run --stage plan --plan $PLAN --input <abs plan> --member astra,sol` as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. Dispatch never waits for it, and a skipped member never blocks the run.
+
+Collect the result before the final review starts; wait for it then if it still runs. Check each finding against the code and the current plan:
+- real, on a task not dispatched yet: patch it like a FIX task;
+- real, on a dispatched task: a follow-up fix task (dispatched blocks stay frozen);
+- false: `sl opinion reject --plan $PLAN --id ID --why TEXT`.
+
+A `t3-stop:` line is handled as in `fixing.md`, `## Opinion pass`.
+
 ## Split by interface
 
 1. **Interface stubs in Wave 0.** Wave 0 holds the skeleton (manifest, package inits, test config, shared error types) and interface stubs for every `Produces` another task consumes. `plan_tools.py stubs` generates them from your `Produces` lines, so write those lines exactly as `module.function(args) -> ret` or `Class.method(args) -> ret`, with a one-line contract in the task. The stub is the contract: implementers may not change a signature without a coordinator ruling.
