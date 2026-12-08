@@ -358,13 +358,25 @@ def test_lint_chain_needs_three_tasks_and_ignores_drafts(tmp_path):
     assert "CHAIN" not in run("plan_tools", "lint", "--plan", plan, "--stated", "--max-task-min", "10").stdout
 
 
-def test_lint_opus_task_flagged_unless_draft(tmp_path):
+def test_lint_opus_allowed_on_design_task(tmp_path):
     plan = make_plan(tmp_path, {"T1": None, "T2": None}, [("T1", "T2")], body_extra={"T1": "**Model:** opus"})
-    r = run("plan_tools", "lint", "--plan", plan, "--max-task-min", "10")
-    assert r.returncode == 1 and "OPUS-TASK: T1 uses Model: opus; split it" in r.stdout
-    plan = make_plan(tmp_path, {"T1": "draft", "T2": None}, [("T1", "T2")], body_extra={"T1": "**Model:** opus"})
     assert "OPUS-TASK" not in run("plan_tools", "lint", "--plan", plan, "--max-task-min", "10").stdout
-    plan = make_plan(tmp_path, {"T1": None, "T2": None}, [("T1", "T2")], body_extra={"T1": "**Model:** sonnet"})
+
+
+def test_lint_opus_refused_on_mechanical(tmp_path):
+    plan = make_plan(tmp_path, {"T1": None, "T2": None}, [("T1", "T2")],
+                     body_extra={"T1": "**Model:** opus\n**Kind:** mechanical"})
+    r = run("plan_tools", "lint", "--plan", plan, "--max-task-min", "10")
+    assert r.returncode == 1
+    assert "OPUS-TASK: T1 uses Model: opus but is Kind: mechanical; a mechanical task runs on haiku or sonnet" in r.stdout
+
+
+def test_lint_fable_refused(tmp_path):
+    plan = make_plan(tmp_path, {"T1": None, "T2": None}, [("T1", "T2")], body_extra={"T1": "**Model:** fable"})
+    r = run("plan_tools", "lint", "--plan", plan, "--max-task-min", "10")
+    assert r.returncode == 1
+    assert "OPUS-TASK: T1 uses Model: fable; Fable cost 4.2x Sonnet on replayed tasks and passed no more hidden tests, implementer-models 2026-12-08" in r.stdout
+    plan = make_plan(tmp_path, {"T1": "draft", "T2": None}, [("T1", "T2")], body_extra={"T1": "**Model:** fable"})
     assert "OPUS-TASK" not in run("plan_tools", "lint", "--plan", plan, "--max-task-min", "10").stdout
 
 

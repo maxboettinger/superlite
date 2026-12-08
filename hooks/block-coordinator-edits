@@ -13,7 +13,7 @@
 #  3. Active run (.superlite/stable.json, prime.md or pool.json exists): project code is not written
 #     by the coordinator; allowed targets are docs/plans/**, docs/*/plans/**, SPEC*.md, docs/**/*.md, docs/** images (png, jpg,
 #     jpeg, gif, svg, webp), any docs.md, .superlite/** and .git/info/exclude (a stray untracked file or folder may also be removed with rm, and a git-ignored path no task Owns may be written or removed), in the project or a linked worktree in it; an Edit/Write of the Owns of an inline build (the run's plan holds exactly one task) passes too, judged by guard_judge.py --owns. `sl orchestrator end` closes the run. <state folder>/scratch/ is the coordinator's throwaway-script folder: a Bash run of a script there is judged with its text inlined as a heredoc (scratch_inline), and the code block names it (scratch_hint).
-#  4. Fleet on (.superlite/fleet.json says "on": true): an Agent call of a superlite role (implementer, implementer-haiku,
+#  4. Fleet on (.superlite/fleet.json says "on": true): an Agent call of a superlite role (implementer, implementer-haiku, implementer-opus,
 #     fixer-sonnet, fixer-sonnet-high, fixer-opus, package-reviewer, final-reviewer, researcher, checker, writer) is denied with the
 #     `sl fleet spawn --role` hint, as the role is a fleet worker then. The message says the block repeats on every call (no retry);
 #     a researcher's message gives the research path (brief under <state folder>/briefs/, spawn, send, `fleet wait Wn`,
@@ -622,6 +622,7 @@ if [ "$tool" = Agent ] || [ "$tool" = Task ]; then
       case "$fname" in
         implementer) frole="implementer" ;;
         implementer-haiku) frole="implementer --tier haiku" ;;
+        implementer-opus) frole="implementer --tier opus" ;;
         fixer-sonnet|fixer-sonnet-high|fixer-opus) frole="fixer --tier ${fname#fixer-}" ;;
         package-reviewer|final-reviewer) frole="$fname" ;;
         researcher) frole="research" ;;

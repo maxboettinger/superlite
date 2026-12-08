@@ -23,7 +23,7 @@ def test_skill_prime_is_file_pointer():
 
 
 def test_implementer_reads_prime_file():
-    for n in ("implementer.md", "implementer-haiku.md"):
+    for n in ("implementer.md", "implementer-haiku.md", "implementer-opus.md"):
         t = (ROOT / "agents" / n).read_text(encoding="utf-8")
         assert "prime.md" in t, n
 

@@ -72,7 +72,7 @@ def test_wait_missing_path_times_out(tmp_path):
 
 
 def test_prompts_say_wait_path():
-    files = ["implementer", "implementer-haiku", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer"]
+    files = ["implementer", "implementer-haiku", "implementer-opus", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer"]
     paths = [ROOT / "agents" / f"{f}.md" for f in files] + [ROOT / "skills" / "subagent-driven-development" / "fixing.md"]
     for p in paths:
         text = p.read_text(encoding="utf-8")

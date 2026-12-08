@@ -95,7 +95,7 @@ Fix in place, with no re-review.
 Fold setup, config and docs into the task that needs them.
 Follow all seven rules in `split.md`.
 Here T1, T2 and T3 run in parallel; T2 and T3 build against T1's stubs, not its code.
-If Sonnet can't get part of it right, a `fixer-opus` handles that part.
+`opus` for one hard task (cross-module or tricky logic) or one that failed before; lint rejects opus on `Kind: mechanical`.
 If called from brainstorming, return to it for the single approval; the stable set dispatches as soon as it is approved.
 If the chain is inherently sequential, accept the plan and record `Ruling: <why>`.
 If the spec covers independent subsystems, write one plan per subsystem.
@@ -159,7 +159,7 @@ Show it in plain text, not AskUserQuestion (the hook checks your typed reply; an
 Size, not depth: a task is the smallest unit with its own test cycle that a reviewer could reject alone.
 Skip it for self-contained modules (slug, feed, errors).
 Something that looks over 6 min is two blocks from the start (server / UI, engine / CLI), not one block that lint sends back.
-Split a task that seems to need Opus.
+Lint rejects `fable` (4.2x Sonnet's cost on replayed tasks, no more hidden tests passed).
 Split by interface
 Split by responsibility, not by layer, and follow the repo's patterns.
 Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes (see "Who orchestrates sets the mode").
@@ -239,7 +239,8 @@ sequenceDiagram
 | `Est. time` | `predict.py` recomputes it from the four fields above, and the fields win on disagreement.
 | `Kind` | `design` (the default) or `mechanical`.
 | `LOC owned` | Integer estimate of lines this task writes. |
-| `Model` | `haiku` for `Kind: mechanical` (lint rejects haiku on any other kind), otherwise always `sonnet`; lint rejects `opus` (Opus writes about half as fast).
+| `Model` | `sonnet` by default.
+`haiku` for `Kind: mechanical` (lint rejects haiku on any other kind).
 | `Owns` | Exact paths, only this task's.
 | `Review Focus` | Cases from the Review Focus section that touch this task's files, as named tests (see `probe-plan.md`). |
 | `Test code` | At `contracts`, each test named with exact inputs and outputs.

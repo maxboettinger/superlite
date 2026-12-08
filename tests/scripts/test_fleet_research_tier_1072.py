@@ -40,7 +40,7 @@ def test_implementer_unknown_tier_is_refused(tier):
 
 
 @pytest.mark.parametrize("tier,agent,model", [(None, "superlite:implementer", "sonnet"), ("sonnet", "superlite:implementer", "sonnet"),
-                                              ("haiku", "superlite:implementer-haiku", "haiku"), ("opus", "superlite:implementer", "opus")])
+                                              ("haiku", "superlite:implementer-haiku", "haiku"), ("opus", "superlite:implementer-opus", "opus")])
 def test_implementer_known_tiers_still_launch(tier, agent, model):
     r = fr.launch("implementer", tier, CFG)
     assert (r["agent"], r["model"]) == (agent, model) and r["argv"][2:4] == ["--model", model]

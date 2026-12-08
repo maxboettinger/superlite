@@ -12,13 +12,13 @@ AGENT_CUE = ("The run prints a `next:` cue and, as its last line, that `wait:` l
              "the wait reports reaches the coordinator as your report, with no test result.")
 
 
-@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md"])
+@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md", "implementer-opus.md"])
 def test_agents_name_the_cue(name):
     lines = (AGENTS / name).read_text(encoding="utf-8").splitlines()
     assert any(RULE + " " + AGENT_CUE in ln and ln.startswith("- TDD.") for ln in lines)
 
 
-@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md"])
+@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md", "implementer-opus.md"])
 def test_agent_rule_kept(name):
     text = (AGENTS / name).read_text(encoding="utf-8")
     assert text.count(RULE) == 1 and text.count(AGENT_CUE) == 1

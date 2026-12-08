@@ -10,7 +10,7 @@ RULE = ("- For each producer your task consumes, test against a fake. pytest pro
         "add no such switch; keep the fake in a test-support file, or test against the real implementation.")
 
 
-@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md"])
+@pytest.mark.parametrize("name", ["implementer.md", "implementer-haiku.md", "implementer-opus.md"])
 def test_real_switch_rule_is_pytest_only(name):
     text = (ROOT / "agents" / name).read_text(encoding="utf-8")
     assert RULE in text.splitlines()

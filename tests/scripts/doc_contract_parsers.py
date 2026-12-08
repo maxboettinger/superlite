@@ -47,6 +47,7 @@ def _build_routes() -> dict:
     for sub in _tuple_const(scripts / "plan_tools.py", "REVIEW_COMMANDS"):
         routes[("plan_tools", sub)] = ("pt_review", "main")
     routes[("routing", "miss")] = ("routing", "miss")
+    routes[("routing", "retry")] = ("routing", "retry")
     routes[("fleet", "brief")] = ("fleet", "_brief_check")
     return routes
 

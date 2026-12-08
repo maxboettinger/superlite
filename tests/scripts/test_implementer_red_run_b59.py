@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IMPLEMENTERS = ["agents/implementer.md", "agents/implementer-haiku.md"]
+IMPLEMENTERS = ["agents/implementer.md", "agents/implementer-haiku.md", "agents/implementer-opus.md"]
 RED = ("- Red run first: run the new tests through that fast check before you write the code they test, and see them "
        "fail for the right reason (the behavior is missing, not a typo or an import error). A test written together "
        "with its code, or one that passes at once (a regression guard for behavior that already works), has no red "

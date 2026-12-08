@@ -53,7 +53,7 @@ def test_built_primes_carry_foreground_rule(tmp_path, monkeypatch):
 
 
 def test_agents_run_wait_in_foreground():
-    for name in ("implementer.md", "implementer-haiku.md"):
+    for name in ("implementer.md", "implementer-haiku.md", "implementer-opus.md"):
         text = (AGENTS / name).read_text(encoding="utf-8")
         assert AGENT_RULE in text
         assert OLD not in text

@@ -8,7 +8,7 @@ def read(p):
 
 
 def test_implementers_name_the_task_test_command():
-    for n in ("agents/implementer.md", "agents/implementer-haiku.md"):
+    for n in ("agents/implementer.md", "agents/implementer-haiku.md", "agents/implementer-opus.md"):
         assert "cmd=" in read(n), n
 
 

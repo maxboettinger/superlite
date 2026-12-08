@@ -27,6 +27,18 @@ Safe edits (agents/fixer-*.md, agents/package-reviewer.md): exact-match `Edit` o
 
 **After the run:** after `sl finish`, a fix in a fresh worktree runs `"$SL" fleet spawn --role fixer --tier T --brief <abs brief> --wait --plan <worktree>/.superlite` (fleet on: the session's fleet follows there; fleet off: the fixer Agent as usual); the fixer commits with a plain git commit, no commit_task.
 
+## Opinion pass
+
+Round 1 of the final review and every `Full review` also ask sol, with a human or an AI orchestrator. Build that round's packet with `--full-diff` (it writes `.superlite/review-full.diff`; targeted rounds leave it off). Then start, together with the Claude final reviewer, `sl opinion run --stage review --plan $PLAN --round N --input <abs>/.superlite/review-packet.md --member sol` (a run without a plan: `--plan .superlite`) as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. The pass never blocks a run.
+
+- It prints `opinion: sol <verdict> findings=N` or `opinion: sol skipped: <why>`, `results: <path>` (the finding ids, such as `review-1-sol-2`) and `report: <path>` or `report: none (<why>)`.
+- Check each sol finding against the code; reject a false one with `sl opinion reject --plan $PLAN --id ID --why TEXT`, which rewrites the report.
+- Route the sol report with the reviewer's. Fleet on: both go to `findings route`, whose quote screen drops what is not in the file. Fleet off: the accepted lines go to the fixers with the reviewer's lines. `report: none`: route the reviewer's report alone.
+- The all-unverified rule below (a fresh final reviewer) applies to the Claude reviewer's report only; an all-unverified sol report is dropped. Only the Claude reviewer's verdict gates the run.
+- `opinion: sol changed the checkout: <paths>`: check those paths before you route anything. `checkout unverified: <member>`: tell the user.
+- A `t3-stop:` line: call `t3_thread_interrupt` with its threadId and `stop: true`, then `sl opinion cleanup --wait --plan $PLAN` (it polls for up to 120 s: give the Bash call `timeout: 300000`). A `t3-stop: pending <member> nonce <nonce>` line has no id yet: run the cleanup, which prints the interrupt line once it finds the thread. Route nothing and unfreeze nothing until it exits 0.
+- That cleanup exits 3 (`still running:`): interrupt once more and rerun it. A second exit 3: drop that member's report, route the Claude reviewer's report alone and tell the user `checkout unverified: <member> thread <id or nonce> still running`; a later `run` or `cleanup` closes the record.
+
 ## Fix notes: compaction in a file
 
 Subagents can't compact themselves, so the working state of a fix lives in `.superlite/fixes/<id>.md`, not in a long session. Give each finding an id in the brief (`F-<Tn>-<n>`). Every fixer round ends by rewriting that note, cumulatively, in at most 1,500 chars:

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Fake `codex` CLI for the tests: one JSON {"argv", "stdin"} line per call in $FAKE_CODEX_LOG.
+
+Knobs: FAKE_CODEX_HANG=1, FAKE_CODEX_EXIT (with FAKE_CODEX_STDERR), FAKE_CODEX_OUTPUT_ASTRA,
+FAKE_CODEX_OUTPUT_SOL, FAKE_CODEX_OUTPUT.
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+
+def opt(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def main():
+    argv = sys.argv[1:]
+    stdin = sys.stdin.read()
+    log = os.environ.get("FAKE_CODEX_LOG")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"argv": argv, "stdin": stdin}) + "\n")
+    if os.environ.get("FAKE_CODEX_HANG") == "1":
+        time.sleep(3600)
+    code = int(os.environ.get("FAKE_CODEX_EXIT") or 0)
+    if code:
+        sys.stderr.write(os.environ.get("FAKE_CODEX_STDERR", "error: fake codex failure") + "\n")
+        sys.exit(code)
+    model = opt(argv, "-m") or ""
+    text = next((os.environ[f"FAKE_CODEX_OUTPUT_{w}"] for w in ("ASTRA", "SOL")
+                 if w.lower() in model and f"FAKE_CODEX_OUTPUT_{w}" in os.environ), None)
+    if text is None:
+        text = os.environ.get("FAKE_CODEX_OUTPUT", '{"verdict":"APPROVE","findings":[]}')
+    out = opt(argv, "-o")
+    if out:
+        Path(out).write_text(text)
+
+
+main()
