@@ -122,6 +122,16 @@ def test_reassigned_var_combos_kept(P, tmp_path, monkeypatch, capsys, cmd):
     assert "src/a.py" in err
 
 
+@pytest.mark.parametrize("cmd", [
+    "for f in; do :; done; rm -rf src",
+    "E=; for f in $E; do :; done; rm -rf src",
+])
+def test_empty_word_list_still_judges_the_rest(P, tmp_path, monkeypatch, capsys, cmd):  # a list that expands to nothing is not unrolled, so the walk does not crash and fail open
+    code, err = _main(P, tmp_path, monkeypatch, capsys, cmd)
+    assert code == 2, err
+    _no_guard_error(tmp_path)
+
+
 def test_nested_same_var_steps_grow_linearly(P, tmp_path, monkeypatch, capsys, steps):  # an inner loop on the outer loop's variable keeps the outer values set aside
     def count(n):
         words = " ".join(f"w{i}" for i in range(n))
