@@ -22,7 +22,7 @@ Every run keeps its full output (pytest with `-rP`, so a passing test's prints s
 `--task Tn --record` (#1176) is no test verdict: on an isolated stack (test-cmd.json `"isolate": true`, else exit 2 naming `--fast PATHS --task Tn --env SNAPSHOT_TESTING_RECORD=all`) it sets `SNAPSHOT_TESTING_RECORD` and `TEST_RUNNER_SNAPSHOT_TESTING_RECORD` (default `all`; a caller `--env` for either key sets both), drops the `--fast` test files' `__Snapshots__/<stem>/` references Tn owns in its tree, runs, then copies the new and changed ones back to the run root (and removes the dropped ones when the run counted a test; a file the run root changed meanwhile or outside Tn's Owns stays, named `not_copied`). `-- ARGS` go to the test command (#1307), and a dropped reference in a folder the run wrote no file in is restored (`kept`). The summary has `mode` `record` and `references`; no incident, unit stamp or `test-summary-full.json`; ledger line `- tests record ...`; exit 0 when a file was copied or removed, 1 when nothing was recorded, 2 for a usage error (`--passed`, `--command` or `--scope` with `--task`).
 A no-result stop keeps its command, exit and output in `.superlite/no-result-*.log` (newest 20) and its incident carries them as `target`, `command`, `exit`, `log`.
 An isolated tree run writes `tree` (relative to the run root), `lacks` (changed files of the run root the tree lacks) and `drift` (files that changed while it ran) to the summary, and a run whose command or output names an `.xcresult` result bundle writes `result_bundles` (a tree run warns about one outside its tree, except a `maxapp` command); `--wait`, `fleet wait --tests` and one stderr line `run_tests: tested <tree; lacks; drift; bundle>` (`run_tests: result bundle <path>` without a tree) repeat them (#818).
-An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179), a `--full` tree the task's own files.
+An isolated `--task` run prints a stderr `tree` line; its `--fast` tree overlays every working-tree change except files owned by unfinished sibling tasks (kept at base, named on the line; an unfinished task's newest fleet report files count as its files, and a changed file no task owns that a started sibling's plan text names is kept too unless the task's own text names it, #1179; a new file no task owns that a running sibling points at by its folder or text is kept the same way, unless `--fast` names it, #1508), a `--full` tree the task's own files.
 A fleet worker's `--fast` run without `--task` (package reviewer, fixer; not a lead) on an isolated stack runs in its own tree `.superlite/trees/worker-<Wn>`: every working-tree change except files of unfinished tasks and changed files another busy fixer's or reviewer's brief names (#479); `--full` runs stay in the run root.
 `--worker NAME` (1 to 64 of `[A-Za-z0-9_-]`, else exit 2) gives a fleet-off (in-process Agent) reviewer or fixer the same tree as `worker-NAME`; a fleet worker's own id wins (#826).
 A run from inside a reviewer's mutation tree (`<project>/.superlite/mutate/NAME`, `sl mutate`, #1178; also from a subfolder) runs in that tree, never in a worker or task tree (`--worker` and the fleet worker id are ignored, `--task Tn` only picks Tn's `**Tests:** cmd=` command, never a task tree, and a path owned by one plan task with a `cmd=` implies it; `--also`, `--record` and `--affected` exit 2, #1387): summary, log, ledger, incidents, setup marker and telemetry go to the tree's own `.superlite/` (`SUPERLITE_STATE_DIR` for the run and its children; explicit `--summary`, `--log`, `--ledger` win), the project's `.superlite/test-cmd.json` is copied there when the tree has none, every `.superlite/<path>` that file names is linked from the project when the tree lacks it, a non-Python build stays in the tree with the project's `node_modules` linked in (not for a `maxapp remote` command: those links are removed, #1419), and a `--full` run neither uses nor writes a suite stamp. A --background run there that is the tree's first (no - tests line in the tree's ledger) on a compiled stack (isolate) prices the cold build: its predicted length times predict.cold_factor (test-cmd.json cold_factor wins, default 2.2), named in predicted_from and one stderr line (#1205). A --background run that is the first in a task tree or a worker tree whose folder (.superlite/trees/<key>) does not exist yet, on a compiled stack, is priced the same way, named "fresh task tree" or "fresh worker tree" (measured: the same cold build as a mutation tree, #1215).
@@ -101,6 +101,7 @@ import re  # O(1)
 import shlex  # O(1)
 import shutil  # O(1)
 import signal  # O(1)
+import socket  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
@@ -130,6 +131,8 @@ import state  # noqa: E402  # O(1) module load
 import next_tasks as nt  # noqa: E402  # O(1) module load
 import trees  # noqa: E402  # O(1) module load
 import mutate  # noqa: E402  # O(1) module load
+import suite_time  # noqa: E402  # O(1) module load
+import worktree  # noqa: E402  # O(1) module load
 
 
 Failure = tuple[str, int, str]  # O(1) (file, line, context) of one failing test
@@ -150,6 +153,7 @@ CURRENT_TASK = None  # --task of this run; write_summary records it | O(1)
 WRITTEN = set()  # resolved summary paths this process wrote; main clears it | O(1)
 XCODE_OUT = re.compile(r"^\W*✘ Test |: error: -\[|^Test case '.*' failed on |\*\* TEST (?:FAILED|SUCCEEDED) \*\*", re.M)  # xcodebuild test output | O(1)
 STAMP = None  # the stamp a full run was answered from; write_summary records it, main clears it | O(1)
+SUITE_TIME: dict[str, Any] | None = None  # this full run's time against its base run (#1509); write_summary records it, main clears it | O(1)
 WARNING = ""  # the platform warning of this full run; write_summary records it, main clears it | O(1)
 AFFECTED = None  # the --affected selection of this run (base, changed, selected, reasons, untested); write_summary records it, main clears it | O(1)
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
@@ -1203,6 +1207,8 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["check"] = CHECK  # O(1)
     if STAMP:  # the maxapp test stamp that answered this full run (#639) | O(1)
         data["stamp"] = STAMP  # O(1)
+    if SUITE_TIME:  # this full run's time against its base run (#1509) | O(1)
+        data["suite_time"] = SUITE_TIME  # O(1)
     if started is not None:  # the packet closes only incidents logged before this run started (#101) | O(1)
         data["started"] = started  # O(1)
     if AFFECTED:  # what --affected selected for this run (#847) | O(1)
@@ -2112,7 +2118,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, SUITE_TIME, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE  # O(1)
     RECORDING = False  # O(1)
     EXIT_CAUSE = ""  # O(1)
     ENV_RUN = env_keys(a)  # the caller's --env keys: a full run with any is no suite verdict (#1413) | O(e)
@@ -2123,6 +2129,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     AFFECTED = None  # O(1)
     DROPPED = ""  # O(1)
     STAMP = None  # O(1)
+    SUITE_TIME = None  # O(1)
     CHECK = None  # O(1)
     WARNING = ""  # O(1)
     CURRENT_TASK = a.task or None  # O(1)
@@ -3425,6 +3432,10 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
         return usage_error(a, label, f"--worker NAME: 1 to 64 letters, digits, - or _ (got {a.worker[:80]!r})")  # O(summary size)
     if a.also and not a.task:  # O(1)
         return usage_error(a, label, "--also needs --task Tn")  # O(summary size)
+    tree_key = a.task or (worker_tree_name(worker=a.worker) if paths or a.affected else None)  # a task or worker tree run; --affected picks its paths later | O(env)
+    other = worktree.other_checkout(Path.cwd(), a.plan, {"SUPERLITE_STATE_DIR": str(state.default_dir())}) if tree_key else None  # the run's state folder in another checkout: no claim, reap or tree here (#1508) | O(d)
+    if other is not None:  # O(1)
+        return usage_error(a, label, f"{tree_key}: the run's state folder is in {other}, another checkout than the cwd's {Path.cwd()}; run it there (sl -C {other} run_tests ...) or pass --plan with that checkout's run folder (#1508)")  # O(summary size)
     if a.also:  # the claim is recorded before any runner or tree, so the tree below holds the file | O(c + k)
         also_claims(a)  # O(c + k)
     mutation = getattr(a, "mutate", None)  # O(1)
@@ -3505,6 +3516,9 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
     if node_gone:  # no install yet: a usage error, not a test failure (#269) | O(1)
         return usage_error(a, label, node_gone)  # O(summary size)
     resolved = spec["command"]  # the command before -m or a honoured marker narrows it (#714) | O(1)
+    a.suite_command = f"{resolved} -- {shlex.join(a.passthrough)}" if resolved and a.passthrough else resolved  # the command a suite time row names, pass-through args included (#1509) | O(len)
+    if label == "full" and not a.task:  # HEAD and a clean tree, taken before the test command (#1509) | O(f) + two spawns
+        suite_start(a)  # O(f) + two spawns
     if a.marker and not spec["python"]:  # a test-cmd.json command takes the marker only when it is pytest | O(len)
         marked = with_marker(spec["command"], a.marker)  # O(len)
         if marked is not None:  # O(1)
@@ -3573,7 +3587,8 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 overlay: list[str] = []  # O(1)
                 try:  # O(1)
                     if paths:  # a --fast run tests every working-tree change except the files of unfinished siblings | O(1)
-                        overlay, kept = fast_overlay(".", a.task, info, a.ledger) if a.task else worker_overlay(".", key, info, a.ledger)  # O(c + f * T * o)
+                        asked = paths if a.fast else []  # the files the caller named, not --affected's picks (#1508) | O(1)
+                        overlay, kept = fast_overlay(".", a.task, info, a.ledger, asked) if a.task else worker_overlay(".", key, info, a.ledger, asked)  # O(c + f * T * o)
                         held = kept  # {path: sorted owner ids}
                     stack.enter_context(trees.busy(".", key))  # O(1)
                     tree = trees.prepare(".", key, overlay if paths else full_overlay(".", a.task, info, a.ledger))  # a --full run tests the task's own files and the siblings it shares a file with | O(f * o) + git checkout
@@ -3669,6 +3684,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             cmd = [*testcmd.python_command(Path("."), paths, marker, str(xml_path)), *(getattr(a, "passthrough", None) or [])]  # O(p) -rP: a passing test's prints reach the output log (#501) | + at most one probe spawn
         except pyrun.PytestUnavailable as e:  # O(1)
             return usage_error(a, label, str(e))  # the summary is written too | O(summary size)
+        a.suite_command = getattr(a, "suite_command", "") or shlex.join(cmd).replace(str(xml_path), "{junit}")  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
         with full_run_gate(a, label, enabled=spec.get("lock", True) if spec else True) as gate:  # O(wait / LOCK_POLL)
             py_env = child_env(getattr(a, "cli_env", None))  # read inside the gate: it exports the lock marker | O(env)
             uv_cmd, uv_add, uv_note = pyrun.uv_project_env(shlex.join(cmd), Path.cwd(), Path.cwd(), py_env)  # #1120 | O(len + d)
@@ -3783,15 +3799,51 @@ def add_report_owns(info: dict[str, dict[str, Any]], done: Collection[str], sd: 
                 info[t]["owns"] = info[t]["owns"] + [f]  # O(o)
 
 
-def named_by_started(paths: list[str], task: str, info: dict[str, dict[str, Any]], done: Collection[str], pulled: Mapping[str, str]) -> dict[str, list[str]]:  # O(f * T * o) {changed path no task owns: started unfinished siblings whose plan text names it}; empty when the task's own text names it (#1179)
-    started = [t for t in sorted(info) if t != task and t not in done and t not in pulled and any(nt.owns_match(p, info[t]["owns"]) for p in paths)]  # O(T * f * o)
-    out = {}  # O(1)
-    for p in paths:  # O(f)
-        if any(nt.owns_match(p, info[t]["owns"]) for t in info) or ct.brief_names(info[task].get("body", ""), p):  # O(T * o + body)
+def running_siblings(task: str | None, info: dict[str, dict[str, Any]], done: Collection[str], pulled: Mapping[str, str], paths: list[str], sd: Path) -> list[str]:  # O(D + T * (f * o + pool bytes + w)) sorted unfinished siblings at work: a changed owned file, a fresh dispatch or a busy agent (#1508)
+    fresh: set[str] = set()  # O(1)
+    try:  # a missing log names no task | O(1)
+        lines = (sd / "dispatch-log.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(D)
+    except OSError:  # O(1)
+        lines = []  # O(1)
+    for ln in lines:  # O(D)
+        try:  # a bad line names no task | O(1)
+            fresh.update(t for t in json.loads(ln)["fresh"] if isinstance(t, str))  # O(len ln)
+        except (ValueError, KeyError, TypeError):  # O(1)
             continue  # O(1)
-        names = [t for t in started if ct.brief_names(info[t].get("body", ""), p)]  # O(s * body)
+    return [t for t in sorted(info) if t != task and t not in done and t not in pulled  # O(T)
+            and (any(nt.owns_match(p, info[t]["owns"]) for p in paths) or t in fresh or ct.task_running(sd, str(sd / "pool.json"), t))]  # O(f * o + pool bytes + w)
+
+
+def named_by_started(paths: list[str], new: set[str], task: str, info: dict[str, dict[str, Any]], running: list[str]) -> dict[str, list[str]]:  # O(f * (T * o + s * body)) {changed path no task owns: running siblings whose plan text names it}; empty when the task's own text names its path (#1179), or a new file's name (#1508)
+    out = {}  # O(1)
+    own = info[task].get("body", "")  # O(1)
+    for p in paths:  # O(f)
+        if any(nt.owns_match(p, info[t]["owns"]) for t in info) or ct.brief_names(own, p) or (p in new and names_file(own, p)):  # O(T * o + body)
+            continue  # O(1)
+        names = [t for t in running if ct.brief_names(info[t].get("body", ""), p)]  # O(s * body)
         if names:  # O(1)
             out[p] = names  # O(1)
+    return out  # O(1)
+
+
+def names_file(text: str, p: str) -> bool:  # O(len text) True when text names the path p or its file name as a whole word (#1508)
+    name = posixpath.basename(p)  # O(len p)
+    return ct.brief_names(text, p) or re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", text) is not None  # O(len text)
+
+
+def new_file_holders(paths: list[str], new: set[str], task: str | None, info: dict[str, dict[str, Any]], running: list[str]) -> dict[str, list[str]]:  # O(f * (T * o + s * (o + body))) {new path no task owns: running siblings pointing at it by folder or text}; empty when the task's own text names it (#1508)
+    out: dict[str, list[str]] = {}  # O(1)
+    for p in paths:  # O(f)
+        if p not in new or any(nt.owns_match(p, info[t]["owns"]) for t in info):  # O(T * o)
+            continue  # O(1)
+        folder = posixpath.dirname(p)  # O(len p)
+        if task and names_file(info[task].get("body", ""), p):  # O(body)
+            continue  # O(1)
+        in_folder = re.compile(r"(?<![\w./-])" + re.escape(folder) + r"(?:/|(?![\w-]))")  # O(len folder)
+        holders = [s for s in running if (folder and any(posixpath.dirname(o) == folder for o in info[s]["owns"]))  # O(s * o)
+                   or names_file(info[s].get("body", ""), p) or (folder and in_folder.search(info[s].get("body", "")))]  # O(s * body)
+        if holders:  # O(1)
+            out[p] = holders  # O(1)
     return out  # O(1)
 
 
@@ -3817,18 +3869,28 @@ def say_pulled(task: str, pulled: Mapping[str, str]) -> None:  # O(s) one stderr
         print(f"run_tests: {task}'s tree takes {t} whole: it shares {p}", file=sys.stderr)  # O(1)
 
 
-def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + two spawns: (paths to overlay, paths kept at base), both sorted
-    copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
+def asked_files(asked: Iterable[str]) -> set[str]:  # O(len) the root-relative files of the --fast paths a caller named, without their ::selectors
+    return {posixpath.normpath(rel_under_root(p).partition("::")[0]) for p in asked}  # O(len)
+
+
+def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path, asked: Iterable[str] = ()) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + five spawns: (paths to overlay, paths kept at base), both sorted; a new file in `asked` is no sibling's (#1508)
+    base = trees.base_commit(root)  # O(checkpoints)
+    copy, delete = trees.own_changes(root, base, ["**/*"])  # O(f)
     done = ct.committed_tasks(ledger)  # one ledger read per run | O(c)
     paths = sorted(set(copy) | set(delete))  # O(f log f)
     pulled = shared_siblings(paths, task, info, done)  # O(f * T * o)
     say_pulled(task, pulled)  # O(s)
-    named = named_by_started(paths, task, info, done, pulled)  # O(f * T * o)
+    sd = Path(root) / ".superlite"  # O(1)
+    running = running_siblings(task, info, done, pulled, paths, sd)  # O(D + T * f * o)
+    new = trees.new_files(root, base)  # O(f + r) + spawns
+    mine = new & asked_files(asked)  # a new file the caller asks to test stays in its tree | O(f)
+    named = {p: ts for p, ts in named_by_started(paths, new, task, info, running).items() if p not in mine}  # O(f * T * o)
+    fresh = new_file_holders(paths, new - mine, task, info, running)  # O(f * T * o)
     busy = busy_held(Path(root) / ".superlite", os.environ.get("SUPERLITE_FLEET_WORKER", ""), paths)  # O(w + p * w)
     overlay: list[str] = []  # O(1)
     held: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(f)
-        owners = sorted(set([t for t in unfinished_owners(p, task, info, done) if t not in pulled]) | set(named.get(p, [])))  # O(T * o)
+        owners = sorted(set([t for t in unfinished_owners(p, task, info, done) if t not in pulled]) | set(named.get(p, [])) | set(fresh.get(p, [])))  # O(T * o)
         if not nt.owns_match(p, info[task]["owns"]) and not any(nt.owns_match(p, info[t]["owns"]) for t in pulled):  # the task's and a pulled sibling's own files are never held | O(o + s * o)
             owners += [f"busy {w}" for w in busy.get(p, [])]  # O(w)
         if owners:  # O(1)
@@ -3894,8 +3956,8 @@ def lacks_own_note(task: str, files: list[str]) -> str:  # O(f) the summary-line
     return f"tested without your changes to {len(files)} file{'' if len(files) == 1 else 's'} ({shown}); rerun with --task {task}"  # O(1)
 
 
-def busy_held(sd: Path, me: str, paths: Iterable[str]) -> dict[str, list[str]]:  # O(w + p * w) the paths another busy fixer's or reviewer's brief names, {path: [worker ids]}; a path me's own brief names is not held
-    briefs = ct.busy_briefs(sd, None)  # O(w + brief size)
+def busy_held(sd: Path, me: str, paths: Iterable[str], read: Mapping[str, tuple[str, str]] | None = None) -> dict[str, list[str]]:  # O(w + p * w) the paths another busy fixer's or reviewer's brief names, {path: [worker ids]}; a path me's own brief names is not held; `read`: busy_briefs already read
+    briefs = dict(ct.busy_briefs(sd, None) if read is None else read)  # O(w + brief size)
     mine = briefs.pop(me, None)  # O(1)
     out: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(p) iterations
@@ -3907,15 +3969,22 @@ def busy_held(sd: Path, me: str, paths: Iterable[str]) -> dict[str, list[str]]: 
     return out  # O(1)
 
 
-def worker_overlay(root: str | Path, key: str, info: dict[str, dict[str, Any]], ledger: str | Path) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + two spawns: (paths to overlay, {path: owners}) for a worker's tree; owners are unfinished task ids and `busy Wn`
-    copy, delete = trees.own_changes(root, trees.base_commit(root), ["**/*"])  # O(f)
+def worker_overlay(root: str | Path, key: str, info: dict[str, dict[str, Any]], ledger: str | Path, asked: Iterable[str] = ()) -> tuple[list[str], dict[str, list[str]]]:  # O(f * T * o) + five spawns: (paths to overlay, {path: owners}) for a worker's tree; owners are unfinished task ids and `busy Wn`
+    base = trees.base_commit(root)  # O(checkpoints)
+    copy, delete = trees.own_changes(root, base, ["**/*"])  # O(f)
     done = ct.committed_tasks(ledger)  # O(c)
     paths = sorted(set(copy) | set(delete))  # O(f log f)
-    busy = busy_held(Path(root) / ".superlite", key.removeprefix("worker-"), paths)  # O(w + p * w)
+    sd = Path(root) / ".superlite"  # O(1)
+    me = key.removeprefix("worker-")  # O(1)
+    briefs = ct.busy_briefs(sd, None)  # O(w + brief size)
+    busy = busy_held(sd, me, paths, briefs)  # O(w + p * w)
+    mine = briefs.get(me)  # the calling worker's own brief: a new file it names is never held (#1508) | O(1)
+    fresh = new_file_holders(paths, trees.new_files(root, base) - asked_files(asked), None, info, running_siblings(None, info, done, {}, paths, sd))  # O(f * T * o) + three spawns
+    fresh = {p: ts for p, ts in fresh.items() if not (mine and names_file(mine[1], p))}  # O(f * brief size)
     overlay: list[str] = []  # O(1)
     held: dict[str, list[str]] = {}  # O(1)
     for p in paths:  # O(f)
-        owners = sorted(t for t in info if t not in done and nt.owns_match(p, info[t]["owns"])) + [f"busy {w}" for w in busy.get(p, [])]  # O(T * o)
+        owners = sorted(t for t in info if t not in done and nt.owns_match(p, info[t]["owns"])) + fresh.get(p, []) + [f"busy {w}" for w in busy.get(p, [])]  # O(T * o)
         if owners:  # O(1)
             held[p] = owners  # O(1)
         else:  # O(1)
@@ -3942,7 +4011,66 @@ def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, li
     print(f"run_tests: tree {rel} = base + {what}: {n} file{'' if n == 1 else 's'}{kept}", file=sys.stderr)  # O(1)
 
 
+def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)
+    if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or ENV_RUN or STAMP or RECORDING or EXIT_CAUSE:  # O(1)
+        return False  # O(1)
+    if getattr(a, "mutate", None) or getattr(a, "destination", None):  # O(1)
+        return False  # O(1)
+    return not counts["failed"] and bool(counts["passed"])  # O(1)
+
+
+def suite_dirty() -> str:  # O(f) + spawn: the whole checkout's porcelain status, not only the project folder's; the checkout's and the project's .superlite left out (#1509)
+    return trees.git(".", "status", "--porcelain", "--", ":/", ":(top,exclude).superlite", ":(exclude).superlite").strip()  # O(f) + spawn
+
+
+def suite_start(a: argparse.Namespace) -> None:  # O(f) + two spawns: a.suite_start = (HEAD sha, clean tree) before the test command of a full run (#1509); None on a git error
+    try:  # O(1)
+        head = trees.git(".", "rev-parse", "HEAD").strip()  # O(1) + spawn
+        clean = not suite_dirty()  # O(f) + spawn
+        a.suite_start = (head, clean)  # O(1)
+    except (RuntimeError, OSError):  # O(1)
+        a.suite_start = None  # O(1)
+
+
+def suite_time_check(a: argparse.Namespace, label: str, counts: Counts, seconds: float) -> None:  # O(n + a) + spawns: a green plain full run's time against its base run, then its own row on a clean tree (#1509); an error skips silently
+    global WARNING, SUITE_TIME  # O(1)
+    if not suite_time_eligible(a, label, counts):  # O(1)
+        return  # O(1)
+    try:  # never changes the exit code | O(1)
+        top = state.git_root(Path.cwd())  # the checkout root: a project may sit below it | O(d)
+        repo = state.common_dir(top) if top else None  # O(d)
+        if repo is None:  # O(1)
+            return  # O(1)
+        host = socket.gethostname()  # O(1)
+        command = str(getattr(a, "suite_command", "") or "")  # O(1)
+        path = suite_time.default_path()  # O(1)
+        base, why = base_commit_of(".")  # O(1) + spawns
+        if base:  # O(1)
+            ancestors = trees.git(".", "rev-list", "--max-count=200", base).split()  # O(a) + spawn
+            line, warning, SUITE_TIME = suite_time.compare(seconds, suite_time.base_row(suite_time.load(path), ancestors, str(repo), command, host))  # O(n + a)
+            print(line, file=sys.stderr)  # O(1)
+            if warning:  # O(1)
+                print(f"run_tests: WARNING: {warning}", file=sys.stderr)  # O(1)
+                WARNING = f"{WARNING}; {warning}" if WARNING else warning  # O(1)
+        else:  # O(1)
+            print(f"run_tests: suite time {seconds:.1f} s, no base commit: {why}", file=sys.stderr)  # O(1)
+            SUITE_TIME = {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None}  # O(1)
+        start = getattr(a, "suite_start", None)  # (HEAD, clean) before the test command | O(1)
+        if not start or not start[1]:  # a tree dirty at the start never becomes a base | O(1)
+            return  # O(1)
+        if suite_dirty():  # a dirty checkout never becomes a base | O(f) + spawn
+            return  # O(1)
+        head = trees.git(".", "rev-parse", "HEAD").strip()  # O(1) + spawn
+        if head != start[0]:  # HEAD moved during the run: the time belongs to no one commit | O(1)
+            return  # O(1)
+        suite_time.record(path, {"repo": str(repo), "commit": head, "seconds": round(seconds, 1), "host": host, "command": command,  # O(n)
+                                 "tests": counts["passed"] + counts["failed"] + counts["skipped"], "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})  # O(1)
+    except (RuntimeError, OSError, ValueError):  # O(1)
+        return  # O(1)
+
+
 def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list[Failure], files: FileCounts, seconds: float, returncode: int, covered: list[str] | bool | None = None) -> int:  # O(k + F + B) one incident append
+    suite_time_check(a, label, counts, seconds)  # before the summary: its warning and suite_time go in (#1509) | O(n + a) + spawns
     write_summary(a.summary, label, counts, failures, seconds, files=files, started=getattr(a, "started", None))  # O(k + sk + F)
     publish_summary(a)  # O(summary size)
     items: list[tuple[Any, ...]] = [(f, line, ctx, "test-failure", "open") for f, line, ctx in failures]  # O(k)
