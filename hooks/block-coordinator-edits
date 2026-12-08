@@ -440,29 +440,12 @@ if [ -n "${SUPERLITE_FLEET_WORKER:-}" ]; then
     shopt -u nocasematch
   fi
 fi
-re_agent='"agent_id"[[:space:]]*:[[:space:]]*"'
-[[ $input =~ $re_agent ]] && exit 0   # subagent call
-[ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && exit 0   # fleet worker session; a lead is guarded like a coordinator
-if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; then   # a delegated T3 child passes like a subagent
-  . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null && { superlite_harness; [ "$SL_HARNESS" = t3-child ] && exit 0; }
-fi
-re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
-[[ $input =~ $re_tool ]] || exit 0
-tool="${BASH_REMATCH[1]}"
-case "$tool" in Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Monitor|Agent|Task|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads) ;; *) exit 0 ;; esac
-tool_name="$tool"   # the payload's own name, for the incident rows
-[ "$tool" = Monitor ] && tool=Bash   # Monitor runs its command in the Bash shell: judged as Bash
-
 # jstr KEY: first JSON string value for KEY, still JSON-escaped, into REPLY (empty if absent).
 jstr() {
   local re='"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
   REPLY=""
   [[ $input =~ $re ]] && REPLY="${BASH_REMATCH[1]}"
 }
-
-# Working directory of the call (the payload's cwd), once, for the incident rows: no quote, backslash or control character, 300 characters at most.
-jstr cwd
-cwdv="${REPLY//[[:cntrl:]]/}"; cwdv="${cwdv//[\"\\]/}"; cwdv="${cwdv:0:300}"
 
 # norm PATH: forward slashes, no duplicate or trailing slashes, C:/x -> /c/x, into NORM.
 norm() {
@@ -485,6 +468,70 @@ lower() {
   fi
   LOWER="$s"
 }
+
+# dotres PATH: absolute PATH with . and .. segments resolved lexically, into RES.
+dotres() {
+  local -a st=(); local s n IFS=/
+  set -f
+  for s in $1; do
+    case "$s" in ''|.) ;; ..) n=${#st[@]}; [ "$n" -gt 0 ] && unset "st[$((n - 1))]" ;; *) st[${#st[@]}]="$s" ;; esac
+  done
+  set +f
+  RES="/${st[*]}"
+}
+# harness_hit PATH: succeeds when PATH (absolute, or ~/...) lies in the T3 identity cache folder
+# ${SUPERLITE_HOME:-$HOME/.superlite}/harness, as written or, while the folder exists, resolved (links followed). Judged in every state.
+harness_hit() {
+  local p="$1" h lp lh rp rh rest base d
+  case "$p" in '~/'*) p="$HOME/${p#\~/}" ;; esac
+  case "$p" in /*) ;; *) return 1 ;; esac
+  case "$p/" in */../*|*/./*) dotres "$p"; p="$RES" ;; esac
+  h="${SUPERLITE_HOME:-$HOME/.superlite}/harness"
+  norm "$p"; lower "$NORM"; lp="$LOWER"
+  norm "$h"; h="$NORM"; lower "$h"; lh="$LOWER"
+  case "$lp" in "$lh"|"$lh"/*) return 0 ;; esac
+  [ -d "$h" ] || return 1
+  rh="$(cd -P "$h" 2>/dev/null && pwd -P)" || return 1
+  lower "$rh"; rh="$LOWER"
+  case "$lp" in "$rh"|"$rh"/*) return 0 ;; esac
+  norm "$p"; d="${NORM%/*}"; rest="${NORM##*/}"
+  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d##*/}/$rest"; d="${d%/*}"; done
+  [ -n "$d" ] || d=/
+  rp="$(cd -P "$d" 2>/dev/null && pwd -P)" || return 1
+  lower "$rp/$rest"; rp="$LOWER"
+  case "$rp" in "$rh"|"$rh"/*) return 0 ;; esac
+  return 1
+}
+
+# Registry guard: no session, a worker, subagent or T3 child included, writes the identity cache and the worker registry (SUPERLITE_HOME/harness) with a file tool; judged before the early exits below.
+harness_msg="Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks."  # O(1)
+re_et='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|NotebookEdit|MultiEdit)"'  # O(1)
+re_ag='"agent_id"[[:space:]]*:[[:space:]]*"'  # O(1)
+if [[ $input =~ $re_et ]] && { [[ $input =~ $re_ag ]] || [ -n "${SUPERLITE_FLEET_WORKER:-}" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; }; then  # only a call the early exits below would pass; the coordinator's own is judged (and logged) later | O(1)
+  jstr file_path; hf="$REPLY"  # O(s)
+  if [ -z "$hf" ]; then jstr notebook_path; hf="$REPLY"; fi  # O(s)
+  if [ -n "$hf" ] && harness_hit "${hf//\\\\//}"; then  # O(p)
+    printf '%s\n' "$harness_msg" >&2  # O(1)
+    exit 2  # O(1)
+  fi  # O(1)
+fi  # O(1)
+re_agent='"agent_id"[[:space:]]*:[[:space:]]*"'
+[[ $input =~ $re_agent ]] && exit 0   # subagent call
+[ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && exit 0   # fleet worker session; a lead is guarded like a coordinator
+if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; then   # a delegated T3 child passes like a subagent
+  . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null && { superlite_harness; [ "$SL_HARNESS" = t3-child ] && exit 0; }
+fi
+re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
+[[ $input =~ $re_tool ]] || exit 0
+tool="${BASH_REMATCH[1]}"
+case "$tool" in Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Monitor|Agent|Task|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads) ;; *) exit 0 ;; esac
+tool_name="$tool"   # the payload's own name, for the incident rows
+[ "$tool" = Monitor ] && tool=Bash   # Monitor runs its command in the Bash shell: judged as Bash
+
+# Working directory of the call (the payload's cwd), once, for the incident rows: no quote, backslash or control character, 300 characters at most.
+jstr cwd
+cwdv="${REPLY//[[:cntrl:]]/}"; cwdv="${cwdv//[\"\\]/}"; cwdv="${cwdv:0:300}"
+
 
 . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null || exit 0
 superlite_state || exit 0
@@ -612,16 +659,6 @@ norm "$proj"; projn="$NORM"; lower "$projn"; projl="$LOWER"
 
 prot=0
 tgt=""   # the path that made the guard block, as written; empty when a command was judged
-# dotres PATH: absolute PATH with . and .. segments resolved lexically, into RES.
-dotres() {
-  local -a st=(); local s n IFS=/
-  set -f
-  for s in $1; do
-    case "$s" in ''|.) ;; ..) n=${#st[@]}; [ "$n" -gt 0 ] && unset "st[$((n - 1))]" ;; *) st[${#st[@]}]="$s" ;; esac
-  done
-  set +f
-  RES="/${st[*]}"
-}
 # cache_hit PATH: succeeds when PATH (absolute, or ~/...) lies in the folder of the Python cache find_py reads; a fake
 # interpreter written there would pass every command later. The folder is judged in every state.
 cache_hit() {
@@ -634,30 +671,6 @@ cache_hit() {
     norm "$c"; lower "$NORM"
     case "$lc" in "$LOWER"|"$LOWER"/*) return 0 ;; esac
   done
-  return 1
-}
-
-# harness_hit PATH: succeeds when PATH (absolute, or ~/...) lies in the T3 identity cache folder
-# ${SUPERLITE_HOME:-$HOME/.superlite}/harness, as written or, while the folder exists, resolved (links followed). Judged in every state.
-harness_hit() {
-  local p="$1" h lp lh rp rh rest base d
-  case "$p" in '~/'*) p="$HOME/${p#\~/}" ;; esac
-  case "$p" in /*) ;; *) return 1 ;; esac
-  case "$p/" in */../*|*/./*) dotres "$p"; p="$RES" ;; esac
-  h="${SUPERLITE_HOME:-$HOME/.superlite}/harness"
-  norm "$p"; lower "$NORM"; lp="$LOWER"
-  norm "$h"; h="$NORM"; lower "$h"; lh="$LOWER"
-  case "$lp" in "$lh"|"$lh"/*) return 0 ;; esac
-  [ -d "$h" ] || return 1
-  rh="$(cd -P "$h" 2>/dev/null && pwd -P)" || return 1
-  lower "$rh"; rh="$LOWER"
-  case "$lp" in "$rh"|"$rh"/*) return 0 ;; esac
-  norm "$p"; d="${NORM%/*}"; rest="${NORM##*/}"
-  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d##*/}/$rest"; d="${d%/*}"; done
-  [ -n "$d" ] || d=/
-  rp="$(cd -P "$d" 2>/dev/null && pwd -P)" || return 1
-  lower "$rp/$rest"; rp="$LOWER"
-  case "$rp" in "$rh"|"$rh"/*) return 0 ;; esac
   return 1
 }
 
@@ -1014,7 +1027,7 @@ printf '{"kind":"rule-block","agent":"coordinator","tool":"%s","target":"%s","ru
   >> "$sd/incidents.jsonl" 2>/dev/null
 
 if [ "$prot" = 3 ]; then
-  printf '%s\n' "Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks." >&2
+  printf '%s\n' "$harness_msg" >&2
 elif [ "$prot" = 2 ]; then
   printf '%s\n' 'Blocked: the Python interpreter cache of superlite (~/.cache/superlite) is never written by the coordinator.' >&2
 elif [ "$prot" = 1 ]; then
