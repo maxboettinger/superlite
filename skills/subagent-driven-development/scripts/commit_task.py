@@ -24,7 +24,7 @@ another task owns it or nobody does, and writes `- Ruling: Tn also commits FILE 
 the ledger, after which that task owns FILE for the rest of the run; a FILE with no change is noted on stderr and ignored. The commit message is
 `autocommit.subject()`: `KEY Tn: title` with a `**Ticket:** KEY` (the task's own, else the plan header's), or the plan's subject template.
 With autocommit on, the run's stored trailer lines (`sl autocommit trailers`) end the commit message (#1218), and the commit
-holds only the task's own paths: a file someone else staged stays staged (git refuses such a partial commit during a merge).
+holds only the task's own paths: a file someone else staged stays staged (during a merge or cherry-pick git commits the whole index, so a file already staged outside the task's fails the task).
 A FILE holding whitespace is backticked in its ledger line (#1214).
 
 Default is checkpoint mode: instead of committing, a shadow commit (never on HEAD, the
@@ -78,6 +78,7 @@ import os  # O(1)
 import py_compile  # O(1)
 import re  # O(1)
 import shlex  # O(1)
+import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
@@ -185,9 +186,9 @@ print(json.dumps(failures))
 """.replace("@IMPORT_MARK@", IMPORT_MARK)  # O(len driver)
 
 
-def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
+def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
     r = subprocess.run(["git", *args], capture_output=True, text=True,  # O(output) + process spawn
-                       encoding="utf-8")  # O(1)
+                       encoding="utf-8", env=env)  # O(1)
     if check and r.returncode != 0:  # O(1)
         nt.die(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}", 1)  # O(output)
     return r  # O(1)
@@ -1159,6 +1160,16 @@ def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # th
     return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None  # O(len)
 
 
+def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> tuple[list[str], subprocess.CompletedProcess[str] | None]:  # O(index) + git spawns
+    """Commit a whole index (all git takes during a merge or cherry-pick) from a private copy, checked on that same copy, so
+    a file staged meanwhile stays out (#1505): (the copy's staged files outside `mine`, git's result or None when refused)."""
+    with tempfile.TemporaryDirectory() as d:  # O(1)
+        env = {**os.environ, "GIT_INDEX_FILE": shutil.copy2(index, d)}  # O(index)
+        out = git("diff", "--cached", "--name-only", "--no-renames", "-z", env=env).stdout  # O(index) + process spawn
+        foreign = sorted({f for f in out.split("\0") if f} - {f.rstrip("/") for f in mine})  # O(m log m)
+        return foreign, None if foreign else git(*commit, check=False, env=env)  # O(m) + process spawn
+
+
 def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
     """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
     reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
@@ -1221,10 +1232,10 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             elif t2 not in call:  # a claimer in this call commits the file itself | O(call)
                 claimed[f] = t2  # O(1)
             continue  # another task's file, built in parallel in this tree: leave it alone | O(1)
-        elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it | O(len path)
-            cand.append(f)  # O(1)
         elif os.path.basename(f) == "docs.md" and docs_joins(f, task["owns"]):  # a folder's docs.md joins the task owning a path in it | O(o)
             mine.append(f)  # O(1)
+        elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it | O(len path)
+            cand.append(f)  # O(1)
         else:  # O(1)
             out_of_scope.append(f)  # O(1)
 
@@ -1413,16 +1424,21 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add | O(m) stat
         if add:  # O(1)
             git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
-        staged = {f for f in git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0") if f}  # O(index) + process spawn
-        paths: list[str] = []  # empty: the index holds only this task's changes (also the one form git takes during a merge) | O(1)
-        if staged - {f.rstrip("/") for f in mine}:  # someone else staged a file: commit this task's paths only (#1505) | O(m)
-            own = [f for f in mine if f.rstrip("/") in staged]  # O(m)
-            if not own:  # no path here would commit the whole index | O(1)
-                return fail(1, "nothing to commit")  # O(1)
-            paths = ["--", *own]  # O(m)
         title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
         trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
-        r = git("--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else []), *paths, check=False)  # O(m) + process spawn
+        commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
+        index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
+        if any(os.path.exists(h) for h in heads):  # git takes no partial commit now | O(1) stat
+            foreign, r = commit_snapshot(index, mine, commit)  # O(index) + git spawns
+            if r is None:  # O(1)
+                return fail(1, "a merge or cherry-pick is in progress and the index holds files outside this commit: "  # O(m)
+                               + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
+        else:  # always name the paths: a file staged at any moment stays out (#1505) | O(1)
+            staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))  # O(index) + process spawn
+            own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]  # O(m)
+            if not own:  # no path here would commit the whole index | O(1)
+                return fail(1, "nothing to commit")  # O(1)
+            r = git(*commit, "--", *own, check=False)  # O(m) + process spawn
         if r.returncode != 0:  # O(1)
             err = (r.stderr or r.stdout).strip()  # O(len)
             print(err, file=sys.stderr)  # O(1)

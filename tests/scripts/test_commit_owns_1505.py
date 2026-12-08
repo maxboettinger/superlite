@@ -1,12 +1,15 @@
 """commit_task keeps to Owns (#1505): a tracked, modified test no task owns stays out of the checkpoint, with a note."""
 import json
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import (ENV, git, make_repo, run, write)  # noqa: E402
+from test_run_scripts import (ENV, SCRIPTS, _env, git, make_repo, run, write)  # noqa: E402
 
 SHARED = "tests/test_shared.py"
 OLD = "def test_s():\n    assert True\n"
@@ -73,6 +76,20 @@ def test_docs_task_leaves_fixer_tests(tmp_path):
         git(repo, "show", "--name-only", "--format=", r.stdout.strip()).splitlines() == ["docs/page.md"]
     assert r.stderr.count(note("I4", SHARED)) == 1
     assert r.stderr.count(note("I4", "tests/test_second.py")) == 1
+
+
+def test_docs_md_under_tests_joins_owner(tmp_path):
+    plan = "\n### I4 · x · Complexity 1 · Est. context 5k · Est. time 1 min\n\n**Owns:** `tests/test_x.py`\n"
+    repo = repo_with_shared(tmp_path, plan)
+    write(repo, "tests/docs.md", "old\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "docs")
+    write(repo, "tests/test_x.py", OLD)
+    write(repo, "tests/docs.md", "new\n")
+    r = commit(repo, tid="I4")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "show", f"{r.stdout.strip()}:tests/docs.md") == "new"
+    assert "tests/docs.md" not in r.stderr
 
 
 def test_also_commits_unowned_test(tmp_path):
@@ -189,3 +206,70 @@ def test_autocommit_reads_paths_literally(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert head_files(repo) == [f"M\t{glob_name}"]
     assert staged(repo) == [SHARED]
+
+
+# commit_task in a child process that stages SHARED, as another worker would, right after the staged-path scan
+RACE = """
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import commit_task
+real = commit_task.git
+def git(*args, **kw):
+    r = real(*args, **kw)
+    if "--cached" in args:
+        subprocess.run(["git", "add", sys.argv[2]], check=True)
+    return r
+commit_task.git = git
+sys.exit(commit_task.main(["T1", "--plan", "plan.md"]))
+"""
+
+
+@pytest.mark.parametrize("state", ["ordinary", "merge", "cherry-pick"])
+def test_autocommit_keeps_test_staged_after_the_scan_out(tmp_path, state):
+    repo = repo_with_shared(tmp_path)
+    if state != "ordinary":
+        main = git(repo, "branch", "--show-current")
+        git(repo, "checkout", "-q", "-b", "side")
+        write(repo, "src/a.py", "X = 1\n")
+        git(repo, "add", "src/a.py")
+        git(repo, "commit", "-q", "-m", "side")
+        git(repo, "checkout", "-q", main)
+        if state == "merge":
+            git(repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+        else:  # only a stopped (conflicted) cherry-pick leaves CHERRY_PICK_HEAD
+            write(repo, "src/a.py", "X = 2\n")
+            git(repo, "add", "src/a.py")
+            git(repo, "commit", "-q", "-m", "ours")
+            subprocess.run(["git", "cherry-pick", "side"], cwd=repo, capture_output=True)
+            git(repo, "rev-parse", "--verify", "CHERRY_PICK_HEAD")
+            write(repo, "src/a.py", "X = 1\n")
+            git(repo, "add", "src/a.py")
+    else:
+        write(repo, "src/a.py", "X = 1\n")
+    write(repo, SHARED, NEW)
+    r = subprocess.run([sys.executable, "-c", RACE, str(SCRIPTS), SHARED], cwd=repo, env=_env(ENV_ON),
+                       capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "show", f"HEAD:{SHARED}") == OLD.strip()
+    assert git(repo, "show", "HEAD:src/a.py") == "X = 1"
+    assert len(git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()) == (3 if state == "merge" else 2)
+    assert staged(repo) == [SHARED]
+
+
+def test_autocommit_refuses_a_merge_with_a_staged_unowned_test(tmp_path):
+    repo = repo_with_shared(tmp_path)
+    main = git(repo, "branch", "--show-current")
+    git(repo, "checkout", "-q", "-b", "side")
+    write(repo, "src/a.py", "X = 1\n")
+    git(repo, "add", "src/a.py")
+    git(repo, "commit", "-q", "-m", "side")
+    git(repo, "checkout", "-q", main)
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+    write(repo, SHARED, NEW)
+    git(repo, "add", SHARED)
+    head = git(repo, "rev-parse", "HEAD")
+    r = real_commit(repo)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"index holds files outside this commit: {SHARED}" in r.stdout
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert staged(repo) == ["src/a.py", SHARED]
