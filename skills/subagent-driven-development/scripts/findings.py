@@ -35,7 +35,7 @@ highest tier, drops a dismissed fingerprint (`DISMISSED ...`) and raises a findi
 (to add `--also` files) keeps its id and tier.
 Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the project corrections after the standing note.
 
-    findings.py dismiss FP --ruling TEXT --plan P     record that finding FP is not a defect (ledger row + progress ruling)
+    findings.py dismiss FP --ruling TEXT --plan P     record that finding FP needs no fix in this run: no defect, or a deferred fix (ledger row + progress ruling)
     findings.py rounds --plan P [--out FILE]          the ledger as markdown, one section per round
 
 No findings: `findings: none`; all dropped by the screen: `findings: none routed (u unverified, d dismissed)`. An unreadable report or plan prints `error: ...` to stderr and exits 2.
@@ -341,7 +341,11 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
            "Fix only these findings, one regression test each, except a doc- or comment-only fix (no code a test runs): "  # O(1)
            "its `FIXED` line ends `- no test: doc-only`. Red run first: run each regression test red before its fix "  # O(1)
            "(a fix already in place: take it out by hand for that run, then put it back); its `FIXED` line ends "  # O(1)
-           "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`.",  # O(1)
+           "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`. "  # O(1)
+           "Seams (`superlite:test-driven-development`, Bugfixes): test at the bug's call site; when that seam is missing, "  # O(1)
+           "test at the closest seam that fails on the unfixed code and put `- missing seam: <seam>` before the `- red:` part; "  # O(1)
+           "when no seam fails first, make no fix and report `NOT_FIXED - <finding> - missing seam: <seam>; evidence: "  # O(1)
+           "<reproduction>` (a plan gap the coordinator rules on).",  # O(1)
            "",  # O(1)
            verify]  # O(1)
     if plan_free:  # O(1)
@@ -734,7 +738,7 @@ def main(argv: list[str] | None = None) -> int:  # O(d + route)
     r.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to every fix brief; inline text is not accepted")  # O(1)
     r.add_argument("--send", action="store_true", help="start one fixer worker per brief (fleet on only)")  # O(1)
     r.add_argument("reports", nargs="+", metavar="REPORT.json")  # O(1)
-    d = sub.add_parser("dismiss", help="record a finding fingerprint as not a defect")  # O(1)
+    d = sub.add_parser("dismiss", help="record a finding fingerprint as no defect or as a deferred fix")  # O(1)
     d.add_argument("fp")  # O(1)
     d.add_argument("--ruling", required=True)  # O(1)
     d.add_argument("--plan", required=True)  # O(1)
