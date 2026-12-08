@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_worker_spec.py: fleet.worker_spec, the account filter and T3 workers in the counts (T9)
 import json
 import pytest
-from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
 from test_fleet_for_dispatch import dwld, _go  # noqa: F401  (fixtures)
 import fleet_io  # noqa: E402
 import worker_backend  # noqa: E402
@@ -38,12 +38,14 @@ def test_retry_account_keeps_instances(world):
 def test_spawn_unchanged_after_extraction(world):
     fleet.main(["on", "--accounts", "claude1,claude3"])
     fleet.spawn(world.sd, world.plan, "sonnet", world.proj)
-    start = next(c for c in world.fh.calls if c[0] == "start_agent")
-    argv = start[2]
-    assert start[1] == "sl-proj-main-w1" and argv[:10] == HEAD and argv[10].startswith("Read(//") and argv[11:] == TAIL
     w = json.loads((world.sd / "fleet.json").read_text())["workers"]["W1"]
+    argv = w["launch"]["argv"]
+    if not REAL:  # the seam check (SUPERLITE_REAL=1) runs the real herdr_client: no in-process call list
+        start = next(c for c in world.fh.calls if c[0] == "start_agent")
+        assert start[1] == "sl-proj-main-w1" and start[2] == argv
+    assert argv[:10] == HEAD and argv[10].startswith("Read(//") and argv[11:] == TAIL
     assert {k: v for k, v in w.items() if k not in ("launch", "run_config")} == {"name": "sl-proj-main-w1", "account": "claude3", "agent": "superlite:implementer", "tier": "sonnet", "model": "sonnet", "state": "ready", "task": None, "role": "implementer", "one_turn": False, "pane_id": "w6:p1"}
-    assert w["launch"]["argv"] == argv and w["launch"]["env"]["CLAUDE_CONFIG_DIR"] == "/u/.claude-account3" and w["launch"]["env"]["SUPERLITE_FLEET_WORKER"] == "W1"
+    assert w["launch"]["env"]["CLAUDE_CONFIG_DIR"] == "/u/.claude-account3" and w["launch"]["env"]["SUPERLITE_FLEET_WORKER"] == "W1"
 
 
 def test_own_counts_t3_threads(world, monkeypatch):
