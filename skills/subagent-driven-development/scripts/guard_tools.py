@@ -695,13 +695,18 @@ _IMPORT = re.compile(r"(?m)(?:^|[;:])[ \t]*(?:from\s+[\w.]+\s+)?import\s+(\([^)]
 _STR_OPEN = re.compile(r"([rRbBuUfF]{0,2})('''|\"\"\"|'|\")")
 
 
-def _final(v: str) -> str:  # O(len(v)) | an unknown piece becomes a `?` component below an absolute literal prefix (or an f-string's), else all is unknown
+def _final(v: str, named: bool = False) -> str:  # O(len(v)) | an unknown piece becomes a `?` component below an absolute literal prefix (or an f-string's), else all is unknown; named: a content writer takes the path
     if _UNK not in v:  # O(len(v))
         return v  # O(1)
     pre = v[:v.index(_UNK)]  # O(len(v))
     cut = max(pre.rfind("/"), pre.rfind("\\"))  # O(len(pre))
     folder = pre[:cut + 1]  # O(len(pre))
-    return folder + "?" if pre and cut >= 0 and _is_abs(pre) else "?"  # O(len(pre))
+    if pre and cut >= 0 and _is_abs(pre):  # O(len(pre))
+        return folder + "?"  # O(1)
+    parts = [x for x in folder.replace("\\", "/").split("/") if x not in ("", ".")]  # O(len(folder))
+    if named and len(parts) >= 2 and parts[0] == ".superlite" and parts[1] in ("briefs", "scratch") and ".." not in parts and not _is_abs(pre) and "/" not in v[v.index(_UNK) + 1:].replace("\\", "/"):  # a brief or scratch file whose name is the only unknown part (#1503)  # O(len(v))
+        return folder + "?"  # O(1)
+    return "?"  # O(1)
 
 
 def _scan_close(code: str, i: int) -> int:  # O(len(code)) | index of the bracket closing the one at i (len(code) if none)
@@ -769,8 +774,8 @@ def _ospath(fn: str, x: str) -> str:  # O(len(x)) | os.path.dirname / abspath / 
 
 
 def _join1(x: str, y: str) -> str:  # O(len(x) + len(y)) | os.path.join / Path division of two literals
-    if _UNK in x:  # an unknown piece swallows what follows  # O(len(x))
-        return x  # O(1)
+    if _UNK in x:  # what follows an unknown piece stays visible to _final; a wholly unknown value stays one  # O(len(x))
+        return x if x == _UNK else x + "/" + y  # O(len(x) + len(y))
     if _is_abs(y) or not x:  # an absolute part starts over  # O(1)
         return y  # O(1)
     return x + y if x.endswith("/") else x + "/" + y  # O(len(x) + len(y))
@@ -808,7 +813,7 @@ class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, na
                 right = self.prod()  # O(len(s))
                 if right is None:  # O(1)
                     return None  # O(1)
-                left = self._cross(left, right, lambda x, y: x if _UNK in x else x + y)  # plain concatenation  # O(64)
+                left = self._cross(left, right, lambda x, y: (x + y if "/" in y else x) if _UNK in x else x + y)  # plain concatenation, a suffix with a folder stays visible to _final  # O(64)
             else:  # O(1)
                 break  # O(1)
         return left  # O(1)
@@ -1001,10 +1006,10 @@ def _compose_raw(text: str, names: dict[str, list[str]], atom_only: bool = False
     return _Comp(text.strip(), names).top(atom_only)  # O(len(text))
 
 
-def _compose(text: str, names: dict[str, list[str]], atom_only: bool = False) -> list[str] | None:  # O(len(text))
+def _compose(text: str, names: dict[str, list[str]], atom_only: bool = False, named: bool = False) -> list[str] | None:  # O(len(text))
     """_compose_raw with each value finalised: "/tmp/s/?" for an unknown piece below an absolute prefix, else "?"."""
     r = _compose_raw(text, names, atom_only)  # O(len(text))
-    return _uniq([_final(v) for v in r]) if r is not None else None  # O(len(r))
+    return _uniq([_final(v, named) for v in r]) if r is not None else None  # O(len(r))
 
 
 _DOT_NAME = re.compile(r"\.name(?![\w(])")  # O(1)
@@ -1223,7 +1228,7 @@ Arg = tuple[str | None, str | None]  # O(1)
 _ArgFn = Callable[[list[Arg], str], list[str]]  # O(1)
 
 
-def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], int]:  # O(len(code) - pos)
+def _parse_args(code: str, pos: int, lang: str, bare: bool, named: bool = False) -> tuple[list[Arg], int]:  # O(len(code) - pos)
     n = len(code)  # O(1)
     i = pos  # O(1)
     while i < n and code[i] in " \t":  # O(n)
@@ -1301,7 +1306,7 @@ def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], 
                 val = _Name(ident)  # O(1)
                 val.alts = _NAMES[0][ident]  # O(1)
         if val is None and lang == "py":  # a composition of literals and names: the path, or one with a `?` component  # O(n)
-            alts = _compose(code[start:i], _NAMES[0])  # O(n)
+            alts = _compose(code[start:i], _NAMES[0], named=named)  # O(n)
             if alts and len(alts) == 1:  # O(1)
                 val = None if alts[0] == "?" else alts[0]  # O(1)
             elif alts:  # O(1)
@@ -2306,6 +2311,7 @@ def _py_ends(args: list[Arg]) -> tuple[str, str]:  # O(len(args)) | the source a
     return _t(src), _t(dst)  # O(1)
 
 
+_PY_OPEN = r"(?<![\w.])open\s*\("  # O(1)
 _PYP = r"(?<![\w.])(?:(?:shutil|os|os\.path|pathlib)\.)?"
 _NODE_FS = (r"(?:(?<![\w$.])|\b(?:fs|fsp|promises|fse|fsExtra)\.|"
             r"require\(\s*['\"](?:node:)?(?:fs|fs/promises|fs-extra)['\"]\s*\)\.)")
@@ -2314,7 +2320,7 @@ _RB_FU = r"(?<![\w.])(?:FileUtils|Fileutils)(?:\.|::)"
 
 _CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
     "py": [
-        (r"(?<![\w.])open\s*\(", _a_open(0, 1)),
+        (_PY_OPEN, _a_open(0, 1)),
         (r"(?<![\w$])(?:\w+\.)*(?:ZipFile|TarFile)\s*\(", _a_open(0, 1)),
         (r"\bos\.open\s*\(", _a_osopen),
         (_PYP + r"(?:copy|copy2|copyfile|copytree|move|rename|renames|replace|link|symlink)\s*\(", _a_py_dest),
@@ -2396,7 +2402,7 @@ _PY_PATH = r"(?:Path|PurePath|PosixPath|WindowsPath)\(\s*(['\"])((?:(?!\1).)*)\1
 _PY_MOVE = _PYP + r"(rename|renames|replace|move|copy)\s*\(|(?<![\w])(?:\w+\.)*(copyfile|copy2|copytree)\s*\("  # O(1) | the calls that give a link a new name
 
 
-def _receiver(code: str, pos: int) -> list[str] | None:  # O(300 * len(code)) | the values of the Path expression ending at pos
+def _receiver(code: str, pos: int, named: bool = False) -> list[str] | None:  # O(300 * len(code)) | the values of the Path expression ending at pos
     """The longest single atom (a name, Path(...), (a / b)) ending right before the `.method` at pos, composed; a string
     literal is no Path, a receiver that is not understood is None."""
     j = pos  # O(1)
@@ -2410,7 +2416,7 @@ def _receiver(code: str, pos: int) -> list[str] | None:  # O(300 * len(code)) | 
             continue  # O(1)
         r = _compose_raw(code[k:j], _NAMES[0], True)  # O(len(code))
         if r is not None:  # an object this knows nothing about (gzip, a call) keeps the module-function reading  # O(1)
-            return None if all(v == _UNK for v in r) else _uniq([_final(v) for v in r])  # O(len(r))
+            return None if all(v == _UNK for v in r) else _uniq([_final(v, named) for v in r])  # O(len(r))
     return None  # O(1)
 
 
@@ -2481,13 +2487,14 @@ def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] 
         if name == "replace" and _str_name(code, m.start()):  # str.replace on a name bound to strings is no move  # O(len(code))
             continue  # O(1)
         lits: list[str | None] = [None]  # O(1)
-        recv = _receiver(code, m.start())  # O(300 * len(code))
+        writes = name in ("write_text", "write_bytes", "open")  # a content writer: its file name may be unknown (#1503)  # O(1)
+        recv = _receiver(code, m.start(), writes)  # O(300 * len(code))
         if recv is not None:  # a Path, a name or a parenthesised composition: its values, `?` pieces included  # O(1)
             lits = list(recv)  # O(1)
         else:  # O(1)
             pm = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
             lits = [pm.group(2) if pm else None]  # O(1)
-        args0, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
+        args0, end = _parse_args(code, m.end() - 1, "py", False, name == "open")  # io.open('p', 'w') names its file here  # O(len(code))
         is_os = code[max(0, m.start() - 2):m.start()].endswith("os")  # O(1)
         moves = False  # a Path move: copies() reports it (#1278)  # O(1)
         if name in ("rename", "replace"):  # a Path source is written too: its values, `?` pieces kept; an unreadable Path(...) is `?` unless a tempfile made it (#1263, #1276)  # O(1)
@@ -2877,7 +2884,7 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
             pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
-            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
+            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"), pat == _PY_OPEN)  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
             for c in _expand(args):  # O(64)
                 out.extend(action(c, code[pos:end]))  # O(len(args))
