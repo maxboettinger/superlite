@@ -7,7 +7,7 @@ PIN_BULLET = (
     "`no pin point` or `pin check failed` line is a finding (tier 2: put the pin file back and adapt "
     "the code, or the coordinator records `Ruling: pin <file> - <why>`); cite the pin file's line, or "
     "for `missing` and `pin check failed` the `**Pin:**` line of the plan or design. Judge each "
-    "`changed, ruled:` line from its reason; the fast path does not apply while section 0d lists "
+    "`..., ruled:` line from its reason; the fast path does not apply while section 0d lists "
     "anything but `unchanged`."
 )
 GATES_ROW = (
