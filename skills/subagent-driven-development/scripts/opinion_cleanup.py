@@ -18,6 +18,7 @@ if TYPE_CHECKING:  # O(1)
 
 TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted", "rolled_back"})  # T3's TERMINAL_RUN_STATUSES | O(1)
 POLL_S = 2.0  # O(1)
+STALE_S = 900.0 + 300.0  # one member's timeout (opinion.TIMEOUT_S) plus a grace: T3 lists no later thread | O(1)
 
 
 def stop_line(thread: str) -> str:  # O(1)
@@ -85,6 +86,8 @@ def clean_one(sd: Path, rec: dict[str, Any]) -> tuple[bool, list[str]]:  # (reco
             row = find_thread(now["project"], now["nonce"])  # O(r)
             if row is None:  # O(1)
                 if now["state"] == "submitted":  # the client is dead and T3 has no thread | O(1)
+                    return _close(sd, now)  # O(git)
+                if time.time() - now.get("created", 0) > STALE_S and not opinion_records.pid_alive(now.get("client_pid")):  # O(1)
                     return _close(sd, now)  # O(git)
                 return False, [pending_line(now["member"], now["nonce"])]  # O(1)
             if not _move(sd, now, state="pending", thread=row["threadId"]):  # O(1)

@@ -174,6 +174,19 @@ def test_wait_names_the_nonce_without_a_thread(run):
     assert opinion_cleanup.cleanup(run.sd, wait=True, limit_s=0) == (3, [f"still running: sol {rec['nonce']}"])
 
 
+def test_thread_less_pending_record_closes_once_stale(run):
+    """The client hung and was killed, `run` moved the record to pending, and T3 never lists a thread."""
+    rec = run.record(state="pending", client_pid=dead_pid())
+    assert opinion_cleanup.cleanup(run.sd) == (0, [opinion_cleanup.pending_line("sol", rec["nonce"])])
+    assert run.state(rec) == "pending" and run.has_ref(rec)  # T3 may still list it
+    opinion_records.update(run.sd, rec["nonce"], created=rec["created"] - 3600, client_pid=os.getpid())
+    opinion_cleanup.cleanup(run.sd)
+    assert run.state(rec) == "pending"  # the client still runs
+    opinion_records.update(run.sd, rec["nonce"], client_pid=dead_pid())
+    assert opinion_cleanup.cleanup(run.sd, wait=True, limit_s=0) == (0, [])
+    assert run.state(rec) == "failed" and not run.has_ref(rec)
+
+
 def test_only_limits_to_given_nonces(run):
     a = run.record("sol", state="submitted", client_pid=dead_pid())
     b = run.record("astra", state="submitted", client_pid=dead_pid())
