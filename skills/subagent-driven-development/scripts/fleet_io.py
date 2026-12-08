@@ -1673,7 +1673,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
     def __init__(self, sd: str | Path, ids: list[str] | None) -> None:  # O(w)
         sd = self.sd = Path(sd)  # O(1)
         workers = fs.load(sd)["workers"]  # O(w)
-        self.pending = list(ids) if ids else [k for k, v in workers.items() if (v.get("state") == "busy" or (v.get("state") == "stopping" and v.get("sent") and int(v.get("collected") or 0) != int(v.get("sent") or 0))) and of_run(sd, v)]  # busy, or stopping with a send not yet collected | O(w)
+        self.pending = list(ids) if ids else [k for k, v in workers.items() if v.get("state") == "busy" and of_run(sd, v)] + [k for k, v in workers.items() if v.get("state") == "stopping" and v.get("sent") and int(v.get("collected") or 0) != int(v.get("sent") or 0) and of_run(sd, v)]  # busy, then stopping with a send not yet collected | O(w)
         self.changed = {}  # wid -> ms the state first read done or idle | O(1)
         self.seen: dict[str, dict[str, Any]] = {}  # wid -> {t: stop t, first: ms first seen, text, lag}; a flushed transcript is read once per stop record, a lagging one each poll | O(1)
         self.kinds = {}  # wid -> (stop t, transcript size, stop_turn kind): one transcript read per stop record and size | O(1)
