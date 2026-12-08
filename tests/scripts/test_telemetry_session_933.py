@@ -109,6 +109,22 @@ def test_kind_mode_start_word(tmp_path):
     assert sfile("mode").read_text().strip() == "debug"
 
 
+def test_refactor_command_sets_mode(tmp_path):
+    prompt(tmp_path, "/superlite:refactor tidy the store secretword")
+    (line,) = lines("invoke")
+    assert (line["name"], line["via"]) == ("superlite:refactor", "command")
+    (m,) = lines("mode")
+    assert m["mode"] == "refactor"
+    assert sfile("mode").read_text().strip() == "refactor"
+
+
+def test_start_refactor_sets_mode(tmp_path):
+    prompt(tmp_path, "/superlite:start refactor tidy y")
+    (line,) = lines("mode")
+    assert line["mode"] == "refactor"
+    assert sfile("mode").read_text().strip() == "refactor"
+
+
 def test_kind_mode_regular_once(tmp_path):
     skill(tmp_path, "superlite:brainstorming")
     assert [e["mode"] for e in lines("mode")] == ["regular"]

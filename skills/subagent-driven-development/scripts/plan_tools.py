@@ -25,6 +25,7 @@ from __future__ import annotations  # O(1)
 import argparse  # O(1)
 import ast  # O(1)
 import configparser  # O(1)
+import difflib  # O(1)
 import hashlib  # O(1)
 import importlib.util  # O(1)
 import io  # O(1)
@@ -40,7 +41,7 @@ from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
 from types import ModuleType  # O(1)
-from typing import TYPE_CHECKING, Any  # O(1)
+from typing import TYPE_CHECKING, Any, NamedTuple  # O(1)
 
 if TYPE_CHECKING:  # O(1)
     from typing_extensions import Self  # O(1)
@@ -400,6 +401,13 @@ class Task:  # O(1)
         return f  # O(1)
 
 
+def pin_files(text: str) -> list[str]:  # O(C) the paths of the first header line `**Pin:** <path>, <path>` (#1514)
+    head = re.split(r"^#{2,}\s", text, maxsplit=1, flags=re.M)[0]  # O(C)
+    m = re.search(r"^\*\*Pin:\*\*(.*)$", head, re.M | re.I)  # O(C)
+    names = (part.strip(" \t\r`") for part in m.group(1).split(",")) if m else ()  # O(s)
+    return list(dict.fromkeys(n for n in names if n))  # O(s) keeps order, drops repeats
+
+
 class Plan:  # O(1)
     def __init__(self, text: str, path: Path | None = None) -> None:  # O(C+L) total
         self.path = path  # O(1)
@@ -487,6 +495,9 @@ class Plan:  # O(1)
     def header_edges_hard(self) -> bool:  # O(C) the header line `**Edges:** hard (<why>)` keeps every Consumes edge
         head = re.split(r"^#{2,}\s", self.text, maxsplit=1, flags=re.M)[0]  # O(C)
         return bool(re.search(r"^\*\*Edges:\*\*[ \t]*hard\b", head, re.M | re.I))  # O(C)
+
+    def header_pin(self) -> list[str]:  # O(C)
+        return pin_files(self.text)  # O(C)
 
     def header_max_chars(self) -> int | None:  # O(C)
         m = re.search(r"^\*\*Max chars:\*\*\s*([\d_,]+)", self.text, re.M)  # O(C)
@@ -1277,6 +1288,230 @@ class Issue(str):  # O(1) a lint message that also records which tasks it is abo
         o = super().__new__(cls, msg)  # O(s)
         o.tasks, o.scope, o.chain = tuple(tasks), scope, chain  # O(t)
         return o  # O(1)
+
+
+def pin_owners(plan: Plan, pins: list[str]) -> dict[str, list[str]]:  # O(n*p*o*s) pin path -> non-draft tasks whose Owns covers it, as dispatch matches
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import next_tasks  # lazy | O(1)
+    tasks = [t for t in plan.tasks if t.status != "draft"]  # O(n*k*s)
+    return {f: [t.id for t in tasks if next_tasks.owns_match(f, t.owns)] for f in pins}  # O(n*p*o*s)
+
+
+def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n + q*s)) #1514: source changes wait for the task that writes the pin
+    pins = plan.header_pin()  # O(C)
+    if not pins:  # O(1)
+        return []  # O(1)
+    owned = pin_owners(plan, pins)  # O(n*p*o*s)
+    import next_tasks  # pin_owners put SCRIPT_DIR on the path | O(1)
+    import testcmd  # lazy | O(1)
+
+    def is_pin(entry: str) -> bool:  # O(p*s) either way: the entry lies under a pin, or holds one
+        return next_tasks.owns_match(entry, pins) or any(next_tasks.owns_match(f, [entry]) for f in pins)  # O(p*s)
+
+    sources: dict[str, str] = {}  # task id -> the first source path in its Owns | O(1)
+    for t in plan.tasks:  # O(n) iterations
+        if t.status != "draft":  # O(k*s)
+            src = next((o for o in t.owns if not is_pin(o) and not testcmd.is_test_path(o)), None)  # O(o*p*s)
+            if src:  # O(1)
+                sources[t.id] = src  # O(1)
+    out = [Issue(f"PIN: {f} is a pin file but no task owns it and it does not exist", sources, "task" if sources else "plan")  # O(p*n)
+           for f, ids in owned.items() if not ids and root is not None and not (root / f).exists()]  # O(p*d)
+    owners = list(dict.fromkeys(i for ids in owned.values() for i in ids))  # O(p*n)
+    if len(owners) > 1:  # O(1)
+        out.append(Issue(f"PIN: pin files are owned by {', '.join(owners)}; one pin task owns them all", owners))  # O(n)
+    if len(owners) != 1:  # O(1)
+        return out  # O(1)
+    pin = owners[0]  # O(1)
+    if pin in sources:  # O(1)
+        out.append(Issue(f"PIN: {pin} is the pin task but also changes {sources[pin]}; move that change into a task that depends on {pin}", [pin]))  # O(s)
+    try:  # O(1)
+        graph = parse_taskgraph(plan)  # O(L*s + e log n)
+    except PlanError:  # lint_plan reports the taskgraph itself | O(1)
+        return out  # O(1)
+    hard = hard_edges(plan)  # O(L*s)
+
+    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
+        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
+            return True  # O(1)
+        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
+
+    reach = ancestors(graph)  # O(e*n)
+    sure = ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+    for tid in sources:  # O(n) iterations
+        if tid == pin or pin in sure.get(tid, set()):  # O(1)
+            continue  # O(1)
+        why = (f"reaches the pin task {pin} only through edges dispatch may skip" if pin in reach.get(tid, set())  # O(1)
+               else f"changes {sources[tid]} but does not depend on the pin task {pin}")  # O(s)
+        out.append(Issue(f"PIN: {tid} {why}; add {pin} --> {tid} to the taskgraph", [tid]))  # O(s)
+    return out  # O(1)
+
+
+class PinReport(NamedTuple):  # O(1) the review packet's Pin section (#1514)
+    lines: list[str]  # O(1) the section, heading first, a blank line last; [] without a `**Pin:**` line
+    open: int  # O(1) pin files changed after the pin, missing, without a pin point, or a failed check
+    ruled: int  # O(1) pin files with an open status cleared by a `Ruling: pin <file> - <why>` line
+
+
+PIN_HEAD = "## 0d. Pin (tests that hold the behaviour; a pin file changed after the pin without a ruling is a finding)"  # O(1)
+PIN_COMMIT_RE = re.compile(r"^\s*(?:[-*+]\s*)?commit\s+(\S+)\s+([0-9a-f]{7,40})\b", re.M)  # O(1) ledger `- commit Tn <sha>`
+PIN_START_RE = re.compile(r"^\s*(?:[-*+]\s*)?start\s+([0-9a-f]{7,40})\b", re.M)  # O(1) ledger `- start <sha>`
+PIN_RULING_RE = re.compile(r"Ruling:\s*pin\s+`?([^\s`]+)`?\s+-\s+(.+?)\s*$", re.M)  # O(1) `Ruling: pin <file> - <why>`
+
+
+class PinCheckError(Exception):  # O(1) a git call the pin check needs failed
+    pass  # O(1)
+
+
+def _pin_git(root: Path, *args: str) -> bytes:  # O(1) + 1 git spawn; stdout, or PinCheckError
+    try:  # O(1)
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=30)  # O(1) + git spawn
+    except (OSError, subprocess.TimeoutExpired) as exc:  # O(1)
+        raise PinCheckError(f"git {args[0]}: {exc.__class__.__name__}") from exc  # O(1)
+    if r.returncode != 0:  # O(1)
+        err = r.stderr.decode("utf-8", "replace").strip().splitlines()  # O(e)
+        raise PinCheckError(f"git {' '.join(args[:3])} exited {r.returncode}{': ' + err[-1] if err else ''}")  # O(s)
+    return r.stdout  # O(1)
+
+
+def _pin_blob(root: Path, sha: str, rel: str) -> bytes | None:  # O(B) + 2 git spawns; the file at sha, None when absent there
+    if not _pin_git(root, "ls-tree", sha, "--", rel).strip():  # O(1) + git spawn
+        return None  # O(1)
+    return _pin_git(root, "show", f"{sha}:{rel}")  # O(B) + git spawn
+
+
+def _pin_counts(old: bytes, new: bytes) -> tuple[int, int]:  # O(L^2) worst (difflib) lines added and removed
+    a = old.decode("utf-8", "replace").splitlines(keepends=True)  # O(B)
+    b = new.decode("utf-8", "replace").splitlines(keepends=True)  # O(B)
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()  # O(L^2) worst
+    diff = [op for op in ops if op[0] != "equal"]  # O(ops)
+    return sum(j2 - j1 for _, _, _, j1, j2 in diff), sum(i2 - i1 for _, i1, i2, _, _ in diff)  # O(ops)
+
+
+def _pin_status(root: Path, rel: str, sha: str, task: bool, pins: list[str], rulings: dict[str, str]) -> tuple[str, int, int]:  # O(B + L^2) + git spawns
+    import next_tasks  # pin_owners put SCRIPT_DIR on the path | O(1)
+    import testcmd  # lazy | O(1)
+    path = root / rel  # O(1)
+    if not path.is_file():  # O(1)
+        return "missing", 1, 0  # O(1)
+    note = ""  # O(1)
+    blob = _pin_blob(root, sha, rel)  # O(B) + git spawns
+    if blob is None and task:  # O(1)
+        return f"no pin point (not in {sha[:10]})", 1, 0  # O(1)
+    if blob is None:  # a new pin file: pinned at the first commit after the point that adds it | O(1)
+        added = _pin_git(root, "log", "--reverse", "--diff-filter=A", "--format=%H", f"{sha}..HEAD", "--", rel).decode().split()  # O(c) + git spawn
+        if not added:  # O(1)
+            return "no pin point (not committed)", 1, 0  # O(1)
+        names = _pin_git(root, "diff", "--name-only", sha, added[0]).decode("utf-8", "replace").splitlines()  # O(F) + git spawn
+        if any(n and not testcmd.is_test_path(n) and not next_tasks.owns_match(n, pins) for n in names):  # O(F*p*s)
+            return f"no pin point (source changed with or before the pin in {added[0][:10]})", 1, 0  # O(1)
+        blob = _pin_blob(root, added[0], rel) or b""  # O(B) + git spawns
+        note = f" (pinned at {added[0][:10]}, the commit that added it)"  # O(1)
+    disk = path.read_bytes()  # O(B) content, never the index: a shadow checkpoint leaves the file untracked
+    if disk == blob:  # O(B)
+        return "unchanged" + note, 0, 0  # O(1)
+    if rel in rulings:  # O(1)
+        return f"changed, ruled: {rulings[rel]}", 0, 1  # O(1)
+    add, rem = _pin_counts(blob, disk)  # O(L^2) worst
+    return f"changed after the pin (+{add} -{rem})" + note, 1, 0  # O(1)
+
+
+def _pin_none(pins: list[str], why: str, rulings: dict[str, str]) -> PinReport:  # O(p)
+    lines = [f"- {f}: no pin point ({why})" + (f", ruled: {rulings[f]}" if f in rulings else "") for f in pins]  # O(p*s)
+    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins))  # O(p)
+
+
+def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> PinReport:  # O(C+L + n*p*o*s + p*(B + L^2)) + git spawns
+    try:  # O(1)
+        text = Path(plan_path).read_text(encoding="utf-8-sig")  # O(C)
+    except (OSError, UnicodeDecodeError):  # pt_review read it already; no plan text, no pin list | O(1)
+        return PinReport([], 0, 0)  # O(1)
+    pins = pin_files(text)  # O(C)
+    if not pins:  # O(1)
+        return PinReport([], 0, 0)  # O(1)
+    root = Path(root)  # O(1)
+    try:  # O(1)
+        led = ledger.read_text(encoding="utf-8", errors="replace") if ledger.is_file() else ""  # O(file size)
+        rulings: dict[str, str] = {}  # O(1)
+        for m in PIN_RULING_RE.finditer(text + "\n" + led):  # O(C + file size)
+            rulings.setdefault(m.group(1), m.group(2))  # O(1)
+        owned = pin_owners(Plan(text, Path(plan_path)), pins)  # O(C+L + n*p*o*s)
+        owners = list(dict.fromkeys(i for ids in owned.values() for i in ids))  # O(p*n)
+        if len(owners) > 1:  # O(1)
+            return _pin_none(pins, f"owned by {', '.join(owners)}", rulings)  # O(p)
+        if owners:  # the pin point is the pin task's first commit; a later fix commit under it is a change | O(1)
+            commits: dict[str, str] = {}  # O(1)
+            for m in PIN_COMMIT_RE.finditer(led):  # O(file size)
+                commits.setdefault(m.group(1), m.group(2))  # O(1)
+            if owners[0] not in commits:  # O(1)
+                return _pin_none(pins, f"{owners[0]} has no commit in the ledger", rulings)  # O(p)
+            ref, label = commits[owners[0]], owners[0]  # O(1)
+        else:  # O(1)
+            start = PIN_START_RE.search(led)  # O(file size)
+            ref, label = base or (start.group(1) if start else ""), "base"  # O(1)
+            if not ref:  # O(1)
+                return _pin_none(pins, "no --base and no start line in the ledger", rulings)  # O(p)
+        sha = _pin_git(root, "rev-parse", "--verify", "-q", ref + "^{commit}").decode().strip()  # O(1) + git spawn
+        lines, n_open, n_ruled = [PIN_HEAD, f"Pin point: {label} {sha[:10]}"], 0, 0  # O(1)
+        for f in pins:  # O(p) iterations
+            status, o, r = _pin_status(root, f, sha, bool(owners), pins, rulings)  # O(B + L^2) + git spawns
+            if o and f in rulings:  # a ruling clears every open status of its file | O(1)
+                status, o, r = f"{status}, ruled: {rulings[f]}", 0, 1  # O(s)
+            lines.append(f"- {f}: {status}")  # O(s)
+            n_open, n_ruled = n_open + o, n_ruled + r  # O(1)
+        return PinReport([*lines, ""], n_open, n_ruled)  # O(p)
+    except (PinCheckError, OSError) as exc:  # O(1)
+        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0)  # O(1)
+
+
+def splice_pin(packet: str, report: PinReport) -> str:  # O(P) P = packet chars
+    if not report.lines:  # without a `**Pin:**` line the packet stays byte-identical | O(1)
+        return packet  # O(1)
+    lines, n = packet.split("\n"), len(report.lines)  # O(P)
+    first_h = next((i for i, x in enumerate(lines) if x.startswith("## ")), len(lines))  # O(P)
+    at = next((i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents")), None)  # O(P)
+    at = at if at is not None else next((i for i, x in enumerate(lines) if x.startswith("## 4. Test summary")), None)  # O(P)
+    ends = [i for i, x in enumerate(lines) if re.fullmatch(r"End of packet \(\d+ lines\)", x)]  # O(P)
+    if at is None:  # O(1)
+        at = ends[-1] if ends else len(lines)  # O(1)
+    head = next((i for i, x in enumerate(lines) if x.startswith("This packet has ")), None)  # O(P)
+    if head is not None:  # O(1)
+        lines[head] = re.sub(r"(This packet has |End of packet \()(\d+)( lines)", lambda m: f"{m[1]}{int(m[2]) + n}{m[3]}", lines[head])  # O(s)
+    if ends:  # O(1)
+        lines[ends[-1]] = re.sub(r"\d+", lambda m: str(int(m[0]) + n), lines[ends[-1]], count=1)  # O(s)
+    if report.open + report.ruled:  # O(1)
+        if lines[0] == "# Review packet: FAST PATH":  # O(1)
+            lines[0] = "# Review packet: REVIEW REQUIRED (pin changed)"  # O(1)
+        st = next((i for i in range(first_h) if lines[i].startswith(("Nothing is open", "Open items: "))), None)  # O(P) the cut-diff variant `Nothing is open, but ...` too
+        if st is not None and lines[st].startswith("Nothing is open:"):  # O(1)
+            lines[st] = (f"Open items: {report.open} pin file(s) changed after the pin, missing or without a pin point; "  # O(1)
+                         f"{report.ruled} ruled (section 0d).")  # O(1)
+        elif st is not None:  # O(1)
+            lines[st] += f" Pin: {report.open} open, {report.ruled} ruled (section 0d)."  # O(s)
+    return "\n".join(lines[:at] + report.lines + lines[at:])  # O(P)
+
+
+def pin_packet(argv: list[str]) -> None:  # O(packet + pin_section) + file I/O; after pt_review wrote the packet
+    import pt_review  # main put SCRIPT_DIR on the path | O(1)
+    try:  # O(1)
+        a = pt_review.build_parser().parse_args(argv)  # O(1) pt_review accepted the same argv
+        src = a.spec if a.inline else a.plan  # O(1)
+        if a.cmd != "packet" or not src or not pin_files(Path(src).read_text(encoding="utf-8-sig")):  # O(C)
+            return  # O(1)
+        root = Path(a.root or ".").resolve()  # O(1)
+        out = Path(a.out) if a.out else root / ".superlite" / "review-packet.md"  # O(1) as pt_review picks it
+        ledger = Path(a.ledger) if a.ledger else root / ".superlite" / "progress.md"  # O(1)
+        pins = pin_files(Path(src).read_text(encoding="utf-8-sig"))  # O(C)
+        report = pin_section(Path(src), root, a.base, ledger)  # O(pin_section)
+        text = out.read_text(encoding="utf-8")  # O(P)
+    except (SystemExit, OSError, UnicodeDecodeError) as exc:  # O(1)
+        print(f"pin: no Pin section ({exc.__class__.__name__})", file=sys.stderr)  # O(1)
+        return  # O(1)
+    new = splice_pin(text, report)  # O(P)
+    out.write_text(new, encoding="utf-8", newline="\n")  # O(P)
+    flipped = new.split("\n", 1)[0] != text.split("\n", 1)[0]  # O(P)
+    print(f"pin: {len(pins)} file(s), {report.open} open, {report.ruled} ruled"  # O(1)
+          f"{'; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)' if flipped else ''}")  # O(1)
 
 
 def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:  # O(1)
@@ -3207,6 +3442,12 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             if mech_why:  # O(1)
                 issues.append(Issue(f"KIND: {t.id} is not mechanical: {'; '.join(mech_why)}", [t.id]))  # O(1)
 
+    try:  # O(1)
+        proot = stable_root(str(plan.path)) if plan.path else None  # O(d)
+    except (OSError, ValueError):  # O(1)
+        proot = None  # O(1)
+    issues.extend(pin_lint(plan, proot))  # O(n*o*p + e*n)
+
     # SPEC coverage
     spec_off = False  # O(1)
     if getattr(args, "spec", None):  # O(1)
@@ -4049,7 +4290,10 @@ def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
         except PlanError as exc:  # O(1)
             print(f"error: {exc}", file=sys.stderr)  # O(1)
             return exc.code  # O(1)
-        return pt_review.main(argv)  # O(1)
+        rc = pt_review.main(argv)  # O(1)
+        if rc == 0 and argv[0] == "packet":  # the Pin section goes in after pt_review wrote the packet (#1514) | O(1)
+            pin_packet(argv)  # O(packet + pin_section)
+        return rc  # O(1) the exit code stays pt_review's
     args = build_parser().parse_args(argv)  # O(1)
     try:  # O(1)
         if isinstance(getattr(args, "plan", None), str):  # O(1)

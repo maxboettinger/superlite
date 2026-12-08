@@ -5,7 +5,7 @@ description: Use when you have an approved design or requirements for a multi-st
 
 # Writing Plans
 
-A plan is a set of contracts Sonnet implementers can execute without asking questions, and also the input to the 0.3 engine: a machine-readable task graph, interface stubs, per-task time predictions, a predicted schedule and probe plans. Write it so scripts can parse it. Code the implementer would write anyway burns Opus time and invites transcription errors.
+A plan is a set of contracts Sonnet implementers can execute without asking questions, and also the input to the engine: a machine-readable task graph, interface stubs, per-task time predictions, a predicted schedule and probe plans. Write it so scripts can parse it. Code the implementer would write anyway burns Opus time and invites transcription errors.
 
 Any build with 2+ tasks runs through `superlite:subagent-driven-development`: load it before writing the plan. Never use `general-purpose` agents for build or review work.
 
@@ -13,7 +13,7 @@ Save to `<plans>/YYYY-MM-DD-<topic>.md`; `<plans>` is `docs/superpowers/plans/` 
 
 ## Lint, extract what's stable, fix the rest
 
-`lint --stable` splits the plan into STABLE and FIX tasks (with reasons) and writes `.superlite/stable.json`. A task is stable when its own checks pass, every Consumes has a clean Produces line somewhere (even in an unstable task), it has no taskgraph edge to an unstable task, and it is not on a flagged `CHAIN:`. Plan-level issues (SPEC coverage, `COVERAGE:`, `CHAIN:`, the size cap, `MISSED TARGET`) never block stable tasks. `dispatch` offers only stable tasks. The order is fixed: lint, dispatch the whole stable set (`lint --stable` ends with `DISPATCH NOW: ...`), and only then patch the FIX tasks (edits or a full rewrite, as many rounds as needed), re-lint and dispatch the newly stable ones. No agent waits on plan polishing. Dispatched tasks are frozen: a rewrite keeps their blocks byte-identical, else lint reports `FROZEN:` and the change becomes a follow-up fix task, not a restart. `**Status:** draft` stays as an optional manual hold: `next_tasks` and `dispatch` skip draft tasks and their dependents, and draft tasks may keep placeholders.
+`lint --stable` splits the plan into STABLE and FIX tasks (with reasons) and writes `.superlite/stable.json`. A task is stable when its own checks pass, every Consumes has a clean Produces line somewhere (even in an unstable task), it has no taskgraph edge to an unstable task, and it is not on a flagged `CHAIN:`. Plan-level issues (SPEC coverage, `COVERAGE:`, `CHAIN:`, the size cap, `MISSED TARGET`) never block stable tasks. `dispatch` offers only stable tasks. The order is fixed: lint, dispatch the whole stable set (`lint --stable` ends with `DISPATCH NOW: ...`), and only then patch the FIX tasks (edits or a rewrite, any number of rounds), re-lint and dispatch the newly stable ones. No agent waits on plan polishing. Dispatched tasks are frozen: a rewrite keeps their blocks byte-identical, else lint reports `FROZEN:` and the change becomes a follow-up fix task, not a restart. `**Status:** draft` stays as an optional manual hold: `next_tasks` and `dispatch` skip draft tasks and their dependents, and draft tasks may keep placeholders.
 
 ## Write for the split
 
@@ -28,7 +28,7 @@ Read `split.md` before you order the tasks: the seven rules (root tasks first, p
 
 ## Plan shape, in this order
 
-1. **Header** (an Xcode project: put `.superlite/test-cmd.json` `{"language":"swift","test":"xcodebuild test -scheme X {only_testing}"}` in the plan's setup; `{only_testing}` expands per test file): Goal, Architecture, Tech stack, Spec path, `**Detail:** contracts | tests | full` (default `tests`), `**Target-min:** N` (predicted-total target, default 11), `**Ticket:** KEY` (prefixes commit messages `KEY Tn: title`), `**Wave0:** none` (no Wave 0 skeleton; use it when the project already builds), `**Edges:** hard` (every taskgraph edge is hard: prune and `EDGE:` keep them all, `EXAMPLE:` skips their consumers, and a consumer waits for its producer's commit even with Wave 0 stubs; use it when a consumer cannot compile without its producer, such as a Swift package's whole-package compile), `**Coverage:** off` (skips the coverage check), `**Read first:** a, b` (files every primed implementer reads in full before its first task), global constraints (exact values copied from the spec: version floors, names, formats). A Read first entry may end in a `(note)` after its path; the prime lists the path with that note as a hint. Every agent gets them once, with the Tech stack and Architecture lines (its prime or fleet brief; `sl task Tn --constraints` prints them), so do not repeat constraints per task.
+1. **Header** (an Xcode project: put `.superlite/test-cmd.json` `{"language":"swift","test":"xcodebuild test -scheme X {only_testing}"}` in the plan's setup; `{only_testing}` expands per test file): Goal, Architecture, Tech stack, Spec path, `**Detail:** contracts | tests | full` (default `tests`), `**Target-min:** N` (predicted-total target, default 11), `**Ticket:** KEY` (prefixes commit messages `KEY Tn: title`), `**Wave0:** none` (no Wave 0 skeleton; use it when the project already builds), `**Edges:** hard` (every taskgraph edge is hard: prune and `EDGE:` keep them all, `EXAMPLE:` skips their consumers, and a consumer waits for its producer's commit even with Wave 0 stubs; use it when a consumer cannot compile without its producer, such as a Swift package's whole-package compile), `**Coverage:** off` (skips the coverage check), `**Read first:** a, b` (files every primed implementer reads in full before its first task), `**Pin:** a, b` (refactor mode's pin files; lint `PIN:`, review packet section 0d), global constraints (exact values copied from the spec: version floors, names, formats). A Read first entry may end in a `(note)` after its path; the prime lists the path with that note as a hint. Every agent gets them once, with the Tech stack and Architecture lines (its prime or fleet brief; `sl task Tn --constraints` prints them), so do not repeat constraints per task.
 2. **Coverage:** the `## Coverage` table from brainstorming (`../brainstorming/coverage.md`); spike tasks (`S1`, ...) come first.
 3. **Main diagram** (always): Mermaid of components and data flow.
 4. **File structure:** every file and its one responsibility. Split by responsibility, not by layer, and follow the repo's patterns.
@@ -42,7 +42,7 @@ Read `split.md` before you order the tasks: the seven rules (root tasks first, p
 ## Diagram rules
 
 - Main diagram and task graph: always.
-- **Mini diagram only where something interacts:** a sequence across components, a state machine or a protocol, at most about 15 nodes. Skip it for self-contained modules (slug, feed, errors). Their Consumes, Produces, Owns and tests already say everything, and a diagram only repeats them and risks contradicting them.
+- **Mini diagram only where something interacts:** a sequence across components, a state machine or a protocol, at most about 15 nodes. Skip it for self-contained modules (slug, feed, errors). Their Consumes, Produces, Owns and tests already say everything; a diagram only repeats and risks contradicting them.
 - Every Mermaid block must parse. Quote labels that contain parentheses or punctuation.
 
 ### Task graph
@@ -61,7 +61,7 @@ flowchart LR
   T3 --> T4
 ```
 
-Here T1, T2 and T3 run in parallel; T2 and T3 build against T1's stubs, not its code. Waves are only a planning view: the scheduler dispatches a task the moment its dependencies are committed, with no wave barrier and no wave width cap.
+Here T1, T2 and T3 run in parallel; T2 and T3 build against T1's stubs, not its code. Waves are only a planning view: the scheduler dispatches a task the moment its dependencies are committed, with no wave barrier or width cap.
 
 ## Task template
 
@@ -69,11 +69,11 @@ Read `task-template.md` before you write the first task block.
 
 ## Review Focus: the probe plan
 
-Read `probe-plan.md` before you write the Review Focus and Running-app checks sections: the app-type table, the probe entry and the running-app checks.
+Read `probe-plan.md` before you write the Review Focus and Running-app checks sections.
 
 ## Plan size: aim for 15k characters
 
-The plan no longer rides in the sonnet prime (implementers read their task with `sl task Tn`: the block, the Produces lines it consumes and the plan sections it names; the Global constraints sit in the prime, and `--constraints` prints them), but it is written on the critical path. Keep contracts, verbatim tests and the required diagrams. Move spec excerpts out and reference them by section. Over the cap is a lint `NOTE`, not an issue; a project with larger plans sets `**Max chars:** N` in the plan header.
+The plan no longer rides in the sonnet prime (implementers read their task with `sl task Tn`), but it is written on the critical path. Keep contracts, verbatim tests and the required diagrams. Move spec excerpts out and reference them by section. Over the cap is a lint `NOTE`, not an issue; a project with larger plans sets `**Max chars:** N` in the plan header.
 
 ## No placeholders
 
@@ -93,7 +93,7 @@ Run both. Replace `PLAN` and `SPEC` with the paths. `<superlite-root>` is two le
 Read the lint output:
 - **`MISSED TARGET`** is a warning, not a failure. Consider re-splitting or stubbing the tasks on the named critical path. If the chain is inherently sequential, accept the plan and record `Ruling: <why>`.
 - **`NOTE:`** (under low_min) is advice only.
-- **Every other error must be fixed**: placeholders, Consumes/Produces mismatches, diagram parse errors, `SIZE:` (over high_min), `CHAIN:`, `KIND:`, `OPUS-TASK:`, `COVERAGE:`, spec sections with no task. First dispatch every task on the `DISPATCH NOW:` line, then patch the FIX tasks listed under `--stable` (edit or rewrite; keep dispatched blocks unchanged), rerun `schedule --insert` then `lint --stable`, until only `MISSED TARGET` and `NOTE:` remain. Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes (see "Who orchestrates sets the mode").
+- **Every other error must be fixed**: placeholders, Consumes/Produces mismatches, diagram parse errors, `SIZE:` (over high_min), `CHAIN:`, `KIND:`, `OPUS-TASK:`, `COVERAGE:`, spec sections with no task. First dispatch every task on the `DISPATCH NOW:` line, then patch the FIX tasks listed under `--stable` (edit or rewrite; keep dispatched blocks unchanged), rerun `schedule --insert` then `lint --stable`, until only `MISSED TARGET` and `NOTE:` remain. Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes.
 
 ## Self-review checklist
 
@@ -106,6 +106,7 @@ Run it yourself, not as a subagent. Fix in place, with no re-review.
 5. **Measurable fields:** every task has `Components`, `LOC owned`, `Tests`, `Model`.
 6. **Review Focus:** each package has an app type, categories and a `Probe entry` (unless it has no runnable entry, see `probe-plan.md`), and each task carries the cases for its files.
 7. **Limits:** the plan is near its char cap (15k or `**Max chars:**`), no task is over the size band (`SIZE:`), and schedule and lint have run.
+8. **Shapes:** no signature carries two flags that must stay in sync, and no loose shape (a dict, a tuple, a bare id string) is repeated across tasks where one named type would do.
 
 ## Handoff
 

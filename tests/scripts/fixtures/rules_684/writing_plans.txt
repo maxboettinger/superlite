@@ -15,7 +15,7 @@
 **File structure:** every file and its one responsibility.
 **Finish each task block before starting the next.** No placeholders, and every field filled.
 **Graph:** every edge is an execution dependency, with no cycles, and no two tasks that can run at once share a file.
-**Header** (an Xcode project: put `.superlite/test-cmd.json` `{"language":"swift","test":"xcodebuild test -scheme X {only_testing}"}` in the plan's setup; `{only_testing}` expands per test file): Goal, Architecture, Tech stack, Spec path, `**Detail:** contracts | tests | full` (default `tests`), `**Target-min:** N` (predicted-total target, default 11), `**Ticket:** KEY` (prefixes commit messages `KEY Tn: title`), `**Wave0:** none` (no Wave 0 skeleton; use it when the project already builds), `**Edges:** hard` (every taskgraph edge is hard: prune and `EDGE:` keep them all, `EXAMPLE:` skips their consumers, and a consumer waits for its producer's commit even with Wave 0 stubs; use it when a consumer cannot compile without its producer, such as a Swift package's whole-package compile), `**Coverage:** off` (skips the coverage check), `**Read first:** a, b` (files every primed implementer reads in full before its first task), global constraints (exact values copied from the spec: version floors, names, formats).
+**Header** (an Xcode project: put `.superlite/test-cmd.json` `{"language":"swift","test":"xcodebuild test -scheme X {only_testing}"}` in the plan's setup; `{only_testing}` expands per test file): Goal, Architecture, Tech stack, Spec path, `**Detail:** contracts | tests | full` (default `tests`), `**Target-min:** N` (predicted-total target, default 11), `**Ticket:** KEY` (prefixes commit messages `KEY Tn: title`), `**Wave0:** none` (no Wave 0 skeleton; use it when the project already builds), `**Edges:** hard` (every taskgraph edge is hard: prune and `EDGE:` keep them all, `EXAMPLE:` skips their consumers, and a consumer waits for its producer's commit even with Wave 0 stubs; use it when a consumer cannot compile without its producer, such as a Swift package's whole-package compile), `**Coverage:** off` (skips the coverage check), `**Read first:** a, b` (files every primed implementer reads in full before its first task), `**Pin:** a, b` (refactor mode's pin files; lint `PIN:`, review packet section 0d), global constraints (exact values copied from the spec: version floors, names, formats).
 **Human orchestrator** (the human validates the plan before it runs), two phases:
 **Interface stubs in Wave 0.** Wave 0 holds the skeleton (manifest, package inits, test config, shared error types) and interface stubs for every `Produces` another task consumes.
 **Keep every task inside the size band.** The only measure is predicted time, held in `config/predictor.json` as `size_band` (low_min 1.5, high_min 6.0).
@@ -63,7 +63,7 @@ A fix that changes scope, an interface the human saw, or the spec coverage goes 
 A half-written task is a fix task, and so is everything with an edge to it.
 A names-only dependency (a route path, a CLI flag) or one a stub satisfies is not an edge, so it never makes a task wait.
 A package without such a function leaves `call=` out: `run=` or `serve=` when it has a CLI or server, else `**Probe entry:** none (<why>)`, and its Review Focus cases become named tests in the owning task.
-A plan is a set of contracts Sonnet implementers can execute without asking questions, and also the input to the 0.3 engine: a machine-readable task graph, interface stubs, per-task time predictions, a predicted schedule and probe plans.
+A plan is a set of contracts Sonnet implementers can execute without asking questions, and also the input to the engine: a machine-readable task graph, interface stubs, per-task time predictions, a predicted schedule and probe plans.
 A state none of these reaches (an error or empty state, a screen that needs server pairing, a platform the entry marks `"worker": false`) gets a task that makes it reachable, such as a demo launch argument or a fixture loader, and `reach:` names that task (`reach: -fixture empty-inbox (T4)`).
 A stub or a name does not need one. |
 A task is stable when its own checks pass, every Consumes has a clean Produces line somewhere (even in an unstable task), it has no taskgraph edge to an unstable task, and it is not on a flagged `CHAIN:`.
@@ -162,7 +162,7 @@ Something that looks over 6 min is two blocks from the start (server / UI, engin
 Lint rejects `fable` (4.2x Sonnet's cost on replayed tasks, no more hidden tests passed).
 Split by interface
 Split by responsibility, not by layer, and follow the repo's patterns.
-Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes (see "Who orchestrates sets the mode").
+Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes.
 Stub more interfaces, or add `Ruling: sequential - <why>` when the order really is forced, such as a migration before its users.
 Swift code behind `#if os(...)`, `#if canImport(...)` or `#if targetEnvironment(...)` compiles only in that platform's build: lint prints `WARNING: PLATFORM: Tn has code behind ...` until the task is `Tests: slow` and its text names that build (`-destination`, `-sdk`, `--swift-sdk` or `--triple`). |
 Swift) as `T1 -->|hard| T2` or list it in a `%% hard: T1->T2` line inside the taskgraph (or set `**Edges:** hard` in the plan header to make every edge hard); prune and `EDGE:` skip it.
@@ -174,20 +174,20 @@ Task template
 The 80k context ceiling stays.
 The coordinator runs them once, after every task is committed and before the final review packet, with a checker (`superlite:checker`, `../subagent-driven-development/fleet.md`), whose agent file holds the standing rules (own simulator, own build folder, screenshots in `.superlite/render/`).
 The implementer writes them during TDD, so the failures never reach review (lever 1).
-The order is fixed: lint, dispatch the whole stable set (`lint --stable` ends with `DISPATCH NOW: ...`), and only then patch the FIX tasks (edits or a full rewrite, as many rounds as needed), re-lint and dispatch the newly stable ones.
+The order is fixed: lint, dispatch the whole stable set (`lint --stable` ends with `DISPATCH NOW: ...`), and only then patch the FIX tasks (edits or a rewrite, any number of rounds), re-lint and dispatch the newly stable ones.
 The plan is the first file of the change: run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` first and write it in the folder the command prints, never into the shared main checkout (a plan header `**Worktree:** none` opts out).
-The plan no longer rides in the sonnet prime (implementers read their task with `sl task Tn`: the block, the Produces lines it consumes and the plan sections it names; the Global constraints sit in the prime, and `--constraints` prints them), but it is written on the critical path.
+The plan no longer rides in the sonnet prime (implementers read their task with `sl task Tn`), but it is written on the critical path.
 The predictor and the schedule depend on them. |
 The stub is the contract: implementers may not change a signature without a coordinator ruling.
 The title line shows `Complexity` and `Est. context`; drop the mini diagram if the task does not interact.
-Their Consumes, Produces, Owns and tests already say everything, and a diagram only repeats them and risks contradicting them.
+Their Consumes, Produces, Owns and tests already say everything; a diagram only repeats and risks contradicting them.
 Then it runs `schedule --insert`, which writes the Gantt, its summary line (critical path, peak width, predicted total) and a `shape:` line under a `%% schedule` marker.
 These are plan failures: "TBD", "TODO", "add error handling", "handle edge cases", "similar to Task N", a test without a name and an asserted value, or a type or function no task defines.
 Two tasks that can run at once never share a file.
 Typical: skeleton and config, thin CLI or route wrappers over a given interface, constant tables, small pure functions with a crisp spec (slug, date format), tests from an explicit list, docs from existing code.
 Under low_min it prints `NOTE:` (consider merging with a related task in the same package) and never fails.
 Use `call=` for libraries, `run=` for CLIs, `serve=` for servers.
-Waves are only a planning view: the scheduler dispatches a task the moment its dependencies are committed, with no wave barrier and no wave width cap.
+Waves are only a planning view: the scheduler dispatches a task the moment its dependencies are committed, with no wave barrier or width cap.
 When called from `superlite:brainstorming`, append to its doc instead.
 When the project's test command cannot run the task's tests (a shell script under pytest), name the command after the speed word: `**Tests:** fast cmd=bash tests/hooks/test.sh`; `run_tests --task Tn` then runs it instead of the runner (with no test count printed, its exit code is one test), and lint rejects (`TESTS:`) such a task without it.
 With no `launch` entry, read the app's launch arguments and fixtures from the code.

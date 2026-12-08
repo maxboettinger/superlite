@@ -18,7 +18,7 @@ _tel() {
   local re_t='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
   local re_s='"skill"[[:space:]]*:[[:space:]]*"superlite:([A-Za-z0-9_-]+)"'
   local re_p='"prompt"[[:space:]]*:[[:space:]]*"(\\[nrt]|[[:space:]])*/superlite:([A-Za-z0-9_-]+)(\\[nrt]|[[:space:]]|")'
-  local re_st='"prompt"[[:space:]]*:[[:space:]]*"(\\[nrt]|[[:space:]])*/superlite:start(\\[nrt]|[[:space:]])+(regular|mvp|feature|debug)(\\[nrt]|[[:space:]]|")'
+  local re_st='"prompt"[[:space:]]*:[[:space:]]*"(\\[nrt]|[[:space:]])*/superlite:start(\\[nrt]|[[:space:]])+(regular|mvp|feature|refactor|debug)(\\[nrt]|[[:space:]]|")'
   local sid="" name="" via="" mode="" mf="" n j v
   . "${BASH_SOURCE[0]%/*}/telemetry.sh" || return 0
   _sl_tel_on || return 0
@@ -37,7 +37,7 @@ _tel() {
     return 0
   fi
   name="superlite:$n"
-  case "$n" in mvp|feature|debug|small|backlog) mode="$n" ;; esac
+  case "$n" in mvp|feature|refactor|debug|small|backlog) mode="$n" ;; esac
   sl_tel_json j "$name"; sl_tel_json v "$via"
   sl_tel_emit invoke "\"name\":$j,\"via\":$v"
   [ -n "$sid" ] && sl_tel_session_file "$sid" mode && mf="$SL_TEL_FILE"

@@ -1,0 +1,71 @@
+- start 5974dc7a3c05e88e143a1fedb15475e9dcc1a18c
+- unblocked: dispatched T1 T3 T5 T6 at 17:39:58; waiting on fixes: none
+- tests fast passed=0 failed=3 skipped=0 seconds=0.5
+- tests fast passed=10 failed=2 skipped=0 seconds=0.5
+- Ruling: pin gate lives in plan_tools.py plus the final review packet (main's ruling); plan_tools.main splices section 0d because pt_review.py is B481's - cost if wrong: one follow-up move
+- tests fast passed=0 failed=12 skipped=0 seconds=0.7
+- tests fast passed=38 failed=0 skipped=0 seconds=1.6
+- tests fast passed=75 failed=0 skipped=0 seconds=11.0
+- tests fast passed=75 failed=0 skipped=0 seconds=14.0
+- tests fast passed=0 failed=3 skipped=0 seconds=0.4
+- tests fast passed=33 failed=0 skipped=0 seconds=17.0
+- tests fast passed=1117 failed=0 skipped=0 seconds=82.9
+- tests fast passed=584 failed=1 skipped=0 seconds=44.2
+- commit T1 716c378f23 pin header and PIN lint
+- commit T3 4ab79df2ff refactor mode command
+- Ruling: T5 also commits tests/scripts/fixtures/rules_684/writing_plans.txt - T5 may update the rules_684 fixture line for each writing-plans sentence it shortens, as #948 and #1518 did; no rule is dropped
+- tests fast passed=596 failed=0 skipped=0 seconds=38.8
+- Ruling: plan pass findings astra-1..8 and sol-1..7 accepted as T7 (lint hardening), a rewritten T2 and T8 (docs); sol-8 rejected (issue fixes the grader) - cost if wrong: one more eval case later
+- unblocked: dispatched T4 at 17:49:27; waiting on fixes: T7 T2 T8
+- unblocked: dispatched T7 at 17:49:35; waiting on fixes: none
+- tests fast passed=17 failed=5 skipped=0 seconds=0.4
+- tests fast passed=22 failed=0 skipped=0 seconds=0.9
+- tests fast passed=14 failed=7 skipped=0 seconds=0.7
+- tests fast passed=84 failed=0 skipped=0 seconds=8.6
+- tests fast passed=19 failed=2 skipped=0 seconds=0.5
+- tests fast passed=84 failed=0 skipped=0 seconds=9.9
+- commit T5 7132b9279e design and review checks
+- commit T6 1370d9322b pin gate docs and reviewer rule
+- commit T4 66dbfc7dd7 refactor-routing eval case
+- commit T7 37606e831a PIN lint hardening
+- tests fast passed=22 failed=0 skipped=0 seconds=0.7
+- tests fast passed=0 failed=20 skipped=0 seconds=2.3
+- tests fast passed=12 failed=8 skipped=0 seconds=3.1
+- tests fast passed=20 failed=0 skipped=0 seconds=3.0
+- tests fast passed=78 failed=0 skipped=0 seconds=18.3
+- commit T2 686d6bbfe3 pin section in the packet
+- Ruling: a new inline pin committed with any non-test, non-pin path (docs included) has no pin point, the same source definition lint uses - cost if wrong: a reviewer dismisses a docs-only case
+- tests fast passed=1 failed=3 skipped=0 seconds=0.3
+- tests fast passed=38 failed=0 skipped=0 seconds=13.1
+- tests fast passed=20 failed=1 skipped=0 seconds=2.8
+- tests fast passed=79 failed=0 skipped=0 seconds=17.5
+- commit T8 5e7a9fbc18 pin docs after the plan pass
+- commit T2 d2ccd64412 pin section in the packet
+- tests fast passed=2 failed=1 skipped=0 seconds=0.3
+- tests fast passed=76 failed=0 skipped=0 seconds=16.1
+- tests fast passed=4 failed=0 skipped=0 seconds=0.4
+- tests fast passed=96 failed=0 skipped=0 seconds=1.7
+- Ruling: skills/writing-plans/SKILL.md:28 the Pin header entry stays short; the coordinator ruled that form for T5 to fit the 11960-byte cap, and commands/refactor.md, docs/tools.md and docs/gates.md hold the full PIN rule - cost if wrong: a plan author reads docs/tools.md for the rule
+- commit T5 0c6eeffebf design and review checks
+- commit T6 4d227703e1 pin gate docs and reviewer rule
+- tests fast passed=4 failed=0 skipped=0 seconds=20.8
+- tests full passed=19365 failed=1 skipped=12 seconds=1806.4
+- Ruling: no run_tests --base-skips; the 12 skipped tests are environment gates (e2e, herdr, xcode, windows console, guard parity, case-sensitive fs) outside the batch's files - cost if wrong: a skip the batch caused goes unseen
+- Ruling: a Ruling: pin line clears every open pin status except pin check failed (FR1 finding 2); supersedes the earlier ruling that a docs change before a new inline pin leaves no way out - cost if wrong: a ruling hides a real pin loss, which the reviewer still judges
+- tests fast passed=62 failed=1 skipped=0 seconds=13.7
+- tests fast passed=84 failed=0 skipped=0 seconds=17.1
+- tests fast passed=21 failed=2 skipped=0 seconds=5.5
+- Ruling: T2 also commits tests/scripts/test_plan_tools.py - final-review fix outside every Owns
+- commit T2 95fa910d44 pin section in the packet
+- tests fast passed=48 failed=0 skipped=0 seconds=5.5
+- commit T1 934a3551b1 pin header and PIN lint
+- commit T6 c4c86940d4 pin gate docs and reviewer rule
+- commit T8 4a20f6378b pin docs after the plan pass
+- final review round 1: CHANGES_REQUESTED (2 findings, fixed: F-T2-1 routing test fake, F-T1-1 ruling clears missing and no pin point)
+- tests full passed=19368 failed=0 skipped=12 seconds=1279.7
+- tests fast passed=4 failed=0 skipped=0 seconds=21.2
+- layer unit: green, tests (full): 19368 passed, 0 failed, 12 skipped (test-summary-20261208T183404-63479-ffb711, HEAD 1c3d730d)
+- layer headless: green (W18, rerun after fix round 1, HEAD 1c3d730d)
+- layer evals: green (W16, nine cases, refactor-routing passed 2 of 2 runs, HEAD 1c3d730d)
+- final review round 2: CHANGES_REQUESTED (1 finding, evals/refactor-routing/case.yaml:2: no headless or evals result recorded; resolved without a code change by the three layer lines above)
+- Ruling: no final review round 3; FR2 verified both round-1 fixes and its only finding asked for layer results, now green on the unchanged tree - cost if wrong: one more review round at main's request
