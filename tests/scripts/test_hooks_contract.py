@@ -28,7 +28,8 @@ TOOLS = {"Bash", "PowerShell", "Monitor", "Edit", "Write", "NotebookEdit", "Mult
          "Skill", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite", "AskUserQuestion",
          "ExitPlanMode"}
 MATCHER_WORDS = {"SessionStart": {"startup", "resume", "clear", "compact"}, "PreCompact": {"manual", "auto"},
-                 **{e: TOOLS for e in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest")}}
+                 **{e: TOOLS | {"mcp__t3-code__delegate_task", "mcp__t3-code__t3_thread_launch", "mcp__t3-code__create_threads"}
+                    for e in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest")}}
 COMMAND = {"claude": re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([\w-]+)"')}
 PLUGIN_ROOT_VAR = {"claude": "CLAUDE_PLUGIN_ROOT"}
 

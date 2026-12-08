@@ -147,7 +147,8 @@ def test_other_tools_ignored(proj):
 def test_hooks_json_registers_hook():
     data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     e = data["hooks"]["PreToolUse"][1]
-    assert e["matcher"] == "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
+    assert e["matcher"] == ("Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent|mcp__t3-code__delegate_task"
+                            "|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads")
     assert e["hooks"][0]["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/block-coordinator-edits"'
 
 

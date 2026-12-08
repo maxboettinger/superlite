@@ -79,6 +79,8 @@ else
 fi
 
 . "${BASH_SOURCE[0]%/*}/superlite-state.sh" 2>/dev/null || exit 0
+superlite_harness
+case "$SL_HARNESS" in t3-child|t3-unknown) exit 0 ;; esac   # a delegated or unidentified T3 thread marks no flow
 superlite_state || exit 0
 sd="$SL_SD"
 [ -n "$sd" ] || exit 0
