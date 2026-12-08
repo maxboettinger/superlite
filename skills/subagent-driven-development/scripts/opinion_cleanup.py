@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Close open opinion records: dead callers, and T3 threads that stopped, whose checkout, branch and snapshot ref go away."""
+"""Close open opinion records: dead callers, and T3 workflow runs and threads that stopped, whose checkout, branch and snapshot ref go away."""
 
 # Complexity notation:
-# o = open records, r = rows of a thread list, f = files in the checkout, w = waiting passes
+# o = open records, r = rows of a thread list, f = files in the checkout, w = waiting passes (a run is one show, so r is 1 there)
 from __future__ import annotations  # O(1)
 
 import time  # O(1)
@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any  # O(1)
 
 import opinion_git  # O(1)
 import opinion_records  # O(1)
+import opinion_run  # O(1)
 import t3_client  # O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -59,6 +60,10 @@ def _finish(sd: Path, rec: dict[str, Any], lines: list[str], found: bool) -> tup
     if status not in TERMINAL:  # O(1)
         stop = [stop_line(thread)] if found else []  # the lead did not know this id yet | O(1)
         return False, [*lines, *stop, f"opinion: {rec['member']} thread {thread} is {status}"]  # O(1)
+    return _remove(sd, rec, view, lines)  # O(f)
+
+
+def _remove(sd: Path, rec: dict[str, Any], view: dict[str, Any], lines: list[str]) -> tuple[bool, list[str]]:  # the thread (or run) stopped | O(f)
     root = Path(rec["root"])  # O(1)
     if rec["stage"] == "review" and not rec.get("guarded"):  # only the review stage freezes the tree; a retry does not judge it again | O(1)
         lines += opinion_git.guard(root, sd, rec)  # O(f)
@@ -72,12 +77,54 @@ def _finish(sd: Path, rec: dict[str, Any], lines: list[str], found: bool) -> tup
     return True, lines  # O(1)
 
 
+def _cancel(rec: dict[str, Any], thread: str | None) -> tuple[bool, list[str]]:  # a run nobody waits for: stop it, keep the record | O(1)
+    try:  # O(1)
+        status = opinion_run.view(t3_client.workflow_cancel(rec["run_id"])).get("status") or "cancelled"  # O(1)
+    except t3_client.T3Error:  # the run may still run: the lead must stop its thread | O(1)
+        return False, [stop_line(thread) if thread else pending_line(rec["member"], rec["nonce"])]  # O(1)
+    return False, [f"opinion: {rec['member']} run {rec['run_id']} is {status}"]  # the next pass sees it terminal | O(1)
+
+
+def _clean_run(sd: Path, rec: dict[str, Any]) -> tuple[bool, list[str]]:  # a submitted or pending record of a workflow run | O(f)
+    now = rec  # O(1)
+    if not now.get("run_id"):  # the start may have gone out without its answer: the stored key and input return the same run | O(1)
+        if opinion_records.pid_alive(now.get("opinion_pid")):  # the caller is still starting it | O(1)
+            return False, []  # O(1)
+        try:  # O(1)
+            now = {**now, "run_id": opinion_run.start(now)}  # O(1)
+        except t3_client.T3Error as e:  # O(1)
+            if e.code != "exit":  # unknown whether a run exists: the record stays open | O(1)
+                raise  # O(1)
+            return _close(sd, now)  # the CLI answered with an error: no run exists | O(git)
+    if now["state"] == "submitted":  # O(1)
+        if not _move(sd, now, state="pending", run_id=now["run_id"]):  # O(1)
+            return False, []  # O(1)
+        now = {**now, "state": "pending"}  # O(1)
+    seen = opinion_run.view(t3_client.workflow_show(now["run_id"]))  # O(1)
+    thread = seen["thread"] or now.get("thread")  # a terminal view may omit the thread the record already stored | O(1)
+    if thread and thread != now.get("thread") and _move(sd, now, thread=thread):  # O(1)
+        now = {**now, "thread": thread}  # O(1)
+    if seen["status"] in opinion_run.TERMINAL:  # O(1)
+        view = (t3_client.thread_show(thread, 0).get("thread") or {}) if thread else {}  # O(1)
+        if thread and view.get("status") not in TERMINAL:  # T3 marks the run cancelled before the agent stops: the checkout stays | O(1)
+            return False, [f"opinion: {now['member']} thread {thread} is {view.get('status')}"]  # O(1)
+        return _remove(sd, now, view, [])  # O(f)
+    if seen["status"] != "paused" and opinion_records.pid_alive(now.get("opinion_pid")):  # O(1)
+        return False, [f"opinion: {now['member']} run {now['run_id']} is {seen['status']}"]  # O(1)
+    return _cancel(now, thread)  # a paused run counts as failed | O(1)
+
+
 def clean_one(sd: Path, rec: dict[str, Any]) -> tuple[bool, list[str]]:  # (record closed, lines to print) | O(r + f)
     now = opinion_records.load(sd, rec["nonce"])  # rec may be stale | O(1)
     if now is None or now.get("state") not in opinion_records.OPEN:  # O(1)
         return True, []  # O(1)
     if now["state"] == "starting":  # O(1)
         return (False, []) if opinion_records.pid_alive(now.get("opinion_pid")) else _close(sd, now)  # O(git)
+    if now.get("input") is not None:  # a record of a workflow run; the client_pid and thread-list paths below are for old thread records | O(1)
+        try:  # O(1)
+            return _clean_run(sd, now)  # O(f)
+        except (t3_client.T3Error, opinion_git.SnapshotError) as e:  # the record stays open for the next cleanup | O(1)
+            return False, [f"opinion: {now['member']} cleanup failed: {e}"]  # O(1)
     if now["state"] == "submitted" and opinion_records.pid_alive(now.get("client_pid")):  # O(1)
         return False, []  # O(1)
     found = False  # O(1)

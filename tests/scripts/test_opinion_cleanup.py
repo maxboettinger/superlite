@@ -12,6 +12,8 @@ sys.path.insert(0, str(SCRIPTS))
 import opinion_cleanup  # noqa: E402
 import opinion_git  # noqa: E402
 import opinion_records  # noqa: E402
+import opinion_run  # noqa: E402
+import t3_client  # noqa: E402
 
 GIT_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
 
@@ -259,3 +261,193 @@ def test_records_move_is_compare_and_set(run):
     got = opinion_records.load(run.sd, rec["nonce"])
     assert (got["state"], got["thread"], got["sha"]) == ("pending", "thr-9", rec["sha"])
     assert opinion_records.move(run.sd, "0123456789abcdef", "starting", state="failed") is False
+
+
+def run_record(run, end="completed", state="pending", member="sol", stage="review", **fields):
+    """A run record: the stored key and input, the run started through the fake, then `state` with its run id (none for `submitted`)."""
+    run.monkeypatch.setenv("FAKE_T3_WF_END", end)
+    rec = run.record(member, stage)
+    payload = opinion_run.payload(rec, "brief", "{}", "codex", "gpt-6.2-sol", 900)
+    rec = opinion_records.update(run.sd, rec["nonce"], key=rec["nonce"], input=payload)
+    run_id = opinion_run.start(rec)
+    extra = {"run_id": run_id} if state != "submitted" else {}
+    return opinion_records.update(run.sd, rec["nonce"], state=state, **extra, **fields)
+
+
+def cancels(run):
+    return [c for c in run.world.calls() if c[:2] == ["workflow", "cancel"]]
+
+
+def shown(run, status, steps=()):
+    show = {"run": {"runId": "wf-1", "status": status, "result": None, "detail": None}, "steps": list(steps)}
+    run.monkeypatch.setattr(t3_client, "workflow_show", lambda _run: show)
+
+
+def test_completed_run_record_cleaned(run):
+    rec = run_record(run)
+    thread = run.world.state()["threads"]["thr-1"]
+    assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec)
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert not Path(thread["worktreePath"]).exists()
+    assert git(run.root, "branch", "--list", "t3/*") == ""
+    assert not run.has_ref(rec)
+    assert run.state(rec) == "done"
+
+
+def test_submitted_run_record_without_run_id_repeats_start(run):
+    rec = run_record(run, "hang", state="submitted", opinion_pid=dead_pid())
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol run wf-1 is cancelled"])
+    got = opinion_records.load(run.sd, rec["nonce"])
+    assert (got["state"], got["run_id"], got["thread"]) == ("pending", "wf-1", "thr-1")
+    assert list(run.world.state()["threads"]) == ["thr-1"]  # the repeated start made no second run
+    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert run.state(rec) == "done" and not run.has_ref(rec)
+
+
+def test_submitted_run_record_kept_while_caller_starts_it(run):
+    rec = run_record(run, "hang", state="submitted")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, [])
+    assert opinion_records.load(run.sd, rec["nonce"]) == rec and not cancels(run)
+
+
+def test_recovery_start_refused_closes_record(run):
+    rec = run_record(run, "hang", state="submitted", opinion_pid=dead_pid())
+    run.monkeypatch.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert run.state(rec) == "failed" and not run.has_ref(rec)
+
+
+@pytest.mark.parametrize("err", ["timeout", "signal"])
+def test_recovery_start_timeout_keeps_record(run, err):
+    rec = run_record(run, "hang", state="submitted", opinion_pid=dead_pid())
+
+    def timeout(_rec):
+        raise t3_client.T3Error(err, "T3 did not answer")
+
+    run.monkeypatch.setattr(opinion_run, "start", timeout)
+    code, lines = opinion_cleanup.clean_one(run.sd, rec)
+    assert not code and lines == [f"opinion: sol cleanup failed: {err}: T3 did not answer"]
+    assert opinion_records.load(run.sd, rec["nonce"]) == rec and run.has_ref(rec)
+
+
+def test_run_record_running_caller_alive_kept(run):
+    rec = run_record(run, "hang")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol run wf-1 is running"])
+    assert not cancels(run) and run.state(rec) == "pending" and run.has_ref(rec)
+
+
+def test_run_record_running_caller_dead_cancelled(run):
+    rec = run_record(run, "hang", opinion_pid=dead_pid())
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol run wf-1 is cancelled"])
+    assert len(cancels(run)) == 1 and run.state(rec) == "pending" and run.has_ref(rec)
+    assert run.world.state()["threads"]["thr-1"]["status"] == "interrupted"
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert run.state(rec) == "done"
+
+
+def test_paused_run_cancelled(run):
+    rec = run_record(run, "paused")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol run wf-1 is cancelled"])
+    assert len(cancels(run)) == 1 and run.state(rec) == "pending"
+
+
+def test_terminal_run_with_running_thread_keeps_record(run):
+    rec = run_record(run)
+    thread = run.world.state()["threads"]["thr-1"]
+    run.world.set_thread("thr-1", status="running")  # T3 marks the run cancelled before the agent stops
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol thread thr-1 is running"])
+    assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec) and run.state(rec) == "pending"
+    run.world.set_thread("thr-1", status="interrupted")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert not Path(thread["worktreePath"]).exists() and not run.has_ref(rec) and run.state(rec) == "done"
+
+
+def test_terminal_view_without_thread_uses_the_stored_thread(run):
+    rec = run_record(run, thread="thr-1")
+    thread = run.world.state()["threads"]["thr-1"]
+    shown(run, "completed")  # the terminal view omits the thread the record already stored
+    run.world.set_thread("thr-1", status="running")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol thread thr-1 is running"])
+    assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec) and run.state(rec) == "pending"
+    run.world.set_thread("thr-1", status="interrupted")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert not Path(thread["worktreePath"]).exists() and not run.has_ref(rec) and run.state(rec) == "done"
+
+
+def test_malformed_show_keeps_record(run):
+    rec = run_record(run)
+    run.monkeypatch.setattr(t3_client, "workflow_show", lambda _run: {"run": "x"})
+    ok, lines = opinion_cleanup.clean_one(run.sd, rec)
+    assert not ok and len(lines) == 1 and lines[0].startswith("opinion: sol cleanup failed: parse: ")
+    assert run.state(rec) == "pending" and run.has_ref(rec)
+
+
+def test_failed_run_without_thread_drops_ref(run):
+    rec = run_record(run, "failed")
+    shown(run, "failed")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert run.state(rec) == "done" and not run.has_ref(rec)
+
+
+def test_guard_runs_for_review_run_record(run):
+    line = "opinion: sol changed the checkout: a.txt"
+    calls = []
+    run.monkeypatch.setattr(opinion_git, "guard", lambda root, sd, rec: calls.append(rec["stage"]) or [line])
+    assert opinion_cleanup.clean_one(run.sd, run_record(run)) == (True, [line])
+    assert opinion_cleanup.clean_one(run.sd, run_record(run, stage="plan", member="astra")) == (True, [])
+    assert calls == ["review"]
+
+
+def test_cancel_failure_prints_stop_line(run):
+    rec = run_record(run, "hang", opinion_pid=dead_pid())
+    run.monkeypatch.setenv("FAKE_T3_FAIL", "workflow cancel")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, [opinion_cleanup.stop_line("thr-1")])
+    assert run.state(rec) == "pending" and run.has_ref(rec)
+
+
+def test_cancel_failure_without_thread_prints_pending_line(run):
+    rec = run_record(run, "hang", opinion_pid=dead_pid())
+    shown(run, "running")
+    run.monkeypatch.setenv("FAKE_T3_FAIL", "workflow cancel")
+    assert opinion_cleanup.clean_one(run.sd, rec) == (False, [opinion_cleanup.pending_line("sol", rec["nonce"])])
+    assert run.state(rec) == "pending"
+
+
+def test_show_failure_keeps_record(run):
+    rec = run_record(run)
+    run.monkeypatch.setenv("FAKE_T3_FAIL", "workflow show")
+    ok, lines = opinion_cleanup.clean_one(run.sd, rec)
+    assert not ok and len(lines) == 1 and lines[0].startswith("opinion: sol cleanup failed: ") and "fake t3 failure: workflow show" in lines[0]
+    assert run.state(rec) == "pending" and run.has_ref(rec)
+
+
+def test_wait_exits_3_names_run(run):
+    rec = run_record(run, "hang")
+    code, lines = opinion_cleanup.cleanup(run.sd, wait=True, limit_s=1)
+    assert code == 3
+    assert lines == ["opinion: sol run wf-1 is running", "still running: sol thr-1"]
+    assert run.state(rec) == "pending"
+
+
+def test_wait_names_the_nonce_without_a_thread_on_a_run(run):
+    rec = run_record(run, "hang")
+    shown(run, "running")
+    assert opinion_cleanup.cleanup(run.sd, wait=True, limit_s=0) == (3, ["opinion: sol run wf-1 is running", f"still running: sol {rec['nonce']}"])
+
+
+def test_failed_removal_keeps_run_record_for_a_second_cleanup(run):
+    calls = []
+    run.monkeypatch.setattr(opinion_git, "guard", lambda root, sd, rec: calls.append(rec["nonce"]) or [])
+    rec = run_record(run)
+    real = opinion_git.delete_ref
+
+    def boom(*_a):
+        raise opinion_git.SnapshotError("ref is locked")
+
+    run.monkeypatch.setattr(opinion_git, "delete_ref", boom)
+    ok, lines = opinion_cleanup.clean_one(run.sd, rec)
+    assert not ok and any("snapshot ref kept: ref is locked" in x for x in lines)
+    assert run.state(rec) == "pending"
+    run.monkeypatch.setattr(opinion_git, "delete_ref", real)
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert run.state(rec) == "done" and calls == [rec["nonce"]]
