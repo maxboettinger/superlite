@@ -1,0 +1,102 @@
+"""Green full-run suite times per commit, and the comparison of a run with its base run (#1509).
+
+    suite_time.default_path() -> Path               `$SUPERLITE_HOME/suite-times.jsonl` (machine-wide)
+    suite_time.load(path) -> list[dict]              the file's object rows; a missing file or a bad line gives nothing
+    suite_time.record(path, row) -> None             append one row; past KEEP + SLACK lines keep the newest KEEP; never raises
+    suite_time.base_row(rows, ancestors, repo, command, host) -> dict | None
+                                                     the newest row of the first ancestor commit that has a matching row
+    suite_time.compare(seconds, base, limit=LIMIT) -> (stderr line, warning, summary fields)
+
+A run warns only when its time is strictly above the base time times (1 + LIMIT); a base of 0 seconds is no base.
+Stdlib only.
+"""
+# Complexity notation: n = rows in the file, a = ancestor commits
+from __future__ import annotations  # O(1)
+
+import json  # O(1)
+import math  # O(1)
+import os  # O(1)
+import sys  # O(1)
+import tempfile  # O(1)
+from pathlib import Path  # O(1)
+from typing import Any  # O(1)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+
+import state  # noqa: E402  # O(1)
+
+LIMIT = 0.10  # a run more than 10 percent slower than its base warns | O(1)
+KEEP = 500  # rows kept after a trim | O(1)
+SLACK = 100  # rows past KEEP before the file is rewritten, so most runs only append | O(1)
+NAME = "suite-times.jsonl"  # O(1)
+
+
+def default_path() -> Path:  # O(1)
+    return state.home() / NAME  # O(1)
+
+
+def load(path: Path) -> list[dict[str, Any]]:  # O(n)
+    try:  # O(1)
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()  # O(n)
+    except OSError:  # O(1)
+        return []  # O(1)
+    rows = []  # O(1)
+    for line in lines:  # O(n) iterations
+        try:  # O(1)
+            data = json.loads(line)  # O(line)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        if isinstance(data, dict):  # O(1)
+            rows.append(data)  # O(1)
+    return rows  # O(1)
+
+
+def record(path: Path, row: dict[str, Any]) -> None:  # O(n)
+    p = Path(path)  # O(1)
+    try:  # O(1)
+        p.parent.mkdir(parents=True, exist_ok=True)  # O(d)
+        with p.open("a", encoding="utf-8") as fh:  # O(1)
+            fh.write(json.dumps(row) + "\n")  # O(row)
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()  # O(n)
+        if len(lines) <= KEEP + SLACK:  # O(1)
+            return  # O(1)
+        fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", dir=str(p.parent))  # same folder, so os.replace is atomic | O(1)
+        try:  # O(1)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:  # O(1)
+                fh.write("".join(f"{x}\n" for x in lines[-KEEP:]))  # O(KEEP)
+            os.replace(tmp, p)  # O(1)
+        except OSError:  # O(1)
+            Path(tmp).unlink(missing_ok=True)  # O(1)
+            raise  # O(1)
+    except OSError:  # a record is best effort: the run's verdict never depends on it | O(1)
+        return  # O(1)
+
+
+def base_row(rows: list[dict[str, Any]], ancestors: list[str], repo: str, command: str, host: str) -> dict[str, Any] | None:  # O(n + a)
+    newest: dict[str, dict[str, Any]] = {}  # commit -> its last matching row in file order | O(1)
+    for r in rows:  # O(n) iterations
+        if r.get("repo") == repo and r.get("command") == command and r.get("host") == host:  # O(1)
+            newest[str(r.get("commit"))] = r  # O(1)
+    for commit in ancestors:  # O(a) iterations
+        if commit in newest:  # O(1)
+            return newest[commit]  # O(1)
+    return None  # O(1)
+
+
+def compare(seconds: float, base: dict[str, Any] | None, limit: float = LIMIT) -> tuple[str, str, dict[str, Any]]:  # O(1)
+    try:  # the row comes from a shared file: its seconds may be anything | O(1)
+        then = float(base.get("seconds") or 0) if base else 0.0  # O(1)
+    except (TypeError, ValueError, OverflowError):  # O(1)
+        then = 0.0  # O(1)
+    if not 0 < then < math.inf:  # no base, or one with no usable time (NaN fails both) | O(1)
+        return (f"run_tests: suite time {seconds:.1f} s, no base run recorded at or before the base commit", "",  # O(1)
+                {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None})  # O(1)
+    commit = str(base.get("commit") or "")  # O(1)
+    short = commit[:7]  # O(1)
+    percent = round((seconds - then) / then * 100)  # O(1)
+    line = f"run_tests: suite time {seconds:.1f} s vs base {then:.1f} s at {short} ({percent:+d}%)"  # O(1)
+    warning = ""  # O(1)
+    if seconds > then * (1 + limit):  # strictly above the limit | O(1)
+        warning = (f"suite time {seconds:.1f} s is {percent}% above the base run's {then:.1f} s at {short} "  # O(1)
+                   f"(limit {round(limit * 100)}%); look for a test that rebuilds an expensive object per test (#1509)")  # O(1)
+    return line, warning, {"seconds": seconds, "base_seconds": then, "base_commit": commit, "percent": percent}  # O(1)
