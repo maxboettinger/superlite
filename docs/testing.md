@@ -26,11 +26,54 @@ The unit suite's dependencies (pytest, pytest-xdist, ruff, ty) are the `dev` dep
 
 `tests/scripts/test_ruff_check_1360.py` runs `ruff check` the same way, from the suite's Python environment, and fails with ruff's concise output when it exits non-zero; without a ruff binary it skips and names why, and `test_pyproject_dev_group_848` holds the ruff pin the same way. The `[tool.ruff]` config selects the ANN and PYI families over `skills/`, `scripts/`, `tests/` and `bench/`, excludes the fixture trees, and ignores ANN and PYI034 in `tests/`. `renovate.json` moves the dev-group pins.
 
-Renovate PRs: `renovate.json` opens one PR per new ty or ruff release, without automerge. This repository has no CI, so GitHub shows no checks on such a PR and nothing runs the gates for it. Land one this way (#1502): check its branch out in a worktree under the same branch name, so `maxapp ship` reuses the open PR (`git fetch origin <branch> && git worktree add -b <branch> .claude/worktrees/<slug> origin/<branch>`); run `uv run ty check`, `uv run ruff check` and `python3 scripts/test_layers.py run unit` there; close each new diagnostic on that branch the way the type-check rule in AGENTS.md says; then `maxapp ship -C .claude/worktrees/<slug>` from the main checkout merges it and removes the worktree and both branches. A pin change alone needs no version bump (`pyproject.toml` and `uv.lock` are not plugin files); a fix that touches plugin files bumps the patch number as a batch does. The pin tests name no version, so a pin update passes them unchanged (#1500).
+Renovate PRs: `renovate.json` opens one PR per new ty or ruff release, without automerge. CI runs the gates on the Renovate branch (the ruff and ty tests and the unit suite, see [CI](#ci)), so merge the PR after its checks are green. A new diagnostic is fixed on that branch the way the type-check rule in AGENTS.md says. To fix one, check the branch out in a worktree under the same branch name, so `maxapp ship` reuses the open PR (`git fetch origin <branch> && git worktree add -b <branch> .claude/worktrees/<slug> origin/<branch>`), commit the fix and push; then `maxapp ship -C .claude/worktrees/<slug>` from the main checkout merges it and removes the worktree and both branches (#1502). A pin change alone needs no version bump (`pyproject.toml` and `uv.lock` are not plugin files); a fix that touches plugin files bumps the patch number as a batch does. The pin tests name no version, so a pin update passes them unchanged (#1500).
 
 `pyproject.toml` sets `testpaths = ["tests"]`, so a bare `pytest`, and `sl run_tests --full` without a configured test command, collect what `pytest tests` collects. It registers two markers: `slow` (deselect with `-m "not slow"`) and `live` (a real agent turn that spends quota). The worker count stays in the command, never in `addopts`, which would also apply to `--fast` runs and nested xdist runs. A machine's `.superlite/test-cmd.json` still sets the command `sl run_tests` runs. The project table's version is a fixed `0.0.0`, not the plugin's version (`.version-bump.json` holds that), so a version bump never touches `pyproject.toml` or `uv.lock`. `pyproject.toml` and `uv.lock` map to the unit layer, so a pytest-config or pin change reruns the suite.
 
 This repository's `.superlite/test-cmd.json` is untracked, so each machine sets its own. Its `test` command runs `uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4`: `--group dev` runs the pytest that `uv.lock` pins, as a fresh clone does, and `-rs --no-fold-skipped` prints one `SKIPPED <node id>` line per skipped test, which `sl run_tests` reads into the summary's `skipped_tests` when the run writes no JUnit file, so `sl run_tests --base-skips` has names to compare. pytest's default folded lines (`SKIPPED [N] <path>:<line>: <reason>`) name no test, and `--no-fold-skipped` needs pytest 8.3 or newer.
+
+## CI
+
+`.github/workflows/ci.yml` runs the unit layer, including `uv run ruff check` and `uv run ty check`, on GitHub-hosted `ubuntu-24.04` runners. Headless, tui and evals stay local: they spend model quota and need secrets.
+
+- Events: a push to any branch (not tags), `workflow_dispatch`, and a pull request from a fork. A pull request from a branch of this repository is tested by its push, so the job skips it.
+- Shards: one job `unit K/4` for K from 1 to 4, each running the suite with `--shard K/4` (`tests/conftest.py`). The shard of a test is `zlib.crc32(nodeid) % 4`, so every machine and every xdist worker agrees. `fail-fast` is off, so one run shows every failing shard. A new push to the same ref cancels the older run, except on `main`.
+- Version-only rule: `scripts/ci_version_only.py` decides from the diff shape alone. A push to a branch other than the default branch whose HEAD commit has one parent and changes only the version fields of the files listed in `.version-bump.json` gets `suite=false`: the jobs print a notice and end green without the suite. Accepted risk: a push of code commits plus a final bump commit shows four green jobs without the suite having run on that code. `bump` refuses a stale unit layer first (`backlog_ship.py`), and the squash commit on `main` always runs the suite.
+- Fork pull requests run with a read-only token and no secrets; the workflow has no `pull_request_target`.
+
+### The shim
+
+A machine that uses CI sets the `test` value of `.superlite/test-cmd.json` to `<checkout>/scripts/ci/maxapp remote --timeout 40 'uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4'`, with the absolute path of the main checkout, and `sl run_tests --full` then runs it.
+
+The shim's basename is `maxapp`, so `run_tests` handles it as a `maxapp remote` command. `scripts/ci_suite.py` serves exactly that command, with `--timeout N` ignored, from CI: it pushes the branch to origin, finds the run, waits for it and prints a pytest short summary that `run_tests` parses (the shards' FAILED, ERROR and SKIPPED lines, then one summed count line). A full run through the shim publishes the branch on origin; the cleanup of dropped batches' branches is superlite#1541.
+
+Any other command goes to the real `maxapp` (the first one on PATH outside `scripts/ci/`) with the same arguments. A command with one word after `remote [--timeout N]` that is not SUITE prints `ci_suite: command differs from SUITE` first; a command with extra words (`-- -k x`, `--env K=V`) passes through without a line. The script also hands the run to the real `maxapp` after one `ci_suite: <reason>; running maxapp on mxn` line when:
+
+- `SUPERLITE_CI_SUITE=off` is set, `gh` is missing, or HEAD is detached or on the default branch;
+- `git status --porcelain` lists anything, so no commit would match the tree, or HEAD has no `.github/workflows/ci.yml`;
+- the push URL is not one github.com repository (`git remote get-url --push --all origin` must give exactly one URL), or the push fails or times out;
+- a `gh` call fails (auth, API, expired logs), no run appears within 180 s, or the run is not complete within 1200 s;
+- the run was cancelled or ended with a conclusion other than success or failure, or a green run has a shard without a pytest summary (a version-only run).
+
+The run lookup uses the runs API by head SHA, event `push` and branch, filtered by the workflow path `.github/workflows/ci.yml`, never `gh run list --workflow`: that fails before `ci.yml` reaches the default branch.
+
+### Reading a red run
+
+The output holds each failing shard's FAILED and ERROR lines. A missing or timed-out shard shows as `ERROR ci::unit K/4 - <conclusion>, no pytest summary: <job url>`. The run URL, attempt and head SHA are on stderr (`ci_suite: run ...`); open the job log with `gh run view ID --log-failed`. A Linux-only failure is a real finding: fix it on the branch.
+
+### Retrying a flaky run
+
+`ci_suite.py` never reruns a run itself, because a rerun could race a newer push in the same concurrency group. Retry by hand with `gh run rerun ID` (in full, not `--failed`), then run `sl run_tests --full` again: the script waits on the running attempt.
+
+### CI-only skips
+
+Tests that skip on CI by design: none yet.
+
+A new skip that `sl run_tests --base-skips` reports and this list does not name is checked this way: rerun HEAD on mxn with `SUPERLITE_CI_SUITE=off sl run_tests --full`, then `sl run_tests --base-skips` again. If the test skips only on CI, find the same test's `SKIPPED` line in the base commit's CI log. Without that evidence the skip stays unclassified.
+
+### After a merge
+
+A red `main` run after a merge reaches the merger by GitHub's failure email. Check it with `gh run list --branch main --workflow ci.yml --limit 1`.
 
 ## Stamps
 
