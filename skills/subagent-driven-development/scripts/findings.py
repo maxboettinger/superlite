@@ -31,14 +31,15 @@ run folder and the plugin skills folder, exits 2 before any brief is written.
 
 A finding of an `FR...` report needs a `quote` (the line it rests on): `screen` checks it against the file (a moved quote
 corrects the line), drops one that is not there (`UNVERIFIED ...` on stderr), merges findings with one fingerprint at the
-highest tier, drops a dismissed fingerprint (`DISMISSED ...`) and raises a finding a new report repeats by one tier (`repeat of <id>`), while a re-route of a report already routed for it
+highest tier, drops a dismissed fingerprint (`DISMISSED ...`), holds a finding whose problem starts `missing seam:` as a plan
+gap (`PLAN GAP <fp> <id> ...`: no brief, its id and tier kept, a repeat of it routed at its tier) and raises a finding a new report repeats by one tier (`repeat of <id>`), while a re-route of a report already routed for it
 (to add `--also` files) keeps its id and tier.
 Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the project corrections after the standing note.
 
     findings.py dismiss FP --ruling TEXT --plan P     record that finding FP needs no fix in this run: no defect, or a deferred fix (ledger row + progress ruling)
     findings.py rounds --plan P [--out FILE]          the ledger as markdown, one section per round
 
-No findings: `findings: none`; all dropped by the screen: `findings: none routed (u unverified, d dismissed)`. An unreadable report or plan prints `error: ...` to stderr and exits 2.
+No findings: `findings: none`; all dropped by the screen: `findings: none routed (u unverified, d dismissed)`, plus `, g plan gap(s)` when g > 0. An unreadable report or plan prints `error: ...` to stderr and exits 2.
 Library: route, plan_free, screen, standing_note, worker_rules, with_note, main. Stdlib only.
 """
 # Complexity notation:
@@ -342,10 +343,11 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
            "its `FIXED` line ends `- no test: doc-only`. Red run first: run each regression test red before its fix "  # O(1)
            "(a fix already in place: take it out by hand for that run, then put it back); its `FIXED` line ends "  # O(1)
            "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`. "  # O(1)
-           "Seams (`superlite:test-driven-development`, Bugfixes): test at the bug's call site; when that seam is missing, "  # O(1)
-           "test at the closest seam that fails on the unfixed code and put `- missing seam: <seam>` before the `- red:` part; "  # O(1)
-           "when no seam fails first, make no fix and report `NOT_FIXED - <finding> - missing seam: <seam>; evidence: "  # O(1)
-           "<reproduction>` (a plan gap the coordinator rules on).",  # O(1)
+           "Seams (`superlite:test-driven-development`, Bugfixes), for a fix that needs a regression test: test at the "  # O(1)
+           "bug's call site; when that seam is missing, test at the closest seam that fails on the unfixed code for the "  # O(1)
+           "same defect and put `- missing seam: <seam>` before the `- red:` part; when no seam fails first, make no fix, "  # O(1)
+           "report `NOT_FIXED - <finding> - missing seam: <seam>; evidence: <reproduction>` and start that finding's JSON "  # O(1)
+           "`problem` with `missing seam:` (a plan gap the coordinator rules on).",  # O(1)
            "",  # O(1)
            verify]  # O(1)
     if plan_free:  # O(1)
@@ -465,8 +467,26 @@ def coordinator_text(sl_path: str, plan: Path, items: list[dict[str, Any]], tier
     return "\n".join(lines) + "\n"  # O(k)
 
 
+def _is_gap(f: dict[str, Any]) -> bool:  # a fixer's missing-seam finding: its problem starts `missing seam:` | O(s)
+    return str(f.get("problem") or "").strip().lower().startswith("missing seam:")  # O(s)
+
+
+def _newest(rows: list[dict[str, Any]], fp: str) -> dict[str, Any] | None:  # the newest routed, dismissed or plan-gap row of FP | O(r)
+    for r in reversed(rows):  # O(r)
+        if r.get("fp") == fp and r.get("state") in ("routed", "dismissed", "plan-gap"):  # O(1)
+            return r  # O(1)
+    return None  # O(1)
+
+
+def _tier(row: dict[str, Any], tier: int) -> int:  # TIER or ROW's tier, whichever is higher | O(1)
+    try:  # O(1)
+        return max(tier, int(row.get("tier") or 1))  # O(1)
+    except (TypeError, ValueError):  # O(1)
+        return tier  # O(1)
+
+
 def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:  # O(k*(L+s) + k*r)
-    """Survivors, stderr notes and the dropped unverified findings (each with a `reason`)."""
+    """Survivors (a plan gap marked `gap`), stderr notes and the dropped unverified findings (each with a `reason`)."""
     notes, bad, merged = [], [], {}  # O(1)
     for f in found:  # O(k) iterations
         f = dict(f)  # O(1)
@@ -484,6 +504,8 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
             kept = merged[f["fp"]]  # O(1)
             kept["tier"] = max(kept["tier"], f["tier"])  # O(1)
             kept["srcs"] = [*(kept.get("srcs") or []), *(s for s in (f.get("srcs") or []) if s not in (kept.get("srcs") or []))]  # O(s)
+            if _is_gap(f) and not _is_gap(kept):  # the gap text leads, so report order never routes a gap (#1522) | O(s)
+                kept["problem"], f["problem"] = f["problem"], kept["problem"]  # O(1)
             for key in ("problem", "fix"):  # a different second defect or fix is kept, not lost | O(1)
                 extra = str(f.get(key) or "")  # O(s)
                 if extra and extra not in str(kept.get(key) or ""):  # O(s)
@@ -496,6 +518,18 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
         if old and old.get("state") == "dismissed":  # O(1)
             notes.append(f"DISMISSED {f['fp']} {f['file']}:{f['line']} - {f['problem']} (ruled: {old.get('ruling', '')})")  # O(1)
             continue  # O(1)
+        last = _newest(rows, f["fp"])  # O(r)
+        if _is_gap(f):  # a fixer's missing seam: no brief, id and tier kept (#1522) | O(s)
+            if last:  # O(1)
+                f["id"] = last.get("id") or ""  # O(1)
+                try:  # the row's tier, never the fixer's own | O(1)
+                    f["tier"] = int(last.get("tier") or f["tier"])  # O(1)
+                except (TypeError, ValueError):  # O(1)
+                    pass  # O(1)
+            f["gap"] = True  # O(1)
+            notes.append(f"PLAN GAP {f['fp']} {f.get('id') or '-'} {f['file']}:{f['line']} - {f['problem']} from {f['label']}")  # O(1)
+            out.append(f)  # O(1)
+            continue  # O(1)
         seen = {s for r in rows if r.get("fp") == f["fp"] and r.get("state") == "routed" for s in (r.get("srcs") or [])}  # O(r)
         if old and f.get("srcs") and set(f["srcs"]) <= seen and old.get("id"):  # a re-route of a routed report: id and tier kept (#1155) | O(k)
             f["id"] = old["id"]  # O(1)
@@ -504,6 +538,9 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
             except (TypeError, ValueError):  # O(1)
                 pass  # O(1)
             f["repeat"] = old.get("repeat") or ""  # O(1)
+        elif last and last.get("state") == "plan-gap":  # a repeat of a plan gap: its tier, no raise (#1522) | O(1)
+            f["tier"] = _tier(last, f["tier"])  # O(1)
+            f["repeat"] = last.get("id") or ""  # O(1)
         elif old:  # a repeat: one tier up, at most 3 | O(1)
             try:  # O(1)
                 f["tier"] = min(3, max(f["tier"], int(old.get("tier") or 1) + 1))  # O(1)
@@ -517,7 +554,7 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
 def screen(found: list[dict[str, Any]], root: Path, sd: Path) -> tuple[list[dict[str, Any]], list[str]]:  # O(k*(L+s) + r)
     """Verify, fingerprint, merge and ledger-check findings; return the survivors and the stderr notes."""
     out, notes, _ = _screen(found, Path(root), fc.load(sd))  # O(k*(L+s) + r)
-    return out, notes  # O(1)
+    return [f for f in out if not f.get("gap")], notes  # O(k)
 
 
 def _row(f: dict[str, Any], rnd: int, state: str) -> dict[str, Any]:  # one ledger row | O(1)
@@ -565,6 +602,8 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     rows = fc.load(sd)  # O(r)
     rnd = fc.next_round(rows)  # O(r)
     found, said, bad = _screen(collect(reports, root), root, rows)  # O(k*(L+s) + r)
+    gaps = [f for f in found if f.get("gap")]  # no brief, a plan-gap ledger row (#1522) | O(k)
+    found = [f for f in found if not f.get("gap")]  # O(k)
     for v in task or []:  # O(t) iterations
         m = ALSO_RE.match(v)  # O(len)
         if m:  # O(1)
@@ -588,7 +627,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
                 raise TaskError(f"--task {v}: {fl} already goes to {per[fl]}")  # O(1)
             per[fl] = tid  # O(1)
     for fl in per if found else []:  # O(t) iterations
-        if all(f["file"] != fl for f in found):  # O(k)
+        if all(f["file"] != fl for f in [*found, *gaps]):  # a held gap is a finding of the call too | O(k)
             raise TaskError(f"--task {per[fl]}={fl}: no finding of this call is in {fl}")  # O(k)
     for f in found:  # O(k) iterations
         groups[target(f["file"])].append(f)  # O(n*o)
@@ -642,6 +681,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         for f in items:  # O(k_t) iterations
             ledger.append(_row(f, rnd, "routed") | {"repeat": f.get("repeat", ""), "quote": f.get("quote", "")})  # O(1)
         lines.append(f"fixer tier={TIERS[tier]} brief={brief} files={files} task={t.id if t else 'coordinator'}")  # O(1)
+    ledger += [_row(f, rnd, "plan-gap") | {"quote": f.get("quote", "")} for f in gaps]  # O(k)
     ledger += [_row(f, rnd, "unverified") for f in bad]  # O(k)
     for row in ledger:  # O(k) iterations
         try:  # the ledger is a record, not a gate | O(1)
@@ -794,7 +834,9 @@ def main(argv: list[str] | None = None) -> int:  # O(d + route)
         print(f"error: {exc}", file=sys.stderr)  # O(1)
         return 2  # O(1)
     u, dm = sum(n.startswith("UNVERIFIED") for n in said), sum(n.startswith("DISMISSED") for n in said)  # O(k)
-    none = f"findings: none routed ({u} unverified, {dm} dismissed)" if said else "findings: none"  # O(1)
+    g = sum(n.startswith("PLAN GAP") for n in said)  # O(k)
+    gap = f", {g} plan gap{'s' if g > 1 else ''}" if g else ""  # O(1)
+    none = f"findings: none routed ({u} unverified, {dm} dismissed{gap})" if said else "findings: none"  # O(1)
     print("\n".join(lines) if lines else none)  # O(n)
     return send_lines(lines, sl_path, a.plan) if a.send else 0  # O(n) spawns
 

@@ -40,6 +40,8 @@ def test_final_reviewer_keeps_its_older_rules():
 
 
 def test_fleet_md_repeat_is_a_brief_note_not_a_stderr_line():
-    assert "`UNVERIFIED ...` (the quoted line is not in the file; no fixer), `DISMISSED ...` (ruled no defect earlier)" in FLEET
+    assert ("`UNVERIFIED ...` (the quoted line is not in the file; no fixer), "
+            "`DISMISSED ...` (ruled no defect or deferred earlier; the line names the ruling), `PLAN GAP ...` (a "
+            "fixer's missing-seam finding: no fixer; `fixing.md` **Missing seam**).") in FLEET
     assert "`repeat of ...` (routed one tier up)" not in FLEET
     assert "the brief's finding line says `repeat of <id>`" in FLEET
