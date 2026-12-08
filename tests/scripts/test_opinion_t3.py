@@ -241,6 +241,25 @@ def test_second_ambiguous_start_keeps_submitted(world: World, monkeypatch: Any, 
     assert world.has_ref(rec)
 
 
+def test_start_exit_137_is_ambiguous(world: World, monkeypatch: Any) -> None:
+    real_run = t3_client.subprocess.run
+    calls = {"n": 0}
+
+    def run(cmd: Any, *a: Any, **k: Any) -> Any:
+        if list(cmd[1:3]) == ["workflow", "start"]:
+            calls["n"] += 1
+            return subprocess.CompletedProcess(cmd, 137, "", "")
+        return real_run(cmd, *a, **k)
+
+    monkeypatch.setattr(t3_client.subprocess, "run", run)
+    rec = world.claim()
+    got = world.ask(rec)
+    assert got["status"] == "skipped" and calls["n"] == 2
+    assert got["lines"] == [f"t3-stop: pending {rec['member']} nonce {rec['nonce']}"]
+    assert world.record(rec)["state"] == "submitted"
+    assert world.has_ref(rec)
+
+
 def test_refused_start_is_not_repeated(world: World, monkeypatch: Any) -> None:
     monkeypatch.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
     world.ask(world.claim())

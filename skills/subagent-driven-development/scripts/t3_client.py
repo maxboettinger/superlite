@@ -34,6 +34,8 @@ def _run(args: Sequence[str], stdin: str | None = None) -> str:  # O(n + m + out
         raise T3Error("timeout", f"t3 {' '.join(args[:2])} timed out")  # O(1)
     if p.returncode < 0:  # killed by a signal: the backend may have accepted the call | O(1)
         raise T3Error("signal", f"t3 {' '.join(args[:2])} was killed by signal {-p.returncode}")  # O(1)
+    if p.returncode >= 128:  # 1-127 mean the CLI answered; 128+ is a signal exit seen through a shell, so a run may exist | O(1)
+        raise T3Error("signal", f"t3 {' '.join(args[:2])} exited {p.returncode}")  # O(1)
     if p.returncode != 0:  # O(1)
         for text in (p.stderr, p.stdout):  # O(1)
             line = next((x.strip() for x in text.splitlines() if x.strip()), "")  # O(output)

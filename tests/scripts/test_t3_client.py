@@ -49,6 +49,15 @@ def test_nonzero_exit_stays_an_exit_error(monkeypatch):
     assert (e.value.code, e.value.message) == ("exit", "boom")
 
 
+@pytest.mark.parametrize(("rc", "code"), [(2, "exit"), (127, "exit"), (128, "signal"), (137, "signal")])
+def test_exit_codes_split_at_128(monkeypatch, rc, code):
+    done = subprocess.CompletedProcess(["t3"], rc, "", "boom\n")
+    monkeypatch.setattr(t3_client.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(t3_client.T3Error) as e:
+        t3_client.workflow_show("wf-1")
+    assert e.value.code == code
+
+
 def test_thread_start(world):
     assert start(effort="high") == {"threadId": "thr-1", "runId": "run-1-1"}
 
