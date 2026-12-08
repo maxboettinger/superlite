@@ -12,7 +12,7 @@
 
 Global constraints:
 - Runner `ubuntu-24.04`, Python `3.12`, job `timeout-minutes: 15`, 4 shards, xdist `-n 4`.
-- Pins: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`, `astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0`.
+- Pins: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`, `astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0`, `actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0` (node 24, added in Rollout 0).
 - SUITE (the test-cmd.json command word): `uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4`.
 - Shim `scripts/ci/maxapp`: `#!/usr/bin/env bash`, git mode 100755.
 - CI step `pytest` runs SUITE with `--locked` after `uv run` and ` --shard ${{ matrix.shard }}/4` appended.
@@ -47,7 +47,7 @@ Global constraints:
 Triggers: `push` to any branch (`branches: ["**"]`, so tags never run it), `pull_request`, `workflow_dispatch`. A pull request from a branch of this repository is already tested by its push, so the job runs `pull_request` events only for forks: `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository`.
 
 - `permissions: {}` at the top; the job gets `contents: read`; `persist-credentials: false`; no secrets; no `pull_request_target`.
-- `concurrency: group: ci-${{ github.ref }}`, `cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`.
+- `concurrency: group: ci-${{ github.ref != 'refs/heads/main' && github.ref || github.run_id }}`, `cancel-in-progress: true` (every main run has its own group, so a third push never drops a pending main run).
 - One job `unit`, name `unit ${{ matrix.shard }}/4`, matrix `shard: [1, 2, 3, 4]`, `fail-fast: false`.
 - Steps: checkout (`fetch-depth: 2`); `python3 scripts/ci_version_only.py` (id `scope`, env `CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}`); then, only when `steps.scope.outputs.suite == 'true'`, setup-uv (`python-version: "3.12"`, `enable-cache: true`, `cache-dependency-glob: uv.lock`, `save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}`) and the step named `pytest`.
 - No path filter. Tests read `docs/*.md`, `README.md`, `skills/**/*.md`, `agents/` and `commands/` (`tests/scripts/test_doc_contract.py:203`), so only `docs/plans/` and `docs/feedback/` are unread, and a filtered push would leave `ci_suite.py` waiting for a run that never starts.
@@ -241,3 +241,32 @@ Package scripts and workflow: CLI and file, categories protocol, state, file, en
 ## Self-review
 
 Each round-1 finding maps to a design line or a test; no placeholders; no two parallel tasks share a file; FROZEN files untouched.
+
+## Council review
+
+Plan review (5 rounds; the continue vote failed 2 of 6, every finding fixed; Neon gave no structured output in round 1):
+
+
+| Member | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 |
+| --- | --- | --- | --- | --- | --- |
+| astra | CHANGES (4 blocker, 4 should, 0 nit) | CHANGES (1 blocker, 5 should, 0 nit) | CHANGES (0 blocker, 4 should, 1 nit) | CHANGES (1 blocker, 4 should, 0 nit) | CHANGES (0 blocker, 4 should, 0 nit) |
+| sol | CHANGES (3 blocker, 5 should, 0 nit) | CHANGES (2 blocker, 3 should, 0 nit) | CHANGES (1 blocker, 4 should, 0 nit) | CHANGES (0 blocker, 4 should, 0 nit) | CHANGES (0 blocker, 3 should, 0 nit) |
+| opus | CHANGES (1 blocker, 6 should, 0 nit) | APPROVE (0 blocker, 0 should, 3 nit) | not asked | not asked | not asked |
+| sonnet | CHANGES (0 blocker, 5 should, 2 nit) | APPROVE (0 blocker, 0 should, 1 nit) | not asked | not asked | not asked |
+| neon | skipped | not asked | not asked | not asked | not asked |
+| fable | not asked | CHANGES (0 blocker, 4 should, 4 nit) | APPROVE (0 blocker, 0 should, 4 nit) | not asked | not asked |
+
+Hard plan: yes (flag: CI on a public repository, automated git pushes from test runs, and a merge gate change; disputed astra-1.7)
+Vote after round 5: 2 yes, 4 no; no majority
+Unconfirmed by a later round (each fixed in the plan, T2's code or T5's amendments, per the run ledger): astra-4.2, astra-4.5, sol-4.2, astra-5.1, astra-5.2, astra-5.3, astra-5.4, sol-5.1, sol-5.2, sol-5.3
+
+Code review, sol loop (5 rounds; Sol approved in round 4; round 5 with Fable; vote 1 of 2, so it went to Max as a ruling):
+
+
+| Member | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 |
+| --- | --- | --- | --- | --- | --- |
+| sol | CHANGES (0 blocker, 3 should, 3 nit) | CHANGES (0 blocker, 0 should, 1 nit) | CHANGES (0 blocker, 1 should, 0 nit) | APPROVE (0 blocker, 0 should, 0 nit) | CHANGES (0 blocker, 1 should, 4 nit) |
+| fable | not asked | not asked | not asked | not asked | APPROVE (0 blocker, 0 should, 6 nit) |
+
+Vote after round 5: 1 yes, 1 no; no majority
+Unconfirmed by a later round: sol-5.1 (fixed in fb0560f, `--untracked-files=normal`); sol-1.2 (declined, the hook's pre-existing long-line cost, filed as #1611)
