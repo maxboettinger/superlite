@@ -2503,6 +2503,19 @@ def superseded(entries: list[dict[str, Any]]) -> set[tuple[str, int]]:  # O(K) t
     return {loc for loc, done in newest.items() if done}  # O(groups)
 
 
+def open_entries(entries: list[dict[str, Any]], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:  # O(K*S*F) total
+    """The open incidents as the packet counts them: stale test failures dropped against the runs (newest first), then
+    per location only the non-verified entries logged after its newest resolved entry; a resolution not in RESOLVED
+    (`partial` too) or none is open, so a location whose newest entry is resolved has none (#1506)."""
+    kept = [e for e in entries if not stale_in_run(e, runs) and e.get("kind") != "verified"]  # O(K*S*F)
+    start: dict[tuple[str, int], int] = {}  # location -> index after its newest resolved entry | O(1)
+    for i, e in enumerate(kept):  # O(K)
+        if str(e.get("resolution") or "").lower() in RESOLVED:  # O(1)
+            start[(e.get("file", ""), e.get("line", 0))] = i + 1  # O(1)
+    return [e for i, e in enumerate(kept)  # O(K)
+            if i >= start.get((e.get("file", ""), e.get("line", 0)), 0) and str(e.get("resolution") or "").lower() not in RESOLVED]
+
+
 def changed_since(root: Path, base: str) -> set[str] | None:  # O(F) + 2 git subprocesses
     """Paths (relative to root) that differ between base and the working tree, plus untracked files; None on any git failure (unknown, not "nothing changed")."""
     def lines(*args: str) -> set[str] | None:  # O(F) + 1 git subprocess
@@ -3180,8 +3193,8 @@ def _failure_test(entry: dict[str, Any]) -> tuple[str, str]:  # O(m) total
 
 
 def stale_test_failure(entry: dict[str, Any], summary: dict[str, Any] | None) -> bool:  # O(F) total
-    """A test-failure incident is stale when the newest summary shows its file or test green."""
-    if entry.get("kind") != "test-failure" or not summary:  # O(1)
+    """A test-failure incident is stale when the newest summary shows its file or test green; a resolve record never is (#1506)."""
+    if is_ruling(entry) or entry.get("kind") != "test-failure" or not summary:  # O(1)
         return False  # O(1)
     files = summary.get("files")  # O(1)
     if not isinstance(files, dict):  # O(1)
@@ -3315,7 +3328,10 @@ def stale_in_run(entry: dict[str, Any], summaries: list[dict[str, Any]]) -> bool
     """The newest summary that covers the entry decides; none covers it: not stale. A summary covers an entry when
     it holds the entry's file or lists the failure; a full run also covers every `run_tests` failure, so a later
     full run closes each one it does not list, `-` entries from runners without JUnit included (#81). A run that
-    started before the entry was logged covers nothing (#101)."""
+    started before the entry was logged covers nothing (#101). A resolve record is never stale, so a later green run
+    cannot drop it and surface an older entry at its spot (#1506)."""
+    if is_ruling(entry):  # O(1)
+        return False  # O(1)
     kind = entry.get("kind")  # O(1)
     file = str(entry.get("file", ""))  # O(1)
     if kind == "no-result" or (kind == "test-failure" and file == "-"):  # a later run with a result closes it | O(1)
@@ -3556,7 +3572,7 @@ def outdated_incidents(root: Path, entries: list[dict[str, Any]], changed: set[s
     out: list[tuple[dict[str, Any], str]] = []  # O(1)
     for e in entries:  # O(K) iterations
         epoch = e.get("epoch")  # O(1)
-        if e.get("kind") != "test-failure" or e.get("agent") != "run_tests" or _num(epoch) is None or e.get("file") in ("", "-"):  # O(1)
+        if is_ruling(e) or e.get("kind") != "test-failure" or e.get("agent") != "run_tests" or _num(epoch) is None or e.get("file") in ("", "-"):  # a resolve record is never outdated | O(1)
             continue  # O(1)
         why = outdated_failure(root, str(e["file"]), float(_num(epoch) or 0.0), changed)  # O(B + F*d)
         if why:  # O(1)

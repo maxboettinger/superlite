@@ -73,7 +73,7 @@ def test_the_open_list_uses_the_newest_entry_per_location(tmp_path):
     log = tmp_path / "i.jsonl"
     add(log, "src/a.py", 3, resolution="open")
     add(log, "src/a.py", 3, resolution="fixed")  # closed later: not open
-    add(log, "src/b.py", 7, resolution="partial")  # not a resolved value: open
+    add(log, "src/b.py", 7, resolution="partial")  # not a resolved value: open, as the packet counts it
     cp = run(INCIDENT, "resolve", "--file", "src/c.py", "--line", "1", "--ruling", "x", "--log", log)
     assert cp.returncode == 2 and "src/b.py:7" in cp.err and "src/a.py:3" not in cp.err, cp.err
 
