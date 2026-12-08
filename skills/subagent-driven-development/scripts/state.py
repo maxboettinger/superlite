@@ -81,6 +81,41 @@ def home() -> Path:  # O(1)
     return Path(os.environ.get("SUPERLITE_HOME") or Path.home() / ".superlite")  # O(1)
 
 
+def harness_key(thread_id: str) -> str:  # the T3 cache file name for a thread id | O(n)
+    raw = thread_id.encode("utf-8", "surrogateescape")  # O(n): the shell works per byte (LC_ALL=C), so do we
+    return re.sub(rb"[^A-Za-z0-9_-]", b"_", raw)[:200].decode("ascii")  # O(n)
+
+
+def harness_profile() -> str:  # which host runs this session: the profile table in the T3 harness plan | O(1)
+    env = os.environ  # O(1)
+    if env.get("SUPERLITE_FLEET_WORKER"):  # O(1)
+        return "fleet-lead" if env.get("SUPERLITE_FLEET_ROLE") == "lead" else "fleet-worker"  # O(1)
+    forced = env.get("SUPERLITE_HARNESS", "")  # O(1)
+    if forced:  # O(1)
+        return forced if forced in ("t3", "t3-child", "t3-unknown") else "claude-code"  # O(1)
+    if env.get("CLAUDE_CODE_ENTRYPOINT") != "t3-code":  # O(1)
+        return "claude-code"  # O(1)
+    key = harness_key(env.get("T3CODE_THREAD_ID", ""))  # O(1)
+    if not key:  # O(1)
+        return "t3-unknown"  # O(1)
+    try:  # O(1)
+        first = (home() / "harness" / key).read_text(encoding="utf-8").split("\n", 1)[0].replace("\r", "")  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return "t3-unknown"  # O(1)
+    return first if first in ("t3", "t3-child") else "t3-unknown"  # O(1)
+
+
+def run_entry_refusal() -> str | None:  # the text a run start prints in a T3 child or unknown thread, else None | O(1)
+    profile = harness_profile()  # O(1)
+    if profile == "t3-child":  # O(1)
+        return ("superlite: this T3 thread is a delegated child; superlite runs start only in a top-level T3 thread. "
+                "Do the brief yourself.")  # O(1)
+    if profile == "t3-unknown":  # O(1)
+        return ("superlite: this T3 thread's identity is unknown (the T3 check failed or has not run yet); "
+                "send any message to retry it, or run /clear.")  # O(1)
+    return None  # O(1)
+
+
 def session_id() -> str | None:  # O(1)
     """The session id: $SUPERLITE_SESSION_ID (set by the SessionStart hook), else CLAUDE_CODE_SESSION_ID; else None."""
     for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):  # O(1) iterations (2)
