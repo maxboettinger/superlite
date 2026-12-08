@@ -71,6 +71,11 @@ def test_compare_unusable_base_seconds(bad):
     assert suite_time.compare(812.0, {"commit": "abc", "seconds": bad}) == suite_time.compare(812.0, None)
 
 
+def test_compare_tiny_base_seconds_overflow():
+    # a positive baseline so small that the percentage overflows to infinity is no base
+    assert suite_time.compare(812.0, {"commit": "abc", "seconds": 1e-320}) == suite_time.compare(812.0, None)
+
+
 def test_load_skips_bad_lines(tmp_path):
     p = tmp_path / "t.jsonl"
     p.write_text('{"a": 1}\nnot json\n[1, 2]\n\n{"b": 2}\n', encoding="utf-8")
