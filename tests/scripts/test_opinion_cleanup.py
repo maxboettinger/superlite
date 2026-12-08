@@ -204,6 +204,32 @@ def test_worktree_outside_t3_worktrees_kept(run, tmp_path):
     assert run.state(rec) == "done"
 
 
+@pytest.mark.parametrize("step", ["worktree", "ref"])
+def test_failed_removal_keeps_record_for_a_second_cleanup(run, step):
+    calls = []
+    run.monkeypatch.setattr(opinion_git, "guard", lambda root, sd, rec: calls.append(rec["nonce"]) or [])
+    rec, t = run.pending()
+    real = opinion_git.delete_ref
+    if step == "worktree":
+        git(run.root, "worktree", "lock", t["worktreePath"])  # `worktree remove --force` refuses a locked one
+    else:
+        def boom(*_a):
+            raise opinion_git.SnapshotError("ref is locked")
+        run.monkeypatch.setattr(opinion_git, "delete_ref", boom)
+    code, lines = opinion_cleanup.cleanup(run.sd)
+    needle = "could not remove worktree" if step == "worktree" else "snapshot ref kept: ref is locked"
+    assert code == 0 and any(needle in x for x in lines), lines
+    assert run.state(rec) == "pending"
+    if step == "worktree":
+        git(run.root, "worktree", "unlock", t["worktreePath"])
+    else:
+        run.monkeypatch.setattr(opinion_git, "delete_ref", real)
+    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert run.state(rec) == "done" and not run.has_ref(rec) and not Path(t["worktreePath"]).exists()
+    assert git(run.root, "branch", "--list", "t3/*") == ""
+    assert calls == [rec["nonce"]]  # the retry does not judge a checkout the lead may have edited since
+
+
 def test_list_failure_keeps_record(run):
     rec = run.record(state="submitted", client_pid=dead_pid())
     run.monkeypatch.setenv("FAKE_T3_FAIL", "thread list")
