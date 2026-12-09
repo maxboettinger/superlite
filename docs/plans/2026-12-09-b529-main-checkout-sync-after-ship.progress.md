@@ -30,3 +30,7 @@ Ruling: FR1 finding backlog.py version_line int() on cur is no defect - backlog_
 - final review round 1: CHANGES_REQUESTED (4 findings: 3 fixed by fixers, 1 ruled no defect)
 - tests full passed=21389 failed=2 skipped=13 seconds=389.6
 - full run 3: 21389 passed, 2 failed (test_packet_run_start: started 0.3 s before the test's own earlier time.time reading, a wall clock step; test_run_tests_close_incidents green-run case; both run_tests tests outside this batch, run_tests.py held by B528)
+- tests fast passed=5 failed=0 skipped=0 seconds=32.0
+- tests full passed=21595 failed=1 skipped=17 seconds=224.0
+- commit T1 0d791c52c0 sync after ship
+- full run 4 (after ship lock sync): 21595 passed, 1 failed (test_backlog_wait_lag first-line case: the new git spawn in _shipped called the monkeypatched time.sleep); fixed by the no-.git guard in _sync (F-T1-7); headless and evals layers green
