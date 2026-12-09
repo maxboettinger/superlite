@@ -115,9 +115,49 @@ def test_accepted_target_leaves_plan_issues(tmp_path):
     data = json.loads((tmp_path / ".superlite" / "stable.json").read_text(encoding="utf-8"))
     assert not any(i.startswith("MISSED TARGET") for i in data["plan_issues"]), cp.stdout + cp.stderr
     accepted = json.loads((tmp_path / ".superlite" / "chain-rulings.json").read_text(encoding="utf-8"))
-    assert any(a.startswith("accepted Ruling: accept predicted") and not a.startswith("NOTE: ") for a in accepted)
+    assert not any("accept predicted" in a for a in accepted)
 
 
-def test_ruling_text_without_run_folder():
-    text = "# Plan\n\nbody\n"
-    assert plan_tools.ruling_text(plan_tools.Plan(text)) == text
+def _missed(plan):
+    return any(ln.startswith("MISSED TARGET") for ln in _lint(plan).stdout.splitlines())
+
+
+def test_ruling_in_prose_or_fence_does_not_count(tmp_path):
+    plan = _target_plan(tmp_path)
+    plan.write_text(plan.read_text(encoding="utf-8") + "\nExample: Ruling: accept predicted 999 min - x\n\n```\nRuling: accept predicted 999 min - x\n```\n", encoding="utf-8")
+    assert _missed(plan)
+    cplan = _chain_plan(tmp_path / "c")
+    cid = _cid(_lint(cplan).stdout)
+    cplan.write_text(cplan.read_text(encoding="utf-8") + f"\n```\nRuling: sequential [{cid}] - x\n```\n", encoding="utf-8")
+    assert f"CHAIN [{cid}]" in _lint(cplan).stdout
+
+
+def test_superseded_target_ruling_does_not_count(tmp_path):
+    plan = _target_plan(tmp_path)
+    _progress(tmp_path, "- Ruling: accept predicted 999 min - x (superseded)")
+    assert _missed(plan)
+
+
+def test_target_ruling_needs_a_reason(tmp_path):
+    plan = _target_plan(tmp_path)
+    _progress(tmp_path, "- Ruling: accept predicted 999 min")
+    assert _missed(plan)
+
+
+def test_bold_ruling_counts(tmp_path):
+    plan = _target_plan(tmp_path)
+    x = math.ceil(_total(plan))
+    _progress(tmp_path, f"**Ruling:** accept predicted {x} min - forced")
+    assert not _missed(plan)
+
+
+def test_active_rulings_order():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        _git_init(root)
+        (root / ".superlite").mkdir()
+        (root / ".superlite" / "progress.md").write_text("- Ruling: accept predicted 30 min - forced\n", encoding="utf-8")
+        plan = root / "plan.md"
+        plan.write_text("Ruling: sequential [chain-ab12] - one parser\n", encoding="utf-8")
+        assert plan_tools.active_rulings(plan_tools.Plan.load(str(plan))) == ["sequential [chain-ab12] - one parser", "accept predicted 30 min - forced"]
