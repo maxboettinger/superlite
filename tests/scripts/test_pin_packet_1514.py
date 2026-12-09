@@ -461,3 +461,22 @@ def test_pin_section_counts_toward_the_cap(pinned):
     lines = out.read_text(encoding="utf-8").splitlines()
     at = next(i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents"))
     assert lines[at - len(report.lines):at] == report.lines
+
+
+def test_pin_section_forces_the_diff_trim(pinned):
+    repo, plan, _ = pinned
+    (repo / "src" / "a.py").write_text("".join(f"X{i} = {i}  # {'pad ' * 12}\n" for i in range(400)), encoding="utf-8")
+    report = section(repo, plan)
+    bare = repo / "bare.md"
+    bare.write_text(plan.read_text(encoding="utf-8").replace("**Pin:** tests/test_a.py\n", ""), encoding="utf-8")
+
+    def packet(p: Path, name: str) -> list[str]:
+        out = repo / name
+        assert pt_review.main([*packet_args(repo, p, out), "--max-tokens", "1450"]) == 0
+        return out.read_text(encoding="utf-8").splitlines()
+
+    shown = lambda ls: sum(x.startswith("+X") for x in ls)  # noqa: E731
+    with_pin, without = packet(plan, "packet.md"), packet(bare, "packet2.md")
+    assert shown(without) < 400 and shown(with_pin) < shown(without)  # the pin section took room from the diff
+    at = next(i for i, x in enumerate(with_pin) if x.startswith("## 1. Open incidents"))
+    assert with_pin[at - len(report.lines):at] == report.lines
