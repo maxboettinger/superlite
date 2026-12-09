@@ -179,3 +179,56 @@ def test_refused_task_run_has_no_worktree_tail(tmp_path):
     assert "folder not found" in cp.stderr
     assert "worktree" not in summary(tmp_path)
     assert "tested the worktree" not in cp.stderr
+
+
+def inproc(tmp_path, monkeypatch, *args):
+    sl = tmp_path / ".superlite"
+    for k in [k for k in os.environ if k.startswith("SUPERLITE_")]:
+        monkeypatch.delenv(k)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    return rt.run_main([*map(str, args), "--log", str(sl / "i.jsonl"), "--ledger", str(sl / "l.md"), "--summary", str(sl / "test-summary.json")])
+
+
+def stop_at_gate(monkeypatch, exc):
+    import contextlib
+
+    @contextlib.contextmanager
+    def gate(*a, **k):
+        raise exc
+        yield  # pragma: no cover
+    monkeypatch.setattr(rt, "full_suite_lock", gate)
+
+
+def test_held_lock_task_run_has_no_worktree(tmp_path, monkeypatch):
+    project(tmp_path, GO_PLAN, GO)
+    stop_at_gate(monkeypatch, rt.LockBusy(1.0, None))
+    assert inproc(tmp_path, monkeypatch, "--full", "--task", "T1", "--plan", ".superlite/plan.md", "--lock-wait", "1") == 2
+    assert "full-suite lock" in summary(tmp_path)["failures"][0]
+    assert "worktree" not in summary(tmp_path)
+
+
+def test_held_lock_pytest_worker_run_has_no_worktree(tmp_path, monkeypatch):
+    (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    project(tmp_path, "# Plan\n")
+    stop_at_gate(monkeypatch, rt.LockBusy(1.0, None))
+    assert inproc(tmp_path, monkeypatch, "--full", "--worker", "rev-1", "--lock-wait", "1") == 2
+    assert "full-suite lock" in summary(tmp_path)["failures"][0]
+    assert "worktree" not in summary(tmp_path)
+
+
+def test_admission_refusal_task_run_has_no_worktree(tmp_path, monkeypatch):
+    import full_gate
+    project(tmp_path, GO_PLAN, GO)
+    stop_at_gate(monkeypatch, full_gate.AdmissionBusy(1.0, "gate"))
+    assert inproc(tmp_path, monkeypatch, "--full", "--task", "T1", "--plan", ".superlite/plan.md", "--lock-wait", "1") == 2
+    assert "admission" in summary(tmp_path)["failures"][0]
+    assert "worktree" not in summary(tmp_path)
+
+
+def test_usage_error_after_worker_run_keeps_no_worktree(tmp_path, monkeypatch):
+    shell_project(tmp_path)
+    assert inproc(tmp_path, monkeypatch, "--fast", "tests/a_test.sh", "--worker", "W9") == 0
+    assert summary(tmp_path)["worktree"] is True
+    assert inproc(tmp_path, monkeypatch, "--base", "HEAD") == 2
+    assert "worktree" not in summary(tmp_path)

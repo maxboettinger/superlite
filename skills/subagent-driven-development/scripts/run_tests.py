@@ -95,6 +95,7 @@ import configparser  # O(1)
 import hashlib  # O(1)
 import importlib.util  # O(1)
 import json  # O(1)
+import math  # O(1)
 import os  # O(1)
 import posixpath  # O(1)
 import re  # O(1)
@@ -642,9 +643,9 @@ def own_rows_length(root: Path, command: str | None) -> tuple[float | None, str 
     if common is None:  # not a git checkout: no repo key to match rows on # O(1)
         return None, None  # O(1)
     repo, host = str(common), socket.gethostname()  # O(d)
-    got = [float(r["seconds"]) for r in suite_time.load(suite_time.default_path())  # O(n)
-           if r.get("repo") == repo and r.get("host") == host and r.get("command") == command and "from" not in r and _pos(r.get("seconds")) is not None]  # O(n)
-    got = got[-5:]  # O(1)
+    keys = (command, command.replace("--junitxml={junit}", "'--junitxml={junit}'"))  # a row stored before the report path was made safe keeps its quotes round {junit} (#1703) | O(len)
+    mine = [r for r in suite_time.load(suite_time.default_path()) if r.get("repo") == repo and r.get("host") == host and r.get("command") in keys and "from" not in r]  # O(n)
+    got = [s for s in (_finite_pos(r.get("seconds")) for r in mine) if s is not None][-5:]  # a row whose seconds is inf, nan or too large for a float is skipped alone (#1703) | O(n)
     if not got:  # O(1)
         return None, None  # O(1)
     mid = sorted(got)  # O(1) at most 5
@@ -703,6 +704,16 @@ def run_meta(mine: str | Path) -> dict[str, Any] | None:  # the run's .meta as a
 
 def _pos(v: object) -> float | None:  # a number above 0, else None | O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None  # O(1)
+
+
+def _finite_pos(v: object) -> float | None:  # a finite number above 0, else None; an int too large for a float is None, not an error | O(1)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):  # O(1)
+        return None  # O(1)
+    try:  # O(1)
+        f = float(v)  # O(1)
+    except OverflowError:  # O(1)
+        return None  # O(1)
+    return f if math.isfinite(f) and f > 0 else None  # O(1)
 
 
 def wait_seconds(meta: dict[str, Any] | None, now: float, cap: float) -> tuple[float, bool]:  # (seconds the default --wait lasts, whether the cap cut it) | O(1)
@@ -2160,6 +2171,8 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         if other:  # O(1)
             print(f"run_tests: --base-skips runs alone; it cannot be combined with {other[0]}", file=sys.stderr)  # O(1)
             return 2  # O(1)
+    global WORKTREE  # O(1)
+    WORKTREE = False  # before any validation writes a summary: an earlier in-process run's worktree flag never leaks into it (#1372) | O(1)
     for flag, given in (("--base", a.base), ("--files", a.files)):  # O(1)
         if given and not a.affected:  # O(1)
             return usage_error(a, "fast", f"{flag} needs --affected")  # O(summary size)
@@ -2174,14 +2187,13 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, SUITE_TIME, CHECK, DROPPED, AFFECTED, TESTED, WORKTREE, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE, REMOTE_RUN  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, SUITE_TIME, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE, REMOTE_RUN  # O(1)
     RECORDING = False  # O(1)
     REMOTE_RUN = None  # O(1)
     EXIT_CAUSE = ""  # O(1)
     ENV_RUN = env_keys(a)  # the caller's --env keys: a full run with any is no suite verdict (#1413) | O(e)
     OUTPUT = ""  # O(1)
     TESTED = None  # O(1)
-    WORKTREE = False  # O(1)
     ARTIFACTS = None  # O(1)
     BUNDLES = []  # O(1)
     AFFECTED = None  # O(1)
@@ -3946,9 +3958,8 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             cmd = [*testcmd.python_command(Path("."), paths, marker, str(xml_path)), *(getattr(a, "passthrough", None) or [])]  # O(p) -rP: a passing test's prints reach the output log (#501) | + at most one probe spawn
         except pyrun.PytestUnavailable as e:  # O(1)
             return usage_error(a, label, str(e))  # the summary is written too | O(summary size)
-        if not in_place and (a.task or worker_tree_name(worker=a.worker)):  # a task or worker pytest run in the run root, set once pytest is there: a run that never started tested nothing (#1372) | O(env)
-            WORKTREE = True  # O(1)
-        a.suite_command = getattr(a, "suite_command", "") or suite_key(a, spec, str(xml_path), paths, marker)  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
+        worktree_run = not in_place and bool(a.task or worker_tree_name(worker=a.worker))  # a task or worker pytest run in the run root; set once the command ran: a lock or admission stop tested nothing (#1372) | O(env)
+        a.suite_command = getattr(a, "suite_command", "") or suite_key(a, spec, cmd, str(xml_path))  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
         with full_run_gate(a, label, enabled=spec.get("lock", True) if spec else True) as gate:  # O(wait / LOCK_POLL)
             py_env = child_env(getattr(a, "cli_env", None))  # read inside the gate: it exports the lock marker | O(env)
             uv_cmd, uv_add, uv_note = pyrun.uv_project_env(shlex.join(cmd), Path.cwd(), Path.cwd(), py_env)  # #1120 | O(len + d)
@@ -3958,6 +3969,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 print(f"run_tests: {uv_note}", file=sys.stderr)  # O(1)
             t0 = time.monotonic()  # O(1)
             r = gate.run(cmd, limit=a.limit, env=py_env)  # no SUPERLITE_FLEET_* in the pytest run (#219) | O(env)
+            WORKTREE = WORKTREE or worktree_run  # the command returned: the run root was tested (#1372) | O(1)
             seconds = time.monotonic() - t0 - gate.waited  # the admission wait is not test time | O(1)
             save_output(a, shlex.join(cmd), r.returncode, r.stdout + r.stderr)  # O(o)
             if r.returncode == 4:  # pytest's usage error (#1173) | O(1)
@@ -4279,15 +4291,20 @@ def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, li
 def plain_full(a: argparse.Namespace, label: str = "full") -> bool:  # O(1) the pre-run parts of suite_time_eligible: a full run with no task, worker tree, --env, --record, mutation tree or --destination (#1703)
     if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or env_keys(a) or ENV_RUN or RECORDING or getattr(a, "record", False):  # O(e)
         return False  # O(1)
-    return not (getattr(a, "mutate", None) or getattr(a, "destination", None))  # O(1)
+    return not (getattr(a, "mutate", None) or getattr(a, "destination", None) or getattr(a, "remote", None) is not None)  # a --remote CMD runs its own command, never the default suite's (#1703) | O(1)
 
 
-def suite_key(a: argparse.Namespace, spec: dict[str, Any] | None, junit: str = "/tmp/superlite-junit.xml", paths: list[str] | None = None, marker: str | None = None) -> str:  # O(len) the one command key a suite-time row names: a test-cmd.json command plus ` -- <pass-through>`, else the built-in runner's argv with its report path as {junit} (#1509, #1703)
+SAFE_JUNIT = "/tmp/superlite-junit.xml"  # O(1) the report path of a suite key before {junit} replaces it: shell-safe, so shlex.join never quotes it
+
+
+def suite_key(a: argparse.Namespace, spec: dict[str, Any] | None, argv: Sequence[str] | None = None, junit: str | None = None) -> str:  # O(len) the one command key a suite-time row names: a test-cmd.json command plus ` -- <pass-through>`, else the built-in runner's argv (the child passes the one it built, its report path `junit`) with the report as {junit} (#1509, #1703)
     words = list(getattr(a, "passthrough", None) or [])  # O(t)
     if spec and spec.get("command"):  # O(1)
         return f"{spec['command']} -- {shlex.join(words)}" if words else str(spec["command"])  # O(len)
-    cmd = [*testcmd.python_command(Path("."), paths or [], marker if marker is not None else getattr(a, "marker", None), junit), *words]  # O(p) + at most one probe spawn
-    return shlex.join(cmd).replace(junit, "{junit}")  # O(len)
+    if argv is None:  # the parent has no argv yet: it asks the runner once, for the safe report path | O(p) + at most one probe spawn
+        argv = [*testcmd.python_command(Path("."), [], getattr(a, "marker", None), SAFE_JUNIT), *words]  # O(p) + at most one probe spawn
+    safe = [w.replace(junit, SAFE_JUNIT) if junit else w for w in argv]  # the report path is made safe before quoting: a path with spaces or backslashes never leaves quotes round {junit} | O(len)
+    return shlex.join(safe).replace(SAFE_JUNIT, "{junit}")  # O(len)
 
 
 def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)

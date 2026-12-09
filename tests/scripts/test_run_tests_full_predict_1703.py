@@ -162,3 +162,55 @@ def test_full_non_git_folder_has_no_own_rows(tmp_path, home):
                                                   "commit": "c", "tree": "t", "seconds": 90.0})
     assert run_tests.own_rows_length(root, CMD) == (None, None)
     assert run_tests.predicted_length(root, "full", CMD) == (None, None)
+
+
+def test_full_skips_rows_with_unusable_seconds(proj, home):
+    put(proj, 100.0)
+    put(proj, float("inf"))
+    put(proj, float("nan"))
+    put(proj, 10 ** 400)
+    put(proj, 200.0)
+    assert run_tests.predicted_length(proj, "full", CMD) == (150.0, "median of 2 suite-time runs of this command")
+
+
+def test_background_remote_command_reads_no_default_rows(repo):
+    root, home = repo
+    assert rt(root, home, "--full").returncode == 0
+    assert rows(home)
+    assert run_tests.plain_full(argparse.Namespace(task=None, remote="echo hi")) is False
+    assert meta_of(root, home, "--remote", "echo hi")["predicted"] is None
+
+
+def test_suite_key_with_argv_asks_no_runner(monkeypatch):
+    def gone(*a, **k):
+        raise AssertionError("second runner lookup")
+    monkeypatch.setattr(run_tests.testcmd, "python_command", gone)
+    a = argparse.Namespace(passthrough=["-x"], marker=None)
+    argv = ["py", "-m", "pytest", "--junitxml=/tmp/q/junit.xml", "-x"]
+    assert run_tests.suite_key(a, None, argv, "/tmp/q/junit.xml") == "py -m pytest --junitxml={junit} -x"
+
+
+@pytest.mark.parametrize("junit", ["/tmp/a b/junit.xml", "C:\\Temp\\a b\\junit.xml", "/tmp/plain/junit.xml"])
+def test_suite_key_junit_path_never_leaves_quotes(junit):
+    a = argparse.Namespace(passthrough=[], marker=None)
+    key = run_tests.suite_key(a, None, ["py", "-m", "pytest", f"--junitxml={junit}"], junit)
+    assert key == "py -m pytest --junitxml={junit}"
+
+
+def test_full_reads_legacy_quoted_junit_rows(proj, home, monkeypatch):
+    put(proj, 80.0, command="py -m pytest '--junitxml={junit}'")
+    assert run_tests.predicted_length(proj, "full", "py -m pytest --junitxml={junit}") == (80.0, "median of 1 suite-time run of this command")
+
+
+def test_temp_path_with_spaces_keys_like_the_parent(repo, tmp_path):
+    import subprocess
+    from test_run_tests_suite_time_1509 import clean_env
+    root, home = repo
+    spaced = tmp_path / "a b"
+    spaced.mkdir()
+    cp = subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--full"], cwd=root, capture_output=True, text=True, timeout=120,
+                        env=clean_env(SUPERLITE_HOME=str(home), TMPDIR=str(spaced)))
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    (row,) = rows(home)
+    assert "--junitxml={junit}" in row["command"] and "'" not in row["command"]
+    assert meta_of(root, home, "--full")["predicted"] == row["seconds"]
