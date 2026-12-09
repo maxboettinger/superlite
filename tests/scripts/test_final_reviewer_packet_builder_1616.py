@@ -21,3 +21,8 @@ def test_body_names_the_packet_builder_1616():
     body = AGENT.split("---\n", 2)[2]
     assert "`sl plan_tools packet` writes `.superlite/review-packet.md`; an inline build runs " + INLINE + "." in body
     assert "$SL" not in AGENT
+
+
+def test_later_round_never_takes_the_fast_path_1604():
+    fast = next(l for l in AGENT.splitlines() if l.startswith("- Fast path:"))
+    assert fast.endswith("A packet with section 0b (a later round) never takes it either.")
