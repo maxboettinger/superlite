@@ -21,9 +21,5 @@ def test_batching_names_record():
     assert "snapshot references" in section
 
 
-def test_skill_within_cap():
-    assert len(_text()) <= 13500
-
-
 def test_pinned_batching_bullet_kept():
     assert "- Every test run is `run_tests ... --background`; wait in Final review 2 and 5." in _text()

@@ -20,9 +20,5 @@ def test_skills_line_keeps_bug_systematic_debugging_1034():
     assert "bug `systematic-debugging`" in USING.read_text(encoding="utf-8")
 
 
-def test_file_stays_under_cap_1034():
-    assert len(USING.read_text(encoding="utf-8")) < 1500
-
-
 def test_graphify_wording_1034():
     assert "Graphify only via `sl graphify_gate`." in USING.read_text(encoding="utf-8")

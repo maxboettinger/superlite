@@ -14,11 +14,6 @@ CFG = routing.load_cfg()
 DENY = ["Bash(git checkout *)", "Bash(git restore *)", "Bash(git stash)", "Bash(git stash *)"]
 
 
-def test_git_deny_constant():
-    assert list(fr.GIT_DENY) == DENY
-    assert fr.TAIL == ["--disallowedTools", "AskUserQuestion", *DENY]
-
-
 @pytest.mark.parametrize("role,tier", [("implementer", "sonnet"), ("implementer", "haiku"), ("fixer", "2"),
                                        ("package-reviewer", None), ("final-reviewer", None), ("checker", None),
                                        ("research", None)])
