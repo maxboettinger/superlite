@@ -28,19 +28,53 @@ superlite_harness
 _sl_launch
 proj="$SL_LAUNCH"
 superlite_state || exit 0   # the same .superlite folder capture-agent-stop writes metrics.jsonl to
-cd "$proj" 2>/dev/null || exit 0
-[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || exit 0
-
-branch="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
-[ -n "$branch" ] || exit 0   # detached HEAD
-
-def="$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"
-if [ -z "$def" ]; then
-  if git rev-parse --verify -q refs/heads/main >/dev/null 2>&1; then def=main
-  elif git rev-parse --verify -q refs/heads/master >/dev/null 2>&1; then def=master
-  else exit 0; fi
+cd -P -- "$proj" 2>/dev/null || exit 0   # physical: a project opened through a symlink still walks its checkout's parents
+# Branch and default branch come from git's files (HEAD, origin/HEAD); git runs only for what they cannot tell, and
+# whenever GIT_DIR, GIT_COMMON_DIR or GIT_WORK_TREE is set (even empty) or no `.git` shows above the folder.
+_refok() {   # NAME: 0 when NAME obeys git's ref-name rules (git check-ref-format), by builtins
+  [ -n "$1" ] || return 1
+  case "$1" in
+    *..*|*'@{'*|*' '*|*'~'*|*'^'*|*:*|*'?'*|*'*'*|*'['*|*\\*|/*|*/|*//*|*.|.*|*/.*|*.lock|*.lock/*) return 1 ;;
+  esac
+  [[ $1 == *[[:cntrl:]]* ]] && return 1
+  return 0
+}
+branch=""; def=""
+if [ -z "${GIT_DIR+x}" ] && [ -z "${GIT_COMMON_DIR+x}" ] && [ -z "${GIT_WORK_TREE+x}" ] && { _sl_top "$PWD"; [ -n "$SL_TOP" ]; }; then
+  _sl_common "$SL_TOP" 2>/dev/null
+  if [ -n "$SL_GITDIR" ] && [ ! -L "$SL_GITDIR/HEAD" ]; then   # a symlinked HEAD: git names the branch
+    _sl_line "$SL_GITDIR/HEAD" 2>/dev/null
+    case "$SL_LINE" in
+      "ref: refs/heads/.invalid") ;;   # a reftable stub: git names the branch
+      "ref: refs/heads/"?*) branch="${SL_LINE#ref: refs/heads/}"; _refok "$branch" || branch="" ;;
+      *) [[ $SL_LINE =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && exit 0 ;;   # detached HEAD
+    esac
+    if [ -n "$branch" ] && [ -n "$SL_COMMON" ]; then
+      # a branch that is a symlink or a `ref: ` file is an alias: git resolves it
+      if [ -L "$SL_COMMON/refs/heads/$branch" ]; then branch=""; else
+        _sl_line "$SL_COMMON/refs/heads/$branch" 2>/dev/null
+        case "$SL_LINE" in "ref: "*) branch="" ;; esac
+      fi
+    fi
+    if [ -n "$branch" ] && [ -n "$SL_COMMON" ] && [ ! -L "$SL_COMMON/refs/remotes/origin/HEAD" ]; then
+      _sl_line "$SL_COMMON/refs/remotes/origin/HEAD" 2>/dev/null
+      case "$SL_LINE" in "ref: refs/remotes/origin/"?*) def="${SL_LINE#ref: refs/remotes/origin/}"; _refok "$def" || def="" ;; esac
+      if [ -n "$def" ]; then   # a target that is itself symbolic: git resolves it
+        if [ -L "$SL_COMMON/refs/remotes/origin/$def" ]; then def=""; else
+          _sl_line "$SL_COMMON/refs/remotes/origin/$def" 2>/dev/null
+          case "$SL_LINE" in "ref: "*) def="" ;; esac
+        fi
+      fi
+    fi
+  fi
 fi
-[ "$branch" = "$def" ] && exit 0
+if [ -z "$branch" ]; then
+  [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || exit 0
+  branch="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
+  [ -n "$branch" ] || exit 0   # detached HEAD
+  def=""
+fi
+[ -n "$def" ] && [ "$branch" = "$def" ] && exit 0
 
 sd="$SL_SD"
 [ -n "$sd" ] || exit 0
@@ -48,7 +82,17 @@ warned="$sd/final-review-warned"
 if [ -f "$warned" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     [ "${line%$'\r'}" = "$branch" ] && exit 0
-  done < "$warned" 2>/dev/null
+  done 2>/dev/null < "$warned"
+fi
+
+if [ -z "$def" ]; then
+  def="$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"
+  if [ -z "$def" ]; then
+    if git rev-parse --verify -q refs/heads/main >/dev/null 2>&1; then def=main
+    elif git rev-parse --verify -q refs/heads/master >/dev/null 2>&1; then def=master
+    else exit 0; fi
+  fi
+  [ "$branch" = "$def" ] && exit 0
 fi
 
 base="$(git merge-base HEAD "$def" 2>/dev/null)" || exit 0
