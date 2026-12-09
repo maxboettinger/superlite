@@ -1,0 +1,37 @@
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GUARD = ROOT / "hooks" / "block-coordinator-edits"
+TOOLS = ROOT / "skills" / "using-superlite" / "references" / "claude-code-tools.md"
+_GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
+BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
+
+
+def agent(proj, subagent_type):
+    ti = {"subagent_type": subagent_type, "model": "sonnet"}
+    raw = json.dumps({"tool_name": "Agent", "tool_input": ti})
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    env["CLAUDE_PROJECT_DIR"] = str(proj)
+    return subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env)
+
+
+def test_researcher_block_names_explore(tmp_path):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    (sd / "orchestrator.json").write_text('{"mode": "human", "approved": false}')
+    r = agent(tmp_path, "superlite:researcher")
+    assert r.returncode == 2
+    assert "Human orchestrator: no build starts until the human approves the plan." in r.stderr
+    assert "Until the approval, read with Agent Explore (model: sonnet)." in r.stderr
+    for ok in ("Explore", "Plan", "claude-code-guide"):
+        assert agent(tmp_path, ok).returncode == 0, ok
+
+
+def test_tools_row_names_researcher_limits():
+    line = next(l for l in TOOLS.read_text().splitlines() if l.startswith("| Dispatch an agent |"))
+    assert ("the full command list is in `agents/researcher.md`; a read that needs another command, "
+            "ssh, or a path the researcher cannot open stays in main") in line
