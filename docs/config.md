@@ -94,4 +94,4 @@ A file holding only `check` (and the side keys `pythonpath`, `related`), no `tes
 
 ## Test command platform
 
-`.superlite/test-cmd.json` may set `"platform": "darwin"` (or a list such as `["darwin", "linux"]`; names as `uname -s` prints them, any case; `macos` means `darwin`) when the test command runs only there. Fleet placement then puts an implementer, fixer or package reviewer only on a remote machine whose `uname -s` is listed; a malformed value keeps them on this machine. An explicit `--machine` is not checked.
+`.superlite/test-cmd.json` may set `"platform": "darwin"` (or a list such as `["darwin", "linux"]`; names as `uname -s` prints them, any case; `macos` means `darwin`) when the test command runs only there. Placement reads the key from the first file that sets it: the run folder's `test-cmd.json`, the project's, then, in a linked worktree, the main checkout's. Fleet placement then puts an implementer, fixer or package reviewer only on a remote machine whose `uname -s` is listed; a malformed value keeps them on this machine. An explicit `--machine` is not checked.
