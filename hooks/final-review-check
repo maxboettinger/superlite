@@ -2,8 +2,9 @@
 # Stop hook: once per branch, block the stop when a sizeable branch has no final-reviewer verdict.
 # Silent (exit 0, no output) when: stop_hook_active; SUPERLITE_FINAL_REVIEW=off; not in a git work tree; detached HEAD or
 # default branch; branch already warned (.superlite/final-review-warned); diff small (<5 files and <150 lines against the
-# merge-base, docs/ and .superlite/ excluded); or metrics.jsonl has a final-reviewer stop newer than the merge-base commit
-# (a subagent's `superlite:final-reviewer`, or a fleet final reviewer's `fleet:superlite:final-reviewer`).
+# merge-base, docs/ and .superlite/ excluded); or metrics.jsonl, a remote worker's mirror remote/*/metrics.jsonl, or final-reviews.jsonl
+# (kept by `orchestrator end`, counts only for the branch it names) has a final-reviewer stop newer than the merge-base commit
+# (a subagent's `superlite:final-reviewer`, or a fleet `fleet:superlite:final-reviewer` whose last message holds `Verdict:`).
 # Fails open: any internal error exits 0 without output.
 
 IFS= read -r -d '' input   # builtin; returns 1 at EOF, which is fine
@@ -119,15 +120,20 @@ fi
 
 # A final-reviewer stop record newer than the merge-base commit time counts as a verdict. It may sit in metrics.jsonl, in
 # final-reviews.jsonl (kept by `orchestrator end`) or in a remote fleet worker's mirror remote/<wid>/metrics.jsonl.
-_verdict() {   # FILE: 0 when FILE has a qualifying final-reviewer stop newer than $bms
+_verdict() {   # FILE [BRANCH]: 0 when FILE has a qualifying final-reviewer stop newer than $bms; with a BRANCH, only a line naming it
   [ -f "$1" ] || return 1
-  local line tre='"t"[[:space:]]*:[[:space:]]*([0-9]+)'
+  local line bq="" bc="" tre='"t"[[:space:]]*:[[:space:]]*([0-9]+)' vre='"last"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*Verdict:'
+  if [ -n "${2-}" ]; then
+    bq="${2//\\/\\\\}"; bq="${bq//\"/\\\"}"; bc="\"branch\":\"$bq\""; bq="\"branch\": \"$bq\""
+  fi
   while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line == *'"ev":"stop"'* || $line == *'"ev": "stop"'* ]] || continue   # a launch line is no verdict
     [[ $line == *'"type":"superlite:final-reviewer"'* || $line == *'"type": "superlite:final-reviewer"'* \
       || $line == *'"type":"fleet:superlite:final-reviewer"'* || $line == *'"type": "fleet:superlite:final-reviewer"'* ]] || continue
-    if [[ $line == *'"type":"fleet:'* || $line == *'"type": "fleet:'* ]]; then  # a fleet reviewer counts once it stopped with a verdict, not at launch
-      [[ $line == *'"ev":"stop"'* || $line == *'"ev": "stop"'* ]] && [[ $line == *'Verdict:'* ]] || continue
+    if [[ $line == *'"type":"fleet:'* || $line == *'"type": "fleet:'* ]]; then  # a fleet reviewer counts once it stopped with a verdict in its last message
+      [[ $line =~ $vre ]] || continue
     fi
+    if [ -n "${2-}" ]; then [[ $line == *"$bq"* || $line == *"$bc"* ]] || continue; fi
     [[ $line =~ $tre ]] || continue
     [ "${BASH_REMATCH[1]}" -gt "$bms" ] && return 0
   done < "$1" 2>/dev/null
@@ -137,7 +143,7 @@ bt="$(git log -1 --format=%ct "$base" 2>/dev/null)"
 if [[ $bt =~ ^[0-9]+$ ]]; then
   bms=$((bt * 1000))
   _verdict "$sd/metrics.jsonl" && exit 0
-  _verdict "$sd/final-reviews.jsonl" && exit 0
+  _verdict "$sd/final-reviews.jsonl" "$branch" && exit 0
   for f in "$sd"/remote/*/metrics.jsonl; do
     _verdict "$f" && exit 0
   done
