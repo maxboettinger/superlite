@@ -71,7 +71,7 @@ def test_must_read_line_names_cut_code(proj):
     change(proj, ["src/big.py"], 400)
     _, t = packet(proj, "--max-tokens", "1500")
     lines = t.splitlines()
-    assert "Read in full before your verdict (section 8 cut their diff; one Read each): src/big.py" in lines
+    assert "Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): src/big.py" in lines
     (proj / ".superlite" / "test-summary.json").write_text(json.dumps(
         {"passed": 2, "failed": 1, "skipped": 0, "seconds": 1.0, "mode": "full",
          "failures": ["tests/test_big.py::test_x: bad"], "skipped_tests": [], "files": {"tests/test_big.py": [2, 1]}}),
@@ -94,3 +94,10 @@ def test_cut_test_or_md_only_stays_fast(proj):
     change(proj, ["docs/big.md", "tests/test_big.py"], 400)
     _, t = packet(proj, "--max-tokens", "1500")
     assert t.splitlines()[0] == "# Review packet: FAST PATH"
+
+
+def test_cut_line_reads_to_the_end(proj):
+    change(proj, ["src/big.py"], 400)
+    _, t = packet(proj, "--max-tokens", "1500")
+    assert ("Read in full before your verdict (section 8 cut their diff; read each to its end, "
+            "with offsets when one Read stops early): src/big.py") in t.splitlines()
