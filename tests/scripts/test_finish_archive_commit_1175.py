@@ -186,9 +186,8 @@ NONE_GATE = "stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no
 def stamp(root, sha, cmds):
     parent = git(root, "rev-parse", f"{sha}^")
     return (f"stamp: the archive commit {sha[:10]} changed only docs (*.md or docs/; ci_docs_only is on): maxapp ship "
-            f"accepts the green {cmds} stamp of its parent {parent[:10]}, or of an earlier first-parent commit with "
-            f"only docs changed since; with no such stamp run {cmds} in {root.resolve()} now and commit nothing "
-            "after it (#1175, #1588)")
+            f"may take the {cmds} stamp of its parent {parent[:10]} for HEAD and checks that stamp itself; run {cmds} in "
+            f"{root.resolve()} only when maxapp ship reports a missing stamp, and commit nothing after it (#1175, #1588)")
 
 
 def old_stamp(root, sha, cmds):

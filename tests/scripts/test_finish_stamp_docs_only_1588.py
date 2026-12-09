@@ -45,9 +45,8 @@ def old(root, sha):
 
 def docs(root, sha, parent):
     return (f"stamp: the archive commit {sha[:10]} changed only docs (*.md or docs/; ci_docs_only is on): maxapp ship "
-            f"accepts the green maxapp test stamp of its parent {parent[:10]}, or of an earlier first-parent commit "
-            f"with only docs changed since; with no such stamp run maxapp test in {root} now and commit nothing "
-            "after it (#1175, #1588)")
+            f"may take the maxapp test stamp of its parent {parent[:10]} for HEAD and checks that stamp itself; run "
+            f"maxapp test in {root} only when maxapp ship reports a missing stamp, and commit nothing after it (#1175, #1588)")
 
 
 @pytest.fixture(autouse=True)
@@ -77,11 +76,60 @@ def test_json_outside_docs_keeps_old_line(repo):
     assert finish.stamp_line(repo, b) == old(repo, b)
 
 
-@pytest.mark.parametrize("value", ["no", '"no"'])
-def test_ci_docs_only_no_keeps_old_line(repo, value):
-    (repo / ".maxapp").write_text(f"test_paths=Sources\nci_docs_only={value}\n", encoding="utf-8")
+def test_ci_docs_only_no_keeps_old_line(repo):
+    (repo / ".maxapp").write_text("test_paths=Sources\nci_docs_only=no\n", encoding="utf-8")
     commit(repo, "Sources/a.swift")
     b = commit(repo, "docs/p.md")
+    assert finish.stamp_line(repo, b) == old(repo, b)
+
+
+def test_quoted_no_keeps_rule_on(repo):
+    (repo / ".maxapp").write_text('test_paths=Sources\nci_docs_only="no"\n', encoding="utf-8")
+    a = commit(repo, "Sources/a.swift")
+    b = commit(repo, "docs/p.md")
+    assert finish.stamp_line(repo, b) == docs(repo, b, a)
+
+
+@pytest.mark.parametrize("first,second,expect_docs", [("no", "yes", False), ("yes", "no", True)])
+def test_first_key_wins(repo, first, second, expect_docs):
+    (repo / ".maxapp").write_text(f"test_paths=Sources\nci_docs_only={first}\nci_docs_only={second}\n", encoding="utf-8")
+    a = commit(repo, "Sources/a.swift")
+    b = commit(repo, "docs/p.md")
+    assert finish.stamp_line(repo, b) == (docs(repo, b, a) if expect_docs else old(repo, b))
+
+
+def test_toplevel_marker_governs_nested_root(repo):
+    app = repo / "app"
+    app.mkdir()
+    (repo / ".maxapp").write_text("ci_docs_only=no\n", encoding="utf-8")
+    (app / ".maxapp").write_text("test_paths=Sources\n", encoding="utf-8")
+    commit(repo, "app/Sources/a.swift")
+    b = commit(repo, "app/docs/x.md")
+    assert finish.stamp_line(app, b) == old(app, b)
+    (repo / ".maxapp").write_text("x=1\n", encoding="utf-8")
+    (app / ".maxapp").write_text("test_paths=Sources\nci_docs_only=no\n", encoding="utf-8")
+    a = commit(repo, "app/Sources/b.swift")
+    c = commit(repo, "app/docs/y.md")
+    assert finish.stamp_line(app, c) == docs(app, c, a)
+
+
+def test_non_utf8_markdown_name(repo):
+    (repo / ".maxapp").write_text("test_paths=Sources\n", encoding="utf-8")
+    a = commit(repo, "Sources/a.swift")
+    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+                          input=b"x\n", capture_output=True, check=True).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"],
+                   input=b"100644 " + blob + b"\tbad\xff.md\0", capture_output=True, check=True)
+    git(repo, "commit", "-q", "-m", "c")
+    b = git(repo, "rev-parse", "HEAD")
+    assert finish.stamp_line(repo, b) == docs(repo, b, a)
+
+
+def test_empty_commit_keeps_old_line(repo):
+    (repo / ".maxapp").write_text("test_paths=Sources\n", encoding="utf-8")
+    commit(repo, "Sources/a.swift")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "e")
+    b = git(repo, "rev-parse", "HEAD")
     assert finish.stamp_line(repo, b) == old(repo, b)
 
 
