@@ -24,7 +24,7 @@ def _fake(monkeypatch, answer=()):
 
     def fake(label, words):
         calls.append((label, list(words)))
-        return answer(label) if callable(answer) else list(answer)
+        return (answer(label) if callable(answer) else list(answer)), "Darwin"
     monkeypatch.setattr(fp, "_probe_remote", fake, raising=False)
     return calls
 
@@ -48,7 +48,7 @@ def test_probe_cached_for_ttl(env, monkeypatch):
     assert fp.probe(env.sd, "box", ["uv"], now=1.0) == ""
     assert fp.probe(env.sd, "box", ["uv"], now=100.0) == ""
     assert len(calls) == 1
-    assert json.loads((env.sd / "probe.json").read_text()) == {"box": {"words": ["uv"], "missing": [], "error": "", "at": 1.0}}
+    assert json.loads((env.sd / "probe.json").read_text()) == {"box": {"words": ["uv"], "missing": [], "error": "", "at": 1.0, "os": "Darwin"}}
     fp.probe(env.sd, "box", ["uv"], now=1.0 + fp.PROBE_TTL + 1)
     assert len(calls) == 2
 
@@ -203,9 +203,10 @@ def _remote_fakes(monkeypatch, result):
 
 def test_probe_remote_script_and_parse(monkeypatch):
     seen = _remote_fakes(monkeypatch, (0, "maxapp\n"))
-    assert fp._probe_remote("box", ["maxapp", "~/bin/runner"]) == ["maxapp"]
+    seen_os = fp._probe_remote("box", ["maxapp", "~/bin/runner"])
+    assert seen_os == (["maxapp"], "")
     (label, cwd, script, out, title), = seen["run"]
-    assert script == ('command -v maxapp >/dev/null 2>&1 || echo maxapp; '
+    assert script == ('echo "os $(uname -s)"; command -v maxapp >/dev/null 2>&1 || echo maxapp; '
                       'command -v "$HOME"/bin/runner >/dev/null 2>&1 || echo \'~/bin/runner\'')
     assert (label, cwd, title) == ("box", PLUGIN, "sl:probe")
     assert re.fullmatch(re.escape(PLUGIN) + r"/\.superlite/probe/[0-9a-f]{12}\.out", out)

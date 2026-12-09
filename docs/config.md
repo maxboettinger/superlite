@@ -91,3 +91,7 @@ A lead gets the allow rule `Bash(<tool> ship *)` only when a tool is set.
 `.superlite/test-cmd.json` may set `"check": "<command>"` (typecheck, lint): `sl run_tests --full` runs it after the tests and a non-zero exit makes the run red (#1299). `sl testcmd --propose` fills it from package.json scripts `typecheck`, `lint` or `ci`.
 
 A file holding only `check` (and the side keys `pythonpath`, `related`), no `test`, keeps the built-in pytest runner or the detected command and still runs the check.
+
+## Test command platform
+
+`.superlite/test-cmd.json` may set `"platform": "darwin"` (or a list such as `["darwin", "linux"]`; names as `uname -s` prints them, any case; `macos` means `darwin`) when the test command runs only there. Fleet placement then puts an implementer, fixer or package reviewer only on a remote machine whose `uname -s` is listed; a malformed value keeps them on this machine. An explicit `--machine` is not checked.
