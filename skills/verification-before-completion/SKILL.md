@@ -12,7 +12,7 @@ Evidence before claims. Never say "done", "fixed" or "passing" without fresh pro
 - The one-line summary (`passed failed skipped seconds`) from `<skill-dir>/../subagent-driven-development/scripts/sl run_tests --full` after the last change.
 - Or a focused run you executed yourself after the last change, covering exactly what you claim.
 - For a build, a lint or a type check: that command's exit status and summary line.
-- For a bug fix: the original reproduction now passing, plus its regression test.
+- For a bug fix: the original reproduction now passing, plus its regression test and the summary line of a run that saw that test fail.
 - For UI work: one check of the screen in its real container and real data state (not the component alone, not the loading state), named as the evidence.
 
 ## Rules
@@ -30,6 +30,14 @@ Run `<skill-dir>/../subagent-driven-development/scripts/sl run_tests --full` for
 ## Requirements and delegated work
 
 Re-read the plan or request and tick each requirement off against the code and tests. A green suite does not mean the spec is met. Confirm the files a subagent changed match what its task owned.
+
+## After a final review
+
+An inline build and a planned run follow the same rounds. `sl` is `<skill-dir>/../subagent-driven-development/scripts/sl`.
+
+- `Verdict: CHANGES_REQUESTED`: send every finding to fixers (`../subagent-driven-development/fixing.md`). Then a fresh final reviewer reviews the next round. Rebuild its packet as round 1 did (`../subagent-driven-development/SKILL.md`, Final review 2), with `--previous <rounds.md>` from `sl findings rounds --plan <PLAN> --out <rounds.md>` (inline: `--plan .superlite`) and no `--full-diff`. That reviewer reads the whole diff again and rechecks each earlier finding against its fix (section 0b). Only round 1 and a `Full review` run the opinion pass.
+- Stop at `Verdict: APPROVED`, or after round 3. Fix round 3's findings without a fourth round, and write one `Ruling:` line per such fix that says no reviewer saw it.
+- A test added or changed after the final review needs a red run before you claim done: a fixer's `- red:` line, or your own run with the fix taken out, then put back. Name that run's summary line. A test never seen failing proves nothing: list it as open. A doc-only fix (no code a test runs) needs no test.
 
 ## Red flags: stop and verify first
 
