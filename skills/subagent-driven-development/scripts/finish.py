@@ -904,6 +904,21 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
     return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
 
 
+def _docs_only_parent(root: Path, sha: str, kv: dict[str, Any]) -> str | None:  # O(git) the archive commit's parent sha when it changed only docs and ci_docs_only is on (#1588)
+    if str(kv.get("ci_docs_only", "yes")).strip().strip("\"'").lower() == "no":  # O(1)
+        return None  # O(1)
+    try:  # a git error is not docs only | O(git)
+        names = subprocess.run(["git", "-C", str(root), "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", sha],  # O(git)
+                               capture_output=True, text=True)
+        parent = subprocess.run(["git", "-C", str(root), "rev-parse", f"{sha}^"], capture_output=True, text=True)  # O(git)
+    except OSError:  # O(1)
+        return None  # O(1)
+    files = [n for n in names.stdout.split("\0") if n]  # O(files)
+    if names.returncode or parent.returncode or not files or not all(n.endswith(".md") or n.startswith("docs/") for n in files):  # O(files)
+        return None  # O(files)
+    return parent.stdout.strip() or None  # O(1)
+
+
 def stamp_line(root: Path, sha: str, state: str = "committed") -> str:  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
     try:  # a read error means no gates | O(1)
         import ship_tool  # O(1)
@@ -919,6 +934,11 @@ def stamp_line(root: Path, sha: str, state: str = "committed") -> str:  # O(file
     if not cmds:  # O(1)
         return f"stamp: none (no ship gate: {root}/.{tool} sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
     if state == "committed":  # O(1)
+        parent = _docs_only_parent(root, sha, kv)  # O(git)
+        if parent:  # O(1)
+            return (f"stamp: the archive commit {sha[:10]} changed only docs (*.md or docs/; ci_docs_only is on): {tool} ship "  # O(1)
+                    f"accepts the green {cmds} stamp of its parent {parent[:10]}, or of an earlier first-parent commit with only "
+                    f"docs changed since; with no such stamp run {cmds} in {root} now and commit nothing after it (#1175, #1588)")
         return (f"stamp: the archive commit {sha[:10]} is newer than every full run; {tool} ship needs a stamp for HEAD's "  # O(1)
                 f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
     if state == "failed":  # O(1)

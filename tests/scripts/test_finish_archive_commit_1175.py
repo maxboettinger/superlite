@@ -184,6 +184,14 @@ NONE_GATE = "stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no
 
 
 def stamp(root, sha, cmds):
+    parent = git(root, "rev-parse", f"{sha}^")
+    return (f"stamp: the archive commit {sha[:10]} changed only docs (*.md or docs/; ci_docs_only is on): maxapp ship "
+            f"accepts the green {cmds} stamp of its parent {parent[:10]}, or of an earlier first-parent commit with "
+            f"only docs changed since; with no such stamp run {cmds} in {root.resolve()} now and commit nothing "
+            "after it (#1175, #1588)")
+
+
+def old_stamp(root, sha, cmds):
     return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "
             f"exact tree: run {cmds} in {root.resolve()} now and commit nothing after it (#1175)")
 
@@ -208,6 +216,12 @@ def test_stamp_line_only_with_gates(repo, capsys):
     assert line(out, "stamp:") == (
         f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run maxapp test in {repo.resolve()} "
         "unless they already ran green on it, and commit nothing after it (#1246)")
+
+
+def test_stamp_line_keeps_old_text_with_ci_docs_only_no(repo, capsys):
+    (repo / ".maxapp").write_text("test_paths=Sources\nci_docs_only=no\n", encoding="utf-8")
+    _, out = run(repo, capsys)
+    assert line(out, "stamp:") == old_stamp(repo, head(repo), "maxapp test")
 
 
 def test_trailers_end_the_message(repo, capsys):
