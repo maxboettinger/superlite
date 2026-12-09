@@ -25,7 +25,7 @@ def test_skill_freeze_states_order():
 
 def test_tools_finish_row_names_commit():
     row = next(line for line in TOOLS.splitlines() if line.startswith("| `finish` |"))
-    for needle in ("committed <sha>", "stamp:", "--trailer", "#1175"):
+    for needle in ("committed <sha>", "stamp:", "--trailer", "#1175", "ci_docs_only", "#1588"):
         assert needle in row
     assert "commit them with the branch: they outlive" not in row
 

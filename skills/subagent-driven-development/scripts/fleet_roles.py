@@ -12,9 +12,11 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 # f = lines of an agent file's frontmatter
 from __future__ import annotations  # O(1)
 
+import bisect  # O(1)
 import fnmatch  # O(1)
 import os  # O(1)
 import re  # O(1)
+import shutil  # O(1)
 import sys  # O(1)
 from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
@@ -464,6 +466,21 @@ def main(argv: list[str]) -> int:  # O(n)
 OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # O(1) one Output: label with list marker, bold, quote (#1363)
 WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)  # O(1)
 REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNORECASE)  # O(1) a remote read: ssh, not .ssh, sshd or --ssh (#1385)
+SHELL_FENCES = ("sh", "bash", "zsh", "shell")  # O(1) fence info strings whose lines are commands with a program-shaped first word (#1610); an empty one needs the word on PATH, console and shell-session take only `$ ` lines
+CONSOLE_FENCES = ("console", "shell-session")  # O(1)
+SCRIPT_EXT = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl")  # O(1)
+RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b:?(?:[\s,]*\b(?:it|them|this|that|the|a|with|via|using|through|command|script|and|or)\b){0,2}[\s,]*$", re.IGNORECASE)  # O(1) a lone word counts as a command only right after one of these, two filler words at most
+LIST_GAP = re.compile(r"(?:[\s,]|\band\b|\bor\b)*", re.IGNORECASE)  # O(1) text between two spans of one list
+NEGATION = re.compile(r"(?:\b(?:never|not|no)\b|n't)(?:\s+[^\s,]+){0,2}\s*$", re.IGNORECASE)  # O(1) a negation word, then two words at most and no comma, ends the clause before a candidate
+_SCRIPT_WORD = r"[\w.~/-]*[\w]\.(?:sh|bash|zsh|py|rb|pl)\b"  # O(1)
+RUN_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a|each|all)\s+)?(?:(?:(?:test\s+)?script\s+)?(?P<script>" + _SCRIPT_WORD + r")"
+                      r"|(?P<opt>[A-Za-z0-9][\w.+-]*\s+--?[A-Za-z][\w-]*)\b"
+                      r"|(?:test suite|(?:test )?scripts?|tests?|suite|benchmarks?)(?![\w/-]|\.\w))", re.IGNORECASE)  # O(1) a prose run step: a script, a program with one option, or a test run named in words
+PLACEHOLDER = re.compile(r"<[A-Za-z][\w.:/-]*(?: [\w.:/-]+)*>")  # O(1) <sha>, <abs file> and the like
+CLAUSE_END = re.compile(r"[.;!?](?=\s|$)")  # O(1)
+CMD_CAP = 5  # O(1) commands listed in one warning
+_TICKS = re.compile(r"`+")  # O(1)
+_SHAPE = re.compile(r"[A-Za-z0-9][\w.+-]*")  # O(1) the first word of a command
 UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")  # O(1) a simulator UDID is upper case
 BRIEF_RULES = (
     "brief rules (#1363): the brief file lies in the project, the run folder or the plugin skills folder; it names no existing path outside them, "
@@ -510,7 +527,138 @@ def _udids(text: str) -> list[str]:  # O(n)
     return list(dict.fromkeys(UDID_RE.findall(text)))  # O(n) first-seen, deduplicated
 
 
-def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
+def _is_script(word: str) -> bool:  # O(1)
+    if word.lower().endswith(SCRIPT_EXT) and not word.startswith("-"):  # O(1)
+        return True  # O(1)
+    if word.startswith(("/", "~/")):  # O(1)
+        p = os.path.expanduser(word)  # O(1)
+        return os.path.isfile(p) and os.access(p, os.X_OK)  # O(1)
+    return False  # O(1)
+
+
+def _spans(line: str) -> list[tuple[int, int, int, int]]:  # O(n)
+    """Code spans of LINE as (start, content start, content end, end): a backtick run pairs with the next run of the same width, an unpaired run is text."""
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(line)]  # O(n)
+    nxt: list[int] = [-1] * len(runs)  # O(runs)
+    last: dict[int, int] = {}  # O(1)
+    for i in range(len(runs) - 1, -1, -1):  # O(runs)
+        w = runs[i][1] - runs[i][0]  # O(1)
+        nxt[i] = last.get(w, -1)  # O(1)
+        last[w] = i  # O(1)
+    out: list[tuple[int, int, int, int]] = []  # O(1)
+    i = 0  # O(1)
+    while i < len(runs):  # O(runs)
+        j = nxt[i]  # O(1)
+        if j < 0:  # O(1)
+            i += 1  # O(1)
+            continue  # O(1)
+        out.append((runs[i][0], runs[i][1], runs[j][0], runs[j][1]))  # O(1)
+        i = j + 1  # O(1)
+    return out  # O(runs)
+
+
+def _scan(text: str, strict: bool) -> list[str]:  # O(n)
+    """Commands named in TEXT, first-seen. STRICT applies the program, run-cue and negation filters; without it every span, fence line and run step counts."""
+    known: dict[str, bool] = {}  # O(1)
+
+    def first_ok(word: str, need_path: bool) -> bool:  # O(1)
+        if _is_script(word):  # O(1)
+            return True  # O(1)
+        if not _SHAPE.fullmatch(word):  # O(1)
+            return False  # O(1)
+        if not need_path:  # O(1)
+            return True  # O(1)
+        if word not in known:  # O(1)
+            known[word] = shutil.which(word) is not None  # O(path)
+        return known[word]  # O(1)
+
+    found: list[str] = []  # O(1)
+    fence: tuple[str, int, str | None] | None = None  # O(1) fence character, its length, how its lines count: path, shape, dollar or None
+    for line in text.splitlines():  # O(n)
+        st = line.strip()  # O(1)
+        if fence is not None:  # O(1)
+            if st.startswith(fence[0] * fence[1]) and not st.strip(fence[0]):  # O(1)
+                fence = None  # O(1)
+                continue  # O(1)
+            mode = fence[2] if strict else "shape"  # O(1)
+            if mode is None or not st or st.startswith("#"):  # O(1)
+                continue  # O(1)
+            dollar = st.startswith("$ ")  # O(1)
+            if mode == "dollar" and not dollar:  # O(1)
+                continue  # O(1)
+            cmd = st[2:].strip() if dollar else st  # O(1)
+            words = cmd.split(None, 1)  # O(line)
+            if words and (not strict or first_ok(words[0], mode == "path")):  # O(1)
+                found.append(cmd)  # O(1)
+            continue  # O(1)
+        if st.startswith(("```", "~~~")):  # O(1)
+            n = len(st) - len(st.lstrip(st[0]))  # O(1)
+            if st[0] == "~" or "`" not in st[n:]:  # O(1) a backtick fence's info string holds no backtick
+                info = (st[n:].split() or [""])[0].lower()  # O(1)
+                fence = (st[0], n, "path" if info == "" else "shape" if info in SHELL_FENCES else "dollar" if info in CONSOLE_FENCES else None)  # O(1)
+                continue  # O(1)
+        ends = [m.end() for m in CLAUSE_END.finditer(line)]  # O(line)
+
+        def clause(pos: int, ends: list[int] = ends, line: str = line) -> str:  # O(1) the text before POS back to the last sentence end, 200 characters at most
+            i = bisect.bisect_right(ends, pos)  # O(log line)
+            return line[max(ends[i - 1] if i else 0, pos - 200):pos]  # O(1)
+
+        hits: list[tuple[int, str]] = []  # O(1)
+        spans = _spans(line)  # O(line)
+        prev_end, verdict = None, (False, False)  # O(1)
+        for start, cs, ce, _end in spans:  # O(spans)
+            content = line[cs:ce].strip()  # O(span)
+            words = content.split(None, 1)  # O(span)
+            if not words:  # O(1)
+                continue  # O(1)
+            if strict:  # O(1)
+                if prev_end is not None and LIST_GAP.fullmatch(line, prev_end, start):  # O(gap)
+                    cue, neg = verdict  # O(1) a span list shares one verdict
+                else:  # O(1)
+                    c = clause(start)  # O(1)
+                    cue = RUN_CUE.search(re.sub(r"`[^`]*`", "", c)) is not None  # O(1) earlier spans of a list drop out
+                    neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
+                verdict, prev_end = (cue, neg), _end  # O(1)
+                if (len(words) == 1 and not cue) or neg or not first_ok(words[0], not cue):  # O(1)
+                    continue  # O(1)
+            hits.append((start, content))  # O(1)
+        blank, prev = [], 0  # O(1)
+        for start, _cs, _ce, end in spans:  # O(spans)
+            blank += [line[prev:start], " " * (end - start)]  # O(span)
+            prev = end  # O(1)
+        blank.append(line[prev:])  # O(1)
+        for m in RUN_STEP.finditer("".join(blank)):  # O(line)
+            if not strict or not NEGATION.search(clause(m.start())):  # O(1)
+                hits.append((m.start(), m.group("script") or m.group("opt") or m.group(0)))  # O(1)
+        found += [c for _, c in sorted(hits)]  # O(h log h)
+    return list(dict.fromkeys(found))  # O(n)
+
+
+def brief_commands(text: str) -> list[str]:  # O(n)
+    """The commands a brief names: backticked spans, shell fence lines and prose run steps, first-seen, negated ones left out (#1610)."""
+    return _scan(text, True)  # O(n)
+
+
+def _note_commands(sd: Path) -> set[str]:  # O(file)
+    """Every span, fence line and run step of the standing note and the worker-rule sentences, each note joined into one line (#1610)."""
+    import findings  # O(1)
+    notes = [" ".join(s.strip() for s in findings.standing_note(sd))] + findings.worker_rules(sd)  # O(file)
+    return {c for n in notes for c in _scan(n, False)}  # O(file)
+
+
+def fleet_research_refusal(command: str) -> str | None:  # O(n * rules)
+    """research_bash_refusal, and also a refusal for a command only the hook allows: a fleet worker's flags hold RESEARCH_BASH alone."""
+    why = research_bash_refusal(command)  # O(n * rules)
+    if why:  # O(1)
+        return why  # O(1)
+    import guard_lex  # O(1)
+    for seg in guard_lex.split(command):  # O(n)
+        if seg.words and not any(_matches(_rule_words(rule), seg.words) for rule in RESEARCH_BASH):  # O(rules * w)
+            return "not on a fleet worker's allowlist: " + _seg_text(seg)  # O(w)
+    return None  # O(1)
+
+
+def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> list[str]:  # O(n)
     """Warnings and notes for a brief that asks for what its worker lacks (#1363)."""
     out = []  # O(1)
     m = WEB_ASK.search(text) if role == "research" and not web else None  # O(n)
@@ -526,6 +674,21 @@ def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
     if rm:  # O(1)
         out.append(f"warning: the brief asks for a remote read ('{rm.group(0)}') but a {role} worker cannot read a remote system (no ssh; a query to another "
                    "host or a remote data store is refused); fetch the data yourself and put it, or a local file holding it, into the brief (#1385)")  # O(1)
+    if role == "research":  # O(n)
+        import findings  # O(1)
+        skip = _note_commands(sd) if sd is not None else set()  # O(file)
+        bad = []  # O(1)
+        for cmd in brief_commands(findings.unquoted(text, sd)):  # O(n * rules)
+            if cmd in skip:  # O(1)
+                continue  # O(1)
+            why = fleet_research_refusal(PLACEHOLDER.sub("x", cmd))  # O(rules)
+            if why:  # O(1)
+                bad.append("`%s` (%s)" % (cmd, why.split(": ", 1)[0]))  # O(1)
+        if bad:  # O(1)
+            more = ", and %d more" % (len(bad) - CMD_CAP) if len(bad) > CMD_CAP else ""  # O(1)
+            out.append("warning: the brief asks for commands a research worker cannot run: " + ", ".join(bad[:CMD_CAP]) + more
+                       + "; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
+                       "so run them yourself and put their output, or a file holding it, into the brief (#1610)")  # O(1)
     return out  # O(1)
 
 
