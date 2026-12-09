@@ -30,3 +30,41 @@ def test_remote_text():
 def test_remote_after_existing():
     out = fr.brief_warnings("check on 0A1B2C3D-0A1B-0A1B-0A1B-0A1B2C3D4E5F after ssh mac2", "checker", False)
     assert len(out) == 2 and "(#1363)" in out[0] and out[1] == TXT.format(m="ssh", r="checker")
+
+
+@pytest.fixture
+def no_path(monkeypatch):
+    monkeypatch.setattr(fr.shutil, "which", lambda n, *a, **k: None)
+
+
+@pytest.mark.parametrize("text, hit", [
+    ("Read the log over ssh on mxn.", "ssh"),
+    ("Fetch it via SSH.", "SSH"),
+    ("ssh into mxn and read the log", "ssh"),
+    ("SSH to the build host first.", "SSH"),
+    ("Then ssh max@mxn uptime.", "ssh"),
+    ("Read x on ssh <host>.", "ssh"),
+    ("Read the log (`ssh mxn cat /var/log/x`).", "ssh"),
+    ("- ssh mxn 'cat /var/log/x'", "ssh"),
+    ("```bash\nssh mxn uptime\n```", "ssh"),
+])
+def test_ssh_instruction_warns(no_path, text, hit):
+    assert [w for w in fr.brief_warnings(text, "research", True) if "(#1385)" in w] == [TXT.format(m=hit, r="research")]
+    assert fr.remote_ask(text) == hit
+
+
+@pytest.mark.parametrize("text", [
+    "Count tool output by kind (web, ssh, git/gh).",
+    "Kinds: web, ssh, git/gh, sl output, other.",
+    "Group the ssh output by host.",
+    "The brief named ssh only as a noun.",
+    "You have no ssh, so read local files.",
+    "Do not use ssh.",
+    "- ssh output: 4000 characters",
+    "ssh, git and web results",
+    "The `ssh` category is large.",
+])
+@pytest.mark.parametrize("role", ["research", "checker"])
+def test_ssh_noun_is_quiet(text, role):
+    assert [w for w in fr.brief_warnings(text, role, True) if "(#1385)" in w] == []
+    assert fr.remote_ask(text) is None
