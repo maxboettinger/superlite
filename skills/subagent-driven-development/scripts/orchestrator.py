@@ -57,7 +57,7 @@ EXIT_BLOCKED = 4  # exit 3 already means "no Python" for sl | O(1)
 BLOCK = ("BLOCKED: human orchestrator selected, show the plan, ask for approval, then run sl orchestrator approve")  # O(1)
 RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REPLIES,  # what `end` archives: markers, gate, | O(1)
              "progress.md", "incidents.jsonl", "metrics.jsonl", "lint-log.jsonl", "dispatch-log.jsonl", "chain-rulings.json",  # and the run's logs, so
-             "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
+             "test-summary.json", "briefs", "remote")  # the next run starts clean (config, checkpoints and probes stay)
 LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
 SCRATCH_MAX_ENTRIES = 64  # `end` archives a scratch folder of at most this many entries (files, links and folders), the guard inlines at most as many files (#1607) | O(1)

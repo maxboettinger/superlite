@@ -175,3 +175,76 @@ def test_branch_of_detached_is_empty(repo):
     assert run_archive.branch_of(sd) == "feat"
     git(repo, "checkout", "--detach")
     assert run_archive.branch_of(sd) == ""
+
+
+def test_end_archives_remote_mirrors_and_other_branch_stays_blocked(repo):
+    sd = repo / ".superlite"
+    put(sd, "stable.json", {})
+    put(sd, "metrics.jsonl", LAUNCH)
+    put(sd, "remote/W5/metrics.jsonl", {**W5, "t": int(time.time() * 1000) + 5000})
+    orchestrator.end(sd)
+    assert not (sd / "remote").exists()
+    assert list((sd / "runs").glob("*/remote/W5/metrics.jsonl"))
+    git(repo, "switch", "-c", "other")
+    big(repo)
+    put(sd, "stable.json", {})
+    orchestrator.end(sd)
+    assert [d for d in kept(sd) if d["branch"] == "other"] == []
+    r = run(repo)
+    assert r.returncode == 0 and json.loads(r.stdout)["decision"] == "block"
+
+
+def raw(o):
+    return json.dumps(o, ensure_ascii=False)
+
+
+def test_line_separator_inside_a_verdict_is_kept_once(tmp_path):
+    row = {**W5, "last": "Verdict: APPROVED   note"}
+    put(tmp_path, "metrics.jsonl", raw(row))
+    assert run_archive.keep_final_reviews(tmp_path) == 1
+    assert run_archive.keep_final_reviews(tmp_path) == 0
+    text = (tmp_path / run_archive.FINAL_REVIEWS).read_text(encoding="utf-8")
+    assert [json.loads(x) for x in text.split("\n") if x] == [{**row, "branch": ""}]
+
+
+def test_deeply_nested_row_does_not_stop_the_scan(tmp_path):
+    put(tmp_path, "metrics.jsonl", "[" * 100000 + "]" * 100000, SUB)
+    assert run_archive.keep_final_reviews(tmp_path) == 1
+
+
+def test_fleet_stop_with_object_last_is_not_kept(tmp_path):
+    put(tmp_path, "remote/W5/metrics.jsonl", {**W5, "last": {"x": "Verdict: APPROVED"}})
+    assert run_archive.keep_final_reviews(tmp_path) == 0
+
+
+def test_writers_lock_a_stable_sidecar(tmp_path, monkeypatch):
+    seen = []
+    real = run_archive.jsonfile.locked
+
+    def spy(path):
+        seen.append(Path(path))
+        return real(path)
+
+    monkeypatch.setattr(run_archive.jsonfile, "locked", spy)
+    put(tmp_path, "metrics.jsonl", SUB)
+    assert run_archive.keep_final_reviews(tmp_path) == 1
+    assert run_archive.keep_review(tmp_path, "W8", "APPROVED", "feat") is True
+    assert seen == [tmp_path / "final-reviews.lock"] * 2
+
+
+def test_concurrent_writers_at_the_cap_keep_both_lines(tmp_path):
+    import threading
+    put(tmp_path, run_archive.FINAL_REVIEWS, *({**SUB, "t": i, "agent_id": f"k{i}"} for i in range(1, 101)))
+    ts = [threading.Thread(target=run_archive.keep_review, args=(tmp_path, f"N{i}", "APPROVED", "feat")) for i in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    ids = {d["agent_id"] for d in kept(tmp_path)}
+    assert len(kept(tmp_path)) == 100 and {f"N{i}" for i in range(6)} <= ids
+
+
+def test_branch_of_private_state_folder_uses_the_launch_checkout(repo, tmp_path_factory, monkeypatch):
+    sd = tmp_path_factory.mktemp("priv") / ".superlite"
+    sd.mkdir()
+    monkeypatch.setattr(sys.modules["state"], "private", lambda p: True)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    assert run_archive.branch_of(sd) == "feat"
