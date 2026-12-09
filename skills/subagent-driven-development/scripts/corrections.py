@@ -11,6 +11,8 @@ The file is `docs/superlite/corrections.md` in the project. Inside a git work tr
 (`git commit -- <file>`); on the default branch of a checkout with a remote it stays uncommitted and the
 printed line names the next step (#1468). A file over 2,048 bytes (edited by hand) is ignored by every reader. Stdlib only.
 
+A leading frontmatter block (`---` to `---`) is kept on every rewrite and is not read as corrections (#1614).
+
 Library: `section(root) -> str | None` is the text the primes, briefs, packet and session start embed; in a linked
 worktree it also gives the main checkout's lines its own file lacks (#1479).
 """
@@ -47,11 +49,27 @@ def _read(root: Path) -> str | None:  # O(b)
         return None  # O(1)
 
 
+def _frontmatter(text: str) -> str:  # O(b)
+    """The leading `---` ... `---` block with its closing newline; "" when there is none or it never closes."""
+    if not text.startswith("---\n"):  # O(1)
+        return ""  # O(1)
+    pos = 4  # O(1)
+    while pos <= len(text):  # O(b)
+        end = text.find("\n", pos)  # O(b)
+        ln = text[pos:] if end < 0 else text[pos:end]  # O(b)
+        if ln.rstrip() == "---":  # O(1)
+            return text[:pos] + "---\n"  # O(b)
+        if end < 0:  # O(1)
+            return ""  # O(1)
+        pos = end + 1  # O(1)
+    return ""  # O(1)
+
+
 def lines(root: Path) -> list[str]:  # O(b)
     text = _read(root)  # O(b)
     if text is None:  # O(1)
         return []  # O(1)
-    return [ln[2:] for ln in text.split("\n") if ln.startswith("- ")]  # O(b)
+    return [ln[2:] for ln in text[len(_frontmatter(text)):].split("\n") if ln.startswith("- ")]  # O(b)
 
 
 def main_checkout(root: Path) -> Path | None:  # O(1), file reads only
@@ -94,14 +112,14 @@ def section(root: Path) -> str | None:  # O(b)
     return "## Corrections (binding, from the user)\n\n" + "\n".join("- " + ln for ln in got)  # O(b)
 
 
-def _render(items: list[str]) -> str:  # O(b)
-    return HEADER + "".join("- " + ln + "\n" for ln in items)  # O(b)
+def _render(items: list[str], prefix: str = "") -> str:  # O(b)
+    return prefix + HEADER + "".join("- " + ln + "\n" for ln in items)  # O(b)
 
 
-def _write(root: Path, items: list[str]) -> None:  # O(b)
+def _write(root: Path, items: list[str], prefix: str = "") -> None:  # O(b)
     p = Path(root) / FILE  # O(1)
     p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    jsonfile.write_atomic(p, _render(items).encode("utf-8"), mode=0o600)  # atomic | O(b)
+    jsonfile.write_atomic(p, _render(items, prefix).encode("utf-8"), mode=0o600)  # atomic | O(b)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:  # O(1) + one git process
@@ -173,14 +191,15 @@ def add(root: Path, text: str, commit: bool = True) -> tuple[int, str]:  # O(b) 
     if p.exists() and _read(root) is None:  # a hand-edited file over the cap or unreadable | O(b)
         return 2, f"corrections: refused: {FILE} is unreadable or over the {MAX_BYTES}-byte cap; edit it by hand"  # O(1)
     items = lines(root)  # O(b)
+    prefix = _frontmatter(_read(root) or "")  # O(b)
     if _key(text) in {_key(i) for i in items}:  # O(n)
         return 0, "corrections: already recorded"  # O(1)
     items.append(text)  # O(1)
-    size = len(_render(items).encode("utf-8"))  # O(b)
+    size = len(_render(items, prefix).encode("utf-8"))  # O(b)
     if size > MAX_BYTES:  # O(1)
         return 2, (f"corrections: refused: the file would pass the {MAX_BYTES}-byte cap ({size} bytes); "
                    "drop a line with sl corrections rm N")  # O(1)
-    _write(root, items)  # O(b)
+    _write(root, items, prefix)  # O(b)
     msg = f"corrections: added ({len(items)} line{'s' if len(items) != 1 else ''}, {size}/{MAX_BYTES} bytes)"  # O(1)
     return 0, msg + (_commit(root, text) if commit else "")  # O(1)
 
@@ -190,8 +209,9 @@ def remove(root: Path, n: int, commit: bool = True) -> tuple[int, str]:  # O(b) 
     if not 1 <= n <= len(items):  # O(1)
         return 2, f"corrections: refused: no line {n} (the file has {len(items)})"  # O(1)
     gone = items.pop(n - 1)  # O(n)
-    _write(root, items)  # O(b)
-    size = len(_render(items).encode("utf-8"))  # O(b)
+    prefix = _frontmatter(_read(root) or "")  # O(b)
+    _write(root, items, prefix)  # O(b)
+    size = len(_render(items, prefix).encode("utf-8"))  # O(b)
     msg = f"corrections: removed line {n} ({len(items)} left, {size}/{MAX_BYTES} bytes)"  # O(1)
     return 0, msg + (_commit(root, "remove " + gone) if commit else "")  # O(1)
 
