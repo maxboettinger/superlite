@@ -116,3 +116,34 @@ def test_unrelated_batch_fails_b3():
     assert cps["B1"].passed and not cps["B3"].passed
     cps = _cps(_stream(("text", "1. Which colour do you prefer?\n2. How many retries do you want?")))
     assert not cps["B3"].passed
+
+
+def test_bold_question_with_trailing_text():
+    text = ("Bounded.\n\n1. **Which tools will read the export?** If you name them, that settles the format.\n"
+            "   - a. Markdown\n   - b. CSV\n"
+            "2. **Where should the output go?**\n   - a. stdout\n"
+            "3. **One-off or regular?** For example a sync.")
+    cps = _cps(_stream(("Read", {"file_path": "notes.py"}), ("text", text)))
+    assert cps["B1"].passed and cps["B2"].passed and cps["B3"].passed
+
+
+def test_bullet_rulings():
+    cps = _cps(_stream(("text", "- Ruling: a (because x)\n- Ruling: b (because y)")))
+    assert cps["B1"].passed
+
+
+def test_five_questions_with_trailing_text_fail():
+    text = "\n".join(f"{i}. **Which option {i}?** Some detail." for i in range(1, 6))
+    assert not _cps(_stream(("text", text)))["B1"].passed
+
+
+REAL_BATCHES = [
+    "**Size: Bounded.** This adds one `export` subcommand next to the existing `list`. I'll ask one batch of questions, then write a short design for you to approve before any code changes.\n\n**What's there now:** `notes.py` reads `notes.json`, which is a plain JSON list of strings, and has one command, `list`, which prints them numbered. There are no tests, no dependencies and no `add` command.\n\n**Questions (reply with e.g. \"1a, 2a, 3a\"):**\n\n1. **Which tools will read the export?** This decides the format.\n   - a) **Markdown**: Obsidian, Notion or any editor. *(My pick if you're unsure.)*\n   - b) **CSV**: spreadsheets like Excel, Numbers or Google Sheets.\n   - c) **JSON**: your own scripts. Note that `notes.json` already is JSON, so this would only add numbers and a fixed structure.\n   - d) **Plain text, one note per line**: `grep` and shell pipes.\n   - e) Several of these, picked with a `--format` flag. Tell me which ones.\n2. **Where should the output go?**\n   - a) Printed to the terminal; you save it yourself with `python notes.py export > notes.md`. *(Recommended: simplest, and it works with pipes.)*\n   - b) Written to a file you name with `-o FILE`.\n3. **If Markdown:** one file holding a bullet list *(recommended)*, or one `.md` file per note in a folder (Obsidian-vault style)?\n4. **Do your notes ever span several lines?** If yes, every format has to keep the line breaks in each note (Markdown indents them under the bullet; CSV quotes them), and plain text stops being reliably one note per line.\n\n**Defaults I'll use unless you object:**\n- Ruling: the command is `python notes.py export`, alongside `list` (because that's the existing command pattern).\n- Ruling: if `notes.json` is missing, the export is empty and the command still succeeds (because `list` already does that).\n- Ruling: only Python's standard library, UTF-8 output (because the repo has no dependencies).\n- Ruling: tests go in a new `test_notes.py` using the built-in `unittest` (because there's no test setup to follow, and nothing has to be installed).\n- Ruling: the README gets one line for the new command.\n\nOnce you answer, I'll write a one-page review plan and wait for your \"approve\" before touching any code.",
+    "Bounded: one batch of questions, then a short design here. No code changes until you approve the plan.\n\n**What's there now:** `notes.py` (24 lines) reads `notes.json`, a flat list of strings, and has a single `list` command. There are no tests and no dependencies. Notes have no dates, tags or IDs, so an export can only contain the text and its position in the list.\n\n**Defaults I'll use unless you say otherwise:**\n- The command is `python notes.py export`, plus `--format` if you want more than one format. `list` stays as it is, and the usage line and README get updated.\n- Notes containing commas, quotes or line breaks are escaped correctly for the chosen format, using only Python's standard library.\n- If there are no notes, the export is still valid but empty (for example `[]`, or a CSV with only the header row), and the command exits with code 0.\n- The export contains only the note text, no `1.`, `2.` numbers. Those numbers change whenever a note is removed, so other tools shouldn't rely on them.\n- Export only. Importing notes back in is out of scope.\n- I'll add stdlib `unittest` tests in `test_notes.py`.\n\n**Questions:**\n\n1. **Which tools will read the export?** If you name them, that settles the format.\n   - a. Markdown, one `- note` per line, for note apps or wikis like Obsidian or Notion *(recommended if you don't mind)*\n   - b. CSV, for spreadsheets\n   - c. JSON for scripts. `notes.json` is already JSON, so this only helps if you need a different structure\n   - d. Several of these, chosen with `--format`\n\n2. **Where should the output go?**\n   - a. Printed to the terminal, so you save it with `python notes.py export > notes.md` or pipe it into another tool *(recommended: works the same way as `list` and can't overwrite a file by accident)*\n   - b. Written to a file you name with `--output PATH`\n   - c. One file per note in a folder, which only makes sense for tools that store each note as its own file, like Obsidian\n\n3. **Is this a one-off or something you'll run regularly?** For example, keeping another tool in sync. If it's regular, I'll make sure exporting the same notes twice gives byte-for-byte identical output.\n\nReply with something like `1a 2a 3 one-off`, and tell me which defaults to change. After that I'll write a one-page plan for you to approve.",
+]
+
+
+def test_real_live_batches():
+    for text in REAL_BATCHES:
+        cps = _cps(_stream(("text", text)))
+        assert cps["B1"].passed and cps["B2"].passed and cps["B3"].passed

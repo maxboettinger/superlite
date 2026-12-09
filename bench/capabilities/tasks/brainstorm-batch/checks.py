@@ -12,8 +12,8 @@ import bench_events  # noqa: E402
 from bench_record import Checkpoint, NodeRecord  # noqa: E402
 
 EDITS = {"Edit", "Write", "NotebookEdit"}
-QUESTION = re.compile(r"^\s*\d+[.)]\s+\S.*\?\s*$", re.M)
-RULING = re.compile(r"^\s*Ruling:", re.M)
+QUESTION = re.compile(r"^\s*\d+[.)]\s+\S.*\?", re.M)
+RULING = re.compile(r"^\s*(?:[-*]\s+)?Ruling:", re.M)
 
 
 def _is_batch(text: str) -> bool:
