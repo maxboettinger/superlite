@@ -17,7 +17,9 @@ def test_checker_remote_runs_section():
     s = section("Remote runs")
     for part in ("`maxapp remote`", "`git ls-files --cached --others --exclude-standard`", "`.git/info/exclude`",
                  "`<abs sl> render_edit verify --plan PLAN`", "`not sent <file>: <reason>`", "NOT REACHABLE",
-                 "Never edit `.gitignore` or `.git/info/exclude`", "(#1507)"):
+                 "Never edit `.gitignore` or `.git/info/exclude`", "(#1507)", "Start the run only on exit 0",
+                 "right before each such run", "Exit 1: start no run", "Any other exit: start no run",
+                 "names a file the run needs"):
         assert part in s, part
 
 
@@ -32,5 +34,5 @@ def test_fleet_bullet():
     b = lines[i + 1]
     assert b.startswith("- Checker remote runs (#1507):")
     for part in ("`sl render_edit verify`", "`maxapp remote`", "`not sent <file>: ignored by <rule>`", "NOT REACHABLE",
-                 "send the check again"):
+                 "send the check again", "a path no rule matches", "the global excludes file"):
         assert part in b, part
