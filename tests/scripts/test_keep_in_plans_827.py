@@ -11,6 +11,7 @@ import run_archive  # noqa: E402
 def mk(tmp_path, name="fix-login", build=True, progress=True):
     sd = tmp_path / ".superlite"
     (sd / "plans").mkdir(parents=True)
+    (tmp_path / "docs" / "plans").mkdir(parents=True)
     plan = sd / "plans" / f"{name}.md"
     plan.write_bytes(b"plan")
     if build:
@@ -53,7 +54,6 @@ def test_dated_stem_kept(tmp_path):
 def test_other_file_of_that_name_gets_suffix(tmp_path):
     plan, sd = mk(tmp_path)
     d = tmp_path / "docs" / "plans"
-    d.mkdir(parents=True)
     (d / "2026-11-19-fix-login.md").write_bytes(b"other")
     got = run_archive.keep_in_plans(str(plan), str(sd), today="2026-11-19")
     assert got[0] == "docs/plans/2026-11-19-fix-login-2.md"
@@ -63,7 +63,6 @@ def test_other_file_of_that_name_gets_suffix(tmp_path):
 def test_identical_file_reused(tmp_path):
     plan, sd = mk(tmp_path)
     d = tmp_path / "docs" / "plans"
-    d.mkdir(parents=True)
     (d / "2026-11-19-fix-login.md").write_bytes(b"plan")
     (d / "2026-11-19-fix-login.progress.md").write_bytes(b"old")
     got = run_archive.keep_in_plans(str(plan), str(sd), today="2026-11-19")
@@ -74,6 +73,7 @@ def test_identical_file_reused(tmp_path):
 def test_superpowers_folder_wins(tmp_path):
     plan, sd = mk(tmp_path, build=False, progress=False)
     (tmp_path / "docs" / "superpowers" / "plans").mkdir(parents=True)
+    (tmp_path / "docs" / "plans").rmdir()
     got = run_archive.keep_in_plans(str(plan), str(sd), today="2026-11-19")
     assert got == ["docs/superpowers/plans/2026-11-19-fix-login.md"]
 

@@ -4,6 +4,7 @@
   "topic": "golden-typical",
   "base": "d78884f7e99f2f7b38aac1f82bc28fd9f06a6ccb",
   "merge": "176316a70177a68a0ce33bd2cff55c7cb7b0f57a",
+  "base_patch": "Carries the test half of 92334dc1 (#1022) into this base: test_zero_count_stop_names_command_exit_and_log compares the command cut at 300 and 200 characters, so a long checkout path no longer fails it (#1681).\ndiff --git a/tests/scripts/test_run_tests_no_result_trace.py b/tests/scripts/test_run_tests_no_result_trace.py\nindex 0915797..7c76bf1 100644\n--- a/tests/scripts/test_run_tests_no_result_trace.py\n+++ b/tests/scripts/test_run_tests_no_result_trace.py\n@@ -39,12 +39,12 @@ def test_zero_count_stop_names_command_exit_and_log(tmp_path):\n     assert cp.returncode == 1, cp.both\n     (inc,) = incidents(tmp_path)\n     assert inc[\"exit\"] == 0\n-    assert inc[\"command\"] == cmd\n+    assert inc[\"command\"] == cmd[:300]\n     log = inc[\"log\"]\n     assert os.path.isfile(log) and os.path.dirname(log).endswith(\".superlite\")\n     text = open(log, encoding=\"utf-8\").read()\n     assert \"command: \" in text and \"exit: 0\" in text and \"nothing here\" in text\n-    assert inc[\"target\"] == f\"no test count; exit 0 from `{cmd}`; log {log}\"\n+    assert inc[\"target\"] == f\"no test count; exit 0 from `{cmd[:200]}`; log {log}\"\n     assert f\"run_tests: no-result log {log}\" in cp.err\n \n \n",
   "issues": [
     {
       "number": 849,
