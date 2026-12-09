@@ -34,3 +34,17 @@ def test_rule_in_split_and_fixing():
 
 def test_sdd_cap():
     assert len(_read("subagent-driven-development/SKILL.md")) <= 13500
+
+
+def test_cut_red_flag_rules_live_elsewhere():
+    """The four red-flag rows cut from SDD: each rule keeps a home."""
+    sdd = _read("subagent-driven-development/SKILL.md")
+    step2 = next(ln for ln in sdd.splitlines() if ln.startswith("2. Per line:"))
+    assert "reply READY" in step2 and "never paste the prime" in step2
+    assert "only after its reply `READY`" in step2
+    assert "never offers a busy agent" in step2
+    step4 = next(ln for ln in sdd.splitlines() if ln.startswith("4. Record DONE tasks"))
+    assert "commit_task T3 T5 --plan $PLAN --dispatch" in step4
+    for rel in ("agents/implementer.md", "agents/fixer-opus.md"):
+        assert "by PID" in (ROOT / rel).read_text(encoding="utf-8"), rel
+    assert "Kill processes by PID only" in (SK / "subagent-driven-development/scripts/build_prime.py").read_text(encoding="utf-8")
