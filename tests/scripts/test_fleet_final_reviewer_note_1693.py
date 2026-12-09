@@ -33,7 +33,7 @@ def test_add_note_examples(tmp_path):
     p = tmp_path / "b.md"
     p.write_text("PACKET\n")
     assert fleet.add_note(p, "check X\n") is True
-    want = f"PACKET\n\n{HEAD}\n\nThese notes add to the review packet above; review everything it lists all the same.\n\ncheck X\n"
+    want = f"PACKET\n\n{HEAD}\n\nThese notes add to the review packet above; review everything it lists all the same, and answer each note in a finding or a Checked: line.\n\ncheck X\n"
     assert p.read_text() == want
     assert fleet.add_note(p, "check X\n") is False
     assert p.read_text() == want
