@@ -496,7 +496,13 @@ def _bound_id(sid: str, base: str) -> str | None:  # the id of the live folder s
     d, name = os.path.split(os.path.dirname(t)) if t and os.path.basename(t) == ".superlite" else ("", "")  # O(1)
     if not (d and os.path.normpath(d) == base and name.endswith(".d") and _SID.fullmatch(name[:-2]) and os.path.isdir(t)):  # O(1)
         return None  # O(1)
-    return name[:-2] if state.owner(t) in (None, sid) else None  # O(1)
+    try:  # a missing owner file is unowned; a failed read cannot verify the owner | O(1)
+        o = (Path(t) / state.OWNER).read_text(encoding="utf-8").strip() or None  # O(1)
+    except FileNotFoundError:  # O(1)
+        o = None  # O(1)
+    except OSError:  # O(1)
+        return None  # O(1)
+    return name[:-2] if o in (None, sid) else None  # O(1)
 
 
 def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from its state binding (#1601); never raises | O(1)
@@ -505,7 +511,7 @@ def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from i
         return ids  # O(1)
     try:  # O(1)
         import state  # lazy | O(1)
-        base = os.path.normpath(str(state.home() / "sessions"))  # O(1)
+        base = os.path.abspath(str(state.home() / "sessions"))  # O(1)
     except Exception:  # O(1)
         return ids  # O(1)
     try:  # forward: the folder the binding names | O(1)

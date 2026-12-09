@@ -134,3 +134,19 @@ def test_list_session_skips_non_string_fields(tmp_path):
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[0] == "feedback list: 1 entries"
     assert "v1" in r.stdout
+
+
+def test_session_ids_forward_rejects_unreadable_owner_file(tmp_path, monkeypatch):
+    home = home_of(tmp_path)
+    bind(home, "A", "B")
+    (home / "sessions" / "B.d" / ".superlite" / "session").mkdir()  # exists, but read_text raises an OSError
+    owner_file(home, "A", "C")  # a valid backward alias still works
+    assert fsid(tmp_path, monkeypatch, "A") == {"A", "C"}
+
+
+def test_session_ids_forward_with_relative_home(tmp_path, monkeypatch):
+    home = home_of(tmp_path)
+    bind(home, "A", "B")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SUPERLITE_HOME", "home")
+    assert load().session_ids("A") == {"A", "B"}
