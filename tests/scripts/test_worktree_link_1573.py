@@ -81,6 +81,20 @@ def test_repeat_ensure_keeps_at(repo, tmp_path):
     assert data["path"] == q and abs(data["at"] - time.time()) < 5
 
 
+def test_recreated_worktree_gets_fresh_at(repo, tmp_path):
+    import shutil
+    sd = tmp_path / "s" / ".superlite"
+    sd.mkdir(parents=True)
+    p = ensure("foo", repo, sd).stdout.splitlines()[-1]
+    (sd / "worktree.json").write_text(json.dumps({"path": p, "at": 1000}) + "\n")
+    shutil.rmtree(p)
+    r = ensure("foo", repo, sd)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-1] == p
+    data = json.loads((sd / "worktree.json").read_text())
+    assert data["path"] == p and abs(data["at"] - time.time()) < 5
+
+
 def test_failed_replace_keeps_previous_link(repo, tmp_path, monkeypatch, capsys):
     import jsonfile
     import worktree
