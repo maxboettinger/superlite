@@ -23,3 +23,5 @@ Ruling: AI orchestrator, no questions (lead brief); main's ruling for #1510: edi
 - commit T1 9acdaf228d bounded approval text
 - final review round 1: APPROVED (FR1, no findings); sol pass: 3 findings fixed (F-T1-1..3), 2 rejected
 Ruling: final review round 1: review-plan.md step 2 names `set human` as brainstorming step 2's launch-checkout step, not a bare status check (exits 2 from a linked worktree); size list and Red flags scoped to the human; Bounded names Architectural step 3 - sol findings checked against state.resolve - cost if wrong: one more wording round
+- tests fast passed=4 failed=0 skipped=0 seconds=22.1
+- tests full passed=19958 failed=0 skipped=12 seconds=208.7
