@@ -101,3 +101,23 @@ def test_hook_message_names_the_read_forms():
     assert "gh issue view, " in line and "gh api, grep, git grep, find" in line
     assert "git -C" not in line
     assert "gh api only as a GET" in line and "find without actions" in line
+
+
+def test_git_grep_textconv_refused():
+    for command in ["git grep --textconv foo", "git grep --text foo", "git grep --te foo", "git grep --textconv=x foo"]:
+        assert fr.research_bash_refusal(command) == "git grep option off the read-only list: " + command, command
+    assert fr.research_bash_refusal("git grep --no-textconv foo") is None
+
+
+def test_git_grep_glob_after_dashdash():
+    assert fr.research_bash_refusal("git grep needle -- '*.py'") is None
+    assert fr.research_bash_refusal("git grep needle -- *.py") == "expands a value: git grep needle -- *.py"
+    assert fr.research_bash_refusal("git log -- *.py") is None
+
+
+def test_short_options_follow_flag_arity():
+    for command in ["gh repo view --json owner -q.owner.login", "gh repo view --json owner -qw", "grep -eQ needle .",
+                    "git grep -eO needle", "grep -m5Q needle ."]:
+        assert fr.research_bash_refusal(command) is None, command
+    for command in ["gh issue view 1 -wq x", "gh issue view 1 -cw", "grep -nQ x .", "grep -rQ x .", "git grep -nOx foo"]:
+        assert fr.research_bash_refusal(command) is not None, command

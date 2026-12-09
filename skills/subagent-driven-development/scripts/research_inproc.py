@@ -11,7 +11,7 @@ import json  # O(1)
 import re  # O(1)
 import sys  # O(1)
 from collections.abc import Mapping  # O(1)
-from pathlib import Path  # O(1)
+from pathlib import Path, PurePath, PureWindowsPath  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_roles  # noqa: E402 | O(1)
@@ -39,19 +39,22 @@ def _prompt(path: Path) -> str | None:  # O(1) bounded by TRANSCRIPT_MAX
         if isinstance(content, str):  # O(1)
             return content  # O(1)
         if isinstance(content, list):  # O(1)
-            return "\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))  # O(blocks)
+            return "\n".join(str(b["text"]) for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))  # O(blocks)
         return None  # O(1)
     return None  # O(1)
 
 
-def _valid(tok: str | None) -> Path | None:  # O(1)
-    """The path when absolute with no `..` part and no `.git` part."""
-    if not tok or not tok.startswith("/"):  # O(1)
+def _valid(tok: str | None, cls: type[PurePath] = Path) -> PurePath | None:  # O(1)
+    """The path when absolute and with no `..` part and no `.git` part, by the path semantics of `cls`."""
+    if not tok:  # O(1)
         return None  # O(1)
-    parts = tok.split("/")  # O(1)
+    path = cls(tok)  # O(1)
+    if not path.is_absolute():  # O(1)
+        return None  # O(1)
+    parts = [p.casefold() if cls is PureWindowsPath else p for p in path.parts]  # O(parts)
     if ".." in parts or ".git" in parts:  # O(1)
         return None  # O(1)
-    return Path(tok)  # O(1)
+    return path  # O(1)
 
 
 def _output_token(prompt: str) -> str | None:  # O(prompt)
@@ -65,13 +68,8 @@ def _output_token(prompt: str) -> str | None:  # O(prompt)
         if tok is None or bad is not None:  # O(1)
             return None  # O(1)
         rest = m.group(1).strip()  # O(1)
-        if rest.startswith("/") and "`" not in rest and '"' not in rest and "'" not in rest:  # O(1) unquoted path may hold spaces
-            words: list[str] = []  # O(1) the path ends at the first word whose last segment has an extension
-            for word in rest.split():  # O(line)
-                words.append(word)  # O(1)
-                if re.search(r"\w\.\w", word.rsplit("/", 1)[-1]):  # O(1)
-                    break  # O(1)
-            tok = " ".join(words).rstrip(".,;:")  # O(1)
+        if rest[:1] not in ("`", '"', "'"):  # O(1) an unquoted path is the whole trimmed rest of the line
+            tok = rest  # O(1)
         toks.add(tok)  # O(1)
     return toks.pop() if len(toks) == 1 else None  # O(1)
 
