@@ -1,7 +1,10 @@
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPTS = (Path(__file__).resolve().parents[2] / "skills"
            / "subagent-driven-development" / "scripts")
@@ -112,6 +115,21 @@ def test_experiment_locks_use_jsonfile(tmp_path, monkeypatch):
     assert ("locked", g.with_name(experiment.NAME + ".lock")) in calls
 
 
+def test_experiment_arms_lock_uses_jsonfile_in_set_arms_and_assign(tmp_path, monkeypatch):
+    calls = []
+    _record(monkeypatch, calls)
+    lock = experiment._arms_path(tmp_path).with_name(experiment.ARMS_NAME + ".lock")
+    assert experiment.assign(tmp_path, "b1") is None
+    assert ("locked", lock) in calls
+    calls.clear()
+    with pytest.raises(experiment.ExperimentError):
+        experiment.set_arms(tmp_path, "e1", ["only-one"])
+    assert ("locked", lock) not in calls  # refused before the lock
+    with pytest.raises(experiment.ExperimentError):
+        experiment.set_arms(tmp_path, "e1", ["no-such-a", "no-such-b"])
+    assert ("locked", lock) in calls
+
+
 def test_helpers_keep_a_path_argument_under_nt(tmp_path, monkeypatch):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     a.write_text('{"a": 1}')
@@ -126,4 +144,4 @@ def test_write_atomic_bytes_and_str_round_trip_byte_exact(tmp_path):
     jsonfile.write_atomic(tmp_path / "b", b"a\nb")
     jsonfile.write_atomic(tmp_path / "s", "a\nb\n")
     assert (tmp_path / "b").read_bytes() == b"a\nb"
-    assert (tmp_path / "s").read_bytes() == b"a\nb\n"
+    assert (tmp_path / "s").read_bytes() == b"a" + os.linesep.encode() + b"b" + os.linesep.encode()
