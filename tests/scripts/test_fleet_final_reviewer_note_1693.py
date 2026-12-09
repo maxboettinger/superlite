@@ -103,3 +103,16 @@ def test_unwritable_brief_is_exit_2(world, monkeypatch, capsys):
     assert fleet.main(args) == 2
     assert f"error: cannot add the note to brief {packet.resolve()}: denied" in capsys.readouterr().err
     assert seen["spawn"] == []
+
+
+def test_add_note_keeps_private_brief_mode(tmp_path):
+    import os
+    p = tmp_path / "b.md"
+    p.write_text("PACKET\n")
+    p.chmod(0o600)
+    old = os.umask(0o022)
+    try:
+        assert fleet.add_note(p, "check X\n") is True
+    finally:
+        os.umask(old)
+    assert (p.stat().st_mode & 0o777) == 0o600

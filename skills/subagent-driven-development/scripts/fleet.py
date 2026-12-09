@@ -1559,7 +1559,7 @@ def add_note(brief: str | Path, note: str, plan: str | Path | None = None) -> bo
     new = with_note(new, note)  # O(len)
     if new == text:  # O(len)
         return False  # O(1)
-    jsonfile.write_atomic(p, new, mkdir=False)  # a failed write leaves the brief as it was | O(file)
+    jsonfile.write_atomic(p, new, mode=p.stat().st_mode & 0o777, mkdir=False)  # a failed write leaves the brief as it was; the brief's permission bits stay | O(file)
     return True  # O(1)
 
 
