@@ -38,3 +38,4 @@ def test_old_marks_kept(t):
 def test_login_screen_ignores_midsentence_login_expired():
     assert fra.login_screen("Investigate the Login expired case") is False
     assert fra.login_screen("│ " + EXPIRED) is True
+    assert fra.login_screen("»» Login expired · Run /login to sign in again") is True
