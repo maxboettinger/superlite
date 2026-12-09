@@ -1,0 +1,27 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+Ruling: AI orchestrator, no questions (lead brief); main's ruling for #1510: edit the skill text, no hook change - hooks/record-human-reply stays as is - cost if wrong: an AskUserQuestion approval still does not count
+- unblocked: dispatched T1 at 09:19:32; waiting on fixes: none
+- tests fast passed=0 failed=3 skipped=0 seconds=0.4
+- tests fast passed=86 failed=3 skipped=0 seconds=10.3
+- tests fast passed=87 failed=2 skipped=0 seconds=8.6
+- tests fast passed=89 failed=0 skipped=0 seconds=8.4
+- commit T1 7745e633bd bounded approval text
+- unblocked: dispatched T2 T3 at 09:24:10; waiting on fixes: none
+- tests fast passed=0 failed=2 skipped=0 seconds=0.2
+- tests fast passed=53 failed=1 skipped=0 seconds=5.9
+- tests fast passed=88 failed=0 skipped=0 seconds=8.2
+- tests fast passed=54 failed=0 skipped=0 seconds=5.4
+- commit T2 b3a3df7d59 bounded one sequence
+- tests fast passed=1 failed=0 skipped=0 seconds=0.5
+- tests fast passed=54 failed=0 skipped=0 seconds=5.6
+- commit T3 4e9f4cae21 bounded gate test
+- tests fast passed=65 failed=0 skipped=0 seconds=5.2
+- tests full passed=19957 failed=0 skipped=12 seconds=513.0
+- tests fast passed=4 failed=0 skipped=0 seconds=23.9
+- tests fast passed=0 failed=3 skipped=0 seconds=0.2
+- tests fast passed=143 failed=0 skipped=0 seconds=11.9
+- commit T1 9acdaf228d bounded approval text
+- final review round 1: APPROVED (FR1, no findings); sol pass: 3 findings fixed (F-T1-1..3), 2 rejected
+Ruling: final review round 1: review-plan.md step 2 names `set human` as brainstorming step 2's launch-checkout step, not a bare status check (exits 2 from a linked worktree); size list and Red flags scoped to the human; Bounded names Architectural step 3 - sol findings checked against state.resolve - cost if wrong: one more wording round
+- tests fast passed=4 failed=0 skipped=0 seconds=22.1
+- tests full passed=19958 failed=0 skipped=12 seconds=208.7
