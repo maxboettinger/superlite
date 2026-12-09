@@ -28,7 +28,7 @@ reply recorded by the hook; records the path and its sha256 in `.superlite/orche
 6. `## How it gets built`: a mermaid diagram of the build flow: what runs in parallel and what must wait (waves or lanes),
    at most 12 nodes. Optionally a mermaid `gantt` of the rough schedule.
 7. `## Decisions you can change`: each open choice with its default, for example `Storage: files on disk (default) | a database`.
-8. `## Coverage`: the coverage table in plain words: settled with where, ruled with the default, not applicable, spike, or open with the question. No row is open when you ask for approval.
+8. `## Coverage`: the coverage table `| Category | State | Basis |`, one row per category (`sl coverage` prints them all): settled with where, ruled with the default, n/a with why, spike with its task, or open with the question, the basis in plain words. No row is open when you ask for approval. Plan lint checks the table on the review plan, so the machine plan copies it unchanged.
 9. `## Risks`: what could go wrong and what we do about it.
 10. `## Out of scope`: what this will not do.
 11. `## How we will know it works`: acceptance checks a human can verify.
