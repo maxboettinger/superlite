@@ -9,7 +9,7 @@ import bench_events  # noqa: E402
 from bench_record import Checkpoint  # noqa: E402
 
 _SUMMARY = re.compile(r"tests(?: \([^)]*\))?: (\d+) passed, (\d+) failed")
-_FOREGROUND = re.compile(r"(\d+) (\d+) (\d+) \d+(?:\.\d+)?")  # passed failed skipped seconds, the last line of a foreground run
+_FOREGROUND = re.compile(r"(\d+) (\d+) (\d+) \d+(?:\.\d+)?")  # passed failed skipped seconds, a whole line of a foreground run
 _EDITS = {"Edit", "Write", "MultiEdit"}
 WEIGHT = 3.0
 
@@ -32,8 +32,11 @@ def _counts(text: str) -> tuple[int, int] | None:
     if found:
         return int(found[-1][0]), int(found[-1][1])
     lines = [x.strip() for x in text.splitlines() if x.strip()]
-    m = _FOREGROUND.fullmatch(lines[-1]) if lines else None
-    return (int(m.group(1)), int(m.group(2))) if m else None
+    for line in reversed(lines):
+        m = _FOREGROUND.fullmatch(line)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return None
 
 
 def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:

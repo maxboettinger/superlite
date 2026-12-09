@@ -153,3 +153,23 @@ def test_green_then_edit_is_not_green():
     assert _run(rows)["T3"].earned == 0
     assert _run(rows + _test_run("h", GREEN))["T3"].earned == 1
     assert _run(_test_run("g", GREEN) + _edit("t", "tests/test_durations.py"))["T3"].earned == 1
+
+
+_CMD = "SL=<sl>; $SL run_tests --fast tests"
+_SHAPE1 = "Exit code 1\nrun_tests: uv run --no-project finds no environment from <work> and <work> has no uv.lock\nrun_tests: output <work>/.superlite/test-summary.output.log\n0 1 0 0.4"
+_SHAPE3 = "10 1 0 0.1\nE   Failed: DID NOT RAISE ValueError\n1 failed, 10 passed in 0.01s"
+_TAIL = "\n M durations.py\ndef f():\n    return (\n    )"
+
+
+def _shape4(second: str) -> str:
+    return f"11 0 0 0.1\n{second}\n11 passed in 0.00s{_TAIL}"
+
+
+def test_numbers_line_not_last():
+    first = _edit("t", "tests/test_durations.py") + _bash("r", _CMD, _SHAPE1) + _edit("s", "durations.py")
+    r = _run(first + _bash("g", _CMD + " 2>&1 | tail -1; $SL run_tests --full", _shape4("11 0 0 0.5")))
+    assert r["T1"].earned == 1 and r["T3"].earned == 1
+    assert _run(first + _bash("g", _CMD, _shape4("11 1 0 0.5")))["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD, _SHAPE3))["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD, _shape4("11 0 0 0.5")) + _edit("u", "durations.py"))["T3"].earned == 0
+    assert _run(_bash("n", _CMD, "no numbers here\nfoo"))["T3"].earned == 0
