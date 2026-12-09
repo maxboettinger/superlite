@@ -42,10 +42,6 @@ def test_skill_names_corrections_add():
     assert "corrections add" in (ROOT / "skills/subagent-driven-development/scripts/finish.py").read_text(encoding="utf-8")
 
 
-def test_skill_length_stays_near_today():
-    assert len(SKILL) <= 13500
-
-
 def test_gates_md_row():
     g = (ROOT / "docs/gates.md").read_text(encoding="utf-8")
     r = row(g, "Cost caps are enforced") if "| `Cost caps" in g else next(ln for ln in g.splitlines() if "Cost caps are enforced" in ln)

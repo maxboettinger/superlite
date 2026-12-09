@@ -160,18 +160,18 @@ def split_pane(pane_id: str, direction: str, cwd: str, env_vars: Mapping[str, st
     return pane  # O(1)
 
 
+def _status(r: object) -> str:  # result.agent.agent_status; HerdrError("parse") when missing | O(1)
+    return str(_pick(r, "agent", "agent_status"))  # O(1)
+
+
 def start_agent(name: str, pane_id: str, argv: Sequence[str], timeout_ms: int = 90000) -> str:  # O(n)
     r = call(["agent", "start", name, "--kind", "claude", "--pane", pane_id, "--timeout", str(timeout_ms), "--"] + list(argv), timeout_ms)  # O(n)
-    _pick(r, "agent", "agent_status")  # validate | O(1)
-    status: str = r["agent"]["agent_status"]  # O(1)
-    return status  # O(1)
+    return _status(r)  # O(1)
 
 
 def agent_state(name: str) -> str:  # O(1)
     r = call(["agent", "get", name])  # O(1)
-    _pick(r, "agent", "agent_status")  # validate | O(1)
-    status: str = r["agent"]["agent_status"]  # O(1)
-    return status  # O(1)
+    return _status(r)  # O(1)
 
 
 def agents() -> list[dict[str, Any]]:  # O(a)
@@ -229,9 +229,7 @@ def _untils(until: Iterable[str]) -> list[str]:  # O(k)
 
 def prompt(name: str, text: str, until: Iterable[str], timeout_ms: int) -> str:  # O(k + len text)
     r = call(["agent", "prompt", name, text, "--wait"] + _untils(until) + ["--timeout", str(timeout_ms)], timeout_ms)  # O(k + len text)
-    _pick(r, "agent", "agent_status")  # validate | O(1)
-    status: str = r["agent"]["agent_status"]  # O(1)
-    return status  # O(1)
+    return _status(r)  # O(1)
 
 
 def send_keys(name: str, keys: Iterable[str]) -> None:  # O(len keys)
@@ -240,9 +238,7 @@ def send_keys(name: str, keys: Iterable[str]) -> None:  # O(len keys)
 
 def wait_state(name: str, until: Iterable[str], timeout_ms: int) -> str:  # O(k)
     r = call(["agent", "wait", name] + _untils(until) + ["--timeout", str(timeout_ms)], timeout_ms)  # O(k)
-    _pick(r, "agent", "agent_status")  # validate | O(1)
-    status: str = r["agent"]["agent_status"]  # O(1)
-    return status  # O(1)
+    return _status(r)  # O(1)
 
 
 def exit_agent(name: str, slash: bool = False) -> None:  # #930: a lean agent (--disable-slash-commands) answers /exit with "Unknown command", so slash=False sends nothing (the caller's pane close ends it); slash=True (a lead) sends /exit plain (a bare --timeout needs --wait in herdr 0.9.5), then waits for the agent to go | O(1)

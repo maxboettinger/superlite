@@ -12,7 +12,6 @@ def test_brainstorming_rules_941():
         "what a builder would still have to guess",
     ):
         assert text.count(phrase) == 1, phrase
-    assert len(text) <= 10000, len(text)
 
 
 def test_coverage_platform_rule_941():

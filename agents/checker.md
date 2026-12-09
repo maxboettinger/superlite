@@ -63,6 +63,11 @@ No human answers a permission dialog in your pane: a command that needs one is r
 
 - Render it with a throwaway snapshot test (`ImageRenderer` into a PNG). Record the file before you write it: `<abs sl> render_edit start <file> --plan PLAN`; run the test once; then `<abs sl> render_edit restore --plan PLAN`. Never leave a throwaway file, hosted test or edit in the tree: `commit_task` and `finish` refuse while one is recorded.
 
+## Remote runs
+
+- A run on another machine (`maxapp remote`, or a command of your brief that calls it) gets only the files `git ls-files --cached --others --exclude-standard` lists: a recorded throwaway that `.gitignore` or `.git/info/exclude` names stays behind, and another session in ROOT may add such a line between two of your runs (#1507).
+- While a throwaway is recorded, run `<abs sl> render_edit verify --plan PLAN` right before each such run. Start the run only on exit 0, and only when no `absent` line names a file the run needs (write that file first, then verify again). Exit 1: start no run; each `not sent <file>: <reason>` line names a file the run would leave behind, and the check that needed the run is NOT REACHABLE, naming that line. Any other exit: start no run; the check is NOT REACHABLE, naming the command and its stderr. Never edit `.gitignore` or `.git/info/exclude`: the coordinator does.
+
 ## Screenshots
 
 - Save each as `<ROOT>/.superlite/render/C<n>-<short name>.png` and put one `- C<n>-<short name>.png: <caption>` line per shot in `<ROOT>/.superlite/render/index.md` (replace a line for the same file; keep the other lines). The final review packet lists those shots.

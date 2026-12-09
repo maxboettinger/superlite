@@ -221,7 +221,9 @@ def test_sl_caches_interpreter_and_recovers_from_stale_cache(tmp_path):
     cache = tmp_path / "cache" / "python"
     first = cache.read_text().strip()
     assert first
-    cache.write_text("/no/such/python\n")
+    key = f"{env['PATH']}|{os.getcwd()}|{env.get('VIRTUAL_ENV', '')}"
+    assert first.startswith(key + "\t")
+    cache.write_text(f"{key}\t/no/such/python\n")
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
     assert cache.read_text().strip() == first
@@ -324,14 +326,15 @@ def test_sl_cache_is_keyed_on_path(tmp_path):
     if r.returncode == 3:
         pytest.skip("no Python reachable from bash")
     cache = tmp_path / "cache" / "python"
-    exe, key = cache.read_text().splitlines()
+    key, exe = cache.read_text().splitlines()[0].rsplit("\t", 1)
     assert "|" in key
-    # same interpreter, a different PATH: the old entry no longer matches, a new probe rewrites it
+    # same interpreter, a different PATH: a new key, probed and put on top of the old line
     r = _sl(tmp_path, {"PATH": os.environ["PATH"] + os.pathsep + str(tmp_path)},
             "incident", "summary", "--log", log)
     assert r.returncode == 0, r.stderr
-    exe2, key2 = cache.read_text().splitlines()
-    assert key2 != key and exe2
+    lines = cache.read_text().splitlines()
+    key2, exe2 = lines[0].rsplit("\t", 1)
+    assert key2 != key and exe2 and lines[1].startswith(key + "\t")
 
 
 def test_sl_tool_without_arguments(tmp_path):

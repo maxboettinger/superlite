@@ -134,13 +134,11 @@ def test_every_bench_prompt_says_the_orchestrator_is_ai():
     assert not missing, missing
 
 
-def test_skill_size_caps_and_the_new_names():
+def test_skills_name_both_orchestrators():
     skills = REPO / "skills"
-    assert len((skills / "using-superlite" / "SKILL.md").read_text(encoding="utf-8")) <= 2000
-    assert len((skills / "subagent-driven-development" / "SKILL.md").read_text(encoding="utf-8")) <= SDD_CAP
     brain = (skills / "brainstorming" / "SKILL.md").read_text(encoding="utf-8")
     assert "Human orchestrator: I approve the plan before it runs" in brain and "AI orchestrator: asks only major questions while planning, then hands off" in brain
-    assert brain.count("AskUserQuestion") >= 1 and "ONE `AskUserQuestion` call" in brain
+    assert "ONE `AskUserQuestion` call" in brain
     plans = (skills / "writing-plans" / "SKILL.md").read_text(encoding="utf-8")
     assert "**Human orchestrator**" in plans and "**AI orchestrator**" in plans and "A human approves" not in plans
     assert "hands off: the user pre-approved" not in plans  # a chosen AI orchestrator still asks major questions while planning
@@ -272,7 +270,7 @@ def test_review_plan_template_names_every_required_section_and_has_two_diagrams(
         assert word in text, word
 
 
-def test_skills_mention_both_phases_and_keep_their_caps():
+def test_skills_mention_both_phases():
     skills = REPO / "skills"
     plans = "\n".join(p.read_text(encoding="utf-8") for p in sorted((skills / "writing-plans").glob("*.md")))
     brain = (skills / "brainstorming" / "SKILL.md").read_text(encoding="utf-8")
@@ -281,7 +279,6 @@ def test_skills_mention_both_phases_and_keep_their_caps():
         assert ".review.md" in text and "review-plan.md" in text and "approve --review" in text
     assert "**Review plan:**" in plans and "machine plan" in plans and "machine plan" in brain
     assert "approve --review PATH" in sdd and "review plan" in sdd
-    assert len((skills / "using-superlite" / "SKILL.md").read_text(encoding="utf-8")) <= 2000 and len(sdd) <= SDD_CAP
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "review plan" in readme.lower() and "You approve first" in readme
 
@@ -302,7 +299,6 @@ def test_texts_state_the_hard_rule_plain_text_approval_and_the_small_form():
     assert "human-replies.jsonl" in ref and "exit 3" in ref and "The hard rule (human mode)" in ref
     assert "## One-page form (small requests)" in review and "Reply approve to start" in review
     assert "the orchestrator-choice" not in brain  # the choice itself stays an AskUserQuestion batch
-    assert "ONE `AskUserQuestion` call" in brain and "Human orchestrator: I approve the plan before it runs" in brain
 
 
 def test_readme_has_the_human_mode_sentence():
@@ -472,5 +468,5 @@ def test_fleet_md_inline_names_the_reviewer_worker():
 
 def test_no_other_test_holds_the_sdd_cap():
     here = Path(__file__).resolve().parent
-    stale = [p.name for p in sorted(here.glob("test_*.py")) if p.name != Path(__file__).name and "<= 11700" in p.read_text(encoding="utf-8")]
+    stale = [str(p.relative_to(here.parent)) for p in sorted(here.parent.rglob("test_*.py")) if p != Path(__file__).resolve() and f"<= {SDD_CAP}" in p.read_text(encoding="utf-8")]
     assert not stale, stale

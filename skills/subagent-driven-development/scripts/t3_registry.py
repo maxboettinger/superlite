@@ -4,7 +4,7 @@
 T3 passes no environment and no flags to a thread, so a launcher reads them from here.
 Layout: `<SUPERLITE_HOME>/harness/workers/<nonce>/` holds `env` and `argv` (NUL-separated), `meta` (JSON), `thread`
 (the bound thread id, created no-clobber) and `retired`; `by-thread/<key>` holds the nonce of a bound thread.
-Library: root(), new_nonce(), title(), nonce_from_title(), strip_argv(), write(), bind(), thread_of(), nonce_of(),
+Library: root(), new_nonce(), title(), nonce_from_title(), strip_argv(), write(), bind(), thread_of(),
 retire(), retired(), entries(). Stdlib only.
 """
 # Complexity notation:
@@ -108,10 +108,6 @@ def _read(path: Path) -> str | None:  # the stripped text of a file, None when m
 
 def thread_of(nonce: str) -> str | None:  # O(l)
     return _read(root() / nonce / "thread")  # O(l)
-
-
-def nonce_of(thread_id: str) -> str | None:  # O(l)
-    return _read(root() / "by-thread" / state.harness_key(thread_id))  # O(l)
 
 
 def bind(nonce: str, thread_id: str) -> bool:  # bind NONCE to THREAD_ID unless another thread holds it; whether the entry names THREAD_ID | O(l)

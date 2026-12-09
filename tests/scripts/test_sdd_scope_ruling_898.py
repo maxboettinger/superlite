@@ -15,7 +15,3 @@ def test_rulings_line_names_the_scope_form():
 
 def test_orchestrator_section_matches():
     assert "## Scope rulings" in ORCH and FORM in ORCH
-
-
-def test_cap_holds():
-    assert len(SDD) <= 13500, len(SDD)

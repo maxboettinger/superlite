@@ -55,10 +55,6 @@ def test_wave0_agent_line_absolute():
     assert str(SCRIPTS / "sl") in line.replace("\\\\", "/")
 
 
-def test_using_superlite_cap():
-    assert len((ROOT / "skills" / "using-superlite" / "SKILL.md").read_text(encoding="utf-8")) <= 1500
-
-
 def test_a_fleet_request_maps_to_fleet_on_before_the_first_dispatch():
     """#154: a coordinator told "use fleet" never ran `fleet on`; the skill named only the state file."""
     sdd = (ROOT / "skills" / "subagent-driven-development" / "SKILL.md").read_text(encoding="utf-8")

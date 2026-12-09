@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from plan_tools import Plan
 
-import taskmetrics as mechanical  # old name `mechanical` is a thin alias module
+import taskmetrics as mechanical
 
 if os.name == "nt":  # every child (claude, bash, uv, git, pytest) gets a hidden console: no popup windows
     _Popen = subprocess.Popen
@@ -1157,7 +1157,7 @@ def task_records(run_dir: Path, dispatches: list[dict[str, Any]], events: list[d
     description, e.g. "T4 sitegen search/links" or "Implementer G (T8)") joined to that task's plan
     features. Re-dispatches of one task sum their durations. Tasks with no plan match are skipped.
     With the stream `events`, each record also carries the mechanical-task measurements
-    (bench/mechanical.py: tokens, cost, tool calls, first_time_pass, rework, critical path, ...)."""
+    (bench/taskmetrics.py: tokens, cost, tool calls, first_time_pass, rework, critical path, ...)."""
     plan = _run_plan(run_dir)
     if plan is None:
         return []

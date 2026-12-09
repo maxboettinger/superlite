@@ -3,6 +3,7 @@
 
 A T3 worker record has `backend: t3`, `thread`, `nonce`, `project`, `instance`, `account`, `run`; its state key is `t3:<threadId>`.
 `map_status` turns a thread's T3 status into a fleet state. A failed `t3` call makes a worker `unknown`, never `gone`.
+A stopped worker's thread gets a `t3-settle:` line (t3_client.settle_line) from fleet.py, so the coordinator model settles it (#1565).
 """
 
 # Complexity notation:

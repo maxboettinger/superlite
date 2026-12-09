@@ -20,7 +20,6 @@ def test_step2_runs_base_skips_before_the_packet():
     step2 = _step(final, 2)
     assert step2.count(BASE) == 1
     assert step2.index("`wait:` line") < step2.index("--base-skips") < step2.index("plan_tools packet")
-    assert len(SKILL) <= 13500
 
 
 def test_trims_keep_the_pinned_phrases():

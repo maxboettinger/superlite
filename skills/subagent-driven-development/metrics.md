@@ -13,7 +13,7 @@ Two hooks append to `.superlite/metrics.jsonl` (epoch ms in `t`):
 Joins launch and stop by `agent_id`, reads each transcript once (usage per assistant message, deduplicated by message
 id; tool calls; timestamps), prices tokens from `config/models.json`, and maps agents to tasks through
 `.superlite/pool.json` or the `Tn` in the launch description. An agent reused for several tasks is split at the user
-messages that name a `Tn`. Fields match `bench/mechanical.py`: task, kind, model, agent, agent_type, dispatches,
+messages that name a `Tn`. Fields match `bench/taskmetrics.py`: task, kind, model, agent, agent_type, dispatches,
 start_s, end_s, duration_s, tokens, cost_usd, tool_calls, status, complete, rework_dispatches, rework_s, rework_cost,
 kind_miss_incidents, fix_notes, first_time_pass, done_s, start_lag_s, slack_s, on_critical_path.
 Works offline after the run; well under a second.

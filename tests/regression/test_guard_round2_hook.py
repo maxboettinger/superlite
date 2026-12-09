@@ -116,7 +116,7 @@ def fake_cache(proj, tmp_path):
     d = cache_dir(proj)
     d.mkdir(parents=True)
     key = f"{os.environ['PATH']}|{proj}|{os.environ.get('VIRTUAL_ENV', '')}"
-    (d / "python").write_text(f"{fake}\n{key}\n")
+    (d / "python").write_text(f"{key}\t{fake}\n")
     return d
 
 
@@ -129,7 +129,7 @@ def test_a_cache_naming_the_real_python_still_serves(proj, tmp_path):
     d = cache_dir(proj)
     d.mkdir(parents=True)
     key = f"{os.environ['PATH']}|{proj}|{os.environ.get('VIRTUAL_ENV', '')}"
-    (d / "python").write_text(f"{sys.executable}\n{key}\n")
+    (d / "python").write_text(f"{key}\t{sys.executable}\n")
     assert sh(proj, "echo x > src/app.py").returncode == 2
     assert sh(proj, "echo x > docs/a.md").returncode == 0
 

@@ -12,7 +12,8 @@
 #      spaces) runs quoted, anything else is word-split (a command such as `py -3`). If it
 #      is not runnable, sl warns and goes on to 2.
 #   2. Else the interpreter cached by an earlier call under the same PATH, working
-#      directory and VIRTUAL_ENV, if it is still executable.
+#      directory and VIRTUAL_ENV (one line per key, newest 32 keys kept), if it is still
+#      executable.
 #   3. Else the first candidate of python3, python, `py -3`, `uv run --no-project python`
 #      that is Python 3.10+. Its real path (sys.executable) is cached in
 #      ${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}/python and run
@@ -24,7 +25,10 @@ set -u  # O(1)
 # UTF-8 pipes on every platform (Windows defaults Python 3.12 stdout to cp1252).
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8  # O(1)
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # O(1) + subshell
+here="${BASH_SOURCE[0]%/*}"  # O(1) builtin script folder
+[ "$here" = "${BASH_SOURCE[0]}" ] && here=.  # O(1)
+case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac  # O(1)
+case $here/ in *//*|*/./*|*/../*|*\\*|*:*) here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ;; esac  # O(1) + subshell, dotted or odd paths only
 while :; do  # leading -C/--root options, each one cd | O(o) options
   case "${1:-}" in  # O(1)
     -C|--root)  # O(1)
@@ -122,10 +126,18 @@ fi  # O(1)
 cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}"  # O(1)
 cache="$cache_dir/python"  # O(1)
 key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"  # O(len PATH) cache key: a new PATH, project or venv re-probes
+hit=""; old=""; n=0; tab=$'\t'  # O(1)
 if [ -f "$cache" ]; then  # O(1) stat
-  { IFS= read -r cached; IFS= read -r cached_key; } < "$cache" 2>/dev/null || true  # O(1) read
-  if [ -n "${cached:-}" ] && [ "${cached_key:-}" = "$key" ] && [ -x "$cached" ]; then  # O(len key)
-    exec "$cached" "$script" "$@"  # O(1) exec: the only Python start
+  while IFS= read -r line || [ -n "$line" ]; do  # O(32) builtin read, no subshell
+    case "$line" in *"$tab"*) ;; *) continue ;; esac  # O(1) a line without TAB is ignored
+    if [ "${line%"$tab"*}" = "$key" ]; then  # O(len key)
+      [ -n "$hit" ] || hit="${line##*"$tab"}"  # O(1) first matching line wins
+    elif [ "$n" -lt 31 ]; then  # O(1)
+      old="$old$line"$'\n'; n=$((n + 1))  # O(1) other keys kept in file order
+    fi  # O(1)
+  done < "$cache" 2>/dev/null || true  # O(1)
+  if [ -n "$hit" ] && [ -x "$hit" ]; then  # O(1) stat
+    exec "$hit" "$script" "$@"  # O(1) exec: the only Python start
   fi  # O(1)
 fi  # O(1)
 
@@ -138,7 +150,12 @@ run_with() {  # O(1) + one probe spawn, then exec
   [ -n "$exe" ] || return 1  # O(1)
   if [ -x "$exe" ]; then  # O(1) stat
     if mkdir -p "$cache_dir" 2>/dev/null; then  # O(1)
-      printf '%s\n%s\n' "$exe" "$key" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null  # O(len key) atomic replace
+      case "$exe$key" in  # O(len key) no newline anywhere: run uncached
+        *$'\n'*) ;;  # O(1)
+        *) case "$exe" in *"$tab"*) ;; *)  # O(1) a TAB in exe would break the line format
+          printf '%s\t%s\n%s' "$key" "$exe" "$old" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null  # O(32 lines) atomic replace, newest first
+        ;; esac ;;  # O(1)
+      esac  # O(1)
     fi  # O(1)
     exec "$exe" "$script" ${args[@]+"${args[@]}"}  # O(1) exec spawns python
   fi  # O(1)

@@ -90,15 +90,6 @@ def _msg(e: BaseException) -> str:  # O(1)
     return text  # O(1)
 
 
-def _session_of(agent: object) -> str | None:  # the session id of a herdr agent dict, else None | O(1)
-    fn = getattr(herdr_client, "session_of", None)  # O(1)
-    if fn is not None:  # O(1)
-        return _try(fn, agent)  # O(1)
-    s = agent.get("agent_session") if isinstance(agent, dict) else None  # O(1)
-    v = s.get("value") if isinstance(s, dict) else None  # O(1)
-    return v if isinstance(v, str) and v else None  # O(1)
-
-
 def _update(sd: str | Path, wid: str, **kw: object) -> None:  # one lock-held record change; a None value removes the key | O(w)
     with fs.locked(sd):  # O(1) plus wait
         data = fs.load(sd)  # O(w)
@@ -187,8 +178,8 @@ def _find(c: ModuleType, name: str, w: Mapping[str, Any]) -> tuple[dict[str, Any
     agents = [a for a in (_try(getattr(c, "all_agents", None)) or []) if isinstance(a, dict)]  # O(a)
     mine = next((a for a in agents if a.get("name") == name), None)  # O(a)
     if mine is None and w.get("session"):  # O(a)
-        mine = next((a for a in agents if _session_of(a) == w["session"]), None)  # O(a)
-    sid = _session_of(mine) if mine else None  # O(1)
+        mine = next((a for a in agents if herdr_client.session_of(a) == w["session"]), None)  # O(a)
+    sid = herdr_client.session_of(mine) if mine else None  # O(1)
     return mine, sid or _try(getattr(c, "agent_session", None), name) or w.get("session")  # O(1)
 
 
@@ -228,7 +219,7 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
     if not old and w.get("pane_id"):  # O(1)
         exists = getattr(c, "pane_exists", None)  # O(1)
         old = w["pane_id"] if exists is None or _try(exists, w["pane_id"]) else None  # O(1)
-        if old and any(isinstance(a, dict) and a.get("pane_id") == old and _session_of(a) != sid for a in (_try(getattr(c, "all_agents", None)) or [])):  # the id now holds another session's pane | O(a)
+        if old and any(isinstance(a, dict) and a.get("pane_id") == old and herdr_client.session_of(a) != sid for a in (_try(getattr(c, "all_agents", None)) or [])):  # the id now holds another session's pane | O(a)
             old = None  # O(1)
     if old and old == os.environ.get("HERDR_PANE_ID"):  # O(1)
         return f"BLOCKED: {who} not restored (its pane is this session's pane)", True  # O(1)
