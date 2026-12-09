@@ -23,6 +23,7 @@ from datetime import date, datetime, timezone  # O(1)
 from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
 import telemetry  # noqa: E402 | O(1)
 
 TASK_RE = re.compile(r"^\s*([A-Z]{1,3}\d+[A-Za-z]?)\b")  # a task id at the start of a launch description, as the live writer reads it; the rest is never read | O(1)
@@ -42,14 +43,6 @@ def _rows(path: str | Path) -> list[dict[str, Any]]:  # the JSON objects of a JS
         if isinstance(row, dict):  # O(1)
             out.append(row)  # O(1)
     return out  # O(R)
-
-
-def _json(path: str | Path) -> dict[str, Any]:  # a JSON object file, {} when missing or bad | O(size)
-    try:  # O(1)
-        data = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
 
 
 def _utc(dt: datetime) -> datetime:  # a datetime as UTC; a naive one is local time | O(1)
@@ -124,7 +117,7 @@ def _batches(root: str | Path) -> Iterator[dict[str, Any]]:  # O(R)
 
 
 def _archive(d: Path) -> Iterator[dict[str, Any]]:  # the lines of one run archive | O(F + R)
-    man, rep = _json(d / "run.json"), _json(d / "build-report.json")  # O(size)
+    man, rep = jsonfile.read_object(d / "run.json", errors="replace"), jsonfile.read_object(d / "build-report.json", errors="replace")  # O(size)
     run = _str(man.get("run_id")) or d.name  # O(1)
     root = str(d.parent.parent.parent)  # <root>/.superlite/runs/<archive> | O(1)
     log = [r for r in _rows(d / "lint-log.jsonl") if _when(r.get("time"))]  # O(R)
@@ -170,7 +163,7 @@ def _archive(d: Path) -> Iterator[dict[str, Any]]:  # the lines of one run archi
         yield _line("dispatch", when, run=run, repo_root=root, task=found[1] if found else None, agent_type=_str(row.get("type")),
                     model=_str(row.get("model")))  # O(1)
     for p in sorted(d.glob("test-summary-*.json")):  # O(F)
-        s = _json(p)  # O(size)
+        s = jsonfile.read_object(p, errors="replace")  # O(size)
         if not s:  # O(1)
             continue  # O(1)
         try:  # O(1)

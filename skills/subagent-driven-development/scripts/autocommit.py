@@ -28,6 +28,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
+
 CONFIG = ".superlite/autocommit.json"
 STATE = ".superlite/checkpoints.json"
 TEMP_INDEX = ".superlite/checkpoint.index"
@@ -145,11 +148,7 @@ def is_on() -> bool:
 
 def read_config(root: str | Path = ".") -> dict[str, Any]:  # O(file)
     """The CONFIG object under `root`; {} when it is missing, unreadable or no object."""
-    try:  # O(1)
-        data = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))  # O(file)
-    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply to parse, corrupt like the rest | O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+    return jsonfile.read_object(Path(root) / CONFIG)  # O(file)
 
 
 def write_config(data: dict[str, Any], root: str | Path = ".") -> None:  # O(file)

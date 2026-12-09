@@ -47,6 +47,9 @@ if TYPE_CHECKING:  # O(1)
     from typing_extensions import Self  # O(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # O(1)
+if str(SCRIPT_DIR) not in sys.path:  # O(1)
+    sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
 CONFIG_DIR = SCRIPT_DIR.parent / "config"  # O(1)
 REVIEW_COMMANDS = ("adapter", "packet", "contract")  # O(1)
 IMPLEMENTER_PREFIX = 18000  # O(1)
@@ -3769,11 +3772,7 @@ def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive dige
 
 
 def _sent_records(path: Path) -> dict[str, Any]:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
-    try:  # O(1)
-        data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+    return jsonfile.read_object(path)  # O(S)
 
 
 def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O(C+L + ids*block + S) | the block and interface of each task as sent (#1315); never raises
