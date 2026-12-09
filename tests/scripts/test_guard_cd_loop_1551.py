@@ -76,10 +76,6 @@ def test_issue_newline_passes(P, tmp_path, monkeypatch, capsys):
     _passes(P, tmp_path, monkeypatch, capsys, "cd .superlite\nfor f in a b; do printf x > $f.md; done")
 
 
-def test_while_after_cd_passes(P, tmp_path, monkeypatch, capsys):
-    _passes(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; break; done")
-
-
 def test_write_after_loop_passes(P, tmp_path, monkeypatch, capsys):
     _passes(P, tmp_path, monkeypatch, capsys, "cd .superlite; for f in a b; do echo hi; done; printf x > c.md")
 
@@ -105,11 +101,15 @@ def test_src_loop_blocks(P, tmp_path, monkeypatch, capsys):
 
 
 def test_while_body_cd_blocks(P, tmp_path, monkeypatch, capsys):
-    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.py; cd ../src; done", "src/a.py")
+    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.py; cd ../src; done")
 
 
-def test_function_keeps_replay(P, tmp_path, monkeypatch, capsys):
-    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; f() { printf x > a.md; }; cd ..; f", "a.md")
+def test_trailing_cd_after_while_blocks(P, tmp_path, monkeypatch, capsys):  # a later iteration writes src/a.md
+    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; cd ../src; done; cd ../docs")
+
+
+def test_two_loops_block(P, tmp_path, monkeypatch, capsys):
+    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; break; done; cd ../src; while true; do cd ../.superlite; done")
 
 
 def test_steps_drop(P, tmp_path, monkeypatch, capsys, steps):

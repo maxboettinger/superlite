@@ -1171,56 +1171,29 @@ def _walk_text(text: str, st: _State, ctx: _Ctx, depth: int, force_cond: bool = 
     # `{ ...; } && cd x`: the lexer flattens the group and drops its `&&`, so every cd may not run | O(n)
     cond = force_cond or func or re.search(r"\}\s*(&&|\|\|)", text) is not None  # O(n)
     start, before, an = st.dirs, _snap(st), ctx.alias_n  # O(d + v)
-    first = None if func else _first_loop(segs)  # a loop replays from the text's start; the folders its last run ended in enter at the loop (#1551) | O(s * w)
-    entry = _Entry(first) if first is not None else None  # O(1)
-    v = _walk(segs, st, ctx, depth, cond, entry)  # O(n)
+    v = _walk(segs, st, ctx, depth, cond)  # O(n)
     after, changed = _snap(st), False  # O(v)
     for _ in range(MAX_DIRS):  # a loop or a function runs its body again from where the last run left the shell and the variables | O(d * n)
-        base = start if entry is None else (entry.seen if entry.seen is not None else entry.extra)  # O(1)
-        dirs = _union(base, st.dirs)  # O(d)
+        dirs = _union(start, st.dirs)  # O(d)
         wloop = wloop or ctx.rolled != rolled  # O(1)
-        changed = dirs != base or (wloop and after != before) or ctx.alias_n != an  # a link added by the last walk may sit before a write of the next one | O(d + v)
+        changed = dirs != start or (wloop and after != before) or ctx.alias_n != an  # a link added by the last walk may sit before a write of the next one | O(d + v)
         if v is not None or not (loop and wloop) or not changed:  # a for loop the walk unrolled ran each copy already | O(1)
             break  # O(1)
-        if entry is None:  # a function runs from where the last walk left the shell | O(1)
-            st.dirs = start = dirs  # O(1)
-        else:  # O(1)
-            entry.extra, st.dirs = dirs, start  # O(1)
+        st.dirs = start = dirs  # O(1)
         before, an = after, ctx.alias_n  # O(1)
-        v = _walk(segs, st, ctx, depth, cond, entry)  # O(n)
+        v = _walk(segs, st, ctx, depth, cond)  # O(n)
         after = _snap(st)  # O(v)
     else:  # the state still changes after the last round: what changed is unknown | O(1)
         wloop = wloop or ctx.rolled != rolled  # O(1)
-        base = start if entry is None else (entry.seen if entry.seen is not None else entry.extra)  # O(1)
-        changed = _union(base, st.dirs) != base or (wloop and after != before)  # O(d + v)
+        changed = _union(start, st.dirs) != start or (wloop and after != before)  # O(d + v)
     if v is None and loop and changed and wloop:  # O(1)
         bv, av, bm, am = dict(before[0]), dict(after[0]), dict(before[1]), dict(after[1])  # O(v)
         for name in set(bv) | set(av) | set(bm) | set(am):  # O(v)
             if bv.get(name, _MISSING) != av.get(name, _MISSING) or bm.get(name) != am.get(name):  # O(v)
                 st.vars[name] = None  # O(1)
                 st.multi.pop(name, None)  # O(1)
-        if entry is not None:  # O(d)
-            entry.extra, st.dirs = _union(base, st.dirs), start  # O(d)
-        v = _walk(segs, st, ctx, depth, cond, entry)  # O(n)
+        v = _walk(segs, st, ctx, depth, cond)  # O(n)
     return v  # O(n)
-
-
-@dataclass
-class _Entry:  # O(1)
-    """Where a loop's replay adds the folders the last walk ended in: the segment that starts the first loop's pipeline."""
-    seg: int  # id() of that segment | O(1)
-    extra: tuple[str | None, ...] = ()  # the folders added to its directories | O(1)
-    seen: tuple[str | None, ...] | None = None  # its directories on the last walk, extra included | O(1)
-
-
-def _first_loop(segs: list[Segment]) -> int | None:  # O(s * w) | id() of the segment that starts the pipeline holding the first loop
-    head = 0  # O(1)
-    for k, seg in enumerate(segs):  # O(s)
-        if _loopy(seg):  # O(w)
-            return id(segs[head])  # O(1)
-        if seg.sep != "|":  # O(1)
-            head = k + 1  # O(1)
-    return None  # O(1)
 
 
 def _copy_back(st: _State, st2: _State) -> None:  # O(v) | take a nested shell's variables back; changed ones keep their earlier value, and its extra values stay possible
@@ -3223,7 +3196,7 @@ def _block_stdin(segs: list[Segment]) -> dict[int, list[Any]]:  # O(s * w) | id(
     return out  # O(s)
 
 
-def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bool = False, entry: _Entry | None = None) -> Verdict | None:  # O(s * n) | judge the segments in order; st.dirs follows the cds
+def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bool = False) -> Verdict | None:  # O(s * n) | judge the segments in order; st.dirs follows the cds
     segs, heads, dones = list(segs), {}, {}  # a for loop is unrolled in the copy; heads: header copy -> (variable, value) | O(s)
     n, i, ok, depth_c = len(segs), 0, None, 0  # O(1)
     fail: tuple[str | None, ...] = ()  # read only while ok is set | O(1)
@@ -3242,11 +3215,6 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             inn = ok if op == "&&" else fail  # O(1)
         else:  # a new chain | O(1)
             inn, ok, fail, start = st.dirs, None, (), st.dirs  # O(1)
-        if entry is not None and id(segs[i]) == entry.seg:  # the replayed loop: it may also start where its last run ended | O(d)
-            inn = _union(inn, entry.extra)  # O(d)
-            if ok is None:  # O(1)
-                st.dirs = start = inn  # O(1)
-            entry.seen = inn  # O(1)
         st.here = inn  # a for header's list is read from here | O(1)
         un = _unroll(segs, i, st, ctx) if id(segs[i]) not in heads and segs[i].sep != "|" else None  # O(MAX_BRACE * s)
         if un is not None:  # O(1)
