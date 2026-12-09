@@ -89,8 +89,8 @@ class Calls:
 def calls(env, monkeypatch):
     c = Calls()
 
-    def fake_collect(stream, run_dirs, work, task, meta, weights):
-        c.collect.append({"stream": stream, "run_dirs": run_dirs, "work": work, "meta": meta, "weights": weights})
+    def fake_collect(stream, run_dirs, work, task, meta, weights, before=None):
+        c.collect.append({"stream": stream, "run_dirs": run_dirs, "work": work, "meta": meta, "weights": weights, "before": before})
         c.events.append("collect")
         c.texts.append((Path(stream).read_text(), (Path(stream).parent / "stderr.txt").read_text()))
         return TrialRecord(meta.run_id, meta.slot[2], meta.slot[0], 1, 1, "light", meta.slot[1], meta.stamp, [], 1.0,
@@ -236,6 +236,9 @@ def test_fleet_setup_then_placement(env, calls, monkeypatch):
     assert order[0] == "setup" and order[-1] == "claude" and len(order) == 4
     assert all(x.startswith("placement fleet placement local --plan ") for x in order[1:3])
     assert {x.rsplit(" ", 1)[1] for x in order[1:3]} == {str(calls.cleaned[0] / ".superlite"), str(calls.cleaned[0].parent / "wt2" / ".superlite")}
+    # the trees after setup.py: a worktree the set-up made is never judged as the model's work
+    before = calls.collect[0]["before"]
+    assert before is not None and {Path(p).resolve() for p in before} == {calls.cleaned[0].resolve(), (calls.cleaned[0].parent / "wt2").resolve()}
 
 
 def test_superlite_folder_kept(env, calls):
