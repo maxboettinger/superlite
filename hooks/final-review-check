@@ -29,22 +29,36 @@ _sl_launch
 proj="$SL_LAUNCH"
 superlite_state || exit 0   # the same .superlite folder capture-agent-stop writes metrics.jsonl to
 cd "$proj" 2>/dev/null || exit 0
-# Branch and default branch come from git's files (HEAD, origin/HEAD); git runs only for what they cannot tell.
-_sl_top "$PWD"
-[ -n "$SL_TOP" ] || exit 0   # not in a work tree
+# Branch and default branch come from git's files (HEAD, origin/HEAD); git runs only for what they cannot tell, and
+# whenever GIT_DIR, GIT_COMMON_DIR or GIT_WORK_TREE is set.
 branch=""; def=""
-if [ -z "${GIT_DIR-}" ] && [ -z "${GIT_COMMON_DIR-}" ]; then
-  _sl_common "$SL_TOP"
-  if [ -n "$SL_GITDIR" ]; then
-    _sl_line "$SL_GITDIR/HEAD"
+if [ -z "${GIT_DIR-}" ] && [ -z "${GIT_COMMON_DIR-}" ] && [ -z "${GIT_WORK_TREE-}" ]; then
+  _sl_top "$PWD"
+  [ -n "$SL_TOP" ] || exit 0   # not in a work tree
+  _sl_common "$SL_TOP" 2>/dev/null
+  if [ -n "$SL_GITDIR" ] && [ ! -L "$SL_GITDIR/HEAD" ]; then   # a symlinked HEAD: git names the branch
+    _sl_line "$SL_GITDIR/HEAD" 2>/dev/null
     case "$SL_LINE" in
       "ref: refs/heads/.invalid") ;;   # a reftable stub: git names the branch
       "ref: refs/heads/"?*) branch="${SL_LINE#ref: refs/heads/}" ;;
       *) [[ $SL_LINE =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && exit 0 ;;   # detached HEAD
     esac
     if [ -n "$branch" ] && [ -n "$SL_COMMON" ]; then
-      _sl_line "$SL_COMMON/refs/remotes/origin/HEAD"
+      # a branch that is a symlink or a `ref: ` file is an alias: git resolves it
+      if [ -L "$SL_COMMON/refs/heads/$branch" ]; then branch=""; else
+        _sl_line "$SL_COMMON/refs/heads/$branch" 2>/dev/null
+        case "$SL_LINE" in "ref: "*) branch="" ;; esac
+      fi
+    fi
+    if [ -n "$branch" ] && [ -n "$SL_COMMON" ] && [ ! -L "$SL_COMMON/refs/remotes/origin/HEAD" ]; then
+      _sl_line "$SL_COMMON/refs/remotes/origin/HEAD" 2>/dev/null
       case "$SL_LINE" in "ref: refs/remotes/origin/"?*) def="${SL_LINE#ref: refs/remotes/origin/}" ;; esac
+      if [ -n "$def" ]; then   # a target that is itself symbolic: git resolves it
+        if [ -L "$SL_COMMON/refs/remotes/origin/$def" ]; then def=""; else
+          _sl_line "$SL_COMMON/refs/remotes/origin/$def" 2>/dev/null
+          case "$SL_LINE" in "ref: "*) def="" ;; esac
+        fi
+      fi
     fi
   fi
 fi

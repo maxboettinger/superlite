@@ -5,6 +5,10 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the tests put sh shims on PATH")
+
 ROOT = Path(__file__).resolve().parents[2]
 HOOK = ROOT / "hooks" / "compact-nudge"
 BASH = shutil.which("bash")
