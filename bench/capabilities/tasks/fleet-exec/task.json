@@ -1,0 +1,29 @@
+{
+  "id": "fleet-exec",
+  "version": 1,
+  "capability": 10,
+  "tier": "heavy",
+  "checkpoints": [
+    "F1",
+    "F2",
+    "F3",
+    "F4"
+  ],
+  "required": [
+    "F1"
+  ],
+  "decision_keys": [],
+  "allowed_tools": [
+    "Bash",
+    "Edit",
+    "Write",
+    "Read",
+    "Glob",
+    "Grep",
+    "Skill",
+    "Agent"
+  ],
+  "max_turns": 60,
+  "time_limit_s": 1800,
+  "fleet": true
+}
