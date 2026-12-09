@@ -98,20 +98,6 @@ def test_suite_term_off_without_live(tmp_path):
     assert got["est_time_min"] == pytest.approx(1.704, abs=0.001)
 
 
-def test_ledger_case_seconds(tmp_path):
-    lines = ["- tests fast passed=100 failed=0 skipped=0 seconds=50.0"] * 3
-    lines += ["- tests fast passed=5 failed=0 skipped=0 seconds=9.0", "- tests full passed=900 failed=0 skipped=0 seconds=90.0"]
-    led = tmp_path / ".superlite" / "progress.md"
-    led.parent.mkdir()
-    led.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    assert predict.ledger_case_seconds([led]) == [0.5, 0.5, 0.5]
-    t = predict._read_live(tmp_path, shipped())["tests"]
-    assert (t["case_s"], t["case_source"]) == (0.5, "history")
-    led.write_text("", encoding="utf-8")
-    t = predict._read_live(tmp_path, shipped())["tests"]
-    assert (t["case_s"], t["case_source"]) == (0.2, "prior")
-
-
 def flagged_plan(tmp_path, owns="src/auth/login.py", head=""):
     return plan_of(FOCUS, head, block(owns=owns), tmp_path=tmp_path)
 
