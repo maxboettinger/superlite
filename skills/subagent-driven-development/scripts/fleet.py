@@ -1560,7 +1560,7 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
             print(fleet_roles.BRIEF_RULES, file=sys.stderr)  # O(1)
         return 2  # O(1)
     text = Path(a.file).read_text(encoding="utf-8", errors="replace")  # O(file)
-    for line in fleet_roles.brief_warnings(text, a.role, a.web):  # O(file)
+    for line in fleet_roles.brief_warnings(text, a.role, a.web, sd=_sd(a)):  # O(file)
         print(line, file=sys.stderr)  # O(1)
     sd = _sd(a)  # O(d)
     output = None  # O(1)
@@ -2321,7 +2321,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
                     return 2  # O(1) before any pane
                 print(f"research worker: writes {output or 'nothing'}; web: {'on' if a.web else 'off'} (#1363)", file=sys.stderr)  # O(1)
             btext = Path(a.brief).read_text(encoding="utf-8", errors="replace")  # O(file)
-            for line in fr_.brief_warnings(btext, a.role, a.web):  # O(file)
+            for line in fr_.brief_warnings(btext, a.role, a.web, sd=sd):  # O(file)
                 print(line, file=sys.stderr)  # O(1)
             _warn_missing(btext, sd, output)  # O(len + t)
         tmo = 540000  # O(1)

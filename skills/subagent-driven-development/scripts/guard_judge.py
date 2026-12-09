@@ -99,8 +99,8 @@ TILDE_FORM = {"HOME": "~", "PWD": "~+", "OLDPWD": "~-"}  # variable -> the tilde
 KNOWN = frozenset({"PWD", "CLAUDE_PROJECT_DIR", "HOME", "IFS", "TMPDIR"})  # names whose value before the command the guard reads itself | O(1)
 PREFIXED = KNOWN | {"PATH"}  # a per-command NAME=value of these is unknown in the command's bodies (PATH: another mktemp, #1217) | O(1)
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")  # O(1)
-PID_PLACEHOLDER = "00"  # what `$$` reads as: digits with a leading zero, so no real PID, only the literal folder is judged | O(1)
-VAR = re.compile(r"\$(?:\$|\{([A-Za-z_][A-Za-z0-9_]*)(:\?[^{}$`\"'\\]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")  # `$$`, `$NAME`, `${NAME}`, `${NAME:?message}` with a plain message (#1469) | O(1)
+PID_PLACEHOLDER = "00"  # what `$$` and `$?` read as: digits with a leading zero, so no real PID, only the literal folder is judged | O(1)
+VAR = re.compile(r"\$(?:[$?]|\{([A-Za-z_][A-Za-z0-9_]*)(:\?[^{}$`\"'\\]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")  # `$$`, `$?`, `$NAME`, `${NAME}`, `${NAME:?message}` with a plain message (#1469) | O(1)
 EXCLUDE_SUB = re.compile(r"^(?:\$\(\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*\)|`\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*`|\$\(\s*git\s+rev-parse\s+--git-common-dir\s*\)/info/exclude|`\s*git\s+rev-parse\s+--git-common-dir\s*`/info/exclude)$")  # git's own answer for the local exclude file | O(1)
 SHADOW = re.compile(r"\bgit\s*\(\)|\bfunction\s+git\b|\balias\s+git\b|\bPATH\+?=|\bGIT_")  # a command that may redirect or replace git itself | O(1)
 STAYS = (".superlite/*",)  # folders a write may name from an unknown directory: it sits at the root or not at all | O(1)
@@ -119,6 +119,11 @@ SUBPROCESS_HINT = ("The guard reads a subprocess call when it can resolve the pr
                    "to a literal list counts too), and no `+` tail or `*` splat of a list built at run time. Or run one literal "
                    "`sl ...` Bash call per brief.")  # O(1)
 SUBPROCESS_WORD = re.compile(r"^\? \(from [^:()]+: subprocess (?:program|argument \d+) is not a string literal\)$")  # the unresolved word of a subprocess call the guard cannot read (#1503) | O(1)
+SCRIPT_HINT = ("The guard cannot resolve a path that the script line named below writes: build the path from string literals. "
+               "In Python, sys.argv[N] of an argument the command gives literally counts as a literal, and a write below "
+               ".superlite/scratch/ or .superlite/briefs/ may leave only the file name unknown. A path that a function "
+               "returns stays unknown.")  # O(1)
+SCRIPT_WORD = re.compile(r"^\? \(from [^:()]+: script line \d+: .+\)$")  # the unresolved word that names the script line behind a `?` (#1503) | O(1)
 NODE_CHECK = frozenset({"--check", "-c"})  # the only node options beside which a check stays a read (#1504) | O(1)
 NAME_PART = re.compile(r"\$(?:\{\w+\}|\w+)")  # a plain `$NAME` or `${NAME}` in a file name | O(1)
 CHANGED = ": this call changed the script"  # ends the unresolved word of a script this call wrote by a route whose text is not recorded (#1469) | O(1)
@@ -772,7 +777,7 @@ def _expand(text: str, st: _State, ctx: _Ctx, split: bool = True, quoted: bool =
     globbed = []  # O(1)
 
     def sub(m: re.Match[str]) -> str:  # O(p)
-        if m.group(0) == "$$":  # the shell's PID: digits, never a path part | O(1)
+        if m.group(0) in ("$$", "$?"):  # the shell's PID or last status: digits, never a path part | O(1)
             return PID_PLACEHOLDER  # O(1)
         name = m.group(1) or m.group(3)  # O(1)
         if name in st.vars:  # O(1)
@@ -3453,6 +3458,8 @@ def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guar
         return CHANGED_HINT  # O(1)
     if SUBPROCESS_WORD.match(word):  # a subprocess program or argument list built at run time (#1503) | O(len)
         return SUBPROCESS_HINT  # O(1)
+    if SCRIPT_WORD.match(word):  # a write path inside script code the guard cannot resolve (#1503) | O(len)
+        return SCRIPT_HINT  # O(1)
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
 
 
