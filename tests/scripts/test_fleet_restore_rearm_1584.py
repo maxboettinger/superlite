@@ -92,3 +92,16 @@ def test_mixed_wave_names_ids(w):
     w.save({"W3": worker(name="sl-a-w3", pane_id="w6:p2", session="s3")})
     lines, _ = w.run()
     assert f"re-arm: {SL} fleet wait --wave --timeout 540s --plan {w.sd}" in lines
+
+
+def test_wave_ignores_other_run_workers(w):  # a foreign busy worker is no part of this run's wave (F-T2-6)
+    lsd = w.sd.parent / "wt" / ".superlite"
+    foreign = {**worker()["launch"], "env": {"SUPERLITE_STATE_DIR": str(w.sd.parent / "elsewhere" / ".superlite")}}
+    w.save({"W1": lead_rec(lsd), "W3": worker(name="sl-a-w3", pane_id="w6:p2", session="s3"), "W9": worker(name="sl-a-w9", pane_id="w6:p2", session="s9", launch=foreign)})
+    w.save({}, sd=lsd)
+    lines, _ = w.run()
+    assert f"re-arm: {SL} fleet wait W3 --wave --timeout 540s --plan {w.sd}" in lines
+    assert not any(" W9 " in x for x in lines)
+    w.save({"W1": lead_rec(lsd), "W9": worker(name="sl-a-w9", pane_id="w6:p2", session="s9", launch=foreign)})
+    lines, _ = w.run()
+    assert not any("fleet wait" in x for x in lines)

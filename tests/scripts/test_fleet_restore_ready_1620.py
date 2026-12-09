@@ -78,12 +78,63 @@ def test_lead_ready_live_kept(w, monkeypatch):
     before = w.data(lsd)["workers"]["W2"]
     lines, blocked = w.run()
     assert not blocked and "W1 W2 kept (ready; its agent is live in pane p8)" in lines
-    assert w.data(lsd)["workers"]["W2"] == before
+    assert w.data(lsd)["workers"]["W2"] == {**before, "pane_id": "p8", "session": "s2"}  # the record follows the live pane (F-T2-4)
     assert ("close_pane", "p8") not in w.fake.calls and starts(w, "sl-a-w2") == []
     assert "Not relaunched" not in lead_prompt(w)
 
 
-@pytest.mark.parametrize("drift", [["--agent"], None])
+def test_lead_ready_inconclusive_kept(w, monkeypatch):  # a probe failure keeps the listed pane (F-T2-3)
+    lsd = ready_live(w, monkeypatch, None)
+    lines, blocked = w.run()
+    assert not blocked and "W1 W2 kept (ready; its agent is live in pane p8)" in lines
+    assert ("close_pane", "p8") not in w.fake.calls and w.data(lsd)["workers"]["W2"]["state"] == "ready"
+
+
+def test_lead_ready_normal_launch_kept(w, monkeypatch):  # a launch without --resume holding every flag is no drift (F-T2-3)
+    import fleet_waits
+    lsd = ready_live(w, monkeypatch, None)
+    monkeypatch.undo()
+    monkeypatch.setattr(fr, "_test_lines", lambda sd: [])
+    monkeypatch.setattr(fr, "_layer_alive", lambda sd, wid, w: None)
+    monkeypatch.setattr(fr, "_pause", lambda s: None)
+    monkeypatch.setattr(fleet_waits.hc, "call", lambda *a, **k: {"process_info": {"shell_pid": 10}})
+    monkeypatch.setattr(fleet_waits, "_ps", lambda: [(11, 10, 5, "claude --agent superlite:implementer --model sonnet")])
+    lines, _ = w.run()
+    assert "W1 W2 kept (ready; its agent is live in pane p8)" in lines and ("close_pane", "p8") not in w.fake.calls
+
+
+def test_lead_ready_remote_untouched(w, monkeypatch):  # a remote worker absent from the local agent list is not retired (F-T2-2)
+    lsd = lead_world(w, {"W2": worker(name="sl-a-w2", state="ready", task=None, session="s2", pane_id="w6:p2", machine="mxn")})
+    before, pool = w.data(lsd)["workers"]["W2"], (lsd / "pool.json").read_text()
+    lines, _ = w.run()
+    assert not any(x.startswith("W1 W2") for x in lines), lines
+    assert w.data(lsd)["workers"]["W2"] == before
+    assert (lsd / "pool.json").read_text() == pool and ("close_pane", "w6:p2") not in w.fake.calls
+
+
+def test_lead_ready_close_fails_blocked(w, monkeypatch):  # a pane that stays open keeps its record (F-T2-5)
+    lsd = ready_live(w, monkeypatch, ["--agent"])
+    def boom(pane):
+        raise OSError("timeout")
+    monkeypatch.setattr(w.fake, "close_pane", boom)
+    before = w.data(lsd)["workers"]["W2"]
+    lines, blocked = w.run()
+    assert blocked and any(x.startswith("BLOCKED: W1 W2 not restored (pane p8 not closed") for x in lines)
+    assert w.data(lsd)["workers"]["W2"] == before
+    assert "Not relaunched" not in lead_prompt(w)
+
+
+def test_lead_ready_close_fails_pane_gone(w, monkeypatch):  # a pane that is gone counts as closed (F-T2-5)
+    lsd = ready_live(w, monkeypatch, ["--agent"])
+    def boom(pane):
+        w.fake.panes.discard(pane)
+        raise OSError("no such pane")
+    monkeypatch.setattr(w.fake, "close_pane", boom)
+    lines, blocked = w.run()
+    assert not blocked and f"W1 W2 {LEFT}" in lines and w.data(lsd)["workers"]["W2"]["dead"] is True
+
+
+@pytest.mark.parametrize("drift", [["--agent"]])
 def test_lead_ready_bare_closed(w, monkeypatch, drift):
     lsd = ready_live(w, monkeypatch, drift)
     lines, _ = w.run()

@@ -86,6 +86,11 @@ def test_no_resume_is_unknown(monkeypatch):
     assert fleet_waits.launch_drift("w1:p2", ["--agent", "a"], [(11, 10, 5, "claude")]) is None
 
 
+def test_normal_launch_without_resume_is_clean(monkeypatch):
+    _info(monkeypatch)
+    assert fleet_waits.launch_drift("w1:p2", ["--agent", "a", "--model", "m"], [(11, 10, 5, "claude --agent a --model m")]) == []
+
+
 def test_resume_equals_form(monkeypatch):
     _info(monkeypatch)
     assert fleet_waits.launch_drift("w1:p2", ["--agent", "a"], [(11, 10, 5, "claude --resume=s1")]) == ["--agent"]
