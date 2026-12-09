@@ -75,6 +75,21 @@ def uses_of(path):
     return sorted(found)
 
 
+def workflow_files():
+    return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+
+
+def reachable(workflows, deps):
+    seen = set()
+    todo = [r for lst in workflows.values() for r in lst]
+    while todo:
+        ref = todo.pop()
+        if ref not in seen:
+            seen.add(ref)
+            todo.extend(deps.get(ref, {}).get("uses", []))
+    return seen
+
+
 def lock():
     return read_lock(LOCK.read_text(encoding="utf-8"))
 
@@ -90,7 +105,7 @@ def test_read_lock_parses_the_tool_layout():
 
 def test_every_workflow_is_locked_with_its_uses():
     workflows, _ = lock()
-    files = sorted(WORKFLOWS.glob("*.yml"))
+    files = workflow_files()
     assert sorted(workflows) == [f".github/workflows/{f.name}" for f in files]
     for f in files:
         assert workflows[f".github/workflows/{f.name}"] == uses_of(f), f.name
@@ -114,12 +129,18 @@ def test_every_locked_ref_has_a_well_formed_entry():
 
 def test_lock_has_no_unused_entry():
     workflows, deps = lock()
-    used = {r for lst in workflows.values() for r in lst} | {r for e in deps.values() for r in e.get("uses", [])}
-    assert set(deps) <= used, sorted(set(deps) - used)
+    assert set(deps) == reachable(workflows, deps), sorted(set(deps) ^ reachable(workflows, deps))
+
+
+def test_reachable_skips_a_disconnected_cycle():
+    cycle = {"o/x@v1.0.0": {"uses": ["o/y@v1.0.0"]}, "o/y@v1.0.0": {"uses": ["o/x@v1.0.0"]}}
+    assert reachable({"w.yml": ["o/a@v1.0.0"]}, {"o/a@v1.0.0": {}, **cycle}) == {"o/a@v1.0.0"}
+    deps = {"o/a@v1.0.0": {"uses": ["o/t@v2.0.0"]}, "o/t@v2.0.0": {}, **cycle}
+    assert reachable({"w.yml": ["o/a@v1.0.0"]}, deps) == {"o/a@v1.0.0", "o/t@v2.0.0"}
 
 
 def test_workflows_use_exact_tags():
-    for f in WORKFLOWS.glob("*.yml"):
+    for f in workflow_files():
         for m in re.finditer(r"^\s*(?:-\s*)?uses:\s*(.+)$", f.read_text(encoding="utf-8"), re.M):
             u = m.group(1).strip()
             if not u.startswith("./"):
@@ -142,3 +163,9 @@ def test_verify_workflow_checks_the_lock_read_only():
     assert text.count("persist-credentials: false") == text.count("actions/checkout@")
     assert "secrets." not in text
     assert "pull_request_target" not in text
+    assert re.search(r"^  pull_request:$", text, re.M)
+    assert not re.search(r"^\s*paths(-ignore)?:", text, re.M)
+    step = text[text.index("      - uses: github/gh-actions-lock@verify/"):]
+    assert "with:" not in step and "args:" not in step
+    assert "--verify-local" not in text
+    assert text.index("actions/checkout@") < text.index("github/gh-actions-lock@verify/")
