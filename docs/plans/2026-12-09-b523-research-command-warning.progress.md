@@ -23,3 +23,18 @@ Ruling: a backticked span list shares one verdict: a span joined to the previous
 - tests full passed=21428 failed=3 skipped=13 seconds=392.1
 Ruling: round 3 full run red on 3 timing tests outside this batch's code (test_full_gate_655, test_packet_run_start, test_test_layers); 3 of 3 green rerun alone on the same runner (load 4-5); deferred as flakes with a Follow-up; the stamp run decides - lead's ruling
 - final review round 3: CHANGES_REQUESTED (code approved; only 3 timing flakes outside the batch, deferred by ruling)
+- tests full passed=21431 failed=0 skipped=13 seconds=239.4
+- tests full passed=21569 failed=1 skipped=17 seconds=826.6
+- tests fast passed=0 failed=1 skipped=0 seconds=0.3
+- tests fast passed=1 failed=0 skipped=0 seconds=3.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.3
+- tests fast passed=1 failed=0 skipped=0 seconds=0.4
+- tests fast passed=1 failed=0 skipped=0 seconds=0.7
+- tests fast passed=1 failed=0 skipped=0 seconds=0.6
+- tests fast passed=0 failed=1 skipped=0 seconds=1.6
+- tests fast passed=174 failed=0 skipped=0 seconds=1.2
+- tests fast passed=174 failed=0 skipped=0 seconds=1.3
+- tests fast passed=174 failed=0 skipped=0 seconds=1.2
+- commit T1 eeea3e53b0 research command warning
+- tests full passed=21570 failed=0 skipped=17 seconds=237.7
+- after the ship sync: test_backtick_runs_stay_linear over its 1 s budget under load; F4 made both linearity tests compare t(2N) with t(N); full suite green 21570 passed
