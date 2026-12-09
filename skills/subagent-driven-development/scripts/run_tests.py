@@ -618,18 +618,35 @@ def call_cap(env: Mapping[str, str] | None = None) -> float:  # seconds one --wa
     return call / 2 if call < 120 else call - 60  # O(1)
 
 
-def predicted_length(root: str | Path, mode: str) -> tuple[float | None, str | None]:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None) | O(L)
+def predicted_length(root: str | Path, mode: str, command: str | None = None) -> tuple[float | None, str | None]:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None); a full run's own rows count only under its `command` (#1703) | O(L + n)
     try:  # O(1)
         import predict_live  # predict_live imports run_tests, so not at module level | O(1)
         t = predict_live.project_tests(Path(root), {})  # O(L)
+        src = t.get(f"{mode}_source")  # O(1)
+        if mode == "full" and (src is None or src == "history"):  # no run_min: a ledger median mixes every command's runs, so this command's own rows instead | O(1)
+            return own_rows_length(Path(root), command)  # O(n)
         minutes = t.get(f"{mode}_min")  # O(1)
         if minutes is None:  # O(1)
             return None, None  # O(1)
-        src = t.get(f"{mode}_source")  # O(1)
         label = f"median of {t.get(f'{mode}_runs')} ledger runs" if src == "history" else f"run_min in {src}"  # O(1)
         return float(minutes) * 60.0, label  # O(1)
     except Exception:  # a forecast failure never blocks a run | O(1)
         return None, None  # O(1)
+
+
+def own_rows_length(root: Path, command: str | None) -> tuple[float | None, str | None]:  # median of the newest 5 green plain full rows of this command, repo and host, carried rows left out, else (None, None) | O(n)
+    if not command:  # O(1)
+        return None, None  # O(1)
+    top = state.git_root(root)  # O(d)
+    repo, host = str(state.common_dir(top)), socket.gethostname()  # O(d)
+    got = [float(r["seconds"]) for r in suite_time.load(suite_time.default_path())  # O(n)
+           if r.get("repo") == repo and r.get("host") == host and r.get("command") == command and "from" not in r and _pos(r.get("seconds")) is not None]  # O(n)
+    got = got[-5:]  # O(1)
+    if not got:  # O(1)
+        return None, None  # O(1)
+    mid = sorted(got)  # O(1) at most 5
+    med = mid[len(mid) // 2] if len(mid) % 2 else (mid[len(mid) // 2 - 1] + mid[len(mid) // 2]) / 2  # O(1)
+    return med, f"median of {len(got)} suite-time run{'' if len(got) == 1 else 's'} of this command"  # O(1)
 
 
 def tree_has_run(tree: str | Path) -> bool:  # True when the tree's ledger holds a `- tests` line | O(L)
@@ -664,8 +681,8 @@ def cold_tree(a: argparse.Namespace) -> tuple[float, str | None]:  # (factor, ki
         return 1.0, None  # O(1)
 
 
-def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, root: str | Path, cold: float = 1.0, kind: str | None = "mutation", env: list[str] | None = None) -> tuple[float | None, str | None]:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
-    predicted, source = predicted_length(root, mode)  # O(L)
+def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, root: str | Path, cold: float = 1.0, kind: str | None = "mutation", env: list[str] | None = None, command: str | None = None) -> tuple[float | None, str | None]:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
+    predicted, source = predicted_length(root, mode, command) if command else predicted_length(root, mode)  # O(L + n)
     if predicted is not None and cold > 1:  # the first build in a fresh mutation, task or worker tree (#1205, #1215) | O(1)
         predicted, source = predicted * cold, f"{source} x {cold:g}, first build in a fresh {kind} tree"  # O(1)
     meta = {"started": started, "mode": mode, "limit": limit, "predicted": predicted, "predicted_from": source, **({"env": env} if env else {})}  # O(e)
@@ -753,16 +770,23 @@ def start_background(a: argparse.Namespace, argv: list[str]) -> int:  # O(len ar
     if a.task:  # a wait on an earlier run of this task finds its newest run (#507) | O(1)
         atomic_write(task_pointer_path(a.summary, a.task), json.dumps({**ptr, "task": a.task}) + "\n")  # O(1)
     cold, kind = cold_tree(a)  # read before the spawn: the child prepares the tree (#1215) | O(m + f)
+    try:  # the meta lets --wait size its default wait; written before the spawn, the child may finish at once | O(L + n)
+        env_run = ptr["mode"] == ENV_MODE  # O(1) it is forecast as the full run it is
+        key = None  # O(1)
+        if ptr["mode"] == "full" and plain_full(a):  # only a plain full run has suite-time rows under its command (#1703) | O(1)
+            try:  # O(1)
+                spec = fast_spec([], quiet=True)  # O(m + f)
+                key = suite_key(a, spec) if spec is not None else None  # O(len)
+            except Exception:  # noqa: BLE001 no command: no prediction | O(1)
+                key = None  # O(1)
+        predicted, source = write_run_meta(mine, ptr["started"], "full" if env_run else ptr["mode"], a.limit, Path("."), cold, kind, env_keys(a) if env_run else None, key)  # O(L + n)
+        if cold > 1 and predicted is not None:  # O(1)
+            print(f"run_tests: first run in a fresh {kind} tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
+    except OSError:  # O(1)
+        pass  # O(1)
     proc = pyrun.spawn_detached(child, mine.with_suffix(".log"))  # O(1) + process spawn
     try:  # the pid lets --wait name a child that died without a summary | O(1)
         atomic_write(mine.with_suffix(".pid"), f"{proc.pid}\n")  # O(1)
-    except OSError:  # O(1)
-        pass  # O(1)
-    try:  # the meta lets --wait size its default wait | O(L)
-        env_run = ptr["mode"] == ENV_MODE  # O(1) it is forecast as the full run it is
-        predicted, source = write_run_meta(mine, ptr["started"], "full" if env_run else ptr["mode"], a.limit, Path("."), cold, kind, env_keys(a) if env_run else None)  # O(L)
-        if cold > 1 and predicted is not None:  # O(1)
-            print(f"run_tests: first run in a fresh {kind} tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
     except OSError:  # O(1)
         pass  # O(1)
     print(f"summary: {mine}")  # O(1)
@@ -3749,7 +3773,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
     if node_gone:  # no install yet: a usage error, not a test failure (#269) | O(1)
         return usage_error(a, label, node_gone)  # O(summary size)
     resolved = spec["command"]  # the command before -m or a honoured marker narrows it (#714) | O(1)
-    a.suite_command = f"{resolved} -- {shlex.join(a.passthrough)}" if resolved and a.passthrough else resolved  # the command a suite time row names, pass-through args included (#1509) | O(len)
+    a.suite_command = suite_key(a, spec) if resolved else resolved  # the command a suite time row names, pass-through args included (#1509) | O(len)
     if label == "full" and not a.task:  # HEAD and a clean tree, taken before the test command (#1509) | O(f) + two spawns
         suite_start(a)  # O(f) + two spawns
     if a.marker and not spec["python"]:  # a test-cmd.json command takes the marker only when it is pytest | O(len)
@@ -3919,7 +3943,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             cmd = [*testcmd.python_command(Path("."), paths, marker, str(xml_path)), *(getattr(a, "passthrough", None) or [])]  # O(p) -rP: a passing test's prints reach the output log (#501) | + at most one probe spawn
         except pyrun.PytestUnavailable as e:  # O(1)
             return usage_error(a, label, str(e))  # the summary is written too | O(summary size)
-        a.suite_command = getattr(a, "suite_command", "") or shlex.join(cmd).replace(str(xml_path), "{junit}")  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
+        a.suite_command = getattr(a, "suite_command", "") or suite_key(a, spec, str(xml_path), paths, marker)  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
         with full_run_gate(a, label, enabled=spec.get("lock", True) if spec else True) as gate:  # O(wait / LOCK_POLL)
             py_env = child_env(getattr(a, "cli_env", None))  # read inside the gate: it exports the lock marker | O(env)
             uv_cmd, uv_add, uv_note = pyrun.uv_project_env(shlex.join(cmd), Path.cwd(), Path.cwd(), py_env)  # #1120 | O(len + d)
@@ -4244,10 +4268,22 @@ def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, li
     print(f"run_tests: tree {rel} = base + {what}: {n} file{'' if n == 1 else 's'}{kept}", file=sys.stderr)  # O(1)
 
 
-def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)
-    if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or ENV_RUN or STAMP or RECORDING or EXIT_CAUSE:  # O(1)
+def plain_full(a: argparse.Namespace, label: str = "full") -> bool:  # O(1) the pre-run parts of suite_time_eligible: a full run with no task, worker tree, --env, --record, mutation tree or --destination (#1703)
+    if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or env_keys(a) or ENV_RUN or RECORDING or getattr(a, "record", False):  # O(e)
         return False  # O(1)
-    if getattr(a, "mutate", None) or getattr(a, "destination", None):  # O(1)
+    return not (getattr(a, "mutate", None) or getattr(a, "destination", None))  # O(1)
+
+
+def suite_key(a: argparse.Namespace, spec: dict[str, Any] | None, junit: str = "/tmp/superlite-junit.xml", paths: list[str] | None = None, marker: str | None = None) -> str:  # O(len) the one command key a suite-time row names: a test-cmd.json command plus ` -- <pass-through>`, else the built-in runner's argv with its report path as {junit} (#1509, #1703)
+    words = list(getattr(a, "passthrough", None) or [])  # O(t)
+    if spec and spec.get("command"):  # O(1)
+        return f"{spec['command']} -- {shlex.join(words)}" if words else str(spec["command"])  # O(len)
+    cmd = [*testcmd.python_command(Path("."), paths or [], marker if marker is not None else getattr(a, "marker", None), junit), *words]  # O(p) + at most one probe spawn
+    return shlex.join(cmd).replace(junit, "{junit}")  # O(len)
+
+
+def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)
+    if not plain_full(a, label) or STAMP or EXIT_CAUSE:  # O(e)
         return False  # O(1)
     return not counts["failed"] and bool(counts["passed"])  # O(1)
 
