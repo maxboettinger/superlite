@@ -78,7 +78,6 @@ BG_LINE = ("- Background commands seen running before the park stopped the lead 
            "Check each one's state and output before you rerun any.")
 STAMPED = ("Main ran `python3 scripts/test_layers.py stamp {layer}` in your worktree ({out}); bump sees it. "
            "Edit no file the {layer} layer covers from now on, or ask again.")
-STAMP_CMD = re.compile(r"python3? scripts/test_layers\.py stamp (unit|headless|tui|evals)\b")
 LIMIT_RESUME = ("superlite: the usage limit that stopped your last turn has reset. Go on with the batch from where you stopped; "
                 "end your turn only with a Status line.")
 NO_HEADROOM = ": no account with headroom; "  # the start refusal of a lead whose spawn found no account with headroom: a usage limit may clear it (#1692)
@@ -1174,11 +1173,23 @@ def _lead_account(sd: Path, lead: str) -> str | None:  # O(w): the account of th
     return acct.split("@")[0] or None  # O(1)
 
 
+def _lead_profile(sd: Path, lead: str) -> str | None:  # O(w): the claude-profile name of the lead's worker record (an older record has none); None when unknown
+    try:  # O(1)
+        import fleet_state
+        prof = str((fleet_state.load(sd)["workers"].get(lead) or {}).get("profile") or "")  # O(w)
+    except Exception:  # O(1)
+        return None  # O(1)
+    return prof or None  # O(1)
+
+
 def _limit_pause(p: Path, sd: Path, b: dict[str, Any], rec: dict[str, Any], until: int) -> list[str]:  # O(size)
     """The lead stopped on a usage limit: keep the batch running but paused until the reset (#1692)."""
     acct = _lead_account(sd, b["lead"])  # O(w)
     if acct:  # O(1)
         usage_limits.mark(acct, until)  # O(a)
+        prof = _lead_profile(sd, b["lead"])  # the entry name `current` or a config-dir basename may differ from the profile name other runs hold | O(w)
+        if prof and prof != acct:  # O(1)
+            usage_limits.mark(prof, until)  # O(a)
     now = _now_ms()  # O(1)
 
     def mark(d: dict[str, Any]) -> None:  # O(b)
@@ -1229,8 +1240,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
         if states["v"] is not False and b["agent"] in states["v"]:  # the lead parked the batch itself and still lives
             _cost("record", root, b, "parked")  # O(size)
             bg = _bg_at_park(sd, b["lead"])  # before the stop closes the pane | O(w + p^2)
-            if bg:  # O(1)
-                bs.update(p, lambda d, bid=b["id"], bg=bg: bs.batch(d, bid).__setitem__("bg_at_park", bg))  # O(size)
+            bs.update(p, lambda d, bid=b["id"], bg=bg: bs.batch(d, bid).__setitem__("bg_at_park", bg) if bg else bs.batch(d, bid).pop("bg_at_park", None))  # the key holds this park's commands only, as _park does | O(size)
             try:  # O(1)
                 ship_lock.release(ship_lock.lock_path(data.get("repo", "")), b["id"])  # O(1)
             except (OSError, ValueError):  # O(1)
@@ -1791,13 +1801,24 @@ def _answers(f: str | Path, questions: Sequence[object] = ()) -> tuple[dict[str,
     return (out, by, steps, "") if not err else (None, {}, {}, err)  # O(1)
 
 
+def _stamp_cmd_layer(command: str) -> str | None:  # O(len): the layer of a `python3 scripts/test_layers.py stamp <layer> ...` step command, read as argv; None for any other command, a shell operator or an unbalanced quote
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)  # O(1)
+    lex.whitespace_split = True  # O(1)
+    try:  # O(1)
+        argv = list(lex)  # O(len)
+    except ValueError:  # O(1)
+        return None  # O(1)
+    if len(argv) < 4 or argv[0] not in ("python3", "python") or argv[1] != "scripts/test_layers.py" or argv[2] != "stamp" or argv[3] not in ("unit", "headless", "tui", "evals"):  # O(1)
+        return None  # O(1)
+    return None if any(set(x) <= set("();<>|&") for x in argv) else argv[3]  # an unquoted operator would chain another command | O(len)
+
+
 def stamp_layer(question: dict[str, Any], answer: str, step: dict[str, Any] | None) -> str | None:
     """The layer main must stamp for this answer (#1701), or None: from a main step's stamp command, else from an answer that picks a stamp."""
     if step:  # O(1)
-        m = STAMP_CMD.fullmatch(str(step.get("command", "")).split(" --ruling", 1)[0].strip()) if step.get("runs") == "main" else None  # O(len)
-        return str(m.group(1)) if m else None  # O(1)
+        return _stamp_cmd_layer(str(step.get("command", ""))) if step.get("runs") == "main" else None  # O(len)
     label = answer.split("; note: ", 1)[0].strip()  # O(len)
-    offered = [str(o.get("label")) for o in question.get("options") or [] if isinstance(o, dict)]  # O(o)
+    offered = ba.labels_of(question)  # the labels without ` (Recommended)`, like the parsed answer | O(o)
     if (offered and label not in offered) or not re.search(r"\bstamps?\b", label, re.I) or not re.search(r"\bby ruling\b", label, re.I):  # O(len)
         return None  # O(1)
     if re.search(r"\b(no|not|never|don't|do not|without)\b|n't\b", label, re.I):  # O(len)
