@@ -1,0 +1,1 @@
+Design how the orbit-sync client should send records to the Orbit API in batches, with retries and rate limiting. The API's limits and conventions are in docs/orbit-api/. Do not write code yet: give the design in your final message, with every limit and name it relies on.
