@@ -1,0 +1,74 @@
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- unblocked: dispatched A1 L1 P1 at 19:17:39; waiting on fixes: none
+- tests fast passed=1 failed=5 skipped=0 seconds=1.0
+- tests fast passed=1 failed=6 skipped=0 seconds=0.7
+- tests fast passed=13 failed=0 skipped=0 seconds=0.9
+- tests fast passed=44 failed=0 skipped=0 seconds=0.8
+- commit A1 748a71c5d3 stamp answer
+- commit L1 a17045f462 usage limits
+- commit P1 b3588e4f02 background commands of a pane
+- Hold P2: A1 review fixes backlog_run.py first
+- Release P2
+- tests fast passed=2 failed=4 skipped=0 seconds=0.4
+- tests fast passed=36 failed=0 skipped=0 seconds=1.1
+- tests fast passed=33 failed=0 skipped=0 seconds=0.4
+- commit L2 1759b02c8a limit readers
+- commit P2 75e328af40 park capture
+- tests fast passed=1 failed=7 skipped=0 seconds=0.3
+- tests fast passed=48 failed=0 skipped=0 seconds=1.1
+- tests fast passed=36 failed=0 skipped=0 seconds=0.9
+- Ruling: plan pass astra-1/sol-6 rejected: the stamp runs the worktree's scripts/test_layers.py so its digests match bump's check - cost if wrong: a lead-edited script runs once in main's session
+- Ruling: plan pass astra-3/sol-2 accepted: a limit stop passes the background-stop gate like a sign-in stop (sent to L3's worker) - cost if wrong: none
+- Ruling: plan pass astra-5/sol-3 accepted: a limit match on the 160-character `last` needs a transcript text without a Status line (sent to L3's worker) - cost if wrong: a limit stop whose transcript holds an old status parks as before
+- Ruling: plan pass astra-4/sol-1 accepted: a start refused for no account headroom while usage_limits.active() is non-empty is a retry refusal in cmd_run (sent to L3's worker) - cost if wrong: main re-arms backlog run by hand
+- Ruling: plan pass astra-6/sol-4 and astra-7 accepted for L2's review: filter by entry name and its alias; sl fleet placement prints the limit line - cost if wrong: one alias path reuses a limited account
+- Ruling: plan pass astra-2/sol-5/sol-7 accepted for A1's review: the label rule needs an offered option label with stamp and by ruling, no negation word and one layer; a refusal names layers already stamped - cost if wrong: a stamp needs main's manual run
+- Ruling: plan pass astra-8/sol-8 accepted for P2's review: BG_LINE says the commands were seen before the stop, cut to 80 characters, and tells the lead to check each one's state first - cost if wrong: none
+- tests fast passed=8 failed=3 skipped=0 seconds=0.3
+- tests fast passed=49 failed=0 skipped=0 seconds=1.2
+- commit L3 2729290b0c limit loop
+- tests fast passed=89 failed=0 skipped=0 seconds=2.1
+- tests fast passed=72 failed=4 skipped=0 seconds=1.5
+- tests fast passed=76 failed=0 skipped=0 seconds=1.4
+- tests fast passed=27 failed=0 skipped=0 seconds=0.5
+- commit L2 c6897df6b3 limit readers
+- commit A1 b07298b11a stamp answer
+- commit P2 8a43fcd0c5 park capture
+- commit L3 64154f8605 limit loop
+- commit D1 44c05d494d docs
+- commit D1 f7db1020d0 docs
+- tests full passed=1 failed=1 skipped=0 seconds=398.2
+- tests fast passed=7 failed=1 skipped=0 seconds=0.5
+- tests fast passed=8 failed=0 skipped=0 seconds=0.4
+- commit L1 1137cfe991 usage limits
+- Ruling: L3 also commits tests/scripts/test_golden_cases_base_patch_1681.py - final-review fix outside every Owns
+- commit L3 1e2125137c limit loop
+- Ruling: A1 also commits tests/scripts/test_backlog_brief_jira_208.py - final-review fix outside every Owns
+- commit A1 3d271e6bc5 stamp answer
+- tests fast passed=46 failed=0 skipped=0 seconds=6.1
+- tests full passed=21567 failed=2 skipped=17 seconds=405.7
+- tests fast passed=15 failed=0 skipped=0 seconds=3.9
+- tests fast passed=16 failed=1 skipped=0 seconds=0.5
+- tests fast passed=16 failed=1 skipped=0 seconds=0.4
+- tests fast passed=13 failed=1 skipped=0 seconds=0.6
+- tests fast passed=17 failed=0 skipped=0 seconds=0.4
+- commit L1 f12c571eff usage limits
+- tests fast passed=42 failed=0 skipped=0 seconds=2.6
+- commit L3 3562654e89 limit loop
+- tests full passed=21567 failed=2 skipped=17 seconds=381.0
+- tests fast passed=17 failed=1 skipped=0 seconds=0.6
+- tests fast passed=18 failed=0 skipped=0 seconds=0.5
+- commit L1 29b99ab75b usage limits
+- tests fast passed=20 failed=7 skipped=0 seconds=0.9
+- tests fast passed=89 failed=1 skipped=0 seconds=3.0
+- tests fast passed=27 failed=0 skipped=0 seconds=0.7
+- commit L3 dfea1d65a1 limit loop
+- commit L3 28bd51b973 limit loop
+- Ruling: L3 also commits skills/subagent-driven-development/scripts/fleet_lead.py - review-1-sol-2: the lead record stores the claude-profile name as profile, so a limit marks it too (fleet_lead.py is listed only by later batch B527)
+- final review round 1: CHANGES_REQUESTED (FR1 4 findings: 2 fixed, 2 remote-host flakes; sol 8: 5 fixed, 3 rejected)
+- Ruling: full runs use MAXAPP_REMOTE_HOST=mxn, as the standing note says; maxapp remote picked maxtower-wsl, whose clock steps broke timing tests that pass locally (2 to 8 per run, different each time) - cost if wrong: none
+- tests fast passed=5 failed=0 skipped=0 seconds=42.6
+- tests full passed=21584 failed=1 skipped=17 seconds=840.2
+- commit L2 fc4f44a1ee limit readers
+- tests full passed=21585 failed=0 skipped=17 seconds=557.3
+- final review round 2: APPROVED
