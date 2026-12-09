@@ -1543,6 +1543,12 @@ def _js_name_rule(root: str) -> bool:  # the name rule holds only when the proje
     if JS_NAME_RUNNER.search(cmd):  # O(len)
         return True  # O(len)
     pkg = _pkg(Path(root)) if re.match(r"\s*(?:npm|pnpm|yarn)\b", cmd) else None  # a package script hides the runner | O(file)
+    script = ((pkg or {}).get("scripts") or {}).get("test")  # O(1)
+    if isinstance(script, str):  # the script names the runner: it decides before the dependencies do | O(len)
+        if JS_NAME_RUNNER.search(script):  # O(len)
+            return True  # O(len)
+        if re.search(r"\bmocha\b|\bnode\s+--test\b|\bava\b|\btap\b", script):  # O(len)
+            return False  # O(len)
     deps = {**((pkg or {}).get("dependencies") or {}), **((pkg or {}).get("devDependencies") or {})}  # O(deps)
     return "vitest" in deps or "jest" in deps  # O(1)
 

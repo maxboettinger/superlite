@@ -157,3 +157,20 @@ def test_vitest_from_package_json_script_keeps_the_name_rule(tmp_path):
                    {"package.json": json.dumps({"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "1"}}),
                     "test/helpers.ts": "export {}\n", "test/a.test.ts": "import './helpers'\n"})
     assert testcmd.test_files(root) == ["test/a.test.ts"]
+
+
+def _pkg_root(tmp_path, monkeypatch, script, deps):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    proj = tmp_path / "proj"
+    (proj / "test").mkdir(parents=True)
+    (proj / "package.json").write_text(json.dumps({"scripts": {"test": script}, "devDependencies": deps}))
+    (proj / "test" / "helpers.js").write_text("exports.h = 1\n")
+    return str(proj)
+
+
+def test_js_name_rule_reads_package_script_first(tmp_path, monkeypatch):
+    cases = (("vitest run", {"vitest": "1"}, True), ("bun test", {}, True), ("mocha", {"mocha": "1", "jest": "1"}, False))
+    for i, (script, deps, want) in enumerate(cases):
+        root = _pkg_root(tmp_path / f"c{i}", monkeypatch, script, deps)
+        assert testcmd._js_name_rule(root) is want, script
