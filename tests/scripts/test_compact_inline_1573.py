@@ -82,9 +82,8 @@ def test_state_files_listed_from_worktree_then_folder(tmp_path):
     (w2 / ".superlite" / "design.md").write_text("d", encoding="utf-8")
     (w2 / ".superlite" / "review-packet.md").write_text("p", encoding="utf-8")
     (sd / "review-packet-tests.md").write_text("t", encoding="utf-8")
-    want = ", ".join([str(w2 / ".superlite" / "design.md"), str(w2 / ".superlite" / "review-packet.md"),
-                      str(sd / "review-packet-tests.md")])
-    assert compact_text.inline_lines(sd)[1] == "inline state: " + want
+    assert compact_text.inline_lines(sd)[1:3] == [f"inline state: {w2 / '.superlite'}: design.md, review-packet.md",
+                                                  f"inline state: {sd}: review-packet-tests.md"]
 
 
 def test_no_state_files(tmp_path):
@@ -199,7 +198,8 @@ def test_link_only_folder_passes_both_hooks(tmp_path):
 def test_link_to_gone_folder_hook_says_no_run(tmp_path):
     sd = _link_only(tmp_path, tmp_path / "gone")
     ctx = json.loads(_hook(tmp_path, sd, "session-start"))["hookSpecificOutput"]["additionalContext"]
-    assert "No run is on record" in ctx or "Inline build:" not in ctx
+    assert "No run is on record" in ctx
+    assert "Inline build:" not in ctx
 
 
 def test_inline_read_inside_deadline(tmp_path, monkeypatch):
@@ -282,3 +282,71 @@ def test_inline_text_keeps_go_on(tmp_path):
     text = compact_text.continuation(str(_sd(tmp_path, w2=w2)))
     assert "without asking for confirmation" in text
     assert "do not start it again" in text
+
+
+def _stop_raw(path, t):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('{"ev": "stop", "t": %s, "type": "superlite:final-reviewer", "last": "Verdict: CHANGES_REQUESTED"}\n' % t)
+
+
+def test_malformed_stop_time_is_skipped(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    for bad in ("1e999", "NaN", "-1e999", "1e20"):
+        _stop_raw(sd / "metrics.jsonl", bad)
+    _stop(sd / "metrics.jsonl", AT + 60)
+    assert compact_text.inline_lines(sd)[2] == f"final review: approved at {_utc(AT + 60)}"
+
+
+def test_same_second_stops_rank_by_millisecond(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    with open(sd / "metrics.jsonl", "a", encoding="utf-8") as f:
+        for ms, last in ((AT * 1000 + 900, "Verdict: CHANGES_REQUESTED"), (AT * 1000 + 100 + 60000, "Verdict: APPROVED"),
+                         (AT * 1000 + 60900, "Verdict: CHANGES_REQUESTED")):
+            f.write(json.dumps({"ev": "stop", "t": ms, "type": "superlite:final-reviewer", "last": last}) + "\n")
+    assert "owed" in compact_text.inline_lines(sd)[2]
+
+
+def test_sub_second_stop_before_bound_is_dropped(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    with open(sd / "metrics.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ev": "stop", "t": AT * 1000 - 1, "type": "superlite:final-reviewer", "last": "Verdict: APPROVED"}) + "\n")
+    assert "owed, no superlite:final-reviewer approved" in compact_text.inline_lines(sd)[2]
+
+
+def test_marker_only_folder_inside_linked_worktree(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = w2 / ".superlite"
+    sd.mkdir()
+    (sd / "inline-flow.json").write_text(json.dumps({"flow": "tdd", "at": AT, "inplace": None}), encoding="utf-8")
+    line = compact_text.inline_lines(sd)[0]
+    assert f"worktree {w2}" in line and "(branch superlite/foo)" in line
+    assert "no worktree recorded" not in line
+
+
+def test_symlinked_session_folder_lists_files_once(tmp_path):
+    w2 = _wt(tmp_path)
+    (w2 / ".superlite").mkdir()
+    (w2 / ".superlite" / "design.md").write_text("d", encoding="utf-8")
+    sd = tmp_path / "sd"
+    sd.symlink_to(w2 / ".superlite")
+    (sd / "inline-flow.json").write_text(json.dumps({"flow": "tdd", "at": AT, "inplace": None}), encoding="utf-8")
+    (sd / "worktree.json").write_text(json.dumps({"path": str(w2), "at": AT}), encoding="utf-8")
+    state_line = compact_text.inline_lines(sd)[1]
+    assert state_line.count("design.md") == 1
+
+
+def test_long_worktree_path_keeps_every_file_name(tmp_path):
+    w2 = _wt(tmp_path)
+    deep = tmp_path / ("d" * 30) / ("e" * 30) / "w"
+    deep.parent.mkdir(parents=True)
+    w2.rename(deep)
+    (deep / ".superlite").mkdir()
+    for n in ("design.md", "review-packet.md", "review-packet-tests.md"):
+        (deep / ".superlite" / n).write_text("x", encoding="utf-8")
+    sd = _sd(tmp_path, w2=deep)
+    text = compact_text.continuation(str(sd))
+    for n in ("design.md", "review-packet.md", "review-packet-tests.md"):
+        assert n in text
