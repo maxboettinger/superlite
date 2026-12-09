@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   unit:
-    name: unit ${{ matrix.shard }}/4
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -23,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +42,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/4' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.scope.outputs.suite == 'true'
         with:
@@ -51,4 +50,4 @@ jobs:
           package-manager-cache: false
       - name: pytest
         if: steps.scope.outputs.suite == 'true'
-        run: uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4 --shard ${{ matrix.shard }}/4
+        run: uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4 --shard ${{ matrix.shard }}
