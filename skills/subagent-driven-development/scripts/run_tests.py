@@ -125,6 +125,7 @@ import jsonfile  # noqa: E402  # O(1) module load
 import full_queue  # noqa: E402  # O(1) module load
 import full_gate  # noqa: E402  # O(1) module load
 import suite_stamp  # noqa: E402  # O(1) module load
+import ship_tool  # noqa: E402  # O(1) module load
 import failure_sites  # noqa: E402  # O(1) module load
 import gui_session  # noqa: E402  # O(1) module load
 import commit_task as ct  # noqa: E402  # O(1) module load
@@ -224,7 +225,8 @@ def lock_toolchain(spec: dict[str, Any]) -> str:  # O(len command) the toolchain
     if spec.get("python"):  # O(1)
         return "python"  # O(1)
     command = str(spec.get("command") or "")  # O(1)
-    if "xcodebuild" in command or re.search(r"(?:^|[\s/])maxapp\s+(?:test|build|smoke)(?=\s|$)", command):  # a maxapp test, build or smoke runs xcodebuild in the pool | O(len)
+    tool = ship_tool.name()  # O(1)
+    if "xcodebuild" in command or tool and re.search(rf"(?:^|[\s/]){re.escape(tool)}\s+(?:test|build|smoke)(?=\s|$)", command):  # a maxapp test, build or smoke runs xcodebuild in the pool | O(len)
         return "xcode"  # O(len)
     language = re.sub(r"[^a-z0-9]+", "-", str(spec.get("language") or "").lower()).strip("-")  # O(len)
     return language or "shell"  # O(1)
@@ -900,7 +902,7 @@ def outside_bundles(bundles: Iterable[str], tree: str | Path, command: str) -> l
     except ValueError:  # O(1)
         words = command.split()  # O(len)
     words = [w for w in words if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", w)] if words else []  # O(len)
-    if words and os.path.basename(words[0]) == "maxapp":  # O(1)
+    if words and ship_tool.name() is not None and os.path.basename(words[0]) == ship_tool.name():  # O(1)
         return []  # O(1)
     base = Path(tree).resolve()  # O(1)
     out = []  # O(1)
@@ -1542,7 +1544,7 @@ def node_install_line(root: str | Path, spec: dict[str, Any] | None) -> str | No
     except Exception:  # an unreadable config never hides the guard | O(1)
         test = None  # O(1)
     if isinstance(test, str) and is_remote_command(test):  # O(len)
-        line += '; the project\'s "test" runs through maxapp remote: install here, or give "test_file" the same maxapp remote form so --fast runs there (#1120)'  # O(1)
+        line += f'; the project\'s "test" runs through {ship_tool.name()} remote: install here, or give "test_file" the same {ship_tool.name()} remote form so --fast runs there (#1120)'  # O(1)
     return line  # O(1)
 
 
@@ -1650,7 +1652,7 @@ def unlink_node_modules(root: str | Path, tree: str | Path) -> bool:  # O(F log 
         except OSError:  # O(1)
             continue  # O(1)
     if gone:  # O(1)
-        print(f"run_tests: removed {gone} node_modules link(s) in {tree.name}: maxapp remote would ship them (#1419)", file=sys.stderr)  # O(1)
+        print(f"run_tests: removed {gone} node_modules link(s) in {tree.name}: {ship_tool.name()} remote would ship them (#1419)", file=sys.stderr)  # O(1)
     return gone > 0  # O(1)
 
 
@@ -1876,7 +1878,7 @@ def stamp_hit(a: argparse.Namespace, spec: dict[str, Any], label: str) -> int | 
     shown = base["changed"][:5]  # O(1)
     more = f" (+{len(base['changed']) - 5} more)" if len(base["changed"]) > 5 else ""  # O(1)
     changed = f"; changed since, not code: {', '.join(shown)}{more}" if shown else ""  # O(1)
-    print(f"run_tests: full suite green by the maxapp test stamp for {base['commit'][:12]} (tree {base['tree'][:12]}, "
+    print(f"run_tests: full suite green by the {ship_tool.name()} test stamp for {base['commit'][:12]} (tree {base['tree'][:12]}, "
           f"{base['tests']} tests on {', '.join(base['platforms'])}){changed}; no run", file=sys.stderr)  # O(1)
     STAMP = {k: base[k] for k in ("commit", "tree", "platforms", "changed")}  # O(1)
     counts = {"passed": base["tests"], "failed": 0, "skipped": 0, "skipped_tests": []}  # O(1)
@@ -2092,7 +2094,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     ap.add_argument("--ruling", default=ALSO_RULING, help=argparse.SUPPRESS)  # O(1)
     ap.add_argument("--plan", default=None, help=f"plan for --task Owns (default: the plan in .superlite/stable.json, else {nt.DEFAULT_PLAN})")  # O(1)
     ap.add_argument("--record", action="store_true", help="record a result run outside run_tests (needs --passed and --command), no test run")  # O(1)
-    ap.add_argument("--base-skips", action="store_true", dest="base_skips", help="run the newest full run's skipped tests at the run's base commit in a scratch tree; writes test-summary-base.json (a mode of its own); a full run through maxapp remote reruns them through that remote command")  # O(1)
+    ap.add_argument("--base-skips", action="store_true", dest="base_skips", help="run the newest full run's skipped tests at the run's base commit in a scratch tree; writes test-summary-base.json (a mode of its own); a full run through the ship tool's remote command reruns them through that remote command")  # O(1)
     ap.add_argument("--passed", type=int, default=None, help="--record: tests that passed")  # O(1)
     ap.add_argument("--failed", type=int, default=0, help="--record: tests that failed (default 0)")  # O(1)
     ap.add_argument("--skipped", type=int, default=0, help="--record: tests that were skipped (default 0)")  # O(1)
@@ -2103,7 +2105,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     ap.add_argument("--run-id", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--publish", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--destination", action="append", default=[], metavar="D", help="xcodebuild destination to run (repeatable; `all` = every test-cmd.json destination); default: all on a full run, the first on a fast run")  # O(1)
-    ap.add_argument("--env", action="append", default=[], metavar="K=V", help="set K=V in the test command's environment (repeatable; beats test-cmd.json env; a maxapp remote command gets it as a prefix of its quoted remote command, #1405)")  # O(1)
+    ap.add_argument("--env", action="append", default=[], metavar="K=V", help="set K=V in the test command's environment (repeatable; beats test-cmd.json env; a ship tool remote command gets it as a prefix of its quoted remote command, #1405)")  # O(1)
     argv = list(sys.argv[1:] if argv is None else argv)  # O(len argv)
     tail = argv[argv.index("--") + 1:] if "--" in argv else []  # args after the first bare -- go to the test command | O(len argv)
     argv = argv[:argv.index("--")] if "--" in argv else argv  # O(len argv)
@@ -2478,7 +2480,7 @@ def remote_junit(command: str, cwd: Path) -> tuple[str, Path | None]:  # a maxap
     named = command.replace("{junit}", name)  # O(len)
     fetched: str | None = testcmd.remote_fetch(named, name)  # O(len * m)
     if fetched is None:  # O(1)
-        print("run_tests: WARNING: cannot add --fetch to the maxapp remote command; its JUnit report stays on the remote host, so its printed output is read", file=sys.stderr)  # O(1)
+        print(f"run_tests: WARNING: cannot add --fetch to the {ship_tool.name()} remote command; its JUnit report stays on the remote host, so its printed output is read", file=sys.stderr)  # O(1)
         return named, None  # O(1)
     return fetched, Path(top) / name  # O(1)
 
@@ -2536,10 +2538,10 @@ def remote_args(command: str, args: list[str]) -> tuple[str, str]:  # -- ARGS in
     text = shlex.join(args)  # O(len)
 
     def refuse(why: str) -> tuple[str, str]:  # O(len)
-        return command, f"-- {text} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests puts them inside it (#1413)"  # O(len)
+        return command, f"-- {text} cannot reach the {ship_tool.name()} remote command: {why}; give test-cmd.json the form {ship_tool.name()} remote [options] '<command>' so run_tests puts them inside it (#1413)"  # O(len)
 
     if not rest:  # O(1)
-        return refuse("it has no command word, so maxapp runs the .maxapp ci command")  # O(len)
+        return refuse(f"it has no command word, so {ship_tool.name()} runs the .{ship_tool.name()} ci command")  # O(len)
     if len(rest) > 1:  # O(1)
         return refuse(f"its command is {len(rest)} words, not one quoted word")  # O(len)
     word = rest[0]  # O(1)
@@ -2588,10 +2590,10 @@ def remote_env(command: str, env: dict[str, str]) -> tuple[str, str]:  # a maxap
     assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())  # O(env)
 
     def refuse(why: str) -> tuple[str, str]:  # O(len)
-        return command, f"--env {names} cannot reach the maxapp remote command: {why}; give test-cmd.json the form maxapp remote [options] '<command>' so run_tests prefixes {assigns} to it, or run maxapp remote [options] '{assigns} <command>' yourself (#1405)"  # O(len)
+        return command, f"--env {names} cannot reach the {ship_tool.name()} remote command: {why}; give test-cmd.json the form {ship_tool.name()} remote [options] '<command>' so run_tests prefixes {assigns} to it, or run {ship_tool.name()} remote [options] '{assigns} <command>' yourself (#1405)"  # O(len)
 
     if not rest:  # O(1)
-        return refuse("it has no command word, so maxapp runs the .maxapp ci command")  # O(len)
+        return refuse(f"it has no command word, so {ship_tool.name()} runs the .{ship_tool.name()} ci command")  # O(len)
     if len(rest) > 1:  # O(1)
         return refuse(f"its command is {len(rest)} words, not one quoted word")  # O(len)
     word = rest[0]  # O(1)
@@ -2915,7 +2917,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
         if why:  # O(1)
             return usage_error(a, label, why)  # O(summary size)
         if wrapped != spec["command"] and is_remote_command(wrapped):  # O(len)
-            print("run_tests: -- ARGS go inside the maxapp remote command (#1413)", file=sys.stderr)  # O(1)
+            print(f"run_tests: -- ARGS go inside the {ship_tool.name()} remote command (#1413)", file=sys.stderr)  # O(1)
         spec = dict(spec)  # O(len)
         spec["command"] = wrapped  # O(1)
     with tempfile.TemporaryDirectory() as tmp:  # O(1)
@@ -2928,7 +2930,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
         workdir = str((Path(cwd) if cwd else root) / folder) if folder else cwd  # the run folder inside the tree or root | O(1)
         if folder:  # O(1)
             kv = testcmd.read_maxapp(root)  # O(file)
-            why = "test-cmd.json cwd" if (testcmd.config_source(root)[0] or {}).get("cwd") else f".maxapp package {kv.get('package')}"  # O(m + f)
+            why = "test-cmd.json cwd" if (testcmd.config_source(root)[0] or {}).get("cwd") else f".{ship_tool.name()} package {kv.get('package')}"  # O(m + f)
             print(f"run_tests: runs in {folder} ({why})", file=sys.stderr)  # O(1)
         moved = bool(workdir) and Path(workdir).resolve() != root  # the command runs outside the project root: a tree or a run folder | O(1)
         anchor = Path(cwd) if cwd else root  # the tree or the project root | O(1)
@@ -2963,7 +2965,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
         if why:  # O(1)
             return usage_error(a, label, why)  # O(summary size)
         if prefixed != rcommand:  # O(1)
-            print(f"run_tests: --env {', '.join(cli)} goes into the maxapp remote command as a prefix (#1405)", file=sys.stderr)  # O(1)
+            print(f"run_tests: --env {', '.join(cli)} goes into the {ship_tool.name()} remote command as a prefix (#1405)", file=sys.stderr)  # O(1)
         runs = [(d, testcmd.with_destination(prefixed, d) or prefixed) for d in dests] or [(None, prefixed)]  # O(d * len)
         gui = gui_session.preflight([c for _, c in runs]) if spec.get("lock") is not False else None  # a macOS xcodebuild test outside the desktop session (#561) | O(d * len)
         if gui:  # O(1)
@@ -3162,7 +3164,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
             if r.returncode and scheme and XCODEBUILD.search(spec["command"]) and not (p["counted"] or p["names"] or p["passed"]):  # xcodebuild found no scheme or package: a stop, not red tests | O(len)
                 where = folder or ("the tree root" if cwd else "the project root")  # O(1)
                 pkg = testcmd.read_maxapp(root).get("package")  # O(file)
-                reason = f'no tests ran: xcodebuild found no scheme or package in {where}: {scheme.group(0).strip()[:110]}; set test-cmd.json "cwd" to the folder that holds it' + (f" (.maxapp package: {pkg})" if pkg else "")  # O(1)
+                reason = f'no tests ran: xcodebuild found no scheme or package in {where}: {scheme.group(0).strip()[:110]}; set test-cmd.json "cwd" to the folder that holds it' + (f" (.{ship_tool.name()} package: {pkg})" if pkg else "")  # O(1)
                 print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
                 write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)  # O(1)
                 publish_summary(a)  # O(summary size)

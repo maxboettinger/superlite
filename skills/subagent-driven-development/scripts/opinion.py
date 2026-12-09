@@ -22,12 +22,12 @@ from typing import TYPE_CHECKING, Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import autocommit  # noqa: E402 | O(1)
+import member_call  # noqa: E402 | O(1)
 import opinion_cleanup  # noqa: E402 | O(1)
 import opinion_codex  # noqa: E402 | O(1)
 import opinion_git  # noqa: E402 | O(1)
 import opinion_records  # noqa: E402 | O(1)
 import opinion_results  # noqa: E402 | O(1)
-import opinion_t3  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -41,6 +41,10 @@ REFUSED = ("t3-child", "t3-unknown", "fleet-worker")  # only a lead asks | O(1)
 
 class Usage(Exception):  # a refused call: exit 2 with the message on stderr | O(1)
     pass  # O(1)
+
+
+def _space(sd: Path) -> member_call.Space:  # the opinion callers' space: its records, its snapshot refs, its run titles | O(1)
+    return member_call.Space(sd / "opinions", opinion_git.OPINION_REF, "sl opinion", exclude=sd)  # O(1)
 
 
 def _member(name: str, stage: str, n: int, sd: Path, root: Path, run: str, brief: str, t3_brief: str, schema: Path) -> dict[str, Any]:  # O(b + k + f + r)
@@ -77,40 +81,9 @@ def _member(name: str, stage: str, n: int, sd: Path, root: Path, run: str, brief
     return {"status": "skipped", "why": why, "verdict": "", "findings": [], "nonce": nonce, "out": out, "err": err}  # O(1)
 
 
-def _close(root: Path, sd: Path, nonce: str) -> None:  # a claimed record that never got a thread | O(1)
-    try:  # a ref the snapshot wrote before a later step failed: no cleanup visits a failed record | O(1)
-        opinion_git.delete_ref(root, opinion_git.OPINION_REF + nonce)  # O(1)
-    except opinion_git.SnapshotError:  # O(1)
-        pass  # O(1)
-    opinion_records.move(sd, nonce, "starting", state="failed")  # O(1)
-
-
 def _via_t3(name: str, stage: str, sd: Path, root: Path, run: str, brief: str, schema: Path) -> dict[str, Any]:  # O(b + f + r)
-    """opinion_t3.ask's result, or a `fallback` one with the reason codex exec runs instead."""
-    def fall(why: str) -> dict[str, Any]:  # O(1)
-        return {"status": "fallback", "why": why, "output": None, "worktree": None, "lines": []}  # O(1)
-
-    instance = opinion_t3.codex_instance()  # O(i)
-    if not instance:  # O(1)
-        return fall("no codex instance")  # O(1)
-    project = opinion_t3.repo_folder(root)  # O(git)
-    if not project:  # O(1)
-        return fall(f"no git checkout for {root}")  # O(1)
-    rec = opinion_records.claim(sd, name, stage, {"root": str(root), "project": project, "run": run})  # O(o)
-    if rec is None:  # O(1)
-        return {"status": "skipped", "why": "previous thread not finished", "output": None, "worktree": None, "lines": []}  # O(1)
-    nonce = rec["nonce"]  # O(1)
-    try:  # O(1)
-        opinion_records.update(sd, nonce, ref=opinion_git.OPINION_REF + nonce)  # stored first: a cleanup finds the ref | O(1)
-        snap = opinion_git.snapshot(root, sd, nonce)  # O(f)
-        checkpoints = opinion_git.checkpoint_refs(root, run)  # O(r)
-    except opinion_git.SnapshotError as e:  # O(1)
-        _close(root, sd, nonce)  # O(1)
-        return {**fall(f"snapshot failed: {e}"), "nonce": nonce}  # O(1)
-    rec = opinion_records.update(sd, nonce, ref=snap["ref"], sha=snap["sha"], tree=snap["tree"], head=snap["head"],  # O(1)
-                                 checkpoints=checkpoints)  # O(1)
-    res = opinion_t3.ask(sd, rec, brief, schema, instance, MEMBERS[name], TIMEOUT_S)  # O(b + r)
-    return {**res, "nonce": nonce}  # O(1)
+    """member_call.start's result on the opinion space: ok, skipped, or `fallback` with the reason codex exec runs instead."""
+    return member_call.start(_space(sd), name, MEMBERS[name], brief, schema, root, stage=stage, run=run, timeout=TIMEOUT_S)  # O(b + f + r)
 
 
 def _ran_round(sd: Path, rnd: int) -> Path | None:  # the results file of an earlier or still running review run for this round | O(f * s)
@@ -226,7 +199,7 @@ def cmd_reject(a: argparse.Namespace) -> int:  # O(k + s)
 
 def cmd_cleanup(a: argparse.Namespace) -> int:  # O(w * o * (r + f))
     sd = state.resolve(a.plan).resolve()  # O(d)
-    code, lines = opinion_cleanup.cleanup(sd, wait=a.wait, limit_s=WAIT_LIMIT_S)  # O(w * o * (r + f))
+    code, lines = member_call.close(_space(sd), wait=a.wait, limit_s=WAIT_LIMIT_S)  # O(w * o * (r + f))
     for line in lines:  # O(o) iterations
         print(line)  # O(1)
     return code  # O(1)

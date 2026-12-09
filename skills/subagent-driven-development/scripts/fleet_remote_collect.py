@@ -320,7 +320,7 @@ def collect(sd: str | Path, wid: str, report: dict[str, Any], sync: bool = False
         res = remote_apply.apply(project, remote["start"], sha, _allowed(project, remote["start"], sha, _owns(sd, rec, remote.get("owns"))))  # O(f)
     except (RuntimeError, OSError) as e:  # O(1)
         return _blocked(report, f"cannot apply {wid}'s work: {e}")  # O(1)
-    kept = f"refs/maxapp/{remote['label']}/{remote['name']}/{ref[len('refs/'):]}"  # the fetched snapshot's local ref | O(1)
+    kept = sha  # the fetched snapshot, a commit of the local repository | O(1)
     if res["conflicts"]:  # O(1)
         return _blocked(report,f"remote changes conflict with local edits: {', '.join(res['conflicts'])} (kept at {kept}); sl fleet collect {wid} retries once those local edits are resolved")  # O(f)
     with fs.locked(sd):  # O(1)

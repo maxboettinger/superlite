@@ -338,6 +338,9 @@ def test_hooks_fail_open_read_only_home(script, tmp_path):
             continue
         a = run_with_home(script, raw, proj, writable)
         b = run_with_home(script, raw, proj, read_only)
+        if script == "feedback-reminder":  # a reminder needs its once-per-session marker: unwritable, it stays silent
+            assert (b.returncode, b.stdout, b.stderr) == (0, "", ""), (script, name)
+            continue
         assert (b.returncode, b.stdout, b.stderr) == (a.returncode, a.stdout, a.stderr), (script, name)
     assert not read_only.exists()
 

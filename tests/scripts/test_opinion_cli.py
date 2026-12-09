@@ -177,7 +177,7 @@ def test_fallbacks_to_codex_exec(w: World, case: str) -> None:
     if case == "no-workflow":
         w.mp.setenv("FAKE_T3_WF_ERROR", "No workflow named member-call is registered.")
     if case == "snapshot":
-        def boom(*_a: Any) -> dict[str, str]:
+        def boom(*_a: Any, **_kw: Any) -> dict[str, str]:
             raise opinion_git.SnapshotError("boom")
         w.mp.setattr(opinion_git, "snapshot", boom)
     code, out, err = w.review(1)
@@ -484,9 +484,9 @@ def test_private_run_folder_reviews_the_launch_repository(w: World) -> None:
     sources: list[Path] = []
     real = opinion_git.snapshot
 
-    def snapshot(root: Path, sd: Path, nonce: str) -> dict[str, str]:
+    def snapshot(root: Path, sd: Path, nonce: str, **kw: Any) -> dict[str, str]:
         sources.append(root)
-        return real(root, sd, nonce)
+        return real(root, sd, nonce, **kw)
     w.mp.setattr(opinion_git, "snapshot", snapshot)
     code, out, err = w.review(1)
     assert code == 0, out + err

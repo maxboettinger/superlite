@@ -12,7 +12,10 @@ from __future__ import annotations  # O(1)
 
 import hashlib  # O(1)
 import json  # O(1)
+import os  # O(1)
 import re  # O(1)
+import secrets  # O(1)
+import shlex  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
@@ -88,11 +91,30 @@ def fetch(label: str, root: str | Path, name: str, ref: str, timeout_s: int = 12
     return out.decode("utf-8", "replace").strip()  # O(1)
 
 
-def remote_home(tree: str) -> str:  # O(l)
-    head, sep, _ = tree.partition("/.maxapp/trees/")  # O(l)
-    if not sep or not head:  # O(1)
-        raise RemoteError(f"cannot tell the home folder from tree path {tree}")  # O(1)
-    return head  # O(1)
+def tree_path(label: str, root: str | Path, name: str, base: str, timeout_s: int = 120) -> str:  # O(1)
+    """The path the host gives the tree `name`: push it at `base`, read the printed path, drop it again (a failed drop is a RemoteError). A tree of that name already on the host is a RemoteError and stays untouched."""
+    if any(t.get("name") == name for t in trees(label, root)):  # O(trees)
+        raise RemoteError(f"tree {name} exists on {label}; sl fleet collect or drop it first")  # O(1)
+    path = push(label, root, name, base, [], timeout_s)  # O(1)
+    drop(label, root, name, timeout_s)  # O(1)
+    return path  # O(1)
+
+
+def host_home(label: str, timeout_s: int = 20) -> str:  # O(machines)
+    """The home folder of the host `label`, read over ssh (`$SUPERLITE_SSH` replaces the ssh command)."""
+    row = next((m for m in hc.machines() if m.get("label") == label), {})  # O(machines)
+    cmd = shlex.split(os.environ.get("SUPERLITE_SSH") or "ssh")  # O(1)
+    try:  # O(1)
+        p = subprocess.run([*cmd, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", str(row.get("target") or label), 'printf %s "$HOME"'], capture_output=True, text=True, timeout=timeout_s)  # O(1)
+    except subprocess.TimeoutExpired:  # O(1)
+        raise RemoteError(f"{label}: cannot read the host home: timed out after {timeout_s} s") from None  # O(1)
+    except OSError as e:  # O(1)
+        raise RemoteError(f"{label}: cannot read the host home: {e}") from None  # O(1)
+    out = p.stdout.strip()  # O(1)
+    if p.returncode != 0 or not out:  # O(1)
+        err = p.stderr.strip().splitlines()  # O(1)
+        raise RemoteError(f"{label}: cannot read the host home: {err[-1] if err else f'exit {p.returncode}'}")  # O(1)
+    return out  # O(1)
 
 
 def read(label: str, path: str, offset: int = 0, timeout_s: int = 30) -> bytes:  # O(B)
@@ -127,9 +149,9 @@ def trees(label: str, root: str | Path, timeout_s: int = 30) -> list[dict[str, A
     return [t for t in found if isinstance(t, dict)] if isinstance(found, list) else []  # O(trees)
 
 
-def tree_name(sd: str | Path, wid: str) -> str:  # O(l)
+def tree_name(sd: str | Path, wid: str) -> str:  # a new name per call: a reset W counter never reuses one; a spawn computes it once and the worker record keeps it | O(l)
     project = Path(sd).resolve().parent  # O(l)
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", project.name).strip("-") + "-" + hashlib.sha256(str(project).encode()).hexdigest()[:6] + "/" + wid  # O(l)
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", project.name).strip("-") + "-" + hashlib.sha256(str(Path(sd).resolve()).encode()).hexdigest()[:6] + "/" + wid + "-" + secrets.token_hex(3)  # O(l)
 
 
 def plugin(label: str, superlite_root: str, timeout_s: int = 120) -> str:  # O(1)

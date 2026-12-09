@@ -135,7 +135,7 @@ def test_triage_marks_closed_issue(tmp_path):
     r = run("triage", "--repo", "o/r", cwd=tmp_path, env=env)
     assert r.returncode == 0, r.stderr
     assert "## filed: #77" in r.stdout and "- ids: abc123def456" in r.stdout
-    assert "sl feedback mark abc123def456`" in r.stdout  # the filed entry alone is offered for marking
+    assert "sl feedback mark abc123def456 --repo o/r`" in r.stdout  # the filed entry alone is offered for marking
     assert "#12" not in r.stdout  # closed 40 days ago: not fetched, so its entry stays a new group
     assert "- ids: fff000fff000" in r.stdout and "none (new)" in r.stdout
     calls = (tmp_path / "gh.log").read_text(encoding="utf-8").splitlines()
@@ -152,7 +152,7 @@ def test_triage_open_and_closed_issues_both_name_entries(tmp_path):
     r = run("triage", "--repo", "o/r", cwd=tmp_path, env=env)
     assert r.returncode == 0, r.stderr
     assert "## filed: #5" in r.stdout and "## filed: #6" in r.stdout and "2 groups" in r.stdout
-    assert "sl feedback mark aaaaaaaaaaaa bbbbbbbbbbbb" in r.stdout
+    assert "sl feedback mark aaaaaaaaaaaa bbbbbbbbbbbb --repo o/r`" in r.stdout
 
 
 @POSIX_ONLY

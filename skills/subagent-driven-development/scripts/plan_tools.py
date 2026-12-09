@@ -3762,6 +3762,9 @@ def _repo_key(plan: Plan, t: Task) -> str:  # O(d) the resolved external root of
 
 def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** fields of every task
     out: list[Issue] = []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import ship_tool  # lazy | O(1)
     for t in plan.tasks:  # O(n) iterations
         repo = t.repo  # O(k*s)
         if repo is None:  # O(1)
@@ -3774,7 +3777,7 @@ def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** field
         if not repo["test"]:  # O(1)
             out.append(Issue(f"{t.id}: external repo task has no **Repo test:** line (the test command run in its tree)", [t.id]))  # O(1)
         if not repo["ship"]:  # O(1)
-            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. maxapp ship -C {{tree}})", [t.id]))  # O(1)
+            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. {ship_tool.name() or 'the ship tool'} ship -C {{tree}})", [t.id]))  # O(1)
         elif "{tree}" not in repo["ship"] and "{root}" not in repo["ship"]:  # O(s)
             out.append(Issue(f"{t.id}: **Repo ship:** names neither {{tree}} nor {{root}}; it would run in the coordinator's checkout", [t.id]))  # O(1)
         if not plan.path:  # O(1)

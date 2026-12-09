@@ -1,8 +1,12 @@
 """Shared pytest options for the whole suite: `--shard K/N` splits the collected tests over N machines (CI runs 4 shards)."""
+import os
 import zlib
 from pathlib import Path
 
 import pytest
+
+os.environ["SUPERLITE_SHIP_TOOL"] = "maxapp"  # the suite runs with a configured ship tool, never the real machine's
+os.environ["SUPERLITE_FEEDBACK_FILING"] = "off"  # and never files on GitHub
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
