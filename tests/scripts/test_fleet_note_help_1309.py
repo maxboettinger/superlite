@@ -11,7 +11,7 @@ def test_spawn_help_says_note_is_a_file(capsys):
     assert e.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
     assert "--note FILE" in out
-    assert "path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package); inline text is not accepted" in out
+    assert "path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package) or to a final reviewer's --brief F; inline text is not accepted" in out
 
 
 def test_inline_note_text_error_says_file(world, capsys):

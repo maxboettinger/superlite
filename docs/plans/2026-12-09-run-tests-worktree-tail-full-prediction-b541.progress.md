@@ -1,0 +1,36 @@
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- unblocked: dispatched T1 at 22:07:50; waiting on fixes: none
+- commit T1 13f963d272 worktree tail
+- unblocked: dispatched T2 at 22:13:05; waiting on fixes: none
+- plan pass round 1: astra 8, sol 8 findings; T2 patched, T3 added for T1 follow-ups (astra-6/7/8, sol-6/7); sol-5 already handled by T1
+- commit T2 e248dda1cf full prediction from own rows
+- unblocked: dispatched T3 at 22:17:51; waiting on fixes: none
+- commit T3 c04fc55dff worktree tail follow-ups
+- tests fast passed=132 failed=0 skipped=0 seconds=41.8
+- tests fast passed=12 failed=1 skipped=0 seconds=4.3
+- tests fast passed=27 failed=0 skipped=0 seconds=9.5
+- commit T3 f848d7807e worktree tail follow-ups
+- tests full passed=21521 failed=8 skipped=13 seconds=398.4
+- commit T1 189714409f worktree tail
+- Ruling: T3 also commits tests/scripts/test_docs_b245.py - final-review fix outside every Owns
+- commit T3 5863a90135 worktree tail follow-ups
+- Ruling: T1 also commits tests/scripts/test_run_tests_full_predict_1703.py - F-T1-1 regression test for the ty narrowing lives in T2's prediction test file
+- commit T1 ba562c2433 worktree tail
+- tests full passed=22020 failed=0 skipped=17 seconds=405.4
+- final review round 1 opinion: sol-1 same as FR1 F-T1-2; sol-2 and sol-5 rejected; sol-3, sol-4, sol-6, sol-7, sol-8 go to a run_tests.py fixer after F-T1-2
+- tests fast passed=525 failed=0 skipped=1 seconds=38.9
+- commit T2 7577d9e04a full prediction from own rows
+- commit T1 1d1bf13d15 worktree tail
+- commit T1 cc45858644 worktree tail
+- tests full passed=22028 failed=5 skipped=17 seconds=415.9
+- tests fast passed=23 failed=0 skipped=0 seconds=7.9
+- commit T1 ba25599835 worktree tail
+- tests full passed=22034 failed=0 skipped=17 seconds=519.4
+- final review round 1: CHANGES_REQUESTED (2 findings, fixed by F-T1-2, F-T2-1; sol opinion 8: 5 fixed by F-T1-3, 2 rejected, 1 duplicate); full run 22034 passed, 0 failed, 17 skipped
+- Ruling: suite_key(a, spec) gains optional argv and junit parameters (FR2-2 contract note; lead's ruling)
+- commit T1 c026eac691 worktree tail
+- tests full passed=22035 failed=0 skipped=17 seconds=411.1
+- final review round 2: CHANGES_REQUESTED (FR2-1 fixed by F-T1-10; FR2-2 ruled); full run 22035 passed, 0 failed, 17 skipped
+- commit T1 957fac6d52 worktree tail
+- final review round 3: CHANGES_REQUESTED (FR3-1 fixed by F-T1-11 after the round cap; FR3-2 seam incidents resolved by the FR2-2 ruling); no fourth round
+- tests fast passed=45 failed=0 skipped=0 seconds=14.4

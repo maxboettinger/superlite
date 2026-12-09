@@ -1,0 +1,32 @@
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- unblocked: dispatched T1 T2 at 22:04:54; waiting on fixes: none
+- commit T1 306aa42123 resume releases a stale dispatch
+- commit T2 07da3097f2 AskUserQuestion answer counts as approval
+- unblocked: dispatched T4 at 22:13:06; waiting on fixes: T3
+- unblocked: dispatched T3 at 22:13:39; waiting on fixes: none
+- commit T3 078eb6cddc resume releases only a task it can prove idle
+- commit T4 5966580876 approval counts only an approve answer from tool_response
+- Ruling: T4 also commits tests/scripts/fixtures/rules_684/writing_plans.txt - the rules_684 fixture mirrors review-plan.md step 2 verbatim (test_no_plan_rule_lost), so T4's wording change needs it
+- commit T4 bdac1b7c14 approval counts only an approve answer from tool_response
+- tests fast passed=113 failed=0 skipped=0 seconds=22.0
+- tests fast passed=1087 failed=0 skipped=0 seconds=107.7
+- tests fast passed=5 failed=0 skipped=0 seconds=29.4
+- tests fast passed=3 failed=0 skipped=0 seconds=160.7
+- tests full passed=21534 failed=7 skipped=13 seconds=386.3
+- commit T1 c0410013cb resume releases a stale dispatch
+- tests full passed=22028 failed=3 skipped=17 seconds=398.8
+- tests fast passed=106 failed=0 skipped=0 seconds=13.7
+- commit T2 001e2139a1 AskUserQuestion answer counts as approval
+Ruling: FR1 contract finding closed: T3's Produces line `orchestrator.release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]` supersedes T1's two-argument form (T1's block stays frozen; resume is the only caller and passes plan) - the plan pass asked for the plan check - cost if wrong: one stale Produces line in a shipped plan.
+Ruling: FR1 pt_review findings closed without a code change: test_superlite_real_wins_over_config_env and test_part3_runs_consumer_cmd_for_subfolder_package are the known load flakes of B525 and B535 (producer server did not start in 20 s under full-suite load); both files passed in an isolated rerun (106 passed with the 1700 test file) and this batch touches no pt_review code - cost if wrong: a real pt_review regression ships; the stamped full run is the check.
+- final review round 1: CHANGES_REQUESTED (3 findings, closed by the two rulings above, no code change)
+- tests fast passed=21 failed=4 skipped=0 seconds=1.1
+- tests fast passed=78 failed=18 skipped=0 seconds=7.3
+- tests fast passed=18 failed=9 skipped=0 seconds=10.1
+- tests fast passed=96 failed=0 skipped=0 seconds=7.0
+- commit T2 15537e98e8 AskUserQuestion answer counts as approval
+- tests fast passed=41 failed=0 skipped=0 seconds=12.5
+- commit T1 edca6e66ef resume releases a stale dispatch
+- tests full passed=22045 failed=0 skipped=17 seconds=492.3
+- final review round 2: CHANGES_REQUESTED (1 finding: the release_stale contract incident; closed by incident resolve, no code change)
+- final review round 3: APPROVED

@@ -43,6 +43,7 @@ While the budget is paused (spend above the cap), every `spawn` that names a `--
 `spawn` (not `--for-dispatch`, which dispatch gates itself) refuses on a nearly full disk: `BLOCKED: fleet spawn: disk: ...`, exit 3; below the warn level it warns on stderr (#614). A local spawn from a launchd session other than Aqua, in a project that drives a Mac app, prints one `fleet: warning: launchd session ...` stderr line (#798).
 `sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session, and leaves a lead's ready workers to that lead; `status` names it after a worker found dead or resumed without its launch argv (#577, #1587).
 `spawn --for-review|--package ... --note FILE` appends FILE to the generated review brief under `## Coordinator notes` (#604).
+`spawn --role final-reviewer --brief F --note FILE` appends FILE to F itself under `## Coordinator notes`, once, before a packet's footer, before the worker starts (#1693).
 That brief copies the lead's standing note, then the lead brief's "copy this sentence into every worker brief." sentences, before those notes (#1310).
 `spawn --role writer --brief F` needs an `Output: <file>` line in F: the writer may write only that file, inside the project or the run folder (#604).
 A remote dispatch write worker gets its pool.json entry, busy on its task, and `--for-dispatch` re-adds a lost one and drops a taskless one first, so a task is never sent twice (#1057).
@@ -1498,6 +1499,17 @@ def _brief_arg(argv: Sequence[str]) -> str | None:  # the value of the last --br
     return found  # O(1)
 
 
+def before_footer(text: str, block: str) -> str:  # TEXT with BLOCK appended; before a review packet's `End of packet (N lines)` footer, whose counts it updates (#1693) | O(len)
+    body, _, last = text.rstrip("\n").rpartition("\n")  # O(len)
+    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):  # O(1)
+        return text.rstrip("\n") + "\n\n" + block  # O(len)
+    body = body.rstrip("\n") + "\n\n" + block.rstrip("\n")  # O(len)
+    n = body.count("\n") + 1 + 2  # the blank line and the End line, as pt_review counts | O(len)
+    head = f"This packet has {n} lines and ends with `End of packet ({n} lines)`"  # O(1)
+    body = re.sub(r"This packet has \d+ lines and ends with `End of packet \(\d+ lines\)`", head, body, count=1)  # the head line only, not a quote of it | O(len)
+    return body + f"\n\nEnd of packet ({n} lines)\n"  # O(len)
+
+
 def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with the plan's Global constraints appended as one section; unchanged when it has them, no plan, or none stated (#635); review and fix briefs keep it by ruling (#1059) | O(L + len)
     if plan is None or re.search(r"^#{1,4}\s+Global constraints", text, re.I | re.M):  # O(len)
         return text  # O(1)
@@ -1506,7 +1518,7 @@ def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with th
     lines = wave0.constraint_lines(plan_tools.Plan.load(str(plan)))  # O(L)
     if not lines:  # O(1)
         return text  # O(1)
-    return text.rstrip("\n") + "\n\n## Global constraints\n\n" + "\n".join(lines) + "\n"  # O(len)
+    return before_footer(text, "## Global constraints\n\n" + "\n".join(lines) + "\n")  # O(len)
 
 
 def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewrite the brief file with the constraints section; whether it changed. Any error leaves it as it was (#635) | O(L + len)
@@ -1519,6 +1531,35 @@ def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewr
         p.write_text(new, encoding="utf-8")  # O(file)
     except (Exception, SystemExit):  # noqa: BLE001 | O(1) a send never fails on it
         return False  # O(1)
+    return True  # O(1)
+
+
+FINAL_NOTE_INTRO = "These notes add to the review packet above; review everything it lists all the same, and answer each note in a finding or a Checked: line."  # O(1)
+
+
+def with_note(text: str, note: str) -> str:  # TEXT with the notes block last before its footer (#1693); unchanged for a blank note or when the block is there | O(len)
+    if not note.strip():  # O(len)
+        return text  # O(1)
+    block = "## Coordinator notes\n\n" + FINAL_NOTE_INTRO + "\n\n" + note.strip() + "\n"  # O(len)
+    body, _, last = text.rstrip("\n").rpartition("\n")  # O(len)
+    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):  # O(1)
+        body = text  # O(1)
+    if body.rstrip("\n").endswith(block.rstrip("\n")):  # by position: a quote of the block elsewhere does not count | O(len)
+        return text  # O(1)
+    return before_footer(text, block)  # O(len)
+
+
+def add_note(brief: str | Path, note: str, plan: str | Path | None = None) -> bool:  # give a final reviewer's brief the constraints and the notes block in one atomic write; whether it changed. Read and write errors propagate (#1693) | O(L + len)
+    p = Path(brief).resolve()  # the replace keeps a symlinked brief a link | O(depth)
+    text = p.read_text(encoding="utf-8")  # O(file)
+    try:  # O(1)
+        new = with_constraints(text, plan)  # O(L + len)
+    except (Exception, SystemExit):  # noqa: BLE001 | O(1) a send never fails on the constraints (#635)
+        new = text  # O(1)
+    new = with_note(new, note)  # O(len)
+    if new == text:  # O(len)
+        return False  # O(1)
+    jsonfile.write_atomic(p, new, mode=p.stat().st_mode & 0o777, mkdir=False)  # a failed write leaves the brief as it was; the brief's permission bits stay | O(file)
     return True  # O(1)
 
 
@@ -1887,6 +1928,13 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
     if a.for_review is not None or a.package:  # O(1)
         ids = [x for v in a.for_review or [] for x in re.split(r"[,\s]+", v) if x]  # O(len)
         return for_review(sd, a.plan, state.project(sd), ids, a.package, a.over_limit, a.machine_wait, note, a.machine, **bkw)  # O(L + e + spawn + send)
+    if note and a.role == "final-reviewer" and a.brief:  # the lead's notes go in before any worker starts (#1693) | O(1)
+        import orchestrator  # noqa: E402 | O(1) lazy
+        try:  # O(1)
+            add_note(a.brief, note, orchestrator.plan_file(sd, a.plan))  # O(L + len)
+        except (OSError, UnicodeError) as e:  # O(1)
+            print(f"error: cannot add the note to brief {Path(a.brief).resolve()}: {e}", file=sys.stderr)  # O(1)
+            return 2  # O(1) before any pane
     placed = False  # the machine came from placement, not from --machine | O(1)
     web: dict[str, Any] = {"web": True} if a.web else {}  # only a set flag is passed on (#1252) | O(1)
     if a.brief and not a.machine and not forced and not (a.role == "research" and output):  # an Output: file is written here, so no placement (#1252) | O(1)
@@ -2061,7 +2109,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
     s.add_argument("--plan")  # O(1)
     s.add_argument("--for-review", nargs="*", default=None)  # O(1) task ids, commas or spaces
     s.add_argument("--package")  # O(1) alone it means --for-review of the package's committed tasks
-    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package); inline text is not accepted")  # O(1)
+    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package) or to a final reviewer's --brief F; inline text is not accepted")  # O(1)
     s.add_argument("--brief")  # O(1) a plain spawn sends this brief file to the new worker
     s.add_argument("--label", default="")  # O(1) the brief's task label
     s.add_argument("--wait", action="store_true")  # O(1) then waits for its report
@@ -2306,8 +2354,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
         if a.brief and (a.for_dispatch or a.for_review is not None or a.package):  # O(1)
             print("error: --brief is for a plain spawn", file=sys.stderr)  # O(1)
             return 2  # O(1)
-        if a.note is not None and a.for_review is None and not a.package:  # O(1)
-            print("error: --note is for --for-review or --package", file=sys.stderr)  # O(1)
+        if a.note is not None and a.for_review is None and not a.package and not (a.role == "final-reviewer" and a.brief):  # O(1)
+            print("error: --note is for --for-review, --package or --role final-reviewer --brief F", file=sys.stderr)  # O(1)
             return 2  # O(1)
         note = None  # O(1)
         if a.note is not None:  # before any pane | O(1)

@@ -470,6 +470,7 @@ SHELL_FENCES = ("sh", "bash", "zsh", "shell")  # O(1) fence info strings whose l
 CONSOLE_FENCES = ("console", "shell-session")  # O(1)
 SCRIPT_EXT = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl")  # O(1)
 RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b:?(?:[\s,]*\b(?:it|them|this|that|the|a|with|via|using|through|command|script|and|or)\b){0,2}[\s,]*$", re.IGNORECASE)  # O(1) a lone word counts as a command only right after one of these, two filler words at most
+WRITER_CUE = re.compile(RUN_CUE.pattern.replace("(?:run|execute|invoke|time|benchmark|measure)", "(?:run|execute|invoke|time|benchmark|measure|pass|passes|lint)"), re.IGNORECASE)  # O(1) RUN_CUE with pass and lint: a writer brief asks for a lint to pass (#1702)
 LIST_GAP = re.compile(r"(?:[\s,]|\band\b|\bor\b)*", re.IGNORECASE)  # O(1) text between two spans of one list
 NEGATION = re.compile(r"(?:\b(?:never|not|no)\b|n't)(?:\s+[^\s,]+){0,2}\s*$", re.IGNORECASE)  # O(1) a negation word, then two words at most and no comma, ends the clause before a candidate
 _SCRIPT_WORD = r"[\w.~/-]*[\w]\.(?:sh|bash|zsh|py|rb|pl)\b"  # O(1)
@@ -484,6 +485,9 @@ SUBCOMMANDS = frozenset(("test", "build", "run", "check", "lint", "bench", "inst
 BARE_NOUNS = frozenset(("go", "make", "sh", "swift", "uv", "node", "perl", "zsh", "bun"))  # O(1) runner words that are also plain nouns: a bare one is no run step
 RUN_RUNNER = re.compile(r"\b(?:run|execute|invoke)\s+(?:the\s+)?(?P<r>" + _RUNNER + r")(?![\w-]|\.\w)", re.IGNORECASE)  # O(1) a prose run step of an interpreter or build or test tool (#1677)
 INTERP_SCRIPT = re.compile(r"(?<![\w./~-])(?P<js>(?=(?:node|bun|deno)\b))?(?P<r>" + _INTERP + r")(?:\s+-[\w-]+(?:=\S+)?){0,8}\s+(?!-)(?:" + _SCRIPT_WORD + r"|(?(js)[\w./~-]*\w\.\w+\b|(?!)))", re.IGNORECASE)  # O(1) an interpreter, up to 8 options and a script file (any extension after node, bun or deno), in prose with no cue
+PATH_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a)\s+)?(?P<p>(?![/~-])[\w.+-]*(?:/[\w.+-]+)+)(?![\w.+/~-])", re.IGNORECASE)  # O(1) a writer brief's prose run step of a relative path with a / (#1702)
+BUT_WORD = re.compile(r"\bbut\b", re.IGNORECASE)  # O(1)
+NOT_RUNNABLE_FILE = re.compile(r"\w\.(?!(?:sh|bash|zsh|py|rb|pl)$)[A-Za-z][A-Za-z0-9]*$", re.IGNORECASE)  # O(1) a file name ending in an extension that is no script's: tools/pool.md, x.json (#1702)
 _NEXT_WORD = re.compile(r"\s+(\S+)")  # O(1)
 _WS = re.compile(r"\s+")  # O(1)
 _FILE_WORD = re.compile(r"[\w.~/-]*\w\.\w+")  # O(1) a file name with an extension
@@ -603,7 +607,7 @@ def _runner_text(line: str, runner: str, end: int) -> str:  # O(1)
     return " ".join(parts)  # O(1)
 
 
-def _prose_runs(line: str, skip: frozenset[int] = frozenset()) -> list[tuple[int, str]]:  # O(line)
+def _prose_runs(line: str, skip: frozenset[int] = frozenset(), interp: bool = True) -> list[tuple[int, str]]:  # O(line)
     """(position, command) of the prose run steps of LINE, a code-span-blanked line, leaving out runners at SKIP (#1677)."""
     out: list[tuple[int, str]] = []  # O(1)
     for m in RUN_RUNNER.finditer(line):  # O(line)
@@ -613,13 +617,15 @@ def _prose_runs(line: str, skip: frozenset[int] = frozenset()) -> list[tuple[int
         if " " not in text and m.group("r").lower() in BARE_NOUNS:  # O(1)
             continue  # O(1)
         out.append((m.start(), text))  # O(1)
-    for m in INTERP_SCRIPT.finditer(line):  # O(line)
+    for m in INTERP_SCRIPT.finditer(line) if interp else ():  # O(line)
         out.append((m.start(), _runner_text(line, m.group("r"), m.end("r"))))  # O(1)
     return out  # O(line)
 
 
-def _scan(text: str, strict: bool) -> list[str]:  # O(n)
-    """Commands named in TEXT, first-seen. STRICT applies the program, run-cue and negation filters; without it every span, fence line and run step counts."""
+def _scan(text: str, strict: bool, writer: bool = False) -> list[str]:  # O(n)
+    """Commands named in TEXT, first-seen. STRICT applies the program, run-cue and negation filters; without it every span, fence line and run step counts.
+    WRITER (with STRICT) keeps only the commands the text asks its worker to run: no fence lines, a span needs WRITER_CUE and no negation before the cue, no bare interpreter and script, no PATH lookup, and a relative path after a run verb counts (#1702)."""
+    cue_re = WRITER_CUE if writer else RUN_CUE  # O(1)
     known: dict[str, bool] = {}  # O(1)
 
     def first_ok(word: str, need_path: bool) -> bool:  # O(1)
@@ -638,8 +644,10 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
     for line in text.splitlines():  # O(n)
         st = line.strip()  # O(1)
         if fence is not None:  # O(1)
-            if st.startswith(fence[0] * fence[1]) and not st.strip(fence[0]):  # O(1)
+            if len(st) >= fence[1] and not st.strip(fence[0]):  # O(line) a closing fence is fence characters only, at least as many as the opening one
                 fence = None  # O(1)
+                continue  # O(1)
+            if writer:  # O(1)
                 continue  # O(1)
             mode = fence[2] if strict else "shape"  # O(1)
             if mode is None or not st or st.startswith("#"):  # O(1)
@@ -677,9 +685,32 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
                     cue, neg = verdict  # O(1) a span list shares one verdict
                 else:  # O(1)
                     c = clause(start)  # O(1)
-                    cue = RUN_CUE.search(re.sub(r"`[^`]*`", "", c)) is not None  # O(1) earlier spans of a list drop out
+                    if writer:  # O(1) a `but` followed by a new cue starts a new run clause: a negation before it is not this clause's
+                        buts = list(BUT_WORD.finditer(c))  # O(1)
+                        if buts and cue_re.search(c[buts[-1].end():]):  # O(1)
+                            c = c[buts[-1].end():]  # O(1)
+                    bare = re.sub(r"`[^`]*`", "", c)  # O(1) earlier spans of a list drop out
+                    found_cue = cue_re.search(c if writer else bare)  # O(1) a writer cue sits right before the span: an earlier span between cue and this one makes it an argument
+                    cue_text = c  # O(1) the text found_cue's offsets index
+                    if writer and found_cue is None:  # O(1) a cue before file-name spans only: `Lint `docs/a.md` with `scripts/x``
+                        found_cue, cue_text = cue_re.search(bare), bare  # O(1)
+                        if found_cue is not None:  # O(1)
+                            removed = 0  # O(1)
+                            for sm in re.finditer(r"`[^`]*`", c):  # O(1)
+                                words_sm = sm.group()[1:-1].split(None, 1)  # O(1)
+                                if sm.start() - removed >= found_cue.start() and not (words_sm and NOT_RUNNABLE_FILE.search(words_sm[0].rsplit("/", 1)[-1])):  # O(1)
+                                    found_cue = None  # O(1)
+                                    break  # O(1)
+                                removed += sm.end() - sm.start()  # O(1)
+                    cue = found_cue is not None  # O(1)
                     neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
+                    if writer and found_cue:  # O(1) `Do not lint it with`
+                        neg = neg or NEGATION.search(re.sub(r"`[^`]*`", "", cue_text[:found_cue.start()])) is not None  # O(1)
                 verdict, prev_end = (cue, neg), _end  # O(1)
+                if writer:  # O(1)
+                    if cue and not neg and not words[0].startswith("-") and not NOT_RUNNABLE_FILE.search(words[0].rsplit("/", 1)[-1]):  # O(1) a file name with a non-script extension is an argument, no command
+                        hits.append((start, content))  # O(1)
+                    continue  # O(1)
                 if not neg and INTERP_SCRIPT.match(content):  # O(1) an interpreter and a script file count with no cue and no PATH lookup
                     hits.append((start, content))  # O(1)
                     continue  # O(1)
@@ -703,7 +734,14 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
 
         by_start = {sp[0]: sp for sp in spans}  # O(spans)
         paired: set[int] = set()  # O(1)
+        blocked: set[int] = set()  # O(1) writer: run verbs whose prose runner is no command: a code span between verb and runner, or the runner is only a path's first directory
+        for m in RUN_RUNNER.finditer(prose) if writer else ():  # O(line)
+            end = m.end("r")  # O(1)
+            if "`" in line[m.start():m.start("r")] or (end < len(prose) and not prose[end].isspace() and prose[end] not in ".,;:!?)"):  # O(1)
+                blocked.add(m.start())  # O(1)
         for m in RUN_RUNNER.finditer(prose):  # O(line)
+            if m.start() in blocked:  # O(1)
+                continue  # O(1)
             if not re.fullmatch(_INTERP, m.group("r"), re.IGNORECASE):  # O(1)
                 continue  # O(1)
             gap = _WS.match(line, m.end())  # O(1)
@@ -718,13 +756,24 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
                 hits.append((m.start(), m.group("r") + " " + line[sp[1]:sp[2]].strip()))  # O(span)
         if paired:  # O(1)
             hits = [h for h in hits if h[0] not in paired]  # O(h)
-        for pos, cmd in _prose_runs(prose, frozenset(taken)):  # O(line)
+        for pos, cmd in _prose_runs(prose, frozenset(taken | blocked), not writer):  # O(line)
             taken.add(pos)  # O(1)
             if not strict or not negated(pos):  # O(1)
                 hits.append((pos, cmd))  # O(1)
         for m in RUN_STEP.finditer(prose):  # O(line)
+            if writer and (m.start() in blocked or "`" in line[m.start():m.end()]):  # O(1) a code span between the verb and its argument: the argument is not what runs
+                continue  # O(1)
             if m.start() not in taken and (not strict or not negated(m.start())):  # O(1)
                 hits.append((m.start(), m.group("script") or m.group("opt") or m.group(0)))  # O(1)
+                taken.add(m.start())  # O(1)
+        for m in PATH_STEP.finditer(prose) if writer else ():  # O(line)
+            path = m.group("p").rstrip(".")  # O(1)
+            name = path.rsplit("/", 1)[-1]  # O(1)
+            if m.start() in taken or negated(m.start()) or ("." in name and not name.lower().endswith(SCRIPT_EXT)):  # O(1)
+                continue  # O(1)
+            if "`" in line[m.start():m.start("p")]:  # O(gap) a code span between the verb and the path: the path is not what runs
+                continue  # O(1)
+            hits.append((m.start(), path if path != m.group("p") else _runner_text(line, path, m.end("p"))))  # O(1) a trailing period ends the command; LINE, not PROSE, so a code span ends the arguments
         found += [c for _, c in sorted(hits)]  # O(h log h)
     return list(dict.fromkeys(found))  # O(n)
 
@@ -734,11 +783,16 @@ def brief_commands(text: str) -> list[str]:  # O(n)
     return _scan(text, True)  # O(n)
 
 
-def _note_commands(sd: Path) -> set[str]:  # O(file)
-    """Every span, fence line and run step of the standing note and the worker-rule sentences, each note joined into one line (#1610)."""
+def writer_commands(text: str) -> list[str]:  # O(n)
+    """The commands a writer brief asks its worker to run, first-seen; a writer brief quotes commands as file content, so a span needs a run, pass or lint cue (#1702)."""
+    return _scan(text, True, True)  # O(n)
+
+
+def _note_commands(sd: Path, writer: bool = False) -> set[str]:  # O(file)
+    """Every span, fence line and run step of the standing note and the worker-rule sentences, each note joined into one line (#1610); WRITER adds the path steps only a writer brief counts (#1702)."""
     import findings  # O(1)
     notes = [" ".join(s.strip() for s in findings.standing_note(sd))] + findings.worker_rules(sd)  # O(file)
-    return {c for n in notes for c in _scan(n, False)}  # O(file)
+    return {c for n in notes for c in _scan(n, False) + (writer_commands(n) if writer else [])}  # O(file)
 
 
 def fleet_research_refusal(command: str) -> str | None:  # O(n * rules)
@@ -841,6 +895,15 @@ def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> l
                        + "; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
                        "so run them yourself, or spawn an implementer to run them (`sl fleet spawn --role implementer --brief <file>`; its brief names "
                        "the output file), and put their output, or a file holding it, into the research brief (#1610)")  # O(1)
+    if role == "writer":  # O(n)
+        import findings  # O(1)
+        skip = _note_commands(sd, True) if sd is not None else set()  # O(file)
+        asked = [c for c in writer_commands(findings.unquoted(text, sd)) if c not in skip]  # O(n)
+        if asked:  # O(1)
+            more = ", and %d more" % (len(asked) - CMD_CAP) if len(asked) > CMD_CAP else ""  # O(1)
+            out.append("warning: the brief asks for commands a writer cannot run: " + ", ".join("`%s`" % c for c in asked[:CMD_CAP]) + more
+                       + "; a writer has no shell, so write the limits any check among them enforces (such as a line length or a banned word) "
+                       "into the brief, and run that check yourself on its Output file after it reports (#1702)")  # O(1)
     return out  # O(1)
 
 
