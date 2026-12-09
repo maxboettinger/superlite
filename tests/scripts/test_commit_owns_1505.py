@@ -184,11 +184,13 @@ def test_autocommit_nothing_of_its_own_commits_no_staged_file(tmp_path):
     write(repo, SHARED, NEW)
     git(repo, "add", SHARED)
     head = git(repo, "rev-parse", "HEAD")
+    entry = git(repo, "ls-files", "-s", "src/a.py")
     r = real_commit(repo)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "T1 FAILED: nothing to commit" in r.stdout
     assert git(repo, "rev-parse", "HEAD") == head
-    assert staged(repo) == [SHARED]
+    assert staged(repo) == ["src/a.py", SHARED]
+    assert git(repo, "ls-files", "-s", "src/a.py") == entry
 
 
 def test_autocommit_reads_paths_literally(tmp_path):

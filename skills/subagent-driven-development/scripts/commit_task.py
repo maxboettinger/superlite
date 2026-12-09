@@ -194,6 +194,40 @@ def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) ->
     return r  # O(1)
 
 
+def index_entries(paths: list[str]) -> dict[str, list[str]]:  # O(index entries under paths) + process spawn; path -> its `<mode> <id> <stage>\t<path>` records (several when conflicted)
+    out: dict[str, list[str]] = {}  # O(1)
+    if not paths:  # no pathspec would list the whole index | O(1)
+        return out  # O(1)
+    for rec in git("--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths).stdout.split("\0"):  # O(e) iterations
+        if rec:  # O(1)
+            out.setdefault(rec.split("\t", 1)[1], []).append(rec)  # O(len rec)
+    return out  # O(1)
+
+
+def empty_blob() -> str:  # O(1) + process spawn; the object id of an empty blob (what an intent-to-add entry records)
+    return subprocess.run(["git", "hash-object", "-t", "blob", "--stdin"], input="", capture_output=True, text=True).stdout.strip()  # O(1) + process spawn
+
+
+def restore_index(paths: list[str], before: dict[str, list[str]], after: dict[str, list[str]], ita: set[str]) -> str | None:  # O(index entries under paths) + 3 process spawns; puts each entry this call's add changed back to `before`, the worktree untouched; a path changed since the add by another writer stays (#1625). None on success, else git's first stderr line
+    if not paths:  # O(1)
+        return None  # O(1)
+    now = index_entries(paths)  # O(e) + process spawn
+    recs = [r for v in before.values() for r in v]  # O(e)
+    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), ["0 " + "0" * 40])[0].split()[1])  # id length | O(1)
+    back = [f for f in sorted(set(now) | set(before)) if now.get(f, []) == after.get(f, [])]  # paths still as the add left them | O(e)
+    data = "".join(f"0 {'0' * width}\t{f}\0" + "".join(r + "\0" for r in ([] if f in ita else before.get(f, []))) for f in back)  # O(e)
+    if data:  # O(1)
+        r = subprocess.run(["git", "update-index", "-z", "--index-info"], input=data, capture_output=True, text=True, encoding="utf-8")  # O(e) + process spawn
+        if r.returncode != 0:  # O(1)
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git update-index failed"  # O(len)
+    again = [f for f in back if f in ita]  # intent-to-add entries go back as intent-to-add | O(e)
+    if again:  # O(1)
+        r = git("--literal-pathspecs", "add", "-N", "--", *again, check=False)  # O(e) + process spawn
+        if r.returncode != 0:  # O(1)
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git add -N failed"  # O(len)
+    return None  # O(1)
+
+
 def ignored(path: str) -> bool:  # O(len path)
     p = "/" + path  # O(1)
     return any(f"/{part}" in p for part in IGNORED_PARTS) or path.endswith(".pyc")  # O(len path)
@@ -1422,28 +1456,48 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
     if autocommit.is_on():  # opt-in: a real commit on the user's branch | O(1)
         indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))  # O(m) + process spawn
         add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add | O(m) stat
-        if add:  # O(1)
-            git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
-        title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
-        trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
-        commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
-        index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
-        if any(os.path.exists(h) for h in heads):  # git takes no partial commit now | O(1) stat
-            foreign, r = commit_snapshot(index, mine, commit)  # O(index) + git spawns
-            if r is None:  # O(1)
-                return fail(1, "a merge or cherry-pick is in progress and the index holds files outside this commit: "  # O(m)
-                               + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
-        else:  # always name the paths: a file staged at any moment stays out (#1505) | O(1)
-            staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))  # O(index) + process spawn
-            own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]  # O(m)
-            if not own:  # no path here would commit the whole index | O(1)
-                return fail(1, "nothing to commit")  # O(1)
-            r = git(*commit, "--", *own, check=False)  # O(m) + process spawn
-        if r.returncode != 0:  # O(1)
-            err = (r.stderr or r.stdout).strip()  # O(len)
-            print(err, file=sys.stderr)  # O(1)
-            return fail(1, "git commit failed: " + (err.splitlines() or ["no output"])[0][:120])  # O(len)
-        sha = git("rev-parse", "HEAD").stdout.strip()  # O(1) + process spawn
+        before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625) | O(e) + process spawn
+        after: dict[str, list[str]] = {}  # O(1)
+        ita: set[str] = set()  # paths staged as intent-to-add before the call | O(1)
+        empty = empty_blob() if before else ""  # one id for every record | O(1) + process spawn
+        if any(r.split()[1] == empty for v in before.values() for r in v):  # O(e)
+            ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}  # O(e) + process spawn
+
+        def put_back() -> None:  # O(e) + process spawns
+            text = restore_index(add, before, after, ita)  # O(e) + process spawns
+            if text:  # O(1)
+                print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)  # O(m)
+
+        def undo(why: str) -> tuple[int, None]:  # put the index back, then fail | O(e) + process spawns
+            put_back()  # O(e) + process spawns
+            return fail(1, why)  # O(1)
+        try:  # an nt.die between the add and the commit still puts the index back | O(1)
+            if add:  # O(1)
+                git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
+                after = index_entries(add)  # O(e) + process spawn
+            title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
+            trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
+            commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
+            index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
+            if any(os.path.exists(h) for h in heads):  # git takes no partial commit now | O(1) stat
+                foreign, r = commit_snapshot(index, mine, commit)  # O(index) + git spawns
+                if r is None:  # O(1)
+                    return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "  # O(m)
+                                + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
+            else:  # always name the paths: a file staged at any moment stays out (#1505) | O(1)
+                staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))  # O(index) + process spawn
+                own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]  # O(m)
+                if not own:  # no path here would commit the whole index | O(1)
+                    return undo("nothing to commit")  # O(1)
+                r = git(*commit, "--", *own, check=False)  # O(m) + process spawn
+            if r.returncode != 0:  # O(1)
+                err = (r.stderr or r.stdout).strip()  # O(len)
+                print(err, file=sys.stderr)  # O(1)
+                return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])  # O(len)
+            sha = git("rev-parse", "HEAD").stdout.strip()  # O(1) + process spawn
+        except SystemExit:  # O(1)
+            put_back()  # O(e) + process spawns
+            raise  # O(1)
     else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched | O(m) + git spawns
         sha, reused = autocommit.record(tid, task["title"], mine, a.plan)  # O(m) + process spawn
         if reused:  # nothing changed since the task's own checkpoint: no new commit | O(1)
@@ -1607,6 +1661,8 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
                     print(f"{tid}: probe files committed: {' '.join(pf)} (a background probe_run wrote them{hint})")  # O(m)
         else:  # a task that is not checkpointed always says so, one task or several (#179) | O(1)
             print(f"{tid} FAILED: {a.failed.get(tid, 'not checkpointed')}")  # O(1)
+    if committed and not autocommit.is_on():  # the SHA is a hidden checkpoint: say how to get branch commits (#1606) | O(c)
+        print(f"{' '.join(committed)}: checkpoint, not on the branch: sl autocommit apply --plan {shlex.quote(plan_arg if given else a.plan)}", file=sys.stderr)  # O(c)
     if getattr(a, "owned_notes", None):  # a file a later task of this call checkpointed prints nothing (#667) | O(m) + process spawns
         for f in changed_vs_parent(list(a.owned_notes)):  # O(m)
             note_once(a, f"left uncommitted (owned by {', '.join(a.owned_notes[f])}, changed after its checkpoint; run commit_task {a.owned_notes[f][0]}): {f}")  # O(1)

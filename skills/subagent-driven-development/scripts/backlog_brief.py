@@ -347,7 +347,9 @@ WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave wit
              "<summary path>` for a `run_tests --background` run, so one wait covers both; on TIMEOUT run it again), never as a "
              "background command: under memory pressure Claude Code stops an idle session's background commands, and a restarted "
              "wait still reports every worker that finished meanwhile. A shell loop that polls (`sleep`, `until grep`) is a defect: "
-             "wait with `fleet wait` or `run_tests --wait`.")  # O(1)
+             "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off `maxapp remote '<command>'` run) gets no background wait "
+             "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
+             "into several such calls.")  # O(1)
 
 BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final review (UI screenshots go in .superlite/render/, its packet lists them), the test layers. "
               "Builds: the verdict is `sl run_tests` (the project's test command; a project with `.maxapp` runs `maxapp test`, "
@@ -356,10 +358,12 @@ BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final re
               "worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes "
               "scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs "
               "only when an issue's acceptance asks for a running-app check; copy this sentence into every worker brief.")  # O(1)
+CHECKPOINT_RULE = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `{sl} autocommit apply --plan .superlite` "
+                   "puts every task on the branch before `{sl} finish`; a run with no plan task ids (a debug run with scope from "
+                   "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")  # O(1) (#1606, #1624)
 FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution lines once, at the start: `{sl} autocommit trailers "
                 "--plan .superlite --trailer \"Key: value\"`, one `--trailer` per attribution line your harness requires; commit_task, "
-                "autocommit apply and finish end every commit with them; autocommit off: `{sl} autocommit apply --plan .superlite` "
-                "first), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
+                "autocommit apply and finish end every commit with them; " + CHECKPOINT_RULE + "), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
                 "archives), then the run its `stamp:` line names, on that clean tree (none for a `stamp: none (<why>)` line), then ship; commit nothing after the stamped "
                 "full run (a test stamp covers only HEAD's exact tree), and never report DONE with uncommitted work or tasks that "
                 "are only checkpoints.")  # O(1)
