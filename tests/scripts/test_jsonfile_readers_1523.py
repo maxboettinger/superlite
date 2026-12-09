@@ -38,14 +38,15 @@ def test_autocommit_read_config_uses_read_object(tmp_path, seen):
 
 
 def test_telemetry_export_reads_with_errors_replace(tmp_path, seen):
-    d = tmp_path / "a" / "b" / "c" / "run1"
+    d = tmp_path / "a" / "b" / "c" / "20260101-000000"
     d.mkdir(parents=True)
-    (d / "run.json").write_bytes(b'{"a": "\xff"}')
-    (d / "test-summary-1.json").write_text("{}")
-    list(telemetry_export._archive(d))
+    (d / "run.json").write_bytes(b'{"run_id": "r\xff1"}')
+    (d / "test-summary-1.json").write_text('{"passed": 1}')
+    rows = list(telemetry_export._archive(d))
     assert seen and all(kw == {"errors": "replace"} for _, kw in seen)
-    assert {p.name for p, _ in seen} >= {"run.json", "build-report.json"}
-    assert jsonfile.read_object(d / "run.json", errors="replace") == {"a": "�"}
+    assert {p.name for p, _ in seen} == {"run.json", "build-report.json", "test-summary-1.json"}
+    assert any("�" in str(r.get("run")) for r in rows)
+    assert any(r["kind"] == "tests" for r in rows)
 
 
 def test_testcmd_read_map_uses_read_object(tmp_path, seen):
