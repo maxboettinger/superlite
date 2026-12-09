@@ -579,12 +579,12 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
     import backlog_state as bs  # O(1)
     # a merge without --title or --body-file reuses the batch's last given one: a rerun must not rename or rewrite the open PR (#1694)
     title = a.title or b.get("ship_title") or f"{bid}: " + " ".join(bs.ref(n) for n in b.get("issues", []))  # O(issues)
-    body_file = str(Path(a.body_file).resolve()) if a.body_file else ""  # O(1)  absolute: merge --from-main runs in the main checkout
-    source = None  # O(1)
+    body_file, source = "", None  # O(1)
     if a.body_file:  # O(1)
         try:  # O(1)
             source = Path(a.body_file).read_text(encoding="utf-8")  # O(file)
-        except (OSError, ValueError):  # O(1)  ValueError: not UTF-8
+            body_file = str(Path(a.body_file).resolve())  # O(depth)  absolute: merge --from-main runs in the main checkout
+        except (OSError, ValueError, RuntimeError):  # O(1)  ValueError: not UTF-8; RuntimeError: a symlink loop on Python 3.12
             return _refuse(ctx, f"refused: cannot read {a.body_file}")  # O(1)
     elif b.get("ship_body_file"):  # O(1)
         try:  # O(1)

@@ -2,10 +2,12 @@
 import json, sys
 import pytest
 from test_backlog_ship import sh, ship, b1, locked  # noqa: F401
-from test_backlog_ship_from_main import fm, go, setb  # noqa: F401
+from test_backlog_ship_from_main import fm, go, setb, SHIPPED  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
+import backlog_ship as bsh  # noqa: E402
+import ship_lock  # noqa: E402
 
 TITLE = "fix(x): y"
 SLOW = {"maxapp ship": (4, "still running"),
@@ -108,3 +110,41 @@ def test_unknown_option_exits_2(sh, capsys):
         backlog.main(["ship", "B1", "merge", "--titel", "x"])
     assert e.value.code == 2 and "unrecognized arguments: --titel x" in capsys.readouterr().err
     assert sh.calls == []
+
+
+def test_from_main_reads_lead_body_file(fm, capsys, tmp_path, monkeypatch):
+    sh = fm
+    lead_cwd = tmp_path / "lead"
+    lead_cwd.mkdir()
+    (lead_cwd / "f.md").write_text("body A\n")
+    monkeypatch.setenv("SUPERLITE_FLEET_ROLE", "lead")
+    monkeypatch.setenv("SUPERLITE_FLEET_WORKER", "W1")
+    setb(sh, state="running")
+    locked(sh, capsys)
+    sh.replies.update(SLOW)
+    sh.replies["maxapp ship -C"] = SLOW["maxapp ship"]  # fm's own key matches first
+    monkeypatch.chdir(lead_cwd)
+    assert ship(capsys, "B1", "merge", "--body-file", "f.md")[1].startswith("RERUN: ")
+    monkeypatch.delenv("SUPERLITE_FLEET_ROLE")
+    monkeypatch.delenv("SUPERLITE_FLEET_WORKER")
+    setb(sh, state="parked")
+    monkeypatch.chdir(sh.root)
+    sh.replies["maxapp ship -C"] = (0, SHIPPED)
+    assert go(capsys)[0] == 0
+    assert "body A" in body(sh)
+
+
+def test_body_file_resolve_error_refused_and_lock_released(fm, capsys, tmp_path, monkeypatch):
+    sh = fm
+    loop = tmp_path / "loop.md"
+    loop.symlink_to(loop)
+
+    class LoopPath(type(loop)):  # Python 3.12 resolve() raises RuntimeError on a symlink loop; 3.13 does not
+        def resolve(self, strict=False):
+            if self.name == "loop.md":
+                raise RuntimeError(f"Symlink loop from {str(self)!r}")
+            return super().resolve(strict)
+
+    monkeypatch.setattr(bsh, "Path", LoopPath)
+    assert go(capsys, "--body-file", str(loop)) == (2, f"refused: cannot read {loop}\n")
+    assert ship_lock.holder(sh.lock) is None and ships(sh) == [] and "ship_body_file" not in b1(sh)
