@@ -2,8 +2,8 @@
 """Opt-in auto-commit and hidden checkpoints for superlite runs.
 
     autocommit.py on|off|status         any command also takes --plan P (plan, folder or .superlite): work in P's checkout
-    autocommit.py apply [--no-squash] [--trailer "Key: value"]...   real commits on the current branch, one per task
-                                        (--no-squash: one per checkpoint; each --trailer ends every commit message);
+    autocommit.py apply [--no-squash|--final-tree] [--trailer "Key: value"]...   real commits on the current branch, one per task
+                                        (--no-squash: one per checkpoint; --final-tree: every task from the final tree; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
     autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
     autocommit.py clean      delete this run's checkpoint refs (those checkpoints.json records) and the state
@@ -600,15 +600,42 @@ def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
         lit = {"GIT_LITERAL_PATHSPECS": "1"}
         for f in entry["files"]:
             line = git("ls-tree", "-z", entry["sha"], "--", f, env=lit).stdout.strip("\0")
-            if line:
-                meta, path = line.split("\t", 1)
-                mode, kind, blob = meta.split()
-                git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
+            meta, path = line.split("\t", 1) if line else ("", "")
+            mode, kind, blob = meta.split() if line else ("", "", "")
+            if line and kind == "blob":  # a path that is a folder at the sha counts as absent: its files come from the groups that list them
+                git("update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", env=env)
             else:
                 git("update-index", "--force-remove", "--", f, env=env)
         return git("write-tree", env=env).stdout.strip()
     finally:
         Path(idx).unlink(missing_ok=True)
+
+
+def tree_blobs(rev: str, files: Collection[str]) -> dict[str, tuple[str, str]]:
+    """{path: (kind, object id)} of the given paths at `rev` (a path that is absent is missing)."""
+    if not files:
+        return {}
+    out = git("ls-tree", "-z", rev, "--", *sorted(files), env={"GIT_LITERAL_PATHSPECS": "1"}).stdout
+    found = {}
+    for line in out.split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            found[path] = (meta.split()[1], meta.split()[2])
+    return found
+
+
+def dropped_files(start: str | None, plan: Sequence[dict[str, Any]], final_sha: str) -> list[str]:
+    """Checkpointed files the final checkpoint does not hold as a file, while an entry of `plan` holds them
+    as a file with content other than `start`'s (absent at start counts as other content), in first-seen order."""
+    files = list(dict.fromkeys(f for e in plan for f in e["files"]))
+    final = tree_blobs(final_sha, files)
+    gone = [f for f in files if final.get(f, ("",))[0] != "blob"]
+    if not gone:
+        return []
+    base = tree_blobs(start, gone) if start else {}
+    held = {e["sha"]: tree_blobs(e["sha"], gone) for e in plan}
+    return [f for f in gone if any(held[e["sha"]].get(f, ("",))[0] == "blob" and held[e["sha"]][f] != base.get(f)
+                                   for e in plan if f in e["files"])]
 
 
 def group_indexes(entries: Sequence[dict[str, Any]]) -> list[list[int]]:
@@ -713,7 +740,14 @@ def trailers_command(args: Sequence[str]) -> str:  # O(a + file)
     return ""  # O(1)
 
 
-def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
+def names(files: Sequence[str]) -> str:
+    return ", ".join(files[:8]) + (" ..." if len(files) > 8 else "")
+
+
+def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False) -> int:
+    if final_tree and not squash:
+        print("apply: --final-tree and --no-squash cannot be combined", file=sys.stderr)
+        return 2
     st = load_state()
     if not st or not st.get("entries"):
         sys.exit("apply: no checkpoints recorded (nothing to commit)")
@@ -730,8 +764,14 @@ def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
     start = head_sha()
     plan, note = st["entries"], ""
     groups = squash_entries(st["entries"]) if squash else plan
-    hit_file = interleaved_file(plan) if len(groups) != len(plan) else ""
-    if not hit_file and len(groups) != len(plan):
+    drop = dropped_files(start, groups, plan[-1]["sha"])
+    if drop and not squash:
+        print(f"apply: warning: --no-squash commits {names(drop)}, which the final tree no longer holds; "
+              "apply without --no-squash keeps them out of every commit", file=sys.stderr)
+        drop = []
+    forced = bool(drop) or final_tree
+    hit_file = interleaved_file(plan) if len(groups) != len(plan) and not forced else ""
+    if not forced and not hit_file and len(groups) != len(plan):
         ref, ref_tree = build_chain(start, plan, moved)
         if moved:
             ref_final = ref_tree
@@ -743,14 +783,19 @@ def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
         else:
             d = git("diff", "--name-only", final, ref_final).stdout.split()
             hit_file = d[0] if d else "?"
-    if hit_file:  # the squash is skipped: still one commit per task, each from the final tree
+    if hit_file or forced:  # the squash is skipped: still one commit per task, each from the final tree
         seen, deduped = set(), []
         for g in groups:
             own = [f for f in g["files"] if f not in seen]
             seen.update(own)
             deduped.append({**g, "files": own, "sha": st["entries"][-1]["sha"]})
         plan = deduped
-        note = f"tasks interleave on {hit_file}: each task committed from the final tree"
+        if drop:
+            note = f"apply: {names(drop)} in an earlier checkpoint but not in the final tree: each task committed from the final tree"
+        elif hit_file:
+            note = f"tasks interleave on {hit_file}: each task committed from the final tree"
+        else:
+            note = "--final-tree: each task committed from the final tree"
     parent = start
     chain, final = build_chain(start, plan, moved or plan is not st["entries"])
     edited = edited_since(final, sorted(files))
@@ -821,7 +866,7 @@ def listing() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash] "
+    usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash|--final-tree] "
              "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|clean [--plan P]")
     if any(a == "--trailer" and (i + 1 == len(argv) or argv[i + 1].startswith("--"))
            for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value; O(a)
@@ -852,12 +897,13 @@ def main(argv: list[str] | None = None) -> int:
             print(usage, file=sys.stderr)  # O(1)
             return 2  # O(1)
     elif cmd == "apply":
-        squash, trailers, error = apply_options(rest[1:])
+        final_tree = "--final-tree" in rest[1:]
+        squash, trailers, error = apply_options([a for a in rest[1:] if a != "--final-tree"])
         if error:
             print(error, file=sys.stderr)
             print(usage, file=sys.stderr)
             return 2
-        return apply(squash=squash, trailers=trailers)
+        return apply(squash=squash, trailers=trailers, final_tree=final_tree)
     elif cmd == "clean":
         clean()
     else:
