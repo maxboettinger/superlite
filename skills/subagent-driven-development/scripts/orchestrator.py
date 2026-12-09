@@ -577,16 +577,50 @@ def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t *
     return lines, none  # O(1)
 
 
-def release_stale(sd: Path, ids: list[str]) -> list[str]:  # O(L + pool + S) | release each id the ledger shows dispatched that no pool agent holds (#1697); returns them, writes nothing when none
+def live_fleet_tasks(sd: Path) -> set[str]:  # O(w) | tasks a not-stopped fleet worker holds (fleet.json read as JSON)
+    out: set[str] = set()  # O(1)
+    try:  # O(1)
+        workers = json.loads((sd / "fleet.json").read_text(encoding="utf-8")).get("workers") or {}  # O(file)
+        for w in workers.values():  # O(w)
+            if isinstance(w, dict) and w.get("state") != "stopped":  # O(1)
+                out.update(x.strip() for x in str(w.get("task") or "").split(",") if x.strip())  # O(len)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        pass  # O(1)
+    return out  # O(1)
+
+
+def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + pool + S + t * f) plus git calls | release each id that is provably idle: ledger shows dispatched, no pool agent or live fleet worker holds it, plan is the run's, local task, Also-touches clean (#1697); returns them, writes nothing when none
     import plan_tools  # O(1)
-    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd)  # O(L + pool)
+    try:  # O(1)
+        mine = json.loads((sd / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(file)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        mine = None  # O(1)
+    if not isinstance(mine, str) or not mine:  # O(1)
+        return []  # O(1)
+    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd) - live_fleet_tasks(sd)  # O(L + pool + w)
     out = [i for i in ids if i in held]  # O(ids)
     if not out:  # O(1)
         return []  # O(1)
+    run_plan = next((c for c in (Path(mine), sd.parent / mine) if c.is_file()), Path(mine))  # O(1)
+    if run_plan.resolve() != Path(plan).resolve():  # O(1)
+        print(f"resume: nothing released: {plan} is not the run's plan {mine}")  # O(1)
+        return []  # O(1)
+    root = state.git_root(sd)  # O(d)
+    by_id = {t.id: t for t in plan_tools.Plan.load(str(plan)).tasks}  # O(plan)
+    keep = []  # O(1)
+    for i in out:  # O(ids) iterations
+        t = by_id.get(i)  # O(1)
+        if t is None or t.repo or (root is not None and changed_since(root, "HEAD", t.also_touches)):  # O(f) git
+            continue  # O(1)
+        keep.append(i)  # O(1)
+    if not keep:  # O(1)
+        return []  # O(1)
+    if not plan_tools.drop_sent(sd, keep):  # O(S)
+        print(f"resume: not released {' '.join(keep)}: its sent record could not be dropped")  # O(1)
+        return []  # O(1)
     with open(sd / "progress.md", "a", encoding="utf-8") as f:  # O(1)
-        f.write(f"- resume: released {' '.join(out)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
-    plan_tools.drop_sent(sd, out)  # O(S)
-    return out  # O(ids)
+        f.write(f"- resume: released {' '.join(keep)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
+    return keep  # O(ids)
 
 
 SECOND_LEAD = "a second session never takes over a live run (a batch lead ends here with Status: BLOCKED second lead); "  # O(1)
@@ -627,12 +661,15 @@ def not_pruned_line(sd: Path, other: str) -> str:  # the pool prune refusal line
 def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
     """Prune dead pool entries (unless another live session owns sd), then print the per-task report; exit 2 without a plan."""
     other = state.live_owner(sd)  # O(d)
+    pruned = False  # O(1) | release only after a clean prune
     if other:  # O(1)
         print(not_pruned_line(sd, other))  # O(d)
     else:  # O(1)
         import pool  # lazy | O(1)
         try:  # O(1)
-            print(chr(10).join(pool.prune_file(str(sd / "pool.json"))))  # O(lines)
+            got = pool.prune_file(str(sd / "pool.json"))  # O(lines)
+            print(chr(10).join(got))  # O(lines)
+            pruned = not any("not pruned" in ln for ln in got)  # O(lines)
         except SystemExit as e:  # a corrupt pool.json must not stop the report | O(1)
             print(f"pool: not pruned: {e}")  # O(1)
         except Exception as e:  # noqa: BLE001 any prune failure is one line | O(1)
@@ -652,7 +689,7 @@ def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
         return 2  # O(1)
     lines, none = resume_report(sd, plan)  # O(t * f)
     print(chr(10).join(lines))  # O(t)
-    freed = [] if other else release_stale(sd, none)  # O(L + pool + S) | a live owner's run is never touched
+    freed = release_stale(sd, none, plan) if pruned else []  # O(L + pool + S) | a live owner's or an unpruned run is never touched
     if freed:  # O(1)
         print(f"resume: released {' '.join(freed)}: dispatched before the stop, no checkpoint, no changes; a plan edit of them is no longer FROZEN")  # O(1)
     return 0  # O(1)

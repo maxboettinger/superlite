@@ -275,6 +275,15 @@ class Task:  # O(1)
         return {"root": strip_ticks(self.field_text("repo")), "test": strip_ticks(self.field_text("repo test")), "ship": strip_ticks(self.field_text("repo ship"))}  # O(k*s)
 
     @property  # O(1)
+    def also_touches(self) -> list[str]:  # O(k*s*A) the Also-touches entries, braces expanded
+        out: list[str] = []  # O(1)
+        for raw in self.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                out.extend(expand_braces(part) if part else [])  # O(A)
+        return out  # O(1)
+
+    @property  # O(1)
     def owns(self) -> list[str]:  # O(k*s*A) the local view: an external task owns nothing here
         return [] if self.repo else self.written_owns  # O(k*s*A)
 
@@ -4017,11 +4026,11 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
     return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
 
 
-def drop_sent(sl_dir: Path, task_ids: list[str]) -> None:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be rewritten
     try:  # O(1)
         sl_dir = Path(sl_dir)  # O(1)
         if not (sl_dir / "sent.json").is_file():  # O(1)
-            return  # O(1)
+            return True  # O(1)
         with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
             try:  # O(1)
                 import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
@@ -4033,8 +4042,10 @@ def drop_sent(sl_dir: Path, task_ids: list[str]) -> None:  # O(S) | remove the s
             keep = {k: v for k, v in _sent_records(out).items() if k not in task_ids}  # O(S)
             tmp.write_text(json.dumps(keep, indent=1) + "\n", encoding="utf-8")  # O(S)
             os.replace(tmp, out)  # O(1)
+        return True  # O(1)
     except (OSError, ValueError) as e:  # O(1)
         print(f"drop_sent: {e}", file=sys.stderr)  # O(1)
+        return False  # O(1)
 
 
 def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)

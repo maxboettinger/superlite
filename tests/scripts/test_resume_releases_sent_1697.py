@@ -109,7 +109,7 @@ def test_pool_held_task_not_released(tmp_path):
     root, p, sd = setup(tmp_path)
     (sd / "pool.json").write_text(json.dumps({"agents": [{"name": "a", "current": "T2"}]}), encoding="utf-8")
     ledger, rec = (sd / "progress.md").read_text(encoding="utf-8"), (sd / "sent.json").read_text(encoding="utf-8")
-    assert orchestrator.release_stale(sd, ["T2"]) == []
+    assert orchestrator.release_stale(sd, ["T2"], p) == []
     assert (sd / "progress.md").read_text(encoding="utf-8") == ledger
     assert (sd / "sent.json").read_text(encoding="utf-8") == rec
 
@@ -159,3 +159,104 @@ def test_drop_sent_keeps_others_and_tolerates_missing(tmp_path):
 def test_resume_lines_unchanged(tmp_path):
     root, p, sd = setup(tmp_path)
     assert orchestrator.resume_lines(sd, p) == orchestrator.resume_report(sd, p)[0]
+
+
+def stable_plan(sd, p):
+    return json.loads((sd / "stable.json").read_text(encoding="utf-8")).get("plan")
+
+
+def snap(sd):
+    return (sd / "progress.md").read_text(encoding="utf-8"), (sd / "sent.json").read_text(encoding="utf-8")
+
+
+def test_failed_prune_releases_nothing(tmp_path):
+    root, p, sd = setup(tmp_path)
+    (sd / "pool.json").write_text("{", encoding="utf-8")
+    before = snap(sd)
+    cp = resume_cli(p)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "pool: not pruned:" in cp.stdout
+    assert "released" not in cp.stdout
+    assert snap(sd) == before
+
+
+def test_other_plan_releases_nothing(tmp_path):
+    root, p, sd = setup(tmp_path)
+    second = make_plan(root, [{"id": "T1", "time": 2}, {"id": "T2", "time": 2, "owns": "src/other/x.py"}], header="**Worktree:** none", name="second.md")
+    before = snap(sd)
+    cp = resume_cli(second)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "resume: released" not in cp.stdout
+    lines = [ln for ln in cp.stdout.splitlines() if ln.startswith("resume: nothing released:")]
+    assert lines == [f"resume: nothing released: {second} is not the run's plan {stable_plan(sd, p)}"], cp.stdout
+    assert snap(sd) == before
+    assert "T2" in sent(sd)
+
+
+def test_external_task_not_released(tmp_path):
+    root, p, sd = setup(tmp_path)
+    src = p.read_text(encoding="utf-8")
+    line = "**Owns:** src/pkg/t2.py, tests/test_t2.py\n"
+    p.write_text(src.replace(line, f"{line}**Repo:** {tmp_path / 'shared'}\n"), encoding="utf-8")
+    cp = resume_cli(p)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "resume: released" not in cp.stdout, cp.stdout
+
+
+def test_also_touches_edit_not_released(tmp_path):
+    root, p, sd = setup(tmp_path)
+    src = p.read_text(encoding="utf-8")
+    line = "**Owns:** src/pkg/t2.py, tests/test_t2.py\n"
+    p.write_text(src.replace(line, f"{line}**Also-touches:** src/pkg/t1.py\n"), encoding="utf-8")
+    (root / "src" / "pkg" / "t1.py").write_text("edited\n", encoding="utf-8")
+    cp = resume_cli(p)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "resume: released" not in cp.stdout, cp.stdout
+
+
+def test_busy_fleet_worker_not_released(tmp_path):
+    root, p, sd = setup(tmp_path)
+    (sd / "pool.json").write_text(json.dumps({"agents": []}), encoding="utf-8")
+    (sd / "fleet.json").write_text(json.dumps({"workers": {"W9": {"state": "busy", "task": "T2"}}}), encoding="utf-8")
+    assert orchestrator.release_stale(sd, ["T2"], p) == []
+    assert "T2" in sent(sd)
+
+
+def test_drop_failure_writes_no_release_line(tmp_path, monkeypatch, capsys):
+    root, p, sd = setup(tmp_path)
+    monkeypatch.setattr(plan_tools, "drop_sent", lambda *_a, **_k: False)
+    before = snap(sd)
+    assert orchestrator.release_stale(sd, ["T2"], p) == []
+    assert snap(sd) == before
+    assert orchestrator.resume(sd, str(p)) == 0
+    assert "resume: not released T2: its sent record could not be dropped" in capsys.readouterr().out
+    assert snap(sd) == before
+
+
+def test_drop_sent_returns_status(tmp_path, monkeypatch):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    assert plan_tools.drop_sent(sd, ["T2"]) is True
+    (sd / "sent.json").write_text(json.dumps({"T1": {"block": "a"}, "T2": {"block": "b"}}), encoding="utf-8")
+    assert plan_tools.drop_sent(sd, ["T2"]) is True
+    before = (sd / "sent.json").read_bytes()
+    (sd / "sent.json").write_text(json.dumps({"T1": {"block": "a"}, "T2": {"block": "b"}}), encoding="utf-8")
+    before = (sd / "sent.json").read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("no")
+    monkeypatch.setattr(os, "replace", boom)
+    assert plan_tools.drop_sent(sd, ["T2"]) is False
+    assert (sd / "sent.json").read_bytes() == before
+
+
+def test_dead_worker_task_released_and_offered(tmp_path):
+    root, p, sd = setup(tmp_path)
+    (sd / "pool.json").write_text(json.dumps({"agents": [{"name": "a", "session": "gone", "current": "T2"}]}), encoding="utf-8")
+    cp = resume_cli(p)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert any(ln.startswith("resume: released T2:") for ln in cp.stdout.splitlines()), cp.stdout
+    out = lint(p).out
+    assert any(ln.startswith("DISPATCH NOW:") and "T2" in ln for ln in out.splitlines()), out
+    note(p, "T2")
+    assert "FROZEN:" not in lint(p).out
