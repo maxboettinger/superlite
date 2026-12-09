@@ -125,7 +125,9 @@ def test_fix_brief_carries_the_fp_sentence():
     parts = findings.shared_lines("/abs/sl")
     text = "\n".join(parts)
     assert text.count(S1) == 1
-    assert "(a plan gap the coordinator rules on). " + S1 in text
+    line = next(ln for ln in parts if ln.startswith("Per finding:"))
+    assert line.count(" " + S1 + " Seams (") == 1
+    assert line.endswith("(a plan gap the coordinator rules on).")
     assert len(parts) == LEN_BEFORE
 
 
@@ -147,6 +149,17 @@ def test_unverified_finding_keeps_its_own_fp(run, capsys):
     rows = fc.load(sd)
     assert not [r for r in rows if r.get("fp") == fpb and r.get("file") == "src/a.py"]
     assert [r for r in rows if r.get("state") == "unverified"][-1]["fp"] == fc.fingerprint("src/a.py", "", "new bug")
+
+
+def test_carried_fp_of_an_unverified_row_of_the_same_file_falls_back(run, capsys):
+    root, sd, plan, report = run
+    findings.route(sd, plan, [report("FR1", [f("src/a.py", 3, 1, "p wrong", "x", "")])], "/sl/sl")
+    assert "UNVERIFIED src/a.py:3" in capsys.readouterr().err
+    assert [r["state"] for r in fc.load(sd) if r.get("fp") == FP0] == ["unverified"]
+    findings.route(sd, plan, [_gap(report, FP0)], "/sl/sl")
+    err = _gap_lines(capsys)
+    assert len(err) == 1 and err[0].startswith(f"PLAN GAP {fc.fingerprint('src/a.py', '', GAP)} - src/a.py:3")
+    assert FP0 not in err[0]
 
 
 @pytest.mark.parametrize("flip", [False, True])

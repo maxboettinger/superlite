@@ -51,7 +51,7 @@ def test_task_brief_carries_the_seam_sentence_on_the_per_finding_line():
     assert text.count(SEAM_BRIEF) == 1
     line = next(ln for ln in text.splitlines() if SEAM_BRIEF in ln)
     assert line.startswith("Per finding:")
-    assert (" " + SEAM_BRIEF) in line
+    assert line.endswith(" " + SEAM_BRIEF)
 
 
 def test_coordinator_brief_carries_the_seam_sentence():
