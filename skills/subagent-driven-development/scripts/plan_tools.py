@@ -877,9 +877,18 @@ NOTE_PREV_END = ("->", "=>", ",", "|", "&", ":", "=", "(", "[", "{", "<")  # a r
 
 
 def paren_ends_body(t: str, i: int) -> bool:  # does the "(" at t[i] close with the last non-space character of t? | O(s)
-    depth = 0  # O(1)
+    depth, quote, esc = 0, "", False  # O(1)
     for j in range(i, len(t)):  # O(s) iterations
-        if t[j] in "([{":  # O(1)
+        if quote:  # inside "..." or '...' | O(1)
+            if esc:  # O(1)
+                esc = False  # O(1)
+            elif t[j] == "\\":  # O(1)
+                esc = True  # O(1)
+            elif t[j] == quote:  # O(1)
+                quote = ""  # O(1)
+        elif t[j] in "\"'":  # O(1)
+            quote = t[j]  # O(1)
+        elif t[j] in "([{":  # O(1)
             depth += 1  # O(1)
         elif t[j] in ")]}":  # O(1)
             depth -= 1  # O(1)

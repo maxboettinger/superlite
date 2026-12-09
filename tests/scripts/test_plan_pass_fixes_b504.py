@@ -84,3 +84,37 @@ def test_review_spec_coverage_off(tmp_path):
     cp = pt("lint", "--plan", plan, "--spec", spec)
     assert "COVERAGE:" not in cp.out
     assert cp.returncode == 0, cp.out
+
+
+@pytest.mark.parametrize("ret", [r'"a\"b: c" | "d"', r'"a\\" | "b: c"', "T extends A ? U extends B ? X : Y : Z"])
+def test_return_type_kept_escapes_and_nested_conditions(ret):
+    assert P(f"f() -> {ret}")["ret"] == ret
+    assert P(f"f() -> {ret}: the value")["ret"] == ret
+    assert P(f"f() -> {ret} (note)")["ret"] == ret
+
+
+def test_frozen_sees_contract_moved_out_of_produces(tmp_path):
+    p = make_plan(tmp_path, [{"id": "T1", "time": 2, "produces": "f() -> int"}, {"id": "T2", "time": 2}])
+    sl = tmp_path / ".superlite"
+    pt("lint", "--stable", "--plan", p)
+    ptm.record_sent(sl, str(p), ["T1"])
+    (sl / "progress.md").write_text("# Progress ledger\n\n- unblocked: dispatched T1 \n", encoding="utf-8")
+    assert "FROZEN: T1" not in pt("lint", "--stable", "--plan", p).out
+    p.write_text(p.read_text(encoding="utf-8").replace("**Produces:** f() -> int", "**Produces:**\nf() -> int"), encoding="utf-8")
+    assert "FROZEN: T1 interface changed" in pt("lint", "--stable", "--plan", p).out
+
+
+def test_review_spec_unreadable_is_an_issue(tmp_path):
+    plan = tmp_path / "2026-11-15-tool.review.md"
+    plan.write_text(review(), encoding="utf-8")
+    spec = tmp_path / "spec.md"
+    spec.write_bytes(b"# Spec\n\xff\xfe broken\n")
+    cp = pt("lint", "--plan", plan, "--spec", spec)
+    assert "Traceback" not in cp.both
+    assert f"spec not readable: {spec} (UnicodeDecodeError)" in cp.out
+    assert cp.returncode == 1, cp.both
+
+
+@pytest.mark.parametrize("sig", ['f() -> str (prints ")" on failure)', "f() -> str (says ']' twice)"])
+def test_note_brackets_inside_quotes_do_not_count(sig):
+    assert ptm.parse_signature(sig)["ret"] == "str"
