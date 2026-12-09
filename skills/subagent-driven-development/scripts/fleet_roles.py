@@ -588,7 +588,7 @@ def _runner_text(line: str, runner: str, end: int) -> str:  # O(1)
             pass  # O(1)
         elif _OPTION.fullmatch(core):  # O(1)
             pass  # O(1)
-        elif _PATHISH.fullmatch(core) and not core.startswith("-") and (runner.lower() not in TOOL_WORDS or core != w or not line[nw.end(1):].strip()):  # O(1) a build or test tool's path argument counts at the clause end only: `pytest -q tests/a.py and report` stays `pytest -q`
+        elif _PATHISH.fullmatch(core) and not core.startswith("-"):  # O(1) a path or dotted name counts wherever it stands
             pass  # O(1)
         elif first and runner.lower() in TOOL_WORDS and core.lower() in SUBCOMMANDS:  # O(1)
             pass  # O(1)
@@ -676,6 +676,9 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
                     cue = RUN_CUE.search(re.sub(r"`[^`]*`", "", c)) is not None  # O(1) earlier spans of a list drop out
                     neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
                 verdict, prev_end = (cue, neg), _end  # O(1)
+                if not neg and INTERP_SCRIPT.match(content):  # O(1) an interpreter and a script file count with no cue and no PATH lookup
+                    hits.append((start, content))  # O(1)
+                    continue  # O(1)
                 if (len(words) == 1 and not cue) or neg or not first_ok(words[0], not cue):  # O(1)
                     continue  # O(1)
             hits.append((start, content))  # O(1)
@@ -721,7 +724,10 @@ def fleet_research_refusal(command: str) -> str | None:  # O(n * rules)
     return None  # O(1)
 
 
-_ASK_BEFORE = frozenset(("run", "use", "using", "via", "over", "through", "with", "execute", "invoke", "then", "after"))  # O(1) words before ssh that make it an instruction
+_ASK_BEFORE = frozenset(("run", "use", "using", "via", "over", "through", "with", "execute", "invoke", "then", "after", "please", "first"))  # O(1) words before ssh that make it an instruction
+SSH_NOUNS = frozenset(("output outputs session sessions call calls command commands key keys config connection connections access traffic tunnel tunnels "
+                       "server client agent port result results log logs read reads category categories usage error errors transcript transcripts "
+                       "is was are were has had only as also").split())  # O(1) words after ssh that make it a noun
 _HOSTISH = re.compile(r"[^\s]*[@\d.][^\s]*|<[A-Za-z][^>]*>|-\S*")  # O(1)
 _LIST_START = re.compile(r"\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\$\s+)?")  # O(1)
 
@@ -734,26 +740,27 @@ def _ssh_counts(line: str, m: re.Match[str], in_shell: bool) -> bool:  # O(1)
         return False  # O(1)
     if line.startswith("://", e):  # O(1)
         return True  # O(1)
-    prefix = line[:s]  # O(line)
-    at_line = _LIST_START.fullmatch(prefix) is not None  # O(1)
+    at_line = s <= 12 and _LIST_START.fullmatch(line, 0, s) is not None  # O(1) a list marker, `$ ` and spaces fit in 12 characters
     if in_shell and at_line:  # O(1)
         return True  # O(1)
-    if prefix.endswith("`"):  # O(1)
-        close = line.find("`", e, e + 400)  # O(1)
-        if close > 0 and len(line[s:close].split()) >= 2:  # O(1)
-            return True  # O(1)
     pre = line[max(0, s - 40):s].rstrip(" \t`")  # O(1)
     if re.split(r"[\s`(]+", pre)[-1].lower() in _ASK_BEFORE:  # O(1)
         return True  # O(1)
     nxt = _NEXT_WORD.match(line, e) if line[e:e + 1].isspace() else None  # O(1)
-    if not nxt:  # O(1)
-        return False  # O(1)
-    w = nxt.group(1)  # O(1)
+    w = nxt.group(1) if nxt else ""  # O(1)
     if w.lower() in ("into", "to", "onto"):  # O(1)
         return True  # O(1)
+    if w.lower().rstrip(".,;:)`") in SSH_NOUNS:  # O(1)
+        return False  # O(1)
+    if s > 0 and line[s - 1] == "`":  # O(1)
+        close = line.find("`", e, e + 400)  # O(1)
+        if close > 0 and len(line[s:close].split()) >= 2:  # O(1)
+            return True  # O(1)
+    if not w:  # O(1)
+        return False  # O(1)
     if _HOSTISH.fullmatch(w.rstrip(".,;:)")):  # O(1)
         return True  # O(1)
-    sentence = at_line or re.search(r"[.;!?:]\s+$", prefix[-3:]) is not None  # O(1)
+    sentence = at_line or re.search(r"[.;!?:]\s+$", line[max(0, s - 3):s]) is not None  # O(1)
     return sentence and not w.endswith(":")  # O(1)
 
 

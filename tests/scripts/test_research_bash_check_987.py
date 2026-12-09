@@ -335,7 +335,7 @@ def no_path(monkeypatch):
     ("Run the test script on the remote host.", ["Run the test script"]),
     ("Run the test suite on mxn.", ["Run the test suite"]),
     ("Run the test script tests/x.sh on mxn.", ["tests/x.sh"]),
-    ("Run pytest -q tests/a.py and report.", ["pytest -q"]),
+    ("Run pytest -q tests/a.py and report.", ["pytest -q tests/a.py"]),
     ("Do not run: `pytest -q`.", []),
     ("If no baseline exists, run `pytest -q`.", ["pytest -q"]),
     ("Don't run the tests.", []),

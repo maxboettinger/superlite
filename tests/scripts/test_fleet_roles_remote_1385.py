@@ -68,3 +68,47 @@ def test_ssh_instruction_warns(no_path, text, hit):
 def test_ssh_noun_is_quiet(text, role):
     assert [w for w in fr.brief_warnings(text, role, True) if "(#1385)" in w] == []
     assert fr.remote_ask(text) is None
+
+
+@pytest.mark.parametrize("text", ["Please ssh mxn and read the log.", "ssh mxn uptime", "First ssh mxn, then read /var/log/x."])
+def test_ssh_plain_host_instruction_warns(no_path, text):
+    assert fr.remote_ask(text) == "ssh"
+
+
+@pytest.mark.parametrize("text", [
+    "SSH output was truncated.",
+    "- ssh output by host",
+    "The `ssh output` category grew.",
+    "ssh sessions are counted per host.",
+    "Sum the ssh calls.",
+])
+def test_ssh_compound_noun_is_quiet(text):
+    assert fr.remote_ask(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Count tool output by kind (web, ssh, git/gh).",
+    "Group the ssh output by host.",
+    "The brief named ssh only as a noun.",
+    "SSH output was truncated.",
+])
+def test_ssh_noun_brief_has_no_warning_at_all(monkeypatch, text):
+    monkeypatch.setattr(fr.shutil, "which", lambda n, *a, **k: "/usr/bin/" + n if n in {"ssh", "git", "ls"} else None)
+    assert fr.brief_warnings(text, "research", False) == []
+
+
+def test_remote_ask_is_linear_on_one_long_line():
+    import time
+
+    def best(t):
+        b = None
+        for _ in range(3):
+            t0 = time.perf_counter()
+            assert fr.remote_ask(t) == "ssh"
+            d = time.perf_counter() - t0
+            b = d if b is None else min(b, d)
+        return b
+
+    make = lambda n: "web, ssh, git/gh, the ssh output, " * n + "then ssh mac2"  # noqa: E731
+    t1, t2 = best(make(5000)), best(make(10000))
+    assert t2 < 3 * t1 + 0.05 and t2 < 10.0, (t1, t2)
