@@ -93,8 +93,8 @@ def test_limit_kill_after_output_stays_failed(tmp_path):
 
 
 def test_closed_queue_span_not_counted(tmp_path):
-    project(tmp_path, f"sh -c 'echo \"{SLOT}\" >&2; sleep 2; echo \"maxapp pool: running on mini\" >&2; sleep 2; echo ok'")
-    r = run(RUN_TESTS, "--full", "--limit", "3", cwd=tmp_path)
+    project(tmp_path, f"sh -c 'echo \"{SLOT}\" >&2; sleep 4; echo \"maxapp pool: running on mini\" >&2; sleep 3; echo ok'")
+    r = run(RUN_TESTS, "--full", "--limit", "6", cwd=tmp_path)
     assert r.returncode == 0, r.both
     assert summary(tmp_path).get("error") is None
 
