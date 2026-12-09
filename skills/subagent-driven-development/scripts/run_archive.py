@@ -16,6 +16,8 @@ API:
   archive_target(plan, sd, today)    (folder, stem, "") for the plan's archive, or (None, "", reason): no plans folder, or `**Archive:** none` in the plan header
   keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into archive_target's folder (the plan's own folder when it is a plans folder); returns the paths written
   keep_followup(sd)                  copies progress.md beside the newest archived run's plan as <stem>.followup[-N].progress.md; (plan, paths)
+  FINAL_REVIEWS, KEEP_REVIEWS        kept final-reviewer stops file name, most lines kept
+  keep_final_reviews(sd)             appends the final-reviewer stops of sd/metrics.jsonl and sd/remote/*/metrics.jsonl to sd/final-reviews.jsonl (newest 100); lines added
 Stdlib only.
 """
 # Complexity notation:
@@ -41,6 +43,8 @@ import worktree  # noqa: E402  | O(1)
 
 MANIFEST = "run.json"  # O(1)
 KEEP_FULL = 30  # O(1)
+FINAL_REVIEWS = "final-reviews.jsonl"  # O(1)
+KEEP_REVIEWS = 100  # O(1)
 KEEP_ALWAYS = ("run.json", "progress.md", "metrics.jsonl", "incidents.jsonl", "build-report.md",  # O(1)
                "build-report.json")  # O(1)
 COPIES = ("plan.md", "build-report.md", "build-report.json")  # O(1)
@@ -384,3 +388,52 @@ def keep_followup(sd: str) -> tuple[str, list[str]]:  # O(R + size)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
     return "", []  # O(1)
+
+
+def _reviewer_stops(path: Path) -> list[dict[str, Any]]:  # O(size)
+    """The qualifying final-reviewer stop objects of one jsonl file; invalid lines and unreadable files give nothing."""  # O(1)
+    out: list[dict[str, Any]] = []  # O(1)
+    try:  # O(1)
+        text = path.read_text(encoding="utf-8", errors="replace")  # O(size)
+    except OSError:  # O(1)
+        return out  # O(1)
+    for line in text.splitlines():  # O(lines)
+        try:  # O(1)
+            o = json.loads(line)  # O(len)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        if not isinstance(o, dict) or o.get("ev") != "stop":  # O(1)
+            continue  # O(1)
+        typ = o.get("type")  # O(1)
+        if typ == "superlite:final-reviewer" or (typ == "fleet:superlite:final-reviewer" and "Verdict:" in str(o.get("last", ""))):  # O(len)
+            out.append(o)  # O(1)
+    return out  # O(lines)
+
+
+def keep_final_reviews(sd: Path) -> int:  # O(size)
+    """Append the qualifying final-reviewer stops of sd/metrics.jsonl and sd/remote/*/metrics.jsonl that sd/final-reviews.jsonl lacks (newest KEEP_REVIEWS kept); lines added."""  # O(1) fails open
+    try:  # O(1)
+        sd = Path(sd)  # O(1)
+        dest = sd / FINAL_REVIEWS  # O(1)
+        old = _reviewer_stops(dest)  # O(size)
+        key = lambda o: (o.get("agent_id"), o.get("t"), o.get("type"))  # noqa: E731 | O(1)
+        seen = {key(o) for o in old}  # O(size)
+        new: list[dict[str, Any]] = []  # O(1)
+        for src in [sd / "metrics.jsonl", *sorted(sd.glob("remote/*/metrics.jsonl"))]:  # O(workers)
+            for o in _reviewer_stops(src):  # O(size)
+                if key(o) not in seen:  # O(1)
+                    seen.add(key(o))  # O(1)
+                    new.append(o)  # O(1)
+        if not new:  # O(1)
+            return 0  # O(1)
+        if len(old) + len(new) > KEEP_REVIEWS:  # O(1)
+            rows = sorted(old + new, key=lambda o: o.get("t") if isinstance(o.get("t"), (int, float)) else 0)[-KEEP_REVIEWS:]  # O(n log n)
+            tmp = dest.with_name(dest.name + ".tmp")  # O(1)
+            tmp.write_text("".join(json.dumps(o) + "\n" for o in rows), encoding="utf-8")  # O(n)
+            os.replace(tmp, dest)  # O(1)
+        else:  # O(1)
+            with open(dest, "a", encoding="utf-8") as f:  # O(1)
+                f.write("".join(json.dumps(o) + "\n" for o in new))  # O(n)
+        return len(new)  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return 0  # O(1)
