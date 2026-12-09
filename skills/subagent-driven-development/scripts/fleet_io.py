@@ -1664,7 +1664,7 @@ def idle_lines(sd: str | Path) -> list[str]:  # why a wait on run SD has nothing
     for wid, w in workers.items():  # O(w)
         if w.get("state") == "busy" and not of_run(sd, w):  # O(1)
             lines.append(f"{wid} is busy in run {run_of(w)}: wait with --plan {run_of(w)}")  # O(1)
-        elif w.get("dead") and w.get("was") == "busy":  # O(1)
+        elif w.get("state") == "stopped" and w.get("dead") and w.get("was") == "busy" and of_run(sd, w):  # O(1)
             lines.append(f"{wid} is dead (was busy with {w.get('task') or w.get('last_task') or 'no task'}): sl fleet restore --plan {sd} relaunches it")  # O(1)
     return lines  # O(w)
 

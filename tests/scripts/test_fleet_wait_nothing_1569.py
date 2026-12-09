@@ -66,3 +66,11 @@ def test_wait_runs_itself_says_why(world, capsys):
     put(world.sd, {})
     assert io.wait_runs([world.sd], None, 5000, wave=True) == []
     assert capsys.readouterr().out.splitlines() == [NOTHING.format(world.sd)]
+
+
+def test_dead_worker_of_other_run_not_named(world, tmp_path, capsys):
+    other = tmp_path / "other" / ".superlite"
+    dead = {"state": "stopped", "dead": True, "was": "busy", "last_task": "B12"}
+    put(world.sd, {"W1": {"name": "sl-proj-w1", **dead}, "W2": {"name": "sl-proj-w2", **dead, "launch": {"env": {"SUPERLITE_STATE_DIR": str(other)}}}})
+    rc, out = run(["--wave", "--timeout", "5s", "--plan", str(world.sd)], capsys)
+    assert rc == 0 and out == [NOTHING.format(world.sd), f"W1 is dead (was busy with B12): sl fleet restore --plan {world.sd} relaunches it"]
