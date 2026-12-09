@@ -114,3 +114,21 @@ def test_evals_sh_no_retry_paths(tmp_path):
     (tmp_path / "d" / "evals" / "results" / "last.json").write_text(DIS)
     r, calls = run_sh(tmp_path / "d", ["1"])
     assert r.returncode == 1 and len(calls) == 1
+
+
+DIS2 = json.dumps(result([case("ai-asks-once", 0.5, [True, False]), case("debug-flow", 0.5, [False, True])]))
+
+
+def test_evals_sh_retries_every_case_after_a_red_retry(tmp_path):
+    r, calls = run_sh(tmp_path, [f"1|{DIS2}", "1", "0"])
+    assert r.returncode == 1, r.stderr
+    assert len(calls) == 3
+    assert "--case ai-asks-once --json evals/results/retry-ai-asks-once.json" in calls[1]
+    assert "--case debug-flow --json evals/results/retry-debug-flow.json" in calls[2]
+    assert "evals: still red after one retry: ai-asks-once" in r.stderr
+
+
+def test_evals_sh_stops_at_a_retry_that_crashes(tmp_path):
+    r, calls = run_sh(tmp_path, [f"1|{DIS2}", "2"])
+    assert r.returncode == 1, r.stderr
+    assert len(calls) == 2
