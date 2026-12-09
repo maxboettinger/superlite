@@ -84,12 +84,13 @@ REFUSED = [
     ("git log {--output=x,HEAD}", "expands a value: git log {--output=x,HEAD}"),
     ("git apply --check {--apply,x.patch}", "expands a value: git apply --check {--apply,x.patch}"),
     ('git -C x commit -m "a log b"', "not on the allowlist: git -C x commit -m a log b"),
-    ("git -C x commit -m log", "-C takes one word before the subcommand: git -C x commit -m log"),
+    ("git -C x commit -m log", "-C takes one word, and no later word may name a git read subcommand: git -C x commit -m log"),
+    ("git -C . log -- status", "-C takes one word, and no later word may name a git read subcommand: git -C . log -- status"),
     ("git -C x apply p.diff", "not on the allowlist: git -C x apply p.diff"),
     ("git -C x apply --check p.diff", "not on the allowlist: git -C x apply --check p.diff"),
     ("git -c user.name=x commit -m y", "not on the allowlist: git -c user.name=x commit -m y"),
     ("git -c core.fsmonitor=y status", "not on the allowlist: git -c core.fsmonitor=y status"),
-    ("git -C x -c core.fsmonitor=y status", "-C takes one word before the subcommand: git -C x -c core.fsmonitor=y status"),
+    ("git -C x -c core.fsmonitor=y status", "-C takes one word, and no later word may name a git read subcommand: git -C x -c core.fsmonitor=y status"),
     ("git -C x log --output=f", "writes a file (--output): git -C x log --output=f"),
     ("git --no-pager -C x log", "not on the allowlist: git --no-pager -C x log"),
     ("git --git-dir=.git log", "not on the allowlist: git --git-dir=.git log"),
@@ -97,6 +98,14 @@ REFUSED = [
     ("cd $(pwd)", "runs a substitution: cd $(pwd)"), ('cd "$X"', "expands a value: cd $X"),
     ("cd x > f", "redirects into a file: cd x > f"), ("cd x && rm -rf y", "not on the allowlist: rm -rf y"),
 ]
+
+
+def test_judge_stays_linear_on_many_paths():
+    import time
+    cmd = "git -C . ls-files -- " + " ".join("p%d.py" % i for i in range(2000))
+    t0 = time.perf_counter()
+    assert fr.research_bash_refusal(cmd) is None
+    assert time.perf_counter() - t0 < 0.5
 
 
 def test_inner_star_takes_one_or_more_words():

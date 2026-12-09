@@ -88,7 +88,7 @@ RESEARCH_AGENT = "superlite:researcher"  # the agent_type the Bash hook holds to
 RESEARCH_DENY_WHY = {"Bash(git * --output*)": "writes a file (--output)", "Bash(git apply * --apply*)": "applies a patch (--apply)",
                      "Bash(git apply * --build-fake-ancestor*)": "writes a file (--build-fake-ancestor)",
                      "Bash(git apply * --no-check*)": "applies a patch (--no-check)",
-                     **{r: "-C takes one word before the subcommand" for r in RESEARCH_DENY[4:]}}  # O(rules)
+                     **{r: "-C takes one word, and no later word may name a git read subcommand" for r in RESEARCH_DENY if r.startswith("Bash(git -C ")}}  # O(rules)
 GIT_APPLY_READ_ONLY = frozenset(("--check", "--stat", "--numstat", "--summary", "-v", "--verbose", "-q", "--quiet", "-R", "--reverse", "-z", "-p", "-C",  # O(1)
                                  "--unidiff-zero", "--recount", "--allow-empty", "--ignore-space-change", "--ignore-whitespace", "--cached", "--index",  # O(1)
                                  "--binary", "--allow-binary-replacement", "--inaccurate-eof"))  # O(1) the git apply options a researcher may pass (#987)
@@ -201,16 +201,36 @@ def _rule_words(rule: str) -> list[str]:  # O(r)
 
 def _matches(tokens: list[str], words: list[str]) -> bool:  # O(t * w)
     """Word-wise match: a last `*` takes zero or more words, an inner `*` one or more, any other token one word by fnmatch, a last token ending in `*` the rest."""
-    if not tokens:  # O(1)
-        return not words  # O(1)
-    tok = tokens[0]  # O(1)
-    if tok == "*":  # O(w)
-        return any(_matches(tokens[1:], words[i:]) for i in range(1 if len(tokens) > 1 else 0, len(words) + 1))  # O(t * w)
-    if not words or not fnmatch.fnmatchcase(words[0], tok):  # O(1)
-        return False  # O(1)
-    if len(tokens) == 1 and tok.endswith("*"):  # O(1)
-        return True  # O(1)
-    return _matches(tokens[1:], words[1:])  # O(t)
+    n, m = len(tokens), len(words)  # O(1)
+    memo: dict[tuple[int, int], bool] = {}  # O(1)
+    rows: dict[int, list[bool]] = {}  # O(1)
+
+    def match(t: int, w: int) -> bool:  # O(w)
+        if t == n:  # O(1)
+            return w == m  # O(1)
+        if (t, w) in memo:  # O(1)
+            return memo[t, w]  # O(1)
+        tok = tokens[t]  # O(1)
+        if tok == "*":  # O(w)
+            if t == n - 1:  # O(1)
+                res = True  # O(1)
+            else:  # O(w)
+                if t not in rows:  # O(w) one row per inner `*`: row[w] = a word at w or later is followed by a match of the rest
+                    row = [False] * (m + 2)  # O(w)
+                    for i in range(m - 1, -1, -1):  # O(w)
+                        row[i] = match(t + 1, i + 1) or row[i + 1]  # O(1)
+                    rows[t] = row  # O(1)
+                res = rows[t][w]  # O(1)
+        elif w >= m or not fnmatch.fnmatchcase(words[w], tok):  # O(1)
+            res = False  # O(1)
+        elif t == n - 1 and tok.endswith("*"):  # O(1)
+            res = True  # O(1)
+        else:  # O(1)
+            res = match(t + 1, w + 1)  # O(1)
+        memo[t, w] = res  # O(1)
+        return res  # O(1)
+
+    return match(0, 0)  # O(t * w)
 
 
 def _seg_text(seg: Segment) -> str:  # O(w)
