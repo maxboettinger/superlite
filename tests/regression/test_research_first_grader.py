@@ -11,3 +11,8 @@ def test_grader_counts_bash_and_grep_inspection_and_successful_agent():
     for tool in ("Bash", "Grep", "Glob"):
         assert tool in text
     assert "successful" in text
+
+
+def test_grader_judges_the_trace_not_the_last_message():
+    frontmatter = GRADER.read_text().split("---")[1]
+    assert "focus: trace" in frontmatter.splitlines()
