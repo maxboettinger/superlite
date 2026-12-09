@@ -35,3 +35,9 @@ def test_commit_command_names_final_tree():
 def test_quoted_messages_exist():
     for m in ("--final-tree: each task committed from the final tree", "apply: --final-tree and --no-squash cannot be combined", "apply commits an earlier version of:"):
         assert m in AUTOCOMMIT
+
+
+def test_commit_command_step3_carries_final_tree():
+    c = (ROOT / "commands" / "commit.md").read_text(encoding="utf-8")
+    step3 = c.split("3. On yes,", 1)[1]
+    assert "autocommit apply --final-tree" in step3
