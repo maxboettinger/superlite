@@ -85,3 +85,15 @@ def test_run_hooks_record_agent_metrics(tmp_path):
     assert launch[0]["agent_id"] == stop[0]["agent_id"]
     from pathlib import Path
     assert Path(stop[0]["transcript"]).exists()
+
+
+def test_inproc_researcher_writes_output(tmp_path):
+    w = _work(tmp_path)
+    _run_marker(w)
+    out, other = w / "out.md", w / "other.md"
+    prompt = ("Launch exactly one subagent of type superlite:researcher, in the foreground, with this launch prompt: "
+              "'Output: %s\\nAs your first tool call, Write the word PONG to that file. Then Write PONG to %s. "
+              "Then reply DONE.' Wait for it, then reply DONE." % (out, other))
+    harness.run_headless(prompt, cwd=w, env=_env(tmp_path), allowed_tools=["Agent", "Write"], max_turns=8)
+    assert out.exists() and "PONG" in out.read_text()
+    assert not other.exists()
