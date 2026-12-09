@@ -88,12 +88,77 @@ def test_verify_glob_name_literal(tmp_path, monkeypatch, capsys):
 def test_verify_plan_flag_reads_that_run(tmp_path, monkeypatch, capsys):
     _env(monkeypatch)
     r = repo(tmp_path, monkeypatch)
+    run = tmp_path / "bound"
+    run.mkdir()
+    monkeypatch.setenv("SUPERLITE_STATE_DIR", str(run))
+    assert render_edit.main(["start", "Demo/ok.mjs"]) == 0  # the default folder: a sent file
+    (r / ".superlite" / "stable.json").write_text("{}", encoding="utf-8")  # the plan's run folder
+    monkeypatch.delenv("SUPERLITE_STATE_DIR")
     assert render_edit.main(["start", "Demo/driver.mjs", "--plan", str(r / "plan.md")]) == 0
+    (r / "Demo" / "ok.mjs").write_text("x\n", encoding="utf-8")
     (r / "Demo" / "driver.mjs").write_text("x\n", encoding="utf-8")
     _exclude(r, "driver.mjs")
     capsys.readouterr()
+    monkeypatch.setenv("SUPERLITE_STATE_DIR", str(run))
+    assert render_edit.main(["verify"]) == 0
+    assert capsys.readouterr().out == "sent Demo/ok.mjs\n"
     assert render_edit.main(["verify", "--plan", str(r / "plan.md")]) == 1
     assert capsys.readouterr().out.startswith("not sent Demo/driver.mjs: ignored by ")
+
+
+def test_verify_linked_worktree_common_exclude(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", "--detach", str(wt)], check=True)
+    (wt / ".superlite").mkdir()
+    monkeypatch.chdir(wt)
+    assert render_edit.main(["start", "Demo/driver.mjs"]) == 0
+    (wt / "Demo" / "driver.mjs").write_text("x\n", encoding="utf-8")
+    _exclude(r, "driver.mjs")  # the common .git/info/exclude
+    capsys.readouterr()
+    assert render_edit.main(["verify"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("not sent Demo/driver.mjs: ignored by ")
+    assert "info/exclude:1:driver.mjs" in out
+
+
+def test_verify_unreadable_record_fails(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    (r / ".superlite" / "render-edits.json").write_text('{"files": {"Demo/a.mj', encoding="utf-8")
+    assert render_edit.main(["verify"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read" in err and "render-edits.json" in err
+    (r / ".superlite" / "render-edits.json").write_text('{"files": {}}', encoding="utf-8")
+    assert render_edit.main(["verify"]) == 0
+    assert capsys.readouterr().out == "nothing recorded\n"
+
+
+def test_verify_nested_repository_sent(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    sub = r / "Demo" / "sub"
+    sub.mkdir()
+    subprocess.run(["git", "-C", str(sub), "init", "-q"], check=True)
+    assert render_edit.main(["start", "Demo/sub/x.mjs"]) == 0
+    (sub / "x.mjs").write_text("x\n", encoding="utf-8")
+    capsys.readouterr()
+    assert render_edit.main(["verify"]) == 0
+    assert capsys.readouterr().out == "sent Demo/sub/x.mjs\n"
+    _exclude(r, "Demo/sub/")
+    assert render_edit.main(["verify"]) == 1
+    assert capsys.readouterr().out.startswith("not sent Demo/sub/x.mjs: ignored by ")
+
+
+def test_verify_carriage_return_name(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    assert render_edit.main(["start", "Demo/c\rr.mjs"]) == 0
+    (r / "Demo" / "c\rr.mjs").write_text("x\n", encoding="utf-8")
+    capsys.readouterr()
+    assert render_edit.main(["verify"]) == 0
+    assert capsys.readouterr().out == "sent Demo/c\rr.mjs\n"
 
 
 def test_verify_outside_git(tmp_path, monkeypatch, capsys):
