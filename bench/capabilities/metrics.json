@@ -1,0 +1,290 @@
+{
+  "score": {
+    "unit": "ratio",
+    "source": "checkpoints",
+    "detects": "a change that breaks one checkpoint of a task that still half works",
+    "role": "guard",
+    "origin": "issue",
+    "producer": "T1"
+  },
+  "success_rate": {
+    "unit": "ratio",
+    "source": "statuses",
+    "detects": "a capability that stops working",
+    "role": "alarm A1, guard",
+    "origin": "issue",
+    "producer": "T25"
+  },
+  "invalid_trials": {
+    "unit": "count",
+    "source": "statuses",
+    "detects": "quota or provider trouble that would hide as agent failure",
+    "role": "diagnostic",
+    "origin": "suggested",
+    "producer": "T25"
+  },
+  "fresh_input": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "a prompt that grows outside the cached prefix",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "cache_write_5m": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "a change of cache TTL or a prefix rewritten each call",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "cache_write_1h": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "a change of cache TTL or a prefix rewritten each call",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "cache_read": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "context reread on every call growing with turns",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "output": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "a worker that writes long reports instead of the status block",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "reasoning": {
+    "unit": "tokens",
+    "source": "usage",
+    "detects": "a prompt change that raises thinking for the same result",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T2"
+  },
+  "sent_once": {
+    "unit": "tokens",
+    "source": "derived",
+    "detects": "a handoff that copies files instead of passing paths",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "reprocessed": {
+    "unit": "tokens",
+    "source": "derived",
+    "detects": "a long-lived coordinator whose reread context keeps growing",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "cache_misses": {
+    "unit": "count",
+    "source": "derived",
+    "detects": "a prime rebuilt on every send shows as cache_misses above 0 on later calls",
+    "role": "diagnostic",
+    "origin": "suggested",
+    "producer": "T32"
+  },
+  "weighted_tokens": {
+    "unit": "weighted tokens",
+    "source": "usage, weights.json",
+    "detects": "a shift to a heavier model or token class",
+    "role": "alarm A2",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "handoff_in_chars": {
+    "unit": "chars",
+    "source": "comm",
+    "detects": "a brief that pastes whole files",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T5"
+  },
+  "intake_tokens": {
+    "unit": "tokens",
+    "source": "comm",
+    "detects": "session-start text or a prime that grows",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T32"
+  },
+  "reply_chars": {
+    "unit": "chars",
+    "source": "comm",
+    "detects": "a child that returns its log instead of its report",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T5"
+  },
+  "api_calls": {
+    "unit": "count",
+    "source": "counts",
+    "detects": "extra round trips from split tool batches",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T32"
+  },
+  "turns": {
+    "unit": "count",
+    "source": "counts",
+    "detects": "a skill that adds confirmation turns",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T4"
+  },
+  "tool_calls": {
+    "unit": "count",
+    "source": "counts",
+    "detects": "a skill that makes a worker reread the same files",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T4"
+  },
+  "tool_errors": {
+    "unit": "count",
+    "source": "counts",
+    "detects": "a hook or tool change that makes calls fail",
+    "role": "diagnostic",
+    "origin": "suggested",
+    "producer": "T4"
+  },
+  "redundant_calls": {
+    "unit": "count",
+    "source": "flags",
+    "detects": "repeated identical reads with no change in between",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T4"
+  },
+  "stalls": {
+    "unit": "count",
+    "source": "flags",
+    "detects": "a worker hung on a dialog or a lost prompt",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T4"
+  },
+  "crashes": {
+    "unit": "count",
+    "source": "status",
+    "detects": "a worker that dies without a report",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "agents": {
+    "unit": "count",
+    "source": "roll-up",
+    "detects": "a coordinator that spawns a worker for trivial work",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "depth": {
+    "unit": "levels",
+    "source": "roll-up",
+    "detects": "a lead that starts a lead, which no check refuses today",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "retries": {
+    "unit": "count, per kind",
+    "source": "ledger",
+    "detects": "a task that needs an escalation or rework round more often",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "handoffs": {
+    "unit": "count",
+    "source": "ledger",
+    "detects": "a flow that adds an extra brief hop",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "work_s": {
+    "unit": "seconds",
+    "source": "times",
+    "detects": "a slower flow at equal success",
+    "role": "alarm A2",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "collect_wait_s": {
+    "unit": "seconds",
+    "source": "times",
+    "detects": "fleet wait running long after a worker stopped",
+    "role": "diagnostic",
+    "origin": "suggested",
+    "producer": "T3"
+  },
+  "cpu_s": {
+    "unit": "seconds",
+    "source": "process, runner's tree only",
+    "detects": "a test or tool loop that burns CPU",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T6"
+  },
+  "peak_mem_bytes": {
+    "unit": "bytes",
+    "source": "process, runner's tree only",
+    "detects": "a process that holds a growing transcript or suite in memory",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T6"
+  },
+  "cost_per_success": {
+    "unit": "weighted tokens, tokens, seconds",
+    "source": "roll-up",
+    "detects": "a change that saves per trial but fails more often",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "accounting_gap": {
+    "unit": "ratio",
+    "source": "accounting check",
+    "detects": "a collector that double counts or drops usage",
+    "role": "diagnostic, invalidates tokens",
+    "origin": "suggested",
+    "producer": "T3"
+  },
+  "unknown_nodes": {
+    "unit": "count",
+    "source": "roll-up",
+    "detects": "a backend whose usage the collectors cannot see",
+    "role": "diagnostic, makes comparisons inconclusive",
+    "origin": "issue",
+    "producer": "T3"
+  },
+  "context_bytes": {
+    "unit": "bytes",
+    "source": "static",
+    "detects": "growth of the session-start text, a skill body or an agent file before any run",
+    "role": "alarm A3",
+    "origin": "suggested",
+    "producer": "T8"
+  },
+  "collect_s": {
+    "unit": "seconds",
+    "source": "runner",
+    "detects": "collectors that slow the routine run",
+    "role": "diagnostic",
+    "origin": "issue",
+    "producer": "T32"
+  }
+}
