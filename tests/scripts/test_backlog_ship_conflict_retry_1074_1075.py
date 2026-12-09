@@ -110,6 +110,6 @@ def test_merge_never_retries_a_real_refusal(sh, capsys, monkeypatch):
 @pytest.mark.parametrize("code", [3, 4])
 def test_merge_never_retries_red_or_timeout(sh, capsys, monkeypatch, code):
     rc, out, sleeps, n = merge(sh, capsys, monkeypatch, [(code, "Something went wrong")])
-    assert n == 1 and sleeps == [] and RETRY not in out and rc in (4, 6, 3)
+    assert n == 1 and sleeps == [] and RETRY not in out and rc in (0, 6, 3)
     if code == 3:
         assert rc == 6 and out.startswith("RED:")

@@ -71,18 +71,18 @@ def test_wait_line_names_queue_place(sh, capsys):
     ship_lock.acquire(sh.lock, B2, None, 9_000)
     b3 = {"batch": "B3", "lead": "W6", "agent": "sl-x-w6", "repo": "o/r"}
     sh.live = {AG, "sl-x-w5", "sl-x-w6"}
-    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
+    assert ship(capsys, "B1", "lock", "--wait", "0") == (0, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
     ship_lock.release(sh.lock, "B1")
     assert not ship_lock.acquire(sh.lock, b3, sh.live, 9_500)["acquired"]
     ship_lock.release(sh.lock, "B2")
-    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock free, B3 (W6) is first in the queue, queue place 2 of 2; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
+    assert ship(capsys, "B1", "lock", "--wait", "0") == (0, "WAIT: ship lock free, B3 (W6) is first in the queue, queue place 2 of 2; run sl backlog ship B1 lock again, or add --wait to queue until free\n")
 
 
 def test_healthy_wait_not_counted(sh, capsys):
     locked(sh, capsys)
     sh.replies = {"maxapp ship": (4, "still running"), "gh pr view": pr()}
     rc, out = ship(capsys, "B1", "merge")
-    assert (rc, out) == (4, "RERUN: sl backlog ship B1 merge (PR #12 BEHIND, 2 checks pending; healthy wait 1 of 30, not counted)\n")
+    assert (rc, out) == (0, "RERUN: sl backlog ship B1 merge (PR #12 BEHIND, 2 checks pending; healthy wait 1 of 30, not counted)\n")
     assert not b1(sh).get("ship_runs") and b1(sh)["ship_waits"] == 1
     assert any(c[:3] == ["gh", "pr", "view"] and "-R" in c and "number,state,mergeStateStatus,statusCheckRollup" in c for c in sh.calls)
 
@@ -90,7 +90,7 @@ def test_healthy_wait_not_counted(sh, capsys):
 def test_red_check_counts(sh, capsys):
     locked(sh, capsys)
     sh.replies = {"maxapp ship": (4, "x"), "gh pr view": pr(rollup=[{"status": "COMPLETED", "conclusion": "FAILURE"}])}
-    assert ship(capsys, "B1", "merge") == (4, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
+    assert ship(capsys, "B1", "merge") == (0, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
     assert b1(sh)["ship_runs"] == 1 and not b1(sh).get("ship_waits")
 
 
@@ -98,7 +98,7 @@ def test_red_check_counts(sh, capsys):
 def test_dirty_or_unreadable_pr_counts(sh, capsys, reply):
     locked(sh, capsys)
     sh.replies = {"maxapp ship": (4, "x"), "gh pr view": reply}
-    assert ship(capsys, "B1", "merge") == (4, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
+    assert ship(capsys, "B1", "merge") == (0, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
     assert b1(sh)["ship_runs"] == 1
 
 
@@ -107,8 +107,8 @@ def test_thirty_healthy_waits_then_counted(sh, capsys):
     sh.replies = {"maxapp ship": (4, "x"), "gh pr view": pr()}
     for k in range(1, 31):
         rc, out = ship(capsys, "B1", "merge")
-        assert rc == 4 and f"healthy wait {k} of 30, not counted" in out
-    assert ship(capsys, "B1", "merge") == (4, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
+        assert rc == 0 and f"healthy wait {k} of 30, not counted" in out
+    assert ship(capsys, "B1", "merge") == (0, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
     assert b1(sh)["ship_waits"] == 30 and b1(sh)["ship_runs"] == 1
 
 

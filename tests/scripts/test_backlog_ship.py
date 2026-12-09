@@ -53,7 +53,7 @@ def test_lock_rebases_and_names_stale_layers(sh, capsys):
 
 def test_lock_waits_for_a_live_holder_and_takes_over_a_dead_one(sh, capsys):
     ship_lock.acquire(sh.lock, B2, None, 9_000); sh.live = {AG, "sl-x-w5"}
-    assert ship(capsys, "B1", "lock", "--wait", "0") == (4, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again, or add --wait to queue until free\n") and sh.calls == [["git", "status", "--porcelain"]]
+    assert ship(capsys, "B1", "lock", "--wait", "0") == (0, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 lock again, or add --wait to queue until free\n") and sh.calls == [["git", "status", "--porcelain"]]
     sh.live = {AG}
     rc, out = ship(capsys, "B1", "lock")
     assert rc == 0 and out.startswith("took over the stale ship lock of B2 (W5)\n")
@@ -137,7 +137,7 @@ def test_merge_timeouts_red_checks_and_release(sh, capsys):
     assert ship(capsys, "B1", "merge") == (6, "RED: check tests failed / see https://x; lock held: fix with fixers, commit, run merge again\n")
     sh.replies = {"maxapp ship": (4, "still running")}
     for k in range(1, 5):
-        assert ship(capsys, "B1", "merge") == (4, f"RERUN: sl backlog ship B1 merge (run {k} of 5)\n")
+        assert ship(capsys, "B1", "merge") == (0, f"RERUN: sl backlog ship B1 merge (run {k} of 5)\n")
     assert ship(capsys, "B1", "merge") == (3, "BLOCKED: maxapp ship timed out 5 times; lock released\n")
     assert ship_lock.holder(sh.lock) is None and b1(sh)["state"] == "parked"
     bs.update(bs.path(sh.root), lambda d: bs.batch(d, "B1").update({"state": "running"})); locked(sh, capsys)
