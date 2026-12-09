@@ -26,13 +26,16 @@ def _result_text(block: dict) -> str:
     return " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
 
 
-def _counts(text: str, runs: int = 1) -> tuple[int, int] | None:
-    """(passed, failed) from a run_tests result: the last --wait sentence, else the last of the first `runs` whole four-number lines."""
+def _counts(text: str, runs: int = 1) -> tuple[int, int] | None | bool:
+    """(passed, failed) from a run_tests result: the last --wait sentence, else the `runs`-th whole four-number line; True when some but fewer than `runs` lines."""
     found = _SUMMARY.findall(text)
     if found:
         return int(found[-1][0]), int(found[-1][1])
-    hits = [m for m in (_FOREGROUND.fullmatch(x.strip()) for x in text.splitlines()) if m][:max(runs, 1)]
-    return (int(hits[-1].group(1)), int(hits[-1].group(2))) if hits else None
+    hits = [m for m in (_FOREGROUND.fullmatch(x.strip()) for x in text.splitlines()) if m]
+    if len(hits) < max(runs, 1):
+        return bool(hits) or None
+    hit = hits[max(runs, 1) - 1]
+    return int(hit.group(1)), int(hit.group(2))
 
 
 def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
@@ -62,7 +65,9 @@ def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
                     runs[str(b.get("id"))] = str(inp.get("command", "")).count("run_tests")
             elif row.get("type") == "user" and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in runs:
                 counts = _counts(_result_text(b), runs[str(b.get("tool_use_id"))])
-                if counts:
+                if counts is True:
+                    stale = True
+                elif counts:
                     last, stale = counts, False
                     if counts[1] > 0 and not edited_first:
                         red = True

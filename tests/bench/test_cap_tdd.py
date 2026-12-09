@@ -182,3 +182,11 @@ def test_printed_file_numbers_not_counted():
     assert _run(first + red)["T3"].earned == 0
     assert _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5").replace("    )", "    )\n3 0 0 0.1")))["T3"].earned == 1
     assert _run(first + _bash("g", _CMD, "6 0 0 0.2\n7 1 0 0.1"))["T3"].earned == 1
+
+
+def test_fewer_lines_than_runs_is_not_counted():
+    first = _edit("t", "tests/test_durations.py") + _edit("s", "durations.py")
+    two = _bash("g", _CMD2, "7 0 0 0.1")
+    assert _run(first + _test_run("a", GREEN) + two)["T3"].earned == 0
+    assert _run(first + two)["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5")))["T3"].earned == 1
