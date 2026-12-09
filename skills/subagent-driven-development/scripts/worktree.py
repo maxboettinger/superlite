@@ -275,6 +275,21 @@ def make_run_folder(path: str | Path) -> Path:  # O(1) + spawns #1381
     return sd  # O(1)
 
 
+def record_link(path: Path) -> Path | None:  # O(d) + one small write #1573
+    """Write `{"path", "at"}` to `<state folder>/worktree.json` when the session's state folder exists and is not the
+    worktree's own; -> the file, else None. Never raises."""
+    import state  # noqa: E402  # O(1) module load
+    try:  # O(1)
+        sd = Path(os.path.abspath(state.resolve(strict=False)))  # O(d)
+        if not sd.is_dir() or sd.resolve() == (path / ".superlite").resolve():  # O(d)
+            return None  # O(1)
+        link = sd / "worktree.json"  # O(1)
+        link.write_text(json.dumps({"path": path.as_posix(), "at": int(time.time())}) + "\n", encoding="utf-8")  # O(1)
+    except Exception:  # a link that cannot be written never fails ensure | O(1)
+        return None  # O(1)
+    return link  # O(1)
+
+
 def default_ref(top: str | Path) -> str | None:  # O(1) + spawns #1421
     """-> the default branch ref of the repository of `top` (origin/HEAD, origin/main, main, master), None when none resolves or on any failure."""
     try:  # O(1)
@@ -616,6 +631,8 @@ def main(argv: list[str] | None = None) -> int:  # O(w) + spawns
             make_run_folder(path)  # O(1) + spawns
         except OSError as ex:  # O(1)
             print(f"worktree: cannot make {path.as_posix()}/.superlite: {ex.strerror or ex}", file=sys.stderr)  # O(1)
+    if state != "no-repo":  # O(1)
+        record_link(path)  # O(d)
     for line in ensure_lines(path, state):  # O(w*plan)
         print(line, file=sys.stderr)  # O(1)
     print(path.as_posix())  # O(1)
