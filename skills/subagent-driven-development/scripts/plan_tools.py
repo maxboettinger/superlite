@@ -889,10 +889,14 @@ def paren_ends_body(t: str, i: int) -> bool:  # does the "(" at t[i] close with 
 
 
 def return_note_start(t: str) -> int:  # index of the first top-level note start in a return type, else len(t) | O(s^2) worst case, O(s) typical
-    depth, cond, quote = 0, False, ""  # O(1)
+    depth, cond, quote, esc = 0, 0, "", False  # cond counts the open `?` of conditional types | O(1)
     for i, ch in enumerate(t):  # O(s) iterations
         if quote:  # inside "..." or '...' | O(1)
-            if ch == quote:  # O(1)
+            if esc:  # the character after a backslash never closes the quote | O(1)
+                esc = False  # O(1)
+            elif ch == "\\":  # O(1)
+                esc = True  # O(1)
+            elif ch == quote:  # O(1)
                 quote = ""  # O(1)
             continue  # O(1)
         if ch in "\"'":  # O(1)
@@ -906,10 +910,10 @@ def return_note_start(t: str) -> int:  # index of the first top-level note start
         elif ch in ")]}":  # O(1)
             depth -= 1  # O(1)
         elif ch == "?" and depth == 0 and 0 < i < len(t) - 1 and t[i - 1].isspace() and t[i + 1].isspace():  # a conditional type `A extends B ? C : D` | O(1)
-            cond = True  # O(1)
+            cond += 1  # O(1)
         elif ch == ":" and depth == 0 and (i + 1 == len(t) or t[i + 1].isspace()):  # O(1)
             if cond:  # O(1)
-                cond = False  # O(1)
+                cond -= 1  # O(1)
             else:  # O(1)
                 return i  # O(1)
     return len(t)  # O(1)
@@ -3193,7 +3197,13 @@ def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], li
         issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")  # O(1)
     coverage = load_coverage()  # O(1)
     sp = Path(spec) if spec else None  # O(1)
-    if not (sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig"))):  # a spec's **Coverage:** off switches the check off | O(L + S)
+    off = False  # O(1)
+    try:  # O(1)
+        off = bool(sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig")))  # a spec's **Coverage:** off switches the check off | O(L + S)
+    except (OSError, ValueError) as e:  # an unreadable or non-UTF-8 spec is a diagnostic, not a traceback; UnicodeDecodeError is a ValueError | O(1)
+        issues.append(f"REVIEW: spec not readable: {sp} ({type(e).__name__})")  # O(1)
+        off = True  # the coverage check needs the spec's switch, so it is skipped | O(1)
+    if not off:  # O(1)
         try:  # O(1)
             croot = stable_root(str(plan.path)) if plan.path else None  # O(d)
         except (OSError, ValueError):  # O(1)
@@ -3837,6 +3847,12 @@ def _iface_str(i: dict[str, Any]) -> str:  # O(s)
     return f"Produces: {', '.join(i.get('produces') or []) or '-'}; Consumes: {', '.join(i.get('consumes') or []) or '-'}"  # O(s)
 
 
+def _renormalised(i: object) -> dict[str, Any]:  # O(k*s) | a stored interface with each item read again by the current sig_text
+    if not isinstance(i, dict):  # O(1)
+        return {}  # O(1)
+    return {k: [sig_text(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v for k, v in i.items()}  # O(k*s)
+
+
 def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive digest of one task block
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
@@ -4031,7 +4047,7 @@ def cmd_lint_stable(args: argparse.Namespace) -> int:  # O(lint + n*k*s)
                 stable.append(t)  # O(1)
                 fix = [f for f in fix if f["task"] != t]  # O(n)
             continue  # O(1)
-        if new_i != old_if[t] and not (t in old_blocks and block_hash(plan.by_id[t]) == old_blocks[t]):  # an unchanged block moves its interface only through a parser change | O(block)
+        if new_i != old_if[t] and new_i != _renormalised(old_if[t]):  # a stored interface the current parser reads as the new one moved only through a parser change | O(k*s)
             frozen.append(f"FROZEN: {t} interface changed after dispatch: {_iface_str(old_if[t])} -> {_iface_str(new_i)}; add a follow-up fix task")  # O(s)
             interfaces[t] = old_if[t]  # keep the old entry | O(1)
             if t not in stable:  # O(n)
