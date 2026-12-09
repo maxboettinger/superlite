@@ -12,12 +12,14 @@ REVIEWER = (ROOT / "agents" / "final-reviewer.md").read_text(encoding="utf-8")
 PART = "Verdict: APPROVED (partial: lines 685-1212 not read)\nChecked: lines 685-1212: unverified\n"
 JSON = '\n```json\n{"status": "APPROVED", "files": [], "tests": "", "findings": [], "summary": "x"}\n```\n'
 READ = ("Read `.superlite/review-packet.md` whole, to its last line `End of packet (N lines)`: when one Read stops early, Read on with an offset; nothing else. "
-        "Exceptions: what your brief names (first rule below), a file the packet marks `(truncated: ...; read <path> in full)` you may read in full, one Read per such file, "
-        "to judge what the excerpt cut, a file the head's `Cut to fit the size cap:` line names as left out of section 8, one Read each (the file as it is now, not its diff), "
+        "Exceptions: what your brief names (first rule below), a file the packet marks `(truncated: ...; read <path> in full)` you may read in full, to judge what the excerpt cut, "
+        "a file the head's `Cut to fit the size cap:` line names as left out of section 8 (the file as it is now, not its diff), "
         "and every image the packet lists under `## Render evidence`, one Read each, also on the fast path, each with a `Checked:` line. "
+        "A truncated file, a Cut file, the tests shard and every file the brief names are read to their last line: when one Read stops early, Read on with an offset until the last line; "
+        "list a file as `unverified` only when a Read was refused. "
         "Answer in one turn: no other searches or reads. The packet holds open incidents, probe failures, categories with no `verified` entry, contract mismatches, "
         "the test summary, cross-package seams, code excerpts, the diff stat and the plan's Review Focus. An inline build's packet adds the spec (section 0); "
-        "a later round adds the earlier findings and their fixes (section 0b). Judge from it.")
+        "a later round adds the earlier findings and their fixes (section 0b) and, after `--since`, the changes since the reviewed head (section 0e). Judge from it.")
 PARTIAL = ("- Partial: an approval that did not read every packet line up to `End of packet` starts `Verdict: APPROVED (partial: lines A-B not read)` "
            "and lists those lines in a `Checked:` line as `unverified`; never a plain `Verdict: APPROVED` then.")
 VERDICT_LINE = "`Verdict: APPROVED`, `Verdict: APPROVED (partial: lines A-B not read)` or `Verdict: CHANGES_REQUESTED`"
