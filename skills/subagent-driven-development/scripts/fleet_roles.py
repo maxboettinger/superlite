@@ -691,10 +691,21 @@ def _scan(text: str, strict: bool, writer: bool = False) -> list[str]:  # O(n)
                             c = c[buts[-1].end():]  # O(1)
                     bare = re.sub(r"`[^`]*`", "", c)  # O(1) earlier spans of a list drop out
                     found_cue = cue_re.search(c if writer else bare)  # O(1) a writer cue sits right before the span: an earlier span between cue and this one makes it an argument
+                    cue_text = c  # O(1) the text found_cue's offsets index
+                    if writer and found_cue is None:  # O(1) a cue before file-name spans only: `Lint `docs/a.md` with `scripts/x``
+                        found_cue, cue_text = cue_re.search(bare), bare  # O(1)
+                        if found_cue is not None:  # O(1)
+                            removed = 0  # O(1)
+                            for sm in re.finditer(r"`[^`]*`", c):  # O(1)
+                                words_sm = sm.group()[1:-1].split(None, 1)  # O(1)
+                                if sm.start() - removed >= found_cue.start() and not (words_sm and NOT_RUNNABLE_FILE.search(words_sm[0].rsplit("/", 1)[-1])):  # O(1)
+                                    found_cue = None  # O(1)
+                                    break  # O(1)
+                                removed += sm.end() - sm.start()  # O(1)
                     cue = found_cue is not None  # O(1)
                     neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
                     if writer and found_cue:  # O(1) `Do not lint it with`
-                        neg = neg or NEGATION.search(re.sub(r"`[^`]*`", "", c[:found_cue.start()])) is not None  # O(1)
+                        neg = neg or NEGATION.search(re.sub(r"`[^`]*`", "", cue_text[:found_cue.start()])) is not None  # O(1)
                 verdict, prev_end = (cue, neg), _end  # O(1)
                 if writer:  # O(1)
                     if cue and not neg and not words[0].startswith("-") and not NOT_RUNNABLE_FILE.search(words[0].rsplit("/", 1)[-1]):  # O(1) a file name with a non-script extension is an argument, no command
