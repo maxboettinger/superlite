@@ -11,7 +11,7 @@ def _read(rel):
 
 def test_fleet_md_restore():
     t = _read("docs/fleet.md")
-    for s in ("left to its lead", "Not relaunched", "re-arm by:", "--timeout 540s", "Herdr resumed it without its launch argv", "resume_agents_on_restore"):
+    for s in ("left to its lead", "Not relaunched", "re-arm by:", "--timeout 540s", "Herdr resumed it without its launch argv", "resume_agents_on_restore", "its record follows the live pane; a dead record comes back to ready", "an unknown drift result keeps the worker too", "on a remote machine is left as it is", "a pane that cannot be closed gives a BLOCKED line and keeps the record"):
         assert s in t, s
 
 
