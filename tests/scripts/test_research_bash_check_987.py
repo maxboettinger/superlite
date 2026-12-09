@@ -197,7 +197,8 @@ def test_cli_without_the_subcommand_is_usage():
 ON_PATH = {"pytest", "hyperfine", "time", "t3", "python3", "xcrun", "gh", "git", "ls", "maxapp", "fakecli"}
 CMD_HEAD = "warning: the brief asks for commands a research worker cannot run: "
 CMD_TAIL = ("; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
-            "so run them yourself and put their output, or a file holding it, into the brief (#1610)")
+            "so run them yourself, or spawn an implementer to run them (`sl fleet spawn --role implementer --brief <file>`; its brief names "
+            "the output file), and put their output, or a file holding it, into the research brief (#1610)")
 
 
 @pytest.fixture
@@ -334,7 +335,7 @@ def no_path(monkeypatch):
     ("Run the test script on the remote host.", ["Run the test script"]),
     ("Run the test suite on mxn.", ["Run the test suite"]),
     ("Run the test script tests/x.sh on mxn.", ["tests/x.sh"]),
-    ("Run pytest -q tests/a.py and report.", ["pytest -q"]),
+    ("Run pytest -q tests/a.py and report.", ["pytest -q tests/a.py"]),
     ("Do not run: `pytest -q`.", []),
     ("If no baseline exists, run `pytest -q`.", ["pytest -q"]),
     ("Don't run the tests.", []),
