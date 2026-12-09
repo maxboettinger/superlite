@@ -103,6 +103,7 @@ def test_placement_listing_ends_with_limited_accounts(world, monkeypatch, capsys
     assert fleet.main(["placement"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[-1] == ul.status_line() and out[-2].startswith("local: ready room 12")
-    ul.mark("claude3", now() - 1000)
+    later = now() + 7200000  # two hours pass: the deadline is behind us
+    monkeypatch.setattr(ul, "_now", lambda: later)
     assert fleet.main(["placement"]) == 0
     assert "accounts limited" not in capsys.readouterr().out
