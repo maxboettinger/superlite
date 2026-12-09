@@ -262,7 +262,7 @@ content="${content}"$'\n\n''When the user corrects you in a way later runs need,
 # After a compaction a session with a run (main or a batch lead; a worker left above) is told how to go on and shown the
 # run state (compact_text.py: `sl status` lines, capped). Off with SUPERLITE_NO_AUTOCOMPACT=1; any failure adds nothing.
 if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
-  if superlite_state 2>/dev/null && superlite_has_run; then  # O(1)
+  if superlite_state 2>/dev/null && { superlite_has_run || [ -f "$SL_SD/worktree.json" ]; }; then  # O(1)
     superlite_tools  # O(1)
     more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" "$sid" 2>/dev/null) || more=""  # O(state) + one process
     if [ -n "$more" ]; then  # O(1)

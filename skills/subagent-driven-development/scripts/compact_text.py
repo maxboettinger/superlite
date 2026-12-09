@@ -27,7 +27,6 @@ __all__ = ["instructions", "continuation", "own_lead", "inline_lines"]
 _LINE_MAX = 300
 _STATE_MAX = 3000
 _STATE_LIMIT_S = 5.0
-_INLINE_LINE_MAX = 500
 
 _INSTRUCTIONS = (
     "This session orchestrates a superlite run. The run state (plan, tasks, backlog, test results) is on disk and is "
@@ -86,8 +85,9 @@ def _has_run(sd: Path) -> bool:  # O(B)
     return bool(orchestrator.plan_file(sd, None) is not None or fleet_state.is_on(sd) or _backlog_lines(sd))  # O(B)
 
 
-def _state(sd: Path) -> tuple[bool, str]:  # O(B)
-    """(has a run, the capped run state); the state is "" when it cannot be read within the limit."""
+def _state(sd: Path) -> tuple[bool, str, str]:  # O(B)
+    """(has a run, the capped run state, the capped inline block); the state is "" when it cannot be read within the limit.
+    The inline block is read only while there is no run; an inline read past the limit counts as a run (the fallback text)."""
     box: dict[str, Any] = {}  # O(1)
 
     def work() -> None:  # O(B)
@@ -99,15 +99,23 @@ def _state(sd: Path) -> tuple[bool, str]:  # O(B)
             box["lines"] = _state_lines(sd)  # O(B)
         except BaseException:  # a corrupt state file or a SystemExit of a tool: no state, never a traceback | O(1)
             box["lines"] = None  # O(1)
+        if not box["run"]:  # O(1)
+            try:  # O(1)
+                box["inline"] = inline_lines(sd)  # O(B)
+            except BaseException:  # O(1)
+                box["inline"] = []  # O(1)
 
     t = threading.Thread(target=work, daemon=True)  # O(1)
     t.start()  # O(1)
     t.join(_STATE_LIMIT_S)  # O(limit)
     has_run: bool = box.get("run", True)  # O(1)
     lines: list[str] | None = box.get("lines")  # O(1)
+    if not has_run and "inline" not in box:  # the inline read did not finish in time: tell the session to run `sl status` | O(1)
+        return True, "", ""  # O(1)
+    inline = _cap_lines(box.get("inline") or [])  # O(s)
     if not lines:  # O(1)
-        return has_run, ""  # O(1)
-    return has_run, _cap_lines(lines)  # O(s)
+        return has_run, "", inline  # O(1)
+    return has_run, _cap_lines(lines), inline  # O(s)
 
 
 def _cap_lines(lines: list[Any], line_max: int = _LINE_MAX) -> str:  # O(s)
@@ -158,9 +166,10 @@ def _branch(w: Path) -> str:  # O(1)
     return head[:7]  # O(1)
 
 
-def _review_done(files: list[Path], since: int | None) -> int | None:  # O(B)
-    """Epoch seconds of the latest finished final review at or after since in the metrics files, else None."""
-    best: int | None = None  # O(1)
+def _last_review(files: list[Path], bound: int | None) -> tuple[int, str] | None:  # O(B)
+    """(epoch seconds, start of the reply) of the newest counted final-reviewer stop at or after bound, else None. A
+    `superlite:final-reviewer` stop counts; a `fleet:superlite:final-reviewer` stop counts when its reply holds `Verdict:`."""
+    best: tuple[int, str] | None = None  # O(1)
     for f in files:  # O(1)
         try:  # O(1)
             with open(f, encoding="utf-8", errors="replace") as fh:  # O(1)
@@ -173,13 +182,12 @@ def _review_done(files: list[Path], since: int | None) -> int | None:  # O(B)
                         continue  # O(1)
                     if not isinstance(e, dict) or e.get("ev") != "stop" or not isinstance(e.get("t"), (int, float)):  # O(1)
                         continue  # O(1)
-                    typ = e.get("type")  # O(1)
-                    if typ != "superlite:final-reviewer" and not (typ == "fleet:superlite:final-reviewer"
-                                                                  and "Verdict:" in str(e.get("last") or "")):  # O(1)
+                    typ, last = e.get("type"), str(e.get("last") or "")  # O(1)
+                    if typ != "superlite:final-reviewer" and not (typ == "fleet:superlite:final-reviewer" and "Verdict:" in last):  # O(1)
                         continue  # O(1)
                     sec = int(e["t"] // 1000)  # O(1)
-                    if (since is None or sec >= since) and (best is None or sec > best):  # O(1)
-                        best = sec  # O(1)
+                    if (bound is None or sec >= bound) and (best is None or sec > best[0]):  # O(1)
+                        best = (sec, last)  # O(1)
         except OSError:  # O(1)
             continue  # O(1)
     return best  # O(1)
@@ -187,41 +195,53 @@ def _review_done(files: list[Path], since: int | None) -> int | None:  # O(B)
 
 def inline_lines(sd: Path) -> list[str]:  # O(B)
     """The inline build of state folder sd (no plan): flow and start, worktree and branch, design and packet files, and
-    whether its closing final review is done or owed (#1573, #1586). [] when sd marks no inline build."""
+    the state of its closing final review (#1573, #1586). [] when sd marks no inline build. A link to a worktree that
+    holds a run marker (a planned run) counts as no link."""
+    import state  # noqa: PLC0415 | O(1)
     marker = _json_obj(sd / "inline-flow.json")  # O(B)
     link = _json_obj(sd / "worktree.json")  # O(B)
     path = link.get("path")  # O(1)
     w = Path(path) if isinstance(path, str) and path and Path(path).is_dir() else None  # O(1)
+    if w is not None and state.has_run(w / ".superlite"):  # O(1)
+        w = None  # O(1)
     flow = marker.get("flow") if isinstance(marker.get("flow"), str) else ""  # O(1)
     if not flow and w is None:  # O(1)
         return []  # O(1)
     ats = [a for a in (_int(marker.get("at")), _int(link.get("at") if w is not None else None)) if a is not None]  # O(1)
     since = min(ats) if ats else None  # O(1)
-    when = _utc(since) if since is not None else "an unknown time"  # O(1)
+    bound = max(ats) if ats else None  # O(1)
     where = "no worktree recorded"  # O(1)
     if w is not None:  # O(1)
         br = _branch(w)  # O(1)
         where = f"worktree {w}" + (f" (branch {br})" if br else "")  # O(1)
-    out = [f"inline build: flow {flow or 'not marked'} since {when}; {where}"]  # O(1)
+    out = [f"inline build: flow {flow or 'not marked'} since {_utc(since) if since is not None else 'an unknown time'}; {where}"]  # O(1)
     held: list[Path] = []  # O(1)
-    dirs = ([w / ".superlite"] if w is not None else []) + [sd]  # O(1)
-    for d in dirs:  # O(1)
+    for d in ([w / ".superlite"] if w is not None else []) + [sd]:  # O(1)
         for name in ["design.md"] + sorted(p.name for p in d.glob("review-packet*.md")):  # O(files)
             if (d / name).is_file() and (d / name) not in held:  # O(1)
                 held.append(d / name)  # O(1)
     out.append("inline state: " + (", ".join(str(p) for p in held) if held else "no design.md or review packet yet"))  # O(files)
     if flow == "small":  # O(1)
-        out.append("review: the small flow closes with its package review, no final review")  # O(1)
+        out.append("review: small flow: one superlite:package-reviewer on the diff closes it; a build that grew into a "
+                   "feature owes a fresh superlite:final-reviewer instead")  # O(1)
         return out  # O(1)
-    metrics = [sd / "metrics.jsonl"] + ([w / ".superlite" / "metrics.jsonl"] if w is not None else [])  # O(1)
-    done = _review_done(metrics, since)  # O(B)
-    if done is not None:  # O(1)
-        out.append(f"final review: superlite:final-reviewer finished at {_utc(done)}")  # O(1)
-    else:  # O(1)
-        out.append(f"final review: owed, no superlite:final-reviewer finished since {when}; before a commit to the default "
-                   "branch, a push or a ship: save the design as .superlite/design.md, run sl plan_tools packet --inline "
-                   "--spec .superlite/design.md --base <start-sha>, then a fresh superlite:final-reviewer (a trivial "
-                   "change: say so and skip it)")  # O(1)
+    seen = _last_review([sd / "metrics.jsonl"] + ([w / ".superlite" / "metrics.jsonl"] if w is not None else []), bound)  # O(B)
+    gate = "before a commit to the default branch, a push or a ship"  # O(1)
+    if seen is not None:  # O(1)
+        at, last = _utc(seen[0]), seen[1]  # O(1)
+        if "Verdict: CHANGES_REQUESTED" in last:  # O(1)
+            out += [f"final review: owed, the superlite:final-reviewer at {at} requested changes",
+                    f"next: fix its findings, then run a fresh superlite:final-reviewer {gate}"]  # O(1)
+        elif "Verdict: APPROVED" in last and "partial" not in last.lower():  # O(1)
+            out.append(f"final review: approved at {at}")  # O(1)
+        else:  # O(1)
+            out.append(f"final review: a superlite:final-reviewer stopped at {at}, its reply's start names no approval; "
+                       f"read its verdict {gate}")  # O(1)
+        return out  # O(1)
+    out += [f"final review: owed, no superlite:final-reviewer approved since {_utc(bound) if bound is not None else 'the start'}",
+            f"next: {gate}: save the design as .superlite/design.md, run sl plan_tools packet --inline --spec "
+            ".superlite/design.md --base <start-sha>, then a fresh superlite:final-reviewer (a trivial change: say so and "
+            "skip it)"]  # O(1)
     return out  # O(1)
 
 
@@ -258,15 +278,11 @@ def continuation(sl_dir: str, sid: str | None = None) -> str:  # O(B)
         return (_PREFIX + f"The run folder {sl_dir} is owned by another session ({own}), not this one: its plan, "
                 "backlog, workers and leads are not this session's. Do not start, continue or ship anything from it; "
                 "follow the summary.")  # O(1)
-    has_run, state = _state(Path(sl_dir))  # O(B)
+    has_run, state, inline = _state(Path(sl_dir))  # O(B)
     if not has_run:  # O(1)
-        try:  # O(1)
-            inline = _cap_lines(inline_lines(Path(sl_dir)), _INLINE_LINE_MAX)  # O(B)
-        except Exception:  # noqa: BLE001 | O(1)
-            inline = ""  # O(1)
         if inline:  # O(1)
-            return (_WITH_STATE.replace("run state", "inline state") + "This session runs an inline build (no plan, fleet off). "
-                    "Continue it from its next step; run `sl status` for more.\n\nInline build:\n" + inline)  # O(s)
+            return (_PREFIX + "This session runs an inline build (no plan, fleet off); trust its state below over the summary. "
+                    + _GO_ON + "\n\nInline build:\n" + inline)  # O(s)
         return _PREFIX + (f"No run is on record in {sl_dir} (no plan, fleet off, no open batch): there is no run to "
                           "continue; follow the summary.")  # O(1)
     if not state:  # O(1)

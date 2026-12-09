@@ -45,7 +45,7 @@ def _sd(tmp_path, flow="tdd", at=AT, link=True, w2=None):
     return sd
 
 
-def _stop(path, t_s, typ="superlite:final-reviewer", last="x"):
+def _stop(path, t_s, typ="superlite:final-reviewer", last="Verdict: APPROVED"):
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps({"ev": "stop", "t": int(t_s * 1000), "type": typ, "last": last}) + "\n")
 
@@ -96,7 +96,7 @@ def test_review_after_start_is_done(tmp_path):
     w2 = _wt(tmp_path)
     sd = _sd(tmp_path, w2=w2)
     _stop(sd / "metrics.jsonl", AT + 60)
-    assert compact_text.inline_lines(sd)[2] == f"final review: superlite:final-reviewer finished at {_utc(AT + 60)}"
+    assert compact_text.inline_lines(sd)[2] == f"final review: approved at {_utc(AT + 60)}"
 
 
 def test_review_in_worktree_metrics_counts(tmp_path):
@@ -104,16 +104,17 @@ def test_review_in_worktree_metrics_counts(tmp_path):
     sd = _sd(tmp_path, w2=w2)
     (w2 / ".superlite").mkdir()
     _stop(w2 / ".superlite" / "metrics.jsonl", AT + 60)
-    assert "finished at" in compact_text.inline_lines(sd)[2]
+    assert "approved at" in compact_text.inline_lines(sd)[2]
 
 
 def test_review_before_start_is_owed(tmp_path):
     w2 = _wt(tmp_path)
     sd = _sd(tmp_path, w2=w2)
     _stop(sd / "metrics.jsonl", AT - 60)
-    line = compact_text.inline_lines(sd)[2]
-    assert line.startswith("final review: owed, no superlite:final-reviewer finished since " + _utc(AT))
-    assert "sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>" in line
+    lines = compact_text.inline_lines(sd)
+    assert lines[2] == "final review: owed, no superlite:final-reviewer approved since " + _utc(AT)
+    assert lines[3].startswith("next: before a commit to the default branch, a push or a ship: save the design")
+    assert "sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>" in lines[3]
 
 
 def test_fleet_stop_without_verdict_does_not_count(tmp_path):
@@ -122,13 +123,14 @@ def test_fleet_stop_without_verdict_does_not_count(tmp_path):
     _stop(sd / "metrics.jsonl", AT + 60, "fleet:superlite:final-reviewer", "working")
     assert "final review: owed" in compact_text.inline_lines(sd)[2]
     _stop(sd / "metrics.jsonl", AT + 120, "fleet:superlite:final-reviewer", "Verdict: APPROVED")
-    assert "finished at" in compact_text.inline_lines(sd)[2]
+    assert "approved at" in compact_text.inline_lines(sd)[2]
 
 
 def test_small_flow_names_package_review(tmp_path):
     w2 = _wt(tmp_path)
     sd = _sd(tmp_path, flow="small", w2=w2)
-    assert compact_text.inline_lines(sd)[2] == "review: the small flow closes with its package review, no final review"
+    assert compact_text.inline_lines(sd)[2] == ("review: small flow: one superlite:package-reviewer on the diff closes it; a build that grew into a feature "
+                                              "owes a fresh superlite:final-reviewer instead")
 
 
 def test_since_is_the_earlier_at(tmp_path):
@@ -165,3 +167,118 @@ def test_instructions_name_inline_build():
     text = compact_text.instructions()
     assert "6. For an inline build" in text
     assert len(text) < 1500
+
+
+def _hook(tmp_path, sd, script, source="compact"):
+    import shutil
+    env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_STATE_DIR", "CLAUDE_ENV_FILE", "SUPERLITE_FLEET_WORKER")}
+    env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), SUPERLITE_HOME=str(tmp_path / "home"), CLAUDE_PROJECT_DIR=str(tmp_path),
+               SUPERLITE_STATE_DIR=str(sd))
+    r = subprocess.run([shutil.which("bash"), str(ROOT / "hooks" / script)],
+                       input=json.dumps({"session_id": "s1", "source": source}), capture_output=True, text=True,
+                       encoding="utf-8", cwd=tmp_path, env=env)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def _link_only(tmp_path, path):
+    sd = tmp_path / "sd"
+    sd.mkdir()
+    (sd / "worktree.json").write_text(json.dumps({"path": str(path), "at": AT}), encoding="utf-8")
+    return sd
+
+
+def test_link_only_folder_passes_both_hooks(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _link_only(tmp_path, w2)
+    ctx = json.loads(_hook(tmp_path, sd, "session-start"))["hookSpecificOutput"]["additionalContext"]
+    assert "Inline build:" in ctx
+    assert "6. For an inline build" in _hook(tmp_path, sd, "pre-compact", "manual")
+
+
+def test_link_to_gone_folder_hook_says_no_run(tmp_path):
+    sd = _link_only(tmp_path, tmp_path / "gone")
+    ctx = json.loads(_hook(tmp_path, sd, "session-start"))["hookSpecificOutput"]["additionalContext"]
+    assert "No run is on record" in ctx or "Inline build:" not in ctx
+
+
+def test_inline_read_inside_deadline(tmp_path, monkeypatch):
+    sd = tmp_path / "sd"
+    sd.mkdir()
+    (sd / "orchestrator.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(compact_text, "_STATE_LIMIT_S", 0.2)
+    monkeypatch.setattr(compact_text, "inline_lines", lambda d: time.sleep(3) or [])
+    t0 = time.time()
+    text = compact_text.continuation(str(sd))
+    assert time.time() - t0 < 2
+    assert "Run `sl status` first" in text
+
+
+def test_owed_lines_fit_the_cap(tmp_path):
+    w2 = _wt(tmp_path)
+    text = compact_text.continuation(str(_sd(tmp_path, w2=w2)))
+    block = text.split("Inline build:\n", 1)[1]
+    assert all(len(ln) <= 300 for ln in block.splitlines())
+    assert "sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>" in text
+
+
+def test_review_between_two_ats_is_owed(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, at=2000, w2=w2)
+    (sd / "worktree.json").write_text(json.dumps({"path": str(w2), "at": 1000}), encoding="utf-8")
+    _stop(sd / "metrics.jsonl", 1500)
+    lines = compact_text.inline_lines(sd)
+    assert f"since {_utc(1000)}" in lines[0]
+    assert lines[2].startswith("final review: owed")
+    (sd / "inline-flow.json").write_text(json.dumps({"flow": "tdd", "at": 1000}), encoding="utf-8")
+    (sd / "worktree.json").write_text(json.dumps({"path": str(w2), "at": 2000}), encoding="utf-8")
+    lines = compact_text.inline_lines(sd)
+    assert f"since {_utc(1000)}" in lines[0]
+    assert lines[2].startswith("final review: owed")
+
+
+def test_changes_requested_is_owed(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    _stop(sd / "metrics.jsonl", AT + 60, last="Verdict: CHANGES_REQUESTED two findings")
+    lines = compact_text.inline_lines(sd)
+    assert lines[2].startswith(f"final review: owed, the superlite:final-reviewer at {_utc(AT + 60)}")
+    assert "requested changes" in lines[2]
+    assert lines[3].startswith("next: fix its findings, then run a fresh superlite:final-reviewer")
+
+
+def test_stop_without_verdict_names_no_approval(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    _stop(sd / "metrics.jsonl", AT + 60, last="Reviewing the packet")
+    assert "names no approval" in compact_text.inline_lines(sd)[2]
+
+
+def test_partial_approval_is_not_approved(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    _stop(sd / "metrics.jsonl", AT + 60, last="Verdict: APPROVED (partial: lines 3-9 not read)")
+    assert "approved at" not in compact_text.inline_lines(sd)[2]
+
+
+def test_later_approval_wins(tmp_path):
+    w2 = _wt(tmp_path)
+    sd = _sd(tmp_path, w2=w2)
+    _stop(sd / "metrics.jsonl", AT + 60, last="Verdict: CHANGES_REQUESTED x")
+    _stop(sd / "metrics.jsonl", AT + 120, last="Verdict: APPROVED")
+    assert compact_text.inline_lines(sd)[2] == f"final review: approved at {_utc(AT + 120)}"
+
+
+def test_planned_worktree_link_is_ignored(tmp_path):
+    w2 = _wt(tmp_path)
+    (w2 / ".superlite").mkdir()
+    (w2 / ".superlite" / "stable.json").write_text("{}", encoding="utf-8")
+    sd = _sd(tmp_path, flow=None, w2=w2)
+    assert compact_text.inline_lines(sd) == []
+
+
+def test_inline_text_keeps_go_on(tmp_path):
+    w2 = _wt(tmp_path)
+    text = compact_text.continuation(str(_sd(tmp_path, w2=w2)))
+    assert "without asking for confirmation" in text
+    assert "do not start it again" in text
