@@ -5,7 +5,7 @@ from pathlib import Path
 FLEET = (Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "fleet.md").read_text()
 
 # Held elsewhere, so not here: "`findings=N` of a research or writer worker is its answer" (test_docs_b251.py), the missing-brief
-# and failed-send clause (test_docs_b285_fleet.py), the send, resume, status and freeze-stop clauses (test_docs_b251.py,
+# and failed-send clause (test_docs_b285_fleet.py), the send, resume, status clauses (test_docs_b251.py,
 # test_docs_fleet_stop_wait_1170.py).
 PHRASES = (
     "--over-limit --max-workers N --min-swap-free-mb M",
@@ -22,6 +22,7 @@ PHRASES = (
     "`reported` means the turn ended and `fleet wait Wn` collects it (`fleet report Wn` reads it first)",
     "`dead` (also `Wn <label> DEAD` from wait) means its agent is gone: the line names the fresh `fleet spawn`",
     "`fleet stop Wn` or `--all` closes them.",
+    "At freeze, `\"$SL\" fleet stop --all` runs before `trees clean`",
 )
 
 

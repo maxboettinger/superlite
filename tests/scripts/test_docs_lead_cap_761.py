@@ -49,8 +49,10 @@ def test_tools_rows():
     assert "[--cap N]" in r and "--cap 2" not in r
 
 
-def test_config_weekly_max_scope():
+def test_config_lead_cap_section():
     sec = CONFIG.split("\n## Lead cap\n")[1].split("\n## ")[0]
+    for w in ("room", "lead_units", "leads_per_repo", "leads_per_machine", "fixed cap 2", "cap:"):
+        assert w in sec, w
     assert "worker" in next(l for l in sec.splitlines() if l.startswith("- `lead_weekly_max`"))
 
 
@@ -60,10 +62,9 @@ def test_tools_backlog_run_row_punctuation():
     assert "for the rest. Without `--cap` start reads the cap: line's limit" in r
 
 
-def test_config_names_cap_keys():  # from test_docs_lead_cap_748.py (#1527)
-    sec = CONFIG.split("\n## Lead cap\n")[1].split("\n## ")[0]
-    for w in ("room", "lead_units", "leads_per_repo", "leads_per_machine", "lead_weekly_max", "fixed cap 2", "cap:"):
-        assert w in sec, w
+def test_build_lead_keys_named():  # from test_docs_build_lead_699.py (#1527)
+    assert "lead.build_model" in TOOLS
+    assert "lead.build_model" in CONFIG and "lead.build_effort" in CONFIG
 
 
 def test_backlog_command_no_fixed_cap():  # from test_docs_lead_cap_748.py (#1527)
