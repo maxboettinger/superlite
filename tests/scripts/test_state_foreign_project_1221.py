@@ -46,9 +46,13 @@ def outside_git(tmp_path):
         pytest.skip("tmp_path lies inside a git checkout")
 
 
-def env_for(sd, cwd):
-    env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
+def env_for(sd, cwd, launch=None):
+    """The subprocess environment; `launch` is the session's launch folder ($SUPERLITE_PROJECT_DIR), unset when None."""
+    drop = ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR")
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(SUPERLITE_STATE_DIR=str(sd), PWD=str(cwd), PYTHONIOENCODING="utf-8")
+    if launch is not None:
+        env["SUPERLITE_PROJECT_DIR"] = str(launch)
     return env
 
 
@@ -60,11 +64,16 @@ def git(*args, cwd):
 def at(monkeypatch):
     monkeypatch.setattr(state, "_ENV_SAID", set())
 
-    def go(cwd, env_sd=None, sid=None):
+    def go(cwd, env_sd=None, sid=None, launch=None, claude=None):
+        """`launch` is $SUPERLITE_PROJECT_DIR and `claude` is $CLAUDE_PROJECT_DIR; both unset when None."""
         monkeypatch.chdir(cwd)
         monkeypatch.setenv("PWD", str(cwd))
-        for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+        for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR"):
             monkeypatch.delenv(var, raising=False)
+        if launch is not None:
+            monkeypatch.setenv("SUPERLITE_PROJECT_DIR", str(launch))
+        if claude is not None:
+            monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(claude))
         if sid:
             monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
         if env_sd is None:
@@ -222,16 +231,44 @@ def test_the_env_is_kept_for_the_home(tmp_path, at, monkeypatch, capsys):
 
 def test_probe_with_own_state_ignores_the_env(tmp_path, at, capsys):
     probe, sd, run = _probe(tmp_path)
-    at(probe, env_sd=sd)
+    at(probe, env_sd=sd, launch=run)
     assert state.foreign_project(sd) == probe
     assert state.state_env() == ""
     assert state._abs(state.resolve()) == probe / ".superlite"
     assert capsys.readouterr().err.splitlines() == [said(sd, run, probe)]
 
 
+def test_probe_keeps_the_env_without_a_launch_folder(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd)
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert state.resolve() == sd
+    assert capsys.readouterr().err == ""
+
+
+def test_probe_that_is_the_launch_folder_keeps_the_env(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd, launch=probe)
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert state.resolve() == sd
+    assert capsys.readouterr().err == ""
+    at(probe, env_sd=sd, claude=probe)
+    assert state.foreign_project(sd) is None
+
+
+def test_claude_project_dir_wins_over_the_superlite_one(tmp_path, at):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd, launch=run, claude=probe)  # the launch folder is the probe: kept
+    assert state.foreign_project(sd) is None
+    at(probe, env_sd=sd, launch=probe, claude=run)  # the launch folder is the run: ignored
+    assert state.foreign_project(sd) == probe
+
+
 def test_probe_and_state_both_outside_git(tmp_path, at, capsys):
     b, sd, a = _probe_and_state_outside(tmp_path)
-    at(b, env_sd=sd)
+    at(b, env_sd=sd, launch=a)
     assert state.state_env() == ""
     assert state._abs(state.resolve()) == b / ".superlite"
     assert capsys.readouterr().err.splitlines() == [said(sd, a, b)]
@@ -245,7 +282,7 @@ def test_a_binding_is_skipped_from_a_probe(tmp_path, at):
     (probe / ".superlite").mkdir(parents=True)
     at(run, sid=A)
     assert state.bind(sd, A) == A
-    at(probe, sid=A)
+    at(probe, sid=A, launch=run)
     assert state._abs(state.resolve()) == probe / ".superlite"
 
 
@@ -255,7 +292,7 @@ def test_run_tests_from_a_probe_writes_its_own_state(tmp_path):
     (probe / ".superlite" / "test-cmd.json").write_text(
         json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
     r = subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
-                       env=env_for(sd, probe), capture_output=True, text=True, timeout=120)
+                       env=env_for(sd, probe, run), capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     for name in ("progress.md", "test-summary.json", "incidents.jsonl"):
         assert not (sd / name).exists(), name
@@ -269,7 +306,7 @@ def test_a_no_result_run_from_a_probe_logs_into_the_probe(tmp_path):
     (probe / ".superlite" / "test-cmd.json").write_text(
         json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
     subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
-                   env=env_for(sd, probe), capture_output=True, text=True, timeout=120)
+                   env=env_for(sd, probe, run), capture_output=True, text=True, timeout=120)
     assert sorted(p.name for p in sd.iterdir()) == ["stable.json"]
     assert "no-result" in (probe / ".superlite" / "incidents.jsonl").read_text(encoding="utf-8")
 

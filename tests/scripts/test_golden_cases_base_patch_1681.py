@@ -26,6 +26,9 @@ def test_base_patch_applies_at_base_and_merge(cid, which, tmp_path):
     case = golden_case.load(ROOT / "bench/golden" / cid)
     sha = case[which]
     if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=ROOT, env=CLEAN).returncode != 0:
+        inside = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=ROOT, env=CLEAN, capture_output=True, text=True).stdout.strip()
+        if inside != "true":
+            pytest.skip("not a git checkout")
         shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, env=CLEAN, capture_output=True, text=True).stdout.strip()
         if shallow == "true":
             pytest.skip(f"{sha} not in this shallow clone")

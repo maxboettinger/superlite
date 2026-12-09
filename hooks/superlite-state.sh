@@ -9,11 +9,12 @@
 #   4. legacy: <CLAUDE_PROJECT_DIR, else the input's cwd, else $PWD>/.superlite, unless its `session` file names
 #      another live session (one whose binding points at that folder): another session's run never gates this one.
 # Another project (steps 1 and 3, state.foreign_project, #1221 #1229): the cwd (the input's, else CLAUDE_PROJECT_DIR,
-# else $PWD) and the folder lie in two git checkouts with different tops and git common dirs, or the cwd lies outside
-# git and holds a `.superlite` folder of its own that is neither the folder nor the superlite home. Same project: a
-# cwd outside git without such a folder, a folder outside git with the cwd inside git (or no existing absolute cwd), a private folder, an equal top, a direct child of <folder>/repos/,
+# else $PWD) and the folder lie in two git checkouts with different tops and git common dirs. Same project: a cwd or
+# folder outside git (or no existing absolute cwd), a private folder, an equal top, a direct child of <folder>/repos/,
 # or a common dir (read from `.git`, no git call) equal to or below the folder's project's (a linked worktree, a
 # submodule). A repository nested below the project with its own `.git` folder is another project. Hooks say nothing.
+# The hooks keep the variable and the binding for a cwd outside git, also where state.py ignores them for a probe
+# folder with its own `.superlite` (#1221): hooks judge the session's launch folder, not a tool process's cwd.
 # superlite_state: reads $input (the raw hook JSON); sets SL_SD (the .superlite folder), SL_PROJ (the project its
 # paths are judged against: the folder's parent, or the launch directory for a session's private folder under
 # sessions/) and SL_ENV (SUPERLITE_STATE_DIR, absolute, while honoured, else empty); returns 1 when the launch folder
@@ -142,10 +143,10 @@ _sl_same() {
   return "$rc"
 }
 
-# _sl_foreign SD: SL_FOREIGN := the cwd's checkout top (outside git: the cwd, when it holds its own `.superlite`) when it
-# is another project than the state folder SD (state.foreign_project), else empty. Reads $input and $sessions. Logical paths first, then resolved ones.
+# _sl_foreign SD: SL_FOREIGN := the cwd's checkout top when it is another project than the state folder SD
+# (state.foreign_project), else empty. Reads $input and $sessions. Logical paths first, then resolved ones.
 _sl_foreign() {
-  local sd="$1" base="$sessions" cwd top home own rown rhome proj mine theirs lmine ltheirs rsd rbase rtop rproj rrepos
+  local sd="$1" base="$sessions" cwd top proj mine theirs lmine ltheirs rsd rbase rtop rproj rrepos
   SL_FOREIGN=""
   _sl_cwd; cwd="$SL_CWD"
   case "$cwd" in /*|[A-Za-z]:/*) ;; *) return 0 ;; esac
@@ -154,20 +155,7 @@ _sl_foreign() {
   _sl_trim sd; _sl_norm sd; _sl_norm base
   case "$sd" in "$base"|"$base"/*) return 0 ;; esac   # a private folder
   _sl_top "$cwd"; top="$SL_TOP"
-  if [ -z "$top" ]; then   # outside git: another project only with a `.superlite` of its own other than sd or the home
-    [ -d "$cwd/.superlite" ] || return 0
-    home="${base%/sessions}"
-    own="$cwd/.superlite"
-    case "$own" in "$sd"|"$home") return 0 ;; esac
-    _sl_real "$own"; rown="$SL_REAL"
-    _sl_real "$sd"; rsd="$SL_REAL"
-    _sl_real "$home"; rhome="$SL_REAL"
-    _sl_real "$base"; rbase="$SL_REAL"
-    case "$rsd" in "$rbase"|"$rbase"/*) return 0 ;; esac   # a private folder behind a link
-    case "$rown" in "$rsd"|"$rhome") return 0 ;; esac
-    SL_FOREIGN="$cwd"
-    return 0
-  fi
+  [ -n "$top" ] || return 0
   _sl_top "$sd"; proj="$SL_TOP"
   [ -n "$proj" ] || return 0
   [ "$top" != "$proj" ] || return 0

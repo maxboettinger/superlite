@@ -6,7 +6,8 @@
 Resolution, the same order as the hooks (hooks/superlite-state.sh), plus step 2 (#178):
   1. $SUPERLITE_STATE_DIR (a .superlite path), for hosts without session ids; it is ignored, with one stderr line, when
      the cwd's checkout belongs to another project than that folder (not at or below its git project, no shared git
-     common dir), or the cwd lies outside git and holds a `.superlite` of its own other than that folder or the
+     common dir), or the cwd lies outside git, is not the session's launch folder ($CLAUDE_PROJECT_DIR, else
+     $SUPERLITE_PROJECT_DIR; unknown: kept) and holds a `.superlite` of its own other than that folder or the
      superlite home (a probe folder); a binding into another project is then skipped too (#1221);
   2. the run of the linked worktree the cwd is in: its `.superlite` when that holds a run marker (stable.json, prime.md or
      pool.json), so one coordinator working on several plans reaches each plan's run from that plan's worktree. A linked
@@ -211,9 +212,11 @@ def common_dir(top: str | Path) -> Path | None:  # O(d)
 
 def foreign_project(sd: str | Path) -> Path | None:  # O(d)
     """The cwd's checkout top when it belongs to another project than the state folder sd, else None (#1221, #1229).
-    A cwd outside git is another project when it holds a `.superlite` folder of its own that is neither sd nor the
-    superlite home (compared logical, then resolved: a symlink to sd is sd); the answer is then the cwd itself, so a
-    probe folder keeps its own state. Same project, so None: a cwd outside git with no such folder (or a deleted cwd),
+    A cwd outside git is another project when the session's launch folder is known (`session_project()`: $CLAUDE_PROJECT_DIR,
+    else $SUPERLITE_PROJECT_DIR), the cwd is not that folder (logical, then resolved) and holds a `.superlite` folder of its
+    own that is neither sd nor the superlite home (compared logical, then resolved: a symlink to sd is sd); the answer is
+    then the cwd itself, so a probe folder keeps its own state. With no launch folder known, or the cwd being it, the
+    variable and the binding are kept. Same project, so None: a cwd outside git otherwise (or a deleted cwd),
     a private folder, a top equal to sd's git top, a direct child of `<sd>/repos/` (an external-repo task tree), or a git
     common dir equal to sd's project's or below it (a linked worktree, a submodule under `<common>/modules`); an sd
     outside git has no project to compare, so a cwd inside git is the same project. Paths compare logical, then resolved.
@@ -227,6 +230,9 @@ def foreign_project(sd: str | Path) -> Path | None:  # O(d)
     if top is None:  # O(1)
         own = cwd / ".superlite"  # O(1)
         if not own.is_dir() or own in (_abs(sd), _abs(home())):  # O(d)
+            return None  # O(1)
+        launch = session_project()  # O(d)
+        if launch is None or cwd in (launch, launch.resolve()) or cwd.resolve() == launch.resolve():  # the launch folder itself, or unknown: keep | O(d)
             return None  # O(1)
         return None if own.resolve() in (Path(sd).resolve(), home().resolve()) else cwd  # O(d)
     proj = git_root(sd)  # O(d)
