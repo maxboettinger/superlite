@@ -132,3 +132,15 @@ def test_evals_sh_stops_at_a_retry_that_crashes(tmp_path):
     r, calls = run_sh(tmp_path, [f"1|{DIS2}", "2"])
     assert r.returncode == 1, r.stderr
     assert len(calls) == 2
+
+
+RETRY_RED = json.dumps(result([case("ai-asks-once", 0.0, [False, False])]))
+RETRY_GREEN = json.dumps(result([case("debug-flow", 1.0, [True, True])]))
+
+
+def test_evals_sh_red_retry_leaves_only_that_case_red(tmp_path):
+    import test_layers
+    r, calls = run_sh(tmp_path, [f"1|{DIS2}", f"1|{RETRY_RED}", f"0|{RETRY_GREEN}"])
+    assert r.returncode == 1, r.stderr
+    assert len(calls) == 3
+    assert test_layers.evals_red(tmp_path / "evals" / "results") == ["ai-asks-once"]
