@@ -418,6 +418,106 @@ def held_tasks(ledger: str | Path) -> dict[str, str]:  # O(ledger)
     return held  # O(1)
 
 
+def task_paths(info: dict[str, dict[str, Any]], tid: str) -> list[str]:  # O(len body + f) | Owns then Also-touches paths of task `tid`, order kept, no repeats
+    t = info.get(tid) or {}  # O(1)
+    also = parse_owns(_field(t.get("body") or "", "Also-touches"))  # O(len body)
+    return list(dict.fromkeys([*(t.get("owns") or []), *also]))  # O(f)
+
+
+def shared_paths(paths: Iterable[str], mine: Sequence[str]) -> list[str]:  # O(f * m * len) | entries of `paths` that overlap an entry of `mine` (directory, glob or file), either way round, as commit_task's owns_match does
+    return [p for p in paths if owns_match(p, mine) or any(owns_match(m, [p]) for m in mine)]  # O(f * m * len)
+
+
+def share_group(info: dict[str, dict[str, Any]], tid: str) -> list[str]:  # O(n^2 * f^2) | ids of the tasks sharing a path with `tid`, transitively, in plan order, `tid` included
+    group = {tid}  # O(1)
+    grew = tid in info  # O(1)
+    while grew:  # O(n) rounds
+        grew = False  # O(1)
+        for t in info:  # O(n) iterations
+            if t not in group and any(shared_paths(task_paths(info, t), task_paths(info, g)) for g in group):  # O(n * f^2)
+                group.add(t)  # O(1)
+                grew = True  # O(1)
+    return [t for t in info if t in group] or [tid]  # O(n)
+
+
+def _git_ok(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:  # O(1) + process spawn | the git run, None when git cannot run
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # O(env)
+    try:  # O(1)
+        return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)  # process spawn
+    except (OSError, subprocess.SubprocessError):  # O(1)
+        return None  # O(1)
+
+
+def _fix_pending(root: Path, ledger: Path, tid: str, files: Sequence[str], sent_ms: float) -> bool:  # O(ledger) + two git spawns | whether the reported fix of `files` is not yet in Tn's newest ledger checkpoint; a git error, no commit line or no ledger counts as committed
+    try:  # O(1)
+        lines = ledger.read_text(encoding="utf-8", errors="replace").splitlines()  # O(ledger)
+    except OSError:  # O(1)
+        return False  # O(1)
+    rx = re.compile(rf"^\s*[-*+]?\s*commit\s+{re.escape(tid)}\s+([0-9a-f]{{7,40}})")  # O(1)
+    shas = [m.group(1) for m in map(rx.match, lines) if m]  # O(ledger)
+    if not shas:  # O(1)
+        return False  # O(1)
+    r = _git_ok(root, "log", "-1", "--format=%ct", shas[-1])  # process spawn
+    try:  # O(1)
+        if r is None or r.returncode != 0 or float(r.stdout.strip()) * 1000 >= sent_ms:  # O(1)
+            return False  # O(1)
+    except ValueError:  # O(1)
+        return False  # O(1)
+    d = _git_ok(root, "diff", "--quiet", shas[-1], "--", *files)  # process spawn
+    return d is not None and d.returncode == 1  # O(1)
+
+
+def review_held(plan: str | Path, sl_dir: str | Path, committed: Iterable[str], running: Iterable[str] = (), *, ledger: str | Path | None = None) -> dict[str, str]:  # O(L + w * n * f^2) + two git spawns per reported reviewer | {task id: reason} for uncommitted, not running tasks sharing a path with a task under package review (#1608)
+    """Fleet on: a package-reviewer worker of this run holds the tasks sharing a path with each task it reviews while it is
+    busy, blocked or stopping, and after it reported changed files of that task until the work tree equals the task's newest
+    ledger checkpoint (`ledger`, default <sl_dir>/progress.md) or the checkpoint is newer than the worker's `sent`."""
+    sl = Path(sl_dir)  # O(1)
+    try:  # O(1)
+        data = sibling("fleet_state").load(sl)  # O(w)
+    except (ImportError, OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    if not isinstance(data, dict) or not data.get("on"):  # O(1)
+        return {}  # O(1)
+    workers = data.get("workers") or {}  # O(1)
+    info = parse_plan(plan)  # O(L)
+    done, busy, here = set(committed), set(running), sl.resolve()  # O(c)
+    root = sl.parent  # O(1)
+    led = Path(ledger) if ledger is not None else sl / "progress.md"  # O(1)
+    out: dict[str, str] = {}  # O(1)
+    for wid, w in workers.items():  # O(w)
+        if not isinstance(w, dict) or w.get("role") != "package-reviewer":  # O(1)
+            continue  # O(1)
+        if w.get("state_dir"):  # O(1)
+            run = Path(w["state_dir"]).resolve()  # O(1)
+            if w.get("machine") and run.parent.name == "remote":  # a remote record keeps <run>/remote/<wid>, as fleet_io.report_dir reads it | O(1)
+                run = run.parent.parent  # O(1)
+            if run != here:  # another run's worker | O(1)
+                continue  # O(1)
+        active = w.get("state") in ("busy", "blocked", "stopping")  # O(1)
+        for tid in w.get("review") or []:  # O(review)
+            if tid not in info:  # O(1)
+                continue  # O(1)
+            mine = task_paths(info, tid)  # O(len body)
+            if not active:  # O(1)
+                label = str(w.get("task") or w.get("last_task") or "").split(",")[0].strip()  # O(len)
+                try:  # O(1)
+                    files = json.loads((sl / "fleet" / "reports" / f"{label}.json").read_text(encoding="utf-8")).get("files")  # O(report)
+                except (OSError, ValueError, AttributeError):  # O(1)
+                    continue  # O(1)
+                rel = [f[len(str(root)) + 1:] if isinstance(f, str) and f.startswith(str(root) + os.sep) else f for f in files or ()]  # O(files)
+                own = [f for f in rel if isinstance(f, str) and owns_match(f, mine)]  # O(files * f)
+                if not own or not _fix_pending(root, led, tid, own, float(w.get("sent") or 0)):  # O(ledger) + git spawns
+                    continue  # O(1)
+            for t in info:  # O(n) iterations
+                if t == tid or t in done or t in busy or t in out:  # O(1)
+                    continue  # O(1)
+                shared = shared_paths(task_paths(info, t), mine)  # O(f^2)
+                if shared:  # O(1)
+                    out[t] = (f"shares {', '.join(shared)} with {tid} under package review ({wid}); offered once {wid} reports and its fixes are committed" if active  # O(f)
+                              else f"shares {', '.join(shared)} with {tid} under package review ({wid} reported; run commit_task {tid} for its fixes)")  # O(f)
+    return out  # O(n)
+
+
 def csv(value: str | None) -> list[str]:  # O(len)
     return [x.strip() for x in (value or "").split(",") if x.strip()]  # O(len)
 
@@ -487,6 +587,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(L + n + e + R log R) + 
     state = sibling("state")  # O(1)
     held = held_tasks(state.plan_dir(a.plan) / "progress.md")  # O(ledger)
     done, busy = task_ids(a.committed), task_ids(a.running)  # O(len)
+    held = {**review_held(a.plan, state.plan_dir(a.plan), done, busy, ledger=state.plan_dir(a.plan) / "progress.md"), **held}  # a ledger hold wins | O(L + w * n * f^2)
     warn_unknown("committed", done, graph)  # O(c)
     warn_unknown("running", busy, graph)  # O(c)
     for t in ready_tasks(graph, times, done, busy, a.cap, status,  # O(cap) iterations after O(n + e + R log R) ready_tasks
