@@ -156,6 +156,7 @@ def test_green_then_edit_is_not_green():
 
 
 _CMD = "SL=<sl>; $SL run_tests --fast tests"
+_CMD2 = _CMD + " 2>&1 | tail -1; $SL run_tests --full 2>&1 | tail -1; cat durations.py"
 _SHAPE1 = "Exit code 1\nrun_tests: uv run --no-project finds no environment from <work> and <work> has no uv.lock\nrun_tests: output <work>/.superlite/test-summary.output.log\n0 1 0 0.4"
 _SHAPE3 = "10 1 0 0.1\nE   Failed: DID NOT RAISE ValueError\n1 failed, 10 passed in 0.01s"
 _TAIL = "\n M durations.py\ndef f():\n    return (\n    )"
@@ -167,9 +168,17 @@ def _shape4(second: str) -> str:
 
 def test_numbers_line_not_last():
     first = _edit("t", "tests/test_durations.py") + _bash("r", _CMD, _SHAPE1) + _edit("s", "durations.py")
-    r = _run(first + _bash("g", _CMD + " 2>&1 | tail -1; $SL run_tests --full", _shape4("11 0 0 0.5")))
+    r = _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5")))
     assert r["T1"].earned == 1 and r["T3"].earned == 1
-    assert _run(first + _bash("g", _CMD, _shape4("11 1 0 0.5")))["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD2, _shape4("11 1 0 0.5")))["T3"].earned == 0
     assert _run(first + _bash("g", _CMD, _SHAPE3))["T3"].earned == 0
-    assert _run(first + _bash("g", _CMD, _shape4("11 0 0 0.5")) + _edit("u", "durations.py"))["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5")) + _edit("u", "durations.py"))["T3"].earned == 0
     assert _run(_bash("n", _CMD, "no numbers here\nfoo"))["T3"].earned == 0
+
+
+def test_printed_file_numbers_not_counted():
+    first = _edit("t", "tests/test_durations.py") + _edit("s", "durations.py")
+    red = _bash("g", _CMD + " 2>&1 | tail -1; cat notes.txt", "6 1 0 0.2\n7 0 0 0.1")
+    assert _run(first + red)["T3"].earned == 0
+    assert _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5").replace("    )", "    )\n3 0 0 0.1")))["T3"].earned == 1
+    assert _run(first + _bash("g", _CMD, "6 0 0 0.2\n7 1 0 0.1"))["T3"].earned == 1

@@ -26,23 +26,19 @@ def _result_text(block: dict) -> str:
     return " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
 
 
-def _counts(text: str) -> tuple[int, int] | None:
-    """(passed, failed) from a run_tests result: the --wait sentence, else the foreground line of four numbers."""
+def _counts(text: str, runs: int = 1) -> tuple[int, int] | None:
+    """(passed, failed) from a run_tests result: the last --wait sentence, else the last of the first `runs` whole four-number lines."""
     found = _SUMMARY.findall(text)
     if found:
         return int(found[-1][0]), int(found[-1][1])
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
-    for line in reversed(lines):
-        m = _FOREGROUND.fullmatch(line)
-        if m:
-            return int(m.group(1)), int(m.group(2))
-    return None
+    hits = [m for m in (_FOREGROUND.fullmatch(x.strip()) for x in text.splitlines()) if m][:max(runs, 1)]
+    return (int(hits[-1].group(1)), int(hits[-1].group(2))) if hits else None
 
 
 def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
     """(red run line seen before the first source edit, last run summary is green), in root stream order."""
     red = edited_first = stale = False
-    runs: set[str] = set()
+    runs: dict[str, int] = {}
     last: tuple[int, int] | None = None
     for raw in stream.splitlines():
         try:
@@ -63,9 +59,9 @@ def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
             elif row.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "Bash":
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                 if "run_tests" in str(inp.get("command", "")):
-                    runs.add(str(b.get("id")))
+                    runs[str(b.get("id"))] = str(inp.get("command", "")).count("run_tests")
             elif row.get("type") == "user" and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in runs:
-                counts = _counts(_result_text(b))
+                counts = _counts(_result_text(b), runs[str(b.get("tool_use_id"))])
                 if counts:
                     last, stale = counts, False
                     if counts[1] > 0 and not edited_first:
