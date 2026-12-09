@@ -60,3 +60,9 @@ def test_tests_flag_unchanged(world, tmp_path, capsys):
     summary = tmp_path / "s.json"; summary.write_text(json.dumps({"passed": 1, "failed": 0}))
     rc, out = run(["--timeout", "5s", "--plan", str(world.sd), "--tests", str(summary)], capsys)
     assert not any("nothing to wait for" in x for x in out)
+
+
+def test_wait_runs_itself_says_why(world, capsys):
+    put(world.sd, {})
+    assert io.wait_runs([world.sd], None, 5000, wave=True) == []
+    assert capsys.readouterr().out.splitlines() == [NOTHING.format(world.sd)]
