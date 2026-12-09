@@ -41,7 +41,7 @@ Write your understanding (user's words apart from your assumptions), then the de
 
 ## 4. Approve once, then build
 
-**Bounded:** run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and work in the folder it prints. AI orchestrator: present the design in chat. Human orchestrator: once step 2's `set human` ran (the hook records no reply before it), write the one-page review plan there and ask as Architectural step 3 says, up to `approve --review`. Then implement with `superlite:test-driven-development`; no machine plan. Close with a fresh `superlite:final-reviewer`: save the design as `.superlite/design.md`, then build its packet with `sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>` (SDD Final review 2-3).
+**Bounded:** run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and work in the folder it prints. AI orchestrator: present the design in chat. Human orchestrator: once step 2's `set human` ran (the hook records no reply before it), write the one-page review plan there and ask as Architectural step 3 says, up to `approve --review`. Then implement with `superlite:test-driven-development`; no machine plan. Close with a fresh `superlite:final-reviewer`: save the design as `.superlite/design.md`, then build its packet with `sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>` (SDD Final review 2-3; a later round adds `--since <reviewed head>`).
 
 **Architectural:**
 
