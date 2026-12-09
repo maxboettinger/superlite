@@ -477,7 +477,7 @@ RUN_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a|each|all)\s+)?(?:
                       r"|(?P<opt>[A-Za-z0-9][\w.+-]*\s+--?[A-Za-z][\w-]*)\b"
                       r"|(?:test suite|(?:test )?scripts?|tests?|suite|benchmarks?)(?![\w/-]|\.\w))", re.IGNORECASE)  # O(1) a prose run step: a script, a program with one option, or a test run named in words
 _INTERP = r"python3\.\d+|python3|python|node|bun|deno|ruby|perl|bash|zsh|sh"  # O(1)
-_TOOLS = r"pytest|make|npm|npx|pnpm|yarn|cargo|go|swift|xcodebuild|tox|uvx|uv|bunx|maxapp"  # O(1)
+_TOOLS = r"pytest|make|npm|npx|pnpm|yarn|cargo|go|swift|xcodebuild|tox|uvx|uv|bunx"  # O(1)
 _RUNNER = r"(?:" + _INTERP + r"|" + _TOOLS + r")"  # O(1)
 TOOL_WORDS = frozenset(_TOOLS.split("|"))  # O(1)
 SUBCOMMANDS = frozenset(("test", "build", "run", "check", "lint", "bench", "install"))  # O(1)
