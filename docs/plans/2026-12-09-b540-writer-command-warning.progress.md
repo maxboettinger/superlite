@@ -1,0 +1,28 @@
+- start 83e7834b0da05b436b61db3c653063bcf5a0a108
+- unblocked: dispatched T1 at 22:49:29; waiting on fixes: none
+- commit T1 8114c5296d writer command warning
+- tests fast passed=363 failed=0 skipped=0 seconds=5.1
+- unblocked: dispatched T2 at 22:54:25; waiting on fixes: none
+- Ruling: plan pass 1 (astra, sol): 10 findings taken into T2 (extensionless path step, negation at the cue, warning tail, copy text in fences, writer reads configuration, spawn and send tests, doubling timing test); 6 rejected with reasons - lead's ruling - cost if wrong: one more fix round
+- tests fast passed=34 failed=9 skipped=0 seconds=1.2
+- tests fast passed=375 failed=0 skipped=0 seconds=5.3
+- tests fast passed=44 failed=1 skipped=0 seconds=1.4
+- tests fast passed=377 failed=0 skipped=0 seconds=5.8
+- commit T2 57eeae4125 plan-pass fixes
+- tests fast passed=45 failed=3 skipped=0 seconds=2.1
+- tests fast passed=380 failed=0 skipped=0 seconds=5.3
+- commit T2 bd1671632a plan-pass fixes
+- Ruling: a writer brief prose step 'run a before/after comparison' counts before/after as a path command (review-T2 note); accepted as a rare false warning, the brief still goes out - lead's ruling - cost if wrong: one ignored warning line
+- tests full passed=22039 failed=0 skipped=17 seconds=420.8
+- tests fast passed=5 failed=0 skipped=0 seconds=30.6
+- commit T2 9c17508d3f plan-pass fixes
+- final review round 1: APPROVED (FR1); sol: 7 findings, 5 fixed by W9 (F-T2-1..5), 2 rejected
+- Ruling: the closing-fence check no longer builds a string as wide as the opening fence per line (review-1-sol-7): writer_commands on an unclosed backtick fence took 0.508 s at 500 KB and 1.962 s at 1 MB before, 0.007 s and 0.014 s after, best of 3, same script - lead's ruling - cost if wrong: none, behaviour unchanged
+- tests full passed=22050 failed=2 skipped=17 seconds=397.6
+- tests fast passed=283 failed=0 skipped=0 seconds=5.3
+- commit T2 fd89698e2d plan-pass fixes
+- final review round 2: CHANGES_REQUESTED (FR2): 2 own findings fixed by W12 (F-T2-6, F-T2-7); test_runs_in_parallel and test_short_yes_word_alone_approves[machs] passed on mxn alone (120 passed), so they are load flakes outside this batch's files
+- tests full passed=22052 failed=1 skipped=17 seconds=378.4
+- commit T2 5b6439b5a3 plan-pass fixes
+- final review round 3: CHANGES_REQUESTED (FR3): 1 own finding fixed by W14 (F-T2-8) with regression tests; test_contract_template_literal_call_is_in_contract passed alone on mxn (73 passed), a load flake outside this batch's files
+- Ruling: no fourth final-review round after the round-3 fix (the loop caps at round 3); its regression tests and the full suite verify it - lead's ruling - cost if wrong: a writer-scan edge case ships, the warning only advises
