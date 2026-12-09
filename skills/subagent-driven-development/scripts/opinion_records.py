@@ -11,7 +11,7 @@ import os  # O(1)
 import time  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
-import incident  # its lock works on Windows too | O(1)
+import jsonfile  # its lock works on Windows too | O(1)
 import t3_registry  # O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -26,12 +26,8 @@ def locked(sd: Path) -> Generator[None]:  # O(1) plus wait for the lock
     """Hold <sd>/opinions/lock. Not reentrant: claim, update and move take it themselves, so call none of them inside."""
     d = sd / "opinions"  # O(1)
     d.mkdir(parents=True, exist_ok=True)  # O(1)
-    with open(d / "lock", "a") as lf:  # O(1)
-        incident._lock(lf)  # O(1) blocks until free
-        try:  # O(1)
-            yield  # O(1)
-        finally:  # msvcrt wants an explicit unlock before the close | O(1)
-            incident._unlock(lf)  # O(1)
+    with jsonfile.locked(d / "lock"):  # O(1) blocks until free
+        yield  # O(1)
 
 
 def path(sd: Path, nonce: str) -> Path:  # O(1)
@@ -48,10 +44,7 @@ def load(sd: Path, nonce: str) -> dict[str, Any] | None:  # O(s)
 
 def _save(sd: Path, rec: dict[str, Any]) -> None:  # temp file then replace; the caller holds the lock | O(s)
     p = path(sd, rec["nonce"])  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = p.with_suffix(".tmp")  # O(1)
-    tmp.write_text(json.dumps(rec), encoding="utf-8")  # O(s)
-    os.replace(tmp, p)  # O(1)
+    jsonfile.write_atomic(p, json.dumps(rec))  # creates the folder | O(s)
 
 
 def open_records(sd: Path) -> list[dict[str, Any]]:  # O(r * s + r log r)
