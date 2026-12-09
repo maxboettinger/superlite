@@ -1,0 +1,45 @@
+- start c1a46e9e570b68cf8d6e8855e586270d8f5a57c0
+- unblocked: dispatched T1 T2 T4 at 17:30:42; waiting on fixes: none
+- tests fast passed=3 failed=12 skipped=0 seconds=0.8
+- tests fast passed=4 failed=9 skipped=0 seconds=0.7
+- tests fast passed=7 failed=12 skipped=0 seconds=0.4
+- tests fast passed=402 failed=0 skipped=0 seconds=10.3
+- tests fast passed=0 failed=1 skipped=0 seconds=0.4
+- tests fast passed=16 failed=3 skipped=0 seconds=0.3
+- tests fast passed=19 failed=0 skipped=0 seconds=1.1
+- tests fast passed=3129 failed=101 skipped=0 seconds=154.8
+- tests fast passed=80 failed=0 skipped=0 seconds=9.4
+- tests fast passed=3225 failed=5 skipped=0 seconds=158.0
+- tests fast passed=3225 failed=5 skipped=0 seconds=154.0
+- commit T1 b0e316b4c9 guard reads status param and script hint
+- commit T2 915e1df15f guard tools script line causes
+- commit T4 353c5da6ce own tests cmd skips shell syntax check
+- tests fast passed=33 failed=0 skipped=0 seconds=4.6
+- tests fast passed=133 failed=5 skipped=0 seconds=6.1
+- tests fast passed=155 failed=2 skipped=0 seconds=7.2
+- tests fast passed=188 failed=2 skipped=0 seconds=6.7
+- tests fast passed=157 failed=0 skipped=0 seconds=3.7
+- Ruling: T2 also commits tests/scripts/test_guard_concat_362.py - coordinator ruling: findings route --task names this task
+- Ruling: T2 also commits tests/scripts/test_guard_subprocess_705.py - coordinator ruling: findings route --task names this task
+- Ruling: T2 also commits tests/scripts/test_guard_tools_dyn_705.py - coordinator ruling: findings route --task names this task
+- commit T2 6c5e84674c guard tools script line causes
+- tests fast passed=93 failed=0 skipped=0 seconds=0.7
+- commit T3 b3d3f8b29c guard block text end to end and docs
+- tests fast passed=5 failed=0 skipped=0 seconds=0.6
+- tests fast passed=15 failed=1 skipped=0 seconds=1.6
+- tests fast passed=21 failed=0 skipped=0 seconds=0.6
+- plan pass plan-1: 16 findings; 13 accepted as fixes F-T2-5 (extract shadowing, cause order, original line text), F-T1-1 (language-neutral hint), F-T4-1 (+n, project runner overlap, deny text); rejected astra-2, sol-6, sol-2 (handled)
+- commit T1 b24f2b466b guard reads status param and script hint
+- tests fast passed=14 failed=5 skipped=0 seconds=0.6
+- tests fast passed=40 failed=0 skipped=0 seconds=0.9
+- commit T4 9768e6419a own tests cmd skips shell syntax check
+- tests fast passed=22 failed=7 skipped=0 seconds=1.1
+- tests fast passed=208 failed=0 skipped=0 seconds=5.7
+- tests fast passed=1171 failed=0 skipped=0 seconds=161.3
+- commit T2 39270659fc guard tools script line causes
+- tests full passed=21437 failed=0 skipped=13 seconds=194.1
+- tests fast passed=5 failed=0 skipped=0 seconds=36.6
+- commit T2 3ddd95744b guard tools script line causes
+- commit T4 dcc60cb944 own tests cmd skips shell syntax check
+- final review round 1: CHANGES_REQUESTED (2 tier-1: extract receiver left anchor F-T2-8, hook comment order F-T4-4; both fixed)
+- tests full passed=21439 failed=0 skipped=13 seconds=257.2

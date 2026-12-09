@@ -84,9 +84,11 @@ def test_other_branch_and_detached_head(repos):
     head = git(repos.root, "rev-parse", "HEAD")
     git(repos.root, "switch", "-q", "-c", "feature")
     assert backlog_run.sync_main(repos.root) == ["sync: main checkout is on feature, not main; not fast-forwarded" + TAIL]
-    git(repos.root, "checkout", "-q", "--detach")
-    assert backlog_run.sync_main(repos.root) == ["sync: main checkout is on a detached HEAD, not main; not fast-forwarded" + TAIL]
     assert git(repos.root, "rev-parse", "HEAD") == head
+    git(repos.root, "checkout", "-q", "--detach")
+    out = backlog_run.sync_main(repos.root)
+    assert len(out) == 1 and out[0].endswith("to origin/main (detached, 1 new)")
+    assert git(repos.root, "rev-parse", "HEAD") == git(repos.root, "rev-parse", "origin/main")
 
 
 def test_diverged_checkout(repos):
