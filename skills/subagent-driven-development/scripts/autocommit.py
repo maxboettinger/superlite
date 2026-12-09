@@ -26,7 +26,7 @@ import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -37,6 +37,7 @@ STATE = ".superlite/checkpoints.json"
 TEMP_INDEX = ".superlite/checkpoint.index"
 REF_ROOT = "refs/superlite"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+LEAF_KINDS = ("blob", "commit")  # ls-tree kinds of a leaf entry: a file, or a submodule (gitlink)
 TRUE, FALSE = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
 TRAILER = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*([^\r\n\x00]+)")
 NO_TRAILER_VALUE = "apply: --trailer needs a value: --trailer \"Key: value\""
@@ -589,6 +590,21 @@ def moved_overlap(base: str | None, head: str | None, files: Collection[str]) ->
     return sorted(p for p in r.stdout.split("\0") if p)
 
 
+def moved_conflicts(base: str | None, head: str | None, files: Collection[str]) -> list[str]:
+    """Files the commits in base..head added or changed at a parent folder of a checkpointed file, sorted: the replay would replace each by the folder; [] when HEAD did not move."""
+    if base == head or not head or not files:
+        return []
+    base = base or EMPTY_TREE
+    above = {a for f in files for a in (PurePosixPath(f.rstrip("/")).parents) if str(a) != "."}
+    above = {a.as_posix() for a in above} - set(files)
+    if not above:
+        return []
+    r = git("diff", "--name-only", "-z", base, head, "--", *sorted(above), env={"GIT_LITERAL_PATHSPECS": "1"})
+    moved = {p for p in r.stdout.split("\0") if p in above}
+    leaves = tree_blobs(head, moved)
+    return sorted(p for p in moved if leaves.get(p, ("",))[0] in LEAF_KINDS)
+
+
 def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
     """Tree of `parent` with each file of the entry taken from the checkpoint (removed when absent there)."""
     idx = str(Path(TEMP_INDEX).resolve())
@@ -602,7 +618,7 @@ def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
             line = git("ls-tree", "-z", entry["sha"], "--", f, env=lit).stdout.strip("\0")
             meta, path = line.split("\t", 1) if line else ("", "")
             mode, kind, blob = meta.split() if line else ("", "", "")
-            if line and kind == "blob":  # a path that is a folder at the sha counts as absent: its files come from the groups that list them
+            if line and kind in LEAF_KINDS:  # a path that is a folder at the sha counts as absent: its files come from the groups that list them
                 git("update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", env=env)
             else:
                 git("update-index", "--force-remove", "--", f, env=env)
@@ -629,17 +645,17 @@ def dropped_files(start: str | None, plan: Sequence[dict[str, Any]], final_sha: 
     as a file with content other than `start`'s (absent at start counts as other content), in first-seen order."""
     files = list(dict.fromkeys(f for e in plan for f in e["files"]))
     final = tree_blobs(final_sha, files)
-    gone = [f for f in files if final.get(f, ("",))[0] != "blob"]
+    gone = [f for f in files if final.get(f, ("",))[0] not in LEAF_KINDS]
     if not gone:
         return []
     base = tree_blobs(start, gone) if start else {}
     held = {e["sha"]: tree_blobs(e["sha"], gone) for e in plan}
-    return [f for f in gone if any(held[e["sha"]].get(f, ("",))[0] == "blob" and held[e["sha"]][f] != base.get(f)
+    return [f for f in gone if any(held[e["sha"]].get(f, ("",))[0] in LEAF_KINDS and held[e["sha"]][f] != base.get(f)
                                    for e in plan if f in e["files"])]
 
 
 def replaced_files(st: Mapping[str, Any]) -> list[str]:
-    """Files two or more squash groups list whose content at the first such group differs from the final checkpoint's, in first-seen order."""
+    """Files two or more squash groups list whose content at any such group differs from the final checkpoint's, in first-seen order."""
     entries = st.get("entries") or []
     if not entries:
         return []
@@ -655,8 +671,7 @@ def replaced_files(st: Mapping[str, Any]) -> list[str]:
     first = {g["sha"]: tree_blobs(g["sha"], many) for g in groups}
     out = []
     for f in many:
-        top = next(g for g in groups if f in g["files"])
-        if final.get(f, ("",))[0] == "blob" and first[top["sha"]].get(f) != final[f]:  # a file the final tree lacks is dropped, not replaced
+        if final.get(f, ("",))[0] in LEAF_KINDS and any(first[g["sha"]].get(f) != final[f] for g in groups if f in g["files"]):  # a file the final tree lacks is dropped, not replaced
             out.append(f)
     return out
 
@@ -712,6 +727,23 @@ def build_chain(start: str, entries: Sequence[dict[str, Any]], moved: bool) -> t
         out.append((e, tree))
         parent = tree
     return out, parent
+
+
+def squash_clash(start: str, plan: Sequence[dict[str, Any]], groups: Sequence[dict[str, Any]], moved: bool) -> str:
+    """The file that makes a squash fall back to the final tree ("" when the groups apply as they are): where tasks
+    interleave, or where the group chain's final tree differs from the checkpoint chain's ("?" when no file names it)."""
+    if len(groups) == len(plan):
+        return ""
+    hit = interleaved_file(plan)
+    if hit:
+        return hit
+    ref, ref_tree = build_chain(start, plan, moved)
+    ref_final = ref_tree if moved else git("rev-parse", f"{plan[-1]['sha']}^{{tree}}").stdout.strip()
+    chain, final = build_chain(start, groups, True)
+    if final == ref_final:
+        return ""
+    d = git("diff", "--name-only", final, ref_final).stdout.split()
+    return d[0] if d else "?"
 
 
 def apply_options(args: Sequence[str]) -> tuple[bool, list[str], str]:
@@ -784,6 +816,11 @@ def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = 
         sys.exit("apply: refused, commits made since the run started touched checkpointed files: "
                  + ", ".join(hit[:8]) + (" ..." if len(hit) > 8 else "")
                  + "; commit the files yourself with `git add -A && git commit`")
+    clash = moved_conflicts(base_of(st), head_sha(), files)
+    if clash:
+        sys.exit("apply: refused, commits made since the run started added files where checkpointed files need a folder: "
+                 + ", ".join(clash[:8]) + (" ..." if len(clash) > 8 else "")
+                 + "; commit the files yourself with `git add -A && git commit`")
     start = head_sha()
     plan, note = st["entries"], ""
     groups = squash_entries(st["entries"]) if squash else plan
@@ -793,19 +830,9 @@ def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = 
               "apply without --no-squash keeps them out of every commit", file=sys.stderr)
         drop = []
     forced = bool(drop) or final_tree
-    hit_file = interleaved_file(plan) if len(groups) != len(plan) and not forced else ""
+    hit_file = "" if forced else squash_clash(start, plan, groups, moved)
     if not forced and not hit_file and len(groups) != len(plan):
-        ref, ref_tree = build_chain(start, plan, moved)
-        if moved:
-            ref_final = ref_tree
-        else:
-            ref_final = git("rev-parse", f"{plan[-1]['sha']}^{{tree}}").stdout.strip()
-        chain, final = build_chain(start, groups, True)
-        if final == ref_final:
-            plan = groups
-        else:
-            d = git("diff", "--name-only", final, ref_final).stdout.split()
-            hit_file = d[0] if d else "?"
+        plan = groups
     if hit_file or forced:  # the squash is skipped: still one commit per task, each from the final tree
         seen, deduped = set(), []
         for g in groups:
@@ -888,7 +915,9 @@ def listing() -> str:
         drop = dropped_files(head_sha(), squash_entries(st["entries"]), st["entries"][-1]["sha"])
         if drop:
             out.append(f"apply leaves out of every commit: {names(drop)} (in an earlier checkpoint, not in the final tree)")
-        again = [] if drop else replaced_files(st)  # a dropped file switches apply to final-tree mode: no earlier version lands
+        head = head_sha()
+        clash = squash_clash(head, st["entries"], squash_entries(st["entries"]), head != base_of(st)) if not drop else ""
+        again = [] if drop or clash else replaced_files(st)  # a dropped file or an interleave switches apply to final-tree mode: no earlier version lands
         if again:
             out.append(f"apply commits an earlier version of: {names(again)}; apply --final-tree commits only the final content")
     return "\n".join(out)

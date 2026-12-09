@@ -114,3 +114,54 @@ def test_entry_subjects_rebuilds_fix_subject(tmp_path):
                {"task": "T12", "title": "y"}]
     got = autocommit.entry_subjects(entries, plan)
     assert got == ["fix(history): PIX-2654 History flips", "feat(history): PIX-2654 history"]
+
+
+def nested_commit(repo, text):
+    sub = repo / "sub"
+    sub.mkdir(exist_ok=True)
+    if not (sub / ".git").exists():
+        git(sub, "init", "-q")
+    (sub / "f.txt").write_text(text)
+    git(sub, "add", "-A")
+    git(sub, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", text)
+    return git(sub, "rev-parse", "HEAD")
+
+
+def test_final_tree_keeps_submodule_update(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    nested_commit(repo, "one")
+    cp(repo, monkeypatch, "T1", ["sub", "a.py"], a_py="a\n")
+    new = nested_commit(repo, "two")
+    cp(repo, monkeypatch, "T2", ["sub"])
+    r = run("autocommit", "apply", "--final-tree", cwd=repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "ls-tree", "HEAD", "sub").split()[:3] == ["160000", "commit", new]
+
+
+def test_apply_refuses_when_head_gains_file_where_checkpoint_needs_folder(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cp(repo, monkeypatch, "T1", ["a/b"], a__b="1\n")
+    blob = git(repo, "hash-object", "-w", "README.md")
+    git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},a")
+    git(repo, "commit", "-q", "-m", "adds a")
+    head = git(repo, "rev-parse", "HEAD")
+    r = run("autocommit", "apply", cwd=repo)
+    assert r.returncode != 0
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert git(repo, "show", "HEAD:a") == "base"
+    assert "need a folder: a;" in r.stderr
+
+
+def test_status_matches_interleave_fallback_of_apply(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    base = git(repo, "rev-parse", "HEAD")
+    for n, tid in enumerate(["T1", "T2", "T1", "T3"], 1):
+        cp(repo, monkeypatch, tid, ["q.txt"], **{"q.txt": f"{n}\n"})
+    status = run("autocommit", "status", cwd=repo)
+    assert status.returncode == 0, status.stdout + status.stderr
+    assert "earlier version" not in status.stdout
+    r = run("autocommit", "apply", cwd=repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "tasks interleave on q.txt" in r.stdout
+    assert subjects(repo, base) == ["T1: parser"]
+    assert git(repo, "show", "HEAD:q.txt") == "4"
