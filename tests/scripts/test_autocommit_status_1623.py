@@ -63,3 +63,11 @@ def test_status_drops_replaced_line_when_a_file_is_dropped(tmp_path, monkeypatch
     r = run("autocommit", "status", cwd=repo)
     assert "apply leaves out of every commit: secret.txt" in r.stdout
     assert "earlier version" not in r.stdout
+
+
+def test_replaced_file_when_a_later_group_returns_to_the_first_content(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    cp(repo, monkeypatch, "T1", ["q.txt"], q_txt="X\n")
+    cp(repo, monkeypatch, "T2", ["q.txt"], q_txt="Y\n")
+    cp(repo, monkeypatch, "T3", ["q.txt"], q_txt="X\n")
+    assert autocommit.replaced_files(autocommit.load_state()) == ["q.txt"]
