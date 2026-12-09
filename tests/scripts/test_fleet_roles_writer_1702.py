@@ -7,10 +7,11 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
 from test_fleet import world  # noqa: E402,F401
+from test_fleet_io import world as io_world  # noqa: E402,F401
 
 HEAD = "warning: the brief asks for commands a writer cannot run: "
-TAIL = ("; a writer has no shell, so write the limits each one checks (such as a line length or a banned word) into the brief, "
-        "and run them yourself on its Output file after it reports (#1702)")
+TAIL = ("; a writer has no shell, so write the limits any check among them enforces (such as a line length or a banned word) "
+        "into the brief, and run that check yourself on its Output file after it reports (#1702)")
 
 
 @pytest.fixture(autouse=True)
@@ -78,12 +79,86 @@ def test_copied_standing_note_and_worker_rules_are_skipped(tmp_path):
     assert len(got) == 1 and "`scripts/lint-notes`" in got[0] and "python3" not in got[0] and "xcrun" not in got[0]
 
 
+@pytest.mark.parametrize("text,cmds", [
+    ("Run scripts/lint-notes tools/pool.md.", ["scripts/lint-notes tools/pool.md"]),
+    ("Then execute ./lint --strict on the note.", ["./lint --strict"]),
+    ("Invoke tools/check-notes <file> after the edit.", ["tools/check-notes <file>"]),
+    ("Then run tests/scripts/check.sh on the file.", ["tests/scripts/check.sh"]),
+    ("Run docs/fleet.md through the review.", []),
+    ("Do not run scripts/lint-notes on other files.", []),
+    ("Do not lint it with `scripts/lint-notes`.", []),
+    ("Never run the command `scripts/lint-notes x.md`.", []),
+    ("Write this line in a fence:\n```\nRun `sl run_tests --full` before shipping.\n```", []),
+])
+def test_writer_commands_plan_pass(text, cmds):
+    assert fr.writer_commands(text) == cmds
+
+
+@pytest.mark.parametrize("text,cmds", [
+    ("Run scripts/lint-notes `x` docs/a.md afterwards.", ["scripts/lint-notes"]),
+    ("Run scripts/lint-notes tools/pool.md.\r\nRun ./lint.\r\n", ["scripts/lint-notes tools/pool.md", "./lint"]),
+])
+def test_writer_path_step_next_to_span_and_crlf(text, cmds):
+    assert fr.writer_commands(text) == cmds
+
+
+@pytest.mark.parametrize("text,cmds", [
+    ("Run `markdownlint` docs/notes on the result.", ["markdownlint"]),
+    ("Run `ruff check` scripts/lint-notes next.", ["ruff check"]),
+])
+def test_path_after_a_code_span_is_no_run_step(text, cmds):
+    assert fr.writer_commands(text) == cmds
+
+
+def test_rewrapped_standing_note_path_step_is_skipped(tmp_path):
+    import backlog_brief as bb
+    sd = tmp_path / ".superlite"
+    (sd / "briefs").mkdir(parents=True)
+    (sd / "briefs" / "lead.md").write_text(
+        "\n".join(["# Lead", bb.NOTE_HEAD, "    Before you finish,", "    run scripts/lint-notes on the note.", ""]))
+    assert warn("Before you finish, run scripts/lint-notes on the note.", sd=sd) == []
+
+
+def test_research_negation_unchanged():
+    assert fr.brief_commands("Never run the command `pytest -q x`.") == ["pytest -q x"]
+
+
 def test_writer_commands_is_linear():
-    import time
-    text = "`" * 10000 + " lint " + "``" * 5000 + "\n" + "It must pass `lint x` and read `a.py`. " * 20000
-    t0 = time.perf_counter()
-    fr.writer_commands(text)
-    assert time.perf_counter() - t0 < 2.0
+    from test_research_bash_check_987 import _assert_linear
+    _assert_linear(fr.writer_commands, lambda n: "It must pass `lint x`, run scripts/lint-notes a/b and read `a.py`. " * n + "\n", 10000)
+    _assert_linear(fr.writer_commands, lambda n: "`" * n + " lint " + "``" * n + "\n", 5000)
+
+
+def _writer_brief(sd, out):
+    (sd / "briefs").mkdir(exist_ok=True)
+    b = sd / "briefs" / "W1.md"
+    b.write_text(f"Output: {out}\nFix one sentence; it must pass `scripts/lint-notes x.md`.\n")
+    return b
+
+
+def test_spawn_brief_warns_for_writer(world, capsys, monkeypatch):  # noqa: F811
+    import fleet
+    import fleet_io
+    fleet.main(["on"])
+    capsys.readouterr()
+    sent = []
+    monkeypatch.setattr(fleet, "_spawn", lambda *a, **k: {"id": "W1"})
+    monkeypatch.setattr(fleet.ml, "gate", lambda *a, **k: None)
+    monkeypatch.setattr(fleet_io, "send_brief", lambda *a, **k: sent.append(a))
+    b = _writer_brief(world.sd, world.sd / "briefs" / "W1-out.md")
+    assert fleet.main(["spawn", "--brief", str(b), "--role", "writer", "--plan", str(world.sd)]) == 0
+    assert HEAD + "`scripts/lint-notes x.md`" + TAIL in capsys.readouterr().err
+    assert len(sent) == 1
+
+
+def test_send_brief_warns_for_writer(io_world, capsys):
+    from test_fleet_io import io
+    from test_fleet_send_brief_outside_1024 import setw
+    out = io_world.proj.resolve() / ".superlite" / "briefs" / "W1-out.md"
+    setw(io_world, "W1", role="writer", argv=["claude", *fr.launch("writer", None, {}, output=str(out))["argv"]])
+    b = _writer_brief(io_world.sd, out)
+    assert io.main(["send", "W1", "--brief", str(b)]) == 0
+    assert HEAD + "`scripts/lint-notes x.md`" + TAIL in capsys.readouterr().err
 
 
 def test_brief_check_cli_warns_for_writer(world, capsys):  # noqa: F811
