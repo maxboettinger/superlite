@@ -550,7 +550,9 @@ def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t *
                     f"the others with HEAD {ref[:7]}")  # O(1)
         else:  # O(1)
             head = f"resume: plan {plan}; no checkpoints; files compared with HEAD {ref[:7]}"  # O(1)
-    lines, clean, none = [head], [], []  # O(1)
+    lines: list[str] = [head]  # O(1)
+    clean: list[str] = []  # O(1)
+    none: list[str] = []  # O(1)
     for t in tasks:  # O(t) iterations
         files = list(dict.fromkeys([*t.owns, *efiles.get(t.id, [])]))  # O(f)
         full = shas.get(t.id, "")  # O(1)
