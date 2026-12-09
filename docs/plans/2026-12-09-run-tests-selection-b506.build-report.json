@@ -25,16 +25,16 @@
  "cost_split": {
   "agents_usd": 2.506916,
   "rework_usd": 2.345375,
-  "coordinator_usd": 13.760142,
-  "coordinator_session_usd": 14.612627,
+  "coordinator_usd": 13.849035,
+  "coordinator_session_usd": 14.701521,
   "coordinator": {
-   "turns": 181,
-   "context_median": 227054,
+   "turns": 183,
+   "context_median": 225079,
    "context_peak": 363913,
    "compactions": 1,
    "pre_tokens": 367765
   },
-  "total_usd": 18.612433
+  "total_usd": 18.701326
  },
  "concurrency": {
   "peak": 4,
@@ -56,7 +56,7 @@
   }
  },
  "coordinator_cost_by_model": {
-  "opus": 13.760142
+  "opus": 13.849035
  },
  "quality": {
   "tests": {
@@ -79,7 +79,7 @@
   "first_time_pass": 3,
   "first_time_n": 8,
   "rework_dispatches": 6,
-  "open_incidents": 1
+  "open_incidents": 0
  },
  "tasks": [
   {
