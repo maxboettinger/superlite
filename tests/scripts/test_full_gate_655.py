@@ -87,22 +87,23 @@ def test_env_and_cwd_reach_command(tmp_path, gate):
 def test_wait_line_and_note(tmp_path, gate, capsys):
     note = tmp_path / "x.lockwait"
     seen = []
+    done = threading.Event()
 
-    def watch():
-        end = time.time() + 2
-        while time.time() < end and not seen:
+    def watch():  # watches until the run returns, not a fixed time: a loaded host writes the note late (F-T2-2)
+        while not done.is_set() and not seen:
             if note.exists():
                 try:
                     seen.append(json.loads(note.read_text()))
-                except ValueError:
+                except (OSError, ValueError):  # half-written, or removed between the check and the read
                     pass
-            time.sleep(0.05)
+            done.wait(0.05)
 
     t = threading.Thread(target=watch)
     t.start()
     try:
         r = full_gate.run_admitted([gate, "run", "--"], "true", env={**os.environ, "GATE_SLEEP": "2"}, note=note)
     finally:
+        done.set()
         t.join()
     assert seen and seen[0]["admission"] == "gate" and seen[0]["pid"] == os.getpid()
     assert isinstance(seen[0]["since"], float)
