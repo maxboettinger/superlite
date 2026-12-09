@@ -107,10 +107,6 @@ def _sums(procs: list[tuple[int, int, int, str]], roots: dict[int, int]) -> list
     return [sums[k] for k in sorted(sums)]  # O(roots)
 
 
-def agent_trees(procs: list[tuple[int, int, int, str]]) -> list[int]:  # O(p * depth)
-    return _sums(procs, _roots(procs))  # O(p * depth)
-
-
 def _other(procs: list[tuple[int, int, int, str]], roots: dict[int, int]) -> tuple[str, int] | None:  # (name, rss) of the largest process outside every agent tree, or None (#916) | O(p)
     rest = [p for p in procs if p[0] not in roots]  # O(p)
     if not rest:  # O(1)
