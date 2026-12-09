@@ -185,6 +185,8 @@ def _golden(root: Path, level: str, machine: str | None = None) -> int:  # O(cas
             _err(f"golden {r.get('case')} NOT RUN: {why}".rstrip())  # O(1)
         elif not r.get("passed"):  # O(1)
             _err(f"golden {r.get('case')} red: {'; '.join(r.get('why') or [])}")  # O(1)
+            for line in golden.question_lines(r):  # O(4)
+                _err(line)  # O(1)
     if bad or any(i not in final for i in want):  # O(1)
         if not bad:  # O(1)
             _err("golden run returned too few rows")  # O(1)
