@@ -1468,6 +1468,74 @@ def _why(reason: str) -> list[str]:  # O(|_WHY|) | record why a subprocess call 
     return ["?"]  # O(1)
 
 
+_ORIGIN: list[tuple[str, list[list[tuple[int, int, int]]]] | None] = [None]  # O(1) | the code the guard received and the rewrites _unaliased made of it, as stages of (old start, old length, new length) (#1503)
+_EDITS: list[list[tuple[int, int, int]]] = []  # O(1) | the rewrite stages of the last _unaliased call
+_LATE: list[tuple[int, str]] = []  # O(1) | the script-line causes of the last targets() call, kept apart from the explicit _WHY causes: (offset in the code that holds the call, cause)
+
+
+def _unedit(stages: list[list[tuple[int, int, int]]], pos: int) -> int:  # O(|edits|) | the offset in the code before the rewrites that an offset after them stands for
+    for edits in reversed(stages):  # O(stages)
+        shift = 0  # O(1)
+        for start, old, new in edits:  # O(|edits|)
+            at = start + shift  # O(1)
+            if pos < at:  # O(1)
+                break  # O(1)
+            if pos < at + new:  # inside a rewritten word: its start  # O(1)
+                pos, shift = at, at - start  # O(1)
+                break  # O(1)
+            shift += new - old  # O(1)
+        pos -= shift  # O(1)
+    return pos  # O(1)
+
+
+def _line_cause(code: str, pos: int) -> str:  # O(len(code)) | the script line a call starts on, as the cause of its "?": counted and quoted in the code targets() received, before the guard's own rewrites (#1503)
+    if _ORIGIN[0] is not None:  # O(1)
+        code, pos = _ORIGIN[0][0], _unedit(_ORIGIN[0][1], pos)  # O(|edits|)
+    start = code.rfind("\n", 0, pos) + 1  # O(len(code))
+    end = code.find("\n", pos)  # O(len(code))
+    line = code[start:len(code) if end < 0 else end].strip()  # O(len(line))
+    return f"script line {code.count(chr(10), 0, pos) + 1}: " + (line[:80] + "..." if len(line) > 80 else line)  # O(len(code))
+
+
+_EXTRACT = r"\.(?:extractall|extract)\s*\("  # O(1)
+
+
+def _imported_module(code: str, pos: int) -> bool:  # O(len(code)) | the receiver before .extract is a plain name (or the full path of a module) an import binds and no other binding form of the code names (#1503)
+    m = re.search(r"([^\W\d]\w*(?:\.\w+)*)\s*$", code[max(0, pos - 200):pos])  # O(200)
+    if m is None:  # a call or subscript receiver is an archive  # O(1)
+        return False  # O(1)
+    recv = m.group(1)  # the guard has spelled an alias out as its module path: both readings count  # O(1)
+    try:  # O(1)
+        tree = ast.parse(code)  # O(len(code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # any doubt keeps the archive reading  # O(1)
+        return False  # O(1)
+    stands: dict[str, set[str]] = {}  # the modules each imported name stands for  # O(1)
+    spelled: dict[str, set[str]] = {}  # the paths each imported name can be written as  # O(1)
+    others: set[str] = set()  # the names another binding form names  # O(1)
+    for x in ast.walk(tree):  # O(|tree|)
+        if isinstance(x, ast.Import):  # O(1)
+            for a in x.names:  # O(|names|)
+                bound = a.asname or a.name.split(".")[0]  # `import a.b` binds a  # O(len(a.name))
+                stands.setdefault(bound, set()).add(a.name if a.asname else bound)  # O(1)
+                spelled.setdefault(bound, set()).add(a.name)  # O(1)
+        elif isinstance(x, ast.ImportFrom):  # O(1)
+            pre = "." * x.level + (x.module or "")  # O(len(module))
+            for a in x.names:  # O(|names|)
+                full = pre + ("." if x.module else "") + a.name  # O(len(full))
+                stands.setdefault(a.asname or a.name, set()).add(full)  # O(1)
+                spelled.setdefault(a.asname or a.name, set()).add(full)  # O(1)
+        elif isinstance(x, ast.Name) and not isinstance(x.ctx, ast.Load):  # O(1)
+            others.add(x.id)  # O(1)
+        elif isinstance(x, ast.arg):  # O(1)
+            others.add(x.arg)  # O(1)
+        elif isinstance(x, (ast.Global, ast.Nonlocal)):  # O(1)
+            others.update(x.names)  # O(len(names))
+        elif not isinstance(x, ast.alias):  # a def, class, except or match target  # O(1)
+            others.update(v for v in (getattr(x, "name", None), getattr(x, "rest", None)) if isinstance(v, str))  # O(1)
+    names = {b for b in stands if recv == b or recv in spelled[b]}  # O(|stands|)
+    return bool(names) and not any(len(stands[n]) > 1 or n in others for n in names) and recv.split(".")[0] not in others  # O(|names|)
+
+
 _LINK: list[bool] = [False]  # O(1) | did the last targets() call read code or shell text that makes a link (#883)
 
 
@@ -1788,8 +1856,8 @@ def _rb_included(code: str, mark: Callable[[int], None]) -> None:  # O(len(code)
         mark(m.start())  # O(links)
 
 
-def unresolved() -> str:  # O(1) | the first reason the last targets() call recorded for a "?", "" when none
-    return _WHY[0] if _WHY else ""  # O(1)
+def unresolved() -> str:  # O(1) | the first explicit reason the last targets() call recorded for a "?", else the script line of the first code run that has one (its earliest call), "" when none
+    return _WHY[0] if _WHY else _LATE[0][1] if _LATE else ""  # O(1)
 
 
 _CODE: list[str | None] = [None]  # O(1) | the Python code in hand, for the list names and sys.executable it reads (#780)
@@ -2342,7 +2410,7 @@ _CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
         (r"\bsubprocess\.\w+\s*\(", _a_sh),
         (r"(?<![\w.])(?:os\.)?(?:exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\bpty\.spawn\s*\(", _a_unknown),
         (r"(?<![\w.])(?:fileinput\.)?(?:input|FileInput)\s*\((?=[^)]*inplace\s*=\s*(?:True|1))", _a_arg(0)),
-        (r"\.(?:extractall|extract)\s*\(", lambda a, r: [_t(_pos(a)[0])] if _pos(a) else ["./"]),
+        (_EXTRACT, lambda a, r: [_t(_pos(a)[0])] if _pos(a) else ["./"]),
         (r"(?<![\w.])(?:shutil\.)?unpack_archive\s*\(", lambda a, r: [_t(_pos(a)[1])] if len(_pos(a)) > 1 else ["./"]),
         (r"(?<![\w])(?:\w+\.)*urlretrieve\s*\(", _a_arg(1)),
     ],
@@ -2485,11 +2553,12 @@ def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the rec
     return call[m.end():-1].strip()  # O(len(call))
 
 
-def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] = lambda pos: None) -> list[str]:  # O(len(code))
+def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] = lambda pos: None, late: list[tuple[int, str]] | None = None) -> list[str]:  # O(len(code))
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
     for m in re.finditer(r"\.\s*(write_text|write_bytes|touch|unlink|open|rename|replace|symlink_to|hardlink_to|link_to)\s*\(", scan):  # O(len(code))
         name = m.group(1)  # O(1)
+        seen, first_out, held = len(_WHY), len(out), len(_LATE)  # O(1)
         if re.search(r"\b(?:os|shutil)\s*$", code[max(0, m.start() - 12):m.start()]):  # a module function, matched by name  # O(1)
             if name in _PATH_LINKS:  # no module has one: not read  # O(1)
                 _UNREAD[0] = True  # O(1)
@@ -2525,6 +2594,12 @@ def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] 
                 if moves:  # O(1)
                     p = _pos(args)  # O(len(args))
                     _COPIED.append((lit if lit is not None else "?", _t(p[0] if p else dict(x for x in args if x[0]).get("target")), False))  # O(len(args))
+        inner = [(m.start(), c) for _, c in _LATE[held:]]  # the script lines of a nested code run stand at this call  # O(len(_LATE))
+        del _LATE[held:]  # O(len(_LATE))
+        if late is not None:  # O(1)
+            late.extend(inner)  # O(len(inner))
+            if not inner and "?" in out[first_out:] and len(_WHY) == seen:  # a "?" no cause explains: name the script line  # O(len(out))
+                late.append((m.start(), _line_cause(code, m.start())))  # O(len(code))
         mark(m.start())  # O(links)
     return out  # O(len(out))
 
@@ -2744,16 +2819,20 @@ _ALIAS_CAP = 200  # the longest dotted name an alias may stand for  # O(1)
 
 
 def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python code with a literal dynamic import written as its module and, before `.` or `(`, each alias written as what it names (`import M as X`, `from M import f as X`, `X = M.f`; also a call inside a string: code may run it), and whether one X names two targets; strings and comments otherwise stay (#1263, #1276)
+    _EDITS.clear()  # the rewrites of this call only  # O(1)
     if "import" not in code:  # O(len(code))
         return code, False  # O(1)
     loaded: set[str] = set()  # the top names of the modules loaded by a literal dynamic import  # O(1)
+    literal: list[tuple[int, int, int]] = []  # the dynamic imports written as their module: (offset, old length, new length)  # O(1)
 
     def module(m: re.Match[str]) -> str:  # O(len(m)) | __import__ gives the top package, import_module the module
         name: str = m.group(3).split(".")[0] if m.group(1) == "__import__" else m.group(3)  # O(len(m))
         loaded.add(name.split(".")[0])  # O(len(name))
+        literal.append((m.start(), m.end() - m.start(), len(name)))  # O(1)
         return name  # O(1)
 
     code = _LITERAL_IMPORT.sub(module, code)  # O(len(code))
+    _EDITS.append(literal)  # O(1)
     masked = _mask(code)  # O(len(code))
     scan = code if masked is None else masked  # the same offsets  # O(1)
     joined = scan.replace("\\\n", "  ")  # O(len(code))
@@ -2795,12 +2874,15 @@ def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python
     hits.update((m.start(), m) for m in re.finditer(r"(?<![\w.])[^\W\d]\w*(?=\s*[.(])", scan) if m.group(0) in names)  # O(len(code))
     out: list[str] = []  # O(1)
     last = 0  # O(1)
+    spelled: list[tuple[int, int, int]] = []  # the aliases written out: (offset, old length, new length)  # O(1)
     for at in sorted(hits):  # O(hits * log hits)
         m = hits[at]  # O(1)
         if re.search(r"\b(?:def|class)[ \t]+\Z", code[max(0, at - 16):at]):  # a definition binds the name  # O(1)
             continue  # O(1)
         out += [code[last:m.start()], names[m.group(0)]]  # O(len(code)) in all
+        spelled.append((m.start(), m.end() - m.start(), len(names[m.group(0)])))  # O(1)
         last = m.end()  # O(1)
+    _EDITS.append(spelled)  # O(1)
     return "".join(out) + code[last:], clash  # O(len(code))
 
 
@@ -2825,12 +2907,15 @@ def _rebindings(code: str) -> list[tuple[str, str, str]]:  # O(|tree| * log |tre
 def _code(code: str, lang: str, root: str | None = None, file: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
     loads = False  # code calling __import__ runs text and rebinds names, also once its literal calls are rewritten  # O(1)
     source = code  # O(1)
+    stages: list[list[tuple[int, int, int]]] = []  # the rewrites _unaliased made of the code  # O(1)
     if lang == "py":  # `o.remove` after `import os as o` is read as `os.remove`  # O(1)
         loads = "__import__" in code and _BUILTIN_IMPORT.search(_mask(code) or code) is not None  # O(len(code))
         code, clash = _unaliased(code)  # O(len(code) + |tree|)
+        stages = list(_EDITS)  # a nested code run rewrites _EDITS again  # O(stages)
         if clash:  # one name for two targets: which one a call reaches is unknown  # O(1)
             return ["?"]  # O(1)
-    prev, prev_t, prev_c, prev_s, prev_p = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0]  # O(1)
+    prev, prev_t, prev_c, prev_s, prev_p, prev_o = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0], _ORIGIN[0]  # O(1)
+    _ORIGIN[0] = (source, stages)  # O(1)
     _SRC[0] = code  # O(1)
     _TEMP[0] = root  # O(1)
     _CODE[0] = (source if loads else code) if lang == "py" else None  # O(1)
@@ -2855,7 +2940,7 @@ def _code(code: str, lang: str, root: str | None = None, file: str | None = None
         out = _code1(code, lang, scan)  # O(len(code) * |patterns|)
         return _uniq(out + _why("dynamic import of a module the guard cannot read")) if unread else out  # O(len(out))
     finally:  # O(1)
-        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0] = prev, prev_t, prev_c, prev_s, prev_p  # O(1)
+        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0], _ORIGIN[0] = prev, prev_t, prev_c, prev_s, prev_p, prev_o  # O(1)
 
 
 def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
@@ -2865,6 +2950,8 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     at: list[int] = []  # the call's offset of each link this code adds  # O(1)
     first_copy = len(_COPIED)  # O(1)
     copy_at: list[int] = []  # the call's offset of each copy this code adds  # O(1)
+    late: list[tuple[int, str]] = []  # the script-line causes of a "?" no other cause explains (#1503)  # O(1)
+    base = len(_LATE)  # the script lines a nested run adds start here  # O(1)
     first_shell = len(_SHELLED)  # O(1)
     shell_at: list[int] = []  # the call's offset of each shell move this code runs  # O(1)
 
@@ -2895,14 +2982,22 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
         _LINK[0] = True  # O(1)
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
+            if pat == _EXTRACT and lang == "py" and _imported_module(code, m.start()):  # an imported module's extract() is no archive call  # O(len(code))
+                continue  # O(1)
             pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
             args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"), pat in (_PY_OPEN, r"\bos\.open\s*\("))  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
+            seen, first_out, held = len(_WHY), len(out), len(_LATE)  # O(1)
             for c in _expand(args):  # O(64)
                 out.extend(action(c, code[pos:end]))  # O(len(args))
+            inner = [(m.start(), c) for _, c in _LATE[held:]]  # the script lines of a nested code run stand at this call  # O(len(_LATE))
+            del _LATE[held:]  # O(len(_LATE))
+            late.extend(inner)  # O(len(inner))
+            if not inner and "?" in out[first_out:] and len(_WHY) == seen:  # a "?" no cause explains: name the script line, after the explained ones  # O(len(out))
+                late.append((m.start(), _line_cause(code, m.start())))  # O(len(code))
             mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
-        out.extend(_py_methods(code, scan, mark))  # O(len(code))
+        out.extend(_py_methods(code, scan, mark, late))  # O(len(code))
         _py_copies(code, scan, mark)  # O(calls * len(code))
     if lang in ("rb", "php", "pl"):  # backticks and qx/%x run shell text  # O(len(code))
         for m in re.finditer(r"`((?:[^`\\]|\\.)*)`|(?:\bqx|%x)\s*([({\[/'\"])", code):  # O(len(code))
@@ -2916,6 +3011,10 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     _py_moves(code, scan, first, at, lang, shelled)  # after every call's links are known  # O(calls * (len(code) + 64 * links))
     _MADE[first:] = [t for _, t in sorted(zip(at, _MADE[first:]), key=lambda x: x[0])]  # call order  # O(links * log links)
     _COPIED[first_copy:] = [t for _, t in sorted(zip(copy_at, _COPIED[first_copy:]), key=lambda x: x[0])]  # call order  # O(copies * log copies)
+    late.extend((len(code), c) for _, c in _LATE[base:])  # from a nested run no call above claimed  # O(len(_LATE))
+    del _LATE[base:]  # O(len(_LATE))
+    if late:  # only the first script line is kept, and it never masks an explicit cause  # O(1)
+        _LATE.append(min(late, key=lambda x: x[0]))  # O(late)
     return _uniq(out)  # O(len(out))
 
 
@@ -3044,6 +3143,7 @@ def targets(words: list[str], cwd: str | None = None, env: Mapping[str, str | No
     (the project root), text the whole command line (a git config or git dir named anywhere makes the config unknown),
     file the path of the script whose text a Python `-c` argument is (`__file__`; None: unknown)."""
     _WHY.clear()  # the reasons of this call only (#705)  # O(1)
+    _LATE.clear()  # O(1)
     _LINK[0] = False  # O(1)
     _MADE.clear()  # O(links)
     _COPIED.clear()  # O(copies)
