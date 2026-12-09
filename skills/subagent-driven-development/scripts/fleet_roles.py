@@ -469,7 +469,7 @@ REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNOREC
 SHELL_FENCES = ("sh", "bash", "zsh", "shell")  # O(1) fence info strings whose lines are commands with a program-shaped first word (#1610); an empty one needs the word on PATH, console and shell-session take only `$ ` lines
 CONSOLE_FENCES = ("console", "shell-session")  # O(1)
 SCRIPT_EXT = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl")  # O(1)
-RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b", re.IGNORECASE)  # O(1) a lone word counts as a command only after one of these
+RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b:?(?:\s*,?\s*\b(?:it|them|this|that|the|a|with|via|using|through|command|script|and|or)\b){0,2}[\s,]*$", re.IGNORECASE)  # O(1) a lone word counts as a command only right after one of these, two filler words at most
 NEGATION = re.compile(r"(?:\b(?:never|not|no)\b|n't)(?:\s+[^\s,]+){0,2}\s*$", re.IGNORECASE)  # O(1) a negation word, then two words at most and no comma, ends the clause before a candidate
 _SCRIPT_WORD = r"[\w.~/-]*[\w]\.(?:sh|bash|zsh|py|rb|pl)\b"  # O(1)
 RUN_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a|each|all)\s+)?(?:(?:(?:test\s+)?script\s+)?(?P<script>" + _SCRIPT_WORD + r")"
@@ -611,7 +611,7 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
                 continue  # O(1)
             if strict:  # O(1)
                 c = clause(start)  # O(1)
-                cue = RUN_CUE.search(c) is not None  # O(1)
+                cue = RUN_CUE.search(re.sub(r"`[^`]*`", "", c)) is not None  # O(1) earlier spans of a list drop out
                 if (len(words) == 1 and not cue) or NEGATION.search(c) or not first_ok(words[0], not cue):  # O(1)
                     continue  # O(1)
             hits.append((start, content))  # O(1)

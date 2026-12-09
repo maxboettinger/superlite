@@ -226,6 +226,10 @@ def cmd_warning(text, sd=None):
     ("Do not edit files; run `pytest -q`.", ["pytest -q"]),
     ("Run `pytest -q` twice: `pytest -q`.", ["pytest -q"]),
     ("an `unclosed span\n```bash\npytest -q", ["pytest -q"]),
+    ("Find why the CI run failed in `tests/scripts/test_x.py`.", []),
+    ("The run time of `pytest` grew.", []),
+    ("Run: `pytest`", ["pytest"]),
+    ("Time it with `hyperfine`.", ["hyperfine"]),
 ])
 def test_brief_commands(which, text, cmds):
     assert fr.brief_commands(text) == cmds
@@ -321,6 +325,8 @@ def no_path(monkeypatch):
     ("Do not run: `pytest -q`.", []),
     ("If no baseline exists, run `pytest -q`.", ["pytest -q"]),
     ("Don't run the tests.", []),
+    ("Run the command `t3 thread list`.", ["t3 thread list"]),
+    ("Find why the CI run failed in `tests/scripts/test_x.py`.", []),
 ])
 def test_brief_commands_without_path(no_path, text, cmds):
     assert fr.brief_commands(text) == cmds
