@@ -77,8 +77,8 @@ def test_checker_md_command_checks():
     text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
     sec = text.split("## Command checks", 1)[1].split("\n## ", 1)[0]
     for part in ("`C<n>: run <command>; see: <what must hold>`", "`make record-fixtures`",
-                 "`git -C <ROOT> status --porcelain`", "NOT REACHABLE", "`git -C <ROOT> cat-file --filters HEAD:<path> > <ROOT>/<path>`",
-                 "`??`", "`.superlite/check/C<n>-"):
+                 "`<abs sl> autocommit baseline --plan PLAN`", "NOT REACHABLE", "`git -C <ROOT> cat-file --filters <rev>:<path> > <ROOT>/<path>`",
+                 "`delete <path>`", "`.superlite/check/C<n>-"):
         assert part in sec, part
     assert "Change no product or test file, commit nothing, and leave git alone (no stash, checkout, reset or branch)." in text
     assert "a command check puts back what its own command wrote (Command checks)" in text
@@ -107,7 +107,7 @@ def test_fleet_md_checker_bullet_does_not_claim_guard_sees_make():
 # --- #1449: a fleet checker puts a command check's tracked changes back with a form the worker-git rule allows
 
 KILL_HOOK = ROOT / "hooks" / "block-unsafe-kill"
-RESTORE = "git -C <ROOT> cat-file --filters HEAD:<path> > <ROOT>/<path>"
+RESTORE = "git -C <ROOT> cat-file --filters <rev>:<path> > <ROOT>/<path>"
 
 
 def _sec(name):
@@ -129,15 +129,16 @@ def _git(root, *args):
 def test_command_checks_name_no_refused_git_1449():
     sec = _sec("## Command checks")
     assert "checkout HEAD" not in sec
-    for part in (f"`{RESTORE}`", "`mkdir -p <ROOT>/<folder>`", "`chmod +x <ROOT>/<path>`", "`old mode 100755`",
+    for part in (f"`{RESTORE}`", "`mkdir -p <ROOT>/<folder>`", "`chmod +x <ROOT>/<path>`", "`chmod -x <ROOT>/<path>`", "`rm <ROOT>/<path>`",
                  "Never `git checkout`, `git restore` or `git stash`", "`Not put back: <path>`"):
         assert part in sec, part
 
 
 def test_restore_forms_pass_the_worker_git_rule_1449(tmp_path):
     root = str(tmp_path / "proj")
-    for form in (RESTORE, "mkdir -p <ROOT>/<folder>", "chmod +x <ROOT>/<path>", "git -C <ROOT> diff -- <path>"):
-        cmd = form.replace("<ROOT>", root).replace("<path>", "src/a.py").replace("<folder>", "src")
+    for form in (RESTORE, "mkdir -p <ROOT>/<folder>", "chmod +x <ROOT>/<path>", "chmod -x <ROOT>/<path>", "rm <ROOT>/<path>",
+                 "git -C <ROOT> cat-file -p <rev>:<path>", "git -C <ROOT> diff -- <path>"):
+        cmd = form.replace("<rev>", "HEAD").replace("<ROOT>", root).replace("<path>", "src/a.py").replace("<folder>", "src")
         r = _as_checker(cmd)
         assert r.returncode == 0, (cmd, r.stderr)
     old = _as_checker(f"git -C {root} checkout HEAD -- src/a.py")
@@ -159,7 +160,7 @@ def test_restore_form_puts_the_tree_back_1449(tmp_path):
     assert _git(root, "status", "--porcelain") != ""
     steps = [("mkdir -p <ROOT>/<folder>", "bin", "bin/run.sh"), (RESTORE, "src", "src/a.py"), (RESTORE, "bin", "bin/run.sh")]
     for form, folder, path in steps:
-        cmd = form.replace("<ROOT>", str(root)).replace("<path>", path).replace("<folder>", folder)
+        cmd = form.replace("<rev>", "HEAD").replace("<ROOT>", str(root)).replace("<path>", path).replace("<folder>", folder)
         assert _as_checker(cmd).returncode == 0, cmd
         subprocess.run([BASH, "-c", cmd], check=True)
     assert "old mode 100755" in _git(root, "diff", "--", "bin/run.sh")
