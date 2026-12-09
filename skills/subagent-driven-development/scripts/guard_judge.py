@@ -2874,9 +2874,14 @@ def _assign(st: _State, name: str, new: str | None) -> None:  # O(1) | set a she
     st.vars[name] = new  # O(1)
 
 
+def _redir_text(r: Redirect) -> str:  # O(1) | a write redirect as written: its fd, then `op target` (an fd duplicate `>&2`, `2>&-` with no space)
+    dup = r.op == ">&" and (r.target == "-" or r.target.removesuffix("-").isdigit())  # O(1)
+    return f"{r.fd}{r.op}{r.target}" if dup else f"{r.fd}{r.op} {r.target}"  # O(1)
+
+
 def _seg_text(seg: Segment) -> str:  # O(w + redirects) | the segment's words, then each write redirect as `op target`
     parts = list(seg.words)  # O(w)
-    parts += [f"{r.op} {r.target}" for r in seg.redirects if r.op in WRITE_REDIRECTS]  # O(redirects)
+    parts += [_redir_text(r) for r in seg.redirects if r.op in WRITE_REDIRECTS]  # O(redirects)
     return " ".join(parts)  # O(n)
 
 
