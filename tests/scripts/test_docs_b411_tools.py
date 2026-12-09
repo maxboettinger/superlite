@@ -60,7 +60,7 @@ def test_backlog_ship_stuck_stop_1291():
             "exit 3 `BLOCKED: PR #N stuck check: <name> (status S, conclusion C); rerun: gh run rerun <id> -R <repo>`") in r
     assert "park the batch and release the ship lock, and count neither as a run nor as a wait" in r
     assert "`lock released, B parked: main runs the rerun, then sl backlog ship B merge --from-main`" in r
-    assert r.index("is a healthy wait (exit 4") < r.index("(#1291)") < r.index("`merge` closes the tracker side")
+    assert r.index("is a healthy wait (a `RERUN:` line") < r.index("(#1291)") < r.index("`merge` closes the tracker side")
     code = src("backlog_ship.py")
     for s in ("stuck check", "(status {status}, conclusion {conclusion})", "; rerun: ", "gh run rerun ",
               " on GitHub", " at {url}", "PR #{n} {stuck}",

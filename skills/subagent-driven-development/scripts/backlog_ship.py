@@ -11,7 +11,7 @@ A lock rerun after a resolved CONFLICT compares the tree before the first sync (
 `notes --add TEXT` runs in the batch's lead after its merge and before its wait line is out: it appends the line to `B.notes.md` and the batch record and rewrites the summary (#1282).
 A lead resumed after a crash has no fleet env: its ship call parks the batch and names the start command as the fix.
 
-Exit 0 done, 2 refused, 3 BLOCKED, 4 WAIT/RERUN, 5 CONFLICT, 6 RED. Stdlib only.
+Exit 0 done, or a wait when the last line starts WAIT: or RERUN: (run the same command again, #1597), 2 refused, 3 BLOCKED, 5 CONFLICT, 6 RED. Stdlib only.
 """
 from __future__ import annotations  # O(1)
 
@@ -191,7 +191,7 @@ def _acquire(a: argparse.Namespace, ctx: dict[str, Any], owner: dict[str, Any], 
         if a.wait >= 0 and waited >= a.wait:  # O(1) a bare --wait (-1) waits until the lock is free
             place = f"queue place {r['place']} of {r['queued']}"  # O(1)
             who = f"held by {h['batch']} ({h['lead']}), {place}" if h else f"free, {f['batch']} ({f['lead']}) is first in the queue, {place}"  # O(1)
-            return _out(4, f"WAIT: ship lock {who}; run sl backlog ship {bid} {again} again, or add --wait to queue until free")  # O(1)
+            return _out(0, f"WAIT: ship lock {who}; run sl backlog ship {bid} {again} again, or add --wait to queue until free")  # O(1)
         _sleep(15); waited += 15  # O(1)
     if r["took_over"]:  # O(1)
         h = r["holder"]  # O(1)
@@ -669,10 +669,10 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
             return _out(3, "\n".join(ctx.get("pre", []) + [f"BLOCKED: {stuck}; lock released, {bid} parked: main runs the rerun, then sl backlog ship {bid} merge --from-main"]))  # O(lines)
         if text and waits < MAX_WAITS:  # O(1) a healthy slow PR is not a failed run
             _set(root, bid, ship_waits=waits + 1)  # O(batches)
-            return _out(4, "\n".join(ctx.get("pre", []) + [f"RERUN: sl backlog ship {bid} {again} ({text}; healthy wait {waits + 1} of {MAX_WAITS}, not counted)"]))  # O(1)
+            return _out(0, "\n".join(ctx.get("pre", []) + [f"RERUN: sl backlog ship {bid} {again} ({text}; healthy wait {waits + 1} of {MAX_WAITS}, not counted)"]))  # O(1)
         if runs < MAX_RUNS:  # O(1)
             _set(root, bid, ship_runs=runs)  # O(batches)
-            return _out(4, "\n".join(ctx.get("pre", []) + [f"RERUN: sl backlog ship {bid} {again} (run {runs} of {MAX_RUNS})"]))  # O(1)
+            return _out(0, "\n".join(ctx.get("pre", []) + [f"RERUN: sl backlog ship {bid} {again} (run {runs} of {MAX_RUNS})"]))  # O(1)
         _set(root, bid, ship_runs=runs, state="parked", reason=f"maxapp ship timed out {MAX_RUNS} times", parked_at=_now_ms())  # O(batches)
         ship_lock.release(ctx["lock"], bid)  # O(1)
         return _out(3, "\n".join(ctx.get("pre", []) + [f"BLOCKED: maxapp ship timed out {MAX_RUNS} times; lock released"]))  # O(1)

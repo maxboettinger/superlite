@@ -7,7 +7,7 @@ import backlog as bl
 import backlog_state as bs
 import backlog_undo
 
-HINT = " (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)\n"
+HINT = " (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone or unverified step done)\n"
 
 
 @pytest.fixture(autouse=True)
