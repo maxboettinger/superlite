@@ -626,7 +626,7 @@ def open_pane(sd: str | Path, wid: str, cwd: str, env: Mapping[str, str], record
         pane = ""  # O(1) set on every path that leaves the loop
         for attempt in (0, 1):  # a split from a pane closed outside fleet fails once; the retry uses another pane | O(1)
             live = [v for v in data["workers"].values() if v.get("state") != "stopped" and v.get("machine") == machine]  # this machine's workers only | O(w)
-            src = [v["pane_id"] for v in live if v.get("state") != "blocked"]  # panes still open | O(w)
+            src = [v["pane_id"] for v in live if v.get("pane_id") and v.get("state") != "blocked"]  # panes still open; a T3 worker has none (#1641) | O(w)
             slot = (data.get("machines") or {}).get(machine) or {} if machine else data  # where this machine's workspace id is kept | O(1)
             if not slot.get("workspace_id") or not src:  # O(1)
                 ws, pane = hc.create_workspace(data.get("label") or "sl:fleet", cwd, env)  # O(1)
