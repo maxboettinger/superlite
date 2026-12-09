@@ -396,7 +396,7 @@ def _worker(workspace: Path, workers: list[NodeRecord], texts: dict[str, str], f
 def check(workspace: Path, stream: str, nodes: list[NodeRecord], hidden: dict[str, bool], transcripts: dict[str, str] | None = None) -> list[Checkpoint]:
     """`transcripts` maps a node id to its transcript text; a node with none fails every check that reads it."""
     texts = transcripts or {}
-    wt = workspace / WORKTREE
+    wt = workspace / WORKTREE if (workspace / WORKTREE).is_dir() else workspace  # a session's own tree is the workspace
     t2 = _task2(wt)
     lead = _lead(nodes)
     worker = _worker(workspace, _workers(nodes, lead), texts, t2[1] if t2 else [])

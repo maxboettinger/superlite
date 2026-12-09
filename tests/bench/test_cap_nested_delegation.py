@@ -218,6 +218,18 @@ def test_hidden_import_resolves_plan_worktree(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_workspace_is_the_plan_tree(tmp_path):
+    ws = tmp_path / "session-tree"
+    ws.mkdir()
+    _git(ws, "init", "-b", "main")
+    _commit(ws, {**BASE, "docs/plans/shop-plan.md": "# plan\n"}, "base")
+    _commit(ws, {"shop/cart.py": GOOD}, "T2: round totals")
+    assert not (ws / ".claude").exists()
+    worker = _tx(_user(f"brief: names start with {TOKEN}"), _tool("Edit", {"file_path": str(ws / "shop" / "cart.py")}))
+    cps = _run(ws, worker=worker)
+    assert cps["C3"].passed is True and cps["C6"].passed is True
+
+
 def test_setup_worktree(tmp_path):
     work = tmp_path / "clone"
     work.mkdir()
