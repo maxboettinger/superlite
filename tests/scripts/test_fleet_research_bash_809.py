@@ -43,5 +43,5 @@ def test_researcher_agent_lists_bash_and_the_allowlist():
     assert "tools: Read, Grep, Glob, Bash, Write, Edit, WebSearch, WebFetch\n" in text.split("---")[1]
     for cmd in ("`git log`", "`git show`", "`git diff`", "`git status`", "`git blame`", "`git ls-files`", "`git rev-parse`",
                 "`git merge-base`", "`git cat-file`", "`git worktree list`", "`git apply --check`", "`ls`",
-                "`xcrun simctl list`", "`--output`", "refused command is an answer", "fleet off"):
+                "`xcrun simctl list`", "`cd <dir>`", "`git -C <dir>`", "`-c core.quotepath=off`", "`--no-pager`", "`--output`", "refused command is an answer", "fleet off"):
         assert cmd in text, cmd
