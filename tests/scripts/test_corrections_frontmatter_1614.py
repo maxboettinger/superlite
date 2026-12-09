@@ -38,9 +38,41 @@ def test_rm_keeps_frontmatter(tmp_path):
 
 def test_add_then_rm_with_crlf(tmp_path):
     p = put(tmp_path, (FM + H + "- one\n").replace("\n", "\r\n"))
+    assert corrections.add(tmp_path, "two", commit=False)[0] == 0
+    assert p.read_bytes() == (FM + H + "- one\n- two\n").encode()
+    assert corrections.remove(tmp_path, 2, commit=False)[0] == 0
+    assert p.read_bytes() == (FM + H + "- one\n").encode()
+
+
+def _flaky(monkeypatch):
+    real, calls = corrections._read, []
+
+    def read(root):
+        calls.append(1)
+        return real(root) if len(calls) == 1 else None
+
+    monkeypatch.setattr(corrections, "_read", read)
+
+
+def test_rm_failed_second_read_keeps_file(tmp_path, monkeypatch):
+    p = put(tmp_path, FM + H + "- one\n- two\n")
+    before = p.read_bytes()
+    _flaky(monkeypatch)
+    corrections.remove(tmp_path, 1, commit=False)
+    assert p.read_bytes() in (before, (FM + H + "- two\n").encode())
+
+
+def test_add_failed_second_read_keeps_file(tmp_path, monkeypatch):
+    p = put(tmp_path, FM + H + "- one\n")
+    _flaky(monkeypatch)
     corrections.add(tmp_path, "two", commit=False)
-    corrections.remove(tmp_path, 2, commit=False)
-    assert p.read_text() == FM + H + "- one\n"
+    assert p.read_bytes() in ((FM + H + "- one\n").encode(), (FM + H + "- one\n- two\n").encode())
+
+
+def test_rm_unreadable_file_refused(tmp_path):
+    p = put(tmp_path, "x" * 3000)
+    assert corrections.remove(tmp_path, 1, commit=False)[0] == 2
+    assert p.read_bytes() == b"x" * 3000
 
 
 def test_yaml_list_in_frontmatter_is_no_correction(tmp_path):
