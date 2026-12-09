@@ -12,7 +12,7 @@ Turn a request into an approved design with as little ceremony as it allows. Int
 Announce it: "Bounded: one batch of questions, then a short design here." The user can override.
 
 - **Trivial** (a few tool calls: a typo, a rename, a one-line fix): do it, exit this skill. With a human orchestrator nothing is built, not even a small request, before the human approves a review plan (a one-page form for small ones).
-- **Bounded** (a change to a flow that already exists in the repo): short in-chat design, one approval.
+- **Bounded** (a change to a flow that already exists in the repo): short design, one approval.
 - **Architectural** (a new project or subsystem, or changes to interfaces others depend on): one combined design and plan doc, one approval.
 - **Spike** ("can we...", "is it possible...", throwaway is fine): say what you will try in 2 sentences and try it. The output is an answer, not code.
 
@@ -41,20 +41,20 @@ Write your understanding (user's words apart from your assumptions), then the de
 
 ## 4. Approve once, then build
 
-**Bounded:** present the design in chat; stop until the user says yes. Then run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and implement with `superlite:test-driven-development` in the folder it prints. No plan doc. Close with a fresh `superlite:final-reviewer`: save the approved design as `.superlite/design.md`, then build its packet with `sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>` (SDD Final review 2-3).
+**Bounded:** AI orchestrator: present the design in chat. Human orchestrator: step 2's `set human` first (the hook records no reply before it), then the one-page review plan and its typed approve as in Architectural steps 1 and 3. Then run `<skill-dir>/../subagent-driven-development/scripts/sl worktree ensure <topic>` and implement with `superlite:test-driven-development` in the folder it prints. No machine plan. Close with a fresh `superlite:final-reviewer`: save the design as `.superlite/design.md`, then build its packet with `sl plan_tools packet --inline --spec .superlite/design.md --base <start-sha>` (SDD Final review 2-3).
 
 **Architectural:**
 
-1. With an AI orchestrator write ONE doc, `<plans>/YYYY-MM-DD-<topic>.md` (`<plans>` is `docs/superpowers/plans/` when that folder exists, else `docs/plans/`; a user-named location wins): the design above (with the `## Coverage` table), then `superlite:writing-plans`' plan half, appended. With a human orchestrator write the review plan instead (`<date>-<topic>.review.md`, template `../writing-plans/review-plan.md`); the machine plan comes after the yes. The doc is the first file of the change: run `sl worktree ensure <topic>` (with `--branch <name>` for a project with a branch rule) first and write it there, never into the shared main checkout (a plan header `**Worktree:** none` opts out).
+1. With an AI orchestrator write ONE doc, `<plans>/YYYY-MM-DD-<topic>.md` (`<plans>` is `docs/superpowers/plans/` when that folder exists, else `docs/plans/`; a user-named location wins): the design above (with the `## Coverage` table), then `superlite:writing-plans`' plan half, appended. With a human orchestrator write the review plan instead (`<date>-<topic>.review.md`, template `../writing-plans/review-plan.md`). The doc is the first file of the change: run `sl worktree ensure <topic>` (with `--branch <name>` for a project with a branch rule) first and write it there, never into the shared main checkout (a plan header `**Worktree:** none` opts out).
 2. Self-review inline for placeholders, contradictions, scope (one plan, or decompose?), ambiguous requirements and what a builder would still have to guess; fix them in place. No review loop, no subagent.
 3. With a human orchestrator ask in plain text, not AskUserQuestion (the hook verifies the human's typed reply): the review plan's path, a five-line summary and "Reply approve to start, or tell me what to change"; END THE TURN and do nothing until the human replies. Then run `sl orchestrator approve --review <path>` and write the machine plan from it with `superlite:writing-plans`: task-graph format for the orchestrator, never shown for approval, adding or changing nothing the human approved. With an AI orchestrator skip the approval. Run `sl graphify_gate`; on `needs_install: true` add the Graphify install opt-in (`uv tool install graphifyy`) to that same question. Never install without a yes.
-4. On approval, invoke `superlite:subagent-driven-development` once, in this session (the one coordinator). It runs `lint --stable`, dispatches the stable tasks at once and patches only the FIX tasks.
+4. On approval, invoke `superlite:subagent-driven-development` once, in this session (the one coordinator).
 
 Until approval only read-only exploration: no scaffolding, installs or product code. If the user changes the doc, revise and re-present once.
 
 ## AI orchestrator
 
-With an AI orchestrator there is no review plan and no approval; questions follow step 2. Unattended (the user says they are away, "decide yourself", the prompt pre-approves design and plan, or a headless run): skip the questions too. Pick the sensible default for each open question and coverage row, the plan `detail` included, and record it in the doc (bounded work: in chat) as a line:
+With an AI orchestrator there is no review plan and no approval; questions follow step 2. Unattended (the user says they are away, "decide yourself", the prompt pre-approves design and plan, or a headless run): skip the questions too. Pick the sensible default for each open question and coverage row, and record it in the doc (bounded work: in chat) as a line:
 
 `Ruling: <decision> (because <reason>)`
 
@@ -64,7 +64,7 @@ Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then build (
 
 | Thought | Reality |
 |---|---|
-| "Too simple to need a design" | Trivial is exempt. Bounded gets a short design and a yes. |
+| "Too simple to need a design" | Trivial is exempt. Bounded gets a short design. |
 | "Let me ask one thing first" (again) | Batch everything into one `AskUserQuestion`. |
 | "I'll start while they read the design" | The approval is the gate. Present, then stop. |
 | "I know this kind of app, so it's bounded" | A new project is architectural. |
