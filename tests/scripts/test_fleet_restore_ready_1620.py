@@ -101,3 +101,15 @@ def test_lead_ready_other_run_untouched(w):
     lines, _ = w.run()
     assert not any("W4" in x for x in lines)
     assert w.data(lsd)["workers"]["W4"] == rec and (lsd / "pool.json").read_text() == pool
+
+
+def test_lead_dead_ready_live_record_back(w, monkeypatch):
+    lsd = lead_world(w, {"W2": worker(name="sl-a-w2", state="stopped", dead=True, was="ready", task=None, session="s2", pane_id="w6:p2")})
+    monkeypatch.setattr(fr, "_drift", lambda pane, argv: [])
+    w.fake.agents = [idle_agent(pane="p8", session="s2", name="sl-a-w2")]
+    w.fake.panes.add("p8")
+    lines, _ = w.run()
+    assert "W1 W2 kept (ready; its agent is live in pane p8)" in lines
+    rec = w.data(lsd)["workers"]["W2"]
+    assert (rec["state"], rec["pane_id"], rec.get("dead"), rec.get("was")) == ("ready", "p8", None, None)
+    assert "W2" in (lsd / "pool.json").read_text()
