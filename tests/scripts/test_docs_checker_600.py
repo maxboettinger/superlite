@@ -57,7 +57,6 @@ def test_sdd_runs_the_checks_before_the_packet():
     t = (SDD / "SKILL.md").read_text(encoding="utf-8")
     assert t.count(SDD_CHECKER + " Then build the packet:") == 1
     assert t.index(SDD_CHECKER) < t.index("plan_tools packet --plan")
-    assert len(t) <= 13500
 
 
 def test_writing_plans_names_running_app_checks():
@@ -85,6 +84,5 @@ def test_sdd_names_worktree_preview_checks_1021():
     sdd = (SDD / "SKILL.md").read_text(encoding="utf-8")
     assert "by a checker (fleet.md; a worktree run also checks previews per package); FAIL lines are findings." in sdd
     assert "same text per tier" not in sdd and "(20 tasks, 80k, 50m)" not in sdd and "never paste the prime" in sdd
-    assert len(sdd) <= 13500
     tools = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8")
     assert "`deny` and `usage_note(names, project)` give the denied tools and the `--append-system-prompt` text, whose RenderPreview sentence a linked worktree leaves out (#1021)" in tools

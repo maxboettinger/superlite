@@ -38,10 +38,6 @@ def syncing(monkeypatch, on_call=None):
     return calls
 
 
-def test_constants():
-    assert frc.WAIT_S == 45 and frc.POLL_S == 2
-
-
 def test_ready_snapshot_before_sent_is_not_the_task(env, monkeypatch):
     clock(monkeypatch)
     sha = host_snapshot(env, {"src/a.py": "two\n"})

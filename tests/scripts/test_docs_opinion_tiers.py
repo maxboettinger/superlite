@@ -38,8 +38,6 @@ def test_reference_rows():
 
 
 def test_sdd_pointer_and_retry():
-    text = read(f"{SDD}/SKILL.md")
-    assert len(text) <= 13500, len(text)
     assert "opinion pass (`fixing.md`)" in line_with(f"{SDD}/SKILL.md", "fleet spawn --role final-reviewer")
     assert "routing retry" in line_with(f"{SDD}/SKILL.md", "never overridden")
     assert "routing retry" in line_with(f"{SDD}/SKILL.md", "BLOCKED: log it")

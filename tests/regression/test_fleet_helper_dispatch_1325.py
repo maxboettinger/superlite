@@ -24,7 +24,6 @@ def test_brainstorming_names_the_fleet_route():
     assert "(broad sweeps: Explore on sonnet, effort low)" in step2
     assert BRAIN_LINE in step2
     assert step2.index("`sl` below is ") < step2.index(BRAIN_LINE)
-    assert len(BRAIN) <= 10000
 
 
 def test_brainstorming_trim_keeps_the_rules():

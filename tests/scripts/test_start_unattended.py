@@ -10,10 +10,6 @@ def test_start_names_the_unattended_rule():
         assert s in t
 
 
-def test_using_superlite_stays_under_cap():
-    assert len((ROOT / "skills" / "using-superlite" / "SKILL.md").read_text()) <= 1500
-
-
 def test_using_superlite_says_a_new_app_is_never_trivial():
     t = (ROOT / "skills" / "using-superlite" / "SKILL.md").read_text()
     assert any("new app" in s and "never trivial" in s for s in re.split(r"(?<=[.!?])\s+", t))

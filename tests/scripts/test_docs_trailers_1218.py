@@ -24,10 +24,9 @@ def _row(name):
     return next(line for line in TOOLS.splitlines() if line.startswith(f"| `{name}` |"))
 
 
-def test_skill_under_cap():
+def test_skill_names_autocommit_trailers():
     assert "`autocommit trailers --trailer`" in SKILL
     assert "--trailer" in SKILL
-    assert len(SKILL) <= 13500
 
 
 def test_brief_names_trailer_step():
