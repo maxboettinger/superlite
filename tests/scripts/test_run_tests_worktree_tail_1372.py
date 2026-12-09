@@ -9,7 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import run_tests as rt  # noqa: E402
-from _fixtures import DISK_FREE  # noqa: E402
+from _fixtures import DISK_FREE as _DISK_FREE  # noqa: E402
+
+DISK_FREE = {**_DISK_FREE, "SUPERLITE_MACHINE_LIMIT": "0"}  # conftest's machine-independent values, set back after a SUPERLITE_* strip
 
 RUN_TESTS = Path(rt.__file__)
 TAIL = "tested the worktree (no isolated tree)"
@@ -186,6 +188,8 @@ def inproc(tmp_path, monkeypatch, *args):
     for k in [k for k in os.environ if k.startswith("SUPERLITE_")]:
         monkeypatch.delenv(k)
     monkeypatch.chdir(tmp_path)
+    for k, v in DISK_FREE.items():
+        monkeypatch.setenv(k, v)
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
     return rt.run_main([*map(str, args), "--log", str(sl / "i.jsonl"), "--ledger", str(sl / "l.md"), "--summary", str(sl / "test-summary.json")])
 
@@ -232,3 +236,10 @@ def test_usage_error_after_worker_run_keeps_no_worktree(tmp_path, monkeypatch):
     assert summary(tmp_path)["worktree"] is True
     assert inproc(tmp_path, monkeypatch, "--base", "HEAD") == 2
     assert "worktree" not in summary(tmp_path)
+
+
+def test_inproc_keeps_machine_independent_env(tmp_path, monkeypatch):
+    project(tmp_path, GO_PLAN, GO)
+    stop_at_gate(monkeypatch, rt.LockBusy(1.0, None))
+    inproc(tmp_path, monkeypatch, "--full", "--task", "T1", "--plan", ".superlite/plan.md", "--lock-wait", "1")
+    assert {k: os.environ.get(k) for k in DISK_FREE} == DISK_FREE
