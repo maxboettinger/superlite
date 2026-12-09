@@ -140,3 +140,20 @@ def test_build_precedence_needs_a_failed_marker():
     assert cause(1, {"marker": "** TEST FAILED **"}, "** TEST FAILED **\nNo test files found\n")[0] == "filter matched no test"
     assert cause(1, {"marker": "** BUILD FAILED **"}, "** BUILD FAILED **\nNo test files found\n")[0] == "build failed before the tests"
     assert cause(1, {"marker": "** BUILD FAILED **"}, "No test files found\n")[0] == "build failed before the tests"
+
+
+def test_mocha_and_node_test_keep_plain_test_dir_files_as_tests(tmp_path):
+    for i, cmd in enumerate(("npx mocha", "node --test")):
+        cfg = {"language": "javascript", "test": cmd, "test_file": cmd + " {files}"}
+        sub = tmp_path / f"r{i}"
+        sub.mkdir()
+        root = project(sub, cfg, {"test/util.js": "exports.u = 1\n", "test/a.test.js": "require('./util')\n", "src/m.js": "exports.m = 1\n"})
+        assert testcmd.test_files(root) == ["test/a.test.js", "test/util.js"]
+        assert testcmd.select_affected(root, ["test/util.js"])["reasons"]["test/util.js"] == "changed"
+
+
+def test_vitest_from_package_json_script_keeps_the_name_rule(tmp_path):
+    root = project(tmp_path, {"language": "typescript", "test": "npm test", "test_file": "npm test -- {files}"},
+                   {"package.json": json.dumps({"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "1"}}),
+                    "test/helpers.ts": "export {}\n", "test/a.test.ts": "import './helpers'\n"})
+    assert testcmd.test_files(root) == ["test/a.test.ts"]

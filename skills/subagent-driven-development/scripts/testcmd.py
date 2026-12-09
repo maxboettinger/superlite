@@ -1528,7 +1528,23 @@ def _candidates(root: str, lang: str | None) -> list[str]:  # the tree's test fi
             out.append(p)  # O(1)
         return out  # O(files)
     exts = RUNNER_EXT.get(lang, TEST_CODE_EXT)  # O(1)
-    return [p for p in files if posixpath.splitext(p)[1] in exts and (is_js_test(p) if posixpath.splitext(p)[1] in JS_EXT else is_test_path(p))]  # O(files)
+    named = _js_name_rule(root)  # O(m + f)
+    return [p for p in files if posixpath.splitext(p)[1] in exts and (is_js_test(p) if named and posixpath.splitext(p)[1] in JS_EXT else is_test_path(p))]  # O(files)
+
+
+JS_NAME_RUNNER = re.compile(r"\b(?:vitest|jest)\b|\bbun\s+test\b")  # the runners that collect only named test files | O(1)
+
+
+def _js_name_rule(root: str) -> bool:  # the name rule holds only when the project's test command is vitest, jest or bun test; Mocha and node --test collect plain test/*.js | O(m + f)
+    cfg = _config_source(Path(root))[0] or {}  # O(m + f)
+    cmd = cfg.get("test_file") or cfg.get("test")  # O(1)
+    if not isinstance(cmd, str):  # O(1)
+        return False  # O(1)
+    if JS_NAME_RUNNER.search(cmd):  # O(len)
+        return True  # O(len)
+    pkg = _pkg(Path(root)) if re.match(r"\s*(?:npm|pnpm|yarn)\b", cmd) else None  # a package script hides the runner | O(file)
+    deps = {**((pkg or {}).get("dependencies") or {}), **((pkg or {}).get("devDependencies") or {})}  # O(deps)
+    return "vitest" in deps or "jest" in deps  # O(1)
 
 
 JS_TEST_NAME = re.compile(r"(?:\.test|\.spec|_test|_spec)\.[^.]+$")  # O(1)
