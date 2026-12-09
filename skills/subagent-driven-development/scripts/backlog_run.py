@@ -1289,6 +1289,8 @@ def _sync(root: Path, repo: str, tail: str, own: str = "") -> list[str]:
     An uncommitted corrections file alone does not block it; when an incoming commit changes that file, the line names the command (#1479)."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1) a lead or worker never moves main's checkout
         return []  # O(1)
+    if not (Path(root) / ".git").exists():  # O(1) no checkout (a directory in a main checkout, a file in a linked worktree): spawn no git
+        return []  # O(1)
     rc, out, _ = _git(root, ["remote"])  # O(1)
     if rc != 0 or "origin" not in out.split():  # O(1)
         return []  # O(1)

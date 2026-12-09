@@ -198,3 +198,14 @@ def test_detached_corrections_conflict_names_the_command(tracked):
     assert f"; next: git -C {shlex.quote(str(root))} " in out[0] and "triage reads the local files" not in out[0]
     assert "not fast-forwarded" not in out[0]
     assert head(tracked) == before and (root / C).read_text() == text
+
+
+def test_no_git_root_spawns_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
+
+    def boom(*a, **k):
+        raise AssertionError("git spawned for a root that is no checkout")
+
+    monkeypatch.setattr(backlog_run.subprocess, "run", boom)
+    assert backlog_run.sync_after_ship(tmp_path, "o/r", "B1") == []
+    assert backlog_run.sync_main(tmp_path) == []
