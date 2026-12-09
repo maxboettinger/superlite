@@ -1,0 +1,12 @@
+- start 0ca04dbe2cec9f6375f18dc1ccaf5da7d5625787
+- unblocked: dispatched T5 at 16:12:05; waiting on fixes: none
+- Ruling: [scope] #1588 also gets T5 from the owner's comment posted after the build (2026-12-09T13:07:50Z): a docs-only archive commit's stamp: line names the parent's green stamp as enough for the ship tool - the comment is the issue's Expected - cost if wrong: one extra line variant in finish.py
+- commit T5 2dc3ab153a the stamp line names a docs-only archive commit
+- tests fast passed=77 failed=0 skipped=0 seconds=28.5
+- unblocked: dispatched T6 at 16:16:46; waiting on fixes: none
+- commit T6 262ce06739 the stamp line follows the ship tool's lookup
+- tests fast passed=31 failed=0 skipped=1 seconds=12.3
+- tests fast passed=12 failed=0 skipped=0 seconds=3.9
+- commit T6 6d2c2c4d27 the stamp line follows the ship tool's lookup
+- tests full passed=21437 failed=0 skipped=13 seconds=224.6
+- final review round 1: APPROVED (T5-T6, base 0ca04dbe; T1-T4 kept the earlier round 2 APPROVED)

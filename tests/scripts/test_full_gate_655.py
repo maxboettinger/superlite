@@ -87,22 +87,23 @@ def test_env_and_cwd_reach_command(tmp_path, gate):
 def test_wait_line_and_note(tmp_path, gate, capsys):
     note = tmp_path / "x.lockwait"
     seen = []
+    done = threading.Event()
 
-    def watch():
-        end = time.time() + 2
-        while time.time() < end and not seen:
+    def watch():  # watches until the run returns, not a fixed time: a loaded host writes the note late (F-T2-2)
+        while not done.is_set() and not seen:
             if note.exists():
                 try:
                     seen.append(json.loads(note.read_text()))
-                except ValueError:
+                except (OSError, ValueError):  # half-written, or removed between the check and the read
                     pass
-            time.sleep(0.05)
+            done.wait(0.05)
 
     t = threading.Thread(target=watch)
     t.start()
     try:
         r = full_gate.run_admitted([gate, "run", "--"], "true", env={**os.environ, "GATE_SLEEP": "2"}, note=note)
     finally:
+        done.set()
         t.join()
     assert seen and seen[0]["admission"] == "gate" and seen[0]["pid"] == os.getpid()
     assert isinstance(seen[0]["since"], float)
@@ -136,11 +137,11 @@ def test_cannot_start(tmp_path):
 
 def test_wait_limit_kills_gate(tmp_path, gate):
     pidfile = tmp_path / "pid"
-    t0 = time.time()
+    t0 = time.monotonic()
     with pytest.raises(full_gate.AdmissionBusy) as e:
         full_gate.run_admitted([gate, "run", "--"], "true", wait_limit=1,
                                env={**os.environ, "GATE_SLEEP": "30", "GATE_PIDFILE": str(pidfile)})
-    assert time.time() - t0 < 5
+    assert time.monotonic() - t0 < 5
     assert e.value.seconds == 1 and e.value.name == "gate"
     pid = int(pidfile.read_text())
     for _ in range(20):
@@ -155,10 +156,10 @@ def test_wait_limit_kills_gate(tmp_path, gate):
 
 
 def test_limit_counts_from_admission(gate):
-    t0 = time.time()
+    t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         full_gate.run_admitted([gate, "run", "--"], "sleep 10", limit=1, env={**os.environ, "GATE_SLEEP": "2"})
-    assert 2.9 <= time.time() - t0 <= 8
+    assert 2.9 <= time.monotonic() - t0 <= 8
 
 
 def test_timeout_carries_output(gate):
