@@ -10,8 +10,10 @@ API:
   runs(archive)                      manifests (plus "id", "dir") newest name first
   run_dirs(sd)                       run folders that belong to the checkout of sd, oldest first (legacy sd/runs included)
   prune(archive, keep)               trims runs older than the newest `keep` to their ledger files; returns runs trimmed
-  plans_dir(root)                    <root>/docs/superpowers/plans when it exists, else <root>/docs/plans; creates nothing
-  keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into the plans folder (the plan's own folder when it is docs/plans or docs/superpowers/plans); returns the paths written
+  plans_dir(root)                    docs/superpowers/plans, else docs/plans, else the docs/*/plans folder with the most .md files, else <root>/docs/plans; creates nothing
+  archive_target(plan, sd, today)    (folder, stem, "") for the plan's archive, or (None, "", reason): no plans folder, or `**Archive:** none` in the plan header
+  keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into archive_target's folder (the plan's own folder when it is a plans folder); returns the paths written
+  keep_followup(sd)                  copies progress.md beside the newest archived run's plan as <stem>.followup[-N].progress.md; (plan, paths)
 Stdlib only.
 """
 # Complexity notation:
@@ -151,11 +153,37 @@ def prune(archive: Path, keep: int = KEEP_FULL) -> int:  # O(1)
     return n  # O(1)
 
 
-def plans_dir(root: Path) -> Path:  # O(1)
-    """`<root>/docs/superpowers/plans` when that folder exists, else `<root>/docs/plans`; creates nothing."""  # O(1)
-    root = Path(root)  # O(1)
-    sp = root / "docs" / "superpowers" / "plans"  # O(1)
-    return sp if sp.is_dir() else root / "docs" / "plans"  # O(1)
+def _plan_folders(root: Path) -> list[Path]:  # O(D)
+    """Existing plans folders of the checkout: docs/superpowers/plans, docs/plans, then docs/*/plans by name."""  # O(1)
+    docs = Path(root) / "docs"  # O(1)
+    first = [docs / "superpowers" / "plans", docs / "plans"]  # O(1)
+    try:  # O(1)
+        rest = sorted(p / "plans" for p in docs.iterdir() if p.is_dir())  # O(D log D)
+    except OSError:  # O(1)
+        rest = []  # O(1)
+    seen: list[Path] = []  # O(1)
+    for p in first + rest:  # O(D)
+        if p.is_dir() and p not in seen:  # O(1)
+            seen.append(p)  # O(1)
+    return seen  # O(D)
+
+
+def _count_md(d: Path) -> int:  # O(F)
+    try:  # O(1)
+        return sum(1 for p in d.glob("*.md"))  # O(F)
+    except OSError:  # O(1)
+        return 0  # O(1)
+
+
+def plans_dir(root: Path) -> Path:  # O(D*F)
+    """docs/superpowers/plans if a folder, else docs/plans if a folder, else the docs/*/plans folder with the most .md files (ties: name order), else `<root>/docs/plans`; creates nothing."""  # O(1)
+    found = _plan_folders(Path(root))  # O(D)
+    for d in found[:2]:  # O(1) the two named folders keep their priority
+        if d in (Path(root) / "docs" / "superpowers" / "plans", Path(root) / "docs" / "plans"):  # O(1)
+            return d  # O(1)
+    if found:  # O(1)
+        return max(found, key=lambda d: (_count_md(d), -found.index(d)))  # O(D*F)
+    return Path(root) / "docs" / "plans"  # O(1)
 
 
 def _same_bytes(a: Path, b: Path) -> bool:  # O(size)
@@ -165,36 +193,103 @@ def _same_bytes(a: Path, b: Path) -> bool:  # O(size)
         return False  # O(1)
 
 
+def _slug_topic(plan: Path) -> str:  # O(size)
+    """Lowercase dash slug (at most 60, cut on a dash) of the plan's first `# ` heading; "" without one."""  # O(1)
+    try:  # O(1)
+        lines = plan.read_text(encoding="utf-8").splitlines()  # O(size)
+    except (OSError, ValueError):  # O(1)
+        return ""  # O(1)
+    head = next((ln[2:] for ln in lines if ln.startswith("# ")), "")  # O(lines)
+    slug = re.sub(r"[^a-z0-9]+", "-", head.lower()).strip("-")  # O(len)
+    if len(slug) > 60:  # O(1)
+        cut = slug[:60]  # O(1)
+        slug = cut[:cut.rfind("-")] if slug[60] != "-" and "-" in cut else cut  # O(1)
+    return slug.strip("-")  # O(1)
+
+
+def archive_target(plan: str, sd: str, today: str | None = None) -> tuple[Path | None, str, str]:  # O(size)
+    """(folder, stem, "") for the plan's archive; (None, "", reason) when it is not archived. Creates nothing."""  # O(1)
+    import autocommit  # O(1) lazy: autocommit is a sibling script
+
+    try:  # O(1)
+        if not plan or not Path(plan).is_file():  # O(1)
+            return None, "", "no plan file"  # O(1)
+        src = Path(plan).resolve()  # O(1)
+        if autocommit.clean_value(autocommit.header_fields(src).get("archive", "")).lower() == "none":  # O(size)
+            return None, "", "plan header **Archive:** none"  # O(1)
+        root = Path(sd).resolve().parent  # O(1)
+        if src.is_relative_to(root) and ".superlite" not in src.relative_to(root).parts:  # O(1)
+            return src.parent, src.stem, ""  # O(1) a plan in the checkout keeps its archive beside it
+        if not _plan_folders(root):  # O(D)
+            return None, "", "no plans folder in the checkout (docs/plans, docs/superpowers/plans or docs/*/plans)"  # O(1)
+        dest = plans_dir(root)  # O(D*F)
+        stem = src.stem  # O(1)
+        if not re.match(r"\d{4}-\d{2}-\d{2}-", stem):  # O(1)
+            stem = (today or time.strftime("%Y-%m-%d")) + "-" + ((_slug_topic(src) if stem == "plan" else "") or stem)  # O(size)
+        base, n = stem, 1  # O(1)
+        while (dest / f"{stem}.md").exists() and not _same_bytes(src, dest / f"{stem}.md"):  # O(clashes)
+            n += 1  # O(1)
+            stem = f"{base}-{n}"  # O(1)
+        return dest, stem, ""  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return None, "", "plan unreadable"  # O(1)
+
+
 def keep_in_plans(plan: str, sd: str, today: str | None = None) -> list[str]:  # O(F)
     """Copy the plan, its build report and progress.md into the plans folder; return the paths written."""  # O(1) fails open on OSError
     written: list[str] = []  # O(1)
     try:  # O(1)
         sdp = Path(sd)  # O(1)
-        if not plan or sdp.name != ".superlite" or not Path(plan).is_file():  # O(1)
+        if sdp.name != ".superlite":  # O(1)
+            return []  # O(1)
+        dest, stem, _ = archive_target(plan, sd, today)  # O(size)
+        if dest is None:  # O(1)
             return []  # O(1)
         root = sdp.resolve().parent  # O(1)
         src = Path(plan).resolve()  # O(1)
-        home = {(root / "docs" / "plans").resolve(), (root / "docs" / "superpowers" / "plans").resolve()}  # O(1)
-        dest = src.parent if src.parent in home else plans_dir(root)  # O(1)
-        if src.parent == dest.resolve():  # O(1) the plan already lives in the plans folder
-            stem, pairs = src.stem, []  # O(1)
-        else:  # O(1)
-            stem = src.stem  # O(1)
-            if not re.match(r"\d{4}-\d{2}-\d{2}-", stem):  # O(1)
-                stem = (today or time.strftime("%Y-%m-%d")) + "-" + stem  # O(1)
-            base, n = stem, 1  # O(1)
-            while (dest / f"{stem}.md").exists() and not _same_bytes(src, dest / f"{stem}.md"):  # O(clashes)
-                n += 1  # O(1)
-                stem = f"{base}-{n}"  # O(1)
+        pairs: list[tuple[Path, str]] = []  # O(1)
+        if src.parent != dest.resolve():  # O(1) a plan outside the plans folder is copied in
             pairs = [(src, f"{stem}.md"), (src.with_name(src.stem + ".build-report.md"), f"{stem}.build-report.md"),  # O(1)
                      (src.with_name(src.stem + ".build-report.json"), f"{stem}.build-report.json")]  # O(1)
         pairs.append((sdp.resolve() / "progress.md", f"{stem}.progress.md"))  # O(1)
         for s, name in pairs:  # O(1) iterations
             if not s.is_file():  # O(1)
                 continue  # O(1)
-            dest.mkdir(parents=True, exist_ok=True)  # O(1)
             shutil.copyfile(s, dest / name)  # O(size)
             written.append((dest / name).resolve().relative_to(root).as_posix())  # O(1)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
     return written  # O(F)
+
+
+def keep_followup(sd: str) -> tuple[str, list[str]]:  # O(R + size)
+    """Copy progress.md beside the newest archived run's plan as `<stem>.followup[-N].progress.md`; (plan, [path]) or ("", [])."""  # O(1) fails open
+    try:  # O(1)
+        sdp = Path(sd)  # O(1)
+        prog = sdp.resolve() / "progress.md"  # O(1)
+        root = sdp.resolve().parent  # O(1)
+        if not prog.is_file():  # O(1)
+            return "", []  # O(1)
+        import autocommit  # O(1) lazy: autocommit is a sibling script
+
+        for run in reversed(run_dirs(sdp)):  # O(R) newest name first
+            plan = str(read_manifest(run).get("plan") or "")  # O(size)
+            if not plan:  # O(1) an inline run has no plan: look at the next older run
+                continue  # O(1)
+            src = Path(plan).resolve()  # O(1)
+            if (not src.is_file() or not src.is_relative_to(root) or ".superlite" in src.relative_to(root).parts  # O(1)
+                    or autocommit.clean_value(autocommit.header_fields(src).get("archive", "")).lower() == "none"):  # O(size)
+                return "", []  # O(1) the newest planned run decides: never an older one
+            n = 1  # O(1)
+            while True:  # O(clashes)
+                dest = src.parent / (f"{src.stem}.followup.progress.md" if n == 1 else f"{src.stem}.followup-{n}.progress.md")  # O(1)
+                if not dest.exists():  # O(1)
+                    shutil.copyfile(prog, dest)  # O(size)
+                    break  # O(1)
+                if _same_bytes(prog, dest):  # O(size)
+                    break  # O(1)
+                n += 1  # O(1)
+            return plan, [dest.relative_to(root).as_posix()]  # O(1)
+    except (OSError, ValueError):  # O(1)
+        pass  # O(1)
+    return "", []  # O(1)
