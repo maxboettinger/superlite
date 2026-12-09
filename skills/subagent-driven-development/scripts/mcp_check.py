@@ -23,6 +23,7 @@ from collections.abc import Iterable  # O(1)
 from typing import Any  # O(1)
 
 import gui_session  # O(1)
+import jsonfile  # O(1)
 
 CHECK_TIMEOUT_S = 15.0  # seconds one handshake may take | O(1)
 CHECK_TTL_S = 600  # seconds a cached result holds | O(1)
@@ -153,19 +154,12 @@ def _gui_reason(name: str, definition: dict[str, Any]) -> str | None:  # the xco
 
 
 def _load(path: Path) -> dict[str, Any]:  # the cache, {} when missing or not a JSON object | O(c)
-    try:  # O(1)
-        data = json.loads(path.read_text())  # O(c)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+    return jsonfile.read_object(path)  # O(c)
 
 
 def _store(path: Path, data: dict[str, Any]) -> None:  # atomic write, an OSError is ignored | O(c)
     try:  # O(1)
-        path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # O(1)
-        tmp.write_text(json.dumps(data))  # O(c)
-        os.replace(tmp, path)  # O(1)
+        jsonfile.write_atomic(path, json.dumps(data))  # O(c)
     except OSError:  # O(1)
         pass  # O(1)
 

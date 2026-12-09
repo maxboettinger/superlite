@@ -41,6 +41,7 @@ from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402  # O(1) module load
+import jsonfile  # noqa: E402  # O(1)
 
 CONFIG = ".superlite/test-cmd.json"  # O(1)
 SIDE_KEYS = ("pythonpath", "related", "check")  # keys read from the file itself, not the command config (#712) | O(1)
@@ -1530,14 +1531,6 @@ def _candidates(root: str, lang: str | None) -> list[str]:  # the tree's test fi
     return [p for p in files if is_test_path(p) and posixpath.splitext(p)[1] in exts]  # O(files)
 
 
-def _read_map(root: str) -> dict[str, Any]:  # the test-map file as a dict, else {} | O(file)
-    try:  # O(1)
-        d = json.loads((Path(root) / TEST_MAP).read_text(encoding="utf-8"))  # O(file)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return d if isinstance(d, dict) else {}  # O(1)
-
-
 def _full_trigger(root: str, p: str, cmd_words: set[str], full_globs: list[str]) -> bool:  # O(g)
     parts = p.split("/")  # O(len)
     if parts[-1] in AFFECTED_FULL_NAMES or any(x in DATA_DIRS for x in parts[:-1]):  # O(depth)
@@ -1549,7 +1542,7 @@ def _full_trigger(root: str, p: str, cmd_words: set[str], full_globs: list[str])
 
 def select_affected(root: str, changed: list[str]) -> dict[str, Any]:  # tests a change touches; never runs a test, never writes a file | O(files + c*t)
     changed = list(dict.fromkeys(posixpath.normpath(c.replace("\\", "/")) for c in changed))  # O(c)
-    tmap = _read_map(root)  # O(file)
+    tmap = jsonfile.read_object(Path(root) / TEST_MAP)  # O(file)
     spec = resolve(root) or {}  # O(m + f)
     cmd_words: set[str] = set()  # O(1)
     try:  # O(1)
