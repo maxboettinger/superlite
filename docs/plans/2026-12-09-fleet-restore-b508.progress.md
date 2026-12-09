@@ -58,3 +58,19 @@
 - commit T2 2df13091f3 restore re-arm lines
 - commit T9 5f2e5b09c2 restore fix round
 - final review round 1: CHANGES_REQUESTED (1 tier-1 finding, fixed in T9 with a regression test)
+- tests full passed=20282 failed=0 skipped=13 seconds=205.5
+- tests fast passed=9 failed=1 skipped=0 seconds=0.4
+- tests fast passed=10 failed=0 skipped=0 seconds=0.3
+- commit T6 e6759cd5ea backlog run takes the fleet
+- commit T4 a4f68e9546 wait says nothing to wait for
+- Ruling: T2 also commits skills/subagent-driven-development/scripts/fleet_waits.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T2 also commits tests/scripts/test_fleet_launch_drift_1587.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T2 also commits tests/scripts/test_fleet_restore_ready_1620.py - coordinator ruling: the fix needs this file (findings route --also)
+- commit T2 c6d5ae302b restore re-arm lines
+- final review round 1 opinion (sol): CHANGES_REQUESTED, 7 findings fixed (fleet_restore, fleet_waits, fleet_io, backlog_run), review-1-sol-6 rejected
+- tests full passed=20290 failed=0 skipped=13 seconds=172.8
+- tests fast passed=4 failed=1 skipped=0 seconds=0.3
+- tests fast passed=5 failed=0 skipped=0 seconds=0.3
+- commit T7 a2bbee635e docs
+- final review round 2: CHANGES_REQUESTED (1 tier-1 doc finding in docs/fleet.md, fixed in T7)
+- tests full passed=20290 failed=0 skipped=13 seconds=207.8
