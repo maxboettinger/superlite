@@ -57,7 +57,7 @@ EXIT_BLOCKED = 4  # exit 3 already means "no Python" for sl | O(1)
 BLOCK = ("BLOCKED: human orchestrator selected, show the plan, ask for approval, then run sl orchestrator approve")  # O(1)
 RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REPLIES,  # what `end` archives: markers, gate, | O(1)
              "progress.md", "incidents.jsonl", "metrics.jsonl", "lint-log.jsonl", "dispatch-log.jsonl", "chain-rulings.json",  # and the run's logs, so
-             "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
+             "test-summary.json", "briefs", "remote")  # the next run starts clean (config, checkpoints and probes stay)
 LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
 SCRATCH_MAX_ENTRIES = 64  # `end` archives a scratch folder of at most this many entries (files, links and folders), the guard inlines at most as many files (#1607) | O(1)
@@ -318,6 +318,12 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     import report  # O(1)
     import run_archive  # O(1)
     plan_path = plan_file(sd, plan)  # resolved before stable.json moves | O(1)
+    checkout = Path(sd).resolve().parent  # O(1)
+    branch = _branch(checkout)  # run.json and the end line; the kept lines take run_archive.branch_of(sd) | O(1) git
+    try:  # final-review-check reads the kept verdicts after the logs move (#1559) | O(1)
+        run_archive.keep_final_reviews(sd, run_archive.branch_of(sd))  # a private state folder takes the launch checkout's branch | O(size)
+    except Exception:  # end never fails on it | O(1)
+        pass  # O(1)
     present = [f for f in RUN_FILES if f != "briefs" and (sd / f).exists()]  # O(1)
     kept = sorted(p.name for p in (sd / "briefs").iterdir() if p.name not in KEEP_BRIEFS) if (sd / "briefs").is_dir() else []  # briefs, one by one | O(files)
     present += sorted({p.name for pat in ("test-summary-*.json", "test-summary-*.log", "test-summary.latest")  # per-run summaries | O(files)
@@ -372,7 +378,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     tail = f"; scratch folder removed{cap_note}" if existed and not keep and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
     if dest is None:  # O(1)
         return f"orchestrator: nothing to end in {sd}{tail}"  # O(1)
-    checkout = Path(sd).resolve().parent  # O(1)
     for f in present:  # O(files)
         shutil.move(str(sd / f), str(dest / f))  # copes with another volume | O(size)
     if kept:  # O(files)
@@ -393,7 +398,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):  # O(1)
             if src.is_file():  # O(1)
                 shutil.copy2(src, dest / name)  # O(size)
-    branch = _branch(checkout)  # O(1) git
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(), "lead_brief": lead_brief_hash(sd),
             "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,

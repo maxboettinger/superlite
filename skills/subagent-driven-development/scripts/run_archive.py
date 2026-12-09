@@ -16,6 +16,10 @@ API:
   archive_target(plan, sd, today)    (folder, stem, "") for the plan's archive, or (None, "", reason): no plans folder, or `**Archive:** none` in the plan header
   keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into archive_target's folder (the plan's own folder when it is a plans folder); returns the paths written
   keep_followup(sd)                  copies progress.md beside the newest archived run's plan as <stem>.followup[-N].progress.md; (plan, paths)
+  FINAL_REVIEWS, KEEP_REVIEWS        kept final-reviewer stops file name, most lines kept
+  keep_final_reviews(sd, branch)     appends the final-reviewer stops of sd/metrics.jsonl and sd/remote/*/metrics.jsonl to sd/final-reviews.jsonl (newest 100) with the branch; lines added
+  keep_review(sd, wid, verdict, branch)  appends one collected verdict line; False on OSError
+  branch_of(sd)                      the checked-out branch of sd's checkout, "" when detached
 Stdlib only.
 """
 # Complexity notation:
@@ -41,6 +45,9 @@ import worktree  # noqa: E402  | O(1)
 
 MANIFEST = "run.json"  # O(1)
 KEEP_FULL = 30  # O(1)
+FINAL_REVIEWS = "final-reviews.jsonl"  # O(1)
+KEEP_REVIEWS = 100  # O(1)
+FINAL_LOCK = "final-reviews.lock"  # the writers' stable lock file; the data file is replaced atomically at the cap | O(1)
 KEEP_ALWAYS = ("run.json", "progress.md", "metrics.jsonl", "incidents.jsonl", "build-report.md",  # O(1)
                "build-report.json")  # O(1)
 COPIES = ("plan.md", "build-report.md", "build-report.json")  # O(1)
@@ -384,3 +391,92 @@ def keep_followup(sd: str) -> tuple[str, list[str]]:  # O(R + size)
     except (OSError, ValueError):  # O(1)
         pass  # O(1)
     return "", []  # O(1)
+
+
+def _reviewer_stops(path: Path) -> list[dict[str, Any]]:  # O(size)
+    """The qualifying final-reviewer stop objects of one jsonl file; invalid or mistyped lines and unreadable files give nothing."""  # O(1)
+    out: list[dict[str, Any]] = []  # O(1)
+    try:  # O(1)
+        text = path.read_text(encoding="utf-8", errors="replace")  # O(size)
+    except OSError:  # O(1)
+        return out  # O(1)
+    for line in text.split("\n"):  # splitlines would cut inside a JSON string at U+2028 | O(lines)
+        if not line:  # O(1)
+            continue  # O(1)
+        try:  # O(1)
+            o = json.loads(line)  # O(len)
+        except (ValueError, RecursionError):  # O(1)
+            continue  # O(1)
+        if not isinstance(o, dict) or o.get("ev") != "stop":  # O(1)
+            continue  # O(1)
+        typ, t = o.get("type"), o.get("t")  # O(1)
+        if not isinstance(o.get("agent_id"), str) or not isinstance(typ, str) or isinstance(t, bool) or not isinstance(t, (int, float)):  # O(1)
+            continue  # O(1)
+        if typ == "superlite:final-reviewer" or (typ == "fleet:superlite:final-reviewer" and isinstance(o.get("last"), str) and "Verdict:" in o["last"]):  # O(len)
+            out.append(o)  # O(1)
+    return out  # O(lines)
+
+
+def _dump(rows: list[dict[str, Any]]) -> str:  # O(n)
+    return "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in rows)  # O(n)
+
+
+def _write_kept(dest: Path, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:  # O(n log n)
+    """Append new to dest, or rewrite the newest KEEP_REVIEWS rows when over the cap; the caller holds the lock."""  # O(1)
+    if len(old) + len(new) > KEEP_REVIEWS:  # O(1)
+        rows = sorted(old + new, key=lambda o: o["t"])[-KEEP_REVIEWS:]  # O(n log n)
+        tmp = dest.with_name(dest.name + ".tmp")  # O(1)
+        tmp.write_text(_dump(rows), encoding="utf-8")  # O(n)
+        os.replace(tmp, dest)  # O(1)
+    else:  # O(1)
+        with open(dest, "a", encoding="utf-8") as f:  # O(1)
+            f.write(_dump(new))  # O(n)
+
+
+def keep_final_reviews(sd: Path, branch: str = "") -> int:  # O(size)
+    """Append the qualifying final-reviewer stops of sd/metrics.jsonl and sd/remote/*/metrics.jsonl that sd/final-reviews.jsonl lacks, each with `branch` (a source `branch` wins); newest KEEP_REVIEWS kept; lines added."""  # O(1) fails open
+    try:  # O(1)
+        sd = Path(sd)  # O(1)
+        dest = sd / FINAL_REVIEWS  # O(1)
+        key = lambda o: (o.get("agent_id"), o.get("t"), o.get("type"))  # noqa: E731 | O(1)
+        cand: list[dict[str, Any]] = []  # O(1)
+        for src in [sd / "metrics.jsonl", *sorted(sd.glob("remote/*/metrics.jsonl"))]:  # O(workers)
+            cand += _reviewer_stops(src)  # O(size)
+        if not cand:  # O(1)
+            return 0  # O(1)
+        with jsonfile.locked(sd / FINAL_LOCK):  # a stable sidecar: the cap rewrite replaces dest's inode | O(1)
+            old = _reviewer_stops(dest)  # O(size)
+            seen = {key(o) for o in old}  # O(size)
+            new: list[dict[str, Any]] = []  # O(1)
+            for o in cand:  # O(size)
+                if key(o) not in seen:  # O(1)
+                    seen.add(key(o))  # O(1)
+                    new.append({**o, "branch": o.get("branch", branch)})  # O(1)
+            if not new:  # O(1)
+                return 0  # O(1)
+            _write_kept(dest, old, new)  # O(n log n)
+        return len(new)  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return 0  # O(1)
+
+
+def keep_review(sd: Path, wid: str, verdict: str, branch: str) -> bool:  # O(size)
+    """Append one collected-verdict line for fleet worker wid; False on OSError."""  # O(1)
+    row = {"ev": "stop", "t": int(time.time() * 1000), "agent_id": wid, "type": "fleet:superlite:final-reviewer", "last": f"Verdict: {verdict} (collected by fleet wait)", "branch": branch}  # O(1)
+    try:  # O(1)
+        dest = Path(sd) / FINAL_REVIEWS  # O(1)
+        with jsonfile.locked(Path(sd) / FINAL_LOCK):  # O(1)
+            _write_kept(dest, _reviewer_stops(dest), [row])  # O(n log n)
+        return True  # O(1)
+    except OSError:  # O(1)
+        return False  # O(1)
+
+
+def branch_of(sd: Path) -> str:  # O(1) git
+    """The checked-out branch of the checkout holding sd; "" when detached or unknown."""  # O(1)
+    try:  # O(1)
+        import state  # O(1) lazy: state is a sibling script
+        rc, out, _ = worktree.git(state.project(sd), "rev-parse", "--abbrev-ref", "HEAD")  # a private folder takes the launch checkout | O(1) git
+    except OSError:  # O(1)
+        return ""  # O(1)
+    return "" if rc or out == "HEAD" else out  # O(1)
