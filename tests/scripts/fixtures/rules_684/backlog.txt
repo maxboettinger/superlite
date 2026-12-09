@@ -14,7 +14,7 @@ Your brief lists the files your batch may touch, the files other started batches
 A file your issues need that no other started batch holds (a shared root doc such as CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list) is yours: edit it and name it in notes.md, and the later batch picks the change up from main (#1294); one another started batch holds goes into notes.md as a follow-up, never dropped.
 A fix outside those files, or one that needs a decision, stays a `Follow-up:` line (#602).
 A lead never runs one, nor any other step that installs a tool, changes global git or system config or writes to an outside service: at the start, before the build, it writes one `Left undone: main runs this: <command>` line into `.superlite/notes.md` per such step it cannot see done and builds around it, so main sees it on the shipped line (#674).
-A lead runs with `--permission-mode auto`, allowed tools `Bash(maxapp ship *)` and `Bash(<abs sl> backlog ship *)`, and AskUserQuestion disallowed (spike S3).
+A lead runs with `--permission-mode auto`, allowed tools `Bash(<ship_tool> ship *)` (only when a ship tool is set) and `Bash(<abs sl> backlog ship *)`, and AskUserQuestion disallowed (spike S3).
 A lead that does not start counts as refused: its spawn's `BLOCKED:` line is followed by `BLOCKED: B lead did not start; B keeps its state, rerun sl backlog start B`, and the batches after it still start; a lead pane that is not a shell yet gets one more start after 3 s, then one in a fresh pane (#551).
 A lead that stops without a Status line gets one re-prompt (no wait line); its next such stop parks the batch with `no status in stop text: <text>`, and `start` or `answer` resets the count.
 A long reason is cut at a sentence end with the marker ` [cut: sl backlog ship <B> notes prints the full text]`; `status` adds a `reason B: ...` line, and `"$SL" backlog ship B notes` prints a batch's full reason, no-change text and notes (any session, read-only).
@@ -61,7 +61,7 @@ For a Jira key the ship step itself comments the PR link on the issue and moves 
 Hand over while a lead runs: end the session with a WAITING report naming each running batch.
 Hold work: `"$SL" backlog skip <issue>` drops an issue from its batch (a batch left empty is dropped) and keeps it out of every later plan; skip umbrella and tracking issues.
 If shipped without it, write `Refs #N` in the PR body and `Unverified: <step> (#N)` in the notes: merge adds no Closes for such an issue and refuses a body that closes it (exit 2).
-It takes the ship lock as main, rebases the worktree onto the default branch, bumps the version again when the default branch already has it, runs `maxapp ship`, then marks the batch shipped, records its PR and version, writes its summary, releases the ship lock and stops its lead.
+It takes the ship lock as main, rebases the worktree onto the default branch, bumps the version again when the default branch already has it, runs the configured ship tool (`ship_tool`, `maxapp` in Max's setup; `<tool> ship`), then marks the batch shipped, records its PR and version, writes its summary, releases the ship lock and stops its lead.
 A `WAIT:` line (exit 0) means run it again, or add a bare `--wait` to queue until the ship lock is free.
 A `RERUN:` line (exit 0) means run the same merge command again.
 Its text comes from issue text: check that the issue's own author or the user's decision asks for it, then run it before `start` (ask the user to run a `Max runs this:` one); never run a destructive one without the user's yes.
@@ -81,7 +81,7 @@ Over-long question texts are cut, not refused: a header to 12, an option label t
 Read your brief at `.superlite/briefs/lead.md`.
 Resources named after a worktree (simulators, build folders): the main checkout's `.superlite/cleanup-cmd.json`, `{"cleanup": "<shell command>"}`, runs in the worktree right before `maxapp ship` removes it (`merge`, `ship B done`, `plan --reset`); `{worktree}` and `{branch}` expand shell-quoted, and `SUPERLITE_WORKTREE`, `SUPERLITE_BRANCH` and `SUPERLITE_BATCH` are set; a failure prints one `B project cleanup: ...` line and never stops the ship.
 Several ids (`start B7 B10`) are checked one by one: each refused batch prints its `BLOCKED:` reason first, the others still start, and the exit is 2 when any was refused.
-Ship in four steps, each one bare command `"$SL" backlog ship B ...` (`--plan .superlite` is accepted): no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain, since the allow rules match only a command that starts with `"$SL" backlog ship` or `maxapp ship`:
+Ship in four steps, each one bare command `"$SL" backlog ship B ...` (`--plan .superlite` is accepted): no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain, since the allow rules match only a command that starts with `"$SL" backlog ship` or `<ship tool> ship`, the command `ship_tool` names (`maxapp` in Max's setup; `docs/config.md`):
 Shipped batches of earlier plan rounds fold into one `earlier rounds: N shipped (sl backlog status --all lists them)` line after the head line; `"$SL" backlog status --all` lists every batch.
 Simulators a lead lists in `.superlite/simulators.txt` are removed by superlite itself (`backlog.md`, Lead: Simulators).
 Simulators: append the UDID of each simulator you or a worker creates to `<worktree>/.superlite/simulators.txt` (one per line; a name works when only one device has it).
@@ -126,7 +126,7 @@ A `WAIT:` line (exit 0) means wait and run it again.
 `bump [--version X]`: bump the version on your branch. exit 5 is a CONFLICT: rebase and rerun.
 `decide --print` prints each option without `runs` and `command` and names its step in one `step: "<question>" / "<label>": main runs this: <command>` line on stderr.
 `maxapp ship` fast-forwards the main checkout: keep it on its default branch and clean while leads ship.
-`merge [--title T] [--body-file F]`: run `maxapp ship` (a merge that ships frees the lock itself); give the Bash call a timeout of 600000 ms. exit 6 is RED: fix the checks, rerun.
+`merge [--title T] [--body-file F]`: run `<ship tool> ship` (a merge that ships frees the lock itself); give the Bash call a timeout of 600000 ms. exit 6 is RED: fix the checks, rerun.
 `merge` adds a missing line and prints `OPEN #N` for an issue still open after the merge.
 `plan --add` prints only the batches it added.
 `plan` first fast-forwards main's checkout when it is on the default branch, clean and behind: `sync: main checkout fast-forwarded <old>..<new> to origin/<d> (<behind> new)`; every other `sync:` line names why it did not (`not fast-forwarded`) and plan goes on with the local files.

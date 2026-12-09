@@ -5,6 +5,7 @@
 
 active: is a run active in P's state folder (a plan, a project folder or a `.superlite` folder; default: resolved as the
 hooks do)? --session SID resolves the folder through that session's binding (a hook passes its input's `session_id`).
+With --session and --plan both, it checks the session's bound folder and P's folder, and --json adds "checked" (both).
 Prints text lines, or with --json one document (active, kind, state_dir, markers, batch, worktrees, checkpoint_files,
 edited_after_checkpoint). Exit 0 while a run is active, 1 when none, 2 on usage errors. Stdlib only.
 """
@@ -27,8 +28,14 @@ def cmd_active(a: argparse.Namespace) -> int:  # O(a + w + b + files)
             print(f"run: bad session id: {a.session}", file=sys.stderr)  # O(1)
             return 2  # O(1)
         os.environ["SUPERLITE_SESSION_ID"] = a.session  # O(1)
-    sd = state.resolve(a.plan, strict=False)  # O(d)
-    report = status.active(sd)  # O(a + w + b + files)
+    sds = [state.resolve(a.plan, strict=False)]  # O(d)
+    if a.plan is not None and a.session is not None:  # both: the session's binding is read on its own, not via $SUPERLITE_STATE_DIR | O(1)
+        b = state.bound(a.session)  # O(d)
+        sds = [sds[0]] if b is None else [b, sds[0]]  # an unbound session adds no folder | O(1)
+    reports = [status.active(sd) for sd in dict.fromkeys(sds)]  # O(f * (a + w + b + files))
+    report = next((r for r in reports if r["active"]), reports[0])  # O(f)
+    if a.session is not None and a.plan is not None:  # O(1)
+        report = {**report, "checked": [str(sd) for sd in dict.fromkeys(sds)]}  # O(f)
     if a.json:  # O(1)
         print(json.dumps(report))  # O(report)
     else:  # O(1)

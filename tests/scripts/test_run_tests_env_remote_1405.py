@@ -78,6 +78,7 @@ def with_base_run(repo):
 def rt(repo, log, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "FAKE_K")}
     env.update(DISK_FREE)
+    env["SUPERLITE_SHIP_TOOL"] = "maxapp"
     env["PATH"] = f"{log.parent / 'bin'}{os.pathsep}{env.get('PATH', '')}"
     env["FAKE_LOG"] = str(log)
     return subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), *args], cwd=repo, capture_output=True, text=True, timeout=180, env=env)
@@ -225,7 +226,7 @@ def test_docs_name_the_remote_prefix():
     assert "`--env K=V` also reaches a `maxapp remote` test command (test, test_file, the --base-skips rerun)" in doc
     assert "takes no maxapp test stamp, and `--base-skips` passes `--env` to its base run (#1405)" in doc
     shown = subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--help"], capture_output=True, text=True).stdout
-    assert "a maxapp remote command gets it as a prefix of its quoted remote command" in " ".join(shown.split())
+    assert "a ship tool remote command gets it as a prefix of its quoted remote command" in " ".join(shown.split())
 
 
 @pytest.mark.parametrize("word", ["echo $K", "echo ${K}", 'echo "${K:-x}"', "echo ${#K}"])

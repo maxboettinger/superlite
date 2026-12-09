@@ -23,10 +23,11 @@ def _minutes(seconds: float) -> str:  # whole minutes, rounded up | O(1)
     return f"{n} minute" if n == 1 else f"{n} minutes"  # O(1)
 
 
-def payload(rec: dict[str, Any], brief: str, schema: str, instance: str, model: str, timeout_s: float) -> dict[str, Any]:  # O(m)
+def payload(rec: dict[str, Any], brief: str, schema: str, instance: str, model: str, timeout_s: float,
+            caller: str = "sl opinion") -> dict[str, Any]:  # O(m)
     return {"project": rec["project"], "baseRef": rec["sha"], "instance": instance, "model": model,  # O(m)
             "options": [{"id": "reasoningEffort", "value": "high"}],  # O(1)
-            "title": f"sl opinion {rec['stage']} {rec['member']} {rec['nonce']}", "brief": brief, "schema": schema,  # O(m)
+            "title": " ".join(x for x in (caller, rec["stage"], rec["member"], rec["nonce"]) if x), "brief": brief, "schema": schema,  # O(m)
             "caller": os.environ.get("T3CODE_THREAD_ID") or "", "timeout": _minutes(timeout_s)}  # O(1)
 
 

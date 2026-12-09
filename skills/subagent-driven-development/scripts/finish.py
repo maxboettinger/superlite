@@ -17,7 +17,7 @@ The output ends with the takeover hint (only when another live session owns the 
 Before the takeover hint, `moved_lines` adds one `WARNING:` line per ref of the default branch (local, then `origin/`) that changed files this run owns since the branch left it (#493; warn only, never fails finish).
 Idle test trees of the run and orphaned DerivedData are dropped afterwards (#614).
 The archives it copies into the plans folder are committed with the plan and its build report (only those paths; hooks run; each
-stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It always prints one `stamp:` line (the run a `maxapp ship` stamp needs, else `stamp: none (<why>)`, #1246) and warns about
+stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It always prints one `stamp:` line (the run the ship tool's stamp needs, else `stamp: none (<why>)`, #1246) and warns about
 other uncommitted work (#1175).
 Deterministic: the same files give the same text. Stdlib only.
 """
@@ -766,22 +766,26 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
 
 def stamp_line(root: Path, sha: str, state: str = "committed") -> str:  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
     try:  # a read error means no gates | O(1)
+        import ship_tool  # O(1)
         import testcmd  # O(1)
+        tool = ship_tool.name()  # O(1)
         kv = testcmd.read_maxapp(root)  # O(file)
     except Exception:  # noqa: BLE001 | O(1)
-        kv = {}  # O(1)
-    gates = (("maxapp test", kv.get("test_paths")), ("maxapp smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
+        tool, kv = None, {}  # O(1)
+    if tool is None:  # O(1)
+        return "stamp: none (no ship tool configured: set \"ship_tool\" in machine.json or SUPERLITE_SHIP_TOOL, docs/config.md)"  # O(1)
+    gates = ((f"{tool} test", kv.get("test_paths")), (f"{tool} smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
     cmds = " and ".join(cmd for cmd, on in gates if on)  # O(1)
     if not cmds:  # O(1)
-        return f"stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
+        return f"stamp: none (no ship gate: {root}/.{tool} sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
     if state == "committed":  # O(1)
-        return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "  # O(1)
+        return (f"stamp: the archive commit {sha[:10]} is newer than every full run; {tool} ship needs a stamp for HEAD's "  # O(1)
                 f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
     if state == "failed":  # O(1)
         return f"stamp: the archives are not committed; commit them, then run {cmds} in {root} and commit nothing after it (#1246)"  # O(1)
     if state == "checkpoints":  # O(1)
         return "stamp: none (no archive commit: this run's tasks are checkpoints; finish names the run after sl autocommit apply)"  # O(1)
-    return f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
+    return f"stamp: no archive commit; {tool} ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
 
 
 def dirty_line(root: Path, files: Collection[str]) -> str | None:  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails

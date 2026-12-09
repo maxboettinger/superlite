@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p evals/results
+export SUPERLITE_FEEDBACK_FILING=off  # an eval agent never files on the public default repo
 run() {
   claude plugin eval . --trust-plugin --no-publish --scaffold --judge-model haiku --max-cost-usd 5 \
     --allow-tools "Bash(pytest:*)" "Bash(python3:*)" Edit Write "$@"

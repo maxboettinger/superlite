@@ -42,6 +42,7 @@ from typing import Any  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402  # O(1) module load
 import jsonfile  # noqa: E402  # O(1)
+import ship_tool  # noqa: E402  # O(1) module load
 
 CONFIG = ".superlite/test-cmd.json"  # O(1)
 SIDE_KEYS = ("pythonpath", "related", "check")  # keys read from the file itself, not the command config (#712) | O(1)
@@ -49,8 +50,6 @@ SEEDED = ".superlite/test-cmd.seeded"  # the bytes the lead start copied into a 
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "target", "bin", "obj", "dist", "build", "__pycache__", ".superlite"}  # O(1)
 WALK_LIMIT = 400  # O(1)
 ISOLATE_LANGS = {"swift", "go", "rust", "csharp"}  # compiled stacks: a sibling's half-edit breaks the build | O(1)
-MAXAPP_FILE = ".maxapp"  # key=value lines declaring a Swift project the build pool serves (#627) | O(1)
-MAXAPP_TEST = re.compile(r"(?:^|[\s/])maxapp\s+test(?=\s|$)")  # O(1)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # O(1)
 
 
@@ -200,7 +199,7 @@ def _config_source(root: Path) -> tuple[dict[str, Any] | None, str, str]:  # O(m
         return cfg, "test-cmd.json", str(main / CONFIG)  # O(1)
     mx = detect_maxapp(root)  # a .maxapp is the project's own declaration, ahead of the user entry | O(file)
     if mx is not None:  # O(1)
-        return mx, "markers", MAXAPP_FILE  # O(1)
+        return mx, "markers", tool_file() or ""  # O(1)
     det = detect(root)  # O(m + f)
     lang = det.get("language") if det is not None else None  # O(1)
     if lang is None and root.is_dir() and any(q.name.endswith((".xcodeproj", ".xcworkspace")) for q in root.iterdir()):  # Xcode: no detected command, still swift | O(entries)
@@ -877,7 +876,7 @@ def _propose_test(root: Path) -> dict[str, Any] | None:  # the proposal without 
     lang = _language_for(root, det)  # O(entries)
     mx = detect_maxapp(root)  # O(file)
     if mx is not None:  # O(1)
-        return {"config": {k: v for k, v in mx.items() if v != ""}, "from": MAXAPP_FILE}  # O(1)
+        return {"config": {k: v for k, v in mx.items() if v != ""}, "from": tool_file()}  # O(1)
     found = _find_script(root)  # O(entries)
     if found is not None:  # O(1)
         rel, path = found  # O(1)
@@ -947,10 +946,18 @@ def _has_pytest_files(root: Path) -> bool:  # O(f)
     return False  # O(1)
 
 
+def tool_file() -> str | None:  # the marker file name `.<tool>`: key=value lines declaring a Swift project the build pool serves (#627), None when no ship tool is set | O(1)
+    tool = ship_tool.name()  # O(1)
+    return f".{tool}" if tool else None  # O(1)
+
+
 def read_maxapp(root: Path) -> dict[str, Any]:  # the key=value pairs of .maxapp; # comments and blank lines skipped, never sourced | O(file)
     out: dict[str, str] = {}  # O(1)
     try:  # O(1)
-        text = (Path(root) / MAXAPP_FILE).read_text(encoding="utf-8", errors="replace")  # O(file)
+        marker = tool_file()  # O(1)
+        if marker is None:  # O(1)
+            return out  # O(1)
+        text = (Path(root) / marker).read_text(encoding="utf-8", errors="replace")  # O(file)
     except OSError:  # O(1)
         return out  # O(1)
     for line in text.splitlines():  # O(lines)
@@ -964,13 +971,17 @@ def read_maxapp(root: Path) -> dict[str, Any]:  # the key=value pairs of .maxapp
 
 def detect_maxapp(root: Path) -> dict[str, Any] | None:  # `maxapp test` when .maxapp holds package and package_scheme and maxapp is on PATH, else None | O(file)
     kv = read_maxapp(root)  # O(file)
-    if not (kv.get("package") and kv.get("package_scheme")) or shutil.which("maxapp") is None:  # O(PATH)
+    tool = ship_tool.name()  # O(1)
+    if tool is None or not (kv.get("package") and kv.get("package_scheme")) or shutil.which(tool) is None:  # O(PATH)
         return None  # O(1)
-    return {"language": "swift", "test": "maxapp test", "test_file": "maxapp test {only_testing}", "junit": "", "setup": ""}  # O(1)
+    return {"language": "swift", "test": f"{tool} test", "test_file": f"{tool} test {{only_testing}}", "junit": "", "setup": ""}  # O(1)
 
 
 def is_maxapp_command(command: str) -> bool:  # a segment starting with the maxapp word followed by test | O(len)
-    return bool(MAXAPP_TEST.search(command or ""))  # O(len)
+    tool = ship_tool.name()  # O(1)
+    if tool is None:  # O(1)
+        return False  # O(1)
+    return bool(re.search(rf"(?:^|[\s/]){re.escape(tool)}\s+test(?=\s|$)", command or ""))  # O(len)
 
 
 REMOTE_VALUE_OPTS = frozenset(("--host", "--timeout", "--kind", "--fetch"))  # O(1) maxapp remote options that take the next word
@@ -981,7 +992,7 @@ def remote_at(words: list[str]) -> int:  # O(w) index of `maxapp` in a `maxapp r
     i = 0  # O(1)
     while i < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]):  # O(w)
         i += 1  # O(1)
-    if i + 1 < len(words) and posixpath.basename(words[i]) == "maxapp" and words[i + 1] == "remote":  # O(1)
+    if i + 1 < len(words) and posixpath.basename(words[i]) == ship_tool.name() and words[i + 1] == "remote":  # O(1)
         return i  # O(1)
     return -1  # O(1)
 
@@ -1048,7 +1059,7 @@ def pytest_test_file(test: str) -> str | None:  # `<test> {files}` for a plain p
         return None  # O(1)
     if any(w and not set(w) - set("();<>|&") for w in words):  # a shell operator word | O(len)
         return None  # O(1)
-    if any(posixpath.basename(a) == "maxapp" and b == "remote" for a, b in zip(words, words[1:])):  # O(w)
+    if any(posixpath.basename(a) == ship_tool.name() and b == "remote" for a, b in zip(words, words[1:])):  # O(w)
         return None  # O(1)
     start = next((i for i, w in enumerate(words) if posixpath.basename(w.replace("\\", "/")) in ("pytest", "py.test") and words[i - 1:i] != ["--with"]  # O(w)
                   and not re.fullmatch(r"-[a-z]*c", "".join(words[max(i - 1, 0):i]))), None)  # a shell's -c script: appended words become $0, $1, never test paths | O(w)
@@ -1093,7 +1104,8 @@ def remote_note(root: str | Path) -> str:  # words an existing config's remote t
     form = remote_test_file(cfg.get("test"), cfg.get("test_file"))  # O(len)
     if form is None:  # O(1)
         return ""  # O(1)
-    return f'{origin}: "test" runs through maxapp remote but "test_file" runs on this machine, so run_tests --fast runs here; to run it there too, set "test_file" to: {form}'  # O(1)
+    tool = ship_tool.name() or "ship tool"  # O(1)
+    return f'{origin}: "test" runs through {tool} remote but "test_file" runs on this machine, so run_tests --fast runs here; to run it there too, set "test_file" to: {form}'  # O(1)
 
 
 def not_code_globs(cfg: dict[str, Any] | None) -> list[str]:  # the config's "not_code" globs; anything but a list of strings is ignored with a note | O(g)
@@ -2191,7 +2203,8 @@ def main(argv: list[str] | None = None) -> int:  # O(m + f)
         form = remote_test_file(cfg.get("test"), cfg.get("test_file"))  # O(len)
         if form:  # O(1)
             cfg["test_file"] = form  # O(1)
-            print(f'testcmd: "test" runs through maxapp remote, so "test_file" does too: {form}', file=sys.stderr)  # O(1)
+            tool = ship_tool.name() or "ship tool"  # O(1)
+            print(f'testcmd: "test" runs through {tool} remote, so "test_file" does too: {form}', file=sys.stderr)  # O(1)
         derived = pytest_test_file(a.test) if a.test and not cfg.get("test_file") else None  # O(len)
         if derived:  # O(1)
             cfg["test_file"] = derived  # O(1)

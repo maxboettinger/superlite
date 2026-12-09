@@ -16,9 +16,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import backlog_checks
 import jsonfile
+import ship_tool
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 
-SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, maxapp ship into the default "
+SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, " + (ship_tool.name() or "the ship tool") + " ship into the default "
           "branch) under the ship lock?")
 SHIP_OK, SHIP_NO = "Approve shipping", "Not yet"
 SHIP_MAIN = ("ship: main cannot rule the ship approval; ask the user, or record an approval the user's prompt gave with "
@@ -545,7 +546,7 @@ def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = Non
         lines.append(f"{b['id']} | {issues} | {s} | {b.get('lead') or '-'} | {'#%s' % b['pr'] if b.get('pr') else '-'} | {nxt}")
     for b in rows:  # O(batches)
         if b["state"] == "shipped" and owed(b):  # O(1)
-            lines.append(f"cleanup owed: {b['id']} {b['worktree']}: {b['cleanup_owed']}; fix it, then maxapp ship -C {b['worktree']}")  # O(1)
+            lines.append(f"cleanup owed: {b['id']} {b['worktree']}: {b['cleanup_owed']}; fix it, then {ship_tool.name() or 'the ship tool'} ship -C {b['worktree']}")  # O(1)
     for b in rows:  # O(batches)
         if b["state"] == "parked" and len(str(b.get("reason") or "")) > 40:  # O(1)
             reason = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(b["reason"])).split())  # no backslash inside the f-string below: Python 3.10 and 3.11 reject it (#1354) | O(len)

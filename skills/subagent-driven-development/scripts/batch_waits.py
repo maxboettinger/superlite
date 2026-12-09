@@ -21,7 +21,6 @@ MAIN_VERBS = ("plan", "decide", "start", "wait", "answer", "tell", "status", "sh
 FLEET_WAIT = re.compile(r"fleet\s+wait\b|fleet_io\.py\s+wait\b|fleet\s+spawn\b.*--wait\b")  # O(1)
 TEST_WAIT = re.compile(r"run_tests\b.*--wait\b")  # O(1)
 LOCK_WAIT = re.compile(r"backlog\s+ship\s+\S+\s+lock\b.*--wait\b")  # O(1)
-SHIP = re.compile(r"backlog\s+ship\b|maxapp\s+ship\b")  # O(1)
 DISPATCH = re.compile(r"fleet\s+(spawn|send|run)\b")  # O(1)
 TEST = re.compile(r"run_tests\b")  # O(1)
 SL = re.compile(r"(^|[\s/])sl\s|\$SL\s|\$\{SL\}\s|\"\$SL\"\s")  # O(1)
@@ -31,6 +30,12 @@ ASSIGN = re.compile(r"^\s*[A-Za-z_]\w*=\S*\s*")  # O(1)
 SKIP_SEG = re.compile(r"^\s*(cd\b|export\s+[A-Za-z_]\w*=)")  # O(1)
 MAIN_CMD = re.compile(r"\bbacklog\s+(" + "|".join(MAIN_VERBS) + r")\b")  # O(1)
 EMPTY = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}  # O(1)
+
+
+def ship_rx() -> re.Pattern[str]:  # backlog ship, or the configured ship tool's ship | O(1)
+    import ship_tool  # O(1)
+    tool = ship_tool.name()  # O(1)
+    return re.compile(r"backlog\s+ship\b" + (rf"|\b{re.escape(tool)}\s+ship\b" if tool else ""))  # O(1)
 
 
 def _uses(blocks: list[Any] | None) -> list[dict[str, Any]]:  # O(b)
@@ -65,7 +70,7 @@ def _is_read(cmd: str) -> bool:  # O(len cmd)
     return False  # O(1)
 
 
-def _one_kind(b: dict[str, Any]) -> str:  # O(len cmd)
+def _one_kind(b: dict[str, Any], ship: re.Pattern[str]) -> str:  # O(len cmd)
     name = b.get("name")  # O(1)
     if name in ("Agent", "Task"):  # O(1)
         return "dispatch"  # O(1)
@@ -80,7 +85,7 @@ def _one_kind(b: dict[str, Any]) -> str:  # O(len cmd)
     cmd = _cmd(b)  # O(1)
     if _wait_kind(cmd):  # O(len cmd)
         return "wait"  # O(1)
-    for kind, rx in (("ship", SHIP), ("dispatch", DISPATCH), ("test", TEST)):  # O(1)
+    for kind, rx in (("ship", ship), ("dispatch", DISPATCH), ("test", TEST)):  # O(1)
         if rx.search(cmd):  # O(len cmd)
             return kind  # O(1)
     if SL.search(cmd):  # O(len cmd)
@@ -92,7 +97,8 @@ def lead_kind(blocks: list[Any]) -> str:  # O(b)
     uses = _uses(blocks)  # O(b)
     if not uses:  # O(1)
         return "text"  # O(1)
-    kinds = {_one_kind(b) for b in uses}  # O(b)
+    ship = ship_rx()  # once per call, not per tool-use block | O(1)
+    kinds = {_one_kind(b, ship) for b in uses}  # O(b)
     return next(k for k in LEAD_ORDER if k in kinds)  # O(1)
 
 
