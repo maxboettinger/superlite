@@ -442,7 +442,7 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
     opts = ", ".join(o.replace("*", "<dir>") for o in GIT_OPTS[:-1]) + " or " + GIT_OPTS[-1].replace("*", "<dir>")  # O(1)
     return 2, "\n".join([  # O(1)
         "Blocked: the researcher runs only read-only commands (hooks/researcher-bash, #987): %s." % why,
-        "Allowed, alone or joined by &&, ||, ;, & or |: %s; before a git subcommand other than apply --check one of %s; never --output; git apply --check "
+        "Allowed, alone or joined by &&, ||, ;, & or |: %s; before a git subcommand other than apply --check and grep one of %s; never --output; git apply --check "
         "only with read-only options (no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; "
         "gh api only as a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
         "--save-config, --pager, --view, -Q or --query; git grep without -O; find without actions (-exec, -execdir, -ok, -okdir, -delete, "

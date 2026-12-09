@@ -21,7 +21,7 @@ LIST = ("Allowed, alone or joined by &&, ||, ;, & or |: git log, git show, git d
         "git ls-files, git rev-parse, git merge-base, git cat-file, git worktree list, git apply --check, ls, "
         "xcrun simctl list, gh issue view, gh issue list, gh pr view, gh pr list, gh pr diff, gh pr checks, gh run view, "
         "gh run list, gh release view, gh release list, gh repo view, gh search, cd, gh api, grep, git grep, find; "
-        "before a git subcommand other than apply --check one of -C <dir>, -c core.quotepath=off or --no-pager; "
+        "before a git subcommand other than apply --check and grep one of -C <dir>, -c core.quotepath=off or --no-pager; "
         "never --output; git apply --check only with read-only options "
         "(no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; gh api only as "
         "a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
