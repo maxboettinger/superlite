@@ -12,7 +12,7 @@
 State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
 `set`, `approve` and `bind` bind the session (CLAUDE_CODE_SESSION_ID) to that folder, so the hooks find the same state
-whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418; the scratch folder moves into the archive when it holds at most SCRATCH_MAX_FILES files and SCRATCH_MAX_BYTES bytes, else it is removed, #1607): it moves the run markers (stable.json, prime.md,
+whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418; the scratch folder moves into the archive when it holds at most SCRATCH_MAX_ENTRIES entries and SCRATCH_MAX_BYTES bytes, else it is removed, #1607; a lead's `set` after `end` brings the newest archive of its worktree and batch back, `reopen`, #1626): it moves the run markers (stable.json, prime.md,
 prime-haiku.md, pool.json) and the gate files (orchestrator.json, human-replies.jsonl) into the main checkout's `.superlite/runs/<time>-<label>/` (with a run.json manifest and copies of the plan and its build report) and
 releases the session's binding, so the coordinator guard stops. `takeover` binds this session to a run folder another
 session owns (`bind --force` plus a one-line message), so `end` and `set` act on it; `end` refuses another live session's folder and names it. `takeover` refuses (exit 2) a run whose owner session still runs (`alive_owner`: its Claude pid answers) unless `--force` (#1047). In human mode `plan_tools lint --stable`, `dispatch`,
@@ -60,7 +60,7 @@ RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REP
              "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
 LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
-SCRATCH_MAX_FILES = 64  # `end` archives a scratch folder of at most this many files, the guard inlines at most as many (#1607) | O(1)
+SCRATCH_MAX_ENTRIES = 64  # `end` archives a scratch folder of at most this many entries (files, links and folders), the guard inlines at most as many files (#1607) | O(1)
 SCRATCH_MAX_BYTES = 10 * 1024 * 1024  # and at most this many bytes; a larger one is removed | O(1)
 NO_SESSION = "orchestrator: no session id (CLAUDE_CODE_SESSION_ID); set SUPERLITE_STATE_DIR instead"  # O(1)
 
@@ -160,6 +160,55 @@ def lead_batch(sd: Path) -> str | None:  # O(1)
     m = re.match(r"#\s*Lead brief:\s*(\S+)", first)  # O(1)
     batch: str | None = m.group(1) if m and m.group(1) != "plan" else None  # O(1)
     return batch  # a plan lead's heading names a plan, not a batch (#1418) | O(1)
+
+
+def lead_brief_hash(sd: Path) -> str | None:  # O(size)
+    """sha256 over the name and bytes of briefs/lead.md and briefs/lead-build.md (each that exists, in that order), None when neither exists."""
+    h, found = hashlib.sha256(), False  # O(1)
+    for name in ("lead.md", "lead-build.md"):  # O(1)
+        try:  # O(1)
+            data = (Path(sd) / "briefs" / name).read_bytes()  # O(size)
+        except OSError:  # O(1)
+            continue  # O(1)
+        h.update(name.encode() + b"\0" + data + b"\0")  # O(size)
+        found = True  # O(1)
+    return h.hexdigest() if found else None  # O(1)
+
+
+def reopen(sd: Path) -> str | None:  # O(size)
+    """After `end`, a lead's `set` brings the newest archive of its worktree and batch back into sd (#1626); the report line, else None.
+    Nothing changes unless orchestrator.json is absent and the archive's run.json `lead_brief` equals `lead_brief_hash(sd)` (a brief rewritten or added after the end starts fresh)."""
+    import run_archive  # O(1)
+    sd = Path(sd)  # O(1)
+    digest = lead_brief_hash(sd)  # O(size)
+    if digest is None or (sd / FILE).exists():  # O(1)
+        return None  # O(1)
+    dirs = run_archive.run_dirs(sd)  # O(R log R)
+    if not dirs:  # O(1)
+        return None  # O(1)
+    run = dirs[-1]  # O(1)
+    info = run_archive.read_manifest(run)  # O(file)
+    try:  # O(1)
+        same = Path(str(info.get("worktree"))).resolve() == sd.resolve().parent  # O(1)
+    except (OSError, ValueError):  # O(1)
+        same = False  # O(1)
+    if not same or info.get("batch") != lead_batch(sd) or info.get("lead_brief") != digest:  # O(1)
+        return None  # O(1)
+    skip = (run_archive.MANIFEST, *run_archive.COPIES)  # O(1)
+    here = {p.name for p in run.iterdir()}  # O(F)
+    files = info.get("files")  # O(1)
+    gone = sorted(f for f in files if isinstance(f, str) and f not in here and f not in skip) if isinstance(files, list) else []  # O(F)
+    names = run_archive.restore(run, sd)  # O(size)
+    if run.exists():  # an entry would not move back | O(F)
+        left = sorted(p.name for p in run.iterdir() if p.name not in skip)  # O(F)
+        if left:  # O(1)
+            print(f"orchestrator: reopen left {', '.join(left)} in {run}; move them back by hand", file=sys.stderr)  # O(1)
+    line = f"orchestrator: run reopened; {len([n for n in names if n != 'scratch'])} files back from {run}"  # O(1)
+    if "scratch" in names:  # O(1)
+        line += "; scratch folder restored"  # O(1)
+    if gone:  # O(1)
+        line += f"; trimmed from the archive: {', '.join(gone)}"  # O(1)
+    return line  # O(1)
 
 
 def run_start(sd: Path) -> float | None:  # O(file)
@@ -301,17 +350,17 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     existed = scratch.is_symlink() or scratch.exists()  # O(1)
     keep, cap_note = False, ""  # O(1)
     if dest is not None and scratch.is_dir() and not scratch.is_symlink():  # O(scratch)
-        n_files, n_bytes = 0, 0  # a link counts as a file of its lstat size | O(1)
+        n_files, n_bytes = 0, 0  # every entry below scratch counts, a link with its lstat size | O(1)
         for root, dirs, names in os.walk(scratch):  # no links followed | O(scratch)
-            n_files += len(names) + sum(1 for d in dirs if (Path(root) / d).is_symlink())  # O(dirs)
-            for x in names:  # O(names)
+            n_files += len(names) + len(dirs)  # O(1)
+            for x in names + [d for d in dirs if (Path(root) / d).is_symlink()]:  # O(entries)
                 try:  # O(1)
                     n_bytes += os.lstat(os.path.join(root, x)).st_size  # O(1)
                 except OSError:  # a vanished file adds nothing | O(1)
                     pass  # O(1)
-        keep = n_files <= SCRATCH_MAX_FILES and n_bytes <= SCRATCH_MAX_BYTES  # O(1)
+        keep = n_files <= SCRATCH_MAX_ENTRIES and n_bytes <= SCRATCH_MAX_BYTES  # O(1)
         if not keep:  # O(1)
-            cap_note = f" ({n_files} files, {n_bytes / 1048576:.1f} MB: over the archive cap of {SCRATCH_MAX_FILES} files and {SCRATCH_MAX_BYTES // 1048576} MB)"  # O(1)
+            cap_note = f" ({n_files} entries, {n_bytes / 1048576:.1f} MB: over the archive cap of {SCRATCH_MAX_ENTRIES} entries and {SCRATCH_MAX_BYTES // 1048576} MB)"  # O(1)
     if not keep and (scratch.is_symlink() or scratch.is_file()):  # a link is removed, never followed | O(1)
         scratch.unlink()  # O(1)
     elif not keep and scratch.is_dir():  # O(scratch)
@@ -331,7 +380,8 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         try:  # O(scratch)
             shutil.move(str(scratch), str(dest / "scratch"))  # O(size)
             tail = "; scratch folder archived"  # O(1)
-        except OSError:  # O(1)
+        except OSError:  # no partial copy stays in the archive, run.json never lists one | O(1)
+            shutil.rmtree(dest / "scratch", ignore_errors=True)  # O(scratch)
             shutil.rmtree(scratch, ignore_errors=True)  # O(scratch)
             tail = "; scratch folder removed" if not scratch.exists() else ""  # O(1)
     if plan_path and plan_path.is_file():  # the plan and its build report outlive the worktree | O(size)
@@ -341,7 +391,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
                 shutil.copy2(src, dest / name)  # O(size)
     branch = _branch(checkout)  # O(1) git
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
-            "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(),
+            "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(), "lead_brief": lead_brief_hash(sd),
             "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,
             "mode": tel.get("mode"), "orchestrator": tel.get("orchestrator"), "fleet": tel.get("fleet")}  # O(1)
     run_archive.write_manifest(dest, info)  # O(1)
@@ -724,11 +774,18 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1)
             print(f"orchestrator: session bound to {state._abs(sd)}")  # O(d)
             return 0  # O(1)
     if a.cmd == "set":  # O(1)
+        reopened = None  # O(1)
+        try:  # a lead's run that `end` archived comes back before the previous state is read (#1626) | O(size)
+            reopened = reopen(sd)  # O(size)
+        except OSError as e:  # O(1)
+            print(f"orchestrator: reopen failed: {e}", file=sys.stderr)  # O(1)
+        if reopened:  # O(1)
+            print(reopened)  # O(1)
         sid = state.session_id()  # O(1)
         prev = read_state(sd) or {}  # O(file)
         running = (sd / "stable.json").exists() or (sd / "pool.json").exists()  # a run in progress | O(1)
         first = prev.get("started") or prev.get("time")  # a run written before `started` existed has only `time` | O(1)
-        keep = bool(first and (running or sid and prev.get("session") == sid))  # a later set of the same session or mid-run (takeover, no session id) keeps the run's first start | O(1)
+        keep = bool(first and (reopened or running or sid and prev.get("session") == sid))  # a later set of the same session or mid-run (takeover, no session id) keeps the run's first start | O(1)
         write_state(sd, {"mode": a.mode, "approved": a.mode == "ai", "by": a.by, "time": now(), "session": sid,
                          "started": first if keep else now()})  # O(1)
         if a.mode == "ai" and a.ruling:  # O(1)

@@ -62,7 +62,7 @@ def test_end_removes_scratch_over_the_file_cap(tmp_path):
 
     line = orchestrator.end(sd)
 
-    assert line.endswith("; scratch folder removed (65 files, 0.0 MB: over the archive cap of 64 files and 10 MB)")
+    assert line.endswith("; scratch folder removed (65 entries, 0.0 MB: over the archive cap of 64 entries and 10 MB)")
     assert not (sd / "scratch").exists()
     dest = Path(line.split(" files moved to ")[1].split(";")[0])
     assert not (dest / "scratch").exists()
