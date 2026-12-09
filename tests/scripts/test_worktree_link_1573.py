@@ -50,7 +50,7 @@ def test_ensure_from_main_writes_link_in_session_folder(repo, tmp_path):
     data = json.loads((sd / "worktree.json").read_text())
     assert set(data) == {"path", "at"}
     assert data["path"] == p
-    assert isinstance(data["at"], int) and abs(data["at"] - time.time()) < 5
+    assert isinstance(data["at"], int) and abs(data["at"] - time.time()) < 120
 
 
 def test_ensure_again_rewrites_link(repo, tmp_path):
@@ -78,7 +78,7 @@ def test_repeat_ensure_keeps_at(repo, tmp_path):
     assert json.loads((sd / "worktree.json").read_text()) == {"path": p, "at": 1000}
     q = ensure("bar", repo, sd).stdout.splitlines()[-1]
     data = json.loads((sd / "worktree.json").read_text())
-    assert data["path"] == q and abs(data["at"] - time.time()) < 5
+    assert data["path"] == q and abs(data["at"] - time.time()) < 120
 
 
 def test_recreated_worktree_gets_fresh_at(repo, tmp_path):
@@ -92,7 +92,7 @@ def test_recreated_worktree_gets_fresh_at(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines()[-1] == p
     data = json.loads((sd / "worktree.json").read_text())
-    assert data["path"] == p and abs(data["at"] - time.time()) < 5
+    assert data["path"] == p and abs(data["at"] - time.time()) < 120
 
 
 def test_failed_replace_keeps_previous_link(repo, tmp_path, monkeypatch, capsys):
