@@ -368,14 +368,15 @@ def _research_write(data: Mapping[str, object], tool: str) -> tuple[int, str]:  
         why = "Its one writable file is the `Output:` file: %s." % out  # O(1)
         if isinstance(target, str) and os.path.isabs(target):  # O(1)
             real, real_out = os.path.realpath(target), os.path.realpath(out)  # O(depth)
-            if real == real_out and ".git" not in Path(real).parts:  # O(depth)
+            if real == real_out and ".git" not in [x.casefold() for x in Path(real).parts]:  # O(depth)
                 return 0, ""  # O(1)
     return 2, "\n".join(["Blocked: the researcher writes only its brief's `Output:` file (hooks/researcher-bash, #1538): %s %s." % (tool, target), why, tail])  # O(1)
 
 
 def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int, str]:  # O(n)
-    """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, or a
-    RESEARCH_GATED tool when `env` (default os.environ) is not a fleet research worker's (#1252)."""
+    """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, a Write or Edit
+    off the Output file, or NotebookEdit, when `env` (default os.environ) is not a fleet research worker's (#1252, #1538).
+    Web tools pass."""
     import json  # O(1)
     env = os.environ if env is None else env  # O(1)
     try:  # O(1)
@@ -390,9 +391,8 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
         return _research_write(data, str(tool))  # O(n)
     if tool in RESEARCH_GATED and tool not in WEB_TOOLS and not fleet:  # O(1)
         return 2, "\n".join([  # O(1)
-            "Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
-            "A fleet research worker may: its brief's `Output:` line names the one file it may write, and "
-            "`sl fleet spawn --role research --web` gives it WebSearch and WebFetch.",
+            "Blocked: NotebookEdit is refused for the researcher outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
+            "Only NotebookEdit is refused: the researcher may still write its brief's `Output:` file and use WebSearch and WebFetch.",
             "A refused call is an answer: say what you could not do and never retry it another way."])
     if tool != "Bash":  # O(1)
         return 0, ""  # O(1)

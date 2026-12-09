@@ -106,3 +106,8 @@ def test_windows_native_paths():
     assert ri._valid("C:\\w\\.git\\config", win) is None
     assert ri._valid("C:\\w\\.GIT\\config", win) is None
     assert ri._valid("w\\R1.md", win) is None
+
+
+def test_dot_git_casefolded_on_posix():
+    assert ri._valid("/w/.GIT/hooks/pre-commit") is None
+    assert ri._valid("/w/.Git/config") is None

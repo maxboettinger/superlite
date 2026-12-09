@@ -127,6 +127,17 @@ def test_resolved_dot_git_refused(tmp_path):
     assert run(tmp_path, "Write", out)[0] == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks")
+def test_resolved_upper_dot_git_refused(tmp_path):
+    hooks = tmp_path / "repo" / ".GIT" / "hooks"
+    hooks.mkdir(parents=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "R1.md").symlink_to(hooks / "pre-commit")
+    out = setup(tmp_path, out=str(out_dir / "R1.md"))
+    assert run(tmp_path, "Write", out)[0] == 2
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the fake interpreter is a sh script")
 def test_bash_fails_closed(tmp_path):
     setup(tmp_path)

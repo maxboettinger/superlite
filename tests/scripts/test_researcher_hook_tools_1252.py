@@ -26,7 +26,7 @@ def run(home, tool, agent="superlite:researcher", env=None):
 def test_hook_refuses_in_process_write_and_web(tmp_path, tool):
     code, out, err = run(tmp_path, tool)
     assert (code, out) == (2, "")
-    assert err.startswith("Blocked: the researcher writes no file")
+    assert err.startswith("Blocked: NotebookEdit is refused")
     assert err.splitlines()[0].endswith("#1252): %s." % tool)
 
 

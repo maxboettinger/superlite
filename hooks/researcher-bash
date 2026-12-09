@@ -28,8 +28,8 @@ case "$tool" in
   NotebookEdit)
     [ "$fleet" = 1 ] && exit 0
     # decided here, not by the helper: a failed helper must not open this tool (#1252)
-    msg="Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): ${tool}."$'\n'
-    msg="$msg"'A fleet research worker may: its brief'"'"'s `Output:` line names the one file it may write, and `sl fleet spawn --role research --web` gives it WebSearch and WebFetch.'$'\n'
+    msg="Blocked: NotebookEdit is refused for the researcher outside a fleet research worker (hooks/researcher-bash, #1252): ${tool}."$'\n'
+    msg="$msg"'Only NotebookEdit is refused: the researcher may still write its brief'"'"'s `Output:` file and use WebSearch and WebFetch.'$'\n'
     msg="$msg"'A refused call is an answer: say what you could not do and never retry it another way.' ;;
   Write|Edit) [ "$fleet" = 1 ] && exit 0; judge=1 ;;
   Bash) judge=1 ;;
