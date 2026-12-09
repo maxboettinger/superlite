@@ -9,7 +9,7 @@ import math  # O(1)
 import statistics  # O(1)
 import sys  # O(1)
 
-from bench_baseline import Repeat, _at_head, _ledger, _slots, _weights, comparable, load, repeats  # O(1)
+from bench_baseline import Repeat, _admissible, _at_head, _ledger, _slots, _weights, comparable, load, repeats  # O(1)
 from bench_offline import run_offline  # O(1)
 from bench_record import RunManifest, TrialRecord  # O(1)
 from bench_static import a3_alarms, context_bytes  # O(1)
@@ -108,6 +108,9 @@ def _admit(run_id: str, home: Path, head: str, clean: bool) -> tuple[RunManifest
     slots = _slots(_ledger(home, run_id), tasks, REPEATS)  # O(t log t)
     if slots is None:  # O(1)
         _err(f"gate: run {run_id} has an open slot")  # O(1)
+        return None  # O(1)
+    if not _admissible(man, slots):  # O(T * r)
+        _err(f"gate: run {run_id} has a dirty or mixed-revision stamp")  # O(1)
         return None  # O(1)
     return man, slots  # O(1)
 

@@ -320,6 +320,31 @@ def test_gate_foreign_revision_exit_3(tmp_path):
     assert _gate(home, root, clean=False) == 3
 
 
+def test_gate_refuses_dirty_stamp(tmp_path):
+    home, root = _dirs(tmp_path)
+    _base(root, _full())
+    _run(home, _full(), stamp=dict(STAMP, dirty=True))
+    assert _gate(home, root) == 3
+
+
+def test_gate_refuses_dirty_trial_stamp(tmp_path):
+    home, root = _dirs(tmp_path)
+    _base(root, _full())
+    recs = _full()
+    recs[4] = _rec(recs[4].task, recs[4].repeat, stamp=dict(STAMP, dirty=True))
+    _run(home, recs)
+    assert _gate(home, root) == 3
+
+
+def test_gate_refuses_mixed_revision_trial(tmp_path):
+    home, root = _dirs(tmp_path)
+    _base(root, _full())
+    recs = _full()
+    recs[7] = _rec(recs[7].task, recs[7].repeat, stamp=dict(STAMP, plugin="1.9.9+def5678"))
+    _run(home, recs)
+    assert _gate(home, root) == 3
+
+
 def test_gate_light_run_exit_3(tmp_path):
     home, root = _dirs(tmp_path)
     _run(home, [_rec(t, 1) for t in TASKS[:6]], tier="light", reps=1, tasks=TASKS[:6])
