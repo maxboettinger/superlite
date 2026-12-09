@@ -479,43 +479,6 @@ def wait_for_exit(state: Path, layer: str, before: str, pid: int, wait: float) -
     return True  # O(1)
 
 
-EVAL_ENTRY_CAP = 20000  # O(1)
-EVAL_SKIP = (".git", "node_modules")  # O(1)
-
-
-def plugin_entries(root: Path) -> tuple[int, dict[str, int]]:  # O(entries)
-    tops: dict[str, int] = {}  # O(1)
-    for base, dirnames, filenames in os.walk(root, followlinks=False):  # O(entries)
-        dirnames[:] = [d for d in dirnames if d not in EVAL_SKIP]  # O(d)
-        rel = Path(base).relative_to(root).parts  # O(1)
-        for name in (*dirnames, *filenames):  # O(d + f)
-            top = rel[0] if rel else name  # O(1)
-            tops[top] = tops.get(top, 0) + 1  # O(1)
-    return sum(tops.values()), tops  # O(tops)
-
-
-def pycache_entries(root: Path) -> int:  # O(entries)
-    total = 0  # O(1)
-    for base, dirnames, filenames in os.walk(root, followlinks=False):  # O(entries)
-        dirnames[:] = [d for d in dirnames if d not in EVAL_SKIP]  # O(d)
-        if "__pycache__" in Path(base).relative_to(root).parts:  # O(depth)
-            total += len(dirnames) + len(filenames)  # O(1)
-        total += "__pycache__" in dirnames  # O(1)
-    return total  # O(1)
-
-
-def eval_cap_refusal(root: Path) -> bool:  # O(entries)
-    total, tops = plugin_entries(root)  # O(entries)
-    if total <= EVAL_ENTRY_CAP:  # O(1)
-        return False  # O(1)
-    print(f"evals: not run ({root} holds {total} entries; claude plugin eval refuses a plugin folder with more than {EVAL_ENTRY_CAP})")  # O(1)
-    largest = sorted(tops.items(), key=lambda kv: (-kv[1], kv[0]))[:5]  # O(t log t)
-    print("largest: " + ", ".join(f"{k} {v}" for k, v in largest), file=sys.stderr)  # O(1)
-    print(f"__pycache__ folders: {pycache_entries(root)}", file=sys.stderr)  # O(entries)
-    print("run the evals from a fresh worktree or clone, or remove the __pycache__ folders and old .superlite/runs archives", file=sys.stderr)  # O(1)
-    return True  # O(1)
-
-
 def cmd_run(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
     override = dict(item.split("=", 1) for item in (args.command_override or []))  # O(k)
     code, running = 0, False  # O(1)
@@ -541,9 +504,6 @@ def cmd_run(args: argparse.Namespace, root: Path, state: Path) -> int:  # O(1)
             else:  # O(1)
                 print(f"{layer}: red (the run of pid {holder} started earlier ended without a green stamp; run again to start a new run)")  # O(1)
                 code = 1  # O(1)
-            continue  # O(1)
-        if layer == "evals" and eval_cap_refusal(root):  # O(entries)
-            code = 1  # O(1)
             continue  # O(1)
         layer_store.start_run(state, layer, before, os.getpid())  # O(1)
         command = override.get(layer, unit_command(unit_wait(args)) if layer == "unit" else COMMANDS[layer])  # O(1)
