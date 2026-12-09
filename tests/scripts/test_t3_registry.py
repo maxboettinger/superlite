@@ -78,12 +78,12 @@ def test_bind_noclobber():
     assert reg.bind(N, "thr-1") is True
 
 
-def test_nonce_of():
+def test_bind_writes_by_thread():
     _write()
-    assert reg.nonce_of("mcp:thr-1") is None
+    f = reg.root() / "by-thread" / "mcp_thr-1"
+    assert not f.exists()
     reg.bind(N, "mcp:thr-1")
-    assert (reg.root() / "by-thread" / "mcp_thr-1").read_text().strip() == N
-    assert reg.nonce_of("mcp:thr-1") == N
+    assert f.read_text().strip() == N
 
 
 def test_retire():
