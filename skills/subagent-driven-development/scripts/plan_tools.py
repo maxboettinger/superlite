@@ -3328,6 +3328,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     # size band (predicted minutes), CHAIN and the time-target warning
     low_min, high_min = size_band(coef, args)  # O(1)
     miss: str | None = None  # O(1)
+    rep: dict[str, Any] = {}  # the schedule report, set once the plan has times | O(1)
     if graph is not None and not find_cycle(graph):  # O(n+e) redundant, parse_taskgraph already checked
         ex: dict[str, float] = {}  # O(1)
         why: dict[str, list[str]] = {}  # O(1)
@@ -3349,18 +3350,19 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             cp, ctimes = rep["critical_path"], [rep["times"][t] for t in rep["critical_path"]]  # O(n) draft tasks are not in rep
             work = sum(rep["times"].values())  # total predicted work | O(n)
             base = max(max(rep["times"].values(), default=0.0), work / max(1, rep["peak_width"]))  # longest task or work / width | O(n)
+            rtext = ruling_text(plan)  # the plan plus the run folder's progress.md | O(C + P)
             if len(cp) >= 3 and ctimes and sum(ctimes) > 2.5 * base + 1e-9:  # O(n)
                 cid = shape.chain_id(cp, ctimes)  # short hash of the chain's tasks and minutes | O(n)
-                rulings = re.findall(r"^.*Ruling:\s*sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", plan.text, re.M | re.I)  # O(C)
+                rulings = re.findall(r"^.*Ruling:\s*sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", rtext, re.M | re.I)  # O(C)
                 hit = [r for r in rulings if r[0].lower() == cid]  # a ruling counts only if it carries the id lint printed | O(r)
                 if hit:  # O(1)
                     warnings.append(f"NOTE: accepted Ruling: sequential [{cid}] chain {' -> '.join(cp)} {sum(ctimes):.1f} min "  # O(n)
                                     f"vs baseline {base:.1f} min (costs {sum(ctimes) - base:.1f} min): {hit[0][1].strip()}")
                 else:  # O(1)
-                    ignored = " (a Ruling: sequential without this id was ignored)" if re.search(r"Ruling:\s*sequential", plan.text, re.I) else ""  # O(C)
+                    ignored = " (a Ruling: sequential without this id was ignored)" if re.search(r"Ruling:\s*sequential", rtext, re.I) else ""  # O(C)
                     issues.append(Issue(f"CHAIN [{cid}]: critical path {' -> '.join(cp)} is {sum(ctimes):.1f} min, over 2.5x "  # O(n)
                                         f"max(longest task, work / peak width) = {base:.1f} min{ignored}; give producers e.g. examples and "
-                                        f"run prune, or add Ruling: sequential [{cid}] - <why>", cp, "plan", chain=True))  # O(1)
+                                        f"run prune, or add Ruling: sequential [{cid}] - <why> to the plan or .superlite/progress.md", cp, "plan", chain=True))  # O(1)
             warnings.extend(shape.edge_notes(plan, rep["graph"], rep))  # EDGE: removable edges, with the path after each; rep["graph"] has no draft tasks | O(e*n*(n + e))
             if rep["target_min"] is not None and not rep["target_met"]:  # O(1)
                 miss = (f"MISSED TARGET: predicted {rep['total_min']:.1f} min vs target {rep['target_min']:.1f} min "  # O(1)
@@ -3368,6 +3370,14 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                         f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} "  # O(1)
                         f"+ final review {rep['final_review_min']:.1f} min; the gantt draws the build only)")  # O(1)
     if miss:  # O(1)
+        acc = [(float(m[0]), m[1]) for m in ACCEPT_TARGET_RE.findall(ruling_text(plan))]  # O(C)
+        total_min = round(rep["total_min"], 1)  # O(1)
+        ok = sorted(a for a in acc if total_min <= a[0] + 1e-9)  # O(r log r)
+        if ok:  # O(1)
+            miss = (f"NOTE: accepted Ruling: accept predicted {ok[0][0]:g} min: predicted {rep['total_min']:.1f} min "  # O(1)
+                    f"vs target {rep['target_min']:.1f} min: {ok[0][1]}")  # O(1)
+        elif acc:  # O(1)
+            miss += f" (a Ruling: accept predicted {max(a[0] for a in acc):g} min was ignored: the prediction is above it)"  # O(r)
         warnings.append(miss)  # O(1)
 
     # Model: opus only on design tasks, never fable (D9)
@@ -3496,6 +3506,18 @@ def cross_run_warnings(plan: Plan) -> list[str]:  # O(r*n*k) #493: tasks whose O
             shared = [f"{f} ({', '.join(ids)})" for f, ids in sorted(hits.items())]  # O(h log h)
             out.append("WARNING: " + worktree.overlap_line(run, shared))  # O(limit)
     return out  # O(1)
+
+
+ACCEPT_TARGET_RE = re.compile(r"^.*?Ruling:\s*accept\s+predicted\s+~?(\d+(?:\.\d+)?)\s*min\b\s*-\s*(.*?)\s*$", re.M | re.I)  # O(1) `Ruling: accept predicted [~]N min - <why>`
+
+
+def ruling_text(plan: Plan) -> str:  # O(C + P) the plan text, a newline, then the run folder's progress.md text; the plan text alone when there is none (#1567)
+    if plan.path is None:  # O(1)
+        return plan.text  # O(1)
+    try:  # O(1)
+        return plan.text + "\n" + (stable_root(str(plan.path)) / ".superlite" / "progress.md").read_text(encoding="utf-8")  # O(d + P)
+    except (OSError, ValueError, UnicodeDecodeError):  # O(1)
+        return plan.text  # O(1)
 
 
 def stable_root(plan_path: str) -> Path:  # O(d) directory that holds .superlite/: the plan's git toplevel (state.plan_dir)
@@ -4084,7 +4106,7 @@ def cmd_lint_stable(args: argparse.Namespace) -> int:  # O(lint + n*k*s)
     for hid in hold_ids:  # O(n)
         print(f"HELD: {hid} ({hold_why[hid]}; `sl hold --release {hid}` puts it back)")  # O(1)
     print("DISPATCH NOW: " + (" ".join(pending) if pending else "none"))  # O(n)
-    accepted = [w[len("NOTE: "):] for w in warnings if w.startswith("NOTE: accepted Ruling: sequential")]  # for finish | O(w)
+    accepted = [w[len("NOTE: "):] for w in warnings if w.startswith("NOTE: accepted Ruling:")]  # for finish | O(w)
     (sl_dir / "chain-rulings.json").parent.mkdir(parents=True, exist_ok=True)  # O(1)
     (sl_dir / "chain-rulings.json").write_text(json.dumps(accepted, indent=1), encoding="utf-8")  # O(w)
     out.parent.mkdir(parents=True, exist_ok=True)  # O(1)
