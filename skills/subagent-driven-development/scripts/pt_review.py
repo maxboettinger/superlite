@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, Any, NoReturn  # O(1)
 
 if TYPE_CHECKING:  # O(1)
     from collections.abc import Callable  # O(1)
+    from plan_tools import PinReport  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import _pyrun as pyrun  # noqa: E402 | O(1)
@@ -3801,6 +3802,22 @@ def render_section(root: Path) -> str:  # O(n log n) over the files in .superlit
     return "\n".join(lines) + "\n"  # O(RENDER_MAX)
 
 
+def pin_head(parts: list[str], report: PinReport) -> list[str]:  # O(parts) the title and status line of a packet whose pin section is open or ruled (#1550)
+    if not report.open + report.ruled:  # O(1)
+        return parts  # O(1)
+    out = list(parts)  # O(parts)
+    if out[0] == "# Review packet: FAST PATH":  # O(1)
+        out[0] = "# Review packet: REVIEW REQUIRED (pin changed)"  # O(1)
+    first_h = next((i for i, x in enumerate(out) if x.startswith("## ")), len(out))  # O(parts)
+    st = next((i for i in range(first_h) if out[i].startswith(("Nothing is open", "Open items: "))), None)  # O(parts) the cut-diff variant `Nothing is open, but ...` too
+    if st is not None and out[st].startswith("Nothing is open:"):  # O(1)
+        out[st] = (f"Open items: {report.open} pin file(s) changed after the pin, missing or without a pin point; "  # O(1)
+                   f"{report.ruled} ruled (section 0d).")  # O(1)
+    elif st is not None:  # O(1)
+        out[st] += f" Pin: {report.open} open, {report.ruled} ruled (section 0d)."  # O(s)
+    return out  # O(parts)
+
+
 def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/python subprocesses total
     inline, plan, previous = packet_inputs(a)  # O(W + L*m + H^2)
     root = Path(a.root).resolve()  # O(1)
@@ -3942,6 +3959,10 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
             cov_body, cov_notes = marked_cap(body, COVERAGE_CHARS, "coverage", plan.path.absolute())  # O(L)
             front += ["## 0c. Coverage (decision categories from the plan)", cov_body, ""]  # O(L)
             cuts += [f"section 0c: {n}" for n in cov_notes]  # O(1)
+    import plan_tools  # lazy: plan_tools imports this module | O(1)
+    pin_src = a.spec if inline else a.plan  # O(1)
+    pin_report = plan_tools.pin_section(Path(pin_src), root, a.base, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md") if pin_src else plan_tools.PinReport([], 0, 0)  # O(pin_section)
+    front += pin_report.lines  # section 0d after 0c; it counts toward the cap | O(p)
     if a.max_tokens is None:  # the default cap grows by these sections, as it does for the excerpts | O(1)
         cap += len("\n".join(front))  # O(1)
     import findings  # lazy | O(1)
@@ -4047,6 +4068,10 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
                   "Nothing is open, but section 8 cut the diff of changed code files: read each file the `Read in full` line above names, "  # O(1)
                   "then review it; the fast path does not apply." if x.startswith("Nothing is open:") else x)  # O(1)
                  for i, x in enumerate(parts)]  # O(parts)
+    pin_title = parts[0]  # O(1)
+    parts = pin_head(parts, pin_report)  # O(parts)
+    if parts[0] != pin_title:  # the pin withdrew the fast path | O(1)
+        fast = False  # O(1)
     head_cuts = head_cut_entries(cuts, cut_code)  # O(cuts * F)
     cut_line = (f"Cut to fit the size cap: {'; '.join(head_cuts)}" if head_cuts else None)  # O(cuts)
     if cut_code:  # O(1)
@@ -4064,7 +4089,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     if getattr(a, "full_diff", False):  # the whole diff, unclipped, next to the packet; no stdout line | O(1)
         (out.parent / "review-full.diff").write_text(full_diff(root, a.base, ranges, fresh), encoding="utf-8", newline="\n")  # O(X) + git spawns
     print(f"wrote {out} ({len(text)} chars, ~{int(len(text) / CHARS_PER_TOKEN)} tokens) - "  # O(1)
-          f"{'FAST PATH' if fast else f'{n_open} open item(s)'}{', inline build' if inline else ''}"  # O(1)
+          f"{'FAST PATH' if fast else f'{n_open + pin_report.open} open item(s)'}{', inline build' if inline else ''}"  # O(1)
           f"{f', {len(cut_code)} cut code diff(s)' if cut_code else ''}")  # O(1)
     for note in cuts:  # O(cuts) iterations
         print(f"cut: {note}")  # O(1)
@@ -4075,6 +4100,9 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         print(f"wrote {shard.absolute()} ({len(shard_text)} chars) - test files, full diffs")  # O(1)
     else:  # no shard now: an earlier round's shard must not survive | O(1)
         shard.unlink(missing_ok=True)  # O(1)
+    if pin_report.lines:  # the last stdout line | O(1)
+        print(f"pin: {pin_report.files} file(s), {pin_report.open} open, {pin_report.ruled} ruled"  # O(1)
+              f"{'; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)' if parts[0] != pin_title else ''}")  # O(1)
     return 0  # O(1)
 
 

@@ -1351,6 +1351,7 @@ class PinReport(NamedTuple):  # O(1) the review packet's Pin section (#1514)
     lines: list[str]  # O(1) the section, heading first, a blank line last; [] without a `**Pin:**` line
     open: int  # O(1) pin files changed after the pin, missing, without a pin point, or a failed check
     ruled: int  # O(1) pin files with an open status cleared by a `Ruling: pin <file> - <why>` line
+    files: int = 0  # O(1) pin files the plan names
 
 
 PIN_HEAD = "## 0d. Pin (tests that hold the behaviour; a pin file changed after the pin without a ruling is a finding)"  # O(1)
@@ -1418,7 +1419,7 @@ def _pin_status(root: Path, rel: str, sha: str, task: bool, pins: list[str], rul
 
 def _pin_none(pins: list[str], why: str, rulings: dict[str, str]) -> PinReport:  # O(p)
     lines = [f"- {f}: no pin point ({why})" + (f", ruled: {rulings[f]}" if f in rulings else "") for f in pins]  # O(p*s)
-    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins))  # O(p)
+    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins), len(pins))  # O(p)
 
 
 def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> PinReport:  # O(C+L + n*p*o*s + p*(B + L^2)) + git spawns
@@ -1459,59 +1460,9 @@ def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> 
                 status, o, r = f"{status}, ruled: {rulings[f]}", 0, 1  # O(s)
             lines.append(f"- {f}: {status}")  # O(s)
             n_open, n_ruled = n_open + o, n_ruled + r  # O(1)
-        return PinReport([*lines, ""], n_open, n_ruled)  # O(p)
+        return PinReport([*lines, ""], n_open, n_ruled, len(pins))  # O(p)
     except (PinCheckError, OSError) as exc:  # O(1)
-        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0)  # O(1)
-
-
-def splice_pin(packet: str, report: PinReport) -> str:  # O(P) P = packet chars
-    if not report.lines:  # without a `**Pin:**` line the packet stays byte-identical | O(1)
-        return packet  # O(1)
-    lines, n = packet.split("\n"), len(report.lines)  # O(P)
-    first_h = next((i for i, x in enumerate(lines) if x.startswith("## ")), len(lines))  # O(P)
-    at = next((i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents")), None)  # O(P)
-    at = at if at is not None else next((i for i, x in enumerate(lines) if x.startswith("## 4. Test summary")), None)  # O(P)
-    ends = [i for i, x in enumerate(lines) if re.fullmatch(r"End of packet \(\d+ lines\)", x)]  # O(P)
-    if at is None:  # O(1)
-        at = ends[-1] if ends else len(lines)  # O(1)
-    head = next((i for i, x in enumerate(lines) if x.startswith("This packet has ")), None)  # O(P)
-    if head is not None:  # O(1)
-        lines[head] = re.sub(r"(This packet has |End of packet \()(\d+)( lines)", lambda m: f"{m[1]}{int(m[2]) + n}{m[3]}", lines[head])  # O(s)
-    if ends:  # O(1)
-        lines[ends[-1]] = re.sub(r"\d+", lambda m: str(int(m[0]) + n), lines[ends[-1]], count=1)  # O(s)
-    if report.open + report.ruled:  # O(1)
-        if lines[0] == "# Review packet: FAST PATH":  # O(1)
-            lines[0] = "# Review packet: REVIEW REQUIRED (pin changed)"  # O(1)
-        st = next((i for i in range(first_h) if lines[i].startswith(("Nothing is open", "Open items: "))), None)  # O(P) the cut-diff variant `Nothing is open, but ...` too
-        if st is not None and lines[st].startswith("Nothing is open:"):  # O(1)
-            lines[st] = (f"Open items: {report.open} pin file(s) changed after the pin, missing or without a pin point; "  # O(1)
-                         f"{report.ruled} ruled (section 0d).")  # O(1)
-        elif st is not None:  # O(1)
-            lines[st] += f" Pin: {report.open} open, {report.ruled} ruled (section 0d)."  # O(s)
-    return "\n".join(lines[:at] + report.lines + lines[at:])  # O(P)
-
-
-def pin_packet(argv: list[str]) -> None:  # O(packet + pin_section) + file I/O; after pt_review wrote the packet
-    import pt_review  # main put SCRIPT_DIR on the path | O(1)
-    try:  # O(1)
-        a = pt_review.build_parser().parse_args(argv)  # O(1) pt_review accepted the same argv
-        src = a.spec if a.inline else a.plan  # O(1)
-        if a.cmd != "packet" or not src or not pin_files(Path(src).read_text(encoding="utf-8-sig")):  # O(C)
-            return  # O(1)
-        root = Path(a.root or ".").resolve()  # O(1)
-        out = Path(a.out) if a.out else root / ".superlite" / "review-packet.md"  # O(1) as pt_review picks it
-        ledger = Path(a.ledger) if a.ledger else root / ".superlite" / "progress.md"  # O(1)
-        pins = pin_files(Path(src).read_text(encoding="utf-8-sig"))  # O(C)
-        report = pin_section(Path(src), root, a.base, ledger)  # O(pin_section)
-        text = out.read_text(encoding="utf-8")  # O(P)
-    except (SystemExit, OSError, UnicodeDecodeError) as exc:  # O(1)
-        print(f"pin: no Pin section ({exc.__class__.__name__})", file=sys.stderr)  # O(1)
-        return  # O(1)
-    new = splice_pin(text, report)  # O(P)
-    out.write_text(new, encoding="utf-8", newline="\n")  # O(P)
-    flipped = new.split("\n", 1)[0] != text.split("\n", 1)[0]  # O(P)
-    print(f"pin: {len(pins)} file(s), {report.open} open, {report.ruled} ruled"  # O(1)
-          f"{'; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)' if flipped else ''}")  # O(1)
+        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0, len(pins))  # O(1)
 
 
 def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:  # O(1)
@@ -4291,8 +4242,6 @@ def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
             print(f"error: {exc}", file=sys.stderr)  # O(1)
             return exc.code  # O(1)
         rc = pt_review.main(argv)  # O(1)
-        if rc == 0 and argv[0] == "packet":  # the Pin section goes in after pt_review wrote the packet (#1514) | O(1)
-            pin_packet(argv)  # O(packet + pin_section)
         return rc  # O(1) the exit code stays pt_review's
     args = build_parser().parse_args(argv)  # O(1)
     try:  # O(1)

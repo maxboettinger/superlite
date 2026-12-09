@@ -195,19 +195,17 @@ def _drop_gone_and_ruled(pt: ModuleType, path: Path, entries: list[dict[str, Any
 
 
 def open_incidents(path: str | Path, summary: dict[str, Any] | list[dict[str, Any]] | None = None, ledger: str | Path | None = None) -> list[dict[str, Any]]:  # O(I*w + I*F)
-    """Open incidents as the review packet counts them: a location whose newest entry is resolved is not open,
-    and (with a test summary) neither is a test-failure the newest run shows green."""
+    """Open incidents as the review packet counts them: with a test summary, a test-failure the newest run shows green
+    is not open; a location's entries count only after its newest resolved entry; a resolution outside
+    pt_review.RESOLVED (`partial` too) is open."""
     pt = _pt_review()  # O(1)
     if pt is None:  # O(1)
         return _logged_open(path)  # O(I*w)
     top = _git_top(Path(path))  # O(1) + spawn
     entries = pt.read_incidents(Path(path), top)  # O(I) every parsed entry, resolved ones included; paths as the packet normalizes them
     entries = _drop_gone_and_ruled(pt, Path(path), entries, top, ledger)  # O(I*R*m + I) as the packet leaves them out (B127)
-    entries = [e for e in entries if not _stale(pt, e, summary)]  # the packet drops stale test failures before it looks for superseded locations | O(I*F)
-    gone = pt.superseded(entries)  # O(I) before the open filter
-    return [e for e in entries  # O(I) iterations
-            if e.get("kind") != "verified" and e.get("resolution") in (None, "open", "unresolved")  # O(1)
-            and (e["file"], e["line"]) not in gone]  # O(1)
+    entries = [e for e in entries if not _stale(pt, e, summary)]  # the packet drops stale test failures before it counts open entries | O(I*F)
+    return pt.open_entries(entries, [])  # O(I) the packet's open filter; the stale ones are gone already
 
 
 def ranked_incidents(incidents: Iterable[dict[str, Any]]) -> list[tuple[tuple[Any, ...], int]]:  # O(I) hashing + O(G log G) sort
