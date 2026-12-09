@@ -170,3 +170,12 @@ def test_pytest_unavailable_run_has_no_worktree_tail(tmp_path, monkeypatch):
     monkeypatch.setattr(rt.testcmd, "python_command", gone)
     rt.run_main(["--fast", "test_ok.py", "--worker", "rev-1", "--log", str(sl / "i.jsonl"), "--ledger", str(sl / "l.md"), "--summary", str(sl / "test-summary.json")])
     assert "worktree" not in summary(tmp_path)
+
+
+def test_refused_task_run_has_no_worktree_tail(tmp_path):
+    project(tmp_path, GO_PLAN, {**GO, "cwd": "missing-folder"})
+    cp = go(tmp_path, "--fast", "src/a_test.go", "--task", "T1", "--plan", ".superlite/plan.md")
+    assert cp.returncode == 2, cp.stderr
+    assert "folder not found" in cp.stderr
+    assert "worktree" not in summary(tmp_path)
+    assert "tested the worktree" not in cp.stderr
