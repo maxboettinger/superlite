@@ -12,9 +12,11 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 # f = lines of an agent file's frontmatter
 from __future__ import annotations  # O(1)
 
+import bisect  # O(1)
 import fnmatch  # O(1)
 import os  # O(1)
 import re  # O(1)
+import shutil  # O(1)
 import sys  # O(1)
 from collections.abc import Mapping  # O(1)
 from pathlib import Path  # O(1)
@@ -464,6 +466,16 @@ def main(argv: list[str]) -> int:  # O(n)
 OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # O(1) one Output: label with list marker, bold, quote (#1363)
 WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)  # O(1)
 REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNORECASE)  # O(1) a remote read: ssh, not .ssh, sshd or --ssh (#1385)
+SHELL_FENCES = ("", "sh", "bash", "zsh", "shell", "console", "shell-session")  # O(1) fence info strings whose lines are commands (#1610)
+SCRIPT_EXT = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl")  # O(1)
+RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b", re.IGNORECASE)  # O(1) a lone word counts as a command only after one of these
+NEGATION = re.compile(r"\b(?:never|not|no)\b|n't", re.IGNORECASE)  # O(1)
+RUN_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:the\s+)?(?:test\s+)?(?:script\s+)?([\w.~-]*(?:/[\w.~-]+)+\.(?:sh|bash|zsh|py|rb|pl))\b", re.IGNORECASE)  # O(1) a prose run step
+PLACEHOLDER = re.compile(r"<[^<>\s]+>")  # O(1) <sha> and the like
+CLAUSE_END = re.compile(r"[.;:!?](?=\s|$)")  # O(1)
+CMD_CAP = 5  # O(1) commands listed in one warning
+_SPAN = re.compile(r"(`+)(.+?)\1")  # O(1)
+_WORD = re.compile(r"[\w.+-]+$")  # O(1)
 UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")  # O(1) a simulator UDID is upper case
 BRIEF_RULES = (
     "brief rules (#1363): the brief file lies in the project, the run folder or the plugin skills folder; it names no existing path outside them, "
@@ -510,7 +522,64 @@ def _udids(text: str) -> list[str]:  # O(n)
     return list(dict.fromkeys(UDID_RE.findall(text)))  # O(n) first-seen, deduplicated
 
 
-def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
+def _is_script(word: str) -> bool:  # O(1)
+    if "/" in word and word.lower().endswith(SCRIPT_EXT):  # O(1)
+        return True  # O(1)
+    if word.startswith(("/", "~/")):  # O(1)
+        p = os.path.expanduser(word)  # O(1)
+        return os.path.isfile(p) and os.access(p, os.X_OK)  # O(1)
+    return False  # O(1)
+
+
+def brief_commands(text: str) -> list[str]:  # O(n)
+    """The commands a brief names: backticked spans, shell fence lines and prose run steps, first-seen, negated ones left out (#1610)."""
+    known: dict[str, bool] = {}  # O(1)
+
+    def program(word: str) -> bool:  # O(1)
+        if word not in known:  # O(1)
+            known[word] = _is_script(word) or (bool(_WORD.match(word)) and shutil.which(word) is not None)  # O(path)
+        return known[word]  # O(1)
+
+    found: list[str] = []  # O(1)
+    fence: tuple[str, int, bool] | None = None  # O(1) fence character, its length, whether its lines are shell
+    for line in text.splitlines():  # O(n)
+        st = line.strip()  # O(1)
+        if fence is not None:  # O(1)
+            if st.startswith(fence[0] * fence[1]) and not st.strip(fence[0]):  # O(1)
+                fence = None  # O(1)
+            elif fence[2]:  # O(1)
+                cmd = st[2:].strip() if st.startswith("$ ") else st  # O(1)
+                words = cmd.split(None, 1)  # O(line)
+                if words and not cmd.startswith("#") and len(words) > 1 and program(words[0]):  # O(1)
+                    found.append(cmd)  # O(1)
+            continue  # O(1)
+        if st.startswith(("```", "~~~")):  # O(1)
+            n = len(st) - len(st.lstrip(st[0]))  # O(1)
+            fence = (st[0], n, (st[n:].split() or [""])[0].lower() in SHELL_FENCES)  # O(1)
+            continue  # O(1)
+        ends = [m.end() for m in CLAUSE_END.finditer(line)]  # O(line)
+
+        def clause(pos: int, ends: list[int] = ends, line: str = line) -> str:  # O(1) the text before POS back to the last sentence end, 200 characters at most
+            i = bisect.bisect_right(ends, pos)  # O(log line)
+            return line[max(ends[i - 1] if i else 0, pos - 200):pos]  # O(1)
+
+        hits: list[tuple[int, str]] = []  # O(1)
+        for m in _SPAN.finditer(line):  # O(line)
+            words = m.group(2).split(None, 1)  # O(span)
+            if not words or not program(words[0]):  # O(1)
+                continue  # O(1)
+            c = clause(m.start())  # O(1)
+            if NEGATION.search(c) or (len(words) == 1 and not RUN_CUE.search(c)):  # O(1)
+                continue  # O(1)
+            hits.append((m.start(), m.group(2).strip()))  # O(1)
+        for m in RUN_STEP.finditer(_SPAN.sub(lambda x: " " * len(x.group(0)), line)):  # O(line)
+            if not NEGATION.search(clause(m.start())):  # O(1)
+                hits.append((m.start(1), m.group(1)))  # O(1)
+        found += [c for _, c in sorted(hits)]  # O(h log h)
+    return list(dict.fromkeys(found))  # O(n)
+
+
+def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> list[str]:  # O(n)
     """Warnings and notes for a brief that asks for what its worker lacks (#1363)."""
     out = []  # O(1)
     m = WEB_ASK.search(text) if role == "research" and not web else None  # O(n)
@@ -526,6 +595,18 @@ def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
     if rm:  # O(1)
         out.append(f"warning: the brief asks for a remote read ('{rm.group(0)}') but a {role} worker cannot read a remote system (no ssh; a query to another "
                    "host or a remote data store is refused); fetch the data yourself and put it, or a local file holding it, into the brief (#1385)")  # O(1)
+    if role == "research":  # O(n)
+        import findings  # O(1)
+        bad = []  # O(1)
+        for cmd in brief_commands(findings.unquoted(text, sd)):  # O(n * rules)
+            why = research_bash_refusal(PLACEHOLDER.sub("x", cmd))  # O(rules)
+            if why:  # O(1)
+                bad.append("`%s` (%s)" % (cmd, why.split(": ", 1)[0]))  # O(1)
+        if bad:  # O(1)
+            more = ", and %d more" % (len(bad) - CMD_CAP) if len(bad) > CMD_CAP else ""  # O(1)
+            out.append("warning: the brief asks for commands a research worker cannot run: " + ", ".join(bad[:CMD_CAP]) + more
+                       + "; it runs only read-only commands (hooks/researcher-bash: git and gh reads, ls, grep, find, cd, xcrun simctl list), "
+                       "so run them yourself and put their output, or a file holding it, into the brief (#1610)")  # O(1)
     return out  # O(1)
 
 

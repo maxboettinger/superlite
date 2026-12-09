@@ -13,6 +13,7 @@ SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import fleet_roles as fr  # noqa: E402
+from test_fleet import world  # noqa: E402,F401
 
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -190,3 +191,110 @@ def test_cli_without_the_subcommand_is_usage():
     r = sl(["fleet_roles"], "")
     assert r.returncode == 2
     assert "usage: fleet_roles.py research-bash (hook payload on stdin)" in r.stderr
+
+
+ON_PATH = {"pytest", "hyperfine", "time", "t3", "python3", "xcrun", "gh", "git", "ls", "maxapp", "fakecli"}
+CMD_HEAD = "warning: the brief asks for commands a research worker cannot run: "
+CMD_TAIL = ("; it runs only read-only commands (hooks/researcher-bash: git and gh reads, ls, grep, find, cd, xcrun simctl list), "
+            "so run them yourself and put their output, or a file holding it, into the brief (#1610)")
+
+
+@pytest.fixture
+def which(monkeypatch):
+    monkeypatch.setattr(fr.shutil, "which", lambda n, *a, **k: "/usr/bin/" + n if n in ON_PATH else None)
+
+
+def cmd_warning(text, sd=None):
+    return [w for w in fr.brief_warnings(text, "research", True, sd=sd) if "(#1610)" in w]
+
+
+@pytest.mark.parametrize("text,cmds", [
+    ("Run `gh issue list --state open`, `git grep -n foo`, `pytest -x tests/a.py` and time it with `hyperfine 'sl x'`.",
+     ["gh issue list --state open", "git grep -n foo", "pytest -x tests/a.py", "hyperfine 'sl x'"]),
+    ("Read `t3 thread list --help`, `t3 workflow show 12 --json` and `time sl fleet status`.",
+     ["t3 thread list --help", "t3 workflow show 12 --json", "time sl fleet status"]),
+    ("Steps: 1. Run tests/scripts/remote_check.sh on the remote host.", ["tests/scripts/remote_check.sh"]),
+    ("Execute the test script scripts/bench.py, then report.", ["scripts/bench.py"]),
+    ("```bash\n$ pytest -q\n# a comment\ngit log -1\n```", ["pytest -q", "git log -1"]),
+    ("~~~\npytest -q\n~~~", ["pytest -q"]),
+    ("```python\nimport os\npytest -q\n```", []),
+    ("Run `pytest`.", ["pytest"]),
+    ("The `pytest` fixture and `scripts/x.py` file.", []),
+    ("Read `skills/x/fleet_roles.py:353`, `brief_warnings`, `Status: DONE`, `--web`, `not on the allowlist`, `f(x)`.", []),
+    ("Do not run `pytest -x`; never run scripts/x.sh. No `hyperfine x` either.", []),
+    ("Do not edit files; run `pytest -q`.", ["pytest -q"]),
+    ("Run `pytest -q` twice: `pytest -q`.", ["pytest -q"]),
+    ("an `unclosed span\n```bash\npytest -q", ["pytest -q"]),
+])
+def test_brief_commands(which, text, cmds):
+    assert fr.brief_commands(text) == cmds
+
+
+def test_command_warning_text(which):
+    got = cmd_warning("Run `gh issue list`, `pytest -x tests/a.py` and `hyperfine 'sl x'`.")
+    assert got == [CMD_HEAD + "`pytest -x tests/a.py` (not on the allowlist), `hyperfine 'sl x'` (not on the allowlist)" + CMD_TAIL]
+
+
+def test_command_warning_comes_last(which):
+    got = fr.brief_warnings("Use WebSearch, ssh mac2, then run `pytest -q`.", "research", False)
+    assert [w[-7:] for w in got] == ["(#1363)", "(#1385)", "(#1610)"]
+
+
+def test_command_warning_caps_at_five(which):
+    text = " ".join("Run `pytest -k t%d`." % i for i in range(7))
+    got = cmd_warning(text)
+    assert len(got) == 1 and got[0].count("(not on the allowlist)") == 5 and ", and 2 more;" in got[0]
+
+
+@pytest.mark.parametrize("text", [
+    "Run `git log -1`, `ls hooks`, `gh pr view 5` and `git -C /repo show HEAD`.",
+    "Run `git show <sha>:docs/x.md` and `git log <base>..HEAD`.",
+    "Read `fleet_roles.py` and answer.",
+])
+def test_no_warning_for_allowed_commands(which, text):
+    assert cmd_warning(text) == []
+
+
+@pytest.mark.parametrize("role", ["implementer", "checker", "writer", "fixer", "lead"])
+def test_other_roles_get_no_command_warning(which, role):
+    assert [w for w in fr.brief_warnings("Run `pytest -q`.", role, True) if "(#1610)" in w] == []
+
+
+def test_executable_absolute_path_counts(which, tmp_path):
+    tool = tmp_path / "sl"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    assert fr.brief_commands(f"Use `{tool} fleet placement` and `{tmp_path}/notes.md here`.") == [f"{tool} fleet placement"]
+
+
+def test_copied_standing_note_and_worker_rules_are_skipped(which, tmp_path):
+    import backlog_brief as bb
+    sd = tmp_path / ".superlite"
+    (sd / "briefs").mkdir(parents=True)
+    rule = "Simulators: run `xcrun simctl erase <udid>` first; copy this sentence into every worker brief."
+    (sd / "briefs" / "lead.md").write_text(
+        "\n".join(["# Lead", bb.NOTE_HEAD, "    Run the unit layer only through `python3 scripts/test_layers.py run unit`.", rule, ""]))
+    brief = "\n".join(["Run the unit layer only through `python3 scripts/test_layers.py run unit`.", rule, "Run `pytest -q`."])
+    assert "`python3 scripts/test_layers.py run unit`" in cmd_warning(brief)[0]
+    got = cmd_warning(brief, sd=sd)
+    assert len(got) == 1 and "`pytest -q`" in got[0] and "python3" not in got[0] and "xcrun simctl erase" not in got[0]
+
+
+def test_brief_commands_is_linear():
+    import time
+    text = ("Run `pytest -q x` and read `a.py`. " * 20000) + "\n"
+    t0 = time.perf_counter()
+    fr.brief_commands(text)
+    assert time.perf_counter() - t0 < 1.0
+
+
+def test_brief_check_cli_warns_and_skips_the_note(world, capsys, which):
+    import backlog_brief as bb
+    import fleet
+    (world.sd / "briefs").mkdir(exist_ok=True)
+    (world.sd / "briefs" / "lead.md").write_text("\n".join([bb.NOTE_HEAD, "    Run `fakecli workflow show 1` first.", ""]))
+    b = world.sd / "briefs" / "R1.md"
+    b.write_text(f"Output: {world.sd}/briefs/R1-out.md\nRun `fakecli workflow show 1` first.\nRun `fakecli thread list --json`.\n")
+    assert fleet.main(["brief", "check", str(b), "--role", "research", "--plan", str(world.sd)]) == 0
+    err = capsys.readouterr().err
+    assert "(#1610)" in err and "`fakecli thread list --json`" in err and "workflow show" not in err
