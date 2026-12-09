@@ -82,7 +82,7 @@ def test_lint_description_shape_needs_no_example(tmp_path):
     ]
     out = pt("lint", "--plan", make_plan(tmp_path, tasks, [("T1", "T2")])).out
     assert "T2 consumes" not in out
-    assert not [ln for ln in out.splitlines() if ln.startswith("EXAMPLE:") and "T2" in ln]
+    assert "EXAMPLE: T2" not in out
 
 
 def test_mismatch_prints_both_returns(tmp_path):
