@@ -1,5 +1,5 @@
 # tests/scripts/test_golden_question_1632.py: a lead's question stays in the golden row (#1632)
-import json, sys, types
+import io, json, os, sys, threading, types
 from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
@@ -143,11 +143,82 @@ def test_lead_question_skips_blank_items(tmp_path):
     assert golden.lead_question(str(p), tmp_path) == ([], f"no questions in {p}")
 
 
-def test_lead_question_deep_json(tmp_path):
+def test_lead_question_deep_json(tmp_path, monkeypatch):
     p = tmp_path / "q.json"
-    p.write_text("[" * 100000 + "]" * 100000)
+    p.write_text("[" * 30000 + "]" * 30000)
+    assert p.stat().st_size < golden.QUESTION_CAP
     qs, why = golden.lead_question(str(p), tmp_path)
     assert qs == [] and why
+    real = json.loads  # Python 3.10 to 3.12 raise RecursionError on this input; 3.13 and later parse it
+
+    def deep(raw, *a, **kw):
+        if raw.startswith(b"[[[["):
+            raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+        return real(raw, *a, **kw)
+    monkeypatch.setattr(golden.json, "loads", deep)
+    qs, why = golden.lead_question(str(p), tmp_path)
+    assert qs == [] and why.startswith(f"cannot read {p}: ")
+
+
+def test_lead_question_symlink_loop(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.symlink_to(b)
+    b.symlink_to(a)
+    qs, why = golden.lead_question(str(a), tmp_path)
+    assert qs == [] and why
+    real = golden.Path.resolve  # Python 3.10 to 3.12 raise RuntimeError on a loop; later ones do not
+
+    def loop(self, *args, **kw):
+        if self.name == "a.json":
+            raise RuntimeError(f"Symlink loop from {self}")
+        return real(self, *args, **kw)
+    monkeypatch.setattr(golden.Path, "resolve", loop)
+    qs, why = golden.lead_question(str(a), tmp_path)
+    assert qs == [] and why.startswith(f"cannot read {a}: ")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs")
+def test_lead_question_fifo_returns_at_once(tmp_path, monkeypatch):
+    fifo = tmp_path / "q.json"
+    os.mkfifo(fifo)
+    assert golden.lead_question(str(fifo), tmp_path) == ([], f"not a regular file {fifo}")
+    monkeypatch.setattr(golden.Path, "is_file", lambda self: True)  # the file became a FIFO after the check
+    got = []
+    t = threading.Thread(target=lambda: got.append(golden.lead_question(str(fifo), tmp_path)), daemon=True)
+    t.start()
+    t.join(5)
+    if t.is_alive():  # unblock the reader so the thread ends
+        try:
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+        t.join(5)
+        pytest.fail("lead_question blocked on a FIFO")
+    assert got == [([], f"not a regular file {fifo}")]
+
+
+def test_lead_question_strips_surrogate_and_controls(tmp_path):
+    p = tmp_path / "q.json"
+    p.write_text(r'{"questions": [{"header": "H\u009bx", "question": "A\ud800B\u0085C\u00adD\u200bE", "options": [{"label": "o\udfffp"}]}]}')
+    qs, why = golden.lead_question(str(p), tmp_path)
+    assert why == ""
+    assert qs == [{"header": "H x", "question": "A B C D E", "options": ["o p"]}]
+
+
+def test_main_prints_surrogate_question_on_utf8_stdout(tmp_path, monkeypatch):
+    p = tmp_path / "q.json"
+    p.write_text(r'{"questions": [{"question": "Ship\ud800 now?"}]}')
+    kept, why = golden.lead_question(str(p), tmp_path)
+    assert why == ""
+    monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
+    monkeypatch.setattr(golden.golden_case, "cases", lambda root: [CASE])
+    monkeypatch.setattr(golden, "run", lambda *a, **k: [{"case": "small", "passed": False, "why": ["x"], "question": kept}])
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert golden.main(["run", "--ids", "small", "--root", str(tmp_path)]) == 1
+    out.flush()
+    assert raw.getvalue().decode("utf-8").splitlines()[-1] == "  question: Ship now?"
 
 
 def test_attempt_reads_question_inside_clone(tmp_path):

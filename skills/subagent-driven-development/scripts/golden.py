@@ -22,10 +22,12 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import statistics
 import sys
 import tempfile
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -246,14 +248,20 @@ def lead_question(path: str, inside: str | Path) -> tuple[list[dict[str, Any]], 
     if not path:  # O(1)
         return [], "no question path"  # O(1)
     try:  # O(1)
-        real = Path(path).resolve()  # O(1)
+        try:  # Python 3.10 to 3.12 raise RuntimeError on a symlink loop | O(1)
+            real = Path(path).resolve()  # O(1)
+        except RuntimeError as e:  # O(1)
+            return [], f"cannot read {path}: {e}"  # O(1)
         if not real.is_relative_to(Path(inside).resolve()):  # O(1)
             return [], f"question path outside the attempt: {path}"  # O(1)
         if not real.exists():  # O(1)
             return [], f"no such file {path}"  # O(1)
         if not real.is_file():  # O(1)
             return [], f"not a regular file {path}"  # O(1)
-        with open(real, "rb") as f:  # O(cap)
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO opens at once; the lead's turn is over, but a file may still change after the checks | O(1)
+        with os.fdopen(fd, "rb") as f:  # O(cap)
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):  # O(1)
+                return [], f"not a regular file {path}"  # O(1)
             raw = f.read(QUESTION_CAP + 1)  # O(cap)
         if len(raw) > QUESTION_CAP:  # O(1)
             return [], f"{path} is over {QUESTION_CAP} bytes"  # O(1)
@@ -265,7 +273,8 @@ def lead_question(path: str, inside: str | Path) -> tuple[list[dict[str, Any]], 
         return [], f"no questions in {path}"  # O(1)
 
     def one(x: object) -> str:  # O(len)
-        return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(x or "")).split())[:300]  # O(len)
+        text = "".join(" " if unicodedata.category(c).startswith("C") else c for c in str(x or ""))  # control, format, surrogate, private use, unassigned | O(len)
+        return " ".join(text.split())[:300]  # O(len)
     out: list[dict[str, Any]] = []  # O(1)
     for q in items:  # O(items)
         if len(out) == 4:  # O(1)
