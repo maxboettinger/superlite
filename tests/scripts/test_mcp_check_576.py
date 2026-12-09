@@ -75,9 +75,9 @@ def test_stdout_noise_is_skipped(stub):
 
 
 def test_silent_server_times_out(stub):
-    t0 = time.time()
+    t0 = time.monotonic()
     assert mcp_check.probe(stub("silent"), timeout=1) == "did not answer tools/list in 1 s"
-    assert time.time() - t0 < 5
+    assert time.monotonic() - t0 < 5
 
 
 def test_silent_server_process_is_gone(stub, tmp_path, monkeypatch):
@@ -157,9 +157,9 @@ def test_wrapper_grandchild_is_stopped(tmp_path):
         f"open({str(pidfile)!r}, 'w').write(str(g.pid))\n"
         "time.sleep(60)\n"
     )
-    t0 = time.time()
+    t0 = time.monotonic()
     assert mcp_check.probe({"command": sys.executable, "args": ["-c", code]}, timeout=1) == "did not answer tools/list in 1 s"
-    assert time.time() - t0 < 8
+    assert time.monotonic() - t0 < 8
     pid = int(pidfile.read_text())
     gone = False
     for _ in range(40):
