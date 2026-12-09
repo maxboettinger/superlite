@@ -32,7 +32,7 @@ def test_pick_approve_option_records_approval(human):
     r = reply(human, None, raw=ask(human, {"Approve the review plan?": "Approve (Recommended)"}))
     assert r.returncode == 0 and r.stderr == ""
     (rec,) = lines(human)
-    assert rec["approves"] is True and rec["text"].startswith("[AskUserQuestion] Approve")
+    assert rec["approves"] is True and rec["text"] == "[AskUserQuestion] Approve"
     assert list(rec) == ["t", "approves", "text"]
 
 
@@ -198,3 +198,42 @@ def test_cli_flow_unrelated_yes_blocks_approve(human):
     assert recs[1]["t"] > review.stat().st_mtime * 1000, (recs, review.stat().st_mtime)
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(human), env=env)
     assert r.returncode == 0, (r.stderr, (sd / "orchestrator.json").read_text(), lines(human))
+
+
+def _raw(human, resp, tin):
+    return json.dumps({"hook_event_name": "PostToolUse", "cwd": str(human), "tool_name": "AskUserQuestion",
+                       "tool_response": resp, "tool_input": tin})
+
+
+def test_tool_input_after_response_without_answers_records_nothing(human):
+    qs = [{"question": "Approve?", "options": []}]
+    reply(human, None, raw=_raw(human, {"questions": qs}, {"questions": qs, "answers": {"Approve?": "Approve"}}))
+    assert lines(human) == []
+
+
+def test_tool_input_after_response_with_answers_uses_response(human):
+    qs = [{"question": "Approve?", "options": []}]
+    reply(human, None, raw=_raw(human, {"questions": qs, "answers": {"Approve?": "Change it"}},
+                                {"questions": qs, "answers": {"Approve?": "Approve"}}))
+    (rec,) = lines(human)
+    assert rec["approves"] is False and rec["text"] == "[AskUserQuestion] Change it"
+
+
+def test_multiselect_labels_with_brackets_and_escaped_quote(human):
+    reply(human, None, raw=ask(human, {"Approve?": ["Include [notes]", 'Say "hi" ]', "Approve"]}))
+    (rec,) = lines(human)
+    assert rec["approves"] is True
+    assert rec["text"] == '[AskUserQuestion] Include [notes], Say "hi" ], Approve'
+
+
+def test_malformed_array_records_nothing(human):
+    full = ask(human, {"Approve?": ["Approve", "Ship it"]})
+    cut = full.replace('"Ship it"]', '"Ship it"')
+    reply(human, None, raw=cut)
+    assert lines(human) == []
+
+
+def test_recommended_suffix_any_case_stripped_from_text(human):
+    reply(human, None, raw=ask(human, {"Q": "Approve (recommended)", "Q2": ["Ship it (RECOMMENDED)"]}))
+    (rec,) = lines(human)
+    assert rec["text"] == "[AskUserQuestion] Approve; Ship it"

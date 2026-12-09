@@ -59,21 +59,38 @@ if [ "$REPLY" = PostToolUse ]; then
   rest="${input#*"${BASH_REMATCH[0]}"}"   # tool_input may carry hook-supplied answers: look after tool_response only
   re_ans='"answers"[[:space:]]*:[[:space:]]*\{'
   [[ $rest =~ $re_ans ]] || exit 0
-  rest="${rest#*"${BASH_REMATCH[0]}"}"
-  re_pair='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"[[:space:]]*:[[:space:]]*("(([^"\\]|\\.)*)"|\[([^]]*)\])'
+  am="${BASH_REMATCH[0]}"; pre="${rest%%"$am"*}"   # a later top-level key (tool_input ...) before the answers: they are not tool_response's
+  re_top='"(tool_input|tool_use_id|hook_event_name|session_id|cwd)"[[:space:]]*:'
+  [[ $pre =~ $re_top ]] && exit 0
+  rest="${rest#*"$am"}"
+  re_key='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"[[:space:]]*:[[:space:]]*'
+  re_str='^"(([^"\\]|\\.)*)"'
   re_el='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"'
+  re_arrend='^[[:space:]]*\]'
   joined=""; blob=""; sep=$'\x02'
-  while [[ $rest =~ $re_pair ]]; do
+  # unrec: drop a trailing " (Recommended)" (any case) from REPLY.
+  unrec() {
+    shopt -s nocasematch
+    [[ $REPLY == *" (recommended)" ]] && REPLY="${REPLY:0:${#REPLY}-14}"
+    shopt -u nocasematch
+    return 0
+  }
+  while [[ $rest =~ $re_key ]]; do
     rest="${rest#"${BASH_REMATCH[0]}"}"
     jdec "${BASH_REMATCH[1]}"; qtxt="$REPLY"
-    if [ -n "${BASH_REMATCH[3]}" ] && [ "${BASH_REMATCH[3]:0:1}" = '"' ]; then
-      jdec "${BASH_REMATCH[4]}"; a="$REPLY"
-    else
-      arr="${BASH_REMATCH[6]}"; a=""
-      while [[ $arr =~ $re_el ]]; do
-        arr="${arr#"${BASH_REMATCH[0]}"}"
-        jdec "${BASH_REMATCH[1]}"; a="${a:+$a, }$REPLY"
+    if [[ $rest =~ $re_str ]]; then
+      rest="${rest#"${BASH_REMATCH[0]}"}"
+      jdec "${BASH_REMATCH[1]}"; unrec; a="$REPLY"
+    elif [ "${rest:0:1}" = '[' ]; then
+      rest="${rest:1}"; a=""
+      while [[ $rest =~ $re_el ]]; do
+        rest="${rest#"${BASH_REMATCH[0]}"}"
+        jdec "${BASH_REMATCH[1]}"; unrec; a="${a:+$a, }$REPLY"
       done
+      [[ $rest =~ $re_arrend ]] || exit 0   # malformed array: record nothing
+      rest="${rest#"${BASH_REMATCH[0]}"}"
+    else
+      exit 0
     fi
     joined="${joined:+$joined; }$a"; blob="$blob$qtxt$sep$a$sep"
   done
