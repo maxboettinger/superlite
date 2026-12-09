@@ -8,7 +8,7 @@
 **Ticket:** CORE-9
 **Wave0:** none
 **Edges:** hard
-**Max chars:** 67000
+**Max chars:** 80000
 **Read first:** the spec sections your task covers, bench/harness.py (stream parsing, `dispatch_stats`, `clean_env`), skills/subagent-driven-development/scripts/golden_seal.py (`_env`, `cleanup`)
 
 ## Global constraints
@@ -28,6 +28,7 @@
 - Weights are the JSON object of `bench/capabilities/weights.json` in the checkout a command works on: `plugin` in T12, `root` in gate, score and baseline record, the script's own checkout in report.
 - Only `bench.py` has a `__main__` block and an ArgumentParser. The `bench_*.py` modules have neither, so the doc contract and the `--plan` walk see one tool (`tests/scripts/doc_contract_parsers.py:62-70`).
 - Every edge is kept (`**Edges:** hard`). Most are imports of the producer's module in the consumer's tests; T14's edges from T13 and T15 to T20 are ordering waits.
+- Spike results (`docs/research/core-9/s3-s5-spike-results.md`; T2, T4, T5, T32 and T33 read it): a stream's `output_tokens` never reaches its final value and a stream carries no thinking count, so `output` and `reasoning` come from transcripts only. Every line of one message id in a transcript carries equal usage. Session totals are the `modelUsage` of a `result` event, never its `usage`.
 
 ### Metric producers
 
@@ -46,7 +47,7 @@ The design's `## Frozen interfaces` table holds, unchanged. Seam checks: T2 (exi
 
 | Category | State | Basis |
 |---|---|---|
-| Research unknowns | spike | S3, S4, S5 (coordinator steps, before T2) |
+| Research unknowns | settled | S3, S4, S5 ran on 2026-12-09 (`docs/research/core-9/s3-s5-spike-results.md`) |
 | Scope and success criteria | settled | sections 2 to 4 |
 | Domain and data model | settled | sections 1, 2 |
 | Persistence and migration | ruled | `schema: 1` |
@@ -65,8 +66,8 @@ The design headings Understanding, Suggested additions, Sources and Council revi
 
 ## Coordinator steps
 
-- Spikes S3, S4 and S5 run before T2 dispatches; S5 sets the tolerance.
-- Ruling: sequential [chain-5a62] - each step imports and runs the module before it: usage parser, collector, trial assembly, trial launch, run loop, command, layer.
+- Spikes S3, S4 and S5 ran before any dispatch. S5 keeps the tolerance at 0.02 (measured gap 0.0) and adds T33, because a headless root's final counts are only in its transcript.
+- Ruling: sequential [chain-b52b] - each step imports and runs the module before it: usage parser, session transcripts, collector, trial assembly, trial launch, run loop, command, layer.
 - Fill `weights.json` from published price ratios before the first live run.
 - `sl bench baseline record --static` after T27; first light run after T14; first release-tier run after T28 on a Herdr machine.
 
@@ -128,7 +129,12 @@ flowchart LR
   T30[optimisation page]
   T31[tools doc rows]
   T32[trial assembly]
+  T33[session transcripts]
   %% taskgraph
+  T1 --> T33
+  T2 --> T33
+  T33 --> T5
+  T33 --> T32
   T1 --> T2
   T1 --> T3
   T1 --> T4
@@ -196,6 +202,58 @@ flowchart LR
   T13 --> T31
 ```
 
+```mermaid
+%% schedule
+gantt
+  title Predicted schedule (mm:ss)
+  dateFormat X
+  axisFormat %M:%S
+  section lane 1
+  T1 records and scoring :t1, 0, 515s
+  T3 roll-up :t3, 515, 545s
+  T27 baseline record and comparison :t27, 1060, 513s
+  T26 gate verdicts :t26, 1573, 561s
+  T12 trial launch in a sealed copy :t12, 2669, 523s
+  T11 run loop lock and resume :t11, 3192, 539s
+  T13 sl bench command :t13, 3731, 508s
+  T14 bench test layer :t14, 4239, 536s
+  section lane 2
+  T10 event view and task loader :t10, 0, 502s
+  T2 usage parser :t2, 515, 535s
+  T4 stream collector and flags :t4, 1050, 518s
+  T32 trial assembly :t32, 2115, 555s
+  T29 score for optimisation sessions :t29, 3731, 502s
+  T28 release step :t28, 4239, 510s
+  section lane 3
+  T6 process collector :t6, 0, 490s
+  T24 nested-delegation :t24, 515, 515s
+  T33 session transcripts :t33, 1050, 500s
+  T5 transcript and ledger collector :t5, 1550, 564s
+  T30 optimisation session page :t30, 4239, 482s
+  section lane 4
+  T8 static context sizes :t8, 0, 490s
+  T9 offline capabilities 4 8 12 :t9, 515, 510s
+  T25 report :t25, 1060, 502s
+  section lane 5
+  T7 metric register and weights :t7, 515, 502s
+  section lane 6
+  T19 debug-root :t19, 515, 497s
+  T20 delegate-research :t20, 1013, 490s
+  section lane 7
+  T21 tdd :t21, 515, 497s
+  T16 route-trivial :t16, 1013, 484s
+  section lane 8
+  T22 review-fix :t22, 515, 497s
+  section lane 9
+  T17 brainstorm-batch :t17, 515, 495s
+  T15 route-build :t15, 1010, 490s
+  section lane 10
+  T23 fleet-exec :t23, 515, 495s
+  T18 plan-lint :t18, 1010, 490s
+```
+
+critical path: T1 → T2 → T33 → T5 → T32 → T12 → T11 → T13 → T14 (79.6 min) · peak width 10 · predicted build 79.6 min · predicted total ≈ 98.3 min
+
 ## Section: records and collectors
 
 **Probe entry:** call=bench_usage.parse_usage_lines
@@ -209,7 +267,7 @@ flowchart LR
 **Model:** sonnet
 **Covers:** 1, 2
 **Consumes:** none (root)
-**Produces:** bench_record.Usage(fresh_input, cache_write_5m, cache_write_1h, cache_read, output, reasoning: int | None) · bench_record.Call(node: str, seq: int, usage: Usage) · bench_record.NodeRecord: the design section 2 groups · bench_record.Checkpoint(id: str, passed: bool, earned: float, possible: float, required: bool) · bench_record.TrialRecord: with `session: Usage | None` (the session totals of the accounting check), `collect_s`, `to_json() -> str`, `from_json(s: str) -> TrialRecord` · bench_record.TrialMeta(run_id: str, slot: tuple[str, int, int], stamp: dict, process: dict | None, invalid_reason: str | None, expected_plugin: str) · bench_record.RunManifest: `request`, `stamp`, `verdicts`, `accepted_alarms: list[str]` · bench_record.score_trial(cps: list[Checkpoint], invalid_reason: str | None) -> tuple[float | None, str]
+**Produces:** bench_record.Usage(fresh_input, cache_write_5m, cache_write_1h, cache_read, output, reasoning: int | None) · bench_record.Call(node: str, seq: int, usage: Usage) · bench_record.NodeRecord: the design section 2 groups · bench_record.Checkpoint(id: str, passed: bool, earned: float, possible: float, required: bool) · bench_record.TrialRecord: with `session: Usage | None` (the session totals of the accounting check), `collect_s`, `to_json() -> str`, `from_json(s: str) -> TrialRecord` · bench_record.TrialMeta(run_id: str, slot: tuple[str, int, int], stamp: dict, process: dict | None, invalid_reason: str | None, expected_plugin: str, config_dir: str | None = None): `config_dir` is the Claude config folder the root ran on, None for the default folder · bench_record.RunManifest: `request`, `stamp`, `verdicts`, `accepted_alarms: list[str]` · bench_record.score_trial(cps: list[Checkpoint], invalid_reason: str | None) -> tuple[float | None, str]
   e.g. score_trial([Checkpoint("R1",True,1,1,True)], None) -> (1.0, "success")
   e.g. score_trial([Checkpoint("R1",False,0,1,True), Checkpoint("R2",True,1,1,False)], None) -> (0.5, "failure")
   e.g. score_trial([], "account limit") -> (None, "invalid")
@@ -225,12 +283,14 @@ flowchart LR
 **Model:** opus
 **Covers:** 5
 **Consumes:** bench_record.Usage (T1)
-**Produces:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage]: per message id, largest value per bucket · bench_usage.session_totals(text: str) -> Usage | None: the last `result` event per `session_id`, summed over sessions
+**Produces:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage]: per message id, largest value per bucket · bench_usage.session_totals(text: str) -> Usage | None: the `modelUsage` of the last `result` event per `session_id`, summed over its models and over sessions
   e.g. parse_usage_lines(id "m1" with output 3 then 410) -> {"m1": Usage(..., output=410, ...)}
   e.g. parse_usage_lines(cache_creation_input_tokens 50, no cache_creation object) -> {"m1": Usage(cache_write_5m=50, cache_write_1h=0, ...)}
-  e.g. session_totals(session "a" results output 10 then 30, session "b" output 5) -> Usage(..., output=35, ...)
-**Test code:** `test_largest_snapshot_wins`, `test_unsplit_cache_write`, `test_session_totals_two_sessions`: the three examples; `test_bucket_mapping`: one usage object fills the six buckets from their keys; `test_duplicate_id_counts_once`; `test_missing_is_null`: no `cache_read_input_tokens` gives None, a reported 0 gives 0; `test_reasoning_subset`: `thinking_tokens` 30 gives reasoning 30, output unchanged; `test_no_result_none`; `test_no_char_estimate`: text without usage gives no entry.
+  e.g. session_totals(session "a" results `modelUsage` output 10 then 30, session "b" output 5) -> Usage(..., output=35, ...)
+**Test code:** `test_largest_snapshot_wins`, `test_unsplit_cache_write`, `test_session_totals_two_sessions`: the three examples; `test_bucket_mapping`: one usage object fills the six buckets from their keys; `test_duplicate_id_counts_once`; `test_missing_is_null`: no `cache_read_input_tokens` gives None, a reported 0 gives 0; `test_reasoning_subset`: `thinking_tokens` 30 gives reasoning 30, output unchanged; `test_no_result_none`; `test_no_char_estimate`: text without usage gives no entry; `test_totals_from_model_usage`: a `result` with `usage.output_tokens` 1244 and two `modelUsage` models with `outputTokens` 1601 and 9 gives output 1610; `test_totals_bucket_mapping`: `inputTokens`, `cacheCreationEphemeral5mInputTokens`, `cacheCreationEphemeral1hInputTokens`, `cacheReadInputTokens`, `outputTokens` and `thinkingTokens` fill the six buckets, and a model with only `cacheCreationInputTokens` 50 gives cache_write_5m 50 and cache_write_1h 0; `test_transcript_lines`: transcript lines (type `assistant`, `message.id`, `message.usage`) parse as stream events do.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS, then run the existing tests/bench/test_metrics.py as the seam check.
+
+A `result` event's `usage` holds only the root's own calls of one invocation; its `modelUsage` holds the root and its in-process subagents and is cumulative for the session id (spike S5, the field `bench/harness.py:1244-1252` reads).
 
 ### T3 roll-up · Complexity 5 (O-1) · Est. context 40k
 **Owns:** skills/subagent-driven-development/scripts/bench_rollup.py, tests/bench/test_bench_rollup.py
@@ -245,8 +305,10 @@ flowchart LR
   e.g. rollup([root 100 fresh, child 50 fresh]) -> Totals(usage.fresh_input=150, agents=1, depth=1, accounting_gap=None, ...)
   e.g. format_total(150, 2) -> ">= 150 (unknown_nodes 2)"
   e.g. cost_per_success([10, 20], ["failure", "success"]) -> 30.0
-**Test code:** `test_parent_holds_own_usage_only`: depths 0, 1, 2 sum once, agents 2, depth 2; `test_unknown_stays_unknown`; `test_gap_largest_bucket`: `output` off 10% gives 0.1; `test_gap_over_tolerance_nulls_tokens`: 0.03 nulls tokens, unknown_nodes = node count; `test_gap_in_process_only`; `test_gap_zero_denominator`: None; `test_weighted_missing_model`: None; `test_null_output_work_time_kept`; `test_sent_once_reprocessed`: 10, 5, 3, read 40 give 18 and 40; `test_times_derived`: 0, 60000, 72000 ms give 60 and 12; `test_peak_mem_is_largest`: 7; `test_cpu_from_process_nodes`: 1.5; `test_retries_per_kind`: {"rework": 2, "escalate": 1}; `test_handoffs_count`: 2; `test_crashes_count`: 1; `test_no_success`: None.
+**Test code:** `test_parent_holds_own_usage_only`: depths 0, 1, 2 sum once, agents 2, depth 2; `test_unknown_stays_unknown`: a node with five None buckets gives `unknown_nodes` 1 and the other nodes' sums; `test_partial_unknown_node`: a node whose `output` alone is None counts in `unknown_nodes`, its other four buckets enter the totals, `Totals.usage.output` is the other nodes' sum, `weighted_tokens` is None and the gap leaves `output` out; `test_gap_largest_bucket`: `output` off 10% gives 0.1; `test_gap_over_tolerance_nulls_tokens`: 0.03 nulls tokens, unknown_nodes = node count; `test_gap_in_process_only`; `test_gap_zero_denominator`: None; `test_gap_skips_unknown_bucket`: a tree whose `output` is None is compared in the other four buckets, and a tree with all five None gives None; `test_weighted_missing_model`: None; `test_null_output_work_time_kept`; `test_sent_once_reprocessed`: 10, 5, 3, read 40 give 18 and 40; `test_times_derived`: 0, 60000, 72000 ms give 60 and 12; `test_peak_mem_is_largest`: 7; `test_cpu_from_process_nodes`: 1.5; `test_retries_per_kind`: {"rework": 2, "escalate": 1}; `test_handoffs_count`: 2; `test_crashes_count`: 1; `test_no_success`: None.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
+
+A bucket of `Totals.usage` is the sum of the node values that are not None, a lower bound while `unknown_nodes` is above 0. For the accounting check `rollup` builds the tree Usage of the root and its in-process children with a bucket None when any of those nodes holds None there, so `accounting_gap` leaves that bucket out.
 
 ### T4 stream collector and flags · Complexity 4 (O-1) · Est. context 40k
 **Owns:** skills/subagent-driven-development/scripts/bench_stream.py, tests/bench/test_bench_stream.py, tests/bench/fixtures/stream_nested.trim.jsonl
@@ -257,9 +319,9 @@ flowchart LR
 **Model:** sonnet
 **Covers:** 5
 **Consumes:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage] (T2) · bench_record.NodeRecord (T1) · bench_record.Call (T1)
-**Produces:** bench_stream.collect_stream(text: str) -> tuple[list[NodeRecord], dict[str, Call], dict]: nodes without usage, usage per message id with its node, init fields
-  e.g. collect_stream(one Agent child) -> (2 nodes, child depth 1; {"m7": Call("<child>", 3, Usage(...))}; {"plugins": [...], "model": ...})
-**Test code:** `test_child_by_parent_tool_use_id`: 2 nodes, depth 1; `test_calls_per_message_id`: child ids map to the child; `test_init_plugin_path`; `test_tool_counts`: 3 tool uses, 1 `is_error` give 3 and 1; `test_redundant_call`: same input and result hash flags 1, an Edit between flags 0; `test_stall_tool_gap`: 601 s flags 1, 599 s 0; `test_stall_api_gap`: 301 s flags 1; `test_missing_result_is_crashed`; `test_turns_from_result`: `num_turns` 7 gives 7; `test_dispatch_stats_unchanged`: equal to a stored copy (seam check).
+**Produces:** bench_stream.collect_stream(text: str) -> tuple[list[NodeRecord], dict[str, Call], dict]: nodes without usage, usage per message id with its node, init fields. The root's node id is the init event's `session_id`, a child's is the tool-use id of the Agent call that started it. Every Call has `output` and `reasoning` None, because a stream never reports their final values (spike S5).
+  e.g. collect_stream(one Agent child) -> (2 nodes, child depth 1; {"m7": Call("<child>", 3, Usage(..., output=None, reasoning=None))}; {"plugins": [...], "model": ..., "session_id": "s1"})
+**Test code:** `test_child_by_parent_tool_use_id`: 2 nodes, depth 1, the child's id is that tool-use id and the root's is the session id; `test_stream_output_null`: a stream `output_tokens` of 16 gives `output` None and `reasoning` None, the other four buckets kept; `test_init_session_id`; `test_calls_per_message_id`: child ids map to the child; `test_init_plugin_path`; `test_tool_counts`: 3 tool uses, 1 `is_error` give 3 and 1; `test_redundant_call`: same input and result hash flags 1, an Edit between flags 0; `test_stall_tool_gap`: 601 s flags 1, 599 s 0; `test_stall_api_gap`: 301 s flags 1; `test_missing_result_is_crashed`; `test_turns_from_result`: `num_turns` 7 gives 7; `test_dispatch_stats_unchanged`: equal to a stored copy (seam check).
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
 
 ### T5 transcript and ledger collector · Complexity 5 (O-1) · Est. context 42k
@@ -270,11 +332,32 @@ flowchart LR
 **Kind:** design
 **Model:** sonnet
 **Covers:** 5
-**Consumes:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage] (T2) · bench_record.NodeRecord (T1) · bench_record.Call (T1)
+**Consumes:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage] (T2) · bench_record.NodeRecord (T1) · bench_record.Call (T1) · bench_session.collect_session(transcript: Path) -> tuple[list[NodeRecord], dict[str, Call]] (T33)
+  e.g. collect_session(s1.jsonl) -> (1 node "s1", {"m1": Call("s1", 0, Usage(output=258, ...))})
 **Produces:** bench_ledger.collect_run(run_dir: Path) -> tuple[list[NodeRecord], dict[str, Call]]
   e.g. collect_run(a lead and two workers) -> (3 nodes, workers' parent the lead, one `retry_kind` "rework" from `FR1`; calls by message id)
-**Test code:** `test_stop_records_name_transcripts`: each transcript's ids map to its node; `test_missing_transcript_null`: no calls for that node; `test_lead_link_via_lead_sd`; `test_retry_kinds`: `FR2` rework, `repeat of` rerun; `test_handoff_chars`: a 1,200-character brief gives 1200; `test_reply_chars`: a 300-character report gives 300; `test_dead_worker_crashed`; `test_process_fields_null`: fleet nodes have `method` None.
+**Test code:** `test_stop_records_name_transcripts`: each transcript's ids map to its node; `test_worker_session`: a worker's transcript with one subagent file gives the worker node and a child whose id is the meta's `toolUseId` and whose parent is the worker, the child's depth is the worker's plus 1, the worker keeps its own `launch`, `role` and `model`, and the worker's message ids map to the worker's id; `test_headless_session_root_added`: a stop record that names `<session id>/subagents/agent-<id>.jsonl`, with no fleet node for that session, gives a root node with the session id and the child under it; `test_session_read_once`: two stop records of one session give each node once; `test_missing_transcript_null`: no calls for that node; `test_lead_link_via_lead_sd`; `test_retry_kinds`: `FR2` rework, `repeat of` rerun; `test_handoff_chars`: a 1,200-character brief gives 1200; `test_reply_chars`: a 300-character report gives 300; `test_dead_worker_crashed`; `test_process_fields_null`: fleet nodes have `method` None.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
+
+A stop record names either a session's transcript `<session id>.jsonl` (a fleet node, `hooks/capture-worker-stop`) or a file `<session id>/subagents/agent-<id>.jsonl` under it (an in-process subagent, `hooks/capture-agent-stop`, written only inside a plan run). `collect_run` reads every such session once with `bench_session.collect_session(<session id>.jsonl)`; a file that does not exist gives T33's root without calls. When a fleet node owns the transcript, `collect_run` drops T33's root node and keeps the fleet node with its own fields. It puts the fleet node's id on the root's calls and on the `parent` of the root's children, and adds the fleet node's depth to every child's depth (a worker at depth 2 has its child at 3). With no such fleet node T33's root stays, with the session id. Children keep T33's ids, so every collector names a subagent by the same id.
+
+### T33 session transcripts · Complexity 3 (O-1) · Est. context 30k
+**Owns:** skills/subagent-driven-development/scripts/bench_session.py, tests/bench/test_bench_session.py, tests/bench/fixtures/session_run/
+**Components:** 1
+**LOC owned:** 130
+**Tests:** fast
+**Kind:** design
+**Model:** sonnet
+**Covers:** 5
+**Consumes:** bench_usage.parse_usage_lines(text: str) -> dict[str, Usage] (T2) · bench_record.NodeRecord (T1) · bench_record.Call (T1) · fleet_io.session_transcript(w: dict) -> Path | None (existing)
+  e.g. parse_usage_lines(id "m1" on two lines, output 258 on both) -> {"m1": Usage(..., output=258, ...)}
+**Produces:** bench_session.find_transcript(session_id: str, work: Path, config_dir: str | None) -> Path | None · bench_session.collect_session(transcript: Path) -> tuple[list[NodeRecord], dict[str, Call]]: the root node and one node per `subagents/agent-*.jsonl` file beside the transcript, with the usage per message id and its node
+  e.g. find_transcript("s1", work, None) -> <home>/.claude/projects/<folder of work>/s1.jsonl
+  e.g. collect_session(s1.jsonl with id m1, one subagent file with id m9 whose meta has toolUseId "tu1") -> (2 nodes, "s1" at depth 0 and "tu1" at depth 1 with parent "s1"; {"m1": Call("s1", 0, Usage(output=258, reasoning=157, ...)), "m9": Call("tu1", 0, Usage(...))})
+**Test code:** the examples; `test_find_account_folder`: config_dir D finds `D/projects/<folder>/s1.jsonl`; `test_find_missing_none`; `test_lines_count_once`: an id on two lines with output 258 gives output 258; `test_reasoning_from_transcript`: `output_tokens_details.thinking_tokens` 157 gives reasoning 157; `test_node_fields`: the root has `launch` "headless", a child `launch` "agent", `role` from the meta's `agentType` and `model` from its lines; `test_nested_parent`: a subagent whose `toolUseId` is an Agent call in another subagent's file has that subagent as parent and depth 2; `test_subagent_without_meta`: the node's id is the file's agent id and its parent the root; `test_no_subagents_folder`: one node; `test_missing_root_file`: a path that does not exist gives the root node without calls and the nodes of the subagent files beside it. Fixture lines are synthetic (G4). `HOME` points at a temporary folder.
+**Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
+
+A headless session writes `<config folder>/projects/<folder of its working directory>/<session id>.jsonl`, and each in-process subagent writes `<session id>/subagents/agent-<id>.jsonl` beside it with `agent-<id>.meta.json` (`toolUseId`, `agentType`, `model`, `spawnDepth`). `find_transcript` calls `fleet_io.session_transcript` (`fleet_io.py:675`) with `session`, `launch.cwd` (`work` as given) and `launch.env.CLAUDE_CONFIG_DIR`, the key left out when `config_dir` is None; that function maps the working directory and its resolved form to the folder name. Node ids match T4's: the session id for the root, `toolUseId` for a child. No stop record names these files in a trial without a plan run (`hooks/capture-agent-stop:5`).
 
 ### T6 process collector · Complexity 2 (O-1) · Est. context 26k
 **Owns:** skills/subagent-driven-development/scripts/bench_process.py, tests/bench/test_bench_process.py
@@ -359,24 +442,25 @@ flowchart LR
 **Test code:** the examples; `test_turn_numbers`: a second assistant message gives turn 2; `test_assistant_text`: kind "text"; `test_two_checks_no_collision`: two tasks' `checks.py` load as two modules and `checks` stays out of `sys.modules`; `test_pyproject_excludes_tasks`: the ty list holds `bench/capabilities/tasks/**` (`pyproject.toml:46-52`) and the ruff list holds `bench/capabilities/tasks` (`:70-76`), each in the form of its neighbours. T10 adds that exclude because T15 to T24 wait for it and their fixtures hold planted defects.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
 
-### T32 trial assembly · Complexity 6 (O-1) · Est. context 44k
+### T32 trial assembly · Complexity 6 (O-1) · Est. context 46k
 **Owns:** skills/subagent-driven-development/scripts/bench_collect.py, tests/bench/test_bench_collect.py, tests/bench/fixtures/collect_run/
 **Components:** 1
-**LOC owned:** 250
+**LOC owned:** 270
 **Tests:** fast
 **Kind:** design
 **Model:** opus
 **Covers:** 2, 5, 11
-**Consumes:** bench_stream.collect_stream(text: str) -> tuple[list[NodeRecord], dict[str, Call], dict] (T4) · bench_ledger.collect_run(run_dir: Path) -> tuple[list[NodeRecord], dict[str, Call]] (T5) · bench_usage.session_totals(text: str) -> Usage | None (T2) · bench_rollup.rollup(nodes: list[NodeRecord], weights: dict, session: Usage | None = None, tolerance: float = 0.02) -> Totals (T3) · bench_events.load_module(path: Path) -> ModuleType (T10) · bench_record.score_trial(cps: list[Checkpoint], invalid_reason: str | None) -> tuple[float | None, str] (T1) · bench_process.run_measured(cmd: list[str], env: dict[str, str], cwd: Path, timeout_s: float, stdout: Path | None = None, stderr: Path | None = None) -> dict (T6)
+**Consumes:** bench_stream.collect_stream(text: str) -> tuple[list[NodeRecord], dict[str, Call], dict] (T4) · bench_ledger.collect_run(run_dir: Path) -> tuple[list[NodeRecord], dict[str, Call]] (T5) · bench_usage.session_totals(text: str) -> Usage | None (T2) · bench_rollup.rollup(nodes: list[NodeRecord], weights: dict, session: Usage | None = None, tolerance: float = 0.02) -> Totals (T3) · bench_events.load_module(path: Path) -> ModuleType (T10) · bench_record.score_trial(cps: list[Checkpoint], invalid_reason: str | None) -> tuple[float | None, str] (T1) · bench_process.run_measured(cmd: list[str], env: dict[str, str], cwd: Path, timeout_s: float, stdout: Path | None = None, stderr: Path | None = None) -> dict (T6) · bench_session.find_transcript(session_id: str, work: Path, config_dir: str | None) -> Path | None (T33) · bench_session.collect_session(transcript: Path) -> tuple[list[NodeRecord], dict[str, Call]] (T33)
   e.g. collect_run(run_dir) -> (3 nodes, {"m1": Call("w1", 2, Usage(...))})
   e.g. rollup(nodes, {}, session) -> Totals(accounting_gap=0.0, ...)
-**Produces:** bench_collect.merge_calls(parts: list[dict[str, Call]], nodes: list[NodeRecord]) -> dict[str, Call] · bench_collect.collect_nodes(stream: Path | None, run_dirs: list[Path]) -> tuple[list[NodeRecord], Usage | None, Totals] · bench_collect.run_hidden(task: Path, work: Path) -> dict[str, bool] · bench_collect.collect_trial(stream: Path, run_dirs: list[Path], work: Path, task: Path, meta: TrialMeta, weights: dict) -> TrialRecord
-  e.g. merge_calls([{"m1": Call("root",4,Usage(output=3,...))}, {"m1": Call("w1",2,Usage(output=410,...))}], nodes) -> {"m1": Call("w1",2,Usage(output=410,...))}
+  e.g. collect_session(s1.jsonl) -> (1 node "s1", {"m1": Call("s1", 0, Usage(output=258, ...))})
+**Produces:** bench_collect.merge_calls(parts: list[dict[str, Call]], nodes: list[NodeRecord]) -> dict[str, Call] · bench_collect.collect_nodes(stream: Path | None, run_dirs: list[Path], session: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals] · bench_collect.run_hidden(task: Path, work: Path) -> dict[str, bool] · bench_collect.collect_trial(stream: Path, run_dirs: list[Path], work: Path, task: Path, meta: TrialMeta, weights: dict) -> TrialRecord
+  e.g. merge_calls([{"m1": Call("root",4,Usage(output=None,cache_read=100,...))}, {"m1": Call("w1",2,Usage(output=410,cache_read=90,...))}], nodes) -> {"m1": Call("w1",2,Usage(output=410,cache_read=100,...))}
   e.g. collect_trial(stream, [], work, tasks/route-build, TrialMeta("r1", ("route-build", 1, 1), stamp, {"cpu_s": 1.5, "peak_mem_bytes": 7, "method": "exit"}, None, "<checkout>"), weights) -> TrialRecord(collect_s=0.4, ...)
-**Test code:** `test_same_id_stream_and_transcript`: `m1` in the parent's stream (output 3, cache_read 100) and the child's transcript (output 410, cache_read 90) gives one call on the child, output 410, cache_read 100, counted once; `test_call_counts`: cache_read 50, 0, 60 give api_calls 3, cache_misses 1, intake_tokens the first call's input; `test_node_usage_from_calls`: a node with no call keeps null usage; `test_session_gap_applied`: gap 0.03 nulls the token metrics; `test_checks_loaded_by_path`; `test_hidden_results`: 2 of 3 passing give {"a": True, "b": True, "c": False}, and the runner's printed summary stays off the caller's stdout; `test_hidden_timeout_no_credit`: a hidden test that starts a `sleep 30` child and hangs, at limit 1 s, gives `{}`, no `invalid` status, and no process of the runner's group still runs within 5 s; `test_hidden_runner_missing_invalid`: a runner that returned without a result file gives status `invalid`, reason `hidden runner`; `test_collect_s_recorded`: float >= 0; `test_collector_error_nulls`: null metrics, a stderr line, same outcome; `test_root_process_in_totals`: `meta.process` with cpu_s 1.5 and peak_mem_bytes 7 lands on the root node and in Totals; `test_foreign_plugin_invalid`: an init event naming another plugin path than `meta.expected_plugin` gives status `invalid`; `test_invalid_reason_passes`: `meta.invalid_reason` "account" gives `invalid` with that reason.
+**Test code:** `test_same_id_stream_and_transcript`: `m1` in the parent's stream (output None, cache_read 100) and the child's transcript (output 410, cache_read 90) gives one call on the child, output 410, cache_read 100, counted once; `test_call_counts`: cache_read 50, 0, 60 give api_calls 3, cache_misses 1, intake_tokens the first call's input; `test_node_usage_from_calls`: a node with no call keeps null usage; `test_session_fills_output`: `m1` with `output` None in the stream and 258 in the root's transcript gives the root `output` 258; `test_session_nodes_merge_by_id`: the stream's root and child, the session's nodes with the same ids and a run folder's node with the child's id give 2 nodes, the stream's fields kept and its None fields filled; `test_missing_session_unknown`: a stream with no transcript, whose other four buckets equal the session totals, leaves the root's `output` None, keeps those four buckets, gives `unknown_nodes` 1 and `weighted_tokens` None; `test_node_without_meta_joins_stream_child`: a session node `a81` whose call `m3` the stream holds on child `tu1` gives one node `tu1`; `test_parent_from_session`: the stream links a nested child to the root and its meta names the outer subagent, so its parent is the outer subagent and its depth 2; `test_trial_finds_transcript`: `collect_trial` passes the transcript that `find_transcript` returns for the init event's `session_id`, `work` and `meta.config_dir`; `test_session_gap_applied`: gap 0.03 nulls the token metrics; `test_checks_loaded_by_path`; `test_hidden_results`: 2 of 3 passing give {"a": True, "b": True, "c": False}, and the runner's printed summary stays off the caller's stdout; `test_hidden_timeout_no_credit`: a hidden test that starts a `sleep 30` child and hangs, at limit 1 s, gives `{}`, no `invalid` status, and no process of the runner's group still runs within 5 s; `test_hidden_runner_missing_invalid`: a runner that returned without a result file gives status `invalid`, reason `hidden runner`; `test_collect_s_recorded`: float >= 0; `test_collector_error_nulls`: null metrics, a stderr line, same outcome; `test_root_process_in_totals`: `meta.process` with cpu_s 1.5 and peak_mem_bytes 7 lands on the root node and in Totals; `test_foreign_plugin_invalid`: an init event naming another plugin path than `meta.expected_plugin` gives status `invalid`; `test_invalid_reason_passes`: `meta.invalid_reason` "account" gives `invalid` with that reason.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
 
-`collect_trial` runs the collectors, `merge_calls`, `rollup` with the session totals, `run_hidden`, the task's `check` and `score_trial`, in that order. A message id in two artifacts counts once, on the deeper node, with the largest value per bucket (design section 5). `sl bench collect --run DIR` calls `collect_nodes`. `run_hidden` runs the files under `<task>/hidden/` as the existing scorer does (`bench/harness.py:1102-1111`): `uv run --no-project --with pytest python -m pytest <hidden> -q -p no:cacheprovider --junitxml=<file>` in `<work>` with `PYTHONPATH=<work>` and a 900 s limit. It starts the command through `run_measured` without output paths, so the runner's output is dropped and a timeout ends the runner's whole process group. The timeout check comes first: on `timed_out` it returns `{}` without looking for the result file, and the trial goes on to cleanup. For a runner that returned it reads test function name to passed from the JUnit file. A missing `uv` (`OSError`) or a returned runner without a result file makes the trial `invalid` with reason `hidden runner`. A task without `hidden/` gives `{}`. `collect_trial` stores the session totals in the record's `session` field.
+`collect_trial` runs the collectors, `merge_calls`, `rollup` with the session totals, `run_hidden`, the task's `check` and `score_trial`, in that order. It takes the `session_id` of the stream's init event, finds the root's transcript with `find_transcript(session_id, work, meta.config_dir)` and passes it to `collect_nodes` as `session`, which adds the nodes and calls of `collect_session`. A node id found in more than one source is one node (`test_session_nodes_merge_by_id`): the sources are read in the order stream, session transcripts, run folders, and a field takes the first value that is not None, except `parent` and `depth`, which the session transcripts give first because a meta file names the nesting. Before nodes merge by id and before `merge_calls`, a session or run-folder node whose id no stream node has, and that shares a message id with a stream node below the root, takes that stream node's id: on the node, on its calls in that source and on the `parent` of its children. This joins a subagent file that has no meta file to its stream child. A message id in two artifacts counts once, on the deeper node and at equal depth on the node of the earlier source, with the largest value per bucket that is not None (design section 5). `sl bench collect --run DIR` calls `collect_nodes`. `run_hidden` runs the files under `<task>/hidden/` as the existing scorer does (`bench/harness.py:1102-1111`): `uv run --no-project --with pytest python -m pytest <hidden> -q -p no:cacheprovider --junitxml=<file>` in `<work>` with `PYTHONPATH=<work>` and a 900 s limit. It starts the command through `run_measured` without output paths, so the runner's output is dropped and a timeout ends the runner's whole process group. The timeout check comes first: on `timed_out` it returns `{}` without looking for the result file, and the trial goes on to cleanup. For a runner that returned it reads test function name to passed from the JUnit file. A missing `uv` (`OSError`) or a returned runner without a result file makes the trial `invalid` with reason `hidden runner`. A task without `hidden/` gives `{}`. `collect_trial` stores the session totals in the record's `session` field.
 
 ### T12 trial launch in a sealed copy · Complexity 5 (O-1) · Est. context 34k
 **Owns:** skills/subagent-driven-development/scripts/bench_trial.py, tests/bench/test_bench_trial.py
@@ -388,14 +472,14 @@ flowchart LR
 **Covers:** 6
 **Consumes:** golden_seal.cleanup(clone: Path) -> None (existing) · golden_seal._env() -> dict[str, str] (existing) · harness.clean_env() -> dict[str, str] (existing) · accounts.is_default_dir(path: str, env=None) -> bool (existing) · accounts.sign_in_screen(screen: str | None) -> bool (existing) · run_config.resolve() -> dict (existing) · bench_process.run_measured(cmd: list[str], env: dict[str, str], cwd: Path, timeout_s: float, stdout: Path | None = None, stderr: Path | None = None) -> dict (T6) · bench_collect.collect_trial(stream: Path, run_dirs: list[Path], work: Path, task: Path, meta: TrialMeta, weights: dict) -> TrialRecord (T32) · bench_record.TrialMeta, bench_record.TrialRecord (T1) · bench_events.load_module(path: Path) -> ModuleType (T10)
   e.g. run_measured(["claude", "-p", ...], env, work, 1800) -> {"returncode": 0, ...}
-**Produces:** bench_trial.run_trial(task: Path, slot: tuple[str, int, int], run_id: str, plugin: Path, account: tuple[str, str]) -> TrialRecord · bench_trial.make_work(task: Path, work: Path) -> Path · bench_trial.trial_env(account_dir: str) -> dict[str, str] · bench_trial.stamp(plugin: Path, task: Path) -> dict: the stamp fields of design section 2 for one task
+**Produces:** bench_trial.run_trial(task: Path, slot: tuple[str, int, int], run_id: str, plugin: Path, account: tuple[str, str]) -> TrialRecord: `account` is (name, config folder) · bench_trial.make_work(task: Path, work: Path) -> Path · bench_trial.trial_env(account_dir: str) -> dict[str, str] · bench_trial.stamp(plugin: Path, task: Path) -> dict: the stamp fields of design section 2 for one task
   e.g. run_trial(tasks/route-build, ("route-build", 1, 1), "r1", checkout, ("a", "<dir>")) -> TrialRecord(...)
   e.g. make_work(tasks/route-build, tmp) -> tmp/work: a repository on `main` with one commit and no remote
   e.g. stamp(checkout, tasks/route-build) -> {"plugin": "1.9.9+abc1234", "dirty": False, "models": {"root": "opus"}, "claude_code": "2.1.0", "backend": "in-process", "turn_limit": 40, "time_limit_s": 1800}
-**Test code:** `test_make_work_one_commit`: rev count 1, no remote; `test_env_drops_caller_identity`: the caller's `T3CODE_THREAD_ID`, `SUPERLITE_HARNESS` and `CLAUDE_CODE_SESSION_ID` are absent and `GH_CONFIG_DIR` equals `golden_seal._env()["GH_CONFIG_DIR"]`; `test_default_dir_unset`: a default dir leaves `CLAUDE_CONFIG_DIR` unset, another sets it; `test_cmd_pins_sources`: `--setting-sources ""`, `--plugin-dir <checkout>`, `--allowedTools` and `--max-turns` from `task.json`, `--model` and `--effort` from the run config's lead entry; `test_stamp_from_task`: `max_turns` 40 and `time_limit_s` 1800 in `task.json`, a lead model `opus` and a fake `claude` that prints `2.1.0` give `turn_limit` 40, `time_limit_s` 1800, `models` {"root": "opus"}, `claude_code` "2.1.0" and `backend` "in-process", and `fleet` true gives "pane"; `test_stream_outside_work`: the root's stdout is `stream.jsonl` and its stderr `stderr.txt` in the trial folder, and `collect_trial` gets that stream path; `test_trial_folder_kept_unless_success`: gone after a `success`, kept after a `failure`; `test_login_error_invalid`: a fake claude that prints `Not logged in` and exits 1 before the init event passes `invalid_reason` "account" in `TrialMeta`; `test_mark_in_green_stream_ignored`: the same text inside a tool result of a session that ends without an error changes nothing; `test_fleet_setup_then_placement`: `setup.py`, `<work>/.superlite`, then `SL fleet placement local` for both run folders, before the root; `test_order_collect_then_cleanup`; `test_cleanup_on_error`: cleanup runs when claude or `collect_trial` raises; `test_interrupt_skips_collect`: a KeyboardInterrupt in the root session calls cleanup and not `collect_trial`; `test_spawn_failure_invalid_record`: a `claude` that cannot start returns a record with status `invalid`, reason `spawn`, and cleanup ran. Fake `claude` on PATH; `SL` patched.
+**Test code:** `test_make_work_one_commit`: rev count 1, no remote; `test_env_drops_caller_identity`: the caller's `T3CODE_THREAD_ID`, `SUPERLITE_HARNESS` and `CLAUDE_CODE_SESSION_ID` are absent and `GH_CONFIG_DIR` equals `golden_seal._env()["GH_CONFIG_DIR"]`; `test_default_dir_unset`: a default dir leaves `CLAUDE_CONFIG_DIR` unset and gives `TrialMeta.config_dir` None, another sets both to that folder; `test_cmd_pins_sources`: `--setting-sources ""`, `--plugin-dir <checkout>`, `--allowedTools` and `--max-turns` from `task.json`, `--model` and `--effort` from the run config's lead entry; `test_stamp_from_task`: `max_turns` 40 and `time_limit_s` 1800 in `task.json`, a lead model `opus` and a fake `claude` that prints `2.1.0` give `turn_limit` 40, `time_limit_s` 1800, `models` {"root": "opus"}, `claude_code` "2.1.0" and `backend` "in-process", and `fleet` true gives "pane"; `test_stream_outside_work`: the root's stdout is `stream.jsonl` and its stderr `stderr.txt` in the trial folder, and `collect_trial` gets that stream path; `test_trial_folder_kept_unless_success`: gone after a `success`, kept after a `failure`; `test_login_error_invalid`: a fake claude that prints `Not logged in` and exits 1 before the init event passes `invalid_reason` "account" in `TrialMeta`; `test_mark_in_green_stream_ignored`: the same text inside a tool result of a session that ends without an error changes nothing; `test_fleet_setup_then_placement`: `setup.py`, `<work>/.superlite`, then `SL fleet placement local` for both run folders, before the root; `test_order_collect_then_cleanup`; `test_cleanup_on_error`: cleanup runs when claude or `collect_trial` raises; `test_interrupt_skips_collect`: a KeyboardInterrupt in the root session calls cleanup and not `collect_trial`; `test_spawn_failure_invalid_record`: a `claude` that cannot start returns a record with status `invalid`, reason `spawn`, and cleanup ran. Fake `claude` on PATH; `SL` patched.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS.
 
-`trial_env` is `golden_seal._env()` minus every `T3CODE_` key, `SUPERLITE_HARNESS` (read at `hooks/superlite-state.sh:320`) and what `clean_env` drops (`bench/harness.py:224-228`), plus `CLAUDE_CONFIG_DIR` unless `is_default_dir`. The command pins settings sources, allowed tools, model and turn limit as `tests/e2e/harness.py:68-70`, `:75-76` do: `--max-turns` is `max_turns` of `task.json`, and model and effort are those of `run_config.resolve()["lead"]`, passed as `lead_argv` passes them (`fleet_lead.py:73`), so the root runs as a fleet lead does (`fleet_lead.py:152-153`). `time_limit_s` of `task.json` is the timeout of `run_measured`. `stamp` puts these values into `turn_limit`, `time_limit_s` and `models` {"root": model}; `claude_code` is the version `claude --version` prints, and `backend` is `pane` when `task.json` sets `fleet` true (capabilities 10 and 11) and `in-process` otherwise; `run_trial` calls `stamp` itself and reads the weights from `plugin`. The root's stdout goes to `stream.jsonl` and its stderr to `stderr.txt` in the trial folder `$SUPERLITE_HOME/bench/runs/<run_id>/<task>.<repeat>.<attempt>/` (home as `telemetry.py:58-59`), outside `<work>`. The trial folder is kept for diagnosis unless the trial is a `success`. `SL` is the sibling `sl` (`fleet_lead.py:182`). Order: `make_work`, `setup.py`, `<work>/.superlite`, `SL fleet placement local` (exit 2 on a missing run folder, `fleet.py:1986-1990`), the root session, then `collect_trial` and, when it returns a `success` record, the removal of the trial folder, as the last statements of the `try` block. The `finally` block holds only `golden_seal.cleanup`, so cleanup runs when claude or `collect_trial` raises, an interrupted trial is not collected, and an exception or an interrupt keeps the trial folder. The login check runs first, with or without an init event: when the root ends with an error (a non-zero exit, or a `result` event with `is_error` true) and `accounts.sign_in_screen` (`accounts.py:50-51`) is true for that event's text or for the stderr file, the reason is `account`. That function matches a line that starts with a sign-in mark (`accounts.SIGN_IN_MARKS`, `accounts.py:46`, which holds every text of `fleet_remote_account.AUTH_ERRORS`), so a mark quoted inside a line does not count. No error text is known for a quota limit reached mid-trial, so version 1 relies on the usage check `choose_account` makes before every trial. A spawn failure of the root session is an `OSError` at launch, or an exit before the init event without a login mark; it becomes a TrialRecord with status `invalid` and reason `spawn` inside the `try` block, so the run loop appends it and retries the slot. `TrialMeta.process` takes `cpu_s`, `peak_mem_bytes` and `method` from `run_measured`.
+`trial_env` is `golden_seal._env()` minus every `T3CODE_` key, `SUPERLITE_HARNESS` (read at `hooks/superlite-state.sh:320`) and what `clean_env` drops (`bench/harness.py:224-228`), plus `CLAUDE_CONFIG_DIR` unless `is_default_dir`. The command pins settings sources, allowed tools, model and turn limit as `tests/e2e/harness.py:68-70`, `:75-76` do: `--max-turns` is `max_turns` of `task.json`, and model and effort are those of `run_config.resolve()["lead"]`, passed as `lead_argv` passes them (`fleet_lead.py:73`), so the root runs as a fleet lead does (`fleet_lead.py:152-153`). `time_limit_s` of `task.json` is the timeout of `run_measured`. `stamp` puts these values into `turn_limit`, `time_limit_s` and `models` {"root": model}; `claude_code` is the version `claude --version` prints, and `backend` is `pane` when `task.json` sets `fleet` true (capabilities 10 and 11) and `in-process` otherwise; `run_trial` calls `stamp` itself and reads the weights from `plugin`. The root's stdout goes to `stream.jsonl` and its stderr to `stderr.txt` in the trial folder `$SUPERLITE_HOME/bench/runs/<run_id>/<task>.<repeat>.<attempt>/` (home as `telemetry.py:58-59`), outside `<work>`. The trial folder is kept for diagnosis unless the trial is a `success`. `SL` is the sibling `sl` (`fleet_lead.py:182`). Order: `make_work`, `setup.py`, `<work>/.superlite`, `SL fleet placement local` (exit 2 on a missing run folder, `fleet.py:1986-1990`), the root session, then `collect_trial` and, when it returns a `success` record, the removal of the trial folder, as the last statements of the `try` block. The `finally` block holds only `golden_seal.cleanup`, so cleanup runs when claude or `collect_trial` raises, an interrupted trial is not collected, and an exception or an interrupt keeps the trial folder. The login check runs first, with or without an init event: when the root ends with an error (a non-zero exit, or a `result` event with `is_error` true) and `accounts.sign_in_screen` (`accounts.py:50-51`) is true for that event's text or for the stderr file, the reason is `account`. That function matches a line that starts with a sign-in mark (`accounts.SIGN_IN_MARKS`, `accounts.py:46`, which holds every text of `fleet_remote_account.AUTH_ERRORS`), so a mark quoted inside a line does not count. No error text is known for a quota limit reached mid-trial, so version 1 relies on the usage check `choose_account` makes before every trial. A spawn failure of the root session is an `OSError` at launch, or an exit before the init event without a login mark; it becomes a TrialRecord with status `invalid` and reason `spawn` inside the `try` block, so the run loop appends it and retries the slot. `TrialMeta.process` takes `cpu_s`, `peak_mem_bytes` and `method` from `run_measured`. `TrialMeta.config_dir` is the account's folder, None for the default folder, so `collect_trial` finds the root's transcript where the root wrote it.
 
 ### T11 run loop, lock and resume · Complexity 6 (O-1) · Est. context 48k
 **Owns:** skills/subagent-driven-development/scripts/bench_run.py, tests/bench/test_bench_run.py
@@ -412,7 +496,7 @@ flowchart LR
 **Test code:** with fake `trial`, `pick` and `stamp`: `test_manifest_stamp_per_task`: the manifest's `stamp` maps each requested task id to what `stamp` returned; `test_second_run_waits_then_runs`: a lock held 0.3 s delays the trial, result 0; `test_dead_holder_lock_free`; `test_resume_skips_locked_manifest`; `test_appends_one_line_per_attempt`: invalid then success append attempts 1 and 2; `test_two_attempts_max`; `test_resume_continues`; `test_resume_complete_new_run`; `test_resume_dirty_new_run`; `test_resume_ignores_light`; `test_retry_avoids_failed_account`: the second `pick` gets `avoid` with the first account; `test_no_account_exit_3`: `SystemExit(3)` from `pick` gives 3 with open slots; `test_pick_output_off_stdout`; `test_exit_zero_all_fail`; `test_on_start_gets_run_id`: once, before the first trial; `test_progress_line_per_attempt`: 2 attempts write 2 flushed stderr lines that name the slot and the attempt; `test_missing_claude_exit_3`: the default `trial` with no `claude` on PATH gives 3 before any trial; `test_fake_trial_needs_no_claude`: a fake `trial` with no `claude` on PATH gives 0.
 **Steps:** 1 tests, 2 run: FAIL, 3 implement, 4 run: PASS and `uv run ty check`.
 
-`pick` gets `$SUPERLITE_HOME/bench/runs/<run_id>/`. It holds no `fleet.json`, so `fleet_state.load` returns the default record (`fleet_state.py:103-106`) and `choose_account` reads usage and listing (`fleet.py:555-556`); it is callable as it is. Its `BLOCKED` lines go to stdout (`fleet.py:602-606`), so the runner calls it under `redirect_stdout(sys.stderr)`. Arrival order: `full_queue.join` and `leave` on `bench/lock`, the flock through `jsonfile.locked`. The manifest lock is a non-blocking guarded `fcntl.flock`; manifests go through `write_atomic`. The run loop appends each attempt to `trials.jsonl`. It calls `stamp(plugin, task)` once per requested task, stores the results in the manifest keyed by task id, and `--resume` matches all of them. `run` checks `shutil.which("claude")` only when `trial` is the default `bench_trial.run_trial`, so a test that passes a fake `trial` runs on CI, which has no `claude` (`.github/workflows/ci.yml:18`).
+`pick` gets `$SUPERLITE_HOME/bench/runs/<run_id>/` and returns (name, config folder, profile); the run loop passes the first two to `trial` as `account`. It holds no `fleet.json`, so `fleet_state.load` returns the default record (`fleet_state.py:103-106`) and `choose_account` reads usage and listing (`fleet.py:555-556`); it is callable as it is. Its `BLOCKED` lines go to stdout (`fleet.py:602-606`), so the runner calls it under `redirect_stdout(sys.stderr)`. Arrival order: `full_queue.join` and `leave` on `bench/lock`, the flock through `jsonfile.locked`. The manifest lock is a non-blocking guarded `fcntl.flock`; manifests go through `write_atomic`. The run loop appends each attempt to `trials.jsonl`. It calls `stamp(plugin, task)` once per requested task, stores the results in the manifest keyed by task id, and `--resume` matches all of them. `run` checks `shutil.which("claude")` only when `trial` is the default `bench_trial.run_trial`, so a test that passes a fake `trial` runs on CI, which has no `claude` (`.github/workflows/ci.yml:18`).
 
 ### T13 sl bench command · Complexity 3 (O-1) · Est. context 36k
 **Owns:** skills/subagent-driven-development/scripts/bench.py, tests/bench/test_bench_cli.py
@@ -422,7 +506,7 @@ flowchart LR
 **Kind:** design
 **Model:** sonnet
 **Covers:** 11
-**Consumes:** bench_run.run(request: dict, home: Path, plugin: Path, resume: bool, trial=bench_trial.run_trial, pick=fleet.choose_account, on_start=None, stamp=bench_trial.stamp) -> tuple[int, str | None] (T11) · bench_collect.collect_nodes(stream: Path | None, run_dirs: list[Path]) -> tuple[list[NodeRecord], Usage | None, Totals] (T32)
+**Consumes:** bench_run.run(request: dict, home: Path, plugin: Path, resume: bool, trial=bench_trial.run_trial, pick=fleet.choose_account, on_start=None, stamp=bench_trial.stamp) -> tuple[int, str | None] (T11) · bench_collect.collect_nodes(stream: Path | None, run_dirs: list[Path], session: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals] (T32)
   e.g. collect_nodes(None, [run_dir]) -> (nodes, None, Totals(...))
 **Produces:** bench.main(argv: list[str]) -> int: `run`, `gate`, `collect`, `report`, `score`, `baseline record` (`--run ID` or `--static`), modules imported lazily, every leaf accepts `--plan P` and ignores it (as `release.py:270`). `run` prints the run id as the first stdout line and `run_id=<id>` as the last.
   e.g. main(["run", "--tier", "light", "--reps", "1"]) -> 0; stdout "r1\n...run_id=r1\n"

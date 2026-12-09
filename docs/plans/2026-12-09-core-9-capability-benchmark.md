@@ -108,7 +108,7 @@ Derived values, computed and never stored:
 
 Roll-up is a pure function over the node list. A node's usage excludes its descendants. Agents are the nodes below the root; depth is the maximum `depth`. Root `peak_mem_bytes` is the largest single process and prints as `largest process`, never as a tree sum (w3 section 1).
 
-Accounting check: for a headless root, `accounting_gap` = |roll-up of the root and its in-process children minus the session totals| divided by the session totals, computed for each of the five buckets; the trial's value is the largest of the five, so a large `cache_read` cannot hide an error in `output`. Session totals are the sum, over the trial's sessions, of each session's last `result` event, the rule `bench/harness.py:1244` already uses. A zero or missing denominator gives `null`. Above 0.02, a tolerance that stays provisional until spike S5, the trial's token metrics become `null` and `unknown_nodes` counts every node.
+Accounting check: for a headless root, `accounting_gap` = |roll-up of the root and its in-process children minus the session totals| divided by the session totals, computed for each of the five buckets; the trial's value is the largest of the five, so a large `cache_read` cannot hide an error in `output`. Session totals are the sum, over the trial's sessions, of the `modelUsage` of each session's last `result` event, the rule `bench/harness.py:1244` already uses; the event's `usage` holds only the root's own calls of one invocation (spike S5). A zero or missing denominator gives `null`, and a bucket in which a node of that tree holds `null` is left out, while the trial's total for that bucket stays the sum of the known values, a lower bound. Above 0.02, the tolerance spike S5 confirmed with a measured gap of 0.0, the trial's token metrics become `null` and `unknown_nodes` counts every node.
 
 ### 3. Capabilities and checkpoints
 
@@ -163,6 +163,7 @@ All run offline, after the trial, over artifacts that runs already leave.
 |---|---|---|
 | stream | `claude -p --output-format stream-json` logs; reuses parsing in `bench/harness.py` (`dispatch_stats` :953, `parent_tool_use_id` at :337, :972) and `bench/taskmetrics.py` (:64, :92) | nodes and depth for headless roots and in-process children; init event fields |
 | transcript | transcripts named by stop records in a run folder's `metrics.jsonl`: fleet panes, T3 threads, mirrored remote workers, in-process subagent files | per-node usage, counts, flags |
+| session | the headless root's own transcript, found by the session id of the stream's init event in the config folder the root ran on, and the `subagents/agent-*.jsonl` files beside it | the final `output` and the `reasoning` of the root and its in-process children |
 | ledger | `fleet.json`, `fleet/reports/*.json`, `pool.json`, `findings.jsonl`, routing records, brief and prime files | node list, parent links (a lead's run folder through `lead_sd`), statuses, retries (`FR<n>` labels for rework, `repeat of`, escalation and re-review records), handoff sizes |
 | process | `os.wait4` for processes the runner starts | `cpu_s`, `peak_mem_bytes`, `method: exit` |
 
@@ -170,10 +171,11 @@ The transcript collector covers T3 threads. On 2026-12-09 the coordinator found 
 
 Usage parser: a new parser with nullable fields, used by the collectors only. `metrics.py` stays untouched and its parsers and estimates are frozen interfaces. Rules:
 
-- Per message id keep the largest `output_tokens` snapshot and the largest value of each other bucket. The first snapshot is wrong because the stream reports an early value (`bench/harness.py:955-956`); `metrics.py:496-500` keeps the largest for the same reason. The rule holds across all artifacts of a trial: the collectors keep usage per message id, and a message id found in a parent's stream and in a child's transcript counts once, on the child, before node totals are summed.
+- Per message id keep the largest `output_tokens` snapshot and the largest value of each other bucket. The first snapshot is wrong because the stream reports an early value (`bench/harness.py:955-956`); `metrics.py:496-500` keeps the largest for the same reason. In a stream no snapshot of `output_tokens` is final (spike S5, see the rules below). The rule holds across all artifacts of a trial: the collectors keep usage per message id, and a message id found in a parent's stream and in a child's transcript counts once, on the child (the deeper node, and at equal depth the node of the source read first), before node totals are summed.
 - No character estimate: a missing count stays `null`.
 - Session totals come from the last `result` event of each session and use the same buckets (section 2).
-- If spike S5 shows that transcripts lack final output counts, `output` and `weighted_tokens` are `null` for those nodes and A2 compares work time only for their tasks. Fleet nodes have no session totals to check against, so the owner then decides whether work time alone meets the goal for the fleet tasks.
+- Spike S5 found the final counts in transcripts and not in streams: a stream repeats an early `output_tokens` value and never corrects it (45 against 1,244 in the spike run), carries no thinking count and shows only some of a subagent's messages. So `output` and `reasoning` come from transcripts only, a call known only from a stream holds both as `null`, and the session collector reads the root's own transcript. No stop record names that file in a trial without a plan run (`hooks/capture-agent-stop:5`).
+- In a transcript every line of one message id carries equal usage, and no message id occurs in two transcript files (spike S4, 4,860 and 15,128 ids). Counting each id once matters within a file, where a sum over lines overstates by a factor of 2 to 3, and between a stream and a transcript.
 
 Process units are normalised at the reader: macOS `ru_maxrss` is bytes, Linux is KiB (w3 section 1). CPU time and peak memory cover only the process tree the runner launches itself. Fleet workers run outside that tree, in panes, threads or on another machine, so their `process` fields are `null` with `method: null` in version 1.
 
@@ -310,7 +312,7 @@ Version 1 has no run-time instrumentation: it changes no hook and no fleet spawn
 
 ### 11. Errors and command contract
 
-- A missing transcript makes that node's usage `null` and raises `unknown_nodes`. A collector error makes metrics `null` and prints to stderr. Neither changes an outcome.
+- A missing transcript leaves that node's `output` and `reasoning` `null`, and every bucket `null` when no stream shows the node, and raises `unknown_nodes`: a node counts there when any of its five buckets is `null`, and its `weighted_tokens` is then `null`. A collector error makes metrics `null` and prints to stderr. Neither changes an outcome.
 - A result zeroed after a crash counts as unknown (w2 section 1).
 - Results on stdout, JSON when stdout is not a terminal; diagnostics on stderr.
 - Every `sl bench run` prints its `run_id` first and writes it into every trial record.
@@ -417,16 +419,16 @@ Later:
 | Concurrency and state ownership | ruled | one lock per machine; the gate reads one run id and one valid trial per slot |
 | Error handling and recovery | settled | sections 7, 11 |
 | Security and privacy | settled | G4 and its pre-write check; no billing check, on the owner's statement that every agent runs on a subscription |
-| Performance and limits | ruled | stall thresholds, `accounting_gap` tolerance 0.02 provisional until S5 |
+| Performance and limits | ruled | stall thresholds, `accounting_gap` tolerance 0.02, confirmed by S5 |
 | Observability | ruled | sections 5, 9; AC3's CPU time and peak memory are unknown for fleet workers in version 1, measured only for the runner's own process tree |
 | Testing strategy | settled | section 12 |
 | Compatibility | settled | `metrics.py` untouched, no hook change, no change to fleet spawning |
 | Rollout | settled | section 13 |
-| Research unknowns | spike | S3 to S5, before phase 1 |
+| Research unknowns | settled | S3 to S5 ran on 2026-12-09, results under `## Spikes` |
 
 ## Rulings
 
-- Ruling: `accounting_gap` tolerance is 0.02, provisional (because transcript and session totals should agree once message ids are deduplicated; cost if wrong: valid trials lose token metrics; tune after S5).
+- Ruling, superseded by the S5 ruling below: `accounting_gap` tolerance is 0.02, provisional (because transcript and session totals should agree once message ids are deduplicated; cost if wrong: valid trials lose token metrics; tune after S5).
 - Ruling: stall thresholds are 600 s per tool call and 300 s between API calls (because a full suite run takes minutes and model calls take seconds; cost if wrong: false or missed stall flags, diagnostics only).
 - Ruling: Edit, Write, NotebookEdit and any Bash call reset the redundant-call window (because Bash may change files; cost if wrong: some redundant calls are missed).
 - Ruling: trial records go to `$SUPERLITE_HOME/bench/trials.jsonl` (because that folder already holds untracked ledgers, `telemetry.py:59`; cost if wrong: a move).
@@ -454,6 +456,10 @@ Later:
 - Ruling: a login error makes a trial `invalid` by the existing sign-in marks, and a quota limit reached mid-trial is not recognised in version 1 (because no error text is known and the usage check runs before every trial; cost if wrong: one trial scored as a failure).
 - Ruling: the baseline side and the candidate side of a comparison use one shape, a repeat with status, checkpoint weights and metric values (because the baseline file holds no node tree; cost if wrong: none, the ledger keeps the nodes).
 
+- Ruling, after spike S5: the tolerance of `accounting_gap` stays 0.02 (because the measured gap was 0.0 in five buckets on one run with a subagent and a resume; cost if wrong: valid trials lose token metrics, visible as `unknown_nodes`).
+- Ruling, after spike S5: session totals are the `modelUsage` of the last `result` event per session id (because `usage` leaves out in-process subagents, 1,244 against 1,601 output tokens; cost if wrong: every trial with a subagent fails the accounting check).
+- Ruling, after spike S5: a headless root's usage comes from its own transcript and the subagent files beside it, found by session id, and a stream gives no `output` and no `reasoning` (because the stream's values are placeholders and no stop record names these files outside a plan run; cost if wrong: token metrics of headless trials are `null` until the lookup is fixed).
+
 ## Open points
 
 - Fleet trials under a seal need a Herdr backend (`fleet.py:108`); a T3-only machine cannot run capabilities 10 and 11.
@@ -464,9 +470,11 @@ Later:
 | Spike | Question | Decides |
 |---|---|---|
 | S1 | done: T3 workers leave stop records with transcripts | the transcript collector covers T3 threads |
-| S3 | do transcripts carry `output_tokens_details.thinking_tokens` under adaptive thinking? | `reasoning` is filled, or stays `null` |
-| S4 | do a parent transcript and its subagent files repeat message ids, and does a resumed lead copy earlier messages into a new file (w2 section 4, r2 section 4)? Sized on 20 stored transcripts | the size of the error the message-id rule removes |
-| S5 | are per-step `output_tokens` in transcripts and stream logs final values or placeholders, and does the largest snapshot match the session totals (w2 section 4)? One headless run | the `accounting_gap` tolerance, and whether `output` stays `null` for transcript-only nodes |
+| S3 | done: transcripts carry `output_tokens_details.thinking_tokens` on every usage object (29,845 of 29,845 across 4 models); streams carry none | `reasoning` is filled from transcripts |
+| S4 | done: no message id repeats between a parent transcript and its subagent files (0 of 20 sessions) or between session files (0 of 15,128 ids), and a resume appends to the same file without copying | the rule removes a factor of 2 to 3 within a file and nothing between transcript files |
+| S5 | done: transcript counts are final and equal the session's `modelUsage` in all five buckets (gap 0.0); stream counts for `output` are placeholders | the tolerance stays 0.02; `output` is `null` for a call known only from a stream |
+
+Results and numbers: `docs/research/core-9/s3-s5-spike-results.md`.
 
 ## Sources
 
