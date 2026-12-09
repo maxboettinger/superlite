@@ -110,6 +110,29 @@ def test_path_after_a_code_span_is_no_run_step(text, cmds):
     assert fr.writer_commands(text) == cmds
 
 
+@pytest.mark.parametrize("text,cmds", [
+    ("Run `scripts/lint-notes` with `tools/pool.md`.", ["scripts/lint-notes"]),
+    ("Run `scripts/lint-notes` with `x.json`.", ["scripts/lint-notes"]),
+    ("Run `python3.11 tools/x.py` with `tools/pool.md`.", ["python3.11 tools/x.py"]),
+    ("Do not run `foo` but run `bar`.", ["bar"]),
+    ("Don't run `foo`, but then run `bar` and `baz`.", ["bar", "baz"]),
+    ("Do not run `foo` but `bar`.", []),
+    ("Run `markdownlint` scripts/lint.py.", ["markdownlint"]),
+    ("Run `markdownlint` pytest.", ["markdownlint"]),
+    ("Run `markdownlint` tests.", ["markdownlint"]),
+    ("Run pytest/check.sh --strict.", ["pytest/check.sh --strict"]),
+    ("Run pytest -q tests/a.py; run python3 scripts/x.py.", ["pytest -q tests/a.py", "python3 scripts/x.py"]),
+    ("Run python3 `scripts/x.py`.", ["python3 scripts/x.py"]),
+])
+def test_writer_commands_review_pass(text, cmds):
+    assert fr.writer_commands(text) == cmds
+
+
+def test_research_commands_unchanged_by_the_writer_fixes():
+    assert fr.brief_commands("Run `markdownlint` scripts/lint.py.") == ["scripts/lint.py", "markdownlint"]
+    assert fr.brief_commands("Run pytest/check.sh --strict.") == ["pytest"]
+
+
 def test_rewrapped_standing_note_path_step_is_skipped(tmp_path):
     import backlog_brief as bb
     sd = tmp_path / ".superlite"
@@ -127,6 +150,7 @@ def test_writer_commands_is_linear():
     from test_research_bash_check_987 import _assert_linear
     _assert_linear(fr.writer_commands, lambda n: "It must pass `lint x`, run scripts/lint-notes a/b and read `a.py`. " * n + "\n", 10000)
     _assert_linear(fr.writer_commands, lambda n: "`" * n + " lint " + "``" * n + "\n", 5000)
+    _assert_linear(fr.writer_commands, lambda n: "`" * n + "\n" + "\n" * n, 200000)  # a long unclosed fence, many short lines
 
 
 def _writer_brief(sd, out):
