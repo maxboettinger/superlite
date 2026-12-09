@@ -117,11 +117,11 @@ if [ "$files" -lt 5 ] && [ "$lines" -lt 150 ]; then
 fi
 [ "$files" -lt 5 ] && [ "$lines" -lt 150 ] && exit 0
 
-# A final-reviewer stop record newer than the merge-base commit time counts as a verdict.
-bt="$(git log -1 --format=%ct "$base" 2>/dev/null)"
-if [[ $bt =~ ^[0-9]+$ ]] && [ -f "$sd/metrics.jsonl" ]; then
-  bms=$((bt * 1000))
-  tre='"t"[[:space:]]*:[[:space:]]*([0-9]+)'
+# A final-reviewer stop record newer than the merge-base commit time counts as a verdict. It may sit in metrics.jsonl, in
+# final-reviews.jsonl (kept by `orchestrator end`) or in a remote fleet worker's mirror remote/<wid>/metrics.jsonl.
+_verdict() {   # FILE: 0 when FILE has a qualifying final-reviewer stop newer than $bms
+  [ -f "$1" ] || return 1
+  local line tre='"t"[[:space:]]*:[[:space:]]*([0-9]+)'
   while IFS= read -r line || [ -n "$line" ]; do
     [[ $line == *'"type":"superlite:final-reviewer"'* || $line == *'"type": "superlite:final-reviewer"'* \
       || $line == *'"type":"fleet:superlite:final-reviewer"'* || $line == *'"type": "fleet:superlite:final-reviewer"'* ]] || continue
@@ -129,8 +129,18 @@ if [[ $bt =~ ^[0-9]+$ ]] && [ -f "$sd/metrics.jsonl" ]; then
       [[ $line == *'"ev":"stop"'* || $line == *'"ev": "stop"'* ]] && [[ $line == *'Verdict:'* ]] || continue
     fi
     [[ $line =~ $tre ]] || continue
-    [ "${BASH_REMATCH[1]}" -gt "$bms" ] && exit 0
-  done < "$sd/metrics.jsonl" 2>/dev/null
+    [ "${BASH_REMATCH[1]}" -gt "$bms" ] && return 0
+  done < "$1" 2>/dev/null
+  return 1
+}
+bt="$(git log -1 --format=%ct "$base" 2>/dev/null)"
+if [[ $bt =~ ^[0-9]+$ ]]; then
+  bms=$((bt * 1000))
+  _verdict "$sd/metrics.jsonl" && exit 0
+  _verdict "$sd/final-reviews.jsonl" && exit 0
+  for f in "$sd"/remote/*/metrics.jsonl; do
+    _verdict "$f" && exit 0
+  done
 fi
 
 if [ ! -d "$sd" ]; then
