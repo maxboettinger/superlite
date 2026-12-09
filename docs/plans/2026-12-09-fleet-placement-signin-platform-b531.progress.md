@@ -1,0 +1,37 @@
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- unblocked: dispatched T1 T2 T3 at 17:41:06; waiting on fixes: none
+- tests fast passed=1 failed=3 skipped=0 seconds=1.2
+- tests fast passed=3 failed=1 skipped=0 seconds=0.5
+- tests fast passed=57 failed=0 skipped=0 seconds=4.2
+- tests fast passed=0 failed=23 skipped=0 seconds=0.5
+- tests fast passed=157 failed=1 skipped=0 seconds=7.4
+- tests fast passed=96 failed=0 skipped=0 seconds=2.9
+- commit T1 135aa8250a login expired marks
+- commit T2 d7f5f8748e held remote spawn line
+- tests fast passed=119 failed=0 skipped=0 seconds=11.2
+- tests fast passed=741 failed=0 skipped=1 seconds=67.5
+- commit T3 da96a2bfe3 platform key
+- tests fast passed=158 failed=0 skipped=0 seconds=7.8
+- tests full passed=21534 failed=0 skipped=17 seconds=223.5
+- commit T1 6a4db4cfd3 login expired marks
+- tests fast passed=23 failed=1 skipped=0 seconds=2.1
+- commit T2 35725665b1 held remote spawn line
+- tests fast passed=68 failed=0 skipped=0 seconds=8.7
+- commit T3 3719f08d4b platform key
+- Ruling: T1 also commits tests/scripts/test_fleet_remote_login_1093.py - F-T1-1 parametrizes the #1093 real-send and wait tests with the Login expired stop text (plan opinion plan-1-sol-7)
+- commit T1 1899291fd1 login expired marks
+- tests full passed=21539 failed=0 skipped=17 seconds=225.8
+- tests fast passed=24 failed=1 skipped=0 seconds=6.1
+- tests fast passed=25 failed=0 skipped=0 seconds=6.0
+- commit T1 b8e7c8ebbc login expired marks
+- commit T2 8256c49b51 held remote spawn line
+- tests fast passed=69 failed=2 skipped=0 seconds=2.1
+- tests fast passed=71 failed=0 skipped=0 seconds=1.9
+- commit T3 5c4549c2de platform key
+- commit T2 f2298a9189 held remote spawn line
+- commit T3 ef497de94e platform key
+- final review round 1: CHANGES_REQUESTED (1 finding, fixed by F-T2-2; review opinion sol: 6 accepted and fixed, 2 rejected)
+- tests full passed=21547 failed=0 skipped=17 seconds=221.3
+- final review round 2: APPROVED
+Ruling: [scope] #1182 case B: a placed plain `fleet spawn --brief` holds the remote worker line and the send's stdout until the brief lands; a failed send or fs.Gone drops them, so the lead sees only the unchanged `placement: account A skipped on L (not signed in there); local` line and the local worker's line; any other send error still prints the held line (lead's ruling). - cost if wrong: one more placement round
+Ruling: [scope] #1265: test-cmd.json `"platform"` (an OS name or list as `uname -s` prints them, any case, `macos` = `darwin`, null = unset) keeps implementer, fixer and package reviewer off remotes of another OS; the probe starts `echo "os $(uname -s)"`; a malformed value keeps them local; without the key one hint per fresh probe; `--machine` is not checked (lead's ruling). - cost if wrong: one more placement round
