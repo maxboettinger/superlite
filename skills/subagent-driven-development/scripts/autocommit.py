@@ -6,6 +6,8 @@
                                         (--no-squash: one per checkpoint; --final-tree: every task from the final tree; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
     autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
+    autocommit.py baseline --plan P     read-only: the tree against HEAD plus the run's checkpointed files at the newest checkpoint;
+                                        prints a header, then one put-back line per differing path (exit 0 none, 1 some, 2 error)
     autocommit.py clean      delete this run's checkpoint refs (those checkpoints.json records) and the state
 
 Default is OFF: commit_task then records a shadow checkpoint commit (never on HEAD, the
@@ -21,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -568,6 +571,117 @@ def dirty_outside(files: Collection[str], plan: str | Path | None = None) -> lis
     return bad
 
 
+@dataclass(frozen=True)
+class Baseline:
+    header: str
+    actions: list[str]
+
+
+class BaselineError(Exception):
+    """A baseline that cannot be computed (main prints it and exits 2)."""
+
+
+def ls_tree(rev: str, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
+    """{path: (mode, blob)} of the files at or under `paths` in `rev` (literal names, recursive)."""
+    out: dict[str, tuple[str, str]] = {}
+    for i in range(0, len(paths), 200):
+        r = git("ls-tree", "-r", "-z", rev, "--", *paths[i:i + 200], env={"GIT_LITERAL_PATHSPECS": "1"}).stdout
+        for line in r.split("\0"):
+            if line:
+                meta, path = line.split("\t", 1)
+                mode, _kind, blob = meta.split()
+                out[path] = (mode, blob)
+    return out
+
+
+def baseline(plan: str | None) -> Baseline:
+    """The working tree against HEAD plus the run's checkpointed files at the newest checkpoint (read-only).
+
+    `plan` is the plan file (None: any state counts). Actions, sorted by path: `delete P`, `restore REV:P`, `chmod +x P`, `chmod -x P`."""
+    env = {"GIT_OPTIONAL_LOCKS": "0"}
+    st = load_state()
+    entries = st.get("entries") if isinstance(st, dict) else None
+    use = bool(entries) and (not plan or plan_key(st.get("plan")) == plan_key(plan))  # type: ignore[union-attr]
+    head = head_sha()
+    header = f"baseline: HEAD {head[:10] if head else 'unborn'}"
+    files: list[str] = []
+    newest = ""
+    if use:
+        assert entries is not None
+        files = sorted({f for e in entries for f in e["files"]})
+        newest = entries[-1]["sha"]
+        if git("cat-file", "-e", f"{newest}^{{commit}}", check=False).returncode != 0:
+            raise BaselineError(f"baseline: checkpoint {newest} not found; run sl autocommit status")
+        header += f" + {len(files)} checkpointed files at {newest[:10]}"
+    stem = plan_stem(plan)
+    cand: set[str] = set()
+    for e in git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", env=env).stdout.split("\0"):
+        if len(e) > 3:
+            p = e[3:].replace("\\", "/")
+            if not (p.startswith(".superlite/") or "__pycache__/" in p or p.endswith(".pyc")
+                    or (stem and p.startswith(stem + "."))):
+                cand.add(p)
+    held: dict[str, tuple[str, str]] = {}
+    if use:
+        held = ls_tree(newest, files)
+        cand.update(held)
+        cand.update(f for f in files if os.path.isfile(f))
+    fset = set(files)
+
+    def is_held(p: str) -> bool:
+        return p in fset or any(str(a) in fset for a in PurePosixPath(p).parents)
+
+    heldp = {p for p in cand if is_held(p)}
+    exp: dict[str, tuple[str, str]] = {p: v for p, v in held.items() if p in heldp}
+    rest = sorted(cand - heldp)
+    if rest and head:
+        exp.update(ls_tree("HEAD", rest))
+    actual: dict[str, tuple[str, bool, str]] = {}  # path -> (mode, exec, blob)
+    regular: list[str] = []
+    for p in sorted(cand):
+        try:
+            m = os.lstat(p).st_mode
+        except OSError:
+            continue
+        if stat.S_ISLNK(m):
+            blob = git("hash-object", "--stdin", input=os.readlink(p)).stdout.strip()
+            actual[p] = ("120000", False, blob)
+        elif stat.S_ISREG(m):
+            actual[p] = ("100644", bool(m & stat.S_IXUSR), "")
+            regular.append(p)
+    if regular:
+        hashes = git("hash-object", "--stdin-paths", input="\n".join(regular) + "\n").stdout.split()
+        for p, h in zip(regular, hashes):
+            actual[p] = (actual[p][0], actual[p][1], h)
+    actions: list[str] = []
+    for p in sorted(cand):
+        want = exp.get(p)
+        have = actual.get(p)
+        if want and want[0] == "160000":
+            continue
+        if have is None and not os.path.lexists(p) and want is None:
+            continue
+        if have is None:
+            if os.path.lexists(p):  # a folder or other non-file: not ours to judge
+                continue
+            have_exec = False
+        else:
+            have_exec = have[1]
+        if want is None:
+            actions.append(f"delete {p}")
+            continue
+        rev = newest if p in heldp else "HEAD"
+        want_exec = want[0] == "100755"
+        same = have is not None and have[2] == want[1] and (have[0] == "120000") == (want[0] == "120000")
+        if not same:
+            actions.append(f"restore {rev}:{p}")
+            if want[0] != "120000" and want_exec != have_exec:
+                actions.append(f"chmod {'+' if want_exec else '-'}x {p}")
+        elif want[0] != "120000" and want_exec != have_exec:
+            actions.append(f"chmod {'+' if want_exec else '-'}x {p}")
+    return Baseline(header, actions)
+
+
 def edited_since(tree: str, files: Sequence[str]) -> list[str]:
     """Sorted `files` whose working-tree state differs from `tree`: staging them again would change it."""
     idx = str(Path(TEMP_INDEX).resolve())  # O(1)
@@ -929,7 +1043,7 @@ def listing() -> str:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash|--final-tree] "
-             "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|clean [--plan P]")
+             "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|baseline --plan P|clean [--plan P]")
     if any(a == "--trailer" and (i + 1 == len(argv) or argv[i + 1].startswith("--"))
            for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value; O(a)
         named = "trailers:" if split_plan(argv)[0][:1] == ["trailers"] else "apply:"  # O(a)
@@ -940,6 +1054,15 @@ def main(argv: list[str] | None = None) -> int:
     if plan == "":
         print(usage, file=sys.stderr)
         return 2
+    if rest[:1] == ["baseline"] and (len(rest) > 1 or not plan):
+        print(usage, file=sys.stderr)
+        return 2
+    if rest[:1] == ["baseline"]:  # resolve before the chdir below
+        import plan_tools
+        try:
+            plan_file: str | None = str(plan_tools.resolve_plan(plan).resolve())
+        except plan_tools.PlanError:
+            plan_file = None
     import state
     root = state.git_root(plan) if plan else state.default_root()
     if root and Path(root) != Path("."):
@@ -966,6 +1089,14 @@ def main(argv: list[str] | None = None) -> int:
             print(usage, file=sys.stderr)
             return 2
         return apply(squash=squash, trailers=trailers, final_tree=final_tree)
+    elif cmd == "baseline":
+        try:
+            result = baseline(plan_file)
+        except BaselineError as e:
+            print(e, file=sys.stderr)
+            return 2
+        print("\n".join([result.header, *result.actions]))
+        return 1 if result.actions else 0
     elif cmd == "clean":
         clean()
     else:
