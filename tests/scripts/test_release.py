@@ -36,11 +36,20 @@ def fx(repo, tmp_path, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
     for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
         monkeypatch.delenv(k, raising=False)
-    s = {"cmds": [], "tags": "", "fail": None, "tagcalls": [], "golden": [], "flags": [], "pass": True, "claude": 0, "count": "0\t0\n", "subjects": {}}
+    s = {"cmds": [], "tags": "", "fail": None, "tagcalls": [], "golden": [], "flags": [], "pass": True, "claude": 0, "count": "0\t0\n", "subjects": {},
+         "bench_run": (0, "trial 1 done\nrun_id=r1\n"), "gate": 0, "baseline": 0, "live": []}
 
-    def fake_run(cmd, cwd=None, timeout=None):
+    def fake_run(cmd, cwd=None, timeout=None, live=False):
         s["cmds"].append(cmd)
         j = " ".join(cmd)
+        if cmd[1:2] == ["bench"]:
+            s["live"].append((cmd[2], live))
+            if cmd[2] == "run":
+                return s["bench_run"]
+            if cmd[2] == "gate":
+                rc = s["gate"](cmd) if callable(s["gate"]) else s["gate"]
+                return rc, ""
+            return s["baseline"], ""
         if s["fail"] and s["fail"] in j:
             return 1, "boom"
         if cmd[:3] == ["git", "tag", "-l"]:
@@ -505,11 +514,11 @@ def test_docs_name_the_preflight_validate_1253():
     assert ("1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, "
             "tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch "
             "is paid for; a missing `claude` skips it (#1253).") in rel
-    assert ("4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests "
+    assert ("5. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests "
             "(skipped when `claude` is missing).") in rel
     assert ("preflight (with `claude plugin validate --strict .`, before any golden batch, #1253), scoreboard, golden batches, "
             "bump, validate, tag, push") in tools
-    assert "Order: preflight (with claude plugin validate --strict .), scoreboard, golden" in " ".join(release.__doc__.split())
+    assert "Order: preflight (with claude plugin validate --strict .), scoreboard, bench, golden" in " ".join(release.__doc__.split())
 
 
 @pytest.mark.parametrize("dry", [False, True])

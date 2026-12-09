@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Release command: minor and major bumps through `sl release`.
 
-`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--machine M] [--root R]`. Order: preflight (with claude plugin
-validate --strict .), scoreboard, golden run, then bump, validate, commit, tag, push, GitHub release, stable. Exit
+`release.py minor|major [--dry-run] [--no-golden] [--accept-flags] [--bench-run ID] [--machine M] [--root R]`. Order: preflight (with claude plugin
+validate --strict .), scoreboard, bench, golden run, then bump, validate, commit, tag, push, GitHub release, stable. Exit
 codes: 0 released or dry run fine, 1 golden red, 2 refused (also machine busy: a golden case did not start and none is
 red), 3 a step failed after the bump, 4 scoreboard flags need --accept-flags, 130 stopped by Ctrl-C, SIGTERM or SIGHUP
-during the golden run (nothing is released). Stdlib only.
+during the golden run (nothing is released). The bench step also refuses with 2 (runner cannot start, trial set incomplete,
+another revision), exits 4 on an alarm unless --accept-flags comes with --bench-run ID, and exits 130 on Ctrl-C. Stdlib only.
 """
 from __future__ import annotations
 
@@ -31,13 +32,18 @@ LEVEL_CASES = {"minor": ("small", "typical"), "major": ("small", "typical", "lar
 WORKER_MSG = "release runs only in Max's own session, never in a lead or worker"  # O(1)
 GIT_ENV = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")  # O(1)
 VALIDATE = ["claude", "plugin", "validate", "--strict", "."]  # O(1)
+SL = str(Path(__file__).resolve().parent / "sl")  # O(1) the sibling launcher
 VALIDATE_TIMEOUT = 300  # O(1) seconds, preflight only: a hung claude refuses instead of holding the release
 
 
-def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None) -> tuple[int, str]:  # O(command)
-    """Run one external command; return (exit code, output). A missing binary is 127."""
+def _run(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = None, live: bool = False) -> tuple[int, str]:  # O(command)
+    """Run one external command; return (exit code, output). A missing binary is 127.
+    `live` captures stdout only and lets stderr through to the caller; the stdout comes back for every exit code."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_ENV}  # O(env)
     try:  # O(1)
+        if live:  # O(1)
+            p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, timeout=timeout)  # O(command)
+            return p.returncode, p.stdout  # O(output)
         p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)  # O(command)
     except FileNotFoundError:  # O(1)
         return 127, f"{cmd[0]}: not found"  # O(1)
@@ -197,7 +203,39 @@ def _golden(root: Path, level: str, machine: str | None = None) -> int:  # O(cas
     return 0  # O(1)
 
 
-def _publish(root: Path, new: str, b: str, notes: str | None) -> int:  # O(steps)
+def _bench(root: Path, dry: bool, bench_run: str | None, accept: bool) -> tuple[int, str | None]:  # O(trials)
+    """The bench step: run (or reuse) the release trial set, then gate it. Returns (exit code, run id); 0 passes, 4 alarm, 2 refused, 130 stopped.
+    `dry` writes nothing here either way: the baseline is recorded only in `_publish`."""
+    run_id = bench_run  # O(1)
+    try:  # O(1)
+        if run_id is None:  # O(1)
+            rc, out = _run([SL, "bench", "run", "--tier", "release", "--reps", "3", "--resume"], cwd=root, live=True)  # O(trials)
+            if rc == 130:  # O(1)
+                _err("bench run stopped: nothing is released; `sl release` resumes at the open slots")  # O(1)
+                return 130, None  # O(1)
+            last = out.strip().splitlines()[-1] if out.strip() else ""  # O(output)
+            if rc != 0 or not last.startswith("run_id="):  # O(1)
+                _err(f"refused: sl bench run exited {rc}" + ("" if last.startswith("run_id=") else "; no run id printed") + "; rerun sl release to resume")  # O(1)
+                return 2, None  # O(1)
+            run_id = last[len("run_id="):]  # O(1)
+        rc, out = _run([SL, "bench", "gate", "--run", run_id] + (["--accept"] if accept and bench_run else []), cwd=root)  # O(gate)
+    except KeyboardInterrupt:  # O(1)
+        _err("bench step stopped: nothing is released")  # O(1)
+        return 130, None  # O(1)
+    if rc == 0:  # O(1)
+        return 0, run_id  # O(1)
+    if out.strip():  # O(1)
+        _err(out.strip())  # O(1)
+    if rc == 1:  # O(1)
+        _err(f"bench alarm in run {run_id}; review it, then rerun: sl release <level> --bench-run {run_id} --accept-flags")  # O(1)
+        return 4, run_id  # O(1)
+    if rc == 130:  # O(1)
+        return 130, run_id  # O(1)
+    _err(f"refused: sl bench gate --run {run_id} exited {rc} (usage error, incomplete trial set or another revision)")  # O(1)
+    return 2, run_id  # O(1)
+
+
+def _publish(root: Path, new: str, b: str, notes: str | None, run_id: str | None = None) -> int:  # O(steps)
     v, state = f"v{new}", {"commit": False, "pushed": False}  # O(1)
 
     def fail(what: str, out: str) -> int:  # O(1)
@@ -218,6 +256,13 @@ def _publish(root: Path, new: str, b: str, notes: str | None) -> int:  # O(steps
         _err("validate: skipped (claude not found)")  # O(1)
     elif rc != 0:  # O(1)
         return fail("validate", out)  # O(1)
+    if run_id:  # the baseline joins the release commit (`commit -am` skips an untracked file) | O(1)
+        rc, out = _run([SL, "bench", "baseline", "record", "--run", run_id], cwd=root)  # O(1)
+        if rc != 0:  # O(1)
+            return fail("bench baseline record", out)  # O(1)
+        rc, out = _run(["git", "add", "bench/capabilities/baseline.json"], cwd=root)  # O(1)
+        if rc != 0:  # O(1)
+            return fail("git add baseline", out)  # O(1)
     rc, out = _run(["git", "commit", "-am", f"Release {v}"], cwd=root)  # O(1)
     if rc != 0:  # O(1)
         return fail("commit", out)  # O(1)
@@ -272,6 +317,7 @@ def main(argv: list[str]) -> int:  # O(release)
     ap.add_argument("--dry-run", action="store_true", help="print what would be released and change nothing; it still runs the paid golden cases (minor 2, major 3 lead runs, a red one once more); add --no-golden to skip them")  # O(1)
     ap.add_argument("--no-golden", action="store_true", help="skip the paid golden cases; only with --dry-run")  # O(1)
     ap.add_argument("--accept-flags", action="store_true")  # O(1)
+    ap.add_argument("--bench-run", metavar="RUN_ID", help="gate this bench run instead of running trials; with --accept-flags it also accepts that run's bench alarms")  # O(1)
     ap.add_argument("--machine", help="run the golden cases on this saved Herdr machine (as `sl golden run --machine`); local or empty: this machine")  # O(1)
     ap.add_argument("--root", default=".")  # O(1)
     try:  # O(1)
@@ -334,7 +380,11 @@ def main(argv: list[str]) -> int:  # O(release)
         if h and int(time.time() * 1000) - h["time"] <= ship_lock.STALE_MS:  # O(1) an older lock is stale, as acquire reads it
             _err(f"refused: ship lock held by {h.get('batch', '?')}")  # O(1)
             return 2  # O(1)
-    if not a.no_golden:  # O(1)
+    run_id: str | None = None  # O(1)
+    if not a.no_golden:  # O(1) the bench step comes first: a stopped or alarmed benchmark costs no golden run
+        rc, run_id = _bench(root, a.dry_run, a.bench_run, a.accept_flags)  # O(trials)
+        if rc:  # O(1)
+            return rc  # O(1)
         rc = _golden(root, a.level, machine)  # O(cases * run)
         if rc:  # O(1)
             return rc  # O(1)
@@ -361,7 +411,7 @@ def main(argv: list[str]) -> int:  # O(release)
         if why:  # O(1)
             _err(f"refused: {why}")  # O(1)
             return 2  # O(1)
-        return _publish(root, new, b, notes)  # O(steps)
+        return _publish(root, new, b, notes, run_id)  # O(steps)
     finally:  # O(1)
         ship_lock.release(lock, "release")  # O(1)
 
