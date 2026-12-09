@@ -14,8 +14,8 @@ from test_plan_tools import make_plan  # noqa: E402
 
 ST = {"run": "p-20261113", "entries": [{"task": "T1", "sha": "a1"}, {"task": "T2", "sha": "b2"}, {"task": "T1", "sha": "c3"}]}
 TAIL = "restore from it or from your own saved patch, never with `git checkout --` in the shared tree."
-NONE = ("Reviewed version: no checkpoint yet; save `git diff -- <file>` as a patch under .superlite/ before an experiment "
-        "and revert with `git apply -R` of that patch, never with `git checkout --` in the shared tree.")
+NONE = ("Reviewed version: no checkpoint yet; run an experiment in a mutation tree of `HEAD` "
+        "(`sl mutate start HEAD --name NAME`), never edited and reverted in the shared tree, and never with `git checkout --` there.")
 HEAD = ("Reviewed version: newest checkpoint c3 (T1, ref refs/superlite/p-20261113/T1): "
         "`git show c3:<path>` prints a file as reviewed; " + TAIL)
 
@@ -82,3 +82,14 @@ def test_route_brief_file_names_checkpoint(tmp_path, monkeypatch):
     want = ("Reviewed version: T1's checkpoint deadbee (ref refs/superlite/r-1/T1): "
             "`git show deadbee:<path>` prints a file as reviewed; " + TAIL)
     assert any(want in b.read_text() for b in briefs)
+
+
+def test_briefs_without_and_with_checkpoint_hold_no_hand_revert(monkeypatch):
+    task = SimpleNamespace(id="T2", owns=["src/a.py"])
+    for st in (None, ST):
+        monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda st=st: st)
+        text = findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)
+        assert "by hand" not in text and "git apply -R" not in text
+        assert "your `Red run first:` rule" in text
+    monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda: None)
+    assert findings.checkpoint_line(None, "T2") in findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)

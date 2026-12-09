@@ -5,14 +5,14 @@ from pathlib import Path
 AGENT = Path(__file__).resolve().parents[2] / "agents" / "package-reviewer.md"
 
 SCRATCH_LINE = (
-    "- Scratch: every scratch file or folder you make besides an experiment worktree "
+    "- Scratch: every scratch file or folder you make besides a mutation tree "
     "(a copied manifest or lockfile, a virtualenv, a script, a log) goes under "
     "`.superlite/scratch/<NAME>/` in `Root:` (NAME as for `--worker`; `.superlite/` never "
     "shows in `git status`), never elsewhere in the shared tree: the checker refuses its "
     "command checks while `git status` lists an untracked path. A command that needs the "
     "run's start tree runs through `<abs sl> worktree scratch -- COMMAND`; one that needs "
     "the reviewed checkpoint, in a `mutate start` tree (the `Mutation checks:` rule). Remove "
-    "your scratch folder and any experiment worktree before you report; then "
+    "your scratch folder and any mutation tree (`mutate end`) before you report; then "
     "`git status --porcelain --untracked-files=all` lists no untracked path you made except "
     "your new regression tests: name each one you could not remove on a "
     "`shared tree: left <path>` report line and end with status DONE_WITH_CONCERNS."
