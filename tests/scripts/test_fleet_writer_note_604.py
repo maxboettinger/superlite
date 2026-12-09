@@ -88,7 +88,7 @@ def test_note_needs_review_form(world, capsys):
     note = world.proj / "n.md"; note.write_text("x")
     n = len(world.fh.calls)
     assert fleet.main(["spawn", "--note", str(note), "--plan", str(world.sd)]) == 2
-    assert "error: --note is for --for-review or --package" in capsys.readouterr().err
+    assert "error: --note is for --for-review, --package or --role final-reviewer --brief F" in capsys.readouterr().err
     assert len(world.fh.calls) == n
 
 

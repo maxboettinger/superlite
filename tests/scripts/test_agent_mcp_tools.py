@@ -1,16 +1,19 @@
 """Implementer, fixer and package-reviewer agents inherit the session's MCP tools (S1 spike, #98)."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "skills/subagent-driven-development/scripts"))
+import fleet  # noqa: E402
 AGENTS = ["implementer", "implementer-haiku", "implementer-opus", "fixer-sonnet", "fixer-sonnet-high", "fixer-opus", "package-reviewer",
           "checker"]
 DISALLOWED = ("disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, "
               "EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, "
               "TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, "
               "mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, "
-              "mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request")
+              "mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request, Artifact, ArtifactComments, ArtifactData")
 
 
 def frontmatter(name):
@@ -26,6 +29,14 @@ def test_agents_admit_mcp_tools():
         assert not any(line.startswith("tools:") for line in fm), name
         assert fm.count(DISALLOWED) == 1, name
     assert "tools: Read, Grep, Glob" in frontmatter("final-reviewer")
+
+
+def test_agents_deny_lean_artifact_tools():
+    """In-process subagents drop the Artifact schemas fleet workers already deny through LEAN_DENY (#1680)."""
+    names = [t.strip() for t in DISALLOWED.split(":", 1)[1].split(",")]
+    artifact = tuple(n for n in fleet.LEAN_DENY if n.startswith("Artifact"))
+    assert artifact == ("Artifact", "ArtifactComments", "ArtifactData")
+    assert [n for n in artifact if n not in names] == []
 
 
 def test_agents_never_get_agent_tool():

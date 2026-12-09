@@ -1317,6 +1317,12 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     if before:  # O(1)
         extra["reds_before"] = before  # O(1)
     _write(jp, json.dumps({**rep, **extra, **({"partial": True} if part else {}), "id": wid, "label": label, "role": w.get("role") or "implementer", "source": source, "report": str(mp)}, indent=2) + "\n")  # O(len)
+    if role == "final-reviewer" and rep["status"] in ("APPROVED", "CHANGES_REQUESTED"):  # O(1)
+        try:  # the Stop hook reads the kept file when no stop record names the verdict; a failed keep must not lose the report | O(1)
+            ra = importlib.import_module("run_archive")  # O(1)
+            ra.keep_review(Path(sd), wid, rep["status"], ra.branch_of(Path(sd)))  # O(size)
+        except Exception:  # O(1)
+            pass  # O(1)
     return rep, unrun, part  # O(1)
 
 
