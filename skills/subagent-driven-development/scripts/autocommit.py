@@ -888,7 +888,7 @@ def listing() -> str:
         drop = dropped_files(head_sha(), squash_entries(st["entries"]), st["entries"][-1]["sha"])
         if drop:
             out.append(f"apply leaves out of every commit: {names(drop)} (in an earlier checkpoint, not in the final tree)")
-        again = replaced_files(st)
+        again = [] if drop else replaced_files(st)  # a dropped file switches apply to final-tree mode: no earlier version lands
         if again:
             out.append(f"apply commits an earlier version of: {names(again)}; apply --final-tree commits only the final content")
     return "\n".join(out)
