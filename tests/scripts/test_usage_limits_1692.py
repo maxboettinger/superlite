@@ -94,3 +94,10 @@ def test_mark_drops_expired(monkeypatch):
     ul.mark("b", 1796826000000)
     data = json.loads((history.home() / "usage-limits.json").read_text())
     assert set(data["accounts"]) == {"b"}
+
+
+def test_github_api_rate_limit_is_no_stop():
+    assert ul.limit_until("GitHub API rate limit reached", REF, "UTC") is None
+    assert ul.limit_until("GitHub API rate limit reached, resets 2pm", REF, "UTC") is None
+    assert ul.limit_until("5-hour limit reached ∙ resets 2pm", REF, "UTC") == 1796824800000
+    assert ul.limit_until("Claude usage limit reached", REF, "UTC") == REF + ul.FALLBACK_MS

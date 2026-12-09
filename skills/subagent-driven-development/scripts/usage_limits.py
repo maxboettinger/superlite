@@ -24,7 +24,7 @@ STOP = re.compile(  # the stop phrase at the start, after leading non-word chara
     r"\W*(?:claude(?: ai)? usage limit reached"
     r"|you(?:'|’)ve (?:hit|reached) your\b.{0,40}?\blimit\b"
     r"|you have (?:hit|reached) your\b.{0,40}?\blimit\b"
-    r"|(?:[\w-]+ ){0,3}limit reached\b)",
+    r"|(?!(?:[\w-]+ ){0,3}?(?:rate|api) )(?:[\w-]+ ){0,3}limit reached\b(?=.*(?:\bresets?\b|\|\d{10}\b)))",  # a generic form needs a reset clause or epoch, and no rate/api word
     re.I | re.S,
 )
 EPOCH = re.compile(r"\|(\d{10})\b")  # O(1)
