@@ -6,7 +6,7 @@ projection: fixed forecast saved at lint 2026-12-09T10:14:18 (plan edited since)
 wall-clock (min)               n/a      31.8  n/a
 agent cost (USD, +rework)      0.71      0.68  -0.04 (-5%)
 task-minutes                  26.2       3.1  -23.2 (-88%)
-agents                         n/a         8  n/a
+agents                         n/a        11  n/a
 cost split: agents $0.43, rework $0.38, coordinator n/a, total $0.81
 concurrency: peak 2 at once (projected 2); critical path actual T2; projected T2 (13.6 min)
 model mix: sonnet 3 tasks $0.81

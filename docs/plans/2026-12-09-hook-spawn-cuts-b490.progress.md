@@ -21,3 +21,4 @@
 - commit T2 6ee0e74151 final-review-check reads git files
 - final review round 1: APPROVED (FR1, no findings); sol 6 findings: 5 fixed (F-T2-1..5), 1 rejected
 - tests full passed=19981 failed=0 skipped=12 seconds=661.4
+- final review round 2: APPROVED (FR2, no findings; reviewed the d1750c20 fix round)
