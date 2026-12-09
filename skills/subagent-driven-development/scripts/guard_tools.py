@@ -1501,7 +1501,7 @@ _EXTRACT = r"\.(?:extractall|extract)\s*\("  # O(1)
 
 
 def _imported_module(code: str, pos: int) -> bool:  # O(len(code)) | the receiver before .extract is a plain name (or the full path of a module) an import binds and no other binding form of the code names (#1503)
-    m = re.search(r"([^\W\d]\w*(?:\.\w+)*)\s*$", code[max(0, pos - 200):pos])  # O(200)
+    m = re.search(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\s*$", code[max(0, pos - 200):pos])  # O(200)
     if m is None:  # a call or subscript receiver is an archive  # O(1)
         return False  # O(1)
     recv = m.group(1)  # the guard has spelled an alias out as its module path: both readings count  # O(1)

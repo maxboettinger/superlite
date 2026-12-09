@@ -101,6 +101,8 @@ def test_cause_line_survives_a_literal_import_spanning_lines():
     "import decode\ntry:\n    pass\nexcept E as decode:\n    decode.extractall(p)\n",
     "import decode\ng = lambda decode: decode.extractall(p)\n",
     "import decode\nclass decode:\n    pass\ndecode.extractall(p)\n",
+    "import decode\nf().decode.extractall(p)\n",
+    "import decode\nx[0].decode.extract(p)\n",
 ])
 def test_shadowed_or_dotted_receiver_is_an_archive(code):
     assert py(code)[0] == ["?"]
