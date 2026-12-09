@@ -1,5 +1,5 @@
 # tests/scripts/test_fleet_placement_platform_1265.py
-import json, sys
+import json, subprocess, sys
 from pathlib import Path
 import pytest
 from test_fleet_placement import env, workers  # noqa: F401 | env is a fixture
@@ -123,3 +123,27 @@ def test_fleet_md_and_config_md():
     assert any(all(s in x for s in ("(#1265)", "probe.json", '"platform"')) for x in fleet)
     cfg = (REPO / "docs" / "config.md").read_text(encoding="utf-8").splitlines()
     assert any('"platform"' in x and "uname -s" in x for x in cfg)
+
+
+def _linked_worktree(tmp_path, monkeypatch):
+    """A main repo with one commit and a linked worktree of it; returns (main, worktree)."""
+    for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+        monkeypatch.delenv(k, raising=False)
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    main.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["worktree", "add", "-q", "--detach", str(wt)]):
+        subprocess.run([*git, *args], cwd=main, check=True, capture_output=True)
+    return main, wt
+
+
+def test_linked_worktree_follows_main_platform(env, monkeypatch, capsys, tmp_path):
+    _os(monkeypatch, ("Linux", []))
+    main, wt = _linked_worktree(tmp_path, monkeypatch)
+    (main / ".superlite").mkdir()
+    _cmd(main / ".superlite", {"test": "uv run pytest", "test_file": FILE, "platform": "darwin"})
+    sd = wt / ".superlite"
+    sd.mkdir()
+    workers(type("E", (), {"sd": sd}), None, None, None)
+    assert fp.choose(sd, "implementer", wt, now=1.0) is None
+    assert 'test-cmd.json "platform" is darwin and the machine runs Linux (#1265)' in capsys.readouterr().err

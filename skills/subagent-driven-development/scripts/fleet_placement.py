@@ -382,9 +382,16 @@ def local_only(sd: str | Path, project: str | Path, brief: str | Path) -> list[s
         return [str(brief)]  # O(1)
 
 
-def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k): the run folder's test-cmd.json, else the project's; {} when unreadable or not an object
+def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k + m): an own run folder's test-cmd.json, else the file testcmd resolves for the project (a linked worktree follows the main checkout's, #638), else the project's own file; {} when unreadable or not an object
+    own = Path(project) / ".superlite"  # O(1)
     p = Path(sd) / "test-cmd.json"  # O(1)
-    return jsonfile.read_object(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
+    if p.exists() and Path(sd).resolve() != own.resolve():  # a run override, what a remote worker gets | O(1)
+        return jsonfile.read_object(p)  # O(k)
+    import testcmd  # noqa: PLC0415 | O(1)
+    cfg, src, _ = testcmd.config_source(Path(project))  # O(m + f)
+    if src == "test-cmd.json" and isinstance(cfg, dict):  # O(1)
+        return cfg  # O(1)
+    return jsonfile.read_object(own / "test-cmd.json")  # a file without "test" is no command config for testcmd, placement still reads it | O(k)
 
 
 def probe_words(sd: str | Path, project: str | Path, keys: Iterable[str] = PROBE_KEYS) -> list[str]:  # O(k): the first words of the test commands that a remote machine has to provide itself
