@@ -29,8 +29,6 @@ Fleet mode (user asks): `"$SL" fleet on` before the first dispatch, then `fleet.
 
 Order: plan -> `"$SL" plan_tools prune --plan $PLAN` -> `"$SL" plan_tools lint --plan $PLAN --spec SPEC --stable` (lists STABLE and FIX tasks, writes `.superlite/stable.json`; prints `SEND BEFORE ANY PLAN EDIT:`, ends `DISPATCH NOW: T2 T4` or `none`) -> `dispatch` and start every task on that line this turn -> only then patch the FIX tasks -> re-lint -> dispatch the newly stable ones -> repeat until lint passes.
 
-Each round run lint's `THEN LOG` line.
-
 Lint `WARNING: TESTS: no test command resolves`: run `"$SL" testcmd --propose`, then `--write` (or `**Tests:** fast cmd=`).
 
 Dispatched tasks are frozen: keep blocks byte-identical, else lint says `FROZEN:` (restore them). `MISSED TARGET:` warns: split or stub those tasks, or `Ruling: accept predicted <N> min - <why sequential> - <cost>`.
@@ -53,7 +51,7 @@ Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy
 3. Task message (batch: one message, in order): heading, `SUPERLITE=<abs plugin root>`, `PLAN=<abs plan path>`, `ROOT=<abs run root>`, "your task text: `<abs sl> task Tn --plan PLAN`", Owns and files not to touch, Review Focus categories, rulings and interface names (a fake returns the producer's `e.g.` examples), the literal absolute `sl` path (no `$SL`), verify command (batch: one per member, each with its own `--task Tn` and PATHS, run on its own: `<abs sl> run_tests --fast PATHS --task Tn --background` (or `--affected` for `--fast PATHS`), then run the printed `wait:` line in the foreground (never as a background command) and end the turn only after it reports), "before DONE remove what you created (simulators, build folders, temp files)", and for haiku the full task block instead of `task`, and "reply in at most 200 words: status DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED, files, test result, `Red run:` line, open questions".
 4. Record DONE tasks in one call (hidden checkpoints; `sl autocommit on`: real): `"$SL" commit_task T3 T5 --plan $PLAN --dispatch` commits each task's files, prints `Tn <sha>`, `Tn FAILED` or `Tn: no change since its last checkpoint <sha>` (one task: the SHA), then `next:`/dispatch lines. FAILED (unowned files, syntax/import): send it back. DONE_WITH_CONCERNS: fix correctness ones first. NEEDS_CONTEXT: answer. BLOCKED: log it; Sonnet (also red after DONE, before commit): `pool remove ID`, `routing retry --task Tn` once, else a fixer a tier up. A haiku miss (NEEDS_CONTEXT, BLOCKED, red): `routing miss --task Tn`; no Haiku retry. Act on `next:` lines. Human step: `"$SL" hold Tn --reason R`, `--release Tn`. A task touching another task's file: `commit_task Tn --also F --ruling "..."`; it then owns it for the run (several: the first). A file granted to running Tn outside its Owns: register it now, `commit_task Tn --claim F --ruling TEXT` (or `run_tests --task Tn --also F`); commit Tn at DONE (that `next:` waits); other trees hold F at base till then.
 5. `commit_task` starts `probe_run --commit` and, per fully committed seam, `pt_review contract --seam` in the background. A pass logs `verified`; a mismatch is an incident (`fixing.md`).
-6. Probe failures: `incident hotspots --files <task files>` first; open ones to fixers (`fixing.md`); false positive: `probe_run --dismiss ID`. `commit_task` accepts any task's generated `tests/regression/` files.
+6. Probe failures: `incident hotspots --files <task files>` first; open ones to fixers (`fixing.md`); false positive: `probe_run --dismiss ID`.
 
 ## Reviews (D16)
 
@@ -74,7 +72,7 @@ flowchart LR
 - Every test run is `run_tests ... --background`; wait in Final review 2 and 5.
 - Re-record snapshot references: `run_tests --task Tn --record --fast PATHS` (in Tn's tree, copied back).
 - `run_tests`, `dispatch` refuse below 20 GB free (warn below 50): `"$SL" trees clean`.
-- Research or a finding check that spans more than 3 files goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`; off: `superlite:researcher`, or Explore for a broad sweep); keep only its conclusions and file:line evidence.
+- Research or a finding check that spans more than 3 sources goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section).
 
 ## Final review
 
