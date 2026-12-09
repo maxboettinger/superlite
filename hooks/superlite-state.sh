@@ -86,17 +86,19 @@ _sl_top() {
 }
 
 # _sl_common TOP: the git common dir of the checkout at TOP into SL_COMMON, read from `.git` as state.common_dir does
-# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file.
+# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file. SL_GITDIR gets the checkout's own
+# git dir (`.git` or the `gitdir:` target), empty in the same cases.
 _sl_common() {
   local top="${1%/}" gd c up
-  SL_COMMON=""
-  if [ -d "$top/.git" ]; then SL_COMMON="$top/.git"; return 0; fi
+  SL_COMMON=""; SL_GITDIR=""
+  if [ -d "$top/.git" ]; then SL_COMMON="$top/.git"; SL_GITDIR="$top/.git"; return 0; fi
   _sl_line "$top/.git"
   case "$SL_LINE" in gitdir:*) ;; *) return 0 ;; esac
   gd="${SL_LINE#gitdir:}"
   gd="${gd#"${gd%%[![:space:]]*}"}"; gd="${gd%"${gd##*[![:space:]]}"}"
   _sl_trim gd
   case "$gd" in /*|[A-Za-z]:/*) ;; *) gd="$top/$gd" ;; esac
+  SL_GITDIR="$gd"
   if [ -f "$gd/commondir" ]; then
     _sl_line "$gd/commondir"; c="$SL_LINE"
     c="${c%"${c##*[![:space:]]}"}"

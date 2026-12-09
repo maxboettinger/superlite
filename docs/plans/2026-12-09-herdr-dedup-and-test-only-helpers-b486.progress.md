@@ -1,0 +1,8 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- unblocked: dispatched T1 T2 at 09:16:28; waiting on fixes: none
+- tests fast passed=13 failed=1 skipped=0 seconds=0.9
+- tests fast passed=83 failed=0 skipped=0 seconds=8.6
+- commit T1 6ee8cfd9a7 herdr status and session dedup
+- commit T2 a23582119a drop nonce_of and agent_trees
+- tests full passed=19952 failed=0 skipped=12 seconds=493.8
+- final review round 1: APPROVED

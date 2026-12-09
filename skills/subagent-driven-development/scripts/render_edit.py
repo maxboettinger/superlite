@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Record a lead's throwaway render-check edits so the guard allows them until they are restored.
 
-    render_edit.py start F [F ...] [--plan P] | restore [F ...] | status
+    render_edit.py start F [F ...] [--plan P] | restore [F ...] | status | verify [--plan P]
 
 `start` records each file in `.superlite/render-edits.json` (the guard then allows edits to it); it refuses a file
 with uncommitted changes, one a plan task owns, one outside the run root and a protected `.superlite` file.
 `restore` puts the files back to HEAD (a file that did not exist is deleted) and drops them from the record.
-`status` lists the applied files, exit 1 when any. Errors: `render_edit: <reason>` on stderr, exit 2. Stdlib only.
+`status` lists the applied files, exit 1 when any.
+`verify` asks git with the file list `maxapp remote` ships (`ls-files --cached --others --exclude-standard`) and prints one line
+per applied file: `sent F`, `absent F` or `not sent F: ignored by <source>:<line>:<pattern>`; exit 1 when any is not sent. Errors: `render_edit: <reason>` on stderr, exit 2. Stdlib only.
 """
 # Complexity notation:
 #   k = files given, a = applied files, n = tasks in the plan
@@ -26,7 +28,7 @@ import next_tasks as nt  # noqa: E402 | O(1)
 import plan_tools as pt  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
-USAGE = "usage: sl render_edit start F [F ...] [--plan P] | restore [F ...] | status"  # O(1)
+USAGE = "usage: sl render_edit start F [F ...] [--plan P] | restore [F ...] | status | verify [--plan P]"  # O(1)
 FILE = "render-edits.json"  # O(1)
 
 
@@ -134,12 +136,69 @@ def _restore(root: Path, sd: Path, files: list[str]) -> int:  # O(a*spawn)
     return 0  # O(1)
 
 
+def _gitb(root: Path, *args: str | bytes, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:  # O(1) + spawn, bytes mode: git's NUL output stays untranslated
+    return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True)  # O(1) + spawn
+
+
+def _fields(out: bytes) -> list[str]:  # O(len) the NUL-separated fields of git's output as str
+    return [os.fsdecode(x) for x in out.split(b"\0")]  # O(len)
+
+
+def verify(root: Path, sd: Path) -> int:  # O(a + spawn) print whether each recorded file reaches a `maxapp remote` run, 1 when any does not
+    files = applied(sd)  # O(a log a)
+    if not files:  # O(1)
+        if (Path(sd) / FILE).exists() and not _read(sd):  # O(file)
+            return _fail(f"cannot read {Path(sd) / FILE}; fix or remove it")  # O(1)
+        print("nothing recorded")  # O(1)
+        return 0  # O(1)
+    here = [rel for rel in files if (Path(root) / rel).exists()]  # O(a)
+    sent: set[str] = set()  # O(1)
+    if here:  # O(1)
+        r = _gitb(root, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                  *(os.fsencode(x) for x in here))  # O(1) + spawn
+        if r.returncode:  # O(1)
+            return _fail(f"git ls-files failed: {os.fsdecode(r.stderr).strip()}")  # O(1)
+        sent = {x for x in _fields(r.stdout) if x}  # O(a)
+    rules: dict[str, str] = {}  # O(1)
+    left = [rel for rel in here if rel not in sent]  # O(a)
+    if left:  # O(1) a nested repository: ls-files lists it as `sub/` and the tar recurses into it, whatever a parent ignore line says
+        dirs = sorted({d for rel in left for d in (p.as_posix() for p in Path(rel).parents) if d != "."})  # O(a*d)
+        if dirs:  # O(1)
+            n = _gitb(root, "--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--",
+                      *(os.fsencode(d) for d in dirs))  # O(1) + spawn
+            if n.returncode:  # O(1)
+                return _fail(f"git ls-files failed: {os.fsdecode(n.stderr).strip()}")  # O(1)
+            nested = [x for x in _fields(n.stdout) if x.endswith("/")]  # O(a)
+            sent |= {rel for rel in left if any(rel.startswith(d) for d in nested)}  # O(a*d)
+    left = [rel for rel in left if rel not in sent]  # O(a)
+    if left:  # O(1)
+        c = _gitb(root, "check-ignore", "-v", "-z", "--stdin", stdin=os.fsencode("\0".join(left) + "\0"))  # O(1) + spawn
+        if c.returncode not in (0, 1):  # O(1)
+            return _fail(f"git check-ignore failed: {os.fsdecode(c.stderr).strip()}")  # O(1)
+        parts = _fields(c.stdout)  # O(a)
+        for i in range(0, len(parts) - 3, 4):  # O(a) iterations
+            rules[parts[i + 3]] = f"{parts[i]}:{parts[i + 1]}:{parts[i + 2]}"  # O(1)
+    bad = False  # O(1)
+    for rel in files:  # O(a) iterations
+        if rel in sent:  # O(1)
+            print(f"sent {rel}")  # O(1)
+        elif rel not in here:  # O(1)
+            print(f"absent {rel}")  # O(1)
+        else:  # O(1)
+            bad = True  # O(1)
+            print(f"not sent {rel}: ignored by {rules[rel]}" if rel in rules else f"not sent {rel}: git does not list it")  # O(1)
+    return 1 if bad else 0  # O(1)
+
+
 def main(argv: Sequence[str] | None = None) -> int:  # O(k*(n + spawn))
     args = list(sys.argv[1:] if argv is None else argv)  # O(k)
-    if not args or args[0] not in ("start", "restore", "status"):  # O(1)
+    if not args or args[0] not in ("start", "restore", "status", "verify"):  # O(1)
         print(USAGE, file=sys.stderr)  # O(1)
         return 2  # O(1)
     cmd, rest, plan = args[0], args[1:], None  # O(1)
+    if cmd == "verify" and (rest and (len(rest) != 2 or rest[0] != "--plan")):  # O(1) verify takes no argument or exactly `--plan P`
+        print(USAGE, file=sys.stderr)  # O(1)
+        return 2  # O(1)
     if "--plan" in rest:  # O(k)
         i = rest.index("--plan")  # O(k)
         plan = rest[i + 1] if i + 1 < len(rest) else None  # O(1)
@@ -157,6 +216,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(k*(n + spawn))
         return _start(root, sd, rest, plan)  # O(k*(n + spawn))
     if cmd == "restore":  # O(1)
         return _restore(root, sd, rest)  # O(a*spawn)
+    if cmd == "verify":  # O(1)
+        return verify(root, sd)  # O(a + spawn)
     files = applied(sd)  # O(a log a)
     for rel in files:  # O(a)
         print(rel)  # O(1)

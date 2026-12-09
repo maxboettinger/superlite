@@ -74,6 +74,7 @@ flowchart LR
 - Every test run is `run_tests ... --background`; wait in Final review 2 and 5.
 - Re-record snapshot references: `run_tests --task Tn --record --fast PATHS` (in Tn's tree, copied back).
 - `run_tests`, `dispatch` refuse below 20 GB free (warn below 50): `"$SL" trees clean`.
+- Research or a finding check that spans more than 3 files goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`; off: `superlite:researcher`, or Explore for a broad sweep); keep only its conclusions and file:line evidence.
 
 ## Final review
 
@@ -110,9 +111,5 @@ Ask only for an irreversible, destructive, security-sensitive or outward step (m
 
 | Thought or act | Do instead |
 |---|---|
-| Pasting the prime or a task before READY | Send "Read <abs>/.superlite/prime.md, then reply READY"; wait |
-| Work to a busy agent, or "after T3" | `dispatch` |
 | Editing code, raw `pytest`, or a foreground suite | Fixer agent; `run_tests --background` |
-| Committing by hand | `commit_task T3 T5 --dispatch` |
-| Killing by image name | By PID only |
 | `sleep`/`until grep` polling loop | `fleet wait --wave`, `run_tests --wait` |

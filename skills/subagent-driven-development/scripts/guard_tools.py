@@ -2926,7 +2926,8 @@ def _eval_code(cmd: str, args: list[str]) -> tuple[str, str] | None:  # O(len(ar
             re.fullmatch(r"-[BEIOSbdqsuvx]*c", w) is not None)  # O(1)
     elif cmd in _NODE:  # O(1)
         lang, skipv, val = "js", {"-r", "--require", "--import", "--loader", "--experimental-loader", "--input-type",
-                                  "-C", "--conditions"}, lambda w: w in ("-e", "-p", "--eval", "--print", "-pe", "-ep")
+                                  "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title", "--preload"}, (
+            lambda w: w in ("-e", "-p", "--eval", "--print", "-pe", "-ep"))
     elif cmd == "ruby":  # O(1)
         lang, skipv, val = "rb", {"-r", "-I", "-C"}, lambda w: re.fullmatch(r"-[A-Za-z0-9]*e", w) is not None  # O(1)
     elif cmd == "php":  # O(1)

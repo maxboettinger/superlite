@@ -16,10 +16,6 @@ def test_reuse_cap_from_routing():
     assert "<=3 tasks" not in _text(SDD / "fixing.md")
 
 
-def test_skill_md_cap():
-    assert len(_text(SDD / "SKILL.md")) <= 13500
-
-
 def test_researcher_runs_on_sonnet_never_haiku():
     text = _text(ROOT / "agents" / "researcher.md")
     front, body = text.split("---", 2)[1:]

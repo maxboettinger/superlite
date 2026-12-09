@@ -1,0 +1,24 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- unblocked: dispatched T1 T2 at 10:14:24; waiting on fixes: none
+- tests fast passed=3 failed=2 skipped=0 seconds=1.1
+- tests fast passed=2 failed=5 skipped=0 seconds=4.1
+- tests fast passed=40 failed=0 skipped=0 seconds=1.5
+- tests fast passed=972 failed=0 skipped=0 seconds=121.5
+- commit T1 d4c813c843 compact-nudge marker short-circuit
+- commit T2 e7c90d7c0e final-review-check reads git files
+- unblocked: dispatched T3 at 10:20:11; waiting on fixes: none
+- tests fast passed=12 failed=5 skipped=0 seconds=6.1
+- tests fast passed=874 failed=0 skipped=0 seconds=131.9
+- commit T3 b91bd3e3e9 final-review-check edge cases from the plan pass
+- tests fast passed=874 failed=0 skipped=0 seconds=122.3
+- tests fast passed=4 failed=0 skipped=0 seconds=46.7
+- tests full passed=19971 failed=0 skipped=12 seconds=535.6
+- tests fast passed=19 failed=3 skipped=0 seconds=14.1
+- tests fast passed=16 failed=6 skipped=0 seconds=10.2
+- tests fast passed=22 failed=0 skipped=0 seconds=10.1
+- tests fast passed=15 failed=7 skipped=0 seconds=11.2
+- tests fast passed=22 failed=0 skipped=0 seconds=9.7
+- commit T2 6ee0e74151 final-review-check reads git files
+- final review round 1: APPROVED (FR1, no findings); sol 6 findings: 5 fixed (F-T2-1..5), 1 rejected
+- tests full passed=19981 failed=0 skipped=12 seconds=661.4
+- final review round 2: APPROVED (FR2, no findings; reviewed the d1750c20 fix round)

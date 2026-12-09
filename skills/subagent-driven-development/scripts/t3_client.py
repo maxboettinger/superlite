@@ -21,6 +21,10 @@ class T3Error(herdr_client.HerdrError):  # code is missing, timeout, signal, exi
     pass  # O(1)
 
 
+def settle_line(thread: str) -> str:  # the one text of the t3-settle line the coordinator model acts on (#1565) | O(1)
+    return f"t3-settle: call t3_thread_organize action=settle threadId={thread}"  # O(1)
+
+
 def binary() -> str:  # SUPERLITE_T3_BIN, then T3CODE_CLI_PATH, then t3 | O(1)
     return os.environ.get("SUPERLITE_T3_BIN") or os.environ.get("T3CODE_CLI_PATH") or "t3"  # O(1)
 

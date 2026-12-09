@@ -12,7 +12,7 @@ config/models.json. An agent is mapped to its task through `.superlite/pool.json
 `Tn` (or the plan's own task id: D1, P2, UI3a) in its launch description; an agent reused for several tasks is split at the user messages that hand over a
 task (`Task Tn`, `Next: … Tn`, a batch's `Tasks`/`Batch` heading). A batch splits evenly over its tasks, in order;
 the final build is the latest by time; reviewers count neither as builds nor as rework. Output fields reuse the
-names of bench/mechanical.py: task, kind, model, tier_planned, agent, agent_model_used, dispatches, start_s, end_s, duration_s, tokens {in,out,cache_read,cache_write,...},
+names of bench/taskmetrics.py: task, kind, model, tier_planned, agent, agent_model_used, dispatches, start_s, end_s, duration_s, tokens {in,out,cache_read,cache_write,...},
 cost_usd, tool_calls, status, complete, rework_dispatches, rework_s, rework_cost, kind_miss_incidents,
 fix_notes, first_time_pass, done_s, start_lag_s, slack_s, on_critical_path. Offline, stdlib only; one parse
 of each file, well under a second for a normal run.
@@ -654,7 +654,7 @@ def task_records(sl_dir: str | Path, plan_path: str | Path | None = None, prices
 
 
 def timing(rows: list[dict[str, Any]], plan: pt.Plan | None) -> None:  # O(n*(n + e))
-    """slack_s, start_lag_s and on_critical_path from the actual start and finish times (as bench/mechanical.py)."""
+    """slack_s, start_lag_s and on_critical_path from the actual start and finish times (as bench/taskmetrics.py)."""
     graph = {}  # O(1)
     if plan is not None:  # O(1)
         import plan_tools as pt  # O(1)

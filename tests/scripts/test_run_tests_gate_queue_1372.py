@@ -93,10 +93,15 @@ def test_limit_kill_after_output_stays_failed(tmp_path):
 
 
 def test_closed_queue_span_not_counted(tmp_path):
-    project(tmp_path, f"sh -c 'echo \"{SLOT}\" >&2; sleep 2; echo \"maxapp pool: running on mini\" >&2; sleep 2; echo ok'")
-    r = run(RUN_TESTS, "--full", "--limit", "3", cwd=tmp_path)
+    """Twelve 0.5 s queue spans: the run outlives --limit 5, yet only the second before the first poll and one step count, so up to 3.5 s of start or step delay under load still passes (#1553)."""
+    running = "maxapp pool: running on mini"
+    step = f'sleep 0.5; printf "%s\\n%s\\n" "{running}" "{SLOT}" >&2'
+    project(tmp_path, f"sh -c 'echo \"{SLOT}\" >&2; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do {step}; done; echo \"{running}\" >&2; echo ok'")
+    r = run(RUN_TESTS, "--full", "--limit", "5", cwd=tmp_path)
     assert r.returncode == 0, r.both
-    assert summary(tmp_path).get("error") is None
+    s = summary(tmp_path)
+    assert s.get("error") is None
+    assert s["seconds"] > 5
 
 
 def test_queue_reader_takes_all_new_bytes(monkeypatch):
