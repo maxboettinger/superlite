@@ -252,9 +252,19 @@ def _git(cwd: Path, *args: str) -> str | None:  # O(git)
     return r.stdout if r.returncode == 0 else None  # O(1)
 
 
+def _scratch(work: Path, tree: Path) -> bool:  # O(depth)
+    """True when `tree` lies below `work` and its path holds a `.superlite` component: a test or mutation tree."""
+    try:  # O(1)
+        rel = tree.resolve().relative_to(Path(work).resolve())  # O(depth)
+    except ValueError:  # O(1)
+        return False  # O(1)
+    return ".superlite" in rel.parts  # O(depth)
+
+
 def trial_trees(work: Path, before: list[Path]) -> tuple[Path, list[Path], Path]:  # O(w * git)
     """(judged tree, run folders, archive folder) of a trial in `work`. A new tree is one `git worktree list` names that
-    `before` does not. The judged tree is the new tree that holds work (commits past the root commit, or a change
+    `before` does not and whose path below `work` holds no `.superlite` component (superlite's own test and mutation
+    trees are never judged and never read). The judged tree is the new tree that holds work (commits past the root commit, or a change
     outside `.superlite/`) with the most such commits, then the newest HEAD commit; `work` without one. The run folders
     are `.superlite` of `work` and of each new tree a lead of `work` does not own; the archive is `work/.superlite/runs`."""
     work = Path(work)  # O(1)
@@ -262,7 +272,7 @@ def trial_trees(work: Path, before: list[Path]) -> tuple[Path, list[Path], Path]
     listed = (_git(work, "worktree", "list", "--porcelain") or "").splitlines()  # O(w)
     old = {Path(p).resolve() for p in [work, *before]}  # O(w)
     new = [Path(x[len("worktree "):]) for x in listed if x.startswith("worktree ")]  # O(w)
-    new = [t for t in new if t.resolve() not in old]  # O(w)
+    new = [t for t in new if t.resolve() not in old and not _scratch(work, t)]  # O(w)
     roots = [f"^{r}" for r in (_git(work, "rev-list", "--max-parents=0", "HEAD") or "").split()]  # O(commits)
     best: tuple[int, int, Path] | None = None  # O(1)
     for t in new:  # O(w)

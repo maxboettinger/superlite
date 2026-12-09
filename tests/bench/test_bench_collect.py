@@ -480,6 +480,36 @@ def test_trial_trees_ended_run(tmp_path):
     assert archive.resolve() == (work / ".superlite" / "runs").resolve()
 
 
+def _test_tree(checkout: Path, name: str) -> Path:
+    """A detached test tree as `run_tests` makes it: `<checkout>/.superlite/trees/<name>`."""
+    tt = checkout / ".superlite" / "trees" / name
+    _g(checkout, "worktree", "add", "-q", "--detach", str(tt))
+    return tt
+
+
+def test_trial_trees_skips_test_tree_of_session_tree(tmp_path):
+    work = _repo(tmp_path / "work")
+    wt = _tree(work, "textkit")
+    _commit(wt, "a.py")
+    _commit(wt, "b.py")
+    tt = _test_tree(wt, "worker-x")
+    _commit(tt, "c.py")
+    judged, run_dirs, _ = bench_collect.trial_trees(work, [work])
+    assert judged.resolve() == wt.resolve()
+    assert (tt / ".superlite").resolve() not in set(_res(run_dirs))
+    assert all(".superlite/trees" not in str(d) for d in _res(run_dirs))
+
+
+def test_trial_trees_skips_test_tree_of_work(tmp_path):
+    work = _repo(tmp_path / "work")
+    tt = _test_tree(work, "worker-x")
+    _commit(tt, "c.py")
+    (tt / ".superlite").mkdir(exist_ok=True)
+    judged, run_dirs, _ = bench_collect.trial_trees(work, [work])
+    assert judged == work
+    assert _res(run_dirs) == _res([work / ".superlite"])
+
+
 def test_trial_trees_tree_from_setup(tmp_path):
     work = _repo(tmp_path / "work")
     wt = _tree(work, "plan")
