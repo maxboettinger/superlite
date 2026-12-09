@@ -44,7 +44,7 @@ def test_line_leaves_out_an_unknown_branch_and_plan(tmp_path):
 def test_run_part_comes_before_the_scratch_tail(tmp_path):
     sd = run_folder(tmp_path / "nogit")
     (sd / "scratch").mkdir()
-    assert orchestrator.end(sd).endswith(f"; run {sd.resolve()}; scratch folder removed")
+    assert orchestrator.end(sd).endswith(f"; run {sd.resolve()}; scratch folder archived")
 
 
 def test_end_from_another_repositorys_worktree_leaves_the_bound_run(repo, tmp_path):

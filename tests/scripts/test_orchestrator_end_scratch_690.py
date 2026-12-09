@@ -1,7 +1,9 @@
-"""orchestrator end: the scratch folder (sd/scratch) is removed with the run (#690)."""
+"""orchestrator end: the scratch folder (sd/scratch) is archived with the run, removed when over the cap or without a run (#690, #1607)."""
 from __future__ import annotations
 
+import json
 import sys
+from pathlib import Path
 
 import pytest
 from test_plan_tools import SCRIPTS
@@ -16,7 +18,7 @@ def private_home(tmp_path, monkeypatch):
     return tmp_path / "home"
 
 
-def test_end_removes_scratch_with_run(tmp_path):
+def test_end_archives_scratch_with_run(tmp_path):
     sd = tmp_path / ".superlite"
     sd.mkdir()
     (sd / "stable.json").write_text("{}", encoding="utf-8")
@@ -27,7 +29,55 @@ def test_end_removes_scratch_with_run(tmp_path):
     line = orchestrator.end(sd)
 
     assert line.startswith("orchestrator: run ended; 1 files moved to ")
-    assert line.endswith("; scratch folder removed")
+    assert line.endswith("; scratch folder archived")
+    dest = Path(line.split(" files moved to ")[1].split(";")[0])
+    assert (dest / "scratch" / "m.py").is_file()
+    assert (dest / "scratch" / "sub" / "x.txt").is_file()
+    assert "scratch" in json.loads((dest / "run.json").read_text(encoding="utf-8"))["files"]
+    assert not (sd / "scratch").exists()
+
+
+def _fill(sd, n, size=1):
+    (sd / "stable.json").write_text("{}", encoding="utf-8")
+    (sd / "scratch").mkdir()
+    for i in range(n):
+        (sd / "scratch" / f"f{i}.txt").write_text("x" * size, encoding="utf-8")
+
+
+def test_end_scratch_at_the_cap_is_archived(tmp_path):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    _fill(sd, 64)
+
+    line = orchestrator.end(sd)
+
+    assert line.endswith("; scratch folder archived")
+    assert not (sd / "scratch").exists()
+
+
+def test_end_removes_scratch_over_the_file_cap(tmp_path):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    _fill(sd, 65)
+
+    line = orchestrator.end(sd)
+
+    assert line.endswith("; scratch folder removed (65 files, 0.0 MB: over the archive cap of 64 files and 10 MB)")
+    assert not (sd / "scratch").exists()
+    dest = Path(line.split(" files moved to ")[1].split(";")[0])
+    assert not (dest / "scratch").exists()
+
+
+def test_end_removes_scratch_over_the_byte_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator, "SCRATCH_MAX_BYTES", 10)
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    _fill(sd, 1, size=11)
+
+    line = orchestrator.end(sd)
+
+    assert "; scratch folder removed (" in line
+    assert "over the archive cap" in line
     assert not (sd / "scratch").exists()
 
 
@@ -103,4 +153,6 @@ def test_end_survives_unremovable_scratch(tmp_path):
         assert not (sd / "stable.json").exists()
         assert not line.endswith("; scratch folder removed")
     finally:
-        locked.chmod(0o700)
+        for p in (locked, *tmp_path.glob("**/scratch/locked")):  # the folder may now sit in the archive
+            if p.exists():
+                p.chmod(0o700)

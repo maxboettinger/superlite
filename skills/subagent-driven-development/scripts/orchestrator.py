@@ -12,7 +12,7 @@
 State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
 `set`, `approve` and `bind` bind the session (CLAUDE_CODE_SESSION_ID) to that folder, so the hooks find the same state
-whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418): it moves the run markers (stable.json, prime.md,
+whatever directory the session was launched from. `end` closes a run (files older than the run's start, `run_start`, go into its archive's leftovers/ folder, #1418; the scratch folder moves into the archive when it holds at most SCRATCH_MAX_FILES files and SCRATCH_MAX_BYTES bytes, else it is removed, #1607): it moves the run markers (stable.json, prime.md,
 prime-haiku.md, pool.json) and the gate files (orchestrator.json, human-replies.jsonl) into the main checkout's `.superlite/runs/<time>-<label>/` (with a run.json manifest and copies of the plan and its build report) and
 releases the session's binding, so the coordinator guard stops. `takeover` binds this session to a run folder another
 session owns (`bind --force` plus a one-line message), so `end` and `set` act on it; `end` refuses another live session's folder and names it. `takeover` refuses (exit 2) a run whose owner session still runs (`alive_owner`: its Claude pid answers) unless `--force` (#1047). In human mode `plan_tools lint --stable`, `dispatch`,
@@ -60,6 +60,8 @@ RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REP
              "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
 LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
+SCRATCH_MAX_FILES = 64  # `end` archives a scratch folder of at most this many files, the guard inlines at most as many (#1607) | O(1)
+SCRATCH_MAX_BYTES = 10 * 1024 * 1024  # and at most this many bytes; a larger one is removed | O(1)
 NO_SESSION = "orchestrator: no session id (CLAUDE_CODE_SESSION_ID); set SUPERLITE_STATE_DIR instead"  # O(1)
 
 
@@ -295,13 +297,26 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     state.unbind(sd)  # O(d)
     (sd / "inline-flow.json").unlink(missing_ok=True)  # the inline-flow marker ends with the run (#148) | O(1)
     (sd / "worktree.json").unlink(missing_ok=True)  # so does the worktree link (#1573) | O(1)
-    scratch = sd / "scratch"  # the coordinator's scratch folder ends with the run (#690) | O(1)
+    scratch = sd / "scratch"  # the coordinator's scratch folder: archived with the run under a cap, else removed (#690, #1607) | O(1)
     existed = scratch.is_symlink() or scratch.exists()  # O(1)
-    if scratch.is_symlink() or scratch.is_file():  # a link is removed, never followed | O(1)
+    keep, cap_note = False, ""  # O(1)
+    if dest is not None and scratch.is_dir() and not scratch.is_symlink():  # O(scratch)
+        n_files, n_bytes = 0, 0  # a link counts as a file of its lstat size | O(1)
+        for root, dirs, names in os.walk(scratch):  # no links followed | O(scratch)
+            n_files += len(names) + sum(1 for d in dirs if (Path(root) / d).is_symlink())  # O(dirs)
+            for x in names:  # O(names)
+                try:  # O(1)
+                    n_bytes += os.lstat(os.path.join(root, x)).st_size  # O(1)
+                except OSError:  # a vanished file adds nothing | O(1)
+                    pass  # O(1)
+        keep = n_files <= SCRATCH_MAX_FILES and n_bytes <= SCRATCH_MAX_BYTES  # O(1)
+        if not keep:  # O(1)
+            cap_note = f" ({n_files} files, {n_bytes / 1048576:.1f} MB: over the archive cap of {SCRATCH_MAX_FILES} files and {SCRATCH_MAX_BYTES // 1048576} MB)"  # O(1)
+    if not keep and (scratch.is_symlink() or scratch.is_file()):  # a link is removed, never followed | O(1)
         scratch.unlink()  # O(1)
-    elif scratch.is_dir():  # O(scratch)
+    elif not keep and scratch.is_dir():  # O(scratch)
         shutil.rmtree(scratch, ignore_errors=True)  # a locked file must not stop the archive below | O(scratch)
-    tail = "; scratch folder removed" if existed and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
+    tail = f"; scratch folder removed{cap_note}" if existed and not keep and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
     if dest is None:  # O(1)
         return f"orchestrator: nothing to end in {sd}{tail}"  # O(1)
     checkout = Path(sd).resolve().parent  # O(1)
@@ -312,6 +327,13 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         for f in kept:  # O(files)
             shutil.move(str(sd / "briefs" / f), str(dest / "briefs" / f))  # O(size)
     moved = len(present) + bool(kept)  # copies are not counted | O(1)
+    if keep:  # the scratch folder moves into the archive before run.json lists it (#1607) | O(scratch)
+        try:  # O(scratch)
+            shutil.move(str(scratch), str(dest / "scratch"))  # O(size)
+            tail = "; scratch folder archived"  # O(1)
+        except OSError:  # O(1)
+            shutil.rmtree(scratch, ignore_errors=True)  # O(scratch)
+            tail = "; scratch folder removed" if not scratch.exists() else ""  # O(1)
     if plan_path and plan_path.is_file():  # the plan and its build report outlive the worktree | O(size)
         shutil.copy2(plan_path, dest / "plan.md")  # O(size)
         for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):  # O(1)
