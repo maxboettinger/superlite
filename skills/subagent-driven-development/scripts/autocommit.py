@@ -597,11 +597,13 @@ def ls_tree(rev: str, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
 def baseline(plan: str | None) -> Baseline:
     """The working tree against HEAD plus the run's checkpointed files at the newest checkpoint (read-only).
 
-    `plan` is the plan file (None: any state counts). Actions, sorted by path: `delete P`, `restore REV:P`, `chmod +x P`, `chmod -x P`."""
+    `plan` is the plan file (None: any state counts). Actions, sorted by path: `delete P`, `restore REV:P`, `chmod +x P`, `chmod -x P`,
+    `blocked P` (a restore that cannot be done: a symlinked folder above P stays, or a folder stands where the baseline holds a file)."""
     env = {"GIT_OPTIONAL_LOCKS": "0"}
-    st = load_state()
-    entries = st.get("entries") if isinstance(st, dict) else None
-    use = bool(entries) and (not plan or plan_key(st.get("plan")) == plan_key(plan))  # type: ignore[union-attr]
+    loaded = load_state()
+    st: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+    entries = st.get("entries")
+    use = bool(entries) and (not plan or plan_key(st.get("plan")) == plan_key(plan))
     head = head_sha()
     header = f"baseline: HEAD {head[:10] if head else 'unborn'}"
     files: list[str] = []
@@ -626,7 +628,7 @@ def baseline(plan: str | None) -> Baseline:
     cand: set[str] = set()
     for e in git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", env=env).stdout.split("\0"):
         if len(e) > 3:
-            p = checked(e[3:].replace("\\", "/"))
+            p = checked(e[3:])
             if not skipped(p):
                 cand.add(p)
     if head:
@@ -641,6 +643,7 @@ def baseline(plan: str | None) -> Baseline:
         if head:
             cand.update(checked(p) for p in ls_tree("HEAD", files) if not skipped(p))
         cand.update(f for f in files if os.path.isfile(f))
+        cand = {p for p in cand if not skipped(p)}  # a run file inside a checkpointed folder is no change either
     fset = set(files)
 
     def is_held(p: str) -> bool:
@@ -653,8 +656,13 @@ def baseline(plan: str | None) -> Baseline:
         exp.update(ls_tree("HEAD", rest))
     actual: dict[str, tuple[str, bool, str]] = {}  # path -> (mode, exec, blob)
     regular: list[str] = []
+    filemode = git("config", "--bool", "core.fileMode", check=False, env=env).stdout.strip() != "false"  # off: the disk has no exec bit to read
+
+    def links_above(p: str) -> list[str]:
+        return [str(a) for a in PurePosixPath(p).parents if str(a) != "." and os.path.islink(str(a))]
+
     def under_link(p: str) -> bool:
-        return any(os.path.islink(str(a)) for a in PurePosixPath(p).parents if str(a) != ".")
+        return bool(links_above(p))
 
     for p in sorted(cand):
         if under_link(p):
@@ -667,19 +675,25 @@ def baseline(plan: str | None) -> Baseline:
             blob = git("hash-object", "--stdin", input=os.readlink(p), env=env).stdout.strip()
             actual[p] = ("120000", False, blob)
         elif stat.S_ISREG(m):
-            actual[p] = ("100644", bool(m & stat.S_IXUSR), "")
+            want_now = exp.get(p)
+            is_exec = bool(m & stat.S_IXUSR) if filemode else bool(want_now and want_now[0] == "100755")
+            actual[p] = ("100644", is_exec, "")
             regular.append(p)
-    if regular:
-        hashes = git("hash-object", "--stdin-paths", input="\n".join(regular) + "\n", env=env).stdout.split()
-        for p, h in zip(regular, hashes):
+    for i in range(0, len(regular), 200):  # names as arguments after `--`: --stdin-paths would unquote a name that starts with `"`
+        chunk = regular[i:i + 200]
+        hashes = git("hash-object", "--", *chunk, env=env).stdout.split()
+        for p, h in zip(chunk, hashes):
             actual[p] = (actual[p][0], actual[p][1], h)
     actions: list[str] = []
+    deleted: set[str] = set()
     for p in sorted(cand | staged):
         want = exp.get(p)
         have = actual.get(p)
         skip = p not in cand or (want is not None and want[0] == "160000")
         if not skip and have is None and os.path.lexists(p) and not under_link(p):
-            skip = True  # a folder or other non-file: not ours to judge
+            skip = True  # a folder or other non-file: not ours to judge ...
+            if want is not None:
+                actions.append(f"blocked {p}")  # ... unless the baseline holds a file there: the checker cannot put it back
         if not skip:
             if want is not None and want[0] == "120000":
                 if have is None or have[0] != "120000" or have[2] != want[1]:
@@ -687,10 +701,14 @@ def baseline(plan: str | None) -> Baseline:
             else:
                 if have is not None and have[0] == "120000":
                     actions.append(f"delete {p}")
+                    deleted.add(p)
                     have = None
                 if want is None:
                     if have is not None:
                         actions.append(f"delete {p}")
+                        deleted.add(p)
+                elif any(a not in deleted for a in links_above(p)):
+                    actions.append(f"blocked {p}")  # a restore would write through a symlinked folder that stays
                 else:
                     rev = newest if p in heldp else "HEAD"
                     want_exec = want[0] == "100755"
@@ -1076,15 +1094,19 @@ def main(argv: list[str] | None = None) -> int:
     if plan == "":
         print(usage, file=sys.stderr)
         return 2
-    if rest[:1] == ["baseline"] and (len(rest) > 1 or not plan):
-        print(usage, file=sys.stderr)
-        return 2
+    plan_file: str | None = None
     if rest[:1] == ["baseline"]:  # resolve before the chdir below
+        if len(rest) > 1 or not plan:
+            print(usage, file=sys.stderr)
+            return 2
+        if not Path(plan).exists():  # before any state is read: another plan's state must not stand in for this one
+            print(f"baseline: plan not found: {plan}", file=sys.stderr)
+            return 2
         import plan_tools
         try:
-            plan_file: str | None = str(plan_tools.resolve_plan(plan).resolve())
+            plan_file = str(plan_tools.resolve_plan(plan).resolve())
         except plan_tools.PlanError:
-            plan_file = None
+            plan_file = None  # a run folder with no plan file (an inline or debug run): any state counts
     import state
     root = state.git_root(plan) if plan else state.default_root()
     if root and Path(root) != Path("."):
@@ -1116,6 +1138,11 @@ def main(argv: list[str] | None = None) -> int:
             result = baseline(plan_file)
         except BaselineError as e:
             print(e, file=sys.stderr)
+            return 2
+        except SystemExit as e:  # a failed git call exits through sys.exit(message): an error (2), not "some differ" (1)
+            if not isinstance(e.code, str):
+                raise
+            print(e.code, file=sys.stderr)
             return 2
         print("\n".join([result.header, *result.actions]))
         return 1 if result.actions else 0

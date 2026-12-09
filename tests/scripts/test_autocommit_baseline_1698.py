@@ -201,3 +201,80 @@ def test_index_bytes_unchanged(repo):
     before = idx.read_bytes()
     baseline(repo)
     assert idx.read_bytes() == before
+
+
+def test_exec_bit_comes_from_the_baseline_when_filemode_is_off(repo):
+    git(repo, "config", "core.fileMode", "false")
+    (repo / "bin" / "run.sh").chmod(0o644)
+    write(repo, "bin/run.sh", "#!/bin/sh\necho changed\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["restore HEAD:bin/run.sh"]
+
+
+def test_plan_that_does_not_exist_exits_2(repo):
+    task_t1(repo)
+    r = run("autocommit", "baseline", "--plan", "nosuch.md", cwd=repo)
+    assert r.returncode == 2 and r.stdout == "" and "baseline: plan not found: nosuch.md" in r.stderr
+
+
+def test_run_folder_without_a_plan_file_keeps_the_no_plan_fallback(repo):
+    (repo / "runs").mkdir()
+    r = run("autocommit", "baseline", "--plan", "runs", cwd=repo)
+    assert r.returncode == 0 and r.stdout.splitlines() == [f"baseline: HEAD {head(repo)}"], r.stderr
+
+
+def test_failed_git_call_exits_2(repo):
+    (repo / ".git" / "index").write_bytes(b"garbage")
+    rc, out, err = baseline(repo)
+    assert rc == 2 and out == [] and err.startswith("git status --porcelain failed:")
+
+
+def test_run_file_skip_rules_cover_checkpointed_folders(repo, monkeypatch):
+    write(repo, "plan.d/x.txt", "x = 1\n")
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("SUPERLITE_AUTOCOMMIT", "0")
+    autocommit.record("T1", "t", ["plan.d"], "plan.md")
+    write(repo, "plan.d/x.txt", "x = 2\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 0, out
+
+
+def test_backslash_in_a_name_is_kept(repo):
+    write(repo, "a\\b.txt", "x\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["delete a\\b.txt"]
+
+
+def test_name_starting_with_a_quote_is_hashed(repo, monkeypatch):
+    write(repo, '"q.txt', "q\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "quote")
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("SUPERLITE_AUTOCOMMIT", "0")
+    autocommit.record("T1", "t", ['"q.txt'], "plan.md")
+    rc, out, err = baseline(repo)
+    assert rc == 0 and len(out) == 1, (out, err)
+
+
+def test_restore_through_an_ignored_symlink_is_blocked(repo, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    write(repo, ".gitignore", "bin\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    (repo / "bin" / "run.sh").unlink()
+    (repo / "bin").rmdir()
+    (repo / "bin").symlink_to(other)
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["blocked bin/run.sh"]
+    assert not any(line.startswith(("restore", "chmod")) for line in out)
+
+
+def test_folder_where_the_baseline_holds_a_file_is_blocked(repo):
+    (repo / "src" / "old.py").unlink()
+    write(repo, "src/old.py/x.txt", "x\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["blocked src/old.py", "delete src/old.py/x.txt"]
+    (repo / "src" / "old.py" / "x.txt").unlink()
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["blocked src/old.py"]
