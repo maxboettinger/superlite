@@ -144,6 +144,13 @@ def closest_task(path: str, tasks: list[pt.Task], committed: set[str], running: 
     return best  # O(1)
 
 
+def source_tasks(label: str, tasks: list[pt.Task]) -> list[pt.Task]:  # O(n + s)
+    """The plan tasks a `review-T3` or `review-T3,T7` report label names, in plan order; any other label names none."""
+    m = re.fullmatch(r"review-([A-Z]{1,3}\d+[A-Za-z]?(?:,[A-Z]{1,3}\d+[A-Za-z]?)*)", str(label or "").strip())  # O(s)
+    ids = set(m.group(1).split(",")) if m else set()  # O(s)
+    return [t for t in tasks if t.id in ids]  # O(n)
+
+
 class ReportError(Exception):  # O(1)
     """A report file that cannot be read or is not a JSON object."""
 
@@ -415,15 +422,15 @@ def corr_lines(corr: str | None) -> list[str]:  # the corrections block after th
     return [corr, ""] if corr else []  # O(1)
 
 
-def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = ()) -> str:  # O(k + o)
+def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = (), claimed: Sequence[str] = ()) -> str:  # O(k + o)
     ids = ", ".join(i["id"] for i in items)  # O(k)
-    owns = task.owns  # O(o)
+    owns = [*task.owns, *claimed]  # plan Owns plus the ledger-claimed entries | O(o)
     outside = sorted({i["file"] for i in items if not nt.owns_match(i["file"], owns)})  # files no Owns of this task lists | O(k)
     found = {i["file"] for i in items}  # O(k)
     extra_outside = sorted(e for e in extras if e not in found and not nt.owns_match(e, owns))  # O(e*o)
     lines = [f"# Fix {ids} · tier {tier} · task {task.id}",  # O(1)
              *head_lines(sl_path, plan, note, wt, root),  # O(1)
-             f"Task: {task.id} · Owns: {', '.join(owns)}",  # O(o)
+             f"Task: {task.id} · Owns: {', '.join(task.owns)}{' · Claimed: ' + ', '.join(claimed) if claimed else ''}",  # O(o)
              checkpoint_line(commit_task.autocommit.load_state() if checkpoints is CURRENT else checkpoints, task.id),  # O(e)
              TREE_RULE]  # O(1)
     if extras:  # O(1)
@@ -433,7 +440,7 @@ def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, An
     lines.append("Findings:")  # O(1)
     lines += [finding_line(i) for i in items]  # O(k)
     lines += shared_lines(sl_path, task.id, plan_file or plan, task_cmd(task), worker=worker_name(items[0]["id"]))  # O(1)
-    lines.append(f"Commit: `{sl_path} commit_task {task.id} --plan {plan}`")  # O(1)
+    lines.append(f"Commit: `{sl_path} commit_task {task.id} --fix {','.join(i['id'] for i in items)} --plan {plan}`")  # O(k)
     if not commit_task.autocommit.is_on():  # autocommit makes real commits: a dirty status then means files left uncommitted | O(1)
         lines.append(CHECKPOINT_RULE)  # O(1)
     for f in outside:  # O(k) iterations
@@ -587,15 +594,26 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     held = [t.id for t in tasks if t.id in running]  # plan order | O(n)
     every: str | None = None  # O(1)
     per: dict[str, str] = {}  # --task: the task for every finding, and file -> task | O(1)
-    def target(path: str) -> str:  # a task id, or "C" for the coordinator | O(n*o)
+    claims: dict[str, list[str]] = {}  # task id -> entries its ledger rulings claim | O(1)
+    for entry, tid in commit_task.also_owned(sd / "progress.md").items():  # O(c) iterations
+        claims.setdefault(tid, []).append(entry)  # O(1)
+    def target(path: str, labels: Sequence[str] = ()) -> str:  # a task id, or "C" for the coordinator | O(n*o)
         if path in per:  # O(1)
             return per[path]  # O(1)
         if every:  # O(1)
             return str(every)  # O(1)
-        owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # O(n*o)
+        owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # plan owners first, then ledger claimers | O(n*o)
+        owners += [t for t in tasks if t not in owners and nt.owns_match(path, claims.get(t.id, []))]  # O(n*o)
         if owners:  # O(1)
             free = [t for t in owners if t.id not in running]  # O(n)
             return free[0].id if free else "C"  # O(1)
+        src = [t for t in tasks if t.id not in running and any(t in source_tasks(lb, tasks) for lb in labels)]  # sources of every report on the file | O(n*l)
+        if len(src) == 1:  # O(1)
+            return src[0].id  # O(1)
+        if src:  # O(1)
+            near = closest_task(path, src, committed, running)  # O(n*o)
+            if near:  # O(1)
+                return near.id  # O(1)
         near = closest_task(path, tasks, committed, running)  # O(n*o)
         if near:  # O(1)
             return near.id  # O(1)
@@ -636,8 +654,13 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     for fl in per if found else []:  # O(t) iterations
         if all(f["file"] != fl for f in [*found, *gaps]):  # a held gap is a finding of the call too | O(k)
             raise TaskError(f"--task {per[fl]}={fl}: no finding of this call is in {fl}")  # O(k)
+    labels: dict[str, list[str]] = {}  # file -> report labels of all its findings, srcs included | O(1)
     for f in found:  # O(k) iterations
-        groups[target(f["file"])].append(f)  # O(n*o)
+        ls = labels.setdefault(f["file"], [])  # O(1)
+        ls += [lb for lb in [f.get("label", ""), *(str(x).rpartition("@")[0] for x in f.get("srcs") or [])] if lb and lb not in ls]  # O(s)
+    dest = {fl: target(fl, ls) for fl, ls in labels.items()}  # one task per file | O(F*n*o)
+    for f in found:  # O(k) iterations
+        groups[dest[f["file"]]].append(f)  # O(1)
     import fleet_io  # lazy: it imports herdr_client | O(1)
     sroot = superlite_root or Path(__file__).resolve().parents[3]  # O(1)
     briefed = [t.id for t in tasks if groups[t.id]]  # task briefs this call writes, plan order | O(n)
@@ -681,7 +704,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         ex = extras.get(tid, [])  # O(1)
         found = [f["file"] for f in items]  # O(k_t)
         wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])  # O(k_t)
-        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every]) if t  # O(k_t)
+        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every], claims.get(t.id, [])) if t  # O(k_t)
                 else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr, ex, free_run))  # O(k_t)
         brief.write_text(with_note(text, coord_note), encoding="utf-8")  # O(k_t) I/O
         files = ",".join(sorted({*found, *ex}))  # O(k_t log k_t)
