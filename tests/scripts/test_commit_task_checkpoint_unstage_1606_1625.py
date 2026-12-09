@@ -98,3 +98,16 @@ def test_commit_after_failed_hook_takes_only_its_files(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == ["src/b.py"]
     assert "src/a.py" not in git(repo, "diff", "--cached", "--name-only")
+
+
+def test_failed_add_of_new_files_dies_clean(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "docs/a.txt", "A\n")
+    (repo / "docs/a.txt").chmod(0)
+    try:
+        r = commit(repo, "T4", env=ENV_ON)
+    finally:
+        (repo / "docs/a.txt").chmod(0o644)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr and "IndexError" not in r.stderr, r.stderr[-900:]
+    assert git(repo, "diff", "--cached", "--name-only") == ""
