@@ -5,7 +5,7 @@ description: Use when the user asks to build a feature or component, add functio
 
 # Brainstorming
 
-Turn a request into an approved design with as little ceremony as it allows. Intent first: know what the user wants and what success looks like before picking an approach.
+Turn a request into an approved design with as little ceremony as it allows. Intent first: know what the user wants and what success looks like before picking an approach. Who orchestrates is chosen first; after planning only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
 
 ## 1. Size the request, in one line
 
@@ -58,13 +58,12 @@ Unattended (the user says they are away, "decide yourself", the prompt pre-appro
 
 `Ruling: <decision> (because <reason>)`
 
-Then build as step 4 says, `sl worktree ensure <topic>` first. The closing message lists all rulings. Destructive, outward-facing and security-sensitive actions are deferred, not waited on: take the safe path, record it, keep going.
+Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then build (bounded: `sl worktree ensure <topic>` first, work in the folder it prints) or invoke `superlite:subagent-driven-development` (architectural: the doc and all later work go in that worktree, step 4). The closing message lists all rulings. Destructive, outward-facing and security-sensitive actions are deferred, not waited on: take the safe path, record it, keep going.
 
 ## Red flags
 
 | Thought | Reality |
 |---|---|
-| "Too simple to need a design" | Trivial is exempt. Bounded gets a short design. |
 | "Let me ask one thing first" (again) | Batch everything into one `AskUserQuestion`. |
 | "I'll start while they read the design" | A human's approval is the gate. Present, then stop. |
 | "I know this kind of app, so it's bounded" | A new project is architectural. |

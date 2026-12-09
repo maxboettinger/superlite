@@ -4,20 +4,35 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 BRAINSTORM = (ROOT / "skills/brainstorming/SKILL.md").read_text()
 WRITING = "\n".join(p.read_text() for p in sorted((ROOT / "skills/writing-plans").glob("*.md")))
 REVIEW = (ROOT / "skills/writing-plans/review-plan.md").read_text()
 
+CAP = 10000
 OVERFLOW = ("brainstorming SKILL.md is over its 10000-character cap: cut a passage the file, or a file it sends the agent to, "
-            "already states, or move detail one branch needs into the file that branch reads: coverage.md (coverage pass), "
-            "../writing-plans/review-plan.md (human review plan), ../subagent-driven-development/orchestrator.md (orchestrator choice) (#1613)")
+            "already states, or move detail one branch needs into the file that branch reads: coverage.md (coverage pass) "
+            "or ../writing-plans/review-plan.md (human review plan) (#1613)")
+
+
+def check_cap(text):
+    assert len(text) <= CAP, OVERFLOW
 
 
 def test_brainstorming_points_at_the_pass():
     for phrase in ("coverage.md", "**Coverage:** off", "## Coverage", "spike"):
         assert phrase in BRAINSTORM, phrase
-    assert len(BRAINSTORM) <= 10000, OVERFLOW  # 9,500 before #626 listed the 14 coverage categories inline; 9,240 after #1613
+    check_cap(BRAINSTORM)  # 9,500 before #626 listed the 14 coverage categories inline; 9,516 after #1613
+
+
+def test_cap_failure_names_the_overflow_files_1613():
+    with pytest.raises(AssertionError) as err:
+        check_cap(BRAINSTORM + "x" * (CAP + 1 - len(BRAINSTORM)))
+    for name in ("coverage.md", "../writing-plans/review-plan.md"):
+        assert name in str(err.value), name
+        assert (ROOT / "skills" / "brainstorming" / name).resolve().is_file(), name
 
 
 def test_writing_plans_names_coverage():
