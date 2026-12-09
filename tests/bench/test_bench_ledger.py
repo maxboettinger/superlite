@@ -262,3 +262,57 @@ def test_stop_in_live_and_archive_counted_once(r):
     _archive(r.run, "20260101-x", wt, "W1", str(r.tr / "w1.jsonl"), 2000)
     folders = bench_ledger._folders(r.run)
     assert [e["_key"] for e in bench_ledger._stops(folders)] == ["L1/W1"]
+
+
+def _fleet_stop(wid: str, transcript: str, t: int) -> dict:
+    """A stop record as hooks/capture-worker-stop writes it for a fleet worker."""
+    return {"ev": "stop", "t": t, "agent_id": wid, "type": "fleet:superlite:implementer", "transcript": transcript}
+
+
+def _ended(r) -> tuple[Path, Path]:
+    """A root run that worked in a worktree it made, then ran `orchestrator end` and `fleet off`: the stop records sit in
+    the main checkout's `runs/<id>` archive whose `run.json` names the worktree, the reports stay in the worktree and no
+    `fleet.json` is left. Returns (main checkout's run folder, worktree's run folder)."""
+    msd = r.base / "main" / ".superlite"
+    wt = r.base / "main" / ".claude" / "worktrees" / "superlite-textkit"
+    wsd = wt / ".superlite"
+    dest = msd / "runs" / "20261209-224525-superlite-textkit"
+    dest.mkdir(parents=True)
+    (dest / "run.json").write_text(json.dumps({"id": dest.name, "worktree": str(wt)}))
+    stops = [_fleet_stop("W2", str(r.tr / "w2.jsonl"), 3000), _fleet_stop("W4", str(r.tr / "gone.jsonl"), 4000),
+             _fleet_stop("W7", str(r.tr / "gone.jsonl"), 5000),
+             {"ev": "stop", "t": 6000, "agent_id": "a1", "type": "general-purpose",
+              "transcript": str(r.tr / "w1" / "subagents" / "agent-a1.jsonl")}]
+    (dest / "metrics.jsonl").write_text("".join(json.dumps(s) + "\n" for s in stops))
+    reports = wsd / "fleet" / "reports"
+    reports.mkdir(parents=True)
+    for label, wid, role, status in (("T2", "W2", "implementer", "DONE"), ("review-section-slugify", "W4", "package-reviewer", "APPROVED")):
+        (reports / f"{label}.json").write_text(json.dumps({"id": wid, "label": label, "role": role, "status": status}))
+    (wsd / "metrics.jsonl").write_text(json.dumps(stops[0]) + "\n")  # the live file still holds W2's record
+    return msd, wsd
+
+
+def test_root_archive_read_after_end(r):
+    inplace = r.base / "inplace" / ".superlite"
+    dest = inplace / "runs" / "20260101-x"
+    dest.mkdir(parents=True)
+    (dest / "run.json").write_text(json.dumps({"id": "20260101-x", "worktree": str(inplace.parent)}))
+    (dest / "metrics.jsonl").write_text(json.dumps(_fleet_stop("W2", str(r.tr / "w2.jsonl"), 3000)) + "\n")
+    assert bench_ledger.transcript_paths(inplace) == {"W2": r.tr / "w2.jsonl"}  # a root that ran in place and ended
+    msd, wsd = _ended(r)
+    got = bench_ledger.transcript_paths(wsd, archive=msd / "runs")
+    assert got["W2"] == r.tr / "w2.jsonl" and "W1" not in got
+    assert [e["_key"] for e in bench_ledger._stops(bench_ledger._folders(wsd), msd / "runs")].count("W2") == 1
+
+
+def test_nodes_survive_fleet_off(r):
+    msd, wsd = _ended(r)
+    nodes, calls = bench_ledger.collect_run(wsd, archive=msd / "runs")
+    ids = _by_id(nodes)
+    assert {"W2", "W4", "W7"} <= set(ids) and "W1" not in ids and "a1" not in ids
+    w2 = ids["W2"]
+    assert (w2.launch, w2.role, w2.status, w2.stopped, w2.depth) == ("fleet", "implementer", "done", 3000, 1)
+    assert (w2.sent, w2.handoff_in_chars, w2.model) == (None, None, "claude-work")
+    assert (ids["W4"].role, ids["W4"].status, ids["W4"].stopped) == ("package-reviewer", "done", 4000)
+    assert (ids["W7"].launch, ids["W7"].role, ids["W7"].status) == ("fleet", "implementer", "unknown")
+    assert calls["wm2"].node == "W2"

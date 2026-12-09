@@ -58,25 +58,26 @@ def _folders(run_dir: Path) -> list[tuple[Path, str | None, int]]:  # O(w)
     return out  # O(1)
 
 
-def _metric_files(root: Path, folder: Path, owner: str | None) -> list[Path]:  # O(runs)
-    """A folder's live `metrics.jsonl`, then, for a lead's folder, the `metrics.jsonl` and `leftovers/metrics.jsonl` that
-    `orchestrator end` moved into the root's `runs/*` archive whose `run.json` names the lead's worktree."""
+def _metric_files(archive: Path, folder: Path) -> list[Path]:  # O(runs)
+    """A folder's live `metrics.jsonl`, then the `metrics.jsonl` and `leftovers/metrics.jsonl` that `orchestrator end`
+    moved into an `archive/*` run whose `run.json` names the folder's worktree (a root's own run as well as a lead's)."""
     files: list[Path] = [folder / "metrics.jsonl"]  # O(1)
-    if owner is None:  # O(1)
-        return files  # O(1)
     tree = folder.resolve().parent  # O(1)
-    for run in sorted((root / "runs").glob("*")):  # O(runs)
+    for run in sorted(archive.glob("*")):  # O(runs)
         info = _json(run / "run.json")  # O(file)
         if isinstance(info, dict) and info.get("worktree") and Path(str(info["worktree"])).resolve() == tree:  # O(1)
             files += [run / "metrics.jsonl", run / "leftovers" / "metrics.jsonl"]  # O(1)
     return files  # O(runs)
 
 
-def _stops(folders: list[tuple[Path, str | None, int]]) -> list[dict[str, Any]]:  # O(m)
+def _stops(folders: list[tuple[Path, str | None, int]], archive: Path | None = None) -> list[dict[str, Any]]:  # O(m)
+    """Every stop record of the folders and of their ended runs in `archive` (default the first folder's `runs`), each
+    with `_key` (its node id) and `_at` (the index of the folder it belongs to)."""
     out: list[dict[str, Any]] = []  # O(1)
     seen: set[tuple[str, str]] = set()  # a record held by the live file and an archive counts once | O(1)
-    for folder, owner, _ in folders:  # O(folders)
-        for path in _metric_files(folders[0][0], folder, owner):  # O(runs)
+    runs = archive if archive is not None else folders[0][0] / "runs"  # O(1)
+    for at, (folder, owner, _) in enumerate(folders):  # O(folders)
+        for path in _metric_files(runs, folder):  # O(runs)
             try:  # O(1)
                 lines = path.read_text(encoding="utf-8", errors="replace").splitlines()  # O(m)
             except OSError:  # O(1)
@@ -90,7 +91,7 @@ def _stops(folders: list[tuple[Path, str | None, int]]) -> list[dict[str, Any]]:
                     key = (_key(owner, str(e["agent_id"])), json.dumps(e, sort_keys=True))  # O(line)
                     if key not in seen:  # O(1)
                         seen.add(key)  # O(1)
-                        out.append({**e, "_key": key[0]})  # O(1)
+                        out.append({**e, "_key": key[0], "_at": at})  # O(1)
     return out  # O(m)
 
 
@@ -117,12 +118,13 @@ def _latest(stops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(m)
     return best  # O(m)
 
 
-def transcript_paths(run_dir: Path) -> dict[str, Path]:  # O(w + m)
-    """Node id to the transcript file its newest stop record names: a fleet worker's id, or a subagent file's `toolUseId`."""
+def transcript_paths(run_dir: Path, archive: Path | None = None) -> dict[str, Path]:  # O(w + r + m)
+    """Node id to the transcript file its newest stop record names: a fleet worker's id, or a subagent file's `toolUseId`.
+    `archive` holds the ended runs (default `run_dir/runs`)."""
     folders = _folders(run_dir)  # O(w)
-    wids = {_key(o, str(k)) for f, o, _ in folders for k in ((_json(f / "fleet.json") or {}).get("workers") or {})}  # O(w)
+    wids = {n.id for n in _fleet_nodes(folders, archive)}  # O(w + r + m)
     out: dict[str, Path] = {}  # O(1)
-    for aid, e in _latest(_stops(folders)).items():  # O(m)
+    for aid, e in _latest(_stops(folders, archive)).items():  # O(m)
         p = Path(str(e["transcript"]))  # O(1)
         if aid in wids:  # O(1)
             out[aid] = p  # O(1)
@@ -171,15 +173,30 @@ def _retry(labels: list[str], brief: str, w: dict[str, Any]) -> str | None:  # O
     return "rerun" if "repeat of" in brief else None  # O(len)
 
 
-def _fleet_nodes(folders: list[tuple[Path, str | None, int]]) -> list[NodeRecord]:  # O(w + r)
+def _fleet_nodes(folders: list[tuple[Path, str | None, int]], archive: Path | None = None) -> list[NodeRecord]:  # O(w + r + m)
+    """One node per worker a `fleet.json` lists, plus one per worker only a report or a fleet stop record names (the run
+    ended and `fleet off` removed `fleet.json`): role and status from its report, `sent` and the brief unknown."""
     reports = _reports(folders)  # O(r)
-    stopped = {k: int(e["t"]) for k, e in _latest(_stops(folders)).items() if isinstance(e.get("t"), int)}  # O(m)
+    latest = _latest(_stops(folders, archive))  # O(m)
+    stopped = {k: int(e["t"]) for k, e in latest.items() if isinstance(e.get("t"), int)}  # O(m)
     rows: list[tuple[int, str, dict[str, Any], str | None, int, Path]] = []  # O(1)
     for folder, owner, depth in folders:  # O(folders)
         data = _json(folder / "fleet.json")  # O(file)
         for wid, w in ((data or {}).get("workers") or {}).items() if isinstance(data, dict) else []:  # O(w)
             if isinstance(w, dict):  # O(1)
                 rows.append((int(w.get("sent") or 0), _key(owner, str(wid)), w, owner, depth, folder))  # O(1)
+    have = {r[1] for r in rows}  # O(w)
+    place = {f: (o, d) for f, o, d in folders}  # O(folders)
+    named = {k: rf for k, (_, rf, _) in reports.items()}  # worker id -> the folder its report lives in | O(r)
+    for k, e in latest.items():  # O(m)
+        if str(e.get("type") or "").startswith("fleet:"):  # written by hooks/capture-worker-stop for a fleet worker | O(1)
+            named.setdefault(k, folders[int(e["_at"])][0])  # O(1)
+    for k, folder in named.items():  # O(r + m)
+        if k not in have:  # O(1)
+            got = reports.get(k)  # O(1)
+            role = got[0].get("role") if got else None  # O(1)
+            owner, depth = place[folder]  # O(1)
+            rows.append((0, k, {"role": str(role)} if role else {}, owner, depth, folder))  # O(1)
     nodes: list[NodeRecord] = []  # O(1)
     prev: str | None = None  # the worker sent before this one | O(1)
     for _, wid, w, owner, depth, folder in sorted(rows, key=lambda r: r[0]):  # O(w log w)
@@ -205,15 +222,16 @@ def _fleet_nodes(folders: list[tuple[Path, str | None, int]]) -> list[NodeRecord
     return nodes  # O(w)
 
 
-def collect_run(run_dir: Path) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(w + r + L)
-    """Nodes of the run folder tree and the calls of every session its stop records name, each session read once."""
+def collect_run(run_dir: Path, archive: Path | None = None) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(w + r + L)
+    """Nodes of the run folder tree and the calls of every session its stop records name, each session read once.
+    `archive` holds the ended runs whose `run.json` may name a folder of the tree (default `run_dir/runs`)."""
     folders = _folders(run_dir)  # O(w)
-    nodes = _fleet_nodes(folders)  # O(w + r)
+    nodes = _fleet_nodes(folders, archive)  # O(w + r + m)
     fleet = {n.id: n for n in nodes}  # O(w)
     calls: dict[str, Call] = {}  # O(1)
     owner_of: dict[Path, str] = {}  # session file -> fleet node id | O(1)
     sessions: list[Path] = []  # O(1)
-    stops = _stops(folders)  # O(m)
+    stops = _stops(folders, archive)  # O(m)
     for aid, e in _latest(stops).items():  # O(m)
         p = Path(str(e["transcript"]))  # O(1)
         if aid in fleet and not _is_sub(p):  # O(1)
