@@ -48,10 +48,12 @@ def _setup(world, monkeypatch, text=None, placed=None):
     pk, note = world.proj / "packet.md", world.proj / "n.md"
     pk.write_text(packet() if text is None else text)
     note.write_text(NOTE + "\n")
-    seen = {"spawn": [], "send": []}
+    seen = {"spawn": [], "send": [], "remote": []}
 
     def spawn(*a, **k):
-        seen["spawn"].append(Path(k.get("remote_brief") or pk).read_text())
+        remote = k.get("remote_brief")
+        seen["remote"].append(remote)
+        seen["spawn"].append(Path(remote).read_text() if remote else None)  # no local fallback: a dropped remote_brief must show
         return {"id": "W1"}
 
     def send_brief(sd, wid, brief, *a, **k):
@@ -114,8 +116,9 @@ def test_quoted_block_in_excerpt_does_not_count(world, monkeypatch):
 
 
 def test_remote_brief_holds_constraints_and_note(world, monkeypatch):
-    _, seen, args = _setup(world, monkeypatch, placed="mxn")
+    pk, seen, args = _setup(world, monkeypatch, placed="mxn")
     assert fleet.main(args) == 0
+    assert seen["remote"] == [str(pk)]  # the placed spawn hands over this packet
     first = seen["spawn"][0]
     assert 0 < first.index(RULE) < first.index(NOTE) < first.index("\nEnd of packet (")
     assert_footer(first)
