@@ -1335,6 +1335,9 @@ def cmd_status(a: argparse.Namespace) -> int:
     d = bs.load(bs.path(_root()))  # O(size)
     lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
     lines += owed_lines(d, bs)  # O(b)
+    import usage_limits  # noqa: PLC0415 | O(1)
+    limited = usage_limits.status_line()  # O(a)
+    lines += [limited] if limited else []  # O(1)
     if failed:  # O(1)
         lines.append("re-check failed: " + "; ".join(failed) + "; their markers stay as last read")  # O(failed)
     if any(b["state"] in ("planned", "running", "needs_decision") for b in d["batches"]) or disk_low(_root()):  # O(b) machine line while leads run or start, or the disk is low, before any next: line

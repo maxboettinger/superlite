@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import backlog_checks
 import jsonfile
 import ship_tool
+import usage_limits
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 
 SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, " + (ship_tool.name() or "the ship tool") + " ship into the default "
@@ -531,7 +532,7 @@ def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = Non
             hold = f"clash {h}" if any(o["id"] == h for o in active) else f"start, or after {h}"  # O(batches)
             nxt = f"waits {dep}" if dep else "decide" if _unanswered(b) else hold if h else "start"
         elif s == "running":
-            nxt = _lead_hint(b, sd)  # O(m + w)
+            nxt = f"paused: usage limit of {b.get('limited_account') or 'its account'} until {usage_limits.clock(b['limited_until'])}" if b.get("limited_until") else _lead_hint(b, sd)  # O(m + w)
         elif s == "needs_decision":
             nxt = f"sl backlog decide --print --batch {b['id']}"
         elif s == "parked":
