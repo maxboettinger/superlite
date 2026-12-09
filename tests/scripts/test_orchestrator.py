@@ -468,5 +468,5 @@ def test_fleet_md_inline_names_the_reviewer_worker():
 
 def test_no_other_test_holds_the_sdd_cap():
     here = Path(__file__).resolve().parent
-    stale = [p.name for p in sorted(here.glob("test_*.py")) if p.name != Path(__file__).name and f"<= {SDD_CAP}" in p.read_text(encoding="utf-8")]
+    stale = [str(p.relative_to(here.parent)) for p in sorted(here.parent.rglob("test_*.py")) if p != Path(__file__).resolve() and f"<= {SDD_CAP}" in p.read_text(encoding="utf-8")]
     assert not stale, stale
