@@ -873,8 +873,34 @@ def insert_schedule(plan: Plan, rep: dict[str, Any]) -> None:  # O(L+C+n log n) 
 REF_TAIL = rf"\s+\(({TASK_ID}(?:\s*[,/]\s*{TASK_ID})*)(?:\s*[,;:]\s*[^()]*)?\)\s*$"  # O(1)
 
 
+NOTE_PREV_END = ("->", "=>", ",", "|", "&", ":", "=", "(", "[", "{", "<")  # a return type continues after these | O(1)
+
+
+def return_note_start(t: str) -> int:  # index of the first top-level note start in a return type, else len(t) | O(s)
+    depth = 0  # O(1)
+    for i, ch in enumerate(t):  # O(s) iterations
+        if ch in "([{":  # O(1)
+            if ch == "(" and depth == 0 and i > 0 and t[i - 1].isspace():  # O(1)
+                before = t[:i].rstrip()  # O(s)
+                if before and not before.endswith(NOTE_PREV_END):  # O(1)
+                    return i  # O(1)
+            depth += 1  # O(1)
+        elif ch in ")]}":  # O(1)
+            depth -= 1  # O(1)
+        elif ch == ":" and depth == 0 and (i + 1 == len(t) or t[i + 1].isspace()):  # O(1)
+            return i  # O(1)
+    return len(t)  # O(1)
+
+
 def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
-    s = strip_ticks(item)  # O(1)
+    s = item.strip()  # O(s)
+    tick = s.find("`", 1) if s.startswith("`") else -1  # O(s)
+    if tick > 0 and not s[tick + 1:].lstrip().startswith("->"):  # a backticked signature: the rest is a note | O(s)
+        s = s[1:tick].strip()  # O(s)
+    elif tick > 0:  # `name(args)` -> `Ret` | O(1)
+        s = s.replace("`", "").strip()  # O(s)
+    else:  # O(1)
+        s = strip_ticks(s)  # O(s)
     s = re.sub(REF_TAIL, "", s)  # O(s)
     m = re.match(r"^([A-Za-z_][\w.]*)\s*\(", s)  # O(1)
     if not m:  # O(1)
@@ -891,10 +917,15 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
     if close is None:  # O(1)
         return None  # O(1)
     args = s[m.end():close].strip()  # O(s)
-    rest = s[close + 1:].strip()  # O(1)
+    tail = s[close + 1:]  # O(s)
+    rest = tail.strip()  # O(1)
     ret = None  # O(1)
+    kept = s[:close + 1]  # the signature text, without a note | O(1)
     if rest.startswith("->"):  # O(1)
-        ret = strip_ticks(rest[2:]).rstrip(".;,").strip() or None  # O(s)
+        body = rest[2:]  # O(s)
+        cut = return_note_start(body)  # O(s)
+        ret = strip_ticks(body[:cut]).rstrip(".;,").strip() or None  # O(s)
+        kept = s[:close + 1 + len(tail) - len(tail.lstrip()) + 2 + cut]  # O(s)
     segs = m.group(1).split(".")  # O(s)
     member = segs[-1]  # O(1)
     cls, mod = None, segs[:-1]  # O(1)
@@ -902,7 +933,7 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
         cls, mod = segs[-2], segs[:-2]  # O(1)
     elif member[:1].isupper():  # O(1)
         cls, member, mod = member, "__init__", segs[:-1]  # O(1)
-    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": s}  # O(1)
+    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": kept.rstrip()}  # O(1)
 
 
 def param_names(args: str) -> list[str]:  # O(s) total
@@ -3132,6 +3163,13 @@ def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) tot
             issues.append(f"REVIEW: snippet at line {b.start + 1} in ## Key code changes has {len(b.content)} lines; the cap is {REVIEW_SNIPPET_LINES}")  # O(1)
     for b in outside:  # O(b)
         issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")  # O(1)
+    coverage = load_coverage()  # O(1)
+    if not coverage.coverage_off(plan.text):  # O(L)
+        try:  # O(1)
+            croot = stable_root(str(plan.path)) if plan.path else None  # O(d)
+        except (OSError, ValueError):  # O(1)
+            croot = None  # O(1)
+        issues.extend(coverage.check(plan.text, None, croot)[0])  # the one-page form has no Coverage section, so its note is dropped | O(L + K*R)
     return issues, []  # O(1)
 
 
@@ -3249,8 +3287,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                     break  # O(1)
             if not ok:  # O(1)
                 pid, psig = cands[0]  # O(1)
-                issues.append(Issue(f"{t.id} consumes {sig['name']}({sig['args']}) but {pid} produces "  # O(s)
-                                    f"{psig['name']}({psig['args']})" + (f" -> {psig['ret']}" if psig["ret"] else ""), [t.id]))  # O(1)
+                issues.append(Issue(f"{t.id} consumes {sig_line(sig)} but {pid} produces {sig_line(psig)}", [t.id]))  # O(s)
 
     try:  # a SwiftPM import gap is a warning, never an issue; a parser miss must not block a task (#388) | O(1)
         if plan.path:  # O(1)
@@ -3427,11 +3464,15 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     return issues, warnings  # O(1)
 
 
+def sig_line(sig: dict[str, Any]) -> str:  # O(s)
+    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+
+
 def sig_text(item: str) -> str:  # O(s)
     sig = parse_signature(item)  # O(s)
     if not sig:  # O(1)
         return re.sub(r"\s+", " ", strip_ticks(item)).strip()  # O(s)
-    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+    return sig_line(sig)  # O(s)
 
 
 def task_interface(task: Task) -> dict[str, Any]:  # O(k*s)

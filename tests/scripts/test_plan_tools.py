@@ -332,7 +332,7 @@ def test_lint_flags_consumes_mismatch(tmp_path):
     ]
     cp = pt("lint", "--plan", make_plan(tmp_path, tasks, [("T1", "T2")]))
     assert cp.returncode == 1
-    assert "T2 consumes evaluate(formula) but T1 produces evaluate(formula: str, get_cell)" in cp.out
+    assert "T2 consumes evaluate(formula) -> Value but T1 produces evaluate(formula: str, get_cell) -> Value" in cp.out
     assert "T3 consumes missing_fn from T1, but no Produces line defines it" in cp.out
 
 
