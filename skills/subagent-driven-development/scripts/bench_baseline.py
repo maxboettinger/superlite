@@ -140,6 +140,16 @@ def _admissible(man: RunManifest, slots: dict[str, list[TrialRecord]]) -> bool: 
     return True  # O(1)
 
 
+def task_gap(man: RunManifest, root: Path) -> str | None:  # O(T log T) + folder reads
+    """None when the manifest lists exactly the tasks `bench run --tier release` runs in this checkout, else a message naming both sides."""
+    from bench_run import select_tasks  # O(1) the runner's own pick; late, bench_run is heavy
+    want = {d.name for d in select_tasks(root, {"tier": "release"})}  # O(T)
+    have = set(man.stamp)  # O(T)
+    if want == have:  # O(T)
+        return None  # O(1)
+    return f"manifest tasks differ from the release tasks: missing {sorted(want - have)}, extra {sorted(have - want)}"  # O(T log T)
+
+
 def record(run_id: str | None, home: Path, root: Path, head: str) -> int:  # O(t * n + k)
     """Write the baseline (design section 7). Exit 0 written, 3 refused. `None` writes only `static`."""
     old = load(root)  # O(k)
@@ -163,6 +173,10 @@ def record(run_id: str | None, home: Path, root: Path, head: str) -> int:  # O(t
         return 3  # O(1)
     if not _admissible(man, slots):  # O(T * r)
         print(f"baseline: run {run_id} has a dirty or mixed-revision stamp", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    gap = task_gap(man, root)  # O(T log T)
+    if gap:  # O(1)
+        print(f"baseline: run {run_id}: {gap}", file=sys.stderr)  # O(1)
         return 3  # O(1)
     weights = _weights(root)  # O(file size)
     merged: dict[str, Any] = dict(old["tasks"])  # O(k)

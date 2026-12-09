@@ -9,7 +9,7 @@ import math  # O(1)
 import statistics  # O(1)
 import sys  # O(1)
 
-from bench_baseline import Repeat, _admissible, _at_head, _ledger, _slots, _weights, comparable, load, repeats  # O(1)
+from bench_baseline import Repeat, _admissible, _at_head, _ledger, _slots, _weights, comparable, load, repeats, task_gap  # O(1)
 from bench_offline import run_offline  # O(1)
 from bench_record import RunManifest, TrialRecord  # O(1)
 from bench_static import a3_alarms, context_bytes  # O(1)
@@ -88,7 +88,7 @@ def _err(msg: str) -> None:  # O(1)
     print(msg, file=sys.stderr)  # O(1)
 
 
-def _admit(run_id: str, home: Path, head: str, clean: bool) -> tuple[RunManifest, dict[str, list[TrialRecord]]] | None:  # O(t log t)
+def _admit(run_id: str, home: Path, root: Path, head: str, clean: bool) -> tuple[RunManifest, dict[str, list[TrialRecord]]] | None:  # O(t log t)
     """The manifest and the first valid attempt of every slot, or None after a refusal on stderr."""
     try:  # O(1)
         man = RunManifest.from_json((home / "bench" / "runs" / f"{run_id}.json").read_text(encoding="utf-8"))  # O(k)
@@ -112,6 +112,10 @@ def _admit(run_id: str, home: Path, head: str, clean: bool) -> tuple[RunManifest
     if not _admissible(man, slots):  # O(T * r)
         _err(f"gate: run {run_id} has a dirty or mixed-revision stamp")  # O(1)
         return None  # O(1)
+    gap = task_gap(man, root)  # O(T log T)
+    if gap:  # O(1)
+        _err(f"gate: run {run_id}: {gap}")  # O(1)
+        return None  # O(1)
     return man, slots  # O(1)
 
 
@@ -127,7 +131,7 @@ def _print(result: dict[str, object], verdicts: dict[str, str], rates: dict[str,
 
 def gate(run_id: str, home: Path, root: Path, head: str, clean: bool, accept: bool) -> int:  # O(t * n + k) + spawn
     """Alarms A1, A2 and A3 over one release run. Exit 0 no alarm or accepted, 1 alarm, 3 refused."""
-    got = _admit(run_id, home, head, clean)  # O(t log t)
+    got = _admit(run_id, home, root, head, clean)  # O(t log t)
     if got is None:  # O(1)
         return 3  # O(1)
     man, slots = got  # O(1)

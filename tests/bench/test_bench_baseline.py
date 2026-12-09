@@ -33,6 +33,9 @@ def _setup(tmp_path: Path, recs: list[TrialRecord], tier: str = "release", reps:
     (home / "bench" / "runs").mkdir(parents=True)
     (root / "bench" / "capabilities").mkdir(parents=True)
     (root / "bench" / "capabilities" / "weights.json").write_text(json.dumps(WEIGHTS))
+    for t in TASKS:  # O(T) the checkout's release task list
+        (root / "bench" / "capabilities" / "tasks" / t).mkdir(parents=True)  # O(1)
+        (root / "bench" / "capabilities" / "tasks" / t / "task.json").write_text(json.dumps({"tier": "light"}))  # O(1)
     man = RunManifest({"tier": tier, "reps": reps}, {t: dict(stamp or STAMP) for t in tasks}, {}, alarms or [])
     (home / "bench" / "runs" / "r1.json").write_text(man.to_json())
     (home / "bench" / "trials.jsonl").write_text("".join(r.to_json() + "\n" for r in recs))
@@ -50,6 +53,13 @@ def _file(root: Path) -> Path:
 def test_refuses_light_run(tmp_path, capsys):
     home, root = _setup(tmp_path, _full(), tier="light", reps=1)
     assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
+def test_refuses_manifest_with_fewer_tasks_than_checkout(tmp_path, capsys):
+    recs = [_rec("t0", r) for r in (1, 2, 3)]
+    home, root = _setup(tmp_path, recs, tasks=["t0"])  # O(1)
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(1)
+    assert "t1" in capsys.readouterr().err  # O(1) the missing tasks are named
 
 
 def test_refuses_open_slot(tmp_path):
