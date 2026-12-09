@@ -23,6 +23,8 @@ Start main in a fresh session: one that already loaded another superlite skill o
 
 `maxapp ship` fast-forwards the main checkout: keep it on its default branch and clean while leads ship.
 
+A batch paused on a usage limit needs nothing from main: `backlog status` shows `paused: ...` and `accounts limited: ...`, and `backlog run` resumes it after the reset. Answering a stamp-by-ruling option (`"runs": "main"`) runs `python3 scripts/test_layers.py stamp <layer>` in the batch worktree; a failed stamp refuses the answer.
+
 Resources named after a worktree (simulators, build folders): the main checkout's `.superlite/cleanup-cmd.json`, `{"cleanup": "<shell command>"}`, runs in the worktree right before `maxapp ship` removes it (`merge`, `ship B done`, `plan --reset`); `{worktree}` and `{branch}` expand shell-quoted, and `SUPERLITE_WORKTREE`, `SUPERLITE_BRANCH` and `SUPERLITE_BATCH` are set; a failure prints one `B project cleanup: ...` line and never stops the ship. Simulators a lead lists in `.superlite/simulators.txt` are removed by superlite itself (`backlog.md`, Lead: Simulators).
 
 ## Plan leads outside backlog mode
