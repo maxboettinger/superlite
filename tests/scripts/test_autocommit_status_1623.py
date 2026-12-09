@@ -52,3 +52,14 @@ def test_replaced_files_examples(tmp_path, monkeypatch):
     cp(repo2, monkeypatch, "T1", ["a.txt"], a_txt="a\n")
     cp(repo2, monkeypatch, "T2", ["b.txt"], b_txt="b\n")
     assert autocommit.replaced_files(autocommit.load_state()) == []
+
+
+def test_status_drops_replaced_line_when_a_file_is_dropped(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    drop(repo, monkeypatch)
+    cp(repo, monkeypatch, "T3", ["q.txt"], q_txt="private\n")
+    cp(repo, monkeypatch, "T4", ["q.txt"], q_txt="pseudo\n")
+    assert autocommit.replaced_files(autocommit.load_state()) == ["q.txt"]
+    r = run("autocommit", "status", cwd=repo)
+    assert "apply leaves out of every commit: secret.txt" in r.stdout
+    assert "earlier version" not in r.stdout
