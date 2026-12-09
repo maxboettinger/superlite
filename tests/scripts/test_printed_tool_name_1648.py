@@ -67,6 +67,17 @@ def test_repo_ship_lint_names_tool(monkeypatch):
     assert any("e.g. the ship tool ship -C {tree}" in m for m in msgs)
 
 
+def test_wave_wait_without_tool_names_no_remote_command(monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SHIP_TOOL", "")
+    bb = reload("backlog_brief")
+    try:
+        text = bb.WAVE_WAIT.format(sl="/s/sl")
+        assert "a one-off remote run) gets no background wait" in text and "maxapp" not in text and "remote '<command>'" not in text
+    finally:
+        monkeypatch.setenv("SUPERLITE_SHIP_TOOL", "maxapp")
+        reload("backlog_brief")
+
+
 def test_build_tail_without_tool_has_no_marker_file_clause(monkeypatch):
     monkeypatch.setenv("SUPERLITE_SHIP_TOOL", "")
     bb = reload("backlog_brief")
