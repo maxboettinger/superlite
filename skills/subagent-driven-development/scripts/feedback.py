@@ -8,7 +8,8 @@
                                                    one line per entry (id, kind, date, text), oldest first; triaged ones are marked;
                                                    --session also matches a fleet worker's entry by its `owner_session`
                                                    (the session whose fleet spawned it, #1424) or its `root_session`
-                                                   (main's session for a batch lead's worker, #1430)
+                                                   (main's session for a batch lead's worker, #1430);
+                                                   it also matches the session's other id from its state binding (#1601)
     feedback.py show ID... [--host H]...           print entries in full by id or id prefix; the hosts are read only
                                                    for an id not found here, an unknown or ambiguous id is exit 2
     feedback.py triage [--host H]... [--all] [--since VERSION] [--json | --brief N] [--issues FILE | --repo OWNER/NAME] [--plan P]
@@ -484,12 +485,36 @@ def all_entries(host_args: Iterable[str] | None) -> list[dict[str, Any]]:  # O(i
     return out  # O(1)
 
 
+_SID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # O(1)
+
+
+def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from its state binding (#1601); never raises | O(1)
+    ids = {sid}  # O(1)
+    if not _SID.fullmatch(sid):  # O(1)
+        return ids  # O(1)
+    try:  # O(1)
+        import state  # lazy | O(1)
+        base = os.path.normpath(str(state.home() / "sessions"))  # O(1)
+        lines = (state.home() / "sessions" / sid).read_text(encoding="utf-8").splitlines() if (state.home() / "sessions" / sid).is_file() else []  # O(1)
+        t = os.path.normpath(lines[0].strip()) if lines and os.path.isabs(lines[0].strip()) else ""  # O(1)
+        d, name = os.path.split(os.path.dirname(t)) if t and os.path.basename(t) == ".superlite" else ("", "")  # O(1)
+        if d and os.path.normpath(d) == base and name.endswith(".d") and _SID.fullmatch(name[:-2]):  # O(1)
+            ids.add(name[:-2])  # O(1)
+        other = state.owner(state.private_dir(sid))  # O(1)
+        if other and _SID.fullmatch(other):  # O(1)
+            ids.add(other)  # O(1)
+    except Exception:  # O(1)
+        return {sid}  # O(1)
+    return ids  # O(1)
+
+
 def cmd_list(a: argparse.Namespace) -> int:  # O(i*w + i log i) + h ssh processes
     if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):  # O(1)
         print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
         return 2  # O(1)
+    sids = session_ids(a.session) if a.session else set()  # O(1)
     es = [e for e in all_entries(a.host)  # O(i)
-          if (not a.project or e.get("project") == a.project) and (not a.session or a.session in (e.get("session"), e.get("owner_session"), e.get("root_session")))
+          if (not a.project or e.get("project") == a.project) and (not a.session or sids & {e.get("session"), e.get("owner_session"), e.get("root_session")})
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
@@ -751,7 +776,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     p.add_argument("--plan")  # O(1)
     p = sub.add_parser("list", help="list entries of a project, session or date range")  # O(1)
     p.add_argument("--project", help="only entries of this project")  # O(1)
-    p.add_argument("--session", help="only entries of this session, of its fleet workers and of its leads' workers (#1424, #1430)")  # O(1)
+    p.add_argument("--session", help="only entries of this session, of its fleet workers and of its leads' workers (#1424, #1430); also matches the session's other id from its state binding (#1601)")  # O(1)
     p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
