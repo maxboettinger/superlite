@@ -19,7 +19,8 @@ def test_other_repository_filed_on_request():
 
 
 def test_ship_lock_wait_flag():
-    assert "exit 4 is WAIT or RERUN: run it again, or add a bare `--wait` to queue until the ship lock is free." in MAIN
+    assert "A `WAIT:` line (exit 0) means run it again, or add a bare `--wait` to queue until the ship lock is free." in MAIN
+    assert "A `RERUN:` line (exit 0) means run the same merge command again." in MAIN
 
 
 def test_main_helpers_name_brief_rules():
