@@ -36,3 +36,4 @@ Ruling: T1 checkpointed with test_commit_owns_1505::test_autocommit_nothing_of_i
 - tests fast passed=8 failed=0 skipped=0 seconds=4.0
 - commit T1 eba57ae68a commit_task note and unstage
 - final review round 1: CHANGES_REQUESTED (2 tier-1 findings: restore_index fallback IndexError, timing-dependent restore-failure test), both fixed by fixers with red runs
+- tests full passed=20524 failed=0 skipped=13 seconds=222.4
