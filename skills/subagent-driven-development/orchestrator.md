@@ -28,7 +28,7 @@ unattended signal (all mean AI). When no human can answer (a headless `claude -p
   (`approved` is true for AI, false for human until `approve`).
 - `approve --review PATH [--by NAME]` records the approval. Human mode only (exit 2 otherwise); `--review` is required (exit 2: write the
   review plan first; a missing file also exit 2); and a real human reply is required: `.superlite/human-replies.jsonl` (written only by the
-  UserPromptSubmit hook, `{t, approves, text}` per human prompt while unapproved) must hold an `approves: true` line later than the review
+  record-human-reply hook: UserPromptSubmit prompts and PostToolUse `AskUserQuestion` answers, `{t, approves, text}` each, while unapproved) must hold an `approves: true` line later than the review
   file's modification time, else exit 3 `BLOCKED: no human approval reply since the review plan was written; show the plan, ask the human to
   reply approve, end your turn`. The path and sha256 go to `orchestrator.json` (`review_path`, `review_sha256`). AI mode never needs `approve`.
   `status [--review PATH]` and `finish` print the review plan path and whether an approving reply exists.
@@ -54,8 +54,7 @@ unattended signal (all mean AI). When no human can answer (a headless `claude -p
 
 ## The hard rule (human mode)
 No build starts until the human approves the first plan, small requests included. Nothing is built, dispatched or written (except the
-review plan) before the human's approving reply. The approval is asked in PLAIN TEXT, never with AskUserQuestion, because the typed reply
-is what the hook verifies: show the review plan path, a five-line summary and "Reply approve to start, or tell me what to change", then end
+review plan) before the human's approving reply. The approval is asked in PLAIN TEXT; an AskUserQuestion answer whose picked option approves (such as `Approve`) counts as the reply too (#1700): show the review plan path, a five-line summary and "Reply approve to start, or tell me what to change", then end
 the turn. Only after the reply run `approve --review`. `set human` writes `approved: false`. The hooks (coord-guard) deny code writes and
 superlite agent dispatch while the mode is human and unapproved, and deny the model writing `orchestrator.json` or `human-replies.jsonl`.
 

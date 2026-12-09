@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# UserPromptSubmit hook: while a human-orchestrator run is unapproved (.superlite/orchestrator.json
-# has mode human and approved false), append one line per human prompt to
+# UserPromptSubmit and PostToolUse(AskUserQuestion) hook: while a human-orchestrator run is unapproved
+# (.superlite/orchestrator.json has mode human and approved false), append one line per human prompt, or per
+# AskUserQuestion answer set (text `[AskUserQuestion] ` + the answers joined with `; `, multi-select picks with `, `;
+# the question text is never scored), to
 # <project>/.superlite/human-replies.jsonl:
 #   {"t":<epoch ms>,"approves":true|false,"text":"<first 160 chars of the prompt>"}
 # approves is true when no veto word appears (case-insensitive, whole words: not, don't, dont, no,
@@ -42,14 +44,49 @@ re_human='"mode"[[:space:]]*:[[:space:]]*"human"'
 re_unappr='"approved"[[:space:]]*:[[:space:]]*false'
 [[ $oj =~ $re_human && $oj =~ $re_unappr ]] || exit 0
 
-jstr prompt; text="$REPLY"
-# T3 banners and task notifications are agent messages, never human replies (every profile).
-t="$text"   # JSON \uXXXX spellings of the banner's first characters and of blanks are decoded first (jstr decodes the short escapes only)
-t="${t//\\u005[bB]/[}"; t="${t//\\u003[cC]/<}"; t="${t//\\u0020/ }"; t="${t//\\u000[aA]/ }"; t="${t//\\u000[dD]/ }"; t="${t//\\u0009/ }"
-t="${t#"${t%%[![:space:]]*}"}"
-case "$t" in "[T3 Code:"*|"<task-notification>"*) exit 0 ;; esac
+# jdec: decode a raw JSON string body (same rules as jstr) in REPLY.
+jdec() {
+  local s="$1"
+  s="${s//\\\\/$'\x01'}"; s="${s//\\\"/\"}"; s="${s//\\n/ }"; s="${s//\\r/}"; s="${s//\\t/ }"; s="${s//\\\//\/}"
+  REPLY="${s//$'\x01'/\\}"
+}
+
+jstr hook_event_name
+if [ "$REPLY" = PostToolUse ]; then
+  jstr tool_name; [ "$REPLY" = AskUserQuestion ] || exit 0
+  re_ans='"answers"[[:space:]]*:[[:space:]]*\{'
+  [[ $input =~ $re_ans ]] || exit 0
+  rest="${input#*"${BASH_REMATCH[0]}"}"
+  re_pair='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"[[:space:]]*:[[:space:]]*("(([^"\\]|\\.)*)"|\[([^]]*)\])'
+  re_el='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"'
+  joined=""
+  while [[ $rest =~ $re_pair ]]; do
+    rest="${rest#"${BASH_REMATCH[0]}"}"
+    if [ -n "${BASH_REMATCH[3]}" ] && [ "${BASH_REMATCH[3]:0:1}" = '"' ]; then
+      jdec "${BASH_REMATCH[4]}"; a="$REPLY"
+    else
+      arr="${BASH_REMATCH[6]}"; a=""
+      while [[ $arr =~ $re_el ]]; do
+        arr="${arr#"${BASH_REMATCH[0]}"}"
+        jdec "${BASH_REMATCH[1]}"; a="${a:+$a, }$REPLY"
+      done
+    fi
+    joined="${joined:+$joined; }$a"
+  done
+  [ -n "$joined" ] || exit 0
+  text="[AskUserQuestion] $joined"; score="$joined"
+else
+  [ -z "$REPLY" ] || [ "$REPLY" = UserPromptSubmit ] || exit 0   # any other event is never a human reply
+  jstr prompt; text="$REPLY"; score="$text"
+  # T3 banners and task notifications are agent messages, never human replies (every profile).
+  t="$text"   # JSON \uXXXX spellings of the banner's first characters and of blanks are decoded first (jstr decodes the short escapes only)
+  t="${t//\\u005[bB]/[}"; t="${t//\\u003[cC]/<}"; t="${t//\\u0020/ }"; t="${t//\\u000[aA]/ }"; t="${t//\\u000[dD]/ }"; t="${t//\\u0009/ }"
+  t="${t#"${t%%[![:space:]]*}"}"
+  case "$t" in "[T3 Code:"*|"<task-notification>"*) exit 0 ;; esac
+fi
 # bash 3.2 (stock macOS) has no ${var,,}: use tr (C locale: umlauts and curly quotes are folded below).
-lc="$(printf '%s' "$text" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+lc="$(printf '%s' "$score" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+lc="${lc// (recommended)/}"
 lc="${lc//Ä/ä}"; lc="${lc//Ö/ö}"; lc="${lc//Ü/ü}"
 lc="${lc//\\u00e4/ä}"; lc="${lc//\\u00c4/ä}"; lc="${lc//\\u00f6/ö}"; lc="${lc//\\u00d6/ö}"
 lc="${lc//\\u00fc/ü}"; lc="${lc//\\u00dc/ü}"
