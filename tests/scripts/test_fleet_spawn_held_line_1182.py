@@ -87,3 +87,11 @@ def test_gone_record_prints_no_worker_line(pl, capsys, monkeypatch):
     except (fleet.fs.Gone, SystemExit):
         pass
     assert not [x for x in _lines(capsys) if x.startswith("W1 account=")]
+
+
+def test_unexpected_send_error_still_prints_held_line(pl, capsys, monkeypatch):
+    def boom(sd):
+        raise RuntimeError("boom")
+    _wire(monkeypatch, hook=boom)
+    assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 3
+    assert "W1 account=claude1 pane=p machine=box" in _lines(capsys)
