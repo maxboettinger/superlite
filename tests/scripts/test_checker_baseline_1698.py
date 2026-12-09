@@ -10,9 +10,9 @@ from test_autocommit import checkpoint, git, make_repo, run, write
 ROOT = Path(__file__).resolve().parents[2]
 TASK_A = "def parse(t):\n    return t.split()\n"
 REC = ("import os, pathlib\n"
-       "pathlib.Path('fixtures').mkdir(exist_ok=True)\n"
-       "pathlib.Path('fixtures/started').write_text('1')\n"
-       "pathlib.Path('fixtures/load.json').write_text('{}')\n"
+       "pathlib.Path('generated').mkdir(exist_ok=True)\n"
+       "pathlib.Path('generated/started').write_text('1')\n"
+       "pathlib.Path('generated/load.json').write_text('{}')\n"
        "pathlib.Path('src/a.py').write_text('a = 2\\n')\n"
        "os.remove('bin/run.sh')\n")
 
@@ -54,7 +54,7 @@ def test_command_check_starts_on_checkpointed_tree(tmp_path):
     assert rc == 0, out
     head_line = out[0]
     ran = subprocess.run([sys.executable, "rec.py"], cwd=repo)
-    assert ran.returncode == 0 and (repo / "fixtures" / "started").exists()
+    assert ran.returncode == 0 and (repo / "generated" / "started").exists()
     rc, out = baseline(repo)
     assert rc == 1 and out[0] == head_line
     assert [x.split(" ")[0] for x in out[1:]] == ["restore", "chmod", "delete", "delete", "restore"]
@@ -62,7 +62,7 @@ def test_command_check_starts_on_checkpointed_tree(tmp_path):
     assert baseline(repo) == (0, [head_line])
     assert (repo / "src" / "a.py").read_text() == TASK_A
     assert os.access(repo / "bin" / "run.sh", os.X_OK)
-    assert not (repo / "fixtures" / "load.json").exists()
+    assert not (repo / "generated" / "load.json").exists()
 
 
 def test_checker_md_names_the_baseline():
@@ -70,7 +70,7 @@ def test_checker_md_names_the_baseline():
     sec = text.split("## Command checks", 1)[1].split("\n## ", 1)[0]
     for part in ("`<abs sl> autocommit baseline --plan PLAN`", "checkpoint", "NOT REACHABLE", "`restore <rev>:<path>`",
                  "`git -C <ROOT> cat-file --filters <rev>:<path> > <ROOT>/<path>`", "`chmod -x <ROOT>/<path>`",
-                 "`delete <path>`", "`rm <ROOT>/<path>`", "`staged <path>`", "`symlink <path>`", "exit 2",
+                 "`delete <path>`", "`rm <ROOT>/<path>`", "`staged <path>`", "`symlink <path>`", "`blocked <path>`", "exit 2",
                  "`Not put back: <path>`"):
         assert part in sec, part
     assert "status --porcelain` must print nothing" not in sec
