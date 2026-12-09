@@ -488,6 +488,17 @@ def all_entries(host_args: Iterable[str] | None) -> list[dict[str, Any]]:  # O(i
 _SID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # O(1)
 
 
+def _bound_id(sid: str, base: str) -> str | None:  # the id of the live folder sid's binding names | O(1)
+    import state  # lazy | O(1)
+    f = state.home() / "sessions" / sid  # O(1)
+    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []  # O(1)
+    t = os.path.normpath(lines[0].strip()) if lines and os.path.isabs(lines[0].strip()) else ""  # O(1)
+    d, name = os.path.split(os.path.dirname(t)) if t and os.path.basename(t) == ".superlite" else ("", "")  # O(1)
+    if not (d and os.path.normpath(d) == base and name.endswith(".d") and _SID.fullmatch(name[:-2]) and os.path.isdir(t)):  # O(1)
+        return None  # O(1)
+    return name[:-2] if state.owner(t) in (None, sid) else None  # O(1)
+
+
 def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from its state binding (#1601); never raises | O(1)
     ids = {sid}  # O(1)
     if not _SID.fullmatch(sid):  # O(1)
@@ -495,16 +506,20 @@ def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from i
     try:  # O(1)
         import state  # lazy | O(1)
         base = os.path.normpath(str(state.home() / "sessions"))  # O(1)
-        lines = (state.home() / "sessions" / sid).read_text(encoding="utf-8").splitlines() if (state.home() / "sessions" / sid).is_file() else []  # O(1)
-        t = os.path.normpath(lines[0].strip()) if lines and os.path.isabs(lines[0].strip()) else ""  # O(1)
-        d, name = os.path.split(os.path.dirname(t)) if t and os.path.basename(t) == ".superlite" else ("", "")  # O(1)
-        if d and os.path.normpath(d) == base and name.endswith(".d") and _SID.fullmatch(name[:-2]):  # O(1)
-            ids.add(name[:-2])  # O(1)
+    except Exception:  # O(1)
+        return ids  # O(1)
+    try:  # forward: the folder the binding names | O(1)
+        fwd = _bound_id(sid, base)  # O(1)
+        if fwd:  # O(1)
+            ids.add(fwd)  # O(1)
+    except Exception:  # O(1)
+        pass  # O(1)
+    try:  # backward: the id the session's own folder holds | O(1)
         other = state.owner(state.private_dir(sid))  # O(1)
         if other and _SID.fullmatch(other):  # O(1)
             ids.add(other)  # O(1)
     except Exception:  # O(1)
-        return {sid}  # O(1)
+        pass  # O(1)
     return ids  # O(1)
 
 
@@ -514,7 +529,7 @@ def cmd_list(a: argparse.Namespace) -> int:  # O(i*w + i log i) + h ssh processe
         return 2  # O(1)
     sids = session_ids(a.session) if a.session else set()  # O(1)
     es = [e for e in all_entries(a.host)  # O(i)
-          if (not a.project or e.get("project") == a.project) and (not a.session or sids & {e.get("session"), e.get("owner_session"), e.get("root_session")})
+          if (not a.project or e.get("project") == a.project) and (not a.session or any(isinstance(v, str) and v in sids for v in (e.get("session"), e.get("owner_session"), e.get("root_session"))))
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)

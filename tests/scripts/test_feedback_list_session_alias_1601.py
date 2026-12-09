@@ -34,7 +34,9 @@ def fsid(tmp_path, monkeypatch, sid):
     return load().session_ids(sid)
 
 
-def bind(home, a, b):
+def bind(home, a, b, make=True):
+    if make:
+        (home / "sessions" / f"{b}.d" / ".superlite").mkdir(parents=True, exist_ok=True)
     (home / "sessions" / a).write_text(f"{home / 'sessions' / (b + '.d') / '.superlite'}\n123\n/x\n", encoding="utf-8")
 
 
@@ -103,3 +105,32 @@ def test_list_session_alias_matches_owner_and_root(tmp_path):
     (home / "feedback.jsonl").write_text("".join(json.dumps(e) + "\n" for e in es), encoding="utf-8")
     r = run(tmp_path, "list", "--session", "A")
     assert r.stdout.splitlines()[0] == "feedback list: 2 entries"
+
+
+def test_session_ids_forward_needs_live_folder(tmp_path, monkeypatch):
+    home = home_of(tmp_path)
+    bind(home, "A", "B", make=False)
+    assert fsid(tmp_path, monkeypatch, "A") == {"A"}
+    (home / "sessions" / "B.d" / ".superlite").mkdir(parents=True)
+    assert fsid(tmp_path, monkeypatch, "A") == {"A", "B"}
+    owner_file(home, "B", "A")
+    assert fsid(tmp_path, monkeypatch, "A") == {"A", "B"}
+    owner_file(home, "B", "C")
+    assert fsid(tmp_path, monkeypatch, "A") == {"A"}
+
+
+def test_session_ids_directions_independent(tmp_path, monkeypatch):
+    home = home_of(tmp_path)
+    (home / "sessions" / "A").write_bytes(b"\xff\xfe")
+    owner_file(home, "A", "C")
+    assert fsid(tmp_path, monkeypatch, "A") == {"A", "C"}
+
+
+def test_list_session_skips_non_string_fields(tmp_path):
+    home = fixture(tmp_path)
+    es = [entry("n1", ["A"], owner_session={"x": 1}), entry("v1", "A")]
+    (home / "feedback.jsonl").write_text("".join(json.dumps(e) + "\n" for e in es), encoding="utf-8")
+    r = run(tmp_path, "list", "--session", "A")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[0] == "feedback list: 1 entries"
+    assert "v1" in r.stdout
