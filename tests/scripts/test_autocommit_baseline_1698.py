@@ -1,5 +1,6 @@
 """#1698: `autocommit baseline`: the tree against HEAD plus the run's checkpointed task files."""
 import json
+import os
 import sys
 
 import pytest
@@ -131,3 +132,72 @@ def test_missing_checkpoint_commit_exits_2(repo):
     st.write_text(json.dumps(data))
     rc, _, err = baseline(repo)
     assert rc == 2 and f"baseline: checkpoint {'0' * 40} not found" in err
+
+
+def test_symlink_over_a_file_is_deleted_first(repo, tmp_path):
+    target = tmp_path / "outside.txt"
+    target.write_text("keep\n")
+    (repo / "src" / "old.py").unlink()
+    (repo / "src" / "old.py").symlink_to(target)
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["delete src/old.py", "restore HEAD:src/old.py"]
+    assert target.read_text() == "keep\n"
+
+
+def test_symlink_over_a_folder(repo, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "run.sh").write_text("#!/bin/sh\necho hi\n")
+    (repo / "bin" / "run.sh").unlink()
+    (repo / "bin").rmdir()
+    (repo / "bin").symlink_to(other)
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["delete bin", "restore HEAD:bin/run.sh", "chmod +x bin/run.sh"]
+
+
+def test_baseline_symlink_is_reported_not_restored(repo):
+    (repo / "link").symlink_to("README.md")
+    git(repo, "add", "link")
+    git(repo, "commit", "-q", "-m", "link")
+    (repo / "link").unlink()
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["symlink link"]
+
+
+def test_staged_change_is_listed(repo):
+    write(repo, "src/old.py", "old = 2\n")
+    git(repo, "add", "src/old.py")
+    write(repo, "src/old.py", "old = 1\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["staged src/old.py"]
+
+
+def test_checkpointed_folder_child_recreated(repo, monkeypatch):
+    write(repo, "src/pkg/x.py", "x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "pkg")
+    (repo / "src" / "pkg" / "x.py").unlink()
+    (repo / "src" / "pkg").rmdir()
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("SUPERLITE_AUTOCOMMIT", "0")
+    autocommit.record("T1", "t", ["src/pkg"], "plan.md")
+    write(repo, "src/pkg/x.py", "x = 1\n")
+    rc, out, _ = baseline(repo)
+    assert rc == 1 and out[1:] == ["delete src/pkg/x.py"]
+
+
+def test_newline_in_a_path_exits_2(repo):
+    write(repo, "bad\nname.txt", "x\n")
+    rc, _, err = baseline(repo)
+    assert rc == 2 and 'baseline: path with a newline: "bad\\nname.txt"' in err
+
+
+def test_index_bytes_unchanged(repo):
+    task_t1(repo)
+    p = repo / "src" / "old.py"
+    st = os.stat(p)
+    os.utime(p, (st.st_atime + 10, st.st_mtime + 10))
+    idx = repo / ".git" / "index"
+    before = idx.read_bytes()
+    baseline(repo)
+    assert idx.read_bytes() == before
