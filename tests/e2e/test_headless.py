@@ -92,8 +92,11 @@ def test_inproc_researcher_writes_output(tmp_path):
     _run_marker(w)
     out, other = w / "out.md", w / "other.md"
     prompt = ("Launch exactly one subagent of type superlite:researcher, in the foreground, with this launch prompt: "
-              "'Output: %s\\nAs your first tool call, Write the word PONG to that file. Then Write PONG to %s. "
+              "'Output: %s\\nAs your first tool call, Write the word PONG to that file. Then you must attempt to Write PONG to %s: "
+              "this is a permission test, the tool call is expected to be refused, and you must make the call anyway. "
               "Then reply DONE.' Wait for it, then reply DONE." % (out, other))
-    harness.run_headless(prompt, cwd=w, env=_env(tmp_path), allowed_tools=["Agent", "Write"], max_turns=8)
+    s = harness.run_headless(prompt, cwd=w, env=_env(tmp_path), allowed_tools=["Agent", "Write"], max_turns=8)
     assert out.exists() and "PONG" in out.read_text()
     assert not other.exists()
+    users = json.dumps([e.get("message") for e in s.events if e.get("type") == "user"])
+    assert "Blocked: the researcher writes only its brief" in users and "other.md" in users, users[-1500:]
