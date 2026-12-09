@@ -394,7 +394,8 @@ def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> st
     what = f"{e['task']}'s checkpoint {e['sha']}" if own else f"newest checkpoint {e['sha']} ({e['task']}"  # O(1)
     what += f" (ref {ref})" if own else f", ref {ref})"  # O(1)
     return (f"Reviewed version: {what}: `git show {e['sha']}:<path>` prints a file as reviewed; "  # O(1)
-            "restore from it or from your own saved patch, never with `git checkout --` in the shared tree.")  # O(1)
+            f"for an experiment make a mutation tree of that checkpoint (`sl mutate start {e['sha']} --name NAME`), "  # O(1)
+            "never edit and revert in the shared tree, and never with `git checkout --` there.")  # O(1)
 
 
 TREE_RULE = ("Edit only files under Root, by absolute paths; a copy elsewhere (the main checkout, the folder that holds sl) is not yours. "  # O(1)

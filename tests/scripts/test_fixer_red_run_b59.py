@@ -11,7 +11,7 @@ RED = ("- Red run first: run each regression test through the commands of the ne
        "where other workers commit and test: `<abs sl> mutate start <sha> --name NAME --copy <test file>` from `Root:` "
        "(`<sha>` the `Reviewed version:` checkpoint, else `git rev-parse HEAD`; NAME as for `--worker`; one `--copy` "
        "per new or changed test file), `cd` into the printed `tree:`, run `<abs sl> run_tests --fast PATHS "
-       "--background` and its `wait:` line (the run keeps your verify command's `--task Tn` when it has one: run_tests then runs that task's `cmd=`), then `cd` back to `Root:` before `<abs sl> mutate end NAME`. Its `FIXED` line ends "
+       "--background` and its `wait:` line (the run keeps both the `--task Tn` and the absolute `--plan PLAN` of your verify command when it has them: run_tests then looks up that task's `cmd=` in that plan), then `cd` back to `Root:` before `<abs sl> mutate end NAME`. Its `FIXED` line ends "
        "`- red: <that run's summary line>` (for example `- red: tests (fast): 0 passed, 1 failed`).")
 REPORT = ("`NOT_FIXED - <finding> - <reason>`; a `FIXED` line with a regression test ends "
           "`- red: <its red run's summary line>`. Then the test summary line")

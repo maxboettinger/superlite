@@ -37,7 +37,8 @@ def test_fixer_red_run_uses_a_mutation_tree():
         for word in ("mutate start", "--copy", "run_tests --fast", "mutate end", "Reviewed version:"):
             assert word in line, (rel, word)
         assert "take the fix out by hand" not in "\n".join(read(rel)), rel
-        assert "keeps your verify command's `--task Tn` when it has one: run_tests then runs that task's `cmd=`" in line, rel
+        assert "keeps both the `--task Tn` and the absolute `--plan PLAN` of your verify command when it has them: run_tests then looks up that task's `cmd=` in that plan" in line, rel
+        assert "keeps your verify command's `--task Tn` when it has one" not in line, rel
         assert "`cd` back to `Root:` before `<abs sl> mutate end NAME`" in line, rel
 
 
