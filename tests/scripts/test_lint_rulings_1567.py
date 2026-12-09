@@ -161,3 +161,12 @@ def test_active_rulings_order():
         plan = root / "plan.md"
         plan.write_text("Ruling: sequential [chain-ab12] - one parser\n", encoding="utf-8")
         assert plan_tools.active_rulings(plan_tools.Plan.load(str(plan))) == ["sequential [chain-ab12] - one parser", "accept predicted 30 min - forced"]
+
+
+def test_lockfile_quiet_when_wave0_off_soft_edge(tmp_path):
+    from test_plan_tools import make_plan as mk
+    sig = "f(x: int) -> int"
+    tasks = [{"id": "T1", "owns": "package.json, bun.lock", "produces": sig}, {"id": "T2", "owns": "src/a.ts", "consumes": f"{sig} (T1)"}]
+    plan = mk(tmp_path, tasks, [("T1", "T2")], header="**Wave0:** none")
+    p = plan_tools.Plan.load(str(plan))
+    assert plan_tools.lockfile_warnings(p, plan_tools.parse_taskgraph(p)) == []

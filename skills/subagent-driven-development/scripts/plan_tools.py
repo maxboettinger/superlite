@@ -1303,9 +1303,10 @@ def pin_owners(plan: Plan, pins: list[str]) -> dict[str, list[str]]:  # O(n*p*o*
 
 def wait_ancestors(plan: Plan, graph: dict[str, list[str]]) -> dict[str, set[str]]:  # O(L*s + e*(q*s + n)) ancestors over the edges dispatch waits for
     hard = hard_edges(plan)  # O(L*s)
+    w0_off = plan.header_wave0_off()  # no Wave 0 skeleton stubs the interface, so the consumer waits | O(C)
 
     def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
-        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
+        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id or w0_off or plan.by_id[d].repo:  # O(1)
             return True  # O(1)
         return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
 
