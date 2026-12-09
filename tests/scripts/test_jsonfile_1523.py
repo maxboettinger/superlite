@@ -71,20 +71,64 @@ def test_write_atomic_failure_removes_temp(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_write_atomic_fdopen_failure_closes_fd_and_removes_temp(tmp_path, monkeypatch):
+    opened = []
+    real_open = os.open
+
+    def spy(*a, **k):
+        fd = real_open(*a, **k)
+        opened.append(fd)
+        return fd
+
+    def boom(*a, **k):
+        raise OSError("no fdopen")
+    monkeypatch.setattr(jsonfile.os, "open", spy)
+    monkeypatch.setattr(jsonfile.os, "fdopen", boom)
+    with pytest.raises(OSError):
+        jsonfile.write_atomic(tmp_path / "a.json", "x")
+    monkeypatch.undo()
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_locked_excludes_second_process(tmp_path):
+    import queue
+    import threading
     p = tmp_path / "x.lock"
-    code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import jsonfile\n"
-            "print('ready', flush=True)\n"
-            "t = time.monotonic()\n"
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import jsonfile\n"
+            "f = open(sys.argv[2], 'a')\n"
+            "try:\n"
+            "    if sys.platform == 'win32':\n"
+            "        import msvcrt; msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+            "    else:\n"
+            "        import fcntl; fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    print('free', flush=True)\n"
+            "except OSError:\n"
+            "    print('held', flush=True)\n"
+            "f.close()\n"
             "with jsonfile.locked(sys.argv[2]):\n"
-            "    print(time.monotonic() - t)\n")
-    with jsonfile.locked(p):
-        child = subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(p)],
-                                 stdout=subprocess.PIPE, text=True)
-        assert child.stdout.readline().strip() == "ready"  # imports done: the hold starts now
-        time.sleep(0.3)
-    out, _ = child.communicate(timeout=30)
-    assert float(out) >= 0.25
+            "    print('acquired', flush=True)\n")
+    lines: queue.Queue = queue.Queue()
+    child = None
+    try:
+        with jsonfile.locked(p):
+            child = subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(p)],
+                                     stdout=subprocess.PIPE, text=True)
+            out = child.stdout
+            assert out is not None
+            threading.Thread(target=lambda: [lines.put(ln.strip()) for ln in out],
+                             daemon=True).start()
+            assert lines.get(timeout=30) == "held"  # the parent's hold blocks a second process
+            with pytest.raises(queue.Empty):
+                lines.get(timeout=0.3)  # still waiting while the parent holds the lock
+        assert lines.get(timeout=30) == "acquired"
+        child.wait(timeout=30)
+    finally:
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait(timeout=30)
 
 
 def test_locked_releases_on_exception(tmp_path):
