@@ -59,3 +59,20 @@ def test_facts_grader_lists_facts():
 def test_research_first_rejects_explore():
     text = (CASE / "graders/research-first.md").read_text()
     assert re.search(r"Explore[^.]*do(es)? not count", text)
+
+
+def test_prompt_names_authentication_and_timeouts():
+    text = (CASE / "prompt.md").read_text()
+    assert "authenticate" in text and "request timeouts" in text
+
+
+def test_fact_reads_exemption_is_bounded():
+    text = (CASE / "graders/fact-reads.md").read_text()
+    assert "at most 5 lines" in text and "whole note" in text
+
+
+def test_research_first_brief_needs_facts_not_folder_name():
+    text = (CASE / "graders/research-first.md").read_text()
+    assert "asks about docs/orbit-api/" not in text
+    assert "whether or not it names the folder" in text
+    assert "at most 5 lines" in text and "whole note" in text

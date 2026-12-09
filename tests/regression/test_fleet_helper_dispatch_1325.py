@@ -34,6 +34,10 @@ def test_brainstorming_trim_keeps_the_rules():
     assert '| "I know this kind of app, so it\'s bounded" | A new project is architectural. |' in BRAIN
     assert "**Bounded** (a change to a flow that already exists in the repo)" in BRAIN
     assert "as little ceremony as it allows" in BRAIN
+    assert ("Fact reads count: code, research reports you did not commission, docs, web pages, "
+            "other projects' ADRs, tool sources and skills you do not follow; more than 3 go to the research agent.") in BRAIN
+    assert ("Read in main, uncounted: the skills you follow, the AGENTS.md files, the notes their routing rows "
+            "for this task lead to and your researchers' reports.") in BRAIN
 
 
 def test_backlog_main_names_the_fleet_route():
