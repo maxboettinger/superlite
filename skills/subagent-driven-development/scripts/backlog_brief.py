@@ -350,7 +350,9 @@ WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave wit
              "<summary path>` for a `run_tests --background` run, so one wait covers both; on TIMEOUT run it again), never as a "
              "background command: under memory pressure Claude Code stops an idle session's background commands, and a restarted "
              "wait still reports every worker that finished meanwhile. A shell loop that polls (`sleep`, `until grep`) is a defect: "
-             "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off `maxapp remote '<command>'` run) gets no background wait "
+             "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off "
+             + (f"`{TOOL} remote '<command>'` run" if ship_tool.name() else "remote run")
+             + ") gets no background wait "
              "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
              "into several such calls.")  # O(1)
 
