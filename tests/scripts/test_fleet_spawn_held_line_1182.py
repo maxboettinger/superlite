@@ -82,11 +82,17 @@ def test_gone_record_prints_no_worker_line(pl, capsys, monkeypatch):
         fleet.fs.save(sd, d)
         raise fleet.hc.HerdrError("timeout", "timed out")
     _wire(monkeypatch, hook=vanish)
-    try:
-        fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)])
-    except (fleet.fs.Gone, SystemExit):
-        pass
-    assert not [x for x in _lines(capsys) if x.startswith("W1 account=")]
+    wired = frw.spawn
+    monkeypatch.setattr(frw, "spawn", lambda *a, **k: {**wired(*a, **k), "pane_id": "p"})
+    calls = []
+    monkeypatch.setattr(fleet, "_inflight", lambda sd, wid, pane, **k: calls.append((wid, pane)))
+    rc = fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)])
+    out = capsys.readouterr()
+    assert rc == 3
+    assert calls == [("W1", "p")]
+    assert "KeyError" not in out.out + out.err
+    assert "W1" in out.out and "another run may share or have replaced this fleet file" in out.out
+    assert not [x for x in out.out.splitlines() if x.startswith("W1 account=")]
 
 
 def test_unexpected_send_error_still_prints_held_line(pl, capsys, monkeypatch):
