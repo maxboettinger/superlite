@@ -285,12 +285,25 @@ def test_copied_standing_note_and_worker_rules_are_skipped(which, tmp_path):
     assert len(got) == 1 and "`pytest -q`" in got[0] and "python3" not in got[0] and "xcrun simctl erase" not in got[0]
 
 
-def test_brief_commands_is_linear():
+def _best_of_3(fn, text):
     import time
-    text = ("Run `pytest -q x` and read `a.py`. " * 20000) + "\n"
-    t0 = time.perf_counter()
-    fr.brief_commands(text)
-    assert time.perf_counter() - t0 < 1.0
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        fn(text)
+        best = min(best, time.perf_counter() - t0)
+    return best
+
+
+def _assert_linear(fn, make, n):
+    """Growth, not wall time: doubling the input at most triples the time (quadratic work is about 4x)."""
+    t1 = _best_of_3(fn, make(n))
+    t2 = _best_of_3(fn, make(2 * n))
+    assert t2 < 3 * t1 + 0.05 and t2 < 10.0, (t1, t2)
+
+
+def test_brief_commands_is_linear():
+    _assert_linear(fr.brief_commands, lambda n: "Run `pytest -q x` and read `a.py`. " * n + "\n", 10000)
 
 
 def test_brief_check_cli_warns_and_skips_the_note(world, capsys, which):
@@ -371,12 +384,9 @@ def test_rewrapped_note_and_rule_without_suffix_are_skipped(which, tmp_path):
 
 
 def test_backtick_runs_stay_linear(which):
-    import time
     fr.brief_warnings("", "research", True)
-    text = "`" * 10000 + " pytest -q " + "``" * 5000 + "\n" + "Run `pytest -q x` and read `a.py`. " * 20000
-    t0 = time.perf_counter()
-    fr.brief_warnings(text, "research", True)
-    assert time.perf_counter() - t0 < 1.0
+    _assert_linear(lambda t: fr.brief_warnings(t, "research", True),
+                   lambda n: "`" * n + " pytest -q " + "``" * (n // 2) + "\n", 100000)
 
 
 def _copied_note_brief(sd):
