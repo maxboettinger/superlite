@@ -1,0 +1,41 @@
+- start 83e7834b0da05b436b61db3c653063bcf5a0a108
+- unblocked: dispatched T1 T2 T3 T4 at 23:34:01; waiting on fixes: none
+- tests fast passed=1 failed=1 skipped=0 seconds=0.7
+- tests fast passed=0 failed=5 skipped=0 seconds=1.1
+- tests fast passed=160 failed=0 skipped=0 seconds=16.4
+- tests fast passed=163 failed=0 skipped=0 seconds=37.2
+- tests fast passed=17 failed=0 skipped=0 seconds=12.6
+- tests fast passed=16 failed=1 skipped=0 seconds=12.6
+- tests fast passed=16 failed=1 skipped=0 seconds=16.6
+- tests fast passed=27 failed=0 skipped=0 seconds=25.1
+- tests fast passed=16 failed=1 skipped=0 seconds=14.1
+- tests fast passed=27 failed=0 skipped=0 seconds=25.3
+- tests fast passed=552 failed=0 skipped=1 seconds=161.5
+- commit T1 92e0ede982 full_gate monotonic limit
+- commit T2 40931704fd ServerHandle robust start
+- commit T3 ee1b87f876 epoch tests tolerate steps
+- commit T4 9c3d58d058 monotonic spans in tests
+- tests fast passed=23 failed=0 skipped=0 seconds=16.4
+- tests fast passed=171 failed=0 skipped=0 seconds=44.9
+- commit T2 3c709fb01f ServerHandle robust start
+- commit T3 ea854ea357 epoch tests tolerate steps
+- commit T4 af554b3627 monotonic spans in tests
+- package review T1,T2 (W9): APPROVED, stderr-tail test added; T3,T4 (W10): 4 plan-pass findings fixed
+- tests full passed=21999 failed=2 skipped=17 seconds=396.1
+- commit T2 2d7e96e513 ServerHandle robust start
+- tests full passed=21999 failed=2 skipped=17 seconds=385.0
+- tests fast passed=13 failed=0 skipped=0 seconds=4.3
+- Ruling: T3 also commits tests/scripts/test_run_messages_1443.py - coordinator ruling: findings route --task names this task
+- Ruling: T3 also commits tests/scripts/test_run_tests_resolve.py - coordinator ruling: findings route --task names this task
+- commit T3 5943591ecf epoch tests tolerate steps
+- Ruling: T3 also commits tests/scripts/test_run_messages_1443.py - adjacent fix: two clock-step flakes the second full run hit (#1809 family)
+- Ruling: T3 also commits tests/scripts/test_run_tests_resolve.py - adjacent fix: two clock-step flakes the second full run hit (#1809 family)
+Ruling: adjacent fix: tests/scripts/test_run_tests_resolve.py and test_run_messages_1443.py failed on a CI worker from a backward clock step in the second full run; fixed test-only (age the incidents, no ledger in the no-ledger case) (lead's ruling)
+- tests full passed=22002 failed=0 skipped=17 seconds=400.5
+- tests fast passed=3 failed=0 skipped=0 seconds=161.0
+- commit T4 0baabfd547 monotonic spans in tests
+- tests fast passed=7 failed=0 skipped=0 seconds=1.2
+- commit T2 09ad2391af ServerHandle robust start
+- final review round 1: APPROVED (sol: 3 fixed, 2 rejected)
+- tests full passed=22003 failed=0 skipped=17 seconds=385.8
+- final review round 2: APPROVED
