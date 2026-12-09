@@ -66,9 +66,9 @@ def test_bare_wait_uses_pointer(tmp_path):
     assert cp.returncode == 0 and json.loads(cp.out)["passed"] == 1, cp.both
 
 
-def test_wait_missing_path_times_out(tmp_path):
+def test_wait_missing_path_fails_fast(tmp_path):
     cp = run(RUN_TESTS, "--wait", "/nope.json", "--timeout", "1", cwd=tmp_path)
-    assert cp.returncode == 2 and "timed out" in cp.err
+    assert cp.returncode == 2 and "no such summary" in cp.err
 
 
 def test_prompts_say_wait_path():

@@ -121,6 +121,7 @@ from pathlib import Path  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(path list)
 import _pyrun as pyrun  # noqa: E402  # O(1) module load
 import testcmd  # noqa: E402  # O(1) module load
+import jsonfile  # noqa: E402  # O(1) module load
 import full_queue  # noqa: E402  # O(1) module load
 import full_gate  # noqa: E402  # O(1) module load
 import suite_stamp  # noqa: E402  # O(1) module load
@@ -156,6 +157,7 @@ STAMP = None  # the stamp a full run was answered from; write_summary records it
 SUITE_TIME: dict[str, Any] | None = None  # this full run's time against its base run (#1509); write_summary records it, main clears it | O(1)
 WARNING = ""  # the platform warning of this full run; write_summary records it, main clears it | O(1)
 AFFECTED = None  # the --affected selection of this run (base, changed, selected, reasons, untested); write_summary records it, main clears it | O(1)
+PATHS_NOT_RUN: list[str] = []  # the --fast paths a task cmd= did not run (#1579); write_summary records them, main clears them | O(1)
 DROPPED = ""  # the dropped-paths note of this fast run; write_summary records it, main clears it | O(1)
 CHECK = None  # the check command result of this full run ({"command", "exit", "seconds"}); write_summary records it, main clears it | O(1)
 REF_DROP: dict[str, Any] = {"at": 0.0, "paths": []}  # the references a record run dropped from its tree and when; record_finish keeps the ones it never rewrote | O(1)
@@ -167,6 +169,7 @@ ENV_MODE = "env"  # the summary mode of a full run given --env: no suite verdict
 ENV_RUN: list[str] = []  # the caller's --env keys of this run; main sets it | O(1)
 EXIT_CAUSE = ""  # the cause of a nonzero exit with no failed test; such a run writes no verified incident; main resets it (#1491) | O(1)
 RECORDING = False  # --record with --task: a reference re-record run, no test verdict; main resets it | O(1)
+REMOTE_RUN: dict[str, str] | None = None  # --remote CMD (#1602): {"scope", "command"} of a run recorded as a recorded run, no incident or no-result log; main resets it | O(1)
 
 
 GATE_WAIT = re.compile(r"\bwaiting for (?:the build gate|a build slot|this checkout's build lock|a free job slot)\b")  # a line of a command queued at a build gate (#1372) | O(1)
@@ -590,11 +593,7 @@ def save_output(a: argparse.Namespace, command: str, rc: int, text: str) -> None
 
 
 def atomic_write(path: str | Path, text: str) -> None:  # O(len text) + file write
-    p = Path(path)  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1) unique per process
-    tmp.write_text(text, encoding="utf-8")  # O(len text)
-    tmp.replace(p)  # O(1) atomic rename
+    jsonfile.write_atomic(path, text)  # O(len text)
 
 
 def read_pointer(summary: str | Path) -> dict[str, Any] | None:  # O(1)
@@ -858,6 +857,9 @@ def summary_line(data: dict[str, Any]) -> str:  # the last line of --wait: count
     if data.get("failed", 0) > 0 and fails and not data.get("error"):  # failing names help only when the run itself worked | O(1)
         names = [failing_text(f) for f in fails[:3]]  # O(1)
         out += f"; failing: {', '.join(names)}" + (f" (+{len(fails) - 3} more)" if len(fails) > 3 else "")  # O(1)
+    if data.get("paths_not_run"):  # the --fast paths a task cmd= did not run (#1579) | O(p)
+        miss = [str(x) for x in data["paths_not_run"]]  # O(p)
+        out += f"; --fast paths not run: {', '.join(miss[:3])}" + (f" (+{len(miss) - 3} more)" if len(miss) > 3 else "")  # O(p)
     if data.get("mode") == ENV_MODE and env:  # an --env full run is no suite verdict (#1413) | O(1)
         out += f"; --env {', '.join(env)}: not the suite verdict"  # O(e)
     if data.get("error"):  # O(1)
@@ -967,11 +969,21 @@ def newest_run(mine: Path, data: dict[str, Any]) -> Path | None:  # O(1) the sum
     return other if later and other.resolve() != Path(mine).resolve() else None  # O(1)
 
 
+def ptr_summary(ptr: dict[str, Any] | None) -> str | None:  # O(1) the summary a pointer names; None for no pointer or a summary that is no non-empty string
+    v = (ptr or {}).get("summary")  # O(1)
+    return v if isinstance(v, str) and v else None  # O(1)
+
+
 def wait_background(a: argparse.Namespace) -> int:  # O(timeout / POLL_SECONDS) polls
     mine = wait_target(a)  # O(1)
     if mine is None:  # O(1)
         print("run_tests: no background run to wait for", file=sys.stderr)  # O(1)
         return 2  # O(1)
+    if a.wait_path and not mine.exists() and not any(mine.with_suffix(x).exists() for x in (".pid", ".meta", ".lockwait")):  # O(1) an explicit path no run writes (#1593)
+        shared = ptr_summary(read_pointer(a.summary))  # the shared pointer's run | O(1)
+        if not (shared and Path(shared).resolve() == mine.resolve()) and ptr_summary(read_pointer(mine)) is None:  # nor a pointer of PATH's own, the destination a run publishes to | O(1)
+            print(f"run_tests: no such summary: {mine} (no run writes it)", file=sys.stderr)  # O(1)
+            return 2  # O(1)
     meta = run_meta(mine)  # O(1)
     cap = call_cap(os.environ)  # O(1)
     limit, capped = (a.timeout, False) if a.timeout is not None else wait_seconds(meta, time.time(), cap)  # O(1)
@@ -996,7 +1008,8 @@ def wait_background(a: argparse.Namespace) -> int:  # O(timeout / POLL_SECONDS) 
             ENV_RUN = []  # O(1)
             data = json.loads(mine.read_text(encoding="utf-8"))  # O(1)
             ptr = read_pointer(a.summary)  # O(1) the published summary the packet reads must carry the error too
-            if ptr and Path(ptr["summary"]).resolve() == Path(mine).resolve():  # O(1)
+            shared_run = ptr_summary(ptr)  # O(1)
+            if shared_run and Path(shared_run).resolve() == Path(mine).resolve():  # O(1)
                 atomic_write(a.summary, mine.read_text(encoding="utf-8"))  # O(summary size)
             break  # O(1)
         if time.monotonic() >= deadline:  # O(1)
@@ -1182,15 +1195,19 @@ def existing_verified(log: str | Path) -> set[tuple[object, object]]:  # O(B)
 def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Failure], seconds: float, error: str | None = None, files: Mapping[str, Sequence[int]] | None = None, started: float | None = None, queued: str | None = None) -> None:  # O(k + sk) + file write; `queued`: the build gate wait line of a run that never started (#1372)
     """Write the test summary `pt_review packet` reads (atomically); `started` is the run's start (epoch)."""  # O(1)
     mode = "record" if RECORDING else mode  # a reference re-record is no test verdict | O(1)
+    mode = "recorded" if REMOTE_RUN else mode  # a --remote run is a recorded run (#1602) | O(1)
+    synth = bool(error and not queued and not REMOTE_RUN)  # a --remote stop records no synthesized failure (#1602) | O(1)
     mode = ENV_MODE if mode == "full" and ENV_RUN else mode  # an --env full run is no suite verdict (#1413) | O(1)
-    data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if error and not queued else 0),  # O(1)
+    data = {"passed": counts["passed"], "failed": counts["failed"] + (1 if synth else 0),  # O(1)
             "skipped": counts["skipped"], "seconds": round(seconds, 1), "mode": mode,  # O(1)
             "failures": [f"{f}::{ctx}"[:200] for f, _line, ctx in failures]  # O(k)
-            + ([error[:200]] if error and not queued else []),  # O(k) list concat
+            + ([error[:200]] if synth else []),  # O(k) list concat
             "skipped_tests": counts["skipped_tests"],  # O(1)
             "files": {k: list(v) for k, v in (files or {}).items()}}  # O(F)
     if mode == ENV_MODE:  # the keys the caller set (#1413) | O(e)
         data["env"] = list(ENV_RUN)  # O(e)
+    if REMOTE_RUN:  # the scope and the command, as a recorded run has them (#1602) | O(1)
+        data["scope"], data["recorded"] = REMOTE_RUN["scope"], REMOTE_RUN["command"][:200]  # O(1)
     if error:  # a crashed run says so, so the packet never reads it as a test run (#81) | O(1)
         data["error"] = error[:400]  # the placeholder refusal is longer than 200 chars | O(1)
     if queued:  # the command was still queued at a build gate: no test ran (#1372) | O(1)
@@ -1203,6 +1220,8 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["warning"] = WARNING  # O(1)
     if DROPPED:  # the --fast paths the command could not take (#708) | O(1)
         data["paths_dropped"] = DROPPED  # O(1)
+    if PATHS_NOT_RUN:  # the --fast paths a task cmd= did not run (#1579) | O(p)
+        data["paths_not_run"] = list(PATHS_NOT_RUN)  # O(p)
     if CHECK:  # the project check run after the tests (#1299) | O(1)
         data["check"] = CHECK  # O(1)
     if STAMP:  # the maxapp test stamp that answered this full run (#639) | O(1)
@@ -1324,6 +1343,8 @@ def killed_reason(sig: str, rc: int) -> str:  # O(1) the summary error of a run 
 
 
 def record_no_result(a: argparse.Namespace, reason: str, command: str, rc: int, lines: list[str], tree: str | Path | None = None, cause: str | None = None, sig: str | None = None, kind: str | None = None) -> None:  # O(L + c) log the stop's trace, print its path, log the incident
+    if REMOTE_RUN:  # a --remote run opens no incident and keeps no no-result log (#1602) | O(1)
+        return  # O(1)
     log = no_result_log(a.summary, command, str(tree) if tree else str(Path.cwd()), rc, lines)  # O(L)
     print(f"run_tests: no-result log {log}", file=sys.stderr)  # O(1)
     extra = {"target": no_result_target(command, rc, log, cause, kind), "command": command[:INCIDENT_COMMAND_CHARS], "exit": rc, "log": log}  # O(1)
@@ -2047,8 +2068,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # a mutation tree's SUPERLI
 def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log F) + pytest run + one incident append
     ap =argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
     mode = ap.add_mutually_exclusive_group()  # O(1)
-    mode.add_argument("--fast", nargs="+", metavar="PATH",  # O(1)
-                      help="run only these test paths (comma or space separated)")  # O(1)
+    mode.add_argument("--fast", nargs="*", metavar="PATH",  # O(1)
+                      help="run only these test paths (comma or space separated); with none, --task Tn runs its **Tests:** cmd=")  # O(1)
     mode.add_argument("--full", action="store_true", help="run everything (default)")  # O(1)
     mode.add_argument("--affected", action="store_true", help="run the tests the change touches (testcmd.select_affected; see --base, --files)")  # O(1)
     ap.add_argument("--base", default=None, metavar="REV", help="--affected: diff against REV (default: the last checkpoint, else HEAD)")  # O(1)
@@ -2077,7 +2098,8 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     ap.add_argument("--skipped", type=int, default=0, help="--record: tests that were skipped (default 0)")  # O(1)
     ap.add_argument("--seconds", type=float, default=0.0, help="--record: run time in seconds (default 0)")  # O(1)
     ap.add_argument("--command", default=None, help="--record: the command that ran them")  # O(1)
-    ap.add_argument("--scope", default=None, help="--record: one word naming what ran (default external; never full or fast)")  # O(1)
+    ap.add_argument("--scope", default=None, help="--record or --remote: one word naming what ran (default external, remote for --remote; never full or fast)")  # O(1)
+    ap.add_argument("--remote", default=None, metavar="CMD", help="run CMD from the project root and record it as a recorded run (scope default remote, see --scope); no incident, stamp or check (#1602)")  # O(1)
     ap.add_argument("--run-id", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--publish", default=None, help=argparse.SUPPRESS)  # O(1) set by --background
     ap.add_argument("--destination", action="append", default=[], metavar="D", help="xcodebuild destination to run (repeatable; `all` = every test-cmd.json destination); default: all on a full run, the first on a fast run")  # O(1)
@@ -2118,8 +2140,9 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         print("run_tests: pass-through args (after --) need a test run", file=sys.stderr)  # O(1)
         return 2  # O(1)
     WRITTEN.clear()  # O(1)
-    global CURRENT_TASK, OUTPUT, WARNING, STAMP, SUITE_TIME, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE  # O(1)
+    global CURRENT_TASK, OUTPUT, WARNING, STAMP, SUITE_TIME, CHECK, DROPPED, AFFECTED, TESTED, BUNDLES, RECORDING, ARTIFACTS, ENV_RUN, EXIT_CAUSE, REMOTE_RUN  # O(1)
     RECORDING = False  # O(1)
+    REMOTE_RUN = None  # O(1)
     EXIT_CAUSE = ""  # O(1)
     ENV_RUN = env_keys(a)  # the caller's --env keys: a full run with any is no suite verdict (#1413) | O(e)
     OUTPUT = ""  # O(1)
@@ -2128,6 +2151,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     BUNDLES = []  # O(1)
     AFFECTED = None  # O(1)
     DROPPED = ""  # O(1)
+    PATHS_NOT_RUN.clear()  # O(1)
     STAMP = None  # O(1)
     SUITE_TIME = None  # O(1)
     CHECK = None  # O(1)
@@ -2141,15 +2165,25 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root | O(d)
     if root is not None and root != cwd:  # O(1)
         to_root(a, argv, cwd, root)  # O(len argv + p)
-    if a.mutate and a.wait_path is None and not a.fast:  # a --fast run links by its own command only, never unlinking under a running test (#1419) | O(1)
+    if a.mutate and a.wait_path is None and a.fast is None:  # a --fast run links by its own command only, never unlinking under a running test (#1419) | O(1)
         link_mutation_modules(*a.mutate)  # O(F log F)
     if a.command is not None and not a.record:  # O(1)
         print(COMMAND_NEEDS_RECORD, file=sys.stderr)  # O(1)
         return 2  # O(1)
     if a.base_skips:  # O(1)
         return base_skips(a)  # O(X) + the base run
-    if a.scope is not None and not a.record:  # O(1)
-        print("run_tests: --scope needs --record", file=sys.stderr)  # O(1)
+    if a.remote is not None:  # O(1)
+        bad = next((f for f, given in (("--task", a.task), ("--fast", a.fast is not None), ("--full", a.full), ("--affected", a.affected), ("--record", a.record), ("--wait", a.wait_path is not None)) if given), None)  # O(1)
+        if bad:  # O(1)
+            print(f"run_tests: --remote runs alone; it cannot be combined with {bad}", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        scope = "remote" if a.scope is None else a.scope  # O(1)
+        if not re.fullmatch(r"\w+", scope) or scope in ("full", "fast"):  # O(1)
+            print(f"run_tests: --scope must be one word other than full or fast (a recorded run never counts as the full run): {scope}", file=sys.stderr)  # O(1)
+            return 2  # O(1)
+        REMOTE_RUN = {"scope": scope, "command": a.remote}  # O(1)
+    elif a.scope is not None and not a.record:  # O(1)
+        print("run_tests: --scope needs --record or --remote", file=sys.stderr)  # O(1)
         return 2  # O(1)
     if a.record and a.task:  # O(1)
         if a.passed is not None or a.command is not None or a.scope is not None:  # O(1)
@@ -2163,14 +2197,18 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     if a.wait_path is not None:  # O(1)
         return wait_background(a)  # O(timeout / POLL_SECONDS)
     if a.background:  # O(1)
+        try:  # a task cmd= runs its own command: the child checks it, not the project's runner (#1617) | O(L + m + f)
+            tcmd = task_cmd_spec(a, quiet=True)  # O(L + m + f)
+        except Exception:  # O(1)
+            tcmd = None  # O(1)
         try:  # a crash in resolve never breaks today's background start | O(1)
             gate = placeholder_line(Path.cwd(), testcmd.resolve(".", ()))  # O(m + f)
         except Exception:  # O(1)
             gate = None  # O(1)
-        if gate:  # refused in the parent: nothing spawned, no summary | O(1)
+        if gate and not tcmd and not REMOTE_RUN:  # refused in the parent: nothing spawned, no summary; a --remote CMD is no default runner (F-T3-4) | O(1)
             print(f"run_tests: {gate}", file=sys.stderr)  # O(1)
             return 2  # O(1)
-        if not a.fast:  # a Node project without node_modules is refused here too | O(m + f)
+        if a.fast is None and not tcmd and not REMOTE_RUN:  # a Node project without node_modules is refused here too; a --remote CMD runs elsewhere (F-T3-4) | O(m + f)
             try:  # a crash in resolve never breaks today's background start | O(1)
                 node_gone = node_install_line(Path.cwd(), testcmd.resolve(".", ()))  # O(m + f)
             except Exception:  # O(1)
@@ -2178,7 +2216,10 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
             if node_gone:  # O(1)
                 print(f"run_tests: {node_gone}", file=sys.stderr)  # O(1)
                 return 2  # O(1)
-        if a.fast:  # a missing path is refused here, not in the detached child | O(1)
+        if a.fast is not None and not tcmd:  # a missing path is refused here, not in the detached child | O(1)
+            if not any(split_fast(c) for c in a.fast):  # a bare --fast has no paths and no task cmd= (#1617) | O(p)
+                print("run_tests: --fast needs PATHS; only --task Tn whose **Tests:** line has cmd= runs without them", file=sys.stderr)  # O(1)
+                return 2  # O(1)
             fast, skipped = skip_non_test([p for chunk in a.fast for p in split_fast(chunk)])  # O(p)
             if non_test_reason(fast, skipped):  # nothing spawned | O(1)
                 print(f"run_tests: {non_test_reason(fast, skipped)}", file=sys.stderr)  # O(p)
@@ -2211,7 +2252,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         signal.signal(signal.SIGTERM, stop)  # O(1)
         signal.signal(signal.SIGHUP, stop)  # O(1)
     try:  # O(1)
-        return run(a)  # see run
+        return run_remote(a) if REMOTE_RUN else run(a)  # see run
     except LimitHit as e:  # O(1)
         secs = e.seconds  # O(1)
         line = not_started(e.text) if e.waiting else None  # O(len text)
@@ -2455,6 +2496,24 @@ def _remote_word(command: str) -> tuple[list[str], int, list[str]]:  # a maxapp 
     if j < len(words) and words[j] == "--":  # O(1)
         j += 1  # O(1)
     return words, j, words[j:]  # O(w)
+
+
+def remote_wrap(remote: str, cmd: str) -> str | None:  # O(len^2) `cmd` run as the maxapp remote command `remote` runs: its words before the command word, then cmd quoted; None when remote is no maxapp remote command or cmd is one (#1617)
+    if not is_remote_command(remote) or is_remote_command(cmd):  # O(len)
+        return None  # O(len)
+    try:  # O(len)
+        words, j, _ = _remote_word(remote)  # O(len)
+    except ValueError:  # an unbalanced quote | O(1)
+        return None  # O(1)
+    for p in range(1, len(remote) + 1):  # the end of the text before the command word, kept as written (F-T3-5) | O(len^2)
+        if p < len(remote) and not remote[p - 1].isspace():  # O(1)
+            continue  # O(1)
+        try:  # O(len)
+            if shlex.split(remote[:p]) == words[:j]:  # O(len)
+                return remote[:p] + ("" if remote[p - 1].isspace() else " ") + shlex.quote(cmd)  # O(len)
+        except ValueError:  # an open quote | O(1)
+            continue  # O(1)
+    return None  # O(1)
 
 
 def _word_offset(command: str, words: list[str], j: int, word: str) -> int | None:  # where the command word starts in the command text, None when it is not found | O(len^2)
@@ -2709,6 +2768,28 @@ def record_run(a: argparse.Namespace) -> int:  # a full result the agent ran out
     return 0  # O(1)
 
 
+def remote_spec(command: str) -> dict[str, Any]:  # O(m + f) the spec of a --remote CMD (#1602): the project's language and env, never its setup or run folder
+    base = project_spec(".")  # O(m + f)
+    return {"language": base.get("language") or "unknown", "python": False, "command": command, "junit": "", "env": base.get("env") or {}, "setup": "",  # O(1)
+            "source": "remote", "origin": "--remote", "isolate": False, "lock": True, "destinations": []}  # O(1)
+
+
+def run_remote(a: argparse.Namespace) -> int:  # O(m + f) + the run: --remote CMD (#1602)
+    assert REMOTE_RUN is not None  # O(1)
+    return run_other(a, remote_spec(REMOTE_RUN["command"]), [], "remote")  # O(X + o) + the run
+
+
+def finish_remote(a: argparse.Namespace, counts: Counts, failures: list[Failure], seconds: float, returncode: int) -> int:  # O(k) the summary and ledger line of a recorded --remote run: no incident, stamp or check (#1602)
+    assert REMOTE_RUN is not None  # O(1)
+    write_summary(a.summary, "recorded", counts, failures, seconds, started=getattr(a, "started", None))  # O(k + sk)
+    publish_summary(a)  # O(summary size)
+    if not a.run_id:  # an older background run must not shadow the recorded result | O(1)
+        pointer_path(a.summary).unlink(missing_ok=True)  # O(1)
+    ct.append_ledger(a.ledger, f"- tests {REMOTE_RUN['scope']} passed={counts['passed']} failed={counts['failed']} skipped={counts['skipped']} seconds={round(seconds, 1):g} recorded")  # O(1)
+    print(f"{counts['passed']} {counts['failed']} {counts['skipped']} {seconds:.1f}")  # O(1)
+    return 1 if returncode or counts["failed"] else 0  # O(1)
+
+
 FLEET_PREFIX = "SUPERLITE_FLEET_"  # O(1) a fleet pane (lead, worker) exports these; no test subprocess inherits them (#219)
 
 
@@ -2841,7 +2922,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
         xml_path = Path(tmp) / "junit.xml"  # O(1)
         root = Path.cwd().resolve()  # main chdir'd to the project root | O(1)
         try:  # a task's own `cmd=` runs where it runs today | O(m + f)
-            folder = "" if spec.get("source") == "plan" else run_folder(testcmd.config_source(root)[0], spec["command"], Path(cwd) if cwd else root)  # O(m + f)
+            folder = "" if spec.get("source") in ("plan", "remote") else run_folder(testcmd.config_source(root)[0], spec["command"], Path(cwd) if cwd else root)  # O(m + f)
         except RunFolderError as err:  # O(1)
             return usage_error(a, label, str(err))  # O(summary size)
         workdir = str((Path(cwd) if cwd else root) / folder) if folder else cwd  # the run folder inside the tree or root | O(1)
@@ -3052,6 +3133,13 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 return 2  # O(1)
             if r.returncode == 4 and is_pytest_command(spec["command"]) and not p["counted"]:  # pytest's usage error: a usage error, not a no-result stop (#1173) | O(len command)
                 return usage_error(a, label, pytest_usage_reason(text, workdir or root))  # O(o + summary size)
+            if REMOTE_RUN and (not p["counted"] or p["passed"] + p["skipped"] + p["failed"] - bool(p.get("synthesized")) <= 0):  # a --remote run with no observed count or a zero observed total (the parser's stand-in failure is no observation) records nothing, not even a failure (#1602, F-T3-6) | O(1)
+                reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count"[:300]  # O(1)
+                print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
+                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason, started=getattr(a, "started", None))  # O(1)
+                publish_summary(a)  # O(summary size)
+                print(f"0 0 0 {seconds:.1f}")  # O(1)
+                return 1  # O(1)
             if len(results) > 1:  # each red destination is named (#598) | O(d)
                 failures += [("-", 0, f"destination {d}: exit {x.returncode}") for d, x in results if x.returncode]  # O(d)
             elif dests and r.returncode:  # O(1)
@@ -3084,11 +3172,13 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
             red_empty = bool(r.returncode and p["empty"] and not (p["counted"] or p["names"] or p["error"]))  # a red exit whose runner says no test matched (#597) | O(1)
             if red_empty or (not r.returncode and not (p["passed"] or counts["passed"] or p["failed"] or p["skipped"] or p["names"])):  # the runner counted zero tests: a stop, not a pass (#240) | O(1)
                 runner = f"; runner: {p['empty']}"[:120] if p["empty"] else ""  # the runner's own "no tests" line | O(1)
-                reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count; its filter may select nothing"[:300 - len(runner)] + runner  # O(1)
+                kind, cause, cause_lines = testcmd.no_count_cause(r.returncode, p, text)  # why no count: filter, build, unreadable or fallback (#1591) | O(o)
+                reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count; {cause}" + (f"; log: {' | '.join(cause_lines)}" if cause_lines else "")  # O(1)
+                reason = reason[:400 - len(runner)] + runner  # O(1)
                 print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
                 write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)  # O(1)
                 publish_summary(a)  # O(summary size)
-                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*kept, *p["tail"]], cwd, kind="no test count" + (f" (runner: {p['empty'][:80]})" if p["empty"] else ""))  # O(40 + c)
+                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*kept, *p["tail"]], cwd, kind=kind + (f" (runner: {p['empty'][:80]})" if p["empty"] else ""))  # O(40 + c)
                 print(f"0 0 0 {seconds:.1f}")  # O(1)
                 return 1  # O(1)
         elif is_pytest_command(spec["command"]):  # a JUnit-writing pytest command: a pass-through gate that fails pytest is red here too (F-T1-3) | O(len command)
@@ -3103,6 +3193,8 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
             print(f"run_tests: WARNING: {hint}", file=sys.stderr)  # O(1)
     if check_due(a, spec, label):  # the tests reached a verdict: the project check runs too (#1299) | O(1)
         run_check(a, spec, workdir, env, gate, counts, failures)  # O(o) + the run
+    if REMOTE_RUN:  # recorded as a recorded run: no incident, stamp, check or suite time (#1602) | O(k)
+        return finish_remote(a, counts, failures, seconds, r.returncode)  # O(k)
     return finish_run(a, label, counts, failures, files, seconds, r.returncode, covered=covered if report is None else None)  # O(k + F)
 
 
@@ -3263,18 +3355,53 @@ def nothing_collected(output: str, paths: list[str], marker: str | None, root: s
     return "no tests found (check testpaths and python_files in the pytest config)"  # O(1)
 
 
-def expand_fast_paths(paths: Iterable[str]) -> list[str]:  # O(p) source paths -> related tests; test paths kept
-    """--fast accepts source or test paths; a source path maps via testcmd.resolve_related."""
-    out: list[str] = []  # O(1)
+def expand_fast_paths(paths: Iterable[str]) -> list[str]:  # O(p + files) source paths -> related tests plus the tests that import them (#1589); test paths kept
+    """--fast accepts source or test paths; a source path maps via testcmd.resolve_related and testcmd.importers."""
+    given = [p.replace("\\", "/") for p in paths]  # the spellings as passed, kept for the pass-through | O(p)
+    here = Path.cwd().resolve()  # O(1)
+    def key(p: str) -> str:  # the project-relative spelling: ./a/b and an absolute path inside the project equal a/b (F-T3-7) | O(len)
+        for cand in (Path(p), Path(p).resolve()) if Path(p).is_absolute() else ():  # as given, then through symlinks | O(len)
+            try:  # O(len)
+                return posixpath.normpath(cand.relative_to(here).as_posix())  # O(len)
+            except ValueError:  # O(1)
+                continue  # O(1)
+        return posixpath.normpath(p)  # O(len)
+    rels = [key(p) for p in given]  # O(p)
     spec = testcmd.resolve(".")  # O(m + f)
     py = spec is None or bool(spec["python"])  # .py maps only for a Python runner | O(1)
-    for p in paths:  # O(p)
-        rel = p.replace("\\", "/")  # O(len)
-        mapped = (rel.endswith(".py") and py) or testcmd.has_related(".")  # O(file)
-        if not mapped or testcmd.is_test_path(rel) or not Path(rel).is_file():  # tests, packages, dirs, other sources pass through | O(1)
-            out.append(rel)  # O(1)
+    listed: set[str] | None = None  # the collected test files, read once and only when a path sits under a test folder | O(1)
+    sources: dict[str, bool] = {}  # source path -> the old related mapping applies | O(1)
+    for rel in rels:  # O(p)
+        if not Path(rel).is_file():  # dirs and missing paths pass through | O(1)
             continue  # O(1)
-        out.extend(testcmd.resolve_related(".", rel))  # raises FileNotFoundError | O(1)
+        if testcmd.is_test_path(rel):  # a test folder's support module is a source, a collected test file is not | O(1)
+            if listed is None:  # O(1)
+                listed = set(testcmd.test_files("."))  # O(files)
+            if rel in listed:  # O(1)
+                continue  # O(1)
+            sources[rel] = False  # O(1)
+        else:  # O(1)
+            sources[rel] = (rel.endswith(".py") and py) or testcmd.has_related(".")  # O(file)
+    found = testcmd.importers(".", list(sources)) if sources else {}  # one pass for every source path | O(files)
+    out: list[str] = []  # O(1)
+    for rel, orig in zip(rels, given):  # O(p)
+        if rel not in sources:  # O(1)
+            out.append(orig)  # O(1)
+            continue  # O(1)
+        related: list[str] = []  # O(1)
+        missing: FileNotFoundError | None = None  # O(1)
+        if sources[rel]:  # O(1)
+            try:  # O(1)
+                related = testcmd.resolve_related(".", rel)  # O(1)
+            except FileNotFoundError as e:  # O(1)
+                missing = e  # O(1)
+        imp = found.get(rel, [])  # O(1)
+        if imp:  # O(1)
+            shown = ", ".join(imp[:3]) + (f" (+{len(imp) - 3} more)" if len(imp) > 3 else "")  # O(1)
+            print(f"run_tests: --fast {rel}: runs {len(imp)} test file(s) that import it: {shown}", file=sys.stderr)  # O(1)
+        elif missing is not None and not related:  # O(1)
+            raise missing  # O(1)
+        out.extend(dict.fromkeys([*related, *imp]) or [orig])  # nothing found: the path passes through as given | O(r)
     return out  # O(p)
 
 
@@ -3317,9 +3444,11 @@ def mutation_task(plan: str, paths: list[str]) -> str | None:  # O(L + p * T * o
     return owners[0]  # O(1)
 
 
-def task_note(a: argparse.Namespace, text: str) -> None:  # O(1) the one stderr line for a --task run that got no cmd= lookup; it joins the summary warning
+def task_note(a: argparse.Namespace, text: str, quiet: bool = False) -> None:  # O(1) the one stderr line for a --task run that got no cmd= lookup; it joins the summary warning
     global WARNING  # O(1)
     note = f"--task {a.task}: {text}; ran the project's test command, not a **Tests:** cmd="  # O(1)
+    if quiet:  # the background parent only looks; the child says it once, in its log | O(1)
+        return  # O(1)
     print(f"run_tests: {note}", file=sys.stderr)  # O(1)
     WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
 
@@ -3335,26 +3464,34 @@ def setup_marker(cwd: str | Path | None = None) -> Path:  # O(1) the once-per-ru
     return Path(cwd) / ".superlite-setup.done" if cwd else state.default_dir() / "setup.done"  # O(1)
 
 
-def task_cmd_spec(a: argparse.Namespace) -> dict[str, Any] | None:  # O(L + m + f) the spec of the `cmd=` in --task's plan **Tests:** field, else None
+def task_cmd_spec(a: argparse.Namespace, quiet: bool = False) -> dict[str, Any] | None:  # O(L + m + f) the spec of the `cmd=` in --task's plan **Tests:** field, else None; quiet: no stderr note
     if not getattr(a, "task", None):  # O(1)
         return None  # O(1)
     plan, tried = task_plan(a)  # O(S)
     if not plan or not Path(plan).is_file():  # O(1)
-        task_note(a, f"no plan found (tried {tried})")  # O(1)
+        task_note(a, f"no plan found (tried {tried})", quiet)  # O(1)
         return None  # O(1)
     try:  # O(1)
         info = nt.parse_plan(plan)  # O(L)
     except Exception:  # an unreadable plan is the old path's usage error, not ours  # O(1)
         return None  # O(1)
     if a.task not in info:  # O(1)
-        task_note(a, f"not in {plan}")  # O(1)
+        task_note(a, f"not in {plan}", quiet)  # O(1)
         return None  # O(1)
     cmd = testcmd.task_command(nt._field(info[a.task]["body"], "Tests"))  # O(len body)
     if not cmd:  # O(1)
         return None  # O(1)
     base = project_spec(".")  # O(m + f)
+    conf = testcmd.config_source(Path("."))[0] or {}  # O(m + f)
+    fast_cmd = conf.get("test_file") or conf.get("test")  # the project's fast command (#1617) | O(1)
+    bare = cmd  # the cmd= before the remote wrapper: --fast paths are compared with it (F-T3-8) | O(1)
+    wrapped = remote_wrap(fast_cmd, cmd) if isinstance(fast_cmd, str) else None  # O(len^2)
+    if wrapped:  # O(1)
+        if not quiet:  # O(1)
+            print(f"run_tests: {a.task}'s **Tests:** cmd= runs through maxapp remote, as the project's fast command does: {wrapped}", file=sys.stderr)  # O(1)
+        cmd = wrapped  # O(1)
     return {"language": "task", "python": False, "command": cmd, "junit": "", "env": base.get("env") or {}, "setup": base.get("setup") or "",  # O(1)
-            "source": "plan", "origin": f"{plan}: {a.task} **Tests:** cmd=", "isolate": bool(base.get("isolate"))}  # O(1)
+            "source": "plan", "origin": f"{plan}: {a.task} **Tests:** cmd=", "isolate": bool(base.get("isolate")), "bare": bare}  # O(1)
 
 
 def affected_files(a: argparse.Namespace) -> tuple[str | None, list[str]]:  # O(f) + two spawns: (base or None, changed files) for --affected; raises ValueError with the usage-error text
@@ -3486,12 +3623,25 @@ def owners_phrase(owners: Iterable[str]) -> str:  # O(o log o) `of unfinished T2
     return ", ".join(x for x in (f"of unfinished {' '.join(ids)}" if ids else "", f"of busy {' '.join(busy)}" if busy else "") if x)  # O(o)
 
 
+def paths_not_named(paths: list[str], cmd: str) -> list[str]:  # O(p * w) the --fast paths no word of the task cmd= names (#1579): equal after normalising
+    try:  # O(len)
+        words = shlex.split(cmd)  # O(len)
+    except ValueError:  # O(1)
+        words = cmd.split()  # O(len)
+    norm = {posixpath.normpath(w) for w in words if w}  # O(w)
+    out: list[str] = []  # O(1)
+    for p in paths:  # O(p)
+        if posixpath.normpath(p) not in norm:  # O(len)
+            out.append(p)  # O(1)
+    return out  # O(p)
+
+
 def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner + one incident append
     global DROPPED, TESTED, ARTIFACTS  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
     if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
         paths = [rel_under_root(p) for p in paths]  # O(p)
-    label = "fast" if paths or a.marker or passthrough_selects(a) else "full"  # O(n)
+    label = "fast" if paths or a.fast is not None or a.marker or passthrough_selects(a) else "full"  # O(n)
     if label == "full" and ENV_RUN:  # O(1)
         print(f"run_tests: --env {', '.join(ENV_RUN)}: not the suite verdict (no unit stamp, no test-summary-full.json) (#1413)", file=sys.stderr)  # O(e)
     if a.worker is not None and not WORKER_NAME.fullmatch(a.worker):  # O(1)
@@ -3512,11 +3662,16 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             a.task = owner  # O(1)
             print(f"run_tests: mutation tree: {', '.join(paths)} belong to {owner}; runs its test command", file=sys.stderr)  # O(p)
     tspec = task_cmd_spec(a)  # the task's own **Tests:** cmd= | O(L + m + f)
+    if a.fast is not None and not paths and not tspec:  # a bare --fast runs only a task's cmd= (#1617) | O(1)
+        return usage_error(a, label, "--fast needs PATHS; only --task Tn whose **Tests:** line has cmd= runs without them")  # O(summary size)
     if tspec:  # a fast run of the named command; --fast paths are not handed to it | O(1)
         label = "fast"  # O(1)
         print(f"run_tests: {a.task} runs its **Tests:** cmd: {tspec['command']}", file=sys.stderr)  # O(1)
         if paths:  # O(1)
             print(f"run_tests: --fast paths are not passed to {a.task}'s **Tests:** cmd=", file=sys.stderr)  # O(1)
+            PATHS_NOT_RUN[:] = paths_not_named(paths, tspec.get("bare") or tspec["command"])  # O(p * w)
+            if PATHS_NOT_RUN:  # O(1)
+                print(f"run_tests: --fast paths not run: {', '.join(PATHS_NOT_RUN)} ({a.task}'s **Tests:** cmd= runs instead); run them without --task: run_tests --fast {' '.join(PATHS_NOT_RUN)}", file=sys.stderr)  # O(p)
         paths = []  # O(1)
     if mutation:  # a mutation tree has no task tree, task ledger or disk check: --task only picked the command (#1387) | O(1)
         a.task = None  # O(1)
