@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EVALS = ROOT / "evals"
 CASES = {"brainstorm-first", "setup-report", "debug-flow", "brainstorm-coverage",
-         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing"}
+         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing",
+         "research-delegation"}
 PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs", "expected_outcome", "model",
                "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env"}
 GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
@@ -57,7 +58,7 @@ def test_scaffold_scripts_are_executable_bash(tmp_path):
     scripts = sorted(EVALS.glob("*/scaffold.sh"))
     assert {s.parent.name for s in scripts} == {"setup-report", "debug-flow", "brainstorm-coverage", "ai-asks-once",
                                                      "ai-bounded-quiet", "feature-routing", "mvp-routing",
-                                                     "refactor-routing"}
+                                                     "refactor-routing", "research-delegation"}
     for s in scripts:
         assert s.read_text().startswith("#!/usr/bin/env bash")
         assert os.access(s, os.X_OK), s
