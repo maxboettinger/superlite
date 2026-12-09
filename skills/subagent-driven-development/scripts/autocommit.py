@@ -638,6 +638,29 @@ def dropped_files(start: str | None, plan: Sequence[dict[str, Any]], final_sha: 
                                    for e in plan if f in e["files"])]
 
 
+def replaced_files(st: Mapping[str, Any]) -> list[str]:
+    """Files two or more squash groups list whose content at the first such group differs from the final checkpoint's, in first-seen order."""
+    entries = st.get("entries") or []
+    if not entries:
+        return []
+    groups = squash_entries(entries)
+    seen: dict[str, int] = {}
+    for g in groups:
+        for f in g["files"]:
+            seen[f] = seen.get(f, 0) + 1
+    many = [f for f, n in seen.items() if n > 1]
+    if not many:
+        return []
+    final = tree_blobs(entries[-1]["sha"], many)
+    first = {g["sha"]: tree_blobs(g["sha"], many) for g in groups}
+    out = []
+    for f in many:
+        top = next(g for g in groups if f in g["files"])
+        if final.get(f, ("",))[0] == "blob" and first[top["sha"]].get(f) != final[f]:  # a file the final tree lacks is dropped, not replaced
+            out.append(f)
+    return out
+
+
 def group_indexes(entries: Sequence[dict[str, Any]]) -> list[list[int]]:
     """Entry positions per commit group, in first-seen order.
 
@@ -861,6 +884,13 @@ def listing() -> str:
         return "no checkpoints"
     out = [f"checkpoints for run {st['run']} (base {base_of(st)[:10]}):"]
     out += [f"- {e['sha'][:10]} {e['title']} ({len(e['files'])} files)" for e in st["entries"]]
+    if st["entries"]:
+        drop = dropped_files(head_sha(), squash_entries(st["entries"]), st["entries"][-1]["sha"])
+        if drop:
+            out.append(f"apply leaves out of every commit: {names(drop)} (in an earlier checkpoint, not in the final tree)")
+        again = replaced_files(st)
+        if again:
+            out.append(f"apply commits an earlier version of: {names(again)}; apply --final-tree commits only the final content")
     return "\n".join(out)
 
 
