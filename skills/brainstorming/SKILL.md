@@ -5,7 +5,7 @@ description: Use when the user asks to build a feature or component, add functio
 
 # Brainstorming
 
-Turn a request into an approved design with as little ceremony as it allows. Intent first: know what the user wants and what success looks like before picking an approach. Who orchestrates is chosen first; after planning only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you.
+Turn a request into an approved design with as little ceremony as it allows. Intent first: know what the user wants and what success looks like before picking an approach. Who orchestrates is chosen first; after planning only destructive, outward-facing (push, merge, publish) or security-sensitive actions stop you. Reading for the design is research: step 2.
 
 ## 1. Size the request, in one line
 
@@ -20,7 +20,7 @@ Hidden complexity found mid-task raises the size: say so and step up. Several in
 
 ## 2. Explore and ask, once
 
-Read relevant code and recent commits first (broad sweeps: Explore on sonnet, effort low). Never ask what repo or request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`. Fleet on (`sl fleet status`): a researcher, checker or writer is `sl fleet spawn --role research|checker|writer --brief F --plan .superlite`; Explore stays in-process.
+Read relevant code and recent commits first (broad sweeps: `superlite:researcher`; Explore on sonnet, effort low, only before a human orchestrator approves the plan, when the hook refuses the researcher). Fact reads count: code, research reports you did not commission, docs, web pages, other projects' ADRs, tool sources and skills you do not follow; more than 3 go to the research agent. Read in main, uncounted: the skills you follow, the AGENTS.md files, the notes their routing rows for this task lead to and your researchers' reports. Never ask what repo or request already answers. Ask only when the answer changes what gets built; rule the rest. Purpose unknown: it is the first question of the batch. `sl` below is `<skill-dir>/../subagent-driven-development/scripts/sl`. Fleet on (`sl fleet status`): a researcher, checker or writer is `sl fleet spawn --role research|checker|writer --brief F --plan .superlite`; Explore stays in-process. For a fleet research worker that needs web pages, add `--web` to `sl fleet spawn`.
 
 **Coverage pass** (architectural work, before any question): Read `coverage.md` in this skill's folder and follow it. It gives each decision category one `## Coverage` row: settled, ruled, n/a, spike or open. All 14 rows, none merged or dropped: scope and success criteria; domain and data model; persistence and migration; interfaces and contracts; UI states; concurrency and state ownership; error handling and recovery; security and privacy (untrusted input); performance and limits (sizes, timeouts); observability; testing strategy; compatibility; rollout (release order, rollback); research unknowns. A ruled row's basis is the decision itself (a number, a step), not "none needed". Research unknowns become spike tasks, never questions; the open rows are the questions. `**Coverage:** off` in the spec, or from the user, skips the pass.
 
