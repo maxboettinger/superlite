@@ -13,10 +13,10 @@ import routing  # noqa: E402
 CFG = routing.load_cfg()
 GATED = ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]
 HEAD = ["--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob"]
-LINE1 = ("Blocked: the researcher writes no file and uses no web tool outside a fleet research worker "
+LINE1 = ("Blocked: NotebookEdit is refused for the researcher outside a fleet research worker "
          "(hooks/researcher-bash, #1252): %s.")
-LINE2 = ("A fleet research worker may: its brief's `Output:` line names the one file it may write, and "
-         "`sl fleet spawn --role research --web` gives it WebSearch and WebFetch.")
+LINE2 = ("Only NotebookEdit is refused: the researcher may still write its brief's `Output:` file "
+         "and use WebSearch and WebFetch.")
 LINE3 = "A refused call is an answer: say what you could not do and never retry it another way."
 
 
