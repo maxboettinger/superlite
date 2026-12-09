@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import jsonfile  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -32,10 +33,7 @@ class RemoteError(Exception):  # O(1)
 
 
 def tree_argv() -> list[str] | None:  # O(1)
-    try:  # O(1)
-        v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))["remote_tree"]  # O(1)
-    except (OSError, ValueError, KeyError, TypeError):  # O(1)
-        return None  # O(1)
+    v = jsonfile.read_object(state.home() / "machine.json").get("remote_tree")  # O(1)
     return list(v) if isinstance(v, list) and v and all(isinstance(x, str) for x in v) else None  # O(1)
 
 

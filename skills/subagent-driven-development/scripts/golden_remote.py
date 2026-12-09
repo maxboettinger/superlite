@@ -35,6 +35,9 @@ READ_TRIES = 5  # read errors in a row before the attempt gives up | O(1)
 PUSH_S = 600  # bound of a push | O(1)
 PATCH_CAP = 2 * 1024 * 1024  # bytes read back of a patch | O(1)
 ROW_CAP = 1024 * 1024  # bytes read back of the host row | O(1)
+PROBE_S = 120  # bound of the eval sandbox probe's polling; each read keeps fleet_remote.read's own 30 s timeout | O(1)
+PROBE_POLL_S = 2  # seconds between two reads of the probe output | O(1)
+SANDBOX_PROBE = '{ os=$(uname -s) && echo "os $os"; for t in bwrap socat; do command -v "$t" >/dev/null 2>&1 || echo "missing $t"; done; }'  # the OS name, then one line per missing tool | O(1)
 SCRIPTS_REL = "skills/subagent-driven-development/scripts"  # O(1)
 _PLUGINS: dict[str, str] = {}  # machine label -> plugin tree on the host | O(1)
 _LOCK = threading.Lock()  # O(1)
@@ -152,6 +155,37 @@ def _read_all(label: str, path: str, cap: int) -> bytes:  # a host file, read fr
     return b"".join(parts)  # O(B)
 
 
+def sandbox_why(out: str) -> str:  # "" when the host is not Linux or lacks no tool, else the refusal | O(len)
+    lines = out.splitlines()  # O(len)
+    name = next((x[3:].strip() for x in lines if x.startswith("os ")), "")  # O(len)
+    if not name:  # O(1)
+        return "eval sandbox check failed: the probe printed no OS name"  # O(1)
+    if name != "Linux":  # O(1)
+        return ""  # O(1)
+    tools = [x[8:].strip() for x in lines if x.startswith("missing ") and x[8:].strip()]  # O(len)
+    if not tools:  # O(1)
+        return ""  # O(1)
+    return f"eval sandbox: {', '.join(tools)} not installed (claude plugin eval on Linux needs bwrap and socat)"  # O(1)
+
+
+def sandbox(label: str) -> str:  # "" when the host has the tools Claude Code's eval sandbox needs, else why not | O(p)
+    ws = None  # O(1)
+    try:  # O(1)
+        tree = _plugin_tree(label)  # O(1)
+        out = f"{tree}/.superlite/golden/probe-{secrets.token_hex(16)}.out"  # O(1)
+        ws = rw.run_script(label, tree, SANDBOX_PROBE, out, "sl:golden probe")  # O(1)
+        code, text = _poll(label, out, PROBE_S, threading.Event(), poll_s=PROBE_POLL_S, slack_s=0)  # O(p)
+        if code != 0:  # O(1)
+            last = (text.strip().splitlines() or [""])[-1]  # O(1)
+            return f"eval sandbox check failed: probe exit {code}: {last}"  # O(1)
+        return sandbox_why(text)  # O(len)
+    except (_NotRun, fr.RemoteError, hc.HerdrError, OSError) as e:  # O(1)
+        return f"eval sandbox check failed: {e}"  # O(1)
+    finally:  # O(1)
+        if ws is not None:  # O(1)
+            rw.close_script(label, ws)  # O(1)
+
+
 def ready(label: str) -> str:  # "" when the machine can run golden attempts, else why not | O(1)
     if fr.tree_argv() is None:  # O(1)
         return f"no remote_tree command in {state.home() / 'machine.json'}"  # O(1)
@@ -159,7 +193,8 @@ def ready(label: str) -> str:  # "" when the machine can run golden attempts, el
         fr.target(label)  # O(machines)
     except fr.RemoteError as e:  # O(1)
         return str(e)  # O(1)
-    return fr.check(label)  # O(1)
+    why = fr.check(label)  # O(1)
+    return why or sandbox(label)  # O(p)
 
 
 def _not_run(case: dict[str, Any], n: int, label: str, why: str, plugin: str) -> dict[str, Any]:  # O(1)
@@ -167,8 +202,10 @@ def _not_run(case: dict[str, Any], n: int, label: str, why: str, plugin: str) ->
             "lead_usd": 0.0, "total_usd": 0.0, "lead_turns": 0, "wall_min": 0.0, "started": False, "plugin": plugin, "machine": label}  # O(1)
 
 
-def _poll(label: str, out: str, timeout_s: int, abort: threading.Event) -> tuple[int, str]:  # (exit code, output) of the host script | O(p)
-    end = time.monotonic() + timeout_s + SLACK_S  # O(1)
+def _poll(label: str, out: str, timeout_s: int, abort: threading.Event, poll_s: float | None = None, slack_s: int | None = None) -> tuple[int, str]:  # (exit code, output) of the host script | O(p)
+    poll_s = POLL_S if poll_s is None else poll_s  # read at call time, so a test may change POLL_S | O(1)
+    slack_s = SLACK_S if slack_s is None else slack_s  # O(1)
+    end = time.monotonic() + timeout_s + slack_s  # O(1)
     errors = 0  # O(1)
     while True:  # O(p)
         try:  # O(1)
@@ -184,8 +221,8 @@ def _poll(label: str, out: str, timeout_s: int, abort: threading.Event) -> tuple
         if abort.is_set():  # O(1)
             raise _NotRun("aborted")  # O(1)
         if time.monotonic() >= end:  # O(1)
-            raise _NotRun(f"no result within {timeout_s + SLACK_S} s")  # O(1)
-        abort.wait(POLL_S)  # O(1)
+            raise _NotRun(f"no result within {timeout_s + slack_s} s")  # O(1)
+        abort.wait(poll_s)  # O(1)
 
 
 def _bring_patch(label: str, tree: str, row: dict[str, Any], out_dir: str | Path | None) -> None:  # the host's patch into out_dir/golden; a gap is a warning | O(B)

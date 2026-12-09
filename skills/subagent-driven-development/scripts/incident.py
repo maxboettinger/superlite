@@ -6,7 +6,7 @@
 #   k = entries printed (--max), c = length of the context text, w = width of one log line, a = length of --files
 from __future__ import annotations  # O(1)
 from types import ModuleType  # O(1)
-from typing import Any, IO, NoReturn  # O(1)
+from typing import Any, NoReturn  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -21,29 +21,10 @@ KINDS = ("test-failure", "exception", "workaround", "spec-ambiguity",  # O(1)
 CONFIDENCE = ("low", "medium", "high")  # O(1)
 MAX_CONTEXT = 200  # O(1)
 
-if os.name == "nt":  # O(1)
-    import msvcrt  # O(1)
-
-    def _lock(f: IO[Any]) -> None:  # O(1) per attempt
-        f.seek(0)  # O(1)
-        while True:  # O(1) per attempt: retries until the lock is free (contention wait)
-            try:  # O(1)
-                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # O(1)
-                return  # O(1)
-            except OSError:  # O(1)
-                time.sleep(0.01)  # O(1) 10 ms sleep per retry
-
-    def _unlock(f: IO[Any]) -> None:  # O(1)
-        f.seek(0)  # O(1)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)  # O(1)
-else:  # O(1)
-    import fcntl  # O(1)
-
-    def _lock(f: IO[Any]) -> None:  # O(1)
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX)  # O(1) + blocks until the lock is free
-
-    def _unlock(f: IO[Any]) -> None:  # O(1)
-        fcntl.flock(f.fileno(), fcntl.LOCK_UN)  # O(1)
+HERE = os.path.dirname(os.path.abspath(__file__))  # O(1)
+if HERE not in sys.path:  # O(1)
+    sys.path.append(HERE)  # O(1)
+from jsonfile import _lock, _unlock  # noqa: E402,F401  # O(1)
 
 
 def _die(msg: str) -> NoReturn:  # O(1)

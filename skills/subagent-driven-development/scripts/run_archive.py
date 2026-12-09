@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent  # O(1)
 if str(HERE) not in sys.path:  # O(1)
     sys.path.insert(0, str(HERE))  # O(1)
 
+import jsonfile  # noqa: E402  | O(1)
 import worktree  # noqa: E402  | O(1)
 
 MANIFEST = "run.json"  # O(1)
@@ -87,11 +88,7 @@ def write_manifest(run: Path, info: dict[str, Any]) -> Path:  # O(1)
 
 
 def read_manifest(run: Path) -> dict[str, Any]:  # O(1)
-    try:  # O(1)
-        d = json.loads((Path(run) / MANIFEST).read_text())  # O(size)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return d if isinstance(d, dict) else {}  # O(1)
+    return jsonfile.read_object(Path(run) / MANIFEST)  # O(size)
 
 
 def runs(archive: Path) -> list[dict[str, Any]]:  # O(1)

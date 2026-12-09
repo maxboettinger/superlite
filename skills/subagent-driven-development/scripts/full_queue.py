@@ -11,11 +11,14 @@ from __future__ import annotations
 import contextlib  # O(1)
 import json  # O(1)
 import os  # O(1)
-import tempfile  # O(1)
+import sys  # O(1)
 import time  # O(1)
 from collections.abc import Callable, Generator  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # O(1) no Path at import: a test imports this with os.name = "nt"
+import jsonfile  # noqa: E402 | O(1)
 
 try:  # O(1)
     import fcntl  # O(1)
@@ -53,15 +56,7 @@ def read(lock: str | Path) -> list[dict[str, Any]]:  # O(file) the queue entries
 
 def write(lock: str | Path, entries: list[dict[str, Any]]) -> None:  # O(n) replace the queue file through a temp file
     path = queue_path(lock)  # O(1)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")  # O(1)
-    try:  # O(1)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:  # O(1)
-            f.write(json.dumps(entries))  # O(n)
-        os.replace(tmp, path)  # O(1)
-    except OSError:  # O(1)
-        with contextlib.suppress(OSError):  # O(1)
-            os.unlink(tmp)  # O(1)
-        raise  # O(1)
+    jsonfile.write_atomic(path, json.dumps(entries), mode=0o600, mkdir=False)  # O(n)
 
 
 @contextlib.contextmanager
