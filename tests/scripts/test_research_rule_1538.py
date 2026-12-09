@@ -48,3 +48,10 @@ def test_cut_red_flag_rules_live_elsewhere():
     for rel in ("agents/implementer.md", "agents/fixer-opus.md"):
         assert "by PID" in (ROOT / rel).read_text(encoding="utf-8"), rel
     assert "Kill processes by PID only" in (SK / "subagent-driven-development/scripts/build_prime.py").read_text(encoding="utf-8")
+
+
+def test_feature_and_refactor_read_step_names_researcher():
+    for rel in ("commands/feature.md", "commands/refactor.md"):
+        line = next(ln for ln in (ROOT / rel).read_text(encoding="utf-8").splitlines() if ln.startswith("- Read before designing:"))
+        for s in ("more than 3 files", "`superlite:researcher`", "never `general-purpose`", "--role research", "file:line"):
+            assert s in line, (rel, s)
