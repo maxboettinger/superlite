@@ -62,11 +62,16 @@ def test_block_appends_a_gate_line(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake interpreter is a sh script")
 @pytest.mark.parametrize("body", ["echo oops >&2; exit 2", "echo 'Blocked: x' >&2; exit 2", "exit 3", "exit 1"])
-def test_helper_failure_fails_open(tmp_path, body):
+def test_helper_failure_fails_closed(tmp_path, body):
     fake = tmp_path / "fakepy"
     fake.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
     fake.chmod(0o755)
-    assert run(tmp_path, "touch probe.txt", env={"SUPERLITE_PYTHON": str(fake)}) == (0, "", "")
+    env = {"SUPERLITE_PYTHON": str(fake)}
+    code, out, err = run(tmp_path, "touch probe.txt", env=env)
+    assert (code, out) == (2, "")
+    assert err.startswith("Blocked: the researcher call could not be checked (hooks/researcher-bash, #1538): Bash.")
+    assert run(tmp_path, "touch probe.txt", agent=None, env=env) == (0, "", "")
+    assert run(tmp_path, "touch probe.txt", agent="superlite:implementer", env=env) == (0, "", "")
 
 
 def test_hooks_json_appends_the_entry():
