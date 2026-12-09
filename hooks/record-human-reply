@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# UserPromptSubmit hook: while a human-orchestrator run is unapproved (.superlite/orchestrator.json
-# has mode human and approved false), append one line per human prompt to
+# UserPromptSubmit and PostToolUse(AskUserQuestion) hook: while a human-orchestrator run is unapproved
+# (.superlite/orchestrator.json has mode human and approved false), append one line per human prompt, or per
+# AskUserQuestion answer set (text `[AskUserQuestion] ` + the answers joined with `; `, multi-select picks with `, `;
+# the question text is never scored), to
 # <project>/.superlite/human-replies.jsonl:
 #   {"t":<epoch ms>,"approves":true|false,"text":"<first 160 chars of the prompt>"}
 # approves is true when no veto word appears (case-insensitive, whole words: not, don't, dont, no,
@@ -42,14 +44,72 @@ re_human='"mode"[[:space:]]*:[[:space:]]*"human"'
 re_unappr='"approved"[[:space:]]*:[[:space:]]*false'
 [[ $oj =~ $re_human && $oj =~ $re_unappr ]] || exit 0
 
-jstr prompt; text="$REPLY"
-# T3 banners and task notifications are agent messages, never human replies (every profile).
-t="$text"   # JSON \uXXXX spellings of the banner's first characters and of blanks are decoded first (jstr decodes the short escapes only)
-t="${t//\\u005[bB]/[}"; t="${t//\\u003[cC]/<}"; t="${t//\\u0020/ }"; t="${t//\\u000[aA]/ }"; t="${t//\\u000[dD]/ }"; t="${t//\\u0009/ }"
-t="${t#"${t%%[![:space:]]*}"}"
-case "$t" in "[T3 Code:"*|"<task-notification>"*) exit 0 ;; esac
+# jdec: decode a raw JSON string body (same rules as jstr) in REPLY.
+jdec() {
+  local s="$1"
+  s="${s//\\\\/$'\x01'}"; s="${s//\\\"/\"}"; s="${s//\\n/ }"; s="${s//\\r/}"; s="${s//\\t/ }"; s="${s//\\\//\/}"
+  REPLY="${s//$'\x01'/\\}"
+}
+
+jstr hook_event_name
+if [ "$REPLY" = PostToolUse ]; then
+  jstr tool_name; [ "$REPLY" = AskUserQuestion ] || exit 0
+  re_tr='"tool_response"[[:space:]]*:'
+  [[ $input =~ $re_tr ]] || exit 0
+  rest="${input#*"${BASH_REMATCH[0]}"}"   # tool_input may carry hook-supplied answers: look after tool_response only
+  re_ans='"answers"[[:space:]]*:[[:space:]]*\{'
+  [[ $rest =~ $re_ans ]] || exit 0
+  am="${BASH_REMATCH[0]}"; pre="${rest%%"$am"*}"   # a later top-level key (tool_input ...) before the answers: they are not tool_response's
+  re_top='"(tool_input|tool_use_id|hook_event_name|session_id|cwd)"[[:space:]]*:'
+  [[ $pre =~ $re_top ]] && exit 0
+  rest="${rest#*"$am"}"
+  re_key='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"[[:space:]]*:[[:space:]]*'
+  re_str='^"(([^"\\]|\\.)*)"'
+  re_el='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"'
+  re_arrend='^[[:space:]]*\]'
+  joined=""; blob=""; sep=$'\x02'
+  # unrec: drop a trailing " (Recommended)" (any case) from REPLY.
+  unrec() {
+    shopt -s nocasematch
+    [[ $REPLY == *" (recommended)" ]] && REPLY="${REPLY:0:${#REPLY}-14}"
+    shopt -u nocasematch
+    return 0
+  }
+  while [[ $rest =~ $re_key ]]; do
+    rest="${rest#"${BASH_REMATCH[0]}"}"
+    jdec "${BASH_REMATCH[1]}"; qtxt="$REPLY"
+    if [[ $rest =~ $re_str ]]; then
+      rest="${rest#"${BASH_REMATCH[0]}"}"
+      jdec "${BASH_REMATCH[1]}"; unrec; a="$REPLY"
+    elif [ "${rest:0:1}" = '[' ]; then
+      rest="${rest:1}"; a=""
+      while [[ $rest =~ $re_el ]]; do
+        rest="${rest#"${BASH_REMATCH[0]}"}"
+        jdec "${BASH_REMATCH[1]}"; unrec; a="${a:+$a, }$REPLY"
+      done
+      [[ $rest =~ $re_arrend ]] || exit 0   # malformed array: record nothing
+      rest="${rest#"${BASH_REMATCH[0]}"}"
+    else
+      exit 0
+    fi
+    joined="${joined:+$joined; }$a"; blob="$blob$qtxt$sep$a$sep"
+  done
+  [ -n "$joined" ] || exit 0
+  re_close='^[[:space:]]*\}'
+  [[ $rest =~ $re_close ]] || exit 0   # a cut payload may drop a later answer that holds a veto
+  text="[AskUserQuestion] $joined"; score="$blob"; ask=1
+else
+  [ -z "$REPLY" ] || [ "$REPLY" = UserPromptSubmit ] || exit 0   # any other event is never a human reply
+  jstr prompt; text="$REPLY"; score="$text"
+  # T3 banners and task notifications are agent messages, never human replies (every profile).
+  t="$text"   # JSON \uXXXX spellings of the banner's first characters and of blanks are decoded first (jstr decodes the short escapes only)
+  t="${t//\\u005[bB]/[}"; t="${t//\\u003[cC]/<}"; t="${t//\\u0020/ }"; t="${t//\\u000[aA]/ }"; t="${t//\\u000[dD]/ }"; t="${t//\\u0009/ }"
+  t="${t#"${t%%[![:space:]]*}"}"
+  case "$t" in "[T3 Code:"*|"<task-notification>"*) exit 0 ;; esac
+fi
 # bash 3.2 (stock macOS) has no ${var,,}: use tr (C locale: umlauts and curly quotes are folded below).
-lc="$(printf '%s' "$text" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+lc="$(printf '%s' "$score" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+lc="${lc// (recommended)/}"
 lc="${lc//Ä/ä}"; lc="${lc//Ö/ö}"; lc="${lc//Ü/ü}"
 lc="${lc//\\u00e4/ä}"; lc="${lc//\\u00c4/ä}"; lc="${lc//\\u00f6/ö}"; lc="${lc//\\u00d6/ö}"
 lc="${lc//\\u00fc/ü}"; lc="${lc//\\u00dc/ü}"
@@ -62,9 +122,31 @@ fw='so|das|es|s|it|that|let|lets|bitte|please|danke|thanks|dann|then|mal|doch|so
 s='[[:space:][:punct:]]'
 re_short="^$s*(($yw|$fw)$s+)*($yw)($s+($yw|$fw))*$s*\$"
 approves=false
-if ! [[ $lc =~ $re_no ]]; then
-  [[ $lc =~ $re_yes ]] && approves=true
-  [ "$approves" = true ] || { [ ${#lc} -le 80 ] && [[ $lc != *\?* ]] && [[ $lc =~ $re_short ]] && approves=true; }
+# score STR: sets passes=1 when STR holds no veto word and a strong phrase or is a short yes-reply.
+score() {
+  local x="$1"
+  passes=0
+  [[ $x =~ $re_no ]] && return 0
+  [[ $x =~ $re_yes ]] && { passes=1; return 0; }
+  [ ${#x} -le 80 ] && [[ $x != *\?* ]] && [[ $x =~ $re_short ]] && passes=1
+  return 0
+}
+if [ -z "${ask:-}" ]; then
+  score "$lc"; [ "$passes" = 1 ] && approves=true
+else
+  # AskUserQuestion: a pair approves when its answer passes and its question or answer names approval;
+  # a veto word in any answer blocks the set.
+  re_appr='(approv|genehmig|freigeb|freigabe|lgtm)'
+  vetoed=0; hit=0
+  rest="$lc"
+  while [[ $rest == *"$sep"*"$sep"* ]]; do
+    qq="${rest%%"$sep"*}"; rest="${rest#*"$sep"}"
+    aa="${rest%%"$sep"*}"; rest="${rest#*"$sep"}"
+    [[ $aa =~ $re_no ]] && vetoed=1
+    score "$aa"
+    [ "$passes" = 1 ] && [[ $qq$aa =~ $re_appr ]] && hit=1
+  done
+  [ "$vetoed" = 0 ] && [ "$hit" = 1 ] && approves=true
 fi
 
 text="${text:0:160}"
