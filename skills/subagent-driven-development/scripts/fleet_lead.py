@@ -185,7 +185,7 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     mcp = _lead_mcp(rc, wid, worktree, lsd, cdir, base)  # O(n + f)
     argv = lead_argv(sl, model, lead.get("autocompact") or main_window(base, model), lead.get("effort"), list(lead.get("deny") or []), mcp, ship, settings=seal, plugin_dir=plugin_dir() if seal else None)  # O(k)
     run_config.write_active(lsd, rc)  # the run's config snapshot, read by the lead's workers | O(f)
-    record = {"name": name, "account": account, "agent": "lead", "tier": model, "state": "starting", "task": None, "role": "lead",  # O(1)
+    record = {"name": name, "account": account, "agent": "lead", "tier": model, "state": "starting", "task": None, "role": "lead", "profile": shared,  # O(1)
               "one_turn": False, "lead_sd": lsd_s, "worktree": wt, "run_config": rc.get("id"), "launch": {"argv": argv, "env": wenv, "cwd": wt}}
     record["spawned"] = int(time.time() * 1000)  # ms | O(1)
     if plan:  # the plan this lead builds (#906) | O(1)
