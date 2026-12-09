@@ -3,6 +3,7 @@ project: not at or below the state folder's git project and not a linked worktre
 a state folder outside git keeps it, and a binding into the ignored folder's project is skipped too."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -144,8 +145,60 @@ def _state_outside_git(tmp_path):
     return checkout(tmp_path / "other"), tmp_path / "plain" / ".superlite"
 
 
+def _probe(tmp_path):
+    """A probe folder outside git with its own `.superlite`, and a run's state folder in a checkout."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    probe = tmp_path / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    return probe, run_of(run), run
+
+
+def _probe_and_state_outside(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    (tmp_path / "b" / ".superlite").mkdir(parents=True)
+    return tmp_path / "b", sd, tmp_path / "a"
+
+
+def _cwd_holds_sd(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    return tmp_path / "a", sd
+
+
+def _own_symlinks_to_sd(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    (tmp_path / "b").mkdir()
+    try:
+        os.symlink(sd, tmp_path / "b" / ".superlite", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    return tmp_path / "b", sd
+
+
+def _own_is_a_file(tmp_path):
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / ".superlite").write_text("x\n")
+    return tmp_path / "c", run_of(run)
+
+
+def _own_is_home(tmp_path):
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    (tmp_path / "d" / ".superlite").mkdir(parents=True)
+    return tmp_path / "d", run_of(run), tmp_path / "d" / ".superlite"
+
+
 @pytest.mark.parametrize("layout", [_same, _linked_outside, _external_repo_tree, _submodule, _remote_tree,
-                                    _symlinked_run, _cwd_outside_git, _state_outside_git])
+                                    _symlinked_run, _cwd_outside_git, _state_outside_git, _cwd_holds_sd,
+                                    _own_symlinks_to_sd, _own_is_a_file])
 def test_the_env_is_kept(tmp_path, at, capsys, layout):
     cwd, sd = layout(tmp_path)
     at(cwd, env_sd=sd)
@@ -153,6 +206,72 @@ def test_the_env_is_kept(tmp_path, at, capsys, layout):
     assert state.state_env() == str(sd)
     assert state.resolve() == sd
     assert capsys.readouterr().err == ""
+
+
+def test_the_env_is_kept_for_the_home(tmp_path, at, monkeypatch, capsys):
+    cwd, sd, home = _own_is_home(tmp_path)
+    at(cwd, env_sd=sd)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert capsys.readouterr().err == ""
+    at(cwd, env_sd=home)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(home) is None
+
+
+def test_probe_with_own_state_ignores_the_env(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd)
+    assert state.foreign_project(sd) == probe
+    assert state.state_env() == ""
+    assert state._abs(state.resolve()) == probe / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, run, probe)]
+
+
+def test_probe_and_state_both_outside_git(tmp_path, at, capsys):
+    b, sd, a = _probe_and_state_outside(tmp_path)
+    at(b, env_sd=sd)
+    assert state.state_env() == ""
+    assert state._abs(state.resolve()) == b / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, a, b)]
+
+
+def test_a_binding_is_skipped_from_a_probe(tmp_path, at):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    outside_git(tmp_path)
+    probe = tmp_path / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    at(run, sid=A)
+    assert state.bind(sd, A) == A
+    at(probe, sid=A)
+    assert state._abs(state.resolve()) == probe / ".superlite"
+
+
+def test_run_tests_from_a_probe_writes_its_own_state(tmp_path):
+    probe, sd, run = _probe(tmp_path)
+    cmd = f"{sys.executable} -c \"print('Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds')\""
+    (probe / ".superlite" / "test-cmd.json").write_text(
+        json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
+                       env=env_for(sd, probe), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    for name in ("progress.md", "test-summary.json", "incidents.jsonl"):
+        assert not (sd / name).exists(), name
+    assert (probe / ".superlite" / "test-summary.json").is_file()
+    assert "- tests" in (probe / ".superlite" / "progress.md").read_text(encoding="utf-8")
+
+
+def test_a_no_result_run_from_a_probe_logs_into_the_probe(tmp_path):
+    probe, sd, run = _probe(tmp_path)
+    cmd = f"{sys.executable} -c \"print('nothing counted')\""
+    (probe / ".superlite" / "test-cmd.json").write_text(
+        json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
+    subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
+                   env=env_for(sd, probe), capture_output=True, text=True, timeout=120)
+    assert sorted(p.name for p in sd.iterdir()) == ["stable.json"]
+    assert "no-result" in (probe / ".superlite" / "incidents.jsonl").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("text,want", [

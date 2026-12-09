@@ -140,16 +140,36 @@ def _private(tmp_path):
 
 @pytest.mark.parametrize("layout", [fp._same, fp._linked_outside, fp._external_repo_tree, fp._submodule,
                                     fp._remote_tree, fp._symlinked_run, fp._cwd_outside_git, fp._state_outside_git,
-                                    _private])
+                                    fp._cwd_holds_sd, fp._own_symlinks_to_sd, fp._own_is_a_file,
+                                    fp._own_is_home, _private])
 def test_hook_keeps_the_env(tmp_path, monkeypatch, layout):
     cwd, sd, *home = layout(tmp_path)
     sh, env, err, py = hooked(monkeypatch, cwd, home[0] if home else tmp_path / "home", env_sd=sd)
     assert env == sh == str(sd)
     assert py == sd
-    if layout is fp._symlinked_run:  # only paths that differ logically are resolved, in a subshell
+    if layout in (fp._symlinked_run, fp._own_symlinks_to_sd):  # only paths that differ logically are resolved, in a subshell
         assert "cd -P" in err  # the positive control: the detector sees the spawn
     else:
         assert err == ""
+
+
+def test_hook_keeps_a_symlink_into_the_private_folder_from_a_probe(tmp_path, monkeypatch):
+    """A probe outside git with its own `.superlite`: an SD that is a symlink (outside sessions) to a private folder is
+    kept by state.private (it resolves) and by the hook."""
+    fp.outside_git(tmp_path)
+    home = tmp_path / "home"
+    private = home / "sessions" / f"{SID}.d" / ".superlite"
+    private.mkdir(parents=True)
+    probe = tmp_path / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    link = tmp_path / "link"
+    try:
+        os.symlink(private, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    sh, env, _, py = hooked(monkeypatch, probe, home, env_sd=link)
+    assert py == link
+    assert env == sh == str(link)
 
 
 def _sibling(tmp_path):
@@ -157,7 +177,7 @@ def _sibling(tmp_path):
     return fp.checkout(tmp_path / "other"), fp.run_of(run), run
 
 
-@pytest.mark.parametrize("layout", [_sibling, *fp.NESTED])
+@pytest.mark.parametrize("layout", [_sibling, *fp.NESTED, fp._probe, fp._probe_and_state_outside])
 def test_hook_ignores_a_foreign_env(tmp_path, monkeypatch, layout):
     cwd, sd, _ = layout(tmp_path)
     sh, env, _, py = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=sd)
