@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -155,6 +156,53 @@ def test_copy_failure_keeps_the_folder(tmp_path, capsys):
     assert not (tmp_path / "e-Pass001").exists()
     assert (tmp_path / "e-Fail001").exists()
     assert (tmp_path / "e-Fail002").exists()
+
+
+def test_uninspectable_trace_keeps_the_folder(tmp_path, capsys, monkeypatch):
+    t = kept(tmp_path, "e-Perm001", "P", seal=False)
+    lstat = os.lstat
+
+    def deny(path, *args, **kwargs):
+        if path == t:
+            raise PermissionError(13, "Permission denied", t)
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", deny)
+    res = {"cases": [{"name": "c", "arms": {"with": [run(t)]}}]}
+    assert evals_traces.keep_traces(res, tmp_path / "d", roots=(tmp_path,)) == (0, 0)
+    assert (tmp_path / "e-Perm001" / "out" / "trace.jsonl").read_text() == "P"
+    line = capsys.readouterr().err.strip()
+    assert line.startswith(f"evals: could not keep the trace {t}: ")
+    assert line.endswith(f"; its folder stays: {tmp_path / 'e-Perm001'}")
+
+
+def test_malformed_entries_are_skipped(tmp_path, capsys):
+    folder = Path(tempfile.mkdtemp(prefix="e-", dir=evals_traces.TEMP_ROOTS[0]))
+    try:
+        (folder / "out").mkdir()
+        (folder / "out" / "trace.jsonl").write_text("T")
+        cases = [
+            None,
+            {"name": "a", "arms": [1]},
+            {"name": "b", "arms": {"with": 1}},
+            {"name": "c", "arms": {"with": [None, {"passed": False, "tracePath": 1}, run(str(folder / "out" / "trace.jsonl"))]}},
+        ]
+        j = tmp_path / "r.json"
+        j.write_text(json.dumps({"cases": cases}))
+        dest = tmp_path / "dest"
+        assert evals_traces.main([str(j), str(dest)]) == 0
+        assert (dest / "c-with-3.jsonl").read_text() == "T"
+        assert not folder.exists()
+        skipped = "evals: skipped the malformed result entry "
+        assert capsys.readouterr().err.splitlines()[:-1] == [
+            skipped + where
+            for where in ("cases[0]", "cases[1].arms", "cases[2].arms.with", "cases[3].arms.with[0]", "cases[3].arms.with[1].tracePath")
+        ]
+        j.write_text('{"cases": 1}')
+        assert evals_traces.main([str(j), str(dest)]) == 0
+        assert capsys.readouterr().err.strip() == skipped + "cases"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_folder_outside_roots_is_kept(tmp_path):
