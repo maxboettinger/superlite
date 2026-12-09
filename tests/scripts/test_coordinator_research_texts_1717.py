@@ -33,5 +33,8 @@ def test_researcher_block_names_explore(tmp_path):
 
 def test_tools_row_names_researcher_limits():
     line = next(l for l in TOOLS.read_text().splitlines() if l.startswith("| Dispatch an agent |"))
-    assert ("the full command list is in `agents/researcher.md`; a read that needs another command, "
-            "ssh, or a path the researcher cannot open stays in main") in line
+    clause = ("; fleet on or off, the researcher's full command list is in `agents/researcher.md`; "
+              "a read that needs another command, ssh, or a path the researcher cannot open stays in main")
+    assert clause in line
+    assert line.index(clause) > line.index("(its built-in default is haiku)")
+    assert "fleet on or off" in line.split("fleet off:")[1].split("(its built-in default is haiku)")[1]
