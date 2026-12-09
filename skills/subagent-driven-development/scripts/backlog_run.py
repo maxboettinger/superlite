@@ -1544,6 +1544,31 @@ def cmd_wait(a: argparse.Namespace) -> int:
         time.sleep(a.poll)  # O(poll)
 
 
+def take_fleet(sd: Path) -> str | None:  # move the run's fleet to the session that runs `sl backlog run` (#1603); the stderr line, or None when nothing moved | O(w)
+    import fleet_state  # O(1)
+    if not fleet_state.is_on(sd):  # O(w)
+        return None  # O(1)
+    me = fleet_state.owner()  # O(1)
+    sid = me.get("owner_session")  # O(1)
+    if not sid:  # O(1)
+        return None  # O(1)
+    with fleet_state.locked(sd):  # O(1) plus wait
+        data = fleet_state.load(sd)  # O(w)
+        old = data.get("owner_session")  # O(1)
+        if old == sid:  # this session owns it: only a missing pointer needs repair | O(w)
+            if fleet_state.session_fleet(sid) is None:  # O(w)
+                fleet_state.remember(sd, sid)  # O(1)
+            return None  # O(1)
+        mine = fleet_state.session_fleet(sid)  # O(w)
+        if mine is not None and Path(mine).resolve() != fleet_state.path(sd).parent.resolve():  # O(1)
+            return None  # O(1)
+        data.pop("owner_pid", None)  # O(1)
+        data.update(me)  # O(1)
+        fleet_state.save(sd, data)  # O(w)
+    kept = fleet_state.remember(sd, sid) is not None  # O(1)
+    return f"fleet: owner_session moved from {str(old)[:8]} to {sid[:8]} (sl backlog run runs here)" + ("" if kept else "; the session pointer was not written")  # O(1)
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     """Start, wait, start again until a batch needs main (#673)."""
     import contextlib
@@ -1551,6 +1576,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1)
         return _refuse("sl backlog run runs only in the main session")  # O(1)
     root = _root()  # O(1)
+    moved = take_fleet(root / ".superlite")  # O(w)
+    if moved:  # O(1)
+        print(moved, file=sys.stderr)  # O(1)
     try:  # O(1)
         import main_cost  # O(1)
         main_cost.note_session(root)  # O(size)
