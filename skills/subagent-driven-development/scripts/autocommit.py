@@ -2,8 +2,8 @@
 """Opt-in auto-commit and hidden checkpoints for superlite runs.
 
     autocommit.py on|off|status         any command also takes --plan P (plan, folder or .superlite): work in P's checkout
-    autocommit.py apply [--no-squash] [--trailer "Key: value"]...   real commits on the current branch, one per task
-                                        (--no-squash: one per checkpoint; each --trailer ends every commit message);
+    autocommit.py apply [--no-squash|--final-tree] [--trailer "Key: value"]...   real commits on the current branch, one per task
+                                        (--no-squash: one per checkpoint; --final-tree: every task from the final tree; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
     autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
     autocommit.py clean      delete this run's checkpoint refs (those checkpoints.json records) and the state
@@ -24,8 +24,9 @@ import re
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
@@ -36,6 +37,7 @@ STATE = ".superlite/checkpoints.json"
 TEMP_INDEX = ".superlite/checkpoint.index"
 REF_ROOT = "refs/superlite"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+LEAF_KINDS = ("blob", "commit")  # ls-tree kinds of a leaf entry: a file, or a submodule (gitlink)
 TRUE, FALSE = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
 TRAILER = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*([^\r\n\x00]+)")
 NO_TRAILER_VALUE = "apply: --trailer needs a value: --trailer \"Key: value\""
@@ -377,8 +379,65 @@ def entry_subjects(entries: Sequence[dict[str, Any]], plan: str | Path | None, r
         return [e["title"] for e in entries]
     assert plan is not None  # plan_tasks returned tasks: a plan was given
     head = header_fields(plan)
-    return [render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]])
-            if e.get("task") in tasks else e["title"] for e in entries]
+    out: list[str] = []
+    for e in entries:
+        if e.get("task") not in tasks:
+            out.append(e["title"])
+            continue
+        mark = entry_fix(e)
+        if mark:
+            out.append(fix_subject(e["task"], mark, plan, root))
+        else:
+            out.append(render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]]))
+    return out
+
+
+@dataclass(frozen=True)
+class FixMark:
+    """A fixer's checkpoint: the finding ids it closes and the first finding's problem text."""
+    ids: tuple[str, ...]
+    summary: str
+
+
+CONVENTIONAL = re.compile(r"^[a-z]+(\([^)]*\))?!?: ")
+FIX_TEXT_MAX = 72
+
+
+def entry_fix(entry: Mapping[str, Any]) -> FixMark | None:
+    """The FixMark a state entry stores under "fix", or None."""
+    raw = entry.get("fix")
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("ids"), list) or not raw["ids"]:
+        return None
+    return FixMark(tuple(str(i) for i in raw["ids"]), str(raw.get("summary") or ""))
+
+
+def fix_text(mark: FixMark) -> str:
+    """The title words of a fix subject: the summary's first clause, at most 72 characters, or the ids."""
+    text = re.sub(r"\s+", " ", mark.summary).strip()
+    text = re.split(r"\. |; ", text, maxsplit=1)[0].rstrip(".").strip()
+    if not text:
+        return ", ".join(mark.ids)
+    if len(text) > FIX_TEXT_MAX:
+        cut = text[:FIX_TEXT_MAX]
+        if text[FIX_TEXT_MAX] != " " and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        text = cut.rstrip(" .;,")
+    more: str = f" (+{len(mark.ids) - 1} more)" if len(mark.ids) > 1 else ""
+    return str(text) + more
+
+
+def fix_subject(tid: str, mark: FixMark, plan: str | Path | None, root: str | Path | None = None) -> str:
+    """The task's subject with the fix text as its title; a conventional type becomes `fix`, else the title starts `fix: `."""
+    text = fix_text(mark)
+    if not plan:
+        return f"{tid}: fix: {text}"
+    info = (plan_tasks(plan) or {}).get(tid)
+    template, head = subject_template(plan, root, info), header_fields(plan)
+    out = render_subject(template, tid, text, head, info)
+    m = CONVENTIONAL.match(out)
+    if m:
+        return str("fix" + (m.group(1) or "") + ": " + out[m.end():])
+    return render_subject(template, tid, f"fix: {text}", head, info)
 
 
 def plan_key(plan: str | Path | None) -> str | Path | None:
@@ -412,7 +471,7 @@ def run_id(plan: str | Path | None) -> str:  # O(1) plus one git call
     return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"  # O(1)
 
 
-def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> tuple[str, bool]:
+def record(tid: str, title: str, files: list[str], plan: str | Path | None, fix: FixMark | None = None) -> tuple[str, bool]:
     """Shadow-commit `files` on top of the previous checkpoint (HEAD for the first); return (sha, reused).
 
     When the staged tree equals the parent's and the task already has an entry, nothing is
@@ -443,11 +502,14 @@ def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> t
         if same:
             reused: str = same[-1]["sha"]
             return reused, True
-    msg = subject(tid, title, plan)
+    msg = fix_subject(tid, fix, plan) if fix else subject(tid, title, plan)
     cmd = ["commit-tree", tree, "-m", msg] + (["-p", parent] if parent else [])
     sha = git(*cmd).stdout.strip()
     git("update-ref", f"{REF_ROOT}/{st['run']}/{tid}", sha)
-    st["entries"].append({"task": tid, "sha": sha, "title": msg, "files": files})
+    entry: dict[str, Any] = {"task": tid, "sha": sha, "title": msg, "files": files}
+    if fix:
+        entry["fix"] = {"ids": list(fix.ids), "summary": fix.summary}
+    st["entries"].append(entry)
     save_state(st)
     return sha, False
 
@@ -531,6 +593,21 @@ def moved_overlap(base: str | None, head: str | None, files: Collection[str]) ->
     return sorted(p for p in r.stdout.split("\0") if p)
 
 
+def moved_conflicts(base: str | None, head: str | None, files: Collection[str]) -> list[str]:
+    """Files the commits in base..head added or changed at a parent folder of a checkpointed file, sorted: the replay would replace each by the folder; [] when HEAD did not move."""
+    if base == head or not head or not files:
+        return []
+    base = base or EMPTY_TREE
+    above = {a for f in files for a in (PurePosixPath(f.rstrip("/")).parents) if str(a) != "."}
+    above = {a.as_posix() for a in above} - set(files)
+    if not above:
+        return []
+    r = git("diff", "--name-only", "-z", base, head, "--", *sorted(above), env={"GIT_LITERAL_PATHSPECS": "1"})
+    moved = {p for p in r.stdout.split("\0") if p in above}
+    leaves = tree_blobs(head, moved)
+    return sorted(p for p in moved if leaves.get(p, ("",))[0] in LEAF_KINDS)
+
+
 def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
     """Tree of `parent` with each file of the entry taken from the checkpoint (removed when absent there)."""
     idx = str(Path(TEMP_INDEX).resolve())
@@ -542,10 +619,10 @@ def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
         lit = {"GIT_LITERAL_PATHSPECS": "1"}
         for f in entry["files"]:
             line = git("ls-tree", "-z", entry["sha"], "--", f, env=lit).stdout.strip("\0")
-            if line:
-                meta, path = line.split("\t", 1)
-                mode, kind, blob = meta.split()
-                git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
+            meta, path = line.split("\t", 1) if line else ("", "")
+            mode, kind, blob = meta.split() if line else ("", "", "")
+            if line and kind in LEAF_KINDS:  # a path that is a folder at the sha counts as absent: its files come from the groups that list them
+                git("update-index", "--add", "--replace", "--cacheinfo", f"{mode},{blob},{path}", env=env)
             else:
                 git("update-index", "--force-remove", "--", f, env=env)
         return git("write-tree", env=env).stdout.strip()
@@ -553,24 +630,90 @@ def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
         Path(idx).unlink(missing_ok=True)
 
 
+def tree_blobs(rev: str, files: Collection[str]) -> dict[str, tuple[str, str]]:
+    """{path: (kind, object id)} of the given paths at `rev` (a path that is absent is missing)."""
+    if not files:
+        return {}
+    out = git("ls-tree", "-z", rev, "--", *sorted(files), env={"GIT_LITERAL_PATHSPECS": "1"}).stdout
+    found = {}
+    for line in out.split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            found[path] = (meta.split()[1], meta.split()[2])
+    return found
+
+
+def dropped_files(start: str | None, plan: Sequence[dict[str, Any]], final_sha: str) -> list[str]:
+    """Checkpointed files the final checkpoint does not hold as a file, while an entry of `plan` holds them
+    as a file with content other than `start`'s (absent at start counts as other content), in first-seen order."""
+    files = list(dict.fromkeys(f for e in plan for f in e["files"]))
+    final = tree_blobs(final_sha, files)
+    gone = [f for f in files if final.get(f, ("",))[0] not in LEAF_KINDS]
+    if not gone:
+        return []
+    base = tree_blobs(start, gone) if start else {}
+    held = {e["sha"]: tree_blobs(e["sha"], gone) for e in plan}
+    return [f for f in gone if any(held[e["sha"]].get(f, ("",))[0] in LEAF_KINDS and held[e["sha"]][f] != base.get(f)
+                                   for e in plan if f in e["files"])]
+
+
+def replaced_files(st: Mapping[str, Any]) -> list[str]:
+    """Files two or more squash groups list whose content at any such group differs from the final checkpoint's, in first-seen order."""
+    entries = st.get("entries") or []
+    if not entries:
+        return []
+    groups = squash_entries(entries)
+    seen: dict[str, int] = {}
+    for g in groups:
+        for f in g["files"]:
+            seen[f] = seen.get(f, 0) + 1
+    many = [f for f, n in seen.items() if n > 1]
+    if not many:
+        return []
+    final = tree_blobs(entries[-1]["sha"], many)
+    first = {g["sha"]: tree_blobs(g["sha"], many) for g in groups}
+    out = []
+    for f in many:
+        if final.get(f, ("",))[0] in LEAF_KINDS and any(first[g["sha"]].get(f) != final[f] for g in groups if f in g["files"]):  # a file the final tree lacks is dropped, not replaced
+            out.append(f)
+    return out
+
+
+def group_indexes(entries: Sequence[dict[str, Any]]) -> list[list[int]]:
+    """Entry positions per commit group, in first-seen order.
+
+    A task whose first entry has no fix mark is one group. A task whose first entry has a fix mark
+    starts a group at each entry whose mark ids differ from its current group's; an entry without a mark joins the current group."""
+    groups: list[list[int]] = []
+    current: dict[str, list[int]] = {}
+    for i, e in enumerate(entries):
+        g = current.get(e["task"])
+        mark, head = entry_fix(e), entry_fix(entries[g[0]]) if g else None
+        if g is None or (mark and head and mark.ids != head.ids):
+            g = current[e["task"]] = []
+            groups.append(g)
+        g.append(i)
+    return groups
+
+
 def squash_entries(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One entry per task in first-seen order: newest sha, first title, union of files in first-seen order."""
-    groups = {}
-    for e in entries:
-        g = groups.get(e["task"])
-        if g is None:
-            groups[e["task"]] = {"task": e["task"], "sha": e["sha"], "title": e["title"], "files": list(e["files"])}
-        else:
-            g["sha"] = e["sha"]
-            g["files"] += [f for f in e["files"] if f not in g["files"]]
-    return list(groups.values())
+    """One entry per commit group in first-seen order: newest sha, first title and fix mark, union of files in first-seen order."""
+    out = []
+    for idx in group_indexes(entries):
+        first = entries[idx[0]]
+        g = {"task": first["task"], "sha": entries[idx[-1]]["sha"], "title": first["title"], "files": []}
+        if "fix" in first:
+            g["fix"] = first["fix"]
+        for i in idx:
+            g["files"] += [f for f in entries[i]["files"] if f not in g["files"]]
+        out.append(g)
+    return out
 
 
 def interleaved_file(entries: Sequence[dict[str, Any]]) -> str:
-    """First file where another task's entry sits between a task's first and last entry and touches its files."""
-    for g in squash_entries(entries):
-        pos = [i for i, e in enumerate(entries) if e["task"] == g["task"]]
-        for e in entries[pos[0] + 1:pos[-1]]:
+    """First file where another task's entry sits between a group's first and last entry and touches its files."""
+    for idx, g in zip(group_indexes(entries), squash_entries(entries)):
+        for e in entries[idx[0] + 1:idx[-1]]:
             if e["task"] != g["task"]:
                 for f in e["files"]:
                     if f in g["files"]:
@@ -587,6 +730,23 @@ def build_chain(start: str, entries: Sequence[dict[str, Any]], moved: bool) -> t
         out.append((e, tree))
         parent = tree
     return out, parent
+
+
+def squash_clash(start: str, plan: Sequence[dict[str, Any]], groups: Sequence[dict[str, Any]], moved: bool) -> str:
+    """The file that makes a squash fall back to the final tree ("" when the groups apply as they are): where tasks
+    interleave, or where the group chain's final tree differs from the checkpoint chain's ("?" when no file names it)."""
+    if len(groups) == len(plan):
+        return ""
+    hit = interleaved_file(plan)
+    if hit:
+        return hit
+    ref, ref_tree = build_chain(start, plan, moved)
+    ref_final = ref_tree if moved else git("rev-parse", f"{plan[-1]['sha']}^{{tree}}").stdout.strip()
+    chain, final = build_chain(start, groups, True)
+    if final == ref_final:
+        return ""
+    d = git("diff", "--name-only", final, ref_final).stdout.split()
+    return d[0] if d else "?"
 
 
 def apply_options(args: Sequence[str]) -> tuple[bool, list[str], str]:
@@ -638,7 +798,14 @@ def trailers_command(args: Sequence[str]) -> str:  # O(a + file)
     return ""  # O(1)
 
 
-def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
+def names(files: Sequence[str]) -> str:
+    return ", ".join(files[:8]) + (" ..." if len(files) > 8 else "")
+
+
+def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False) -> int:
+    if final_tree and not squash:
+        print("apply: --final-tree and --no-squash cannot be combined", file=sys.stderr)
+        return 2
     st = load_state()
     if not st or not st.get("entries"):
         sys.exit("apply: no checkpoints recorded (nothing to commit)")
@@ -652,30 +819,36 @@ def apply(squash: bool = True, trailers: Sequence[str] = ()) -> int:
         sys.exit("apply: refused, commits made since the run started touched checkpointed files: "
                  + ", ".join(hit[:8]) + (" ..." if len(hit) > 8 else "")
                  + "; commit the files yourself with `git add -A && git commit`")
+    clash = moved_conflicts(base_of(st), head_sha(), files)
+    if clash:
+        sys.exit("apply: refused, commits made since the run started added files where checkpointed files need a folder: "
+                 + ", ".join(clash[:8]) + (" ..." if len(clash) > 8 else "")
+                 + "; commit the files yourself with `git add -A && git commit`")
     start = head_sha()
     plan, note = st["entries"], ""
     groups = squash_entries(st["entries"]) if squash else plan
-    hit_file = interleaved_file(plan) if len(groups) != len(plan) else ""
-    if not hit_file and len(groups) != len(plan):
-        ref, ref_tree = build_chain(start, plan, moved)
-        if moved:
-            ref_final = ref_tree
-        else:
-            ref_final = git("rev-parse", f"{plan[-1]['sha']}^{{tree}}").stdout.strip()
-        chain, final = build_chain(start, groups, True)
-        if final == ref_final:
-            plan = groups
-        else:
-            d = git("diff", "--name-only", final, ref_final).stdout.split()
-            hit_file = d[0] if d else "?"
-    if hit_file:  # the squash is skipped: still one commit per task, each from the final tree
+    drop = dropped_files(start, groups, plan[-1]["sha"])
+    if drop and not squash:
+        print(f"apply: warning: --no-squash commits {names(drop)}, which the final tree no longer holds; "
+              "apply without --no-squash keeps them out of every commit", file=sys.stderr)
+        drop = []
+    forced = bool(drop) or final_tree
+    hit_file = "" if forced else squash_clash(start, plan, groups, moved)
+    if not forced and not hit_file and len(groups) != len(plan):
+        plan = groups
+    if hit_file or forced:  # the squash is skipped: still one commit per task, each from the final tree
         seen, deduped = set(), []
         for g in groups:
             own = [f for f in g["files"] if f not in seen]
             seen.update(own)
             deduped.append({**g, "files": own, "sha": st["entries"][-1]["sha"]})
         plan = deduped
-        note = f"tasks interleave on {hit_file}: each task committed from the final tree"
+        if drop:
+            note = f"apply: {names(drop)} in an earlier checkpoint but not in the final tree: each task committed from the final tree"
+        elif hit_file:
+            note = f"tasks interleave on {hit_file}: each task committed from the final tree"
+        else:
+            note = "--final-tree: each task committed from the final tree"
     parent = start
     chain, final = build_chain(start, plan, moved or plan is not st["entries"])
     edited = edited_since(final, sorted(files))
@@ -741,12 +914,21 @@ def listing() -> str:
         return "no checkpoints"
     out = [f"checkpoints for run {st['run']} (base {base_of(st)[:10]}):"]
     out += [f"- {e['sha'][:10]} {e['title']} ({len(e['files'])} files)" for e in st["entries"]]
+    if st["entries"]:
+        drop = dropped_files(head_sha(), squash_entries(st["entries"]), st["entries"][-1]["sha"])
+        if drop:
+            out.append(f"apply leaves out of every commit: {names(drop)} (in an earlier checkpoint, not in the final tree)")
+        head = head_sha()
+        clash = squash_clash(head, st["entries"], squash_entries(st["entries"]), head != base_of(st)) if not drop else ""
+        again = [] if drop or clash else replaced_files(st)  # a dropped file or an interleave switches apply to final-tree mode: no earlier version lands
+        if again:
+            out.append(f"apply commits an earlier version of: {names(again)}; apply --final-tree commits only the final content")
     return "\n".join(out)
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash] "
+    usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash|--final-tree] "
              "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|clean [--plan P]")
     if any(a == "--trailer" and (i + 1 == len(argv) or argv[i + 1].startswith("--"))
            for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value; O(a)
@@ -777,12 +959,13 @@ def main(argv: list[str] | None = None) -> int:
             print(usage, file=sys.stderr)  # O(1)
             return 2  # O(1)
     elif cmd == "apply":
-        squash, trailers, error = apply_options(rest[1:])
+        final_tree = "--final-tree" in rest[1:]
+        squash, trailers, error = apply_options([a for a in rest[1:] if a != "--final-tree"])
         if error:
             print(error, file=sys.stderr)
             print(usage, file=sys.stderr)
             return 2
-        return apply(squash=squash, trailers=trailers)
+        return apply(squash=squash, trailers=trailers, final_tree=final_tree)
     elif cmd == "clean":
         clean()
     else:

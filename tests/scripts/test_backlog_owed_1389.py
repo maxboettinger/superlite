@@ -6,7 +6,7 @@ from test_backlog_cli import bk, cli, load  # noqa: F401
 import backlog as bl
 import backlog_state as bs
 
-HEAD = "owed: {} open, {} filed, {} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)\n"
+HEAD = "owed: {} open, {} filed, {} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone or unverified step done)\n"
 U1 = "B1.u1 unverified: check b (#3)\n"
 F1 = "B1.f1 follow-up: fix a"
 D1 = "B2.d1 left undone: main runs this: x\n"

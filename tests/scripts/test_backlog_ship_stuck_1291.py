@@ -53,14 +53,14 @@ def test_completed_and_pending_checks_stay_a_healthy_wait(sh, capsys):
     roll = [DONE, {"__typename": "CheckRun", "name": "p", "status": "IN_PROGRESS", "conclusion": ""},
             {"__typename": "StatusContext", "context": "ci/x", "state": "SUCCESS"}]
     sh.replies = {"maxapp ship": (4, "x"), "gh pr view": pr(rollup=roll)}
-    assert ship(capsys, "B1", "merge") == (4, "RERUN: sl backlog ship B1 merge (PR #12 BEHIND, 1 checks pending; healthy wait 1 of 30, not counted)\n")
+    assert ship(capsys, "B1", "merge") == (0, "RERUN: sl backlog ship B1 merge (PR #12 BEHIND, 1 checks pending; healthy wait 1 of 30, not counted)\n")
     assert b1(sh)["state"] == "running" and ship_lock.holder(sh.lock)["batch"] == "B1"
 
 
 def test_stuck_check_on_a_closed_pr_counts_as_a_run(sh, capsys):
     locked(sh, capsys)
     sh.replies = {"maxapp ship": (4, "x"), "gh pr view": pr(state="CLOSED", rollup=[STUCK])}
-    assert ship(capsys, "B1", "merge") == (4, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
+    assert ship(capsys, "B1", "merge") == (0, "RERUN: sl backlog ship B1 merge (run 1 of 5)\n")
     assert b1(sh)["ship_runs"] == 1
 
 

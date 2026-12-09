@@ -1,0 +1,21 @@
+- start b7693a74422745a2a00a5479654b27e1fd7abe6c
+- unblocked: dispatched T1 T2 at 14:13:37; waiting on fixes: none
+- tests fast passed=0 failed=5 skipped=0 seconds=0.8
+- tests fast passed=1 failed=5 skipped=0 seconds=0.8
+- tests fast passed=99 failed=0 skipped=0 seconds=2.0
+- tests fast passed=69 failed=0 skipped=0 seconds=9.0
+- commit T1 3438a6288b suite term fits a per-run overhead to the fast-run ledgers
+- commit T2 1f5f9797a9 models.json measured speeds and Fable 5.2 price
+- tests fast passed=168 failed=0 skipped=0 seconds=10.4
+- measured (#1561): field plan (20 tasks, SwiftPM app, maxapp test), same live inputs (fast_min 2.605, contention x5.5): before case_s 4.80 s/case, no overhead: sum 2566 min, T8 363.5 min (suite run 21.7 min); after overhead 202.5 s + 0.1406 s/case: sum 1200.5 min, T8 72.1 min (suite run 4.0 min)
+- commit T1 4e525c6a13 suite term fits a per-run overhead to the fast-run ledgers
+- tests fast passed=5 failed=3 skipped=0 seconds=1.1
+- tests fast passed=139 failed=0 skipped=0 seconds=16.4
+- commit T1 bb7d8bcd81 suite term fits a per-run overhead to the fast-run ledgers
+- commit T2 3dcc37759f models.json measured speeds and Fable 5.2 price
+- plan pass: astra 6, sol 7 findings; fixed 4 groups in F2 (fit needs 3 case counts spanning 2x, zero-slope overhead kept, ty unpack, duplicate fable test cut, mythos comment); rejected 7 (by design or done)
+- tests full passed=20534 failed=0 skipped=13 seconds=547.5
+Ruling: skip headless - lead's ruling (B145 precedent): the only skills/ file outside scripts/ this batch changes is config/models.json, data that predict.py, metrics.py and bench read; no hook, skill text, agent or command changed, and the unit layer (20534 passed, 0 failed) covers its readers
+Ruling: [scope] #1561: the case count stays (owned or cmd= test files); the overcount was case_s holding a compiled project's build time; the suite term now fits a per-run overhead plus seconds per case (Theil-Sen, 3 case counts spanning 2x); budget.py unchanged - field plan measured 2566 to 1200 task minutes - cost if wrong: one more term to tune
+- tests full: 20534 passed, 0 failed, 13 skipped (base skips the same 13)
+- final review round 1: APPROVED

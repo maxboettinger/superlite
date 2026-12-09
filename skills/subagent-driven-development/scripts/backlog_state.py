@@ -497,6 +497,12 @@ def _undone_ids(b: dict[str, Any]) -> list[str]:  # ids B.dN of the left-undone 
     return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in closed]  # O(undone)
 
 
+def _unverified_ids(b: dict[str, Any]) -> list[str]:  # ids B.uN of the unverified steps not marked verified, filed or dropped | O(unverified)
+    gone = b.get("unverified_done") or []  # O(1)
+    closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}  # O(unverified)
+    return [f"{b['id']}.u{n}" for n, t in enumerate(b.get("unverified") or [], 1) if t not in gone and f"u{n}" not in closed]  # O(unverified)
+
+
 def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = None) -> list[str]:
     bs = data.get("batches", [])
     ship = data.get("approved_ship")
@@ -533,7 +539,7 @@ def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = Non
                 left = ", ".join(a for a in b["after"] if not _shipped(data, a))  # O(after * batches)
                 nxt = (f"after {left}; " if left else "resumes next start; ") + nxt  # O(len)
         else:
-            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={n}" for k, n in (("followups", len(b.get("followups") or [])), ("undone", len(_undone_ids(b))), ("unverified", len(b.get("unverified") or []))) if n) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
+            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={n}" for k, n in (("followups", len(b.get("followups") or [])), ("undone", len(_undone_ids(b))), ("unverified", len(_unverified_ids(b)))) if n) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
         issues = " ".join(ref(i) for i in b.get("issues", []))
         nxt += " cleanup owed" if s == "shipped" and owed(b) else ""  # O(1)
         lines.append(f"{b['id']} | {issues} | {s} | {b.get('lead') or '-'} | {'#%s' % b['pr'] if b.get('pr') else '-'} | {nxt}")

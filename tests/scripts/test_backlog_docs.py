@@ -11,7 +11,7 @@ def test_command_is_the_main_loop():
 
 def test_reference_holds_the_main_and_lead_rules():
     for s in ("## Main", "## Lead", "--plan", "Never end your turn while your workers run", ".superlite/question.json", "Status: NEEDS_DECISION",
-              "answer-<n>.json", "LAYERS:", "fleet run --layer", "exit 4", "exit 5", "exit 6", "bump", "merge",
+              "answer-<n>.json", "LAYERS:", "fleet run --layer", "exit 0", "exit 5", "exit 6", "bump", "merge",
               "600000", "release --park", ".superlite/notes.md", ".superlite/pr-body.md", "--permission-mode auto", "Bash(maxapp ship *)",
               "PermissionRequest", "fast-forwards the main checkout"):
         assert s in REF, s

@@ -18,6 +18,13 @@ def rt(cwd, *args, timeout=120):
     return subprocess.run([sys.executable, str(RUN_TESTS), *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
+def live_run_pointer(root, summary):
+    """What a just-started background run has before its meta: a pointer naming the summary (#1593 keeps waiting)."""
+    ptr = run_tests.pointer_path(root / ".superlite" / "test-summary.json")
+    ptr.parent.mkdir(exist_ok=True)
+    ptr.write_text(json.dumps({"id": "x", "summary": str(summary)}), encoding="utf-8")
+
+
 def last_line(text):
     return [ln for ln in text.splitlines() if ln.strip()][-1]
 
@@ -46,6 +53,7 @@ def test_wait_prints_the_line_last(tmp_path):
 def test_wait_last_look_at_the_deadline(tmp_path, monkeypatch):
     p = tmp_path / "s.json"
     monkeypatch.chdir(tmp_path)
+    live_run_pointer(tmp_path, p)
 
     def late(mine):
         p.write_text(json.dumps({"passed": 1, "failed": 0, "skipped": 0, "mode": "fast"}), encoding="utf-8")
@@ -65,6 +73,7 @@ def test_timeout_names_the_rerun(tmp_path):
     assert line.startswith(f"tests: no result yet after 0.5 s (pid {os.getpid()} still running); run again: ")
     assert line.endswith(f" run_tests --wait {p}")
     p.with_suffix(".pid").unlink()
+    live_run_pointer(tmp_path, p)
     r = rt(tmp_path, "--wait", str(p), "--timeout", "0.5")
     assert r.returncode == 2
     line = last_line(r.stderr)

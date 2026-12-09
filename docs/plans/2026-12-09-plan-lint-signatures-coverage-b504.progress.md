@@ -1,0 +1,36 @@
+- start 451b206a3b511de2fa5ff4b4ee2c202597c2e209
+- unblocked: dispatched T1 T2 at 13:30:00; waiting on fixes: none
+- tests fast passed=74 failed=13 skipped=0 seconds=10.1
+- tests fast passed=16 failed=11 skipped=0 seconds=0.6
+- tests fast passed=63 failed=0 skipped=0 seconds=3.3
+- tests fast passed=235 failed=1 skipped=0 seconds=25.3
+- tests fast passed=87 failed=0 skipped=0 seconds=9.5
+- commit T1 481c32b4c9 signature notes and review-plan coverage lint
+- commit T2 2d1a32a13e coverage state basis and the review plan's table
+- tests fast passed=177 failed=0 skipped=0 seconds=17.2
+- commit T2 bea2f89354 coverage state basis and the review plan's table
+- unblocked: dispatched T3 T4 at 13:36:30; waiting on fixes: none
+- plan pass round 1: astra 8, sol 8 findings; 14 accepted into T3/T4, 2 rejected (sol-5 by design, astra-4 B505 file)
+- tests fast passed=1 failed=2 skipped=0 seconds=0.3
+- tests fast passed=66 failed=0 skipped=0 seconds=3.1
+- tests fast passed=27 failed=12 skipped=0 seconds=2.3
+- tests fast passed=270 failed=0 skipped=0 seconds=29.8
+- commit T3 a35d0e932e plan pass fixes in plan lint
+- commit T4 b2a096db97 plan pass fixes in coverage and docs
+- tests fast passed=223 failed=0 skipped=0 seconds=23.2
+- tests fast passed=5 failed=0 skipped=0 seconds=34.4
+- tests full passed=20482 failed=0 skipped=13 seconds=519.1
+- tests fast passed=8 failed=1 skipped=0 seconds=0.4
+- tests fast passed=28 failed=0 skipped=0 seconds=0.5
+- tests fast passed=16 failed=4 skipped=0 seconds=2.4
+- commit T2 ad43535047 coverage state basis and the review plan's table
+- tests fast passed=107 failed=0 skipped=0 seconds=12.7
+- tests fast passed=20 failed=0 skipped=0 seconds=2.3
+- commit T1 23f0ecc188 signature notes and review-plan coverage lint
+- commit T3 81175aff89 plan pass fixes in plan lint
+- tests fast passed=20 failed=2 skipped=0 seconds=2.0
+- tests fast passed=41 failed=0 skipped=0 seconds=2.7
+- commit T3 65147aa6ed plan pass fixes in plan lint
+- commit T4 cc725e6715 plan pass fixes in coverage and docs
+- final review round 1: APPROVED (FR1, no findings); sol 7 findings: 6 fixed (FX1 T1, FX2 T2, FX3 T3), 1 rejected (review-1-sol-2)
+- tests full passed=20490 failed=0 skipped=13 seconds=198.3

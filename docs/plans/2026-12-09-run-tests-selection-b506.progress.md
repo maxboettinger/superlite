@@ -1,0 +1,86 @@
+- start 451b206a3b511de2fa5ff4b4ee2c202597c2e209
+- unblocked: dispatched T1 T3 at 13:28:55; waiting on fixes: none
+- tests fast passed=1 failed=8 skipped=0 seconds=0.7
+- tests fast passed=73 failed=0 skipped=0 seconds=6.3
+- tests fast passed=3 failed=4 skipped=0 seconds=64.3
+- tests fast passed=53 failed=0 skipped=0 seconds=24.4
+- plan complete: T2 T4 T5 T6 stable, waiting on T1 T3 at 13:32:38
+- commit T1 19bbdd779c importers and the import reason
+- commit T3 9f71b5583c --wait ends on a summary no run writes
+Ruling: T2 also gives testcmd.importers an optional texts cache shared with select_affected - T1 measured select_affected 0.12 s -> 0.24 s from a second read of every test file - cost if wrong: one extra parameter
+- unblocked: dispatched T2 T4 at 13:33:18; waiting on fixes: none
+- tests fast passed=0 failed=10 skipped=0 seconds=0.5
+- tests fast passed=71 failed=0 skipped=0 seconds=2.2
+- tests fast passed=10 failed=0 skipped=0 seconds=0.3
+- tests fast passed=3 failed=6 skipped=0 seconds=1.5
+- tests fast passed=9 failed=0 skipped=0 seconds=1.5
+- tests fast passed=1108 failed=1 skipped=1 seconds=207.2
+- commit T2 b0752459b5 no_count_cause
+- commit T4 18229e6afc task cmd= paths, bare --fast and the remote wrapper
+- plan pass: 15 of 16 real (astra 1-8, sol 1-7); T5 T6 patched, T7 (run_tests) and T8 (testcmd) added; sol-8 rejected
+- unblocked: dispatched T5 T8 at 13:41:32; waiting on fixes: none
+- tests fast passed=0 failed=3 skipped=0 seconds=0.3
+- tests fast passed=40 failed=1 skipped=0 seconds=1.4
+- tests fast passed=41 failed=0 skipped=0 seconds=1.3
+- tests fast passed=7 failed=8 skipped=0 seconds=1.5
+- tests fast passed=69 failed=0 skipped=0 seconds=14.7
+- tests fast passed=18 failed=0 skipped=0 seconds=2.9
+Ruling: T8's test_affected_test_dir_helper checks selection, not reason import, for tests/support/zz_util.py - the mention rule comes first by T1's contract; the plan text was wrong - cost if wrong: none, importers still finds it
+Ruling: run_tests --remote exits 2 (not 1) for a command that cannot start (126, 127) or a signal kill, as other run_tests command-start failures do; no incident, no ledger line - cost if wrong: a caller reading exit 1 as red sees 2
+- commit T5 ca4e11f363 --remote records a run it saw
+- commit T8 7c4a7a9872 plan-pass fixes in testcmd
+- unblocked: dispatched T6 at 13:44:17
+- tests fast passed=18 failed=11 skipped=0 seconds=2.6
+- tests fast passed=74 failed=0 skipped=0 seconds=2.2
+- tests fast passed=157 failed=5 skipped=0 seconds=13.0
+- tests fast passed=7 failed=3 skipped=0 seconds=0.8
+- tests fast passed=32 failed=0 skipped=0 seconds=1.5
+- tests fast passed=32 failed=0 skipped=0 seconds=1.2
+- tests fast passed=29 failed=0 skipped=0 seconds=2.7
+- tests fast passed=160 failed=2 skipped=0 seconds=9.8
+- commit T6 da27463e78 import mapping in --fast and the cause in the stop
+- commit T1 9596454a01 importers and the import reason
+- unblocked: dispatched T7 at 13:47:19
+- tests fast passed=26 failed=5 skipped=0 seconds=5.7
+- tests fast passed=87 failed=0 skipped=0 seconds=32.1
+- commit T7 262903a7d7 plan-pass fixes in run_tests
+- tests fast passed=82 failed=0 skipped=0 seconds=18.5
+- tests fast passed=92 failed=0 skipped=0 seconds=33.4
+- commit T7 0f3ef05cba plan-pass fixes in run_tests
+- tests full passed=20501 failed=3 skipped=13 seconds=620.6
+- Ruling: T3 also commits tests/scripts/test_run_tests_wait.py - coordinator ruling: findings route --task names this task
+- Ruling: T3 also commits tests/scripts/test_run_tests_wait_line.py - coordinator ruling: findings route --task names this task
+- commit T3 0379739adb --wait ends on a summary no run writes
+- Ruling: T3 also commits tests/scripts/test_run_tests_wait.py - suite-red fix F-T3-1..3: wait tests follow the #1593 fail-fast contract
+- Ruling: T3 also commits tests/scripts/test_run_tests_wait_line.py - suite-red fix F-T3-1..3: wait tests follow the #1593 fail-fast contract
+- tests full passed=20504 failed=0 skipped=13 seconds=436.4
+- final review round 1: CHANGES_REQUESTED (FR1 1 finding; sol 8 findings, all real, one duplicate)
+Ruling: a --remote run that reports counts and exits non-zero keeps run_tests' synthesized failure; only a zero observed total stops without a ledger line - the red exit is real - cost if wrong: one recorded failure for a remote run whose wrapper failed after its tests
+Ruling: JS/TS collected tests are files named *.test.*, *.spec.*, *_test.*, *_spec.* or under __tests__/; other helpers under test/ are sources - vitest and jest defaults - cost if wrong: a project with a custom include list maps a helper as a source (superseded)
+- tests fast passed=10 failed=6 skipped=0 seconds=1.0
+- tests fast passed=94 failed=1 skipped=0 seconds=8.2
+- tests fast passed=11 failed=7 skipped=0 seconds=6.1
+- tests fast passed=11 failed=8 skipped=0 seconds=6.4
+- tests remote passed=3 failed=0 skipped=0 seconds=0 recorded
+- tests remote passed=3 failed=0 skipped=0 seconds=0 recorded
+- tests fast passed=94 failed=1 skipped=0 seconds=9.2
+- tests fast passed=10 failed=9 skipped=0 seconds=5.7
+- tests fast passed=98 failed=0 skipped=0 seconds=10.9
+- commit T1 103c0c8b47 importers and the import reason
+- tests fast passed=115 failed=0 skipped=0 seconds=22.2
+- commit T3 11bbffd761 --wait ends on a summary no run writes
+- tests full passed=20522 failed=0 skipped=13 seconds=572.8
+- final review round 2: CHANGES_REQUESTED (4 findings: bare --fast as [] in three places, JS test-name rule for non-vitest runners)
+Ruling: JS/TS test-name collection applies only to vitest, jest and bun test projects; mocha, node --test and other runners keep is_test_path - their defaults collect every file under test/ - cost if wrong: a helper under test/ of such a project stays a test path
+- commit T3 1025a07461 --wait ends on a summary no run writes
+- commit T1 50439ee2a6 importers and the import reason
+- Ruling: T3 also commits tests/scripts/test_run_tests_task_cmd_1579_1617.py - FR2 fixer F-T3-9 added the bare --fast regression tests to the #1579/#1617 test file
+- commit T3 2e3919acba --wait ends on a summary no run writes
+- tests full passed=20527 failed=0 skipped=13 seconds=507.0
+- final review round 3: CHANGES_REQUESTED (1 finding: JS test-name rule; the reviewer's premise that a detected command is ignored was wrong, the script and dependency residual is real)
+Ruling: an npm/pnpm/yarn test command is judged by package.json scripts.test before the dependencies (vitest, jest, bun test: name rule; mocha, node --test, ava, tap: no name rule; else dependencies) - the script names the runner that collects, the dependency list may hold an unused runner - cost if wrong: a wrapper script with an unusual runner falls back to the dependency check
+- commit T1 536236e8a7 importers and the import reason
+- tests full passed=20528 failed=0 skipped=13 seconds=541.4
+- final review round 4: APPROVED (0 findings)
+- tests fast passed=5 failed=0 skipped=0 seconds=28.0
+- tests fast passed=3 failed=0 skipped=0 seconds=179.5

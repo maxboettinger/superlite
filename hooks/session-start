@@ -89,7 +89,7 @@ re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'  # O(1)
 re_new='"source"[[:space:]]*:[[:space:]]*"(startup|clear)"'  # O(1)
 if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
   if superlite_state 2>/dev/null && [ -n "$SL_SD" ] && [ -d "$SL_SD" ]; then  # O(1)
-    rm -f "$SL_SD/inline-flow.json" 2>/dev/null || true  # O(1)
+    rm -f "$SL_SD/inline-flow.json" "$SL_SD/worktree.json" 2>/dev/null || true  # O(1)
     # Drop the nudge stamps (last-compact, last-compact.<sid>) and the hint markers (compact-hint.<sid>) of sessions that
     # no longer exist (#466): a marker stays while its session is this one or still has a binding. Not in a fleet pane,
     # and not in a folder another live session owns.
@@ -262,7 +262,7 @@ content="${content}"$'\n\n''When the user corrects you in a way later runs need,
 # After a compaction a session with a run (main or a batch lead; a worker left above) is told how to go on and shown the
 # run state (compact_text.py: `sl status` lines, capped). Off with SUPERLITE_NO_AUTOCOMPACT=1; any failure adds nothing.
 if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
-  if superlite_state 2>/dev/null && superlite_has_run; then  # O(1)
+  if superlite_state 2>/dev/null && { superlite_has_run || [ -f "$SL_SD/worktree.json" ]; }; then  # O(1)
     superlite_tools  # O(1)
     more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" "$sid" 2>/dev/null) || more=""  # O(state) + one process
     if [ -n "$more" ]; then  # O(1)
