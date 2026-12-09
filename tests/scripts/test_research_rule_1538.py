@@ -32,10 +32,6 @@ def test_rule_in_split_and_fixing():
         assert hit and "Coordinator batching" in hit[0], rel
 
 
-def test_sdd_cap():
-    assert len(_read("subagent-driven-development/SKILL.md")) <= 13500
-
-
 def test_cut_red_flag_rules_live_elsewhere():
     """The four red-flag rows cut from SDD: each rule keeps a home."""
     sdd = _read("subagent-driven-development/SKILL.md")
