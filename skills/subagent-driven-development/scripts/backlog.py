@@ -1328,6 +1328,25 @@ def owed_lines(d: dict[str, Any], bs: ModuleType) -> list[str]:
     return [backlog_run.simulators_owed_line(k, v) for k, v in owed.items() if v]  # O(owed)
 
 
+def version_line(root: Path, data: dict[str, Any]) -> str | None:
+    """One status line when the main checkout's version differs from the newest shipped batch's version (#1688)."""
+    import backlog_ship  # O(1)
+    cur = backlog_ship._current_version(root)  # O(file)
+    if not cur:  # O(1)
+        return None  # O(1)
+    best: tuple[tuple[int, ...], str, str] | None = None  # O(1)
+    for b in data.get("batches", []):  # O(b)
+        v = b.get("version")  # O(1)
+        if b.get("state") != "shipped" or not isinstance(v, str) or not re.fullmatch(r"\d+\.\d+\.\d+", v):  # O(1)
+            continue  # O(1)
+        key = tuple(int(x) for x in v.split("."))  # O(1)
+        if best is None or key > best[0]:  # O(1) a tie keeps the first batch
+            best = (key, v, b["id"])  # O(1)
+    if best is None or best[0] == tuple(int(x) for x in cur.split(".")):  # O(1)
+        return None  # O(1)
+    return f"main checkout: version {cur}, newest shipped {best[1]} ({best[2]})"  # O(1)
+
+
 def cmd_status(a: argparse.Namespace) -> int:
     import backlog_state as bs  # O(1)
     failed: list[Any] = []  # O(1)
@@ -1335,6 +1354,12 @@ def cmd_status(a: argparse.Namespace) -> int:
     d = bs.load(bs.path(_root()))  # O(size)
     lines = bs.status_lines(d, all_=getattr(a, "all", False), sd=_root() / ".superlite")  # O(b)
     lines += owed_lines(d, bs)  # O(b)
+    import usage_limits  # noqa: PLC0415 | O(1)
+    limited = usage_limits.status_line()  # O(a)
+    lines += [limited] if limited else []  # O(1)
+    vl = version_line(_root(), d)  # O(b + file)
+    if vl is not None:  # O(1)
+        lines.append(vl)  # O(1)
     if failed:  # O(1)
         lines.append("re-check failed: " + "; ".join(failed) + "; their markers stay as last read")  # O(failed)
     if any(b["state"] in ("planned", "running", "needs_decision") for b in d["batches"]) or disk_low(_root()):  # O(b) machine line while leads run or start, or the disk is low, before any next: line

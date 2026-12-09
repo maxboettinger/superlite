@@ -77,7 +77,7 @@ def test_shell_word_as_operand_still_passes(shell):
 def test_reason_is_per_call():
     assert py('subprocess.run([p, "x"])') == ["?"]
     assert guard_tools.targets(["python3", "-c", "import sys\nopen(sys.stdin.readline() + '.md', 'w')"]) == ["?"]
-    assert guard_tools.unresolved() == ""
+    assert guard_tools.unresolved() == "script line 2: open(sys.stdin.readline() + '.md', 'w')"
 
 
 def test_literal_lists_unchanged():
@@ -148,8 +148,8 @@ def test_unknown_subcommand_is_unknown_726(words, sub):
 @pytest.mark.parametrize("code,why", [
     ('subprocess.run(["git", "checkout", p])', "subprocess argument 3 is not a string literal"),
     ('subprocess.run(["git", p, "src/a.py"])', "subprocess argument 2 is not a string literal"),
-    ("os.system('git checkout \"$x\"')", ""),
-    ("os.system('git \"$s\" x')", ""),
+    ("os.system('git checkout \"$x\"')", "script line 3: os.system('git checkout \"$x\"')"),
+    ("os.system('git \"$s\" x')", "script line 3: os.system('git \"$s\" x')"),
 ])
 def test_unknown_checkout_operand_or_subcommand_in_scripts_726(code, why):
     assert py(code) == ["?"]

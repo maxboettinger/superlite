@@ -7,9 +7,13 @@ REVIEWER = ROOT / "agents" / "package-reviewer.md"
 FIXERS = ("agents/fixer-opus.md", "agents/fixer-sonnet.md", "agents/fixer-sonnet-high.md")
 REVIEWER_CLAUSE = "one that needs the reviewed checkpoint, in a `mutate start` tree (the `Mutation checks:` rule)"
 FIXER_CLAUSE = (
-    "one that needs the reviewed version, in an experiment worktree of the "
+    "one that needs the reviewed version, in a mutation tree of the "
     "`Reviewed version:` checkpoint (the `Experiments:` rule)"
 )
+REVIEWER_TREE = "besides a mutation tree"
+FIXER_TREE = "besides a mutation tree"
+REVIEWER_END = "and any mutation tree (`mutate end`) before you report"
+FIXER_END = "and any mutation tree (`mutate end`) before you report"
 
 
 def lines(path):
@@ -20,7 +24,14 @@ def fixer_line():
     found = [line for line in lines(REVIEWER) if line.startswith("- Scratch:")]
     assert len(found) == 1
     assert found[0].count(REVIEWER_CLAUSE) == 1
-    return found[0].replace(REVIEWER_CLAUSE, FIXER_CLAUSE)
+    for old in (REVIEWER_TREE, REVIEWER_END):
+        assert found[0].count(old) == 1
+    return (
+        found[0]
+        .replace(REVIEWER_CLAUSE, FIXER_CLAUSE)
+        .replace(REVIEWER_TREE, FIXER_TREE)
+        .replace(REVIEWER_END, FIXER_END)
+    )
 
 
 def test_fixer_scratch_line_is_the_reviewers_with_the_fixer_clause():
@@ -43,7 +54,6 @@ def test_fixer_scratch_after_experiments():
 def test_fixer_scratch_names_no_reviewer_only_rule():
     for rel in FIXERS:
         text = (ROOT / rel).read_text(encoding="utf-8")
-        assert "mutate start" not in text, rel
         assert "`Mutation checks:`" not in text, rel
         assert sum(each.startswith("- Experiments:") for each in text.splitlines()) == 1, rel
         assert "`Reviewed version:`" in text, rel

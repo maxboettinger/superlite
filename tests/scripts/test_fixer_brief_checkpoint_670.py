@@ -13,17 +13,18 @@ import findings  # noqa: E402
 from test_plan_tools import make_plan  # noqa: E402
 
 ST = {"run": "p-20261113", "entries": [{"task": "T1", "sha": "a1"}, {"task": "T2", "sha": "b2"}, {"task": "T1", "sha": "c3"}]}
-TAIL = "restore from it or from your own saved patch, never with `git checkout --` in the shared tree."
-NONE = ("Reviewed version: no checkpoint yet; save `git diff -- <file>` as a patch under .superlite/ before an experiment "
-        "and revert with `git apply -R` of that patch, never with `git checkout --` in the shared tree.")
+TAIL = ("for an experiment make a mutation tree of that checkpoint (`sl mutate start {sha} --name NAME`), "
+        "never edit and revert in the shared tree, and never with `git checkout --` there.")
+NONE = ("Reviewed version: no checkpoint yet; run an experiment in a mutation tree of `HEAD` "
+        "(`sl mutate start HEAD --name NAME`), never edited and reverted in the shared tree, and never with `git checkout --` there.")
 HEAD = ("Reviewed version: newest checkpoint c3 (T1, ref refs/superlite/p-20261113/T1): "
-        "`git show c3:<path>` prints a file as reviewed; " + TAIL)
+        "`git show c3:<path>` prints a file as reviewed; " + TAIL.format(sha="c3"))
 
 
 def test_checkpoint_line_task_entry():
     assert findings.checkpoint_line(ST, "T2") == (
         "Reviewed version: T2's checkpoint b2 (ref refs/superlite/p-20261113/T2): "
-        "`git show b2:<path>` prints a file as reviewed; " + TAIL)
+        "`git show b2:<path>` prints a file as reviewed; " + TAIL.format(sha="b2"))
 
 
 def test_checkpoint_line_chain_head():
@@ -80,5 +81,24 @@ def test_route_brief_file_names_checkpoint(tmp_path, monkeypatch):
     briefs = list((sd / "briefs").glob("*"))
     assert briefs
     want = ("Reviewed version: T1's checkpoint deadbee (ref refs/superlite/r-1/T1): "
-            "`git show deadbee:<path>` prints a file as reviewed; " + TAIL)
+            "`git show deadbee:<path>` prints a file as reviewed; " + TAIL.format(sha="deadbee"))
     assert any(want in b.read_text() for b in briefs)
+
+
+def test_briefs_without_and_with_checkpoint_hold_no_hand_revert(monkeypatch):
+    task = SimpleNamespace(id="T2", owns=["src/a.py"])
+    for st in (None, ST):
+        monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda st=st: st)
+        text = findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)
+        assert "by hand" not in text and "git apply -R" not in text
+        assert "your `Red run first:` rule" in text
+    monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda: None)
+    assert findings.checkpoint_line(None, "T2") in findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)
+
+
+def test_checkpoint_line_points_experiments_at_a_mutation_tree_of_the_sha():
+    for st, sha in ((ST, "b2"), ({"run": "r", "entries": [{"task": "T1", "sha": "f00"}]}, "f00")):
+        line = findings.checkpoint_line(st, "T2" if sha == "b2" else "T1")
+        assert f"`sl mutate start {sha} --name NAME`" in line
+        assert "saved patch" not in line and "restore from it" not in line
+    assert "`sl mutate start HEAD --name NAME`" in findings.checkpoint_line(None, "T1")

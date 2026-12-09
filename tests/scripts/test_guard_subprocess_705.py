@@ -82,10 +82,10 @@ def test_checkout_same_verdict_as_shell_word(proj):
     assert sub.returncode == sh.returncode == 2
 
 
-def test_unknown_open_keeps_plain_word(proj):
+def test_unknown_open_names_its_line(proj):
     r = bash(proj, "python3 - <<'EOF'\nimport sys\nopen(sys.stdin.readline() + '.md', 'w')\nEOF")
     assert r.returncode == 2
-    assert word(r) == ["Unresolved word: ? (from python3)"]
+    assert word(r) == ["Unresolved word: ? (from python3: script line 2: open(sys.stdin.readline() + '.md', 'w'))"]
 
 
 def test_git_reason_unchanged(proj):
