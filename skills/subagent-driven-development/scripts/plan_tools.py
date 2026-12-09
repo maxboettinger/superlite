@@ -2650,6 +2650,34 @@ def destination_conds(destination: str) -> set[str]:  # O(s) the #if conditions 
     return out  # O(1)
 
 
+def host_conds() -> set[str]:  # O(1) the #if conditions a plain `swift build` compiles on this host (#1563)
+    if sys.platform == "darwin":  # O(1)
+        return destination_conds("platform=macOS")  # O(1)
+    if sys.platform.startswith("linux"):  # O(1)
+        return {"os(Linux)", "canImport(Glibc)"}  # O(1)
+    return set()  # O(1)
+
+
+def _command_conds(cmd: str) -> set[str]:  # O(s) the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
+    out: set[str] = set()  # O(1)
+    for seg in re.split(r"&&|\|\||;|\|", cmd):  # O(s)
+        try:  # O(1)
+            words = shlex.split(seg)  # O(s)
+        except ValueError:  # O(1)
+            words = seg.split()  # O(s)
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):  # O(w)
+            words.pop(0)  # O(1)
+        head = [os.path.basename(w) for w in words[:2]]  # O(1)
+        if head in (["swift", "test"], ["swift", "build"]) and not {"--swift-sdk", "--triple"} & set(words):  # O(w)
+            out |= host_conds()  # O(1)
+        elif head == ["maxapp", "test"]:  # O(1)
+            if "--ios-only" not in words:  # O(w)
+                out |= destination_conds("platform=macOS")  # O(1)
+            if "--ios" in words or "--ios-only" in words:  # O(w)
+                out |= destination_conds("platform=iOS Simulator")  # O(1)
+    return out  # O(1)
+
+
 def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions the project's test command builds
     if root is None:  # O(1)
         return set()  # O(1)
@@ -2662,6 +2690,7 @@ def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions th
         for m in DEST_FLAG_RE.finditer((spec.get("command") or "") if spec else ""):  # O(s)
             dests.append(m.group(1) or m.group(2) or m.group(3))  # O(1)
         out: set[str] = set()  # O(1)
+        out |= _command_conds((spec.get("command") or "") if spec else "")  # O(s)
         for d in dests:  # O(d)
             out |= destination_conds(str(d))  # O(s)
         return out  # O(d)
@@ -2704,7 +2733,7 @@ def platform_notes(plan: Plan, root: Path | None) -> list[str]:  # O(n*(text + f
         if open_conds(t.text.splitlines()):  # O(text)
             srcs.append("task text")  # O(1)
         shown = ", ".join(conds[:3]) + (f" +{len(conds) - 3} more" if len(conds) > 3 else "")  # O(c)
-        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); a build for the host platform skips it: "  # O(s)
+        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); the project's test command does not build it: "  # O(s)
                    "put that platform's build in the task's steps or in its cmd=, joined with && (e.g. **Tests:** slow cmd=<tests> && xcodebuild build -destination 'generic/platform=iOS'), and set **Tests:** slow")  # O(1)
     return out  # O(1)
 
