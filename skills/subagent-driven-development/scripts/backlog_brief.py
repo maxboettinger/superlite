@@ -26,6 +26,8 @@ ANSWER_LIMIT = 2000  # O(1) characters kept of one decision answer in a lead bri
 NOTE_LIMIT = 400  # O(1) characters kept of one lead note line
 SUMMARY_LINES = 10  # O(1)
 STANDING: dict[str, Any] = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
+STAMP_OPTION = ("Give that stamp option `\"runs\": \"main\"` and `\"command\": \"python3 scripts/test_layers.py stamp evals --ruling '<why>'\"`: "
+                "main's answer runs it in your worktree, so never ask whether it ran.")
 ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no other started batch holds it (a shared root doc such as "
                  "CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list), edit it and name it in "
                  ".superlite/notes.md; if another started batch holds it, write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
@@ -554,6 +556,7 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(i + f + 
     out.append("Evals layer red on a case your batch's files do not touch: never stamp it yourself (no `test_layers.py stamp`); "
                "write .superlite/question.json naming the case and its failing graders (options: main stamps it by ruling, "
                "or the batch waits for the case's fix), then end your turn with Status: NEEDS_DECISION.")  # O(1)
+    out.append(STAMP_OPTION)  # O(1)
     ap = ctx.get("approved")  # O(1)
     prbody = ("one `Closes #N` line per issue (\"Fixes #1, #2\" closes only #1); merge adds a missing one and prints `OPEN #N` for an "
               "issue still open after the merge.")  # O(1)
