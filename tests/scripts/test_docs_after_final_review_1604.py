@@ -13,9 +13,9 @@ def test_after_final_review_rounds_1604():
     for phrase in (
         "`Verdict: CHANGES_REQUESTED`",
         "`--previous <rounds.md>`",
-        "no `--full-diff`",
+        "Add `--full-diff` and run the opinion pass only for a `Full review`.",
         "section 0b",
-        "Stop at `Verdict: APPROVED`, or after round 3.",
+        "Stop at a plain `Verdict: APPROVED` with a green suite and every accepted opinion finding fixed or ruled, or after round 3.",
         "without a fourth round",
         "one `Ruling:` line per such fix",
     ):
@@ -24,8 +24,9 @@ def test_after_final_review_rounds_1604():
 
 def test_tests_added_after_review_need_a_red_run_1622():
     s = section("After a final review")
-    assert "A test added or changed after the final review needs a red run before you claim done" in s
-    assert "a fixer's `- red:` line" in s
+    assert "A test added or changed after the final review needs a red run before you claim done." in s
+    assert "A fixer's report shows it in its `- red:` line; a fix without one goes back to its fixer for that run." in s
+    assert "A fix you wrote yourself in an inline build: take the fix out, run the test red, then put the fix back." in s
     assert "list it as open" in s
 
 

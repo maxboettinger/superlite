@@ -35,9 +35,9 @@ Re-read the plan or request and tick each requirement off against the code and t
 
 An inline build and a planned run follow the same rounds. `sl` is `<skill-dir>/../subagent-driven-development/scripts/sl`.
 
-- `Verdict: CHANGES_REQUESTED`: send every finding to fixers (`../subagent-driven-development/fixing.md`). Then a fresh final reviewer reviews the next round. Rebuild its packet as round 1 did (`../subagent-driven-development/SKILL.md`, Final review 2), with `--previous <rounds.md>` from `sl findings rounds --plan <PLAN> --out <rounds.md>` (inline: `--plan .superlite`) and no `--full-diff`. That reviewer reads the whole diff again and rechecks each earlier finding against its fix (section 0b). Only round 1 and a `Full review` run the opinion pass.
-- Stop at `Verdict: APPROVED`, or after round 3. Fix round 3's findings without a fourth round, and write one `Ruling:` line per such fix that says no reviewer saw it.
-- A test added or changed after the final review needs a red run before you claim done: a fixer's `- red:` line, or your own run with the fix taken out, then put back. Name that run's summary line. A test never seen failing proves nothing: list it as open. A doc-only fix (no code a test runs) needs no test.
+- `Verdict: CHANGES_REQUESTED`: send every finding to fixers (`../subagent-driven-development/fixing.md`). Then a fresh final reviewer reviews the next round. Rebuild its packet as round 1 did (`../subagent-driven-development/SKILL.md`, Final review 2), with `--previous <rounds.md>` from `sl findings rounds --plan <PLAN> --out <rounds.md>` (inline: `--plan .superlite`). Add `--full-diff` and run the opinion pass only for a `Full review`. That reviewer reads the whole diff again and rechecks each earlier finding against its fix (section 0b).
+- Stop at a plain `Verdict: APPROVED` with a green suite and every accepted opinion finding fixed or ruled, or after round 3. Fix round 3's findings without a fourth round, and write one `Ruling:` line per such fix that says no reviewer saw it.
+- A test added or changed after the final review needs a red run before you claim done. A fixer's report shows it in its `- red:` line; a fix without one goes back to its fixer for that run. A fix you wrote yourself in an inline build: take the fix out, run the test red, then put the fix back. Name that run's summary line. A test never seen failing proves nothing: list it as open. A doc-only fix (no code a test runs) needs no test.
 
 ## Red flags: stop and verify first
 
