@@ -215,3 +215,50 @@ def test_times_are_epoch_ms(r):
     n = _by_id(nodes)["W1"]
     assert n.sent > 10**12 and n.stopped > 10**12 and n.collected > 10**12
     assert n.stopped - n.sent == 37_000
+
+
+def _archive(run: Path, name: str, worktree: Path, wid: str, transcript: str, t: int, leftovers: bool = False) -> None:
+    """An ended run's archive in the layout of `orchestrator.end`: `runs/<name>/{run.json,metrics.jsonl}`, older files in `leftovers/`."""
+    dest = run / "runs" / name
+    (dest / "leftovers" if leftovers else dest).mkdir(parents=True, exist_ok=True)
+    (dest / "run.json").write_text(json.dumps({"id": name, "worktree": str(worktree)}))
+    rec = {"ev": "stop", "t": t, "agent_id": wid, "transcript": transcript}
+    (dest / ("leftovers" if leftovers else "") / "metrics.jsonl").write_text(json.dumps(rec) + "\n")
+
+
+def test_stops_read_archived_lead_run(r):
+    wt = r.base / "wt"
+    lsd = wt / ".superlite"
+    r.worker("L1", role="lead", lead_sd=str(lsd))
+    r.save()
+    r.save(lsd, workers={"W1": {"role": "implementer", "model": "mw", "state": "stopped"}})
+    r.stop("L1", str(r.tr / "lead.jsonl"))
+    _archive(r.run, "20260101-x", wt, "W1", str(r.tr / "w1.jsonl"), 2000)
+    _archive(r.run, "20260101-other", r.base / "elsewhere", "W9", str(r.tr / "w2.jsonl"), 2000)
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert bench_ledger.transcript_paths(r.run) == {"L1": r.tr / "lead.jsonl", "L1/W1": r.tr / "w1.jsonl"}
+    assert ids["L1/W1"].stopped == 2000 and calls["wm1"].node == "L1/W1" and calls["wm1"].usage is not None
+    assert "L1/W9" not in ids
+
+
+def test_stops_read_archived_leftovers(r):
+    wt = r.base / "wt"
+    lsd = wt / ".superlite"
+    r.worker("L1", role="lead", lead_sd=str(lsd))
+    r.save()
+    r.save(lsd, workers={"W1": {"role": "implementer"}})
+    _archive(r.run, "20260101-x", wt, "W1", str(r.tr / "w1.jsonl"), 2000, leftovers=True)
+    assert bench_ledger.transcript_paths(r.run) == {"L1/W1": r.tr / "w1.jsonl"}
+
+
+def test_stop_in_live_and_archive_counted_once(r):
+    wt = r.base / "wt"
+    lsd = wt / ".superlite"
+    r.worker("L1", role="lead", lead_sd=str(lsd))
+    r.save()
+    r.save(lsd, workers={"W1": {"role": "implementer"}})
+    r.stop("W1", str(r.tr / "w1.jsonl"), t=2000, folder=lsd)
+    _archive(r.run, "20260101-x", wt, "W1", str(r.tr / "w1.jsonl"), 2000)
+    folders = bench_ledger._folders(r.run)
+    assert [e["_key"] for e in bench_ledger._stops(folders)] == ["L1/W1"]
