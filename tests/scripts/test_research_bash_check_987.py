@@ -327,6 +327,10 @@ def no_path(monkeypatch):
     ("Don't run the tests.", []),
     ("Run the command `t3 thread list`.", ["t3 thread list"]),
     ("Find why the CI run failed in `tests/scripts/test_x.py`.", []),
+    ("Run `t3 a`, `t3 b`, `t3 c` and `t3 d`.", ["t3 a", "t3 b", "t3 c", "t3 d"]),
+    ("Run `pytest`, `hyperfine` and `make`.", ["pytest", "hyperfine", "make"]),
+    ("Do not run `pytest -q`, `hyperfine x` or `make y`.", []),
+    ("Do not run `pytest -q`; run `make y`.", ["make y"]),
 ])
 def test_brief_commands_without_path(no_path, text, cmds):
     assert fr.brief_commands(text) == cmds
