@@ -9,7 +9,7 @@
 **Wave0:** none
 **Edges:** hard
 **Max chars:** 80000
-**Read first:** the spec sections your task covers, bench/harness.py (stream parsing, `dispatch_stats`, `clean_env`), skills/subagent-driven-development/scripts/golden_seal.py (`_env`, `cleanup`)
+**Read first:** docs/plans/2026-12-09-core-9-capability-benchmark.md (the sections your task's Covers line names), bench/harness.py (stream parsing, `dispatch_stats`, `clean_env`), skills/subagent-driven-development/scripts/golden_seal.py (`_env`, `cleanup`)
 
 ## Global constraints
 
