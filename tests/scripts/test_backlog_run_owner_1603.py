@@ -86,3 +86,19 @@ def test_cmd_run_calls_it(env, monkeypatch, capsys):
     with pytest.raises(Exception):
         br.main(["run", "--timeout", "0", "--poll", "0"])
     assert calls == [root / ".superlite"] and capsys.readouterr().err.count("fleet: moved") == 1
+
+
+def test_fleet_off_during_lock_wait_none(env, monkeypatch):
+    real = fs.locked
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def off_wins(sd):
+        with real(sd):
+            fs.path(sd).unlink()  # fleet off wins the lock and deletes fleet.json
+            yield
+
+    monkeypatch.setattr(fs, "locked", off_wins)
+    assert br.take_fleet(env) is None
+    assert not fs.path(env).exists()

@@ -1554,6 +1554,8 @@ def take_fleet(sd: Path) -> str | None:  # move the run's fleet to the session t
         return None  # O(1)
     with fleet_state.locked(sd):  # O(1) plus wait
         data = fleet_state.load(sd)  # O(w)
+        if not data.get("on"):  # fleet went off while this waited for the lock | O(1)
+            return None  # O(1)
         old = data.get("owner_session")  # O(1)
         if old == sid:  # this session owns it: only a missing pointer needs repair | O(w)
             if fleet_state.session_fleet(sid) is None:  # O(w)
