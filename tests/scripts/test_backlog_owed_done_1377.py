@@ -4,7 +4,7 @@ from test_backlog_cli import bk, cli, load  # noqa: F401
 from test_backlog_owed_1389 import data, shipped, seed, main_session  # noqa: F401
 import backlog_state as bs
 
-HEAD = "owed: {} open, {} filed, {} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone step done)\n"
+HEAD = "owed: {} open, {} filed, {} done (sl backlog owed --filed ID=KEY marks one filed, --done ID marks a left-undone or unverified step done)\n"
 
 
 def one(bk, **kw):
@@ -30,7 +30,7 @@ def test_done_refuses_other_kinds(bk, capsys):
     one(bk)
     before = bs.path(bk.root).read_bytes()
     rc, out = cli(capsys, "owed", "--done", "B1.f1")
-    assert rc == 2 and "--done takes a left-undone id such as B1.d1" in out
+    assert rc == 2 and "--done takes a left-undone or unverified id such as B1.d1 or B1.u1" in out
     assert bs.path(bk.root).read_bytes() == before
 
 

@@ -446,12 +446,15 @@ def plan_key(plan: str | Path | None) -> str | Path | None:
 
 
 def stage(files: Sequence[str], env: Mapping[str, str]) -> str:
-    """Stage the working-tree state of `files` into the temporary index `env` names; return its tree."""
-    indexed = set(git("ls-files", "-z", "--", *files, env=env).stdout.split("\0")) if files else set()  # O(f + i)
+    """Stage the working-tree state of `files` into the temporary index `env` names; return its tree.
+
+    Each name is a literal pathspec, so `tests/test_[s].py` never matches `tests/test_s.py` (#1557)."""
+    lit = {**env, "GIT_LITERAL_PATHSPECS": "1"}  # O(1)
+    indexed = set(git("ls-files", "-z", "--", *files, env=lit).stdout.split("\0")) if files else set()  # O(f + i)
     staged = [f for f in files if os.path.lexists(f) or f in indexed
               or any(i.startswith(f.rstrip("/") + "/") for i in indexed)]  # a removed directory stays staged; O(f * i)
     if staged:  # O(1)
-        git("add", "-A", "--", *staged, env=env)  # O(f)
+        git("add", "-A", "--", *staged, env=lit)  # O(f)
     return git("write-tree", env=env).stdout.strip()  # O(1)
 
 

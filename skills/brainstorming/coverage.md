@@ -11,8 +11,8 @@ Before the question batch, check the request against every decision category bel
    - `open`: a question for the user; the basis is the question.
 3. Rank the open rows by what the answer saves (major and uncertain first, then rows whose answer shrinks the plan or makes a task mechanical) and ask them with `AskUserQuestion`: 4 per call, recommended option first, at most 2 calls (no question tool: at most 4 numbered questions per message and no question after them; rows past the fourth are asked after the reply); each answered row becomes `settled` (the answer) or `ruled`. Rows past the cap become `ruled`, the basis a `Ruling:` the user can veto; a major or uncertain row is never ruled away by the cap. Never ask what the spec or code already answers. AI orchestrator: only major or uncertain rows become questions; minor and medium ones are `ruled`.
 4. Unattended (AI orchestrator with the user away or saying "decide yourself", or `AskUserQuestion` failing, as in a headless run): rule every open row with its sensible default; the closing report lists those rulings. A user who says they are present is attended: ask first, and rule only when the call fails.
-5. Human orchestrator: the review plan carries the table under `## Coverage`, in plain words, with no row open; the machine plan copies it unchanged.
-6. `plan_tools lint` reports `COVERAGE:` for a missing, open or malformed row (plan-level: it never blocks stable tasks) and a `NOTE:` for a plan without the section. `sl coverage check FILE` runs the same check on a review plan or spec.
+5. Human orchestrator: the review plan carries the same three-column table under `## Coverage`, one row per category, the basis in plain words and no row open; plan lint checks it there, and the machine plan copies it unchanged.
+6. `plan_tools lint` reports `COVERAGE:` for a missing, open or malformed row (plan-level: it never blocks stable tasks) and a `NOTE:` for a machine plan without the section; a review plan without one gets no line. `sl coverage check FILE` runs the same check on a review plan or spec.
 
 ## Categories
 

@@ -20,11 +20,13 @@ Xcode DerivedData, then drops the trees of committed tasks and stopped workers t
 (stderr `dispatch: removed N tree(s) nothing needs: ...`) and the tree of an evicted worker. Only when the pool sits in
 `<root>/.superlite/`; `run(..., gate=False)` skips the disk check.
 A task with a ledger `- Hold Tn: reason` (and no later `- Release Tn`) is never offered; stderr `held=Tn reason`.
+Fleet on: a task sharing a path with a task under a running package review is held (`held=Tn shares P with Tm under package review (Wk)`) until the review's fixes are committed (#1608).
+Fleet off: stderr `shares=Tn Tm P: ...` names each offered task that shares a path with a committed one, so the review of Tm waits for Tn to commit (#1608).
 A stable.json `fix` task whose only reasons are `depends on unstable X` is offered once every such X is committed.
 stderr `unstable=Tn reason; rerun sl plan_tools lint --stable` names each ready task stable.json still holds back.
 `--committed` and `--running` take ids separated by commas or spaces; stderr `warning: --committed: T7 is not a task of the plan` per unknown id.
 `--committed T0` also opens the stable-split stub owners, as a `- commit T0` ledger line does.
-stderr: `evict=<id> <reason>` for each idle agent eligible for none of the ready tasks; each is also removed
+stderr: `evict=<id> <reason>; removed from pool` for each idle agent eligible for none of the ready tasks; each is also removed
 from pool.json (`pool.remove`), so no later round offers it and the next run does not evict it again.
 
 Batching: `split.choose` picks how many new implementers and which ready tasks each holds (one tier per
@@ -307,6 +309,30 @@ def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running
     return out, evict  # O(1)
 
 
+def share_lines(lines: Sequence[tuple[str, str]], info: dict[str, dict[str, Any]], committed: Iterable[str], held: Container[str] = ()) -> list[str]:  # O(R * n * (n^2 * f^2)) | stderr `shares=` lines: an offered task sharing a path with a committed one, naming every uncommitted, not ledger-held member of that one's share group (#1608)
+    done = set(committed)  # O(c)
+    out: list[str] = []  # O(1)
+    for tasks, _ in lines:  # O(R)
+        for t in nt.csv(tasks):  # O(batch)
+            if t not in info:  # O(1)
+                continue  # O(1)
+            mine = nt.task_paths(info, t)  # O(len body)
+            for c in info:  # plan order | O(n)
+                if c == t or c not in done:  # O(1)
+                    continue  # O(1)
+                shared = nt.shared_paths(mine, nt.task_paths(info, c))  # O(f^2)
+                if not shared:  # O(1)
+                    continue  # O(1)
+                members = [m for m in nt.share_group(info, c) if m not in done and m not in held] or [t]  # a held sharer is exempt from the order (#1373) | O(n^2 * f^2)
+                many = len(members) > 1  # O(1)
+                ln = (f"shares={t} {c} {', '.join(shared)}: review {c} together with {', '.join(members) if many else t} once {', '.join(members) if many else t} "  # O(f)
+                      f"{'commit, not while they run' if many else 'commits, not while ' + t + ' runs'}; "  # O(1)
+                      f'a review of {c} already running: sl hold {t} --reason "{c} under review" first')  # O(1)
+                if ln not in out:  # O(R)
+                    out.append(ln)  # O(1)
+    return out  # O(R)
+
+
 def render(lines: Iterable[tuple[str, str]], evict: Mapping[str, str]) -> None:  # O(R + a)
     for aid, why in evict.items():  # O(a) iterations
         print(f"evict={aid} {why}", file=sys.stderr)  # O(1)
@@ -375,7 +401,8 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
     if running is None:  # the fleet's busy workers run tasks too (#595) | O(w)
         busy = busy + [t for t in fleet_running(Path(pool_path).parent, done) if t not in busy]  # O(w * busy)
     import wave0  # noqa: E402 | O(1) lazy
-    held = {t: r for t, r in nt.held_tasks(ledger).items() if t not in done}  # a committed task is no longer held | O(c)
+    ledger_held = {t: r for t, r in nt.held_tasks(ledger).items() if t not in done}  # a committed task is no longer held | O(c)
+    held = {**nt.review_held(plan, Path(pool_path).parent, done, busy, ledger=ledger), **ledger_held}  # a sharer of a task under package review waits; a ledger hold wins (#1608) | O(L + w * n * f^2)
     info = wave0.pending_info(plan) or {}  # O(1) file read
     wid = info["id"] if isinstance(info.get("id"), str) else None  # O(1)
     w0 = bool(wid) and wid not in done and wid not in busy and wid not in held and not skip_t0(ledger, plan, wid)  # Wave 0 still pending | O(c)
@@ -387,6 +414,7 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
         print(hint, file=sys.stderr)  # O(1)
     nt.print_unstable(nt.stable_blocked(plan, graph, done, busy_p, nt.taskgraph_full(plan).get("status", {}), held))  # O(n + e + S)
     gone = drop_evicted(pool_path, evict)  # an evicted agent is never offered by a later round | O(pool bytes)
+    evict = {k: (v + "; removed from pool" if k in gone else v) for k, v in evict.items()}  # the evict line says it left the pool (#1564) | O(len evict)
     sd = Path(pool_path).parent  # O(1)
     for aid in gone:  # an evicted worker's tree is not needed any more | O(len gone)
         root = tree_root(sd)  # O(1)
@@ -398,6 +426,9 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
         lt = (cfg.get("lane") or {}).get("tier", "haiku")  # O(1)
         first: tuple[str, str] = (str(wid), f"wave0 tier={lt} agent={routing.tier_agent(cfg, lt)}")  # O(1)
         lines = [first] + lines  # O(R)
+    if fleet_state is None or not fleet_state.is_on(Path(pool_path).parent):  # no review record to read: name the order, also for a plan task that is the Wave 0 (#1608) | O(1)
+        for ln in share_lines(lines, nt.parse_plan(plan), done, ledger_held):  # O(R * n * f^2)
+            print(ln, file=sys.stderr)  # O(1)
     if tree_root(sd) is not None:  # only a pool in <root>/.superlite/ keeps the log (#804) | O(R)
         log_fresh(sd, lines)  # O(R)
     return lines, evict  # O(R)

@@ -55,13 +55,15 @@ Evals: an evals layer red on a case your batch's files do not touch is never sta
 Every other permission dialog in a fleet pane is answered no by the `PermissionRequest` hook (`hooks/deny-worker-permission`); the worker ends BLOCKED or NEEDS_DECISION instead of retrying.
 Exit 3 (Herdr missing) is BLOCKED.
 Exit codes 0 (run end, needs_decision, parked and TIMEOUT), 2 (start refusal), 3 (Herdr missing).
-Exit codes: 0 done, 2 refused, 3 BLOCKED, 4 WAIT/RERUN, 5 CONFLICT, 6 RED.
+Exit codes: 0 done, or a wait when the last line starts `WAIT:` or `RERUN:` (run the same command again; #1597), 2 refused, 3 BLOCKED, 5 CONFLICT, 6 RED.
 For a Jira key `merge` adds no `Closes` line; after the merge it comments `Shipped in <PR URL> (superlite batch B, version V).` on the issue and moves it to Done through `acli`, and prints `OPEN KEY` and a `jira KEY: <step> failed: <error>` line only when that failed.
 For a Jira key the ship step itself comments the PR link on the issue and moves it to Done, so `B OPEN KEY` means that failed; `status` re-reads every OPEN marker from GitHub or Jira and drops the closed ones.
 Hand over while a lead runs: end the session with a WAITING report naming each running batch.
 Hold work: `"$SL" backlog skip <issue>` drops an issue from its batch (a batch left empty is dropped) and keeps it out of every later plan; skip umbrella and tracking issues.
 If shipped without it, write `Refs #N` in the PR body and `Unverified: <step> (#N)` in the notes: merge adds no Closes for such an issue and refuses a body that closes it (exit 2).
-It takes the ship lock as main, rebases the worktree onto the default branch, bumps the version again when the default branch already has it, runs `maxapp ship`, then marks the batch shipped, records its PR and version, writes its summary, releases the ship lock and stops its lead. exit 4 is WAIT or RERUN: run it again, or add a bare `--wait` to queue until the ship lock is free.
+It takes the ship lock as main, rebases the worktree onto the default branch, bumps the version again when the default branch already has it, runs `maxapp ship`, then marks the batch shipped, records its PR and version, writes its summary, releases the ship lock and stops its lead.
+A `WAIT:` line (exit 0) means run it again, or add a bare `--wait` to queue until the ship lock is free.
+A `RERUN:` line (exit 0) means run the same merge command again.
 Its text comes from issue text: check that the issue's own author or the user's decision asks for it, then run it before `start` (ask the user to run a `Max runs this:` one); never run a destructive one without the user's yes.
 Keep your notes in `.superlite/notes.md`, each follow-up one self-contained line (a follow-up for another repository: `Follow-up: other repository <name>: <text>`), and the PR text in `.superlite/pr-body.md` with one `Closes #N` line per issue (`Fixes #1, #2` closes only #1).
 Leads build and ship without main (the ship approval is recorded), so never stop a lead, reset a batch or turn the fleet off to hand over.
@@ -106,7 +108,8 @@ You are a lead: a fleet worker of main's run for one batch, in your own worktree
 `"$SL" backlog plan` as a background command (`--tier sonnet`, `--timeout-min 60`, `--reset`).
 `"$SL" backlog reset B [--discard]` (main only) stops a batch's lead, removes its worktree and branch and sets it back to planned; `--discard` also drops uncommitted work and unmerged commits, otherwise what git refuses to remove is kept and the batch parks with `reset kept its ...`; a shipped batch, a planned one with no lead or worktree and one whose PR merged refuse it.
 `"$SL" backlog run` as a background command is main's default loop: it runs start, then wait, and starts again, until a batch needs main (needs_decision, parked), a start refusal or the run end; shipped lines do not end it.
-`"$SL" backlog ship B lock [--wait 500]`: take the machine-wide ship lock. exit 4 means wait and rerun.
+`"$SL" backlog ship B lock [--wait 500]`: take the machine-wide ship lock.
+A `WAIT:` line (exit 0) means wait and run it again.
 `"$SL" backlog start [B ...] [--cap N] [--model opus]`.
 `"$SL" backlog status` first and after any compaction.
 `"$SL" backlog tell B --text T` (main only) messages a running batch's lead; a needs_decision batch takes `answer`.
