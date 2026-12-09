@@ -103,6 +103,16 @@ def test_rejected_exit_1(dirs, capsys):
     assert cap.out == ""
 
 
+def test_rejected_when_trial_stamp_lacks_task_version(dirs, capsys):
+    home, root = dirs
+    _baseline(root, [_rep("success")] * 3)
+    recs = [_rec("r2", i, "failure", 0.0, 0.0) for i in (1, 2, 3)]
+    for r in recs:
+        r.stamp = {k: v for k, v in STAMP.items() if k != "task_version"}
+    assert bench_score.score(TASK, 3, home, root, _fake(home, recs)) == 1
+    assert "saving rejected: quality lower" in capsys.readouterr().err
+
+
 def test_no_baseline_prints(dirs, capsys):
     home, root = dirs
     recs = [_rec("r2", 1, "success", 1.0)]

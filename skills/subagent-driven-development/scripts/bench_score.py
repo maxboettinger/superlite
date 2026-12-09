@@ -40,7 +40,7 @@ def score(task: str, reps: int, home: Path, root: Path, run: Callable[..., tuple
     cand = repeats(recs, _weights(root))  # O(t * n)
     entry = load(root)["tasks"].get(task)  # O(k)
     base = entry["repeats"] if entry else []  # O(1)
-    differs = comparable(entry["stamp"], recs[0].stamp) if entry else []  # O(1)
+    differs = comparable(entry["stamp"], {**recs[0].stamp, "task_version": recs[0].task_version}) if entry else []  # O(1)
     if base and not differs:  # O(1)
         flipped = guard({task: base}, {task: cand})  # O(r * c)
         if flipped:  # O(1)
