@@ -117,3 +117,17 @@ def test_same_stem_test_file_keeps_warning(tmp_path):
     assert after("p.build-report.md", "p.build-report.json", "p.progress.md", "p.followup.progress.md",
                  "p.followup-2.progress.md") == ([], ["DC1"])
     assert after("p.followup-x.progress.md") == (["DC1"], [])
+
+
+def test_plan_only_commit_in_app_subfolder_is_quiet(tmp_path):
+    top = tmp_path.resolve() / "mono"
+    r = top / "app"
+    (r / "docs" / "plans").mkdir(parents=True)
+    git(top, "init", "-q", "-b", "main")
+    (r / "docs" / "plans" / "p.md").write_text("# plan\n", encoding="utf-8")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "init")
+    sha = commit(top, "app/docs/plans/p.md")
+    ledger = tmp_path / "progress.md"
+    ledger.write_text(LEDGER + f"- commit DC1 {sha}\n", encoding="utf-8")
+    assert finish.after_split(ledger, r, r / "docs" / "plans" / "p.md") == ([], ["DC1"])

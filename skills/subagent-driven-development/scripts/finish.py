@@ -851,12 +851,15 @@ def after_split(ledger: str | Path, root: Path, plan: str | Path | None) -> tupl
             return (folder or ".") == beside and own is not None and own.fullmatch(name) is not None  # O(w)
         return False  # O(1)
 
+    import worktree  # O(1)
+    prefix = worktree.git(root, "rev-parse", "--show-prefix")[1].strip()  # root's path under the git toplevel ("" at the top); diff-tree names start at the toplevel | O(1) + spawn
     code: list[str] = []  # O(1)
     quiet: list[str] = []  # O(1)
     for i in ids:  # O(C) iterations
         ok = bool(shas.get(i))  # O(1)
         for sha in shas.get(i, []):  # O(c) iterations
             files = _git_files(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha)  # O(files) + spawn
+            files = [f[len(prefix):] if f.startswith(prefix) else "../" + f for f in files]  # O(files); names relative to root, outside it as ../ so none counts as quiet by accident
             if not files or not all(quiet_file(f) for f in files):  # O(files*g)
                 ok = False  # O(1)
                 break  # O(1)
