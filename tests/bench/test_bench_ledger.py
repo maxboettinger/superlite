@@ -1,0 +1,217 @@
+"""Ledger and transcript collector: nodes, parents, retries, comm sizes and transcript calls of one run folder."""
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
+
+import bench_ledger  # noqa: E402
+from bench_record import Call, Usage  # noqa: E402
+
+FIX = Path(__file__).resolve().parent / "fixtures" / "ledger_run"
+
+
+class Run:
+    """A run folder under tmp_path with the fixture transcripts copied beside it."""
+
+    def __init__(self, base: Path):
+        self.base = base
+        self.run = base / "run"
+        self.run.mkdir()
+        self.tr = base / "tr"
+        shutil.copytree(FIX, self.tr)
+        self.workers: dict = {}
+
+    def worker(self, wid: str, **kw) -> None:
+        self.workers[wid] = {"role": "implementer", "model": "m-" + wid, "state": "stopped", **kw}
+
+    def save(self, folder: Path | None = None, workers: dict | None = None) -> None:
+        d = folder or self.run
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "fleet.json").write_text(json.dumps({"workers": self.workers if workers is None else workers}))
+
+    def stop(self, wid: str, transcript: str, t: int = 1000, folder: Path | None = None) -> None:
+        d = folder or self.run
+        with (d / "metrics.jsonl").open("a") as f:
+            f.write(json.dumps({"ev": "stop", "t": t, "agent_id": wid, "transcript": transcript}) + "\n")
+
+    def report(self, wid: str, label: str, status: str, text: str = "", folder: Path | None = None) -> None:
+        d = (folder or self.run) / "fleet" / "reports"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{label}.md").write_text(text)
+        (d / f"{label}.json").write_text(json.dumps({"id": wid, "label": label, "status": status, "report": str(d / f"{label}.md")}))
+
+
+@pytest.fixture
+def r(tmp_path):
+    return Run(tmp_path)
+
+
+def _by_id(nodes):
+    return {n.id: n for n in nodes}
+
+
+def test_stop_records_name_transcripts(r):
+    r.worker("W1")
+    r.worker("W2")
+    r.save()
+    r.stop("W1", str(r.tr / "w1.jsonl"))
+    r.stop("W2", str(r.tr / "w2.jsonl"))
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert calls["wm1"].node == "W1" and calls["wm2"].node == "W2"
+    assert calls["wm2"].usage == Usage(4, 10, 0, 20, 23, None)
+    assert ids["W1"].launch == "fleet" and ids["W2"].model == "m-W2"
+
+
+def test_worker_session(r):
+    r.worker("W1", launch="x")
+    r.save()
+    r.stop("W1", str(r.tr / "w1.jsonl"))
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert set(ids) == {"W1", "tuW"}
+    assert ids["tuW"].parent == "W1" and ids["tuW"].depth == ids["W1"].depth + 1
+    assert (ids["W1"].launch, ids["W1"].role, ids["W1"].model) == ("fleet", "implementer", "m-W1")
+    assert calls["wm1"] == Call("W1", 0, calls["wm1"].usage) and calls["am1"].node == "tuW"
+    assert "w1" not in ids
+
+
+def test_headless_session_root_added(r):
+    r.save(workers={})
+    r.stop("agent-h1", str(r.tr / "head" / "subagents" / "agent-h1.jsonl"))
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert set(ids) == {"head", "tuH"}
+    assert ids["tuH"].parent == "head" and ids["head"].depth == 0
+    assert calls["hm1"].node == "head" and calls["hm2"].node == "tuH"
+
+
+def test_session_read_once(r):
+    r.worker("W1")
+    r.save()
+    r.stop("W1", str(r.tr / "w1.jsonl"), t=1)
+    r.stop("W1", str(r.tr / "w1.jsonl"), t=2)
+    r.stop("a1", str(r.tr / "w1" / "subagents" / "agent-a1.jsonl"), t=3)
+    nodes, _ = bench_ledger.collect_run(r.run)
+    assert sorted(n.id for n in nodes) == ["W1", "tuW"]
+
+
+def test_missing_transcript_null(r):
+    r.worker("W1")
+    r.save()
+    r.stop("W1", str(r.tr / "gone.jsonl"))
+    nodes, calls = bench_ledger.collect_run(r.run)
+    assert [n.id for n in nodes] == ["W1"] and calls == {}
+
+
+def test_lead_link_via_lead_sd(r):
+    lsd = r.base / "lead_sd"
+    r.worker("L1", role="lead", lead_sd=str(lsd))
+    r.save()
+    w = {"W1": {"role": "implementer", "model": "mw", "state": "stopped"}}
+    r.save(lsd, workers=w)
+    r.stop("L1", str(r.tr / "lead.jsonl"))
+    r.stop("W1", str(r.tr / "w1.jsonl"), folder=lsd)
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert ids["L1"].launch == "lead" and ids["L1"].parent is None
+    assert ids["L1/W1"].parent == "L1" and ids["L1/W1"].depth == ids["L1"].depth + 1
+    assert ids["tuW"].depth == ids["L1/W1"].depth + 1 and ids["tuW"].parent == "L1/W1"
+    assert calls["lm1"].node == "L1"
+
+
+def test_retry_kinds(r):
+    r.worker("W1", sent=10)
+    r.worker("W2", sent=20, task="FR2")
+    r.worker("W3", sent=30, brief=str(r.base / "b3.md"))
+    (r.base / "b3.md").write_text("- F9 a.py:1 - p - f (tier 1, from T1, repeat of F2)")
+    r.save()
+    ids = _by_id(bench_ledger.collect_run(r.run)[0])
+    assert (ids["W1"].retry_of, ids["W1"].retry_kind) == (None, None)
+    assert (ids["W2"].retry_of, ids["W2"].retry_kind) == ("W1", "rework")
+    assert (ids["W3"].retry_of, ids["W3"].retry_kind) == ("W2", "rerun")
+
+
+def test_handoff_chars(r):
+    (r.base / "b.md").write_text("x" * 1200)
+    r.worker("W1", brief=str(r.base / "b.md"))
+    r.worker("W2")
+    r.save()
+    ids = _by_id(bench_ledger.collect_run(r.run)[0])
+    assert ids["W1"].handoff_in_chars == 1200 and ids["W2"].handoff_in_chars is None
+
+
+def test_reply_chars(r):
+    r.worker("W1")
+    r.save()
+    r.report("W1", "T1", "DONE", "y" * 300)
+    ids = _by_id(bench_ledger.collect_run(r.run)[0])
+    assert ids["W1"].reply_chars == 300 and ids["W1"].status == "done"
+
+
+def test_dead_worker_crashed(r):
+    r.worker("W1", dead=True)
+    r.worker("W2", state="stopped")
+    r.save()
+    ids = _by_id(bench_ledger.collect_run(r.run)[0])
+    assert ids["W1"].status == "crashed" and ids["W2"].status == "stopped"
+
+
+def test_process_fields_null(r):
+    r.worker("W1", sent=5, collected=9)
+    r.save()
+    r.stop("W1", str(r.tr / "w1.jsonl"), t=8)
+    n = bench_ledger.collect_run(r.run)[0][0]
+    assert (n.method, n.cpu_s, n.peak_mem_bytes) == (None, None, None)
+    assert (n.sent, n.stopped, n.collected) == (5, 8, 9)
+
+
+def test_transcript_paths(r):
+    r.worker("L1", role="lead", lead_sd=str(r.base / "lsd"))
+    r.worker("W0")
+    r.save()
+    r.save(r.base / "lsd", workers={"W1": {"role": "implementer"}})
+    r.stop("L1", str(r.tr / "lead.jsonl"))
+    r.stop("W1", str(r.tr / "w1.jsonl"), folder=r.base / "lsd")
+    r.stop("a1", str(r.tr / "w1" / "subagents" / "agent-a1.jsonl"))
+    got = bench_ledger.transcript_paths(r.run)
+    assert got["L1"] == r.tr / "lead.jsonl" and got["L1/W1"] == r.tr / "w1.jsonl"
+    assert got["tuW"] == r.tr / "w1" / "subagents" / "agent-a1.jsonl"
+    assert "W0" not in got
+
+
+def test_lead_and_worker_same_wid(r):
+    lsd = r.base / "lsd"
+    r.worker("W1", role="lead", lead_sd=str(lsd))
+    r.save()
+    r.save(lsd, workers={"W1": {"role": "implementer", "model": "mw", "state": "stopped"}})
+    r.stop("W1", str(r.tr / "lead.jsonl"))
+    r.stop("W1", str(r.tr / "w1.jsonl"), folder=lsd)
+    r.report("W1", "Lead", "DONE", "a" * 10)
+    r.report("W1", "Work", "DONE", "b" * 20, folder=lsd)
+    nodes, calls = bench_ledger.collect_run(r.run)
+    ids = _by_id(nodes)
+    assert sorted(n.id for n in nodes) == ["W1", "W1/W1", "tuW"]
+    assert (ids["W1"].depth, ids["W1"].parent) == (1, None)
+    assert (ids["W1/W1"].depth, ids["W1/W1"].parent) == (2, "W1")
+    assert ids["W1"].reply_chars == 10 and ids["W1/W1"].reply_chars == 20
+    assert calls["lm1"].node == "W1" and calls["wm1"].node == "W1/W1" and calls["am1"].node == "tuW"
+    assert ids["tuW"].parent == "W1/W1" and ids["tuW"].depth == 3
+    assert bench_ledger.transcript_paths(r.run) == {"W1": r.tr / "lead.jsonl", "W1/W1": r.tr / "w1.jsonl"}
+
+
+def test_times_are_epoch_ms(r):
+    # writers: fleet_io.now_ms() (fleet_io.py:140) for sent/collected; hooks/capture-worker-stop:51 for stop "t"
+    sent = 1_780_000_000_000
+    r.worker("W1", sent=sent, collected=sent + 5)
+    r.save()
+    r.stop("W1", str(r.tr / "w1.jsonl"), t=sent + 37_000)
+    nodes, _ = bench_ledger.collect_run(r.run)
+    n = _by_id(nodes)["W1"]
+    assert n.sent > 10**12 and n.stopped > 10**12 and n.collected > 10**12
+    assert n.stopped - n.sent == 37_000

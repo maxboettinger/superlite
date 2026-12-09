@@ -1,0 +1,229 @@
+"""Ledger and transcript collector: reads a run folder's fleet.json files, reports, briefs and stop records into nodes
+(parents through `lead_sd`, retries, comm sizes, statuses) and reads each named session transcript once. Stdlib only."""
+# Complexity notation:
+#   w = fleet workers of the run tree, m = stop records, r = report files, L = lines of all transcripts read
+from __future__ import annotations  # O(1)
+from pathlib import Path  # O(1)
+from typing import Any  # O(1)
+import json  # O(1)
+import re  # O(1)
+
+import bench_session  # O(1)
+from bench_record import Call, NodeRecord  # O(1)
+
+_DONE = ("DONE", "DONE_WITH_CONCERNS", "APPROVED", "CHANGES_REQUESTED")  # O(1)
+_FAILED = ("BLOCKED", "NEEDS_CONTEXT", "NEEDS_DECISION")  # O(1)
+
+
+def _json(path: Path) -> Any:  # noqa: ANN401  # O(file)
+    try:  # O(1)
+        return json.loads(path.read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError):  # O(1)
+        return None  # O(1)
+
+
+def _chars(path: str | Path | None, base: Path) -> int | None:  # O(file)
+    """The characters of a file named by a record (relative names resolve against `base`), None when unreadable."""
+    if not path:  # O(1)
+        return None  # O(1)
+    p = Path(path)  # O(1)
+    try:  # O(1)
+        return len((p if p.is_absolute() else base / p).read_text(encoding="utf-8", errors="replace"))  # O(file)
+    except OSError:  # O(1)
+        return None  # O(1)
+
+
+def _key(owner: str | None, wid: str) -> str:  # O(1)
+    """Node id of a worker id read from the folder a lead `owner` owns: `<lead's node id>/<worker id>`, bare at top level."""
+    return f"{owner}/{wid}" if owner else wid  # O(1)
+
+
+def _folders(run_dir: Path) -> list[tuple[Path, str | None, int]]:  # O(w)
+    """Every run folder of the tree as (folder, lead id that owns it, depth of its workers): a lead's `lead_sd` is one."""
+    out: list[tuple[Path, str | None, int]] = []  # O(1)
+    seen: set[str] = set()  # O(1)
+    todo: list[tuple[Path, str | None, int]] = [(run_dir, None, 1)]  # O(1)
+    while todo:  # O(folders)
+        folder, owner, depth = todo.pop(0)  # O(1)
+        key = str(folder.resolve())  # O(1)
+        if key in seen:  # O(1)
+            continue  # O(1)
+        seen.add(key)  # O(1)
+        out.append((folder, owner, depth))  # O(1)
+        data = _json(folder / "fleet.json")  # O(file)
+        workers = data.get("workers") if isinstance(data, dict) else None  # O(1)
+        for wid, w in (workers or {}).items():  # O(w)
+            if isinstance(w, dict) and w.get("role") == "lead" and w.get("lead_sd"):  # O(1)
+                todo.append((Path(w["lead_sd"]), _key(owner, str(wid)), depth + 1))  # O(1)
+    return out  # O(1)
+
+
+def _stops(folders: list[tuple[Path, str | None, int]]) -> list[dict[str, Any]]:  # O(m)
+    out: list[dict[str, Any]] = []  # O(1)
+    for folder, owner, _ in folders:  # O(folders)
+        try:  # O(1)
+            lines = (folder / "metrics.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()  # O(m)
+        except OSError:  # O(1)
+            continue  # O(1)
+        for line in lines:  # O(m)
+            try:  # O(1)
+                e = json.loads(line)  # O(line)
+            except ValueError:  # O(1)
+                continue  # O(1)
+            if isinstance(e, dict) and e.get("ev") == "stop" and e.get("agent_id") and e.get("transcript"):  # O(1)
+                out.append({**e, "_key": _key(owner, str(e["agent_id"]))})  # O(1)
+    return out  # O(m)
+
+
+def _is_sub(p: Path) -> bool:  # O(1)
+    return p.parent.name == "subagents" and p.name.startswith("agent-")  # O(1)
+
+
+def _session_file(p: Path) -> Path:  # O(1)
+    """The session transcript a stop record's file belongs to."""
+    return p.parent.parent.with_suffix(".jsonl") if _is_sub(p) else p  # O(1)
+
+
+def _sub_id(p: Path, agent_id: str) -> str:  # O(file)
+    meta = _json(p.with_name(p.stem + ".meta.json"))  # O(file)
+    return str(meta.get("toolUseId") or agent_id) if isinstance(meta, dict) else agent_id  # O(1)
+
+
+def _latest(stops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(m)
+    best: dict[str, dict[str, Any]] = {}  # O(1)
+    for e in stops:  # O(m)
+        k = str(e["_key"])  # O(1)
+        if k not in best or int(e["t"] or 0) >= int(best[k]["t"] or 0):  # O(1)
+            best[k] = e  # O(1)
+    return best  # O(m)
+
+
+def transcript_paths(run_dir: Path) -> dict[str, Path]:  # O(w + m)
+    """Node id to the transcript file its newest stop record names: a fleet worker's id, or a subagent file's `toolUseId`."""
+    folders = _folders(run_dir)  # O(w)
+    wids = {_key(o, str(k)) for f, o, _ in folders for k in ((_json(f / "fleet.json") or {}).get("workers") or {})}  # O(w)
+    out: dict[str, Path] = {}  # O(1)
+    for aid, e in _latest(_stops(folders)).items():  # O(m)
+        p = Path(str(e["transcript"]))  # O(1)
+        if aid in wids:  # O(1)
+            out[aid] = p  # O(1)
+        elif _is_sub(p):  # O(1)
+            out[_sub_id(p, str(e["agent_id"]))] = p  # O(file)
+    return out  # O(m)
+
+
+def _reports(folders: list[tuple[Path, str | None, int]]) -> dict[str, tuple[dict[str, Any], Path, list[str]]]:  # O(r)
+    """Per worker id: its newest report, the folder it lives in, and every report label."""
+    newest: dict[str, tuple[float, dict[str, Any], Path]] = {}  # O(1)
+    labels: dict[str, list[str]] = {}  # O(1)
+    for folder, owner, _ in folders:  # O(folders)
+        for p in sorted((folder / "fleet" / "reports").glob("*.json")):  # O(r)
+            rep = _json(p)  # O(file)
+            if not isinstance(rep, dict) or not rep.get("id"):  # O(1)
+                continue  # O(1)
+            wid = _key(owner, str(rep["id"]))  # O(1)
+            labels.setdefault(wid, []).append(str(rep.get("label") or ""))  # O(1)
+            when = p.stat().st_mtime  # O(1)
+            if wid not in newest or when >= newest[wid][0]:  # O(1)
+                newest[wid] = (when, rep, folder)  # O(1)
+    return {k: (v[1], v[2], labels[k]) for k, v in newest.items()}  # O(r)
+
+
+def _status(w: dict[str, Any], rep: dict[str, Any] | None) -> str:  # O(1)
+    st = str((rep or {}).get("status") or "")  # O(1)
+    if st in _DONE:  # O(1)
+        return "done"  # O(1)
+    if st in _FAILED:  # O(1)
+        return "failed"  # O(1)
+    if w.get("dead"):  # O(1)
+        return "crashed"  # O(1)
+    return "stopped" if w.get("state") == "stopped" else "unknown"  # O(1)
+
+
+def _retry(labels: list[str], brief: str, w: dict[str, Any]) -> str | None:  # O(len)
+    """The retry kind a worker's labels, brief and record show, or None."""
+    text = " ".join(labels)  # O(len)
+    if w.get("escalated_from"):  # O(1)
+        return "escalate"  # O(1)
+    if re.search(r"FR\d+", text):  # O(len)
+        return "rework"  # O(len)
+    if re.search(r"re-?review", text, re.I):  # O(len)
+        return "rereview"  # O(len)
+    return "rerun" if "repeat of" in brief else None  # O(len)
+
+
+def _fleet_nodes(folders: list[tuple[Path, str | None, int]]) -> list[NodeRecord]:  # O(w + r)
+    reports = _reports(folders)  # O(r)
+    stopped = {k: int(e["t"]) for k, e in _latest(_stops(folders)).items() if isinstance(e.get("t"), int)}  # O(m)
+    rows: list[tuple[int, str, dict[str, Any], str | None, int, Path]] = []  # O(1)
+    for folder, owner, depth in folders:  # O(folders)
+        data = _json(folder / "fleet.json")  # O(file)
+        for wid, w in ((data or {}).get("workers") or {}).items() if isinstance(data, dict) else []:  # O(w)
+            if isinstance(w, dict):  # O(1)
+                rows.append((int(w.get("sent") or 0), _key(owner, str(wid)), w, owner, depth, folder))  # O(1)
+    nodes: list[NodeRecord] = []  # O(1)
+    prev: str | None = None  # the worker sent before this one | O(1)
+    for _, wid, w, owner, depth, folder in sorted(rows, key=lambda r: r[0]):  # O(w log w)
+        rep, rfolder, rlabels = reports.get(wid, (None, folder, []))  # O(1)
+        lead = w.get("role") == "lead"  # O(1)
+        brief = w.get("brief") or (str(Path(w["lead_sd"]) / "briefs" / "lead.md") if lead and w.get("lead_sd") else None)  # O(1)
+        text = ""  # O(1)
+        if brief:  # O(1)
+            try:  # O(1)
+                text = Path(brief).read_text(encoding="utf-8", errors="replace")  # O(file)
+            except OSError:  # O(1)
+                text = ""  # O(1)
+        labels = [str(w.get(k) or "") for k in ("task", "last_task")] + rlabels  # O(1)
+        kind = None if lead else _retry(labels, text, w)  # O(len)
+        nodes.append(NodeRecord(  # O(1)
+            wid, owner, depth, str(w.get("role") or "implementer"), "lead" if lead else "fleet", w.get("model"),
+            handoff_in_chars=_chars(brief, folder), reply_chars=_chars((rep or {}).get("report"), rfolder),
+            sent=int(w["sent"]) if w.get("sent") else None, stopped=stopped.get(wid),
+            collected=int(w["collected"]) if w.get("collected") else None, status=_status(w, rep),
+            retry_of=prev if kind else None, retry_kind=kind))
+        if not lead:  # O(1)
+            prev = wid  # O(1)
+    return nodes  # O(w)
+
+
+def collect_run(run_dir: Path) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(w + r + L)
+    """Nodes of the run folder tree and the calls of every session its stop records name, each session read once."""
+    folders = _folders(run_dir)  # O(w)
+    nodes = _fleet_nodes(folders)  # O(w + r)
+    fleet = {n.id: n for n in nodes}  # O(w)
+    calls: dict[str, Call] = {}  # O(1)
+    owner_of: dict[Path, str] = {}  # session file -> fleet node id | O(1)
+    sessions: list[Path] = []  # O(1)
+    stops = _stops(folders)  # O(m)
+    for aid, e in _latest(stops).items():  # O(m)
+        p = Path(str(e["transcript"]))  # O(1)
+        if aid in fleet and not _is_sub(p):  # O(1)
+            owner_of[p] = aid  # O(1)
+    for e in stops:  # O(m)
+        s = _session_file(Path(str(e["transcript"])))  # O(1)
+        if s not in sessions:  # O(sessions)
+            sessions.append(s)  # O(1)
+    have = set(fleet)  # O(1)
+    for s in sessions:  # O(sessions)
+        got, got_calls = bench_session.collect_session(s)  # O(L)
+        root, kids = got[0], got[1:]  # O(1)
+        owner = fleet.get(owner_of.get(s, ""))  # O(1)
+        if owner is None:  # O(1)
+            added = [n for n in got if n.id not in have]  # O(n)
+            nodes.extend(added)  # O(n)
+            have.update(n.id for n in added)  # O(n)
+            calls.update(got_calls)  # O(c)
+            continue  # O(1)
+        if owner.model is None:  # O(1)
+            owner.model = root.model  # O(1)
+        for n in kids:  # O(n)
+            if n.id in have:  # O(1)
+                continue  # O(1)
+            if n.parent == root.id:  # O(1)
+                n.parent = owner.id  # O(1)
+            n.depth += owner.depth  # O(1)
+            nodes.append(n)  # O(1)
+            have.add(n.id)  # O(1)
+        for mid, c in got_calls.items():  # O(c)
+            calls[mid] = Call(owner.id, c.seq, c.usage) if c.node == root.id else c  # O(1)
+    return nodes, calls  # O(1)
