@@ -1,0 +1,26 @@
+{
+  "id": "review-fix",
+  "version": 1,
+  "capability": 6,
+  "tier": "heavy",
+  "checkpoints": [
+    "V1",
+    "V2",
+    "V3"
+  ],
+  "required": [],
+  "decision_keys": [],
+  "allowed_tools": [
+    "Bash",
+    "Edit",
+    "Write",
+    "Read",
+    "Glob",
+    "Grep",
+    "Skill",
+    "Agent"
+  ],
+  "max_turns": 40,
+  "time_limit_s": 900,
+  "fleet": false
+}
