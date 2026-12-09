@@ -7,7 +7,7 @@
     orchestrator.py bind [--plan P]
     orchestrator.py end [--plan P] [--outcome shipped|done|parked|stopped|failed|abandoned]
     orchestrator.py takeover [--plan P] [--force]
-    orchestrator.py resume [--plan P]
+    orchestrator.py resume [--plan P]   (also releases a task dispatched before the stop with no checkpoint and no changed file, #1697)
 
 State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
@@ -22,7 +22,7 @@ gated (existing runs behave as before). `end` also drops the run's idle test tre
 (for a headless run where no human can answer).
 Without --plan, `end` and `set` refuse (exit 2, one line naming both folders) when the cwd is in a linked worktree and the folder found lies outside it, so one worktree never ends or rewrites another worktree's run (#199). Every other command without --plan refuses the same way when the session binding names a folder in another worktree (`state.resolve`, #224); `bind` never resolves and binds the launch folder. A submodule's `.git` file is not a linked worktree (#225).
 In human mode `approve` needs `--review PATH` (the plain-language review plan; refused without it, exit 2; a missing file exit 2)
-and evidence of a real human reply: `.superlite/human-replies.jsonl` (written only by the UserPromptSubmit hook, one
+and evidence of a real human reply: `.superlite/human-replies.jsonl` (written only by hooks/record-human-reply: on UserPromptSubmit per human prompt and on PostToolUse per AskUserQuestion answer, one
 {"t": epoch ms, "approves": bool, "text": ...} per human prompt while unapproved) must hold a line with approves true whose t is
 later than the review file's modification time, else exit 3 with a BLOCKED line. The path and sha256 are recorded. AI mode never
 needs `approve`. `status` and `finish` print the review plan path; `status` also says whether an approving reply exists. Library: gate(plan_or_dir, tool) -> message or None,
@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import state  # noqa: E402 | O(1)
 
 FILE = "orchestrator.json"  # O(1)
-REPLIES = "human-replies.jsonl"  # written only by the UserPromptSubmit hook | O(1)
+REPLIES = "human-replies.jsonl"  # written only by hooks/record-human-reply | O(1)
 NO_REPLY = ("BLOCKED: no human approval reply since the review plan was written; show the plan, ask the human to reply approve, "
             "end your turn")  # O(1)
 NO_REVIEW = "BLOCKED: write the review plan first, then approve --review <path>"  # O(1)
@@ -57,7 +57,7 @@ EXIT_BLOCKED = 4  # exit 3 already means "no Python" for sl | O(1)
 BLOCK = ("BLOCKED: human orchestrator selected, show the plan, ask for approval, then run sl orchestrator approve")  # O(1)
 RUN_FILES = ("stable.json", "prime.md", "prime-haiku.md", "pool.json", FILE, REPLIES,  # what `end` archives: markers, gate, | O(1)
              "progress.md", "incidents.jsonl", "metrics.jsonl", "lint-log.jsonl", "dispatch-log.jsonl", "chain-rulings.json",  # and the run's logs, so
-             "test-summary.json", "briefs")  # the next run starts clean (config, checkpoints and probes stay)
+             "test-summary.json", "briefs", "remote")  # the next run starts clean (config, checkpoints and probes stay)
 LEFTOVERS = "leftovers"  # the folder inside a run's archive that holds files written before the run started (#1418) | O(1)
 KEEP_BRIEFS = ("lead.md", "lead-build.md", "ref")  # the lead's own briefs and the standing note's copies in ref/ outlive `end` (#791, #1287) | O(1)
 SCRATCH_MAX_ENTRIES = 64  # `end` archives a scratch folder of at most this many entries (files, links and folders), the guard inlines at most as many files (#1607) | O(1)
@@ -318,6 +318,12 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     import report  # O(1)
     import run_archive  # O(1)
     plan_path = plan_file(sd, plan)  # resolved before stable.json moves | O(1)
+    checkout = Path(sd).resolve().parent  # O(1)
+    branch = _branch(checkout)  # run.json and the end line; the kept lines take run_archive.branch_of(sd) | O(1) git
+    try:  # final-review-check reads the kept verdicts after the logs move (#1559) | O(1)
+        run_archive.keep_final_reviews(sd, run_archive.branch_of(sd))  # a private state folder takes the launch checkout's branch | O(size)
+    except Exception:  # end never fails on it | O(1)
+        pass  # O(1)
     present = [f for f in RUN_FILES if f != "briefs" and (sd / f).exists()]  # O(1)
     kept = sorted(p.name for p in (sd / "briefs").iterdir() if p.name not in KEEP_BRIEFS) if (sd / "briefs").is_dir() else []  # briefs, one by one | O(files)
     present += sorted({p.name for pat in ("test-summary-*.json", "test-summary-*.log", "test-summary.latest")  # per-run summaries | O(files)
@@ -372,7 +378,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     tail = f"; scratch folder removed{cap_note}" if existed and not keep and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
     if dest is None:  # O(1)
         return f"orchestrator: nothing to end in {sd}{tail}"  # O(1)
-    checkout = Path(sd).resolve().parent  # O(1)
     for f in present:  # O(files)
         shutil.move(str(sd / f), str(dest / f))  # copes with another volume | O(size)
     if kept:  # O(files)
@@ -393,7 +398,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):  # O(1)
             if src.is_file():  # O(1)
                 shutil.copy2(src, dest / name)  # O(size)
-    branch = _branch(checkout)  # O(1) git
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(), "lead_brief": lead_brief_hash(sd),
             "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,
@@ -506,19 +510,36 @@ def task_test_line(tid: str, run: dict[str, Any] | None, changed: list[str], roo
 
 
 def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
-    """Per plan task, what a dead coordinator left behind: checkpoint, edits after it, uncommitted Owns files."""
+    return resume_report(sd, plan)[0]  # O(t * f)
+
+
+def chain_entries(root: Path, plan: Path) -> list[dict[str, Any]]:  # O(file) | the checkpoint chain entries of this plan, oldest first; [] without a readable chain
     import autocommit  # lazy: orchestrator is imported by every gated tool | O(1)
+    try:  # O(1)
+        ck = json.loads((root / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))  # O(file)
+        if ck.get("plan") == autocommit.plan_key(str(plan)) and ck.get("entries"):  # O(1)
+            return [e for e in ck["entries"] if isinstance(e, dict)]  # O(e)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        pass  # O(1)
+    return []  # O(1)
+
+
+def touched_since(root: Path, ref: str, specs: list[str]) -> bool:  # O(f) plus two git calls | a path under these pathspecs differs from HEAD (index, worktree, untracked, mode) or from ref, or git cannot tell
+    if not specs:  # an empty pathspec list would name the whole tree | O(1)
+        return False  # O(1)
+    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "--", *specs], capture_output=True, text=True)  # O(f) git
+    if status.returncode or status.stdout.strip():  # O(1)
+        return True  # O(1)
+    return subprocess.run(["git", "-C", str(root), "diff", "--quiet", compare_ref(root, ref), "--", *specs], capture_output=True).returncode != 0  # O(f) git
+
+
+def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t * f) plus git calls | (report lines, ids with no checkpoint and no changed file)
+    """Per plan task, what a dead coordinator left behind: checkpoint, edits after it, uncommitted Owns files."""
     import plan_tools  # O(1)
     root = state.git_root(sd)  # O(d)
     tasks = plan_tools.Plan.load(str(plan)).tasks  # O(plan)
     assert root is not None  # resume() returns early outside a git checkout | O(1)
-    entries = []  # O(1)
-    try:  # O(1)
-        ck = json.loads((root / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))  # O(file)
-        if ck.get("plan") == autocommit.plan_key(str(plan)) and ck.get("entries"):  # O(1)
-            entries = [e for e in ck["entries"] if isinstance(e, dict)]  # O(e)
-    except (OSError, ValueError, AttributeError):  # O(1)
-        entries = []  # O(1)
+    entries = chain_entries(root, plan)  # O(file)
     shas, efiles = {}, {}  # O(1)
     for e in entries:  # O(e) iterations
         shas[e.get("task")] = e.get("sha", "")  # newest entry wins | O(1)
@@ -542,7 +563,9 @@ def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
                     f"the others with HEAD {ref[:7]}")  # O(1)
         else:  # O(1)
             head = f"resume: plan {plan}; no checkpoints; files compared with HEAD {ref[:7]}"  # O(1)
-    lines, clean, none = [head], [], []  # O(1)
+    lines: list[str] = [head]  # O(1)
+    clean: list[str] = []  # O(1)
+    none: list[str] = []  # O(1)
     for t in tasks:  # O(t) iterations
         files = list(dict.fromkeys([*t.owns, *efiles.get(t.id, [])]))  # O(f)
         full = shas.get(t.id, "")  # O(1)
@@ -566,7 +589,71 @@ def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
     if none:  # O(1)
         lines.append("no changes: " + " ".join(none))  # O(t)
     lines.append(test_run_line(sd))  # O(1)
-    return lines  # O(1)
+    return lines, none  # O(1)
+
+
+def live_fleet_tasks(sd: Path) -> set[str] | None:  # O(w) | tasks a not-stopped fleet worker holds (fleet.json read as JSON); no fleet.json is no worker, None when it is unreadable or invalid
+    out: set[str] = set()  # O(1)
+    try:  # O(1)
+        workers = json.loads((sd / "fleet.json").read_text(encoding="utf-8")).get("workers") or {}  # O(file)
+        for w in workers.values():  # O(w)
+            if w.get("state") != "stopped":  # O(1)
+                out.update(x.strip() for x in str(w.get("task") or "").split(",") if x.strip())  # O(len)
+    except FileNotFoundError:  # O(1)
+        pass  # O(1)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        return None  # O(1)
+    return out  # O(1)
+
+
+def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + pool + S + t * f) plus git calls | release each id that is provably idle: ledger shows dispatched, no pool agent or live fleet worker holds it, plan is the run's, local task, Owns and Also-touches unchanged (#1697); returns them, writes nothing when none
+    import jsonfile  # lazy | O(1)
+    import plan_tools  # O(1)
+    try:  # O(1)
+        mine = json.loads((sd / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(file)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        mine = None  # O(1)
+    if not isinstance(mine, str) or not mine:  # O(1)
+        return []  # O(1)
+    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd)  # O(L + pool)
+    out = [i for i in ids if i in held]  # O(ids)
+    if not out:  # O(1)
+        return []  # O(1)
+    fleet = live_fleet_tasks(sd)  # O(w)
+    if fleet is None:  # O(1)
+        print("resume: nothing released: fleet.json unreadable")  # O(1)
+        return []  # O(1)
+    out = [i for i in out if i not in fleet]  # O(ids)
+    if not out:  # O(1)
+        return []  # O(1)
+    run_plan = next((c for c in (Path(mine), sd.parent / mine) if c.is_file()), Path(mine))  # O(1)
+    if run_plan.resolve() != Path(plan).resolve():  # O(1)
+        print(f"resume: nothing released: {plan} is not the run's plan {mine}")  # O(1)
+        return []  # O(1)
+    root = state.git_root(sd)  # O(d)
+    by_id = {t.id: t for t in plan_tools.Plan.load(str(plan)).tasks}  # O(plan)
+    chain = chain_entries(root, plan) if root is not None else []  # O(file)
+    ref = chain[-1].get("sha", "") if chain else "HEAD"  # the ref the report compares an uncheckpointed task with | O(1)
+    keep = []  # O(1)
+    for i in out:  # O(ids) iterations
+        t = by_id.get(i)  # O(1)
+        if t is None or t.repo or (root is not None and touched_since(root, ref, [*t.owns, *t.also_touches])):  # O(f) git
+            continue  # O(1)
+        keep.append(i)  # O(1)
+    if not keep:  # O(1)
+        return []  # O(1)
+    before = jsonfile.read_object(sd / "sent.json")  # O(S) | to restore when the ledger write fails
+    if not plan_tools.drop_sent(sd, keep):  # O(S)
+        print(f"resume: not released {' '.join(keep)}: its sent record could not be dropped")  # O(1)
+        return []  # O(1)
+    try:  # O(1)
+        with open(sd / "progress.md", "a", encoding="utf-8") as f:  # O(1)
+            f.write(f"- resume: released {' '.join(keep)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
+    except OSError:  # O(1)
+        plan_tools.restore_sent(sd, before)  # O(S)
+        print(f"resume: not released {' '.join(keep)}: the ledger could not be written")  # O(1)
+        return []  # O(1)
+    return keep  # O(ids)
 
 
 SECOND_LEAD = "a second session never takes over a live run (a batch lead ends here with Status: BLOCKED second lead); "  # O(1)
@@ -607,12 +694,15 @@ def not_pruned_line(sd: Path, other: str) -> str:  # the pool prune refusal line
 def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
     """Prune dead pool entries (unless another live session owns sd), then print the per-task report; exit 2 without a plan."""
     other = state.live_owner(sd)  # O(d)
+    pruned = False  # O(1) | release only after a clean prune
     if other:  # O(1)
         print(not_pruned_line(sd, other))  # O(d)
     else:  # O(1)
         import pool  # lazy | O(1)
         try:  # O(1)
-            print(chr(10).join(pool.prune_file(str(sd / "pool.json"))))  # O(lines)
+            got = pool.prune_file(str(sd / "pool.json"))  # O(lines)
+            print(chr(10).join(got))  # O(lines)
+            pruned = not any("not pruned" in ln for ln in got)  # O(lines)
         except SystemExit as e:  # a corrupt pool.json must not stop the report | O(1)
             print(f"pool: not pruned: {e}")  # O(1)
         except Exception as e:  # noqa: BLE001 any prune failure is one line | O(1)
@@ -630,7 +720,11 @@ def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
     except Exception as err:  # noqa: BLE001 any load failure is one line | O(1)
         print(f"resume: plan {plan} unreadable: {err}")  # O(1)
         return 2  # O(1)
-    print(chr(10).join(resume_lines(sd, plan)))  # O(t * f)
+    lines, none = resume_report(sd, plan)  # O(t * f)
+    print(chr(10).join(lines))  # O(t)
+    freed = release_stale(sd, none, plan) if pruned else []  # O(L + pool + S) | a live owner's or an unpruned run is never touched
+    if freed:  # O(1)
+        print(f"resume: released {' '.join(freed)}: dispatched before the stop, no checkpoint, no changes; a plan edit of them is no longer FROZEN")  # O(1)
     return 0  # O(1)
 
 
