@@ -21,7 +21,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "brainstorming" / "coverage.md"  
 STATES = ("settled", "ruled", "n/a", "spike", "open")  # O(1)
 OFF_RE = re.compile(r"^\*\*Coverage:\*\*\s*off\b", re.IGNORECASE)  # O(1)
 HEADING_RE = re.compile(r"^(#{1,6})\s")  # O(1)
-COVERAGE_RE = re.compile(r"^##\s+coverage", re.IGNORECASE)  # O(1)
+COVERAGE_RE = re.compile(r"^##\s+(?:\d+[.)]?\s+)?coverage", re.IGNORECASE)  # O(1)
 SPLIT_RE = re.compile(r"(?<!\\)\|")  # O(1)
 NOTE = ("NOTE: no ## Coverage section; brainstorming's coverage pass writes it "  # O(1)
         "(sl coverage prints the table), or set **Coverage:** off")  # O(1)
