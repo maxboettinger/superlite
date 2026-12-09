@@ -28,7 +28,7 @@ STOP = re.compile(  # the stop phrase at the start, after leading non-word chara
     re.I | re.S,
 )
 EPOCH = re.compile(r"\|(\d{10})\b")  # O(1)
-MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()  # O(1)
+MONTHS: tuple[str, ...] = tuple("jan feb mar apr may jun jul aug sep oct nov dec".split())  # O(1)
 RESET = re.compile(  # O(1)
     r"resets?\s+(?:at\s+)?(?:(" + "|".join(MONTHS) + r")[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"
     r"(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*(?:\(([^)]+)\))?",
