@@ -97,3 +97,23 @@ def test_mixed_ids_print_both_lines(tmp_path):
     out = summary(tmp_path, r, ("T4", code), ("DC1", quiet))
     assert WARN in out and QUIET in out
     assert out.index(WARN) < out.index(QUIET)
+
+
+def test_same_stem_test_file_keeps_warning(tmp_path):
+    r = tmp_path.resolve() / "r"
+    r.mkdir()
+    git(r, "init", "-q", "-b", "main")
+    (r / "p.md").write_text("# plan\n", encoding="utf-8")
+    git(r, "add", "-A")
+    git(r, "commit", "-q", "-m", "init")
+    ledger = tmp_path / "progress.md"
+
+    def after(*names):
+        sha = commit(r, *names)
+        ledger.write_text(LEDGER + f"- commit DC1 {sha}\n", encoding="utf-8")
+        return finish.after_split(ledger, r, r / "p.md")
+
+    assert after("p.test.js") == (["DC1"], [])
+    assert after("p.build-report.md", "p.build-report.json", "p.progress.md", "p.followup.progress.md",
+                 "p.followup-2.progress.md") == ([], ["DC1"])
+    assert after("p.followup-x.progress.md") == (["DC1"], [])

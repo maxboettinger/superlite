@@ -233,6 +233,12 @@ STOP_KINDS = ("rule-block", "rule-rewrite", "guard-error", "no-result")  # incid
 UNRESOLVED = ("", "none", "open", "unresolved")  # as commit_task reads a block's state | O(1)
 
 
+def _is_scope_block(e: Mapping[str, Any]) -> bool:  # O(w) a commit_task block of the raw row that names no error: its context is `change outside Owns` or `blocked by commit_task`
+    reason = re.sub(r"^[A-Z]{1,3}\d+[A-Za-z]?:\s*", "", " ".join(str(e.get("context") or "").split()))  # O(w)
+    reason = reason.removesuffix("; nothing committed").strip()  # O(w)
+    return reason.startswith("change outside Owns") or "blocked by commit_task" in reason  # O(w)
+
+
 def _error_target(file: str, line: str | int | None, context: object) -> str:  # O(w) a commit_task block's target: file[:line] plus the error, cut at 150 chars
     reason = re.sub(r"^[A-Z]{1,3}\d+[A-Za-z]?:\s*", "", " ".join(str(context or "").split()))  # drop the task prefix | O(w)
     reason = reason.removesuffix("; nothing committed").strip()  # O(w)
@@ -246,26 +252,38 @@ def _error_target(file: str, line: str | int | None, context: object) -> str:  #
     return f"{head} {reason[:150]}" if reason else head  # O(1)
 
 
-def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]]:  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+def _stop_pairs(path: str | Path, commands: bool = False, close: bool = False) -> list[tuple[tuple[str, ...], dict[str, Any]]]:  # O(I*w) (row, log entry) per stop, in log order; see read_stops; `close` drops commit_task blocks a later row of their file and line resolved
     """Superlite-side stops from the incident log: the kinds in STOP_KINDS, and an open `exception` of commit_task (a
     commit scope block or a refused commit). `tool` is the entry's `tool` (the hook or command that stopped), else its
     `agent`; hook entries carry no file, so `target` is the entry's `target`, else its file.
     A rule-block row's `rule` and `cwd` follow the target as ` (rule R, cwd C)`, ` (rule R)` or ` (cwd C)` (#233).
-    With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398)."""
+    With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398).
+    With `close`, a commit_task block is open only until a later row of the same file and line carries a resolution (feedback, #1558)."""
     p = Path(path)  # O(1)
-    out: list[tuple[str, ...]] = []  # O(1)
+    out: list[tuple[tuple[str, ...], dict[str, Any]]] = []  # O(1)
     if not p.is_file():  # O(1)
         return out  # O(1)
+    entries: list[dict[str, Any]] = []  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(I) iterations
         try:  # O(1)
             e = json.loads(ln)  # O(w)
         except ValueError:  # O(1)
             continue  # O(1)
-        if not isinstance(e, dict):  # O(1)
-            continue  # O(1)
+        if isinstance(e, dict):  # O(1)
+            entries.append(e)  # O(1)
+    open_at: dict[tuple[str, str], list[int]] = {}  # (file, line) -> positions of its open commit_task blocks | O(1)
+    for i, e in enumerate(entries if close else ()):  # O(I) a later resolution closes the earlier open blocks of its location, the newest row decides
+        loc = (str(e.get("file") or ""), str(e.get("line") or 0))  # O(1)
+        if str(e.get("resolution") or "").lower() in UNRESOLVED:  # O(1)
+            if e.get("kind") == "exception" and e.get("agent") == "commit_task":  # O(1)
+                open_at.setdefault(loc, []).append(i)  # O(1)
+        elif e.get("kind") != "verified":  # a row of any agent (`incident resolve` writes the coordinator's) closes the location | O(1)
+            open_at.pop(loc, None)  # O(1)
+    live = {i for v in open_at.values() for i in v}  # O(I)
+    for i, e in enumerate(entries):  # O(I) iterations
         kind = e.get("kind")  # O(1)
         if kind == "exception" and e.get("agent") == "commit_task":  # O(1)
-            if str(e.get("resolution") or "").lower() not in UNRESOLVED:  # a block a later commit resolved is not a stop | O(1)
+            if (i not in live) if close else (str(e.get("resolution") or "").lower() not in UNRESOLVED):  # a resolved block is no stop | O(1)
                 continue  # O(1)
         elif kind not in STOP_KINDS:  # O(1)
             continue  # O(1)
@@ -279,8 +297,12 @@ def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]
         if extra:  # O(1)
             target += " (" + ", ".join(extra) + ")"  # O(w)
         row: tuple[str, ...] = (kind, str(e.get("tool") or e.get("agent") or "unknown"), target)  # O(1)
-        out.append(row + (" ".join(str(e.get("command") or "").split()),) if commands else row)  # O(w)
+        out.append((row + (" ".join(str(e.get("command") or "").split()),) if commands else row, e))  # O(w)
     return out  # O(1)
+
+
+def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]]:  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+    return [row for row, _ in _stop_pairs(path, commands, close=True)]  # O(I)
 
 
 def stops_line(stops: Iterable[Sequence[str]]) -> str | None:  # O(I + G log G) None when the run had no stops
@@ -298,12 +320,11 @@ def auto_stops(path: str | Path) -> list[tuple[str, ...]]:  # O(I*w) the stops t
     out: list[tuple[str, ...]] = []  # O(1)
     names: list[str] = []  # O(1)
     slot = -1  # index of the folded entry in out | O(1)
-    for st in read_stops(path, commands=True):  # O(I) iterations
-        kind, tool, target = st[:3]  # O(1)
-        if kind == "exception" and tool == "commit_task" and target and not re.search(r"\s", target):  # a scope block names no error | O(w)
-            name = re.sub(r":\d+$", "", target)  # O(w)
-            if name not in names:  # O(F)
-                names.append(name)  # O(1)
+    for st, e in _stop_pairs(path, commands=True, close=True):  # O(I) iterations
+        file = str(e.get("file") or "")  # O(1)
+        if st[0] == "exception" and e.get("agent") == "commit_task" and file not in ("", "-") and not e.get("target") and _is_scope_block(e):  # O(w)
+            if file not in names:  # O(F)
+                names.append(file)  # O(1)
             if slot < 0:  # O(1)
                 slot = len(out)  # O(1)
                 out.append(st)  # placeholder, filled below | O(1)
@@ -361,7 +382,7 @@ def log_auto(stops: Iterable[Sequence[str]], run: str = "") -> int:  # O(I*w) on
         try:  # O(1)
             kind, tool, target = s[:3]  # O(1)
             cmd = s[3] if len(s) > 3 else ""  # O(1)
-            k = "|".join((tool, kind, target))  # O(w)
+            k = "|".join((tool, kind, "scope blocks" if target.startswith("scope blocks: ") else target))  # the folded scope entry has one key per run | O(w)
             seen[k] = seen.get(k, 0) + 1  # O(1)
             if seen[k] <= int(have.get(k, 0)):  # an earlier finish of this run logged it | O(1)
                 continue  # O(1)
@@ -811,11 +832,11 @@ def after_split(ledger: str | Path, root: Path, plan: str | Path | None) -> tupl
     globs = testcmd.not_code_globs(testcmd.config_source(root)[0])  # O(g)
     top = root.resolve()  # O(d)
     keep: set[str] = set()  # repo-relative quiet files | O(1)
-    stem = ""  # O(1)
     beside = None  # the plan's folder, root-relative ("." at the top) | O(1)
+    own = None  # the plan's own archive files by name | O(1)
     if plan and Path(plan).is_file():  # O(1)
         pp = Path(plan).resolve()  # O(d)
-        stem = pp.stem + "."  # O(1)
+        own = re.compile(re.escape(pp.stem) + r"\.(build-report\.(md|json)|progress\.md|followup(-\d+)?\.progress\.md)")  # O(1)
         beside = pp.parent.relative_to(top).as_posix() if pp.parent.is_relative_to(top) else None  # O(d)
         spec = plan_spec(pp, root)  # O(file)
         for q in (pp, spec.resolve() if spec else None):  # O(1) iterations
@@ -827,10 +848,11 @@ def after_split(ledger: str | Path, root: Path, plan: str | Path | None) -> tupl
             return True  # O(1)
         if beside is not None:  # O(1)
             folder, _, name = f.rpartition("/")  # O(w)
-            return (folder or ".") == beside and name.startswith(stem)  # O(w)
+            return (folder or ".") == beside and own is not None and own.fullmatch(name) is not None  # O(w)
         return False  # O(1)
 
-    code, quiet = [], []  # O(1)
+    code: list[str] = []  # O(1)
+    quiet: list[str] = []  # O(1)
     for i in ids:  # O(C) iterations
         ok = bool(shas.get(i))  # O(1)
         for sha in shas.get(i, []):  # O(c) iterations
@@ -1011,7 +1033,7 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out.append(f"rulings: {len(rulings)}")  # O(1)
     out += [f"- {r}" for r in rulings]  # O(G)
     if not rulings:  # O(1)
-        out.append("- none recorded: finish reads Ruling: lines in progress.md, notes.md, the plan and spec.md, and accepted or wontfix incident resolutions")  # O(1)
+        out.append("- none recorded: finish reads Ruling: lines in progress.md, notes.md, the plan and spec.md, and incidents closed with sl incident resolve --file F --line N --resolution accepted --ruling \"TEXT\" (or wontfix)")  # O(1)
     out.append("")  # O(1)
     scope = scope_rulings(rulings)  # O(G*w)
     if scope:  # O(1)

@@ -46,7 +46,8 @@ def test_duplicate_ruling_counts_once(tmp_path):
     assert "rulings: 1\n" in out
 
 
-def test_zero_rulings_names_the_sources(tmp_path):
+def test_zero_rulings_hint_names_the_command(tmp_path):
     out = out_for(tmp_path)
     assert ("rulings: 0\n- none recorded: finish reads Ruling: lines in progress.md, notes.md, the plan and spec.md, "
-            "and accepted or wontfix incident resolutions\n") in out
+            'and incidents closed with sl incident resolve --file F --line N --resolution accepted --ruling "TEXT" '
+            "(or wontfix)\n") in out
