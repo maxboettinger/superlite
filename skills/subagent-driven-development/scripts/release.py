@@ -33,6 +33,11 @@ WORKER_MSG = "release runs only in Max's own session, never in a lead or worker"
 GIT_ENV = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")  # O(1)
 VALIDATE = ["claude", "plugin", "validate", "--strict", "."]  # O(1)
 SL = str(Path(__file__).resolve().parent / "sl")  # O(1) the sibling launcher
+
+
+def _sl(root: Path) -> str:  # O(1)
+    """The launcher of the release checkout: bench.py takes its plugin, git state and baseline path from the checkout it sits in."""
+    return str(root / "skills" / "subagent-driven-development" / "scripts" / "sl")  # O(1)
 VALIDATE_TIMEOUT = 300  # O(1) seconds, preflight only: a hung claude refuses instead of holding the release
 
 
@@ -209,7 +214,7 @@ def _bench(root: Path, dry: bool, bench_run: str | None, accept: bool) -> tuple[
     run_id = bench_run  # O(1)
     try:  # O(1)
         if run_id is None:  # O(1)
-            rc, out = _run([SL, "bench", "run", "--tier", "release", "--reps", "3", "--resume"], cwd=root, live=True)  # O(trials)
+            rc, out = _run([_sl(root), "bench", "run", "--tier", "release", "--reps", "3", "--resume"], cwd=root, live=True)  # O(trials)
             if rc == 130:  # O(1)
                 _err("bench run stopped: nothing is released; `sl release` resumes at the open slots")  # O(1)
                 return 130, None  # O(1)
@@ -218,7 +223,7 @@ def _bench(root: Path, dry: bool, bench_run: str | None, accept: bool) -> tuple[
                 _err(f"refused: sl bench run exited {rc}" + ("" if last.startswith("run_id=") else "; no run id printed") + "; rerun sl release to resume")  # O(1)
                 return 2, None  # O(1)
             run_id = last[len("run_id="):]  # O(1)
-        rc, out = _run([SL, "bench", "gate", "--run", run_id] + (["--accept"] if accept and bench_run else []), cwd=root)  # O(gate)
+        rc, out = _run([_sl(root), "bench", "gate", "--run", run_id] + (["--accept"] if accept and bench_run else []), cwd=root)  # O(gate)
     except KeyboardInterrupt:  # O(1)
         _err("bench step stopped: nothing is released")  # O(1)
         return 130, None  # O(1)
@@ -257,7 +262,7 @@ def _publish(root: Path, new: str, b: str, notes: str | None, run_id: str | None
     elif rc != 0:  # O(1)
         return fail("validate", out)  # O(1)
     if run_id:  # the baseline joins the release commit (`commit -am` skips an untracked file) | O(1)
-        rc, out = _run([SL, "bench", "baseline", "record", "--run", run_id], cwd=root)  # O(1)
+        rc, out = _run([_sl(root), "bench", "baseline", "record", "--run", run_id], cwd=root)  # O(1)
         if rc != 0:  # O(1)
             return fail("bench baseline record", out)  # O(1)
         rc, out = _run(["git", "add", "bench/capabilities/baseline.json"], cwd=root)  # O(1)

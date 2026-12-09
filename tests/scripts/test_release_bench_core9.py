@@ -7,12 +7,12 @@ sys.path.insert(0, str(SCRIPTS))
 import release  # noqa: E402
 from test_release import fx, go, kinds, repo, _no_publish  # noqa: E402,F401
 
-SL = str(Path(release.__file__).resolve().parent / "sl")
-RUN = [SL, "bench", "run", "--tier", "release", "--reps", "3", "--resume"]
+def sl(fx):
+    return str(Path(fx["root"]) / "skills/subagent-driven-development/scripts/sl")
 
 
 def bench(fx, sub=None):
-    return [c for c in fx["cmds"] if c[:2] == [SL, "bench"] and (sub is None or c[2] == sub)]
+    return [c for c in fx["cmds"] if c[:2] == [sl(fx), "bench"] and (sub is None or c[2] == sub)]
 
 
 def test_bench_before_golden(fx, monkeypatch):
@@ -20,7 +20,8 @@ def test_bench_before_golden(fx, monkeypatch):
     monkeypatch.setattr(release.golden, "run", lambda *a, **k: fx["cmds"].append(["GOLDEN"]) or real(*a, **k))
     assert go(fx, "minor") == 0
     i = lambda c: fx["cmds"].index(c)  # noqa: E731
-    assert i(RUN) < i([SL, "bench", "gate", "--run", "r1"]) < i(["GOLDEN"])
+    run = [sl(fx), "bench", "run", "--tier", "release", "--reps", "3", "--resume"]
+    assert i(run) < i([sl(fx), "bench", "gate", "--run", "r1"]) < i(["GOLDEN"])
 
 
 def test_bench_run_is_live(fx):
@@ -36,9 +37,12 @@ def test_run_live_inherits_stderr(monkeypatch, capfd):
     assert "err" in capfd.readouterr().err
 
 
-def test_sibling_sl(fx):
+def test_bench_step_uses_the_root_launcher(fx):
     assert go(fx, "minor") == 0
-    assert bench(fx) and all(c[0] == SL for c in bench(fx))
+    own = str(Path(release.__file__).resolve().parent / "sl")
+    assert sl(fx) != own
+    assert [c[2] for c in bench(fx)] == ["run", "gate", "baseline"]
+    assert not [c for c in fx["cmds"] if c[:2] == [own, "bench"]]
 
 
 def test_bench_unit(fx):
