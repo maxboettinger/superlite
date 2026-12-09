@@ -19,7 +19,7 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 `wait` tells a live lead once when the Herdr panes of its fleet workers stay gone for GONE_MS (a crash), and flags it; a worker counts only while it holds an unreported task, and a remote worker is listed by its own machine, an unreachable one never gone (#996).
 `answer` takes one answer rule (backlog_answer, #586): a label, a label plus a note, or free text up to 2000 characters. `_shipped` also runs for a batch without lead or worktree (`ship B done` on a planned batch, #585).
 `remove_worktree` is the git-only worktree and branch removal (a PR head gets `-D`, #589); `_shipped(push=False)` uses it, never maxapp. A failed cleanup line carries git's error and the core.bare cause and is stored as the batch's `cleanup_owed`. `start` blocks a batch whose worktree.ensure raises or gives the main checkout.
-`sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind (cmd_plan calls it, #590); every other state prints one `sync:` line and leaves HEAD alone.
+`sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind, or moves a detached ancestor with `git checkout --detach` (cmd_plan calls it, #590); `sync_after_ship` does the same after each shipped batch (#1688). A bisect, rebase or merge in progress, a dirty tree and local commits are never moved: one `sync:` line names each skip.
 `run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590). It stays silent while a resumable batch is left and names each parked batch whose from-main ship holds or waits for the ship lock (#1365). While another run's worker in the same session fleet lives, the fleet stays on and the ended run only leaves it (#1459).
 `start` starts no batch below the free-disk floor (trees.disk_gate, SUPERLITE_DISK_FLOOR_GB): it prints `BLOCKED: waiting for disk: ...` per batch, which keeps its state, and a warn level prints one line (#672). The ship cleanup shuts down and deletes every simulator the lead listed in `.superlite/simulators.txt` and records the ones it could not as the batch's `simulators_owed` (#672).
 `start` lets two batches share a file both list in `append_only` (#602). Exit 0 done, 2 refused, 3 BLOCKED. Fleet modules are imported inside functions so tests can swap them.
@@ -1088,6 +1088,7 @@ def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | 
     if owed_line:  # O(1)
         out.append(owed_line)  # O(1)
     if not b.get("worktree") or wt is None:  # O(1)
+        out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))  # O(repo)
         return _drop_done_steps(p, root, b, out)  # O(size)
     if push:  # O(1)
         import ship_tool  # O(1)
@@ -1114,6 +1115,7 @@ def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | 
         else:
             x.pop("cleanup_owed", None)
     bs.update(p, mark)  # O(size)
+    out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))  # O(repo)
     return _drop_done_steps(p, root, b, out)  # O(size)
 
 
@@ -1384,29 +1386,47 @@ def _blocked_by_corrections(root: Path, d: str, file: str) -> tuple[str, str] | 
 
 
 def sync_main(root: Path, repo: str = "") -> list[str]:
+    """Plan-time sync (#590): fast-forward the main checkout, or move a detached ancestor to origin's default branch; at most one line.
+    A bisect, rebase or merge in progress, a dirty tracked file and local commits are never touched; every skip is one `sync:` line."""
+    return _sync(root, repo, "; triage reads the local files")  # O(repo)
+
+
+def sync_after_ship(root: Path, repo: str, bid: str) -> list[str]:
+    """The same move after batch `bid` shipped (#1688); the batch's own ship lock does not block it, another batch's does."""
+    return _sync(root, repo, "", own=bid)  # O(repo)
+
+
+def _sync(root: Path, repo: str, tail: str, own: str = "") -> list[str]:
     """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line.
+    A detached checkout that is an ancestor of origin's default branch moves with `git checkout --detach` (#1688).
     An uncommitted corrections file alone does not block it; when an incoming commit changes that file, the line names the command (#1479)."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1) a lead or worker never moves main's checkout
+        return []  # O(1)
+    if not (Path(root) / ".git").exists():  # O(1) no checkout (a directory in a main checkout, a file in a linked worktree): spawn no git
         return []  # O(1)
     rc, out, _ = _git(root, ["remote"])  # O(1)
     if rc != 0 or "origin" not in out.split():  # O(1)
         return []  # O(1)
-    tail = "; triage reads the local files"  # O(1)
     rc, ref, _ = _git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])  # O(1)
     if rc != 0 or not ref.startswith("origin/"):  # O(1)
         return ["sync: origin/HEAD is not set; not fast-forwarded (git remote set-head origin --auto sets it)"]  # O(1)
     d = ref[len("origin/"):]  # O(1)
-    rc, cur, _ = _git(root, ["symbolic-ref", "--short", "HEAD"])  # O(1)
-    if rc != 0 or cur != d:  # O(1)
-        return [f"sync: main checkout is on {cur if rc == 0 else 'a detached HEAD'}, not {d}; not fast-forwarded{tail}"]  # O(1)
+    rc, cur, err = _git(root, ["branch", "--show-current"])  # O(1)
+    if rc != 0:  # O(1)
+        return [f"sync: git branch --show-current failed ({err}){tail}"]  # O(1)
+    detached = not cur  # O(1)
+    verb = "not moved" if detached else "not fast-forwarded"  # O(1)
+    if not detached and cur != d:  # O(1)
+        return [f"sync: main checkout is on {cur}, not {d}; not fast-forwarded{tail}"]  # O(1)
     if repo:  # O(1)
         import ship_lock
         try:  # O(1)
             held = ship_lock.holder(ship_lock.lock_path(repo))  # O(1)
         except Exception:  # O(1) an unreadable lock dir never stops the plan
             held = None  # O(1)
-        if isinstance(held, dict) and held.get("batch"):  # O(1)
-            return [f"sync: {held['batch']} holds the ship lock; not fast-forwarded (its merge fast-forwards the checkout)"]  # O(1)
+        if isinstance(held, dict) and held.get("batch") and held["batch"] != own:  # O(1)
+            how = "moves" if detached else "fast-forwards"  # O(1)
+            return [f"sync: {held['batch']} holds the ship lock; {verb} (its merge {how} the checkout)"]  # O(1)
     rc, _, err = _git(root, ["fetch", "--quiet", "origin", d], 60)  # O(repo)
     if rc != 0:  # O(1)
         return [f"sync: git fetch origin {d} failed ({err}){tail}"]  # O(1)
@@ -1419,7 +1439,13 @@ def sync_main(root: Path, repo: str = "") -> list[str]:
     if rc != 0 or not ahead.isdigit():  # O(1)
         return [f"sync: git rev-list failed ({err}){tail}"]  # O(1)
     if ahead != "0":  # O(1)
-        return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; not fast-forwarded{tail}"]  # O(1)
+        return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; {verb}{tail}"]  # O(1)
+    names = ("BISECT_LOG", "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")  # O(1)
+    rc, paths, err = _git(root, ["rev-parse", *[x for n in names for x in ("--git-path", n)]])  # O(1)
+    if rc != 0 or len(paths.splitlines()) < len(names):  # O(1)
+        return [f"sync: git rev-parse --git-path failed ({err}); {verb}{tail}"]  # O(1)
+    if any((root / x).exists() for x in paths.splitlines()):  # O(1)
+        return [f"sync: main checkout has a git bisect, rebase or merge in progress; {verb}{tail}"]  # O(1)
     rc, dirty, _ = _git(root, ["status", "--porcelain", "--untracked-files=no"])  # O(files)
     import corrections  # O(1)
     kept = False  # O(1)
@@ -1428,17 +1454,19 @@ def sync_main(root: Path, repo: str = "") -> list[str]:
         unmerged = _git(root, ["diff", "--name-only", "--diff-filter=U"])  # O(files)
         kept = all(r[0] == 0 for r in diffs) and unmerged[0] == 0 and not unmerged[1] and {n for r in diffs for n in r[1].splitlines()} == {corrections.FILE}  # O(files)
     if dirty and not kept:  # O(1)
-        return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; not fast-forwarded{tail}"]  # O(1)
+        return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; {verb}{tail}"]  # O(1)
     old = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    rc, _, err = _git(root, ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"])  # O(files)
+    cmd = ["checkout", "--detach", "--no-overwrite-ignore", "--quiet", f"origin/{d}"] if detached else ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"]  # O(1)
+    rc, _, err = _git(root, cmd)  # O(files)
     if rc != 0:  # O(1)
         why = _blocked_by_corrections(root, d, corrections.FILE) if kept else None  # O(size)
         if why:  # O(1)
-            return [f"sync: main checkout is {behind} behind origin/{d}; not fast-forwarded: origin/{d} changes {corrections.FILE}, "  # O(1)
+            return [f"sync: main checkout is {behind} behind origin/{d}; {verb}: origin/{d} changes {corrections.FILE}, "  # O(1)
                     f"{why[0]}; next: {why[1]}{tail}"]
-        return [f"sync: git merge --ff-only origin/{d} failed ({err}){tail}"]  # O(1)
+        return [f"sync: git {'checkout --detach' if detached else 'merge --ff-only'} origin/{d} failed ({err}){tail}"]  # O(1)
     new = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    return [f"sync: main checkout fast-forwarded {old}..{new} to origin/{d} ({behind} new)"  # O(1)
+    what = f"moved {old}..{new} to origin/{d} (detached, {behind} new)" if detached else f"fast-forwarded {old}..{new} to origin/{d} ({behind} new)"  # O(1)
+    return [f"sync: main checkout {what}"  # O(1)
             + (f"; {corrections.FILE} keeps its uncommitted lines" if kept else "")]
 
 

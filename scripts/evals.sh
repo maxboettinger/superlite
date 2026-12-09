@@ -15,8 +15,17 @@ rc=0
 run --json evals/results/last.json "$@" || rc=$?
 [ "$rc" -eq 1 ] || exit "$rc"
 cases=$(python3 scripts/evals_retry.py evals/results/last.json) || exit 1
+red=""
 for c in $cases; do
   echo "evals: retry once: $c (its runs disagreed)" >&2
-  run "$@" --case "$c" --json "evals/results/retry-$c.json" || exit 1
+  rrc=0
+  run "$@" --case "$c" --json "evals/results/retry-$c.json" || rrc=$?
+  [ "$rrc" -eq 0 ] && continue
+  [ "$rrc" -eq 1 ] || exit 1
+  red="$red $c"
 done
+if [ -n "$red" ]; then
+  echo "evals: still red after one retry:$red" >&2
+  exit 1
+fi
 echo "evals: green after one retry of: $(echo $cases)" >&2

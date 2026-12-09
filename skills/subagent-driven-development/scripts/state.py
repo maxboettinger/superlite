@@ -6,7 +6,9 @@
 Resolution, the same order as the hooks (hooks/superlite-state.sh), plus step 2 (#178):
   1. $SUPERLITE_STATE_DIR (a .superlite path), for hosts without session ids; it is ignored, with one stderr line, when
      the cwd's checkout belongs to another project than that folder (not at or below its git project, no shared git
-     common dir), and a binding into another project is then skipped too (#1221);
+     common dir), or the cwd lies outside git, is not the session's launch folder ($CLAUDE_PROJECT_DIR, else
+     $SUPERLITE_PROJECT_DIR; unknown: kept) and holds a `.superlite` of its own other than that folder or the
+     superlite home (a probe folder); a binding into another project is then skipped too (#1221);
   2. the run of the linked worktree the cwd is in: its `.superlite` when that holds a run marker (stable.json, prime.md or
      pool.json), so one coordinator working on several plans reaches each plan's run from that plan's worktree. A linked
      worktree is a `.git` file whose gitdir is `<common>/worktrees/<name>`; a submodule's `.git` file is not one (#225);
@@ -210,16 +212,29 @@ def common_dir(top: str | Path) -> Path | None:  # O(d)
 
 def foreign_project(sd: str | Path) -> Path | None:  # O(d)
     """The cwd's checkout top when it belongs to another project than the state folder sd, else None (#1221, #1229).
-    Same project, so None: a cwd or sd outside git (or a deleted cwd), a private folder, a top equal to sd's git top, a
-    direct child of `<sd>/repos/` (an external-repo task tree), or a git common dir equal to sd's project's or below it
-    (a linked worktree, a submodule under `<common>/modules`). Paths compare logical, then resolved. A repository nested
-    below the project with its own `.git` folder, an old-layout submodule included, is another project."""
+    A cwd outside git is another project when the session's launch folder is known (`session_project()`: $CLAUDE_PROJECT_DIR,
+    else $SUPERLITE_PROJECT_DIR), the cwd is not that folder (logical, then resolved) and holds a `.superlite` folder of its
+    own that is neither sd nor the superlite home (compared logical, then resolved: a symlink to sd is sd); the answer is
+    then the cwd itself, so a probe folder keeps its own state. With no launch folder known, or the cwd being it, the
+    variable and the binding are kept. Same project, so None: a cwd outside git otherwise (or a deleted cwd),
+    a private folder, a top equal to sd's git top, a direct child of `<sd>/repos/` (an external-repo task tree), or a git
+    common dir equal to sd's project's or below it (a linked worktree, a submodule under `<common>/modules`); an sd
+    outside git has no project to compare, so a cwd inside git is the same project. Paths compare logical, then resolved.
+    A repository nested below the project with its own `.git` folder, an old-layout submodule included, is another project."""
     try:  # O(1)
-        top = git_root(".")  # O(d)
+        cwd, top = _abs("."), git_root(".")  # O(d)
     except OSError:  # a deleted cwd lies in no checkout | O(1)
         return None  # O(1)
-    if top is None or private(sd):  # O(d)
+    if private(sd):  # O(d)
         return None  # O(1)
+    if top is None:  # O(1)
+        own = cwd / ".superlite"  # O(1)
+        if not own.is_dir() or own in (_abs(sd), _abs(home())):  # O(d)
+            return None  # O(1)
+        launch = session_project()  # O(d)
+        if launch is None or cwd in (launch, launch.resolve()) or cwd.resolve() == launch.resolve():  # the launch folder itself, or unknown: keep | O(d)
+            return None  # O(1)
+        return None if own.resolve() in (_abs(sd).resolve(), _abs(home()).resolve()) else cwd  # O(d)
     proj = git_root(sd)  # O(d)
     if proj is None:  # O(1)
         return None  # O(1)
@@ -245,7 +260,7 @@ def state_env() -> str:  # O(d)
     if (value, top) not in _ENV_SAID:  # O(1)
         _ENV_SAID.add((value, top))  # O(1)
         sd = _abs(value)  # O(d)
-        print(f"superlite: SUPERLITE_STATE_DIR {sd} belongs to {git_root(sd)}; the cwd is in another project ({top}), "  # O(d)
+        print(f"superlite: SUPERLITE_STATE_DIR {sd} belongs to {git_root(sd) or sd.parent}; the cwd is in another project ({top}), "  # O(d)
               f"so it is ignored. Pass --plan {sd} to use it (#1221)", file=sys.stderr)
     return ""  # O(1)
 
