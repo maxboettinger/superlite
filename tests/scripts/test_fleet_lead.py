@@ -51,14 +51,15 @@ def test_trust_dialog_and_stopping_a_lead_stops_its_fleet_first(world, tmp_path,
 
 # (#1041)
 SEALED = {"GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": ""}
+OFF = {"SUPERLITE_FEEDBACK_FILING": "off"}  # a sealed env never files feedback (#1646)
 
 
 def test_gh_seal_env_clears_the_tokens_the_spawner_lacks():
     assert fl.GH_TOKENS == ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
     assert fl.gh_seal_env({"HOME": "/u"}) == {} and fl.gh_seal_env({"GH_CONFIG_DIR": "", "GH_TOKEN": ""}) == {}
-    assert fl.gh_seal_env({"HOME": "/u", "GH_CONFIG_DIR": "/e"}) == {**SEALED, "GH_CONFIG_DIR": "/e"}
+    assert fl.gh_seal_env({"HOME": "/u", "GH_CONFIG_DIR": "/e"}) == {**SEALED, "GH_CONFIG_DIR": "/e", **OFF}
     kept = fl.gh_seal_env({"GH_CONFIG_DIR": "/e", "GH_TOKEN": "t", "GITHUB_TOKEN": ""})
-    assert kept == {"GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": "", "GH_CONFIG_DIR": "/e"}
+    assert kept == {"GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": "", "GH_CONFIG_DIR": "/e", **OFF}
     assert "t" not in kept.values()
 
 
@@ -66,7 +67,7 @@ def test_write_gh_seal_writes_the_settings_file_only_when_sealed(tmp_path):
     assert fl.write_gh_seal(tmp_path, {"HOME": "/u"}) is None and not (tmp_path / fl.GH_SEAL_FILE).exists()
     p = fl.write_gh_seal(tmp_path, {"GH_CONFIG_DIR": "/e"})
     assert p == tmp_path / fl.GH_SEAL_FILE == tmp_path / "gh-seal-settings.json"
-    assert json.loads(p.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": "/e"}}
+    assert json.loads(p.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": "/e", **OFF}}
 
 
 def test_lead_argv_puts_settings_after_the_permission_mode():
@@ -84,7 +85,7 @@ def test_sealed_lead_starts_with_the_gh_seal_settings(world, tmp_path, monkeypat
     argv = next(c[2] for c in world.fh.calls if c[0] == "start_agent" and c[1] == r["name"])
     f = (wt / ".superlite").resolve() / fl.GH_SEAL_FILE
     assert argv[argv.index("--settings") + 1] == str(f)
-    assert json.loads(f.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": str(gh)}}
+    assert json.loads(f.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": str(gh), **OFF}}
     env = next(c for c in world.fh.calls if c[0] == "create_workspace")[2]
     assert env["GH_CONFIG_DIR"] == str(gh) and not set(SEALED) & set(env)
     assert json.loads((world.sd / "fleet.json").read_text())["workers"][r["id"]]["launch"]["argv"] == argv
@@ -152,7 +153,7 @@ def test_gh_seal_lives_in_fleet_beside_pass_through():
     assert fl.gh_seal_env is fleet.gh_seal_env and fl.write_gh_seal is fleet.write_gh_seal and fl.plugin_dir is fleet.plugin_dir
     assert (fl.GH_TOKENS, fl.GH_SEAL_FILE, fl.PLUGIN_ROOT) == (fleet.GH_TOKENS, fleet.GH_SEAL_FILE, fleet.PLUGIN_ROOT)
     assert fleet.gh_seal_env({"GH_CONFIG_DIR": "/e", "GH_TOKEN": "t"}, gh_dir="/r/gh") == {
-        "GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": "", "GH_CONFIG_DIR": "/r/gh"}
+        "GITHUB_TOKEN": "", "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": "", "GH_CONFIG_DIR": "/r/gh", **OFF}
     assert fleet.gh_seal_env({"HOME": "/u"}, gh_dir="/r/gh") == {}
 
 
@@ -163,7 +164,7 @@ def test_sealed_lead_worker_starts_with_the_gh_seal_settings(world, tmp_path):
     argv = next(c[2] for c in world.fh.calls if c[0] == "start_agent")
     f = world.sd.resolve() / fleet.GH_SEAL_FILE
     assert argv[argv.index("--settings") + 1] == str(f)
-    assert json.loads(f.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": str(gh)}}
+    assert json.loads(f.read_text(encoding="utf-8")) == {"env": {**SEALED, "GH_CONFIG_DIR": str(gh), **OFF}}
     assert not list(world.sd.glob(fleet.GH_SEAL_FILE + ".*"))
     assert json.loads((world.sd / "fleet.json").read_text())["workers"][r["id"]]["launch"]["argv"] == argv
 

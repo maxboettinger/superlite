@@ -43,7 +43,7 @@ def test_stopping_handshake_prints_no_settle(env, capsys, verdict):
 def test_lost_done_move_prints_no_settle(run, monkeypatch):
     rec, t = run.pending()
     real = opinion_cleanup._move
-    monkeypatch.setattr(opinion_cleanup, "_move", lambda sd, r, **f: False if f.get("state") == "done" else real(sd, r, **f))
+    monkeypatch.setattr(opinion_cleanup, "_move", lambda sd, r, folder=None, **f: False if f.get("state") == "done" else real(sd, r, folder, **f))
     ok, lines = opinion_cleanup.clean_one(run.sd, rec)
     assert ok and not any("t3-settle" in x for x in lines)
 

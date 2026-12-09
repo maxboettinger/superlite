@@ -3,6 +3,7 @@ project: not at or below the state folder's git project and not a linked worktre
 a state folder outside git keeps it, and a binding into the ignored folder's project is skipped too."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -45,9 +46,13 @@ def outside_git(tmp_path):
         pytest.skip("tmp_path lies inside a git checkout")
 
 
-def env_for(sd, cwd):
-    env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
+def env_for(sd, cwd, launch=None):
+    """The subprocess environment; `launch` is the session's launch folder ($SUPERLITE_PROJECT_DIR), unset when None."""
+    drop = ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR")
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(SUPERLITE_STATE_DIR=str(sd), PWD=str(cwd), PYTHONIOENCODING="utf-8")
+    if launch is not None:
+        env["SUPERLITE_PROJECT_DIR"] = str(launch)
     return env
 
 
@@ -59,11 +64,16 @@ def git(*args, cwd):
 def at(monkeypatch):
     monkeypatch.setattr(state, "_ENV_SAID", set())
 
-    def go(cwd, env_sd=None, sid=None):
+    def go(cwd, env_sd=None, sid=None, launch=None, claude=None):
+        """`launch` is $SUPERLITE_PROJECT_DIR and `claude` is $CLAUDE_PROJECT_DIR; both unset when None."""
         monkeypatch.chdir(cwd)
         monkeypatch.setenv("PWD", str(cwd))
-        for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+        for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR"):
             monkeypatch.delenv(var, raising=False)
+        if launch is not None:
+            monkeypatch.setenv("SUPERLITE_PROJECT_DIR", str(launch))
+        if claude is not None:
+            monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(claude))
         if sid:
             monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
         if env_sd is None:
@@ -144,15 +154,216 @@ def _state_outside_git(tmp_path):
     return checkout(tmp_path / "other"), tmp_path / "plain" / ".superlite"
 
 
+def _probe(tmp_path):
+    """A probe folder outside git with its own `.superlite`, and a run's state folder in a checkout."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    probe = tmp_path / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    return probe, run_of(run), run
+
+
+def _probe_and_state_outside(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    (tmp_path / "b" / ".superlite").mkdir(parents=True)
+    return tmp_path / "b", sd, tmp_path / "a"
+
+
+def _cwd_holds_sd(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    return tmp_path / "a", sd
+
+
+def _own_symlinks_to_sd(tmp_path):
+    outside_git(tmp_path)
+    sd = tmp_path / "a" / ".superlite"
+    sd.mkdir(parents=True)
+    (tmp_path / "b").mkdir()
+    try:
+        os.symlink(sd, tmp_path / "b" / ".superlite", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    return tmp_path / "b", sd
+
+
+def _own_is_a_file(tmp_path):
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / ".superlite").write_text("x\n")
+    return tmp_path / "c", run_of(run)
+
+
+def _own_is_home(tmp_path):
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    (tmp_path / "d" / ".superlite").mkdir(parents=True)
+    return tmp_path / "d", run_of(run), tmp_path / "d" / ".superlite"
+
+
 @pytest.mark.parametrize("layout", [_same, _linked_outside, _external_repo_tree, _submodule, _remote_tree,
-                                    _symlinked_run, _cwd_outside_git, _state_outside_git])
+                                    _symlinked_run, _cwd_outside_git, _state_outside_git, _cwd_holds_sd,
+                                    _own_symlinks_to_sd, _own_is_a_file])
 def test_the_env_is_kept(tmp_path, at, capsys, layout):
     cwd, sd = layout(tmp_path)
-    at(cwd, env_sd=sd)
+    launch = tmp_path / "launch"  # a known launch folder, distinct from the cwd: the keep comes from the layout
+    launch.mkdir()
+    at(cwd, env_sd=sd, launch=launch)
     assert state.foreign_project(sd) is None
     assert state.state_env() == str(sd)
     assert state.resolve() == sd
     assert capsys.readouterr().err == ""
+
+
+def test_the_env_is_kept_for_the_home(tmp_path, at, monkeypatch, capsys):
+    cwd, sd, home = _own_is_home(tmp_path)
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    at(cwd, env_sd=sd, launch=launch)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert capsys.readouterr().err == ""
+    at(cwd, env_sd=home, launch=launch)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(home) is None
+
+
+def _symlink_to_home(tmp_path):
+    """A probe whose `.superlite` is a symlink to the superlite home, a run's state folder in a checkout, a launch folder."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    home = tmp_path / "h" / ".superlite"
+    home.mkdir(parents=True)
+    (tmp_path / "b").mkdir()
+    try:
+        os.symlink(home, tmp_path / "b" / ".superlite", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    return tmp_path / "b", run_of(run), home, run
+
+
+def test_a_probe_symlinked_to_the_home_keeps_the_env(tmp_path, at, monkeypatch, capsys):
+    probe, sd, home, run = _symlink_to_home(tmp_path)
+    at(probe, env_sd=sd, launch=run)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert capsys.readouterr().err == ""
+
+
+def test_a_probe_symlinked_to_the_home_keeps_the_binding(tmp_path, at, monkeypatch):
+    probe, sd, home, run = _symlink_to_home(tmp_path)
+    at(run, sid=A)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.bind(sd, A) == A
+    at(probe, sid=A, launch=run)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.resolve() == sd
+
+
+def test_a_relative_override_aliasing_the_own_state_under_a_symlinked_pwd_is_kept(tmp_path, at, capsys):
+    """sd `../state` is `a/state` logically (PWD `a/lnk`) but `b/state` physically; `a/state` links to the probe's own state."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    probe = tmp_path / "b" / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    (tmp_path / "a").mkdir()
+    try:
+        os.symlink(probe, tmp_path / "a" / "lnk", target_is_directory=True)
+        os.symlink(probe / ".superlite", tmp_path / "a" / "state", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    at(tmp_path / "a" / "lnk", env_sd="../state", launch=run)
+    assert state.foreign_project("../state") is None
+    assert capsys.readouterr().err == ""
+
+
+def test_probe_with_own_state_ignores_the_env(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd, launch=run)
+    assert state.foreign_project(sd) == probe
+    assert state.state_env() == ""
+    assert state._abs(state.resolve()) == probe / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, run, probe)]
+
+
+def test_probe_keeps_the_env_without_a_launch_folder(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd)
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert state.resolve() == sd
+    assert capsys.readouterr().err == ""
+
+
+def test_probe_that_is_the_launch_folder_keeps_the_env(tmp_path, at, capsys):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd, launch=probe)
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert state.resolve() == sd
+    assert capsys.readouterr().err == ""
+    at(probe, env_sd=sd, claude=probe)
+    assert state.foreign_project(sd) is None
+
+
+def test_claude_project_dir_wins_over_the_superlite_one(tmp_path, at):
+    probe, sd, run = _probe(tmp_path)
+    at(probe, env_sd=sd, launch=run, claude=probe)  # the launch folder is the probe: kept
+    assert state.foreign_project(sd) is None
+    at(probe, env_sd=sd, launch=probe, claude=run)  # the launch folder is the run: ignored
+    assert state.foreign_project(sd) == probe
+
+
+def test_probe_and_state_both_outside_git(tmp_path, at, capsys):
+    b, sd, a = _probe_and_state_outside(tmp_path)
+    at(b, env_sd=sd, launch=a)
+    assert state.state_env() == ""
+    assert state._abs(state.resolve()) == b / ".superlite"
+    assert capsys.readouterr().err.splitlines() == [said(sd, a, b)]
+
+
+def test_a_binding_is_skipped_from_a_probe(tmp_path, at):
+    run = checkout(tmp_path / "run")
+    sd = run_of(run)
+    outside_git(tmp_path)
+    probe = tmp_path / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    at(run, sid=A)
+    assert state.bind(sd, A) == A
+    at(probe, sid=A, launch=run)
+    assert state._abs(state.resolve()) == probe / ".superlite"
+
+
+def test_run_tests_from_a_probe_writes_its_own_state(tmp_path):
+    probe, sd, run = _probe(tmp_path)
+    cmd = f"{sys.executable} -c \"print('Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds')\""
+    (probe / ".superlite" / "test-cmd.json").write_text(
+        json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
+                       env=env_for(sd, probe, run), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    for name in ("progress.md", "test-summary.json", "incidents.jsonl"):
+        assert not (sd / name).exists(), name
+    assert (probe / ".superlite" / "test-summary.json").is_file()
+    assert "- tests" in (probe / ".superlite" / "progress.md").read_text(encoding="utf-8")
+
+
+def test_a_no_result_run_from_a_probe_logs_into_the_probe(tmp_path):
+    probe, sd, run = _probe(tmp_path)
+    cmd = f"{sys.executable} -c \"print('nothing counted')\""
+    (probe / ".superlite" / "test-cmd.json").write_text(
+        json.dumps({"language": "swift", "test": cmd, "test_file": cmd}), encoding="utf-8")
+    subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), "--fast", "a.py"], cwd=probe,
+                   env=env_for(sd, probe, run), capture_output=True, text=True, timeout=120)
+    assert sorted(p.name for p in sd.iterdir()) == ["stable.json"]
+    assert "no-result" in (probe / ".superlite" / "incidents.jsonl").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("text,want", [

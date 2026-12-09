@@ -107,7 +107,8 @@ def test_relative_concat_into_plans_passes_and_into_src_blocks(proj):
 
 def test_unknown_concat_still_blocks(proj):
     r = hook(proj, "python3 - <<'EOF'\nimport sys\nopen(sys.stdin.readline() + '.md','w')\nEOF")
-    assert r.returncode == 2 and "Unresolved word: ? (from python3)" in r.stderr
+    want = "Unresolved word: ? (from python3: script line 2: open(sys.stdin.readline() + '.md','w'))"
+    assert r.returncode == 2 and want in r.stderr
 
 
 def test_heredoc_written_outside_not_run_passes(proj, tmp_path):

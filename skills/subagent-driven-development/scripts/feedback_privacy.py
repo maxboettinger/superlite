@@ -55,14 +55,14 @@ def private_hits(text: str, names: Sequence[str] = (), hosts: Sequence[str] = ()
 NOT_READ: list[str] = []  # the feedback-hosts lines the last private_names call could not read | O(1)
 
 
-def private_names(repo: str | None) -> tuple[list[str], list[str]]:  # O(e*w + n log n) + h ssh processes
+def private_names(repo: str | None, hosts: bool = True) -> tuple[list[str], list[str]]:  # O(e*w + n log n) + h ssh processes
     """(project names, host names) known as private, from this machine and the feedback-hosts inboxes, sorted
     case-insensitively; the repo's owner and name dropped. Hosts that cannot be read are left in NOT_READ."""
     own = {p.lower() for p in (repo or "").split("/") if p}  # O(1)
     entries = feedback.local_entries()  # O(e*w)
     listed = feedback.hosts(None)  # O(h)
     NOT_READ.clear()  # O(h)
-    for host in listed:  # O(h) iterations
+    for host in listed if hosts else []:  # hosts=False keeps the listed names but reads no remote inbox | O(h) iterations
         got = feedback.remote_read(host)  # O(e*w) + spawn (network)
         if got is None:  # O(1)
             NOT_READ.append(host)  # O(1)
@@ -133,6 +133,15 @@ def visibility(repo: str) -> str:  # O(1) + one gh process (network)
     return r.stdout.strip().upper() if r.returncode == 0 else ""  # O(1)
 
 
+def gate(repo: str, title: str, body: str, names: Sequence[str], hosts: Sequence[str], allow: Sequence[str]) -> tuple[list[str], bool, str]:  # O(l*w*n) + spawn
+    """(hit lines, refused, visibility) for a title and body bound for `repo`: refused when there are hits and the
+    repository is not PRIVATE or INTERNAL. The one copy of the public-repository guard."""
+    lines = [f'title: {k} "{t}"' for _, k, t in private_hits(title, names, hosts, allow)]  # O(w*n)
+    lines += [f'line {n}: {k} "{t}"' for n, k, t in private_hits(body, names, hosts, allow)]  # O(l*w*n)
+    vis = visibility(repo) if lines else ""  # O(1) + spawn
+    return lines, bool(lines) and vis not in ("PRIVATE", "INTERNAL"), vis  # O(1)
+
+
 def cmd_file(a: argparse.Namespace) -> int:  # O(l*w*n) + two gh processes
     if not a.repo:  # O(1)
         feedback._repo(a)  # sets a.repo | O(1) + spawns
@@ -147,21 +156,17 @@ def cmd_file(a: argparse.Namespace) -> int:  # O(l*w*n) + two gh processes
     names, hosts = private_names(a.repo)  # read once for title and body | O(e*w) + h ssh processes
     for host in NOT_READ:  # O(h) iterations
         print(f"feedback file: warning: inbox of {host} not read, its names were not checked", file=sys.stderr)  # O(1)
-    allow = allowed(a.allow)  # O(a)
-    lines = [f'title: {k} "{t}"' for _, k, t in private_hits(a.title, names, hosts, allow)]  # O(w*n)
-    lines += [f'line {n}: {k} "{t}"' for n, k, t in private_hits(body, names, hosts, allow)]  # O(l*w*n)
-    if lines:  # O(1)
-        vis = visibility(a.repo)  # O(1) + spawn
-        if not vis:  # O(1)
-            print(f"feedback file: visibility of {a.repo} unknown, treated as public", file=sys.stderr)  # O(1)
-        if vis not in ("PRIVATE", "INTERNAL"):  # O(1)
-            print(f"feedback file: refused, {len(lines)} private hits for public {a.repo}:", file=sys.stderr)  # O(1)
-            for ln in lines:  # O(hits) iterations
-                print(ln, file=sys.stderr)  # O(1)
-            print("nothing filed; remove them, or pass --allow TEXT for a false hit", file=sys.stderr)  # O(1)
-            return 2  # O(1)
+    lines, refused, vis = gate(a.repo, a.title, body, names, hosts, allowed(a.allow))  # O(l*w*n) + spawn
+    if lines and not vis:  # O(1)
+        print(f"feedback file: visibility of {a.repo} unknown, treated as public", file=sys.stderr)  # O(1)
+    if refused:  # O(1)
+        print(f"feedback file: refused, {len(lines)} private hits for public {a.repo}:", file=sys.stderr)  # O(1)
         for ln in lines:  # O(hits) iterations
-            print(f"feedback file: warning: {ln}", file=sys.stderr)  # O(1)
+            print(ln, file=sys.stderr)  # O(1)
+        print("nothing filed; remove them, or pass --allow TEXT for a false hit", file=sys.stderr)  # O(1)
+        return 2  # O(1)
+    for ln in lines:  # O(hits) iterations
+        print(f"feedback file: warning: {ln}", file=sys.stderr)  # O(1)
     cmd = ["gh", "issue", "create", "--repo", a.repo, "--title", a.title, "--body-file", "-"]  # O(1)
     try:  # O(1)
         r = subprocess.run(cmd, input=body, capture_output=True, text=True, encoding="utf-8", errors="replace",  # O(w) + spawn

@@ -44,6 +44,7 @@ A case is `bench/golden/<id>/case.json`: a base commit, frozen issue text, hidde
 
 - Make: `sl golden_case make --pr N --id ID --size small|typical|large [--batch B]`
 - Check: `sl golden_case verify [ID]` (hidden tests fail at the base commit, pass at the merge)
+- Base patch: an optional `base_patch` (a git diff) fixes the base without changing the task. The sealed copy applies and commits it on top of the base before the lead starts, `verify` applies it at the base and the merge, the lead's saved patch leaves it out, and each result row names it as `base_patch` (12 hex digits of its SHA-256). `typical` and `small` carry the 92334dc1 fix of a test that failed on a long checkout path (#1681).
 - List: `sl golden_case list`
 - To replace a case: make the new one, verify it, then delete the old directory.
 

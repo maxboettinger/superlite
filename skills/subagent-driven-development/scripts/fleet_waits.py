@@ -15,6 +15,7 @@ from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import ship_tool  # noqa: E402 | O(1)
 
 LABEL_MAX = 40  # a label is cut to this many characters | O(1)
 BG_MAX: int = 80  # a background command is cut to this many characters | O(1)
@@ -23,7 +24,7 @@ QUOTE = re.compile(r"""'\\''|'"'"'""")  # a single quote inside '...': the POSIX
 EVAL = re.compile(rf"\beval '((?:[^']|{QUOTE.pattern})*)'")  # the quoted text of a first eval '...' | O(1)
 INTERP = re.compile(r"^(python[\d.]*|bash|sh|node)$")  # programs that run a script named in their arguments | O(1)
 BUILD = ("xcodebuild", "gradle", "gradlew")  # a build tool that is a command by itself | O(1)
-SUBCMD = ("maxapp", "swift", "cargo", "go")  # a tool whose `test` or `build` is the command | O(1)
+SUBCMD = ("swift", "cargo", "go")  # a tool whose `test` or `build` is the command | O(1)
 NODEPM = ("npm", "pnpm", "yarn", "bun")  # a package manager whose `test` is the command | O(1)
 
 
@@ -69,7 +70,7 @@ def label(args: object) -> str | None:  # the short name of a test or build comm
         out = ["pytest"] + rest  # O(n)
     elif b in BUILD:  # O(1)
         out = [b] + rest  # O(n)
-    elif b in SUBCMD and first in ("test", "build"):  # O(1)
+    elif (b in SUBCMD or b == ship_tool.name()) and first in ("test", "build"):  # O(1)
         out = [b] + rest  # O(n)
     elif b in NODEPM and (first == "test" or rest[:2] == ["run", "test"]):  # O(1)
         out = [b] + rest  # O(n)
@@ -148,7 +149,7 @@ def _below(pid: int, kids: Mapping[int, list[tuple[int, int, str]]]) -> list[tup
     return out  # O(p)
 
 
-def bg_leaf(root: int, procs: list[tuple[int, int, int, str]]) -> str | None:  # the command of the longest-running shell below root, or None | O(p^2 + n)
+def bg_leaves(root: int, procs: list[tuple[int, int, int, str]]) -> list[str]:  # the command of each background shell below root, longest-running first | O(p^2 + n)
     kids = {}  # O(1)
     for pid, ppid, secs, args in procs:  # O(p)
         kids.setdefault(ppid, []).append((pid, secs, args))  # O(1)
@@ -159,16 +160,29 @@ def bg_leaf(root: int, procs: list[tuple[int, int, int, str]]) -> str | None:  #
         under = _below(pid, kids)  # O(p)
         if not any(_base(a) == "claude" for _, _, a in under):  # O(p)
             shells.append((-secs, pid, args, under))  # O(1)
-    if not shells:  # O(1)
-        return None  # O(1)
-    _, _, args, under = min(shells, key=lambda s: s[:2])  # O(p)
-    quoted = EVAL.search(args)  # O(n)
-    if quoted:  # O(1)
-        text = QUOTE.sub("'", quoted.group(1))  # O(n)
-    else:  # O(1)
-        leaves = [r for r in under if not kids.get(r[0])]  # O(p)
-        text = min(leaves, key=lambda r: (-r[1], r[0]))[2] if leaves else args  # O(p)
-    return _cut(text, BG_MAX)  # O(n)
+    nested = {r[0] for _, _, _, under in shells for r in under}  # O(p^2): a shell below another shell is listed with that one
+    out = []  # O(1)
+    for _, pid, args, under in sorted(s for s in shells if s[1] not in nested):  # O(p log p)
+        quoted = EVAL.search(args)  # O(n)
+        if quoted:  # O(1)
+            text = QUOTE.sub("'", quoted.group(1))  # O(n)
+        else:  # O(1)
+            leaves = [r for r in under if not kids.get(r[0])]  # O(p)
+            text = min(leaves, key=lambda r: (-r[1], r[0]))[2] if leaves else args  # O(p)
+        out.append(_cut(text, BG_MAX))  # O(n)
+    return out  # O(p)
+
+
+def bg_leaf(root: int, procs: list[tuple[int, int, int, str]]) -> str | None:  # the command of the longest-running shell below root, or None | O(p^2 + n)
+    return (bg_leaves(root, procs) or [None])[0]  # O(p^2 + n)
+
+
+def bg_commands(pane_id: str) -> list[str]:  # bg_leaves of the pane's shell; any failure gives [] | O(p^2)
+    try:  # O(1)
+        info: Any = hc._pick(hc.call(["pane", "process-info", "--pane", pane_id]), "process_info")  # parsed JSON | O(1)
+        return bg_leaves(int(info["shell_pid"]), _ps())  # O(p^2)
+    except (hc.HerdrError, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):  # O(1)
+        return []  # O(1)
 
 
 def bg_command(pane_id: str) -> str | None:  # bg_leaf of the pane's shell; any failure gives None | O(p^2)

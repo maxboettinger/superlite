@@ -42,7 +42,7 @@ class World:
         return opinion_records.update(self.sd, rec["nonce"], ref=ref)
 
     def ask(self, rec: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
-        return opinion_t3.ask(self.sd, rec, "brief", self.schema, "codex", f"gpt-6.2-{rec['member']}", timeout)
+        return opinion_t3.ask(self.sd, rec, "brief", self.schema.read_text(encoding="utf-8"), "codex", f"gpt-6.2-{rec['member']}", timeout)
 
     def record(self, rec: dict[str, Any]) -> dict[str, Any]:
         got = opinion_records.load(self.sd, rec["nonce"])

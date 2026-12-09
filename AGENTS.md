@@ -17,12 +17,14 @@ A lean build-lifecycle plugin: 8 skills in `skills/`, 3 agents in `agents/`, and
 - Versions live in `.version-bump.json`. A lead bumps the patch number at ship with `scripts/bump-version.sh <version>`; minor and major only through `sl release minor|major` on the maintainer's instruction, never by running `scripts/bump-version.sh` by hand for them (see [docs/release.md](docs/release.md)). Run `scripts/bump-version.sh --audit` to catch missed files.
 - Keep LF line endings. `hooks/session-start` uses `printf`, never a heredoc.
 - The contributor `CLAUDE.md` lives at `.claude/CLAUDE.md`, never at the repository root: the root is also the plugin root, and `claude plugin validate --strict .` (which `sl release` runs before its golden batches) fails on a root `CLAUDE.md` (#1253).
+- The plugin root has no `bin/` folder. `claude plugin validate --strict .` fails on any file in it, because claude.ai refuses such a plugin, and `sl release` runs that check. So `sl` is not a command on PATH (#1599).
 - Do not touch `bench/` results or `docs/plans/` when working on a harness integration.
 
 ## Feedback loop
 
-Agents using superlite log its own friction with `sl feedback add` into `~/.superlite/feedback.jsonl`, one inbox per machine (`skills/subagent-driven-development/scripts/feedback.py`).
+Agents using superlite log its own friction with `sl feedback add` into `~/.superlite/feedback.jsonl`, one inbox per machine (`skills/subagent-driven-development/scripts/feedback.py`). Each `sl` in this file is the launcher `skills/subagent-driven-development/scripts/sl`, not a command on PATH. In this repository run it as `bash skills/subagent-driven-development/scripts/sl feedback add ...`. In another project, use the absolute path from the session-start line `run its tools as <root>/skills/subagent-driven-development/scripts/sl <tool>` (#1599).
 
+- `sl feedback add --target T ...` files the entry on GitHub at once (a new issue or a comment on a match) and still writes the inbox; targets live in `~/.superlite/feedback-targets.json` (`docs/config.md`). Held entries still go through triage.
 - Session start here: run `bash skills/subagent-driven-development/scripts/sl feedback triage`. Untriaged entries: offer a triage before other work.
 - Triage: draft one issue per new group (or a comment on the matched issue), sorted by count. Before drafting, check each group for a duplicate issue: `sl feedback show <id>...` prints an entry in full (an id prefix works). The repo is public: drop hostnames and the project names and paths that are not superlite's own. Check each draft with `sl feedback check <draft>`. Get one approval for the batch, file each with `sl feedback file TITLE --body-file <draft>`, which refuses private text for a public repo, then `sl feedback mark <ids>`. For many groups (a hundred or more): `sl feedback triage --brief N` writes N research briefs; spawn each with `sl fleet spawn --role research --brief <brief>`, then `sl feedback triage --merge <folder>` checks the proposals and writes the drafts.
 - "Improve the plugin" with nothing more specific: the inbox (triage) first, then open issues, then `docs/feedback/`.

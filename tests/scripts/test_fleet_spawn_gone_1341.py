@@ -22,7 +22,7 @@ def test_inflight_replaces_the_whole_entry(world):
     fleet._inflight(world.sd, "W2", "p2")
     assert fleet._INFLIGHT == {"sd": world.sd, "wid": "W2", "pane": "p2"}
     fleet._inflight(world.sd, "W3", "w6:p1", machine="m1", project=Path("/p"))
-    assert fleet._INFLIGHT == {"sd": world.sd, "wid": "W3", "pane": "w6:p1", "machine": "m1", "project": "/p"}
+    assert fleet._INFLIGHT == {"sd": world.sd, "wid": "W3", "pane": "w6:p1", "machine": "m1", "project": "/p", "name": None}
     fleet._inflight(world.sd, "W4", "p4")
     assert fleet._INFLIGHT == {"sd": world.sd, "wid": "W4", "pane": "p4"}
 
@@ -36,12 +36,12 @@ def test_stopped_line_closes_remote_pane_on_its_machine_and_drops_tree(world, mo
     fleet.main(["on"])
     drops = []
     monkeypatch.setattr(fleet_remote_worker, "_drop", lambda *a: drops.append(a))
-    fleet._inflight(world.sd, "W9", "p9", machine="m1", project="/p")
+    fleet._inflight(world.sd, "W9", "p9", machine="m1", project="/p", name="tree-W9-ab12")
     assert fleet._stopped_line(None, 0, "fleet spawn: x") == 3
     assert capsys.readouterr().out == "BLOCKED: fleet spawn: x; W9 pane closed\n"
     calls = _calls(world)
     assert calls.index(("on", "m1")) < calls.index(("close_pane", "p9")) < calls.index(("off", "m1"))
-    assert drops == [("m1", "/p", world.sd, "W9")]
+    assert drops == [("m1", "/p", "tree-W9-ab12")]
 
 
 @FAKE_ONLY
@@ -95,7 +95,7 @@ def test_remote_brief_send_with_vanished_record_closes_its_pane(world, monkeypat
     brief.write_text("do it\n")
     drops = []
     monkeypatch.setattr(fleet_remote_worker, "_drop", lambda *a: drops.append(a))
-    monkeypatch.setattr(fleet, "spawn", lambda *a, **k: {"id": "W1", "pane_id": "p1", "machine": "m1", "project": "/p"})
+    monkeypatch.setattr(fleet, "spawn", lambda *a, **k: {"id": "W1", "pane_id": "p1", "machine": "m1", "project": "/p", "remote": {"name": "tree-W1-cd34"}})
     def boom(*a, **k): raise KeyError("W1")
     monkeypatch.setattr(fleet_io, "send_brief", boom)
     capsys.readouterr()
@@ -103,7 +103,7 @@ def test_remote_brief_send_with_vanished_record_closes_its_pane(world, monkeypat
     assert capsys.readouterr().out.endswith("; W1 pane closed\n")
     calls = _calls(world)
     assert calls.index(("on", "m1")) < calls.index(("close_pane", "p1")) < calls.index(("off", "m1"))
-    assert [d[3] for d in drops] == ["W1"]
+    assert [d[2] for d in drops] == ["tree-W1-cd34"]
 
 
 @FAKE_ONLY

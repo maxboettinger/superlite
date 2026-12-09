@@ -78,7 +78,7 @@ def test_long_test_file_goes_to_shard(repo):
     assert "### tests/test_a.py" not in text and "### src/a.py" in text
     head = text.split("## ")[0]
     line = next(ln for ln in head.splitlines() if ln.startswith("Tests shard: 1 changed test file(s)"))
-    assert line.endswith(f"read {shard} in full)")
+    assert f"read {shard} in full); it has " in line and line.endswith(" lines: read it to its End line")
     assert r.stdout.splitlines()[1].startswith(f"wrote {shard}")
 
 
@@ -112,3 +112,12 @@ def test_hot_test_file_stays_in_section_8(repo):
     text, _ = packet(repo, 300)
     assert "### tests/test_a.py" in text.split("## 8. ")[1]
     assert "+x_299 = 299" in (repo / "packet-tests.md").read_text(encoding="utf-8")
+
+
+def test_shard_ends_with_its_line_count(repo):
+    text, _ = packet(repo, 300)
+    lines = (repo / "packet-tests.md").read_text(encoding="utf-8").splitlines()
+    n = len(lines)
+    assert lines[-1] == f"End of shard ({n} lines)" and lines[-2] == ""
+    assert f"This shard has {n} lines and ends with `End of shard ({n} lines)`; when one Read stops early, Read on with an offset." in lines[:6]
+    assert f"it has {n} lines: read it to its End line" in text

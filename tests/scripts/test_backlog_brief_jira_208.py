@@ -29,6 +29,8 @@ GH_LEAD = ('# Lead brief: B1 (t)\nYou are the lead of batch B1 in o/r. Read /x/b
            "Evals layer red on a case your batch's files do not touch: never stamp it yourself (no `test_layers.py stamp`); "
            "write .superlite/question.json naming the case and its failing graders (options: main stamps it by ruling, "
            "or the batch waits for the case's fix), then end your turn with Status: NEEDS_DECISION.\n"
+           "Give that stamp option `\"runs\": \"main\"` and `\"command\": \"python3 scripts/test_layers.py stamp evals --ruling '<why>'\"`: "
+           "main's answer runs it in your worktree, so never ask whether it ran.\n"
            + bb.ACCEPT_DEPLOY + "\n"
            + bb.FIX_ROUND.format(sl='/x/sl') + '\n'
            + bb.FINISH_ORDER.format(sl='/x/sl') + '\n'

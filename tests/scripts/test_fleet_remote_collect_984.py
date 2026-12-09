@@ -59,7 +59,7 @@ def test_fetch_and_conflict_concerns_name_fleet_collect(env, monkeypatch):
     assert frc.collect(env.sd, "W2", report())["concerns"] == ["cannot fetch W2's work: down; sl fleet collect W2 retries"]
     monkeypatch.setattr(frc.fr, "fetch", lambda *a, **k: "b" * 40)
     monkeypatch.setattr(frc.remote_apply, "apply", lambda *a, **k: {"conflicts": ["a.py"], "applied": [], "skipped": []})
-    kept = f"refs/maxapp/box/{NAME}/superlite/remote/p-1a2b3c/W2/stop"
+    kept = "b" * 40
     assert frc.collect(env.sd, "W2", report())["concerns"] == [f"remote changes conflict with local edits: a.py (kept at {kept}); sl fleet collect W2 retries once those local edits are resolved"]
 
 
@@ -297,9 +297,11 @@ def test_save_failure_becomes_concern(env, monkeypatch):
     def boom(*a):
         raise RuntimeError("git cat-file failed: TimeoutExpired")
     monkeypatch.setattr(frc, "_save", boom)
-    out = collect_saved(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    sha = host_snapshot(env, {"src/a.py": "two\n", "other.txt": "o\n"})
+    task_worker(env, sha)
+    out = frc.collect(env.sd, "W2", report())
     assert out["collected"]["applied"] == ["src/a.py"]
-    kept = f"refs/maxapp/box/{NAME}/superlite/remote/p-1a2b3c/W2/stop"
+    kept = sha
     assert out["concerns"] == [f"remote changes outside the task not applied: other.txt (not saved: git cat-file failed: TimeoutExpired; kept at {kept})"]
 
 

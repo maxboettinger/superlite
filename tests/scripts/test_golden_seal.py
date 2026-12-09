@@ -445,7 +445,9 @@ def test_seal_leaves_the_gh_keychain_login_readable(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
     env = gs._env()
     assert not any(k in env for k in fleet.GH_TOKENS) and Path(env["GH_CONFIG_DIR"]).is_dir()
-    assert fleet.gh_seal_env(env) == {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": env["GH_CONFIG_DIR"]}
+    assert fleet.gh_seal_env(env) == {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": env["GH_CONFIG_DIR"],
+                                     "SUPERLITE_FEEDBACK_FILING": "off"}
+    assert fleet.gh_seal_env({"HOME": "/u"}) == {}
     gs.drop_gh()
 
 
@@ -584,3 +586,8 @@ def test_cleanup_stops_the_clone_again_after_a_failure_1489(monkeypatch, tmp_pat
     gs.cleanup(c)
     want = [_stop_of(c), _stop_of(w)] + ([_stop_of(c)] if runs == 2 else [])
     assert [x[0] for x in calls] == want
+
+
+def test_sealed_env_turns_feedback_filing_off(monkeypatch):
+    monkeypatch.setenv("SUPERLITE_FEEDBACK_FILING", "on")
+    assert gs._env()["SUPERLITE_FEEDBACK_FILING"] == "off"

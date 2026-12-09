@@ -36,7 +36,7 @@ import shlex  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-from collections.abc import Iterable  # O(1)
+from collections.abc import Callable, Iterable  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
@@ -273,6 +273,15 @@ class Task:  # O(1)
         if not self.fields.get("repo"):  # O(1)
             return None  # O(1)
         return {"root": strip_ticks(self.field_text("repo")), "test": strip_ticks(self.field_text("repo test")), "ship": strip_ticks(self.field_text("repo ship"))}  # O(k*s)
+
+    @property  # O(1)
+    def also_touches(self) -> list[str]:  # O(k*s*A) the Also-touches entries, braces expanded
+        out: list[str] = []  # O(1)
+        for raw in self.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                out.extend(expand_braces(part) if part else [])  # O(A)
+        return out  # O(1)
 
     @property  # O(1)
     def owns(self) -> list[str]:  # O(k*s*A) the local view: an external task owns nothing here
@@ -2773,6 +2782,8 @@ def _test_full_ios(root: Path | None) -> bool:  # O(repo) the root's `.maxapp` `
 def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
     out: set[str] = set()  # O(1)
     import testcmd  # lazy | O(1)
+    import ship_tool  # lazy | O(1)
+    tool = ship_tool.name()  # O(1)
     for seg in testcmd._segments(cmd)[::2]:  # unquoted separators only; the operators sit between the segments | O(s)
         try:  # O(1)
             words = shlex.split(seg)  # O(s)
@@ -2783,7 +2794,7 @@ def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the 
         head = [os.path.basename(w) for w in words[:2]]  # O(1)
         if head in (["swift", "test"], ["swift", "build"]) and not any(w.split("=", 1)[0] in ("--swift-sdk", "--triple") for w in words):  # O(w)
             out |= host_conds()  # O(1)
-        elif head == ["maxapp", "test"]:  # O(1)
+        elif tool is not None and head == [tool, "test"]:  # the configured ship tool's test command | O(1)
             if "--ios-only" not in words:  # O(w)
                 out |= destination_conds("platform=macOS")  # O(1)
             if "--ios" in words or "--ios-only" in words or _test_full_ios(root):  # O(w)
@@ -3762,6 +3773,9 @@ def _repo_key(plan: Plan, t: Task) -> str:  # O(d) the resolved external root of
 
 def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** fields of every task
     out: list[Issue] = []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import ship_tool  # lazy | O(1)
     for t in plan.tasks:  # O(n) iterations
         repo = t.repo  # O(k*s)
         if repo is None:  # O(1)
@@ -3774,7 +3788,7 @@ def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** field
         if not repo["test"]:  # O(1)
             out.append(Issue(f"{t.id}: external repo task has no **Repo test:** line (the test command run in its tree)", [t.id]))  # O(1)
         if not repo["ship"]:  # O(1)
-            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. maxapp ship -C {{tree}})", [t.id]))  # O(1)
+            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. {ship_tool.name() or 'the ship tool'} ship -C {{tree}})", [t.id]))  # O(1)
         elif "{tree}" not in repo["ship"] and "{root}" not in repo["ship"]:  # O(s)
             out.append(Issue(f"{t.id}: **Repo ship:** names neither {{tree}} nor {{root}}; it would run in the coordinator's checkout", [t.id]))  # O(1)
         if not plan.path:  # O(1)
@@ -3970,13 +3984,32 @@ def cmd_external(args: argparse.Namespace) -> int:  # O(git + test run) the tree
     return 0  # O(1)
 
 
-def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
+RELEASED = re.compile(r"^[-*+ ]*resume:\s*released\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)")  # O(1) | the ledger line `orchestrator resume` writes for a released dispatch (#1697)
+
+
+def ledger_dispatched(sl_dir: Path) -> set[str]:  # O(L) | tasks the ledger shows dispatched: commits, `unblocked: dispatched` lines, minus a later `resume: released` line
+    committed: set[str] = set()  # O(1)
     out: set[str] = set()  # O(1)
     ledger = sl_dir / "progress.md"  # O(1)
-    if ledger.is_file():  # O(1)
-        out.update(re.findall(rf"^- commit ({TASK_ID})\b", ledger.read_text(encoding="utf-8", errors="replace"), re.M))  # O(c)
-        for line in re.findall(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", ledger.read_text(encoding="utf-8", errors="replace"), re.M):  # O(c)
-            out.update(line.split())  # O(tasks)
+    if not ledger.is_file():  # O(1)
+        return out  # O(1)
+    for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():  # O(L) iterations
+        m = re.match(rf"^- commit ({TASK_ID})\b", line)  # O(1)
+        if m:  # O(1)
+            committed.add(m.group(1))  # O(1)
+            continue  # O(1)
+        m = re.match(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", line)  # O(1)
+        if m:  # O(1)
+            out.update(m.group(1).split())  # O(tasks)
+            continue  # O(1)
+        m = RELEASED.match(line)  # O(1)
+        if m:  # O(1)
+            out.difference_update(m.group(1).split())  # O(tasks)
+    return out | committed  # O(tasks)
+
+
+def pool_tasks(sl_dir: Path) -> set[str]:  # O(pool) | tasks a pool agent holds or runs
+    out: set[str] = set()  # O(1)
     pool = sl_dir / "pool.json"  # O(1)
     if pool.is_file():  # O(1)
         try:  # O(1)
@@ -3987,6 +4020,46 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
         except (ValueError, AttributeError):  # O(1)
             pass  # O(1)
     return out  # O(1)
+
+
+def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
+    return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
+
+
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be read or rewritten
+    return _rewrite_sent(sl_dir, "drop_sent", lambda cur: {k: v for k, v in cur.items() if k not in task_ids})  # O(S)
+
+
+def restore_sent(sl_dir: Path, before: dict[str, Any]) -> bool:  # O(S) | put back the records a drop_sent removed, in their old order; a record written since wins
+    return _rewrite_sent(sl_dir, "restore_sent", lambda cur: {**before, **cur})  # O(S)
+
+
+def _rewrite_sent(sl_dir: Path, who: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:  # O(S) | read, change and replace sent.json under its lock; a file that is not a JSON object stays as it is
+    try:  # O(1)
+        sl_dir = Path(sl_dir)  # O(1)
+        if not (sl_dir / "sent.json").exists():  # O(1)
+            return True  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            try:  # O(1)
+                records = json.loads(out.read_bytes())  # O(S)
+            except FileNotFoundError:  # O(1)
+                return True  # O(1)
+            if not isinstance(records, dict):  # O(1)
+                print(f"{who}: {out} is not a JSON object", file=sys.stderr)  # O(1)
+                return False  # O(1)
+            tmp.write_text(json.dumps(change(records), indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+        return True  # O(1)
+    except (OSError, ValueError) as e:  # O(1)
+        print(f"{who}: {e}", file=sys.stderr)  # O(1)
+        return False  # O(1)
 
 
 def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)
@@ -4475,14 +4548,15 @@ def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
             sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
         import pt_review  # O(1)
         try:  # O(1)
-            for i, tok in enumerate(argv):  # a run folder after --plan becomes its plan file | O(len argv)
+            keep = argv[0] == "packet" and "--inline" in argv  # O(len argv)
+            for i, tok in enumerate(argv):  # a run folder after --plan becomes its plan file; `packet --inline` keeps it as its state folder (#1575) | O(len argv)
                 if tok == "--plan" and i + 1 < len(argv):  # O(1)
                     argv[i + 1] = anchor_plan(argv[i + 1])  # O(d)
-                    if Path(argv[i + 1]).is_dir():  # O(1)
+                    if not keep and Path(argv[i + 1]).is_dir():  # O(1)
                         argv[i + 1] = str(resolve_plan(argv[i + 1]))  # O(d)
                 elif tok.startswith("--plan="):  # O(1)
                     val = anchor_plan(tok[7:])  # O(d)
-                    if Path(val).is_dir():  # O(1)
+                    if not keep and Path(val).is_dir():  # O(1)
                         val = str(resolve_plan(val))  # O(d)
                     argv[i:i + 1] = ["--plan", val]  # O(len argv)
                     break  # O(1)

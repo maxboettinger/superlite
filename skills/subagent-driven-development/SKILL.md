@@ -7,7 +7,7 @@ description: Use when executing a superlite plan that has a %% taskgraph. Runs a
 
 You are the coordinator: you decide, dispatch and rule; scripts do definite work; agents write, review and fix.
 
-Shorthand: `SUPERLITE` = plugin root, two levels above this skill's "Base directory for this skill: ..." path (`cygpath -u` it first). `SL="$SUPERLITE/skills/subagent-driven-development/scripts/sl"`; run it as `"$SL" ...`. `PLAN` = the plan file; pass `--plan $PLAN` everywhere. Exit 3: no Python.
+Shorthand: `SUPERLITE` = plugin root, two levels above this skill's "Base directory for this skill: ..." path (`cygpath -u` it first). `SL="$SUPERLITE/skills/subagent-driven-development/scripts/sl"`; run it as `"$SL" ...`. `PLAN` = the plan file (no plan: `.superlite`); pass `--plan $PLAN` everywhere.
 
 **You never edit code or run raw `pytest`; fixes go to fixer agents per `fixing.md`. Never pass `model` to a superlite agent.**
 
@@ -20,7 +20,7 @@ Shorthand: `SUPERLITE` = plugin root, two levels above this skill's "Base direct
 
 Fleet mode (user asks): `"$SL" fleet on` before the first dispatch, then `fleet.md`: every role a worker, never in-process; missing or BLOCKED: report BLOCKED.
 - Names: each Agent `description` is what `"$SL" fleet name <Tn or role> --plan $PLAN` prints (`sl:<repo>-<worktree>-<id>`).
-- Prime: `"$SL" build_prime --plan $PLAN` prints `hash size`, writes `.superlite/prime.md`.
+- Prime: `"$SL" build_prime --plan $PLAN` writes `.superlite/prime.md`.
 - Incidents: a BLOCKED or NEEDS_CONTEXT report is `"$SL" incident add --agent coordinator --file <task file> --line 0 --context "BLOCKED Tn: <why>"` (`--file`, `--line`, `--context` required; `--kind` optional, `incident add --help` lists the kinds).
 - MCP: agents inherit the session's MCP tools; a project MCP server is approved before dispatch (background agents prompt in main).
 - Graphify: `"$SL" graphify_gate`: `use` false: skip. Installed: `graphify update .`. `needs_install` and `allowed`: `uv tool install graphifyy`, `graphify extract . --code-only`. Only you run it.
@@ -46,7 +46,7 @@ flowchart TB
   M --> D[DONE reports] --> C[commit_task T.. --dispatch] --> A
 ```
 
-Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy, current, tier = the line's, T0 haiku). Sending a task sets `busy: true`, `current: Tn` (batch `Tn,Tm`); `commit_task` frees members singly. Never edit pool.json by hand (zsh: quote loop vars; `status`, `path` reserved): `"$SL" pool` and `dispatch` keep it.
+Keep `.superlite/pool.json` (agents: id, tasks, files, context_k, idle_min, busy, current, tier = the line's, T0 haiku). Sending a task sets `busy: true`, `current: Tn` (batch `Tn,Tm`); `commit_task` frees members singly. Never hand-edit pool.json (zsh: quote loop vars; `status`, `path` reserved).
 
 1. `"$SL" dispatch --plan $PLAN --cap 10` prints per ready task: `Tn agent=ID tier=T`, `Tn poll ID,ID tier=T` or `Tn fresh tier=T agent=TYPE`; `Tn` may be a batch `Tn,Tm` (same tier, never critical-path; `--batch 1` turns it off). Tiers come from `config/routing.json` via lint, never overridden (but `routing retry`); agents take only their tier. Start all.
 2. Per line: `agent=ID`: SendMessage it the task. `poll ID,ID`: one SendMessage to each, "Relevance 0-10 for Tn (files, consumes)? Reply `score: N - reason`"; next turn highest wins (tie: least `context_k`). `fresh tier=T agent=TYPE`: Agent TYPE with the message "Read <abs>/.superlite/prime.md, then reply READY" (haiku: `prime-haiku.md`); never paste the prime; send the task only after its reply `READY`, then `"$SL" pool add ID --tier T --current Tn`. Idle: `"$SL" pool busy ID Tn[,Tm]` (batch: `pool add --current Tn,Tm`). `evict=ID` (stderr): drop it. `dispatch` never offers a busy agent or one past `routing.json` limits. Stderr `unstable=Tn <reason>; rerun sl plan_tools lint --stable`: patch, re-lint; a FIX task held only by `depends on unstable <ids>` is offered once those ids are committed.
@@ -66,7 +66,7 @@ flowchart LR
 ```
 
 - Matching tasks get `superlite:package-reviewer` on commit; others one per package (last: per task). Fleet: `fleet spawn --for-review Tn` or `--package X`; `--for-dispatch` prints `review: Tn`.
-- Brief: absolute `sl` path, commit or range, spec slice, `PLAN`, files, `incident hotspots`, adapter path. It reviews, fixes with regression tests, logs; no commits.
+- Brief: absolute `sl` path, commit or range, spec slice, `PLAN`, files, `incident hotspots`, adapter path. It reviews, fixes with tests, logs; no commits.
 
 ## Coordinator batching
 
@@ -83,14 +83,14 @@ flowchart TB
   G[all tasks reviewed + committed] --> ST[run_tests --full, wait]
   ST --> PK[packet from its summary]
   PK --> FR[reviewer] --> V{findings, suite red?}
-  V -- yes --> FX[fixers] --> ST2[run_tests --background]
+  V -- yes --> FX[fixers] -- up to round 3 --> ST
   V -- no --> W[run_tests --wait] --> Z[freeze]
 ```
 
 1. Gate: all tasks and reviews committed, all seams `verified`. Then run the project's format command once: over the run's changed files, or the whole tree when it takes no paths (workers skip that one), between `"$SL" format_edit start` and `format_edit restore` (it undoes edits outside the run's files); `commit_task Tn` per owning task for what it changed.
-2. `run_tests --full --background` (a run that ships: clean committed tree; autocommit off: `autocommit apply` first), then its `wait:` line, then `run_tests --base-skips` if it skipped tests. A plan's `## Running-app checks` run here once, by a checker (fleet.md; a worktree run also checks previews per package); FAIL lines are findings. Then build the packet: `"$SL" plan_tools packet --plan $PLAN --base <start-sha>` (a run without a plan: `"$SL" plan_tools packet --inline --spec <spec.md> --base <start-sha>`, no `--plan`; later rounds add `--previous <rounds.md>`) uses that run's summary, and writes `.superlite/review-packet.md`. UI screenshots (`.png`, `.jpg`, `.jpeg`) go in `.superlite/render/` first: the packet's `## Render evidence` section lists them. Write `.superlite/render/index.md` too, one `- <file>: <caption>` line per current screenshot: only those are listed.
-3. Start a fresh final reviewer. Fleet on (inline builds too): `"$SL" fleet spawn --role final-reviewer --plan $PLAN`, then `"$SL" fleet send Wn --brief <abs>/.superlite/review-packet.md --label FR<round> --plan $PLAN`. Fleet off: Agent `superlite:final-reviewer`, brief = the absolute `sl` path and "read .superlite/review-packet.md", nothing more. Plus opinion pass (`fixing.md`). The tree stays frozen. Reply: `Verdict: APPROVED`/`CHANGES_REQUESTED`, `file:line - problem - fix - tier N` lines. No `Checked:` block (fast path too) or a ` partial` APPROVED is no review: start a fresh one. Full: `--full` on `fleet send` (Agent: `Full review` in the brief).
-4. Red suite lines are findings. Send all to fixers (`fixing.md`; a run without a plan too); then `commit_task Tn` per owner (`--claim F --ruling TEXT` outside Owns) and one more `run_tests --background`.
+2. `run_tests --full --background` (a run that ships: clean committed tree; autocommit off: `autocommit apply` first), then its `wait:` line, then `run_tests --base-skips` if it skipped tests. A plan's `## Running-app checks` run here once, by a checker (fleet.md; a worktree run also checks previews per package); FAIL lines are findings. Then build the packet: `"$SL" plan_tools packet --plan $PLAN --base <start-sha>` (no plan: `"$SL" plan_tools packet --inline --spec <spec.md> --base <start-sha>`, no `--plan`; inline may take `--plan <run folder>`; round 1 and `--full` add `--full-diff`, later rounds add `--since <sha>` (prior `reviewed head:`) with `--previous <rounds.md>`) uses that run's summary, and writes `.superlite/review-packet.md`. UI screenshots (`.png`, `.jpg`, `.jpeg`) go in `.superlite/render/` first: the packet's `## Render evidence` section lists them. Write `.superlite/render/index.md` too, one `- <file>: <caption>` line per current screenshot: only those are listed.
+3. Start a fresh final reviewer. Fleet on (inline builds too): `"$SL" fleet spawn --role final-reviewer --plan $PLAN`, then `"$SL" fleet send Wn --brief <abs>/.superlite/review-packet.md --label FR<round> --plan $PLAN`. Fleet off: Agent `superlite:final-reviewer`, brief = the absolute `sl` path and "read .superlite/review-packet.md", nothing more. Round 1 and `--full` start the opinion pass (`fixing.md`) with it, in the background: `"$SL" opinion run --stage review --plan $PLAN --round N --input <abs>/.superlite/review-packet.md --member sol`. The tree stays frozen. No `Checked:` block (fast path too) or a ` partial` APPROVED is no review: start a fresh one. Full: `--full` on `fleet send` (Agent: `Full review` in the brief).
+4. Red suite lines are findings. Send all to fixers (`fixing.md`); then `commit_task Tn` per owner, one more `run_tests --background`; next round: `verification-before-completion`.
 5. Before the final commit, `"$SL" run_tests --wait`; green means freeze.
 
 ## Measure and budget
@@ -111,5 +111,4 @@ Ask only for an irreversible, destructive, security-sensitive or outward step (m
 
 | Thought or act | Do instead |
 |---|---|
-| Editing code, raw `pytest`, or a foreground suite | Fixer agent; `run_tests --background` |
 | `sleep`/`until grep` polling loop | `fleet wait --wave`, `run_tests --wait` |

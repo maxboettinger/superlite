@@ -24,7 +24,7 @@ Cases file: a JSON list; each case has `id`, `repo` (a local repository), `base`
 - `--cost-cap` (default 10 USD) stops spending; the remaining trials are written as `skipped`.
 - `--dry-run` prints the planned order and the resolved config ids without running anything.
 - `--agent-cmd` and `--judge-cmd` replace the agent and the judge; the agent command may use `{prompt_file} {model} {effort} {budget} {arm} {workdir}`, the judge `{diff_file} {title}`. The tests use a fake agent and a fake judge (`tests/bench/fixtures/replay/`), never a live agent.
-- Output: `replay.jsonl` in `--out` (default under the bench results folder). Read it with `sl experiment report <id> --rows <that file>`.
+- Output: `replay.jsonl` in `--out` (default under the bench results folder). Read it with `sl experiment report <id> --rows <that file>`. For an experiment missing from experiments.json the report infers the arms from the rows: the first declared arm list, then the remaining arms in first-seen order. For a stored experiment the report prints `excluded (arm not in the experiment): <arm> <n>` for rows of an arm the experiment does not name.
 
 ## What a sound comparison needs
 

@@ -89,6 +89,7 @@ from typing import Any  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
 import autocommit  # noqa: E402 | O(1)
+import finding_check  # noqa: E402 | O(1)
 import pyroots  # noqa: E402 | O(1)
 import _pyrun  # noqa: E402 | O(1)
 from pool import currents  # noqa: E402 | O(1)
@@ -100,6 +101,7 @@ IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking 
 SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer | O(1)
 COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # O(1)
 SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8 | O(1)
+RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}  # O(1)
 TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")  # O(1)
 
 IMPORT_TIMEOUT = 120  # seconds one import batch may run unless SUPERLITE_IMPORT_TIMEOUT says otherwise | O(1)
@@ -873,6 +875,26 @@ def seams(plan: str | Path) -> list[tuple[str, str]]:  # O(n + e), plan parsed o
     return pairs  # O(1)
 
 
+def awaiting(log: str | Path, task: str) -> bool:  # O(K)
+    """True when an incident awaits `task`: its newest entry at the location names it and is not resolved (#1581)."""
+    p = Path(log)  # O(1)
+    if not p.is_file():  # O(1)
+        return False  # O(1)
+    newest: dict[tuple[str, int], dict[str, Any]] = {}  # O(1)
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(K) iterations
+        try:  # O(1)
+            e = json.loads(ln)  # O(m)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        if isinstance(e, dict) and "file" in e and e.get("kind") != "verified":  # O(1)
+            try:  # O(1)
+                line = int(e.get("line") or 0)  # O(1)
+            except (TypeError, ValueError):  # O(1)
+                line = 0  # O(1)
+            newest[(str(e["file"]).replace("\\", "/"), line)] = e  # a later entry overwrites | O(1)
+    return any(e.get("awaits") == task and str(e.get("resolution", "")).lower() not in RESOLVED_STATES for e in newest.values())  # O(K)
+
+
 def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:  # O(c + s) + process spawn per matching seam
     """Background `pt_review contract --seam` for each seam of `task` now fully committed.
 
@@ -882,8 +904,11 @@ def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str
     for a_, b_ in seams(plan):  # O(s) iterations
         if task in (a_, b_) and a_ in done and b_ in done:  # O(1)
             spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan,  # O(1) + process spawn
-                                           "--seam", f"{a_},{b_}", "--log", log))  # O(1)
+                                           "--seam", f"{a_},{b_}", "--log", log, "--ledger", ledger))  # O(1)
             launched.append(f"{a_},{b_}")  # O(1)
+    if awaiting(log, task):  # an incident waited for this task: close it now that it is committed (#1581) | O(K)
+        spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan, "--after", task, "--log", log, "--ledger", ledger))  # O(1) + process spawn
+        launched.append(f"after {task}")  # O(1)
     return launched  # O(1)
 
 
@@ -1204,6 +1229,25 @@ def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> t
         return foreign, None if foreign else git(*commit, check=False, env=env)  # O(m) + process spawn
 
 
+FIX_ID = re.compile(r"F-(?:[A-Z]{1,3}\d+[A-Za-z]?|C)-\d+")  # the middle part is a task id or C, as findings route emits it | O(1)
+
+
+def fix_ids(values: Iterable[str]) -> list[str]:  # O(k); the ids of --fix values (repeated or comma-joined), first-seen order; a bad id exits 2 naming the form
+    ids: list[str] = []  # O(1)
+    for v in values:  # O(k)
+        for x in (p.strip() for p in v.split(",")):  # O(len v)
+            if not FIX_ID.fullmatch(x):  # O(1)
+                nt.die(f"--fix takes finding ids like F-T3-1 (or F-C-1), not {x!r}")  # O(1)
+            if x not in ids:  # O(k)
+                ids.append(x)  # O(1)
+    return ids  # O(1)
+
+
+def fix_mark(sd: Path, ids: list[str]) -> autocommit.FixMark:  # O(r); the problem of the newest ledger row of the first id, "" without one
+    rows = [r for r in finding_check.load(sd) if r.get("id") == ids[0]]  # O(r)
+    return autocommit.FixMark(tuple(ids), str(rows[-1].get("problem") or "") if rows else "")  # O(1)
+
+
 def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
     """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
     reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
@@ -1475,7 +1519,8 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             if add:  # O(1)
                 git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
                 after = index_entries(add)  # O(e) + process spawn
-            title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
+            fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None  # O(r) file read
+            title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
             trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
             commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
             index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
@@ -1499,7 +1544,7 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             put_back()  # O(e) + process spawns
             raise  # O(1)
     else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched | O(m) + git spawns
-        sha, reused = autocommit.record(tid, task["title"], mine, a.plan)  # O(m) + process spawn
+        sha, reused = autocommit.record(tid, task["title"], mine, a.plan, fix=fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None)  # O(m + r) + process spawn
         if reused:  # nothing changed since the task's own checkpoint: no new commit | O(1)
             if not hasattr(a, "unchanged"):  # O(1)
                 a.unchanged = set()  # O(1)
@@ -1543,6 +1588,8 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
     ap.add_argument("--claim", action="extend", nargs="+", default=[], metavar="FILE",  # O(1)
                     help="record that the one named task also commits FILE (needs --ruling); commits nothing")  # O(1)
     ap.add_argument("--ruling", help="why --also or --claim is needed; written to the ledger")  # O(1)
+    ap.add_argument("--fix", action="append", default=[], metavar="IDS",  # O(1)
+                    help="the checkpoint of one task closes these findings (F-Tn-k[,F-Tn-m], repeatable): fix subject and fix mark")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     given = bool(a.plan)  # O(1)
     plan_arg = a.plan or nt.DEFAULT_PLAN  # the --plan value as passed, for the dismiss hint | O(1)
@@ -1584,6 +1631,9 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
         nt.die("--also needs --ruling TEXT")  # O(1)
     if a.claim and not a.ruling:  # O(1)
         nt.die("--claim needs --ruling TEXT")  # O(1)
+    a.fix = fix_ids(a.fix)  # O(k)
+    if a.fix and (a.claim or len(a.task) != 1):  # O(1)
+        nt.die("--fix takes one task and cannot be combined with --claim")  # O(1)
     if a.claim and a.also:  # O(1)
         nt.die("--claim and --also cannot be combined")  # O(1)
     if a.claim and len(a.task) != 1:  # O(1)

@@ -19,7 +19,7 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 `wait` tells a live lead once when the Herdr panes of its fleet workers stay gone for GONE_MS (a crash), and flags it; a worker counts only while it holds an unreported task, and a remote worker is listed by its own machine, an unreachable one never gone (#996).
 `answer` takes one answer rule (backlog_answer, #586): a label, a label plus a note, or free text up to 2000 characters. `_shipped` also runs for a batch without lead or worktree (`ship B done` on a planned batch, #585).
 `remove_worktree` is the git-only worktree and branch removal (a PR head gets `-D`, #589); `_shipped(push=False)` uses it, never maxapp. A failed cleanup line carries git's error and the core.bare cause and is stored as the batch's `cleanup_owed`. `start` blocks a batch whose worktree.ensure raises or gives the main checkout.
-`sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind (cmd_plan calls it, #590); every other state prints one `sync:` line and leaves HEAD alone.
+`sync_main` fast-forwards the main checkout to origin's default branch when it is on that branch, clean and behind, or moves a detached ancestor with `git checkout --detach` (cmd_plan calls it, #590); `sync_after_ship` does the same after each shipped batch (#1688). A bisect, rebase or merge in progress, a dirty tree and local commits are never moved: one `sync:` line names each skip.
 `run_end` turns main's fleet off when every batch is shipped or parked and only stopped workers remain, or names `sl fleet off` while a worker lives; every `wait` exit but TIMEOUT appends its line (#590). It stays silent while a resumable batch is left and names each parked batch whose from-main ship holds or waits for the ship lock (#1365). While another run's worker in the same session fleet lives, the fleet stays on and the ended run only leaves it (#1459).
 `start` starts no batch below the free-disk floor (trees.disk_gate, SUPERLITE_DISK_FLOOR_GB): it prints `BLOCKED: waiting for disk: ...` per batch, which keeps its state, and a warn level prints one line (#672). The ship cleanup shuts down and deletes every simulator the lead listed in `.superlite/simulators.txt` and records the ones it could not as the batch's `simulators_owed` (#672).
 `start` lets two batches share a file both list in `append_only` (#602). Exit 0 done, 2 refused, 3 BLOCKED. Fleet modules are imported inside functions so tests can swap them.
@@ -49,6 +49,7 @@ import backlog_brief as bb  # noqa: E402 | O(1) imported here, so a test's stub 
 import backlog_checks as bc  # noqa: E402 | O(1)
 import backlog_state as bs  # noqa: E402 | O(1)
 import testcmd  # noqa: E402 | O(1)
+import usage_limits  # noqa: E402 | O(1)
 import run_config  # noqa: E402 | O(1)
 import experiment  # noqa: E402 | O(1)
 
@@ -73,6 +74,14 @@ ANSWER_MAIN = ("Main answered your question as AI orchestrator, not Max: read {a
                "(user: Max's decision, main: main's ruling); record each that way, then go on with the batch.")
 ANSWERS_LINE = ("- Answers given mid-run: {names} in .superlite/ (also under Max's decisions or main's rulings above; each file's by "
                 "names who answered; never ask them again)")
+BG_LINE = ("- Background commands seen running before the park stopped the lead (each cut to 80 characters; the stop killed them): {cmds}. "
+           "Check each one's state and output before you rerun any.")
+STAMPED = ("Main ran `python3 scripts/test_layers.py stamp {layer}` in your worktree ({out}); bump sees it. "
+           "Edit no file the {layer} layer covers from now on, or ask again.")
+LIMIT_RESUME = ("superlite: the usage limit that stopped your last turn has reset. Go on with the batch from where you stopped; "
+                "end your turn only with a Status line.")
+NO_HEADROOM = ": no account with headroom; "  # the start refusal of a lead whose spawn found no account with headroom: a usage limit may clear it (#1692)
+RESUME_MS = 60000  # a paused batch resumes this long after its reset
 TELL = "superlite: main says (sl backlog tell): {text}"
 
 CLEANUP = Path(".superlite") / "cleanup-cmd.json"  # O(1)
@@ -196,6 +205,8 @@ def _resume_state(batch: dict[str, Any], wt: Path, branch: str) -> list[str]:
     names = [x.name for x in sorted((wt / ".superlite").glob("answer-*.json"))]  # O(a log a)
     if names:  # O(1)
         out.append(ANSWERS_LINE.format(names=", ".join(names)))  # O(a)
+    if batch.get("bg_at_park"):  # O(1)
+        out.append(BG_LINE.format(cmds="; ".join(f"`{cut(str(c))[:80]}`" for c in batch["bg_at_park"])))  # O(c)
     return out  # O(1)
 
 
@@ -331,6 +342,18 @@ def _idle(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], states: di
         _park(p, sd, data.get("repo", ""), b, f"idle {m} min: re-prompt not delivered", out)  # O(size)
         return out  # O(1)
     return [f"{bid} idle {m} min: re-prompted"]  # O(1)
+
+
+def _bg_at_park(sd: Path, lead: str) -> list[str]:  # O(w + p^2): the lead's background commands; [] for a remote, t3 or paneless lead and on any error (#1704)
+    try:  # O(1)
+        import fleet_state
+        import fleet_waits
+        w = fleet_state.load(sd)["workers"].get(lead) or {}  # O(w)
+        if w.get("machine") or w.get("backend") == "t3" or not w.get("pane_id"):  # O(1)
+            return []  # O(1)
+        return [str(c) for c in fleet_waits.bg_commands(str(w["pane_id"]))]  # O(p^2)
+    except Exception:  # O(1)
+        return []  # O(1)
 
 
 def _stop(sd: Path, lead: str) -> None:  # O(w)
@@ -656,10 +679,21 @@ def _start_once(a: argparse.Namespace) -> int:
         if not fleet_on and not fleet_state.is_on(sd):  # O(w)
             fleet.main(["on", "--plan", str(sd)])  # O(w)
         fleet_on = True  # O(1)
+        import contextlib
+        import io
+        spawned, real = io.StringIO(), sys.stdout  # O(1)
+
+        class _Tee(io.TextIOBase):  # O(1): the spawn's lines reach stdout at once and also land in `spawned`
+            def write(self, t: str) -> int:  # O(len)
+                spawned.write(t)  # O(len)
+                real.write(t)  # O(len)
+                return len(t)  # O(1)
         try:  # O(1)
-            rec = fleet_lead.spawn_lead(sd, wt, lrc["lead"]["model"], rc=lrc)  # O(1) + spawns
+            with contextlib.redirect_stdout(_Tee()):  # O(1)
+                rec = fleet_lead.spawn_lead(sd, wt, lrc["lead"]["model"], rc=lrc)  # O(1) + spawns
         except SystemExit:  # O(1)
-            print(f"BLOCKED: {bid} lead did not start; {bid} keeps its state, rerun sl backlog start {bid}")  # O(1)
+            why = NO_HEADROOM if "BLOCKED: no account with headroom" in spawned.getvalue() else "; "  # O(len)
+            print(f"BLOCKED: {bid} lead did not start{why}{bid} keeps its state, rerun sl backlog start {bid}")  # O(1)
             code = 2  # O(1)
             continue  # O(1)
         try:  # O(1)
@@ -677,6 +711,8 @@ def _start_once(a: argparse.Namespace) -> int:
                       "gone_seen": {}, "gone_workers": [], "phase": phase, "plan_returned": False,
                       "leads": list(x.get("leads") or []) + [{"id": rec["id"], "phase": phase, "model": lrc["lead"]["model"]}]})  # O(1)
             x.pop("after", None)  # O(1)
+            for k in ("limited_until", "limited_account", "bg_at_park"):  # O(1)
+                x.pop(k, None)  # O(1)
             if replan:  # O(1)
                 x.pop("plan", None)  # O(1)
             if arm:  # O(1)
@@ -734,14 +770,21 @@ def _cost(fn: str, *args: object) -> None:  # O(1)
         pass  # O(1)
 
 
-def _park(p: Path, sd: Path, repo: str, b: dict[str, Any], reason: str, out: list[str]) -> None:  # O(size)
+def _park(p: Path, sd: Path, repo: str, b: dict[str, Any], reason: str, out: list[str], capture: bool = True) -> None:  # O(size)
     import fleet  # noqa: F401
     import ship_lock
     bid, lead = b["id"], b["lead"]  # O(1)
+    bg = _bg_at_park(sd, lead) if capture else []  # before the stop closes the pane | O(w + p^2)
 
     def mark(d: dict[str, Any]) -> None:  # O(b)
         x = bs.batch(d, bid)
         x["state"], x["reason"] = "parked", reason
+        x.pop("limited_until", None)  # O(1)
+        x.pop("limited_account", None)  # O(1)
+        if bg:  # O(1)
+            x["bg_at_park"] = bg  # O(1)
+        else:  # O(1)
+            x.pop("bg_at_park", None)  # O(1)
     bs.update(p, mark)  # O(size)
     _cost("record", Path(p).parent.parent, {**b, "state": "parked", "reason": reason}, "parked")  # O(size)
     try:  # O(1)
@@ -1045,9 +1088,12 @@ def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | 
     if owed_line:  # O(1)
         out.append(owed_line)  # O(1)
     if not b.get("worktree") or wt is None:  # O(1)
+        out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))  # O(repo)
         return _drop_done_steps(p, root, b, out)  # O(size)
     if push:  # O(1)
-        rc, msg = _run(["maxapp", "ship", "-C", str(wt)], root)  # O(cmd)
+        import ship_tool  # O(1)
+        tool = ship_tool.name()  # O(1)
+        rc, msg = _run([tool, "ship", "-C", str(wt)], root) if tool else (127, ship_tool.missing("ship"))  # O(cmd)
         if rc:  # O(1)
             line = f"{bid} cleanup: {([x for x in msg.splitlines() if x.strip()] or ['failed'])[-1].strip()[:120]}"  # O(out)
             git_err = _git_err(msg)  # O(out)
@@ -1069,6 +1115,7 @@ def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | 
         else:
             x.pop("cleanup_owed", None)
     bs.update(p, mark)  # O(size)
+    out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))  # O(repo)
     return _drop_done_steps(p, root, b, out)  # O(size)
 
 
@@ -1119,6 +1166,67 @@ def _build_start(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt:
     return out  # O(1)
 
 
+def _lead_account(sd: Path, lead: str) -> str | None:  # O(w): the account of the lead's worker record, without a remote's `@label`; None when unknown
+    try:  # O(1)
+        import fleet_state
+        acct = str((fleet_state.load(sd)["workers"].get(lead) or {}).get("account") or "")  # O(w)
+    except Exception:  # O(1)
+        return None  # O(1)
+    return acct.split("@")[0] or None  # O(1)
+
+
+def _lead_profile(sd: Path, lead: str) -> str | None:  # O(w): the claude-profile name of the lead's worker record (an older record has none); None when unknown
+    try:  # O(1)
+        import fleet_state
+        prof = str((fleet_state.load(sd)["workers"].get(lead) or {}).get("profile") or "")  # O(w)
+    except Exception:  # O(1)
+        return None  # O(1)
+    return prof or None  # O(1)
+
+
+def _limit_pause(p: Path, sd: Path, b: dict[str, Any], rec: dict[str, Any], until: int) -> list[str]:  # O(size)
+    """The lead stopped on a usage limit: keep the batch running but paused until the reset (#1692)."""
+    acct = _lead_account(sd, b["lead"])  # O(w)
+    if acct:  # O(1)
+        usage_limits.mark(acct, until)  # O(a)
+        prof = _lead_profile(sd, b["lead"])  # the entry name `current` or a config-dir basename may differ from the profile name other runs hold | O(w)
+        if prof and prof != acct:  # O(1)
+            usage_limits.mark(prof, until)  # O(a)
+    now = _now_ms()  # O(1)
+
+    def mark(d: dict[str, Any]) -> None:  # O(b)
+        x = bs.batch(d, b["id"])
+        x.update({"limited_until": until, "since": now, "reprompted": False})
+        if acct:  # O(1)
+            x["limited_account"] = acct  # O(1)
+        else:  # O(1)
+            x.pop("limited_account", None)  # O(1)
+    bs.update(p, mark)  # O(size)
+    who = f"account {acct}" if acct else "its account (account unknown)"  # O(1)
+    return [f"{b['id']} paused: lead {b['lead']} hit the usage limit of {who}; resumes after {usage_limits.clock(until)}"]  # O(1)
+
+
+def _limit_wait(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any]) -> list[str]:  # O(size)
+    """A paused batch: nothing before the reset plus RESUME_MS, then the resume message to its lead."""
+    import fleet_io
+    until, acct, bid = int(b["limited_until"]), b.get("limited_account"), b["id"]  # O(1)
+    now = _now_ms()  # O(1)
+    if now < until + RESUME_MS:  # O(1)
+        return []  # O(1)
+
+    def mark(d: dict[str, Any]) -> None:  # O(b)
+        x = bs.batch(d, bid)
+        x.pop("limited_until", None)  # O(1)
+        x.pop("limited_account", None)  # O(1)
+        x.update({"since": now, "idle_at": 0})
+    bs.update(p, mark)  # O(size)
+    if fleet_io.main(["send", b["lead"], "--text", LIMIT_RESUME, "--plan", str(sd)]):  # O(w)
+        out: list[str] = []  # O(1)
+        _park(p, sd, data.get("repo", ""), b, "usage limit reset: resume not delivered to the lead", out)  # O(size)
+        return out  # O(1)
+    return [f"{bid} resumed: usage limit of {acct or 'its account'} reset at {usage_limits.clock(until)}"]  # O(1)
+
+
 def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
     import fleet_io
     import fleet
@@ -1133,6 +1241,8 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
                 states["v"] = False  # O(1)
         if states["v"] is not False and b["agent"] in states["v"]:  # the lead parked the batch itself and still lives
             _cost("record", root, b, "parked")  # O(size)
+            bg = _bg_at_park(sd, b["lead"])  # before the stop closes the pane | O(w + p^2)
+            bs.update(p, lambda d, bid=b["id"], bg=bg: bs.batch(d, bid).__setitem__("bg_at_park", bg) if bg else bs.batch(d, bid).pop("bg_at_park", None))  # the key holds this park's commands only, as _park does | O(size)
             try:  # O(1)
                 ship_lock.release(ship_lock.lock_path(data.get("repo", "")), b["id"])  # O(1)
             except (OSError, ValueError):  # O(1)
@@ -1140,6 +1250,9 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             _stop(sd, b["lead"])  # O(w)
             out.append(f"{b['id']} parked: {_cut(_flat(b.get('reason') or 'parked by its lead'), b['id'])}")  # O(len)
     for b in [x for x in data["batches"] if x["state"] == "running"]:  # O(b)
+        if b.get("limited_until"):  # O(1)
+            out.extend(_limit_wait(p, sd, data, b))  # O(size)
+            continue  # O(1)
         bid, wt, since = b["id"], Path(b.get("worktree") or ""), b.get("since", 0)  # O(1)
         rec = fleet_io.latest_stop(sd, b["lead"], since)  # O(m)
         q = wt / ".superlite" / "question.json"  # O(1)
@@ -1149,7 +1262,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             fresh = False  # O(1)
         if rec is not None and not fresh and fleet_io.waiting_bg(rec):  # O(1)
             import fleet_remote_account
-            if not fleet_remote_account.signed_out_stop(rec):  # a held background stop is no answer until fleet wait's release rule holds (#1196, #1409) | O(l)
+            if not fleet_remote_account.signed_out_stop(rec) and usage_limits.limit_until(rec.get("last"), _now_ms()) is None:  # a limit stop passes the gate like a sign-in stop (#1692); a held background stop is no answer until fleet wait's release rule holds (#1196, #1409) | O(l)
                 if states.get("v") is None:  # O(1)
                     try:  # O(1)
                         states["v"] = fleet.hc.agent_states()  # O(w)
@@ -1168,7 +1281,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
                 if b.get("merged"):  # PR is merged: the lead's pane ending is the normal end
                     out.extend(_shipped(p, sd, root, b, wt))  # O(size)
                     continue  # O(1)
-                _park(p, sd, data.get("repo", ""), b, "lead pane gone", out)  # O(size)
+                _park(p, sd, data.get("repo", ""), b, "lead pane gone", out, capture=False)  # O(size)
             elif isinstance(states["v"], dict) and b.get("agent") in states["v"] and b.get("worktree"):  # O(1)
                 out.extend(_gone(p, sd, b, states["v"]))  # O(w)
                 out.extend(_idle(p, sd, data, b, states))  # O(w + files)
@@ -1194,6 +1307,10 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             continue  # O(1)
         if b.get("merged"):  # O(1)
             out.extend(_shipped(p, sd, root, b, wt))  # O(size)
+            continue  # O(1)
+        until = usage_limits.limit_until(rec.get("last"), int(rec.get("t") or _now_ms()))  # O(len)
+        if until is not None and not STATUS.search(_stop_text(rec)):  # a report with a Status line is no limit stop, even when it opens with a limit quote | O(size)  # a usage-limit stop pauses the batch, never parks it (#1692) | O(1)
+            out.extend(_limit_pause(p, sd, b, rec, until))  # O(size)
             continue  # O(1)
         if rec.get("transcript"):  # O(1)
             try:  # O(1)
@@ -1269,29 +1386,47 @@ def _blocked_by_corrections(root: Path, d: str, file: str) -> tuple[str, str] | 
 
 
 def sync_main(root: Path, repo: str = "") -> list[str]:
+    """Plan-time sync (#590): fast-forward the main checkout, or move a detached ancestor to origin's default branch; at most one line.
+    A bisect, rebase or merge in progress, a dirty tracked file and local commits are never touched; every skip is one `sync:` line."""
+    return _sync(root, repo, "; triage reads the local files")  # O(repo)
+
+
+def sync_after_ship(root: Path, repo: str, bid: str) -> list[str]:
+    """The same move after batch `bid` shipped (#1688); the batch's own ship lock does not block it, another batch's does."""
+    return _sync(root, repo, "", own=bid)  # O(repo)
+
+
+def _sync(root: Path, repo: str, tail: str, own: str = "") -> list[str]:
     """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line.
+    A detached checkout that is an ancestor of origin's default branch moves with `git checkout --detach` (#1688).
     An uncommitted corrections file alone does not block it; when an incoming commit changes that file, the line names the command (#1479)."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # O(1) a lead or worker never moves main's checkout
+        return []  # O(1)
+    if not (Path(root) / ".git").exists():  # O(1) no checkout (a directory in a main checkout, a file in a linked worktree): spawn no git
         return []  # O(1)
     rc, out, _ = _git(root, ["remote"])  # O(1)
     if rc != 0 or "origin" not in out.split():  # O(1)
         return []  # O(1)
-    tail = "; triage reads the local files"  # O(1)
     rc, ref, _ = _git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])  # O(1)
     if rc != 0 or not ref.startswith("origin/"):  # O(1)
         return ["sync: origin/HEAD is not set; not fast-forwarded (git remote set-head origin --auto sets it)"]  # O(1)
     d = ref[len("origin/"):]  # O(1)
-    rc, cur, _ = _git(root, ["symbolic-ref", "--short", "HEAD"])  # O(1)
-    if rc != 0 or cur != d:  # O(1)
-        return [f"sync: main checkout is on {cur if rc == 0 else 'a detached HEAD'}, not {d}; not fast-forwarded{tail}"]  # O(1)
+    rc, cur, err = _git(root, ["branch", "--show-current"])  # O(1)
+    if rc != 0:  # O(1)
+        return [f"sync: git branch --show-current failed ({err}){tail}"]  # O(1)
+    detached = not cur  # O(1)
+    verb = "not moved" if detached else "not fast-forwarded"  # O(1)
+    if not detached and cur != d:  # O(1)
+        return [f"sync: main checkout is on {cur}, not {d}; not fast-forwarded{tail}"]  # O(1)
     if repo:  # O(1)
         import ship_lock
         try:  # O(1)
             held = ship_lock.holder(ship_lock.lock_path(repo))  # O(1)
         except Exception:  # O(1) an unreadable lock dir never stops the plan
             held = None  # O(1)
-        if isinstance(held, dict) and held.get("batch"):  # O(1)
-            return [f"sync: {held['batch']} holds the ship lock; not fast-forwarded (its merge fast-forwards the checkout)"]  # O(1)
+        if isinstance(held, dict) and held.get("batch") and held["batch"] != own:  # O(1)
+            how = "moves" if detached else "fast-forwards"  # O(1)
+            return [f"sync: {held['batch']} holds the ship lock; {verb} (its merge {how} the checkout)"]  # O(1)
     rc, _, err = _git(root, ["fetch", "--quiet", "origin", d], 60)  # O(repo)
     if rc != 0:  # O(1)
         return [f"sync: git fetch origin {d} failed ({err}){tail}"]  # O(1)
@@ -1304,7 +1439,13 @@ def sync_main(root: Path, repo: str = "") -> list[str]:
     if rc != 0 or not ahead.isdigit():  # O(1)
         return [f"sync: git rev-list failed ({err}){tail}"]  # O(1)
     if ahead != "0":  # O(1)
-        return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; not fast-forwarded{tail}"]  # O(1)
+        return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; {verb}{tail}"]  # O(1)
+    names = ("BISECT_LOG", "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")  # O(1)
+    rc, paths, err = _git(root, ["rev-parse", *[x for n in names for x in ("--git-path", n)]])  # O(1)
+    if rc != 0 or len(paths.splitlines()) < len(names):  # O(1)
+        return [f"sync: git rev-parse --git-path failed ({err}); {verb}{tail}"]  # O(1)
+    if any((root / x).exists() for x in paths.splitlines()):  # O(1)
+        return [f"sync: main checkout has a git bisect, rebase or merge in progress; {verb}{tail}"]  # O(1)
     rc, dirty, _ = _git(root, ["status", "--porcelain", "--untracked-files=no"])  # O(files)
     import corrections  # O(1)
     kept = False  # O(1)
@@ -1313,17 +1454,19 @@ def sync_main(root: Path, repo: str = "") -> list[str]:
         unmerged = _git(root, ["diff", "--name-only", "--diff-filter=U"])  # O(files)
         kept = all(r[0] == 0 for r in diffs) and unmerged[0] == 0 and not unmerged[1] and {n for r in diffs for n in r[1].splitlines()} == {corrections.FILE}  # O(files)
     if dirty and not kept:  # O(1)
-        return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; not fast-forwarded{tail}"]  # O(1)
+        return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; {verb}{tail}"]  # O(1)
     old = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    rc, _, err = _git(root, ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"])  # O(files)
+    cmd = ["checkout", "--detach", "--no-overwrite-ignore", "--quiet", f"origin/{d}"] if detached else ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"]  # O(1)
+    rc, _, err = _git(root, cmd)  # O(files)
     if rc != 0:  # O(1)
         why = _blocked_by_corrections(root, d, corrections.FILE) if kept else None  # O(size)
         if why:  # O(1)
-            return [f"sync: main checkout is {behind} behind origin/{d}; not fast-forwarded: origin/{d} changes {corrections.FILE}, "  # O(1)
+            return [f"sync: main checkout is {behind} behind origin/{d}; {verb}: origin/{d} changes {corrections.FILE}, "  # O(1)
                     f"{why[0]}; next: {why[1]}{tail}"]
-        return [f"sync: git merge --ff-only origin/{d} failed ({err}){tail}"]  # O(1)
+        return [f"sync: git {'checkout --detach' if detached else 'merge --ff-only'} origin/{d} failed ({err}){tail}"]  # O(1)
     new = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]  # O(1)
-    return [f"sync: main checkout fast-forwarded {old}..{new} to origin/{d} ({behind} new)"  # O(1)
+    what = f"moved {old}..{new} to origin/{d} (detached, {behind} new)" if detached else f"fast-forwarded {old}..{new} to origin/{d} ({behind} new)"  # O(1)
+    return [f"sync: main checkout {what}"  # O(1)
             + (f"; {corrections.FILE} keeps its uncommitted lines" if kept else "")]
 
 
@@ -1442,6 +1585,8 @@ def urgent(line: str) -> bool:  # a line main must see now: a question or a park
 def retry_refusal(line: str) -> bool:  # a start refusal that a later start can clear | O(len)
     if not line.startswith("BLOCKED:"):  # O(1)
         return False  # O(1)
+    if (line == "BLOCKED: no account with headroom" or f" lead did not start{NO_HEADROOM}" in line) and usage_limits.active():  # accounts wait on a usage limit: the paused lead resumes later (#1692) | O(a)
+        return True  # O(1)
     return any(x in line for x in ("waiting for disk:", "is still running", "no free slot", " waits for ", "shares files with running")) or line.endswith(", or --over-limit")  # O(len)
 
 
@@ -1684,6 +1829,67 @@ def _answers(f: str | Path, questions: Sequence[object] = ()) -> tuple[dict[str,
     return (out, by, steps, "") if not err else (None, {}, {}, err)  # O(1)
 
 
+def _stamp_cmd_layer(command: str) -> str | None:  # O(len): the layer of a `python3 scripts/test_layers.py stamp <layer> ...` step command, read as argv; None for any other command, a shell operator or an unbalanced quote
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)  # O(1)
+    lex.whitespace_split = True  # O(1)
+    try:  # O(1)
+        argv = list(lex)  # O(len)
+    except ValueError:  # O(1)
+        return None  # O(1)
+    if len(argv) < 4 or argv[0] not in ("python3", "python") or argv[1] != "scripts/test_layers.py" or argv[2] != "stamp" or argv[3] not in ("unit", "headless", "tui", "evals"):  # O(1)
+        return None  # O(1)
+    return None if any(set(x) <= set("();<>|&") for x in argv) else argv[3]  # an unquoted operator would chain another command | O(len)
+
+
+def stamp_layer(question: dict[str, Any], answer: str, step: dict[str, Any] | None) -> str | None:
+    """The layer main must stamp for this answer (#1701), or None: from a main step's stamp command, else from an answer that picks a stamp."""
+    if step:  # O(1)
+        return _stamp_cmd_layer(str(step.get("command", ""))) if step.get("runs") == "main" else None  # O(len)
+    label = answer.split("; note: ", 1)[0].strip()  # O(len)
+    offered = ba.labels_of(question)  # the labels without ` (Recommended)`, like the parsed answer | O(o)
+    if (offered and label not in offered) or not re.search(r"\bstamps?\b", label, re.I) or not re.search(r"\bby ruling\b", label, re.I):  # O(len)
+        return None  # O(1)
+    if re.search(r"\b(no|not|never|don't|do not|without)\b|n't\b", label, re.I):  # O(len)
+        return None  # O(1)
+    named = {"evals" if x.lower().startswith("eval") else x.lower() for x in re.findall(r"\b(unit|headless|tui|evals?)\b", label, re.I)}  # O(len)
+    if len(named) > 1:  # O(1)
+        return None  # O(1)
+    if named:  # O(1)
+        return next(iter(named))  # O(1)
+    m = re.search(r"\b(unit|headless|tui|evals?)\b", str(question.get("question", "")), re.I)  # O(len)
+    return ("evals" if str(m.group(1)).lower().startswith("eval") else str(m.group(1)).lower()) if m else None  # O(1)
+
+
+def _stamp(wt: Path, batch: str, n: int, qs: Sequence[object], ans: dict[str, str], by: dict[str, str], steps: dict[str, Any]) -> tuple[list[str], str]:
+    """Run the stamp of each answered question in the batch worktree: (lead message parts, error); a failure stops before any answer file exists."""
+    parts: list[str] = []  # O(1)
+    stamped: list[str] = []  # O(1)
+    if not (wt / "scripts" / "test_layers.py").is_file():  # O(1)
+        return parts, ""  # O(1)
+    for k, text in ans.items():  # O(4)
+        q = next((x for x in qs if isinstance(x, dict) and x.get("question") == k), {})  # O(q)
+        layer = stamp_layer(q, text, steps.get(k))  # O(len)
+        if not layer:  # O(1)
+            continue  # O(1)
+        who = "Max" if by.get(k) == "user" else "main"  # O(1)
+        label = text.split("; note: ", 1)[0].strip()  # O(len)
+        done = f"; already stamped: {', '.join(stamped)} (the store and progress.md keep them)" if stamped else ""  # O(1)
+        try:  # O(1)
+            r = subprocess.run([sys.executable, "scripts/test_layers.py", "stamp", layer, "--ruling", f"{who}'s answer to {batch} question {n}: {label}", "--root", str(wt)],
+                               cwd=wt, capture_output=True, text=True, timeout=120)  # O(run)
+        except (subprocess.TimeoutExpired, OSError) as e:  # O(1)
+            return parts, f"{batch} stamp {layer} failed ({type(e).__name__}): {_clean(str(e))[-300:]}{done}"  # O(1)
+        if r.returncode:  # O(1)
+            return parts, f"{batch} stamp {layer} failed ({r.returncode}): {_clean((r.stderr or r.stdout).strip())[-300:]}{done}"  # O(1)
+        stamped.append(layer)  # O(1)
+        lines = (r.stdout or "").strip().splitlines()  # O(size)
+        out = lines[-1] if lines else "stamped"  # O(1)
+        steps.pop(k, None)  # O(1)
+        parts.append(STAMPED.format(layer=layer, out=out))  # O(1)
+        print(f"{batch} stamped {layer}: {out}")  # O(1)
+    return parts, ""  # O(1)
+
+
 def cmd_answer(a: argparse.Namespace) -> int:
     import fleet_io
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
@@ -1706,6 +1912,9 @@ def cmd_answer(a: argparse.Namespace) -> int:
     if ans is None:  # O(1)
         return _refuse(err)  # O(1)
     n = int(b.get("questions", 0)) + 1  # O(1)
+    stamped, err = _stamp(Path(b["worktree"]), a.batch, n, qs, ans, by, steps)  # O(run)
+    if err:  # O(1)
+        return _refuse(err)  # O(1)
     if q.is_file():  # O(1)
         q.replace(ed / f"question-{n}.json")  # O(1)
     af = ed / f"answer-{n}.json"  # O(1)
@@ -1723,6 +1932,7 @@ def cmd_answer(a: argparse.Namespace) -> int:
     else:  # O(1)
         msg = f"Max answered your question: read {af} (record it as a Ruling), then go on with the batch."  # O(1)
     msg += (" " + ba.steps_text(steps)) if steps else ""  # O(steps)
+    msg += "".join(" " + s for s in stamped)  # O(stamped)
     rc = fleet_io.main(["send", b["lead"], "--text", msg, "--plan", str(sd)])  # O(w)
     if rc:  # O(1)
         bs.update(p, lambda d: bs.batch(d, a.batch).__setitem__("state", "needs_decision"))  # O(size)

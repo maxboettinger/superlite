@@ -9,9 +9,9 @@ OLD_RULES = [
     "chat design, build", "one AskUserQuestion (≤4), one design+plan",
     "human (approves plan first) or AI", '"decide yourself", away, headless, no AskUserQuestion: AI (a Ruling)',
     "`brainstorming`, no menu", "sl orchestrator set human|ai",
-    "build `brainstorming`", "plan `writing-plans`", "run `subagent-driven-development`", "bug `systematic-debugging`",
+    "build `brainstorming`", "plan `writing-plans`", "bug `systematic-debugging`",
     "TDD `test-driven-development`", "done `verification-before-completion`", "finish `finishing-a-development-branch`",
-    "**2+ tasks: `subagent-driven-development`,** loaded before the plan",
+    "**2+ tasks: `subagent-driven-development`,**",
     "inline only if small (one task, few files; say so)", "Bounded (existing flow)", "fresh `superlite:final-reviewer`",
     "<skill-dir>/../subagent-driven-development/scripts/sl <tool>", "never `python`",
     "sl feedback add --kind bug|slow|unclear|repeat|idea", "don't fix mid-task",
@@ -34,6 +34,7 @@ def test_moved_rules_live_in_their_files():
     assert "asks only major questions" in orch and "destructive, outward-facing or security-sensitive" in orch
     assert "Never use `general-purpose` agents" in (ROOT / "skills" / "writing-plans" / "SKILL.md").read_text(encoding="utf-8")
     assert "graphify_gate" in (sdd / "SKILL.md").read_text(encoding="utf-8")
+    assert "load it before writing the plan" in (ROOT / "skills" / "writing-plans" / "SKILL.md").read_text(encoding="utf-8")
 
 
 def test_root_skill_keeps_old_rules():

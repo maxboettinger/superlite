@@ -231,3 +231,9 @@ def test_reads_coverage_matches_the_skill_file():
 
 def test_no_questions_tests_live_in_the_suite():
     assert not (ROOT / "tests" / "scripts" / "test_evals_no_questions_414.py").exists()
+
+
+def test_evals_sh_turns_feedback_filing_off_before_the_eval_command():
+    text = (ROOT / "scripts/evals.sh").read_text()
+    assert "export SUPERLITE_FEEDBACK_FILING=off" in text
+    assert text.index("SUPERLITE_FEEDBACK_FILING=off") < text.index("--trust-plugin")

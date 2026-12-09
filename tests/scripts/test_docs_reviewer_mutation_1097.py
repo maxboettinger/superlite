@@ -22,3 +22,48 @@ def test_red_run_proof_points_to_the_mutation_rule():
     assert ls.count(RED) == 1
     assert ls.index(RED) == ls.index(MUTATION) + 1
     assert not any("put the code back" in line for line in ls)
+
+
+FIXERS = ["agents/fixer-sonnet.md", "agents/fixer-sonnet-high.md", "agents/fixer-opus.md"]
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8").splitlines()
+
+
+def test_fixer_red_run_uses_a_mutation_tree():
+    for rel in FIXERS:
+        line = next(ln for ln in read(rel) if ln.startswith("- Red run first:"))
+        for word in ("mutate start", "--copy", "run_tests --fast", "mutate end", "Reviewed version:"):
+            assert word in line, (rel, word)
+        assert "take the fix out by hand" not in "\n".join(read(rel)), rel
+        assert "keeps both the `--task Tn` and the absolute `--plan PLAN` of your verify command when it has them: run_tests then looks up that task's `cmd=` in that plan" in line, rel
+        assert "keeps your verify command's `--task Tn` when it has one" not in line, rel
+        assert "`cd` back to `Root:` before `<abs sl> mutate end NAME`" in line, rel
+
+
+def test_no_shared_tree_experiment_recipe():
+    for rel in FIXERS + ["agents/package-reviewer.md"]:
+        ls = read(rel)
+        assert not any("git apply -R" in ln or "dir under .build/" in ln for ln in ls), rel
+        line = next(ln for ln in ls if ln.startswith("- Experiments:"))
+        assert "mutate start" in line, rel
+        assert "`cd` back to `Root:` before `<abs sl> mutate end NAME`" in line, rel
+
+
+def test_fixing_contract_names_the_mutation_tree():
+    ls = read("skills/subagent-driven-development/fixing.md")
+    assert not any("taken out by hand" in ln for ln in ls)
+    for head in ("- **Fixer contract:**", "Safe edits"):
+        line = next(ln for ln in ls if ln.startswith(head))
+        assert "mutate start" in line, head
+
+
+def test_tools_rows_name_fixers():
+    rows = read("docs/tools.md")
+    mutate = next(ln for ln in rows if ln.startswith("| `mutate`"))
+    state = next(ln for ln in rows if ln.startswith("| `state`"))
+    assert "fixer" in mutate
+    assert "holds its own `.superlite`" in state
+    assert "a state folder outside git keeps both while the cwd lies inside git, and the private folder always keeps both" in state
+    assert "a state folder outside git and the private folder keep both" not in state

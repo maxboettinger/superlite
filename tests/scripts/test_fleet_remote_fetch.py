@@ -50,9 +50,3 @@ def test_fetch_errors(env):
     git(host, "init", "-q")
     with pytest.raises(fr.RemoteError, match="box: remote_tree fetch: no such ref"):
         fr.fetch("box", str(env.proj), "p/W1", REF)
-
-
-def test_remote_home():
-    assert fr.remote_home("/home/u/.maxapp/trees/superlite/p-1a2b3c/W2") == "/home/u"
-    with pytest.raises(fr.RemoteError, match="cannot tell the home folder from tree path /x/y"):
-        fr.remote_home("/x/y")

@@ -19,7 +19,8 @@ def test_stopfailure_bound_to_capture_worker_stop():
     cfg = json.loads((HOOKS / "hooks.json").read_text())["hooks"]
     assert cfg["StopFailure"] == [{"hooks": [{"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-worker-stop"', "shell": "bash"}]}]
     assert [h["command"] for e in cfg["Stop"] for h in e["hooks"]] == [
-        'bash "${CLAUDE_PLUGIN_ROOT}/hooks/final-review-check"', 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-worker-stop"']
+        'bash "${CLAUDE_PLUGIN_ROOT}/hooks/final-review-check"', 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-worker-stop"',
+        'bash "${CLAUDE_PLUGIN_ROOT}/hooks/feedback-reminder"']
 
 def test_stopfailure_payload_writes_stop_record(sd):
     stdin = json.dumps({**STOP_FAILURE_INPUT, "last_assistant_message": "API Error: Rate limit reached"})

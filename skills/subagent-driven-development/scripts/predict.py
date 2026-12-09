@@ -18,7 +18,7 @@ and the JSON names them under `live`. A task owning only prose files (or Kind: p
 time and calls factors. Any failure reading them leaves the coefficients as they were.
 
 Suite and review terms (#787): with live inputs, a task's existing test cases (its cmd= test files, else its owned test
-files; counted statically per language) times the ledgers' seconds per case set the minutes of each test run when they
+files; counted statically per language) times the fitted seconds per case, plus the fitted per-run overhead (#1561: Theil-Sen over the newest 50 `- tests fast` ledger lines, from 3 distinct case counts, the largest at least twice the smallest, else no overhead and the 0.2 s prior), set the minutes of each test run when they
 exceed the project's fast-run figure (`suite`). With `plan=`, a task of a package whose Review Focus line names `security`
 or `auth` adds `review.rounds` review/fix rounds (`review`, priced on `review.model`). Both fold into est_time_min, only the review term adds
 cost (cost.total); the suite term adds time only. `extra_min` names their minutes so lint SIZE can leave them out.
@@ -117,7 +117,7 @@ _HIST_CACHE: dict[tuple[str, int, int], tuple[dict[str, Any] | None, dict[str, A
 LIVE_ENV = "SUPERLITE_FORECAST_LIVE"  # "0" turns the live inputs off | O(1)
 LIVE_TTL = 10.0  # seconds a read of the live inputs is reused | O(1)
 _LIVE_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}  # O(1)
-TEST_COST_DEFAULTS: dict[str, Any] = {"runs": {"fast": 3, "slow": 3, "build": 1}, "included_run_min": 0.5, "included_full_min": 1.0, "case_s": 0.2, "case_min_cases": 20, "cold_factor": 2.2}  # O(1)
+TEST_COST_DEFAULTS: dict[str, Any] = {"runs": {"fast": 3, "slow": 3, "build": 1}, "included_run_min": 0.5, "included_full_min": 1.0, "case_s": 0.2, "cold_factor": 2.2}  # O(1)
 REVIEW_DEFAULTS: dict[str, Any] = {"words": ["security", "auth"], "rounds": 2.0, "round_min": 2.5, "model": "opus", "cost_factor": 1.0}  # #787 review rounds of a flagged package | O(1)
 _PY_CASE = r"^\s*(?:async\s+)?def\s+(test\w*)\s*\("  # O(1)
 _JS_CASE = r"^\s*(?:it|test)(?:\.\w+)?\s*\("  # O(1)
@@ -263,10 +263,11 @@ def _read_live(root: Path, coef: dict[str, Any]) -> dict[str, Any]:  # O(reads)
     tests = predict_live.project_tests(root, coef.get("tests") or {})  # O(ledgers)
     cfg = dict(TEST_COST_DEFAULTS, **(coef.get("tests") or {}))  # O(1)
     tests: dict[str, Any] = dict(tests, case_s=float(cfg["case_s"]), case_source="prior")  # O(1)
-    try:  # seconds per case from the ledgers; any failure keeps the prior | O(L)
-        secs = ledger_case_seconds(predict_live.ledger_paths(root, int(cfg.get("history_files", 20))), int(cfg.get("history_keep", 50)), int(cfg["case_min_cases"]))  # O(L)
-        if len(secs) >= max(int(cfg.get("history_min_runs", 3)), 1):  # O(1)
-            tests["case_s"], tests["case_source"] = round(statistics.median(secs), 4), "history"  # O(k log k)
+    tests["run_overhead_s"] = 0.0  # O(1)
+    try:  # per-run overhead and seconds per case from the ledgers; any failure keeps the prior | O(L)
+        fit = ledger_case_fit(predict_live.ledger_paths(root, int(cfg.get("history_files", 20))), int(cfg.get("history_keep", 50)))  # O(L)
+        if fit and fit[2] >= max(int(cfg.get("history_min_runs", 3)), 1):  # O(1)
+            tests["run_overhead_s"], tests["case_s"], tests["case_source"] = fit[0], fit[1], "history"  # O(1)
     except Exception:  # noqa: BLE001 | O(1)
         pass  # O(1)
     out = {"tests": tests, "contention": predict_live.contention(root, coef.get("contention") or {}, tests.get("slots")), "root": str(root)}  # O(sessions)
@@ -325,10 +326,10 @@ def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> lis
     return [n for n in counts if 0 < n <= max_rounds]  # O(keep)
 
 
-def ledger_case_seconds(paths: Iterable[str | Path], keep: int = 50, min_cases: int = 20) -> list[float]:  # O(L)
-    """Seconds per case of the newest `- tests fast` ledger lines with at least min_cases cases (passed + failed)."""
+def ledger_case_fit(paths: Iterable[str | Path], keep: int = 50) -> tuple[float, float, int] | None:  # O(k^2 log k)
+    """Theil-Sen fit of the newest `- tests fast` ledger lines: (overhead seconds a run, seconds a case, lines); None under 3 case counts or when the largest is under twice the smallest."""
     import finish  # O(1)
-    out: list[float] = []  # O(1)
+    pts: list[tuple[int, float]] = []  # O(1)
     for p in paths:  # O(f) iterations
         try:  # O(1)
             lines = Path(p).read_text(encoding="utf-8", errors="replace").splitlines()  # O(file)
@@ -336,12 +337,18 @@ def ledger_case_seconds(paths: Iterable[str | Path], keep: int = 50, min_cases: 
             continue  # O(1)
         for line in reversed(lines):  # O(L) iterations
             m = finish.TESTS.match(line)  # O(w)
-            if not m or m.group(1) != "fast" or len(out) >= keep:  # O(1)
+            if not m or m.group(1) != "fast" or len(pts) >= keep:  # O(1)
                 continue  # O(1)
-            n = int(m.group(2)) + int(m.group(3))  # O(1)
-            if n >= max(min_cases, 1):  # O(1)
-                out.append(float(m.group(5)) / n)  # O(1)
-    return out  # O(1)
+            n, secs = int(m.group(2)) + int(m.group(3)), float(m.group(5))  # O(1)
+            if n >= 1 and secs > 0:  # O(1)
+                pts.append((n, secs))  # O(1)
+    counts = {n for n, _ in pts}  # O(k)
+    if len(counts) < 3 or max(counts) < 2 * min(counts):  # O(k)
+        return None  # O(1)
+    slopes = [(b[1] - a[1]) / (b[0] - a[0]) for i, a in enumerate(pts) for b in pts[i + 1:] if a[0] != b[0]]  # O(k^2)
+    slope = max(statistics.median(slopes), 0.0)  # O(k^2 log k)
+    overhead = max(statistics.median(s - slope * n for n, s in pts), 0.0)  # O(k log k)
+    return round(overhead, 1), round(slope, 4), len(pts)  # O(1)
 
 
 def count_cases(path: Path) -> int:  # O(file), cached on path, mtime_ns and size
@@ -418,7 +425,7 @@ def suite_cases(task: plan_tools.Task, root: str | Path) -> tuple[list[str], int
 
 
 def suite_info(task: plan_tools.Task, coef: dict[str, Any]) -> dict[str, Any] | None:  # O(files) with live inputs, else None
-    """{files, cases, case_s, run_min} of the task's existing test cases; None without live inputs, a root or cases."""
+    """{files, cases, case_s, overhead_s (above 0), run_min} of the task's existing test cases; None without live inputs, a root or cases."""
     lv = coef.get("live") or {}  # O(1)
     if not lv.get("root"):  # O(1)
         return None  # O(1)
@@ -429,9 +436,14 @@ def suite_info(task: plan_tools.Task, coef: dict[str, Any]) -> dict[str, Any] | 
     cfg = dict(TEST_COST_DEFAULTS, **(coef.get("tests") or {}))  # O(1)
     case_s = _num_or_none((lv.get("tests") or {}).get("case_s"))  # O(1)
     case_s = float(cfg["case_s"]) if case_s is None else case_s  # O(1)
-    if cases <= 0 or case_s <= 0:  # O(1)
+    overhead_s = _num_or_none((lv.get("tests") or {}).get("run_overhead_s")) or 0.0  # O(1)
+    if cases <= 0 or (case_s <= 0 and overhead_s <= 0):  # O(1)
         return None  # O(1)
-    return {"files": files, "cases": cases, "case_s": case_s, "run_min": round(cases * case_s / 60.0, 3)}  # O(1)
+    out: dict[str, Any] = {"files": files, "cases": cases, "case_s": case_s}  # O(1)
+    if overhead_s > 0:  # O(1)
+        out["overhead_s"] = overhead_s  # O(1)
+    out["run_min"] = round((overhead_s + cases * case_s) / 60.0, 3)  # O(1)
+    return out  # O(1)
 
 
 def _num_or_none(v: object) -> float | None:  # O(1)

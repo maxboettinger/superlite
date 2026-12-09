@@ -45,7 +45,7 @@ def test_zero_count_stop_names_command_exit_and_log(tmp_path):
     assert os.path.isfile(log) and os.path.dirname(log).endswith(".superlite")
     text = open(log, encoding="utf-8").read()
     assert "command: " in text and "exit: 0" in text and "nothing here" in text
-    assert inc["target"] == f"no test count; exit 0 from `{cmd[:run_tests.TARGET_COMMAND_CHARS]}`; log {log}"
+    assert inc["target"] == f"filter matched no test; exit 0 from `{cmd[:run_tests.TARGET_COMMAND_CHARS]}`; log {log}"
     assert f"run_tests: no-result log {log}" in cp.err
 
 
@@ -58,7 +58,7 @@ def test_long_command_is_cut_in_target_and_incident(tmp_path):
     (inc,) = incidents(tmp_path)
     assert inc["command"] == cmd[:300]
     log = inc["log"]
-    assert inc["target"] == f"no test count; exit 0 from `{cmd[:200]}`; log {log}"
+    assert inc["target"] == f"filter matched no test; exit 0 from `{cmd[:200]}`; log {log}"
     assert f"command: {cmd}\n" in open(log, encoding="utf-8").read()
 
 

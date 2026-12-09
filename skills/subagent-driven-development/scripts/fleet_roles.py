@@ -12,11 +12,13 @@ Effort comes from the agent file's frontmatter, since frontmatter `effort` is ig
 # f = lines of an agent file's frontmatter
 from __future__ import annotations  # O(1)
 
+import bisect  # O(1)
 import fnmatch  # O(1)
 import os  # O(1)
 import re  # O(1)
+import shutil  # O(1)
 import sys  # O(1)
-from collections.abc import Mapping  # O(1)
+from collections.abc import Callable, Mapping  # O(1)
 from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
@@ -464,6 +466,38 @@ def main(argv: list[str]) -> int:  # O(n)
 OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # O(1) one Output: label with list marker, bold, quote (#1363)
 WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)  # O(1)
 REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNORECASE)  # O(1) a remote read: ssh, not .ssh, sshd or --ssh (#1385)
+SHELL_FENCES = ("sh", "bash", "zsh", "shell")  # O(1) fence info strings whose lines are commands with a program-shaped first word (#1610); an empty one needs the word on PATH, console and shell-session take only `$ ` lines
+CONSOLE_FENCES = ("console", "shell-session")  # O(1)
+SCRIPT_EXT = (".sh", ".bash", ".zsh", ".py", ".rb", ".pl")  # O(1)
+RUN_CUE = re.compile(r"\b(?:run|execute|invoke|time|benchmark|measure)\b:?(?:[\s,]*\b(?:it|them|this|that|the|a|with|via|using|through|command|script|and|or)\b){0,2}[\s,]*$", re.IGNORECASE)  # O(1) a lone word counts as a command only right after one of these, two filler words at most
+WRITER_CUE = re.compile(RUN_CUE.pattern.replace("(?:run|execute|invoke|time|benchmark|measure)", "(?:run|execute|invoke|time|benchmark|measure|pass|passes|lint)"), re.IGNORECASE)  # O(1) RUN_CUE with pass and lint: a writer brief asks for a lint to pass (#1702)
+LIST_GAP = re.compile(r"(?:[\s,]|\band\b|\bor\b)*", re.IGNORECASE)  # O(1) text between two spans of one list
+NEGATION = re.compile(r"(?:\b(?:never|not|no)\b|n't)(?:\s+[^\s,]+){0,2}\s*$", re.IGNORECASE)  # O(1) a negation word, then two words at most and no comma, ends the clause before a candidate
+_SCRIPT_WORD = r"[\w.~/-]*[\w]\.(?:sh|bash|zsh|py|rb|pl)\b"  # O(1)
+RUN_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a|each|all)\s+)?(?:(?:(?:test\s+)?script\s+)?(?P<script>" + _SCRIPT_WORD + r")"
+                      r"|(?P<opt>[A-Za-z0-9][\w.+-]*\s+--?[A-Za-z][\w-]*)\b"
+                      r"|(?:test suite|(?:test )?scripts?|tests?|suite|benchmarks?)(?![\w/-]|\.\w))", re.IGNORECASE)  # O(1) a prose run step: a script, a program with one option, or a test run named in words
+_INTERP = r"python3\.\d+|python3|python|node|bun|deno|ruby|perl|bash|zsh|sh"  # O(1)
+_TOOLS = r"pytest|make|npm|npx|pnpm|yarn|cargo|go|swift|xcodebuild|tox|uvx|uv|bunx"  # O(1)
+_RUNNER = r"(?:" + _INTERP + r"|" + _TOOLS + r")"  # O(1)
+TOOL_WORDS = frozenset(_TOOLS.split("|"))  # O(1)
+SUBCOMMANDS = frozenset(("test", "build", "run", "check", "lint", "bench", "install"))  # O(1)
+BARE_NOUNS = frozenset(("go", "make", "sh", "swift", "uv", "node", "perl", "zsh", "bun"))  # O(1) runner words that are also plain nouns: a bare one is no run step
+RUN_RUNNER = re.compile(r"\b(?:run|execute|invoke)\s+(?:the\s+)?(?P<r>" + _RUNNER + r")(?![\w-]|\.\w)", re.IGNORECASE)  # O(1) a prose run step of an interpreter or build or test tool (#1677)
+INTERP_SCRIPT = re.compile(r"(?<![\w./~-])(?P<js>(?=(?:node|bun|deno)\b))?(?P<r>" + _INTERP + r")(?:\s+-[\w-]+(?:=\S+)?){0,8}\s+(?!-)(?:" + _SCRIPT_WORD + r"|(?(js)[\w./~-]*\w\.\w+\b|(?!)))", re.IGNORECASE)  # O(1) an interpreter, up to 8 options and a script file (any extension after node, bun or deno), in prose with no cue
+PATH_STEP = re.compile(r"\b(?:run|execute|invoke)\s+(?:(?:the|a)\s+)?(?P<p>(?![/~-])[\w.+-]*(?:/[\w.+-]+)+)(?![\w.+/~-])", re.IGNORECASE)  # O(1) a writer brief's prose run step of a relative path with a / (#1702)
+BUT_WORD = re.compile(r"\bbut\b", re.IGNORECASE)  # O(1)
+NOT_RUNNABLE_FILE = re.compile(r"\w\.(?!(?:sh|bash|zsh|py|rb|pl)$)[A-Za-z][A-Za-z0-9]*$", re.IGNORECASE)  # O(1) a file name ending in an extension that is no script's: tools/pool.md, x.json (#1702)
+_NEXT_WORD = re.compile(r"\s+(\S+)")  # O(1)
+_WS = re.compile(r"\s+")  # O(1)
+_FILE_WORD = re.compile(r"[\w.~/-]*\w\.\w+")  # O(1) a file name with an extension
+_OPTION = re.compile(r"--?[A-Za-z][\w-]*(?:=\S+)?")  # O(1)
+_PATHISH = re.compile(r"(?=[^\s]*[/.])[\w.~/+-]+")  # O(1) a path or dotted name
+PLACEHOLDER = re.compile(r"<[A-Za-z][\w.:/-]*(?: [\w.:/-]+)*>")  # O(1) <sha>, <abs file> and the like
+CLAUSE_END = re.compile(r"[.;!?](?=\s|$)")  # O(1)
+CMD_CAP = 5  # O(1) commands listed in one warning
+_TICKS = re.compile(r"`+")  # O(1)
+_SHAPE = re.compile(r"[A-Za-z0-9][\w.+-]*")  # O(1) the first word of a command
 UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")  # O(1) a simulator UDID is upper case
 BRIEF_RULES = (
     "brief rules (#1363): the brief file lies in the project, the run folder or the plugin skills folder; it names no existing path outside them, "
@@ -510,7 +544,326 @@ def _udids(text: str) -> list[str]:  # O(n)
     return list(dict.fromkeys(UDID_RE.findall(text)))  # O(n) first-seen, deduplicated
 
 
-def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
+def _is_script(word: str) -> bool:  # O(1)
+    if word.lower().endswith(SCRIPT_EXT) and not word.startswith("-"):  # O(1)
+        return True  # O(1)
+    if word.startswith(("/", "~/")):  # O(1)
+        p = os.path.expanduser(word)  # O(1)
+        return os.path.isfile(p) and os.access(p, os.X_OK)  # O(1)
+    return False  # O(1)
+
+
+def _spans(line: str) -> list[tuple[int, int, int, int]]:  # O(n)
+    """Code spans of LINE as (start, content start, content end, end): a backtick run pairs with the next run of the same width, an unpaired run is text."""
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(line)]  # O(n)
+    nxt: list[int] = [-1] * len(runs)  # O(runs)
+    last: dict[int, int] = {}  # O(1)
+    for i in range(len(runs) - 1, -1, -1):  # O(runs)
+        w = runs[i][1] - runs[i][0]  # O(1)
+        nxt[i] = last.get(w, -1)  # O(1)
+        last[w] = i  # O(1)
+    out: list[tuple[int, int, int, int]] = []  # O(1)
+    i = 0  # O(1)
+    while i < len(runs):  # O(runs)
+        j = nxt[i]  # O(1)
+        if j < 0:  # O(1)
+            i += 1  # O(1)
+            continue  # O(1)
+        out.append((runs[i][0], runs[i][1], runs[j][0], runs[j][1]))  # O(1)
+        i = j + 1  # O(1)
+    return out  # O(runs)
+
+
+def _runner_text(line: str, runner: str, end: int) -> str:  # O(1)
+    """RUNNER and the words after it that belong to the command: options, paths, placeholders, a module after -m, one subcommand of a build or test tool (#1677)."""
+    parts, pos, first, after_m = [runner], end, True, False  # O(1)
+    for _ in range(40):  # O(1)
+        nw = _NEXT_WORD.match(line, pos)  # O(1)
+        if not nw:  # O(1)
+            break  # O(1)
+        ph = PLACEHOLDER.match(line, nw.start(1))  # O(1)
+        if ph:  # O(1)
+            parts.append(ph.group(0))  # O(1)
+            pos, first, after_m = ph.end(), False, False  # O(1)
+            continue  # O(1)
+        w = nw.group(1)  # O(1)
+        core = w.rstrip(".,;:")  # O(1)
+        if not core:  # O(1)
+            break  # O(1)
+        if after_m and re.fullmatch(r"[\w.]+", core):  # O(1)
+            pass  # O(1)
+        elif _OPTION.fullmatch(core):  # O(1)
+            pass  # O(1)
+        elif _PATHISH.fullmatch(core) and not core.startswith("-"):  # O(1) a path or dotted name counts wherever it stands
+            pass  # O(1)
+        elif first and runner.lower() in TOOL_WORDS and core.lower() in SUBCOMMANDS:  # O(1)
+            pass  # O(1)
+        else:  # O(1)
+            break  # O(1)
+        parts.append(core)  # O(1)
+        pos, first, after_m = nw.end(1) - (len(w) - len(core)), False, core == "-m"  # O(1)
+        if core != w:  # O(1)
+            break  # O(1)
+    return " ".join(parts)  # O(1)
+
+
+def _prose_runs(line: str, skip: frozenset[int] = frozenset(), interp: bool = True) -> list[tuple[int, str]]:  # O(line)
+    """(position, command) of the prose run steps of LINE, a code-span-blanked line, leaving out runners at SKIP (#1677)."""
+    out: list[tuple[int, str]] = []  # O(1)
+    for m in RUN_RUNNER.finditer(line):  # O(line)
+        if m.start() in skip:  # O(1)
+            continue  # O(1)
+        text = _runner_text(line, m.group("r"), m.end())  # O(1)
+        if " " not in text and m.group("r").lower() in BARE_NOUNS:  # O(1)
+            continue  # O(1)
+        out.append((m.start(), text))  # O(1)
+    for m in INTERP_SCRIPT.finditer(line) if interp else ():  # O(line)
+        out.append((m.start(), _runner_text(line, m.group("r"), m.end("r"))))  # O(1)
+    return out  # O(line)
+
+
+def _scan(text: str, strict: bool, writer: bool = False) -> list[str]:  # O(n)
+    """Commands named in TEXT, first-seen. STRICT applies the program, run-cue and negation filters; without it every span, fence line and run step counts.
+    WRITER (with STRICT) keeps only the commands the text asks its worker to run: no fence lines, a span needs WRITER_CUE and no negation before the cue, no bare interpreter and script, no PATH lookup, and a relative path after a run verb counts (#1702)."""
+    cue_re = WRITER_CUE if writer else RUN_CUE  # O(1)
+    known: dict[str, bool] = {}  # O(1)
+
+    def first_ok(word: str, need_path: bool) -> bool:  # O(1)
+        if _is_script(word):  # O(1)
+            return True  # O(1)
+        if not _SHAPE.fullmatch(word):  # O(1)
+            return False  # O(1)
+        if not need_path:  # O(1)
+            return True  # O(1)
+        if word not in known:  # O(1)
+            known[word] = shutil.which(word) is not None  # O(path)
+        return known[word]  # O(1)
+
+    found: list[str] = []  # O(1)
+    fence: tuple[str, int, str | None] | None = None  # O(1) fence character, its length, how its lines count: path, shape, dollar or None
+    for line in text.splitlines():  # O(n)
+        st = line.strip()  # O(1)
+        if fence is not None:  # O(1)
+            if len(st) >= fence[1] and not st.strip(fence[0]):  # O(line) a closing fence is fence characters only, at least as many as the opening one
+                fence = None  # O(1)
+                continue  # O(1)
+            if writer:  # O(1)
+                continue  # O(1)
+            mode = fence[2] if strict else "shape"  # O(1)
+            if mode is None or not st or st.startswith("#"):  # O(1)
+                continue  # O(1)
+            dollar = st.startswith("$ ")  # O(1)
+            if mode == "dollar" and not dollar:  # O(1)
+                continue  # O(1)
+            cmd = st[2:].strip() if dollar else st  # O(1)
+            words = cmd.split(None, 1)  # O(line)
+            if words and (not strict or first_ok(words[0], mode == "path")):  # O(1)
+                found.append(cmd)  # O(1)
+            continue  # O(1)
+        if st.startswith(("```", "~~~")):  # O(1)
+            n = len(st) - len(st.lstrip(st[0]))  # O(1)
+            if st[0] == "~" or "`" not in st[n:]:  # O(1) a backtick fence's info string holds no backtick
+                info = (st[n:].split() or [""])[0].lower()  # O(1)
+                fence = (st[0], n, "path" if info == "" else "shape" if info in SHELL_FENCES else "dollar" if info in CONSOLE_FENCES else None)  # O(1)
+                continue  # O(1)
+        ends = [m.end() for m in CLAUSE_END.finditer(line)]  # O(line)
+
+        def clause(pos: int, ends: list[int] = ends, line: str = line) -> str:  # O(1) the text before POS back to the last sentence end, 200 characters at most
+            i = bisect.bisect_right(ends, pos)  # O(log line)
+            return line[max(ends[i - 1] if i else 0, pos - 200):pos]  # O(1)
+
+        hits: list[tuple[int, str]] = []  # O(1)
+        spans = _spans(line)  # O(line)
+        prev_end, verdict = None, (False, False)  # O(1)
+        for start, cs, ce, _end in spans:  # O(spans)
+            content = line[cs:ce].strip()  # O(span)
+            words = content.split(None, 1)  # O(span)
+            if not words:  # O(1)
+                continue  # O(1)
+            if strict:  # O(1)
+                if prev_end is not None and LIST_GAP.fullmatch(line, prev_end, start):  # O(gap)
+                    cue, neg = verdict  # O(1) a span list shares one verdict
+                else:  # O(1)
+                    c = clause(start)  # O(1)
+                    if writer:  # O(1) a `but` followed by a new cue starts a new run clause: a negation before it is not this clause's
+                        buts = list(BUT_WORD.finditer(c))  # O(1)
+                        if buts and cue_re.search(c[buts[-1].end():]):  # O(1)
+                            c = c[buts[-1].end():]  # O(1)
+                    bare = re.sub(r"`[^`]*`", "", c)  # O(1) earlier spans of a list drop out
+                    found_cue = cue_re.search(c if writer else bare)  # O(1) a writer cue sits right before the span: an earlier span between cue and this one makes it an argument
+                    cue_text = c  # O(1) the text found_cue's offsets index
+                    if writer and found_cue is None:  # O(1) a cue before file-name spans only: `Lint `docs/a.md` with `scripts/x``
+                        found_cue, cue_text = cue_re.search(bare), bare  # O(1)
+                        if found_cue is not None:  # O(1)
+                            removed = 0  # O(1)
+                            for sm in re.finditer(r"`[^`]*`", c):  # O(1)
+                                words_sm = sm.group()[1:-1].split(None, 1)  # O(1)
+                                if sm.start() - removed >= found_cue.start() and not (words_sm and NOT_RUNNABLE_FILE.search(words_sm[0].rsplit("/", 1)[-1])):  # O(1)
+                                    found_cue = None  # O(1)
+                                    break  # O(1)
+                                removed += sm.end() - sm.start()  # O(1)
+                    cue = found_cue is not None  # O(1)
+                    neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
+                    if writer and found_cue:  # O(1) `Do not lint it with`
+                        neg = neg or NEGATION.search(re.sub(r"`[^`]*`", "", cue_text[:found_cue.start()])) is not None  # O(1)
+                verdict, prev_end = (cue, neg), _end  # O(1)
+                if writer:  # O(1)
+                    if cue and not neg and not words[0].startswith("-") and not NOT_RUNNABLE_FILE.search(words[0].rsplit("/", 1)[-1]):  # O(1) a file name with a non-script extension is an argument, no command
+                        hits.append((start, content))  # O(1)
+                    continue  # O(1)
+                if not neg and INTERP_SCRIPT.match(content):  # O(1) an interpreter and a script file count with no cue and no PATH lookup
+                    hits.append((start, content))  # O(1)
+                    continue  # O(1)
+                if words[0].lower() == "ssh" and len(words) > 1 and words[1].split(None, 1)[0].lower().rstrip(".,;:)") in SSH_NOUNS:  # O(1) `ssh output` names a category
+                    continue  # O(1)
+                if (len(words) == 1 and not cue) or neg or not first_ok(words[0], not cue):  # O(1)
+                    continue  # O(1)
+            hits.append((start, content))  # O(1)
+        blank, prev = [], 0  # O(1)
+        for start, _cs, _ce, end in spans:  # O(spans)
+            blank += [line[prev:start], " " * (end - start)]  # O(span)
+            prev = end  # O(1)
+        blank.append(line[prev:])  # O(1)
+        prose = "".join(blank)  # O(line)
+        taken = set()  # O(1)
+
+        def negated(pos: int, clause: Callable[[int], str] = clause) -> bool:  # O(1) a negation before POS, or before the run cue within three words of it
+            c = clause(pos)  # O(1)
+            cue = RUN_CUE.search(c)  # O(1)
+            return NEGATION.search(c) is not None or (cue is not None and NEGATION.search(c[:cue.start()]) is not None)  # O(1)
+
+        by_start = {sp[0]: sp for sp in spans}  # O(spans)
+        paired: set[int] = set()  # O(1)
+        blocked: set[int] = set()  # O(1) writer: run verbs whose prose runner is no command: a code span between verb and runner, or the runner is only a path's first directory
+        for m in RUN_RUNNER.finditer(prose) if writer else ():  # O(line)
+            end = m.end("r")  # O(1)
+            if "`" in line[m.start():m.start("r")] or (end < len(prose) and not prose[end].isspace() and prose[end] not in ".,;:!?)"):  # O(1)
+                blocked.add(m.start())  # O(1)
+        for m in RUN_RUNNER.finditer(prose):  # O(line)
+            if m.start() in blocked:  # O(1)
+                continue  # O(1)
+            if not re.fullmatch(_INTERP, m.group("r"), re.IGNORECASE):  # O(1)
+                continue  # O(1)
+            gap = _WS.match(line, m.end())  # O(1)
+            sp = by_start.get(gap.end()) if gap else None  # O(1)
+            file = line[sp[1]:sp[2]].strip().split(None, 1)[:1] if sp else []  # O(span)
+            if not file or not _FILE_WORD.fullmatch(file[0]):  # O(1)
+                continue  # O(1)
+            assert sp is not None  # O(1)
+            paired.add(sp[0])  # O(1)
+            taken.add(m.start())  # O(1)
+            if not strict or not negated(m.start()):  # O(1)
+                hits.append((m.start(), m.group("r") + " " + line[sp[1]:sp[2]].strip()))  # O(span)
+        if paired:  # O(1)
+            hits = [h for h in hits if h[0] not in paired]  # O(h)
+        for pos, cmd in _prose_runs(prose, frozenset(taken | blocked), not writer):  # O(line)
+            taken.add(pos)  # O(1)
+            if not strict or not negated(pos):  # O(1)
+                hits.append((pos, cmd))  # O(1)
+        for m in RUN_STEP.finditer(prose):  # O(line)
+            if writer and (m.start() in blocked or "`" in line[m.start():m.end()]):  # O(1) a code span between the verb and its argument: the argument is not what runs
+                continue  # O(1)
+            if m.start() not in taken and (not strict or not negated(m.start())):  # O(1)
+                hits.append((m.start(), m.group("script") or m.group("opt") or m.group(0)))  # O(1)
+                taken.add(m.start())  # O(1)
+        for m in PATH_STEP.finditer(prose) if writer else ():  # O(line)
+            path = m.group("p").rstrip(".")  # O(1)
+            name = path.rsplit("/", 1)[-1]  # O(1)
+            if m.start() in taken or negated(m.start()) or ("." in name and not name.lower().endswith(SCRIPT_EXT)):  # O(1)
+                continue  # O(1)
+            if "`" in line[m.start():m.start("p")]:  # O(gap) a code span between the verb and the path: the path is not what runs
+                continue  # O(1)
+            hits.append((m.start(), path if path != m.group("p") else _runner_text(line, path, m.end("p"))))  # O(1) a trailing period ends the command; LINE, not PROSE, so a code span ends the arguments
+        found += [c for _, c in sorted(hits)]  # O(h log h)
+    return list(dict.fromkeys(found))  # O(n)
+
+
+def brief_commands(text: str) -> list[str]:  # O(n)
+    """The commands a brief names: backticked spans, shell fence lines and prose run steps, first-seen, negated ones left out (#1610)."""
+    return _scan(text, True)  # O(n)
+
+
+def writer_commands(text: str) -> list[str]:  # O(n)
+    """The commands a writer brief asks its worker to run, first-seen; a writer brief quotes commands as file content, so a span needs a run, pass or lint cue (#1702)."""
+    return _scan(text, True, True)  # O(n)
+
+
+def _note_commands(sd: Path, writer: bool = False) -> set[str]:  # O(file)
+    """Every span, fence line and run step of the standing note and the worker-rule sentences, each note joined into one line (#1610); WRITER adds the path steps only a writer brief counts (#1702)."""
+    import findings  # O(1)
+    notes = [" ".join(s.strip() for s in findings.standing_note(sd))] + findings.worker_rules(sd)  # O(file)
+    return {c for n in notes for c in _scan(n, False) + (writer_commands(n) if writer else [])}  # O(file)
+
+
+def fleet_research_refusal(command: str) -> str | None:  # O(n * rules)
+    """research_bash_refusal, and also a refusal for a command only the hook allows: a fleet worker's flags hold RESEARCH_BASH alone."""
+    why = research_bash_refusal(command)  # O(n * rules)
+    if why:  # O(1)
+        return why  # O(1)
+    import guard_lex  # O(1)
+    for seg in guard_lex.split(command):  # O(n)
+        if seg.words and not any(_matches(_rule_words(rule), seg.words) for rule in RESEARCH_BASH):  # O(rules * w)
+            return "not on a fleet worker's allowlist: " + _seg_text(seg)  # O(w)
+    return None  # O(1)
+
+
+_ASK_BEFORE = frozenset(("run", "use", "using", "via", "over", "through", "with", "execute", "invoke", "then", "after", "please", "first"))  # O(1) words before ssh that make it an instruction
+SSH_NOUNS = frozenset(("output outputs session sessions call calls command commands key keys config connection connections access traffic tunnel tunnels "
+                       "server client agent port result results log logs read reads category categories usage error errors transcript transcripts "
+                       "is was are were has had only as also").split())  # O(1) words after ssh that make it a noun
+LIST_CONJ = frozenset(("and", "or", "nor", "plus"))  # O(1) a list word after ssh is no host
+_HOSTISH = re.compile(r"[^\s]*[@\d.][^\s]*|<[A-Za-z][^>]*>|-\S*")  # O(1)
+_LIST_START = re.compile(r"\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\$\s+)?")  # O(1)
+
+
+def _ssh_counts(line: str, m: re.Match[str], in_shell: bool) -> bool:  # O(1)
+    s, e = m.start(), m.end()  # O(1)
+    win = line[max(0, s - 200):s]  # O(1)
+    ends = [x.end() for x in CLAUSE_END.finditer(win)]  # O(1)
+    if NEGATION.search(win[ends[-1]:] if ends else win):  # O(1)
+        return False  # O(1)
+    if line.startswith("://", e):  # O(1)
+        return True  # O(1)
+    at_line = s <= 12 and _LIST_START.fullmatch(line, 0, s) is not None  # O(1) a list marker, `$ ` and spaces fit in 12 characters
+    if in_shell and at_line:  # O(1)
+        return True  # O(1)
+    pre = line[max(0, s - 40):s].rstrip(" \t`")  # O(1)
+    if re.split(r"[\s`(]+", pre)[-1].lower() in _ASK_BEFORE:  # O(1)
+        return True  # O(1)
+    nxt = _NEXT_WORD.match(line, e) if line[e:e + 1].isspace() else None  # O(1)
+    w = nxt.group(1) if nxt else ""  # O(1)
+    if w.lower() in ("into", "to", "onto"):  # O(1)
+        return True  # O(1)
+    if w.lower().rstrip(".,;:)`") in SSH_NOUNS:  # O(1)
+        return False  # O(1)
+    if s > 0 and line[s - 1] == "`":  # O(1)
+        close = line.find("`", e, e + 400)  # O(1)
+        if close > 0 and len(line[s:close].split()) >= 2:  # O(1)
+            return True  # O(1)
+    if not w:  # O(1)
+        return False  # O(1)
+    if _HOSTISH.fullmatch(w.rstrip(".,;:)")):  # O(1)
+        return True  # O(1)
+    sentence = at_line or re.search(r"[.;!?:]\s+$", line[max(0, s - 3):s]) is not None  # O(1)
+    return sentence and not w.endswith(":") and w.lower().rstrip(".,;:)`") not in LIST_CONJ  # O(1)
+
+
+def remote_ask(text: str) -> str | None:  # O(n)
+    """The matched text of the first remote-read request: ssh used as an instruction, or `remote host`; ssh as a noun in a list or category does not count (#1677)."""
+    fence: str | None = None  # O(1)
+    for line in text.splitlines():  # O(n)
+        st = line.strip()  # O(1)
+        if st.startswith(("```", "~~~")):  # O(1)
+            fence = None if fence is not None else (st.lstrip(st[0]).split() or [""])[0].lower()  # O(1)
+            continue  # O(1)
+        in_shell = fence is not None and (fence == "" or fence in SHELL_FENCES)  # O(1)
+        for m in REMOTE_ASK.finditer(line):  # O(line)
+            if m.group(0).lower() != "ssh" or _ssh_counts(line, m, in_shell):  # O(1)
+                return m.group(0)  # O(1)
+    return None  # O(n)
+
+
+def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> list[str]:  # O(n)
     """Warnings and notes for a brief that asks for what its worker lacks (#1363)."""
     out = []  # O(1)
     m = WEB_ASK.search(text) if role == "research" and not web else None  # O(n)
@@ -522,10 +875,35 @@ def brief_warnings(text: str, role: str, web: bool) -> list[str]:  # O(n)
                    "sl-check-<ROOT folder name> simulator, never one with another name (agents/checker.md, Simulators), so a brief can ask for "
                    "a device type, launch arguments or a URL, not that device or its state; the checker names the device it used on its "
                    "report's first line (#1363)")  # O(1)
-    rm = REMOTE_ASK.search(text) if role in ("research", "checker") else None  # O(n)
+    rm = remote_ask(text) if role in ("research", "checker") else None  # O(n)
     if rm:  # O(1)
-        out.append(f"warning: the brief asks for a remote read ('{rm.group(0)}') but a {role} worker cannot read a remote system (no ssh; a query to another "
+        out.append(f"warning: the brief asks for a remote read ('{rm}') but a {role} worker cannot read a remote system (no ssh; a query to another "
                    "host or a remote data store is refused); fetch the data yourself and put it, or a local file holding it, into the brief (#1385)")  # O(1)
+    if role == "research":  # O(n)
+        import findings  # O(1)
+        skip = _note_commands(sd) if sd is not None else set()  # O(file)
+        bad = []  # O(1)
+        for cmd in brief_commands(findings.unquoted(text, sd)):  # O(n * rules)
+            if cmd in skip:  # O(1)
+                continue  # O(1)
+            why = fleet_research_refusal(PLACEHOLDER.sub("x", cmd))  # O(rules)
+            if why:  # O(1)
+                bad.append("`%s` (%s)" % (cmd, why.split(": ", 1)[0]))  # O(1)
+        if bad:  # O(1)
+            more = ", and %d more" % (len(bad) - CMD_CAP) if len(bad) > CMD_CAP else ""  # O(1)
+            out.append("warning: the brief asks for commands a research worker cannot run: " + ", ".join(bad[:CMD_CAP]) + more
+                       + "; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
+                       "so run them yourself, or spawn an implementer to run them (`sl fleet spawn --role implementer --brief <file>`; its brief names "
+                       "the output file), and put their output, or a file holding it, into the research brief (#1610)")  # O(1)
+    if role == "writer":  # O(n)
+        import findings  # O(1)
+        skip = _note_commands(sd, True) if sd is not None else set()  # O(file)
+        asked = [c for c in writer_commands(findings.unquoted(text, sd)) if c not in skip]  # O(n)
+        if asked:  # O(1)
+            more = ", and %d more" % (len(asked) - CMD_CAP) if len(asked) > CMD_CAP else ""  # O(1)
+            out.append("warning: the brief asks for commands a writer cannot run: " + ", ".join("`%s`" % c for c in asked[:CMD_CAP]) + more
+                       + "; a writer has no shell, so write the limits any check among them enforces (such as a line length or a banned word) "
+                       "into the brief, and run that check yourself on its Output file after it reports (#1702)")  # O(1)
     return out  # O(1)
 
 

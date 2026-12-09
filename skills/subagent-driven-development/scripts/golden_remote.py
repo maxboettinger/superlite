@@ -27,6 +27,7 @@ import fleet_remote_worker as rw  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
 import remote_apply as ra  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
+import ship_tool  # noqa: E402 | O(1)
 import testcmd  # noqa: E402 | O(1)
 
 POLL_S = 30  # seconds between two reads of the host's output file | O(1)
@@ -76,13 +77,14 @@ def _word_spans(text: str) -> list[tuple[int, int]] | None:  # (start, end) of e
     return spans  # O(1)
 
 
-def _portable_command(cmd: str, shims: set[str]) -> str | None:  # cmd with the shim word replaced by `maxapp`, None when it has none or the word is not found unambiguously | O(len)
+def _portable_command(cmd: str, shims: set[str]) -> str | None:  # cmd with the shim word replaced by the ship tool's name, None when it has none or the word is not found unambiguously | O(len)
     try:  # O(1)
         words = shlex.split(cmd)  # O(len)
     except ValueError:  # O(1)
         return None  # O(1)
+    tool = ship_tool.name()  # O(1)
     i = testcmd.remote_at(words)  # O(w)
-    if i < 0 or words[i] not in shims:  # O(1)
+    if tool is None or i < 0 or words[i] not in shims:  # O(1)
         return None  # O(1)
     spans = _word_spans(cmd)  # O(len)
     if spans is None or len(spans) != len(words):  # O(1)
@@ -96,7 +98,7 @@ def _portable_command(cmd: str, shims: set[str]) -> str | None:  # cmd with the 
     a, b = spans[i]  # O(1)
     if cmd[a:b] != words[i]:  # the word is written plain, with no quotes or escapes | O(1)
         return None  # O(1)
-    return cmd[:a] + "maxapp" + cmd[b:]  # O(len)
+    return cmd[:a] + tool + cmd[b:]  # O(len)
 
 
 def shim_paths(src: Path) -> list[str]:  # the CI shim paths a config of `src` may name: src's own and its main checkout's (a seeded lead worktree) | O(1)
@@ -104,10 +106,11 @@ def shim_paths(src: Path) -> list[str]:  # the CI shim paths a config of `src` m
     main = testcmd._main_checkout_root(Path(src))  # O(1)
     if main is not None:  # O(1)
         roots.append(main)  # O(1)
-    return [str(r / "scripts" / "ci" / "maxapp") for r in roots]  # O(1)
+    tool = ship_tool.name()  # O(1)
+    return [str(r / "scripts" / "ci" / tool) for r in roots] if tool else []  # O(1)
 
 
-def portable_test_cmd(data: bytes, shims: Iterable[str]) -> bytes:  # test-cmd.json bytes for another machine: a word equal to one of the exact `shims` paths becomes plain `maxapp` | O(len)
+def portable_test_cmd(data: bytes, shims: Iterable[str]) -> bytes:  # test-cmd.json bytes for another machine: a word equal to one of the exact `shims` paths becomes the plain ship tool name | O(len)
     shim_set = set(shims)  # O(1)
     try:  # O(1)
         text = data.decode("utf-8")  # O(len)
