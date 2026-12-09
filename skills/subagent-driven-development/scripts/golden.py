@@ -16,6 +16,7 @@ from types import FrameType, ModuleType
 from typing import Any
 from collections.abc import Generator
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -301,6 +302,11 @@ def question_lines(row: dict[str, Any]) -> list[str]:
     return lines  # O(4)
 
 
+def base_patch_id(case: dict[str, Any]) -> str | None:  # 12 hex of the case's base patch, None without one | O(patch)
+    text = case.get("base_patch")  # O(1)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12] if isinstance(text, str) and text else None  # O(patch)
+
+
 def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: ModuleType, n: int, plugin: str, out_dir: str | Path | None = None, earlier: list[float] | None = None) -> dict[str, Any]:
     clone = None  # O(1)
     try:  # O(1)
@@ -315,7 +321,9 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
             if ABORT.is_set():  # a stopped attempt is neither red nor green: no row, the finally cleans up | O(1)
                 raise RuntimeError("golden run stopped")  # O(1)
             wt = seal.worktree(clone)  # O(1)
-            patch_name = _save_patch(seal, case, wt, out_dir, n) if w.get("state") != "timeout" else ""  # before the hidden tests are written | O(diff)
+            base_fn = getattr(seal, "sealed_base", None)  # the commit the lead's change is diffed against | O(1)
+            patch_case = {**case, "base": base_fn(clone, case)} if callable(base_fn) else case  # O(1)
+            patch_name = _save_patch(seal, patch_case, wt, out_dir, n) if w.get("state") != "timeout" else ""  # before the hidden tests are written | O(diff)
             hid = hidden_run(case, wt) if w.get("state") in ("parked", "done") and wt else None  # hidden tests only after the lead stopped | O(tests)
             brow = seal.row(clone)  # O(1)
             suite_fn = getattr(seal, "suite", None)  # the lead's last full-suite summary, read before cleanup | O(1)
@@ -352,6 +360,9 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
             except KeyboardInterrupt:  # the first signal landed inside the cleanup: run it again (later signals are ignored) | O(1)
                 seal.cleanup(clone)  # O(1)
                 raise  # O(1)
+    bp = base_patch_id(case)  # O(patch)
+    if bp is not None:  # O(1)
+        res["base_patch"] = bp  # O(1)
     return {"v": 1, "row": "golden", "case": case["id"], "attempt": n, **res, "plugin": plugin}  # O(1)
 
 
