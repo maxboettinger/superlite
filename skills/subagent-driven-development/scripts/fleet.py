@@ -113,7 +113,8 @@ T3_PLACEMENT = "backend: t3 (a worker placed on a machine runs in a Herdr pane t
 def gh_seal_env(base_env: Mapping[str, str], gh_dir: str | None = None) -> dict[str, str]:  # O(1) the settings env of a sealed spawner: {} unless it pins GH_CONFIG_DIR; a token it carries is left out
     if not base_env.get("GH_CONFIG_DIR"):  # O(1)
         return {}  # O(1)
-    return {**{k: "" for k in GH_TOKENS if not base_env.get(k)}, "GH_CONFIG_DIR": gh_dir or base_env["GH_CONFIG_DIR"]}  # O(1)
+    return {**{k: "" for k in GH_TOKENS if not base_env.get(k)}, "GH_CONFIG_DIR": gh_dir or base_env["GH_CONFIG_DIR"],  # O(1)
+            "SUPERLITE_FEEDBACK_FILING": "off"}  # a sealed lead and its workers never file feedback on GitHub | O(1)
 
 
 def write_gh_seal(sd: str | Path, base_env: Mapping[str, str]) -> Path | None:  # O(1) writes the seal settings file through a temp file; None when the spawner is not sealed
@@ -1768,11 +1769,11 @@ class _Stopped(BaseException):  # a signal during the start phase of `fleet spaw
 _INFLIGHT = {}  # O(1) the worker `_spawn` has a pane for and has not finished: sd, wid, pane
 
 
-def _inflight(sd: str | Path, wid: str, pane: str, machine: str | None = None, project: str | Path | None = None) -> None:  # the one entry of the worker a spawn has a pane for; a remote one names its machine and project | O(1)
+def _inflight(sd: str | Path, wid: str, pane: str, machine: str | None = None, project: str | Path | None = None, name: str | None = None) -> None:  # the one entry of the worker a spawn has a pane for; a remote one names its machine and project | O(1)
     _INFLIGHT.clear()  # O(1)
     _INFLIGHT.update(sd=sd, wid=wid, pane=pane)  # O(1)
     if machine:  # O(1)
-        _INFLIGHT.update(machine=machine, project=str(project))  # O(1)
+        _INFLIGHT.update(machine=machine, project=str(project), name=name)  # O(1)
 
 
 def _raise_stopped(signum: int, frame: FrameType | None) -> NoReturn:  # O(1)
@@ -1798,7 +1799,7 @@ def _stopped_line(name: str | None, secs: float, text: str | None = None) -> int
         if gone and cur.get("machine"):  # no record keeps the host tree: it goes with the pane | O(1)
             import fleet_remote_worker as frw  # noqa: E402 | O(1) lazy: it imports fleet
             with contextlib.suppress(Exception):  # O(1)
-                frw._drop(cur["machine"], cur["project"], cur["sd"], cur["wid"])  # O(1)
+                frw._drop(cur["machine"], cur["project"], cur["name"])  # O(1)
     if text is None:  # O(1)
         text = f"fleet spawn stopped by {name} after {int(secs)} s{left}; give the Bash call a timeout of 600000 ms, then rerun"  # O(1)
     else:  # O(1)
@@ -1925,7 +1926,7 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
             except (hc.HerdrError, OSError, KeyError) as e:  # a worker that got no brief is stopped, not left ready | O(w)
                 why = getattr(e, "message", "") or e  # O(1)
                 if w["id"] not in fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1311) | O(w)
-                    _inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd))  # O(1)
+                    _inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd), name=(w.get("remote") or {}).get("name"))  # O(1)
                     raise fs.Gone(w["id"], fs.path(sd))  # O(1)
                 if not placed:  # O(1)
                     stop(sd, [w["id"]])  # O(w)

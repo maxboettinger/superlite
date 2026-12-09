@@ -75,3 +75,9 @@ def test_maxapp_test_full_ios_covers_ios(tmp_path, monkeypatch):
 @pytest.mark.parametrize("flag", ["--triple=x86_64-unknown-linux-gnu", "--swift-sdk=wasm"])
 def test_equals_form_cross_flag_covers_nothing(tmp_path, monkeypatch, flag):
     assert len(run(tmp_path, monkeypatch, "darwin", f"swift test {flag}", ["#if os(macOS)"])) == 1
+
+
+def test_test_command_matches_the_configured_ship_tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_SHIP_TOOL", "othertool")
+    assert plan_tools._command_conds("othertool test") == plan_tools.destination_conds("platform=macOS")
+    assert plan_tools._command_conds("maxapp test") == set()

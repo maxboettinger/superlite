@@ -15,6 +15,7 @@ from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import ship_tool  # noqa: E402 | O(1)
 
 LABEL_MAX = 40  # a label is cut to this many characters | O(1)
 BG_MAX: int = 80  # a background command is cut to this many characters | O(1)
@@ -23,7 +24,7 @@ QUOTE = re.compile(r"""'\\''|'"'"'""")  # a single quote inside '...': the POSIX
 EVAL = re.compile(rf"\beval '((?:[^']|{QUOTE.pattern})*)'")  # the quoted text of a first eval '...' | O(1)
 INTERP = re.compile(r"^(python[\d.]*|bash|sh|node)$")  # programs that run a script named in their arguments | O(1)
 BUILD = ("xcodebuild", "gradle", "gradlew")  # a build tool that is a command by itself | O(1)
-SUBCMD = ("maxapp", "swift", "cargo", "go")  # a tool whose `test` or `build` is the command | O(1)
+SUBCMD = ("swift", "cargo", "go")  # a tool whose `test` or `build` is the command | O(1)
 NODEPM = ("npm", "pnpm", "yarn", "bun")  # a package manager whose `test` is the command | O(1)
 
 
@@ -69,7 +70,7 @@ def label(args: object) -> str | None:  # the short name of a test or build comm
         out = ["pytest"] + rest  # O(n)
     elif b in BUILD:  # O(1)
         out = [b] + rest  # O(n)
-    elif b in SUBCMD and first in ("test", "build"):  # O(1)
+    elif (b in SUBCMD or b == ship_tool.name()) and first in ("test", "build"):  # O(1)
         out = [b] + rest  # O(n)
     elif b in NODEPM and (first == "test" or rest[:2] == ["run", "test"]):  # O(1)
         out = [b] + rest  # O(n)

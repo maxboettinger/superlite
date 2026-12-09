@@ -84,6 +84,7 @@ def make_repo(tmp_path, test):
 
 def rt(repo, log, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "FAKE_REMOTE_HOST")}
+    env["SUPERLITE_SHIP_TOOL"] = "maxapp"
     env["PATH"] = f"{log.parent / 'bin'}{os.pathsep}{env.get('PATH', '')}"
     env["FAKE_LOG"] = str(log)
     return subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), *args], cwd=repo, capture_output=True, text=True, timeout=180, env=env)

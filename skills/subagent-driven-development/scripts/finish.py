@@ -17,7 +17,7 @@ The output ends with the takeover hint (only when another live session owns the 
 Before the takeover hint, `moved_lines` adds one `WARNING:` line per ref of the default branch (local, then `origin/`) that changed files this run owns since the branch left it (#493; warn only, never fails finish).
 Idle test trees of the run and orphaned DerivedData are dropped afterwards (#614).
 The archives it copies into the plans folder are committed with the plan and its build report (only those paths; hooks run; each
-stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It always prints one `stamp:` line (the run a `maxapp ship` stamp needs, else `stamp: none (<why>)`, #1246) and warns about
+stored `autocommit trailers` line and `--trailer` ends the message), not in checkpoint mode. It always prints one `stamp:` line (the run the ship tool's stamp needs, else `stamp: none (<why>)`, #1246) and warns about
 other uncommitted work (#1175).
 Deterministic: the same files give the same text. Stdlib only.
 """
@@ -233,6 +233,12 @@ STOP_KINDS = ("rule-block", "rule-rewrite", "guard-error", "no-result")  # incid
 UNRESOLVED = ("", "none", "open", "unresolved")  # as commit_task reads a block's state | O(1)
 
 
+def _is_scope_block(e: Mapping[str, Any]) -> bool:  # O(w) a commit_task block of the raw row that names no error: its context is `change outside Owns` or `blocked by commit_task`
+    reason = re.sub(r"^[A-Z]{1,3}\d+[A-Za-z]?:\s*", "", " ".join(str(e.get("context") or "").split()))  # O(w)
+    reason = reason.removesuffix("; nothing committed").strip()  # O(w)
+    return reason.startswith("change outside Owns") or "blocked by commit_task" in reason  # O(w)
+
+
 def _error_target(file: str, line: str | int | None, context: object) -> str:  # O(w) a commit_task block's target: file[:line] plus the error, cut at 150 chars
     reason = re.sub(r"^[A-Z]{1,3}\d+[A-Za-z]?:\s*", "", " ".join(str(context or "").split()))  # drop the task prefix | O(w)
     reason = reason.removesuffix("; nothing committed").strip()  # O(w)
@@ -246,26 +252,38 @@ def _error_target(file: str, line: str | int | None, context: object) -> str:  #
     return f"{head} {reason[:150]}" if reason else head  # O(1)
 
 
-def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]]:  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+def _stop_pairs(path: str | Path, commands: bool = False, close: bool = False) -> list[tuple[tuple[str, ...], dict[str, Any]]]:  # O(I*w) (row, log entry) per stop, in log order; see read_stops; `close` drops commit_task blocks a later row of their file and line resolved
     """Superlite-side stops from the incident log: the kinds in STOP_KINDS, and an open `exception` of commit_task (a
     commit scope block or a refused commit). `tool` is the entry's `tool` (the hook or command that stopped), else its
     `agent`; hook entries carry no file, so `target` is the entry's `target`, else its file.
     A rule-block row's `rule` and `cwd` follow the target as ` (rule R, cwd C)`, ` (rule R)` or ` (cwd C)` (#233).
-    With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398)."""
+    With `commands`, each tuple gains the row's `command` (B428) as a 4th item on one line, "" for a row without one (#1398).
+    With `close`, a commit_task block is open only until a later row of the same file and line carries a resolution (feedback, #1558)."""
     p = Path(path)  # O(1)
-    out: list[tuple[str, ...]] = []  # O(1)
+    out: list[tuple[tuple[str, ...], dict[str, Any]]] = []  # O(1)
     if not p.is_file():  # O(1)
         return out  # O(1)
+    entries: list[dict[str, Any]] = []  # O(1)
     for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(I) iterations
         try:  # O(1)
             e = json.loads(ln)  # O(w)
         except ValueError:  # O(1)
             continue  # O(1)
-        if not isinstance(e, dict):  # O(1)
-            continue  # O(1)
+        if isinstance(e, dict):  # O(1)
+            entries.append(e)  # O(1)
+    open_at: dict[tuple[str, str], list[int]] = {}  # (file, line) -> positions of its open commit_task blocks | O(1)
+    for i, e in enumerate(entries if close else ()):  # O(I) a later resolution closes the earlier open blocks of its location, the newest row decides
+        loc = (str(e.get("file") or ""), str(e.get("line") or 0))  # O(1)
+        if str(e.get("resolution") or "").lower() in UNRESOLVED:  # O(1)
+            if e.get("kind") == "exception" and e.get("agent") == "commit_task":  # O(1)
+                open_at.setdefault(loc, []).append(i)  # O(1)
+        elif e.get("kind") != "verified":  # a row of any agent (`incident resolve` writes the coordinator's) closes the location | O(1)
+            open_at.pop(loc, None)  # O(1)
+    live = {i for v in open_at.values() for i in v}  # O(I)
+    for i, e in enumerate(entries):  # O(I) iterations
         kind = e.get("kind")  # O(1)
         if kind == "exception" and e.get("agent") == "commit_task":  # O(1)
-            if str(e.get("resolution") or "").lower() not in UNRESOLVED:  # a block a later commit resolved is not a stop | O(1)
+            if (i not in live) if close else (str(e.get("resolution") or "").lower() not in UNRESOLVED):  # a resolved block is no stop | O(1)
                 continue  # O(1)
         elif kind not in STOP_KINDS:  # O(1)
             continue  # O(1)
@@ -279,8 +297,12 @@ def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]
         if extra:  # O(1)
             target += " (" + ", ".join(extra) + ")"  # O(w)
         row: tuple[str, ...] = (kind, str(e.get("tool") or e.get("agent") or "unknown"), target)  # O(1)
-        out.append(row + (" ".join(str(e.get("command") or "").split()),) if commands else row)  # O(w)
+        out.append((row + (" ".join(str(e.get("command") or "").split()),) if commands else row, e))  # O(w)
     return out  # O(1)
+
+
+def read_stops(path: str | Path, commands: bool = False) -> list[tuple[str, ...]]:  # O(I*w) the stops of a run: (kind, tool, target) per incident, in log order
+    return [row for row, _ in _stop_pairs(path, commands, close=True)]  # O(I)
 
 
 def stops_line(stops: Iterable[Sequence[str]]) -> str | None:  # O(I + G log G) None when the run had no stops
@@ -292,6 +314,49 @@ def stops_line(stops: Iterable[Sequence[str]]) -> str | None:  # O(I + G log G) 
         return None  # O(1)
     ranked = sorted(counts.items(), key=lambda kv: -kv[1])  # O(G log G); stable: ties keep log order
     return "superlite stops this run: " + ", ".join(f"{n} {kind} ({tool})" for (kind, tool), n in ranked)  # O(G)
+
+
+def auto_stops(path: str | Path) -> list[tuple[str, ...]]:  # O(I*w) the stops to feed feedback: every open commit_task scope block folded into one entry (#1558); other stops as read_stops(commands=True)
+    out: list[tuple[str, ...]] = []  # O(1)
+    names: list[str] = []  # O(1)
+    slot = -1  # index of the folded entry in out | O(1)
+    for st, e in _stop_pairs(path, commands=True, close=True):  # O(I) iterations
+        file = str(e.get("file") or "")  # O(1)
+        if st[0] == "exception" and e.get("agent") == "commit_task" and file not in ("", "-") and not e.get("target") and _is_scope_block(e):  # O(w)
+            if file not in names:  # O(F)
+                names.append(file)  # O(1)
+            if slot < 0:  # O(1)
+                slot = len(out)  # O(1)
+                out.append(st)  # placeholder, filled below | O(1)
+            continue  # O(1)
+        out.append(st)  # O(1)
+    if slot >= 0:  # O(1)
+        more = f", +{len(names) - 3} more" if len(names) > 3 else ""  # O(1)
+        shown = ", ".join(names[:3])  # O(F)
+        out[slot] = ("exception", "commit_task", f"scope blocks: {len(names)} file{'' if len(names) == 1 else 's'} outside Owns ({shown}{more})", "")  # O(1)
+    return out  # O(I)
+
+
+def resolution_rulings(log: str | Path) -> list[str]:  # O(I*w) the accepted or wontfix resolutions of the incident log as rulings, `<text> (incident <file>:<line>, <resolution>)`; commit_task entries are not rulings (#1580)
+    out: list[str] = []  # O(1)
+    try:  # O(1)
+        lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()  # O(size)
+    except OSError:  # O(1)
+        return out  # O(1)
+    for ln in lines:  # O(I) iterations
+        try:  # O(1)
+            e = json.loads(ln)  # O(w)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        res = str(e.get("resolution") or "").strip().lower() if isinstance(e, dict) else ""  # O(1)
+        if res not in ("accepted", "wontfix") or e.get("agent") == "commit_task":  # O(1)
+            continue  # O(1)
+        text = " ".join(str(e.get("context") or "").split())  # O(w)
+        text = text[len(res) + 1:].strip() if text.lower().startswith(res + ":") else text  # O(w)
+        r = f"{text} (incident {e.get('file')}:{e.get('line')}, {res})"  # O(w)
+        if r not in out:  # O(G)
+            out.append(r)  # O(1)
+    return out  # O(I)
 
 
 def log_auto(stops: Iterable[Sequence[str]], run: str = "") -> int:  # O(I*w) one `feedback.add_auto` per stop; the number written; never raises
@@ -317,7 +382,7 @@ def log_auto(stops: Iterable[Sequence[str]], run: str = "") -> int:  # O(I*w) on
         try:  # O(1)
             kind, tool, target = s[:3]  # O(1)
             cmd = s[3] if len(s) > 3 else ""  # O(1)
-            k = "|".join((tool, kind, target))  # O(w)
+            k = "|".join((tool, kind, "scope blocks" if target.startswith("scope blocks: ") else target))  # the folded scope entry has one key per run | O(w)
             seen[k] = seen.get(k, 0) + 1  # O(1)
             if seen[k] <= int(have.get(k, 0)):  # an earlier finish of this run logged it | O(1)
                 continue  # O(1)
@@ -730,11 +795,86 @@ def _run_plan(run_sd: Path) -> str:  # O(1) the plan file of the run folder as a
     return str(found) if found else ""  # O(1)
 
 
+def plan_spec(plan: str | Path, root: Path) -> Path | None:  # O(file) the plan's `**Spec:**` file when it is a file in the checkout outside .superlite/ (root first, then the plan's folder), else None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import autocommit  # O(1)
+    value = autocommit.header_fields(plan).get("spec", "").split(None, 1)  # O(file)
+    word = value[0].strip("`'\"") if value else ""  # O(1)
+    if not word:  # O(1)
+        return None  # O(1)
+    top = root.resolve()  # O(d)
+    for base in (root, Path(plan).resolve().parent):  # O(1) iterations
+        cand = base / word  # O(1)
+        res = cand.resolve()  # O(d)
+        if res.is_file() and res.is_relative_to(top) and not res.is_relative_to(top / ".superlite"):  # O(d)
+            return cand  # O(1)
+    return None  # O(1)
+
+
+def after_split(ledger: str | Path, root: Path, plan: str | Path | None) -> tuple[list[str], list[str]]:  # O(C) + git spawns; the ids committed after the full run as (needing a rerun, quiet): quiet when every file of each of its commits is the plan, its spec, a file beside it or a not_code path (#1588)
+    ids = commits_after_full(ledger)  # O(R*w)
+    if not ids:  # O(1)
+        return [], []  # O(1)
+    shas: dict[str, list[str]] = {}  # id -> its commits after the full run | O(1)
+    seen_full = False  # O(1)
+    for line in Path(ledger).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(R)
+        m = TESTS.match(line)  # O(w)
+        if m:  # O(1)
+            if m.group(1) == "full" and not m.group(6):  # O(1)
+                shas, seen_full = {}, True  # O(1)
+            continue  # O(1)
+        m = COMMIT.match(line)  # O(w)
+        if m and seen_full:  # O(1)
+            shas.setdefault(m.group(1), []).append(m.group(2))  # O(1)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import suite_stamp  # O(1)
+    import testcmd  # O(1)
+    globs = testcmd.not_code_globs(testcmd.config_source(root)[0])  # O(g)
+    top = root.resolve()  # O(d)
+    keep: set[str] = set()  # repo-relative quiet files | O(1)
+    beside = None  # the plan's folder, root-relative ("." at the top) | O(1)
+    own = None  # the plan's own archive files by name | O(1)
+    if plan and Path(plan).is_file():  # O(1)
+        pp = Path(plan).resolve()  # O(d)
+        own = re.compile(re.escape(pp.stem) + r"\.(build-report\.(md|json)|progress\.md|followup(-\d+)?\.progress\.md)")  # O(1)
+        beside = pp.parent.relative_to(top).as_posix() if pp.parent.is_relative_to(top) else None  # O(d)
+        spec = plan_spec(pp, root)  # O(file)
+        for q in (pp, spec.resolve() if spec else None):  # O(1) iterations
+            if q is not None and q.is_relative_to(top):  # O(d)
+                keep.add(q.relative_to(top).as_posix())  # O(d)
+
+    def quiet_file(f: str) -> bool:  # O(g)
+        if f in keep or suite_stamp.is_not_code(f, globs):  # O(g)
+            return True  # O(1)
+        if beside is not None:  # O(1)
+            folder, _, name = f.rpartition("/")  # O(w)
+            return (folder or ".") == beside and own is not None and own.fullmatch(name) is not None  # O(w)
+        return False  # O(1)
+
+    import worktree  # O(1)
+    prefix = worktree.git(root, "rev-parse", "--show-prefix")[1].strip()  # root's path under the git toplevel ("" at the top); diff-tree names start at the toplevel | O(1) + spawn
+    code: list[str] = []  # O(1)
+    quiet: list[str] = []  # O(1)
+    for i in ids:  # O(C) iterations
+        ok = bool(shas.get(i))  # O(1)
+        for sha in shas.get(i, []):  # O(c) iterations
+            files = _git_files(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha)  # O(files) + spawn
+            files = [f[len(prefix):] if f.startswith(prefix) else "../" + f for f in files]  # O(files); names relative to root, outside it as ../ so none counts as quiet by accident
+            if not files or not all(quiet_file(f) for f in files):  # O(files*g)
+                ok = False  # O(1)
+                break  # O(1)
+        (quiet if ok else code).append(i)  # O(1)
+    return code, quiet  # O(C)
+
+
 def archive_files(root: Path, plan_path: str | Path, kept: Iterable[str]) -> list[str]:  # O(F) kept plus the plan and its build report, each when in the checkout outside .superlite/
     plan = Path(plan_path).resolve()  # O(d)
     beside = (plan, plan.with_name(plan.stem + ".build-report.md"), plan.with_name(plan.stem + ".build-report.json"))  # O(1)
     extra = [p.relative_to(root).as_posix() for p in beside  # O(1) iterations
              if p.is_file() and p.is_relative_to(root) and not p.is_relative_to(root / ".superlite")]  # O(d)
+    spec = plan_spec(plan, root)  # the plan's spec joins the archive commit (#1572) | O(file)
+    if spec is not None:  # O(1)
+        extra.append(spec.resolve().relative_to(root.resolve()).as_posix())  # O(d)
     return list(dict.fromkeys([*kept, *extra]))  # O(F)
 
 
@@ -764,24 +904,67 @@ def commit_archives(root: Path, files: list[str], subject: str, trailers: list[s
     return "failed", (lines[-1] if lines else f"git exit {rc}")[:200]  # O(1)
 
 
+def _ci_docs_only_on(root: Path) -> bool:  # O(file) maxapp-get's reading of ci_docs_only in the top-level marker file: first key wins, off only for the exact value `no` (#1588)
+    try:  # O(1)
+        import testcmd  # O(1)
+        marker = testcmd.tool_file()  # O(1)
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)  # O(1) + spawn
+        base = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else root  # O(1)
+        lines = (base / marker).read_text(encoding="utf-8", errors="replace").splitlines() if marker else []  # O(file)
+    except (OSError, ImportError):  # a missing file or key means on | O(1)
+        return True  # O(1)
+    for raw in lines:  # O(lines)
+        line = raw.strip()  # O(1)
+        if not line or line.startswith("#") or "=" not in line:  # O(1)
+            continue  # O(1)
+        key, _, value = line.partition("=")  # O(1)
+        if key.rstrip() == "ci_docs_only":  # O(1)
+            return value.lstrip() != "no"  # O(1)
+    return True  # O(1)
+
+
+def _docs_only_parent(root: Path, sha: str) -> str | None:  # O(git) the archive commit's parent sha when it changed only docs and ci_docs_only is on (#1588)
+    if not _ci_docs_only_on(root):  # O(file)
+        return None  # O(1)
+    try:  # a git error is not docs only | O(git)
+        names = subprocess.run(["git", "-C", str(root), "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", sha],  # O(git)
+                               capture_output=True)
+        parent = subprocess.run(["git", "-C", str(root), "rev-parse", f"{sha}^"], capture_output=True, text=True)  # O(git)
+    except OSError:  # O(1)
+        return None  # O(1)
+    files = [n for n in names.stdout.split(b"\0") if n]  # O(files)
+    if names.returncode or parent.returncode or not files or not all(n.endswith(b".md") or n.startswith(b"docs/") for n in files):  # O(files)
+        return None  # O(files)
+    return parent.stdout.strip() or None  # O(1)
+
+
 def stamp_line(root: Path, sha: str, state: str = "committed") -> str:  # O(file) the one `stamp:` line of a finish: the run to make, or `stamp: none (<why>)` (#1246)
     try:  # a read error means no gates | O(1)
+        import ship_tool  # O(1)
         import testcmd  # O(1)
+        tool = ship_tool.name()  # O(1)
         kv = testcmd.read_maxapp(root)  # O(file)
     except Exception:  # noqa: BLE001 | O(1)
-        kv = {}  # O(1)
-    gates = (("maxapp test", kv.get("test_paths")), ("maxapp smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
+        tool, kv = None, {}  # O(1)
+    if tool is None:  # O(1)
+        return "stamp: none (no ship tool configured: set \"ship_tool\" in machine.json or SUPERLITE_SHIP_TOOL, docs/config.md)"  # O(1)
+    gates = ((f"{tool} test", kv.get("test_paths")), (f"{tool} smoke", kv.get("smoke_plan") and kv.get("ui_paths")))  # O(1)
     cmds = " and ".join(cmd for cmd, on in gates if on)  # O(1)
     if not cmds:  # O(1)
-        return f"stamp: none (no ship gate: {root}/.maxapp sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
+        return f"stamp: none (no ship gate: {root}/.{tool} sets no test_paths and no smoke_plan with ui_paths)"  # O(1)
     if state == "committed":  # O(1)
-        return (f"stamp: the archive commit {sha[:10]} is newer than every full run; maxapp ship needs a stamp for HEAD's "  # O(1)
+        parent = _docs_only_parent(root, sha)  # O(git)
+        if parent:  # O(1)
+            return (f"stamp: the archive commit {sha[:10]} changed only docs (*.md or docs/; ci_docs_only is on): {tool} ship "  # O(1)
+                    f"may take the {cmds} stamp of its parent {parent[:10]} for HEAD and checks that stamp itself; run {cmds} in "
+                    f"{root} only when {tool} ship reports a missing stamp, and commit nothing after it (#1175, #1588)")
+        return (f"stamp: the archive commit {sha[:10]} is newer than every full run; {tool} ship needs a stamp for HEAD's "  # O(1)
                 f"exact tree: run {cmds} in {root} now and commit nothing after it (#1175)")
     if state == "failed":  # O(1)
         return f"stamp: the archives are not committed; commit them, then run {cmds} in {root} and commit nothing after it (#1246)"  # O(1)
     if state == "checkpoints":  # O(1)
         return "stamp: none (no archive commit: this run's tasks are checkpoints; finish names the run after sl autocommit apply)"  # O(1)
-    return f"stamp: no archive commit; maxapp ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
+    return f"stamp: no archive commit; {tool} ship needs a stamp for HEAD's exact tree: run {cmds} in {root} unless they already ran green on it, and commit nothing after it (#1246)"  # O(1)
 
 
 def dirty_line(root: Path, files: Collection[str]) -> str | None:  # O(changes*F) + spawns; warns of uncommitted paths outside `files` and .superlite/; None when none or git fails
@@ -835,13 +1018,15 @@ def archive_subject(plan: str, root: Path, stem: str) -> str:  # O(file) convent
     return f"Archive run {stem}: plan, build report and ledger"  # O(1)
 
 
-def archive_lines(root: Path, plan_path: str, kept: Iterable[str], checkpoints: bool, trailers: Iterable[str] = ()) -> list[str]:  # O(changes*F) + spawns; commits the archives and says what is left to do
-    files = archive_files(root, plan_path, kept)  # O(F)
+def archive_lines(root: Path, plan_path: str, kept: Iterable[str], checkpoints: bool, trailers: Iterable[str] = (), only: bool = False) -> list[str]:  # O(changes*F) + spawns; commits the archives and says what is left to do; `only` commits and lists exactly `kept` (a follow-up ledger, #1571)
+    files = list(kept) if only else archive_files(root, plan_path, kept)  # O(F)
     listed = f"archived: {', '.join(files)}"  # O(F)
     if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
         return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)",  # O(1)
                 stamp_line(root, "", "checkpoints")]  # O(file)
-    subject = archive_subject(plan_path, root, Path(plan_path).stem)  # O(file)
+    import run_archive  # O(1)
+    stem = run_archive.archive_target(plan_path, str(root / ".superlite"))[1] or Path(plan_path).stem  # the topic stem of a .superlite plan (#1560) | O(file)
+    subject = archive_subject(plan_path, root, stem)  # O(file)
     state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
     out: list[str | None]  # O(1)
     if state == "committed":  # O(1)
@@ -863,6 +1048,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     plan_path = plan if plan is not None else _run_plan(Path(ledger).resolve().parent)  # "" means none | O(1)
     have = set(rulings)  # O(R)
     rulings = rulings + [r for r in dict.fromkeys(plan_rulings(plan_path)) if r not in have]  # O(R + G)
+    have = set(rulings)  # O(R)
+    rulings = rulings + [r for r in dict.fromkeys(plan_rulings(Path(ledger).resolve().parent / "notes.md")) if r not in have]  # O(R + G)
     incidents = open_incidents(log, load_run_summaries(sl_dir or Path(ledger).parent), ledger)  # O(I*w + I*S*F)
     out = ["# superlite run summary", ""]  # O(1)
     run_sd = Path(ledger).resolve().parent  # O(d)
@@ -874,6 +1061,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
             inline = inline_commits(run_sd)  # O(C) + spawns
             have = set(rulings)  # O(R)
             rulings = rulings + [r for r in spec_rulings(run_sd) if r not in have]  # O(R)
+    have = set(rulings)  # O(R)
+    rulings = rulings + [r for r in resolution_rulings(log) if r not in have]  # accepted or wontfix resolutions (#1580) | O(R + I*w)
     cp = checkpoint_note(ledger)  # checkpoint mode: nothing was committed | O(1) + git spawns
     if inline:  # O(1)
         out.append(f"commits: {len(inline[1])} (branch commits since {inline[0][:10]}, inline run)")  # O(1)
@@ -885,6 +1074,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out.append("")  # O(1)
     out.append(f"rulings: {len(rulings)}")  # O(1)
     out += [f"- {r}" for r in rulings]  # O(G)
+    if not rulings:  # O(1)
+        out.append("- none recorded: finish reads Ruling: lines in progress.md, notes.md, the plan and spec.md, and incidents closed with sl incident resolve --file F --line N --resolution accepted --ruling \"TEXT\" (or wontfix)")  # O(1)
     out.append("")  # O(1)
     scope = scope_rulings(rulings)  # O(G*w)
     if scope:  # O(1)
@@ -903,7 +1094,7 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     res, newer, n_newer = test_result(ledger)  # O(R*w)
     nm = lambda r: f"recorded {r['mode']}" if r["recorded"] else r["mode"]  # O(1)
     fmt = lambda r: f"{r['passed']} passed, {r['failed']} failed, {r['skipped']} skipped in {r['seconds']:.1f}s"  # O(1)
-    after = commits_after_full(ledger) if res and res["mode"] == "full" and not res["recorded"] else []  # O(R*w)
+    after, after_quiet = after_split(ledger, run_sd.parent, plan_path or None) if res and res["mode"] == "full" and not res["recorded"] else ([], [])  # O(R*w) + git spawns
     ci = None if res and res["mode"] == "full" and not res["recorded"] and not after else ci_line(run_sd)  # a green CI run of HEAD is the full run (#668) | O(runs) + spawns
     if ci:  # O(1)
         out.append(ci)  # O(1)
@@ -916,6 +1107,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
                        else f"- {n_newer} newer {nm(newer)} runs (not the run's result), newest: {fmt(newer)}")  # O(1)
         if after:  # O(1)
             out.append(f"- committed after this full run: {', '.join(after)} (it does not cover them; rerun sl run_tests --full)")  # O(C)
+        if after_quiet:  # O(1)
+            out.append(f"- committed after this full run, no test input changed: {', '.join(after_quiet)} (plan, spec or not_code paths only; no rerun needed)")  # O(C)
     else:  # O(1)
         out.append("tests: none recorded")  # O(1)
     out += packet_lines(sl_dir or Path(ledger).parent)  # O(S*F)
@@ -944,14 +1137,30 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
         out.append(history_section(plan, sl_dir or str(Path(ledger).parent)))  # see history_section
         out.append("")  # O(1)
     kept = []  # O(1)
+    why = ""  # O(1)
+    root = run_sd.parent  # O(1)
     if archive and plan_path and Path(plan_path).is_file():  # O(1)
         import run_archive  # O(1)
-        kept = run_archive.keep_in_plans(str(plan_path), str(Path(ledger).resolve().parent))  # fails open | O(F)
+        kept = run_archive.keep_in_plans(str(plan_path), str(run_sd))  # fails open | O(F)
+        if not kept:  # O(1)
+            why = run_archive.archive_target(str(plan_path), str(run_sd))[2]  # O(file)
+            if why:  # O(1)
+                out.append(f"archived: none ({why}; sl orchestrator end keeps the plan, build report and progress.md in {run_archive.archive_dir(run_sd)})")  # O(1)
     if kept:  # O(1)
-        out += archive_lines(Path(ledger).resolve().parent.parent, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
+        out += archive_lines(root, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
+        out.append("")  # O(1)
+    elif archive and not plan_path and run_sd.name == ".superlite":  # an inline run: its ledger goes beside the earlier planned run's plan (#1571) | O(R)
+        import run_archive  # O(1)
+        earlier, files = run_archive.keep_followup(str(run_sd))  # fails open | O(R + size)
+        if files:  # O(1)
+            out += archive_lines(root, earlier, files, bool(cp), trailers, only=True)  # O(changes*F) + spawns
+        else:  # O(1)
+            out += ["progress.md: not archived in the repository (no earlier planned run of this checkout); "  # O(1)
+                    f"sl orchestrator end moves it to {run_archive.archive_dir(run_sd)}/",
+                    stamp_line(root, "", "none")]  # O(file)
         out.append("")  # O(1)
     elif archive:  # nothing archived: the stamp line still answers (#1246) | O(file)
-        out += [stamp_line(Path(ledger).resolve().parent.parent, "", "none"), ""]  # O(file)
+        out += [stamp_line(root, "", "none"), ""]  # O(file)
     out.append(f"open incidents: {len(incidents)} ({len(ranked_incidents(incidents))} distinct)")  # O(I + G log G)
     out += group_incidents(incidents)  # O(I + G log G)
     if incidents:  # the close form for one an obsolete or fixed one (#116) | O(1)
@@ -1028,7 +1237,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(R*w + I*w)
     elif not plan and orchestrator.plan_file(sd) is None:  # O(d)
         plan = ""  # O(1)
     sys.stdout.write(summary(ledger, log, a.lint_log or str(Path(ledger).with_name("lint-log.jsonl")), plan, end_plan=a.plan or "", archive=True, trailers=trailers))  # O(output)
-    log_auto(read_stops(log, commands=True), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
+    log_auto(auto_stops(log), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
     drop_trees(sd)  # the run's trees are not needed after the summary (#614) | O(T + folders)
     return 0  # O(1)
 

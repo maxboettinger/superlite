@@ -18,7 +18,7 @@ def listing(monkeypatch, trees_, fail=False):
     def run(label, verb, args, cwd, timeout_s):
         if verb == "list":
             calls.append((label, args, cwd, timeout_s))
-            if fail: raise fr.RemoteError("box unreachable: x")
+            if fail and len(calls) == 1: raise fr.RemoteError("box unreachable: x")  # the prune listing only; tree_path lists the host again
             return json.dumps({"trees": trees_}).encode()
         return real(label, verb, args, cwd, timeout_s)
     monkeypatch.setattr(fr, "_run", run)
@@ -56,7 +56,10 @@ def test_prune_failure_not_fatal(world, monkeypatch, capsys):
 def test_prune_drop_failure_not_fatal(world, monkeypatch, capsys):
     monkeypatch.setattr(rw, "_committed", lambda base: time.time() - 30 * 3600)
     dropped, _ = listing(monkeypatch, [{"name": "plugin/old999", "base": "old", "path": "/h/old"}])
-    def bad(label, root, name, timeout_s=60): raise fr.RemoteError("drop failed")
+    real_drop = fr.drop
+    def bad(label, root, name, timeout_s=60):
+        if name.startswith("plugin/"): raise fr.RemoteError("drop failed")
+        return real_drop(label, root, name, timeout_s)
     monkeypatch.setattr(fr, "drop", bad)
     assert started(world)["id"] == "W1"
     assert "plugin trees kept on box: drop failed" in capsys.readouterr().err

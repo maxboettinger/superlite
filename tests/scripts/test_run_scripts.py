@@ -489,7 +489,7 @@ def test_finish_collects_rulings(tmp_path):
 def test_finish_with_nothing_recorded(tmp_path):
     r = run("finish", "--ledger", tmp_path / "none.md", "--log", tmp_path / "none.jsonl")
     assert r.returncode == 0
-    assert "commits: 0" in r.stdout and "rulings: 0" in r.stdout
+    assert "commits: 0" in r.stdout and "rulings: 0\n- none recorded:" in r.stdout
     assert "tests: none recorded" in r.stdout and "open incidents: 0" in r.stdout
 
 

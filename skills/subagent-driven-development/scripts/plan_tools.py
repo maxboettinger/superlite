@@ -2773,6 +2773,8 @@ def _test_full_ios(root: Path | None) -> bool:  # O(repo) the root's `.maxapp` `
 def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
     out: set[str] = set()  # O(1)
     import testcmd  # lazy | O(1)
+    import ship_tool  # lazy | O(1)
+    tool = ship_tool.name()  # O(1)
     for seg in testcmd._segments(cmd)[::2]:  # unquoted separators only; the operators sit between the segments | O(s)
         try:  # O(1)
             words = shlex.split(seg)  # O(s)
@@ -2783,7 +2785,7 @@ def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the 
         head = [os.path.basename(w) for w in words[:2]]  # O(1)
         if head in (["swift", "test"], ["swift", "build"]) and not any(w.split("=", 1)[0] in ("--swift-sdk", "--triple") for w in words):  # O(w)
             out |= host_conds()  # O(1)
-        elif head == ["maxapp", "test"]:  # O(1)
+        elif tool is not None and head == [tool, "test"]:  # the configured ship tool's test command | O(1)
             if "--ios-only" not in words:  # O(w)
                 out |= destination_conds("platform=macOS")  # O(1)
             if "--ios" in words or "--ios-only" in words or _test_full_ios(root):  # O(w)
@@ -3762,6 +3764,9 @@ def _repo_key(plan: Plan, t: Task) -> str:  # O(d) the resolved external root of
 
 def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** fields of every task
     out: list[Issue] = []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import ship_tool  # lazy | O(1)
     for t in plan.tasks:  # O(n) iterations
         repo = t.repo  # O(k*s)
         if repo is None:  # O(1)
@@ -3774,7 +3779,7 @@ def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** field
         if not repo["test"]:  # O(1)
             out.append(Issue(f"{t.id}: external repo task has no **Repo test:** line (the test command run in its tree)", [t.id]))  # O(1)
         if not repo["ship"]:  # O(1)
-            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. maxapp ship -C {{tree}})", [t.id]))  # O(1)
+            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. {ship_tool.name() or 'the ship tool'} ship -C {{tree}})", [t.id]))  # O(1)
         elif "{tree}" not in repo["ship"] and "{root}" not in repo["ship"]:  # O(s)
             out.append(Issue(f"{t.id}: **Repo ship:** names neither {{tree}} nor {{root}}; it would run in the coordinator's checkout", [t.id]))  # O(1)
         if not plan.path:  # O(1)

@@ -1,5 +1,5 @@
 # tests/scripts/test_fleet_remote.py
-import json, os, subprocess, sys, threading, time
+import json, os, re, subprocess, sys, threading, time
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
@@ -99,11 +99,10 @@ def test_tree_name(tmp_path):
     def h(path):
         return hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:6]
 
-    assert fr.tree_name(Path("/u/x/superlite-fleet-remote-919/.superlite"), "W3") == f"superlite-fleet-remote-919-{h('/u/x/superlite-fleet-remote-919')}/W3"
-    assert fr.tree_name(Path("/u/x/my run/.superlite"), "W3") == f"my-run-{h('/u/x/my run')}/W3"
+    assert re.fullmatch(rf"superlite-fleet-remote-919-{h('/u/x/superlite-fleet-remote-919/.superlite')}/W3-[0-9a-f]{{6}}", fr.tree_name(Path("/u/x/superlite-fleet-remote-919/.superlite"), "W3"))
+    assert re.fullmatch(rf"my-run-{h('/u/x/my run/.superlite')}/W3-[0-9a-f]{{6}}", fr.tree_name(Path("/u/x/my run/.superlite"), "W3"))
     a, b = fr.tree_name(Path("/u/a/app/.superlite"), "W1"), fr.tree_name(Path("/u/b/app/.superlite"), "W1")
     assert a != b and a.startswith("app-") and b.startswith("app-")
-    assert a == fr.tree_name(Path("/u/a/app/.superlite"), "W1")
 
 
 def test_plugin(env, monkeypatch):

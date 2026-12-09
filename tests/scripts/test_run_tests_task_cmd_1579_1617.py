@@ -27,7 +27,7 @@ def setup(tmp_path, cmd, config=None, tests=None):
 
 def run(tmp_path, *args, path=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
-    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"), PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(tmp_path / "maxapp.args"))
+    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"), SUPERLITE_SHIP_TOOL="maxapp", PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(tmp_path / "maxapp.args"))
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     sl = tmp_path / ".superlite"

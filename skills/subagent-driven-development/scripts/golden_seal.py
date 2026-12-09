@@ -60,6 +60,7 @@ def _env() -> dict[str, str]:  # the caller's state folder, session id, Claude p
         gh_dir = _GH_DIR[0]  # O(1)
     env = {k: v for k, v in os.environ.items() if k not in DROP_ENV and not k.startswith("SUPERLITE_FLEET_")}  # O(env)
     env["GH_CONFIG_DIR"] = gh_dir  # an empty config folder: gh has no file login; the macOS keychain login stays readable to `gh auth token` and the seal sets no invalid token (Max's decision, #1049) | O(1)
+    env["SUPERLITE_FEEDBACK_FILING"] = "off"  # a sealed eval run never files feedback | O(1)
     return env  # O(1)
 
 
