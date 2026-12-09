@@ -33,12 +33,12 @@
    - the first word may be a signal: `-` and digits (`-9`), or `-`, an optional `SIG`, and a signal name from HUP INT QUIT ILL TRAP ABRT IOT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD CLD TTIN TTOU IO POLL XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2 PWR, upper or lower case (both pkills compare signal names without case). A signal word anywhere else returns 1 unless it also passes the flag rule.
    - every other option is a cluster of the letters `a e f i l n o x A H I L` (`-f`, `-fx`), or one of `--full`, `--exact`, `--ignore-case`, `--newest`, `--oldest`, `--echo`, `--signal=X`, `--signal X`. None of these letters takes a value in macOS/BSD or procps pkill, so no allowed word can swallow a following `-P`. Every other option returns 1: `-v`, `--inverse` (they invert the match to every process that is not a child), and every value option (`-F`, `-u`, `-g`, `-t` ...), since its value could be the `-P` word.
    - options come before the first pattern word. macOS pkill stops option parsing at the first non-option word, so in `pkill sleep -P $$` the `-P $$` are patterns; a word starting with `-` after a pattern word returns 1. After `--` every word is a pattern and the scan ends.
-3. The `pkill` branch of `judge_words`: bash mode and `pkill_own_children` returns 0, then `return 0`; otherwise `block`.
+3. The `pkill` branch of `judge_words`: bash mode, no `xargs` or `watch` wrapper before it (they add, substitute or re-split words at run time), and `ps_check pkill_own_children` on the words after an optional signal word returns 0, then `return 0`; otherwise `block`. A word other than the exact parent value `$$` that holds a `$` (a variable or a substitution, which may expand to an option) returns 1. Signal names: only those both macOS and Linux know (no IOT, EMT, CLD, POLL, PWR, INFO).
 4. The bash-mode block message gains one sentence after the `kill \$pid.` sentence: `To end the children of this call's shell: pkill -P \$\$ <pattern>.` The PowerShell message is unchanged.
 
 ### D2 git query options (#1640)
 
-1. In the worker-git option loop, the words `--exec-path`, `--html-path`, `--man-path`, `--info-path`, `--version`, `--help`, `-h` and `-v` make `judge_words` `return 0` (no subcommand runs). `--exec-path=<dir>` keeps falling into `-*`, so `git --exec-path=<dir> stash` stays refused. A value option before them keeps eating its next word (`git -C --version stash` reads `--version` as the folder and still blocks).
+1. In the worker-git option loop, the words `--exec-path`, `--html-path`, `--man-path`, `--info-path`, `--version`, `--help`, `-h` and `-v` make `judge_words` `return 0` (no subcommand runs). `--exec-path=<dir>` keeps falling into `-*`, so `git --exec-path=<dir> stash` stays refused. A value option before them keeps eating its next word (`git -C --version stash` reads `--version` as the folder and still blocks). `--shallow-file` and `--attr-source` join the value options (git reads a separate value word for both).
 
 ### D3 docs/hooks.md
 
@@ -50,7 +50,9 @@ Ruling: `-P$$` and `--parent[=]$$` pass like `-P $$`; a cluster that holds `P` (
 Ruling: `-h` and `-v` join the issue's list of git query options: git's `handle_options` turns them into `help` and `version` like `--help` and `--version`, and an older git that lacks `-v` exits with a usage error, so no subcommand runs either way (lead's ruling).
 Ruling: adjacent fix: the B498 doc follow-up bullet (D3.3) ships here, since docs/hooks.md is this batch's file (lead's ruling).
 Ruling: one task: both changes edit the same hook and doc lines, and the whole change is under 200 lines (lead's ruling).
-LAYERS: unit
+Ruling: plan pass (astra, sol) fixed in T1 before its commit: `--shallow-file`/`--attr-source` values, pkill behind `xargs`/`watch`, words holding `$`, `ps_check` for nocasematch, `--signal` tests, procps-only long forms named in the docs; rejected: astra-4 (a quoted `$$` makes pkill exit with a usage error), astra-6 and sol-5 (moot), sol-3 (pre-existing word-splitting class) (lead's ruling).
+Ruling: globs, brace lists and a changed IFS are not judged: pkill patterns are regexes full of `*`, `?`, `[` and `{`, and the lexer drops quotes, so refusing them would block `pkill -P $$ -f 'node.*server'`; a file named like an option is no mistake an agent makes (lead's ruling).
+LAYERS: unit headless
 
 ## Main diagram
 
