@@ -131,7 +131,7 @@ def check(text: str, task_ids: set[str] | None = None, root: Path | None = None,
         head, sep, tail = raw.partition(":")  # O(len raw)
         if sep and norm(head) in STATES:  # state: basis in the State cell | O(len head)
             state = norm(head)  # O(len head)
-            basis = basis or tail.strip()  # O(len tail)
+            basis = basis or (tail.strip() if norm(tail) else "")  # markup-only tail is no basis | O(len tail)
         if state not in STATES:  # O(1)
             issues.append(f"COVERAGE: '{name}' has state '{raw}'; use settled, ruled, n/a, spike or open in the State column of a {TABLE} table")  # O(1)
         elif state == "open":  # O(1)

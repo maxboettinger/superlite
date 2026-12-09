@@ -53,3 +53,9 @@ def test_messages_name_the_table():
     assert chk(text)[0] == [
         "COVERAGE: no row for 'Rollout'; add it as settled, ruled, n/a, spike or open "
         f"(`sl coverage` prints the {TABLE} table with every row)"]
+
+
+def test_markup_only_tail_gives_no_basis():
+    for cell in ("**settled:**", "`settled:`"):
+        assert chk(two({"Rollout": cell}))[0] == [
+            f"COVERAGE: 'Rollout' is settled but gives no basis; write it in the Basis column of a {TABLE} table"], cell
