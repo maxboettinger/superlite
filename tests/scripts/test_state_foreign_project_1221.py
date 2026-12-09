@@ -210,7 +210,9 @@ def _own_is_home(tmp_path):
                                     _own_symlinks_to_sd, _own_is_a_file])
 def test_the_env_is_kept(tmp_path, at, capsys, layout):
     cwd, sd = layout(tmp_path)
-    at(cwd, env_sd=sd)
+    launch = tmp_path / "launch"  # a known launch folder, distinct from the cwd: the keep comes from the layout
+    launch.mkdir()
+    at(cwd, env_sd=sd, launch=launch)
     assert state.foreign_project(sd) is None
     assert state.state_env() == str(sd)
     assert state.resolve() == sd
@@ -219,14 +221,67 @@ def test_the_env_is_kept(tmp_path, at, capsys, layout):
 
 def test_the_env_is_kept_for_the_home(tmp_path, at, monkeypatch, capsys):
     cwd, sd, home = _own_is_home(tmp_path)
-    at(cwd, env_sd=sd)
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    at(cwd, env_sd=sd, launch=launch)
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
     assert state.foreign_project(sd) is None
     assert state.state_env() == str(sd)
     assert capsys.readouterr().err == ""
-    at(cwd, env_sd=home)
+    at(cwd, env_sd=home, launch=launch)
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
     assert state.foreign_project(home) is None
+
+
+def _symlink_to_home(tmp_path):
+    """A probe whose `.superlite` is a symlink to the superlite home, a run's state folder in a checkout, a launch folder."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    home = tmp_path / "h" / ".superlite"
+    home.mkdir(parents=True)
+    (tmp_path / "b").mkdir()
+    try:
+        os.symlink(home, tmp_path / "b" / ".superlite", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    return tmp_path / "b", run_of(run), home, run
+
+
+def test_a_probe_symlinked_to_the_home_keeps_the_env(tmp_path, at, monkeypatch, capsys):
+    probe, sd, home, run = _symlink_to_home(tmp_path)
+    at(probe, env_sd=sd, launch=run)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.state_env() == str(sd)
+    assert capsys.readouterr().err == ""
+
+
+def test_a_probe_symlinked_to_the_home_keeps_the_binding(tmp_path, at, monkeypatch):
+    probe, sd, home, run = _symlink_to_home(tmp_path)
+    at(run, sid=A)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.bind(sd, A) == A
+    at(probe, sid=A, launch=run)
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    assert state.foreign_project(sd) is None
+    assert state.resolve() == sd
+
+
+def test_a_relative_override_aliasing_the_own_state_under_a_symlinked_pwd_is_kept(tmp_path, at, capsys):
+    """sd `../state` is `a/state` logically (PWD `a/lnk`) but `b/state` physically; `a/state` links to the probe's own state."""
+    outside_git(tmp_path)
+    run = checkout(tmp_path / "run")
+    probe = tmp_path / "b" / "probe"
+    (probe / ".superlite").mkdir(parents=True)
+    (tmp_path / "a").mkdir()
+    try:
+        os.symlink(probe, tmp_path / "a" / "lnk", target_is_directory=True)
+        os.symlink(probe / ".superlite", tmp_path / "a" / "state", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("os.symlink unavailable")
+    at(tmp_path / "a" / "lnk", env_sd="../state", launch=run)
+    assert state.foreign_project("../state") is None
+    assert capsys.readouterr().err == ""
 
 
 def test_probe_with_own_state_ignores_the_env(tmp_path, at, capsys):

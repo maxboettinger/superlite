@@ -94,13 +94,14 @@ def test_no_binding_no_marker_uses_the_launch_folder(tmp_path, monkeypatch):
     assert sh == py
 
 
-def hooked(monkeypatch, cwd, home, env_sd=None, sid=None):
-    """(SL_SD, SL_ENV, the hook's stderr, state.resolve()) for one cwd and environment; the hook runs without a PATH."""
+def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None):
+    """(SL_SD, SL_ENV, the hook's stderr, state.resolve()) for one cwd and environment; the hook runs without a PATH.
+    `launch` is the session's launch folder ($CLAUDE_PROJECT_DIR), the cwd when None."""
     monkeypatch.setattr(state, "_ENV_SAID", set())
     monkeypatch.chdir(cwd)
     monkeypatch.setenv("PWD", str(cwd))
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(cwd))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(cwd if launch is None else launch))
     for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "SUPERLITE_STATE_DIR"):
         monkeypatch.delenv(var, raising=False)
     if sid:
@@ -154,12 +155,23 @@ def test_hook_keeps_the_env(tmp_path, monkeypatch, layout):
 
 
 def test_hook_keeps_the_env_for_a_probe_outside_git(tmp_path, monkeypatch):
-    """state.py ignores the variable for a probe folder outside git with its own `.superlite` (#1221, a tool process's
-    cwd moved away from the launch folder); the hook judges the launch folder, so it keeps the variable there."""
-    cwd, sd, _ = fp._probe(tmp_path)
-    sh, env, err, _ = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=sd)
+    """state.py ignores the variable for a probe folder outside git with its own `.superlite` when the launch folder is
+    another one (#1221, a tool process's cwd moved away from it); the hook judges the launch folder, so it keeps it."""
+    cwd, sd, run = fp._probe(tmp_path)
+    sh, env, err, py = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=sd, launch=run)
     assert env == sh == str(sd)
     assert err == ""
+    assert py == cwd / ".superlite"  # state.py resolves to the probe
+
+
+def test_hook_keeps_the_binding_for_a_probe_outside_git(tmp_path, monkeypatch):
+    cwd, sd, run = fp._probe(tmp_path)
+    home = tmp_path / "home"
+    (home / "sessions").mkdir(parents=True)
+    (home / "sessions" / SID).write_text(f"{sd}\n", encoding="utf-8")
+    sh, env, err, py = hooked(monkeypatch, cwd, home, sid=SID, launch=run)
+    assert (sh, env, err) == (str(sd), "", "")
+    assert py == cwd / ".superlite"
 
 
 def _sibling(tmp_path):
