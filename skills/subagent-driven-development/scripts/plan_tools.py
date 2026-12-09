@@ -3975,13 +3975,32 @@ def cmd_external(args: argparse.Namespace) -> int:  # O(git + test run) the tree
     return 0  # O(1)
 
 
-def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
+RELEASED = re.compile(r"^[-*+ ]*resume:\s*released\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)")  # O(1) | the ledger line `orchestrator resume` writes for a released dispatch (#1697)
+
+
+def ledger_dispatched(sl_dir: Path) -> set[str]:  # O(L) | tasks the ledger shows dispatched: commits, `unblocked: dispatched` lines, minus a later `resume: released` line
+    committed: set[str] = set()  # O(1)
     out: set[str] = set()  # O(1)
     ledger = sl_dir / "progress.md"  # O(1)
-    if ledger.is_file():  # O(1)
-        out.update(re.findall(rf"^- commit ({TASK_ID})\b", ledger.read_text(encoding="utf-8", errors="replace"), re.M))  # O(c)
-        for line in re.findall(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", ledger.read_text(encoding="utf-8", errors="replace"), re.M):  # O(c)
-            out.update(line.split())  # O(tasks)
+    if not ledger.is_file():  # O(1)
+        return out  # O(1)
+    for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():  # O(L) iterations
+        m = re.match(rf"^- commit ({TASK_ID})\b", line)  # O(1)
+        if m:  # O(1)
+            committed.add(m.group(1))  # O(1)
+            continue  # O(1)
+        m = re.match(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", line)  # O(1)
+        if m:  # O(1)
+            out.update(m.group(1).split())  # O(tasks)
+            continue  # O(1)
+        m = RELEASED.match(line)  # O(1)
+        if m:  # O(1)
+            out.difference_update(m.group(1).split())  # O(tasks)
+    return out | committed  # O(tasks)
+
+
+def pool_tasks(sl_dir: Path) -> set[str]:  # O(pool) | tasks a pool agent holds or runs
+    out: set[str] = set()  # O(1)
     pool = sl_dir / "pool.json"  # O(1)
     if pool.is_file():  # O(1)
         try:  # O(1)
@@ -3992,6 +4011,30 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
         except (ValueError, AttributeError):  # O(1)
             pass  # O(1)
     return out  # O(1)
+
+
+def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
+    return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
+
+
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> None:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises
+    try:  # O(1)
+        sl_dir = Path(sl_dir)  # O(1)
+        if not (sl_dir / "sent.json").is_file():  # O(1)
+            return  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            keep = {k: v for k, v in _sent_records(out).items() if k not in task_ids}  # O(S)
+            tmp.write_text(json.dumps(keep, indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+    except (OSError, ValueError) as e:  # O(1)
+        print(f"drop_sent: {e}", file=sys.stderr)  # O(1)
 
 
 def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)

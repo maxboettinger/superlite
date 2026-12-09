@@ -7,7 +7,7 @@
     orchestrator.py bind [--plan P]
     orchestrator.py end [--plan P] [--outcome shipped|done|parked|stopped|failed|abandoned]
     orchestrator.py takeover [--plan P] [--force]
-    orchestrator.py resume [--plan P]
+    orchestrator.py resume [--plan P]   (also releases a task dispatched before the stop with no checkpoint and no changed file, #1697)
 
 State: `.superlite/orchestrator.json` {mode, approved, by, time, session, started}, in the folder `state.resolve` finds: the plan's git toplevel
 with --plan (the review plan's with `approve --review` and no --plan), else $SUPERLITE_STATE_DIR, the session's binding, ./.superlite.
@@ -22,7 +22,7 @@ gated (existing runs behave as before). `end` also drops the run's idle test tre
 (for a headless run where no human can answer).
 Without --plan, `end` and `set` refuse (exit 2, one line naming both folders) when the cwd is in a linked worktree and the folder found lies outside it, so one worktree never ends or rewrites another worktree's run (#199). Every other command without --plan refuses the same way when the session binding names a folder in another worktree (`state.resolve`, #224); `bind` never resolves and binds the launch folder. A submodule's `.git` file is not a linked worktree (#225).
 In human mode `approve` needs `--review PATH` (the plain-language review plan; refused without it, exit 2; a missing file exit 2)
-and evidence of a real human reply: `.superlite/human-replies.jsonl` (written only by the UserPromptSubmit hook, one
+and evidence of a real human reply: `.superlite/human-replies.jsonl` (written only by hooks/record-human-reply: on UserPromptSubmit per human prompt and on PostToolUse per AskUserQuestion answer, one
 {"t": epoch ms, "approves": bool, "text": ...} per human prompt while unapproved) must hold a line with approves true whose t is
 later than the review file's modification time, else exit 3 with a BLOCKED line. The path and sha256 are recorded. AI mode never
 needs `approve`. `status` and `finish` print the review plan path; `status` also says whether an approving reply exists. Library: gate(plan_or_dir, tool) -> message or None,
@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import state  # noqa: E402 | O(1)
 
 FILE = "orchestrator.json"  # O(1)
-REPLIES = "human-replies.jsonl"  # written only by the UserPromptSubmit hook | O(1)
+REPLIES = "human-replies.jsonl"  # written only by hooks/record-human-reply | O(1)
 NO_REPLY = ("BLOCKED: no human approval reply since the review plan was written; show the plan, ask the human to reply approve, "
             "end your turn")  # O(1)
 NO_REVIEW = "BLOCKED: write the review plan first, then approve --review <path>"  # O(1)
@@ -510,6 +510,10 @@ def task_test_line(tid: str, run: dict[str, Any] | None, changed: list[str], roo
 
 
 def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
+    return resume_report(sd, plan)[0]  # O(t * f)
+
+
+def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t * f) plus git calls | (report lines, ids with no checkpoint and no changed file)
     """Per plan task, what a dead coordinator left behind: checkpoint, edits after it, uncommitted Owns files."""
     import autocommit  # lazy: orchestrator is imported by every gated tool | O(1)
     import plan_tools  # O(1)
@@ -570,7 +574,19 @@ def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
     if none:  # O(1)
         lines.append("no changes: " + " ".join(none))  # O(t)
     lines.append(test_run_line(sd))  # O(1)
-    return lines  # O(1)
+    return lines, none  # O(1)
+
+
+def release_stale(sd: Path, ids: list[str]) -> list[str]:  # O(L + pool + S) | release each id the ledger shows dispatched that no pool agent holds (#1697); returns them, writes nothing when none
+    import plan_tools  # O(1)
+    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd)  # O(L + pool)
+    out = [i for i in ids if i in held]  # O(ids)
+    if not out:  # O(1)
+        return []  # O(1)
+    with open(sd / "progress.md", "a", encoding="utf-8") as f:  # O(1)
+        f.write(f"- resume: released {' '.join(out)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
+    plan_tools.drop_sent(sd, out)  # O(S)
+    return out  # O(ids)
 
 
 SECOND_LEAD = "a second session never takes over a live run (a batch lead ends here with Status: BLOCKED second lead); "  # O(1)
@@ -634,7 +650,11 @@ def resume(sd: Path, given: str | None) -> int:  # O(t * f) the `resume` command
     except Exception as err:  # noqa: BLE001 any load failure is one line | O(1)
         print(f"resume: plan {plan} unreadable: {err}")  # O(1)
         return 2  # O(1)
-    print(chr(10).join(resume_lines(sd, plan)))  # O(t * f)
+    lines, none = resume_report(sd, plan)  # O(t * f)
+    print(chr(10).join(lines))  # O(t)
+    freed = [] if other else release_stale(sd, none)  # O(L + pool + S) | a live owner's run is never touched
+    if freed:  # O(1)
+        print(f"resume: released {' '.join(freed)}: dispatched before the stop, no checkpoint, no changes; a plan edit of them is no longer FROZEN")  # O(1)
     return 0  # O(1)
 
 
