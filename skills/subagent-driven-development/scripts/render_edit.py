@@ -136,7 +136,7 @@ def _restore(root: Path, sd: Path, files: list[str]) -> int:  # O(a*spawn)
     return 0  # O(1)
 
 
-def _gitb(root: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:  # O(1) + spawn, bytes mode: git's NUL output stays untranslated
+def _gitb(root: Path, *args: str | bytes, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:  # O(1) + spawn, bytes mode: git's NUL output stays untranslated
     return subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True)  # O(1) + spawn
 
 
