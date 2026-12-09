@@ -123,6 +123,10 @@ def lock_args(note: str) -> set[str]:  # the paths NOTE passes to lockf or flock
     return found  # O(1)
 
 
+def is_shared_path(tok: str, path: str, locks: set[str]) -> bool:  # a machine-wide path stays as written: a lockf/flock argument, a `.lock` file, a socket or FIFO (#1279, #1562) | O(1)
+    return tok in locks or os.path.basename(path).lower().endswith(".lock") or (os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path))  # O(1)
+
+
 def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279) | O(note + copied files)
     wt = Path(wt)  # O(1)
     if not wt.is_dir():  # O(1)
@@ -143,7 +147,7 @@ def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the o
         p = os.path.normpath(p)  # O(len)
         if p.startswith("//"):  # O(1)
             p = "/" + p.lstrip("/")  # O(len)
-        if tok in shared_args or os.path.basename(p).lower().endswith(".lock") or (os.path.exists(p) and not os.path.isfile(p) and not os.path.isdir(p)):  # O(1)
+        if is_shared_path(tok, p, shared_args):  # O(1)
             shared.append(tok)  # a shared machine-wide path stays as written (#1279) | O(1)
             continue  # O(1)
         dest = ref / (p[len(home):].lstrip("/") if p.startswith(home + "/") else p.lstrip("/"))  # O(len)
