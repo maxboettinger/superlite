@@ -19,9 +19,14 @@ BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.wh
 HEAD = "Blocked: the researcher runs only read-only commands (hooks/researcher-bash, #987): "
 LIST = ("Allowed, alone or joined by &&, ||, ;, & or |: git log, git show, git diff, git status, git blame, "
         "git ls-files, git rev-parse, git merge-base, git cat-file, git worktree list, git apply --check, ls, "
-        "xcrun simctl list; never --output; git apply --check only with read-only options (no --apply, --no-check, "
-        "--build-fake-ancestor, --3way or --reject); no $(...), backticks, <(...), variables, subshells, heredocs or "
-        "redirects into a file (2>/dev/null, 2>&1 and < file are fine).")
+        "xcrun simctl list, gh issue view, gh issue list, gh pr view, gh pr list, gh pr diff, gh pr checks, gh run view, "
+        "gh run list, gh release view, gh release list, gh repo view, gh search, gh api, grep, git grep, find; "
+        "never --output; git apply --check only with read-only options "
+        "(no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; gh api only as "
+        "a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
+        "--save-config, --pager, --view, -Q or --query; git grep without -O; find without actions (-exec, -execdir, -ok, "
+        "-okdir, -delete, -fprint, -fprint0, -fprintf, -fls); no $(...), backticks, <(...), variables, subshells, "
+        "heredocs or redirects into a file (2>/dev/null, 2>&1 and < file are fine).")
 TAIL = "A refused command is an answer: say what you could not check and never retry it another way."
 
 ALLOWED = [

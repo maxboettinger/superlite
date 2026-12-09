@@ -7,7 +7,8 @@ import pytest
 
 from test_researcher_bash_hook_987 import BASH, HOOK, ROOT
 
-GATED = ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]
+GATED = ["NotebookEdit"]
+OPEN = ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]  # pass for a fleet research worker
 
 
 def run(home, tool, agent="superlite:researcher", env=None):
@@ -25,20 +26,25 @@ def run(home, tool, agent="superlite:researcher", env=None):
 def test_hook_refuses_in_process_write_and_web(tmp_path, tool):
     code, out, err = run(tmp_path, tool)
     assert (code, out) == (2, "")
-    assert err.startswith("Blocked: the researcher writes no file")
+    assert err.startswith("Blocked: NotebookEdit is refused")
     assert err.splitlines()[0].endswith("#1252): %s." % tool)
 
 
-@pytest.mark.parametrize("tool", GATED)
+@pytest.mark.parametrize("tool", OPEN)
 def test_hook_lets_fleet_research_worker_write(tmp_path, tool):
     assert run(tmp_path, tool, env={"SUPERLITE_FLEET_ROLE": "research"}) == (0, "", "")
+
+
+def test_hook_web_passes_in_process(tmp_path):
+    assert run(tmp_path, "WebFetch") == (0, "", "")
+    assert run(tmp_path, "WebSearch") == (0, "", "")
 
 
 def test_hook_other_agent_write_passes(tmp_path):
     assert run(tmp_path, "Write", agent="superlite:implementer") == (0, "", "")
 
 
-@pytest.mark.parametrize("tool", ["Write", "WebFetch"])
+@pytest.mark.parametrize("tool", ["NotebookEdit"])
 def test_hook_telemetry_reason_for_write(tmp_path, tool):
     run(tmp_path, tool)
     lines = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
@@ -63,3 +69,4 @@ def test_broken_helper_still_refuses_gated_tool(tmp_path, tool, body):
     assert (code, out) == (2, "")
     assert err == fleet_roles.research_hook(json.dumps(payload), {})[1] + "\n"
     assert run(tmp_path, tool, env={"SUPERLITE_PYTHON": str(fake), "SUPERLITE_FLEET_ROLE": "research"}) == (0, "", "")
+    assert run(tmp_path, "WebFetch", env={"SUPERLITE_PYTHON": str(fake)}) == (0, "", "")

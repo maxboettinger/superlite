@@ -21,4 +21,7 @@ def test_skills_line_keeps_bug_systematic_debugging_1034():
 
 
 def test_graphify_wording_1034():
-    assert "Graphify only via `sl graphify_gate`." in USING.read_text(encoding="utf-8")
+    # #1538: the sentence moved out of using-superlite (1500 cap); SDD Setup keeps the rule
+    sdd = USING.parent.parent / "subagent-driven-development" / "SKILL.md"
+    assert "`\"$SL\" graphify_gate`" in sdd.read_text(encoding="utf-8")
+    assert "Only you run it." in sdd.read_text(encoding="utf-8")

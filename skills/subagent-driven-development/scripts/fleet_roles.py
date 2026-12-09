@@ -4,7 +4,7 @@
 Library: launch(role, tier, cfg, agents_dir) -> the claude argv and flags for one worker; env(role) -> the env a
 worker of that role gets; research_tail(output, web) builds a research worker's
 permission flags; research_bash_refusal(command) and research_hook(payload) hold the in-process researcher's Bash to
-the read-only allowlist and refuse it every write and web tool (CLI: `fleet_roles.py research-bash`, hook payload on stdin). Roles: implementer (the default), fixer, package-reviewer, final-reviewer, research, checker, writer.
+the read-only allowlist and refuse it Edit, Write and NotebookEdit except its one Output file, and WebSearch and WebFetch pass in process (#1538) (CLI: `fleet_roles.py research-bash`, hook payload on stdin). Roles: implementer (the default), fixer, package-reviewer, final-reviewer, research, checker, writer.
 Effort comes from the agent file's frontmatter, since frontmatter `effort` is ignored in a main-thread session
 (`--effort` is passed instead). Stdlib only.
 """
@@ -55,11 +55,19 @@ GIT_DENY = ("Bash(git checkout *)", "Bash(git restore *)", "Bash(git stash)", "B
 TAIL = ["--disallowedTools", "AskUserQuestion", *GIT_DENY]  # O(1) a worker never asks the user
 RESEARCH_BASH = ("Bash(git log *)", "Bash(git show *)", "Bash(git diff *)", "Bash(git status *)", "Bash(git blame *)",  # O(1) read-only commands the researcher may run (#809)
                  "Bash(git ls-files *)", "Bash(git rev-parse *)", "Bash(git merge-base *)", "Bash(git cat-file *)",  # O(1)
-                 "Bash(git worktree list *)", "Bash(git apply --check *)", "Bash(ls *)", "Bash(xcrun simctl list *)")  # O(1)
+                 "Bash(git worktree list *)", "Bash(git apply --check *)", "Bash(ls *)", "Bash(xcrun simctl list *)",  # O(1)
+                 "Bash(gh issue view *)", "Bash(gh issue list *)", "Bash(gh pr view *)", "Bash(gh pr list *)", "Bash(gh pr diff *)",  # O(1) never --web (#1538)
+                 "Bash(gh pr checks *)", "Bash(gh run view *)", "Bash(gh run list *)", "Bash(gh release view *)",  # O(1)
+                 "Bash(gh release list *)", "Bash(gh repo view *)", "Bash(gh search *)")  # O(1)
+RESEARCH_READ = ("Bash(gh api *)", "Bash(grep *)", "Bash(git grep *)", "Bash(find *)")  # O(1) judged by the hook only: no pattern holds their write options (#1538)
+GREP_WRITE = ("--filter", "--save-config", "--pager", "--view", "--query")  # O(1) ugrep reads these as commands or files (#1538)
+GIT_GREP_WRITE = ("--open-files-in-pager", "--textconv")  # O(1)
+FIND_ACTIONS = frozenset(("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"))  # O(1)
+GH_API_WRITE = ("--field", "--raw-field", "--input")  # O(1)
 RESEARCH_DENY = ("Bash(git * --output*)", "Bash(git apply * --apply*)", "Bash(git apply * --build-fake-ancestor*)",
                 "Bash(git apply * --no-check*)")  # O(1) the allowlisted forms that write a file or apply a patch (#809)
 WEB_TOOLS = ("WebSearch", "WebFetch")  # O(1) allowed to a research worker only with --web (#1252)
-RESEARCH_GATED = ("Edit", "Write", "NotebookEdit", *WEB_TOOLS)  # O(1) refused to an in-process researcher (#1252)
+RESEARCH_GATED = ("Edit", "Write", "NotebookEdit", *WEB_TOOLS)  # O(1) the fleet worker's tools its flags decide (#1252); in process, web passes and a write passes only to the Output file (#1538)
 
 
 def research_tail(output: str | None = None, web: bool = False) -> list[str]:  # O(rules)
@@ -228,11 +236,12 @@ def _spell_deny_flags(words: list[str]) -> list[str]:  # O(w * rules)
 
 
 def _git_glob_before_dashdash(seg: Segment) -> bool:  # O(w)
-    """Whether a git segment has an unquoted glob word before its first `--` word (a file named `--output=x` would join the arguments)."""
-    if not seg.words or seg.words[0] != "git":  # O(1)
+    """Whether a git segment has an unquoted glob word before its first `--` word (a file named `--output=x` would join the
+    arguments); in a gh, grep or find segment every unquoted glob word counts (#1538)."""
+    if not seg.words or seg.words[0] not in ("git", "gh", "grep", "find"):  # O(1)
         return False  # O(1)
     for i, w in enumerate(seg.words):  # O(w)
-        if w == "--":  # O(1)
+        if w == "--" and seg.words[0] == "git" and seg.words[1:2] != ["grep"]:  # O(1)
             return False  # O(1)
         if i < len(seg.globs) and seg.globs[i] == "g":  # O(1)
             return True  # O(1)
@@ -253,6 +262,68 @@ def _git_apply_option_off_list(words: list[str]) -> bool:  # O(w)
             continue  # O(1)
         return True  # O(1)
     return False  # O(1)
+
+
+def _short_has(w: str, letters: str, takes: str = "") -> bool:  # O(len)
+    """Whether a single-dash option word (a cluster such as `-nO`) holds one of `letters` before a letter of `takes`, whose attached value ends the scan."""
+    if not w.startswith("-") or w.startswith("--"):  # O(1)
+        return False  # O(1)
+    for c in w[1:]:  # O(len)
+        if c in letters:  # O(1)
+            return True  # O(1)
+        if c in takes:  # O(1)
+            return False  # O(1)
+    return False  # O(1)
+
+
+def _long_is(w: str, names: tuple[str, ...]) -> bool:  # O(names)
+    """Whether a `--name[=value]` word spells one of `names` or an abbreviation of it."""
+    name = w.partition("=")[0]  # O(len)
+    return w.startswith("--") and len(name) > 2 and any(n.startswith(name) for n in names)  # O(names)
+
+
+def _gh_api_writes(words: list[str]) -> bool:  # O(w)
+    """Whether a `gh api` call is anything but a GET: a method other than GET, or a field or input option in any spelling."""
+    for i, w in enumerate(words[2:], 2):  # O(w)
+        name, eq, value = w.partition("=")  # O(1)
+        if name in GH_API_WRITE:  # O(1)
+            return True  # O(1)
+        if name == "--method":  # O(1)
+            method = value if eq else (words[i + 1] if i + 1 < len(words) else "")  # O(1)
+            if method != "GET":  # O(1)
+                return True  # O(1)
+        elif w.startswith("-") and not w.startswith("--"):  # a short cluster: -i is the one boolean, X takes the rest or the next word | O(len)
+            for j, c in enumerate(w[1:], 1):  # O(len)
+                if c in "fF":  # O(1)
+                    return True  # O(1)
+                if c == "X":  # O(1)
+                    rest = w[j + 1:].lstrip("=")  # O(len)
+                    if (rest or (words[i + 1] if i + 1 < len(words) else "")) != "GET":  # O(1)
+                        return True  # O(1)
+                    break  # O(1)
+                if c in "Hpqt":  # the rest of the word is the value | O(1)
+                    break  # O(1)
+    return False  # O(1)
+
+
+def _read_refusal(words: list[str]) -> str | None:  # O(w)
+    """Why a gh, grep, git grep or find segment reaches past the read-only forms, else None."""
+    head = words[:2]  # O(1)
+    if words[0] == "gh" and any(w == "--web" or w.startswith("--web=") or _short_has(w, "w", "qtRLBHsSaAlmbX") for w in words):  # O(w)
+        return "gh opens a browser"  # O(1)
+    if head == ["gh", "api"]:  # O(1)
+        return "gh api writes" if _gh_api_writes(words) else None  # O(w)
+    if words[0] == "grep" or head == ["git", "grep"]:  # O(1)
+        bad, letters, takes = (GREP_WRITE, "Q", "efmABCdD") if words[0] == "grep" else (GIT_GREP_WRITE, "O", "efmABC")  # O(1)
+        for w in words[1:]:  # O(w)
+            if w == "--":  # O(1)
+                break  # O(1)
+            if _long_is(w, bad) or _short_has(w, letters, takes):  # O(1)
+                return "%s option off the read-only list" % " ".join(head if words[0] == "git" else head[:1])  # O(1)
+        return None  # O(1)
+    if words[0] == "find" and any(w in FIND_ACTIONS for w in words):  # O(w)
+        return "find action off the read-only list"  # O(1)
+    return None  # O(1)
 
 
 def research_bash_refusal(command: str) -> str | None:  # O(n * rules)
@@ -285,16 +356,38 @@ def research_bash_refusal(command: str) -> str | None:  # O(n * rules)
             else:  # O(rules * w)
                 if seg.words[:2] == ["git", "apply"] and _git_apply_option_off_list(seg.words):  # O(w)
                     why = "git apply option off the read-only list"  # O(1)
-                elif not any(_matches(_rule_words(rule), seg.words) for rule in RESEARCH_BASH):  # O(rules * w)
+                elif not any(_matches(_rule_words(rule), seg.words) for rule in RESEARCH_BASH + RESEARCH_READ):  # O(rules * w)
                     why = "not on the allowlist"  # O(1)
+                else:  # O(w)
+                    why = _read_refusal(seg.words)  # O(w)
         if why:  # O(1)
             return "%s: %s" % (why, _seg_text(seg))  # O(w)
     return None  # O(1)
 
 
+def _research_write(data: Mapping[str, object], tool: str) -> tuple[int, str]:  # O(n)
+    """(0, "") when the in-process researcher's Write or Edit targets the Output file of its launch prompt, else (2, why) (#1538)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import research_inproc  # O(1)
+    ti = data.get("tool_input")  # O(1)
+    target = ti.get("file_path") if isinstance(ti, dict) else None  # O(1)
+    out = research_inproc.inproc_output(data)  # O(transcript)
+    tail = "A refused call is an answer: say what you could not do and never retry it another way."  # O(1)
+    if out is None:  # O(1)
+        why = "The researcher has no `Output:` line (`Output: <abs path>`) in its launch prompt, so it may write no file."  # O(1)
+    else:  # O(1)
+        why = "Its one writable file is the `Output:` file: %s." % out  # O(1)
+        if isinstance(target, str) and os.path.isabs(target):  # O(1)
+            real, real_out = os.path.realpath(target), os.path.realpath(out)  # O(depth)
+            if real == real_out and ".git" not in [x.casefold() for x in Path(real).parts]:  # O(depth)
+                return 0, ""  # O(1)
+    return 2, "\n".join(["Blocked: the researcher writes only its brief's `Output:` file (hooks/researcher-bash, #1538): %s %s." % (tool, target), why, tail])  # O(1)
+
+
 def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int, str]:  # O(n)
-    """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, or a
-    RESEARCH_GATED tool when `env` (default os.environ) is not a fleet research worker's (#1252)."""
+    """(2, message) when the payload is a refused call of the researcher, else (0, ""): a Bash command off the allowlist, a Write or Edit
+    off the Output file, or NotebookEdit, when `env` (default os.environ) is not a fleet research worker's (#1252, #1538).
+    Web tools pass."""
     import json  # O(1)
     env = os.environ if env is None else env  # O(1)
     try:  # O(1)
@@ -304,11 +397,13 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
     if not isinstance(data, dict) or data.get("agent_type") != RESEARCH_AGENT:  # O(1)
         return 0, ""  # O(1)
     tool: object = data.get("tool_name")  # O(1)
-    if tool in RESEARCH_GATED and env.get("SUPERLITE_FLEET_ROLE") != "research":  # O(1)
+    fleet = env.get("SUPERLITE_FLEET_ROLE") == "research"  # O(1)
+    if tool in ("Write", "Edit") and not fleet:  # O(n)
+        return _research_write(data, str(tool))  # O(n)
+    if tool in RESEARCH_GATED and tool not in WEB_TOOLS and not fleet:  # O(1)
         return 2, "\n".join([  # O(1)
-            "Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
-            "A fleet research worker may: its brief's `Output:` line names the one file it may write, and "
-            "`sl fleet spawn --role research --web` gives it WebSearch and WebFetch.",
+            "Blocked: NotebookEdit is refused for the researcher outside a fleet research worker (hooks/researcher-bash, #1252): %s." % tool,
+            "Only NotebookEdit is refused: the researcher may still write its brief's `Output:` file and use WebSearch and WebFetch.",
             "A refused call is an answer: say what you could not do and never retry it another way."])
     if tool != "Bash":  # O(1)
         return 0, ""  # O(1)
@@ -319,11 +414,14 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
     why = research_bash_refusal(command)  # O(n)
     if why is None:  # O(1)
         return 0, ""  # O(1)
-    names = ", ".join(r[len("Bash("):-len(" *)")] for r in RESEARCH_BASH)  # O(rules)
+    names = ", ".join(r[len("Bash("):-len(" *)")] for r in RESEARCH_BASH + RESEARCH_READ)  # O(rules)
     return 2, "\n".join([  # O(1)
         "Blocked: the researcher runs only read-only commands (hooks/researcher-bash, #987): %s." % why,
-        "Allowed, alone or joined by &&, ||, ;, & or |: %s; never --output; git apply --check only with read-only options (no --apply, "
-        "--no-check, --build-fake-ancestor, --3way or --reject); no $(...), backticks, <(...), variables, subshells, heredocs or redirects "
+        "Allowed, alone or joined by &&, ||, ;, & or |: %s; never --output; git apply --check "
+        "only with read-only options (no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; "
+        "gh api only as a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
+        "--save-config, --pager, --view, -Q or --query; git grep without -O; find without actions (-exec, -execdir, -ok, -okdir, -delete, "
+        "-fprint, -fprint0, -fprintf, -fls); no $(...), backticks, <(...), variables, subshells, heredocs or redirects "
         "into a file (2>/dev/null, 2>&1 and < file are fine)." % names,
         "A refused command is an answer: say what you could not check and never retry it another way."])
 
