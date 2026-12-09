@@ -100,6 +100,7 @@ def test_ready_ok(monkeypatch):
     monkeypatch.setattr(gr.fr, "tree_argv", lambda: ["x"])
     monkeypatch.setattr(gr.fr, "target", lambda m: m)
     monkeypatch.setattr(gr.fr, "check", lambda m: "")
+    monkeypatch.setattr(gr, "sandbox", lambda m: "")
     assert gr.ready("mxn") == ""
 
 

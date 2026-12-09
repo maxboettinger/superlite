@@ -23,7 +23,6 @@ from __future__ import annotations  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 import argparse  # O(1)
 import json  # O(1)
-import os  # O(1)
 import random  # O(1)
 import sys  # O(1)
 from datetime import date  # O(1)
@@ -31,10 +30,10 @@ from pathlib import Path  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from history import home  # $SUPERLITE_HOME | O(1)
-from incident import _lock, _unlock  # the cross-platform file lock | O(1)
+import jsonfile  # O(1)
 
 if TYPE_CHECKING:  # O(1)
-    from typing_extensions import Self  # O(1)
+    from contextlib import AbstractContextManager as ContextManager  # O(1)
 
 NAME = "experiment.json"  # O(1)
 ARMS_NAME = "experiments.json"  # O(1)
@@ -58,11 +57,7 @@ def load(path: str | Path) -> dict[str, Any] | None:  # O(f)
 
 
 def _write(path: str | Path, data: dict[str, Any]) -> None:  # O(f)
-    path = Path(path)  # O(1)
-    path.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")  # O(1)
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")  # O(f)
-    os.replace(tmp, path)  # atomic | O(1)
+    jsonfile.write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n")  # atomic | O(f)
 
 
 def for_plan(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(f)
@@ -88,19 +83,15 @@ def claim(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(L
         n = len(pt.Plan.load(str(plan)).tasks)  # O(L)
     except Exception:  # noqa: BLE001 | an unreadable plan claims nothing; build_prime reports it | O(1)
         return None  # O(1)
-    with open(g.with_name(NAME + ".lock"), "a+", encoding="utf-8") as f:  # O(1)
-        _lock(f)  # two builds starting at once: one claim | O(1) + wait
-        try:  # O(1)
-            exp = load(g)  # O(f)
-            if not exp or int(exp.get("runs_left") or 0) < 1 or n < int(exp.get("min_tasks") or 0):  # O(1)
-                return None  # O(1)
-            exp["runs_left"] = int(exp["runs_left"]) - 1  # O(1)
-            _write(g, exp)  # first: a crash after it loses the run instead of granting a second | O(f)
-            c = {"id": exp.get("id"), "plan": str(Path(plan).resolve()), "prime": exp.get("prime"), "batch": exp.get("batch")}  # O(1)
-            _write(Path(sl_dir) / NAME, c)  # O(f)
-            return c  # O(1)
-        finally:  # O(1)
-            _unlock(f)  # O(1)
+    with jsonfile.locked(g.with_name(NAME + ".lock")):  # two builds starting at once: one claim | O(1) + wait
+        exp = load(g)  # O(f)
+        if not exp or int(exp.get("runs_left") or 0) < 1 or n < int(exp.get("min_tasks") or 0):  # O(1)
+            return None  # O(1)
+        exp["runs_left"] = int(exp["runs_left"]) - 1  # O(1)
+        _write(g, exp)  # first: a crash after it loses the run instead of granting a second | O(f)
+        c = {"id": exp.get("id"), "plan": str(Path(plan).resolve()), "prime": exp.get("prime"), "batch": exp.get("batch")}  # O(1)
+        _write(Path(sl_dir) / NAME, c)  # O(f)
+        return c  # O(1)
 
 
 def _arms_path(root: str | Path) -> Path:  # O(1)
@@ -126,19 +117,10 @@ def _read_arms(root: str | Path) -> dict[str, Any]:  # O(f)
     return data  # O(1)
 
 
-class _Locked:  # O(1)
-    def __init__(self, root: str | Path) -> None:  # O(1)
-        p = _arms_path(root)  # O(1)
-        p.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
-        self.f = open(p.with_name(ARMS_NAME + ".lock"), "a+", encoding="utf-8")  # O(1)
-
-    def __enter__(self) -> Self:  # O(1)
-        _lock(self.f)  # O(1) + wait
-        return self  # O(1)
-
-    def __exit__(self, *exc: object) -> None:  # O(1)
-        _unlock(self.f)  # O(1)
-        self.f.close()  # O(1)
+def _locked(root: str | Path) -> ContextManager[None]:  # the arms store lock; makes its folder | O(1) + wait
+    p = _arms_path(root)  # O(1)
+    p.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
+    return jsonfile.locked(p.with_name(ARMS_NAME + ".lock"))  # O(1)
 
 
 def _flat(cfg: dict[str, Any]) -> dict[str, Any]:  # O(k)
@@ -160,7 +142,7 @@ def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, 
         raise ExperimentError("--arms needs at least two different run config names")  # O(1)
     if batches < 1:  # O(1)
         raise ExperimentError("--batches must be at least 1")  # O(1)
-    with _Locked(root):  # O(1)
+    with _locked(root):  # O(1)
         store = _read_arms(root)  # O(f)
         if exp_id in store["experiments"]:  # O(1)
             raise ExperimentError(f"experiment id {exp_id} was used before; pick a new id")  # O(1)
@@ -197,7 +179,7 @@ def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, 
 def assign(root: str | Path, batch: str) -> dict[str, Any] | None:  # O(f)
     """The arm of this batch in the active experiment (the next slot, kept for a batch asked twice); None without one.
     The last slot ends the experiment."""
-    with _Locked(root):  # O(1)
+    with _locked(root):  # O(1)
         store = _read_arms(root)  # O(f)
         for eid, old in store["experiments"].items():  # O(e)
             if isinstance(old, dict) and batch in (old.get("assigned") or {}):  # O(1)

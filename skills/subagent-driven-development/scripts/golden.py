@@ -22,15 +22,18 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import statistics
 import sys
 import tempfile
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import backlog_checks  # noqa: E402
 import golden_case  # noqa: E402
 import golden_seal  # noqa: E402
 import scoreboard  # noqa: E402
@@ -237,6 +240,67 @@ def _save_patch(seal: ModuleType, case: dict[str, Any], wt: str | Path | None, o
         return ""  # O(1)
 
 
+QUESTION_CAP = 65536  # bytes of a question.json the row reader accepts
+
+
+def lead_question(path: str, inside: str | Path) -> tuple[list[dict[str, Any]], str]:
+    """The questions in a lead's question.json as [{header, question, options: [labels]}], at most 4 questions of 4 options, each text one line of 300 characters without control characters; only a regular file of at most 65536 bytes under `inside`; never raises: a file that cannot be read gives ([], reason) (#1632)."""
+    if not path:  # O(1)
+        return [], "no question path"  # O(1)
+    try:  # O(1)
+        try:  # Python 3.10 to 3.12 raise RuntimeError on a symlink loop | O(1)
+            real = Path(path).resolve()  # O(1)
+        except RuntimeError as e:  # O(1)
+            return [], f"cannot read {path}: {e}"  # O(1)
+        if not real.is_relative_to(Path(inside).resolve()):  # O(1)
+            return [], f"question path outside the attempt: {path}"  # O(1)
+        if not real.exists():  # O(1)
+            return [], f"no such file {path}"  # O(1)
+        if not real.is_file():  # O(1)
+            return [], f"not a regular file {path}"  # O(1)
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO opens at once; the lead's turn is over, but a file may still change after the checks | O(1)
+        with os.fdopen(fd, "rb") as f:  # O(cap)
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):  # O(1)
+                return [], f"not a regular file {path}"  # O(1)
+            raw = f.read(QUESTION_CAP + 1)  # O(cap)
+        if len(raw) > QUESTION_CAP:  # O(1)
+            return [], f"{path} is over {QUESTION_CAP} bytes"  # O(1)
+        data = backlog_checks.as_batch(json.loads(raw))  # O(cap)
+    except (OSError, ValueError, RecursionError) as e:  # O(1)
+        return [], f"cannot read {path}: {e}"  # O(1)
+    items = data.get("questions") if isinstance(data, dict) else None  # O(1)
+    if not isinstance(items, list):  # O(1)
+        return [], f"no questions in {path}"  # O(1)
+
+    def one(x: object) -> str:  # O(len)
+        text = "".join(" " if unicodedata.category(c).startswith("C") else c for c in str(x or ""))  # control, format, surrogate, private use, unassigned | O(len)
+        return " ".join(text.split())[:300]  # O(len)
+    out: list[dict[str, Any]] = []  # O(1)
+    for q in items:  # O(items)
+        if len(out) == 4:  # O(1)
+            break  # O(1)
+        if not isinstance(q, dict) or not one(q.get("question")):  # O(1)
+            continue  # O(1)
+        opts = q.get("options") if isinstance(q.get("options"), list) else []  # O(1)
+        labels = [lb for lb in (one(o.get("label") if isinstance(o, dict) else o) for o in opts) if lb][:4]  # O(opts)
+        out.append({"header": one(q.get("header")), "question": one(q.get("question")), "options": labels})  # O(1)
+    return (out, "") if out else ([], f"no questions in {path}")  # O(1)
+
+
+def question_lines(row: dict[str, Any]) -> list[str]:
+    """One printed line per question kept in a golden row: '  question: Header: text (options: A | B)'; a malformed entry is skipped."""
+    kept = row.get("question")  # O(1)
+    lines = []  # O(1)
+    for q in kept if isinstance(kept, list) else []:  # O(4)
+        if not isinstance(q, dict):  # O(1)
+            continue  # O(1)
+        head = f"{q['header']}: " if q.get("header") else ""  # O(1)
+        opts = q.get("options")  # O(1)
+        tail = f" (options: {' | '.join(str(o) for o in opts)})" if isinstance(opts, list) and opts else ""  # O(1)
+        lines.append(f"  question: {head}{q.get('question', '')}{tail}")  # O(1)
+    return lines  # O(4)
+
+
 def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: ModuleType, n: int, plugin: str, out_dir: str | Path | None = None, earlier: list[float] | None = None) -> dict[str, Any]:
     clone = None  # O(1)
     try:  # O(1)
@@ -270,6 +334,12 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
                 why_fn = getattr(seal, "patch_error", None)  # O(1)
                 reason = (why_fn(wt) if why_fn else "") or ""  # O(1)
                 res["warn"] = [*res["warn"], f"no patch saved: {reason}" if reason else "no patch saved"]  # O(1)
+            if w.get("state") == "needs_decision":  # the lead's question, read before cleanup removes the clone (#1632) | O(file)
+                qs, why_not = lead_question(str(w.get("reason", "")), clone)  # O(file)
+                if qs:  # O(1)
+                    res["question"] = qs  # O(1)
+                else:  # O(1)
+                    res["warn"] = [*res["warn"], f"question not read: {why_not}"]  # O(1)
             if not brow:  # no batch row yet (timeout, cost cap): the lead's cost so far, read before cleanup | O(1)
                 live = getattr(seal, "lead_cost", None)  # O(1)
                 spent = float(live(clone) or 0) if live else 0.0  # O(1)
@@ -473,7 +543,12 @@ def main(argv: list[str]) -> int:
     machine = None if a.machine in (None, "", "local") else a.machine  # O(1)
     if machine:  # O(1)
         import golden_remote  # lazy: only a machine run needs it | O(1)
-        why = golden_remote.ready(machine)  # O(1)
+        try:  # O(1)
+            with _interruptible():  # O(1)
+                why = golden_remote.ready(machine)  # O(1)
+        except KeyboardInterrupt:  # O(1)
+            print("golden: stopped during the machine check; no attempt started", file=sys.stderr)  # O(1)
+            return 130  # O(1)
         if why:  # O(1)
             print(f"golden: machine {machine}: {why}", file=sys.stderr)  # O(1)
             return 2  # O(1)
@@ -489,6 +564,8 @@ def main(argv: list[str]) -> int:
     for x in final.values():  # O(cases)
         if x.get("started", True):  # O(1)
             print(result_line(x))  # O(1)
+            for line in question_lines(x):  # O(4)
+                print(line)  # O(1)
         else:  # O(1)
             print(f"{x['case']}: NOT RUN {(x['why'] or [''])[0].splitlines()[0] if x['why'] else ''}".rstrip())  # O(1)
     return 0 if all(x["passed"] for x in final.values()) else 1  # O(cases)

@@ -22,6 +22,7 @@ from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
 import history  # O(1)
+import jsonfile  # O(1)
 
 if TYPE_CHECKING:  # O(1)
     from collections.abc import Callable, Container, Generator, Iterable, Mapping, Sequence  # O(1)
@@ -160,16 +161,7 @@ class Gone(KeyError):  # O(1)
 
 def save(sd: str | Path, data: dict[str, Any]) -> None:  # O(w), atomic
     p = path(sd)  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")  # O(1) unique temp file
-    try:  # O(1)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:  # O(1)
-            fh.write(json.dumps(data, indent=2) + "\n")  # O(w)
-        os.replace(tmp, p)  # O(1) atomic rename
-    except BaseException:  # O(1)
-        with contextlib.suppress(OSError):  # O(1)
-            os.unlink(tmp)  # O(1)
-        raise  # O(1)
+    jsonfile.write_atomic(p, json.dumps(data, indent=2) + "\n", mode=0o600)  # O(w) unique temp file, atomic rename
 
 
 def is_on(sd: str | Path) -> bool:  # O(w)

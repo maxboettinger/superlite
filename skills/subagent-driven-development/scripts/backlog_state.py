@@ -8,15 +8,14 @@ A parked batch's unanswered plan questions are open questions like a planned bat
 A running batch's row names a lead that wrote question.json or stopped; the stop check needs the fleet folder `sd` (#1308)."""
 from __future__ import annotations
 
-import fcntl
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import backlog_checks
+import jsonfile
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 
 SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, maxapp ship into the default "
@@ -61,14 +60,11 @@ def load(p: str | Path) -> dict[str, Any]:
 def update(p: str | Path, fn: Callable[[dict[str, Any]], _T]) -> _T:
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.with_name(p.name + ".lock"), "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)  # O(wait)
+    with jsonfile.locked(p.with_name(p.name + ".lock")):  # O(wait)
         d = load(p)
         before = {b.get("id"): b.get("state") for b in d.get("batches", []) if isinstance(b, dict)}  # O(batches)
         res = fn(d)
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(json.dumps(d, indent=2))  # O(size)
-        os.replace(tmp, p)
+        jsonfile.write_atomic(p, json.dumps(d, indent=2))  # O(size)
         _telemetry(p, d, before)  # O(batches)
         return res
 

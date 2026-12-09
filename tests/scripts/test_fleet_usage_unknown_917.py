@@ -128,4 +128,4 @@ def test_parallel_writers_keep_every_reading_and_leave_no_temp_file():
     for t in threads: t.join()
     store = fleet.ac._store()
     assert set(json.loads(store.read_text())) == set(names)
-    assert not list(store.parent.glob(store.name + ".*.tmp"))
+    assert not list(store.parent.glob("*.tmp"))
