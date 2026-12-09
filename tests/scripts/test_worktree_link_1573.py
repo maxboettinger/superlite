@@ -62,11 +62,71 @@ def test_ensure_again_rewrites_link(repo, tmp_path):
     assert r.stdout.splitlines()[-1].endswith("superlite-bar")
 
 
-def test_ensure_inside_worktree_writes_no_link(repo):
+def test_ensure_inside_worktree_links_its_own_folder(repo):
     p = Path(ensure("foo", repo, repo.parent / "none").stdout.splitlines()[-1])
     r = ensure("foo", p)
     assert r.returncode == 0, r.stderr
-    assert not (p / ".superlite" / "worktree.json").exists()
+    assert json.loads((p / ".superlite" / "worktree.json").read_text())["path"] == p.as_posix()
+
+
+def test_repeat_ensure_keeps_at(repo, tmp_path):
+    sd = tmp_path / "s" / ".superlite"
+    sd.mkdir(parents=True)
+    p = ensure("foo", repo, sd).stdout.splitlines()[-1]
+    (sd / "worktree.json").write_text(json.dumps({"path": p, "at": 1000}) + "\n")
+    assert ensure("foo", repo, sd).stdout.splitlines()[-1] == p
+    assert json.loads((sd / "worktree.json").read_text()) == {"path": p, "at": 1000}
+    q = ensure("bar", repo, sd).stdout.splitlines()[-1]
+    data = json.loads((sd / "worktree.json").read_text())
+    assert data["path"] == q and abs(data["at"] - time.time()) < 5
+
+
+def test_failed_replace_keeps_previous_link(repo, tmp_path, monkeypatch, capsys):
+    import jsonfile
+    import worktree
+    sd = tmp_path / "s" / ".superlite"
+    sd.mkdir(parents=True)
+    old = '{"path": "/old", "at": 5}\n'
+    (sd / "worktree.json").write_text(old)
+
+    def boom(*a, **k):
+        raise OSError("no")
+    monkeypatch.setattr(jsonfile.os, "replace", boom)
+    monkeypatch.setenv("SUPERLITE_STATE_DIR", str(sd))
+    assert worktree.main(["ensure", "foo", "--repo", str(repo)]) == 0
+    out = capsys.readouterr().out.splitlines()[-1]
+    assert out.endswith("superlite-foo")
+    assert (sd / "worktree.json").read_text() == old
+    assert not list(sd.glob(".worktree.json.*.tmp"))
+
+
+def test_task_tree_ensure_leaves_link(repo, tmp_path):
+    sd = tmp_path / "s" / ".superlite"
+    sd.mkdir(parents=True)
+    ensure("foo", repo, sd)
+    before = (sd / "worktree.json").read_bytes()
+    tree = repo / ".superlite" / "trees" / "t1"
+    git(repo, "worktree", "add", "-q", "-b", "t1", str(tree))
+    r = ensure("zzz", tree, sd)
+    assert r.returncode == 0, r.stderr
+    assert (sd / "worktree.json").read_bytes() == before
+
+
+def test_refused_state_folder_keeps_ensure_output(repo, tmp_path, monkeypatch, capsys):
+    import state
+    import worktree
+    monkeypatch.setattr(state, "PLUGIN_SKILLS", tmp_path / "plugin" / "skills")
+    for v in list(os.environ):
+        if v.startswith(("SUPERLITE_", "CLAUDE_")):
+            monkeypatch.delenv(v)
+    argv = ["ensure", "foo", "--repo", str(repo)]
+    assert worktree.main(argv) == 0
+    base = capsys.readouterr()
+    monkeypatch.setenv("SUPERLITE_STATE_DIR", str(tmp_path / "plugin" / "skills" / "x" / ".superlite"))
+    assert worktree.main(argv) == 0
+    got = capsys.readouterr()
+    assert got.out.splitlines()[-1] == base.out.splitlines()[-1]
+    assert got.err == base.err
 
 
 def test_missing_state_folder_writes_nothing(repo, tmp_path):

@@ -294,6 +294,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     tel = _run_end_fields(sd, plan_path, batch, outcome)  # before stable.json and the logs move; leftovers already left sd | O(M + B + n*(n + e))
     state.unbind(sd)  # O(d)
     (sd / "inline-flow.json").unlink(missing_ok=True)  # the inline-flow marker ends with the run (#148) | O(1)
+    (sd / "worktree.json").unlink(missing_ok=True)  # so does the worktree link (#1573) | O(1)
     scratch = sd / "scratch"  # the coordinator's scratch folder ends with the run (#690) | O(1)
     existed = scratch.is_symlink() or scratch.exists()  # O(1)
     if scratch.is_symlink() or scratch.is_file():  # a link is removed, never followed | O(1)

@@ -276,16 +276,27 @@ def make_run_folder(path: str | Path) -> Path:  # O(1) + spawns #1381
 
 
 def record_link(path: Path) -> Path | None:  # O(d) + one small write #1573
-    """Write `{"path", "at"}` to `<state folder>/worktree.json` when the session's state folder exists and is not the
-    worktree's own; -> the file, else None. Never raises."""
+    """Write `{"path", "at"}` to `<state folder>/worktree.json` when the session's state folder exists; a link already
+    naming path keeps its `at`; -> the file, else None. Never raises and never prints."""
+    import contextlib  # noqa: E402  # O(1)
+    import io  # noqa: E402  # O(1)
+    import jsonfile  # noqa: E402  # O(1) module load
     import state  # noqa: E402  # O(1) module load
     try:  # O(1)
-        sd = Path(os.path.abspath(state.resolve(strict=False)))  # O(d)
-        if not sd.is_dir() or sd.resolve() == (path / ".superlite").resolve():  # O(d)
+        with contextlib.redirect_stderr(io.StringIO()):  # a refused folder prints nothing | O(1)
+            sd = Path(os.path.abspath(state.resolve(strict=False)))  # O(d)
+        if not sd.is_dir():  # O(1)
             return None  # O(1)
         link = sd / "worktree.json"  # O(1)
-        link.write_text(json.dumps({"path": path.as_posix(), "at": int(time.time())}) + "\n", encoding="utf-8")  # O(1)
-    except Exception:  # a link that cannot be written never fails ensure | O(1)
+        at = int(time.time())  # O(1)
+        try:  # O(1)
+            old = json.loads(link.read_text(encoding="utf-8"))  # O(1)
+            if old["path"] == path.as_posix() and isinstance(old["at"], int) and not isinstance(old["at"], bool):  # O(1)
+                at = old["at"]  # O(1)
+        except (OSError, ValueError, KeyError, TypeError):  # O(1)
+            pass  # O(1)
+        jsonfile.write_atomic(link, json.dumps({"path": path.as_posix(), "at": at}) + "\n", mkdir=False)  # O(1)
+    except (Exception, SystemExit):  # a link that cannot be written never fails ensure | O(1)
         return None  # O(1)
     return link  # O(1)
 
@@ -631,7 +642,6 @@ def main(argv: list[str] | None = None) -> int:  # O(w) + spawns
             make_run_folder(path)  # O(1) + spawns
         except OSError as ex:  # O(1)
             print(f"worktree: cannot make {path.as_posix()}/.superlite: {ex.strerror or ex}", file=sys.stderr)  # O(1)
-    if state != "no-repo":  # O(1)
         record_link(path)  # O(d)
     for line in ensure_lines(path, state):  # O(w*plan)
         print(line, file=sys.stderr)  # O(1)
