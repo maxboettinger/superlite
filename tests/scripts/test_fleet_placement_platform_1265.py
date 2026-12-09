@@ -147,3 +147,28 @@ def test_linked_worktree_follows_main_platform(env, monkeypatch, capsys, tmp_pat
     workers(type("E", (), {"sd": sd}), None, None, None)
     assert fp.choose(sd, "implementer", wt, now=1.0) is None
     assert 'test-cmd.json "platform" is darwin and the machine runs Linux (#1265)' in capsys.readouterr().err
+
+
+def test_worktree_platform_only_file_wins(env, monkeypatch, tmp_path):
+    _os(monkeypatch, ("Linux", []))
+    main, wt = _linked_worktree(tmp_path, monkeypatch)
+    (main / ".superlite").mkdir()
+    _cmd(main / ".superlite", {"test": "uv run pytest", "test_file": FILE})
+    sd = wt / ".superlite"
+    sd.mkdir()
+    _cmd(sd, {"platform": "darwin"})
+    workers(type("E", (), {"sd": sd}), None, None, None)
+    assert fp.choose(sd, "implementer", wt, now=1.0) is None
+
+
+def test_seed_without_platform_takes_main(env, monkeypatch, tmp_path):
+    calls = _os(monkeypatch, ("Linux", []))
+    main, wt = _linked_worktree(tmp_path, monkeypatch)
+    (main / ".superlite").mkdir()
+    _cmd(main / ".superlite", {"test": "other x", "test_file": "other {files}", "platform": "darwin"})
+    sd = wt / ".superlite"
+    sd.mkdir()
+    _cmd(sd, {"test_file": FILE})
+    workers(type("E", (), {"sd": sd}), None, None, None)
+    assert fp.choose(sd, "implementer", wt, now=1.0) is None
+    assert calls and all(words == ["uv"] for _label, words in calls)

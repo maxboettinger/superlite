@@ -382,16 +382,20 @@ def local_only(sd: str | Path, project: str | Path, brief: str | Path) -> list[s
         return [str(brief)]  # O(1)
 
 
-def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k + m): an own run folder's test-cmd.json, else the file testcmd resolves for the project (a linked worktree follows the main checkout's, #638), else the project's own file; {} when unreadable or not an object
-    own = Path(project) / ".superlite"  # O(1)
+def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k): the run folder's test-cmd.json, else the project's (the file a remote worker gets); {} when unreadable or not an object
     p = Path(sd) / "test-cmd.json"  # O(1)
-    if p.exists() and Path(sd).resolve() != own.resolve():  # a run override, what a remote worker gets | O(1)
-        return jsonfile.read_object(p)  # O(k)
+    return jsonfile.read_object(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
+
+
+def platform_cfg(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k + m): {"platform": v} from the first test-cmd.json with that key (the run folder's, the project's, the main checkout's when the project is a linked worktree, #638), else {}
+    for p in (Path(sd) / "test-cmd.json", Path(project) / ".superlite" / "test-cmd.json"):  # O(1)
+        cfg = jsonfile.read_object(p)  # O(k)
+        if "platform" in cfg:  # O(1)
+            return {"platform": cfg["platform"]}  # O(1)
     import testcmd  # noqa: PLC0415 | O(1)
-    cfg, src, _ = testcmd.config_source(Path(project))  # O(m + f)
-    if src == "test-cmd.json" and isinstance(cfg, dict):  # O(1)
-        return cfg  # O(1)
-    return jsonfile.read_object(own / "test-cmd.json")  # a file without "test" is no command config for testcmd, placement still reads it | O(k)
+    main = testcmd._main_checkout_root(Path(project))  # the main checkout's file, looked up only when the two above lack the key | O(1)
+    cfg = jsonfile.read_object(main / ".superlite" / "test-cmd.json") if main else {}  # O(k)
+    return {"platform": cfg["platform"]} if "platform" in cfg else {}  # O(1)
 
 
 def probe_words(sd: str | Path, project: str | Path, keys: Iterable[str] = PROBE_KEYS) -> list[str]:  # O(k): the first words of the test commands that a remote machine has to provide itself
@@ -501,7 +505,7 @@ def choose(sd: str | Path, role: str, project: str | Path, now: float | None = N
         if role in WRITE_ROLES:  # O(1)
             cfg = test_cmd(sd, project)  # O(k)
             try:  # O(1)
-                plat = platforms(cfg)  # O(p log p)
+                plat = platforms(platform_cfg(sd, project))  # O(k + p log p)
             except ValueError:  # O(1)
                 print(PLATFORM_LINE.format(role=role), file=sys.stderr)  # O(1)
                 return None  # O(1)

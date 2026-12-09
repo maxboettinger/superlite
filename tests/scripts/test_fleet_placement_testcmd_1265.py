@@ -213,6 +213,11 @@ def test_probe_remote_script_and_parse(monkeypatch):
     assert seen["closed"] == [("box", "ws1")]
 
 
+def test_probe_remote_parses_os_row(monkeypatch):
+    _remote_fakes(monkeypatch, (0, "os Darwin\nmaxapp\n"))
+    assert fp._probe_remote("box", ["maxapp", "uv"]) == (["maxapp"], "Darwin")
+
+
 def test_probe_remote_timeout_and_exit(monkeypatch):
     seen = _remote_fakes(monkeypatch, None)
     monkeypatch.setattr(fp, "PROBE_S", 0)
