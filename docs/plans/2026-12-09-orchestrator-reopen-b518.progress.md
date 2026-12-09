@@ -53,3 +53,11 @@ Ruling: full run 5 red only on tests/scripts/test_pt_review.py::test_contract_da
 Ruling: full run 6 red only on tests/scripts/test_full_gate_655.py::test_limit_counts_from_admission (time.time() elapsed 2.6 s under a 2.9 s floor); full run 7 is green (21402 passed). Three unrelated wall-clock asserts failed on maxtower-wsl in seven runs: a Follow-up for the 15 time.time() elapsed asserts in 12 test files - cost if wrong: CI flakes
 - final review round 4 fix F-T3-5 committed
 - final review round 5: APPROVED
+- commit T3 8cf6428bfa set reopens a lead run
+- blocked: stale remote-merge snapshot in the tree (28 files); question.json asks main to restore them
+Ruling: main restored the 28 stale remote-merge files to HEAD ce8eb261 (main's ruling, answer-1); the 39 untracked stale files were byte-equal copies of main's 13e1fbf3 files and were removed before that answer, none in any commit
+- tests fast passed=96 failed=0 skipped=0 seconds=7.3
+- merged origin/main 53a83aa6 as 46531b20 (conflicts in docs/tools.md and run_archive.py, both sides kept)
+- tests full passed=21607 failed=0 skipped=17 seconds=222.2
+- full run after the main merge: 21607 passed, 0 failed, 17 skipped (4 new skips are main's B528 golden base-patch cases)
+Ruling: the stale T3 checkpoint 8cf6428b from the remote merge worker holds docs/tools.md and two main regression tests, each equal to HEAD 46531b20; autocommit clean drops it - cost if wrong: none, its content is on the branch

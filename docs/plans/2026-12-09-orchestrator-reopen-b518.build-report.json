@@ -19,7 +19,7 @@
   },
   "agents": {
    "projected": 3,
-   "actual": 18
+   "actual": 21
   }
  },
  "cost_split": {
@@ -55,10 +55,10 @@
  "quality": {
   "tests": {
    "mode": "full",
-   "passed": 21402,
+   "passed": 21607,
    "failed": 0,
-   "skipped": 13,
-   "seconds": 377.6,
+   "skipped": 17,
+   "seconds": 222.2,
    "recorded": false
   },
   "tests_newer": null,
