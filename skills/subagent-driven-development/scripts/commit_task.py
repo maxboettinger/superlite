@@ -213,7 +213,7 @@ def restore_index(paths: list[str], before: dict[str, list[str]], after: dict[st
         return None  # O(1)
     now = index_entries(paths)  # O(e) + process spawn
     recs = [r for v in before.values() for r in v]  # O(e)
-    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), [" " + "0" * 40])[0].split()[1])  # id length | O(1)
+    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), ["0 " + "0" * 40])[0].split()[1])  # id length | O(1)
     back = [f for f in sorted(set(now) | set(before)) if now.get(f, []) == after.get(f, [])]  # paths still as the add left them | O(e)
     data = "".join(f"0 {'0' * width}\t{f}\0" + "".join(r + "\0" for r in ([] if f in ita else before.get(f, []))) for f in back)  # O(e)
     if data:  # O(1)

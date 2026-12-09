@@ -136,8 +136,15 @@ def test_restore_failure_is_reported(in_repo):
 def test_restore_failure_through_the_cli(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, "src/a.py", "A = 1\n")
-    # git drops its own lock when the commit fails, so a helper process takes the lock again right after
-    r = commit_hooked(repo, tmp_path, 'gd="$(git rev-parse --git-dir)"; (while [ -e "$gd/index.lock" ]; do sleep 0.001; done; touch "$gd/index.lock") >/dev/null 2>&1 &\nexit 1')
+    # a git wrapper on PATH fails only the restore's `update-index --index-info`, so no timing decides the outcome
+    real = shutil.which("git")
+    bin_dir = tmp_path / "wrapbin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "git"
+    wrapper.write_text(f'#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "--index-info" ]; then echo "fatal: Unable to create index.lock: File exists." >&2; exit 128; fi\ndone\nexec "{real}" "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    hooks(repo, tmp_path, pre_commit="exit 1")
+    r = commit(repo, "T1", env={**ENV_ON, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
     assert r.returncode == 1, r.stdout + r.stderr
     assert "T1: the index was not put back (" in r.stderr
 
