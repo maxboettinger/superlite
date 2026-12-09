@@ -7,10 +7,12 @@ import re
 import subprocess
 import sys
 
+import pytest
 from test_plan_tools import make_plan, pt
 from test_run_scripts import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+import autocommit  # noqa: E402
 import orchestrator  # noqa: E402
 import plan_tools  # noqa: E402
 import state  # noqa: E402
@@ -267,3 +269,88 @@ def test_dead_worker_task_released_and_offered(tmp_path):
     assert any(ln.startswith("DISPATCH NOW:") and "T2" in ln for ln in out.splitlines()), out
     note(p, "T2")
     assert "FROZEN:" not in lint(p).out
+
+
+def test_unreadable_fleet_releases_nothing(tmp_path, capsys):
+    root, p, sd = setup(tmp_path)
+    (sd / "fleet.json").write_text("{", encoding="utf-8")
+    before = snap(sd)
+    assert orchestrator.release_stale(sd, ["T2"], p) == []
+    assert "resume: nothing released: fleet.json unreadable" in capsys.readouterr().out.splitlines()
+    assert snap(sd) == before
+
+
+def dir_owns(root, p):
+    """T2 owns the directory src/pkg/d/, which holds one committed file."""
+    src = p.read_text(encoding="utf-8")
+    p.write_text(src.replace("**Owns:** src/pkg/t2.py,", "**Owns:** src/pkg/d/,"), encoding="utf-8")
+    (root / "src" / "pkg" / "d").mkdir()
+    (root / "src" / "pkg" / "d" / "a.py").write_text("a\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "dir")
+
+
+def assert_kept(sd, p):
+    before = snap(sd)
+    cp = resume_cli(p)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert "resume: released" not in cp.stdout, cp.stdout
+    assert snap(sd) == before
+
+
+@pytest.mark.parametrize("name", ["a.py", "new.py"])
+def test_dirty_file_under_owned_directory_not_released(tmp_path, name):
+    root, p, sd = setup(tmp_path)
+    dir_owns(root, p)
+    (root / "src" / "pkg" / "d" / name).write_text("dirty\n", encoding="utf-8")
+    assert_kept(sd, p)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no executable bit")
+def test_mode_only_change_not_released(tmp_path):
+    root, p, sd = setup(tmp_path)
+    git(root, "config", "core.filemode", "true")
+    (root / "src" / "pkg" / "t2.py").chmod(0o755)
+    assert_kept(sd, p)
+
+
+@pytest.mark.parametrize("entry", ["src/pkg/t1.py", "src/pkg/"])
+def test_also_touches_differs_from_chain_head_not_released(tmp_path, entry):
+    root, p, sd = setup(tmp_path)
+    src = p.read_text(encoding="utf-8")
+    line = "**Owns:** src/pkg/t2.py, tests/test_t2.py\n"
+    p.write_text(src.replace(line, f"{line}**Also-touches:** {entry}\n"), encoding="utf-8")
+    t1 = root / "src" / "pkg" / "t1.py"
+    t1.write_text("base\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "t1")
+    t1.write_text("chain\n", encoding="utf-8")
+    git(root, "commit", "-qam", "chain head")
+    head = git(root, "rev-parse", "HEAD")
+    git(root, "revert", "--no-edit", "HEAD")
+    chain = {"plan": autocommit.plan_key(str(p)), "entries": [{"task": "T1", "sha": head, "files": ["src/pkg/t1.py"]}]}
+    (sd / "checkpoints.json").write_text(json.dumps(chain), encoding="utf-8")
+    assert_kept(sd, p)
+
+
+def test_ledger_write_failure_restores_sent(tmp_path, monkeypatch, capsys):
+    root, p, sd = setup(tmp_path)
+    before = (sd / "progress.md").read_bytes(), (sd / "sent.json").read_bytes()
+
+    def no_ledger(file, mode="r", *args, **kwargs):
+        if str(file).endswith("progress.md") and "a" in mode:
+            raise PermissionError("read-only ledger")
+        return open(file, mode, *args, **kwargs)
+    monkeypatch.setattr(orchestrator, "open", no_ledger, raising=False)
+    assert orchestrator.release_stale(sd, ["T2"], p) == []
+    assert "resume: not released T2: the ledger could not be written" in capsys.readouterr().out.splitlines()
+    assert ((sd / "progress.md").read_bytes(), (sd / "sent.json").read_bytes()) == before
+
+
+@pytest.mark.parametrize("raw", [b'{"T1": ', b'["T1", "T2"]\n'])
+def test_drop_sent_leaves_bad_records_untouched(tmp_path, raw):
+    sd = tmp_path / ".superlite"
+    sd.mkdir()
+    (sd / "sent.json").write_bytes(raw)
+    assert plan_tools.drop_sent(sd, ["T2"]) is False
+    assert (sd / "sent.json").read_bytes() == raw

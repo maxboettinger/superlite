@@ -513,20 +513,33 @@ def resume_lines(sd: Path, plan: Path) -> list[str]:  # O(t * f) plus git calls
     return resume_report(sd, plan)[0]  # O(t * f)
 
 
+def chain_entries(root: Path, plan: Path) -> list[dict[str, Any]]:  # O(file) | the checkpoint chain entries of this plan, oldest first; [] without a readable chain
+    import autocommit  # lazy: orchestrator is imported by every gated tool | O(1)
+    try:  # O(1)
+        ck = json.loads((root / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))  # O(file)
+        if ck.get("plan") == autocommit.plan_key(str(plan)) and ck.get("entries"):  # O(1)
+            return [e for e in ck["entries"] if isinstance(e, dict)]  # O(e)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        pass  # O(1)
+    return []  # O(1)
+
+
+def touched_since(root: Path, ref: str, specs: list[str]) -> bool:  # O(f) plus two git calls | a path under these pathspecs differs from HEAD (index, worktree, untracked, mode) or from ref, or git cannot tell
+    if not specs:  # an empty pathspec list would name the whole tree | O(1)
+        return False  # O(1)
+    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "--", *specs], capture_output=True, text=True)  # O(f) git
+    if status.returncode or status.stdout.strip():  # O(1)
+        return True  # O(1)
+    return subprocess.run(["git", "-C", str(root), "diff", "--quiet", compare_ref(root, ref), "--", *specs], capture_output=True).returncode != 0  # O(f) git
+
+
 def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t * f) plus git calls | (report lines, ids with no checkpoint and no changed file)
     """Per plan task, what a dead coordinator left behind: checkpoint, edits after it, uncommitted Owns files."""
-    import autocommit  # lazy: orchestrator is imported by every gated tool | O(1)
     import plan_tools  # O(1)
     root = state.git_root(sd)  # O(d)
     tasks = plan_tools.Plan.load(str(plan)).tasks  # O(plan)
     assert root is not None  # resume() returns early outside a git checkout | O(1)
-    entries = []  # O(1)
-    try:  # O(1)
-        ck = json.loads((root / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))  # O(file)
-        if ck.get("plan") == autocommit.plan_key(str(plan)) and ck.get("entries"):  # O(1)
-            entries = [e for e in ck["entries"] if isinstance(e, dict)]  # O(e)
-    except (OSError, ValueError, AttributeError):  # O(1)
-        entries = []  # O(1)
+    entries = chain_entries(root, plan)  # O(file)
     shas, efiles = {}, {}  # O(1)
     for e in entries:  # O(e) iterations
         shas[e.get("task")] = e.get("sha", "")  # newest entry wins | O(1)
@@ -579,19 +592,22 @@ def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # O(t *
     return lines, none  # O(1)
 
 
-def live_fleet_tasks(sd: Path) -> set[str]:  # O(w) | tasks a not-stopped fleet worker holds (fleet.json read as JSON)
+def live_fleet_tasks(sd: Path) -> set[str] | None:  # O(w) | tasks a not-stopped fleet worker holds (fleet.json read as JSON); no fleet.json is no worker, None when it is unreadable or invalid
     out: set[str] = set()  # O(1)
     try:  # O(1)
         workers = json.loads((sd / "fleet.json").read_text(encoding="utf-8")).get("workers") or {}  # O(file)
         for w in workers.values():  # O(w)
-            if isinstance(w, dict) and w.get("state") != "stopped":  # O(1)
+            if w.get("state") != "stopped":  # O(1)
                 out.update(x.strip() for x in str(w.get("task") or "").split(",") if x.strip())  # O(len)
-    except (OSError, ValueError, AttributeError):  # O(1)
+    except FileNotFoundError:  # O(1)
         pass  # O(1)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        return None  # O(1)
     return out  # O(1)
 
 
-def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + pool + S + t * f) plus git calls | release each id that is provably idle: ledger shows dispatched, no pool agent or live fleet worker holds it, plan is the run's, local task, Also-touches clean (#1697); returns them, writes nothing when none
+def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + pool + S + t * f) plus git calls | release each id that is provably idle: ledger shows dispatched, no pool agent or live fleet worker holds it, plan is the run's, local task, Owns and Also-touches unchanged (#1697); returns them, writes nothing when none
+    import jsonfile  # lazy | O(1)
     import plan_tools  # O(1)
     try:  # O(1)
         mine = json.loads((sd / "stable.json").read_text(encoding="utf-8")).get("plan")  # O(file)
@@ -599,8 +615,15 @@ def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + p
         mine = None  # O(1)
     if not isinstance(mine, str) or not mine:  # O(1)
         return []  # O(1)
-    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd) - live_fleet_tasks(sd)  # O(L + pool + w)
+    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd)  # O(L + pool)
     out = [i for i in ids if i in held]  # O(ids)
+    if not out:  # O(1)
+        return []  # O(1)
+    fleet = live_fleet_tasks(sd)  # O(w)
+    if fleet is None:  # O(1)
+        print("resume: nothing released: fleet.json unreadable")  # O(1)
+        return []  # O(1)
+    out = [i for i in out if i not in fleet]  # O(ids)
     if not out:  # O(1)
         return []  # O(1)
     run_plan = next((c for c in (Path(mine), sd.parent / mine) if c.is_file()), Path(mine))  # O(1)
@@ -609,19 +632,27 @@ def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # O(L + p
         return []  # O(1)
     root = state.git_root(sd)  # O(d)
     by_id = {t.id: t for t in plan_tools.Plan.load(str(plan)).tasks}  # O(plan)
+    chain = chain_entries(root, plan) if root is not None else []  # O(file)
+    ref = chain[-1].get("sha", "") if chain else "HEAD"  # the ref the report compares an uncheckpointed task with | O(1)
     keep = []  # O(1)
     for i in out:  # O(ids) iterations
         t = by_id.get(i)  # O(1)
-        if t is None or t.repo or (root is not None and changed_since(root, "HEAD", t.also_touches)):  # O(f) git
+        if t is None or t.repo or (root is not None and touched_since(root, ref, [*t.owns, *t.also_touches])):  # O(f) git
             continue  # O(1)
         keep.append(i)  # O(1)
     if not keep:  # O(1)
         return []  # O(1)
+    before = jsonfile.read_object(sd / "sent.json")  # O(S) | to restore when the ledger write fails
     if not plan_tools.drop_sent(sd, keep):  # O(S)
         print(f"resume: not released {' '.join(keep)}: its sent record could not be dropped")  # O(1)
         return []  # O(1)
-    with open(sd / "progress.md", "a", encoding="utf-8") as f:  # O(1)
-        f.write(f"- resume: released {' '.join(keep)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
+    try:  # O(1)
+        with open(sd / "progress.md", "a", encoding="utf-8") as f:  # O(1)
+            f.write(f"- resume: released {' '.join(keep)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")  # O(ids)
+    except OSError:  # O(1)
+        plan_tools.restore_sent(sd, before)  # O(S)
+        print(f"resume: not released {' '.join(keep)}: the ledger could not be written")  # O(1)
+        return []  # O(1)
     return keep  # O(ids)
 
 

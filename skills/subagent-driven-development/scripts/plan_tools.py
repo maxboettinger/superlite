@@ -36,7 +36,7 @@ import shlex  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-from collections.abc import Iterable  # O(1)
+from collections.abc import Callable, Iterable  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
@@ -4026,10 +4026,18 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
     return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
 
 
-def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be rewritten
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be read or rewritten
+    return _rewrite_sent(sl_dir, "drop_sent", lambda cur: {k: v for k, v in cur.items() if k not in task_ids})  # O(S)
+
+
+def restore_sent(sl_dir: Path, before: dict[str, Any]) -> bool:  # O(S) | put back the records a drop_sent removed, in their old order; a record written since wins
+    return _rewrite_sent(sl_dir, "restore_sent", lambda cur: {**before, **cur})  # O(S)
+
+
+def _rewrite_sent(sl_dir: Path, who: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:  # O(S) | read, change and replace sent.json under its lock; a file that is not a JSON object stays as it is
     try:  # O(1)
         sl_dir = Path(sl_dir)  # O(1)
-        if not (sl_dir / "sent.json").is_file():  # O(1)
+        if not (sl_dir / "sent.json").exists():  # O(1)
             return True  # O(1)
         with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
             try:  # O(1)
@@ -4039,12 +4047,18 @@ def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the s
                 pass  # O(1)
             out = sl_dir / "sent.json"  # O(1)
             tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
-            keep = {k: v for k, v in _sent_records(out).items() if k not in task_ids}  # O(S)
-            tmp.write_text(json.dumps(keep, indent=1) + "\n", encoding="utf-8")  # O(S)
+            try:  # O(1)
+                records = json.loads(out.read_bytes())  # O(S)
+            except FileNotFoundError:  # O(1)
+                return True  # O(1)
+            if not isinstance(records, dict):  # O(1)
+                print(f"{who}: {out} is not a JSON object", file=sys.stderr)  # O(1)
+                return False  # O(1)
+            tmp.write_text(json.dumps(change(records), indent=1) + "\n", encoding="utf-8")  # O(S)
             os.replace(tmp, out)  # O(1)
         return True  # O(1)
     except (OSError, ValueError) as e:  # O(1)
-        print(f"drop_sent: {e}", file=sys.stderr)  # O(1)
+        print(f"{who}: {e}", file=sys.stderr)  # O(1)
         return False  # O(1)
 
 
