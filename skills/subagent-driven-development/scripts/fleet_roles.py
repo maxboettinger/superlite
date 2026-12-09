@@ -53,19 +53,22 @@ BRIEF_ONLY = ("No prime and no plan run: this brief is your whole task (no READY
 NO_TIER = "%s takes no --tier (its agent file sets the model); --tier works for implementer, fixer, research and writer"  # O(1)
 GIT_DENY = ("Bash(git checkout *)", "Bash(git restore *)", "Bash(git stash)", "Bash(git stash *)")  # O(1) a worker never rewrites the shared tree (#784)
 TAIL = ["--disallowedTools", "AskUserQuestion", *GIT_DENY]  # O(1) a worker never asks the user
-RESEARCH_BASH = ("Bash(git log *)", "Bash(git show *)", "Bash(git diff *)", "Bash(git status *)", "Bash(git blame *)",  # O(1) read-only commands the researcher may run (#809)
-                 "Bash(git ls-files *)", "Bash(git rev-parse *)", "Bash(git merge-base *)", "Bash(git cat-file *)",  # O(1)
-                 "Bash(git worktree list *)", "Bash(git apply --check *)", "Bash(ls *)", "Bash(xcrun simctl list *)",  # O(1)
+GIT_READS = ("log", "show", "diff", "status", "blame", "ls-files", "rev-parse", "merge-base", "cat-file", "worktree list")  # O(1) read-only git subcommands (#809)
+GIT_OPTS = ("-C *", "-c core.quotepath=off", "--no-pager")  # O(1) the one global option a git read may follow (#1637): any other `-c` pair can run a program
+RESEARCH_BASE = (*("Bash(git %s *)" % s for s in GIT_READS), "Bash(git apply --check *)", "Bash(ls *)", "Bash(xcrun simctl list *)",  # O(1) read-only commands the researcher may run (#809, #1638)
                  "Bash(gh issue view *)", "Bash(gh issue list *)", "Bash(gh pr view *)", "Bash(gh pr list *)", "Bash(gh pr diff *)",  # O(1) never --web (#1538)
                  "Bash(gh pr checks *)", "Bash(gh run view *)", "Bash(gh run list *)", "Bash(gh release view *)",  # O(1)
-                 "Bash(gh release list *)", "Bash(gh repo view *)", "Bash(gh search *)")  # O(1)
+                 "Bash(gh release list *)", "Bash(gh repo view *)", "Bash(gh search *)", "Bash(cd *)")  # O(1)
+RESEARCH_BASH = (*RESEARCH_BASE, *("Bash(git %s %s *)" % (o, s) for o in GIT_OPTS for s in GIT_READS),  # O(1)
+                 *("Bash(git -C * %s)" % s for s in GIT_READS))  # O(1) a bare `-C` form: Claude Code's trailing ` *` needs a word when the rule has an inner `*`
 RESEARCH_READ = ("Bash(gh api *)", "Bash(grep *)", "Bash(git grep *)", "Bash(find *)")  # O(1) judged by the hook only: no pattern holds their write options (#1538)
 GREP_WRITE = ("--filter", "--save-config", "--pager", "--view", "--query")  # O(1) ugrep reads these as commands or files (#1538)
 GIT_GREP_WRITE = ("--open-files-in-pager", "--textconv")  # O(1)
 FIND_ACTIONS = frozenset(("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"))  # O(1)
 GH_API_WRITE = ("--field", "--raw-field", "--input")  # O(1)
 RESEARCH_DENY = ("Bash(git * --output*)", "Bash(git apply * --apply*)", "Bash(git apply * --build-fake-ancestor*)",
-                "Bash(git apply * --no-check*)")  # O(1) the allowlisted forms that write a file or apply a patch (#809)
+                 "Bash(git apply * --no-check*)",  # O(1) the allowlisted forms that write a file or apply a patch (#809)
+                 *("Bash(git -C * * %s *)" % s for s in GIT_READS), *("Bash(git -C * * %s)" % s for s in GIT_READS))  # O(1) `-C` takes one word (#1637)
 WEB_TOOLS = ("WebSearch", "WebFetch")  # O(1) allowed to a research worker only with --web (#1252)
 RESEARCH_GATED = ("Edit", "Write", "NotebookEdit", *WEB_TOOLS)  # O(1) the fleet worker's tools its flags decide (#1252); in process, web passes and a write passes only to the Output file (#1538)
 
@@ -84,7 +87,8 @@ RESEARCH_TAIL = research_tail()  # O(rules)
 RESEARCH_AGENT = "superlite:researcher"  # the agent_type the Bash hook holds to the allowlist (#987) | O(1)
 RESEARCH_DENY_WHY = {"Bash(git * --output*)": "writes a file (--output)", "Bash(git apply * --apply*)": "applies a patch (--apply)",
                      "Bash(git apply * --build-fake-ancestor*)": "writes a file (--build-fake-ancestor)",
-                     "Bash(git apply * --no-check*)": "applies a patch (--no-check)"}  # O(1)
+                     "Bash(git apply * --no-check*)": "applies a patch (--no-check)",
+                     **{r: "-C takes one word before the subcommand" for r in RESEARCH_DENY[4:]}}  # O(rules)
 GIT_APPLY_READ_ONLY = frozenset(("--check", "--stat", "--numstat", "--summary", "-v", "--verbose", "-q", "--quiet", "-R", "--reverse", "-z", "-p", "-C",  # O(1)
                                  "--unidiff-zero", "--recount", "--allow-empty", "--ignore-space-change", "--ignore-whitespace", "--cached", "--index",  # O(1)
                                  "--binary", "--allow-binary-replacement", "--inaccurate-eof"))  # O(1) the git apply options a researcher may pass (#987)
@@ -196,12 +200,12 @@ def _rule_words(rule: str) -> list[str]:  # O(r)
 
 
 def _matches(tokens: list[str], words: list[str]) -> bool:  # O(t * w)
-    """Word-wise match: `*` takes zero or more words, any other token one word by fnmatch, a last token ending in `*` the rest."""
+    """Word-wise match: a last `*` takes zero or more words, an inner `*` one or more, any other token one word by fnmatch, a last token ending in `*` the rest."""
     if not tokens:  # O(1)
         return not words  # O(1)
     tok = tokens[0]  # O(1)
     if tok == "*":  # O(w)
-        return any(_matches(tokens[1:], words[i:]) for i in range(len(words) + 1))  # O(t * w)
+        return any(_matches(tokens[1:], words[i:]) for i in range(1 if len(tokens) > 1 else 0, len(words) + 1))  # O(t * w)
     if not words or not fnmatch.fnmatchcase(words[0], tok):  # O(1)
         return False  # O(1)
     if len(tokens) == 1 and tok.endswith("*"):  # O(1)
@@ -414,15 +418,16 @@ def research_hook(text: str, env: Mapping[str, str] | None = None) -> tuple[int,
     why = research_bash_refusal(command)  # O(n)
     if why is None:  # O(1)
         return 0, ""  # O(1)
-    names = ", ".join(r[len("Bash("):-len(" *)")] for r in RESEARCH_BASH + RESEARCH_READ)  # O(rules)
+    names = ", ".join(r[len("Bash("):-len(" *)")] for r in RESEARCH_BASE + RESEARCH_READ)  # O(rules)
+    opts = ", ".join(o.replace("*", "<dir>") for o in GIT_OPTS[:-1]) + " or " + GIT_OPTS[-1].replace("*", "<dir>")  # O(1)
     return 2, "\n".join([  # O(1)
         "Blocked: the researcher runs only read-only commands (hooks/researcher-bash, #987): %s." % why,
-        "Allowed, alone or joined by &&, ||, ;, & or |: %s; never --output; git apply --check "
+        "Allowed, alone or joined by &&, ||, ;, & or |: %s; before a git subcommand other than apply --check one of %s; never --output; git apply --check "
         "only with read-only options (no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; "
         "gh api only as a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
         "--save-config, --pager, --view, -Q or --query; git grep without -O; find without actions (-exec, -execdir, -ok, -okdir, -delete, "
         "-fprint, -fprint0, -fprintf, -fls); no $(...), backticks, <(...), variables, subshells, heredocs or redirects "
-        "into a file (2>/dev/null, 2>&1 and < file are fine)." % names,
+        "into a file (2>/dev/null, 2>&1 and < file are fine)." % (names, opts),
         "A refused command is an answer: say what you could not check and never retry it another way."])
 
 

@@ -20,7 +20,8 @@ HEAD = "Blocked: the researcher runs only read-only commands (hooks/researcher-b
 LIST = ("Allowed, alone or joined by &&, ||, ;, & or |: git log, git show, git diff, git status, git blame, "
         "git ls-files, git rev-parse, git merge-base, git cat-file, git worktree list, git apply --check, ls, "
         "xcrun simctl list, gh issue view, gh issue list, gh pr view, gh pr list, gh pr diff, gh pr checks, gh run view, "
-        "gh run list, gh release view, gh release list, gh repo view, gh search, gh api, grep, git grep, find; "
+        "gh run list, gh release view, gh release list, gh repo view, gh search, cd, gh api, grep, git grep, find; "
+        "before a git subcommand other than apply --check one of -C <dir>, -c core.quotepath=off or --no-pager; "
         "never --output; git apply --check only with read-only options "
         "(no --apply, --no-check, --build-fake-ancestor, --3way or --reject); gh never with --web or -w; gh api only as "
         "a GET (no -X or --method other than GET, no -f, -F, --field, --raw-field or --input); grep without --filter, "
@@ -38,16 +39,18 @@ ALLOWED = [
     "git log HEAD@{1}", "git log --oneline -3", "git log -- src/*.py",
     "git apply --check -p1 --stat x.patch", "git apply --check --reverse --whitespace=nowarn x.patch",
     "git apply --check -- --3way.patch",
+    "git -C /repo log --oneline -8 -- .github/workflows/ci.yml", "git -C /repo ls-files", "git -C /repo rev-parse HEAD",
+    "git -c core.quotepath=off ls-files --error-unmatch docs/hooks.md", "git -C /dev/null status > /dev/null",
+    "git --no-pager log -1", "git -C ~/x worktree list", "git -C other log",
+    "cd /repo/Packages/PixAppKit && git log --oneline -5", "cd src && ls", "cd",
 ]
 
 REFUSED = [
     ("touch x", "not on the allowlist: touch x"),
     ("git log -1 && rm -rf src", "not on the allowlist: rm -rf src"),
     ("git log | head -5", "not on the allowlist: head -5"),
-    ("git -C other log", "not on the allowlist: git -C other log"),
     ("git checkout main", "not on the allowlist: git checkout main"),
     ("FOO=1 git log", "not on the allowlist: FOO=1 git log"),
-    ("cd src && ls", "not on the allowlist: cd src"),
     ("git worktree add x", "not on the allowlist: git worktree add x"),
     ("git apply x.patch", "not on the allowlist: git apply x.patch"),
     ("python3 -c 'print(1)'", "not on the allowlist: python3 -c print(1)"),
@@ -80,7 +83,34 @@ REFUSED = [
     ("git diff *", "expands a value: git diff *"),
     ("git log {--output=x,HEAD}", "expands a value: git log {--output=x,HEAD}"),
     ("git apply --check {--apply,x.patch}", "expands a value: git apply --check {--apply,x.patch}"),
+    ('git -C x commit -m "a log b"', "not on the allowlist: git -C x commit -m a log b"),
+    ("git -C x commit -m log", "-C takes one word before the subcommand: git -C x commit -m log"),
+    ("git -C x apply p.diff", "not on the allowlist: git -C x apply p.diff"),
+    ("git -C x apply --check p.diff", "not on the allowlist: git -C x apply --check p.diff"),
+    ("git -c user.name=x commit -m y", "not on the allowlist: git -c user.name=x commit -m y"),
+    ("git -c core.fsmonitor=y status", "not on the allowlist: git -c core.fsmonitor=y status"),
+    ("git -C x -c core.fsmonitor=y status", "-C takes one word before the subcommand: git -C x -c core.fsmonitor=y status"),
+    ("git -C x log --output=f", "writes a file (--output): git -C x log --output=f"),
+    ("git --no-pager -C x log", "not on the allowlist: git --no-pager -C x log"),
+    ("git --git-dir=.git log", "not on the allowlist: git --git-dir=.git log"),
+    ("git -C src/* log", "expands a value: git -C src/* log"),
+    ("cd $(pwd)", "runs a substitution: cd $(pwd)"), ('cd "$X"', "expands a value: cd $X"),
+    ("cd x > f", "redirects into a file: cd x > f"), ("cd x && rm -rf y", "not on the allowlist: rm -rf y"),
 ]
+
+
+def test_inner_star_takes_one_or_more_words():
+    assert fr._matches(["git", "*", "--output*"], ["git", "--output=x"]) is False
+    assert fr._matches(["git", "*", "--output*"], ["git", "log", "-p", "--output=x"]) is True
+    assert fr._matches(["git", "-C", "*", "log", "*"], ["git", "-C", "x", "log"]) is True
+    assert fr._matches(["ls", "*"], ["ls"]) is True
+
+
+def test_every_dash_c_allow_rule_has_its_one_word_deny_rule():
+    dash_c = [r for r in fr.RESEARCH_BASH if r.startswith("Bash(git -C * ")]
+    assert len(dash_c) == 20
+    for rule in dash_c:
+        assert rule.replace("Bash(git -C * ", "Bash(git -C * * ", 1) in fr.RESEARCH_DENY, rule
 
 
 def payload(command, agent="superlite:researcher", tool="Bash"):
