@@ -1,0 +1,19 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- unblocked: dispatched T1 T2 at 09:30:48; waiting on fixes: none
+- tests fast passed=25 failed=7 skipped=0 seconds=10.9
+- tests fast passed=30 failed=2 skipped=0 seconds=11.2
+- tests fast passed=32 failed=0 skipped=0 seconds=13.8
+- tests fast passed=43 failed=7 skipped=0 seconds=120.0
+- tests fast passed=50 failed=0 skipped=0 seconds=153.5
+- tests fast passed=50 failed=0 skipped=0 seconds=142.8
+- tests fast passed=32 failed=0 skipped=0 seconds=11.8
+- commit T1 436a4a2353 sl folder by builtins and per-key Python cache
+- tests fast passed=6 failed=1 skipped=0 seconds=1.4
+- tests fast passed=51 failed=0 skipped=0 seconds=140.0
+- commit T2 1c714e8a19 find_py reads and writes the per-key cache
+- tests fast passed=3 failed=0 skipped=0 seconds=1.5
+- tests fast passed=83 failed=0 skipped=0 seconds=118.5
+- commit T3 eca8b04715 sl and the hook share the per-key cache
+- tests fast passed=3 failed=0 skipped=0 seconds=0.8
+- tests full passed=19977 failed=0 skipped=12 seconds=640.5
+- tests fast passed=4 failed=0 skipped=0 seconds=23.7
