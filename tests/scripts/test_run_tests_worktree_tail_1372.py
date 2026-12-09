@@ -121,3 +121,52 @@ def test_gate_grant_line_closes_span():
     q.feed(30.0, "maxapp: build gate granted after 30 s\n")
     assert q.closed() == 30.0 and q.waiting() is False
     assert rt.not_started(GATE + "\nmaxapp: build gate granted after 30 s\n") is None
+
+
+def test_queued_task_run_has_no_worktree_tail(tmp_path):
+    project(tmp_path, GO_PLAN, {**GO, "test": f"sh -c 'echo \"{GATE}\" >&2; sleep 30'", "test_file": f"sh -c 'echo \"{GATE}\" >&2; sleep 30'"})
+    cp = go(tmp_path, "--fast", "src/a_test.go", "--task", "T1", "--plan", ".superlite/plan.md", "--limit", "2", "--background")
+    assert cp.returncode == 0, cp.stderr
+    wait = [ln for ln in (cp.stdout + cp.stderr).splitlines() if ln.startswith("wait:")][-1].split("wait:", 1)[1].strip()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
+    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"))
+    w = subprocess.run(wait, shell=True, capture_output=True, cwd=tmp_path, env=env, timeout=120, text=True)
+    s = summary(tmp_path)
+    assert s.get("not_started") and "worktree" not in s
+    assert "not started" in w.stderr and "tested the worktree" not in w.stderr
+
+
+def test_pytest_task_run_prints_worktree_line(tmp_path):
+    (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    project(tmp_path, "# Plan\n")
+    cp = go(tmp_path, "--fast", "test_ok.py", "--worker", "rev-1")
+    assert cp.returncode == 0, cp.stderr
+    assert f"run_tests: {TAIL}" in cp.stderr
+    assert summary(tmp_path)["worktree"] is True
+
+
+def test_worker_background_wait_names_worktree(tmp_path):
+    shell_project(tmp_path)
+    cp = go(tmp_path, "--fast", "tests/a_test.sh", "--worker", "rev-1", "--background")
+    assert cp.returncode == 0, cp.stderr
+    wait = [ln for ln in (cp.stdout + cp.stderr).splitlines() if ln.startswith("wait:")][-1].split("wait:", 1)[1].strip()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
+    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"))
+    w = subprocess.run(wait, shell=True, capture_output=True, cwd=tmp_path, env=env, timeout=120, text=True)
+    last = [ln for ln in w.stderr.splitlines() if ln.strip()][-1]
+    assert last.endswith(TAIL), w.stderr
+
+
+def test_pytest_unavailable_run_has_no_worktree_tail(tmp_path, monkeypatch):
+    import _pyrun
+    (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    project(tmp_path, "# Plan\n")
+    sl = tmp_path / ".superlite"
+
+    def gone(*a, **k):
+        raise _pyrun.PytestUnavailable("pytest is not installed")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(rt.testcmd, "python_command", gone)
+    rt.run_main(["--fast", "test_ok.py", "--worker", "rev-1", "--log", str(sl / "i.jsonl"), "--ledger", str(sl / "l.md"), "--summary", str(sl / "test-summary.json")])
+    assert "worktree" not in summary(tmp_path)

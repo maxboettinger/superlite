@@ -1261,7 +1261,7 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["started"] = started  # O(1)
     if AFFECTED:  # what --affected selected for this run (#847) | O(1)
         data["affected"] = AFFECTED  # O(1)
-    if WORKTREE:  # O(1)
+    if WORKTREE and not queued:  # a run that never started tested nothing (#1372) | O(1)
         data["worktree"] = True  # O(1)
     if TESTED:  # the tree this run tested, what it lacks, what changed while it ran (#818) | O(f)
         data["tree"] = TESTED["tree"]  # O(1)
@@ -3929,8 +3929,6 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 return record_finish(a, tree, list[str](info[a.task]["owns"]), rc)  # O(files)
             return rc  # O(1)
 
-    if not in_place and (a.task or worker_tree_name(worker=a.worker)):  # a task or worker pytest run in the run root (#1372) | O(env)
-        WORKTREE = True  # O(1)
     with tempfile.TemporaryDirectory() as tmp:  # O(1) mkdtemp
         xml_path = Path(tmp) / "junit.xml"  # O(1)
         marker = a.marker  # O(1)
@@ -3943,6 +3941,8 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             cmd = [*testcmd.python_command(Path("."), paths, marker, str(xml_path)), *(getattr(a, "passthrough", None) or [])]  # O(p) -rP: a passing test's prints reach the output log (#501) | + at most one probe spawn
         except pyrun.PytestUnavailable as e:  # O(1)
             return usage_error(a, label, str(e))  # the summary is written too | O(summary size)
+        if not in_place and (a.task or worker_tree_name(worker=a.worker)):  # a task or worker pytest run in the run root, set once pytest is there: a run that never started tested nothing (#1372) | O(env)
+            WORKTREE = True  # O(1)
         a.suite_command = getattr(a, "suite_command", "") or suite_key(a, spec, str(xml_path), paths, marker)  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
         with full_run_gate(a, label, enabled=spec.get("lock", True) if spec else True) as gate:  # O(wait / LOCK_POLL)
             py_env = child_env(getattr(a, "cli_env", None))  # read inside the gate: it exports the lock marker | O(env)
@@ -3983,7 +3983,10 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             exit_red(r.returncode, counts, failures, r.stdout + r.stderr, shlex.join(cmd))  # O(o)
             if check_due(a, spec, label):  # inside the gate: the check holds the full-suite lock too (#1299) | O(1)
                 run_check(a, spec, None, py_env, gate, counts, failures)  # O(o) + the run
-    return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
+    rc = finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
+    if WORKTREE:  # the built-in pytest path names the worktree it tested, as the configured-command path does (#1372) | O(1)
+        print(f"run_tests: {tested_tail({'worktree': True})}", file=sys.stderr)  # O(1)
+    return rc  # O(1)
 
 
 def record_finish(a: argparse.Namespace, tree: str | Path, owns: list[str], rc: int) -> int:  # O(files) copy the tree's new, changed and dropped references back to the run root; the exit code of a record run
