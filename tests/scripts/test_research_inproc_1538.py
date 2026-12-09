@@ -1,7 +1,7 @@
 """#1538: research_inproc finds an in-process researcher's Output path from its own transcript."""
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
@@ -85,7 +85,24 @@ def test_first_user_line_only(tmp_path):
     assert ri.inproc_output(p) is None
 
 
-def test_trailing_prose_after_path_dropped(tmp_path):
-    assert ri.inproc_output(_setup(tmp_path, "Output: /w/R1.md (write the report here)")) == Path("/w/R1.md")
-    assert ri.inproc_output(_setup(tmp_path, "Output: /w/R1.md, then summarize")) == Path("/w/R1.md")
-    assert ri.inproc_output(_setup(tmp_path, "Output: /w/v1.2/my dir/R1.md")) == Path("/w/v1.2/my dir/R1.md")
+def test_dotted_component_before_space_keeps_whole_path(tmp_path):
+    assert ri.inproc_output(_setup(tmp_path, "Output: /tmp/project.v2 notes/report.md")) == Path("/tmp/project.v2 notes/report.md")
+
+
+def test_repeated_spaces_kept(tmp_path):
+    assert ri.inproc_output(_setup(tmp_path, "Output: /w/my  dir/R1.md")) == Path("/w/my  dir/R1.md")
+
+
+def test_quoted_path_drops_trailing_prose(tmp_path):
+    assert ri.inproc_output(_setup(tmp_path, 'Output: "/w/R1.md" (write the report here)')) == Path("/w/R1.md")
+    assert ri.inproc_output(_setup(tmp_path, "Output: `/w/my  dir/R1.md`, then summarize")) == Path("/w/my  dir/R1.md")
+
+
+def test_windows_native_paths():
+    win = PureWindowsPath
+    assert ri._valid("C:\\w\\R1.md", win) == win("C:\\w\\R1.md")
+    assert ri._valid("\\\\host\\share\\R1.md", win) == win("\\\\host\\share\\R1.md")
+    assert ri._valid("C:\\w\\..\\R1.md", win) is None
+    assert ri._valid("C:\\w\\.git\\config", win) is None
+    assert ri._valid("C:\\w\\.GIT\\config", win) is None
+    assert ri._valid("w\\R1.md", win) is None
