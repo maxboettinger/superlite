@@ -2,7 +2,7 @@
 # Stop hook: once per branch, block the stop when a sizeable branch has no final-reviewer verdict.
 # Silent (exit 0, no output) when: stop_hook_active; SUPERLITE_FINAL_REVIEW=off; not in a git work tree; detached HEAD or
 # default branch; branch already warned (.superlite/final-review-warned); diff small (<5 files and <150 lines against the
-# merge-base, docs/ and .superlite/ excluded); or metrics.jsonl, a remote worker's mirror remote/*/metrics.jsonl, or final-reviews.jsonl
+# merge-base with the local and the origin default branch, docs/ and .superlite/ excluded); or metrics.jsonl, a remote worker's mirror remote/*/metrics.jsonl, or final-reviews.jsonl
 # (kept by `orchestrator end`, counts only for the branch it names) has a final-reviewer stop newer than the merge-base commit
 # (a subagent's `superlite:final-reviewer`, or a fleet `fleet:superlite:final-reviewer` whose last message holds `Verdict:`).
 # Fails open: any internal error exits 0 without output.
@@ -96,7 +96,10 @@ if [ -z "$def" ]; then
   [ "$branch" = "$def" ] && exit 0
 fi
 
-base="$(git merge-base HEAD "$def" 2>/dev/null)" || exit 0
+l="refs/heads/$def"; o="refs/remotes/origin/$def"   # both default refs: a stale local branch adds no merged work
+base="$(git merge-base HEAD "$l" "$o" 2>/dev/null)" \
+  || base="$(git merge-base HEAD "$o" 2>/dev/null)" \
+  || base="$(git merge-base HEAD "$l" 2>/dev/null)" || exit 0
 [ -n "$base" ] || exit 0
 
 files=0; lines=0
