@@ -93,8 +93,8 @@ def test_commit_scope_blocks_count_and_resolved_ones_do_not(tmp_path, capsys, au
                                   "context": "T1: a workaround the user accepted"},
                                  {"file": "a.py", "line": 1, "context": "boom", "kind": "exception", "agent": "implementer", "resolution": "open"}])
     out = finish_out(capsys, "--plan", str(plan))
-    assert "superlite stops this run: 1 exception (commit_task)" in out.splitlines()
-    assert [(c[0], c[1], c[2]) for c in auto_calls] == [("commit_task", "exception", "src/x.py")]
+    assert not [ln for ln in out.splitlines() if ln.startswith("superlite stops this run")]  # the resolved block is no stop
+    assert auto_calls == []  # the only scope block was resolved later: feedback gets none
 
 
 def test_all_stop_kinds_are_counted(tmp_path, capsys, auto_calls):
