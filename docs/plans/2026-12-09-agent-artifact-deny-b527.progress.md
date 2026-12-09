@@ -1,0 +1,24 @@
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- unblocked: dispatched T1 at 21:18:00; waiting on fixes: none
+- commit T1 0188df146e agent definitions deny the Artifact tools
+- tests fast passed=5 failed=0 skipped=0 seconds=0.7
+- unblocked: dispatched T2 at 21:24:54; waiting on fixes: none
+- tests fast passed=5 failed=2 skipped=0 seconds=1.8
+- tests fast passed=75 failed=0 skipped=0 seconds=5.6
+- commit T2 1ace52fac5 fleet status flags a worker Herdr resumed without its launch argv
+- measured: fleet status median 0.15 s before (base fleet.py), 0.20 s after (T2), one live local Herdr worker, 5 runs each, this Mac
+- tests fast passed=12 failed=0 skipped=0 seconds=0.8
+- tests full passed=21498 failed=11 skipped=13 seconds=399.7
+- tests full passed=21502 failed=7 skipped=13 seconds=382.6
+- rebased onto origin/main bfe6eddb (main holds fixes for test_golden_cases_base_patch_1681 and test_full_gate_655, red on the base tree on mxn); review base is now bfe6eddb
+- tests full passed=21984 failed=3 skipped=17 seconds=407.9
+- tests fast passed=5 failed=0 skipped=0 seconds=28.1
+- final review round 1: CHANGES_REQUESTED (FR1: 3 red suite tests; sol: T3 skip case missing in test_fleet_status_drift_b508)
+Ruling: FR1's three red tests (test_full_gate_655 test_shell_string_exit_code, test_pt_review test_contract_seam_ok_and_mismatch, test_run_tests_wait_newest_507) are mxn flakes, not fixed here - each failed in 1 of 3 full runs with a different case set, all pass alone on mxn (92 passed, 1 skipped), none touch this batch's files, and B532's follow-up already names the remote runner's 20 to 40 s clock steps - cost if wrong: a red stamp run, rerun
+Ruling: sol's T3 skip case goes to fixer-sonnet as F-T2-1 - a test gap, no code change - cost: one fixer turn
+- tests fast passed=7 failed=1 skipped=0 seconds=0.7
+- tests fast passed=8 failed=0 skipped=0 seconds=0.9
+- commit T2 1f3bb58e77 fleet status flags a worker Herdr resumed without its launch argv
+- evals layer run 1 invalid: claude plugin eval collected cases from .superlite/scratch/{base,after}/evals (the lead's proof exports), partial at cost_ceiling; exports removed, evals rerun
+- tests full passed=21988 failed=0 skipped=17 seconds=459.9
+- final review round 2: APPROVED (FR2; full suite on mxn 21988 passed, 0 failed; headless green; evals green)
