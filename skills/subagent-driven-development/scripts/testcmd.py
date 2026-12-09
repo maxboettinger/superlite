@@ -1528,7 +1528,33 @@ def _candidates(root: str, lang: str | None) -> list[str]:  # the tree's test fi
             out.append(p)  # O(1)
         return out  # O(files)
     exts = RUNNER_EXT.get(lang, TEST_CODE_EXT)  # O(1)
-    return [p for p in files if is_test_path(p) and posixpath.splitext(p)[1] in exts]  # O(files)
+    return [p for p in files if posixpath.splitext(p)[1] in exts and (is_js_test(p) if posixpath.splitext(p)[1] in JS_EXT else is_test_path(p))]  # O(files)
+
+
+JS_TEST_NAME = re.compile(r"(?:\.test|\.spec|_test|_spec)\.[^.]+$")  # O(1)
+
+
+def is_js_test(path: str) -> bool:  # a collected JS/TS test: a .test./.spec./_test/_spec name or a file under __tests__/; a plain helper under test/ is a source | O(depth)
+    p = path.replace("\\", "/")  # O(len)
+    return bool(JS_TEST_NAME.search(posixpath.basename(p))) or "__tests__" in p.split("/")[:-1]  # O(depth)
+
+
+JS_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|`[^`\\]*(?:\\.[^`\\]*)*`""", re.S)  # a JS/TS comment or string literal | O(1)
+JS_SPEC_LEAD = re.compile(r"(?:\bfrom|\bimport\s*\(?|\b(?:require|mock)\s*\()\s*$")  # the token before a module specifier | O(1)
+PY_TOKEN = re.compile(r"""#[^\n]*|'''[^\\']*(?:(?:\\.|'(?!''))[^\\']*)*'''|\"\"\"[^\\"]*(?:(?:\\.|"(?!""))[^\\"]*)*\"\"\"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|"[^"\\\n]*(?:\\.[^"\\\n]*)*\"""", re.S)  # a Python comment or string literal | O(1)
+
+
+def strip_js(text: str) -> str:  # blank JS/TS comments and string contents, keeping a string after from, import, import(, require( or mock( | O(n)
+    def sub(m: re.Match[str]) -> str:  # O(1)
+        t = m.group(0)  # O(1)
+        if t[0] == "/":  # a comment | O(1)
+            return " "  # O(1)
+        return t if t[0] != "`" and JS_SPEC_LEAD.search(text, max(0, m.start() - 40), m.start()) else t[0] * 2  # O(1)
+    return JS_TOKEN.sub(sub, text)  # O(n)
+
+
+def strip_python(text: str) -> str:  # blank Python comments and string literals | O(n)
+    return PY_TOKEN.sub(lambda m: "" if m.group(0)[0] == "#" else m.group(0)[0] * 2, text)  # O(n)
 
 
 JS_SPEC = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock)\s*\(\s*)(['"])([^'"\n]+)\1""")  # a module specifier after from, import, import(, require( or mock( | O(1)
@@ -1539,7 +1565,7 @@ JS_TS_TO_JS = {".ts": ".js", ".mts": ".mjs", ".cts": ".cjs", ".tsx": ".jsx"}  # 
 
 def _js_specs(text: str, folder: str) -> set[str]:  # relative specifiers of a JS/TS file, resolved against its folder | O(n)
     out = set()  # O(1)
-    for m in JS_SPEC.finditer(text):  # O(n)
+    for m in JS_SPEC.finditer(strip_js(text)):  # O(n)
         spec = re.split(r"[?#]", m.group(2), maxsplit=1)[0]  # O(len)
         if spec.startswith("./") or spec.startswith("../"):  # O(1)
             out.add(posixpath.normpath(posixpath.join(folder, spec)))  # O(len)
@@ -1547,7 +1573,7 @@ def _js_specs(text: str, folder: str) -> set[str]:  # relative specifiers of a J
 
 
 def _py_names(text: str, package: list[str]) -> set[str]:  # dotted module names a Python file imports, parents included | O(n)
-    text = "\n".join(line.split("#", 1)[0] for line in text.split("\n"))  # O(n)
+    text = strip_python(text)  # O(n)
     names: set[str] = set()  # O(1)
     for m in PY_IMPORT.finditer(text):  # O(n)
         for part in m.group(1).split(","):  # O(parts)
@@ -1651,7 +1677,7 @@ def no_count_cause(rc: int, parsed: dict[str, Any], text: str) -> tuple[str, str
             out.append(cut(end or counts or ""))  # O(1)
         return "build failed before the tests", "the build failed before the tests ran", out  # O(1)
 
-    if rc != 0 and (end or parsed.get("marker") or parsed.get("error")):  # a marked build failure beats a zero-test line | O(1)
+    if rc != 0 and (end or NC_BUILD_END.search(str(parsed.get("marker") or "")) or parsed.get("error")):  # only a failed-build marker, a parsed error or an xcodebuild failure beats a zero-test line | O(1)
         return build()  # O(1)
     hit = next((ln for ln in named if NC_FILTER.search(ln)), None)  # O(lines)
     if hit:  # O(1)

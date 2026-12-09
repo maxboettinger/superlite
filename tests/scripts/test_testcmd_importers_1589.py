@@ -91,3 +91,52 @@ def test_query_specifier_raises_no_warning(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert testcmd.importers(root, ["src/a.ts"]) == {"src/a.ts": ["test/a.test.ts"]}
+
+
+def test_ts_comment_and_string_imports_are_no_dependency(tmp_path):
+    body = ("// import '../src/a'\n/* import x from '../src/a'\n   require('../src/a') */\n"
+            "const s = \"from '../src/a'\"\nconst t = `import '../src/a'`\nconst u = 'vi.mock(\"../src/a\")'\n"
+            "import real from '../src/b'\n")
+    root = project(tmp_path, TS_CFG, {"src/a.ts": "export {}\n", "src/b.ts": "export {}\n", "test/x.test.ts": body})
+    assert testcmd.importers(root, ["src/a.ts", "src/b.ts"]) == {"src/a.ts": [], "src/b.ts": ["test/x.test.ts"]}
+
+
+def test_ts_real_import_after_string_with_comment_marker(tmp_path):
+    body = "const u = 'http://x'\nimport a from '../src/a' // import '../src/b'\nconst c = require('../src/c')\n"
+    root = project(tmp_path, TS_CFG, {"src/a.ts": "", "src/b.ts": "", "src/c.ts": "", "test/x.test.ts": body})
+    got = testcmd.importers(root, ["src/a.ts", "src/b.ts", "src/c.ts"])
+    assert got == {"src/a.ts": ["test/x.test.ts"], "src/b.ts": [], "src/c.ts": ["test/x.test.ts"]}
+
+
+def test_python_multiline_string_import_is_no_dependency(tmp_path):
+    body = 'DOC = """\nfrom pkg import mod\nimport pkg.mod\n"""\nS = \'\'\'\nimport pkg.mod\n\'\'\'\n# import pkg.mod\nimport pkg.other  # import pkg.mod\n'
+    root = project(tmp_path, PY_CFG, {"pkg/__init__.py": "", "pkg/mod.py": "", "pkg/other.py": "", "tests/test_s.py": body})
+    got = testcmd.importers(root, ["pkg/mod.py", "pkg/other.py"])
+    assert got == {"pkg/mod.py": [], "pkg/other.py": ["tests/test_s.py"]}
+
+
+def test_ts_helper_under_test_dir_is_a_source(tmp_path):
+    root = project(tmp_path, TS_CFG, {"test/helpers.ts": "export const h = 1\n", "test/a.test.ts": "import { h } from './helpers'\n",
+                                      "src/__tests__/b.ts": "export {}\n", "spec/c_spec.ts": "export {}\n", "test/d.spec.tsx": "export {}\n"})
+    assert testcmd.test_files(root) == ["spec/c_spec.ts", "src/__tests__/b.ts", "test/a.test.ts", "test/d.spec.tsx"]
+    assert testcmd.importers(root, ["test/helpers.ts"]) == {"test/helpers.ts": ["test/a.test.ts"]}
+    got = testcmd.select_affected(root, ["test/helpers.ts"])
+    assert got["selected"] == ["test/a.test.ts"] and got["untested"] == []
+
+
+def test_fast_ts_helper_under_test_dir_maps_to_importers(tmp_path, monkeypatch):
+    import run_tests
+    project_files = {"test/helpers.ts": "export const h = 1\n", "test/a.test.ts": "import { h } from './helpers'\n"}
+    root = project(tmp_path, TS_CFG, project_files)
+    monkeypatch.chdir(root)
+    assert run_tests.expand_fast_paths(["test/helpers.ts"]) == ["test/a.test.ts"]
+    assert run_tests.expand_fast_paths(["test/a.test.ts"]) == ["test/a.test.ts"]
+
+
+def test_build_precedence_needs_a_failed_marker():
+    cause = testcmd.no_count_cause
+    text = "** BUILD SUCCEEDED **\nNo test files found\n"
+    assert cause(1, {"marker": "** BUILD SUCCEEDED **"}, text)[0] == "filter matched no test"
+    assert cause(1, {"marker": "** TEST FAILED **"}, "** TEST FAILED **\nNo test files found\n")[0] == "filter matched no test"
+    assert cause(1, {"marker": "** BUILD FAILED **"}, "** BUILD FAILED **\nNo test files found\n")[0] == "build failed before the tests"
+    assert cause(1, {"marker": "** BUILD FAILED **"}, "No test files found\n")[0] == "build failed before the tests"
