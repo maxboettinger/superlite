@@ -238,37 +238,57 @@ def _save_patch(seal: ModuleType, case: dict[str, Any], wt: str | Path | None, o
         return ""  # O(1)
 
 
-def lead_question(path: str) -> tuple[list[dict[str, Any]], str]:
-    """The questions in a lead's question.json as [{header, question, options: [labels]}], at most 4 questions of 4 options, each text one line of 300 characters; never raises: a file that cannot be read gives ([], reason) (#1632)."""
+QUESTION_CAP = 65536  # bytes of a question.json the row reader accepts
+
+
+def lead_question(path: str, inside: str | Path) -> tuple[list[dict[str, Any]], str]:
+    """The questions in a lead's question.json as [{header, question, options: [labels]}], at most 4 questions of 4 options, each text one line of 300 characters without control characters; only a regular file of at most 65536 bytes under `inside`; never raises: a file that cannot be read gives ([], reason) (#1632)."""
+    if not path:  # O(1)
+        return [], "no question path"  # O(1)
     try:  # O(1)
-        data = backlog_checks.as_batch(json.loads(Path(path).read_text()))  # O(file)
-    except FileNotFoundError:  # O(1)
-        return [], f"no such file {path}"  # O(1)
-    except (OSError, ValueError) as e:  # O(1)
+        real = Path(path).resolve()  # O(1)
+        if not real.is_relative_to(Path(inside).resolve()):  # O(1)
+            return [], f"question path outside the attempt: {path}"  # O(1)
+        if not real.exists():  # O(1)
+            return [], f"no such file {path}"  # O(1)
+        if not real.is_file():  # O(1)
+            return [], f"not a regular file {path}"  # O(1)
+        with open(real, "rb") as f:  # O(cap)
+            raw = f.read(QUESTION_CAP + 1)  # O(cap)
+        if len(raw) > QUESTION_CAP:  # O(1)
+            return [], f"{path} is over {QUESTION_CAP} bytes"  # O(1)
+        data = backlog_checks.as_batch(json.loads(raw))  # O(cap)
+    except (OSError, ValueError, RecursionError) as e:  # O(1)
         return [], f"cannot read {path}: {e}"  # O(1)
     items = data.get("questions") if isinstance(data, dict) else None  # O(1)
-    if not isinstance(items, list) or not items:  # O(1)
+    if not isinstance(items, list):  # O(1)
         return [], f"no questions in {path}"  # O(1)
 
-    def one(s: object) -> str:  # O(300)
-        return " ".join(str(s or "").split())[:300]  # O(len)
+    def one(x: object) -> str:  # O(len)
+        return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(x or "")).split())[:300]  # O(len)
     out: list[dict[str, Any]] = []  # O(1)
-    for q in items[:4]:  # O(4)
-        if not isinstance(q, dict):  # O(1)
+    for q in items:  # O(items)
+        if len(out) == 4:  # O(1)
+            break  # O(1)
+        if not isinstance(q, dict) or not one(q.get("question")):  # O(1)
             continue  # O(1)
         opts = q.get("options") if isinstance(q.get("options"), list) else []  # O(1)
-        labels = [one(o.get("label") if isinstance(o, dict) else o) for o in opts[:4]]  # O(4)
+        labels = [lb for lb in (one(o.get("label") if isinstance(o, dict) else o) for o in opts) if lb][:4]  # O(opts)
         out.append({"header": one(q.get("header")), "question": one(q.get("question")), "options": labels})  # O(1)
     return (out, "") if out else ([], f"no questions in {path}")  # O(1)
 
 
 def question_lines(row: dict[str, Any]) -> list[str]:
-    """One printed line per question kept in a golden row: '  question: Header: text (options: A | B)'."""
+    """One printed line per question kept in a golden row: '  question: Header: text (options: A | B)'; a malformed entry is skipped."""
+    kept = row.get("question")  # O(1)
     lines = []  # O(1)
-    for q in row.get("question") or []:  # O(4)
+    for q in kept if isinstance(kept, list) else []:  # O(4)
+        if not isinstance(q, dict):  # O(1)
+            continue  # O(1)
         head = f"{q['header']}: " if q.get("header") else ""  # O(1)
-        opts = f" (options: {' | '.join(q['options'])})" if q.get("options") else ""  # O(1)
-        lines.append(f"  question: {head}{q.get('question', '')}{opts}")  # O(1)
+        opts = q.get("options")  # O(1)
+        tail = f" (options: {' | '.join(str(o) for o in opts)})" if isinstance(opts, list) and opts else ""  # O(1)
+        lines.append(f"  question: {head}{q.get('question', '')}{tail}")  # O(1)
     return lines  # O(4)
 
 
@@ -306,7 +326,7 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
                 reason = (why_fn(wt) if why_fn else "") or ""  # O(1)
                 res["warn"] = [*res["warn"], f"no patch saved: {reason}" if reason else "no patch saved"]  # O(1)
             if w.get("state") == "needs_decision":  # the lead's question, read before cleanup removes the clone (#1632) | O(file)
-                qs, why_not = lead_question(str(w.get("reason", "")))  # O(file)
+                qs, why_not = lead_question(str(w.get("reason", "")), clone)  # O(file)
                 if qs:  # O(1)
                     res["question"] = qs  # O(1)
                 else:  # O(1)
@@ -514,7 +534,12 @@ def main(argv: list[str]) -> int:
     machine = None if a.machine in (None, "", "local") else a.machine  # O(1)
     if machine:  # O(1)
         import golden_remote  # lazy: only a machine run needs it | O(1)
-        why = golden_remote.ready(machine)  # O(1)
+        try:  # O(1)
+            with _interruptible():  # O(1)
+                why = golden_remote.ready(machine)  # O(1)
+        except KeyboardInterrupt:  # O(1)
+            print("golden: stopped during the machine check; no attempt started", file=sys.stderr)  # O(1)
+            return 130  # O(1)
         if why:  # O(1)
             print(f"golden: machine {machine}: {why}", file=sys.stderr)  # O(1)
             return 2  # O(1)
