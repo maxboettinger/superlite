@@ -42,7 +42,7 @@ import sys  # O(1)
 import time  # O(1)
 from dataclasses import dataclass, field, replace  # O(1)
 from fnmatch import fnmatchcase  # O(1)
-from typing import TYPE_CHECKING, Any, Literal  # O(1)
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple  # O(1)
 
 if TYPE_CHECKING:  # O(1) names needed for types only
     import subprocess  # O(1)
@@ -1177,7 +1177,7 @@ def _walk_text(text: str, st: _State, ctx: _Ctx, depth: int, force_cond: bool = 
         dirs = _union(start, st.dirs)  # O(d)
         wloop = wloop or ctx.rolled != rolled  # O(1)
         changed = dirs != start or (wloop and after != before) or ctx.alias_n != an  # a link added by the last walk may sit before a write of the next one | O(d + v)
-        if v is not None or not loop or not changed:  # O(1)
+        if v is not None or not (loop and wloop) or not changed:  # a for loop the walk unrolled ran each copy already | O(1)
             break  # O(1)
         st.dirs = start = dirs  # O(1)
         before, an = after, ctx.alias_n  # O(1)
@@ -1322,8 +1322,63 @@ def _lang_of(base: str) -> str:  # O(1) | the language an interpreter command ru
     return "py" if base.startswith(("python", "pypy")) else {"node": "js", "nodejs": "js", "bun": "js", "perl": "pl", "ruby": "rb", "php": "php"}[base]  # O(1)
 
 
+class _JsArgs(NamedTuple):  # what a node or bun command line holds
+    preloads: list[str]  # the modules its preload options name, in order
+    script: int | None  # index of the script file, None for code, a module or stdin
+    code: bool  # inline code (-e, -p, --eval, --print) before the script
+
+
+JS_PRELOAD = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "--preload"})  # node and bun options whose value is a module run before the script | O(1)
+JS_VAL = frozenset({"--input-type", "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title"})  # the other node options that take the next word as a value | O(1)
+JS_CODE = frozenset({"-e", "-p", "--eval", "--print", "-pe", "-ep"})  # node's inline-code options, each followed by the code | O(1)
+
+
+def _js_args(w: list[str]) -> _JsArgs:  # O(w) | one scan of node's own options: preload modules, script index, inline-code flag; words after the script are its arguments
+    pre: list[str] = []  # O(1)
+    code = False  # O(1)
+    i, n = 1, len(w)  # O(1)
+    while i < n:  # O(w)
+        x = w[i]  # O(1)
+        if x == "--":  # O(1)
+            return _JsArgs(pre, i + 1 if i + 1 < n and not code else None, code)  # O(1)
+        if x == "-":  # stdin | O(1)
+            return _JsArgs(pre, None, code)  # O(1)
+        if x in JS_PRELOAD:  # O(1)
+            if i + 1 < n:  # O(1)
+                pre.append(w[i + 1])  # O(1)
+            i += 2  # O(1)
+        elif x in JS_CODE:  # O(1)
+            code = True  # O(1)
+            i += 2  # O(1)
+        elif x in JS_VAL:  # O(1)
+            i += 2  # O(1)
+        elif x.startswith("-"):  # O(1)
+            m = re.match(r"--(require|import|loader|experimental-loader|preload)=(.*)", x, re.S)  # O(len(x))
+            if m:  # O(1)
+                pre.append(m.group(2))  # O(1)
+            elif re.match(r"--(eval|print)=", x):  # O(1)
+                code = True  # O(1)
+            i += 1  # O(1)
+        else:  # the script file; with inline code it is an argument | O(1)
+            return _JsArgs(pre, None if code else i, code)  # O(1)
+    return _JsArgs(pre, None, code)  # O(1)
+
+
+def _preloads(mods: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(m * n) | the first verdict among node's preload modules: a local file judged like the script it runs before, a URL the guard cannot read unknown, a bare package or node: builtin passes
+    for mod in mods:  # O(m)
+        url = re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", mod) is not None  # O(len)
+        if mod.startswith("node:") or not (url or mod.startswith(("./", "../", "/"))):  # a package name or builtin resolves from node_modules, not from a file here | O(len)
+            continue  # O(1)
+        v = _unknown(ctx, mod) if url else _run_script(mod, "js", [], c, st, ctx, depth)  # O(n)
+        if v is not None:  # O(1)
+            return v  # O(1)
+    return None  # O(1)
+
+
 def _operand(base: str, w: list[str]) -> int | None:  # O(w) | index of the script file an interpreter runs, None for code, a module or stdin
     i, n, lang = 1, len(w), _lang_of(base)  # O(1)
+    if lang == "js":  # O(w)
+        return _js_args(w).script  # O(w)
     while i < n:  # O(w)
         x = w[i]  # O(1)
         if x == "-" or x in ("-m", "-c", "-e", "-E", "-p", "-r", "--eval", "--print") and not (x == "-r" and lang in ("js", "rb")) and not (x == "-E" and lang != "pl") and not (x == "-p" and lang != "js"):  # -E is a Python flag, -p a Perl one | O(1)
@@ -2225,7 +2280,12 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
     m = INTERP.match(base)  # O(1)
     if m:  # O(1)
         flag = {"node": "-e", "nodejs": "-e", "bun": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}.get(base, "-c")  # O(1)
-    has_code = m is not None and (flag in w[1:] or (flag == "-c" and "-m" in w[1:]))  # O(w)
+    js = _js_args(w) if m and _lang_of(base) == "js" else None  # node, nodejs, bun: preloads, script and inline code from one scan | O(w)
+    has_code = m is not None and (js.code if js else flag in w[1:] or (flag == "-c" and "-m" in w[1:]))  # O(w)
+    if js and js.preloads:  # a preload runs before the script: judged like it | O(m * n)
+        v = _preloads(js.preloads, c, st, ctx, depth)  # O(m * n)
+        if v is not None:  # O(1)
+            return v  # O(1)
     if m and not has_code and base in ("node", "nodejs"):  # `node --check FILE` reads the file (#1504); only node's own options before the file count, a later `-c` is the script's argument | O(w)
         opts = []  # O(1)
         for x in w[1:]:  # O(w)
