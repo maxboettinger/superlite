@@ -44,7 +44,9 @@ def log(tmp_path):
     (tmp_path / "shim").mkdir()
     g = tmp_path / "shim" / "git"
     g.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path / "git.log"}"\n'
-                 f'case "$*" in "merge-base --all"*) [ -n "$SHIM_FAIL_MB_ALL" ] && exit 128;; esac\nexec "{GIT}" "$@"\n')
+                 f'case "$*" in "merge-base --all"*) [ -n "$SHIM_FAIL_MB_ALL" ] && exit 128;; esac\n'
+                 'case "$*" in for-each-ref*) [ -n "$SHIM_FAIL_FER" ] && { echo refs/remotes/origin/main; exit 128; };; esac\n'
+                 f'exec "{GIT}" "$@"\n')
     g.chmod(0o755)
     return tmp_path / "git.log"
 
@@ -142,6 +144,35 @@ def test_tag_named_like_default_branch_is_ignored(tmp_path, log):
 def test_both_refs_present_runs_one_merge_base(stale, log):
     git(stale, "switch", "-c", "feat", "origin/main")
     _, calls = run(stale, log)
+    assert len([c for c in calls if c.startswith("merge-base")]) == 1
+    assert not [c for c in calls if c.startswith("for-each-ref")]
+
+
+def test_tag_named_like_origin_default_with_git_discovery(stale, log):
+    git(stale, "switch", "-c", "feat", "origin/main")
+    own_work(stale)
+    git(stale, "tag", "origin/main")
+    r, calls = run(stale, log, {"GIT_DIR": str(stale / ".git")})  # GIT_DIR: the hook asks git for origin/HEAD
+    assert any(c.startswith("symbolic-ref") and c.endswith("refs/remotes/origin/HEAD") for c in calls)
+    assert r.stdout and json.loads(r.stdout)["decision"] == "block"
+    assert "changes 6 files, 180 lines" in r.stdout
+
+
+def test_branch_below_the_missing_local_default_is_ignored(stale, log):
+    git(stale, "switch", "-c", "feat", "origin/main")
+    own_work(stale)
+    git(stale, "branch", "-D", "main")
+    git(stale, "branch", "main/topic")
+    r, _ = run(stale, log)
+    assert r.stdout and json.loads(r.stdout)["decision"] == "block"
+    assert "changes 6 files, 180 lines" in r.stdout
+
+
+def test_failed_ref_enumeration_fails_open(stale, log):
+    git(stale, "switch", "-c", "feat", "origin/main")
+    own_work(stale)
+    r, calls = run(stale, log, {"SHIM_FAIL_MB_ALL": "1", "SHIM_FAIL_FER": "1"})
+    assert r.returncode == 0 and r.stdout == ""
     assert len([c for c in calls if c.startswith("merge-base")]) == 1
 
 
