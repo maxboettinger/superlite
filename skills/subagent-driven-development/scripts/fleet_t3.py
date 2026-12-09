@@ -3,7 +3,7 @@
 
 A T3 worker record has `backend: t3`, `thread`, `nonce`, `project`, `instance`, `account`, `run`; its state key is `t3:<threadId>`.
 `map_status` turns a thread's T3 status into a fleet state. A failed `t3` call makes a worker `unknown`, never `gone`.
-A stopped worker's thread gets a `t3-settle:` line (SETTLE_LINE) from fleet.py, so the coordinator model settles it (#1565).
+A stopped worker's thread gets a `t3-settle:` line (t3_client.settle_line) from fleet.py, so the coordinator model settles it (#1565).
 """
 
 # Complexity notation:
@@ -26,7 +26,6 @@ if TYPE_CHECKING:  # O(1)
     from collections.abc import Container, Mapping, Sequence  # O(1)
 
 STOP_LINE = "t3-stop: call t3_thread_interrupt threadId={thread} stop=true"  # O(1)
-SETTLE_LINE = "t3-settle: call t3_thread_organize action=settle threadId={thread}"  # O(1) printed once a thread is done with; the coordinator model settles it (#1565)
 _WORKING = frozenset({"preparing", "queued", "starting", "running"})  # O(1)
 _IDLE = frozenset({"idle", "completed", "interrupted"})  # O(1)
 

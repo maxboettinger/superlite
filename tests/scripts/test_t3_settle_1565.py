@@ -7,6 +7,7 @@ from test_fleet_t3_cli import fleet, world  # noqa: F401
 from test_opinion_cleanup import Run, git, run  # noqa: F401
 import fleet_io  # noqa: E402
 import fleet_t3  # noqa: E402
+import t3_client  # noqa: E402
 import opinion_cleanup  # noqa: E402
 import opinion_git  # noqa: E402
 import worker_backend as wb  # noqa: E402
@@ -60,7 +61,7 @@ def test_herdr_stop_prints_no_settle(world, monkeypatch, capsys):
 def test_opinion_remove_adds_settle(run):
     rec, t = run.pending()
     ok, lines = opinion_cleanup.clean_one(run.sd, rec)
-    assert ok and lines[-1] == opinion_cleanup.settle_line(t["threadId"]) and run.state(rec) == "done"
+    assert ok and lines[-1] == t3_client.settle_line(t["threadId"]) and run.state(rec) == "done"
 
 
 def test_opinion_retry_no_settle(run):
@@ -72,6 +73,5 @@ def test_opinion_retry_no_settle(run):
 
 
 def test_settle_texts_equal():
-    assert fleet_t3.SETTLE_LINE.format(thread="x") == opinion_cleanup.settle_line("x")
-    assert opinion_cleanup.settle_line("t-9") == "t3-settle: call t3_thread_organize action=settle threadId=t-9"
-    assert "t3-stop" not in fleet_t3.SETTLE_LINE
+    assert t3_client.settle_line("t-9") == "t3-settle: call t3_thread_organize action=settle threadId=t-9"
+    assert "t3-stop" not in t3_client.settle_line("x")

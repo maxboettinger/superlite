@@ -26,10 +26,6 @@ def stop_line(thread: str) -> str:  # O(1)
     return f"t3-stop: call t3_thread_interrupt threadId={thread} stop=true"  # O(1)
 
 
-def settle_line(thread: str) -> str:  # O(1) the same text as fleet_t3.SETTLE_LINE (a test pins both); fleet_t3 is not imported here (#1565)
-    return f"t3-settle: call t3_thread_organize action=settle threadId={thread}"  # O(1)
-
-
 def pending_line(member: str, nonce: str) -> str:  # O(1)
     return f"t3-stop: pending {member} nonce {nonce}"  # O(1)
 
@@ -77,9 +73,8 @@ def _remove(sd: Path, rec: dict[str, Any], view: dict[str, Any], lines: list[str
     if kept_ref or any(x.startswith("opinion: could not ") for x in removed):  # a failed removal, not a refused one: retry | O(1)
         _move(sd, rec, guarded=True)  # the thread stopped and the guard ran: only the removal is left | O(1)
         return False, lines  # O(1)
-    _move(sd, rec, state="done")  # O(1)
-    if rec.get("thread"):  # the thread is terminal and its checkout gone: the lead settles it (#1565) | O(1)
-        lines.append(settle_line(rec["thread"]))  # O(1)
+    if _move(sd, rec, state="done") and rec.get("thread"):  # the thread is terminal and this pass closed the record: the lead settles it, a second cleanup prints none (#1565) | O(1)
+        lines.append(t3_client.settle_line(rec["thread"]))  # O(1)
     return True, lines  # O(1)
 
 

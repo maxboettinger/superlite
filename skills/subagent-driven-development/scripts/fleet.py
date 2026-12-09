@@ -1304,7 +1304,7 @@ def _stop_line(w: dict[str, Any]) -> str:  # the t3-stop line the lead model act
 
 
 def _settle_line(w: dict[str, Any]) -> str:  # the t3-settle line the lead model acts on once a T3 worker's thread is done (#1565) | O(1)
-    return str(importlib.import_module("fleet_t3").SETTLE_LINE).format(thread=w.get("thread"))  # O(1)
+    return str(importlib.import_module("t3_client").settle_line(str(w.get("thread"))))  # O(1)
 
 
 def _after_stop(sd: Path, wid: str, w: dict[str, Any], pdata: dict[str, Any] | None) -> None:  # the tail of every finished stop: dropped task, telemetry, worker tree, pool entry | O(w + tree size)
@@ -1933,10 +1933,15 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
                     print(f"BLOCKED: {w['id']} {label} not sent ({why})")  # O(1)
                     return 3  # O(1)
                 try:  # O(1)
-                    with contextlib.redirect_stdout(io.StringIO()):  # the remote worker's stop lines are not this spawn's result | O(1)
+                    buf = io.StringIO()  # O(1)
+                    with contextlib.redirect_stdout(buf):  # the remote worker's stop lines are not this spawn's result, but its settle line is (#1565) | O(1)
                         stop(sd, [w["id"]])  # O(w)
                 except Exception:  # noqa: BLE001 | an unreachable host must not end the fallback | O(1)
                     pass  # O(1)
+                else:  # O(1)
+                    for x in buf.getvalue().splitlines():  # O(output)
+                        if x.startswith("t3-settle:"):  # O(1)
+                            print(x)  # O(1)
                 _unavailable(sd, a.machine, f"{w['id']} not sent: {why}")  # O(k)
                 placed = False  # O(1)
                 w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=True, **bkw, **web)  # O(w)
