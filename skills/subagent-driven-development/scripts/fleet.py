@@ -10,7 +10,7 @@
     fleet.py collect WID [--plan P]    (collect a remote write worker's late snapshot from its saved report again; exit 0 collected, 3 still BLOCKED, 2 refused: #984)
     fleet.py brief check FILE [--role R] [--plan P] [--label L] [--machine M]    (spawn's brief checks without a spawn: refusal lines on stderr, exit 2; writes nothing, #1250)
     fleet.py send | keys | wait     (delegated to fleet_io; wait takes --plan once per run, #1251)
-    fleet.py run --layer headless|tui|evals     (delegated to fleet_layer)
+    fleet.py run --layer headless|tui|evals|bench     (delegated to fleet_layer)
     fleet.py restore [--plan P]     (after a Herdr restart: delegated to fleet_restore)
     fleet.py resume WID --text T [--plan P]     (continue a stopped one-turn worker's session: delegated to fleet_resume)
 
