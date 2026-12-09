@@ -132,6 +132,25 @@ def _scrub(clone: Path) -> None:  # only main at the base stays: no later branch
     _git(clone, "gc", "-q", "--prune=now")  # O(size)
 
 
+def _commit_base_patch(clone: Path, text: str) -> None:  # apply the case's base patch and commit it on main: no hooks, no signing | O(patch)
+    f = clone / ".git" / "golden-base.patch"  # O(1)
+    f.write_text(text, encoding="utf-8")  # O(patch)
+    try:  # O(1)
+        _git(clone, "apply", "--index", str(f))  # O(patch)
+    finally:  # O(1)
+        f.unlink(missing_ok=True)  # O(1)
+    _git(clone, "-c", "user.name=superlite golden", "-c", "user.email=golden@superlite.invalid", "-c", "commit.gpgsign=false",
+         "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", "golden base patch")  # O(tree)
+
+
+def sealed_base(clone: Path, case: dict[str, Any]) -> str:  # the commit the lead starts from: the base, or the base plus its base patch; never raises | O(1)
+    try:  # O(1)
+        text = (Path(clone) / ".superlite" / "golden" / "base").read_text(encoding="utf-8").strip()  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return str(case["base"])  # O(1)
+    return text if re.fullmatch(r"[0-9a-f]{40}", text) else str(case["base"])  # O(1)
+
+
 def seal(case: dict[str, Any], src: Path, work: Path) -> Path:  # O(clone + i)
     src, work = Path(src), Path(work)  # O(1)
     clone: Path = work / case["id"]  # O(1)
@@ -142,11 +161,21 @@ def seal(case: dict[str, Any], src: Path, work: Path) -> Path:  # O(clone + i)
     if rc != 0:  # O(1)
         raise RuntimeError(f"git clone: {out}")  # O(1)
     _git(clone, "checkout", "-q", "-B", "main", case["base"])  # O(tree)
+    if case.get("base_patch"):  # O(1)
+        try:  # a patch that does not apply leaves no half-sealed copy | O(1)
+            _commit_base_patch(clone, str(case["base_patch"]))  # O(patch)
+        except (RuntimeError, OSError):  # O(1)
+            shutil.rmtree(clone, ignore_errors=True)  # O(size)
+            raise  # O(1)
     _git(clone, "remote", "remove", "origin")  # O(1)
     _scrub(clone)  # O(refs)
     sd = clone / ".superlite"  # O(1)
     issue_dir = sd / "golden" / "issues"  # O(1)
     issue_dir.mkdir(parents=True, exist_ok=True)  # O(1)
+    rc, head = _run(["git", "rev-parse", "HEAD"], cwd=clone)  # O(1)
+    if rc != 0:  # O(1)
+        raise RuntimeError(f"git rev-parse HEAD: {head}")  # O(1)
+    (sd / "golden" / "base").write_text(head + "\n", encoding="utf-8")  # O(1)
     for it in case["issues"]:  # O(i)
         (issue_dir / f"{it['number']}.md").write_text(f"# {it['title']}\n\n{it['body']}\n", encoding="utf-8")  # O(len)
     state = {"repo": "", "approved_ship": None, "sealed": {"issue_dir": str(issue_dir)},
