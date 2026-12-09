@@ -6,7 +6,7 @@
 # run of the project's own test command (.superlite/test-cmd.json) on an isolate stack (swift, go, rust, csharp: a sibling's
 # half-edit breaks a shared build). A collect-only run (--collect-only, --co) passes for everyone, unrewritten. Bash only (Monitor never rewrites),
 # rewritten to `sl -C <root> run_tests --task Tn --background`: a worker's run of exactly its plan task's `**Tests:** cmd=` (rule own-tests-cmd),
-# or, for a plan task without cmd=, one run of the "test" command with plain arguments as `-- <args>` (rule task-test-run). Any other
+# (a shell's no-execute syntax check, `zsh -n F`, `bash -o noexec F`, runs as written, #1699), or, for a plan task without cmd=, one run of the "test" command with plain arguments as `-- <args>` (rule task-test-run). Any other
 # run is denied, the message naming the form for that worker (task, own cmd=, or no task: a reviewer or fixer); `<runner> --help` passes.
 # Commands that already contain run_tests, and sessions without a run marker (stable.json,
 # prime.md or pool.json in the state folder) are untouched. Chained commands keep their other work: only the test segment
@@ -450,6 +450,26 @@ current_task() {
 }
 # task_tests_cmd ID: the `cmd=` of task ID's `**Tests:**` line in the plan (stable.json "plan", else .superlite/plan.md; backticks
 # stripped) into REPLY (empty if the plan, the task or the cmd= is missing).
+noexec_check() {   # 0 when the segment is `sh|bash|zsh|dash|ksh [opts] F` with -n (cluster) or `-o noexec`: a syntax check, no run (#1699)
+  local -a w; local x i n f=0; read -r -a w <<< "$1"; n=${#w[@]}
+  [ "$n" -gt 0 ] || return 1
+  case "${w[0]##*/}" in sh|bash|zsh|dash|ksh) ;; *) return 1 ;; esac
+  for ((i=1; i<n; i++)); do   # the options in order: -n / -o noexec sets the flag, +n / +o noexec clears it
+    x="${w[i]}"
+    case "$x" in
+      --) break ;;
+      --*) ;;
+      -o) [ "${w[i+1]-}" = noexec ] && f=1; i=$((i+1)) ;;
+      +o) [ "${w[i+1]-}" = noexec ] && f=0; i=$((i+1)) ;;
+      -*c*) [[ $x == *n* ]] && f=1; break ;;
+      -*n*) f=1 ;;
+      +*n*) f=0 ;;
+      -*|+*) ;;
+      *) break ;;
+    esac
+  done
+  [ "$f" = 1 ]
+}
 task_tests_cmd() {
   local pf="$sd/plan.md" l in=0 re re_h re_t='^\*\*Tests:\*\*.*[[:space:]]cmd=(.*)$' sj
   REPLY=""; task_in_plan=""
@@ -630,6 +650,9 @@ deny_isolate() {
   if [ "$kind" = task ] && [ -z "$own_cmd" ]; then
     printf '%s\n' "Run it in your task's tree: $sl_base --task $iso_task --background -- <args>"' (runner arguments after `--`), then `sl run_tests --wait`; named test files or Suite names: '"$sl_base --fast <test files> --task $iso_task --background." >&2
     [ -n "$reason" ] && printf '%s\n' "Not rewritten: $reason." >&2
+  elif [ "$kind" = task ] && noexec_check "$own_cmd"; then
+    printf '%s\n' "Run your task's own **Tests:** cmd= as written (exactly: $own_cmd): it is a syntax check, so it runs as written with no rewrite and nothing to wait for." >&2
+    [ "$tool" != Bash ] && printf '%s\n' "A Monitor call is never rewritten; make it a Bash call." >&2
   elif [ "$kind" = task ]; then
     printf '%s\n' "Run your task's own **Tests:** cmd= as written (exactly: $own_cmd): it is rewritten to $sl_base --task $iso_task --background; with --task, run_tests runs only that command. Then \`sl run_tests --wait\`." >&2
     [ "$tool" != Bash ] && printf '%s\n' "A Monitor call is never rewritten; make it a Bash call." >&2
@@ -682,7 +705,7 @@ if [ "$has_agent" = 1 ] || [ -n "$fleet_worker" ]; then
     if [ -n "$own_cmd" ] && [ "$tool" = Bash ] && ! seg_out "$_seg"; then   # exactly the task's own cmd=, redirect 2>&1 allowed
       _t="${_seg#"${_seg%%[![:space:]]*}"}"; _t="${_t%"${_t##*[![:space:]]}"}"
       _t="${_t%"2${ph1}1"}"; _t="${_t%"${_t##*[![:space:]]}"}"
-      [ "$_t" = "$own_cmd" ] && _own=1
+      [ "$_t" = "$own_cmd" ] && ! noexec_check "$_t" && _own=1
     fi
     if [ "$_own" = 1 ]; then
       wout="$wout $sl_run --task $iso_task --background $_sep"; wrote=1
