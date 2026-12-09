@@ -28,3 +28,13 @@
 - commit T2 8a7fa7f165 next_tasks holds the sharers of a task under package review
 - final review round 1: APPROVED (FR1 no findings; sol opinion CHANGES_REQUESTED 7: 5 fixed by W8, 1 rejected, 1 already fixed)
 - tests full passed=20462 failed=0 skipped=13 seconds=459.2
+- tests fast passed=5 failed=0 skipped=0 seconds=35.6
+- tests full passed=20714 failed=1 skipped=13 seconds=215.8
+- tests fast passed=12 failed=0 skipped=0 seconds=5.7
+- tests full passed=20714 failed=1 skipped=13 seconds=12.7
+- tests fast passed=12 failed=0 skipped=0 seconds=6.5
+- tests fast passed=12 failed=0 skipped=0 seconds=5.9
+- tests fast passed=12 failed=0 skipped=0 seconds=5.6
+- Ruling: T3 also commits tests/scripts/test_run_tests_mutate_1178.py - coordinator ruling: findings route --task names this task
+- commit T3 b33a156458 dispatch holds review sharers and names the review order with the fleet off
+- tests full passed=20715 failed=0 skipped=13 seconds=190.9
