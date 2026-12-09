@@ -14,8 +14,6 @@ A project keeps machines out of its fleet with `.superlite/placement.json` `{"ex
 # Complexity notation:
 # w = workers, m = machines, k = keys of a json file, n = probe words
 from __future__ import annotations  # O(1)
-import contextlib  # O(1)
-import fcntl  # O(1)
 import json  # O(1)
 import os  # O(1)
 import re  # O(1)
@@ -24,7 +22,6 @@ import shlex  # O(1)
 import socket  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-import tempfile  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
@@ -33,10 +30,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import fleet_roles  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import jsonfile  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
 if TYPE_CHECKING:  # O(1)
-    from collections.abc import Generator, Iterable, Sequence  # O(1)
+    from collections.abc import Iterable, Sequence  # O(1)
+    from contextlib import AbstractContextManager  # O(1)
 
 MARGIN = 2  # O(1) a remote must beat local by this much: the push and the pull cost something
 TIMEOUT = 20  # O(1) seconds for the room command
@@ -58,27 +57,13 @@ LOCK_LINE = 'placement: {role} worker stays local: test-cmd.json sets "lock": fa
 
 
 def _machine_cfg(key: str) -> list[str] | None:  # O(k): an argv list of machine.json or None
-    try:  # O(1)
-        v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))[key]  # O(k)
-    except (OSError, ValueError, KeyError, TypeError):  # O(1)
-        return None  # O(1)
+    v = jsonfile.read_object(state.home() / "machine.json").get(key)  # O(k)
     return list(v) if isinstance(v, list) and v and all(isinstance(x, str) for x in v) else None  # O(1)
 
 
 def _margin() -> int:  # O(k): remote_margin of machine.json, an int (negative allowed); anything else means MARGIN
-    try:  # O(1)
-        v = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))["remote_margin"]  # O(k)
-    except (OSError, ValueError, KeyError, TypeError):  # O(1)
-        return MARGIN  # O(1)
+    v = jsonfile.read_object(state.home() / "machine.json").get("remote_margin")  # O(k)
     return v if isinstance(v, int) and not isinstance(v, bool) else MARGIN  # O(1)
-
-
-def _json(p: str | Path) -> dict[str, Any]:  # O(k): the object in a file, {} when unreadable
-    try:  # O(1)
-        v = json.loads(Path(p).read_text(encoding="utf-8"))  # O(k)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return v if isinstance(v, dict) else {}  # O(1)
 
 
 def _local_names() -> set[str]:  # O(1)
@@ -90,23 +75,11 @@ def _local_names() -> set[str]:  # O(1)
 
 
 def _write(p: str | Path, data: object) -> None:  # O(k): replace a json file whole through a temp file in its folder, so a reader sees the old or the new content
-    p = Path(p)  # O(1)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")  # O(1)
-    try:  # O(1)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:  # O(1)
-            fh.write(json.dumps(data))  # O(k)
-        os.replace(tmp, p)  # O(1) atomic rename
-    except BaseException:  # O(1)
-        with contextlib.suppress(OSError):  # O(1)
-            os.unlink(tmp)  # O(1)
-        raise  # O(1)
+    jsonfile.write_atomic(p, json.dumps(data), mode=0o600, mkdir=False)  # O(k)
 
 
-@contextlib.contextmanager
-def _lock(sd: str | Path) -> Generator[None]:  # O(1) plus wait: its own lock file, so a caller holding fs.locked(sd) cannot deadlock here
-    with open(Path(sd) / "room-skip.json.lock", "a") as lf:  # O(1)
-        fcntl.flock(lf, fcntl.LOCK_EX)  # O(1) blocks until free
-        yield  # O(1)
+def _lock(sd: str | Path) -> AbstractContextManager[None]:  # O(1) plus wait: its own lock file, so a caller holding fs.locked(sd) cannot deadlock here
+    return jsonfile.locked(Path(sd) / "room-skip.json.lock")  # O(1)
 
 
 def _fetch() -> dict[str, Any] | None:  # O(m): the mapped room of one command run, or None
@@ -132,7 +105,7 @@ def _fetch() -> dict[str, Any] | None:  # O(m): the mapped room of one command r
 def room(sd: str | Path, ttl: float = 60.0, now: float | None = None) -> dict[str, Any]:  # O(m)
     now = time.time() if now is None else now  # O(1)
     cache = Path(sd) / "room.json"  # O(1)
-    c = _json(cache)  # O(k)
+    c = jsonfile.read_object(cache)  # O(k)
     if isinstance(c.get("room"), dict) and isinstance(c.get("at"), (int, float)) and 0 <= now - c["at"] < ttl:  # O(1)
         return c["room"]  # O(1)
     got = _fetch()  # O(m)
@@ -160,7 +133,7 @@ def set_mode(sd: str | Path, mode: str) -> None:  # O(w)
 
 
 def _skips(sd: str | Path) -> dict[str, Any]:  # O(k)
-    return _json(Path(sd) / "room-skip.json")  # O(k)
+    return jsonfile.read_object(Path(sd) / "room-skip.json")  # O(k)
 
 
 def signed_out_pairs(sd: str | Path, label: str, now: float | None = None) -> set[str]:  # O(k): accounts recorded signed out on a machine and not yet expired
@@ -205,7 +178,7 @@ def _swift(project: str | Path) -> bool:  # O(entries)
             return True  # O(1)
     except OSError:  # O(1)
         return False  # O(1)
-    language: object = _json(p / ".superlite" / "test-cmd.json").get("language")  # O(k)
+    language: object = jsonfile.read_object(p / ".superlite" / "test-cmd.json").get("language")  # O(k)
     return language == "swift"  # O(1)
 
 
@@ -393,7 +366,7 @@ def local_only(sd: str | Path, project: str | Path, brief: str | Path) -> list[s
 
 def test_cmd(sd: str | Path, project: str | Path) -> dict[str, Any]:  # O(k): the run folder's test-cmd.json, else the project's; {} when unreadable or not an object
     p = Path(sd) / "test-cmd.json"  # O(1)
-    return _json(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
+    return jsonfile.read_object(p if p.exists() else Path(project) / ".superlite" / "test-cmd.json")  # O(k)
 
 
 def probe_words(sd: str | Path, project: str | Path, keys: Iterable[str] = PROBE_KEYS) -> list[str]:  # O(k): the first words of the test commands that a remote machine has to provide itself
@@ -451,7 +424,7 @@ def _probe_remote(label: str, words: list[str]) -> list[str]:  # O(n + B): the w
 def probe(sd: str | Path, label: str, words: list[str], now: float | None = None) -> str:  # O(k + n): "" when the test command can start on the machine, else why not
     now = time.time() if now is None else now  # O(1)
     cache = Path(sd) / "probe.json"  # O(1)
-    e: Any = _json(cache).get(label)  # O(k)
+    e: Any = jsonfile.read_object(cache).get(label)  # O(k)
     fresh = (isinstance(e, dict) and e.get("words") == words and isinstance(e.get("at"), (int, float))  # O(n)
              and 0 <= now - e["at"] < (PROBE_ERROR_TTL if e.get("error") else PROBE_TTL))  # O(1)
     if not fresh:  # O(1)
@@ -464,7 +437,7 @@ def probe(sd: str | Path, label: str, words: list[str], now: float | None = None
         e = entry  # O(1)
         try:  # O(1)
             with _lock(sd):  # two parallel rounds must not drop an entry | O(1) plus wait
-                _write(cache, {**_json(cache), label: e})  # O(k)
+                _write(cache, {**jsonfile.read_object(cache), label: e})  # O(k)
         except OSError:  # O(1)
             pass  # O(1)
     if e.get("error"):  # O(1)

@@ -47,6 +47,9 @@ if TYPE_CHECKING:  # O(1)
     from typing_extensions import Self  # O(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # O(1)
+if str(SCRIPT_DIR) not in sys.path:  # O(1)
+    sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
 CONFIG_DIR = SCRIPT_DIR.parent / "config"  # O(1)
 REVIEW_COMMANDS = ("adapter", "packet", "contract")  # O(1)
 IMPLEMENTER_PREFIX = 18000  # O(1)
@@ -1298,6 +1301,43 @@ def pin_owners(plan: Plan, pins: list[str]) -> dict[str, list[str]]:  # O(n*p*o*
     return {f: [t.id for t in tasks if next_tasks.owns_match(f, t.owns)] for f in pins}  # O(n*p*o*s)
 
 
+def wait_ancestors(plan: Plan, graph: dict[str, list[str]]) -> dict[str, set[str]]:  # O(L*s + e*(q*s + n)) ancestors over the edges dispatch waits for
+    hard = hard_edges(plan)  # O(L*s)
+    w0_off = plan.header_wave0_off()  # no Wave 0 skeleton stubs the interface, so the consumer waits | O(C)
+
+    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
+        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id or w0_off or plan.by_id[d].repo:  # O(1)
+            return True  # O(1)
+        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
+
+    return ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+
+
+LOCK_MANIFESTS = ("package.json", "pyproject.toml", "Cargo.toml", "Package.swift", "go.mod", "Gemfile")  # O(1)
+
+
+def lockfile_warnings(plan: Plan, graph: dict[str, list[str]]) -> list[str]:  # O(n*o + n^2 + e*(q*s + n)) #1619: a lockfile task that can run beside another task
+    import wave0  # lazy (wave0 imports this module) | O(1)
+    locks = {name for name, _ in wave0.LOCKFILES} | {"Cargo.lock", "Package.resolved", "go.sum", "poetry.lock", "Gemfile.lock"}  # O(1)
+    live = [t for t in plan.tasks if t.status != "draft" and t.id in graph]  # O(n*k*s)
+    if len(live) < 2:  # O(1)
+        return []  # O(1)
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
+    out: list[str] = []  # O(1)
+    for t in live:  # O(n) iterations
+        held = [o for o in t.owns if o.rsplit("/", 1)[-1] in locks]  # O(o)
+        if not held:  # O(1)
+            continue  # O(1)
+        folders = {o.rpartition("/")[0] for o in held}  # O(o)
+        files = [o for o in t.owns if o in held or (o.rsplit("/", 1)[-1] in LOCK_MANIFESTS and o.rpartition("/")[0] in folders)]  # O(o)
+        beside = [u.id for u in live if u.id != t.id and t.id not in sure.get(u.id, set()) and u.id not in sure.get(t.id, set())]  # O(n)
+        if beside:  # O(1)
+            out.append(f"WARNING: LOCKFILE: {t.id} owns {', '.join(files)} and can run in parallel with {', '.join(beside)}; "  # O(o + n)
+                       "a frozen-lockfile install in a parallel task fails while the manifest and the lockfile disagree: "
+                       f"order {t.id} before or after every other task with taskgraph edges, and change the manifest and the lockfile in one step")
+    return out  # O(1)
+
+
 def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n + q*s)) #1514: source changes wait for the task that writes the pin
     pins = plan.header_pin()  # O(C)
     if not pins:  # O(1)
@@ -1329,15 +1369,8 @@ def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n 
         graph = parse_taskgraph(plan)  # O(L*s + e log n)
     except PlanError:  # lint_plan reports the taskgraph itself | O(1)
         return out  # O(1)
-    hard = hard_edges(plan)  # O(L*s)
-
-    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
-        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
-            return True  # O(1)
-        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
-
     reach = ancestors(graph)  # O(e*n)
-    sure = ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
     for tid in sources:  # O(n) iterations
         if tid == pin or pin in sure.get(tid, set()):  # O(1)
             continue  # O(1)
@@ -2647,6 +2680,45 @@ def destination_conds(destination: str) -> set[str]:  # O(s) the #if conditions 
     return out  # O(1)
 
 
+def host_conds() -> set[str]:  # O(1) the #if conditions a plain `swift build` compiles on this host (#1563)
+    if sys.platform == "darwin":  # O(1)
+        return destination_conds("platform=macOS")  # O(1)
+    if sys.platform.startswith("linux"):  # O(1)
+        return {"os(Linux)", "canImport(Glibc)"}  # O(1)
+    return set()  # O(1)
+
+
+def _test_full_ios(root: Path | None) -> bool:  # O(repo) the root's `.maxapp` `test_full` names iOS, so plain `maxapp test` builds it too (#1563)
+    if root is None:  # O(1)
+        return False  # O(1)
+    import suite_stamp  # lazy | O(1)
+    try:  # O(1)
+        return suite_stamp.test_full_ios(root) is not None  # O(repo)
+    except Exception:  # noqa: BLE001 | a missing git, an invalid .maxapp | O(1)
+        return False  # O(1)
+
+
+def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
+    out: set[str] = set()  # O(1)
+    import testcmd  # lazy | O(1)
+    for seg in testcmd._segments(cmd)[::2]:  # unquoted separators only; the operators sit between the segments | O(s)
+        try:  # O(1)
+            words = shlex.split(seg)  # O(s)
+        except ValueError:  # O(1)
+            words = seg.split()  # O(s)
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):  # O(w)
+            words.pop(0)  # O(1)
+        head = [os.path.basename(w) for w in words[:2]]  # O(1)
+        if head in (["swift", "test"], ["swift", "build"]) and not any(w.split("=", 1)[0] in ("--swift-sdk", "--triple") for w in words):  # O(w)
+            out |= host_conds()  # O(1)
+        elif head == ["maxapp", "test"]:  # O(1)
+            if "--ios-only" not in words:  # O(w)
+                out |= destination_conds("platform=macOS")  # O(1)
+            if "--ios" in words or "--ios-only" in words or _test_full_ios(root):  # O(w)
+                out |= destination_conds("platform=iOS Simulator")  # O(1)
+    return out  # O(1)
+
+
 def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions the project's test command builds
     if root is None:  # O(1)
         return set()  # O(1)
@@ -2659,6 +2731,7 @@ def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions th
         for m in DEST_FLAG_RE.finditer((spec.get("command") or "") if spec else ""):  # O(s)
             dests.append(m.group(1) or m.group(2) or m.group(3))  # O(1)
         out: set[str] = set()  # O(1)
+        out |= _command_conds((spec.get("command") or "") if spec else "", root)  # O(s)
         for d in dests:  # O(d)
             out |= destination_conds(str(d))  # O(s)
         return out  # O(d)
@@ -2701,7 +2774,7 @@ def platform_notes(plan: Plan, root: Path | None) -> list[str]:  # O(n*(text + f
         if open_conds(t.text.splitlines()):  # O(text)
             srcs.append("task text")  # O(1)
         shown = ", ".join(conds[:3]) + (f" +{len(conds) - 3} more" if len(conds) > 3 else "")  # O(c)
-        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); a build for the host platform skips it: "  # O(s)
+        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); the project's test command does not build it: "  # O(s)
                    "put that platform's build in the task's steps or in its cmd=, joined with && (e.g. **Tests:** slow cmd=<tests> && xcodebuild build -destination 'generic/platform=iOS'), and set **Tests:** slow")  # O(1)
     return out  # O(1)
 
@@ -3020,6 +3093,47 @@ def pythonpath_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*o*d)
     return out  # O(w)
 
 
+INDEX_LINK_RE = re.compile(r"\]\((?:\./)?([^()#\s/]+\.md)(?:#[^()\s]*)?\)")  # O(1) a markdown link to a note in the same folder
+
+
+def index_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*(o + a + size)) #1592: a new note whose folder index the task does not own
+    if root is None:  # O(1)
+        return []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import next_tasks  # lazy | O(1)
+    out: list[str] = []  # O(1)
+    for t in plan.tasks:  # O(n)
+        if t.status == "draft" or t.repo:  # O(k*s)
+            continue  # O(1)
+        held = list(t.owns)  # O(k*s*A)
+        for raw in t.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                held.extend(expand_braces(part) if part else [])  # O(A)
+        by_dir: dict[str, list[str]] = {}  # O(1)
+        for ent in t.owns:  # O(o)
+            d, _, name = ent.rpartition("/")  # O(s)
+            if not d or any(c in ent for c in "*?[{") or not name.lower().endswith(".md") or name in ("index.md", "README.md"):  # O(s)
+                continue  # a root note, a glob or an index is no new note | O(1)
+            if (Path(root) / ent).exists():  # O(1)
+                continue  # O(1)
+            by_dir.setdefault(d, []).append(ent)  # O(1)
+        for d, new in by_dir.items():  # O(d)
+            idx = next((f"{d}/{n}" for n in ("index.md", "README.md") if (Path(root) / d / n).is_file()), None)  # index.md wins | O(1)
+            if idx is None or next_tasks.owns_match(idx, held):  # O(o)
+                continue  # O(1)
+            try:  # O(1)
+                body = (Path(root) / idx).read_text(encoding="utf-8", errors="replace")  # O(size)
+            except (OSError, ValueError):  # O(1)
+                continue  # O(1)
+            if not any((Path(root) / d / n).is_file() and f"{d}/{n}" not in new for n in INDEX_LINK_RE.findall(body)):  # O(size)
+                continue  # the index links no sibling note, so it is no note index | O(1)
+            out.append(f"WARNING: INDEX: {t.id} creates {', '.join(new)} but does not own {idx}, which links the other notes in {d}/; "  # O(s)
+                       f"a notes check reports a new note as unlinked until the index links it: add {idx} to {t.id}'s Owns")  # O(1)
+    return out  # O(w)
+
+
 def also_touches_warnings(plan: Plan) -> list[str]:  # O(n*a*n) #596: Also-touches entries the task owns, nobody owns, or whose owner does not depend on the task
     try:  # O(1)
         anc = ancestors(parse_taskgraph(plan))  # O(e*n)
@@ -3158,11 +3272,26 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     if plan.path:  # a plan built from text has no project to measure against (#1086) | O(1)
         import fleet_io  # noqa: E402 | lazy | O(1)
         oroot = stable_root(str(plan.path))  # O(d)
+        import backlog_brief  # noqa: E402 | lazy: it imports this module | O(1)
+        import fleet  # noqa: E402 | lazy | O(1)
+        import wave0  # noqa: E402 | lazy: it imports this module | O(1)
+        try:  # O(1)
+            sent = dispatched_tasks(oroot / ".superlite")  # a dispatched task's text cannot change, so its paths are not the plan's to fix (#1562) | O(c)
+        except (OSError, ValueError):  # O(1)
+            sent = set()  # O(1)
+        frozen_lines = {i for t in plan.tasks if t.id in sent for i in range(t.line, t.line + t.text.count("\n") + 1)}  # Task.line is the 0-based heading index | O(L)
+        in_block = {i for t in plan.tasks for i in range(t.line, t.line + t.text.count("\n") + 1)}  # O(L)
+        fenced_text = {ln.rstrip() for i, ln in enumerate(plan.lines) if plan.fenced[i]}  # O(L)
+        gc = "\n".join(ln for ln in wave0.constraint_lines(plan) if ln in fenced_text)  # only a fenced constraint line carries a shared path | O(L)
+        gc_locks = backlog_brief.lock_args(gc)  # O(L)
+        gc_toks = {m.rstrip("./") for m in fleet.OUT_TOKEN.findall(gc)}  # the paths the Global constraints name | O(L)
         seen: set[str] = set()  # O(1)
         for i, ln in enumerate(plan.lines):  # O(L) iterations
-            if plan.fenced[i]:  # O(1)
+            if plan.fenced[i] or i in frozen_lines:  # O(1)
                 continue  # O(1)
             for tok in fleet_io.brief_outside(ln, oroot, oroot / ".superlite"):  # O(s)
+                if i in in_block and tok.rstrip("./") in gc_toks and backlog_brief.is_shared_path(tok.rstrip("./"), os.path.normpath(os.path.expanduser(tok.rstrip("./"))), gc_locks):  # O(s)
+                    continue  # a shared lock path the Global constraints carry stays as written (#1279, #1562) | O(1)
                 if tok not in seen:  # O(1)
                     seen.add(tok)  # O(1)
                     warnings.append(f"WARNING: OUTSIDE: line {i + 1} names a path outside the project: {tok}; plan text reaches worker briefs (Global constraints, the review packet) and the #1015 check refuses it there: copy the file into {oroot / '.superlite'}/briefs/ and name the copy, or drop the path (#1086)")  # O(1)
@@ -3283,6 +3412,9 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
         warnings.extend(owns_link_warnings(plan, root_))  # O(n*o)
         warnings.extend(pythonpath_warnings(plan, root_))  # O(n*o*d)
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
+        warnings.extend(index_warnings(plan, root_))  # O(n*(o + a + size))
+        if graph is not None:  # O(1)
+            warnings.extend(lockfile_warnings(plan, graph))  # O(n*o + n^2 + e*(q*s + n))
         warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
         warnings.extend(prime_warnings(plan))  # O(L)
@@ -3325,6 +3457,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     # size band (predicted minutes), CHAIN and the time-target warning
     low_min, high_min = size_band(coef, args)  # O(1)
     miss: str | None = None  # O(1)
+    rep: dict[str, Any] = {}  # the schedule report, set once the plan has times | O(1)
     if graph is not None and not find_cycle(graph):  # O(n+e) redundant, parse_taskgraph already checked
         ex: dict[str, float] = {}  # O(1)
         why: dict[str, list[str]] = {}  # O(1)
@@ -3346,18 +3479,19 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             cp, ctimes = rep["critical_path"], [rep["times"][t] for t in rep["critical_path"]]  # O(n) draft tasks are not in rep
             work = sum(rep["times"].values())  # total predicted work | O(n)
             base = max(max(rep["times"].values(), default=0.0), work / max(1, rep["peak_width"]))  # longest task or work / width | O(n)
+            rulings_all = active_rulings(plan)  # the plan's and the run folder's progress.md standalone ruling lines | O(L + P)
             if len(cp) >= 3 and ctimes and sum(ctimes) > 2.5 * base + 1e-9:  # O(n)
                 cid = shape.chain_id(cp, ctimes)  # short hash of the chain's tasks and minutes | O(n)
-                rulings = re.findall(r"^.*Ruling:\s*sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", plan.text, re.M | re.I)  # O(C)
+                rulings = [m.groups() for m in (re.match(r"sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", r, re.I) for r in rulings_all) if m]  # O(L + P)
                 hit = [r for r in rulings if r[0].lower() == cid]  # a ruling counts only if it carries the id lint printed | O(r)
                 if hit:  # O(1)
                     warnings.append(f"NOTE: accepted Ruling: sequential [{cid}] chain {' -> '.join(cp)} {sum(ctimes):.1f} min "  # O(n)
                                     f"vs baseline {base:.1f} min (costs {sum(ctimes) - base:.1f} min): {hit[0][1].strip()}")
                 else:  # O(1)
-                    ignored = " (a Ruling: sequential without this id was ignored)" if re.search(r"Ruling:\s*sequential", plan.text, re.I) else ""  # O(C)
+                    ignored = " (a Ruling: sequential without this id was ignored)" if any(re.match(r"sequential\b", r, re.I) for r in rulings_all) else ""  # O(L + P)
                     issues.append(Issue(f"CHAIN [{cid}]: critical path {' -> '.join(cp)} is {sum(ctimes):.1f} min, over 2.5x "  # O(n)
                                         f"max(longest task, work / peak width) = {base:.1f} min{ignored}; give producers e.g. examples and "
-                                        f"run prune, or add Ruling: sequential [{cid}] - <why>", cp, "plan", chain=True))  # O(1)
+                                        f"run prune, or add Ruling: sequential [{cid}] - <why> to the plan or .superlite/progress.md", cp, "plan", chain=True))  # O(1)
             warnings.extend(shape.edge_notes(plan, rep["graph"], rep))  # EDGE: removable edges, with the path after each; rep["graph"] has no draft tasks | O(e*n*(n + e))
             if rep["target_min"] is not None and not rep["target_met"]:  # O(1)
                 miss = (f"MISSED TARGET: predicted {rep['total_min']:.1f} min vs target {rep['target_min']:.1f} min "  # O(1)
@@ -3365,6 +3499,14 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                         f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} "  # O(1)
                         f"+ final review {rep['final_review_min']:.1f} min; the gantt draws the build only)")  # O(1)
     if miss:  # O(1)
+        acc = [(float(m[1]), m[2]) for m in (ACCEPT_TARGET_RE.match(r) for r in active_rulings(plan)) if m]  # O(L + P)
+        total_min = round(rep["total_min"], 1)  # O(1)
+        ok = sorted(a for a in acc if total_min <= a[0] + 1e-9)  # O(r log r)
+        if ok:  # O(1)
+            miss = (f"NOTE: accepted Ruling: accept predicted {ok[0][0]:g} min: predicted {rep['total_min']:.1f} min "  # O(1)
+                    f"vs target {rep['target_min']:.1f} min: {ok[0][1]}")  # O(1)
+        elif acc:  # O(1)
+            miss += f" (a Ruling: accept predicted {max(a[0] for a in acc):g} min was ignored: the prediction is above it)"  # O(r)
         warnings.append(miss)  # O(1)
 
     # Model: opus only on design tasks, never fable (D9)
@@ -3493,6 +3635,21 @@ def cross_run_warnings(plan: Plan) -> list[str]:  # O(r*n*k) #493: tasks whose O
             shared = [f"{f} ({', '.join(ids)})" for f, ids in sorted(hits.items())]  # O(h log h)
             out.append("WARNING: " + worktree.overlap_line(run, shared))  # O(limit)
     return out  # O(1)
+
+
+ACCEPT_TARGET_RE = re.compile(r"^accept\s+predicted\s+~?(\d+(?:\.\d+)?)\s*min\b\s*-\s*(\S.*?)\s*$", re.I)  # O(1) a ruling's text: `accept predicted [~]N min - <why>`
+RULING_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Ruling:(?:\*\*)?\s*(.*?)\s*$", re.I)  # O(1) a standalone ruling line
+
+
+def active_rulings(plan: Plan) -> list[str]:  # O(L + P) the text after `Ruling:` of each standalone, not superseded ruling line: plan lines outside fences, then the run folder's progress.md (#1567)
+    lines = [ln for i, ln in enumerate(plan.lines) if not plan.fenced[i]]  # O(L)
+    if plan.path is not None:  # O(1)
+        try:  # O(1)
+            lines += (stable_root(str(plan.path)) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()  # O(d + P)
+        except (OSError, ValueError, UnicodeDecodeError):  # O(1)
+            pass  # O(1)
+    found = [RULING_LINE_RE.match(ln) for ln in lines if "(superseded)" not in ln]  # O(L + P)
+    return [m.group(1) for m in found if m]  # O(L + P)
 
 
 def stable_root(plan_path: str) -> Path:  # O(d) directory that holds .superlite/: the plan's git toplevel (state.plan_dir)
@@ -3769,11 +3926,7 @@ def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive dige
 
 
 def _sent_records(path: Path) -> dict[str, Any]:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
-    try:  # O(1)
-        data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+    return jsonfile.read_object(path)  # O(S)
 
 
 def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O(C+L + ids*block + S) | the block and interface of each task as sent (#1315); never raises
