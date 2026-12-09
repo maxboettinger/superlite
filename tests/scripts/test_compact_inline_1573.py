@@ -208,9 +208,9 @@ def test_inline_read_inside_deadline(tmp_path, monkeypatch):
     (sd / "orchestrator.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(compact_text, "_STATE_LIMIT_S", 0.2)
     monkeypatch.setattr(compact_text, "inline_lines", lambda d: time.sleep(3) or [])
-    t0 = time.time()
+    t0 = time.monotonic()
     text = compact_text.continuation(str(sd))
-    assert time.time() - t0 < 2
+    assert time.monotonic() - t0 < 2
     assert "Run `sl status` first" in text
 
 

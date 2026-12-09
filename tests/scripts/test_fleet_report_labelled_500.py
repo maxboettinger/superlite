@@ -70,9 +70,9 @@ def test_json_block_wins_and_carries_concerns():
 
 
 def test_long_reply_is_linear():
-    t = time.time()
+    t = time.monotonic()
     r = fr.parse("Status: DONE\nFiles changed:\n" + "- a.py\n" * 20000)
-    assert r["files"] == ["a.py"] and time.time() - t < 2
+    assert r["files"] == ["a.py"] and time.monotonic() - t < 2
 
 
 def test_brief_message_full():
