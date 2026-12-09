@@ -873,8 +873,70 @@ def insert_schedule(plan: Plan, rep: dict[str, Any]) -> None:  # O(L+C+n log n) 
 REF_TAIL = rf"\s+\(({TASK_ID}(?:\s*[,/]\s*{TASK_ID})*)(?:\s*[,;:]\s*[^()]*)?\)\s*$"  # O(1)
 
 
+NOTE_PREV_END = ("->", "=>", ",", "|", "&", ":", "=", "(", "[", "{", "<")  # a return type continues after these | O(1)
+
+
+def paren_ends_body(t: str, i: int) -> bool:  # does the "(" at t[i] close with the last non-space character of t? | O(s)
+    depth, quote, esc = 0, "", False  # O(1)
+    for j in range(i, len(t)):  # O(s) iterations
+        if quote:  # inside "..." or '...' | O(1)
+            if esc:  # O(1)
+                esc = False  # O(1)
+            elif t[j] == "\\":  # O(1)
+                esc = True  # O(1)
+            elif t[j] == quote:  # O(1)
+                quote = ""  # O(1)
+        elif t[j] in "\"'":  # O(1)
+            quote = t[j]  # O(1)
+        elif t[j] in "([{":  # O(1)
+            depth += 1  # O(1)
+        elif t[j] in ")]}":  # O(1)
+            depth -= 1  # O(1)
+            if depth == 0:  # O(1)
+                return t[j] == ")" and not t[j + 1:].strip()  # O(s)
+    return False  # O(1)
+
+
+def return_note_start(t: str) -> int:  # index of the first top-level note start in a return type, else len(t) | O(s^2) worst case, O(s) typical
+    depth, cond, quote, esc = 0, 0, "", False  # cond counts the open `?` of conditional types | O(1)
+    for i, ch in enumerate(t):  # O(s) iterations
+        if quote:  # inside "..." or '...' | O(1)
+            if esc:  # the character after a backslash never closes the quote | O(1)
+                esc = False  # O(1)
+            elif ch == "\\":  # O(1)
+                esc = True  # O(1)
+            elif ch == quote:  # O(1)
+                quote = ""  # O(1)
+            continue  # O(1)
+        if ch in "\"'":  # O(1)
+            quote = ch  # O(1)
+        elif ch in "([{":  # O(1)
+            if ch == "(" and depth == 0 and i > 0 and t[i - 1].isspace():  # O(1)
+                before = t[:i].rstrip()  # O(s)
+                if before and not before.endswith(NOTE_PREV_END) and paren_ends_body(t, i):  # O(s)
+                    return i  # O(1)
+            depth += 1  # O(1)
+        elif ch in ")]}":  # O(1)
+            depth -= 1  # O(1)
+        elif ch == "?" and depth == 0 and 0 < i < len(t) - 1 and t[i - 1].isspace() and t[i + 1].isspace():  # a conditional type `A extends B ? C : D` | O(1)
+            cond += 1  # O(1)
+        elif ch == ":" and depth == 0 and (i + 1 == len(t) or t[i + 1].isspace()):  # O(1)
+            if cond:  # O(1)
+                cond -= 1  # O(1)
+            else:  # O(1)
+                return i  # O(1)
+    return len(t)  # O(1)
+
+
 def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
-    s = strip_ticks(item)  # O(1)
+    s = item.strip()  # O(s)
+    tick = s.find("`", 1) if s.startswith("`") else -1  # O(s)
+    if tick > 0 and not s[tick + 1:].lstrip().startswith("->"):  # a backticked signature: the rest is a note | O(s)
+        s = s[1:tick].strip()  # O(s)
+    elif tick > 0:  # `name(args)` -> `Ret` | O(1)
+        s = s.replace("`", "").strip()  # O(s)
+    else:  # O(1)
+        s = strip_ticks(s)  # O(s)
     s = re.sub(REF_TAIL, "", s)  # O(s)
     m = re.match(r"^([A-Za-z_][\w.]*)\s*\(", s)  # O(1)
     if not m:  # O(1)
@@ -891,10 +953,20 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
     if close is None:  # O(1)
         return None  # O(1)
     args = s[m.end():close].strip()  # O(s)
-    rest = s[close + 1:].strip()  # O(1)
+    tail = s[close + 1:]  # O(s)
+    if tail.lstrip().startswith("`"):  # the closing backtick of a span whose opening one was stripped | O(s)
+        tail = tail.lstrip()[1:]  # O(s)
+    rest = tail.strip()  # O(1)
     ret = None  # O(1)
+    kept = s[:close + 1]  # the signature text, without a note | O(1)
     if rest.startswith("->"):  # O(1)
-        ret = strip_ticks(rest[2:]).rstrip(".;,").strip() or None  # O(s)
+        off = len(tail) - len(tail.lstrip()) + 2  # O(1)
+        body = tail[off:]  # O(s)
+        skip = len(body) - len(body.lstrip()) + 1 if body.lstrip().startswith("`") else 0  # a backtick opening the return type | O(s)
+        inner = body[skip:]  # O(s)
+        cut = min(return_note_start(inner), inner.find("`") if "`" in inner else len(inner))  # the next backtick or the note, whichever is first | O(s)
+        ret = strip_ticks(inner[:cut]).rstrip(".;,").strip() or None  # O(s)
+        kept = (kept + tail[:off + skip + cut]).replace("`", "")  # O(s)
     segs = m.group(1).split(".")  # O(s)
     member = segs[-1]  # O(1)
     cls, mod = None, segs[:-1]  # O(1)
@@ -902,7 +974,7 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
         cls, mod = segs[-2], segs[:-2]  # O(1)
     elif member[:1].isupper():  # O(1)
         cls, member, mod = member, "__init__", segs[:-1]  # O(1)
-    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": s}  # O(1)
+    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": kept.rstrip()}  # O(1)
 
 
 def param_names(args: str) -> list[str]:  # O(s) total
@@ -3200,7 +3272,7 @@ def is_review_plan(path: str | Path | None) -> bool:  # O(s)
     return bool(path) and Path(path).name.lower().endswith(".review.md")  # O(s)
 
 
-def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) total
+def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], list[str]]:  # O(L + b) total
     issues: list[str] = []  # O(1)
     secs: list[list[int]] = []  # [start, end) 0-based line indexes | O(1)
     for i, ln in enumerate(plan.lines):  # O(L)
@@ -3243,6 +3315,20 @@ def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) tot
             issues.append(f"REVIEW: snippet at line {b.start + 1} in ## Key code changes has {len(b.content)} lines; the cap is {REVIEW_SNIPPET_LINES}")  # O(1)
     for b in outside:  # O(b)
         issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")  # O(1)
+    coverage = load_coverage()  # O(1)
+    sp = Path(spec) if spec else None  # O(1)
+    off = False  # O(1)
+    try:  # O(1)
+        off = bool(sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig")))  # a spec's **Coverage:** off switches the check off | O(L + S)
+    except (OSError, ValueError) as e:  # an unreadable or non-UTF-8 spec is a diagnostic, not a traceback; UnicodeDecodeError is a ValueError | O(1)
+        issues.append(f"REVIEW: spec not readable: {sp} ({type(e).__name__})")  # O(1)
+        off = True  # the coverage check needs the spec's switch, so it is skipped | O(1)
+    if not off:  # O(1)
+        try:  # O(1)
+            croot = stable_root(str(plan.path)) if plan.path else None  # O(d)
+        except (OSError, ValueError):  # O(1)
+            croot = None  # O(1)
+        issues.extend(coverage.check(plan.text, None, croot)[0])  # check reads the plan's own off switch; the one-page form has no Coverage section, so its note is dropped | O(L + K*R)
     return issues, []  # O(1)
 
 
@@ -3375,8 +3461,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                     break  # O(1)
             if not ok:  # O(1)
                 pid, psig = cands[0]  # O(1)
-                issues.append(Issue(f"{t.id} consumes {sig['name']}({sig['args']}) but {pid} produces "  # O(s)
-                                    f"{psig['name']}({psig['args']})" + (f" -> {psig['ret']}" if psig["ret"] else ""), [t.id]))  # O(1)
+                issues.append(Issue(f"{t.id} consumes {sig_line(sig)} but {pid} produces {sig_line(psig)}", [t.id]))  # O(s)
 
     try:  # a SwiftPM import gap is a warning, never an issue; a parser miss must not block a task (#388) | O(1)
         if plan.path:  # O(1)
@@ -3566,11 +3651,15 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     return issues, warnings  # O(1)
 
 
+def sig_line(sig: dict[str, Any]) -> str:  # O(s)
+    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+
+
 def sig_text(item: str) -> str:  # O(s)
     sig = parse_signature(item)  # O(s)
     if not sig:  # O(1)
         return re.sub(r"\s+", " ", strip_ticks(item)).strip()  # O(s)
-    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+    return sig_line(sig)  # O(s)
 
 
 def task_interface(task: Task) -> dict[str, Any]:  # O(k*s)
@@ -3921,6 +4010,12 @@ def _iface_str(i: dict[str, Any]) -> str:  # O(s)
     return f"Produces: {', '.join(i.get('produces') or []) or '-'}; Consumes: {', '.join(i.get('consumes') or []) or '-'}"  # O(s)
 
 
+def _renormalised(i: object) -> dict[str, Any]:  # O(k*s) | a stored interface with each item read again by the current sig_text
+    if not isinstance(i, dict):  # O(1)
+        return {}  # O(1)
+    return {k: [sig_text(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v for k, v in i.items()}  # O(k*s)
+
+
 def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive digest of one task block
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
@@ -4115,7 +4210,7 @@ def cmd_lint_stable(args: argparse.Namespace) -> int:  # O(lint + n*k*s)
                 stable.append(t)  # O(1)
                 fix = [f for f in fix if f["task"] != t]  # O(n)
             continue  # O(1)
-        if new_i != old_if[t]:  # O(1)
+        if new_i != old_if[t] and new_i != _renormalised(old_if[t]):  # a stored interface the current parser reads as the new one moved only through a parser change | O(k*s)
             frozen.append(f"FROZEN: {t} interface changed after dispatch: {_iface_str(old_if[t])} -> {_iface_str(new_i)}; add a follow-up fix task")  # O(s)
             interfaces[t] = old_if[t]  # keep the old entry | O(1)
             if t not in stable:  # O(n)
@@ -4273,7 +4368,7 @@ def cmd_lint(args: argparse.Namespace) -> int:  # O(lint) total
         return cmd_lint_stable(args)
     plan = Plan.load(args.plan)  # O(C+L)
     review = is_review_plan(plan.path)  # O(s)
-    issues, warnings = lint_review_plan(plan) if review else lint_plan(plan, args)  # O(lint)
+    issues, warnings = lint_review_plan(plan, getattr(args, "spec", None)) if review else lint_plan(plan, args)  # O(lint)
     for w in warnings:  # O(w) iterations
         print(w)  # O(1)
     line = None if review else refresh_adapter(args.plan, write=False)  # plain lint only says how to rebuild (#423) | O(file + entries)

@@ -83,7 +83,8 @@ def test_check_missing_and_open():
     text = full(skip=("Persistence and migration",),
                 override={"Error handling and recovery": ("open", "what if the file is corrupt?")})
     assert chk(text) == ([
-        "COVERAGE: no row for 'Persistence and migration'; add it as settled, ruled, n/a, spike or open",
+        "COVERAGE: no row for 'Persistence and migration'; add it as settled, ruled, n/a, spike or open "
+        "(`sl coverage` prints the `| Category | State | Basis |` table with every row)",
         "COVERAGE: 'Error handling and recovery' is open; ask it or rule it (what if the file is corrupt?)",
     ], [])
 
@@ -91,8 +92,10 @@ def test_check_missing_and_open():
 def test_check_bad_state_and_empty_basis():
     text = full(override={"Rollout": ("maybe", "x"), "Observability": ("settled", "")})
     assert chk(text)[0] == [
-        "COVERAGE: 'Observability' is settled but gives no basis",
-        "COVERAGE: 'Rollout' has state 'maybe'; use settled, ruled, n/a, spike or open",
+        "COVERAGE: 'Observability' is settled but gives no basis; write it in the Basis column of a "
+        "`| Category | State | Basis |` table",
+        "COVERAGE: 'Rollout' has state 'maybe'; use settled, ruled, n/a, spike or open "
+        "in the State column of a `| Category | State | Basis |` table",
     ]
 
 
@@ -126,7 +129,8 @@ def test_extras_file(tmp_path):
     c = cov.categories(root=tmp_path)
     assert len(c) == 15 and c[-1] == ("Billing", "invoices and refunds")
     assert cov.check(full(), root=tmp_path) == (
-        ["COVERAGE: no row for 'Billing'; add it as settled, ruled, n/a, spike or open"], [])
+        ["COVERAGE: no row for 'Billing'; add it as settled, ruled, n/a, spike or open "
+        "(`sl coverage` prints the `| Category | State | Basis |` table with every row)"], [])
 
 
 def test_missing_source(tmp_path):
