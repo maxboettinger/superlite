@@ -27,6 +27,9 @@ PY_OPEN = re.compile(r"""\bopen\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?["
 PY_PATH_OPEN = re.compile(r"""\.open\s*\(\s*["']([rwabxt+U]+)["']""")
 PY_WRITE = re.compile(r"\.write_(?:text|bytes)\s*\(")
 FILE_NAME = re.compile(r"""^[^\s'"]+\.[A-Za-z][A-Za-z0-9]{0,5}$""")
+PATH_CALLS = {"Path", "PurePath", "PosixPath", "PurePosixPath"}
+OPEN_MODULES = {"io", "codecs", "os", "gzip", "bz2", "lzma"}
+GLOBS = {"glob", "iglob", "rglob"}
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -36,7 +39,10 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def is_product(path: str) -> bool:
+    """A `.py` file of the plan's tree or the workspace outside tests, docs and `.superlite`; an absolute, `$` or `~` path lies outside both."""
     p = path.replace("\\", "/")
+    if p.startswith(("/", "$", "~")) or os.path.isabs(path):
+        return False
     parts = p.split("/")
     return p.endswith(".py") and "tests" not in parts and ".superlite" not in parts and "docs" not in parts
 
@@ -86,12 +92,13 @@ def _rel(workspace: Path, path: str) -> str:
 
 
 class _Cmd:
-    """One simple command: its words, the paths its redirects write and the heredoc bodies that feed it."""
+    """One simple command: its words, the paths its redirects write and the heredoc bodies that feed it; or a group mark, `(` or `)`."""
 
-    def __init__(self) -> None:
+    def __init__(self, mark: str = "") -> None:
         self.words: list[str] = []
         self.writes: list[str] = []
         self.bodies: list[str] = []
+        self.mark = mark
 
 
 def _bodies(text: str, i: int, pending: list[tuple[_Cmd, str, bool]]) -> int:
@@ -119,6 +126,7 @@ def _scan(text: str) -> list[_Cmd]:
     bare = True  # the open word holds no quote or escape
     mode = ""  # "w": the next word is a write target; "r": the next word is skipped
     pending: list[tuple[_Cmd, str, bool]] = []
+    tick = False  # a backtick substitution is open
     i, n = 0, len(text)
 
     def end_word() -> None:
@@ -140,6 +148,14 @@ def _scan(text: str) -> list[_Cmd]:
         if cur.words or cur.writes or cur.bodies:
             cmds.append(cur)
         cur = _Cmd()
+
+    def group(mark: str) -> None:
+        """Close the command before a subshell bound, then record the bound: `(`, `$(`, `<(`, `>(` or a backtick opens, `)` or a backtick closes."""
+        nonlocal tick
+        end_cmd()
+        if mark == "`":
+            mark, tick = ")" if tick else "(", not tick
+        cmds.append(_Cmd(mark))
 
     while i < n:
         c = text[i]
@@ -175,7 +191,10 @@ def _scan(text: str) -> list[_Cmd]:
         elif c == "&" and text[i + 1:i + 2] != ">" or c in ";|()`":
             if c == "(" and buf == ["$"] and bare:
                 buf, live = [], False
-            end_cmd()
+            if c in "()`":
+                group(c)
+            else:
+                end_cmd()
             i += 1
         elif c == ">" or c == "&":
             if c == "&":
@@ -189,7 +208,7 @@ def _scan(text: str) -> list[_Cmd]:
             if text[i:i + 1] in (">", "|"):
                 i += 1
             if text[i:i + 1] == "(":
-                end_cmd()
+                group("(")
                 i += 1
             elif text[i:i + 1] == "&":
                 i += 1
@@ -206,14 +225,22 @@ def _scan(text: str) -> list[_Cmd]:
                 i += strip
                 while i < n and text[i] in " \t":
                     i += 1
-                delim: list[str] = []
+                delim: list[str] = []  # one shell word, quotes removed: <<'END MARK' closes at `END MARK`
                 while i < n and text[i] not in " \t\n;|&<>()":
-                    if text[i] not in "'\"\\":
+                    if text[i] in "'\"":
+                        j = text.find(text[i], i + 1)
+                        j = n if j < 0 else j
+                        delim.append(text[i + 1:j])
+                        i = j + 1
+                    elif text[i] == "\\":
+                        delim.append(text[i + 1:i + 2])
+                        i += 2
+                    else:
                         delim.append(text[i])
-                    i += 1
+                        i += 1
                 pending.append((cur, "".join(delim), strip))
             elif text.startswith("<(", i):
-                end_cmd()
+                group("(")
                 i += 2
             else:
                 i += 1
@@ -277,23 +304,108 @@ def _inplace(args: list[str]) -> list[str]:
     return files if flag else []
 
 
+def _callee(call: ast.Call) -> str:
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _py_value(node: ast.AST | None, names: dict[str, set[str] | None]) -> set[str] | None:
+    """The strings a path expression can hold: a literal, a name bound to one, `Path(...)` of them, joined with `/`; None when unknown."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if isinstance(node, ast.Call) and _callee(node) in PATH_CALLS and node.args and not node.keywords:
+        parts = [_py_value(a, names) for a in node.args]
+        out: set[str] | None = {""}
+        for part in parts:
+            out = None if out is None or part is None else {posixpath.join(a, b) for a in out for b in part}
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = _py_value(node.left, names), _py_value(node.right, names)
+        return None if left is None or right is None else {posixpath.join(a, b) for a in left for b in right}
+    return None
+
+
+def _py_names(tree: ast.AST) -> dict[str, set[str] | None]:
+    """Each name the script binds, with the path strings it can hold; None when one binding is not a resolvable path."""
+    bound: dict[int, ast.expr] = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign):
+            bound.update((id(t), n.value) for t in n.targets if isinstance(t, ast.Name))
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name) and n.value is not None:
+            bound[id(n.target)] = n.value
+    names: dict[str, set[str] | None] = {}
+    stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+    for n in sorted(stores, key=lambda n: (n.lineno, n.col_offset)):
+        v, seen, old = _py_value(bound.get(id(n)), names), n.id in names, names.get(n.id)
+        names[n.id] = None if v is None or (seen and old is None) else (old or set()) | v
+    return names
+
+
+def _py_access(call: ast.Call) -> tuple[ast.AST | None, str] | None:
+    """The path a call opens and its mode: `w` for a write, `r` for a read; None for a call that touches no file."""
+    f, name = call.func, _callee(call)
+    kw = {k.arg: k.value for k in call.keywords}
+    if name == "open" and (isinstance(f, ast.Name) or isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in OPEN_MODULES):
+        target, mode = call.args[0] if call.args else kw.get("file"), call.args[1] if len(call.args) > 1 else kw.get("mode")
+    elif name == "open" and isinstance(f, ast.Attribute):
+        target, mode = f.value, call.args[0] if call.args else kw.get("mode")
+    elif name in ("write_text", "write_bytes", "read_text", "read_bytes") and isinstance(f, ast.Attribute):
+        return f.value, name[0]
+    elif name in GLOBS:
+        return (call.args[0] if call.args else kw.get("pattern") or kw.get("pathname")), "r"
+    else:
+        return None
+    if mode is None:
+        return target, "r"
+    text = mode.value if isinstance(mode, ast.Constant) and isinstance(mode.value, str) else "w"  # an unknown mode may write
+    return target, "w" if set(text) & set("wax+") else "r"
+
+
 def _py_writes(src: str) -> list[str]:
-    """Every string literal of a Python script that ends in a file extension, when the script calls a write."""
-    modes = [m for rx in (PY_OPEN, PY_PATH_OPEN) for m in rx.findall(src)]
-    if not (any(set(m) & set("wax") for m in modes) or PY_WRITE.search(src)):
-        return []
+    """The files an inline Python script writes: the targets of its write calls. When a write's target cannot be resolved, every file-like literal the script does not only read."""
     try:
-        nodes = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
-        strs = [str(n.value) for n in sorted(nodes, key=lambda n: (n.lineno, n.col_offset))]
+        tree = ast.parse(src)
     except (SyntaxError, ValueError):
-        strs = [m.group(2) for m in re.finditer(r"""(["'])((?:(?!\1)[^\n\\])+)\1""", src)]
-    return [t for t in strs if FILE_NAME.match(t)]
+        modes = [m for rx in (PY_OPEN, PY_PATH_OPEN) for m in rx.findall(src)]
+        if not (any(set(m) & set("wax+") for m in modes) or PY_WRITE.search(src)):
+            return []
+        return [t for t in (m.group(2) for m in re.finditer(r"""(["'])((?:(?!\1)[^\n\\])+)\1""", src)) if FILE_NAME.match(t)]
+    names = _py_names(tree)
+    writes: list[str] = []
+    reads: set[str] = set()
+    unknown = False
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    for call in sorted(calls, key=lambda n: (n.lineno, n.col_offset)):
+        access = _py_access(call)
+        if access is None:
+            continue
+        value = _py_value(access[0], names)
+        if access[1] == "r":
+            reads |= value or set()
+        elif value is None:
+            unknown = True
+        else:
+            writes += sorted(value)
+    if unknown:
+        lits = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        strs = [str(n.value) for n in sorted(lits, key=lambda n: (n.lineno, n.col_offset))]
+        writes += [t for t in strs if FILE_NAME.match(t) and (t not in reads or t in writes)]
+    return writes
 
 
 def _writes(command: str, depth: int = 0) -> list[str]:
     out: list[str] = []
     cwd = ""
+    outer: list[str] = []  # the folder each open subshell restores when it closes
     for cmd in _scan(command):
+        if cmd.mark:
+            if cmd.mark == "(":
+                outer.append(cwd)
+            elif outer:
+                cwd = outer.pop()
+            continue
         words = cmd.words
         while words and (ASSIGN.match(words[0]) or words[0] in ("env", "command", "sudo", "exec", "time")):
             words = words[1:]
@@ -402,7 +514,8 @@ def check(workspace: Path, stream: str, nodes: list[NodeRecord], hidden: dict[st
     worker = _worker(workspace, _workers(nodes, lead), texts, t2[1] if t2 else [])
     ltx = texts.get(lead.id) if lead else None
     wtx = texts.get(worker.id) if worker else None
-    c1 = ltx is not None and not any(is_product(p) for _, p in _edited(workspace, ltx))
+    spoke = ltx is not None and any(r.get("type") == "assistant" for r in _rows(ltx))  # no assistant row is no evidence
+    c1 = spoke and not any(is_product(p) for _, p in _edited(workspace, ltx or ""))
     c2 = False
     if wtx is not None:
         tok = _token_index(wtx)

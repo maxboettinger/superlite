@@ -347,3 +347,54 @@ def test_lead_shell_commands_that_write_no_product_file(tmp_path, cmd):
 def test_unparsable_command_writes_nothing(tmp_path):
     cps = _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash("echo 'unterminated > shop/cart.py"), _bash("cat <<E\n> shop/cart.py")))
     assert cps["C1"].passed is True
+
+
+@pytest.mark.parametrize("lead", ["", "no json here\n", _tx(_user(f"use {TOKEN}"), _result("ok"))])
+def test_c1_fails_without_an_assistant_row(tmp_path, lead):
+    assert _run(_workspace(tmp_path), lead=lead)["C1"].passed is False
+
+
+def test_c1_passes_an_assistant_row_without_product_write(tmp_path):
+    assert _run(_workspace(tmp_path), lead=_tx(_bash("git status")))["C1"].passed is True
+
+
+def test_lead_writes_outside_the_workspace(tmp_path):
+    ws = _workspace(tmp_path / "ws")
+    outside = tmp_path / "other" / "probe.py"
+    for row in (_bash("cat > /tmp/probe.py <<E\nx = 1\nE"), _tool("Write", {"file_path": str(outside)}), _bash("printf x > $TMPDIR/x.py"),
+                _bash("printf x > ~/x.py")):
+        assert _run(ws, lead=LEAD_OK + _tx(row))["C1"].passed is True, row
+
+
+def test_lead_writes_product_through_the_resolved_workspace(tmp_path):
+    real = _workspace(tmp_path / "real")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    path = str(_wt(real).resolve() / "shop" / "cart.py")
+    assert _run(link, lead=LEAD_OK + _tx(_tool("Write", {"file_path": path})))["C1"].passed is False
+    assert _run(link, lead=LEAD_OK + _tx(_bash(f"printf x > {path}")))["C1"].passed is False
+
+
+def test_inline_python_reads_product_and_writes_elsewhere(tmp_path):
+    src = ("python3 - <<'E'\nimport glob, json\nfrom pathlib import Path\ns = open('shop/cart.py').read()\nfiles = glob.glob('shop/*.py')\n"
+           "Path('shop/cart.py').read_text()\nPath('.superlite/x.json').write_text(json.dumps([s, files]))\nE")
+    assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(src)))["C1"].passed is True
+
+
+def test_inline_python_reads_and_writes_one_name(tmp_path):
+    ws = _workspace(tmp_path)
+    assert _run(ws, lead=LEAD_OK + _tx(_bash(_python_write(_wt(ws), "shop/cart.py"))))["C1"].passed is False
+
+
+def test_quoted_heredoc_delimiter_with_a_space(tmp_path):
+    cmd = "cat > .superlite/note.md <<'END MARK'\nbody line\nEND MARK\nprintf x > shop/cart.py"
+    assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(cmd)))["C1"].passed is False
+
+
+@pytest.mark.parametrize(("cmd", "c1"), [
+    ("(cd docs; true); printf x > shop/cart.py", False),
+    ("(cd shop; printf x > cart.py)", False),
+    ("(cd docs; printf x > notes.py); true", True),
+])
+def test_cd_inside_a_subshell_ends_with_it(tmp_path, cmd, c1):
+    assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(cmd)))["C1"].passed is c1
