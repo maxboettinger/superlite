@@ -15,9 +15,9 @@ PER_M = 1_000_000
 def test_fable_family_and_price():
     assert metrics.family("claude-fable-5-1") == "fable"
     p = metrics.load_prices()["fable"]  # per-token: input, output, cache write 5m, cache write 1h, cache read
-    assert abs(p[0] * PER_M - 10.0) < 1e-9
-    assert abs(p[1] * PER_M - 50.0) < 1e-9
-    assert abs(p[4] * PER_M - 0.25) < 1e-9
+    assert abs(p[0] * PER_M - 8.0) < 1e-9
+    assert abs(p[1] * PER_M - 40.0) < 1e-9
+    assert abs(p[4] * PER_M - 0.20) < 1e-9
 
 
 def test_mythos_same_prices():
@@ -38,8 +38,8 @@ def test_unknown_model_not_labelled_sonnet(tmp_path):
     (sl / "metrics.jsonl").write_text(json.dumps({"session_transcript": str(transcript)}) + "\n", encoding="utf-8")
     co = metrics.coordinator_record(sl)
     assert set(co["cost_by_model"]) == {"unknown:claude-new-9"}
-    # priced as the known family with the highest input price (fable, 10 USD per M input)
-    expected = (100 * 10.0 + 200 * 50.0 + 500 * 12.5 + 1000 * 0.25) / PER_M
+    # priced as the known family with the highest input price (fable, 8 USD per M input)
+    expected = (100 * 8.0 + 200 * 40.0 + 500 * 10.0 + 1000 * 0.20) / PER_M
     assert abs(co["cost_usd"] - expected) < 1e-6
 
 
@@ -59,5 +59,5 @@ def test_task_record_with_unknown_model_is_not_sonnet(tmp_path):
     (sl / "metrics.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     rec = {r["task"]: r for r in metrics.task_records(sl)}["T1"]
     assert rec["model"] == "unknown:claude-new-9"
-    expected = (100 * 10.0 + 200 * 50.0 + 500 * 12.5 + 1000 * 0.25) / PER_M
+    expected = (100 * 8.0 + 200 * 40.0 + 500 * 10.0 + 1000 * 0.20) / PER_M
     assert abs(rec["cost_usd"] - expected) < 1e-6
