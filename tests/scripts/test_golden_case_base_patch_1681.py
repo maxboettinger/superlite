@@ -59,3 +59,28 @@ def test_verify_refuses_a_patch_that_does_not_apply(tmp_path):
     patch = "diff --git a/nope.txt b/nope.txt\n--- a/nope.txt\n+++ b/nope.txt\n@@ -1 +1 @@\n-a\n+b\n"
     with pytest.raises(gc.CaseError, match=f"^base_patch does not apply at {base}"):
         gc.verify(tmp_path, {**case, "base_patch": patch})
+
+
+def _hdr(p, q=None):
+    q = q or p
+    return f"diff --git a/{p} b/{q}\n--- a/{p}\n+++ b/{q}\n@@ -1 +1 @@\n-a\n+b\n"
+
+
+@pytest.mark.parametrize("bad", [
+    PATCH + 'diff --git "a/../x" "b/../x"\n',
+    'diff --git "a/x.py" "b/x.py"\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n',
+    "diff --git a/x.py b/y.py\n--- a/x.py\n+++ b/y.py\n@@ -1 +1 @@\n-a\n+b\n",
+])
+def test_load_refuses_mixed_quoted_and_renamed_headers(tmp_path, bad):
+    with pytest.raises(gc.CaseError, match="base_patch"):
+        gc.load(put(tmp_path, base_patch=bad))
+    p = _hdr("dir with space/x.py")
+    assert gc.load(put(tmp_path, base_patch=p))["base_patch"] == p
+
+
+def test_passes_applies_the_patch_at_the_base(tmp_path):
+    base, case = _repo(tmp_path)
+    case["hidden_tests"] = [{"path": "tests/test_h.py", "text": "from pathlib import Path\n\n\ndef test_it():\n    assert Path('flag.txt').read_text() == 'new\\n'\n"}]
+    patch = "diff --git a/flag.txt b/flag.txt\n--- a/flag.txt\n+++ b/flag.txt\n@@ -1 +1 @@\n-old\n+new\n"
+    assert gc._passes(tmp_path, base, {**case, "base_patch": patch}) is True
+    assert gc._passes(tmp_path, base, case) is False

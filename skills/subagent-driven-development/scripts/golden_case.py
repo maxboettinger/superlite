@@ -59,12 +59,14 @@ def _safe_path(p: object) -> bool:  # O(len)
 
 
 def _check_patch(f: Path, patch: object) -> None:  # O(patch)
-    heads = [ln for ln in patch.splitlines() if ln.startswith("diff --git a/")] if isinstance(patch, str) else []  # O(patch)
+    heads = [ln for ln in patch.splitlines() if ln.startswith("diff --git ")] if isinstance(patch, str) else []  # O(patch)
     if not heads:  # O(1)
         raise CaseError(f"{f}: base_patch is not a non-empty git diff")  # O(1)
     for ln in heads:  # O(patch)
-        a, sep, b = ln[len("diff --git a/"):].partition(" b/")  # O(len)
-        if not sep or not _safe_path(a) or not _safe_path(b):  # O(len)
+        rest = ln[len("diff --git a/"):] if ln.startswith("diff --git a/") else ""  # O(len)
+        half = (len(rest) - 3) // 2  # the two paths around " b/" have equal length | O(1)
+        p = rest[:half] if half > 0 else ""  # O(1)
+        if rest != f"{p} b/{p}" or not _safe_path(p):  # O(len)
             raise CaseError(f"{f}: base_patch path unsafe: {ln}")  # O(1)
 
 
