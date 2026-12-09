@@ -80,6 +80,8 @@ class Calls:
         self.status = status
         self.collect = []
         self.cleaned = []
+        self.cleaned_exists = []
+        self.texts = []
         self.events = []
 
 
@@ -90,11 +92,13 @@ def calls(env, monkeypatch):
     def fake_collect(stream, run_dirs, work, task, meta, weights):
         c.collect.append({"stream": stream, "run_dirs": run_dirs, "work": work, "meta": meta, "weights": weights})
         c.events.append("collect")
+        c.texts.append((Path(stream).read_text(), (Path(stream).parent / "stderr.txt").read_text()))
         return TrialRecord(meta.run_id, meta.slot[2], meta.slot[0], 1, 1, "light", meta.slot[1], meta.stamp, [], 1.0,
                            c.status, meta.invalid_reason, [])
 
     def fake_cleanup(clone):
         c.cleaned.append(Path(clone))
+        c.cleaned_exists.append(Path(clone).exists())
         c.events.append("cleanup")
 
     monkeypatch.setattr(bench_trial.bench_collect, "collect_trial", fake_collect)
@@ -255,6 +259,22 @@ def test_superlite_folder_kept(env, calls):
 def test_order_collect_then_cleanup(env, calls):
     _run(env, mk_task(env))
     assert calls.events == ["collect", "cleanup"]
+
+
+def test_cleanup_sees_the_workspace(env, calls):
+    folder = env / "home" / "bench" / "runs" / "r1" / "t.1.1"
+    _run(env, mk_task(env))
+    assert calls.cleaned_exists == [True] and not folder.exists()
+
+
+def test_stale_trial_folder_is_cleared(env, calls):
+    folder = env / "home" / "bench" / "runs" / "r1" / "t.1.1"
+    folder.mkdir(parents=True)
+    (folder / "stream.jsonl").write_text(json.dumps({"type": "system", "subtype": "init", "session_id": "OLD"}) + "\n")
+    (folder / "stderr.txt").write_text("OLD STDERR\n")
+    _run(env, mk_task(env))
+    stream, err = calls.texts[0]
+    assert "OLD" not in stream and "OLD" not in err and '"s1"' in stream
 
 
 def test_cleanup_on_error(env, calls, monkeypatch):
