@@ -106,3 +106,26 @@ def test_since_without_findings_says_so(repo):
     text = packet(repo, "--since", b)
     assert "No earlier findings given" in text.split("## ")[0]
     assert "Second pass: section 0e holds the changes since the reviewed head" in text.split("## ")[0]
+
+
+def test_since_files_are_not_new_untracked_files(repo):
+    """review-since.diff and the tests shard next to --out never list as new files, without a gitignore line (F-T1-4)."""
+    (repo / ".gitignore").write_text("out.md\nspec.md\n.superlite/\n", encoding="utf-8")
+    git(repo, "commit", "-qa", "--amend", "--no-edit")  # the base commit itself drops the ignore line
+    b = two_commits(repo)
+    packet(repo, "--since", b)
+    assert (repo / "review-since.diff").exists()
+    text = packet(repo, "--since", b)
+    assert "review-since.diff" not in text
+    assert "out-tests.md" not in text
+
+
+def test_since_section_fences_the_delta(repo):
+    """A fenced markdown hunk in the delta cannot close or break section 0e's fence (F-T1-5)."""
+    b = commit(repo, "x = 1\ny = 2\n", "B")
+    (repo / "a.py").write_text("x = 1\n```\n# Heading in a hunk\n````\n", encoding="utf-8")
+    s = section(packet(repo, "--since", b), "## 0e. ")
+    lines = s.splitlines()
+    fences = [ln for ln in lines if ln.startswith("`")]
+    assert len(fences) == 2 and fences[0] == fences[1] and len(fences[0]) >= 5
+    assert lines.index(fences[0]) < lines.index("+# Heading in a hunk")
