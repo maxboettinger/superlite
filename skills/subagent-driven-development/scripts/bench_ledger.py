@@ -6,7 +6,9 @@ from __future__ import annotations  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 import json  # O(1)
+import os  # O(1)
 import re  # O(1)
+import subprocess  # O(1)
 
 import bench_session  # O(1)
 from bench_record import Call, NodeRecord  # O(1)
@@ -38,11 +40,61 @@ def _key(owner: str | None, wid: str) -> str:  # O(1)
     return f"{owner}/{wid}" if owner else wid  # O(1)
 
 
-def _folders(run_dir: Path) -> list[tuple[Path, str | None, int]]:  # O(w)
-    """Every run folder of the tree as (folder, lead id that owns it, depth of its workers): a lead's `lead_sd` is one."""
+def _cwd(transcript: Path) -> Path | None:  # O(file)
+    """The working directory the first row of a session transcript that records one names, None without one."""
+    try:  # O(1)
+        with transcript.open(encoding="utf-8", errors="replace") as f:  # O(1)
+            for line in f:  # O(file)
+                try:  # O(1)
+                    e = json.loads(line)  # O(line)
+                except ValueError:  # O(1)
+                    continue  # O(1)
+                if isinstance(e, dict) and isinstance(e.get("cwd"), str) and e["cwd"]:  # O(1)
+                    return Path(e["cwd"])  # O(1)
+    except OSError:  # O(1)
+        return None  # O(1)
+    return None  # O(1)
+
+
+def _trees(work: Path) -> list[Path]:  # O(git)
+    """`work` and every tree `git worktree list --porcelain` names for its repository, resolved."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
+    try:  # O(1)
+        r = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=work, env=env, capture_output=True, text=True,  # O(git)
+                           timeout=60)  # O(1)
+        listed = r.stdout.splitlines() if r.returncode == 0 else []  # O(w)
+    except (OSError, subprocess.SubprocessError):  # O(1)
+        listed = []  # O(1)
+    return [work.resolve()] + [Path(x[len("worktree "):]).resolve() for x in listed if x.startswith("worktree ")]  # O(w)
+
+
+def _lead_dirs(folder: Path, owner: str | None, depth: int, runs: Path, linked: set[str]) -> list[tuple[str, Path]]:  # O(r + m)
+    """(node id, `<cwd>/.superlite`) of each lead of `folder` no `fleet.json` links (ids in `linked` are): a lead is a
+    `fleet:lead` stop record or a report with role `lead`, its folder the `cwd` the rows of the transcript its newest
+    stop record names hold (no file superlite writes names a lead's run folder once `fleet off` removed `fleet.json`)."""
+    here = [(folder, owner, depth)]  # O(1)
+    latest = _latest(_stops(here, runs))  # O(m)
+    leads = {k for k, e in latest.items() if e.get("type") == "fleet:lead"}  # O(m)
+    leads |= {k for k, (rep, _, _) in _reports(here).items() if rep.get("role") == "lead"}  # O(r)
+    out: list[tuple[str, Path]] = []  # O(1)
+    for k in sorted(leads - linked):  # O(leads log leads)
+        p = Path(str(latest[k]["transcript"])) if k in latest else None  # O(1)
+        cwd = _cwd(p) if p is not None and not _is_sub(p) else None  # O(file)
+        if cwd is not None:  # O(1)
+            out.append((k, cwd / ".superlite"))  # O(1)
+    return out  # O(leads)
+
+
+def _folders(run_dir: Path, archive: Path | None = None) -> list[tuple[Path, str | None, int]]:  # O(w + r + m)
+    """Every run folder of the tree as (folder, lead id that owns it, depth of its workers): a lead's `lead_sd` is one;
+    a lead no `fleet.json` links owns the `.superlite` of its transcript's `cwd` when that folder exists and lies in the
+    work folder (`run_dir`'s parent) or a tree `git worktree list` names for its repository. `archive` holds the ended
+    runs (default `run_dir/runs`)."""
     out: list[tuple[Path, str | None, int]] = []  # O(1)
     seen: set[str] = set()  # O(1)
     todo: list[tuple[Path, str | None, int]] = [(run_dir, None, 1)]  # O(1)
+    runs = archive if archive is not None else run_dir / "runs"  # O(1)
+    trees: list[Path] | None = None  # the trial's trees, read once on first need | O(1)
     while todo:  # O(folders)
         folder, owner, depth = todo.pop(0)  # O(1)
         key = str(folder.resolve())  # O(1)
@@ -52,9 +104,18 @@ def _folders(run_dir: Path) -> list[tuple[Path, str | None, int]]:  # O(w)
         out.append((folder, owner, depth))  # O(1)
         data = _json(folder / "fleet.json")  # O(file)
         workers = data.get("workers") if isinstance(data, dict) else None  # O(1)
+        linked: set[str] = set()  # O(1)
         for wid, w in (workers or {}).items():  # O(w)
             if isinstance(w, dict) and w.get("role") == "lead" and w.get("lead_sd"):  # O(1)
                 todo.append((Path(w["lead_sd"]), _key(owner, str(wid)), depth + 1))  # O(1)
+                linked.add(_key(owner, str(wid)))  # O(1)
+        for k, cand in _lead_dirs(folder, owner, depth, runs, linked):  # O(r + m)
+            where = cand.resolve()  # O(1)
+            if trees is None and not where.is_relative_to(run_dir.resolve().parent):  # O(1)
+                trees = _trees(run_dir.resolve().parent)  # O(git)
+            inside = [run_dir.resolve().parent] + (trees or [])  # O(w)
+            if any(where.is_relative_to(t) for t in inside) and where.is_dir():  # a folder outside the trial is never read | O(w)
+                todo.append((cand, k, depth + 1))  # O(1)
     return out  # O(1)
 
 
@@ -121,7 +182,7 @@ def _latest(stops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(m)
 def transcript_paths(run_dir: Path, archive: Path | None = None) -> dict[str, Path]:  # O(w + r + m)
     """Node id to the transcript file its newest stop record names: a fleet worker's id, or a subagent file's `toolUseId`.
     `archive` holds the ended runs (default `run_dir/runs`)."""
-    folders = _folders(run_dir)  # O(w)
+    folders = _folders(run_dir, archive)  # O(w + r + m)
     wids = {n.id for n in _fleet_nodes(folders, archive)}  # O(w + r + m)
     out: dict[str, Path] = {}  # O(1)
     for aid, e in _latest(_stops(folders, archive)).items():  # O(m)
@@ -225,7 +286,7 @@ def _fleet_nodes(folders: list[tuple[Path, str | None, int]], archive: Path | No
 def collect_run(run_dir: Path, archive: Path | None = None) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(w + r + L)
     """Nodes of the run folder tree and the calls of every session its stop records name, each session read once.
     `archive` holds the ended runs whose `run.json` may name a folder of the tree (default `run_dir/runs`)."""
-    folders = _folders(run_dir)  # O(w)
+    folders = _folders(run_dir, archive)  # O(w + r + m)
     nodes = _fleet_nodes(folders, archive)  # O(w + r + m)
     fleet = {n.id: n for n in nodes}  # O(w)
     calls: dict[str, Call] = {}  # O(1)

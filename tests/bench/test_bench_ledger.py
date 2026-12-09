@@ -1,6 +1,8 @@
 """Ledger and transcript collector: nodes, parents, retries, comm sizes and transcript calls of one run folder."""
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -316,3 +318,105 @@ def test_nodes_survive_fleet_off(r):
     assert (ids["W4"].role, ids["W4"].status, ids["W4"].stopped) == ("package-reviewer", "done", 4000)
     assert (ids["W7"].launch, ids["W7"].role, ids["W7"].status) == ("fleet", "implementer", "unknown")
     assert calls["wm2"].node == "W2"
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=env, check=True,
+                   capture_output=True, text=True)
+
+
+def _session(path: Path, cwd: Path | None, mid: str) -> Path:
+    """A session transcript whose rows record `cwd` as Claude Code writes it (the first rows hold none)."""
+    at = {"cwd": str(cwd)} if cwd is not None else {}
+    rows = [{"type": "mode", "mode": "normal"},
+            {"type": "user", **at, "message": {"role": "user", "content": "go"}},
+            {"type": "assistant", **at, "message": {"id": mid, "model": "claude-x", "content": [{"type": "text", "text": "x"}],
+                                                   "usage": {"input_tokens": 1, "cache_creation_input_tokens": 0,
+                                                             "cache_read_input_tokens": 0, "output_tokens": 1}}}]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+    return path
+
+
+def _stop_rec(wid: str, kind: str, transcript: Path, t: int) -> dict:
+    """A stop record in the shape hooks/capture-worker-stop writes."""
+    return {"ev": "stop", "t": t, "agent_id": wid, "type": f"fleet:{kind}", "transcript": str(transcript), "last": "Status: DONE",
+            "bg": False}
+
+
+def _rep(folder: Path, label: str, wid: str, role: str, status: str) -> None:
+    d = folder / "fleet" / "reports"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{label}.md").write_text("Status: " + status, encoding="utf-8")
+    (d / f"{label}.json").write_text(json.dumps({"status": status, "id": wid, "label": label, "role": role, "source": "transcript",
+                                                 "report": f".superlite/fleet/reports/{label}.md"}), encoding="utf-8")
+
+
+LEAD_WORKERS = {"W1": ("superlite:implementer", "implementer"), "W2": ("superlite:package-reviewer", "package-reviewer"),
+                "W3": ("superlite:fixer-opus", "fixer")}
+
+
+def _nested(base: Path, root_fleet: bool, lead_fleet: bool, lead_cwd: Path | None = None) -> tuple[Path, Path, dict]:
+    """The second live nested-delegation trial after the root ran `fleet stop W1; fleet off` and the lead ran
+    `fleet stop --all`, `finish` and `orchestrator end`: a work repository with the plan worktree made before launch,
+    the root's run folder with the lead's report and stop record, the lead's run folder with its workers' reports, and
+    the lead's stop records moved to the root's `runs/<id>` archive. Returns (work, plan worktree, node id -> transcript)."""
+    work = base / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    _git(work, "commit", "-q", "--allow-empty", "-m", "start")
+    wt = work / ".claude" / "worktrees" / "nested-plan"
+    _git(work, "worktree", "add", "-q", str(wt), "-b", "nested-plan")
+    rsd, lsd = work / ".superlite", wt / ".superlite"
+    tx = base / "projects"
+    paths = {"W1": _session(tx / "lead.jsonl", lead_cwd or wt, "lm1")}
+    rsd.mkdir()
+    (rsd / "metrics.jsonl").write_text(json.dumps(_stop_rec("W1", "lead", paths["W1"], 9000)) + "\n", encoding="utf-8")
+    _rep(rsd, "lead-nested-plan", "W1", "lead", "DONE_WITH_CONCERNS")
+    if root_fleet:
+        (rsd / "fleet.json").write_text(json.dumps({"workers": {"W1": {"role": "lead", "agent": "lead", "state": "ready", "lead_sd": str(lsd),
+                                                                       "worktree": str(wt), "sent": 100}}}), encoding="utf-8")
+    _rep(lsd, "T1", "W1", "implementer", "DONE")
+    _rep(lsd, "T2", "W1", "implementer", "DONE")
+    _rep(lsd, "review-cart", "W2", "package-reviewer", "APPROVED")
+    if lead_fleet:
+        (lsd / "fleet.json").write_text(json.dumps({"workers": {w: {"role": role, "state": "stopped", "sent": 200 + i}
+                                                                for i, (w, (_, role)) in enumerate(LEAD_WORKERS.items())}}), encoding="utf-8")
+    dest = rsd / "runs" / "20261209-233619-nested-plan"
+    dest.mkdir(parents=True)
+    (dest / "run.json").write_text(json.dumps({"id": dest.name, "worktree": str(wt), "plan": str(wt / "docs" / "plans" / "x.md")}))
+    stops = []
+    for i, (w, (agent, _)) in enumerate(LEAD_WORKERS.items()):
+        paths[f"W1/{w}"] = _session(tx / f"{w.lower()}.jsonl", wt, f"m{w}")
+        stops.append(_stop_rec(w, agent, paths[f"W1/{w}"], 1000 + i))
+    (dest / "metrics.jsonl").write_text("".join(json.dumps(s) + "\n" for s in stops), encoding="utf-8")
+    return work, wt, paths
+
+
+@pytest.mark.parametrize("lead_fleet", [True, False], ids=["lead-fleet", "lead-fleet-gone"])
+@pytest.mark.parametrize("root_fleet", [True, False], ids=["root-fleet", "root-fleet-gone"])
+def test_lead_workers_found_after_fleet_off(tmp_path, root_fleet, lead_fleet):
+    work, _, paths = _nested(tmp_path, root_fleet, lead_fleet)
+    nodes, calls = bench_ledger.collect_run(work / ".superlite")
+    ids = _by_id(nodes)
+    assert set(ids) == {"W1", "W1/W1", "W1/W2", "W1/W3"}
+    assert (ids["W1"].launch, ids["W1"].depth, ids["W1"].parent) == ("lead", 1, None)
+    for w in ("W1/W1", "W1/W2", "W1/W3"):
+        assert (ids[w].launch, ids[w].depth, ids[w].parent) == ("fleet", 2, "W1")
+    assert ids["W1/W2"].status == "done" and ids["W1/W3"].stopped == 1002
+    assert calls["lm1"].node == "W1" and calls["mW2"].node == "W1/W2"
+    assert bench_ledger.transcript_paths(work / ".superlite") == paths
+
+
+def test_lead_cwd_outside_work_read_nowhere(tmp_path):
+    outside = tmp_path / "elsewhere"
+    osd = outside / ".superlite"
+    _rep(osd, "T9", "W9", "implementer", "DONE")
+    (osd / "fleet.json").write_text(json.dumps({"workers": {"W9": {"role": "implementer"}}}), encoding="utf-8")
+    (osd / "metrics.jsonl").write_text(json.dumps(_stop_rec("W9", "superlite:implementer", tmp_path / "w9.jsonl", 5)) + "\n")
+    work, _, paths = _nested(tmp_path, False, False, lead_cwd=outside)
+    nodes, _ = bench_ledger.collect_run(work / ".superlite")
+    assert [n.id for n in nodes] == ["W1"]
+    assert bench_ledger.transcript_paths(work / ".superlite") == {"W1": paths["W1"]}
+    assert [f for f, _, _ in bench_ledger._folders(work / ".superlite")] == [work / ".superlite"]
