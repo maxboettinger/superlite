@@ -21,7 +21,7 @@
 
 The ship tool (`maxapp ship`, max-core `tools/maxapp` `stamp_base` and `capabilities/lib/docs-only`) accepts the green stamp of a first-parent ancestor for HEAD when every path changed from it to HEAD ends in `.md` or starts with `docs/` (names relative to the git top level, as `git diff --name-only` lists them) and the project's `.maxapp` does not set `ci_docs_only=no` (default `yes`).
 
-Ruling: finish checks only the archive commit's own files: `git -C <root> diff-tree --no-commit-id --name-only -r -z --no-renames <sha>` (top-level-relative names, so a nested app root keeps the ship tool's `docs/` meaning). It is docs only when that lists at least one file and each one ends in `.md` or starts with `docs/`, and `testcmd.read_maxapp(root).get("ci_docs_only", "yes")` is not `no`. A git error, an empty list or an unknown sha is not docs only (the old line stays).
+Ruling: finish checks only the archive commit's own files: `git -C <root> diff-tree --no-commit-id --name-only -r -z --no-renames <sha>` (top-level-relative names, so a nested app root keeps the ship tool's `docs/` meaning). It is docs only when that lists at least one file and each one ends in `.md` or starts with `docs/`, and `testcmd.read_maxapp(root).get("ci_docs_only", "yes")` is not `no`. A git error, an empty list or an unknown sha is not docs only (the old line stays). (superseded by T6: `ci_docs_only` is read as maxapp-get reads it, from the top-level marker file)
 Ruling: finish does not look for stamp files; the ship tool decides. The docs-only line names the archive commit's first parent (`git rev-parse <sha>^`); when that fails, the old line stays.
 
 The docs-only committed line, one line:
