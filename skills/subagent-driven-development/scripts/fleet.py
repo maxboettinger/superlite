@@ -41,7 +41,7 @@ While the run's fleet.json says off, `spawn` (both forms) starts nothing: `BLOCK
 `stop` drops the worker's tree `worker-<id>` unless a live process marks it busy (#614).
 While the budget is paused (spend above the cap), every `spawn` that names a `--plan` refuses: `BLOCKED: fleet spawn: budget: paused: ...`, exit 3, before any pane.
 `spawn` (not `--for-dispatch`, which dispatch gates itself) refuses on a nearly full disk: `BLOCKED: fleet spawn: disk: ...`, exit 3; below the warn level it warns on stderr (#614). A local spawn from a launchd session other than Aqua, in a project that drives a Mac app, prints one `fleet: warning: launchd session ...` stderr line (#798).
-`sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session; `status` names it after a worker found dead (#577).
+`sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session, and leaves a lead's ready workers to that lead; `status` names it after a worker found dead or resumed without its launch argv (#577, #1587).
 `spawn --for-review|--package ... --note FILE` appends FILE to the generated review brief under `## Coordinator notes` (#604).
 That brief copies the lead's standing note, then the lead brief's "copy this sentence into every worker brief." sentences, before those notes (#1310).
 `spawn --role writer --brief F` needs an `Output: <file>` line in F: the writer may write only that file, inside the project or the run folder (#604).
@@ -2218,6 +2218,19 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and (agent_gone(fs.name_of(sd, wid, w)) if worker_backend.of_worker(w) == "herdr" else worker_backend.for_worker(w, hc).gone(sd, wid, w)):  # herdr keeps its own probe line | O(1)
                 mark_dead(sd, wid)  # O(w)
                 newly.append(wid)  # O(1)
+        resumed, agents = [], None  # a live local Herdr worker whose claude lacks its launch argv (B508); one agent list per status | O(1)
+        for wid, w in fs.workers(sd).items():  # O(w)
+            if w.get("state") in ("ready", "busy") and not w.get("dead") and not w.get("machine") and w.get("role") != "layer" and worker_backend.of_worker(w) == "herdr" and (w.get("launch") or {}).get("argv") and wid not in newly:  # O(1)
+                if agents is None:  # O(1)
+                    try:  # O(1)
+                        agents = hc.agents()  # O(a)
+                    except Exception:  # noqa: BLE001 | O(1)
+                        agents = []  # O(1)
+                name = fs.name_of(sd, wid, w)  # O(1)
+                pane = next((x.get("pane_id") for x in agents if x.get("name") == name), None)  # O(a)
+                gone = fio._drift(pane, w["launch"]["argv"]) if pane else None  # an unlisted worker is not checked | O(p)
+                if gone:  # O(1)
+                    resumed.append(f"{wid} RESUMED (Herdr resumed its session without its launch argv: missing {', '.join(gone)}); run sl fleet restore --plan {sd}")  # O(1)
         try:  # what a busy worker waits on; never stops the status | O(w + p)
             waits = fleet_waits.suffixes(sd, fs.workers(sd))  # O(w + p)
         except Exception:  # noqa: BLE001 | O(1)
@@ -2245,6 +2258,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
                 if a.titles:  # O(1)
                     for tl in _status.task_title_lines(wid, w):  # O(t)
                         print(tl)  # O(1)
+        for line in resumed:  # O(w)
+            print(line)  # O(1)
         for wid in newly:  # O(w)
             print(f"dead: {wid} (its agent is gone); start a fresh one: {respawn_hint(sd, wid, str(sd))}")  # O(w)
         if any(worker_backend.of_worker(fs.workers(sd)[wid]) == "herdr" for wid in newly):  # a T3 worker has no pane to restore | O(w)
