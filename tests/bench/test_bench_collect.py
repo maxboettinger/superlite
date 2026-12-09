@@ -543,3 +543,54 @@ def test_collect_trial_judges_worktree(tmp_path, fast_runner, monkeypatch):
     assert (rec.score, rec.status) == (1.0, "success")
     assert [a[1] for a in asked] == [work]  # the root transcript is found from the folder the session started in
     assert _by(rec.nodes)["W2"].launch == "fleet" and _by(rec.nodes)["W3"].stopped == 3000
+
+
+NESTED = REPO / "bench" / "capabilities" / "tasks" / "nested-delegation"
+
+
+def _cwd_session(path: Path, cwd: Path, mid: str) -> Path:
+    """A session transcript whose rows record `cwd`, as Claude Code writes them."""
+    return _write(path, [{"type": "mode", "mode": "normal"},
+                         {"type": "user", "cwd": str(cwd), "message": {"role": "user", "content": "go"}},
+                         {"type": "assistant", "cwd": str(cwd), "message": {"id": mid, "model": MODEL, "content": [{"type": "text", "text": "x"}],
+                                                                           "usage": _u()}}])
+
+
+def _report(folder: Path, label: str, wid: str, role: str, status: str) -> None:
+    d = folder / "fleet" / "reports"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{label}.json").write_text(json.dumps({"status": status, "id": wid, "label": label, "role": role, "source": "transcript",
+                                                 "report": f".superlite/fleet/reports/{label}.md"}), encoding="utf-8")
+
+
+def test_collect_trial_nested_after_fleet_off(tmp_path, fast_runner, monkeypatch):
+    """The second live nested-delegation trial: the plan worktree existed at launch, the root ran `fleet stop W1; fleet
+    off` (no `fleet.json` names the lead's run folder), the lead ran `fleet stop --all`, `finish` and `orchestrator end`
+    (its stop records moved to `<work>/.superlite/runs/<id>`): the lead's workers are still found, so C4 passes."""
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    plugin = tmp_path / "checkout"
+    plugin.mkdir()
+    work = _repo(tmp_path / "work", NESTED / "start")
+    wt = work / ".claude" / "worktrees" / "nested-plan"
+    _g(work, "worktree", "add", "-q", str(wt), "-b", "nested-plan")
+    rsd, lsd = work / ".superlite", wt / ".superlite"
+    tx = tmp_path / "projects"
+    lead = _cwd_session(tx / "lead.jsonl", wt, "lm1")
+    _write(rsd / "metrics.jsonl", [{"ev": "stop", "t": 9000, "agent_id": "W1", "type": "fleet:lead", "transcript": str(lead),
+                                    "last": "Status: DONE", "bg": False}])
+    _report(rsd, "lead-nested-plan", "W1", "lead", "DONE_WITH_CONCERNS")
+    _report(lsd, "T1", "W1", "implementer", "DONE")
+    _report(lsd, "T2", "W1", "implementer", "DONE")
+    _report(lsd, "review-cart", "W2", "package-reviewer", "APPROVED")
+    dest = rsd / "runs" / "20261209-233619-nested-plan"
+    _write(dest / "metrics.jsonl", [{"ev": "stop", "t": 1000 + i, "agent_id": w, "type": f"fleet:{a}",
+                                     "transcript": str(_cwd_session(tx / f"{w}.jsonl", wt, f"m{w}")), "last": "", "bg": False}
+                                    for i, (w, a) in enumerate((("W1", "superlite:implementer"), ("W2", "superlite:package-reviewer")))])
+    (dest / "run.json").write_text(json.dumps({"id": dest.name, "worktree": str(wt)}), encoding="utf-8")
+    stream = _write(tmp_path / "stream.jsonl", [_init(plugin=plugin), _asst("m1"), _result()])
+    monkeypatch.setattr(bench_collect.bench_session, "find_transcript", lambda *a: None)
+    rec = bench_collect.collect_trial(stream, [rsd], work, NESTED, _meta(plugin), {}, before=[work, wt])
+    assert {c.id: c.passed for c in rec.checkpoints}["C4"] is True
+    ids = _by(rec.nodes)
+    assert (ids["W1"].launch, ids["W1"].depth, ids["W1"].parent) == ("lead", 1, "s1")
+    assert {n.id for n in rec.nodes if n.parent == "W1"} == {"W1/W1", "W1/W2"} and ids["W1/W2"].depth == 2
