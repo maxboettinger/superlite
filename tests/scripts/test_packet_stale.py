@@ -107,7 +107,7 @@ def write_pointer(proj: Path, started: float, mode: str = "full") -> Path:
 
 
 def test_packet_waits_for_older_full_run(proj):
-    target = write_pointer(proj, time.time() - 10)
+    target = write_pointer(proj, time.time() - 3600)
     threading.Timer(1.0, lambda: write_summary(target, passed=42)).start()
     r = packet(proj, "--wait-timeout", "5")
     assert r.returncode == 0, r.stderr
@@ -115,7 +115,7 @@ def test_packet_waits_for_older_full_run(proj):
 
 
 def test_packet_ignores_fresh_full_run(proj):
-    write_pointer(proj, time.time())
+    write_pointer(proj, time.time() + 3600)
     write_summary(proj / ".superlite" / "test-summary.json", passed=7)
     t0 = time.monotonic()
     packet(proj, "--wait-timeout", "30")
@@ -124,7 +124,7 @@ def test_packet_ignores_fresh_full_run(proj):
 
 
 def test_wait_timeout_falls_back(proj):
-    write_pointer(proj, time.time() - 10)
+    write_pointer(proj, time.time() - 3600)
     r = packet(proj, "--wait-timeout", "1")
     assert r.returncode == 0
     assert "timed out" in r.stderr
@@ -132,7 +132,7 @@ def test_wait_timeout_falls_back(proj):
 
 
 def test_fast_pointer_never_waits(proj):
-    write_pointer(proj, time.time() - 10, mode="fast")
+    write_pointer(proj, time.time() - 3600, mode="fast")
     t0 = time.monotonic()
     packet(proj, "--wait-timeout", "30")
     assert time.monotonic() - t0 < 5
