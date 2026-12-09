@@ -34,3 +34,4 @@
 - tests fast passed=33 failed=0 skipped=0 seconds=9.3
 - commit T1 36ae08edb8 Pin section built in cmd_packet
 - final review round 1: APPROVED (Claude reviewer, fast path); sol: 2 test findings fixed (F-T1-1, F-T2-1), 1 rejected
+- tests full passed=19966 failed=0 skipped=12 seconds=180.9

@@ -57,20 +57,13 @@
  "quality": {
   "tests": {
    "mode": "full",
-   "passed": 19965,
+   "passed": 19966,
    "failed": 0,
    "skipped": 12,
-   "seconds": 579.8,
+   "seconds": 180.9,
    "recorded": false
   },
-  "tests_newer": {
-   "mode": "fast",
-   "passed": 33,
-   "failed": 0,
-   "skipped": 0,
-   "seconds": 9.3,
-   "recorded": false
-  },
+  "tests_newer": null,
   "tests_from": "progress.md",
   "first_time_pass": 2,
   "first_time_n": 4,
