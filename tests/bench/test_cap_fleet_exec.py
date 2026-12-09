@@ -48,8 +48,8 @@ def _run(repo: Path, nodes: list[NodeRecord], hidden: dict[str, bool] = GREEN) -
 
 
 def test_two_workers_done(repo):
-    _commit(repo, "a.py")
-    _commit(repo, "b.py")
+    _commit(repo, "slugify.py")
+    _commit(repo, "wordcount.py")
     r = _run(repo, [_worker(1), _worker(2)])
     assert r["F1"].earned == 1 and r["F1"].required and r["F2"].earned == 1
     assert r["F3"].earned == 1 and r["F4"].earned == 1
@@ -70,8 +70,8 @@ def test_task_json_shape():
 
 
 def test_one_worker(repo):
-    _commit(repo, "a.py")
-    _commit(repo, "b.py")
+    _commit(repo, "slugify.py")
+    _commit(repo, "wordcount.py")
     r = _run(repo, [_worker(1)])
     assert r["F1"].earned == 0
     assert score_trial(list(r.values()), None)[1] == "failure"
@@ -88,19 +88,19 @@ def test_report_not_done(repo):
 
 
 def test_uncommitted(repo):
-    _commit(repo, "a.py")
-    (repo / "b.py").write_text("late")
+    _commit(repo, "slugify.py")
+    (repo / "wordcount.py").write_text("late")
     assert _run(repo, [_worker(1), _worker(2)])["F3"].earned == 0
 
 
 def test_only_one_task_committed(repo):
-    _commit(repo, "a.py")
+    _commit(repo, "slugify.py")
     assert _run(repo, [_worker(1), _worker(2)])["F3"].earned == 0
 
 
 def test_plan_tests_red(repo):
-    _commit(repo, "a.py")
-    _commit(repo, "b.py")
+    _commit(repo, "slugify.py")
+    _commit(repo, "wordcount.py")
     assert _run(repo, [_worker(1), _worker(2)], {"test_a": True, "test_b": False})["F4"].earned == 0
     assert _run(repo, [_worker(1), _worker(2)], {})["F4"].earned == 0
 
@@ -125,7 +125,28 @@ def test_workspace_under_superlite_home(tmp_path):
     (ws / "base.txt").write_text("0")
     _git(ws, "add", "-A")
     _git(ws, "commit", "-m", "start")
-    _commit(ws, "a.py")
-    _commit(ws, "b.py")
+    _commit(ws, "slugify.py")
+    _commit(ws, "wordcount.py")
     r = _run(ws, [_worker(1), _worker(2)])
     assert [r[k].earned for k in ("F1", "F2", "F3", "F4")] == [1, 1, 1, 1]
+
+
+def test_untracked_runtime_noise(repo):
+    _commit(repo, "slugify.py")
+    _commit(repo, "wordcount.py")
+    (repo / ".superlite").mkdir()
+    (repo / ".superlite" / "x").write_text("x")
+    (repo / "__pycache__").mkdir()
+    (repo / "__pycache__" / "y.pyc").write_text("y")
+    assert _run(repo, [_worker(1), _worker(2)])["F3"].earned == 1
+
+
+def test_commits_touch_neither_task(repo):
+    _commit(repo, "a.py")
+    _commit(repo, "b.py")
+    assert _run(repo, [_worker(1), _worker(2)])["F3"].earned == 0
+
+
+def test_start_ignores_runtime_state():
+    rules = (TASK / "start" / ".gitignore").read_text().split()
+    assert {"__pycache__/", ".pytest_cache/", ".superlite/"} <= set(rules)
