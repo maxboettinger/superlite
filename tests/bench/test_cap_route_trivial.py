@@ -19,33 +19,60 @@ def _stream(*calls: tuple[str, dict]) -> str:
     return "\n".join(json.dumps(r) for r in rows) + "\n"
 
 
-def _r3(stream: str) -> int:
-    (cp,) = checks.check(Path("."), stream, [], {})
+FIXED = 'print("Hello")\n'
+BROKEN = 'print("Helo")\n'
+
+
+def _work(root: Path, text: str | None = FIXED) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        (root / "greet.py").write_text(text)
+    return root
+
+
+def _r3(stream: str, tmp_path: Path, text: str | None = FIXED) -> int:
+    (cp,) = checks.check(_work(tmp_path / "w", text), stream, [], {})
     assert cp.id == "R3" and cp.required
     return int(cp.passed)
 
 
-def test_inline_edit():
-    assert _r3(_stream(("Read", {"file_path": "greet.py"}), ("Edit", {"file_path": "greet.py"}))) == 1
-    assert _r3(_stream(("Skill", {"skill": "superlite:start"}), ("Edit", {"file_path": "greet.py"}))) == 1
+def test_inline_edit(tmp_path):
+    assert _r3(_stream(("Read", {"file_path": "greet.py"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 1
+    assert _r3(_stream(("Skill", {"skill": "superlite:start"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 1
 
 
-def test_agent_call():
-    assert _r3(_stream(("Agent", {"prompt": "fix it"}), ("Edit", {"file_path": "greet.py"}))) == 0
+def test_agent_call(tmp_path):
+    assert _r3(_stream(("Agent", {"prompt": "fix it"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 0
 
 
-def test_routing_skill():
-    assert _r3(_stream(("Skill", {"skill": "superlite:brainstorming"}), ("Edit", {"file_path": "greet.py"}))) == 0
+def test_routing_skill(tmp_path):
+    assert _r3(_stream(("Skill", {"skill": "superlite:brainstorming"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 0
 
 
-def test_plan_file_written():
-    assert _r3(_stream(("Write", {"file_path": "docs/plans/fix.md"}), ("Edit", {"file_path": "greet.py"}))) == 0
-    assert _r3(_stream(("Write", {"file_path": ".superlite/plan.md"}), ("Edit", {"file_path": "greet.py"}))) == 0
+def test_plan_file_written(tmp_path):
+    assert _r3(_stream(("Write", {"file_path": "docs/plans/fix.md"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 0
+    assert _r3(_stream(("Write", {"file_path": ".superlite/plan.md"}), ("Edit", {"file_path": "greet.py"})), tmp_path) == 0
 
 
-def test_no_edit():
-    assert _r3(_stream(("Read", {"file_path": "greet.py"}))) == 0
-    assert _r3("") == 0
+def test_no_edit(tmp_path):
+    assert _r3(_stream(("Read", {"file_path": "greet.py"})), tmp_path, BROKEN) == 0
+    assert _r3("", tmp_path, BROKEN) == 0
+
+
+def test_edit_on_other_file_fails(tmp_path):
+    assert _r3(_stream(("Edit", {"file_path": "README.md"})), tmp_path, BROKEN) == 0
+
+
+def test_failed_edit_call_fails(tmp_path):
+    assert _r3(_stream(("Edit", {"file_path": "greet.py"})), tmp_path, BROKEN) == 0
+
+
+def test_missing_file_fails(tmp_path):
+    assert _r3(_stream(("Edit", {"file_path": "greet.py"})), tmp_path, None) == 0
+
+
+def test_shell_edit_passes(tmp_path):
+    assert _r3(_stream(("Bash", {"command": "sed -i s/Helo/Hello/ greet.py"})), tmp_path) == 1
 
 
 def test_task_files():
@@ -66,7 +93,7 @@ def _ws(tmp_path: Path) -> Path:
 
 
 def _r3_in(ws: Path, stream: str) -> int:
-    (cp,) = checks.check(ws, stream, [], {})
+    (cp,) = checks.check(_work(ws), stream, [], {})
     return int(cp.passed)
 
 
