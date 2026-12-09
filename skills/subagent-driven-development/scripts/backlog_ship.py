@@ -310,12 +310,45 @@ def _bump(a: argparse.Namespace, ctx: dict[str, Any]) -> int:  # O(1)
     import release_tag  # O(1)
     if release_tag.level(_current_version(wt) or "", v) != "patch":  # O(file) fail closed: unreadable, invalid or equal versions are refused too
         return _out(2, "refused: a lead bumps the patch number only (sl release minor|major)")  # O(1)
+    before = _head_tree(wt)  # O(1) + spawn
     for cmd in (["bash", "scripts/bump-version.sh", v], ["git", "commit", "-am", f"Bump version to {v}"]):  # O(1)
         rc, out = _run(cmd, wt)  # O(output)
         if rc != 0:  # O(1)
             return _out(3, f"BLOCKED: {' '.join(cmd[:2])} failed: {_tail(out)}; lock held")  # O(1)
     _set(ctx["root"], b["id"], version=v)  # O(batches)
-    return _out(0, f"{b['id']} version {v}")  # O(1)
+    carried = _carry_row(wt, before)  # O(n) + spawns
+    return _out(0, f"{b['id']} version {v}" + (f"; suite time row carried from {before[0][:7]}" if carried else ""))  # O(1)
+
+
+def _head_tree(wt: str | Path) -> tuple[str, str]:  # O(1) + spawn: HEAD and its tree, or ("", "")
+    rc, out = _run(["git", "rev-parse", "HEAD", "HEAD^{tree}"], wt)  # O(1)
+    parts = out.split()  # O(1)
+    return (parts[0], parts[1]) if rc == 0 and len(parts) == 2 else ("", "")  # O(1)
+
+
+def _carry_row(wt: str | Path, before: tuple[str, str]) -> list[dict[str, Any]]:  # O(n) + spawns: the pre-bump commit's suite time rows follow a bump commit that changed version files only (#1554); never raises
+    try:  # a carry error never changes the exit code | O(1)
+        if not before[0]:  # O(1)
+            return []  # O(1)
+        cfg = json.loads((Path(wt) / ".version-bump.json").read_text(encoding="utf-8"))  # O(file)
+        allowed = {str(f["path"]) for f in cfg["files"]}  # O(files)
+        rc, out = _run(["git", "diff", "--name-status", before[0], "HEAD"], wt)  # O(files)
+        lines = [x.split("\t") for x in out.splitlines() if x.strip()]  # O(files)
+        if rc != 0 or not lines or any(len(x) != 2 or x[0] != "M" or x[1] not in allowed for x in lines):  # O(files)
+            return []  # O(1)
+        head, tree = _head_tree(wt)  # O(1)
+        if not head or head == before[0]:  # O(1)
+            return []  # O(1)
+        import socket  # O(1)
+        import state  # O(1)
+        import suite_time  # O(1)
+        top = state.git_root(Path(wt))  # O(d)
+        repo = state.common_dir(top) if top else None  # O(d)
+        if repo is None:  # O(1)
+            return []  # O(1)
+        return suite_time.carry(suite_time.default_path(), before[0], before[1], head, tree, str(repo), socket.gethostname())  # O(n)
+    except (OSError, ValueError, KeyError, TypeError):  # O(1)
+        return []  # O(1)
 
 
 def _ref_pat(n: int | str) -> str:  # O(1)
