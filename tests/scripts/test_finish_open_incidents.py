@@ -167,13 +167,13 @@ def test_report_open_incidents_filtered(tmp_path):
 
 
 def test_stale_dropped_before_superseded_like_the_packet(tmp_path):
-    """The packet drops stale test failures first, then counts per location only the entries logged after its newest
-    resolved entry: an older open entry before a `fixed` one is closed, a later entry at that location stays open."""
+    """The packet drops stale test failures first, then counts open entries: a resolved test-failure entry that a
+    green run makes stale no longer closes the older open entry at its location; a red run keeps it and closes it."""
     older = entry(file="tests/test_a.py", line=1)
-    fixed = entry(file="tests/test_a.py", line=1, resolution="fixed")
-    log = write_log(tmp_path / "incidents.jsonl", [older, fixed, STALE])
-    assert finish.open_incidents(log, GREEN) == []
-    assert finish.open_incidents(log, RED) == [STALE]  # the red test is open again; `older` stays closed
+    fixed = dict(STALE, resolution="fixed")  # the failure's own context, so a green run covers it and drops it
+    log = write_log(tmp_path / "incidents.jsonl", [older, fixed])
+    assert finish.open_incidents(log, GREEN) == [older]  # stale filter first: `fixed` is gone, `older` stays open
+    assert finish.open_incidents(log, RED) == []  # `fixed` stays and closes `older`
 
 
 def test_pt_review_import_failure_falls_back(tmp_path, monkeypatch):
