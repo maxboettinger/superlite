@@ -248,3 +248,15 @@ def test_branch_of_private_state_folder_uses_the_launch_checkout(repo, tmp_path_
     monkeypatch.setattr(sys.modules["state"], "private", lambda p: True)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
     assert run_archive.branch_of(sd) == "feat"
+
+
+def test_end_keeps_the_launch_checkout_branch_for_a_private_state_folder(repo, tmp_path_factory, monkeypatch):
+    sd = tmp_path_factory.mktemp("priv") / ".superlite"
+    sd.mkdir()
+    monkeypatch.setattr(sys.modules["state"], "private", lambda p: True)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    put(sd, "stable.json", {})
+    two(sd)
+    orchestrator.end(sd)
+    lines = kept(sd)
+    assert len(lines) == 2 and {d["branch"] for d in lines} == {"feat"}
