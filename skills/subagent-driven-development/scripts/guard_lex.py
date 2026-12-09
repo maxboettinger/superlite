@@ -4,7 +4,7 @@
 
 A Segment holds the decoded words (quotes, backslashes and `$'...'` removed; a `$` expansion or backtick is kept as
 written and flags the word in `dyn`), the redirects split off even when glued to a word (`rm>/dev/null x`; an fd number
-or `{name}` before the operator is dropped), the heredoc bodies in order, the bodies of `$(...)`, backtick, `<(...)` and
+or `{name}` before the operator is no word and is kept in Redirect.fd), the heredoc bodies in order, the bodies of `$(...)`, backtick, `<(...)` and
 `>(...)` substitutions (also those inside an unquoted heredoc body and in a redirect target), a `( ... )` group as one
 `subshell` body, and `sep`, the separator after it (`&&`, `||`, `;`, `|`, `&`, a newline as `\\n`, or `""` for the last).
 `{ ...; }` is flattened, comments and line continuations are dropped, CRLF reads as LF, `;;` and a stray `)` (a case
@@ -406,13 +406,13 @@ class _Lex:  # O(n) over one text, each character read once per nesting level it
                 seg.bodies.extend(self._substitutions(body))  # O(len(body))
 
     # ---- segments ----------------------------------------------------------------------------------------------
-    def _redirect(self, cur: Segment, op: str, pending: list[tuple[Segment, str, bool, bool]]) -> None:  # O(n)
+    def _redirect(self, cur: Segment, op: str, pending: list[tuple[Segment, str, bool, bool]], fd: str = "") -> None:  # O(n)
         """self.i is after the operator: read the target word and record the redirect (and a heredoc to read later)."""
         s, n = self.s, self.n  # O(1)
         while self.i < n and (s[self.i] in _BLANK or s.startswith("\\\n", self.i)):  # O(n)
             self.i += 2 if s[self.i] == "\\" else 1  # O(1)
         target, _, quoted = self._word(cur.bodies)  # O(n)
-        cur.redirects.append(Redirect(op, target, self.flag, self.bare))  # O(1)
+        cur.redirects.append(Redirect(op, target, self.flag, self.bare, fd))  # O(1)
         if op in ("<<", "<<-"):  # O(1)
             pending.append((cur, target, op == "<<-", quoted))  # O(1)
 
@@ -528,15 +528,16 @@ class _Lex:  # O(n) over one text, each character read once per nesting level it
                     op = s[i:i + 2]  # O(1)
                 else:  # O(1)
                     op = c  # O(1)
+                fd = ""  # O(1)
                 if lastw[0] == i and not lastw[2] and _FD.fullmatch(lastw[1]) and cur.words \
                         and cur.words[-1] == lastw[1]:  # an fd number glued before the operator is no word | O(1)
-                    cur.words.pop()  # O(1)
+                    fd = cur.words.pop()  # O(1)
                     cur.dyn.pop()  # O(1)
                     cur.quoted.pop()  # O(1)
                     cur.globs.pop()  # O(1)
                     cur.bare.pop()  # O(1)
                 self.i = i + len(op)  # O(1)
-                self._redirect(cur, op, pending)  # O(n)
+                self._redirect(cur, op, pending, fd)  # O(n)
             else:  # a word | O(1)
                 text, dyn, quoted = self._word(cur.bodies)  # O(n)
                 flag = self.flag  # O(1)
