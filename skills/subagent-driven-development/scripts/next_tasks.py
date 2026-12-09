@@ -448,7 +448,22 @@ def _git_ok(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:  
         return None  # O(1)
 
 
-def _fix_pending(root: Path, ledger: Path, tid: str, files: Sequence[str], sent_ms: float) -> bool:  # O(ledger) + two git spawns | whether the reported fix of `files` is not yet in Tn's newest ledger checkpoint; a git error, no commit line or no ledger counts as committed
+def _blob_or_none(root: Path, sha: str, f: str) -> str | None:  # O(1) + process spawn | the object id of `f` in commit `sha`, None when the commit has no such path
+    r = _git_ok(root, "rev-parse", "--verify", "--quiet", f"{sha}:./{f}")  # process spawn
+    return r.stdout.strip() if r is not None and r.returncode == 0 and r.stdout.strip() else None  # O(1)
+
+
+def _file_differs(root: Path, sha: str, f: str) -> bool:  # O(1) + two git spawns | whether the work tree file `f` differs from commit `sha`, ignoring the index; missing on one side differs, missing on both is equal, a git error is equal
+    blob = _blob_or_none(root, sha, f)  # process spawn
+    if not (root / f).is_file():  # O(1)
+        return blob is not None  # O(1)
+    h = _git_ok(root, "hash-object", "--", f)  # process spawn
+    if h is None or h.returncode != 0:  # O(1)
+        return False  # O(1)
+    return h.stdout.strip() != blob  # O(1)
+
+
+def _fix_pending(root: Path, ledger: Path, tid: str, files: Sequence[str], report_mtime: float) -> bool:  # O(ledger) + git spawns | whether a reported fix of `files` is not yet in Tn's newest ledger checkpoint; a checkpoint made at or after the report file's mtime (whole seconds) counts as committed, as do a git error, no commit line and no ledger
     try:  # O(1)
         lines = ledger.read_text(encoding="utf-8", errors="replace").splitlines()  # O(ledger)
     except OSError:  # O(1)
@@ -459,19 +474,19 @@ def _fix_pending(root: Path, ledger: Path, tid: str, files: Sequence[str], sent_
         return False  # O(1)
     r = _git_ok(root, "log", "-1", "--format=%ct", shas[-1])  # process spawn
     try:  # O(1)
-        if r is None or r.returncode != 0 or float(r.stdout.strip()) * 1000 >= sent_ms:  # O(1)
+        if r is None or r.returncode != 0 or int(r.stdout.strip()) >= int(report_mtime):  # O(1)
             return False  # O(1)
     except ValueError:  # O(1)
         return False  # O(1)
-    d = _git_ok(root, "diff", "--quiet", shas[-1], "--", *files)  # process spawn
-    return d is not None and d.returncode == 1  # O(1)
+    return any(_file_differs(root, shas[-1], f) for f in files)  # O(files) + git spawns
 
 
 def review_held(plan: str | Path, sl_dir: str | Path, committed: Iterable[str], running: Iterable[str] = (), *, ledger: str | Path | None = None) -> dict[str, str]:  # O(L + w * n * f^2) + two git spawns per reported reviewer | {task id: reason} for uncommitted, not running tasks sharing a path with a task under package review (#1608)
     """Fleet on: a package-reviewer worker of this run holds the tasks sharing a path with each task it reviews while it is
     busy, blocked or stopping, and after it reported changed files of that task until the work tree equals the task's newest
-    ledger checkpoint (`ledger`, default <sl_dir>/progress.md) or the checkpoint is newer than the worker's `sent`."""
-    sl = Path(sl_dir)  # O(1)
+    ledger checkpoint (`ledger`, default <sl_dir>/progress.md) or the checkpoint is not older than the report file. A file
+    that several reviewed tasks own is pending only while it is pending for each of them."""
+    sl = Path(sl_dir).resolve()  # a relative --pool leaves the root `.`: resolve before stripping the root from reported paths | O(1)
     try:  # O(1)
         data = sibling("fleet_state").load(sl)  # O(w)
     except (ImportError, OSError, ValueError):  # O(1)
@@ -480,7 +495,7 @@ def review_held(plan: str | Path, sl_dir: str | Path, committed: Iterable[str], 
         return {}  # O(1)
     workers = data.get("workers") or {}  # O(1)
     info = parse_plan(plan)  # O(L)
-    done, busy, here = set(committed), set(running), sl.resolve()  # O(c)
+    done, busy = set(committed), set(running)  # O(c)
     root = sl.parent  # O(1)
     led = Path(ledger) if ledger is not None else sl / "progress.md"  # O(1)
     out: dict[str, str] = {}  # O(1)
@@ -491,22 +506,26 @@ def review_held(plan: str | Path, sl_dir: str | Path, committed: Iterable[str], 
             run = Path(w["state_dir"]).resolve()  # O(1)
             if w.get("machine") and run.parent.name == "remote":  # a remote record keeps <run>/remote/<wid>, as fleet_io.report_dir reads it | O(1)
                 run = run.parent.parent  # O(1)
-            if run != here:  # another run's worker | O(1)
+            if run != sl:  # another run's worker | O(1)
                 continue  # O(1)
         active = w.get("state") in ("busy", "blocked", "stopping")  # O(1)
         for tid in w.get("review") or []:  # O(review)
             if tid not in info:  # O(1)
                 continue  # O(1)
-            mine = task_paths(info, tid)  # O(len body)
+            owned = {o: task_paths(info, o) for o in w.get("review") or [] if o in info}  # O(review * len body)
+            mine = owned[tid]  # O(1)
             if not active:  # O(1)
                 label = str(w.get("task") or w.get("last_task") or "").split(",")[0].strip()  # O(len)
+                report = sl / "fleet" / "reports" / f"{label}.json"  # O(1)
                 try:  # O(1)
-                    files = json.loads((sl / "fleet" / "reports" / f"{label}.json").read_text(encoding="utf-8")).get("files")  # O(report)
+                    files = json.loads(report.read_text(encoding="utf-8")).get("files")  # O(report)
+                    mtime = report.stat().st_mtime  # O(1)
                 except (OSError, ValueError, AttributeError):  # O(1)
                     continue  # O(1)
                 rel = [f[len(str(root)) + 1:] if isinstance(f, str) and f.startswith(str(root) + os.sep) else f for f in files or ()]  # O(files)
                 own = [f for f in rel if isinstance(f, str) and owns_match(f, mine)]  # O(files * f)
-                if not own or not _fix_pending(root, led, tid, own, float(w.get("sent") or 0)):  # O(ledger) + git spawns
+                own = [f for f in own if all(_fix_pending(root, led, o, [f], mtime) for o, ps in owned.items() if owns_match(f, ps))]  # pending for every reviewed owner of the file | O(files * review * (ledger + f)) + git spawns
+                if not own:  # O(1)
                     continue  # O(1)
             for t in info:  # O(n) iterations
                 if t == tid or t in done or t in busy or t in out:  # O(1)

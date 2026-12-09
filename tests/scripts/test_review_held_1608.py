@@ -4,7 +4,8 @@ import os
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan
+from test_plan_tools import SCRIPTS, make_plan, run
+from test_stable_split import DISPATCH
 
 sys.path.insert(0, str(SCRIPTS))
 import dispatch as dp  # noqa: E402
@@ -248,3 +249,119 @@ def test_share_lines_transitive_group(tmp_path):  # F-T1-1
     out = dp.share_lines([("T4", "agent=a tier=sonnet")], nt.parse_plan(plan), ["T2"])
     assert len(out) == 1
     assert out[0].startswith("shares=T4 T2 a.py: review T2 together with T4, T5 once T4, T5 commit, not while they run; ")
+
+
+def repo_with(tmp_path, files, date="@1000000000 +0000"):  # a git repo whose first commit holds `files` {path: text}
+    git(tmp_path, "init")
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-m", "base", date=date)
+    return git(tmp_path, "rev-parse", "HEAD")
+
+
+def stamp(path, seconds):
+    os.utime(path, (seconds, seconds))
+
+
+def test_reported_file_absent_from_checkpoint_holds(tmp_path):  # F-T2-8: a file the reviewer created is untracked
+    plan, sd = setup(tmp_path)
+    sha = repo_with(tmp_path, {"README": "x"})
+    (sd).mkdir(exist_ok=True)
+    (sd / "progress.md").write_text(f"- commit T2 {sha} t2\n", encoding="utf-8")
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "maxapp").write_text("new", encoding="utf-8")  # untracked in the real index
+    reported(sd, ["tools/maxapp"])
+    assert set(held(plan, sd)) == {"T4"}
+
+
+def test_reported_untracked_file_equal_to_checkpoint_lifts(tmp_path):  # F-T2-8
+    plan, sd = setup(tmp_path)
+    sha = repo_with(tmp_path, {"tools/maxapp": "v1"})
+    git(tmp_path, "rm", "--cached", "-q", "tools/maxapp")  # in the checkpoint, not in the real index
+    sd.mkdir(exist_ok=True)
+    (sd / "progress.md").write_text(f"- commit T2 {sha} t2\n", encoding="utf-8")
+    reported(sd, ["tools/maxapp"])
+    assert held(plan, sd) == {}
+    (tmp_path / "tools" / "maxapp").write_text("v2", encoding="utf-8")
+    assert set(held(plan, sd)) == {"T4"}
+
+
+def test_checkpoint_after_send_before_report_keeps_hold(tmp_path):  # F-T2-8: the time shortcut reads the report's mtime
+    plan, sd = setup(tmp_path)
+    sha = repo_with(tmp_path, {"tools/maxapp": "v1"}, date="@1000000300 +0000")
+    sd.mkdir(exist_ok=True)
+    (sd / "progress.md").write_text(f"- commit T2 {sha} t2\n", encoding="utf-8")
+    (tmp_path / "tools" / "maxapp").write_text("v2", encoding="utf-8")  # the reviewer's fix, uncommitted
+    reported(sd, ["tools/maxapp"], sent=1000000200000)  # checkpoint is newer than sent, older than the report
+    stamp(sd / "fleet" / "reports" / "review-T2.json", 1000000500)
+    assert set(held(plan, sd)) == {"T4"}
+    stamp(sd / "fleet" / "reports" / "review-T2.json", 1000000300)  # checkpoint made at or after the report
+    assert held(plan, sd) == {}
+
+
+def test_relative_pool_path_keeps_absolute_report_path_held(tmp_path):  # F-T2-9
+    plan, sd = setup(tmp_path)
+    sha = repo_with(tmp_path, {"tools/maxapp": "v1", "src/d.py": "d"})
+    sd.mkdir(exist_ok=True)
+    (sd / "pool.json").write_text(json.dumps({"agents": []}), encoding="utf-8")
+    (sd / "progress.md").write_text(f"- commit T1 {sha} t1\n- commit T2 {sha} t2\n", encoding="utf-8")
+    (tmp_path / "tools" / "maxapp").write_text("v2", encoding="utf-8")
+    reported(sd, [str((tmp_path / "tools" / "maxapp").resolve())])
+    r = run(DISPATCH, "--plan", plan, "--pool", ".superlite/pool.json", cwd=tmp_path)
+    assert r.returncode == 0, r.both
+    assert "held=T4 shares tools/maxapp with T2 under package review (W3 reported" in r.err
+    assert "T4" not in [t for ln in r.out.splitlines() if ln.strip() for t in ln.split()[0].split(",")]
+
+
+def test_file_committed_by_one_owner_lifts_the_other(tmp_path):  # F-T2-10
+    tasks = [{"id": "T1", "owns": "src/f.py"}, {"id": "T2", "owns": "src/f.py, tools/maxapp"}, {"id": "T4", "owns": "tools/maxapp"}]
+    plan, sd = setup(tmp_path, tasks=tasks)
+    sha1 = repo_with(tmp_path, {"src/f.py": "v1", "tools/maxapp": "m"})
+    (tmp_path / "src" / "f.py").write_text("v2", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-m", "fix", date="@1000000900 +0000")
+    sha2 = git(tmp_path, "rev-parse", "HEAD")
+    sd.mkdir(exist_ok=True)
+    (sd / "progress.md").write_text(f"- commit T2 {sha1} t2\n- commit T1 {sha2} t1\n", encoding="utf-8")
+    reported(sd, ["src/f.py"], review=("T1", "T2"))
+    stamp(sd / "fleet" / "reports" / "review-T2.json", 1000000500)  # T1's checkpoint is after it, T2's before
+    assert held(plan, sd) == {}  # T2's sharer T4 stays free: the tree holds T1's committed fix
+    ledger = sd / "progress.md"
+    ledger.write_text(f"- commit T2 {sha1} t2\n- commit T1 {sha1} t1\n", encoding="utf-8")  # no owner has a checkpoint after the report
+    assert set(held(plan, sd)) == {"T4"}
+
+
+def dispatch_cli(tmp_path, tasks, edges, ledger, wave0=None):
+    plan = make_plan(tmp_path, tasks, edges=edges)
+    sd = tmp_path / ".superlite"
+    sd.mkdir(exist_ok=True)
+    (sd / "pool.json").write_text(json.dumps({"agents": []}), encoding="utf-8")
+    (sd / "progress.md").write_text(ledger, encoding="utf-8")
+    if wave0 is not None:
+        (sd / "briefs").mkdir()
+        (sd / "briefs" / "wave0.json").write_text(json.dumps(wave0), encoding="utf-8")
+    r = run(DISPATCH, "--plan", plan, "--pool", sd / "pool.json", "--ledger", sd / "progress.md", cwd=tmp_path)
+    assert r.returncode == 0, r.both
+    return r
+
+
+def test_shares_line_leaves_ledger_held_member_out(tmp_path):  # F-T2-6
+    tasks = [{"id": "T2", "owns": "a.py"}, {"id": "T4", "owns": "a.py, b.py"}, {"id": "T5", "owns": "b.py"}]
+    r = dispatch_cli(tmp_path, tasks, [("T2", "T4")], "- commit T2 bbbbbbb t2\n- Hold T5: x\n")
+    lines = [ln for ln in r.err.splitlines() if ln.startswith("shares=")]
+    assert len(lines) == 1 and lines[0].startswith("shares=T4 T2 a.py: review T2 together with T4 once T4 commits, not while T4 runs; "), r.err
+    out = dp.share_lines([("T4", "agent=a tier=sonnet")], nt.parse_plan(tmp_path / "plan.md"), ["T2"], held={"T5": "x"})
+    assert out == lines
+
+
+def test_shares_line_for_plan_wave0_task_not_synthesized_t0(tmp_path):  # F-T2-7
+    tasks = [{"id": "T1", "owns": "src/a.py"}, {"id": "T3", "owns": "src/a.py, pyproject.toml"}]
+    w0 = {"id": "T3", "synthetic": False, "owns": ["src/a.py", "pyproject.toml"], "stubs": [], "wait": []}
+    r = dispatch_cli(tmp_path, tasks, [], "- commit T1 aaaaaaa t1\n", wave0=w0)
+    assert r.out.startswith("T3 wave0 "), r.both
+    assert "shares=T3 T1 src/a.py" in r.err
+    (tmp_path / "x").mkdir()
+    r = dispatch_cli(tmp_path / "x", tasks[:1], [], "- commit T1 aaaaaaa t1\n", wave0={"id": "T0", "synthetic": True, "owns": ["src/a.py"], "stubs": [], "wait": []})
+    assert r.out.startswith("T0 wave0 ") and "shares=" not in r.err, r.both

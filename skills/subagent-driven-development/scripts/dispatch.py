@@ -309,7 +309,7 @@ def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running
     return out, evict  # O(1)
 
 
-def share_lines(lines: Sequence[tuple[str, str]], info: dict[str, dict[str, Any]], committed: Iterable[str]) -> list[str]:  # O(R * n * (n^2 * f^2)) | stderr `shares=` lines: an offered task sharing a path with a committed one, naming every uncommitted member of that one's share group (#1608)
+def share_lines(lines: Sequence[tuple[str, str]], info: dict[str, dict[str, Any]], committed: Iterable[str], held: Container[str] = ()) -> list[str]:  # O(R * n * (n^2 * f^2)) | stderr `shares=` lines: an offered task sharing a path with a committed one, naming every uncommitted, not ledger-held member of that one's share group (#1608)
     done = set(committed)  # O(c)
     out: list[str] = []  # O(1)
     for tasks, _ in lines:  # O(R)
@@ -323,7 +323,7 @@ def share_lines(lines: Sequence[tuple[str, str]], info: dict[str, dict[str, Any]
                 shared = nt.shared_paths(mine, nt.task_paths(info, c))  # O(f^2)
                 if not shared:  # O(1)
                     continue  # O(1)
-                members = [m for m in nt.share_group(info, c) if m not in done] or [t]  # O(n^2 * f^2)
+                members = [m for m in nt.share_group(info, c) if m not in done and m not in held] or [t]  # a held sharer is exempt from the order (#1373) | O(n^2 * f^2)
                 many = len(members) > 1  # O(1)
                 ln = (f"shares={t} {c} {', '.join(shared)}: review {c} together with {', '.join(members) if many else t} once {', '.join(members) if many else t} "  # O(f)
                       f"{'commit, not while they run' if many else 'commits, not while ' + t + ' runs'}; "  # O(1)
@@ -401,8 +401,8 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
     if running is None:  # the fleet's busy workers run tasks too (#595) | O(w)
         busy = busy + [t for t in fleet_running(Path(pool_path).parent, done) if t not in busy]  # O(w * busy)
     import wave0  # noqa: E402 | O(1) lazy
-    held = {t: r for t, r in nt.held_tasks(ledger).items() if t not in done}  # a committed task is no longer held | O(c)
-    held = {**nt.review_held(plan, Path(pool_path).parent, done, busy, ledger=ledger), **held}  # a sharer of a task under package review waits; a ledger hold wins (#1608) | O(L + w * n * f^2)
+    ledger_held = {t: r for t, r in nt.held_tasks(ledger).items() if t not in done}  # a committed task is no longer held | O(c)
+    held = {**nt.review_held(plan, Path(pool_path).parent, done, busy, ledger=ledger), **ledger_held}  # a sharer of a task under package review waits; a ledger hold wins (#1608) | O(L + w * n * f^2)
     info = wave0.pending_info(plan) or {}  # O(1) file read
     wid = info["id"] if isinstance(info.get("id"), str) else None  # O(1)
     w0 = bool(wid) and wid not in done and wid not in busy and wid not in held and not skip_t0(ledger, plan, wid)  # Wave 0 still pending | O(c)
@@ -412,9 +412,6 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
         print(f"held={t} {r}", file=sys.stderr)  # O(1)
     for hint in external_hints(lines, nt.parse_plan(plan)):  # O(R)
         print(hint, file=sys.stderr)  # O(1)
-    if fleet_state is None or not fleet_state.is_on(Path(pool_path).parent):  # no review record to read: name the order (#1608) | O(1)
-        for ln in share_lines(lines, nt.parse_plan(plan), done):  # O(R * n * f^2)
-            print(ln, file=sys.stderr)  # O(1)
     nt.print_unstable(nt.stable_blocked(plan, graph, done, busy_p, nt.taskgraph_full(plan).get("status", {}), held))  # O(n + e + S)
     gone = drop_evicted(pool_path, evict)  # an evicted agent is never offered by a later round | O(pool bytes)
     evict = {k: (v + "; removed from pool" if k in gone else v) for k, v in evict.items()}  # the evict line says it left the pool (#1564) | O(len evict)
@@ -429,6 +426,9 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
         lt = (cfg.get("lane") or {}).get("tier", "haiku")  # O(1)
         first: tuple[str, str] = (str(wid), f"wave0 tier={lt} agent={routing.tier_agent(cfg, lt)}")  # O(1)
         lines = [first] + lines  # O(R)
+    if fleet_state is None or not fleet_state.is_on(Path(pool_path).parent):  # no review record to read: name the order, also for a plan task that is the Wave 0 (#1608) | O(1)
+        for ln in share_lines(lines, nt.parse_plan(plan), done, ledger_held):  # O(R * n * f^2)
+            print(ln, file=sys.stderr)  # O(1)
     if tree_root(sd) is not None:  # only a pool in <root>/.superlite/ keeps the log (#804) | O(R)
         log_fresh(sd, lines)  # O(R)
     return lines, evict  # O(R)
