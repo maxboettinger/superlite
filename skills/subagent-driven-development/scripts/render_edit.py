@@ -161,6 +161,16 @@ def verify(root: Path, sd: Path) -> int:  # O(a + spawn) print whether each reco
         sent = {x for x in _fields(r.stdout) if x}  # O(a)
     rules: dict[str, str] = {}  # O(1)
     left = [rel for rel in here if rel not in sent]  # O(a)
+    if left:  # O(1) a nested repository: ls-files lists it as `sub/` and the tar recurses into it, whatever a parent ignore line says
+        dirs = sorted({d for rel in left for d in (p.as_posix() for p in Path(rel).parents) if d != "."})  # O(a*d)
+        if dirs:  # O(1)
+            n = _gitb(root, "--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--",
+                      *(os.fsencode(d) for d in dirs))  # O(1) + spawn
+            if n.returncode:  # O(1)
+                return _fail(f"git ls-files failed: {os.fsdecode(n.stderr).strip()}")  # O(1)
+            nested = [x for x in _fields(n.stdout) if x.endswith("/")]  # O(a)
+            sent |= {rel for rel in left if any(rel.startswith(d) for d in nested)}  # O(a*d)
+    left = [rel for rel in left if rel not in sent]  # O(a)
     if left:  # O(1)
         c = _gitb(root, "check-ignore", "-v", "-z", "--stdin", stdin=os.fsencode("\0".join(left) + "\0"))  # O(1) + spawn
         if c.returncode not in (0, 1):  # O(1)
@@ -168,15 +178,6 @@ def verify(root: Path, sd: Path) -> int:  # O(a + spawn) print whether each reco
         parts = _fields(c.stdout)  # O(a)
         for i in range(0, len(parts) - 3, 4):  # O(a) iterations
             rules[parts[i + 3]] = f"{parts[i]}:{parts[i + 1]}:{parts[i + 2]}"  # O(1)
-        open_ = [rel for rel in left if rel not in rules]  # O(a)
-        if open_:  # O(1) a nested repository: ls-files lists it as `sub/` and the tar recurses into it
-            dirs = sorted({d for rel in open_ for d in (p.as_posix() for p in Path(rel).parents) if d != "."})  # O(a*d)
-            if dirs:  # O(1)
-                n = _gitb(root, "--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--",
-                          *(os.fsencode(d) for d in dirs))  # O(1) + spawn
-                if n.returncode == 0:  # O(1)
-                    nested = [x for x in _fields(n.stdout) if x.endswith("/")]  # O(a)
-                    sent |= {rel for rel in open_ if any(rel.startswith(d) for d in nested)}  # O(a*d)
     bad = False  # O(1)
     for rel in files:  # O(a) iterations
         if rel in sent:  # O(1)
@@ -195,6 +196,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(k*(n + spawn))
         print(USAGE, file=sys.stderr)  # O(1)
         return 2  # O(1)
     cmd, rest, plan = args[0], args[1:], None  # O(1)
+    if cmd == "verify" and (rest and (len(rest) != 2 or rest[0] != "--plan")):  # O(1) verify takes no argument or exactly `--plan P`
+        print(USAGE, file=sys.stderr)  # O(1)
+        return 2  # O(1)
     if "--plan" in rest:  # O(k)
         i = rest.index("--plan")  # O(k)
         plan = rest[i + 1] if i + 1 < len(rest) else None  # O(1)

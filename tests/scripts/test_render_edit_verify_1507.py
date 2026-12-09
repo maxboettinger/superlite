@@ -171,3 +171,44 @@ def test_usage_names_verify(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
     assert render_edit.main(["bogus"]) == 2
     assert "verify" in capsys.readouterr().err
+
+
+def test_verify_nested_repository_sent_despite_exclude_line(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    sub = r / "Demo" / "sub"
+    sub.mkdir()
+    subprocess.run(["git", "-C", str(sub), "init", "-q"], check=True)
+    assert render_edit.main(["start", "Demo/sub/x.mjs"]) == 0
+    (sub / "x.mjs").write_text("x\n", encoding="utf-8")
+    _exclude(r, "Demo/sub/x.mjs")
+    capsys.readouterr()
+    assert render_edit.main(["verify"]) == 0
+    assert capsys.readouterr().out == "sent Demo/sub/x.mjs\n"
+
+
+def test_verify_ancestor_lookup_failure_exit_2(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    r = repo(tmp_path, monkeypatch)
+    assert render_edit.main(["start", "Demo/driver.mjs"]) == 0
+    (r / "Demo" / "driver.mjs").write_text("x\n", encoding="utf-8")
+    _exclude(r, "driver.mjs")
+    real = render_edit._gitb
+
+    def fake(root, *args, **kw):
+        if "--cached" not in args and "ls-files" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: x")
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(render_edit, "_gitb", fake)
+    capsys.readouterr()
+    assert render_edit.main(["verify"]) == 2
+    assert "git ls-files failed" in capsys.readouterr().err
+
+
+def test_verify_rejects_bad_arguments(tmp_path, monkeypatch, capsys):
+    _env(monkeypatch)
+    repo(tmp_path, monkeypatch)
+    for bad in (["verify", "--plan"], ["verify", "--plna", "x"], ["verify", "extra"]):
+        assert render_edit.main(bad) == 2
+        assert render_edit.USAGE in capsys.readouterr().err
