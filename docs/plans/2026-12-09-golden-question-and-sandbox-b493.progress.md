@@ -1,0 +1,29 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- unblocked: dispatched T1 T2 at 11:54:25; waiting on fixes: none
+- Ruling: accept predicted 60.9 min - three small tasks, T3 docs wait for T1 and T2; the forecast counts 5x contention - cost if wrong: about 20 min
+- tests fast passed=0 failed=9 skipped=0 seconds=1.1
+- tests fast passed=18 failed=10 skipped=0 seconds=0.7
+- tests fast passed=28 failed=0 skipped=0 seconds=0.7
+- tests fast passed=164 failed=0 skipped=0 seconds=14.0
+- tests fast passed=28 failed=0 skipped=0 seconds=0.7
+- commit T1 88f2a02e49 Question in the golden row
+- commit T2 68c2c468ee Eval sandbox probe on the machine
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=116 failed=0 skipped=0 seconds=4.3
+- tests fast passed=192 failed=0 skipped=0 seconds=37.5
+- commit T3 4f4ffd1204 Docs for both issues
+- unblocked: dispatched T4 T5 T6 at 12:00:44; waiting on fixes: none
+- Ruling: plan pass 1: astra-2, astra-3, astra-4, sol-1 to sol-7 accepted as fix tasks T4 and T5; astra-1, astra-5, astra-6, astra-7, sol-8 rejected (opinion reject reasons); T6 moves the misplaced release-row clause
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=5 failed=10 skipped=0 seconds=0.6
+- tests fast passed=172 failed=0 skipped=0 seconds=25.1
+- tests fast passed=8 failed=5 skipped=0 seconds=1.1
+- tests fast passed=32 failed=0 skipped=0 seconds=2.0
+- commit T4 0907d291d0 Harden the question reader and the machine-check interrupt
+- commit T5 754b9c1d4f Harden the sandbox probe and test it through both CLIs
+- commit T6 fa014fd4f3 Move the release row's question clause
+- tests fast passed=17 failed=0 skipped=0 seconds=1.3
+- tests fast passed=32 failed=0 skipped=0 seconds=1.1
+- tests full passed=19984 failed=0 skipped=12 seconds=1173.5
+- commit T1 3d081cb869 Question in the golden row
+- final review round 1: APPROVED (FR1, no findings); sol review-1: 4 findings fixed by F-T1-1 (sol-2 scoped to the descriptor check, sol-3, sol-4, sol-6), sol-1 and sol-5 rejected
