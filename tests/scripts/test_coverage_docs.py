@@ -9,11 +9,15 @@ BRAINSTORM = (ROOT / "skills/brainstorming/SKILL.md").read_text()
 WRITING = "\n".join(p.read_text() for p in sorted((ROOT / "skills/writing-plans").glob("*.md")))
 REVIEW = (ROOT / "skills/writing-plans/review-plan.md").read_text()
 
+OVERFLOW = ("brainstorming SKILL.md is over its 10000-character cap: cut a passage the file, or a file it sends the agent to, "
+            "already states, or move detail one branch needs into the file that branch reads: coverage.md (coverage pass), "
+            "../writing-plans/review-plan.md (human review plan), ../subagent-driven-development/orchestrator.md (orchestrator choice) (#1613)")
+
 
 def test_brainstorming_points_at_the_pass():
     for phrase in ("coverage.md", "**Coverage:** off", "## Coverage", "spike"):
         assert phrase in BRAINSTORM, phrase
-    assert len(BRAINSTORM) <= 10000  # 9,500 before #626 listed the 14 coverage categories inline
+    assert len(BRAINSTORM) <= 10000, OVERFLOW  # 9,500 before #626 listed the 14 coverage categories inline; 9,240 after #1613
 
 
 def test_writing_plans_names_coverage():
