@@ -3490,7 +3490,7 @@ def task_cmd_spec(a: argparse.Namespace, quiet: bool = False) -> dict[str, Any] 
     wrapped = remote_wrap(fast_cmd, cmd) if isinstance(fast_cmd, str) else None  # O(len^2)
     if wrapped:  # O(1)
         if not quiet:  # O(1)
-            print(f"run_tests: {a.task}'s **Tests:** cmd= runs through maxapp remote, as the project's fast command does: {wrapped}", file=sys.stderr)  # O(1)
+            print(f"run_tests: {a.task}'s **Tests:** cmd= runs through {ship_tool.name()} remote, as the project's fast command does: {wrapped}", file=sys.stderr)  # O(1)
         cmd = wrapped  # O(1)
     return {"language": "task", "python": False, "command": cmd, "junit": "", "env": base.get("env") or {}, "setup": base.get("setup") or "",  # O(1)
             "source": "plan", "origin": f"{plan}: {a.task} **Tests:** cmd=", "isolate": bool(base.get("isolate")), "bare": bare}  # O(1)

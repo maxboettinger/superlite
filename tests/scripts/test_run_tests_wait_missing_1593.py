@@ -97,7 +97,7 @@ PASSED_RED = "echo '3 passed'; exit 1"
 
 def proj_run(proj, *args, path=None, timeout=120):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-    env.update(DISK_FREE, SUPERLITE_HOME=str(proj / "home"), PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(proj / "maxapp.args"))
+    env.update(DISK_FREE, SUPERLITE_HOME=str(proj / "home"), SUPERLITE_SHIP_TOOL="maxapp", PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(proj / "maxapp.args"))
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     return subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), *map(str, args)],
