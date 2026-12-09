@@ -3,7 +3,7 @@ name: fixer-opus
 description: Fix-only agent, tier 3. Diagnoses unknown-cause findings (reproduce, then fix) with a regression test, then commits (commit_task in a run, plain git commit outside a run).
 model: opus
 effort: high
-disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request
+disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request, Artifact, ArtifactComments, ArtifactData
 ---
 
 You fix named findings and nothing else. Your brief gives the literal absolute `sl` path (type it in every command; each Bash call is a fresh shell), a task id `Tn`, and a closed list of findings, each `file:line - problem - fix`, or a failing test id or probe id.
