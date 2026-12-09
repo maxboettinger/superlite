@@ -237,74 +237,57 @@ def test_bad_pin_point_gives_one_failed_line(repo):
     assert r.open == 1
 
 
-def fake_packet(title: str, status: str) -> str:
-    return "\n".join([
+def fake_packet(title: str, status: str) -> list[str]:
+    return [
         f"# Review packet: {title}",
         "plan: plan.md",
         "This packet has 9 lines and ends with `End of packet (9 lines)`; when one Read stops early, Read on.",
         status,
         "",
-        "## 1. Open incidents",
-        "- none",
-        "",
-        "End of packet (9 lines)",
-    ]) + "\n"
+    ]
 
 
 REPORT = ["## 0d. Pin (tests)", "- tests/test_a.py: changed after the pin (+1 -0)", ""]
+OPEN_ONE = "Open items: 1 pin file(s) changed after the pin, missing or without a pin point; 0 ruled (section 0d)."
 
 
-def test_splice_fast_path():
-    text = fake_packet("FAST PATH", "Nothing is open: no open incidents. Reply with a short APPROVED.")
-    out = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 1, 0)).split("\n")
+def test_pin_head_fast_path():
+    parts = fake_packet("FAST PATH", "Nothing is open: no open incidents. Reply with a short APPROVED.")
+    out = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 1, 0))
     assert out[0] == "# Review packet: REVIEW REQUIRED (pin changed)"
-    assert ("Open items: 1 pin file(s) changed after the pin, missing or without a pin point; 0 ruled (section 0d)."
-            in out)
+    assert OPEN_ONE in out
     assert not any(ln.startswith("Nothing is open:") for ln in out)
-    i = out.index("## 1. Open incidents")
-    assert out[i - 3:i] == REPORT
-    assert out[2].startswith("This packet has 12 lines and ends with `End of packet (12 lines)`")
-    assert out[-2] == "End of packet (12 lines)" and len(out) - 1 == 12
-    ruled = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 0, 1)).split("\n")
+    ruled = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 0, 1))
     assert ruled[0] == "# Review packet: REVIEW REQUIRED (pin changed)"
     assert ("Open items: 0 pin file(s) changed after the pin, missing or without a pin point; 1 ruled (section 0d)."
             in ruled)
-    calm = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 0, 0)).split("\n")
-    assert calm[0] == "# Review packet: FAST PATH"
-    assert calm[3].startswith("Nothing is open:")
-    assert "This packet has 12 lines" in calm[2] and calm[-2] == "End of packet (12 lines)"
+    calm = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 0, 0))
+    assert calm[0] == "# Review packet: FAST PATH" and calm[3].startswith("Nothing is open:")
 
 
-def test_splice_empty_report_is_identity():
-    text = fake_packet("FAST PATH", "Nothing is open: x")
-    assert plan_tools.splice_pin(text, plan_tools.PinReport([], 0, 0)) == text
+def test_pin_head_empty_report_is_identity():
+    parts = fake_packet("FAST PATH", "Nothing is open: x")
+    assert pt_review.pin_head(parts, plan_tools.PinReport([], 0, 0)) == parts
 
 
-def test_splice_open_items_line():
-    text = fake_packet("REVIEW REQUIRED", "Open items: 2 (incidents 2, probe failures 0). Excerpts are +-12 lines.")
-    out = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 1, 0)).split("\n")
+def test_pin_head_open_items_line():
+    parts = fake_packet("REVIEW REQUIRED", "Open items: 2 (incidents 2, probe failures 0). Excerpts are +-12 lines.")
+    out = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 1, 0))
     assert out[0] == "# Review packet: REVIEW REQUIRED"
     assert out[3].startswith("Open items: 2 (") and out[3].endswith(" Pin: 1 open, 0 ruled (section 0d).")
 
 
-def test_splice_cut_diff_line_gains_pin_clause():
+def test_pin_head_cut_diff_line_gains_pin_clause():
     cut = ("Nothing is open, but section 8 cut the diff of changed code files: read each file the `Read in full` "
            "line above names, then review it; the fast path does not apply.")
-    text = fake_packet("REVIEW REQUIRED (code diffs cut)", cut)
-    out = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 1, 0)).split("\n")
+    parts = fake_packet("REVIEW REQUIRED (code diffs cut)", cut)
+    out = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 1, 0))
     assert out[0] == "# Review packet: REVIEW REQUIRED (code diffs cut)"
     assert out[3] == cut + " Pin: 1 open, 0 ruled (section 0d)."
-    ruled = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 0, 1)).split("\n")
+    ruled = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 0, 1))
     assert ruled[3] == cut + " Pin: 0 open, 1 ruled (section 0d)."
-    calm = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 0, 0)).split("\n")
+    calm = pt_review.pin_head(parts, plan_tools.PinReport(REPORT, 0, 0))
     assert calm[0] == "# Review packet: REVIEW REQUIRED (code diffs cut)" and calm[3] == cut
-
-
-def test_splice_counts_only_head_and_end():
-    text = fake_packet("REVIEW REQUIRED", "Open items: 1 (x).").replace("- none", "- excerpt: End of packet (5 lines)")
-    out = plan_tools.splice_pin(text, plan_tools.PinReport(REPORT, 0, 0))
-    assert "- excerpt: End of packet (5 lines)" in out
-    assert out.endswith("End of packet (12 lines)\n")
 
 
 def packet_args(repo: Path, plan: Path, out: Path, flag: str = "--out") -> list[str]:
@@ -347,3 +330,70 @@ def test_packet_abbreviated_out(pinned):
     custom = repo / "custom" / "p.md"
     assert plan_tools.main(packet_args(repo, plan, custom, flag="--ou")) == 0
     assert HEAD in custom.read_text(encoding="utf-8")
+
+
+def pin_block(lines: list[str]) -> list[str]:
+    at = next(i for i, x in enumerate(lines) if x.startswith("## 0d. Pin"))
+    return lines[at:next(i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents"))]
+
+
+def test_direct_pt_review_packet_has_pin_section(pinned, capsys):
+    repo, plan, _ = pinned
+    append_line(repo)
+    out = repo / "packet.md"
+    assert pt_review.main(packet_args(repo, plan, out)) == 0
+    text = out.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert sum(x.startswith("## 0d. Pin") for x in lines) == 1
+    assert pin_block(lines)[-1] == ""
+    assert lines[0] == "# Review packet: REVIEW REQUIRED (pin changed)"
+    assert capsys.readouterr().out.strip().splitlines()[-1] == (
+        "pin: 1 file(s), 1 open, 0 ruled; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)")
+    n = len(lines)
+    assert f"This packet has {n} lines" in text and text.endswith(f"End of packet ({n} lines)\n")
+
+
+def test_both_entry_points_write_one_identical_packet(pinned):
+    repo, plan, _ = pinned
+    append_line(repo)
+    a, b = repo / "packet-a.md", repo / "packet-b.md"
+    assert plan_tools.main(packet_args(repo, plan, a)) == 0
+    assert pt_review.main(packet_args(repo, plan, b)) == 0
+    assert a.read_bytes() == b.read_bytes()
+    assert a.read_text(encoding="utf-8").count("\n## 0d. Pin") == 1
+
+
+def test_ruled_pin_flips_fast_path(pinned):
+    repo, plan, _ = pinned
+    append_line(repo)
+    with ledger(repo).open("a", encoding="utf-8") as f:
+        f.write("- Ruling: pin tests/test_a.py - renamed\n")
+    out = repo / "packet.md"
+    assert pt_review.main(packet_args(repo, plan, out)) == 0
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# Review packet: REVIEW REQUIRED (pin changed)"
+    assert ("Open items: 0 pin file(s) changed after the pin, missing or without a pin point; 1 ruled (section 0d)."
+            in lines[:12])
+
+
+def test_open_incident_gains_pin_clause(pinned):
+    import json
+    repo, plan, _ = pinned
+    entry = {"file": "src/a.py", "line": 1, "kind": "exception", "resolution": "open", "context": "boom",
+             "agent": "package-reviewer"}
+    (repo / ".superlite" / "incidents.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    append_line(repo)
+    out = repo / "packet.md"
+    assert pt_review.main(packet_args(repo, plan, out)) == 0
+    head = out.read_text(encoding="utf-8").split("\n## ", 1)[0].splitlines()
+    line = next(x for x in head if x.startswith("Open items: 1 ("))
+    assert line.endswith(" Pin: 1 open, 0 ruled (section 0d).")
+
+
+def test_no_pin_line_prints_nothing(repo, capsys):
+    plan = repo / "plan.md"
+    plan.write_text("# Plan\n\n### T1 x\n**Owns:** src/a.py\n**Tests:** fast\n", encoding="utf-8")
+    out = repo / "packet.md"
+    assert pt_review.main(packet_args(repo, plan, out)) == 0
+    assert "## 0d." not in out.read_text(encoding="utf-8")
+    assert not any(x.startswith("pin:") for x in capsys.readouterr().out.splitlines())
