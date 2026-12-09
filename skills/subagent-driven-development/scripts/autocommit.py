@@ -24,6 +24,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -377,8 +378,65 @@ def entry_subjects(entries: Sequence[dict[str, Any]], plan: str | Path | None, r
         return [e["title"] for e in entries]
     assert plan is not None  # plan_tasks returned tasks: a plan was given
     head = header_fields(plan)
-    return [render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]])
-            if e.get("task") in tasks else e["title"] for e in entries]
+    out: list[str] = []
+    for e in entries:
+        if e.get("task") not in tasks:
+            out.append(e["title"])
+            continue
+        mark = entry_fix(e)
+        if mark:
+            out.append(fix_subject(e["task"], mark, plan, root))
+        else:
+            out.append(render_subject(subject_template(plan, root, tasks[e["task"]]), e["task"], tasks[e["task"]]["title"], head, tasks[e["task"]]))
+    return out
+
+
+@dataclass(frozen=True)
+class FixMark:
+    """A fixer's checkpoint: the finding ids it closes and the first finding's problem text."""
+    ids: tuple[str, ...]
+    summary: str
+
+
+CONVENTIONAL = re.compile(r"^[a-z]+(\([^)]*\))?!?: ")
+FIX_TEXT_MAX = 72
+
+
+def entry_fix(entry: Mapping[str, Any]) -> FixMark | None:
+    """The FixMark a state entry stores under "fix", or None."""
+    raw = entry.get("fix")
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("ids"), list) or not raw["ids"]:
+        return None
+    return FixMark(tuple(str(i) for i in raw["ids"]), str(raw.get("summary") or ""))
+
+
+def fix_text(mark: FixMark) -> str:
+    """The title words of a fix subject: the summary's first clause, at most 72 characters, or the ids."""
+    text = re.sub(r"\s+", " ", mark.summary).strip()
+    text = re.split(r"\. |; ", text, maxsplit=1)[0].rstrip(".").strip()
+    if not text:
+        return ", ".join(mark.ids)
+    if len(text) > FIX_TEXT_MAX:
+        cut = text[:FIX_TEXT_MAX]
+        if text[FIX_TEXT_MAX] != " " and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        text = cut.rstrip(" .;,")
+    more: str = f" (+{len(mark.ids) - 1} more)" if len(mark.ids) > 1 else ""
+    return str(text) + more
+
+
+def fix_subject(tid: str, mark: FixMark, plan: str | Path | None, root: str | Path | None = None) -> str:
+    """The task's subject with the fix text as its title; a conventional type becomes `fix`, else the title starts `fix: `."""
+    text = fix_text(mark)
+    if not plan:
+        return f"{tid}: fix: {text}"
+    info = (plan_tasks(plan) or {}).get(tid)
+    template, head = subject_template(plan, root, info), header_fields(plan)
+    out = render_subject(template, tid, text, head, info)
+    m = CONVENTIONAL.match(out)
+    if m:
+        return str("fix" + (m.group(1) or "") + ": " + out[m.end():])
+    return render_subject(template, tid, f"fix: {text}", head, info)
 
 
 def plan_key(plan: str | Path | None) -> str | Path | None:
@@ -409,7 +467,7 @@ def run_id(plan: str | Path | None) -> str:  # O(1) plus one git call
     return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"  # O(1)
 
 
-def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> tuple[str, bool]:
+def record(tid: str, title: str, files: list[str], plan: str | Path | None, fix: FixMark | None = None) -> tuple[str, bool]:
     """Shadow-commit `files` on top of the previous checkpoint (HEAD for the first); return (sha, reused).
 
     When the staged tree equals the parent's and the task already has an entry, nothing is
@@ -440,11 +498,14 @@ def record(tid: str, title: str, files: list[str], plan: str | Path | None) -> t
         if same:
             reused: str = same[-1]["sha"]
             return reused, True
-    msg = subject(tid, title, plan)
+    msg = fix_subject(tid, fix, plan) if fix else subject(tid, title, plan)
     cmd = ["commit-tree", tree, "-m", msg] + (["-p", parent] if parent else [])
     sha = git(*cmd).stdout.strip()
     git("update-ref", f"{REF_ROOT}/{st['run']}/{tid}", sha)
-    st["entries"].append({"task": tid, "sha": sha, "title": msg, "files": files})
+    entry: dict[str, Any] = {"task": tid, "sha": sha, "title": msg, "files": files}
+    if fix:
+        entry["fix"] = {"ids": list(fix.ids), "summary": fix.summary}
+    st["entries"].append(entry)
     save_state(st)
     return sha, False
 
@@ -550,24 +611,41 @@ def replay_tree(parent: str | None, entry: Mapping[str, Any]) -> str:
         Path(idx).unlink(missing_ok=True)
 
 
+def group_indexes(entries: Sequence[dict[str, Any]]) -> list[list[int]]:
+    """Entry positions per commit group, in first-seen order.
+
+    A task whose first entry has no fix mark is one group. A task whose first entry has a fix mark
+    starts a group at each entry whose mark ids differ from its current group's; an entry without a mark joins the current group."""
+    groups: list[list[int]] = []
+    current: dict[str, list[int]] = {}
+    for i, e in enumerate(entries):
+        g = current.get(e["task"])
+        mark, head = entry_fix(e), entry_fix(entries[g[0]]) if g else None
+        if g is None or (mark and head and mark.ids != head.ids):
+            g = current[e["task"]] = []
+            groups.append(g)
+        g.append(i)
+    return groups
+
+
 def squash_entries(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One entry per task in first-seen order: newest sha, first title, union of files in first-seen order."""
-    groups = {}
-    for e in entries:
-        g = groups.get(e["task"])
-        if g is None:
-            groups[e["task"]] = {"task": e["task"], "sha": e["sha"], "title": e["title"], "files": list(e["files"])}
-        else:
-            g["sha"] = e["sha"]
-            g["files"] += [f for f in e["files"] if f not in g["files"]]
-    return list(groups.values())
+    """One entry per commit group in first-seen order: newest sha, first title and fix mark, union of files in first-seen order."""
+    out = []
+    for idx in group_indexes(entries):
+        first = entries[idx[0]]
+        g = {"task": first["task"], "sha": entries[idx[-1]]["sha"], "title": first["title"], "files": []}
+        if "fix" in first:
+            g["fix"] = first["fix"]
+        for i in idx:
+            g["files"] += [f for f in entries[i]["files"] if f not in g["files"]]
+        out.append(g)
+    return out
 
 
 def interleaved_file(entries: Sequence[dict[str, Any]]) -> str:
-    """First file where another task's entry sits between a task's first and last entry and touches its files."""
-    for g in squash_entries(entries):
-        pos = [i for i, e in enumerate(entries) if e["task"] == g["task"]]
-        for e in entries[pos[0] + 1:pos[-1]]:
+    """First file where another task's entry sits between a group's first and last entry and touches its files."""
+    for idx, g in zip(group_indexes(entries), squash_entries(entries)):
+        for e in entries[idx[0] + 1:idx[-1]]:
             if e["task"] != g["task"]:
                 for f in e["files"]:
                     if f in g["files"]:
