@@ -1301,6 +1301,42 @@ def pin_owners(plan: Plan, pins: list[str]) -> dict[str, list[str]]:  # O(n*p*o*
     return {f: [t.id for t in tasks if next_tasks.owns_match(f, t.owns)] for f in pins}  # O(n*p*o*s)
 
 
+def wait_ancestors(plan: Plan, graph: dict[str, list[str]]) -> dict[str, set[str]]:  # O(L*s + e*(q*s + n)) ancestors over the edges dispatch waits for
+    hard = hard_edges(plan)  # O(L*s)
+
+    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
+        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
+            return True  # O(1)
+        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
+
+    return ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+
+
+LOCK_MANIFESTS = ("package.json", "pyproject.toml", "Cargo.toml", "Package.swift", "go.mod", "Gemfile")  # O(1)
+
+
+def lockfile_warnings(plan: Plan, graph: dict[str, list[str]]) -> list[str]:  # O(n*o + n^2 + e*(q*s + n)) #1619: a lockfile task that can run beside another task
+    import wave0  # lazy (wave0 imports this module) | O(1)
+    locks = {name for name, _ in wave0.LOCKFILES} | {"Cargo.lock", "Package.resolved", "go.sum", "poetry.lock", "Gemfile.lock"}  # O(1)
+    live = [t for t in plan.tasks if t.status != "draft" and t.id in graph]  # O(n*k*s)
+    if len(live) < 2:  # O(1)
+        return []  # O(1)
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
+    out: list[str] = []  # O(1)
+    for t in live:  # O(n) iterations
+        held = [o for o in t.owns if o.rsplit("/", 1)[-1] in locks]  # O(o)
+        if not held:  # O(1)
+            continue  # O(1)
+        folders = {o.rpartition("/")[0] for o in held}  # O(o)
+        files = [o for o in t.owns if o in held or (o.rsplit("/", 1)[-1] in LOCK_MANIFESTS and o.rpartition("/")[0] in folders)]  # O(o)
+        beside = [u.id for u in live if u.id != t.id and t.id not in sure.get(u.id, set()) and u.id not in sure.get(t.id, set())]  # O(n)
+        if beside:  # O(1)
+            out.append(f"WARNING: LOCKFILE: {t.id} owns {', '.join(files)} and can run in parallel with {', '.join(beside)}; "  # O(o + n)
+                       "a frozen-lockfile install in a parallel task fails while the manifest and the lockfile disagree: "
+                       f"order {t.id} before or after every other task with taskgraph edges, and change the manifest and the lockfile in one step")
+    return out  # O(1)
+
+
 def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n + q*s)) #1514: source changes wait for the task that writes the pin
     pins = plan.header_pin()  # O(C)
     if not pins:  # O(1)
@@ -1332,15 +1368,8 @@ def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n 
         graph = parse_taskgraph(plan)  # O(L*s + e log n)
     except PlanError:  # lint_plan reports the taskgraph itself | O(1)
         return out  # O(1)
-    hard = hard_edges(plan)  # O(L*s)
-
-    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
-        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
-            return True  # O(1)
-        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
-
     reach = ancestors(graph)  # O(e*n)
-    sure = ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
     for tid in sources:  # O(n) iterations
         if tid == pin or pin in sure.get(tid, set()):  # O(1)
             continue  # O(1)
@@ -3370,6 +3399,8 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
         warnings.extend(pythonpath_warnings(plan, root_))  # O(n*o*d)
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
         warnings.extend(index_warnings(plan, root_))  # O(n*(o + a + size))
+        if graph is not None:  # O(1)
+            warnings.extend(lockfile_warnings(plan, graph))  # O(n*o + n^2 + e*(q*s + n))
         warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
         warnings.extend(prime_warnings(plan))  # O(L)
