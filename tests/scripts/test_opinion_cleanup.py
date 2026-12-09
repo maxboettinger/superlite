@@ -15,6 +15,8 @@ import opinion_records  # noqa: E402
 import opinion_run  # noqa: E402
 import t3_client  # noqa: E402
 
+SETTLE = "t3-settle: call t3_thread_organize action=settle threadId=thr-1"
+SETTLE2 = SETTLE.replace("thr-1", "thr-2")
 GIT_VARS = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
 
 
@@ -94,7 +96,7 @@ def test_lines_and_find_thread(run):
 def test_completed_thread_cleaned(run):
     rec, t = run.pending()
     assert Path(t["worktreePath"]).is_dir() and run.has_ref(rec)
-    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [SETTLE])
     assert not Path(t["worktreePath"]).exists()
     assert git(run.root, "branch", "--list", "t3/fake-1") == ""
     assert not run.has_ref(rec)
@@ -106,7 +108,7 @@ def test_failed_cancelled_rolled_back_threads_cleaned(run, status):
     run.monkeypatch.setenv("FAKE_T3_WAIT" if status == "failed" else "FAKE_T3_END_STATUS", "fail" if status == "failed" else status)
     rec, t = run.pending()
     assert run.world.state()["threads"][t["threadId"]]["status"] == status
-    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [SETTLE])
     assert run.state(rec) == "done"
 
 
@@ -202,9 +204,9 @@ def test_guard_only_for_review_stage(run):
     calls = []
     run.monkeypatch.setattr(opinion_git, "guard", lambda root, sd, rec: calls.append(rec["stage"]) or [line])
     run.pending()
-    assert opinion_cleanup.cleanup(run.sd) == (0, [line])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [line, SETTLE])
     run.pending(stage="plan", member="astra")
-    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [SETTLE2])
     assert calls == ["review"]
 
 
@@ -215,7 +217,7 @@ def test_worktree_outside_t3_worktrees_kept(run, tmp_path):
     run.world.set_thread(t["threadId"], worktreePath=str(outside), branch=None)
     code, lines = opinion_cleanup.cleanup(run.sd)
     assert code == 0 and outside.is_dir()
-    assert len(lines) == 1 and lines[0].startswith(f"opinion: kept worktree {outside} ")
+    assert len(lines) == 2 and lines[0].startswith(f"opinion: kept worktree {outside} ")
     assert run.state(rec) == "done"
 
 
@@ -239,7 +241,7 @@ def test_failed_removal_keeps_record_for_a_second_cleanup(run, step):
         git(run.root, "worktree", "unlock", t["worktreePath"])
     else:
         run.monkeypatch.setattr(opinion_git, "delete_ref", real)
-    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [SETTLE])
     assert run.state(rec) == "done" and not run.has_ref(rec) and not Path(t["worktreePath"]).exists()
     assert git(run.root, "branch", "--list", "t3/*") == ""
     assert calls == [rec["nonce"]]  # the retry does not judge a checkout the lead may have edited since
@@ -287,7 +289,7 @@ def test_completed_run_record_cleaned(run):
     rec = run_record(run)
     thread = run.world.state()["threads"]["thr-1"]
     assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec)
-    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [SETTLE])
     assert not Path(thread["worktreePath"]).exists()
     assert git(run.root, "branch", "--list", "t3/*") == ""
     assert not run.has_ref(rec)
@@ -300,7 +302,7 @@ def test_submitted_run_record_without_run_id_repeats_start(run):
     got = opinion_records.load(run.sd, rec["nonce"])
     assert (got["state"], got["run_id"], got["thread"]) == ("pending", "wf-1", "thr-1")
     assert list(run.world.state()["threads"]) == ["thr-1"]  # the repeated start made no second run
-    assert opinion_cleanup.cleanup(run.sd) == (0, [])
+    assert opinion_cleanup.cleanup(run.sd) == (0, [SETTLE])
     assert run.state(rec) == "done" and not run.has_ref(rec)
 
 
@@ -341,7 +343,7 @@ def test_run_record_running_caller_dead_cancelled(run):
     assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol run wf-1 is cancelled"])
     assert len(cancels(run)) == 1 and run.state(rec) == "pending" and run.has_ref(rec)
     assert run.world.state()["threads"]["thr-1"]["status"] == "interrupted"
-    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [SETTLE])
     assert run.state(rec) == "done"
 
 
@@ -358,7 +360,7 @@ def test_terminal_run_with_running_thread_keeps_record(run):
     assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol thread thr-1 is running"])
     assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec) and run.state(rec) == "pending"
     run.world.set_thread("thr-1", status="interrupted")
-    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [SETTLE])
     assert not Path(thread["worktreePath"]).exists() and not run.has_ref(rec) and run.state(rec) == "done"
 
 
@@ -370,7 +372,7 @@ def test_terminal_view_without_thread_uses_the_stored_thread(run):
     assert opinion_cleanup.clean_one(run.sd, rec) == (False, ["opinion: sol thread thr-1 is running"])
     assert Path(thread["worktreePath"]).is_dir() and run.has_ref(rec) and run.state(rec) == "pending"
     run.world.set_thread("thr-1", status="interrupted")
-    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [SETTLE])
     assert not Path(thread["worktreePath"]).exists() and not run.has_ref(rec) and run.state(rec) == "done"
 
 
@@ -393,8 +395,8 @@ def test_guard_runs_for_review_run_record(run):
     line = "opinion: sol changed the checkout: a.txt"
     calls = []
     run.monkeypatch.setattr(opinion_git, "guard", lambda root, sd, rec: calls.append(rec["stage"]) or [line])
-    assert opinion_cleanup.clean_one(run.sd, run_record(run)) == (True, [line])
-    assert opinion_cleanup.clean_one(run.sd, run_record(run, stage="plan", member="astra")) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, run_record(run)) == (True, [line, SETTLE])
+    assert opinion_cleanup.clean_one(run.sd, run_record(run, stage="plan", member="astra")) == (True, [SETTLE2])
     assert calls == ["review"]
 
 
@@ -449,5 +451,5 @@ def test_failed_removal_keeps_run_record_for_a_second_cleanup(run):
     assert not ok and any("snapshot ref kept: ref is locked" in x for x in lines)
     assert run.state(rec) == "pending"
     run.monkeypatch.setattr(opinion_git, "delete_ref", real)
-    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [])
+    assert opinion_cleanup.clean_one(run.sd, rec) == (True, [SETTLE])
     assert run.state(rec) == "done" and calls == [rec["nonce"]]

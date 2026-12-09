@@ -32,6 +32,17 @@ SKILLS = Path(__file__).resolve().parents[2]  # O(1) the plugin's skills folder 
 RESEARCH_TIERS = {"1": ("sonnet", None), "sonnet": ("sonnet", None), "2": ("sonnet", "high"), "sonnet-high": ("sonnet", "high"),  # O(1) research tiers of fixing.md: tier -> (model, effort or None for the agent file's) (#1072)
                   "3": ("opus", None), "opus": ("opus", None)}  # O(1) no haiku: research runs on sonnet or above
 ROLES = ("implementer", "fixer", "package-reviewer", "final-reviewer", "research", "checker", "writer")  # O(1)
+ROLE_ALIASES = {"researcher": "research"}  # O(1) the agent type is superlite:researcher; the role is research (#1574)
+
+
+def canon_role(role: str) -> str:  # O(1)
+    return ROLE_ALIASES.get(role, role)  # O(1)
+
+
+def role_error(role: str) -> str | None:  # O(1) the line a spawn or brief check prints for an unknown role; lead is no launch role but a valid --role
+    if role != "lead" and role not in ROLES:  # O(1)
+        return "error: unknown role %s; use %s" % (role, ", ".join(ROLES))  # O(1)
+    return None  # O(1)
 FIXER_AGENTS = {"1": "superlite:fixer-sonnet", "sonnet": "superlite:fixer-sonnet",  # O(1) tiers of fixing.md
                 "2": "superlite:fixer-sonnet-high", "sonnet-high": "superlite:fixer-sonnet-high",
                 "3": "superlite:fixer-opus", "opus": "superlite:fixer-opus"}
