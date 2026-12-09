@@ -28,6 +28,8 @@ Safe edits (agents/fixer-*.md, agents/package-reviewer.md): exact-match `Edit` o
 
 **After the run:** after `sl finish`, a fix in a fresh worktree runs `"$SL" fleet spawn --role fixer --tier T --brief <abs brief> --wait --plan <worktree>/.superlite` (fleet on: the session's fleet follows there; fleet off: the fixer Agent as usual); the fixer commits with a plain git commit, no commit_task.
 
+**Later final-review round:** a reviewed tree with uncommitted changes keeps the `--previous` flow, since `--since` then shows those changes again.
+
 ## Opinion pass
 
 Round 1 of the final review and every `Full review` also ask sol, with a human or an AI orchestrator. Build that round's packet with `--full-diff` (it writes `.superlite/review-full.diff`; targeted rounds leave it off). Then start, together with the Claude final reviewer, `sl opinion run --stage review --plan $PLAN --round N --input <abs>/.superlite/review-packet.md --member sol` (a run without a plan: `--plan .superlite`) as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. The pass never blocks a run.
