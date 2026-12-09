@@ -138,6 +138,15 @@ def test_queued_task_run_has_no_worktree_tail(tmp_path):
     assert "not started" in w.stderr and "tested the worktree" not in w.stderr
 
 
+def test_started_task_run_killed_by_limit_names_worktree(tmp_path):
+    cmd = "sh -c 'echo started; sleep 30'"
+    project(tmp_path, GO_PLAN, {**GO, "test": cmd, "test_file": cmd})
+    go(tmp_path, "--fast", "src/a_test.go", "--task", "T1", "--plan", ".superlite/plan.md", "--limit", "2")
+    s = summary(tmp_path)
+    assert "wall-clock limit" in s["error"] and not s.get("not_started")
+    assert s["worktree"] is True
+
+
 def test_pytest_task_run_prints_worktree_line(tmp_path):
     (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
     project(tmp_path, "# Plan\n")
