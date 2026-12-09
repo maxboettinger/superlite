@@ -1171,7 +1171,7 @@ def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> t
         return foreign, None if foreign else git(*commit, check=False, env=env)  # O(m) + process spawn
 
 
-FIX_ID = re.compile(r"F-[A-Za-z0-9]+-\d+")  # O(1)
+FIX_ID = re.compile(r"F-(?:[A-Z]{1,3}\d+[A-Za-z]?|C)-\d+")  # the middle part is a task id or C, as findings route emits it | O(1)
 
 
 def fix_ids(values: Iterable[str]) -> list[str]:  # O(k); the ids of --fix values (repeated or comma-joined), first-seen order; a bad id exits 2 naming the form

@@ -88,6 +88,19 @@ def test_fix_refuses_bad_id(tmp_path):
     assert r.returncode == 2 and "F-T3-1" in r.stderr
 
 
+@pytest.mark.parametrize("bad", ["F-typo-1", "F-t1-1", "F-T1-x", "F-1-1", "F-TTTT1-1"])
+def test_fix_refuses_malformed_task_part(tmp_path, bad):
+    repo = fix_repo(tmp_path)
+    r = commit(repo, "T1", "--fix", bad)
+    assert r.returncode == 2 and "F-T3-1" in r.stderr, r.stdout + r.stderr
+    assert not (repo / ".superlite" / "checkpoints.json").exists()
+
+
+@pytest.mark.parametrize("fid", ["F-T1-1", "F-C-12", "F-AB3-2", "F-ABC10-1", "F-T4b-3"])
+def test_fix_accepts_task_id_forms(fid):
+    assert commit_task.fix_ids([fid]) == [fid]
+
+
 def test_fix_and_claim_refused(tmp_path):
     repo = fix_repo(tmp_path)
     r = commit(repo, "T1", "--fix", "F-T1-1", "--claim", "x.py", "--ruling", "r")
@@ -136,3 +149,13 @@ def test_remote_recheckpoint_without_fix_has_no_mark(env):
     fixer(env, start, snap)
     frc.collect(env.sd, "W2", done())
     assert "fix" not in remote_entries(env)[-1]
+
+
+def test_remote_recheckpoint_reads_fix_only_from_commit_line(env):
+    built(env)
+    start, snap = fixed(env, {"src/a.py": "A = 2\n"})
+    brief = BRIEF.replace("fix it", "do not run `sl commit_task T1 --fix F-T1-8 --plan x` here")
+    fixer(env, start, snap, brief + "Commit: `sl commit_task T1 --fix F-T1-9 --plan .superlite`\n")
+    out = frc.collect(env.sd, "W2", done())
+    assert out["concerns"] == []
+    assert remote_entries(env)[-1]["fix"]["ids"] == ["F-T1-9"]
