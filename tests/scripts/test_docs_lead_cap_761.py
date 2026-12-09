@@ -1,10 +1,14 @@
-"""backlog-main.md, docs/tools.md and docs/config.md name the per-round cap read and the new status texts (#761)."""
+"""Lead-cap and backlog docs: backlog-main.md, docs/tools.md, docs/config.md, commands/backlog.md and docs/fleet.md (#748, #761),
+plus the SDD backlog.md and fixing.md pins moved from deleted duplicate docs tests (#1527)."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / "skills" / "subagent-driven-development" / "backlog-main.md").read_text(encoding="utf-8")
 TOOLS = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8")
 CONFIG = (ROOT / "docs" / "config.md").read_text(encoding="utf-8")
+CMD = (ROOT / "commands" / "backlog.md").read_text(encoding="utf-8")
+FLEET_DOC = (ROOT / "docs" / "fleet.md").read_text(encoding="utf-8")
+SDD = ROOT / "skills" / "subagent-driven-development"
 
 
 def step(n):
@@ -54,3 +58,27 @@ def test_tools_backlog_run_row_punctuation():
     r = row("backlog_run")
     assert "rest.; without" not in r
     assert "for the rest. Without `--cap` start reads the cap: line's limit" in r
+
+
+def test_config_names_cap_keys():  # from test_docs_lead_cap_748.py (#1527)
+    sec = CONFIG.split("\n## Lead cap\n")[1].split("\n## ")[0]
+    for w in ("room", "lead_units", "leads_per_repo", "leads_per_machine", "lead_weekly_max", "fixed cap 2", "cap:"):
+        assert w in sec, w
+
+
+def test_backlog_command_no_fixed_cap():  # from test_docs_lead_cap_748.py (#1527)
+    assert "capped at 2" not in CMD and "cap:" in CMD and "--cap N" in CMD
+
+
+def test_fleet_doc_machine_gate_points_to_config():  # from test_docs_lead_cap_748.py (#1527)
+    line = next(ln for ln in FLEET_DOC.splitlines() if ln.startswith("- Machine gate"))
+    assert "docs/config.md" in line and "room" in line
+
+
+def test_lead_skill_names_the_build_lead():  # from test_docs_build_lead_699.py (#1527)
+    t = (SDD / "backlog.md").read_text(encoding="utf-8")
+    assert "lead.build_model" in t and "Status: DONE planned: <plan>" in t
+
+
+def test_fixing_names_the_plain_commit():  # from test_docs_580_fleet.py (#1527)
+    assert "plain git commit" in (SDD / "fixing.md").read_text(encoding="utf-8")
