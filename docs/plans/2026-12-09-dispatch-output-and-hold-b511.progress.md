@@ -1,0 +1,40 @@
+- start 451b206a3b511de2fa5ff4b4ee2c202597c2e209
+- unblocked: dispatched T1 T2 at 13:42:42; waiting on fixes: none
+- tests fast passed=1 failed=2 skipped=0 seconds=0.8
+- tests fast passed=0 failed=9 skipped=0 seconds=0.4
+- tests fast passed=110 failed=0 skipped=0 seconds=10.1
+- tests fast passed=2 failed=1 skipped=0 seconds=0.4
+- tests fast passed=3 failed=0 skipped=0 seconds=0.4
+- tests fast passed=31 failed=0 skipped=0 seconds=2.9
+- commit T1 b06d178784 evict line says the agent left the pool
+- commit T2 f3a1909f0d next_tasks holds the sharers of a task under package review
+- tests fast passed=31 failed=0 skipped=0 seconds=2.3
+- tests fast passed=1 failed=4 skipped=0 seconds=1.0
+- tests fast passed=690 failed=0 skipped=0 seconds=13.9
+- commit T3 4b1f53b67e dispatch holds review sharers and names the review order with the fleet off
+- tests fast passed=8 failed=9 skipped=0 seconds=0.7
+- tests fast passed=22 failed=0 skipped=0 seconds=1.6
+- Ruling: T2 also commits skills/subagent-driven-development/scripts/dispatch.py - coordinator ruling: findings route --task names this task
+- commit T2 bcc346966a next_tasks holds the sharers of a task under package review
+- tests fast passed=61 failed=0 skipped=0 seconds=8.1
+- tests full passed=20455 failed=0 skipped=13 seconds=544.6
+- Ruling: review_held gains the keyword `ledger` (plan pass astra-7/sol-5, fixed by fixer W5); T2's Produces line stays as dispatched (frozen block), so the pt_review contract item for next_tasks.py:470 is this ruling - lead's own - cost if wrong: one doc line
+- Ruling: [scope] #1608's hold is fleet-only; with the fleet off dispatch prints a shares= line with #741's review order instead of holding, since no tool records an in-process review - lead's own - cost if wrong: a fleet-off coordinator can still start a review while a sharer runs
+- tests fast passed=17 failed=5 skipped=0 seconds=1.4
+- tests fast passed=17 failed=7 skipped=0 seconds=1.7
+- tests fast passed=44 failed=0 skipped=0 seconds=3.1
+- tests fast passed=98 failed=0 skipped=0 seconds=10.8
+- Ruling: T2 also commits skills/subagent-driven-development/scripts/dispatch.py - coordinator ruling: findings route --task names this task
+- commit T2 8a7fa7f165 next_tasks holds the sharers of a task under package review
+- final review round 1: APPROVED (FR1 no findings; sol opinion CHANGES_REQUESTED 7: 5 fixed by W8, 1 rejected, 1 already fixed)
+- tests full passed=20462 failed=0 skipped=13 seconds=459.2
+- tests fast passed=5 failed=0 skipped=0 seconds=35.6
+- tests full passed=20714 failed=1 skipped=13 seconds=215.8
+- tests fast passed=12 failed=0 skipped=0 seconds=5.7
+- tests full passed=20714 failed=1 skipped=13 seconds=12.7
+- tests fast passed=12 failed=0 skipped=0 seconds=6.5
+- tests fast passed=12 failed=0 skipped=0 seconds=5.9
+- tests fast passed=12 failed=0 skipped=0 seconds=5.6
+- Ruling: T3 also commits tests/scripts/test_run_tests_mutate_1178.py - coordinator ruling: findings route --task names this task
+- commit T3 b33a156458 dispatch holds review sharers and names the review order with the fleet off
+- tests full passed=20715 failed=0 skipped=13 seconds=190.9
