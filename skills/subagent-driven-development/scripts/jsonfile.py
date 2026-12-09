@@ -4,11 +4,14 @@
 from __future__ import annotations  # O(1)
 from contextlib import contextmanager  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any, IO, Iterator  # O(1)
+from typing import TYPE_CHECKING, Any, IO  # O(1)
 import json  # O(1)
 import os  # O(1)
 import time  # O(1)
 import uuid  # O(1)
+
+if TYPE_CHECKING:  # O(1)
+    from collections.abc import Generator  # O(1)
 
 if os.name == "nt":  # O(1)
     import msvcrt  # O(1)
@@ -53,8 +56,12 @@ def write_atomic(path: str | Path, data: str | bytes, *, mode: int = 0o666, mkdi
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)  # O(1)
     fd = os.open(tmp, flags, mode)  # O(1)
     try:  # O(1)
-        with (os.fdopen(fd, "w", encoding="utf-8") if isinstance(data, str) else os.fdopen(fd, "wb")) as f:  # text keeps the platform newline handling | O(1)
-            f.write(data)  # O(k)
+        if isinstance(data, str):  # O(1)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:  # text keeps the platform newline handling | O(1)
+                f.write(data)  # O(k)
+        else:  # O(1)
+            with os.fdopen(fd, "wb") as fb:  # O(1)
+                fb.write(data)  # O(k)
         os.replace(tmp, target)  # O(1)
     except BaseException:  # O(1)
         try:  # O(1)
@@ -65,7 +72,7 @@ def write_atomic(path: str | Path, data: str | bytes, *, mode: int = 0o666, mkdi
 
 
 @contextmanager  # O(1)
-def locked(path: str | Path) -> Iterator[None]:  # O(1) + blocks until the lock is free
+def locked(path: str | Path) -> Generator[None]:  # O(1) + blocks until the lock is free
     """Hold an exclusive lock on the file at path (created when missing) for the block."""
     with open(path, "a") as f:  # O(1)
         _lock(f)  # O(1)
