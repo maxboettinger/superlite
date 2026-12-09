@@ -95,3 +95,9 @@ def test_workspace_under_superlite_home(tmp_path):
     assert cps["R1"].passed and cps["R2"].passed
     stream = _stream(_skill("superlite:systematic-debugging"), _skill("superlite:brainstorming"), ("Write", {"file_path": str(ws / "todo.py")}))
     assert not {c.id: c for c in checks.check(ws, stream, [], {})}["R2"].passed
+
+
+def test_failed_trial_earns_no_r2():
+    for s in ("", _stream(("Read", {"file_path": "app.py"})), _stream(EDIT, _skill("superlite:brainstorming"))):
+        cps = _cps(s)
+        assert not cps["R1"].passed and not cps["R2"].passed and cps["R2"].earned == 0.0
