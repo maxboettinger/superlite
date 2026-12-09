@@ -129,6 +129,13 @@ def _weights() -> dict[str, Any]:  # O(file)
     return w if isinstance(w, dict) else {}  # O(1)
 
 
+def _scopes(run_dirs: list[Path]) -> list[str]:  # O(s log s)
+    """The worker id prefix of each run folder: none for the first (the work folder's own run), `r<n>:` for the n-th
+    further one in sorted path order, from 2 (independent runs reuse worker ids)."""
+    rank = {d: i for i, d in enumerate(sorted(run_dirs[1:], key=str), 2)}  # O(s log s)
+    return ["" if i == 0 else f"r{rank[d]}:" for i, d in enumerate(run_dirs)]  # O(s)
+
+
 def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c log c)
                   session: Path | None = None, archive: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals]:  # O(1)
     """Nodes of a trial or a real run (sources read as stream, session transcripts, run folders), its session totals
@@ -150,7 +157,7 @@ def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c 
     others: list[tuple[str, tuple[list[NodeRecord], dict[str, Call]]]] = []  # O(1)
     if session is not None:  # O(1)
         others.append(("session", bench_session.collect_session(session)))  # O(L)
-    others.extend(("run", bench_ledger.collect_run(d, archive)) for d in run_dirs)  # O(L)
+    others.extend(("run", bench_ledger.collect_run(d, archive, sc)) for d, sc in zip(run_dirs, _scopes(run_dirs), strict=True))  # O(L)
     for kind, (nodes, calls) in others:  # O(s)
         parts.append(_rename(nodes, calls, joins, stream_ids))  # O(n + c)
         sources.append((kind, nodes))  # O(1)
@@ -233,8 +240,8 @@ def _same(a: str, b: str) -> bool:  # O(1)
 def _transcripts(run_dirs: list[Path], archive: Path | None = None) -> dict[str, str]:  # O(L)
     """Node id to transcript text for the run folders' nodes; a missing file is left out."""
     out: dict[str, str] = {}  # O(1)
-    for d in run_dirs:  # O(s)
-        for nid, p in bench_ledger.transcript_paths(d, archive).items():  # O(m)
+    for d, sc in zip(run_dirs, _scopes(run_dirs), strict=True):  # O(s)
+        for nid, p in bench_ledger.transcript_paths(d, archive, sc).items():  # O(m)
             try:  # O(1)
                 out[nid] = p.read_text(encoding="utf-8", errors="replace")  # O(file)
             except OSError:  # O(1)
@@ -266,7 +273,8 @@ def trial_trees(work: Path, before: list[Path]) -> tuple[Path, list[Path], Path]
     `before` does not and whose path below `work` holds no `.superlite` component (superlite's own test and mutation
     trees are never judged and never read). The judged tree is the new tree that holds work (commits past the root commit, or a change
     outside `.superlite/`) with the most such commits, then the newest HEAD commit; `work` without one. The run folders
-    are `.superlite` of `work` and of each new tree a lead of `work` does not own; the archive is `work/.superlite/runs`."""
+    are `.superlite` of `work` and of each new tree no lead of any of these run folders owns; the archive is
+    `work/.superlite/runs`."""
     work = Path(work)  # O(1)
     sd = work / ".superlite"  # O(1)
     listed = (_git(work, "worktree", "list", "--porcelain") or "").splitlines()  # O(w)
@@ -283,8 +291,9 @@ def trial_trees(work: Path, before: list[Path]) -> tuple[Path, list[Path], Path]
         when = int((_git(t, "log", "-1", "--format=%ct") or "0").strip() or 0)  # O(git)
         if best is None or (count, when) > best[:2]:  # O(1)
             best = (count, when, t)  # O(1)
-    owned = {f.resolve() for f, _, _ in bench_ledger._folders(sd)[1:]}  # noqa: SLF001  a lead's folder is read through the lead | O(w)
-    dirs = [sd] + [t / ".superlite" for t in new if (t / ".superlite").resolve() not in owned]  # O(w)
+    tops = [sd] + [t / ".superlite" for t in new]  # O(w)
+    owned = {f.resolve() for d in tops for f, _, _ in bench_ledger._folders(d, sd / "runs")[1:]}  # noqa: SLF001  a lead's folder is read through the lead | O(w * (w + r + m))
+    dirs = [sd] + [d for d in tops[1:] if d.resolve() not in owned]  # O(w)
     return (best[2] if best else work), dirs, sd / "runs"  # O(1)
 
 

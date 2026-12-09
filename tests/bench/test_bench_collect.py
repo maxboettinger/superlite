@@ -572,7 +572,7 @@ def test_collect_trial_judges_worktree(tmp_path, fast_runner, monkeypatch):
     assert {c.id: c.passed for c in rec.checkpoints} == {"F1": True, "F2": True, "F3": True, "F4": True}
     assert (rec.score, rec.status) == (1.0, "success")
     assert [a[1] for a in asked] == [work]  # the root transcript is found from the folder the session started in
-    assert _by(rec.nodes)["W2"].launch == "fleet" and _by(rec.nodes)["W3"].stopped == 3000
+    assert _by(rec.nodes)["r2:W2"].launch == "fleet" and _by(rec.nodes)["r2:W3"].stopped == 3000  # a new tree's run
 
 
 NESTED = REPO / "bench" / "capabilities" / "tasks" / "nested-delegation"
@@ -624,3 +624,42 @@ def test_collect_trial_nested_after_fleet_off(tmp_path, fast_runner, monkeypatch
     ids = _by(rec.nodes)
     assert (ids["W1"].launch, ids["W1"].depth, ids["W1"].parent) == ("lead", 1, "s1")
     assert {n.id for n in rec.nodes if n.parent == "W1"} == {"W1/W1", "W1/W2"} and ids["W1/W2"].depth == 2
+
+
+def _fleet_json(sd: Path, workers: dict) -> None:
+    sd.mkdir(parents=True, exist_ok=True)
+    (sd / "fleet.json").write_text(json.dumps({"workers": workers}), encoding="utf-8")
+
+
+def test_trial_lead_of_new_tree_owns_other_new_tree(tmp_path):
+    """A lead started from new tree A runs in new tree B: B is read once, through the lead."""
+    work = _repo(tmp_path / "work")
+    a, b = _tree(work, "a"), _tree(work, "b")
+    _fleet_json(a / ".superlite", {"L1": {"role": "lead", "lead_sd": str(b / ".superlite"), "sent": 1}})
+    _fleet_json(b / ".superlite", {"W1": {"role": "implementer", "sent": 2}})
+    tx = _cwd_session(tmp_path / "tx" / "w1.jsonl", b, "bm1")
+    _write(b / ".superlite" / "metrics.jsonl", [_fleet_stop("W1", 3000, tx)])
+    _, run_dirs, archive = bench_collect.trial_trees(work, [work])
+    nodes, _, _ = bench_collect.collect_nodes(None, run_dirs, None, archive)
+    lead = next(n for n in nodes if n.launch == "lead")
+    workers = [n for n in nodes if n.launch == "fleet"]
+    assert len(workers) == 1 and workers[0].parent == lead.id and workers[0].stopped == 3000
+    assert list(bench_collect._transcripts(run_dirs, archive).values()).count(tx.read_text(encoding="utf-8")) == 1
+
+
+def test_trial_same_worker_id_in_two_runs(tmp_path):
+    """The work folder's run and a new tree's run both hold `W1`: two nodes, the new tree's scoped `r2:`."""
+    work = _repo(tmp_path / "work")
+    wt = _tree(work, "a")
+    t1 = _write(tmp_path / "tx" / "one.jsonl", [_line("a1", input_tokens=11)])
+    t2 = _write(tmp_path / "tx" / "two.jsonl", [_line("b1", input_tokens=22)])
+    for sd, t in ((work / ".superlite", t1), (wt / ".superlite", t2)):
+        _fleet_json(sd, {"W1": {"role": "implementer", "sent": 1}})
+        _write(sd / "metrics.jsonl", [_fleet_stop("W1", 3000, t)])
+    _, run_dirs, archive = bench_collect.trial_trees(work, [work])
+    nodes, _, _ = bench_collect.collect_nodes(None, run_dirs, None, archive)
+    ids = _by(nodes)
+    assert {"W1", "r2:W1"} <= set(ids)
+    assert (ids["W1"].usage.fresh_input, ids["r2:W1"].usage.fresh_input) == (11, 22)
+    texts = bench_collect._transcripts(run_dirs, archive)
+    assert texts == {"W1": t1.read_text(encoding="utf-8"), "r2:W1": t2.read_text(encoding="utf-8")}
