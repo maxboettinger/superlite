@@ -106,3 +106,39 @@ def test_brief_check_cli_warns_on_prose_run_and_not_on_ssh_noun(world, capsys, n
     assert fleet.main(["brief", "check", str(b), "--role", "research", "--plan", str(world.sd)]) == 0
     err = capsys.readouterr().err
     assert "(#1610)" in err and "`python3 ctxscan.py`" in err and "--role implementer" in err and "(#1385)" not in err
+
+
+@pytest.mark.parametrize("text,cmds", [
+    ("Measure with node --no-warnings bench.js.", ["node --no-warnings bench.js"]),
+    ("Measure with node\tbench.js.", ["node bench.js"]),
+    ("Then bun  run.ts gives the totals.", ["bun run.ts"]),
+    ("Then deno --quiet main.ts gives the totals.", ["deno --quiet main.ts"]),
+    ("Run node `bench.js` and record the time.", ["node bench.js"]),
+    ("Run the command python3 ctxscan.py.", ["python3 ctxscan.py"]),
+])
+def test_interpreter_options_tabs_and_spans(no_path, text, cmds):
+    assert fr.brief_commands(text) == cmds
+
+
+@pytest.mark.parametrize("text", [
+    "Do not run the command python3 ctxscan.py.",
+    "Never execute the script python3 ctxscan.py.",
+    "Read `bench.js` and explain it.",
+])
+def test_negated_or_standalone_file_is_quiet(no_path, text):
+    assert fr.brief_commands(text) == []
+
+
+def test_option_values_naming_the_interpreter_scale_linearly(no_path):
+    fn = fr.brief_commands
+    unit = "python3 " + "--tag=python3 " * 8
+    t1, t2 = _best(fn, unit * 300 + "stop"), _best(fn, unit * 600 + "stop")
+    assert t2 < 3 * t1 + 0.05, (t1, t2)
+    fn2 = lambda n: fr.brief_commands("python3 " + "--tag=python3 " * n + "stop")  # noqa: E731
+    u1, u2 = _best(fn2, 1000), _best(fn2, 2000)
+    assert u2 < 3 * u1 + 0.05, (u1, u2)
+
+
+def test_ssh_output_span_is_no_command_with_ssh_on_path(on_path):
+    assert fr.brief_warnings("The `ssh output` category grew.", "research", False) == []
+    assert any(w.startswith(HEAD + "`ssh mxn uptime`") for w in fr.brief_warnings("Run `ssh mxn uptime`.", "research", False))

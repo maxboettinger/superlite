@@ -112,3 +112,17 @@ def test_remote_ask_is_linear_on_one_long_line():
     make = lambda n: "web, ssh, git/gh, the ssh output, " * n + "then ssh mac2"  # noqa: E731
     t1, t2 = best(make(5000)), best(make(10000))
     assert t2 < 3 * t1 + 0.05 and t2 < 10.0, (t1, t2)
+
+
+@pytest.mark.parametrize("text", [
+    "Compare the categories: ssh and git.",
+    "- ssh and git",
+    "Kinds: ssh or git.",
+    "ssh plus git results",
+])
+def test_ssh_list_conjunction_is_no_host(text):
+    assert fr.remote_ask(text) is None
+
+
+def test_ssh_bare_host_after_colon_still_warns():
+    assert fr.remote_ask("Then: ssh mxn uptime") == "ssh"

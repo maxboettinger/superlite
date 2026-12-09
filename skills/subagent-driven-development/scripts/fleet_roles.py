@@ -18,7 +18,7 @@ import os  # O(1)
 import re  # O(1)
 import shutil  # O(1)
 import sys  # O(1)
-from collections.abc import Mapping  # O(1)
+from collections.abc import Callable, Mapping  # O(1)
 from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
@@ -483,8 +483,10 @@ TOOL_WORDS = frozenset(_TOOLS.split("|"))  # O(1)
 SUBCOMMANDS = frozenset(("test", "build", "run", "check", "lint", "bench", "install"))  # O(1)
 BARE_NOUNS = frozenset(("go", "make", "sh", "swift", "uv", "node", "perl", "zsh", "bun"))  # O(1) runner words that are also plain nouns: a bare one is no run step
 RUN_RUNNER = re.compile(r"\b(?:run|execute|invoke)\s+(?:the\s+)?(?P<r>" + _RUNNER + r")(?![\w-]|\.\w)", re.IGNORECASE)  # O(1) a prose run step of an interpreter or build or test tool (#1677)
-INTERP_SCRIPT = re.compile(r"(?<![\w./~-])(?P<r>" + _INTERP + r")(?:\s+-[\w-]+(?:=\S+)?)*\s+(?!-)(?:" + _SCRIPT_WORD + r"|(?<=node )[\w./~-]*\w\.\w+\b|(?<=bun )[\w./~-]*\w\.\w+\b|(?<=deno )[\w./~-]*\w\.\w+\b)", re.IGNORECASE)  # O(1) an interpreter, its options and a script file, in prose with no cue
+INTERP_SCRIPT = re.compile(r"(?<![\w./~-])(?P<js>(?=(?:node|bun|deno)\b))?(?P<r>" + _INTERP + r")(?:\s+-[\w-]+(?:=\S+)?){0,8}\s+(?!-)(?:" + _SCRIPT_WORD + r"|(?(js)[\w./~-]*\w\.\w+\b|(?!)))", re.IGNORECASE)  # O(1) an interpreter, up to 8 options and a script file (any extension after node, bun or deno), in prose with no cue
 _NEXT_WORD = re.compile(r"\s+(\S+)")  # O(1)
+_WS = re.compile(r"\s+")  # O(1)
+_FILE_WORD = re.compile(r"[\w.~/-]*\w\.\w+")  # O(1) a file name with an extension
 _OPTION = re.compile(r"--?[A-Za-z][\w-]*(?:=\S+)?")  # O(1)
 _PATHISH = re.compile(r"(?=[^\s]*[/.])[\w.~/+-]+")  # O(1) a path or dotted name
 PLACEHOLDER = re.compile(r"<[A-Za-z][\w.:/-]*(?: [\w.:/-]+)*>")  # O(1) <sha>, <abs file> and the like
@@ -601,10 +603,12 @@ def _runner_text(line: str, runner: str, end: int) -> str:  # O(1)
     return " ".join(parts)  # O(1)
 
 
-def _prose_runs(line: str) -> list[tuple[int, str]]:  # O(line)
-    """(position, command) of the prose run steps of LINE, a code-span-blanked line (#1677)."""
+def _prose_runs(line: str, skip: frozenset[int] = frozenset()) -> list[tuple[int, str]]:  # O(line)
+    """(position, command) of the prose run steps of LINE, a code-span-blanked line, leaving out runners at SKIP (#1677)."""
     out: list[tuple[int, str]] = []  # O(1)
     for m in RUN_RUNNER.finditer(line):  # O(line)
+        if m.start() in skip:  # O(1)
+            continue  # O(1)
         text = _runner_text(line, m.group("r"), m.end())  # O(1)
         if " " not in text and m.group("r").lower() in BARE_NOUNS:  # O(1)
             continue  # O(1)
@@ -679,6 +683,8 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
                 if not neg and INTERP_SCRIPT.match(content):  # O(1) an interpreter and a script file count with no cue and no PATH lookup
                     hits.append((start, content))  # O(1)
                     continue  # O(1)
+                if words[0].lower() == "ssh" and len(words) > 1 and words[1].split(None, 1)[0].lower().rstrip(".,;:)") in SSH_NOUNS:  # O(1) `ssh output` names a category
+                    continue  # O(1)
                 if (len(words) == 1 and not cue) or neg or not first_ok(words[0], not cue):  # O(1)
                     continue  # O(1)
             hits.append((start, content))  # O(1)
@@ -689,12 +695,35 @@ def _scan(text: str, strict: bool) -> list[str]:  # O(n)
         blank.append(line[prev:])  # O(1)
         prose = "".join(blank)  # O(line)
         taken = set()  # O(1)
-        for pos, cmd in _prose_runs(prose):  # O(line)
+
+        def negated(pos: int, clause: Callable[[int], str] = clause) -> bool:  # O(1) a negation before POS, or before the run cue within three words of it
+            c = clause(pos)  # O(1)
+            cue = RUN_CUE.search(c)  # O(1)
+            return NEGATION.search(c) is not None or (cue is not None and NEGATION.search(c[:cue.start()]) is not None)  # O(1)
+
+        by_start = {sp[0]: sp for sp in spans}  # O(spans)
+        paired: set[int] = set()  # O(1)
+        for m in RUN_RUNNER.finditer(prose):  # O(line)
+            if not re.fullmatch(_INTERP, m.group("r"), re.IGNORECASE):  # O(1)
+                continue  # O(1)
+            gap = _WS.match(line, m.end())  # O(1)
+            sp = by_start.get(gap.end()) if gap else None  # O(1)
+            file = line[sp[1]:sp[2]].strip().split(None, 1)[:1] if sp else []  # O(span)
+            if not file or not _FILE_WORD.fullmatch(file[0]):  # O(1)
+                continue  # O(1)
+            assert sp is not None  # O(1)
+            paired.add(sp[0])  # O(1)
+            taken.add(m.start())  # O(1)
+            if not strict or not negated(m.start()):  # O(1)
+                hits.append((m.start(), m.group("r") + " " + line[sp[1]:sp[2]].strip()))  # O(span)
+        if paired:  # O(1)
+            hits = [h for h in hits if h[0] not in paired]  # O(h)
+        for pos, cmd in _prose_runs(prose, frozenset(taken)):  # O(line)
             taken.add(pos)  # O(1)
-            if not strict or not NEGATION.search(clause(pos)):  # O(1)
+            if not strict or not negated(pos):  # O(1)
                 hits.append((pos, cmd))  # O(1)
         for m in RUN_STEP.finditer(prose):  # O(line)
-            if m.start() not in taken and (not strict or not NEGATION.search(clause(m.start()))):  # O(1)
+            if m.start() not in taken and (not strict or not negated(m.start())):  # O(1)
                 hits.append((m.start(), m.group("script") or m.group("opt") or m.group(0)))  # O(1)
         found += [c for _, c in sorted(hits)]  # O(h log h)
     return list(dict.fromkeys(found))  # O(n)
@@ -728,6 +757,7 @@ _ASK_BEFORE = frozenset(("run", "use", "using", "via", "over", "through", "with"
 SSH_NOUNS = frozenset(("output outputs session sessions call calls command commands key keys config connection connections access traffic tunnel tunnels "
                        "server client agent port result results log logs read reads category categories usage error errors transcript transcripts "
                        "is was are were has had only as also").split())  # O(1) words after ssh that make it a noun
+LIST_CONJ = frozenset(("and", "or", "nor", "plus"))  # O(1) a list word after ssh is no host
 _HOSTISH = re.compile(r"[^\s]*[@\d.][^\s]*|<[A-Za-z][^>]*>|-\S*")  # O(1)
 _LIST_START = re.compile(r"\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\$\s+)?")  # O(1)
 
@@ -761,7 +791,7 @@ def _ssh_counts(line: str, m: re.Match[str], in_shell: bool) -> bool:  # O(1)
     if _HOSTISH.fullmatch(w.rstrip(".,;:)")):  # O(1)
         return True  # O(1)
     sentence = at_line or re.search(r"[.;!?:]\s+$", line[max(0, s - 3):s]) is not None  # O(1)
-    return sentence and not w.endswith(":")  # O(1)
+    return sentence and not w.endswith(":") and w.lower().rstrip(".,;:)`") not in LIST_CONJ  # O(1)
 
 
 def remote_ask(text: str) -> str | None:  # O(n)
