@@ -65,6 +65,7 @@ target = Path(sys.argv[3])
 files = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file() or p.is_symlink())
 (base / "target.log").write_text(str(target) + "\\n" + "\\n".join(files) + "\\n")
 (base / "modes.log").write_text("".join(f"{os.lstat(target / f).st_mode & 0o777:o} {f}\\n" for f in files))
+(base / "links.log").write_text("".join(f"{f} {os.readlink(target / f)}\\n" for f in files if (target / f).is_symlink()))
 lines = (base / "queue.txt").read_text().splitlines()
 head, rest = lines[0], lines[1:]
 (base / "queue.txt").write_text("\\n".join(rest) + ("\\n" if rest else ""))
@@ -92,7 +93,7 @@ DIS = json.dumps(result([case("ai-asks-once", 0.5, [True, False])]))
 ALL = json.dumps(result([case("ai-asks-once", 0.0, [False, False])]))
 
 
-def run_sh(tmp_path, queue, git=True):
+def run_sh(tmp_path, queue, git=True, bare=False):
     (tmp_path / "scripts").mkdir()
     for n in ("evals.sh", "evals_retry.py", "evals_traces.py"):
         shutil.copy(ROOT / "scripts" / n, tmp_path / "scripts" / n)
@@ -104,7 +105,7 @@ def run_sh(tmp_path, queue, git=True):
     (fake / "queue.txt").write_text("\n".join(queue) + "\n")
     genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     if git:
-        subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=genv, check=True)
+        subprocess.run(["git", "init", "-q", *(["--bare"] if bare else [])], cwd=tmp_path, env=genv, check=True)
     env = dict(genv, PATH=f"{fake}{os.pathsep}{genv['PATH']}")
     r = subprocess.run(["bash", str(tmp_path / "scripts/evals.sh"), "--runs", "1"], env=env,
                        capture_output=True, text=True, cwd=tmp_path)
@@ -175,7 +176,7 @@ def commit_all(tmp_path):
                    cwd=tmp_path, env=env, check=True)
 
 
-def run_sh_committed(tmp_path, queue, setup):
+def run_sh_committed(tmp_path, queue, setup, umask=None):
     """Run evals.sh after `setup` made files and they were committed; setup may return a post-commit hook."""
     (tmp_path / "scripts").mkdir()
     for n in ("evals.sh", "evals_retry.py", "evals_traces.py"):
@@ -194,7 +195,8 @@ def run_sh_committed(tmp_path, queue, setup):
     (fake / "queue.txt").write_text("\n".join(queue) + "\n")
     env = dict(env0, PATH=f"{fake}{os.pathsep}{env0['PATH']}")
     r = subprocess.run(["bash", str(tmp_path / "scripts/evals.sh"), "--runs", "1"], env=env,
-                       capture_output=True, text=True, cwd=tmp_path)
+                       capture_output=True, text=True, cwd=tmp_path,
+                       preexec_fn=(lambda: os.umask(umask)) if umask is not None else None)
     log = fake / "calls.log"
     return r, (log.read_text().splitlines() if log.exists() else []), fake
 
@@ -274,14 +276,14 @@ def test_evals_sh_copy_keeps_modes_and_skips_nested_repos(tmp_path):
             (q / ".superlite" / "runs").mkdir(parents=True)
             (q / ".superlite" / "runs" / "r.txt").write_text("r")
         return after
-    r, calls, fake = run_sh_committed(tmp_path, ["0"], setup)
+    r, calls, fake = run_sh_committed(tmp_path, ["0"], setup, umask=0o077)
     assert r.returncode == 0, r.stderr
     modes = dict(line.split(" ", 1)[::-1] for line in (fake / "modes.log").read_text().splitlines())
     assert modes["hooks/h"] == "755" and modes["skills/s.md"] == "644"
     files = (fake / "target.log").read_text().splitlines()[1:]
     assert "k/s.md" not in files and "nested/f" not in files and ".superlite/runs/r.txt" not in files
-    for n in ("l.md", "d.md", "k"):
-        assert n in files
+    links = dict(line.split(" ", 1) for line in (fake / "links.log").read_text().splitlines())
+    assert links == {"l.md": "skills/s.md", "d.md": "missing", "k": "skills"}
     # links are kept as links with their original targets
     assert not [f for f in files if f.startswith("k/")]
 
@@ -290,6 +292,14 @@ def test_evals_sh_refuses_outside_a_git_checkout(tmp_path):
     r, calls = run_sh(tmp_path, ["0"], git=False)
     assert r.returncode == 2 and calls == []
     assert "is not a git checkout" in r.stderr
+    assert not (tmp_path / "evals" / "results").exists()
+
+
+def test_evals_sh_refuses_in_a_bare_repository(tmp_path):
+    r, calls = run_sh(tmp_path, ["0"], bare=True)
+    assert r.returncode == 2 and calls == []
+    assert "is not a git checkout" in r.stderr
+    assert not (tmp_path / "evals" / "results").exists()
 
 
 def kept_case(runs_with, runs_without):

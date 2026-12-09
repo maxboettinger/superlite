@@ -4,12 +4,12 @@
 # A red run reruns, once, each failing case whose with-plugin runs disagreed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p evals/results
 export SUPERLITE_FEEDBACK_FILING=off  # an eval agent never files on the public default repo
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
   echo "evals: $PWD is not a git checkout; evals.sh runs on a copy of the files git lists" >&2
   exit 2
 fi
+mkdir -p evals/results
 # The CLI counts ignored folders toward its 20000-entry limit and runs case folders it finds in them, so it runs on a copy.
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
@@ -17,7 +17,7 @@ git ls-files -z --cached --others --exclude-standard -- . ':(exclude).superlite'
   while IFS= read -r -d '' f; do
     if [ -f "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
   done
-} | tar --null -T - -cf - | tar -xf - -C "$copy"
+} | tar --null -T - -cf - | tar -xpf - -C "$copy"
 stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)-$$
 run() {
   local out=$1
