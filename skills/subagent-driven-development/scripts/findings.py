@@ -33,7 +33,7 @@ A finding of an `FR...` report needs a `quote` (the line it rests on): `screen` 
 corrects the line), drops one that is not there (`UNVERIFIED ...` on stderr), merges findings with one fingerprint at the
 highest tier, drops a dismissed fingerprint (`DISMISSED ...`), holds a finding whose problem starts `missing seam:` as a plan
 gap (`PLAN GAP <fp> <id> ...`: no brief, its id and tier kept, a repeat of it routed at its tier) and raises a finding a new report repeats by one tier (`repeat of <id>`), while a re-route of a report already routed for it
-(to add `--also` files) keeps its id and tier.
+(to add `--also` files) keeps its id and tier. A report finding's `fp` (a fixer copies its brief line's `fp:`) is its fingerprint when a routed, plan-gap or dismissed ledger row of the same file holds it; otherwise the file and quote (the problem text when unquoted) make it.
 Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the project corrections after the standing note.
 
     findings.py dismiss FP --ruling TEXT --plan P     record that finding FP needs no fix in this run: no defect, or a deferred fix (ledger row + progress ruling)
@@ -203,6 +203,9 @@ def collect(reports: list[str], root: Path) -> list[dict[str, Any]]:  # O(r + k 
             f = {"file": rel(it["file"], root), "line": line, "problem": one_line(it.get("problem", "")),  # O(s)
                  "fix": one_line(it.get("fix", "")), "tier": tier, "label": label,  # O(s)
                  "quote": one_line(it.get("quote") or ""), "srcs": [src]}  # O(s)
+            carried = it.get("fp")  # O(1)
+            if isinstance(carried, str) and re.fullmatch(r"[0-9a-f]{10}", carried.strip().lower()):  # O(1)
+                f["fp"] = carried.strip().lower()  # O(1)
             key = (f["file"], f["line"], f["problem"])  # O(1)
             if key not in seen:  # O(1)
                 seen.add(key)  # O(1)
@@ -347,7 +350,8 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
            "bug's call site; when that seam is missing, test at the closest seam that fails on the unfixed code for the "  # O(1)
            "same defect and put `- missing seam: <seam>` before the `- red:` part; when no seam fails first, make no fix, "  # O(1)
            "report `NOT_FIXED - <finding> - missing seam: <seam>; evidence: <reproduction>` and start that finding's JSON "  # O(1)
-           "`problem` with `missing seam:` (a plan gap the coordinator rules on).",  # O(1)
+           "`problem` with `missing seam:` (a plan gap the coordinator rules on). "  # O(1)
+           "A finding you report open keeps its brief line's file and copies that line's `fp:` value into its JSON finding as `\"fp\"`, so `findings route` matches it to the finding it reports on (#1549).",  # O(1)
            "",  # O(1)
            verify]  # O(1)
     if plan_free:  # O(1)
@@ -499,7 +503,9 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
                 notes.append(f"UNVERIFIED {f['file']}:{f['line']} - {f['problem']} ({v['reason']}) from {f['label']}")  # O(1)
                 continue  # O(1)
             f["line"] = v["line"]  # a moved quote corrects the line | O(1)
-        f["fp"] = fc.fingerprint(f["file"], f.get("quote", ""), f["problem"])  # O(q)
+        own = fc.fingerprint(f["file"], f.get("quote", ""), f["problem"])  # O(q)
+        held = _newest(rows, f["fp"]) if f.get("fp") else None  # a carried fp: the fixer's copy of its brief line's fp | O(r)
+        f["fp"] = f["fp"] if held and held.get("file") == f["file"] else own  # O(1)
         if f["fp"] in merged:  # O(1)
             kept = merged[f["fp"]]  # O(1)
             kept["tier"] = max(kept["tier"], f["tier"])  # O(1)
