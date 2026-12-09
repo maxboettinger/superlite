@@ -9,7 +9,7 @@ import fleet_io as fio  # noqa: E402
 import fleet_remote_worker as frw  # noqa: E402
 
 
-def _wire(monkeypatch, fail_ids=()):
+def _wire(monkeypatch, fail_ids=(), seen=None, capsys=None, hook=None):
     stub = frw.spawn
 
     def spawn(sd, role, tier, project, label, *a, **k):
@@ -19,6 +19,12 @@ def _wire(monkeypatch, fail_ids=()):
     monkeypatch.setattr(frw, "spawn", spawn)
 
     def send(sd, wid, b, label="", **k):
+        if seen is not None:
+            got = capsys.readouterr().out
+            print(got, end="")
+            seen.append("W1 account=claude1 pane=p machine=box" in got)
+        if hook:
+            hook(sd)
         if wid in fail_ids:
             print(f"{wid} remote send chatter")
             raise fleet.hc.HerdrError("account_signed_out", "the account claude1 is not signed in on box; run /login for it there")
@@ -42,16 +48,20 @@ def test_signed_out_send_drops_remote_worker_line(pl, capsys, monkeypatch):
 
 
 def test_placed_send_ok_prints_held_line_before_sent(pl, capsys, monkeypatch):
-    _wire(monkeypatch)
+    seen = []
+    _wire(monkeypatch, seen=seen, capsys=capsys)
     assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 0
+    assert seen == [False]
     out = _lines(capsys)
     held, sent = "W1 account=claude1 pane=p machine=box", "W1 b sent"
     assert out.count(held) == 1 and out.count(sent) == 1 and out.index(held) < out.index(sent)
 
 
 def test_forced_machine_prints_worker_line_at_once(pl, capsys, monkeypatch):
-    _wire(monkeypatch)
+    seen = []
+    _wire(monkeypatch, seen=seen, capsys=capsys)
     assert fleet.main(["spawn", "--machine", "box", "--role", "research", "--brief", str(pl.brief)]) == 0
+    assert seen == [True]
     out = _lines(capsys)
     held = "W1 account=claude1 pane=p machine=box"
     assert out.count(held) == 1 and out.index(held) < out.index("W1 b sent")
@@ -63,3 +73,17 @@ def test_unplaced_spawn_unchanged(pl, capsys, monkeypatch):
     assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 0
     out = _lines(capsys)
     assert "W1 local" in out and "W1 b sent" in out and not [x for x in out if x.startswith("placement:")]
+
+
+def test_gone_record_prints_no_worker_line(pl, capsys, monkeypatch):
+    def vanish(sd):
+        d = fleet.fs.load(sd)
+        d["workers"].pop("W1", None)
+        fleet.fs.save(sd, d)
+        raise fleet.hc.HerdrError("timeout", "timed out")
+    _wire(monkeypatch, hook=vanish)
+    try:
+        fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)])
+    except (fleet.fs.Gone, SystemExit):
+        pass
+    assert not [x for x in _lines(capsys) if x.startswith("W1 account=")]
