@@ -9,7 +9,7 @@ REVIEWER = (ROOT / "agents" / "final-reviewer.md").read_text(encoding="utf-8")
 UNKNOWN = '  - `UNKNOWN` (no parsable report): `"$SL" fleet report Wn --plan $PLAN` prints the saved `.superlite/fleet/reports/<id>.md` (read-only; a busy worker or one with no collected report exits 1); read it once, then decide.'
 FINISH_TAKEOVER = "When `end` refuses because another session owns the run (this session took over a run whose first session ran out of usage or crashed; `finish` names it too), run `<skill-dir>/../subagent-driven-development/scripts/sl orchestrator takeover --plan <absolute plan path>` first, then `end` again."
 R_OUTDATED = "- `OUTDATED:` and `OUTDATED incident:` lines in section 4 are failures whose code changed after that run; the full suite decides, so they are not open and not a finding on their own."
-R_SHARD = "- A `Tests shard:` line in the packet head names `<packet stem>-tests.md`, the full diffs of every changed test file; it carries the truncated marker, so you may read it in full like any truncated file."
+R_SHARD = "- A `Tests shard:` line in the packet head names `<packet stem>-tests.md`, the full diffs of every changed test file; it carries the truncated marker and ends with `End of shard (N lines)`; it counts as read once that line was read. A test file its own `Left out:` line or a truncated marker in it names is read in full or listed `unverified`, like a truncated file of the packet."
 R_IMPORT = "- Plan lint's `WARNING: IMPORT:` covers SwiftPM target dependencies, import-linter contracts and workspace `package.json` dependencies, and is not in the packet: an excerpt that shows such a cross-target use is a finding, tier 2."
 
 

@@ -35,6 +35,6 @@ def test_packet_head_names_a_cut_code_file_once(proj):  # noqa: F811
     change(proj, ["src/big.py"], 400)
     r, t = packet(proj, "--max-tokens", "1500")
     lines = t.splitlines()
-    assert "Read in full before your verdict (section 8 cut their diff; one Read each): src/big.py" in lines
+    assert "Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): src/big.py" in lines
     assert not [x for x in lines if x.startswith("Cut to fit the size cap:") and "src/big.py" in x]
     assert any(x.startswith("cut: section 8 truncated: ") and "src/big.py" in x for x in r.stdout.splitlines())

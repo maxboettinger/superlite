@@ -3,7 +3,7 @@
 
     pt_review.py adapter  --plan PLAN.md [--root .] [--out .superlite/probes/adapter.py]
     pt_review.py packet   --plan PLAN.md [--root .] [--log F] [--probes DIR] [--out F]
-                          [--max-tokens 20000] [--tests F] [--base REF] [--previous F]
+                          [--max-tokens 20000] [--tests F] [--base REF] [--since REV] [--previous F]
     pt_review.py packet   --inline --spec SPEC.md [the packet options above, without --plan]
     pt_review.py contract --plan PLAN.md [--root .] [--seam Ta,Tb] [--log F]
                           [--timeout 300]
@@ -1073,6 +1073,8 @@ class Mismatch:  # O(1)
     line: int  # O(1)
     msg: str  # O(1)
     task: str = ""  # O(1)
+    producer: str = ""  # part 3: the task that produces the missing name (#1581) | O(1)
+    missing: str = ""  # part 3: the missing name the test output names (#1581) | O(1)
 
     def __str__(self) -> str:  # O(m) total
         return f"MISMATCH part{self.part} {self.file}:{self.line} - {self.msg}"  # O(m)
@@ -1899,7 +1901,52 @@ def seam_lock(exclusive: bool, wait: float, why: list[str] | None = None) -> Gen
             fh.close()  # O(1) closing releases the lock
 
 
-def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[list[Mismatch], list[str]]:  # O(X) + at most 2 test subprocesses total
+MISSING_RES = (  # (pattern, owner group, name group) of a missing-name message (#1581) | O(1)
+    (re.compile(r"(?:Type|Object of type) `([\w.]+)` has no attribute `(\w+)`"), 1, 2),  # ty | O(1)
+    (re.compile(r'"([\w.]+)" has no attribute "(\w+)"'), 1, 2),  # mypy | O(1)
+    (re.compile(r'Cannot access attribute "(\w+)" for class "(?:type\[)?([\w.]+)\]?"'), 2, 1),  # pyright | O(1)
+    (re.compile(r'"(\w+)" is not a known attribute of module "([\w.]+)"'), 2, 1),  # pyright, a module | O(1)
+    (re.compile(r"(?:type object |module )?'([\w.]+)'(?: object)? has no attribute '(\w+)'"), 1, 2),  # CPython | O(1)
+    (re.compile(r"cannot import name '(\w+)' from '([\w.]+)'"), 2, 1),  # CPython ImportError | O(1)
+)
+
+
+def missing_names(out: str) -> list[str]:  # O(X) total
+    """The `Owner.name` of each missing attribute or import in test or type-checker output, in output order (#1581)."""
+    hits = sorted((m.start(), f"{m.group(own)}.{m.group(nm)}") for rx, own, nm in MISSING_RES for m in rx.finditer(out))  # O(X + h log h)
+    return list(dict.fromkeys(name for _, name in hits))  # O(h)
+
+
+def producer_of(plan: Plan, name: str) -> str | None:  # O(P*m) total
+    """The one task whose Produces item is `name` or ends in `.name`; None when no task or several match (#1581)."""
+    tasks = {p.task for p in planned_items(plan) if p.qual == name or p.qual.endswith("." + name)}  # O(P*m)
+    return next(iter(tasks)) if len(tasks) == 1 else None  # O(1)
+
+
+def ruling_for(name: str, producer: str, rulings: list[str]) -> str | None:  # O(R*m) total
+    """The first ruling that names `name`: a dotted name as a whole token, a bare name in backticks next to the producer id (#1581)."""
+    if "." in name:  # O(1)
+        pat = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w|\.\w)")  # O(m)
+        return next((r for r in rulings if pat.search(r)), None)  # O(R*m)
+    tick, tid = re.compile(rf"`{re.escape(name)}`"), re.compile(rf"\b{re.escape(producer)}\b")  # O(m)
+    return next((r for r in rulings if tick.search(r) and tid.search(r)), None)  # O(R*m)
+
+
+def stays_resolved(root: Path, entries: list[dict[str, Any]], file: str, line: int) -> dict[str, Any] | None:  # O(K) + 1 stat total
+    """The location's newest non-verified entry when it is a resolve record of a person, not older than the file (#1581)."""
+    newest = next((e for e in reversed(entries) if e.get("kind") != "verified"  # O(K)
+                   and e.get("file") == file and e.get("line", 0) == line), None)  # O(1)
+    if newest is None or not is_ruling(newest) or newest.get("agent") in ("pt_review", "run_tests"):  # an automatic close never keeps it closed | O(1)
+        return None  # O(1)
+    epoch = _num(newest.get("epoch"))  # O(1)
+    try:  # O(1)
+        mtime = (root / file).stat().st_mtime  # O(1)
+    except OSError:  # a missing file was not touched since | O(1)
+        mtime = 0.0  # O(1)
+    return newest if epoch is not None and epoch >= mtime else None  # O(1)
+
+
+def rerun_consumer_tests(root: Path, consumer: Task, timeout: float, plan: Plan | None = None) -> tuple[list[Mismatch], list[str]]:  # O(X) + at most 2 test subprocesses total
     files = [o for o in consumer.owns() if o.endswith(".py") and TEST_PATH_RE.search(o) and (root / o).is_file()]  # O(1)
     if not files:  # O(1)
         return [], [f"part3 skipped: {consumer.id} owns no existing Python test files"]  # O(1)
@@ -1982,8 +2029,18 @@ def rerun_consumer_tests(root: Path, consumer: Task, timeout: float) -> tuple[li
                 else f"pytest collected no tests in {', '.join(files)}")  # O(files)
         return [], [*notes, f"part3 skipped: {what}"]  # O(files)
     file, line = _part3_location(root, files, proc.stdout + proc.stderr)  # O(X*files)
-    return [Mismatch(3, file, line, f"{consumer.id} tests fail with the real producer "  # O(1)
-                                    f"(SUPERLITE_REAL=1): {last}", consumer.id)], notes  # O(1)
+    head = f"{consumer.id} tests fail with the real producer (SUPERLITE_REAL=1): "  # O(1)
+    mm = Mismatch(3, file, line, f"{head}{last}", consumer.id)  # O(1)
+    if plan is not None:  # O(1)
+        for name in missing_names(proc.stdout + proc.stderr):  # blame the producing task (#1581) | O(names*P*m)
+            owner = producer_of(plan, name)  # O(P*m)
+            if owner and owner != consumer.id:  # O(1)
+                tail = f"; missing {name} comes from {owner}"  # O(m)
+                room = 200 - len(f"seam {owner}↔{consumer.id}: {head}") - len(tail) - len(", not committed yet")  # the logged context is cut at 200 (#1581) | O(m)
+                clipped = last if len(last) <= room else last[:max(room - 3, 0)] + "..."  # O(m)
+                mm.producer, mm.missing, mm.msg = owner, name, f"{head}{clipped}{tail}"  # O(m)
+                break  # O(1)
+    return [mm], notes  # O(1)
 
 
 # --------------------------------------------------------------------------- contract command
@@ -2008,14 +2065,69 @@ def append_log(path: Path, entry: dict[str, Any]) -> None:  # O(len(entry)) + fi
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")  # O(1)
 
 
+def recheck_after(plan: Plan, root: Path, task: str, log: Path, ledger: Path | None, timeout: float) -> int:  # O(K + W*(X + tests)) total, W waiters
+    """Rerun the consumer tests of every seam incident that awaits `task`; a pass appends a `fixed` record, 0 when all closed (#1581)."""
+    entries = read_incidents(log)  # O(K)
+    newest: dict[tuple[str, int], dict[str, Any]] = {}  # location -> its newest non-verified entry | O(1)
+    for e in entries:  # O(K)
+        if e.get("kind") != "verified":  # O(1)
+            newest[(e["file"], e["line"])] = e  # O(1)
+    waiting = [e for e in open_entries(entries, []) if e.get("awaits") == task and newest.get((e["file"], e["line"])) is e]  # O(K*S*F)
+    if not waiting:  # O(1)
+        print(f"after {task}: no incident awaits it")  # O(1)
+        return 0  # O(1)
+    committed = committed_tasks(ledger) if ledger else None  # O(file size)
+    rc = 0  # O(1)
+    for e in waiting:  # O(W) iterations
+        where = f"{e['file']}:{e['line']}"  # O(1)
+        consumer = plan.tasks.get(str(e.get("task", "")))  # O(1)
+        if consumer is None:  # O(1)
+            print(f"note: {where} awaits {task} but names no plan task; left open")  # O(1)
+            rc = 1  # O(1)
+            continue  # O(1)
+        mism, notes = rerun_consumer_tests(root, consumer, timeout, plan)  # O(X) + test subprocesses
+        for n_ in notes:  # O(notes)
+            print(f"note: {n_}")  # O(1)
+        skip = next((n_ for n_ in notes if n_.startswith("part3 skipped")), None)  # O(notes)
+        if skip:  # a skipped rerun proves nothing: the incident stays open | O(1)
+            print(f"SKIP: {where} left open: {skip}")  # O(1)
+            rc = 1  # O(1)
+        elif not mism:  # O(1)
+            append_log(log, {"file": e["file"], "line": e["line"], "agent": "pt_review", "kind": "exception", "resolution": "fixed",  # O(1)
+                             "context": f"fixed: {task} committed; {consumer.id} tests pass with the real producer",  # O(1)
+                             "time": time.strftime("%H:%M:%S"), "epoch": time.time()})  # O(1)
+            print(f"PASS: {where} closed: {task} committed")  # O(1)
+        else:  # O(1)
+            rc = 1  # O(1)
+            for m in mism:  # O(Mm) iterations
+                print(m)  # O(1)
+                awaits = m.producer and committed is not None and m.producer not in committed  # O(1)
+                entry: dict[str, Any] = {"file": m.file, "line": m.line, "agent": "pt_review", "kind": "exception", "confidence": "high",  # O(1)
+                                         "context": f"seam {m.producer or task}↔{consumer.id}: {m.msg}{', not committed yet' if awaits else ''}"[:200],  # O(m)
+                                         "resolution": "open", "time": time.strftime("%H:%M:%S"), "task": consumer.id, "epoch": time.time()}  # O(1)
+                if awaits:  # O(1)
+                    entry["awaits"] = m.producer  # O(1)
+                append_log(log, entry)  # O(1)
+            print(f"FAIL: {where} still open after {task} committed")  # O(1)
+    return rc  # O(1)
+
+
 def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens) total
     plan = parse_plan(a.plan)  # O(1)
     root = Path(a.root).resolve()  # O(1)
     notes: list[str] = []  # O(1)
     mismatches: list[Mismatch]  # O(1)
     committed = committed_tasks(Path(a.ledger)) if getattr(a, "ledger", None) else None  # O(file size)
+    consumer_id = ""  # bound on every path; only a seam run sets it (#1581) | O(1)
+    if getattr(a, "after", None):  # O(1)
+        if a.seam:  # O(1)
+            raise ToolError("--after and --seam exclude each other")  # O(1)
+        ledger = Path(a.ledger) if a.ledger else root / ".superlite" / "progress.md"  # O(1)
+        return recheck_after(plan, root, a.after.strip(), Path(a.log) if a.log else root / ".superlite" / "incidents.jsonl",  # O(K + W*(X + tests))
+                             ledger, a.timeout)  # O(1)
     if a.seam:  # O(1)
         producer, consumer = resolve_seam(plan, a.seam)  # O(1)
+        consumer_id = consumer.id  # O(1)
         label = "seam " + "↔".join(s.strip() for s in a.seam.split(","))  # O(m)
         mismatches, n = check_interfaces(plan, root, [producer.id], committed)  # O(1)
         if n == 0:  # O(1)
@@ -2028,7 +2140,7 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
         m2, n2 = check_data_contract(plan, root, producer, consumer)  # O(1)
         mismatches += m2  # O(1)
         notes += n2  # O(1)
-        m3, n3 = rerun_consumer_tests(root, consumer, a.timeout)  # O(1)
+        m3, n3 = rerun_consumer_tests(root, consumer, a.timeout, plan)  # O(1)
         mismatches += m3  # O(1)
         notes += n3  # O(1)
     else:  # O(1)
@@ -2040,27 +2152,56 @@ def cmd_contract(a: argparse.Namespace) -> int:  # O(parts above + Mm file opens
         notes.extend(f"part1: {t}" for t in AMBIGUOUS_NOTES)  # O(I)
         if DECLARED_NOTES:  # O(1)
             notes.append(f"part1: Produces of {', '.join(DECLARED_NOTES)} checked by declaration, parameters unchecked")  # O(1)
+    # A seam run always logs: mismatches become incidents, a pass becomes `verified`.
+    log = Path(a.log) if a.log else (root / ".superlite" / "incidents.jsonl" if a.seam else None)  # O(1)
+    prior = read_incidents(log) if log and mismatches else []  # O(K)
+    rulings = ledger_rulings(Path(a.ledger) if getattr(a, "ledger", None) else root / ".superlite" / "progress.md") if log and mismatches else []  # O(file size)
+    keep: list[Mismatch] = []  # O(1)
+    for m in mismatches if log else []:  # a ruling or a person's resolve record keeps the location out of the log (#1581) | O(Mm*(R*m + K)) total
+        named = ruling_for(m.missing, m.producer, rulings) if m.missing else None  # O(R*m)
+        rec = None if named else stays_resolved(root, prior, m.file, m.line)  # O(K)
+        if ruled({"file": m.file, "line": m.line, "kind": "exception"}, rulings):  # O(R*m)
+            notes.append(f"{m.file}:{m.line} not logged: a ruling names the location")  # O(1)
+        elif named:  # O(1)
+            notes.append(f"{m.file}:{m.line} not logged: ruling: {named}")  # O(m)
+        elif rec:  # O(1)
+            notes.append(f"{m.file}:{m.line} not logged: resolved before: {rec.get('context', '')}")  # O(m)
+        else:  # O(1)
+            keep.append(m)  # O(1)
     for n_ in notes:  # O(parts) iterations
         print(f"note: {n_}")  # O(1)
     for m in mismatches:  # O(Mm) iterations
         print(m)  # O(1)
-    # A seam run always logs: mismatches become incidents, a pass becomes `verified`.
-    log = Path(a.log) if a.log else (root / ".superlite" / "incidents.jsonl" if a.seam else None)  # O(1)
+    if mismatches and log and not keep:  # O(1)
+        print(f"RULED: {label}: {len(mismatches)} mismatch(es) ruled or resolved before")  # O(1)
+        return 0  # O(1)
     if mismatches:  # O(1)
         print(f"FAIL: {label}: {len(mismatches)} mismatch(es)")  # O(1)
         if log:  # O(1)
-            prior = read_incidents(log)  # O(K)
             gone = superseded(prior)  # a fixed location's old open entries must not hide the mismatch coming back | O(K)
             known = [e for e in prior if e.get("agent") == "pt_review" and (e["file"], e.get("line", 0)) not in gone  # O(K)
                      and str(e.get("resolution", "")).lower() not in RESOLVED]  # O(K)
-            for m in mismatches:  # O(Mm) iterations
+            for m in keep:  # O(Mm) iterations
+                awaits = m.producer and committed is not None and m.producer not in committed  # the producing task is not committed yet (#1581) | O(1)
+                lbl = f"seam {m.producer}↔{consumer_id}" if a.seam and m.producer else label  # O(1)
+                ctx = f"{lbl}: {m.msg}{', not committed yet' if awaits else ''}"[:200]  # O(m)
                 if any(e["file"] == m.file and (str(e.get("context", "")).endswith(m.msg) or  # O(K) duplicate of an open incident
-                                                str(e.get("context", "")) == f"{label}: {m.msg}"[:200]) for e in known):  # O(K)
+                                                str(e.get("context", "")) == ctx) for e in known):  # O(K)
                     continue  # O(1)
-                append_log(log, {"file": m.file, "line": m.line, "context": f"{label}: {m.msg}"[:200],  # O(file open) per mismatch: append_log reopens the log each time
-                                 "agent": "pt_review", "kind": "exception", "confidence": "high",  # O(1)
-                                 "resolution": "open", "time": time.strftime("%H:%M:%S")})  # O(1)
-                known.append({"file": m.file, "context": f"{label}: {m.msg}"[:200]})  # same mismatch twice in one run logs once | O(1)
+                entry: dict[str, Any] = {"file": m.file, "line": m.line, "context": ctx,  # O(1)
+                                         "agent": "pt_review", "kind": "exception", "confidence": "high",  # O(1)
+                                         "resolution": "open", "time": time.strftime("%H:%M:%S")}  # O(1)
+                if a.seam:  # every seam entry names its consumer task and its time (#1581) | O(1)
+                    entry.update({"task": consumer_id, "epoch": time.time()})  # O(1)
+                if awaits:  # O(1)
+                    entry["awaits"] = m.producer  # `contract --after` closes it when that task commits (#1581) | O(1)
+                append_log(log, entry)  # O(file open) per mismatch: append_log reopens the log each time
+                known.append({"file": m.file, "context": ctx})  # same mismatch twice in one run logs once | O(1)
+        if log and getattr(a, "ledger", None):  # a producer that committed while this run wrote its entry is not missed (#1581) | O(1)
+            now = committed_tasks(Path(a.ledger))  # O(file size)
+            waited = sorted({e["awaits"] for e in read_incidents(log) if e.get("awaits")} & (now - (committed or set())))  # O(K)
+            for t in waited:  # O(W) iterations
+                recheck_after(plan, root, t, log, Path(a.ledger), a.timeout)  # O(K + W*(X + tests))
         return 1  # O(1)
     print(f"PASS: verified: {label}")  # O(1)
     if log and a.seam:  # O(1)
@@ -3604,6 +3745,7 @@ def cap_text(s: str, limit: int, note: str = "(truncated)") -> str:  # O(len(s))
 
 N_TOKEN, CUT_TOKEN = "@@N@@", "@@CUT@@"  # O(1) placeholders of the packet head, filled once the packet is assembled
 SPEC_CHARS = 6000  # O(1) cap on an inline packet's spec section (#130)
+SINCE_CHARS = 8000  # O(1) cap on section 0e, the delta since the reviewed head (#1570)
 PREVIOUS_CHARS = 4000  # O(1) cap on the earlier review rounds section (#130)
 COVERAGE_CHARS = 3000  # O(1) cap on a plan packet's coverage section (#144)
 
@@ -3673,8 +3815,8 @@ def packet_inputs(a: argparse.Namespace) -> tuple[bool, Plan, str]:  # O(W + L*m
     spec, previous = getattr(a, "spec", None), getattr(a, "previous", None)  # O(1)
     if inline and not spec:  # O(1)
         raise ToolError("--inline needs --spec FILE (the spec, its rulings and a Review Focus section)")  # O(1)
-    if inline and a.plan:  # O(1)
-        raise ToolError("--inline takes --spec in place of --plan")  # O(1)
+    if inline and a.plan and not Path(a.plan).is_dir():  # a run folder is the state folder; a file is no plan here (#1575) | O(1)
+        raise ToolError(f"--inline takes --spec in place of --plan; --plan may name only the run folder, got the file {a.plan} (#1575)")  # O(1)
     if spec and not inline:  # O(1)
         raise ToolError("--spec needs --inline")  # O(1)
     if not inline and not a.plan:  # O(1)
@@ -3685,6 +3827,44 @@ def packet_inputs(a: argparse.Namespace) -> tuple[bool, Plan, str]:  # O(W + L*m
         raise ToolError(f"previous rounds not found: {previous}")  # O(1)
     prev = Path(previous).read_text(encoding="utf-8", errors="replace").strip() if previous else ""  # O(file size)
     return inline, parse_plan(spec if inline and spec else a.plan), prev  # O(W + L*m + H^2)
+
+
+def packet_state(a: argparse.Namespace, root: Path) -> Path:  # O(1)
+    """The packet's state folder: the run folder given as `--plan` with `--inline`, else root/.superlite (#1575)."""
+    plan = getattr(a, "plan", None)  # O(1)
+    if getattr(a, "inline", False) and plan and Path(plan).is_dir():  # O(1)
+        return Path(plan)  # O(1)
+    return root / ".superlite"  # O(1)
+
+
+def test_log_text(path: Path) -> str | None:  # O(file size)
+    """Section 4 text for a `--tests` file that is no summary JSON: its last 40 lines; None for a missing file or a JSON object (#1621)."""
+    if not path.is_file():  # O(1)
+        return None  # O(1)
+    raw = path.read_text(encoding="utf-8", errors="replace")  # O(file size)
+    try:  # O(1)
+        if isinstance(json.loads(raw), dict):  # O(file size)
+            return None  # O(1)
+    except ValueError:  # O(1)
+        pass  # O(1)
+    body = "\n".join(raw.splitlines()[-40:])[-3000:]  # cut from the front | O(file size)
+    return f"- test result from {path} (given with --tests; not a sl run_tests summary, so the packet cannot check it):\n{fence(body)}"  # O(1)
+
+
+def seen_failing(entries: list[dict[str, Any]]) -> list[str]:  # O(K) total
+    """Names of run_tests test failures whose location is resolved now, in log order without duplicates (#1621)."""
+    done = superseded(entries)  # O(K)
+    names: list[str] = []  # O(1)
+    for e in entries:  # O(K) iterations
+        if (e.get("agent") != "run_tests" or e.get("kind") != "test-failure" or (e.get("file", ""), e.get("line", 0)) not in done  # O(1)
+                or str(e.get("resolution", "")).lower() in RESOLVED):  # a resolved row only closes its location, it names no test (#1621) | O(1)
+            continue  # O(1)
+        name = str(e.get("context", "")).split(": ", 1)[0]  # O(m)
+        if name and "::" not in name:  # run_tests writes `<test name>: <message>` without the file, so prefix it (#1621) | O(m)
+            name = f"{e.get('file', '')}::{name}"  # O(m)
+        if name and name not in names:  # O(K)
+            names.append(name)  # O(1)
+    return names  # O(1)
 
 
 def stale_previous(previous: str, sl: Path) -> str:  # O(1)
@@ -3821,7 +4001,17 @@ def pin_head(parts: list[str], report: PinReport) -> list[str]:  # O(parts) the 
 def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/python subprocesses total
     inline, plan, previous = packet_inputs(a)  # O(W + L*m + H^2)
     root = Path(a.root).resolve()  # O(1)
-    sl = root / ".superlite"  # O(1)
+    sl = packet_state(a, root)  # O(1)
+    since = getattr(a, "since", None)  # O(1)
+    if since:  # O(1)
+        try:  # O(1)
+            ok = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", since + "^{commit}"],  # O(1) + 1 git spawn
+                                capture_output=True, text=True, timeout=30)  # O(1)
+        except (OSError, subprocess.TimeoutExpired):  # O(1)
+            ok = None  # O(1)
+        if ok is None or ok.returncode != 0:  # O(1)
+            raise ToolError(f"--since {since} is not a commit (#1570)")  # O(1)
+        since = ok.stdout.strip()  # O(1)
     warning = stale_previous(getattr(a, "previous", None) or "", sl)  # O(1)
     if warning:  # O(1)
         print(warning, file=sys.stderr)  # O(1)
@@ -3838,7 +4028,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     out = Path(a.out) if a.out else sl / "review-packet.md"  # O(1)
     tests = Path(a.tests) if a.tests else sl / "test-summary.json"  # O(1)
     cap = int((DEFAULT_TOKENS if a.max_tokens is None else a.max_tokens) * CHARS_PER_TOKEN)  # without --max-tokens it grows with the excerpts below | O(1)
-    inputs = {rel_to(root, p) for p in (getattr(a, "spec", None), getattr(a, "previous", None), out) if p}  # never new files | O(1)
+    inputs = {rel_to(root, p) for p in (getattr(a, "spec", None), getattr(a, "previous", None), out, out.parent / "review-since.diff", shard_path(out)) if p}  # never new files; the packet's own delta and shard files too (#1570) | O(1)
     fresh = untracked_files(root, inputs) if inline else []  # O(F log F) + git spawn
     extra, n_more = fresh[:MAX_UNTRACKED], max(0, len(fresh) - MAX_UNTRACKED)  # two git spawns per file shown | O(1)
 
@@ -3846,6 +4036,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     tests = newest_summary_path(tests)  # O(1)
     summary = load_summary(tests)  # O(file size)
     entries = read_incidents(log, root)  # O(file size)
+    every_entry = entries  # the seen-failing read uses the whole log, before any filter (#1621) | O(1)
     runs = run_summaries(Path(a.tests) if a.tests else sl / "test-summary.json") or ([summary] if summary else [])  # O(S log S)
     runs = [norm_summary(r, root) for r in runs]  # O(S*F*m)
     base_ok = False  # O(1)
@@ -3880,6 +4071,12 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     counts = {s: sum(1 for i in items if i.section == s) for s in ("incidents", "probes", "uncovered", "contract", "claimed")}  # O(5*I)
     skips_at_base = base_skipped(Path(a.tests) if a.tests else sl / "test-summary.json", a.base)  # O(file size)
     tests_text, nfail = read_test_summary(tests, root, changed, runs, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md", skips_at_base)  # O(F*(B + d))
+    log_text = test_log_text(Path(a.tests)) if a.tests else None  # O(file size)
+    if log_text is not None:  # a log file is shown, never read as a summary (#1621) | O(1)
+        tests_text, nfail = log_text, 0  # O(1)
+    seen = seen_failing(every_entry)  # O(K)
+    if seen:  # O(1)
+        tests_text += f"\n- seen failing, then fixed: {len(seen)} test(s): {', '.join(seen[:10])}{f' (+{len(seen) - 10} more)' if len(seen) > 10 else ''}"  # O(1)
     if skips_at_base is None and "- SKIPPED: " in tests_text:  # O(len)
         print(f"note: skipped tests not compared with the base; run {Path(__file__).resolve().parent / 'sl'} run_tests --base-skips, then rebuild the packet")  # O(1)
     shown_old = tests_text.count("\n- OUTDATED: ") + tests_text.startswith("- OUTDATED: ")  # O(len)
@@ -3893,7 +4090,10 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         tests_text += f"\n- OUTDATED incident: {e.get('file')}:{e.get('line')} {clip_text(str(e.get('context', '')), 120)} ({why} changed after it)"  # O(1)
     n_open = sum(counts.values()) + (1 if nfail else 0)  # O(1)
     fast = n_open == 0 and not inline  # an inline build had no reviewer, so nothing is verified yet (#130) | O(1)
-    tool_only = not fast and not inline and not nfail and all(i.tool for i in items)  # every open item is a tool check, none an agent finding or a red test (#12) | O(I)
+    withdrawn = ("a --tests log the packet cannot check" if log_text is not None else "a second pass (--since)" if since else "")  # O(1)
+    if fast and withdrawn:  # a text log or a second pass has no checked result, so nothing is verified (#1621, #1570) | O(1)
+        fast = False  # O(1)
+    tool_only = not fast and not inline and not nfail and not withdrawn and all(i.tool for i in items)  # every open item is a tool check, none an agent finding or a red test (#12) | O(I)
 
     seams = cross_package_calls(root)  # O(S*B)
     seam_text = "\n".join(seams) if seams else "- none"  # O(1)
@@ -3934,20 +4134,34 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         shard_cap = int((AUTO_MAX_TOKENS if a.max_tokens is None else a.max_tokens) * CHARS_PER_TOKEN)  # O(1)
         shard_head = ("# Review packet shard: test files\n"  # O(1)
                       f"packet: {out.absolute()}\n"  # O(1)
-                      "This file is part of the review packet: the full diffs of the changed test files.\n\n"  # O(1)
+                      "This file is part of the review packet: the full diffs of the changed test files.\n"  # O(1)
+                      f"This shard has {N_TOKEN} lines and ends with `End of shard ({N_TOKEN} lines)`; when one Read stops early, Read on with an offset.\n\n"  # O(1)
                       "## 9. Test files (full diffs)\n")  # O(1)
+        shard_cap -= 120  # room for the End line (#1582) | O(1)
         shard_text = cap_text(shard_head + render_excerpts(t_changed, t_diffs, per_file=10**9,  # O(X)
-                                                           budget=max(0, shard_cap - len(shard_head)), hot=t_changed), shard_cap)  # O(X)
+                                                           budget=max(0, shard_cap - len(shard_head)), hot=t_changed), shard_cap).rstrip("\n")  # O(X)
+        shard_n = shard_text.count("\n") + 1 + 2  # the blank line and the End line | O(X)
+        shard_text = shard_text.replace(N_TOKEN, str(shard_n), 2) + f"\n\nEnd of shard ({shard_n} lines)\n"  # only the head's two tokens | O(X)
         shard_line = (f"Tests shard: {len(t_changed)} changed test file(s) are not in section 8 "  # O(1)
-                      f"(truncated: test diffs over the size limit; read {shard.absolute()} in full)")  # O(1)
+                      f"(truncated: test diffs over the size limit; read {shard.absolute()} in full); "  # O(1)
+                      f"it has {shard_n} lines: read it to its End line")  # O(1)
 
+    import findings  # lazy | O(1)
     front: list[str] = []  # an inline build's spec, then earlier review rounds (#130) | O(1)
     if inline:  # O(1)
         spec_body, spec_notes = spec_section(plan, Path(a.spec).absolute(), SPEC_CHARS)  # O(L)
         front += ["## 0. Spec", spec_body, ""]  # O(L)
         cuts += spec_notes  # O(1)
+    prev_path = Path(a.previous).absolute() if previous else sl / "findings.jsonl"  # O(1)
+    if since and not previous:  # a second pass reads the rounds from the findings ledger (#1570) | O(r)
+        try:  # O(1)
+            import finding_check  # lazy | O(1)
+            rows = finding_check.load(sl)  # O(r)
+            previous = findings.rounds_text(rows, root) if rows else ""  # O(r log r)
+        except Exception:  # noqa: BLE001 | an import or read error counts as no rows | O(1)
+            previous = ""  # O(1)
     if previous:  # O(1)
-        prev_body, prev_notes = marked_cap(previous, PREVIOUS_CHARS, "earlier rounds", Path(a.previous).absolute())  # O(P)
+        prev_body, prev_notes = marked_cap(previous, PREVIOUS_CHARS, "earlier rounds", prev_path)  # O(P)
         front += ["## 0b. Earlier review rounds (findings and their fixes)", prev_body, ""]  # O(P)
         cuts += [f"section 0b: {n}" for n in prev_notes]  # O(1)
     if not inline:  # a plan's decision-category table; an inline packet's section 0 already shows the spec's (#144) | O(L)
@@ -3963,9 +4177,20 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     pin_src = a.spec if inline else a.plan  # O(1)
     pin_report = plan_tools.pin_section(Path(pin_src), root, a.base, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md") if pin_src else plan_tools.PinReport([], 0, 0)  # O(pin_section)
     front += pin_report.lines  # section 0d after 0c; it counts toward the cap | O(p)
+    since_diff = out.parent / "review-since.diff"  # O(1)
+    since_text = ""  # O(1)
+    if since:  # section 0e: the delta since the reviewed head, whole in review-since.diff (#1570) | O(1)
+        s_ranges = RunRanges([since], None, frozenset()) if (root / ".git").exists() else None  # a plain range to the working tree: no checkpoint, no moved files (#1570) | O(1)
+        since_text = full_diff(root, since, s_ranges, fresh)  # O(X) + git spawns
+        s_cut, s_notes = marked_cap(git_diff_stat(root, since, s_ranges, extra) + "\n" + since_text, SINCE_CHARS, "since delta", since_diff.absolute())  # the cap covers the stat and the hunks (#1570) | O(X)
+        s_mark = s_cut.rsplit("\n", 1)  # the truncation note is the last line; it stays outside the fence (#1570) | O(X)
+        s_body = fence(s_mark[0]) + "\n" + s_mark[1] if s_notes else fence(s_cut)  # one fence sized for the delta's own backticks | O(X)
+        front += [f"## 0e. Changes since the reviewed head {since[:12]}",  # O(1)
+                  "Recheck each earlier finding (section 0b) against this delta; section 8 still shows the whole change.",  # O(1)
+                  s_body, ""]  # O(X)
+        cuts += [f"section 0e: {n}" for n in s_notes]  # O(1)
     if a.max_tokens is None:  # the default cap grows by these sections, as it does for the excerpts | O(1)
         cap += len("\n".join(front))  # O(1)
-    import findings  # lazy | O(1)
     note = findings.standing_note(sl)  # the lead's standing note, as the worker briefs carry it | O(file)
     try:  # fail open: a corrections error leaves the packet as it was | O(b)
         import corrections  # lazy | O(1)
@@ -3989,6 +4214,9 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
          f"unverified categories {counts['uncovered']}, contract mismatches {counts['contract']}, claimed fixes {counts['claimed']}, "  # O(1)
          f"failing tests {nfail}). Excerpts are +-12 lines."),  # O(1)
         *([shard_line] if shard_line else []),  # O(1)
+        *([f"Nothing is open, but {withdrawn} is the only result: the fast path does not apply; review it."] if withdrawn and n_open == 0 and not inline else []),  # O(1)
+        *([f"Second pass: section 0e holds the changes since the reviewed head {since[:12]}; recheck every earlier finding against them."] if since else []),  # O(1)
+        *(["No earlier findings given: pass --previous F (sl findings rounds --plan P --out F writes it)."] if since and not previous else []),  # O(1)
         *(["Every open item comes from a tool check (its `checker:` line), none from an agent finding: "  # O(1)
            "confirm or dismiss each from its excerpt, one line why per dismissal; nothing is approved unread."] if tool_only else []),  # O(1)
         *(["Inline build: no package reviewer, probe or contract check ran, so nothing below is verified. Review the "  # O(1)
@@ -4075,7 +4303,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     head_cuts = head_cut_entries(cuts, cut_code)  # O(cuts * F)
     cut_line = (f"Cut to fit the size cap: {'; '.join(head_cuts)}" if head_cuts else None)  # O(cuts)
     if cut_code:  # O(1)
-        cut_line = (cut_line + "\n" if cut_line else "") + ("Read in full before your verdict (section 8 cut their diff; one Read each): "  # O(1)
+        cut_line = (cut_line + "\n" if cut_line else "") + ("Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): "  # O(1)
                                                             + ", ".join(cut_code))  # O(F)
     parts = [cut_line if x == CUT_TOKEN else x for x in parts]  # O(parts)
     body = "\n".join(x for x in parts if x is not None).rstrip("\n")  # O(output size)
@@ -4100,6 +4328,23 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
         print(f"wrote {shard.absolute()} ({len(shard_text)} chars) - test files, full diffs")  # O(1)
     else:  # no shard now: an earlier round's shard must not survive | O(1)
         shard.unlink(missing_ok=True)  # O(1)
+    if since:  # O(1)
+        since_diff.write_text(since_text, encoding="utf-8", newline="\n")  # O(X)
+        print(f"wrote {since_diff.absolute()} ({len(since_text)} chars) - changes since {since[:12]}")  # O(1)
+    else:  # an earlier round's delta must not survive | O(1)
+        since_diff.unlink(missing_ok=True)  # O(1)
+    try:  # git missing or hanging: no reviewed-head line | O(1)
+        head_sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30) if (root / ".git").exists() else None  # O(1) + git spawn
+    except (OSError, subprocess.TimeoutExpired):  # O(1)
+        head_sha = None  # O(1)
+    if head_sha is not None and head_sha.returncode == 0:  # O(1)
+        try:  # O(1)
+            dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)  # O(F) + git spawn
+        except (OSError, subprocess.TimeoutExpired):  # O(1)
+            dirty = None  # O(1)
+        outside = [r for r in dirty.stdout.split("\0") if r and not r[3:].startswith(".superlite/")] if dirty is not None and dirty.returncode == 0 else []  # O(F)
+        print(f"reviewed head: {head_sha.stdout.strip()}"  # O(1)
+              f"{' (the tree has uncommitted changes, which a later --since <sha> shows again)' if outside else ''}")  # O(1)
     if pin_report.lines:  # the last stdout line | O(1)
         print(f"pin: {pin_report.files} file(s), {pin_report.open} open, {pin_report.ruled} ruled"  # O(1)
               f"{'; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)' if parts[0] != pin_title else ''}")  # O(1)
@@ -4139,11 +4384,13 @@ def build_parser() -> argparse.ArgumentParser:  # O(1) total
             sp.add_argument("--inline", action="store_true",  # O(1)
                             help="inline build: never the fast path, the spec as section 0, untracked files in the diff")  # O(1)
             sp.add_argument("--spec", help="with --inline: spec, rulings and Review Focus (markdown), in place of --plan")  # O(1)
+            sp.add_argument("--since", help="reviewed head of an earlier round: section 0e shows the diff from it; review-since.diff holds it whole")  # O(1)
             sp.add_argument("--previous", help="earlier review rounds' findings and fixes (markdown), as section 0b")  # O(1)
             sp.add_argument("--full-diff", action="store_true",  # O(1)
                             help="also write the run's whole diff, unclipped, to review-full.diff next to --out")  # O(1)
         else:  # O(1)
             sp.add_argument("--seam", help="Ta,Tb: run parts 1-3 for that seam")  # O(1)
+            sp.add_argument("--after", help="Tn: close the seam incidents that await Tn when their consumer tests now pass (exclusive with --seam)")  # O(1)
             sp.add_argument("--ledger", help="run ledger whose `- commit Tn <sha>` lines mark removing tasks committed (default <root>/.superlite/progress.md)")  # O(1)
             sp.add_argument("--log", help="append a verified/incident entry to this JSONL log "  # O(1)
                                           "(--seam default: <root>/.superlite/incidents.jsonl)")  # O(1)
@@ -4156,6 +4403,13 @@ def main(argv: list[str]) -> int:  # O(1) + dispatched command
         a = build_parser().parse_args(argv)  # O(1)
     except SystemExit as e:  # O(1)
         return int(e.code) if isinstance(e.code, int) else 2  # O(1)
+    if getattr(a, "plan", None) and Path(a.plan).is_dir() and not (a.cmd == "packet" and getattr(a, "inline", False)):  # a run folder becomes its plan file (#1575) | O(d)
+        import plan_tools  # lazy: plan_tools imports this module | O(1)
+        try:  # O(1)
+            a.plan = str(plan_tools.resolve_plan(a.plan))  # O(d)
+        except plan_tools.PlanError as e:  # O(1)
+            print(f"error: {e}", file=sys.stderr)  # O(1)
+            return 2  # O(1)
     plan_arg = getattr(a, "plan", None) or getattr(a, "spec", None)  # O(1)
     IMPORT_ROOTS[:] = pyroots.import_roots(Path(getattr(a, "root", None) or ".").resolve(), str(Path(plan_arg).resolve()) if plan_arg else None)  # O(d)
     try:  # O(1)

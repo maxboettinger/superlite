@@ -28,6 +28,8 @@ Safe edits (agents/fixer-*.md, agents/package-reviewer.md): exact-match `Edit` o
 
 **After the run:** after `sl finish`, a fix in a fresh worktree runs `"$SL" fleet spawn --role fixer --tier T --brief <abs brief> --wait --plan <worktree>/.superlite` (fleet on: the session's fleet follows there; fleet off: the fixer Agent as usual); the fixer commits with a plain git commit, no commit_task.
 
+**Later final-review round:** a reviewed tree with uncommitted changes keeps the `--previous` flow, since `--since` then shows those changes again.
+
 ## Opinion pass
 
 Round 1 of the final review and every `Full review` also ask sol, with a human or an AI orchestrator. Build that round's packet with `--full-diff` (it writes `.superlite/review-full.diff`; targeted rounds leave it off). Then start, together with the Claude final reviewer, `sl opinion run --stage review --plan $PLAN --round N --input <abs>/.superlite/review-packet.md --member sol` (a run without a plan: `--plan .superlite`) as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. The pass never blocks a run.
@@ -60,7 +62,7 @@ Next: <best next hypothesis, and which spans to read first>
 - **Package reviewers** still fix what they find, but must close every finding, including ones sent later, and report a closed list.
 - **Final reviewer** only reports findings. They go to fixers, routed by tier and split by file.
 - **Unverified findings:** an `UNVERIFIED` line (stderr of `findings route`) is no finding and goes to no fixer; a review whose findings are all unverified is no review: start a fresh final reviewer.
-- **Later rounds:** right before each later packet, after every `findings route` and `findings dismiss`, write `"$SL" findings rounds --plan PLAN --out FILE` and pass FILE as the packet's `--previous`; a packet built from an older file warns (#1443).
+- **Later rounds:** right before each later packet, after every `findings route` and `findings dismiss`, write `"$SL" findings rounds --plan PLAN --out FILE` and pass FILE as the packet's `--previous` and the head the earlier packet printed as `reviewed head:` as `--since <reviewed head>`; a packet built from an older file warns (#1443).
 - **Repeats:** a finding that is a `repeat of` an earlier routed one arrives one tier up and counts as a failed round. A repeat of a `PLAN GAP` finding keeps its tier and is no failed round.
 - **No defect:** a finding ruled no defect is closed with `"$SL" findings dismiss <fp> --ruling "<why>" --plan PLAN`.
 - **Probe failures:** a failure ruled no defect: `"$SL" probe_run --dismiss ID --plan PLAN` (ID: generated test name, group id or probe id); it deletes the generated test and closes its incident, and later runs list it under `results["dismissed"]`. `lint` prints `ADAPTER:` when it rebuilt the probe adapter and `RUN:` when you must (`plan_tools adapter`). `commit_task` prints `Tn: probe files committed: ...` when a checkpoint took generated probe files.

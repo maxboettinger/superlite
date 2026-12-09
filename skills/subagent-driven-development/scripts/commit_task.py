@@ -101,6 +101,7 @@ IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking 
 SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer | O(1)
 COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # O(1)
 SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8 | O(1)
+RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}  # O(1)
 TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")  # O(1)
 
 IMPORT_TIMEOUT = 120  # seconds one import batch may run unless SUPERLITE_IMPORT_TIMEOUT says otherwise | O(1)
@@ -874,6 +875,26 @@ def seams(plan: str | Path) -> list[tuple[str, str]]:  # O(n + e), plan parsed o
     return pairs  # O(1)
 
 
+def awaiting(log: str | Path, task: str) -> bool:  # O(K)
+    """True when an incident awaits `task`: its newest entry at the location names it and is not resolved (#1581)."""
+    p = Path(log)  # O(1)
+    if not p.is_file():  # O(1)
+        return False  # O(1)
+    newest: dict[tuple[str, int], dict[str, Any]] = {}  # O(1)
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(K) iterations
+        try:  # O(1)
+            e = json.loads(ln)  # O(m)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        if isinstance(e, dict) and "file" in e and e.get("kind") != "verified":  # O(1)
+            try:  # O(1)
+                line = int(e.get("line") or 0)  # O(1)
+            except (TypeError, ValueError):  # O(1)
+                line = 0  # O(1)
+            newest[(str(e["file"]).replace("\\", "/"), line)] = e  # a later entry overwrites | O(1)
+    return any(e.get("awaits") == task and str(e.get("resolution", "")).lower() not in RESOLVED_STATES for e in newest.values())  # O(K)
+
+
 def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:  # O(c + s) + process spawn per matching seam
     """Background `pt_review contract --seam` for each seam of `task` now fully committed.
 
@@ -883,8 +904,11 @@ def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str
     for a_, b_ in seams(plan):  # O(s) iterations
         if task in (a_, b_) and a_ in done and b_ in done:  # O(1)
             spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan,  # O(1) + process spawn
-                                           "--seam", f"{a_},{b_}", "--log", log))  # O(1)
+                                           "--seam", f"{a_},{b_}", "--log", log, "--ledger", ledger))  # O(1)
             launched.append(f"{a_},{b_}")  # O(1)
+    if awaiting(log, task):  # an incident waited for this task: close it now that it is committed (#1581) | O(K)
+        spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan, "--after", task, "--log", log, "--ledger", ledger))  # O(1) + process spawn
+        launched.append(f"after {task}")  # O(1)
     return launched  # O(1)
 
 

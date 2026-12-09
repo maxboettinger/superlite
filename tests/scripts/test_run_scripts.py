@@ -515,14 +515,15 @@ def test_commit_launches_seam_checks_when_both_sides_committed(tmp_path):
     write(repo, "src/c.py", "Z = 1\n")
     assert commit(repo, "T3").returncode == 0
     log = ".superlite/incidents.jsonl"
+    ledger = ".superlite/progress.md"
     assert wait_lines(marker, 2) == [
-        f"contract --plan plan.md --seam T1,T3 --log {log}",
-        f"contract --plan plan.md --seam T2,T3 --log {log}"]
+        f"contract --plan plan.md --seam T1,T3 --log {log} --ledger {ledger}",
+        f"contract --plan plan.md --seam T2,T3 --log {log} --ledger {ledger}"]
     time.sleep(0.5)
     assert len(marker.read_text(encoding="utf-8").splitlines()) == 2
     write(repo, "src/main.py", "W = 1\n")           # T6 sits behind T3 only
     assert commit(repo, "T6").returncode == 0
-    assert f"contract --plan plan.md --seam T3,T6 --log {log}" in wait_lines(marker, 3)
+    assert f"contract --plan plan.md --seam T3,T6 --log {log} --ledger {ledger}" in wait_lines(marker, 3)
 
 
 def test_commit_seam_check_needs_the_ledger_not_the_tree(tmp_path):
