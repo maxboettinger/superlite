@@ -184,6 +184,7 @@ def test_incomplete_restore_is_reported(tmp_path, capsys, monkeypatch):
 
     assert rc == 0
     assert "orchestrator: reopen left stable.json in " in err
+    assert ", which no longer counts as a run; move them back by hand" in err
     assert run.exists()
 
 
