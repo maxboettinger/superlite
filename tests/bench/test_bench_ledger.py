@@ -420,3 +420,44 @@ def test_lead_cwd_outside_work_read_nowhere(tmp_path):
     assert [n.id for n in nodes] == ["W1"]
     assert bench_ledger.transcript_paths(work / ".superlite") == {"W1": paths["W1"]}
     assert [f for f, _, _ in bench_ledger._folders(work / ".superlite")] == [work / ".superlite"]
+
+
+def test_lead_named_only_by_stop_record(tmp_path):
+    work, _, _ = _nested(tmp_path, False, False)
+    for p in (work / ".superlite" / "fleet" / "reports").glob("lead-nested-plan.*"):
+        p.unlink()
+    ids = _by_id(bench_ledger.collect_run(work / ".superlite")[0])
+    assert (ids["W1"].launch, ids["W1"].role) == ("lead", "lead")
+    assert (ids["W1/W1"].depth, ids["W1/W1"].parent) == (2, "W1")
+
+
+def _outside_run(sd: Path, transcript: Path) -> None:
+    """A run folder with one worker `W9` that no folder of the trial may contribute."""
+    _rep(sd, "T9", "W9", "implementer", "DONE")
+    (sd / "fleet.json").write_text(json.dumps({"workers": {"W9": {"role": "implementer"}}}), encoding="utf-8")
+    (sd / "metrics.jsonl").write_text(json.dumps(_stop_rec("W9", "superlite:implementer", transcript, 5)) + "\n")
+
+
+def test_lead_cwd_in_scratch_tree_read_nowhere(tmp_path):
+    scratch = tmp_path / "work" / ".superlite" / "trees" / "worker-x"
+    work, _, _ = _nested(tmp_path, False, False, lead_cwd=scratch)
+    _git(work, "worktree", "add", "-q", "--detach", str(scratch))
+    _outside_run(scratch / ".superlite", tmp_path / "w9.jsonl")
+    ids = _by_id(bench_ledger.collect_run(work / ".superlite")[0])
+    assert set(ids) == {"W1"}
+    assert [f for f, _, _ in bench_ledger._folders(work / ".superlite")] == [work / ".superlite"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+def test_lead_sd_symlink_outside_read_nowhere(tmp_path):
+    outside = tmp_path / "elsewhere" / ".superlite"
+    _outside_run(outside, tmp_path / "w9.jsonl")
+    work, _, _ = _nested(tmp_path, True, False)
+    link = work / "lead-link"
+    link.symlink_to(outside, target_is_directory=True)
+    rsd = work / ".superlite"
+    (rsd / "fleet.json").write_text(json.dumps({"workers": {"W1": {"role": "lead", "agent": "lead", "state": "ready",
+                                                                   "lead_sd": str(link), "sent": 100}}}), encoding="utf-8")
+    ids = _by_id(bench_ledger.collect_run(rsd)[0])
+    assert "W1/W9" not in ids
+    assert [f for f, _, _ in bench_ledger._folders(rsd)] == [rsd]

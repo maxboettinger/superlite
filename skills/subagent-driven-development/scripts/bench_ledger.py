@@ -68,6 +68,14 @@ def _trees(work: Path) -> list[Path]:  # O(git)
     return [work.resolve()] + [Path(x[len("worktree "):]).resolve() for x in listed if x.startswith("worktree ")]  # O(w)
 
 
+def _inside(where: Path, roots: list[Path]) -> bool:  # O(roots * depth)
+    """True when the tree of the resolved run folder `where` (its parent when the folder is a `.superlite`) lies in one
+    of `roots` and the path below every root it lies in holds no `.superlite` component (a test or mutation tree)."""
+    tree = where.parent if where.name == ".superlite" else where  # O(1)
+    rels = [tree.relative_to(t).parts for t in roots if tree.is_relative_to(t)]  # O(roots * depth)
+    return bool(rels) and not any(".superlite" in p for p in rels)  # O(roots * depth)
+
+
 def _lead_dirs(folder: Path, owner: str | None, depth: int, runs: Path, linked: set[str]) -> list[tuple[str, Path]]:  # O(r + m)
     """(node id, `<cwd>/.superlite`) of each lead of `folder` no `fleet.json` links (ids in `linked` are): a lead is a
     `fleet:lead` stop record or a report with role `lead`, its folder the `cwd` the rows of the transcript its newest
@@ -87,14 +95,25 @@ def _lead_dirs(folder: Path, owner: str | None, depth: int, runs: Path, linked: 
 
 def _folders(run_dir: Path, archive: Path | None = None) -> list[tuple[Path, str | None, int]]:  # O(w + r + m)
     """Every run folder of the tree as (folder, lead id that owns it, depth of its workers): a lead's `lead_sd` is one;
-    a lead no `fleet.json` links owns the `.superlite` of its transcript's `cwd` when that folder exists and lies in the
-    work folder (`run_dir`'s parent) or a tree `git worktree list` names for its repository. `archive` holds the ended
+    a lead no `fleet.json` links owns the `.superlite` of its transcript's `cwd` when that folder exists. Either route
+    reads a folder only when, resolved through symlinks, it lies in the work folder (`run_dir`'s parent) or a tree
+    `git worktree list` names for its repository, and not in a scratch tree (`_inside`). `archive` holds the ended
     runs (default `run_dir/runs`)."""
     out: list[tuple[Path, str | None, int]] = []  # O(1)
     seen: set[str] = set()  # O(1)
     todo: list[tuple[Path, str | None, int]] = [(run_dir, None, 1)]  # O(1)
     runs = archive if archive is not None else run_dir / "runs"  # O(1)
+    work = run_dir.resolve().parent  # O(1)
     trees: list[Path] | None = None  # the trial's trees, read once on first need | O(1)
+
+    def admit(cand: Path) -> bool:  # O(w * depth + git)
+        """True when a lead's run folder `cand` lies in the trial (one check for both routes)."""
+        nonlocal trees  # O(1)
+        where = cand.resolve()  # O(depth)
+        if trees is None and not where.is_relative_to(work):  # O(depth)
+            trees = _trees(work)  # O(git)
+        return _inside(where, [work] + (trees or []))  # O(w * depth)
+
     while todo:  # O(folders)
         folder, owner, depth = todo.pop(0)  # O(1)
         key = str(folder.resolve())  # O(1)
@@ -107,14 +126,11 @@ def _folders(run_dir: Path, archive: Path | None = None) -> list[tuple[Path, str
         linked: set[str] = set()  # O(1)
         for wid, w in (workers or {}).items():  # O(w)
             if isinstance(w, dict) and w.get("role") == "lead" and w.get("lead_sd"):  # O(1)
-                todo.append((Path(w["lead_sd"]), _key(owner, str(wid)), depth + 1))  # O(1)
+                if admit(Path(w["lead_sd"])):  # a folder outside the trial is never read | O(w * depth + git)
+                    todo.append((Path(w["lead_sd"]), _key(owner, str(wid)), depth + 1))  # O(1)
                 linked.add(_key(owner, str(wid)))  # O(1)
         for k, cand in _lead_dirs(folder, owner, depth, runs, linked):  # O(r + m)
-            where = cand.resolve()  # O(1)
-            if trees is None and not where.is_relative_to(run_dir.resolve().parent):  # O(1)
-                trees = _trees(run_dir.resolve().parent)  # O(git)
-            inside = [run_dir.resolve().parent] + (trees or [])  # O(w)
-            if any(where.is_relative_to(t) for t in inside) and where.is_dir():  # a folder outside the trial is never read | O(w)
+            if admit(cand) and cand.resolve().is_dir():  # a folder outside the trial is never read | O(w * depth + git)
                 todo.append((cand, k, depth + 1))  # O(1)
     return out  # O(1)
 
@@ -179,16 +195,17 @@ def _latest(stops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(m)
     return best  # O(m)
 
 
-def transcript_paths(run_dir: Path, archive: Path | None = None) -> dict[str, Path]:  # O(w + r + m)
-    """Node id to the transcript file its newest stop record names: a fleet worker's id, or a subagent file's `toolUseId`.
-    `archive` holds the ended runs (default `run_dir/runs`)."""
+def transcript_paths(run_dir: Path, archive: Path | None = None, scope: str = "") -> dict[str, Path]:  # O(w + r + m)
+    """Node id to the transcript file its newest stop record names: a fleet worker's id (with the `scope` prefix of its
+    run folder, as `collect_run`), or a subagent file's `toolUseId`. `archive` holds the ended runs (default
+    `run_dir/runs`)."""
     folders = _folders(run_dir, archive)  # O(w + r + m)
     wids = {n.id for n in _fleet_nodes(folders, archive)}  # O(w + r + m)
     out: dict[str, Path] = {}  # O(1)
     for aid, e in _latest(_stops(folders, archive)).items():  # O(m)
         p = Path(str(e["transcript"]))  # O(1)
         if aid in wids:  # O(1)
-            out[aid] = p  # O(1)
+            out[scope + aid] = p  # O(1)
         elif _is_sub(p):  # O(1)
             out[_sub_id(p, str(e["agent_id"]))] = p  # O(file)
     return out  # O(m)
@@ -256,6 +273,8 @@ def _fleet_nodes(folders: list[tuple[Path, str | None, int]], archive: Path | No
         if k not in have:  # O(1)
             got = reports.get(k)  # O(1)
             role = got[0].get("role") if got else None  # O(1)
+            if (latest.get(k) or {}).get("type") == "fleet:lead":  # fleet_lead.py starts a lead with agent `lead` | O(1)
+                role = "lead"  # O(1)
             owner, depth = place[folder]  # O(1)
             rows.append((0, k, {"role": str(role)} if role else {}, owner, depth, folder))  # O(1)
     nodes: list[NodeRecord] = []  # O(1)
@@ -283,9 +302,11 @@ def _fleet_nodes(folders: list[tuple[Path, str | None, int]], archive: Path | No
     return nodes  # O(w)
 
 
-def collect_run(run_dir: Path, archive: Path | None = None) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(w + r + L)
+def collect_run(run_dir: Path, archive: Path | None = None,  # O(w + r + L)
+                scope: str = "") -> tuple[list[NodeRecord], dict[str, Call]]:  # O(1)
     """Nodes of the run folder tree and the calls of every session its stop records name, each session read once.
-    `archive` holds the ended runs whose `run.json` may name a folder of the tree (default `run_dir/runs`)."""
+    `archive` holds the ended runs whose `run.json` may name a folder of the tree (default `run_dir/runs`). `scope`
+    prefixes every fleet worker id (`r2:W1`, `r2:W1/W3`) on its node, parent and retry links and calls."""
     folders = _folders(run_dir, archive)  # O(w + r + m)
     nodes = _fleet_nodes(folders, archive)  # O(w + r + m)
     fleet = {n.id: n for n in nodes}  # O(w)
@@ -324,4 +345,11 @@ def collect_run(run_dir: Path, archive: Path | None = None) -> tuple[list[NodeRe
             have.add(n.id)  # O(1)
         for mid, c in got_calls.items():  # O(c)
             calls[mid] = Call(owner.id, c.seq, c.usage) if c.node == root.id else c  # O(1)
-    return nodes, calls  # O(1)
+    if not scope:  # O(1)
+        return nodes, calls  # O(1)
+    ren = {k: scope + k for k in fleet}  # worker ids of independent run folders repeat: scope them | O(w)
+    for n in nodes:  # O(n)
+        n.id = ren.get(n.id, n.id)  # O(1)
+        n.parent = ren.get(n.parent, n.parent) if n.parent is not None else None  # O(1)
+        n.retry_of = ren.get(n.retry_of, n.retry_of) if n.retry_of is not None else None  # O(1)
+    return nodes, {mid: Call(ren.get(c.node, c.node), c.seq, c.usage) for mid, c in calls.items()}  # O(c)
