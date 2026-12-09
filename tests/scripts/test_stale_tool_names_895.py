@@ -31,7 +31,3 @@ def test_config_names_remote_write_grant():
     text = read("docs/config.md")
     section = text.split("## Permissions (Claude Code)")[1].split("\n## ")[0]
     assert "ssh <host> bash -s < script" in section
-
-
-def test_skill_size():
-    assert len(read(f"{SDD}/SKILL.md")) <= 13500

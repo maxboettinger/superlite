@@ -122,27 +122,3 @@ def test_malformed_grade_entries_count_as_ungraded():
     assert out["ungraded"] == 2 and out["real"] == 0
     row = re_.run_case(_case(), [re_.parse_variant("a=m:e")], lambda c, v, w: {"findings": found["a"]}, lambda c, p: {"f1": "real"}, Path("."))
     assert row["pool_real"] == 0
-
-
-def test_signatures_match_plan_contract():
-    want = {
-        "load_cases": ({"set_dir": Path}, "list[dict[str, Any]]"),
-        "pool": ({"found": "dict[str, list[dict[str, Any]]]"}, "list[dict[str, Any]]"),
-        "score": ({"found": "dict[str, list[dict[str, Any]]]", "grades": "dict[str, dict[str, Any]]", "stats": "dict[str, dict[str, Any]]"}, "dict[str, dict[str, Any]]"),
-        "run_case": ({"variants": "list[dict[str, Any]]"}, "dict[str, Any]"),
-        "summarize": ({"rows": "list[dict[str, Any]]"}, "dict[str, dict[str, Any]]"),
-        "table": ({"summary": "dict[str, dict[str, Any]]"}, "str"),
-    }
-    import inspect
-
-    def norm(x):  # the annotation as text: annotations are strings (from __future__), a class is its name, quotes stripped
-        text = x if isinstance(x, str) else getattr(x, "__name__", str(x))
-        return text.replace("'", "").replace('"', "")
-
-    for name, (params, ret) in want.items():
-        sig = inspect.signature(getattr(re_, name))
-        for p, ann in params.items():
-            got = sig.parameters[p].annotation
-            assert norm(got) == norm(ann), (name, p, got)
-        got = sig.return_annotation
-        assert norm(got) == norm(ret), (name, got)

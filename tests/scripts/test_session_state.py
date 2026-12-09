@@ -326,6 +326,29 @@ def test_pending_gate_follows_the_session_to_its_worktree(repo):
     assert sl(main, A, "approve", "--review", f).returncode == 0
 
 
+def test_bounded_review_in_worktree_approves_without_lint(repo):
+    """B483: set human, review plan in the worktree, typed approve: the gate moves and approves."""
+    main, wa, _ = repo
+    assert sl(main, A, "set", "human").returncode == 0
+    f = review(wa)
+    assert prompt(main, A, "approve").returncode == 0
+    assert sl(main, A, "approve", "--review", f).returncode == 0
+    state_json = json.loads((wa / ".superlite" / "orchestrator.json").read_text())
+    assert state_json["approved"] and state_json["review_path"]
+    assert not (main / ".superlite" / "orchestrator.json").exists()
+
+
+def test_reply_before_set_human_is_not_recorded(repo):
+    """B483: a reply typed before `set human` never counts."""
+    main, _, _ = repo
+    (main / "docs" / "superpowers" / "plans").mkdir(parents=True)
+    f = review(main)  # its mtime precedes the reply, so only a missing record can explain the 3
+    assert prompt(main, A, "approve").returncode == 0
+    assert not (main / ".superlite" / "human-replies.jsonl").exists()
+    assert sl(main, A, "set", "human").returncode == 0
+    assert sl(main, A, "approve", "--review", f).returncode == 3
+
+
 def test_end_refuses_another_sessions_folder_and_a_missing_plan(repo):
     """C3: A ends after removing its worktree; the path walks up to main, which B's run owns."""
     main, wa, _ = repo

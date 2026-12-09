@@ -10,16 +10,11 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 import history_import  # noqa: E402
-import mechanical  # noqa: E402  (old name, aliased to taskmetrics)
 import mechanical_ab as ab  # noqa: E402
 import report_mechanical  # noqa: E402
 import taskmetrics  # noqa: E402
 from test_mechanical import run as fixture_run  # noqa: E402
 from test_mechanical_ab import make_repo  # noqa: E402
-
-
-def test_old_module_name_is_an_alias():
-    assert mechanical is taskmetrics and mechanical.cost_of is taskmetrics.cost_of and mechanical._ts is taskmetrics._ts
 
 
 def test_three_arm_dry_run(tmp_path, capsys):

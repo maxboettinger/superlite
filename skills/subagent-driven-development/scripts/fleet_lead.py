@@ -128,15 +128,6 @@ def _lead_mcp(rc: dict[str, Any], wid: str, worktree: str | Path, lsd: str | Pat
         return None  # O(1)
 
 
-def _session(name: str) -> str | None:  # O(1) the agent's Claude session id, or None; never raises (older herdr clients lack agent_session)
-    try:  # O(1)
-        fn = getattr(fleet.hc, "agent_session", None)  # O(1)
-        sid: str | None = fn(name) if fn else None  # O(1)
-        return sid  # O(1)
-    except Exception:  # noqa: BLE001 | O(1)
-        return None  # O(1)
-
-
 def _record_session(main_sd: str | Path, wid: str, session: str) -> None:  # O(w)
     with fleet.fs.locked(main_sd):  # O(1)
         data = fleet.fs.load(main_sd)  # O(w)
@@ -264,8 +255,8 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     if fleet.ac.sign_in_screen(seen):  # the start left the sign-in screen up (#880) | O(s)
         fail("", seen, signed_out=True)  # O(s)
     fs.set_state(main_sd, wid, "ready")  # O(w)
-    sid = _session(name)  # O(1)
-    if sid:  # O(1)
+    sid = fleet._hc_call("agent_session", name)  # O(1)
+    if isinstance(sid, str) and sid:  # O(1)
         _record_session(main_sd, wid, sid)  # O(w)
     fleet._launch_line(main_sd, wid, "lead", model, account, pane)  # O(1)
     fleet._INFLIGHT.clear()  # O(1)

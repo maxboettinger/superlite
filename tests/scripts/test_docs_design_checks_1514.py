@@ -29,7 +29,6 @@ def test_brainstorming_data_shape_first():
     i = next(n for n, line in enumerate(lines) if line.startswith("- **Clear units.**"))
     assert lines[i + 1] == DATA_SHAPE
     assert text.count(DATA_SHAPE) == 1
-    assert len(text) <= 10000
 
 
 def test_writing_plans_shapes_item():

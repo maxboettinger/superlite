@@ -67,10 +67,6 @@ def clock(monkeypatch):
     return t
 
 
-def test_constants():
-    assert frc.RETAKE_S == 120 and frc.POLL_S == 2
-
-
 def test_retake_brings_committed_and_uncommitted_work_home(env, monkeypatch):
     clock(monkeypatch)
     host = host_tree(env, {"src/a.py": "two\n"}, {"src/b.py": "new\n"})

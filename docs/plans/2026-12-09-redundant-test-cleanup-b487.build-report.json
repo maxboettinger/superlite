@@ -1,0 +1,144 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-09T09:24:04",
+ "coverage": {
+  "covered": 4,
+  "tasks": 4
+ },
+ "headline": {
+  "wall_min": {
+   "projected": 15.806,
+   "actual": 16.293
+  },
+  "cost_usd_agents": {
+   "projected": 0.122028,
+   "actual": 0.690598
+  },
+  "task_min": {
+   "projected": 32.318,
+   "actual": 3.045
+  },
+  "agents": {
+   "projected": 4,
+   "actual": 10
+  }
+ },
+ "cost_split": {
+  "agents_usd": 0.437014,
+  "rework_usd": 0.253584,
+  "coordinator_usd": null,
+  "coordinator_session_usd": null,
+  "coordinator": null,
+  "total_usd": 0.690598
+ },
+ "concurrency": {
+  "peak": 3,
+  "projected_peak": 3
+ },
+ "critical_path": {
+  "actual": [
+   "T4"
+  ],
+  "projected": [
+   "T1",
+   "T3"
+  ],
+  "projected_min": 15.806
+ },
+ "model_mix": {
+  "sonnet": {
+   "tasks": 3,
+   "cost_usd": 0.6709700000000001
+  },
+  "haiku": {
+   "tasks": 1,
+   "cost_usd": 0.019628
+  }
+ },
+ "coordinator_cost_by_model": null,
+ "quality": {
+  "tests": {
+   "mode": "full",
+   "passed": 19927,
+   "failed": 0,
+   "skipped": 12,
+   "seconds": 585.7,
+   "recorded": false
+  },
+  "tests_newer": null,
+  "tests_from": "progress.md",
+  "first_time_pass": 2,
+  "first_time_n": 4,
+  "rework_dispatches": 3,
+  "open_incidents": 0
+ },
+ "tasks": [
+  {
+   "task": "T4",
+   "model": "sonnet",
+   "pred_min": 8.62,
+   "actual_min": 0.383,
+   "delta": {
+    "abs": -8.2367,
+    "pct": -95.6
+   },
+   "cost_usd": 0.277102,
+   "pred_cost": 0.039315,
+   "cost_delta": {
+    "abs": 0.2378,
+    "pct": 604.8
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T3",
+   "model": "sonnet",
+   "pred_min": 7.846,
+   "actual_min": 0.353,
+   "delta": {
+    "abs": -7.4927,
+    "pct": -95.5
+   },
+   "cost_usd": 0.174832,
+   "pred_cost": 0.020659,
+   "cost_delta": {
+    "abs": 0.1542,
+    "pct": 746.3
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T2",
+   "model": "haiku",
+   "pred_min": 7.892,
+   "actual_min": 0.972,
+   "delta": {
+    "abs": -6.9203,
+    "pct": -87.7
+   },
+   "cost_usd": 0.019628,
+   "pred_cost": 0.026657,
+   "cost_delta": {
+    "abs": -0.007,
+    "pct": -26.4
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 7.96,
+   "actual_min": 1.337,
+   "delta": {
+    "abs": -6.6233,
+    "pct": -83.2
+   },
+   "cost_usd": 0.219036,
+   "pred_cost": 0.035397,
+   "cost_delta": {
+    "abs": 0.1836,
+    "pct": 518.8
+   },
+   "first_time_pass": true
+  }
+ ]
+}

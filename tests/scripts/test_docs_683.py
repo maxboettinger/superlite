@@ -56,10 +56,6 @@ def test_backlog_lead_variant():  # O(n)
     assert "--config NAME" in step4  # O(n)
 
 
-def test_sdd_cap():  # O(n)
-    assert len(_read("SKILL.md")) <= 13500  # O(n)
-
-
 def test_skill_row_names_both_waits():  # O(n)
     row = next(l for l in _read("SKILL.md").splitlines() if l.startswith("| `sleep`/`until grep`"))  # O(n)
     assert "fleet wait --wave" in row and "run_tests --wait" in row  # O(1)

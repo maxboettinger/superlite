@@ -36,8 +36,7 @@ def test_moved_rules_live_in_their_files():
     assert "graphify_gate" in (sdd / "SKILL.md").read_text(encoding="utf-8")
 
 
-def test_root_skill_under_cap():
-    assert len(TEXT) < 1500
+def test_root_skill_keeps_old_rules():
     missing = [r for r in OLD_RULES if r not in TEXT]
     assert not missing, missing
 

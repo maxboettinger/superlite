@@ -21,11 +21,12 @@ def _env(monkeypatch):
 def test_agent_trees_sum_process_trees():
     procs = [(10, 1, 1000, "/usr/local/bin/claude"), (11, 10, 500, "/bin/zsh"), (12, 11, 2000, "xcodebuild"),
              (20, 1, 300, "claude"), (21, 20, 100, "claude"), (30, 1, 999, "zsh")]
-    assert ml.agent_trees(procs) == [3500, 400]
+    assert ml._sums(procs, ml._roots(procs)) == [3500, 400]
 
 
 def test_agent_trees_survive_cycles_and_unknown_parents():
-    assert sorted(ml.agent_trees([(5, 6, 10, "claude"), (6, 5, 20, "zsh"), (7, 99, 30, "codex"), (0, 0, 5, "kernel_task")])) == [30, 30]
+    procs = [(5, 6, 10, "claude"), (6, 5, 20, "zsh"), (7, 99, 30, "codex"), (0, 0, 5, "kernel_task")]
+    assert sorted(ml._sums(procs, ml._roots(procs))) == [30, 30]
 
 
 def test_darwin_memory_parse():
@@ -47,7 +48,7 @@ def test_linux_memory_parse():
 
 def test_other_agent_clis_are_agents():
     procs = [(10, 1, 100, "/opt/bin/gemini"), (20, 1, 200, "opencode"), (30, 1, 300, "cursor-agent"), (40, 1, 400, "node")]
-    assert ml.agent_trees(procs) == [100, 200, 300]
+    assert ml._sums(procs, ml._roots(procs)) == [100, 200, 300]
 
 
 def test_linux_full_below_ten_is_not_critical():
@@ -175,7 +176,7 @@ def test_node_script_agent_is_named():
     procs = [(10, 1, 500, "node"), (11, 10, 100, "/bin/zsh"), (20, 1, 300, "node")]
     got = ml._named(procs, {10: "node /opt/homebrew/bin/gemini --yolo", 20: "node /srv/app/server.js"})
     assert got == [(10, 1, 500, "gemini"), (11, 10, 100, "/bin/zsh"), (20, 1, 300, "node")]
-    assert ml.agent_trees(got) == [600]
+    assert ml._sums(got, ml._roots(got)) == [600]
 
 
 def test_bun_script_with_extension():

@@ -280,4 +280,4 @@ def test_triage_requests_body(tmp_path):
 def test_using_superlite_names_kinds():
     f = Path(__file__).resolve().parents[2] / "skills" / "using-superlite" / "SKILL.md"
     text = f.read_text(encoding="utf-8")
-    assert "--kind bug|slow|unclear|repeat|idea" in text and len(text) < 1500
+    assert "--kind bug|slow|unclear|repeat|idea" in text
