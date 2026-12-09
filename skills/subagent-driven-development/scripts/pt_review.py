@@ -4028,7 +4028,7 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     out = Path(a.out) if a.out else sl / "review-packet.md"  # O(1)
     tests = Path(a.tests) if a.tests else sl / "test-summary.json"  # O(1)
     cap = int((DEFAULT_TOKENS if a.max_tokens is None else a.max_tokens) * CHARS_PER_TOKEN)  # without --max-tokens it grows with the excerpts below | O(1)
-    inputs = {rel_to(root, p) for p in (getattr(a, "spec", None), getattr(a, "previous", None), out) if p}  # never new files | O(1)
+    inputs = {rel_to(root, p) for p in (getattr(a, "spec", None), getattr(a, "previous", None), out, out.parent / "review-since.diff", shard_path(out)) if p}  # never new files; the packet's own delta and shard files too (#1570) | O(1)
     fresh = untracked_files(root, inputs) if inline else []  # O(F log F) + git spawn
     extra, n_more = fresh[:MAX_UNTRACKED], max(0, len(fresh) - MAX_UNTRACKED)  # two git spawns per file shown | O(1)
 
@@ -4182,7 +4182,9 @@ def cmd_packet(a: argparse.Namespace) -> int:  # O(S*B + I*B + I log I) + git/py
     if since:  # section 0e: the delta since the reviewed head, whole in review-since.diff (#1570) | O(1)
         s_ranges = RunRanges([since], None, frozenset()) if (root / ".git").exists() else None  # a plain range to the working tree: no checkpoint, no moved files (#1570) | O(1)
         since_text = full_diff(root, since, s_ranges, fresh)  # O(X) + git spawns
-        s_body, s_notes = marked_cap(fence(git_diff_stat(root, since, s_ranges, extra)) + "\n" + since_text, SINCE_CHARS, "since delta", since_diff.absolute())  # the cap covers the stat and the hunks (#1570) | O(X)
+        s_cut, s_notes = marked_cap(git_diff_stat(root, since, s_ranges, extra) + "\n" + since_text, SINCE_CHARS, "since delta", since_diff.absolute())  # the cap covers the stat and the hunks (#1570) | O(X)
+        s_mark = s_cut.rsplit("\n", 1)  # the truncation note is the last line; it stays outside the fence (#1570) | O(X)
+        s_body = fence(s_mark[0]) + "\n" + s_mark[1] if s_notes else fence(s_cut)  # one fence sized for the delta's own backticks | O(X)
         front += [f"## 0e. Changes since the reviewed head {since[:12]}",  # O(1)
                   "Recheck each earlier finding (section 0b) against this delta; section 8 still shows the whole change.",  # O(1)
                   s_body, ""]  # O(X)
