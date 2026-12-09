@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +64,7 @@ with open(base / "calls.log", "a") as f:
 target = Path(sys.argv[3])
 files = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file() or p.is_symlink())
 (base / "target.log").write_text(str(target) + "\\n" + "\\n".join(files) + "\\n")
+(base / "modes.log").write_text("".join(f"{os.lstat(target / f).st_mode & 0o777:o} {f}\\n" for f in files))
 lines = (base / "queue.txt").read_text().splitlines()
 head, rest = lines[0], lines[1:]
 (base / "queue.txt").write_text("\\n".join(rest) + ("\\n" if rest else ""))
@@ -228,9 +230,60 @@ def test_evals_sh_writes_results_into_the_checkout(tmp_path):
     r, calls = run_sh(tmp_path, [f"1|{DIS}", "0"])
     assert r.returncode == 0, r.stderr
     assert all("--keep-temp" in c for c in calls)
-    m = re.search(rf"--output-dir {re.escape(str(tmp_path))}/evals/results/(\d{{4}}-\d\d-\d\dT\d\d-\d\d-\d\dZ)(?: |$)", calls[0])
+    m = re.search(rf"--output-dir {re.escape(str(tmp_path))}/evals/results/(\d{{4}}-\d\d-\d\dT\d\d-\d\d-\d\dZ-\d+)(?: |$)", calls[0])
     assert m, calls[0]
     assert f"--output-dir {tmp_path}/evals/results/{m.group(1)}-retry-ai-asks-once" in calls[1]
+
+
+def test_evals_sh_retry_ignores_a_stale_retry_json(tmp_path):
+    d = Path(tempfile.mkdtemp(prefix="e-", dir=str(Path("/") / "tmp")))
+    try:
+        (d / "out").mkdir()
+        (d / "out" / "trace.jsonl").write_text("{}")
+        stale = {"name": "ai-asks-once", "aggregates": {"score": 0.0},
+                 "arms": {"with": [{"passed": False, "tracePath": str(d / "out" / "trace.jsonl")}]}}
+        res = tmp_path / "evals" / "results"
+        res.mkdir(parents=True)
+        (res / "retry-ai-asks-once.json").write_text(json.dumps(result([stale])))
+        r, calls = run_sh(tmp_path, [f"1|{DIS}", "2"])
+        assert r.returncode == 1, r.stderr
+        assert len(calls) == 2
+        assert d.exists()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_evals_sh_copy_keeps_modes_and_skips_nested_repos(tmp_path):
+    def setup(p):
+        (p / "hooks").mkdir()
+        (p / "hooks" / "h").write_text("h")
+        (p / "hooks" / "h").chmod(0o755)
+        (p / "skills").mkdir()
+        (p / "skills" / "s.md").write_text("s")
+        (p / "skills" / "s.md").chmod(0o644)
+        os.symlink("skills/s.md", p / "l.md")
+        os.symlink("missing", p / "d.md")
+        os.symlink("skills", p / "k")
+        (p / ".gitignore").write_text(".claude/worktrees/\n")
+
+        def after(q):
+            (q / "nested").mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "init", "-q"], cwd=q / "nested", env=env, check=True)
+            (q / "nested" / "f").write_text("f")
+            (q / ".superlite" / "runs").mkdir(parents=True)
+            (q / ".superlite" / "runs" / "r.txt").write_text("r")
+        return after
+    r, calls, fake = run_sh_committed(tmp_path, ["0"], setup)
+    assert r.returncode == 0, r.stderr
+    modes = dict(line.split(" ", 1)[::-1] for line in (fake / "modes.log").read_text().splitlines())
+    assert modes["hooks/h"] == "755" and modes["skills/s.md"] == "644"
+    files = (fake / "target.log").read_text().splitlines()[1:]
+    assert "k/s.md" not in files and "nested/f" not in files and ".superlite/runs/r.txt" not in files
+    for n in ("l.md", "d.md", "k"):
+        assert n in files
+    # links are kept as links with their original targets
+    assert not [f for f in files if f.startswith("k/")]
 
 
 def test_evals_sh_refuses_outside_a_git_checkout(tmp_path):

@@ -13,12 +13,12 @@ fi
 # The CLI counts ignored folders toward its 20000-entry limit and runs case folders it finds in them, so it runs on a copy.
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
-git ls-files -z --cached --others --exclude-standard | {
+git ls-files -z --cached --others --exclude-standard -- . ':(exclude).superlite' | {
   while IFS= read -r -d '' f; do
     if [ -f "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
   done
 } | tar --null -T - -cf - | tar -xf - -C "$copy"
-stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)-$$
 run() {
   local out=$1
   shift
@@ -40,6 +40,7 @@ red=""
 for c in $cases; do
   echo "evals: retry once: $c (its runs disagreed)" >&2
   rrc=0
+  rm -f "evals/results/retry-$c.json"
   run "$out-retry-$c" "$@" --case "$c" --json "evals/results/retry-$c.json" || rrc=$?
   keep "evals/results/retry-$c.json" "$out-retry-$c"
   [ "$rrc" -eq 0 ] && continue
