@@ -18,7 +18,7 @@ IFS= read -r -d '' input || true
 superlite_harness
 [ "$SL_HARNESS" = t3-child ] && exit 0   # a delegated T3 child
 superlite_state || exit 0
-superlite_has_run || exit 0
+superlite_has_run || [ -f "$SL_SD/worktree.json" ] || exit 0
 superlite_tools
 
 text="$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" instructions 2>/dev/null)" || exit 0
