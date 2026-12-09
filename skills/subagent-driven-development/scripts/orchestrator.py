@@ -319,7 +319,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     import run_archive  # O(1)
     plan_path = plan_file(sd, plan)  # resolved before stable.json moves | O(1)
     checkout = Path(sd).resolve().parent  # O(1)
-    branch = _branch(checkout)  # one lookup, kept lines and run.json | O(1) git
+    branch = _branch(checkout)  # run.json and the end line; the kept lines take run_archive.branch_of(sd) | O(1) git
     try:  # final-review-check reads the kept verdicts after the logs move (#1559) | O(1)
         run_archive.keep_final_reviews(sd, run_archive.branch_of(sd))  # a private state folder takes the launch checkout's branch | O(size)
     except Exception:  # end never fails on it | O(1)
