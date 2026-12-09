@@ -318,8 +318,10 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     import report  # O(1)
     import run_archive  # O(1)
     plan_path = plan_file(sd, plan)  # resolved before stable.json moves | O(1)
+    checkout = Path(sd).resolve().parent  # O(1)
+    branch = _branch(checkout)  # one lookup, kept lines and run.json | O(1) git
     try:  # final-review-check reads the kept verdicts after the logs move (#1559) | O(1)
-        run_archive.keep_final_reviews(sd)  # O(size)
+        run_archive.keep_final_reviews(sd, branch or "")  # O(size)
     except Exception:  # end never fails on it | O(1)
         pass  # O(1)
     present = [f for f in RUN_FILES if f != "briefs" and (sd / f).exists()]  # O(1)
@@ -376,7 +378,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
     tail = f"; scratch folder removed{cap_note}" if existed and not keep and not (scratch.is_symlink() or scratch.exists()) else ""  # O(1)
     if dest is None:  # O(1)
         return f"orchestrator: nothing to end in {sd}{tail}"  # O(1)
-    checkout = Path(sd).resolve().parent  # O(1)
     for f in present:  # O(files)
         shutil.move(str(sd / f), str(dest / f))  # copes with another volume | O(size)
     if kept:  # O(files)
@@ -397,7 +398,6 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:  
         for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):  # O(1)
             if src.is_file():  # O(1)
                 shutil.copy2(src, dest / name)  # O(size)
-    branch = _branch(checkout)  # O(1) git
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
             "plan": str(plan_path.resolve()) if plan_path else None, "ended": now(), "lead_brief": lead_brief_hash(sd),
             "started": datetime.fromtimestamp(start).isoformat(timespec="seconds") if start is not None else None, "leftovers": leftovers,
