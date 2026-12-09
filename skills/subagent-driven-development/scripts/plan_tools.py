@@ -1351,6 +1351,7 @@ class PinReport(NamedTuple):  # O(1) the review packet's Pin section (#1514)
     lines: list[str]  # O(1) the section, heading first, a blank line last; [] without a `**Pin:**` line
     open: int  # O(1) pin files changed after the pin, missing, without a pin point, or a failed check
     ruled: int  # O(1) pin files with an open status cleared by a `Ruling: pin <file> - <why>` line
+    files: int = 0  # O(1) pin files the plan names
 
 
 PIN_HEAD = "## 0d. Pin (tests that hold the behaviour; a pin file changed after the pin without a ruling is a finding)"  # O(1)
@@ -1418,7 +1419,7 @@ def _pin_status(root: Path, rel: str, sha: str, task: bool, pins: list[str], rul
 
 def _pin_none(pins: list[str], why: str, rulings: dict[str, str]) -> PinReport:  # O(p)
     lines = [f"- {f}: no pin point ({why})" + (f", ruled: {rulings[f]}" if f in rulings else "") for f in pins]  # O(p*s)
-    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins))  # O(p)
+    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins), len(pins))  # O(p)
 
 
 def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> PinReport:  # O(C+L + n*p*o*s + p*(B + L^2)) + git spawns
@@ -1459,9 +1460,9 @@ def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> 
                 status, o, r = f"{status}, ruled: {rulings[f]}", 0, 1  # O(s)
             lines.append(f"- {f}: {status}")  # O(s)
             n_open, n_ruled = n_open + o, n_ruled + r  # O(1)
-        return PinReport([*lines, ""], n_open, n_ruled)  # O(p)
+        return PinReport([*lines, ""], n_open, n_ruled, len(pins))  # O(p)
     except (PinCheckError, OSError) as exc:  # O(1)
-        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0)  # O(1)
+        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0, len(pins))  # O(1)
 
 
 def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:  # O(1)

@@ -397,3 +397,67 @@ def test_no_pin_line_prints_nothing(repo, capsys):
     assert pt_review.main(packet_args(repo, plan, out)) == 0
     assert "## 0d." not in out.read_text(encoding="utf-8")
     assert not any(x.startswith("pin:") for x in capsys.readouterr().out.splitlines())
+
+
+def wrote_line(capsys) -> str:
+    return next(x for x in capsys.readouterr().out.splitlines() if x.startswith("wrote "))
+
+
+def test_wrote_line_after_pin_only_flip(pinned, capsys):
+    repo, plan, _ = pinned
+    append_line(repo)
+    assert pt_review.main(packet_args(repo, plan, repo / "packet.md")) == 0
+    line = wrote_line(capsys)
+    assert line.endswith("- 1 open item(s)") and "FAST PATH" not in line
+
+
+def test_wrote_line_counts_pin_and_incident(pinned, capsys):
+    import json
+    repo, plan, _ = pinned
+    entry = {"file": "src/a.py", "line": 1, "kind": "exception", "resolution": "open", "context": "boom",
+             "agent": "package-reviewer"}
+    (repo / ".superlite" / "incidents.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    append_line(repo)
+    assert pt_review.main(packet_args(repo, plan, repo / "packet.md")) == 0
+    assert wrote_line(capsys).endswith("- 2 open item(s)")
+
+
+def test_inline_spec_pin_and_custom_ledger(pinned, capsys):
+    repo, _, _ = pinned
+    design = repo / ".superlite" / "design.md"
+    design.write_text("**Pin:** tests/test_a.py\n\n# Design\n\n## 1. Intent\nreshape\n", encoding="utf-8")
+    (repo / "custom").mkdir()
+    led = repo / "custom" / "ledger.md"
+    led.write_text(f"- start {base_of(repo)}\n- Ruling: pin tests/test_a.py - renamed\n", encoding="utf-8")
+    append_line(repo)
+    out = repo / "packet.md"
+    args = ["packet", "--inline", "--spec", str(design), "--root", str(repo), "--base", base_of(repo),
+            "--ledger", str(led), "--out", str(out), "--wait-timeout", "1"]
+    assert pt_review.main(args) == 0
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# Review packet: REVIEW REQUIRED (inline build)"
+    assert sum(x.startswith("## 0d. Pin") for x in lines) == 1
+    head = lines[:next(i for i, x in enumerate(lines) if x.startswith("## "))]
+    assert next(x for x in head if x.startswith("Open items: ")).endswith(" Pin: 0 open, 1 ruled (section 0d).")
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "pin: 1 file(s), 0 open, 1 ruled"
+
+
+def test_pin_count_survives_a_failed_check(repo, capsys):
+    plan = repo / "plan.md"
+    plan.write_text("# P\n\n**Pin:** tests/test_a.py, tests/test_b.py\n\n### T1 pin\n**Owns:** tests/test_a.py, "
+                    "tests/test_b.py\n**Tests:** fast\n", encoding="utf-8")
+    with ledger(repo).open("a", encoding="utf-8") as f:
+        f.write("- commit T1 deadbeefde pin\n")
+    assert pt_review.main(packet_args(repo, plan, repo / "packet.md")) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1].startswith("pin: 2 file(s), 1 open, 0 ruled")
+
+
+def test_pin_section_counts_toward_the_cap(pinned):
+    repo, plan, _ = pinned
+    report = section(repo, plan)
+    assert report.files == 1
+    out = repo / "packet.md"
+    assert pt_review.main([*packet_args(repo, plan, out), "--max-tokens", "2000"]) == 0
+    lines = out.read_text(encoding="utf-8").splitlines()
+    at = next(i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents"))
+    assert lines[at - len(report.lines):at] == report.lines
