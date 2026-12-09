@@ -66,6 +66,25 @@ def test_refuses_foreign_revision(tmp_path):
     assert bb.record("r1", home, root, "9999999") == 3 and not _file(root).exists()
 
 
+def test_refuses_dirty_stamp(tmp_path):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, dirty=True))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
+def test_refuses_dirty_trial_stamp(tmp_path):
+    recs = _full()
+    recs[4].stamp["dirty"] = True
+    home, root = _setup(tmp_path, recs)
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
+def test_refuses_mixed_revision_trial(tmp_path):
+    recs = _full()
+    recs[7].stamp["plugin"] = "1.9.9+def5678"
+    home, root = _setup(tmp_path, recs)
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
 def test_first_entry_any_status(tmp_path):
     home, root = _setup(tmp_path, _full("failure"))
     assert bb.record("r1", home, root, HEAD) == 0

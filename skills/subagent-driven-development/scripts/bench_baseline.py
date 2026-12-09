@@ -130,6 +130,16 @@ def _at_head(stamp: dict[str, Any], head: str) -> bool:  # O(1)
     return bool(sha) and bool(head) and (head.startswith(sha) or sha.startswith(head))  # O(1)
 
 
+def _admissible(man: RunManifest, slots: dict[str, list[TrialRecord]]) -> bool:  # O(T * r)
+    """True when no run stamp or chosen trial stamp is dirty and each chosen trial ran the plugin its task's run stamp names."""
+    for task, row in slots.items():  # O(T)
+        if man.stamp[task].get("dirty"):  # O(1)
+            return False  # O(1)
+        if any(r.stamp.get("dirty") or r.stamp.get("plugin") != man.stamp[task].get("plugin") for r in row):  # O(r)
+            return False  # O(1)
+    return True  # O(1)
+
+
 def record(run_id: str | None, home: Path, root: Path, head: str) -> int:  # O(t * n + k)
     """Write the baseline (design section 7). Exit 0 written, 3 refused. `None` writes only `static`."""
     old = load(root)  # O(k)
@@ -150,6 +160,9 @@ def record(run_id: str | None, home: Path, root: Path, head: str) -> int:  # O(t
     slots = _slots(_ledger(home, run_id), tasks, REPEATS)  # O(t log t)
     if slots is None:  # O(1)
         print(f"baseline: run {run_id} has an open slot", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    if not _admissible(man, slots):  # O(T * r)
+        print(f"baseline: run {run_id} has a dirty or mixed-revision stamp", file=sys.stderr)  # O(1)
         return 3  # O(1)
     weights = _weights(root)  # O(file size)
     merged: dict[str, Any] = dict(old["tasks"])  # O(k)
