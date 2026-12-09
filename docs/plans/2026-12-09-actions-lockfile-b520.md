@@ -52,7 +52,9 @@ flowchart LR
 ```mermaid
 flowchart LR
   T1[workflow lockfile]
+  T2[plan pass test and docs fixes]
   %% taskgraph
+  T1 --> T2
 ```
 
 ```mermaid
@@ -62,10 +64,11 @@ gantt
   dateFormat X
   axisFormat %M:%S
   section lane 1
-  T1 workflow lockfile :t1, 0, 459s
+  T1 workflow lockfile :t1, 0, 549s
+  T2 plan pass test and docs fixes :t2, 549, 483s
 ```
 
-critical path: T1 (7.7 min) · peak width 1 · predicted build 7.7 min · predicted total ≈ 24.5 min
+critical path: T1 → T2 (17.2 min) · peak width 1 · predicted build 17.2 min · predicted total ≈ 36.0 min
 
 ## ci
 
@@ -163,6 +166,26 @@ jobs:
 ```
 
 docs/testing.md, a new bullet after the `- Fork pull requests run ...` bullet of `## CI`, verbatim: ``- Action pins: `.github/workflows/actions.lock` pins every action of every workflow to a commit, with its owner and repository ids, and the workflows name exact tags (`actions/checkout@v7.0.1`). GitHub checks the lock when a job starts, and `verify-lockfile.yml` runs `github/gh-actions-lock`'s verify action on every push. Renovate bumps a tag and rewrites the lock in the same pull request. After editing a `uses:` line by hand, run `gh actions-lock` (the `gh` extension `github/gh-actions-lock`) and commit the lock with the workflow (#1636).``
+
+### T2 plan pass test and docs fixes · Complexity 2 (O-1) · Est. context 26k
+**Owns:** tests/scripts/test_actions_lock_1636.py, docs/testing.md
+**Components:** 1
+**LOC owned:** 60
+**Tests:** fast
+**Kind:** design
+**Model:** sonnet
+**Est. time:** 2 min (1 component, about 60 LOC, fast tests)
+**Covers:** 1, 3, 4
+**Consumes:** none
+**Produces:** none (test and docs fixes from the plan pass)
+**Review Focus:** file: `.yaml` workflows are found like `.yml` ones; state: an unused entry that only another unused entry names is caught; protocol: the verify workflow keeps its triggers, online mode and step order
+**Test code (contracts):** in tests/scripts/test_actions_lock_1636.py:
+- one helper `workflow_files() -> list[Path]`: sorted `*.yml` and `*.yaml` files of .github/workflows; every check that walks the workflows (`test_every_workflow_is_locked_with_its_uses`, `test_workflows_use_exact_tags`) uses it instead of its own glob (plan-1-astra-4, plan-1-sol-6).
+- a helper `reachable(workflows: dict[str, list[str]], deps: dict[str, dict]) -> set[str]`: the refs the workflow lists name, plus every ref reached through entries' `uses`, transitively. `test_lock_has_no_unused_entry` asserts `set(deps) == reachable(workflows, deps)` (plan-1-astra-6).
+- `test_reachable_skips_a_disconnected_cycle`: with workflows `{"w.yml": ["o/a@v1.0.0"]}` and deps `{"o/a@v1.0.0": {}, "o/x@v1.0.0": {"uses": ["o/y@v1.0.0"]}, "o/y@v1.0.0": {"uses": ["o/x@v1.0.0"]}}`, `reachable` returns `{"o/a@v1.0.0"}`; with `"o/a@v1.0.0": {"uses": ["o/t@v2.0.0"]}` and `"o/t@v2.0.0": {}` it returns `{"o/a@v1.0.0", "o/t@v2.0.0"}`.
+- `test_verify_workflow_checks_the_lock_read_only` also asserts (plan-1-astra-7, plan-1-sol-4): a top-level `pull_request:` trigger; no `paths:` or `paths-ignore:` anywhere; the verifier step has no `with:` and no `args:` (its default `--verify`, the online check), and the text holds no `--verify-local`; the `actions/checkout@` line comes before the `github/gh-actions-lock@verify/` line.
+- docs/testing.md, the `- Action pins:` bullet gains this sentence before `(#1636)` (plan-1-astra-3, plan-1-sol-2): ``Renovate does not move the verify action's prefixed tag (`verify/vX.Y.Z`): bump it by hand from the [`verify/v*` tags](https://github.com/github/gh-actions-lock/tags), then run `gh actions-lock`.``
+**Steps:** 1 write `test_reachable_skips_a_disconnected_cycle` and the new assertions, 2 run `<sl> run_tests --fast tests/scripts/test_actions_lock_1636.py --task T2`: `test_reachable_skips_a_disconnected_cycle` FAILS (no helper yet), 3 add the helpers, switch the checks to them, edit the docs bullet, 4 rerun: PASS, plus `uv run ruff check tests/scripts/test_actions_lock_1636.py` clean.
 
 ## Review Focus
 
