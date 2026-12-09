@@ -102,7 +102,7 @@ def mark(account: str, until_ms: int) -> None:  # O(a)
         with jsonfile.locked(p.with_name(p.name + ".lock")):  # every session shares the file: read, merge, replace | O(1) + wait
             now = _now()  # O(1)
             acc = {k: v for k, v in _read().items() if v > now}  # O(a)
-            acc[account] = until_ms  # O(1)
+            acc[account] = max(acc.get(account, 0), until_ms)  # an active later reset stays; an expired one is already dropped | O(1)
             jsonfile.write_atomic(p, json.dumps({"accounts": acc}), mode=0o600)  # O(a)
     except OSError:  # a file that cannot be written only loses the pause hint | O(1)
         pass  # O(1)

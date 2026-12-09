@@ -101,3 +101,13 @@ def test_github_api_rate_limit_is_no_stop():
     assert ul.limit_until("GitHub API rate limit reached, resets 2pm", REF, "UTC") is None
     assert ul.limit_until("5-hour limit reached ∙ resets 2pm", REF, "UTC") == 1796824800000
     assert ul.limit_until("Claude usage limit reached", REF, "UTC") == REF + ul.FALLBACK_MS
+
+
+def test_mark_keeps_the_later_active_reset_and_replaces_an_expired_one():
+    week = REF + 7 * 24 * 3600 * 1000
+    ul.mark("a", week)
+    ul.mark("a", REF + 3600 * 1000)
+    assert ul.active() == {"a": week}
+    ul.mark("b", 10)
+    ul.mark("b", REF + 3600 * 1000)
+    assert ul.active()["b"] == REF + 3600 * 1000
