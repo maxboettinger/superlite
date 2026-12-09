@@ -15,7 +15,10 @@ GIT = shutil.which("git")
 
 
 def git(cwd, *a):
-    subprocess.run([GIT, "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)
+    # Ordinary fixtures use loose refs whatever ref format the machine defaults to; only the reftable test opts in.
+    env = {k: v for k, v in os.environ.items() if k != "GIT_DEFAULT_REF_FORMAT"}
+    subprocess.run([GIT, "-c", "init.defaultRefFormat=files", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                   cwd=cwd, check=True, capture_output=True, env=env)
 
 
 def commit_files(cwd, names):
@@ -185,3 +188,59 @@ def test_submodule_reads_its_own_head(clone, log, tmp_path):
     git(sub, "switch", "-c", "subfeat")
     big(sub)
     assert "Branch subfeat changes" in json.loads(run(sub, log)[0].stdout)["reason"]
+
+
+@pytest.mark.parametrize("name", ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"])
+@pytest.mark.parametrize("empty", [False, True])
+def test_each_git_override_alone_asks_git(tmp_path, log, name, empty):
+    repo = _repo_on_feat(tmp_path)
+    value = "" if empty else str(repo if name == "GIT_WORK_TREE" else repo / ".git")
+    r, calls = run(repo, log, env={name: value})
+    assert r.returncode == 0 and calls[:1] == ["rev-parse --is-inside-work-tree"]   # set at all, even empty: git decides
+    if not empty:
+        assert json.loads(r.stdout)["decision"] == "block"
+
+
+def test_project_opened_through_a_symlink_to_a_subdirectory_is_reviewed(tmp_path, log):
+    repo = _repo_on_feat(tmp_path)
+    link = tmp_path / "elsewhere" / "link"
+    link.parent.mkdir()
+    link.symlink_to(repo / "src")
+    r, _ = run(link, log)
+    assert json.loads(r.stdout)["decision"] == "block"
+
+
+def test_origin_head_target_that_is_no_valid_ref_name_asks_git(tmp_path, log):
+    repo = _repo_on_feat(tmp_path)
+    git(repo, "switch", "-c", "topic")
+    commit_files(repo, ["extra.txt"])   # topic~1 is the tip of feat: a merge-base against it leaves nothing to review
+    git(repo, "switch", "feat")
+    (repo / ".git" / "refs" / "remotes" / "origin").mkdir(parents=True)
+    (repo / ".git" / "refs" / "remotes" / "origin" / "HEAD").write_text("ref: refs/remotes/origin/topic~1\n")
+    r, calls = run(repo, log)
+    assert json.loads(r.stdout)["decision"] == "block" and calls   # git falls back to main
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs file modes that bind")
+def test_unreadable_warned_file_on_the_default_branch_is_silent(tmp_path, log):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    commit_files(repo, ["base.txt"])
+    warned = repo / ".superlite" / "final-review-warned"
+    warned.parent.mkdir()
+    warned.write_text("feat\n")
+    warned.chmod(0)
+    try:
+        r, _ = run(repo, log)
+    finally:
+        warned.chmod(0o644)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+
+
+def test_fixtures_keep_loose_refs_under_a_reftable_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DEFAULT_REF_FORMAT", "reftable")
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    assert (repo / ".git" / "HEAD").read_text().strip() == "ref: refs/heads/main"
