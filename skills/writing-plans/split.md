@@ -18,7 +18,7 @@ AI orchestrator with a plan only: a human orchestrator gets no superlite pass, a
 
 After the plan's last Write, its `lint --stable` and the dispatch of its `DISPATCH NOW:` line, start `sl opinion run --stage plan --plan $PLAN --input <abs plan> --member astra,sol` as a Bash call with `run_in_background: true` and `timeout: 1800000`. Under T3, call `t3_background_wait` with its id before you end any turn while it runs. Dispatch never waits for it, and a skipped member never blocks the run.
 
-Collect the result before the final review starts; wait for it then if it still runs. Check each finding against the code and the current plan:
+Collect the result before the final review starts; wait for it then if it still runs. Check each finding against the code and the current plan (research rule: `../subagent-driven-development/SKILL.md` `## Coordinator batching`):
 - real, on a task not dispatched yet: patch it like a FIX task;
 - real, on a dispatched task: a follow-up fix task (dispatched blocks stay frozen);
 - false: `sl opinion reject --plan $PLAN --id ID --why TEXT`.
