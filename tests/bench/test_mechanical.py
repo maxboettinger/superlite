@@ -1,4 +1,4 @@
-"""Mechanical-task metrics (bench/mechanical.py, report_mechanical.py) from synthetic streams and plans:
+"""Mechanical-task metrics (bench/taskmetrics.py, report_mechanical.py) from synthetic streams and plans:
 no network, no agents."""
 import json
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
 import harness  # noqa: E402
-import mechanical  # noqa: E402
+import taskmetrics as mechanical  # noqa: E402
 import report_mechanical  # noqa: E402
 
 PLAN = """# Plan

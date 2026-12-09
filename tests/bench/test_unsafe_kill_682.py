@@ -12,7 +12,7 @@ TRUE = ["pkill -f node", "sudo pkill x", "ls; killall Dock", "env A=1 nohup task
         'taskkill /F /FI "IMAGENAME eq x.exe"', "x=$(pkill y)", "bash -c 'pkill y'", 'eval "killall z"',
         "kill -9 -1", "kill -- -1", "kill -TERM -1", "timeout 5 killall z", "xargs pkill",
         "Stop-Process -Name foo", "spps -Name foo", "Get-Process foo | Stop-Process",
-        "pkill -f node", "bash -lc 'pkill node'", "sh -ec 'killall z'",
+        "bash -lc 'pkill node'", "sh -ec 'killall z'",
         "pwsh -Command \"Stop-Process -Name foo\"", "powershell -c 'pkill x'", "cmd /c taskkill /IM x.exe",
         "taskkill.exe /IM x.exe", "pkill.exe x", """bash -c "sh -c 'killall z'" """]
 FALSE = ['echo "pkill foo"', 'git commit -m "kill -9 -1"', "grep -n killall notes.txt", "kill 12345",
@@ -33,10 +33,6 @@ def test_unsafe_kill_false(cmd):
 def test_unsafe_kill_unterminated():
     for cmd in ('pkill "x', "echo $(", "echo ${", "(((("):
         assert isinstance(harness.unsafe_kill(cmd), bool)
-
-
-def test_unsafe_kill_nested_shell():
-    assert harness.unsafe_kill('bash -c "sh -c \'killall z\'"') is True
 
 
 def test_unsafe_kill_stdin_shell_heredoc():

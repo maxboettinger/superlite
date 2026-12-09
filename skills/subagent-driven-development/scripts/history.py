@@ -266,7 +266,7 @@ def record_run(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: 
 
 
 def import_file(path: str | Path) -> list[dict[str, Any]]:  # O(n)
-    """Rows from a bench score file (`tasks` records as bench/mechanical.py writes them)."""
+    """Rows from a bench score file (`tasks` records as bench/taskmetrics.py writes them)."""
     p = Path(path)  # O(1)
     try:  # O(1)
         d = json.loads(p.read_text(encoding="utf-8"))  # O(size)
