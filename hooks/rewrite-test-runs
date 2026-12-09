@@ -448,8 +448,6 @@ current_task() {
   [[ $rest =~ ^[A-Za-z0-9_.-]+$ ]] && REPLY="$rest"
   return 0
 }
-# task_tests_cmd ID: the `cmd=` of task ID's `**Tests:**` line in the plan (stable.json "plan", else .superlite/plan.md; backticks
-# stripped) into REPLY (empty if the plan, the task or the cmd= is missing).
 noexec_check() {   # 0 when the segment is `sh|bash|zsh|dash|ksh [opts] F` with -n (cluster) or `-o noexec`: a syntax check, no run (#1699)
   local -a w; local x i n f=0; read -r -a w <<< "$1"; n=${#w[@]}
   [ "$n" -gt 0 ] || return 1
@@ -470,6 +468,8 @@ noexec_check() {   # 0 when the segment is `sh|bash|zsh|dash|ksh [opts] F` with 
   done
   [ "$f" = 1 ]
 }
+# task_tests_cmd ID: the `cmd=` of task ID's `**Tests:**` line in the plan (stable.json "plan", else .superlite/plan.md; backticks
+# stripped) into REPLY (empty if the plan, the task or the cmd= is missing).
 task_tests_cmd() {
   local pf="$sd/plan.md" l in=0 re re_h re_t='^\*\*Tests:\*\*.*[[:space:]]cmd=(.*)$' sj
   REPLY=""; task_in_plan=""
