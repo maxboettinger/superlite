@@ -22,6 +22,12 @@ S3 = ("; a finding whose problem starts `missing seam:` (a fixer's plan gap) pri
       "no-defect (#1522); a report finding's `fp` (a fixer copies its brief line's `fp:`) is its fingerprint when a routed, "
       "plan-gap or dismissed row of the same file holds it, so a rewritten unquoted finding keeps its id and `findings dismiss` "
       "closes the original (#1549)")
+S3B = ("; a finding whose problem starts `missing seam:` (a fixer's plan gap) prints `PLAN GAP <fp> <id> ...` on stderr, gets no "
+       "brief and keeps its tier, and `findings dismiss <fp> --ruling \"deferred: ...\" --plan PLAN` with that line's fp records a "
+       "deferred fix as well as a ruled no-defect (#1522); a verified report finding's `fp` (a fixer copies its brief line's `fp:`) "
+       "is its fingerprint when a routed, plan-gap or dismissed row of the same file holds it, so a rewritten unquoted plan gap "
+       "keeps the original's id and tier and its dismissal closes the original, and an ordinary repeat follows the repeat rules "
+       "above (#1549)")
 LEN_BEFORE = 6  # len(shared_lines) before the #1549 edit
 
 
@@ -55,11 +61,13 @@ def test_unquoted_gap_with_carried_fp_keeps_id_and_tier(run, capsys):
 def test_dismissing_the_carried_gap_drops_a_later_repeat(run, capsys):
     root, sd, plan, report = run
     _round_one(run)
-    findings.route(sd, plan, [_gap(report, FP0)], "/sl/sl")
-    assert findings.dismiss(sd, FP0, "deferred: missing seam parse()") == (0, f"dismissed {FP0}")
     capsys.readouterr()
-    assert findings.route(sd, plan, [report("R2", [f("src/a.py", 3, 1, "p wrong", "x", "")])], "/sl/sl") == []
-    assert f"DISMISSED {FP0}" in capsys.readouterr().err
+    findings.route(sd, plan, [_gap(report, FP0)], "/sl/sl")
+    printed = _gap_lines(capsys)[0].split()[2]
+    assert findings.dismiss(sd, printed, "deferred: missing seam parse()") == (0, f"dismissed {FP0}")
+    for rep in (report("R2", [f("src/a.py", 3, 1, "p wrong", "x", "")]), _gap(report, FP0, "F-T1-1b")):
+        assert findings.route(sd, plan, [rep], "/sl/sl") == []
+        assert f"DISMISSED {FP0}" in capsys.readouterr().err
 
 
 def test_carried_fp_is_normalized(run, capsys):
@@ -125,4 +133,52 @@ def test_docstring_and_tools_row_name_the_carried_fp():
     assert findings.__doc__.count(S2) == 1
     tools = Path(__file__).resolve().parents[2] / "docs" / "tools.md"
     row = next(ln for ln in tools.read_text(encoding="utf-8").splitlines() if ln.startswith("| `findings` | "))
-    assert row.count(S3) == 1 and row.endswith(S3 + " |")
+    assert row.count(S3B) == 1 and row.endswith(S3B + " |")
+    assert "so a rewritten unquoted finding keeps its id" not in row
+
+
+def test_unverified_finding_keeps_its_own_fp(run, capsys):
+    root, sd, plan, report = run
+    _round_one(run, extra=[f("src/b.py", 4, 1, "q wrong", "y", "")])
+    fpb = fc.fingerprint("src/b.py", "", "q wrong")
+    capsys.readouterr()
+    findings.route(sd, plan, [report("FR2", [f("src/a.py", 7, 1, "new bug", "z", "") | {"fp": fpb}])], "/sl/sl")
+    assert "UNVERIFIED src/a.py:7" in capsys.readouterr().err
+    rows = fc.load(sd)
+    assert not [r for r in rows if r.get("fp") == fpb and r.get("file") == "src/a.py"]
+    assert [r for r in rows if r.get("state") == "unverified"][-1]["fp"] == fc.fingerprint("src/a.py", "", "new bug")
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_two_carried_gaps_with_one_text_keep_both_fps(run, capsys, flip):
+    root, sd, plan, report = run
+    _round_one(run, extra=[f("src/a.py", 3, 1, "q wrong", "x", "")])
+    fp1 = fc.fingerprint("src/a.py", "", "q wrong")
+    capsys.readouterr()
+    items = [f("src/a.py", 3, 1, GAP, "", "") | {"fp": FP0}, f("src/a.py", 3, 1, GAP, "", "") | {"fp": fp1}]
+    findings.route(sd, plan, [report("F-T1-1", items[::-1] if flip else items)], "/sl/sl")
+    err = _gap_lines(capsys)
+    assert any(ln.startswith(f"PLAN GAP {FP0} F-T1-1 ") for ln in err)
+    assert any(ln.startswith(f"PLAN GAP {fp1} F-T1-2 ") for ln in err)
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_carried_fp_survives_an_uncarried_duplicate(run, capsys, flip):
+    root, sd, plan, report = run
+    _round_one(run)
+    capsys.readouterr()
+    items = [f("src/a.py", 3, 1, GAP, "", ""), f("src/a.py", 3, 1, GAP, "", "") | {"fp": FP0}]
+    findings.route(sd, plan, [report("F-T1-1", items[::-1] if flip else items)], "/sl/sl")
+    assert any(ln.startswith(f"PLAN GAP {FP0} F-T1-1 ") for ln in _gap_lines(capsys))
+
+
+def test_ordinary_carried_repeat_after_a_gap_keeps_the_gap_tier(run):
+    root, sd, plan, report = run
+    _round_one(run, tier=2)
+    findings.route(sd, plan, [_gap(report, FP0)], "/sl/sl")
+    lines = findings.route(sd, plan, [report("R2", [f("src/a.py", 3, 1, "still wrong", "x", "") | {"fp": FP0}])], "/sl/sl")
+    fixers = [ln for ln in lines if ln.startswith("fixer")]
+    assert len(fixers) == 1 and fixers[0].startswith("fixer tier=sonnet-high ")
+    brief = fixers[0].split(" brief=")[1].split(" ")[0]
+    line = next(ln for ln in open(brief, encoding="utf-8").read().splitlines() if "still wrong" in ln)
+    assert "repeat of F-T1-1" in line
