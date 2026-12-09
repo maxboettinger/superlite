@@ -294,6 +294,50 @@ def stops_line(stops: Iterable[Sequence[str]]) -> str | None:  # O(I + G log G) 
     return "superlite stops this run: " + ", ".join(f"{n} {kind} ({tool})" for (kind, tool), n in ranked)  # O(G)
 
 
+def auto_stops(path: str | Path) -> list[tuple[str, ...]]:  # O(I*w) the stops to feed feedback: every open commit_task scope block folded into one entry (#1558); other stops as read_stops(commands=True)
+    out: list[tuple[str, ...]] = []  # O(1)
+    names: list[str] = []  # O(1)
+    slot = -1  # index of the folded entry in out | O(1)
+    for st in read_stops(path, commands=True):  # O(I) iterations
+        kind, tool, target = st[:3]  # O(1)
+        if kind == "exception" and tool == "commit_task" and target and not re.search(r"\s", target):  # a scope block names no error | O(w)
+            name = re.sub(r":\d+$", "", target)  # O(w)
+            if name not in names:  # O(F)
+                names.append(name)  # O(1)
+            if slot < 0:  # O(1)
+                slot = len(out)  # O(1)
+                out.append(st)  # placeholder, filled below | O(1)
+            continue  # O(1)
+        out.append(st)  # O(1)
+    if slot >= 0:  # O(1)
+        more = f", +{len(names) - 3} more" if len(names) > 3 else ""  # O(1)
+        shown = ", ".join(names[:3])  # O(F)
+        out[slot] = ("exception", "commit_task", f"scope blocks: {len(names)} file{'' if len(names) == 1 else 's'} outside Owns ({shown}{more})", "")  # O(1)
+    return out  # O(I)
+
+
+def resolution_rulings(log: str | Path) -> list[str]:  # O(I*w) the accepted or wontfix resolutions of the incident log as rulings, `<text> (incident <file>:<line>, <resolution>)`; commit_task entries are not rulings (#1580)
+    out: list[str] = []  # O(1)
+    try:  # O(1)
+        lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()  # O(size)
+    except OSError:  # O(1)
+        return out  # O(1)
+    for ln in lines:  # O(I) iterations
+        try:  # O(1)
+            e = json.loads(ln)  # O(w)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        res = str(e.get("resolution") or "").strip().lower() if isinstance(e, dict) else ""  # O(1)
+        if res not in ("accepted", "wontfix") or e.get("agent") == "commit_task":  # O(1)
+            continue  # O(1)
+        text = " ".join(str(e.get("context") or "").split())  # O(w)
+        text = text[len(res) + 1:].strip() if text.lower().startswith(res + ":") else text  # O(w)
+        r = f"{text} (incident {e.get('file')}:{e.get('line')}, {res})"  # O(w)
+        if r not in out:  # O(G)
+            out.append(r)  # O(1)
+    return out  # O(I)
+
+
 def log_auto(stops: Iterable[Sequence[str]], run: str = "") -> int:  # O(I*w) one `feedback.add_auto` per stop; the number written; never raises
     """Each stop becomes one `auto` feedback entry (tool, kind as the reason, target); triage groups the repeats.
     The target already carries a rule-block's ` (rule R, cwd C)` suffix from `read_stops` (#233)."""
@@ -730,11 +774,82 @@ def _run_plan(run_sd: Path) -> str:  # O(1) the plan file of the run folder as a
     return str(found) if found else ""  # O(1)
 
 
+def plan_spec(plan: str | Path, root: Path) -> Path | None:  # O(file) the plan's `**Spec:**` file when it is a file in the checkout outside .superlite/ (root first, then the plan's folder), else None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import autocommit  # O(1)
+    value = autocommit.header_fields(plan).get("spec", "").split(None, 1)  # O(file)
+    word = value[0].strip("`'\"") if value else ""  # O(1)
+    if not word:  # O(1)
+        return None  # O(1)
+    top = root.resolve()  # O(d)
+    for base in (root, Path(plan).resolve().parent):  # O(1) iterations
+        cand = base / word  # O(1)
+        res = cand.resolve()  # O(d)
+        if res.is_file() and res.is_relative_to(top) and not res.is_relative_to(top / ".superlite"):  # O(d)
+            return cand  # O(1)
+    return None  # O(1)
+
+
+def after_split(ledger: str | Path, root: Path, plan: str | Path | None) -> tuple[list[str], list[str]]:  # O(C) + git spawns; the ids committed after the full run as (needing a rerun, quiet): quiet when every file of each of its commits is the plan, its spec, a file beside it or a not_code path (#1588)
+    ids = commits_after_full(ledger)  # O(R*w)
+    if not ids:  # O(1)
+        return [], []  # O(1)
+    shas: dict[str, list[str]] = {}  # id -> its commits after the full run | O(1)
+    seen_full = False  # O(1)
+    for line in Path(ledger).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(R)
+        m = TESTS.match(line)  # O(w)
+        if m:  # O(1)
+            if m.group(1) == "full" and not m.group(6):  # O(1)
+                shas, seen_full = {}, True  # O(1)
+            continue  # O(1)
+        m = COMMIT.match(line)  # O(w)
+        if m and seen_full:  # O(1)
+            shas.setdefault(m.group(1), []).append(m.group(2))  # O(1)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+    import suite_stamp  # O(1)
+    import testcmd  # O(1)
+    globs = testcmd.not_code_globs(testcmd.config_source(root)[0])  # O(g)
+    top = root.resolve()  # O(d)
+    keep: set[str] = set()  # repo-relative quiet files | O(1)
+    stem = ""  # O(1)
+    beside = None  # the plan's folder, root-relative ("." at the top) | O(1)
+    if plan and Path(plan).is_file():  # O(1)
+        pp = Path(plan).resolve()  # O(d)
+        stem = pp.stem + "."  # O(1)
+        beside = pp.parent.relative_to(top).as_posix() if pp.parent.is_relative_to(top) else None  # O(d)
+        spec = plan_spec(pp, root)  # O(file)
+        for q in (pp, spec.resolve() if spec else None):  # O(1) iterations
+            if q is not None and q.is_relative_to(top):  # O(d)
+                keep.add(q.relative_to(top).as_posix())  # O(d)
+
+    def quiet_file(f: str) -> bool:  # O(g)
+        if f in keep or suite_stamp.is_not_code(f, globs):  # O(g)
+            return True  # O(1)
+        if beside is not None:  # O(1)
+            folder, _, name = f.rpartition("/")  # O(w)
+            return (folder or ".") == beside and name.startswith(stem)  # O(w)
+        return False  # O(1)
+
+    code, quiet = [], []  # O(1)
+    for i in ids:  # O(C) iterations
+        ok = bool(shas.get(i))  # O(1)
+        for sha in shas.get(i, []):  # O(c) iterations
+            files = _git_files(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha)  # O(files) + spawn
+            if not files or not all(quiet_file(f) for f in files):  # O(files*g)
+                ok = False  # O(1)
+                break  # O(1)
+        (quiet if ok else code).append(i)  # O(1)
+    return code, quiet  # O(C)
+
+
 def archive_files(root: Path, plan_path: str | Path, kept: Iterable[str]) -> list[str]:  # O(F) kept plus the plan and its build report, each when in the checkout outside .superlite/
     plan = Path(plan_path).resolve()  # O(d)
     beside = (plan, plan.with_name(plan.stem + ".build-report.md"), plan.with_name(plan.stem + ".build-report.json"))  # O(1)
     extra = [p.relative_to(root).as_posix() for p in beside  # O(1) iterations
              if p.is_file() and p.is_relative_to(root) and not p.is_relative_to(root / ".superlite")]  # O(d)
+    spec = plan_spec(plan, root)  # the plan's spec joins the archive commit (#1572) | O(file)
+    if spec is not None:  # O(1)
+        extra.append(spec.resolve().relative_to(root.resolve()).as_posix())  # O(d)
     return list(dict.fromkeys([*kept, *extra]))  # O(F)
 
 
@@ -867,6 +982,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     plan_path = plan if plan is not None else _run_plan(Path(ledger).resolve().parent)  # "" means none | O(1)
     have = set(rulings)  # O(R)
     rulings = rulings + [r for r in dict.fromkeys(plan_rulings(plan_path)) if r not in have]  # O(R + G)
+    have = set(rulings)  # O(R)
+    rulings = rulings + [r for r in dict.fromkeys(plan_rulings(Path(ledger).resolve().parent / "notes.md")) if r not in have]  # O(R + G)
     incidents = open_incidents(log, load_run_summaries(sl_dir or Path(ledger).parent), ledger)  # O(I*w + I*S*F)
     out = ["# superlite run summary", ""]  # O(1)
     run_sd = Path(ledger).resolve().parent  # O(d)
@@ -878,6 +995,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
             inline = inline_commits(run_sd)  # O(C) + spawns
             have = set(rulings)  # O(R)
             rulings = rulings + [r for r in spec_rulings(run_sd) if r not in have]  # O(R)
+    have = set(rulings)  # O(R)
+    rulings = rulings + [r for r in resolution_rulings(log) if r not in have]  # accepted or wontfix resolutions (#1580) | O(R + I*w)
     cp = checkpoint_note(ledger)  # checkpoint mode: nothing was committed | O(1) + git spawns
     if inline:  # O(1)
         out.append(f"commits: {len(inline[1])} (branch commits since {inline[0][:10]}, inline run)")  # O(1)
@@ -889,6 +1008,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out.append("")  # O(1)
     out.append(f"rulings: {len(rulings)}")  # O(1)
     out += [f"- {r}" for r in rulings]  # O(G)
+    if not rulings:  # O(1)
+        out.append("- none recorded: finish reads Ruling: lines in progress.md, notes.md, the plan and spec.md, and accepted or wontfix incident resolutions")  # O(1)
     out.append("")  # O(1)
     scope = scope_rulings(rulings)  # O(G*w)
     if scope:  # O(1)
@@ -907,7 +1028,7 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     res, newer, n_newer = test_result(ledger)  # O(R*w)
     nm = lambda r: f"recorded {r['mode']}" if r["recorded"] else r["mode"]  # O(1)
     fmt = lambda r: f"{r['passed']} passed, {r['failed']} failed, {r['skipped']} skipped in {r['seconds']:.1f}s"  # O(1)
-    after = commits_after_full(ledger) if res and res["mode"] == "full" and not res["recorded"] else []  # O(R*w)
+    after, after_quiet = after_split(ledger, run_sd.parent, plan_path or None) if res and res["mode"] == "full" and not res["recorded"] else ([], [])  # O(R*w) + git spawns
     ci = None if res and res["mode"] == "full" and not res["recorded"] and not after else ci_line(run_sd)  # a green CI run of HEAD is the full run (#668) | O(runs) + spawns
     if ci:  # O(1)
         out.append(ci)  # O(1)
@@ -920,6 +1041,8 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
                        else f"- {n_newer} newer {nm(newer)} runs (not the run's result), newest: {fmt(newer)}")  # O(1)
         if after:  # O(1)
             out.append(f"- committed after this full run: {', '.join(after)} (it does not cover them; rerun sl run_tests --full)")  # O(C)
+        if after_quiet:  # O(1)
+            out.append(f"- committed after this full run, no test input changed: {', '.join(after_quiet)} (plan, spec or not_code paths only; no rerun needed)")  # O(C)
     else:  # O(1)
         out.append("tests: none recorded")  # O(1)
     out += packet_lines(sl_dir or Path(ledger).parent)  # O(S*F)
@@ -1032,7 +1155,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(R*w + I*w)
     elif not plan and orchestrator.plan_file(sd) is None:  # O(d)
         plan = ""  # O(1)
     sys.stdout.write(summary(ledger, log, a.lint_log or str(Path(ledger).with_name("lint-log.jsonl")), plan, end_plan=a.plan or "", archive=True, trailers=trailers))  # O(output)
-    log_auto(read_stops(log, commands=True), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
+    log_auto(auto_stops(log), str(Path(log).resolve()))  # after the summary: a feedback failure never costs the closing text (#140) | O(I*w)
     drop_trees(sd)  # the run's trees are not needed after the summary (#614) | O(T + folders)
     return 0  # O(1)
 
