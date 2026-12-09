@@ -4,6 +4,7 @@
     remote-tree push --host H --name N [--base REV] [--file PATH]... --timeout S   (prints the tree path)
     remote-tree read --host H PATH --offset N --timeout S                          (prints the bytes; missing: exit 1)
     remote-tree drop --host H --name N --timeout S                                 (missing: `not found` on stderr)
+    remote-tree list --host H --json --timeout S                                   (prints {"trees": [{name, base, path}]}: the folders two levels under $FAKE_TREE_HOME)
     remote-tree fetch --host H --name N --ref R --timeout S                        (git fetch of the host tree into refs/maxapp/H/N/<R without refs/>; prints the sha; missing ref: exit 1 `no such ref`)
 Host `down` exits 3; `$FAKE_TREE_SLEEP` seconds of sleep before answering."""
 import json, os, shutil, subprocess, sys, time
@@ -24,13 +25,16 @@ def opt(name, many=False):
     return vals if many else (vals[0] if vals else None)
 
 
-if not a or a[0] not in ("push", "read", "drop", "fetch"):
+if not a or a[0] not in ("push", "read", "drop", "fetch", "list"):
     sys.stderr.write("usage: remote-tree push|read|drop\n")
     sys.exit(2)
 if opt("--host") == "down":
     sys.stderr.write("cannot reach down\n")
     sys.exit(3)
-if a[0] == "push":
+if a[0] == "list":
+    found = sorted(d for d in home.glob("*/*") if d.is_dir() and not d.name.startswith("."))
+    print(json.dumps({"trees": [{"name": str(d.relative_to(home)), "base": None, "path": str(d)} for d in found]}))
+elif a[0] == "push":
     tree = home / opt("--name")
     tree.mkdir(parents=True, exist_ok=True)
     for f in opt("--file", True):
@@ -59,6 +63,9 @@ elif a[0] == "read":
         sys.exit(1)
     sys.stdout.buffer.write(p.read_bytes()[int(opt("--offset") or 0):])
 else:
+    if os.environ.get("FAKE_TREE_DROP_FAIL"):
+        sys.stderr.write("%s\n" % os.environ["FAKE_TREE_DROP_FAIL"])
+        sys.exit(1)
     tree = home / opt("--name")
     if not tree.is_dir():
         sys.stderr.write("not found\n")

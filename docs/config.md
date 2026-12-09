@@ -60,6 +60,32 @@ Without a usable room command the cap falls back to `fixed cap 2: <why>` (for ex
 - `SUPERLITE_FLEET_WORKER`: set by `fleet spawn` on a worker pane to its id (`W1`); the hooks treat the session as a fleet worker. Do not set it by hand.
 - `SUPERLITE_FLEET_AGENT`: set by `fleet spawn` on a worker pane to its agent type (e.g. `superlite:implementer`); recorded in the worker's stop record.
 
+## Feedback targets
+
+`sl feedback add --target T` files the entry on GitHub at once, as a new issue or a comment on a matching one, and also writes it to the inbox. `~/.superlite/feedback-targets.json` names the targets. Without the file, or without `--target`, the default target is superlite's own repository.
+
+```json
+{"targets": {"maxapp": {"repo": "max/maxapp", "commands": ["maxapp"], "paths": ["~/github/maxapp/*"]}}}
+```
+
+`repo` is `OWNER/NAME`. `commands` and `paths` are optional lists that let an entry find its target from the command or path it names. Filing runs the same privacy check as `sl feedback file`. A refused or failed filing keeps the entry in the inbox, and held entries still go through triage.
+
+- `SUPERLITE_FEEDBACK_FILING=off`: `add` only writes the inbox and never calls GitHub (the test suite sets it).
+- Immediate filing looks for a duplicate among this machine's inbox names and the names in `feedback-hosts`. It does not read the remote inboxes.
+- The Stop reminder (`hooks/feedback-reminder`) adds one extra turn to the first stop of each interactive session, to ask whether friction with superlite is worth logging. The extra turn comes after the turn's closing report or question, so the agent's last output is no longer that report or question.
+
+## Ship tool
+
+`"ship_tool": "<command>"` in `~/.superlite/machine.json`, or the environment variable `SUPERLITE_SHIP_TOOL` (it wins; an empty value means unset), names the command superlite uses to ship and to run tests. It is a bare command name (no path, no space). In Max's setup it is `maxapp`.
+
+Unset means:
+
+- test: the project's own test command runs (`.superlite/test-cmd.json` or the detected one), never a ship tool.
+- ship: `backlog ship ... merge` is refused with `no ship tool configured for ship: set "ship_tool" in ...`.
+- slot: the ship slot is skipped.
+
+A lead gets the allow rule `Bash(<tool> ship *)` only when a tool is set.
+
 ## Test command check
 
 `.superlite/test-cmd.json` may set `"check": "<command>"` (typecheck, lint): `sl run_tests --full` runs it after the tests and a non-zero exit makes the run red (#1299). `sl testcmd --propose` fills it from package.json scripts `typecheck`, `lint` or `ci`.

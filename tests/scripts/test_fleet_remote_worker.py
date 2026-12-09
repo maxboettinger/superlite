@@ -1,5 +1,5 @@
 # tests/scripts/test_fleet_remote_worker.py
-import contextlib, json, os, subprocess, sys
+import contextlib, json, os, subprocess, sys, types
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
@@ -48,6 +48,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("SUPERLITE_STATE_DIR", raising=False)
     for k in ("GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"): monkeypatch.delenv(k, raising=False)
     (home / "machine.json").write_text(json.dumps({"remote_tree": [TREE]}))
+    monkeypatch.setattr(fr, "secrets", types.SimpleNamespace(token_hex=lambda n: "abc123"))  # one tree name per (sd, wid) for the lookups below
     fh = Routed()
     for m in (fleet, rw, fio): monkeypatch.setattr(m, "hc", fh)
     panes = []
@@ -57,6 +58,8 @@ def world(tmp_path, monkeypatch):
             d = fs.load(sd_); d["workers"][wid] = {**record, "pane_id": "w6:p1"}; fs.save(sd_, d)
         return "w6:p1"
     monkeypatch.setattr(fleet, "open_pane", open_pane)
+    ssh = tmp_path / "ssh"; ssh.write_text(f"#!/bin/sh\nprintf %s {tmp_path / 'rh'}\n"); ssh.chmod(0o755)
+    monkeypatch.setenv("SUPERLITE_SSH", str(ssh)); monkeypatch.setattr(fr.hc, "machines", lambda: [{"label": "box", "target": "box", "enabled": True}])
     monkeypatch.setattr(fr, "check", lambda label: "unreachable: ssh: refused" if label == "down" else "")
     genv = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     def git(*a): return subprocess.run(["git", "-C", str(proj), *a], capture_output=True, text=True, check=True, env=genv).stdout.strip()
@@ -106,6 +109,31 @@ def test_spawn_argv_plugin_dir(world):
     assert env["SUPERLITE_STATE_DIR"] == tree + "/.superlite" and "CLAUDE_CONFIG_DIR" not in env
     assert world.panes[0]["cwd"] == tree and Path(tree).is_dir()
     assert record(world)["remote"]["tree"] == tree and record(world)["remote"]["offset"] == 0
+
+
+def test_spawn_maps_pushed_path(world):
+    plan = plan_for(world)
+    rw.spawn(world.sd, "implementer", "sonnet", world.proj, "box", task="T3", plan=str(plan))
+    _, ref = start_files(world)
+    tree = str(world.trees / fr.tree_name(world.sd, "W1"))
+    assert tree in show(world, ref, ".superlite/prime.md") and record(world)["remote"]["tree"] == tree
+
+
+def test_drop_failure_blocks(world, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_TREE_DROP_FAIL", "disk error")
+    with pytest.raises(SystemExit) as e:
+        started(world)
+    assert e.value.code == 3 and "BLOCKED: fleet spawn: machine box: box: remote_tree drop: disk error" in capsys.readouterr().out
+
+
+def test_spawn_keeps_an_existing_tree(world, capsys):
+    tree = world.trees / fr.tree_name(world.sd, "W1"); tree.mkdir(parents=True); (tree / "edit.txt").write_text("uncollected\n")
+    with pytest.raises(SystemExit) as e:
+        started(world)
+    out = capsys.readouterr().out
+    assert e.value.code == 3 and f"tree {fr.tree_name(world.sd, 'W1')} exists on box; sl fleet collect or drop it first" in out
+    assert (tree / "edit.txt").read_text() == "uncollected\n"
+    assert all(json.loads(x)["argv"][0] != "drop" for x in (world.tmp / "log").read_text().splitlines())
 
 
 def test_spawn_refusals(world, capsys):
@@ -194,6 +222,13 @@ def test_stop(world, capsys):
     assert record(world)["state"] == "stopped" and not (world.trees / fr.tree_name(world.sd, "W1")).exists()
 
 
+def test_drop_drops_the_recorded_name(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(fr, "drop", lambda label, project, name, *a, **k: seen.append((label, project, name)))
+    rw._drop("box", world.proj, "proj-abc123/W1-ffffff")
+    assert seen == [("box", str(world.proj), "proj-abc123/W1-ffffff")]
+
+
 def test_stop_failed_drop(world, capsys, monkeypatch):
     started(world)
     def boom(*a, **k): raise fr.RemoteError("box unreachable: x")
@@ -249,7 +284,7 @@ def show(world, ref, path):
 
 
 def push_argv(world, wid="W1"):
-    return next(e["argv"] for e in map(json.loads, (world.tmp / "log").read_text().splitlines()) if e["argv"][0] == "push" and fr.tree_name(world.sd, wid) in e["argv"])
+    return [e["argv"] for e in map(json.loads, (world.tmp / "log").read_text().splitlines()) if e["argv"][0] == "push" and fr.tree_name(world.sd, wid) in e["argv"]][-1]  # the first push only reads the path (#1648)
 
 
 def test_spawn_pushes_the_working_state(world):
@@ -271,6 +306,22 @@ def test_spawn_git_failure_is_blocked(world, capsys, monkeypatch):
         started(world)
     out = capsys.readouterr().out
     assert e.value.code == 3 and out.startswith("BLOCKED: fleet spawn: machine box: ") and "Traceback" not in out
+
+
+def test_failed_final_push_drops_the_tree(world, capsys, monkeypatch):
+    real, calls = fr.push, []
+    def push(label, project, name, commit, files, *a, **k):
+        calls.append(name)
+        if name == fr.tree_name(world.sd, "W1") and calls.count(name) > 1:  # the first push is the path probe
+            raise fr.RemoteError("final push failed")
+        return real(label, project, name, commit, files, *a, **k)
+    monkeypatch.setattr(fr, "push", push)
+    with pytest.raises(SystemExit) as e:
+        started(world)
+    out = capsys.readouterr().out
+    assert e.value.code == 3 and "BLOCKED: fleet spawn: machine box: final push failed" in out
+    drops = [x for x in (world.tmp / "log").read_text().splitlines() if json.loads(x)["argv"][0] == "drop"]
+    assert len(drops) == 2 and "kept on" not in out  # the probe drop and the error-path drop; the tree is gone
 
 
 def plan_for(world, owns="src/a.py"):
@@ -358,18 +409,6 @@ def test_send_task_maps_paths(world):
     assert any(c[0] == "prompt" for c in world.fh.inside()[0]) and all(c[0] != "prompt" for c in world.fh.inside()[1])
 
 
-def test_tree_path_uses_the_repository_name_of_the_project(world, capsys, monkeypatch):
-    plain = world.tmp / "my app"; plain.mkdir()
-    genv = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-    def git(*a): return subprocess.run(["git", "-C", str(plain), *a], capture_output=True, text=True, check=True, env=genv).stdout.strip()
-    git("init", "-q"); (plain / "a.txt").write_text("a\n"); git("add", "a.txt"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
-    base = git("rev-parse", "HEAD"); monkeypatch.setattr(trees, "base_commit", lambda root: base)
-    (plain / ".superlite").mkdir()
-    with pytest.raises(SystemExit):  # the fake pushes beside the `proj` trees, so the check reports the prediction
-        rw.spawn(plain / ".superlite", "research", None, plain, "box")
-    assert "expected " + str(world.trees.parent / "my-app") + "/" in capsys.readouterr().out
-
-
 # (#1049)
 def test_sealed_spawner_seals_the_remote_worker(world, monkeypatch):
     monkeypatch.setenv("GH_CONFIG_DIR", str(world.tmp / "gh"))
@@ -380,7 +419,8 @@ def test_sealed_spawner_seals_the_remote_worker(world, monkeypatch):
     assert argv[0] == "--plugin-dir" and argv[2:4] == ["--settings", s] and argv.count("--settings") == 1
     names, ref = start_files(world)
     assert f".superlite/{fleet.GH_SEAL_FILE}" in names
-    want = {"env": {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": f"{tree}/.superlite/gh-config"}}
+    want = {"env": {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": f"{tree}/.superlite/gh-config",
+                  "SUPERLITE_FEEDBACK_FILING": "off"}}
     assert json.loads(show(world, ref, f".superlite/{fleet.GH_SEAL_FILE}")) == want
     assert "GH_CONFIG_DIR" not in world.panes[0]["env"] and record(world)["launch"]["argv"] == argv
 
@@ -390,3 +430,36 @@ def test_unsealed_spawner_starts_the_remote_worker_without_settings(world):
     argv = next(c for c in world.fh.calls if c[0] == "start_agent")[2]
     names, _ = start_files(world)
     assert "--settings" not in argv and f".superlite/{fleet.GH_SEAL_FILE}" not in names
+
+
+def test_final_push_other_path_drops_the_tree(world, capsys, monkeypatch):
+    real, calls = fr.push, []
+    def push(label, project, name, commit, files, *a, **k):
+        calls.append(name)
+        out = real(label, project, name, commit, files, *a, **k)
+        return out + "-other" if calls.count(name) > 1 else out  # the first push is the path probe
+    monkeypatch.setattr(fr, "push", push)
+    with pytest.raises(SystemExit) as e:
+        started(world)
+    assert e.value.code == 3 and "BLOCKED: fleet spawn: machine box: tree of " in capsys.readouterr().out
+    drops = [x for x in (world.tmp / "log").read_text().splitlines() if json.loads(x)["argv"][0] == "drop"]
+    assert len(drops) == 2  # the probe drop and the error-path drop
+
+
+def test_unknown_task_drops_nothing_and_prints_no_kept_suffix(world, capsys):
+    plan = plan_for(world)
+    with pytest.raises(SystemExit) as e:
+        rw.spawn(world.sd, "implementer", "sonnet", world.proj, "box", task="NOPE", plan=str(plan))
+    out = capsys.readouterr().out
+    drops = [x for x in (world.tmp / "log").read_text().splitlines() if json.loads(x)["argv"][0] == "drop"]
+    assert e.value.code == 3 and "no task" in out and "kept on" not in out
+    assert len(drops) == 1  # only tree_path's probe drop; the local error adds none
+
+
+def test_host_home_failure_prints_no_kept_suffix(world, capsys, monkeypatch):
+    def boom(label, timeout_s=20): raise fr.RemoteError("no home")
+    monkeypatch.setattr(fr, "host_home", boom)
+    with pytest.raises(SystemExit):
+        started(world)
+    out = capsys.readouterr().out
+    assert "no home" in out and "kept on" not in out

@@ -20,7 +20,7 @@ FAKE_MAXAPP = '#!/bin/sh\nfor a in "$@"; do printf \'%s\\n\' "$a" >> "$MAXAPP_AR
 
 def run(tmp_path, *args, path=None, timeout=120):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
-    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"), PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(tmp_path / "maxapp.args"))
+    env.update(DISK_FREE, SUPERLITE_HOME=str(tmp_path / "home"), SUPERLITE_SHIP_TOOL="maxapp", PYTHONIOENCODING="utf-8", MAXAPP_ARGS=str(tmp_path / "maxapp.args"))
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     return subprocess.run([sys.executable, str(RUN_TESTS), *map(str, args)], capture_output=True, cwd=tmp_path, env=env, timeout=timeout, text=True)

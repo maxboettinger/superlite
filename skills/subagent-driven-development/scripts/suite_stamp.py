@@ -6,8 +6,12 @@ from __future__ import annotations  # O(1)
 import re  # O(1)
 import shlex  # O(1)
 import subprocess  # O(1)
+import sys  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import ship_tool  # noqa: E402  # O(1) module load
 
 
 def maxapp_platforms(command: str) -> "list[str] | None":
@@ -15,7 +19,8 @@ def maxapp_platforms(command: str) -> "list[str] | None":
         words = shlex.split(command)  # O(len)
     except ValueError:  # O(1)
         return None  # O(1)
-    if not words or Path(words[0]).name != "maxapp" or words[1:2] != ["test"]:  # O(1)
+    tool = ship_tool.name()  # O(1)
+    if tool is None or not words or Path(words[0]).name != tool or words[1:2] != ["test"]:  # O(1)
         return None  # O(1)
     if words[2:] == []:  # O(1)
         return ["macOS"]  # O(1)
@@ -29,7 +34,8 @@ def maxapp_test(command: str) -> bool:
         words = shlex.split(command)  # O(len)
     except ValueError:  # O(1)
         return False  # O(1)
-    return len(words) >= 2 and Path(words[0]).name == "maxapp" and words[1] == "test"  # O(1)
+    tool = ship_tool.name()  # O(1)
+    return tool is not None and len(words) >= 2 and Path(words[0]).name == tool and words[1] == "test"  # O(1)
 
 
 def _glob_re(g: str) -> "re.Pattern[str]":
@@ -72,7 +78,10 @@ def _changed(root: str | Path, base: str) -> "list[str]":
 
 def test_full_ios(root: str | Path) -> "frozenset[str] | None":
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip())  # O(repo)
-    f = top / ".maxapp"  # O(1)
+    tool = ship_tool.name()  # O(1)
+    if tool is None:  # O(1)
+        return None  # O(1)
+    f = top / f".{tool}"  # O(1)
     if not f.is_file():  # O(1)
         return None  # O(1)
     kv: "dict[str, str]" = {}  # O(1)
@@ -83,7 +92,7 @@ def test_full_ios(root: str | Path) -> "frozenset[str] | None":
         key, value = line.split("=", 1)  # O(len)
         key, value = key.rstrip(), value.lstrip()  # O(len)
         if value[:1] in ('"', "'") or key in kv:  # O(1)
-            raise ValueError(f".maxapp: invalid line for {key}")  # O(1)
+            raise ValueError(f".{tool}: invalid line for {key}")  # O(1)
         kv[key] = value  # O(1)
     words = kv.get("test_full", "").split()  # O(len)
     if not words:  # O(1)
@@ -143,7 +152,7 @@ def green_base(root: str | Path, command: str, not_code: "list[str]", depth: int
         commits = _git(root, "rev-list", "--first-parent", f"--max-count={depth}", "HEAD").split()  # O(d)
         for c in commits:  # O(d)
             tree = _git(root, "rev-parse", f"{c}^{{tree}}").strip()  # O(1)
-            files = [common / "maxapp" / "test" / f"{tree}.{p}" for p in platforms]  # O(1)
+            files = [common / str(ship_tool.name()) / "test" / f"{tree}.{p}" for p in platforms]  # O(1)
             if not any(f.exists() for f in files):  # O(1) not stamped: try the next ancestor
                 continue  # O(1)
             counts = [_read_stamp(f, tree, p, ios_whole if p == "iOS" else mac_whole, suites if p == "iOS" else None) for f, p in zip(files, platforms)]  # O(1)
