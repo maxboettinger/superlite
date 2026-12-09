@@ -1303,6 +1303,10 @@ def _stop_line(w: dict[str, Any]) -> str:  # the t3-stop line the lead model act
     return str(importlib.import_module("fleet_t3").STOP_LINE).format(thread=w.get("thread"))  # O(1)
 
 
+def _settle_line(w: dict[str, Any]) -> str:  # the t3-settle line the lead model acts on once a T3 worker's thread is done (#1565) | O(1)
+    return str(importlib.import_module("fleet_t3").SETTLE_LINE).format(thread=w.get("thread"))  # O(1)
+
+
 def _after_stop(sd: Path, wid: str, w: dict[str, Any], pdata: dict[str, Any] | None) -> None:  # the tail of every finished stop: dropped task, telemetry, worker tree, pool entry | O(w + tree size)
     _record_dropped(sd, wid, w)  # O(w)
     _tel_worker_stop(sd, w, "STOPPED")  # O(1)
@@ -1341,6 +1345,8 @@ def finish_stopping(sd: str | Path) -> list[str]:  # finish every `stopping` T3 
             importlib.import_module("t3_registry").retire(str(w["nonce"]))  # O(1)
         _after_stop(sd, wid, w, pdata)  # O(w + tree size)
         lines.append(f"{wid} stopped (thread {w.get('thread')} {'gone' if st is None else st})")  # O(1)
+        if st is not None and w.get("thread"):  # an idle thread is settled; a gone one is not in T3 any more (#1565) | O(1)
+            lines.append(_settle_line(w))  # O(1)
     if pdata is not None and lines:  # O(1)
         pool.save(p, pdata)  # O(w)
     return lines  # O(w)
@@ -1376,7 +1382,7 @@ def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = Fal
                 pass  # O(1)
         if worker_backend.of_worker(live[wid]) == "herdr":  # herdr: exit the agent (a lean agent gets no /exit: close_pane ends it, #930), close the pane | O(1)
             result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])  # O(1)
-        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id | O(1)
+        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id; a stopped T3 thread gets a t3-settle line (#1565) | O(1)
             with contextlib.redirect_stdout(io.StringIO()):  # O(1)
                 result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])  # O(m + w + t)
         if result == "stopping":  # an interrupt is pending: the worker stays busy, its task and pool entry stay reserved (spec 6) | O(1)
@@ -1384,6 +1390,8 @@ def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = Fal
             pending.append(wid)  # O(1)
             continue  # O(1)
         fs.set_state(sd, wid, "stopped")  # O(w)
+        if worker_backend.of_worker(live[wid]) == "t3" and live[wid].get("thread"):  # the thread is done: print the settle line next to the stop lines (#1565) | O(1)
+            print(_settle_line(live[wid]))  # O(1)
         if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418) | O(files)
             try:  # O(1)
                 import fleet_lead  # noqa: E402 | O(1) lazy
