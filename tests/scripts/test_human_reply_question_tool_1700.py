@@ -186,10 +186,15 @@ def test_cli_flow_unrelated_yes_blocks_approve(human):
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     cmd = [str(SL), "orchestrator", "approve", "--review", str(review), "--plan", str(sd)]
     time.sleep(0.05)
-    reply(human, None, raw=ask(human, {"Add a cache?": "Yes"}))
+    h = reply(human, None, raw=ask(human, {"Add a cache?": "Yes"}))
+    assert [x["approves"] for x in lines(human)] == [False], (h.returncode, h.stderr, lines(human))
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(human), env=env)
     assert r.returncode == 3, r.stderr
+    assert [x["approves"] for x in lines(human)] == [False], lines(human)
     time.sleep(0.05)
-    reply(human, None, raw=ask(human, {"Approve the review plan?": "Yes"}))
+    h = reply(human, None, raw=ask(human, {"Approve the review plan?": "Yes"}))
+    recs = lines(human)
+    assert [x["approves"] for x in recs] == [False, True], (h.returncode, h.stderr, recs)
+    assert recs[1]["t"] > review.stat().st_mtime * 1000, (recs, review.stat().st_mtime)
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(human), env=env)
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 0, (r.stderr, (sd / "orchestrator.json").read_text(), lines(human))
