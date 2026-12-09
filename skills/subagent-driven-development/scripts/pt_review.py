@@ -1738,7 +1738,7 @@ class ServerHandle:  # O(1)
         info: dict[str, Any] | None = None  # O(1)
         error: str | None = None  # O(1)
         text = self.out_path.read_text(encoding="utf-8", errors="replace")  # O(X)
-        for ln in text.splitlines():  # O(X)
+        for ln in text[:text.rfind("\n") + 1].splitlines():  # complete lines only: the child may be mid-write | O(X)
             if ln.startswith("@@READY@@"):  # O(1) per line
                 info = json.loads(ln[9:])  # O(1)
             elif ln.startswith("@@ERR@@"):  # O(1)
