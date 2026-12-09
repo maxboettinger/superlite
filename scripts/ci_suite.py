@@ -17,7 +17,7 @@ from pathlib import Path  # O(1)
 from typing import Any, NoReturn  # O(1)
 
 SUITE = "uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4"  # O(1)
-JOB = "unit"  # O(1) the job name prefix: `unit K/N`
+JOB = "unit"  # O(1) the job id; GitHub names each shard `unit (K/N)` after its matrix value
 WORKFLOW = "ci.yml"  # O(1)
 APPEAR = 180.0  # O(1) seconds to wait for the pushed commit's run to show up
 DEADLINE = 1200.0  # O(1) seconds from the start until the run must be complete
@@ -244,7 +244,7 @@ def ci(argv: list[str]) -> int:  # O(o)
     jobs: dict[int, dict[str, Any]] = {}  # O(1)
     total = 0  # O(1)
     for job in view.get("jobs", []):  # O(j)
-        m = re.fullmatch(rf"{JOB} (\d+)/(\d+)", str(job.get("name", "")))  # O(1)
+        m = re.fullmatch(rf"{JOB} \((\d+)/(\d+)\)", str(job.get("name", "")))  # O(1)
         if m:  # O(1)
             jobs[int(m.group(1))] = job  # O(1)
             total = max(total, int(m.group(2)))  # O(1)

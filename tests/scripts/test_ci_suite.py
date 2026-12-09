@@ -150,7 +150,7 @@ def job(k: int, conclusion: str = "success", total: int = 4, pytest: str | None 
     steps = [{"name": "Set up job", "status": "completed", "conclusion": "success"}]
     if pytest is not None:
         steps.append({"name": "pytest", "status": "completed", "conclusion": pytest})
-    return {"name": f"unit {k}/{total}", "databaseId": 100 + k, "conclusion": conclusion, "status": "completed", "url": f"https://x/job/{k}", "steps": steps}
+    return {"name": f"unit ({k}/{total})", "databaseId": 100 + k, "conclusion": conclusion, "status": "completed", "url": f"https://x/job/{k}", "steps": steps}
 
 
 def view(jobs: list, conclusion: str = "success", status: str = "completed") -> dict:

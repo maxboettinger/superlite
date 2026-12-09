@@ -153,8 +153,9 @@ def test_workflow_pins_and_permissions():
     assert text.count("persist-credentials: false") == text.count("actions/checkout@")
     assert re.search(r"^    timeout-minutes: 15$", text, re.M)
     assert re.search(r"^\s+- name: pytest$", text, re.M)
-    assert "name: unit ${{ matrix.shard }}/4" in text
-    assert "--locked" in text and "--shard ${{ matrix.shard }}/4" in text
+    assert "name: unit" not in text
+    assert 'shard: ["1/4", "2/4", "3/4", "4/4"]' in text
+    assert "--locked" in text and "--shard ${{ matrix.shard }}\n" in text
     assert "fail-fast: false" in text
 
 
