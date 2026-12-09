@@ -68,7 +68,8 @@ def test_write_options_refused():
 
 
 def test_git_dash_c():
-    for command in ["git -C /repo/x log -1", "git -C /tmp/x push", "git -C /tmp/x checkout main", "git -C", "git -C x grep foo"]:
+    assert fr.research_bash_refusal("git -C /repo/x log -1") is None  # #1637 supersedes B492: -C takes one word and passes before a git read
+    for command in ["git -C /tmp/x push", "git -C /tmp/x checkout main", "git -C", "git -C x grep foo"]:
         assert fr.research_bash_refusal(command) == "not on the allowlist: " + command, command
 
 
