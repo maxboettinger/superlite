@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make and remove the throwaway tree of a package-reviewer's mutation check.
+"""Make and remove the throwaway tree of a package-reviewer's or fixer's mutation check.
 
     mutate.py start <sha> --name NAME [--copy PATH ...] | end NAME
 
