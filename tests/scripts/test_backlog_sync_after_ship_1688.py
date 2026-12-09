@@ -82,6 +82,14 @@ def test_bisect_in_progress_skips(repos):
     assert head(repos) == h
 
 
+def test_bisect_in_progress_skips_on_branch(repos):
+    repos.push(1)
+    h = head(repos)
+    (repos.root / git(repos.root, "rev-parse", "--git-path", "BISECT_LOG")).write_text("x")
+    assert backlog_run.sync_after_ship(repos.root, "", "B1") == ["sync: main checkout has a git bisect, rebase or merge in progress; not fast-forwarded"]
+    assert head(repos) == h
+
+
 def test_own_lock_does_not_block_another_does(repos, monkeypatch):
     import ship_lock
     monkeypatch.setattr(ship_lock, "holder", lambda p: {"batch": "B1"})

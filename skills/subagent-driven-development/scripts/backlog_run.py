@@ -1330,7 +1330,7 @@ def _sync(root: Path, repo: str, tail: str, own: str = "") -> list[str]:
     if rc != 0 or len(paths.splitlines()) < len(names):  # O(1)
         return [f"sync: git rev-parse --git-path failed ({err}); {verb}{tail}"]  # O(1)
     if any((root / x).exists() for x in paths.splitlines()):  # O(1)
-        return [f"sync: main checkout has a git bisect, rebase or merge in progress; not moved{tail}"]  # O(1)
+        return [f"sync: main checkout has a git bisect, rebase or merge in progress; {verb}{tail}"]  # O(1)
     rc, dirty, _ = _git(root, ["status", "--porcelain", "--untracked-files=no"])  # O(files)
     import corrections  # O(1)
     kept = False  # O(1)
