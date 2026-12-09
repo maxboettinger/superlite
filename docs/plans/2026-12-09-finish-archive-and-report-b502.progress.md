@@ -1,0 +1,41 @@
+- start 790f8a3f81b44bf5d0f9a322ef3dbb1b351dd8a1
+- unblocked: dispatched T1 T2 at 13:20:38; waiting on fixes: T3
+- tests fast passed=36 failed=13 skipped=0 seconds=21.8
+- tests fast passed=28 failed=0 skipped=0 seconds=0.7
+- tests fast passed=6 failed=1 skipped=0 seconds=0.4
+- tests fast passed=28 failed=0 skipped=0 seconds=0.6
+- tests fast passed=82 failed=12 skipped=0 seconds=27.1
+- tests fast passed=71 failed=0 skipped=0 seconds=20.3
+- commit T2 5ebc8f2dcb rulings from notes and resolutions, folded scope blocks, docs-only commits
+- tests fast passed=28 failed=0 skipped=0 seconds=0.6
+- tests fast passed=13 failed=4 skipped=0 seconds=0.5
+- tests fast passed=33 failed=0 skipped=0 seconds=0.6
+- Ruling: plan pass (astra, sol; 16 findings): astra-1/sol-1, astra-8 and sol-8 patched into T3 (follow-up commits only its ledger copy; two more pinned test files); astra-2/sol-2, sol-5, astra-4/sol-7, astra-6/sol-6 and astra-7 became fix task T4 (T2 was committed); sol-3, sol-4 and astra-3 went back to T1 before its commit; astra-5 (a miscounted example) the T2 worker already tested correctly - lead's ruling.
+- Ruling: T1's first plans_dir ranked docs/plans and docs/superpowers/plans by file count; sent back to the Design rule (superpowers, then docs/plans, then the docs/*/plans with most .md) - keeps report --list's folder for projects with both.
+- commit T1 d63ea7e5be archive beside the plan or in the existing plans folder
+- tests fast passed=33 failed=0 skipped=0 seconds=0.6
+- tests fast passed=2 failed=6 skipped=0 seconds=2.7
+- tests fast passed=7 failed=1 skipped=0 seconds=3.0
+- tests fast passed=34 failed=1 skipped=0 seconds=0.5
+- tests fast passed=9 failed=0 skipped=0 seconds=0.3
+- tests fast passed=102 failed=0 skipped=0 seconds=21.1
+- commit T1 f8d40612e0 archive beside the plan or in the existing plans folder
+- commit T3 4296fefdc4 finish archives beside the plan, the follow-up and the spec
+- tests fast passed=15 failed=5 skipped=0 seconds=2.9
+- tests fast passed=45 failed=1 skipped=0 seconds=4.2
+- Ruling: T4 also commits tests/scripts/test_finish_closeout.py - T4 updates the closeout test: a scope block a later row resolved still counts in the stops line but makes no feedback entry (plan-pass astra-6)
+- Ruling: a commit_task block that a later row resolved still counts in finish's stops line (test_finish_closeout pins it) but makes no feedback entry (#1558, plan-pass astra-6) - lead's ruling (superseded)
+- tests fast passed=46 failed=0 skipped=0 seconds=4.1
+- commit T4 77cb2bd6d6 exact quiet files, scope blocks from raw rows, one entry per run
+- tests fast passed=8 failed=2 skipped=0 seconds=0.7
+- tests fast passed=127 failed=3 skipped=0 seconds=22.4
+- tests fast passed=31 failed=0 skipped=0 seconds=2.4
+- Ruling: a commit_task block whose location a later resolution row closes (any agent, `incident resolve` too) is no stop: neither the stops line nor feedback counts it, as T4's approved block says; the package reviewer applied it and updated test_finish_closeout - lead's ruling.
+- commit T4 fd883e3910 exact quiet files, scope blocks from raw rows, one entry per run
+- tests full passed=20252 failed=0 skipped=13 seconds=568.8
+- commit T1 6e74764262 archive beside the plan or in the existing plans folder
+- commit T2 6d2f23a8f5 rulings from notes and resolutions, folded scope blocks, docs-only commits
+- commit T4 e08258b928 exact quiet files, scope blocks from raw rows, one entry per run
+- final review round 1: CHANGES_REQUESTED (2 tier-1 findings: heading slug dropped non-ASCII letters; after_split compared toplevel-relative diff-tree names with checkout-relative paths; both fixed with regression tests)
+- tests full passed=20255 failed=0 skipped=13 seconds=530.0
+- final review round 2: APPROVED
