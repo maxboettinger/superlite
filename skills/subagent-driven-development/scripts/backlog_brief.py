@@ -354,9 +354,9 @@ BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final re
               "worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes "
               "scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs "
               "only when an issue's acceptance asks for a running-app check; copy this sentence into every worker brief.")  # O(1)
-CHECKPOINT_RULE = ("autocommit off: commit_task's SHA is a checkpoint, not on the branch: `{sl} autocommit apply --plan .superlite` "
+CHECKPOINT_RULE = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `{sl} autocommit apply --plan .superlite` "
                    "puts every task on the branch before `{sl} finish`; a run with no plan task ids (a debug run with scope from "
-                   "main) commits with plain `git commit`")  # O(1) (#1606, #1624)
+                   "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")  # O(1) (#1606, #1624)
 FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution lines once, at the start: `{sl} autocommit trailers "
                 "--plan .superlite --trailer \"Key: value\"`, one `--trailer` per attribution line your harness requires; commit_task, "
                 "autocommit apply and finish end every commit with them; " + CHECKPOINT_RULE + "), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "

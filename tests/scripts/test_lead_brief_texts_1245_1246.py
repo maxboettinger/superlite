@@ -11,7 +11,7 @@ def test_plan_brief_lets_a_plan_task_bump():
     text = fl.plan_brief("p.md", "/r/b", "/s/sl")
     assert ("Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: "
             "main decides the integration after your DONE.") in text
-    assert "Commit every task with commit_task on this worktree's branch (autocommit off: " in text
+    assert "Commit every task with commit_task on this worktree's branch (with autocommit off, " in text
     assert "bump a version or ship" not in text
 
 

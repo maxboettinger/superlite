@@ -5,9 +5,9 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 
-CHECKPOINT = ("autocommit off: commit_task's SHA is a checkpoint, not on the branch: `/s/sl autocommit apply --plan .superlite` "
+CHECKPOINT = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `/s/sl autocommit apply --plan .superlite` "
               "puts every task on the branch before `/s/sl finish`; a run with no plan task ids (a debug run with scope from "
-              "main) commits with plain `git commit`")
+              "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")
 AD_HOC = ("An ad-hoc check (a repetition loop under load, a one-off `maxapp remote '<command>'` run) gets no background wait "
           "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
           "into several such calls.")
