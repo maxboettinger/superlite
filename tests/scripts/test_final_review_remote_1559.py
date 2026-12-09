@@ -6,13 +6,16 @@ import pytest
 
 from test_final_review_check import big, commit_files, git, repo, run  # noqa: F401
 
-NEW = int(time.time() * 1000) + 5000
 OLD = int((time.time() - 3600) * 1000)
 FLEET = "fleet:superlite:final-reviewer"
 
 
-def rec(t=NEW, typ=FLEET, last="Verdict: APPROVED, 0 findings", ev="stop", compact=False, branch=None, **extra):
-    d = {"ev": ev, "t": t, "agent_id": "W5", "type": typ}
+def new():
+    return int(time.time() * 1000) + 5000
+
+
+def rec(t=None, typ=FLEET, last="Verdict: APPROVED, 0 findings", ev="stop", compact=False, branch=None, **extra):
+    d = {"ev": ev, "t": new() if t is None else t, "agent_id": "W5", "type": typ}
     if last is not None:
         d["last"] = last
     d.update(extra)
@@ -143,3 +146,9 @@ def test_end_written_kept_line_is_silent(repo):
     assert run_archive.keep_final_reviews(repo / ".superlite", "feat") == 1
     shutil.rmtree(repo / ".superlite" / "remote")
     assert silent(repo)
+
+
+def test_default_time_is_taken_at_call_time(monkeypatch):
+    later = time.time() + 60
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert json.loads(rec())["t"] > later * 1000
