@@ -104,3 +104,20 @@ def test_sealed_base_falls_back_on_a_bad_file(repo, tmp_path):
     assert gs.sealed_base(c, case) == base
     f.unlink()
     assert gs.sealed_base(c, case) == base
+
+
+def test_seal_ignores_global_hooks_and_signing(repo, bp, tmp_path, monkeypatch):
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    marker = tmp_path / "marker"
+    for h in ("pre-commit", "commit-msg"):
+        f = hooks / h
+        f.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+        f.chmod(0o755)
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text(f"[commit]\n\tgpgsign = true\n[user]\n\tsigningkey = none\n[core]\n\thooksPath = {hooks}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    r, base = repo
+    c = gs.seal(case_for(base, base_patch=bp), r, tmp_path / "w")
+    assert not marker.exists()
+    assert git(c, "log", "-1", "--format=%G?") == "N"

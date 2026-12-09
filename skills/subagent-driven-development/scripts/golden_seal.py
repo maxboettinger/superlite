@@ -134,7 +134,7 @@ def _scrub(clone: Path) -> None:  # only main at the base stays: no later branch
 
 def _commit_base_patch(clone: Path, text: str) -> None:  # apply the case's base patch and commit it on main: no hooks, no signing | O(patch)
     f = clone / ".git" / "golden-base.patch"  # O(1)
-    f.write_text(text, encoding="utf-8")  # O(patch)
+    f.write_text(text, encoding="utf-8", newline="\n")  # O(patch)
     try:  # O(1)
         _git(clone, "apply", "--index", str(f))  # O(patch)
     finally:  # O(1)

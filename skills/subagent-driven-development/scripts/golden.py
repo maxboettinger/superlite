@@ -311,6 +311,8 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
     clone = None  # O(1)
     try:  # O(1)
         clone = seal.seal(case, src, work)  # O(clone)
+        base_fn = getattr(seal, "sealed_base", None)  # the commit the lead's change is diffed against, read before the lead can change anything | O(1)
+        patch_case = {**case, "base": base_fn(clone, case)} if callable(base_fn) else case  # O(1)
         st = seal.start(clone)  # O(1)
         if not st.get("ok"):  # O(1)
             res = {"passed": False, "why": [f"lead did not start: {st.get('out', '')}"], "warn": [], "lead_usd": 0.0,
@@ -321,8 +323,6 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
             if ABORT.is_set():  # a stopped attempt is neither red nor green: no row, the finally cleans up | O(1)
                 raise RuntimeError("golden run stopped")  # O(1)
             wt = seal.worktree(clone)  # O(1)
-            base_fn = getattr(seal, "sealed_base", None)  # the commit the lead's change is diffed against | O(1)
-            patch_case = {**case, "base": base_fn(clone, case)} if callable(base_fn) else case  # O(1)
             patch_name = _save_patch(seal, patch_case, wt, out_dir, n) if w.get("state") != "timeout" else ""  # before the hidden tests are written | O(diff)
             hid = hidden_run(case, wt) if w.get("state") in ("parked", "done") and wt else None  # hidden tests only after the lead stopped | O(tests)
             brow = seal.row(clone)  # O(1)
@@ -360,9 +360,6 @@ def _attempt(case: dict[str, Any], src: Path, work: Path, timeout_s: int, seal: 
             except KeyboardInterrupt:  # the first signal landed inside the cleanup: run it again (later signals are ignored) | O(1)
                 seal.cleanup(clone)  # O(1)
                 raise  # O(1)
-    bp = base_patch_id(case)  # O(patch)
-    if bp is not None:  # O(1)
-        res["base_patch"] = bp  # O(1)
     return {"v": 1, "row": "golden", "case": case["id"], "attempt": n, **res, "plugin": plugin}  # O(1)
 
 
@@ -376,6 +373,9 @@ def _case(case: dict[str, Any], src: Path, work: Path, rerun: bool, timeout_s: i
             rows.append(golden_remote.attempt(machine, case, src, timeout_s, n, plugin, out_dir, earlier or [], ABORT))  # O(attempt)
         else:  # O(1)
             rows.append(_attempt(case, src, work / f"{case['id']}-{n}", timeout_s, seal, n, plugin, out_dir, earlier))  # O(attempt)
+        bp = base_patch_id(case)  # every row, local or remote, names the base patch | O(patch)
+        if bp is not None:  # O(1)
+            rows[-1]["base_patch"] = bp  # O(1)
         if rows[-1]["passed"] or not rows[-1].get("started", True):  # a refused start has the same cause again | O(1)
             break  # O(1)
     return rows  # O(1)

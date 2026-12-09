@@ -49,20 +49,46 @@ def test_base_patch_id():
 
 def test_attempt_saves_patch_against_sealed_base(tmp_path):
     seal, seen = fake_seal(tmp_path)
-    res = attempt(tmp_path, seal, CASE)
-    assert seen == ["f" * 40] and res["base_patch"] == golden.base_patch_id(CASE)
+    attempt(tmp_path, seal, CASE)
+    assert seen == ["f" * 40]
+
+
+def test_attempt_reads_sealed_base_before_start(tmp_path):
+    seal, seen = fake_seal(tmp_path)
+    order = []
+    start, sb = seal.start, seal.sealed_base
+    seal.start = lambda clone, config=None: order.append("start") or start(clone, config)
+    seal.sealed_base = lambda clone, case: order.append("sealed_base") or sb(clone, case)
+    attempt(tmp_path, seal, CASE)
+    assert order == ["sealed_base", "start"] and seen == ["f" * 40]
 
 
 def test_attempt_without_sealed_base_uses_case_base(tmp_path):
     seal, seen = fake_seal(tmp_path, sealed=False)
-    res = attempt(tmp_path, seal, CASE)
-    assert seen == ["abc"] and res["base_patch"] == golden.base_patch_id(CASE)
-    seal2, seen2 = fake_seal(tmp_path, sealed=False)
+    attempt(tmp_path, seal, CASE)
+    assert seen == ["abc"]
+
+
+def case_rows(tmp_path, seal, case, machine=None):
+    return golden._case(case, tmp_path, tmp_path / "w", False, 10, seal, "p", tmp_path / "out", None, machine)
+
+
+def test_case_rows_name_base_patch_local_and_remote(tmp_path, monkeypatch):
+    seal, _ = fake_seal(tmp_path)
+    bp = golden.base_patch_id(CASE)
+    assert case_rows(tmp_path, seal, CASE)[0]["base_patch"] == bp
+    import golden_remote
+    monkeypatch.setattr(golden_remote, "attempt", lambda *a, **k: golden_remote._not_run(CASE, 1, "m", "down", "p"))
+    rows = case_rows(tmp_path, seal, CASE, machine="m")
+    assert rows[0]["base_patch"] == bp and rows[0]["machine"] == "m"
     plain = {k: v for k, v in CASE.items() if k != "base_patch"}
-    assert "base_patch" not in attempt(tmp_path / "b", seal2, plain) and seen2 == ["abc"]
+    seal2, _ = fake_seal(tmp_path / "b")
+    assert "base_patch" not in case_rows(tmp_path / "b", seal2, plain)[0]
+    monkeypatch.setattr(golden_remote, "attempt", lambda *a, **k: golden_remote._not_run(plain, 1, "m", "down", "p"))
+    assert "base_patch" not in case_rows(tmp_path, seal, plain, machine="m")[0]
 
 
 def test_not_started_attempt_names_base_patch(tmp_path):
     seal, _ = fake_seal(tmp_path, start_ok=False)
-    res = attempt(tmp_path, seal, CASE)
-    assert res["started"] is False and res["base_patch"] == golden.base_patch_id(CASE)
+    rows = case_rows(tmp_path, seal, CASE)
+    assert rows[0]["started"] is False and rows[0]["base_patch"] == golden.base_patch_id(CASE)
