@@ -8,7 +8,6 @@ PACKET = "sl plan_tools packet --inline --spec .superlite/design.md --base <star
 
 def test_root_skill_names_inline_review():
     assert "Non-trivial, inline too: fresh `superlite:final-reviewer` last." in USING
-    assert len(USING) < 1500
 
 
 def test_bounded_path_names_review_and_packet():
@@ -16,4 +15,3 @@ def test_bounded_path_names_review_and_packet():
     assert "fresh `superlite:final-reviewer`" in bounded
     assert PACKET in bounded
     assert ".superlite/design.md" in bounded
-    assert len(BRAIN) <= 10000

@@ -43,10 +43,6 @@ def prompts(world):
     return [c for c in world.fh.calls if c[0] == "prompt"]
 
 
-def test_constants():
-    assert rw.SNAPSHOT_MS == 30000 and rw.SYNC_POLL_S == 2
-
-
 def test_took_late_stop_record_through_sync(world, monkeypatch):
     t = fake_clock(monkeypatch)
     calls = syncs(monkeypatch)

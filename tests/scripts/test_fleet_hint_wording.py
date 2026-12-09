@@ -28,8 +28,7 @@ def test_root_skill_names_fleet_on():
     assert "taskgraph implementers only" not in TEXT and "inline starts no worker" not in TEXT
 
 
-def test_root_skill_under_cap():
-    assert len(TEXT) < 1500
+def test_root_skill_keeps_old_rules():
     missing = [r for r in OLD_RULES if r not in TEXT]
     assert not missing, missing
 

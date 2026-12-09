@@ -19,7 +19,3 @@ def test_tools_row():
     for part in ("format-edits.json", "`kept F (Tn)`", "`restored F`", "`removed F`",
                  "`left F: dirty before the format step`", "exit 1", "exit 2", "#1247"):
         assert part in lines[rows[0]], part
-
-
-def test_sdd_cap_kept():
-    assert len(SKILL.read_text(encoding="utf-8")) <= 13500

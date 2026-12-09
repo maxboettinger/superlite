@@ -277,7 +277,7 @@ def task_metrics(events: list[dict[str, Any]], base: list[dict[str, Any]], plan:
                        "cache_write_5m": tok["cache_write_5m"], "cache_write_1h": tok["cache_write_1h"]}
         r["cost_usd"] = round(cost, 6)
         r["tool_calls"] = sum(s["tool_calls"] for s in real)
-        r["output_tokens_estimated"] = True  # the stream's output_tokens is an early snapshot; see mechanical.py
+        r["output_tokens_estimated"] = True  # the stream's output_tokens is an early snapshot; see _CPT above
         last = real[-1] if real else None
         r["status"] = last["status"] if last else None
         r["status_reason"] = None

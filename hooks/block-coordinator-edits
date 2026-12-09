@@ -55,13 +55,16 @@ tel_gate() {
 
 # find_py [nocache]: the Python 3.10+ that runs the judge, into PY (an array; empty when none is found), the way
 # skills/subagent-driven-development/scripts/sl finds it: $SUPERLITE_PYTHON (no version check), else the interpreter
-# sl cached for this PATH, working directory and VIRTUAL_ENV (the same file) and only while it is the file `command -v
-# python3` or `command -v python` finds (a planted cache names another), else the first of python3, python,
-# `py -3` and `uv run --no-project python` that is 3.10+, whose real path is cached for the next call. `nocache` skips
-# the cached interpreter (it lies outside the project, so the model may have planted a fake there) and rewrites it.
+# sl cached for this PATH, working directory and VIRTUAL_ENV and only while it is the file `command -v python3` or
+# `command -v python` finds (a planted cache names another), else the first of python3, python, `py -3` and
+# `uv run --no-project python` that is 3.10+, whose real path is cached for the next call. The cache file holds one
+# `key<TAB>exe` line per key (the text before the last TAB is the key), the newest first, at most 32 lines; a line
+# without a TAB is ignored. `nocache` skips the cached interpreter (it lies outside the project, so the model may have
+# planted a fake there) and rewrites the key's line.
 find_py() {
-  local cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}" cache cached="" ckey="" key exe cand
+  local cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}" cache cached="" key exe cand line n
   local -a c
+  local nl=$'\n' tab=$'\t'
   cache="$cache_dir/python"; key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"
   PY=()
   if [ -n "${SUPERLITE_PYTHON:-}" ]; then
@@ -70,8 +73,11 @@ find_py() {
     PY=()
   fi
   if [ "${1:-}" != nocache ] && [ -f "$cache" ]; then
-    { IFS= read -r cached; IFS= read -r ckey; } < "$cache" 2>/dev/null || true
-    if [ -n "$cached" ] && [ "$ckey" = "$key" ] && [ -x "$cached" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ $line == *"$tab"* ]] || continue
+      if [ "${line%"$tab"*}" = "$key" ]; then cached="${line##*"$tab"}"; break; fi
+    done < "$cache" 2>/dev/null
+    if [ -n "$cached" ] && [ -x "$cached" ]; then
       for cand in python3 python; do   # trusted only when it is the interpreter this PATH finds (same file, links followed)
         exe="$(command -v "$cand" 2>/dev/null)" && [ -n "$exe" ] && [ "$cached" -ef "$exe" ] && { PY=("$cached"); return 0; }
       done
@@ -83,8 +89,17 @@ find_py() {
     exe="$("${c[@]}" -c 'import sys; sys.exit(1) if sys.version_info < (3, 10) else print(sys.executable.replace("\\", "/"))' 2>/dev/null)" || continue
     [ -n "$exe" ] || continue
     if [ -x "$exe" ]; then
-      if mkdir -p "$cache_dir" 2>/dev/null; then
-        printf '%s\n%s\n' "$exe" "$key" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null
+      if [[ $exe != *"$tab"* && $exe != *"$nl"* && $key != *"$nl"* ]] && mkdir -p "$cache_dir" 2>/dev/null; then
+        {
+          printf '%s\t%s\n' "$key" "$exe"; n=1
+          if [ -f "$cache" ]; then
+            while IFS= read -r line || [ -n "$line" ]; do
+              [[ $line == *"$tab"* ]] && [ "${line%"$tab"*}" != "$key" ] || continue
+              [ "$n" -lt 32 ] || break
+              printf '%s\n' "$line"; n=$((n + 1))
+            done < "$cache"
+          fi
+        } > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null
       fi
       PY=("$exe")
     else PY=("${c[@]}")

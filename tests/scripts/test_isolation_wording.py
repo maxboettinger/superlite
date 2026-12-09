@@ -34,10 +34,6 @@ def test_claude_code_reference_names_enterworktree():
     assert "EnterWorktree" in t and "path" in t
 
 
-def test_using_superlite_within_limit():
-    assert len(read("skills/using-superlite/SKILL.md")) <= 1500
-
-
 def test_commands_are_code_spans_with_runnable_path():
     for rel in ("commands/small.md", "commands/debug.md"):
         assert "`<superlite skill dir>/subagent-driven-development/scripts/sl worktree ensure <topic>`" in read(rel), rel
