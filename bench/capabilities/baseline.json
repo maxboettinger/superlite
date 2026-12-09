@@ -1,0 +1,27 @@
+{
+ "schema": 1,
+ "static": {
+  "agents/checker.md": 12728,
+  "agents/final-reviewer.md": 5536,
+  "agents/fixer-opus.md": 9522,
+  "agents/fixer-sonnet-high.md": 9509,
+  "agents/fixer-sonnet.md": 9400,
+  "agents/implementer-haiku.md": 7117,
+  "agents/implementer-opus.md": 7429,
+  "agents/implementer.md": 7398,
+  "agents/package-reviewer.md": 11835,
+  "agents/researcher.md": 3649,
+  "agents/writer.md": 785,
+  "session-start": 17282,
+  "skills/brainstorming/SKILL.md": 9956,
+  "skills/finishing-a-development-branch/SKILL.md": 5901,
+  "skills/subagent-driven-development/SKILL.md": 13499,
+  "skills/systematic-debugging/SKILL.md": 8081,
+  "skills/test-driven-development/SKILL.md": 6155,
+  "skills/using-superlite/SKILL.md": 1498,
+  "skills/verification-before-completion/SKILL.md": 2510,
+  "skills/writing-plans/SKILL.md": 11934,
+  "total": 161724
+ },
+ "tasks": {}
+}

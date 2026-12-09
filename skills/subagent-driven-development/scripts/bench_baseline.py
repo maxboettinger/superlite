@@ -1,0 +1,170 @@
+"""Capability benchmark baseline: trial records to repeats, the tracked baseline file, its record rules and the stamp comparison. Stdlib only."""
+# Complexity notation:
+#   t = trials of one run, k = size of the baseline file
+from __future__ import annotations  # O(1)
+from dataclasses import dataclass  # O(1)
+from pathlib import Path  # O(1)
+from typing import Any  # O(1)
+import json  # O(1)
+import sys  # O(1)
+
+from bench_record import RunManifest, TrialRecord  # O(1)
+from bench_rollup import rollup  # O(1)
+from bench_static import context_bytes  # O(1)
+from jsonfile import write_atomic  # O(1)
+
+SCHEMA = 1  # O(1)
+REPEATS = 3  # O(1) a release run
+_COMPARE = ("task_version", "models", "backend")  # O(1) fields a comparison must match (design section 7)
+_USAGE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "reasoning")  # O(1)
+
+
+@dataclass  # O(1)
+class Repeat:  # O(1)
+    """One repeat as the baseline stores it: status, earned and possible per checkpoint id, metric values."""
+    status: str  # O(1)
+    checkpoints: dict[str, tuple[float, float]]  # O(1)
+    metrics: dict[str, float | None]  # O(1)
+
+
+def repeats(records: list[TrialRecord], weights: dict[str, Any]) -> list[Repeat]:  # O(t * n)
+    """The one conversion of trial records into repeats; a gap above the tolerance has made the token metrics `null`."""
+    out: list[Repeat] = []  # O(1)
+    for r in records:  # O(t)
+        t = rollup(r.nodes, weights, r.session)  # O(n)
+        m: dict[str, float | None] = {"weighted_tokens": t.weighted_tokens, "work_s": t.work_s,  # O(1)
+                                      "collect_wait_s": t.collect_wait_s, "sent_once": t.sent_once,  # O(1)
+                                      "reprocessed": t.reprocessed, "unknown_nodes": t.unknown_nodes,  # O(1)
+                                      "agents": t.agents, "depth": t.depth, "handoffs": t.handoffs,  # O(1)
+                                      "crashes": t.crashes, "retries": sum(t.retries.values())}  # O(1)
+        m.update({k: getattr(t.usage, k) for k in _USAGE})  # O(1)
+        out.append(Repeat(r.status, {c.id: (c.earned, c.possible) for c in r.checkpoints}, m))  # O(c)
+    return out  # O(1)
+
+
+def _path(root: Path) -> Path:  # O(1)
+    return root / "bench" / "capabilities" / "baseline.json"  # O(1)
+
+
+def _from_dict(d: dict[str, Any]) -> Repeat:  # O(c)
+    return Repeat(d["status"], {k: (float(v[0]), float(v[1])) for k, v in d["checkpoints"].items()}, dict(d["metrics"]))  # O(c)
+
+
+def _to_dict(r: Repeat) -> dict[str, Any]:  # O(c)
+    return {"status": r.status, "checkpoints": {k: [v[0], v[1]] for k, v in r.checkpoints.items()}, "metrics": r.metrics}  # O(c)
+
+
+def load(root: Path) -> dict[str, Any]:  # O(k)
+    """`tasks` (task id to `stamp`, `run_id`, `repeats`) and `static`; a missing or unreadable file gives no task and `static` None."""
+    try:  # O(1)
+        data = json.loads(_path(root).read_text(encoding="utf-8"))  # O(k)
+        tasks = {t: {"stamp": e["stamp"], "run_id": e["run_id"], "repeats": [_from_dict(x) for x in e["repeats"]]}  # O(k)
+                 for t, e in (data.get("tasks") or {}).items()}  # O(k)
+        return {"tasks": tasks, "static": data.get("static")}  # O(1)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):  # O(1)
+        return {"tasks": {}, "static": None}  # O(1)
+
+
+def _clean(v: object) -> bool:  # O(size of v)
+    """G4: a value is a number, null, bool, or a short id, version or model name that is no path."""
+    if isinstance(v, dict):  # O(1)
+        return all(_clean(x) for x in v.values())  # O(size)
+    if isinstance(v, (list, tuple)):  # O(1)
+        return all(_clean(x) for x in v)  # O(size)
+    if isinstance(v, str):  # O(1)
+        return len(v) <= 120 and not any(c in v for c in "/\\") and not v.startswith("~")  # O(len)
+    return v is None or isinstance(v, (bool, int, float))  # O(1)
+
+
+def _write(root: Path, tasks: dict[str, Any], static: dict[str, int] | None) -> bool:  # O(k)
+    """Write the file after the pre-write check; False writes nothing."""
+    data = {"schema": SCHEMA, "tasks": {t: {"stamp": e["stamp"], "run_id": e["run_id"], "repeats": [_to_dict(r) for r in e["repeats"]]}  # O(k)
+                                        for t, e in tasks.items()}, "static": static}  # O(k)
+    if not _clean(data):  # O(k)
+        print("baseline: refused, a value is not a number, null, id, version or model name", file=sys.stderr)  # O(1)
+        return False  # O(1)
+    write_atomic(_path(root), json.dumps(data, indent=1, sort_keys=True) + "\n")  # O(k)
+    return True  # O(1)
+
+
+def _weights(root: Path) -> dict[str, Any]:  # O(file size)
+    try:  # O(1)
+        d = json.loads((root / "bench" / "capabilities" / "weights.json").read_text(encoding="utf-8"))  # O(file size)
+        return d if isinstance(d, dict) else {}  # O(1)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+
+
+def _ledger(home: Path, run_id: str) -> list[TrialRecord]:  # O(t)
+    out: list[TrialRecord] = []  # O(1)
+    try:  # O(1)
+        lines = (home / "bench" / "trials.jsonl").read_text(encoding="utf-8").splitlines()  # O(file size)
+    except OSError:  # O(1)
+        return out  # O(1)
+    for line in lines:  # O(t)
+        try:  # O(1)
+            r = TrialRecord.from_json(line)  # O(n)
+        except (ValueError, KeyError, TypeError):  # O(1)
+            continue  # O(1)
+        if r.run_id == run_id:  # O(1)
+            out.append(r)  # O(1)
+    return out  # O(1)
+
+
+def _slots(recs: list[TrialRecord], tasks: list[str], reps: int) -> dict[str, list[TrialRecord]] | None:  # O(t)
+    """The first valid attempt of every (task, repeat) slot, by task in repeat order; None when a slot has none."""
+    out: dict[str, list[TrialRecord]] = {}  # O(1)
+    for task in tasks:  # O(tasks)
+        row: list[TrialRecord] = []  # O(1)
+        for rep in range(1, reps + 1):  # O(reps)
+            valid = sorted((r for r in recs if r.task == task and r.repeat == rep and r.status != "invalid"), key=lambda r: r.attempt)  # O(t log t)
+            if not valid:  # O(1)
+                return None  # O(1)
+            row.append(valid[0])  # O(1)
+        out[task] = row  # O(1)
+    return out  # O(1)
+
+
+def _at_head(stamp: dict[str, Any], head: str) -> bool:  # O(1)
+    sha = str(stamp.get("plugin", "")).rpartition("+")[2]  # O(1)
+    return bool(sha) and bool(head) and (head.startswith(sha) or sha.startswith(head))  # O(1)
+
+
+def record(run_id: str | None, home: Path, root: Path, head: str) -> int:  # O(t * n + k)
+    """Write the baseline (design section 7). Exit 0 written, 3 refused. `None` writes only `static`."""
+    old = load(root)  # O(k)
+    if run_id is None:  # O(1)
+        return 0 if _write(root, old["tasks"], context_bytes(root)) else 3  # O(k)
+    try:  # O(1)
+        man = RunManifest.from_json((home / "bench" / "runs" / f"{run_id}.json").read_text(encoding="utf-8"))  # O(k)
+    except (OSError, ValueError, KeyError):  # O(1)
+        print(f"baseline: no manifest for run {run_id}", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    tasks = sorted(man.stamp)  # O(tasks log tasks)
+    if man.request.get("tier") != "release" or man.request.get("reps") != REPEATS or not tasks:  # O(1)
+        print(f"baseline: run {run_id} is not a release run at {REPEATS} repeats", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    if not all(isinstance(s, dict) and _at_head(s, head) for s in man.stamp.values()):  # O(tasks)
+        print(f"baseline: run {run_id} did not run on HEAD", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    slots = _slots(_ledger(home, run_id), tasks, REPEATS)  # O(t log t)
+    if slots is None:  # O(1)
+        print(f"baseline: run {run_id} has an open slot", file=sys.stderr)  # O(1)
+        return 3  # O(1)
+    weights = _weights(root)  # O(file size)
+    merged: dict[str, Any] = dict(old["tasks"])  # O(k)
+    for task, row in slots.items():  # O(tasks)
+        new = repeats(row, weights)  # O(reps * n)
+        keep = task in merged and not (all(r.status == "success" for r in new) or man.accepted_alarms)  # O(reps)
+        if keep:  # O(1)
+            print(f"baseline: kept the entry of {task}, run {run_id} did not succeed in every repeat")  # O(1)
+            continue  # O(1)
+        stamp = {k: v for k, v in man.stamp[task].items() if k != "loaded_plugin"}  # O(1)
+        stamp["task_version"] = row[0].task_version  # O(1)
+        merged[task] = {"stamp": stamp, "run_id": run_id, "repeats": new}  # O(1)
+    return 0 if _write(root, merged, context_bytes(root)) else 3  # O(k)
+
+
+def comparable(base: dict[str, Any], cand: dict[str, Any]) -> list[str]:  # O(1)
+    """The stamp fields that differ: task version, model ids and backend class (design section 7)."""
+    return [k for k in _COMPARE if (k in base or k in cand) and base.get(k) != cand.get(k)]  # O(1)
