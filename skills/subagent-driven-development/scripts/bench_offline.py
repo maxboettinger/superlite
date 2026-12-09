@@ -38,7 +38,7 @@ def stub_plan(t1_min: int = 20, t2_min: int = 10, t3_min: int = 5) -> str:  # O(
 
 
 def _env(home: Path) -> dict[str, str]:  # O(env)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("SUPERLITE_STATE_DIR", "GIT_"))}  # O(env)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SUPERLITE_STATE_DIR", "GIT_")) and k != "PYTHONPATH"}  # a caller's PYTHONPATH would import another checkout's tools | O(env)
     env["SUPERLITE_HOME"] = str(home)  # O(1)
     return env  # O(1)
 

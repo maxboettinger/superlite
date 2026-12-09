@@ -52,3 +52,10 @@ def test_missing_tool_fails_every_checkpoint(tmp_path):
     got = bench_offline.run_offline(tmp_path)
     assert all(not c.passed and c.earned == 0 for cps in got.values() for c in cps)
     assert [len(v) for v in got.values()] == [3, 3, 3]
+
+
+def test_caller_pythonpath_does_not_reach_the_tools(tmp_path, monkeypatch):
+    # the seam check runs with PYTHONPATH holding the real scripts folder: the snippet must still import only from `root`
+    monkeypatch.setenv("PYTHONPATH", str(SCRIPTS))
+    got = bench_offline.run_offline(tmp_path)
+    assert {c.id: c.passed for c in got["corrections"]} == {"K1": False, "K2": False, "K3": False}
