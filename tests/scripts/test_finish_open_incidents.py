@@ -3,10 +3,7 @@ stale TDD-red test failures and superseded (later fixed) locations are not open.
 from __future__ import annotations
 
 import json
-import os
 import sys
-
-import pytest
 
 from test_metrics_history import setup_run
 from test_plan_tools import SCRIPTS, run
@@ -15,25 +12,6 @@ from test_routing import mech_plan
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402
 import report  # noqa: E402
-
-RESOLVED = {"fixed", "resolved", "closed", "wontfix", "accepted"}
-
-
-@pytest.fixture(autouse=True)
-def superseded_double(monkeypatch):
-    """Swappable fake of pt_review.superseded (T2): fake by default, the real one when SUPERLITE_REAL=1."""
-    if os.environ.get("SUPERLITE_REAL") == "1":
-        return
-    import pt_review
-
-    def fake(entries):
-        newest = {}
-        for e in entries:
-            if e.get("kind") != "verified":
-                newest[(e.get("file", ""), e.get("line", 0))] = str(e.get("resolution", "")).lower() in RESOLVED
-        return {loc for loc, done in newest.items() if done}
-
-    monkeypatch.setattr(pt_review, "superseded", fake)
 
 
 def entry(file="b.py", line=2, kind="exception", resolution="open", context="boom", **extra):
@@ -91,7 +69,7 @@ def test_superseded_location_dropped(tmp_path):
 def test_reopened_location_stays_open(tmp_path):
     first = entry(file="a.py", line=3)
     log = write_log(tmp_path / "incidents.jsonl", [first, entry(file="a.py", line=3, resolution="fixed"), first])
-    assert finish.open_incidents(log) == [first, first]
+    assert finish.open_incidents(log) == [first]  # the entry before the `fixed` one is closed; the reopened one is open
 
 
 def test_superseded_only_its_own_location(tmp_path):
@@ -99,6 +77,35 @@ def test_superseded_only_its_own_location(tmp_path):
     log = write_log(tmp_path / "incidents.jsonl",
                     [entry(file="a.py", line=3), keep, entry(file="a.py", line=3, resolution="fixed")])
     assert finish.open_incidents(log) == [keep]
+
+
+def test_partial_resolution_counts_as_open(tmp_path):
+    log = write_log(tmp_path / "incidents.jsonl", [entry(resolution="partial")])
+    assert len(finish.open_incidents(log)) == 1
+
+
+def test_entries_before_newest_resolution_are_closed(tmp_path):
+    log = write_log(tmp_path / "incidents.jsonl",
+                    [entry(context="old"), entry(resolution="fixed"), entry(context="new")])
+    assert [e["context"] for e in finish.open_incidents(log)] == ["new"]
+
+
+def test_newest_resolved_location_has_none(tmp_path):
+    log = write_log(tmp_path / "incidents.jsonl", [entry(), entry(resolution="fixed")])
+    assert finish.open_incidents(log) == []
+
+
+def test_finish_matches_open_entries(tmp_path):
+    log = write_log(tmp_path / "incidents.jsonl", [
+        entry(file="a.py", resolution="partial"),
+        entry(file="b.py"),
+        entry(file="b.py", resolution="wontfix"),
+        entry(file="c.py", kind="verified"),
+        entry(file="d.py", context="x"),
+        entry(file="d.py", resolution="accepted"),
+        entry(file="d.py", context="y"),
+    ])
+    assert [(e["file"], e["context"]) for e in finish.open_incidents(log)] == [("a.py", "boom"), ("d.py", "y")]
 
 
 def test_open_kept_without_summary(tmp_path):
@@ -160,13 +167,13 @@ def test_report_open_incidents_filtered(tmp_path):
 
 
 def test_stale_dropped_before_superseded_like_the_packet(tmp_path):
-    """The packet drops stale test failures first, then finds superseded locations: an older open entry at a
-    location whose newest non-stale entry is resolved is not open, even when a stale test-failure follows it."""
+    """The packet drops stale test failures first, then counts per location only the entries logged after its newest
+    resolved entry: an older open entry before a `fixed` one is closed, a later entry at that location stays open."""
     older = entry(file="tests/test_a.py", line=1)
     fixed = entry(file="tests/test_a.py", line=1, resolution="fixed")
     log = write_log(tmp_path / "incidents.jsonl", [older, fixed, STALE])
     assert finish.open_incidents(log, GREEN) == []
-    assert finish.open_incidents(log, RED) == [older, STALE]  # the red test is open again, so the location is too
+    assert finish.open_incidents(log, RED) == [STALE]  # the red test is open again; `older` stays closed
 
 
 def test_pt_review_import_failure_falls_back(tmp_path, monkeypatch):
