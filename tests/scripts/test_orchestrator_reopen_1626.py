@@ -251,3 +251,16 @@ def test_end_scratch_move_failure_leaves_no_partial_copy(tmp_path, monkeypatch):
 def test_docs_name_reopen():
     row = next(ln for ln in (DOCS / "tools.md").read_text(encoding="utf-8").splitlines() if ln.startswith("| `orchestrator` |"))
     assert "(#1626)" in row
+
+
+def test_symlinked_archive_run_is_never_followed(tmp_path, capsys):
+    sd, run, _ = _ended(tmp_path, capsys)
+    target = tmp_path / "elsewhere" / run.name
+    target.parent.mkdir()
+    shutil.move(str(run), str(target))
+    run.symlink_to(target, target_is_directory=True)
+
+    assert "run reopened" not in _set(sd, capsys)[1]
+    assert target.is_dir()
+    assert (target / "run.json").is_file()
+    assert not (sd / "progress.md").exists()
