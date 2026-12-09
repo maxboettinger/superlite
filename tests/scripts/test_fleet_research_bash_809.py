@@ -45,3 +45,4 @@ def test_researcher_agent_lists_bash_and_the_allowlist():
                 "`git merge-base`", "`git cat-file`", "`git worktree list`", "`git apply --check`", "`ls`",
                 "`xcrun simctl list`", "`cd <dir>`", "`git -C <dir>`", "`-c core.quotepath=off`", "`--no-pager`", "`--output`", "refused command is an answer", "fleet off"):
         assert cmd in text, cmd
+    assert "other than `apply --check` and `grep` you may put" in text
