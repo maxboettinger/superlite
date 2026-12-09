@@ -65,13 +65,13 @@ def test_multiselect_array_answer(human):
 
 
 def test_typed_other_answer(human):
-    reply(human, None, raw=ask(human, {"Q": "looks good, go ahead"}))
+    reply(human, None, raw=ask(human, {"Approve the plan?": "looks good, go ahead"}))
     (rec,) = lines(human)
     assert rec["approves"] is True
 
 
 def test_short_yes_word_with_recommended_suffix(human):
-    reply(human, None, raw=ask(human, {"Q": "Go (Recommended)"}))
+    reply(human, None, raw=ask(human, {"Approve the plan?": "Go (Recommended)"}))
     (rec,) = lines(human)
     assert rec["approves"] is True
 
@@ -128,3 +128,68 @@ def test_hooks_json_registers_question_tool():
     ent = [e for e in h["PostToolUse"] if e.get("matcher") == "AskUserQuestion"]
     assert ent and "hooks/record-human-reply" in ent[0]["hooks"][0]["command"]
     assert "hooks/record-human-reply" in h["UserPromptSubmit"][0]["hooks"][0]["command"]
+
+
+def one(human, answers):
+    reply(human, None, raw=ask(human, answers))
+    return lines(human)[-1]
+
+
+def test_unrelated_yes_does_not_approve(human):
+    r = reply(human, None, raw=ask(human, {"Should I add a cache?": "Yes"}))
+    assert r.returncode == 0
+    (rec,) = lines(human)
+    assert rec["approves"] is False
+
+
+def test_yes_to_approval_question_approves(human):
+    assert one(human, {"Approve the review plan?": "Yes"})["approves"] is True
+    assert one(human, {"Genehmigst du den Plan?": "Ja"})["approves"] is True
+
+
+def test_approve_label_to_neutral_question_approves(human):
+    assert one(human, {"How do we go on?": "Approve (Recommended)"})["approves"] is True
+
+
+def test_mixed_pairs(human):
+    assert one(human, {"Add a cache?": "Yes", "Approve the review plan?": "Approve"})["approves"] is True
+    assert one(human, {"Add a cache?": "No", "Approve the review plan?": "Approve"})["approves"] is False
+
+
+def test_tool_input_answers_ignored(human):
+    qs = [{"question": "Approve?", "options": []}]
+    raw = json.dumps({"hook_event_name": "PostToolUse", "cwd": str(human), "tool_name": "AskUserQuestion",
+                      "tool_input": {"questions": qs, "answers": {"Approve?": "Approve"}},
+                      "tool_response": {"questions": qs, "answers": {"Approve?": "Change the plan"}}})
+    reply(human, None, raw=raw)
+    (rec,) = lines(human)
+    assert rec["approves"] is False and rec["text"] == "[AskUserQuestion] Change the plan"
+    raw = json.dumps({"hook_event_name": "PostToolUse", "cwd": str(human), "tool_name": "AskUserQuestion",
+                      "tool_input": {"questions": qs, "answers": {"Approve?": "Approve"}},
+                      "tool_response": {"questions": qs}})
+    reply(human, None, raw=raw)
+    assert len(lines(human)) == 1
+
+
+def test_cut_answers_record_nothing(human):
+    full = ask(human, {"Approve?": "Approve", "Q2": "no"})
+    cut = full[: full.index('"Q2": "no') + len('"Q2": "no')]
+    r = reply(human, None, raw=cut)
+    assert r.returncode == 0 and lines(human) == []
+
+
+def test_cli_flow_unrelated_yes_blocks_approve(human):
+    sd = human / ".superlite"
+    (sd / "orchestrator.json").write_text('{"mode": "human", "approved": false}')
+    review = human / "a.review.md"
+    review.write_text("plan\n")
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    cmd = [str(SL), "orchestrator", "approve", "--review", str(review), "--plan", str(sd)]
+    time.sleep(0.05)
+    reply(human, None, raw=ask(human, {"Add a cache?": "Yes"}))
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(human), env=env)
+    assert r.returncode == 3, r.stderr
+    time.sleep(0.05)
+    reply(human, None, raw=ask(human, {"Approve the review plan?": "Yes"}))
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(human), env=env)
+    assert r.returncode == 0, r.stderr

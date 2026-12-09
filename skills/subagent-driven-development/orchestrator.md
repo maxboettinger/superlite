@@ -54,7 +54,7 @@ unattended signal (all mean AI). When no human can answer (a headless `claude -p
 
 ## The hard rule (human mode)
 No build starts until the human approves the first plan, small requests included. Nothing is built, dispatched or written (except the
-review plan) before the human's approving reply. The approval is asked in PLAIN TEXT; an AskUserQuestion answer whose picked option approves (such as `Approve`) counts as the reply too (#1700): show the review plan path, a five-line summary and "Reply approve to start, or tell me what to change", then end
+review plan) before the human's approving reply. The approval is asked in PLAIN TEXT; an AskUserQuestion answer counts only when its question or picked option names approval (such as `Approve`; an unrelated `Yes` does not) and no answer holds a veto word, and it counts as the reply too (#1700): show the review plan path, a five-line summary and "Reply approve to start, or tell me what to change", then end
 the turn. Only after the reply run `approve --review`. `set human` writes `approved: false`. The hooks (coord-guard) deny code writes and
 superlite agent dispatch while the mode is human and unapproved, and deny the model writing `orchestrator.json` or `human-replies.jsonl`.
 
