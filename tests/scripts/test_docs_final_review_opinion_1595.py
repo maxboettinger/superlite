@@ -20,11 +20,11 @@ def test_step3_names_the_opinion_run_command_1595():
 
 
 def test_step2_packet_names_round_flags_1595():
-    assert "round 1 and `--full` add `--full-diff`, later rounds `--previous <rounds.md>`" in step(2)
+    assert "round 1 and `--full` add `--full-diff`, later rounds add `--since <sha>` (prior `reviewed head:`) with `--previous <rounds.md>`" in step(2)
 
 
 def test_step4_points_to_the_round_rule_1604():
-    assert "and one more `run_tests --background`; next round: `verification-before-completion`." in step(4)
+    assert "one more `run_tests --background`; next round: `verification-before-completion`." in step(4)
 
 
 def test_diagram_loops_fixers_back_to_the_full_run_1604():
