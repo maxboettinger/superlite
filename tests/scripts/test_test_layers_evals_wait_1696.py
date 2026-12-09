@@ -68,8 +68,8 @@ def first(repo, layer, body, procs, **others):
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     procs.append(p)
     threading.Thread(target=p.wait, daemon=True).start()
-    deadline = time.time() + 10
-    while time.time() < deadline and not count.exists():
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not count.exists():
         time.sleep(0.05)
     assert count.exists()
     return p

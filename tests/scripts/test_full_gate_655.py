@@ -1,4 +1,5 @@
 """full_gate (#655): the machine.json admission command and a run through it with a start marker."""
+import itertools
 import json
 import os
 import subprocess
@@ -107,6 +108,7 @@ def test_wait_line_and_note(tmp_path, gate, capsys):
         t.join()
     assert seen and seen[0]["admission"] == "gate" and seen[0]["pid"] == os.getpid()
     assert isinstance(seen[0]["since"], float)
+    assert abs(seen[0]["since"] - time.time()) < 60  # wall clock, not a monotonic reading (#1797)
     assert not note.exists()
     err = capsys.readouterr().err
     assert err.count("waiting for the admission command gate to start the full run") == 1
@@ -156,10 +158,17 @@ def test_wait_limit_kills_gate(tmp_path, gate):
 
 
 def test_limit_counts_from_admission(gate):
-    t0 = time.monotonic()
-    with pytest.raises(subprocess.TimeoutExpired):
-        full_gate.run_admitted([gate, "run", "--"], "sleep 10", limit=1, env={**os.environ, "GATE_SLEEP": "2"})
-    assert 2.9 <= time.monotonic() - t0 <= 8
+    r = full_gate.run_admitted([gate, "run", "--"], "sleep 1.5; echo done", limit=3,  # outlasts one poll, so the limit check runs
+                               env={**os.environ, "GATE_SLEEP": "4"})
+    assert (r.returncode, r.stdout) == (0, "done\n")
+    assert r.waited >= 3.5
+
+
+def test_wall_clock_step_does_not_fire_the_limit(gate, monkeypatch):
+    real, calls = full_gate.time.time, itertools.count(1)
+    monkeypatch.setattr(full_gate.time, "time", lambda: real() + 100 * next(calls))
+    r = full_gate.run_admitted([gate, "run", "--"], "sleep 1.5; echo done", limit=3)  # outlasts one poll, so the limit check runs
+    assert (r.returncode, r.stdout) == (0, "done\n")
 
 
 def test_timeout_carries_output(gate):

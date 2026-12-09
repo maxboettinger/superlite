@@ -145,9 +145,9 @@ def test_generator_private_and_generic_callback_heads_are_declared(tmp_path):
 def test_long_lines_do_not_backtrack(tmp_path):
     import time
     (tmp_path / "long.ts").write_text("  foo<" + "a" * 20000 + "(" + "x, " * 20000 + "\n", encoding="utf-8")
-    t = time.time()
+    t = time.monotonic()
     pt_review.find_declaration(tmp_path, ["long.ts"], "foo")
-    assert time.time() - t < 2
+    assert time.monotonic() - t < 2
 
 
 def test_wrapped_and_callback_calls_are_not_declarations(tmp_path):

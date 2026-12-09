@@ -47,10 +47,17 @@ def dash(tmp_path):
     return newest(log(tmp_path)).get(("-", 0))
 
 
+def age(tmp_path):
+    """Put the logged epochs an hour back, so a wall-clock step cannot date them after the next run's start."""
+    p = tmp_path / ".superlite" / "incidents.jsonl"
+    p.write_text("".join(json.dumps({**e, "epoch": e["epoch"] - 3600}) + "\n" for e in log(tmp_path)), encoding="utf-8")
+
+
 def test_green_task_run_closes_its_dash_failures(tmp_path):
     dash_repo(tmp_path)
     (tmp_path / "red").write_text("")
     assert rt(tmp_path, "--full", "--task", "T3").returncode == 1
+    age(tmp_path)
     e = dash(tmp_path)
     assert e["resolution"] == "open" and e["task"] == "T3"
     (tmp_path / "red").unlink()
@@ -63,6 +70,7 @@ def test_green_run_of_another_task_keeps_it_open(tmp_path):
     dash_repo(tmp_path)
     (tmp_path / "red").write_text("")
     rt(tmp_path, "--full", "--task", "T3")
+    age(tmp_path)
     (tmp_path / "red").unlink()
     assert rt(tmp_path, "--full", "--task", "T4").returncode == 0
     assert dash(tmp_path)["resolution"] == "open"
@@ -84,6 +92,7 @@ def test_red_runs_close_no_dash_failure(tmp_path):
 def test_green_full_suite_closes_run_tests_failures_only(tmp_path):
     write(tmp_path, RED)
     assert rt(tmp_path, "--fast", "tests/test_a.py", "--task", "T3").returncode == 1
+    age(tmp_path)
     reds = [e for e in log(tmp_path) if e["kind"] == "test-failure"]
     assert len(reds) == 2
     p = tmp_path / ".superlite" / "incidents.jsonl"

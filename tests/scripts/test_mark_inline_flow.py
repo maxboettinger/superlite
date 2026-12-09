@@ -42,12 +42,12 @@ def skill(proj, name, **extra):
 
 
 def test_prompt_marks_small(proj):
-    before = int(time.time())
     r = prompt(proj, "/superlite:small fix the typo")
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
     data = json.loads(marker(proj).read_text(encoding="utf-8"))
     assert data["flow"] == "small" and data["inplace"] is None
-    assert before <= data["at"] <= int(time.time()) + 1
+    now = time.time()
+    assert abs(data["at"] - now) < 120
 
 
 def test_prompt_not_at_start_does_not_mark(proj):
