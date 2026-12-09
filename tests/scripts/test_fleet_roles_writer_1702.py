@@ -113,6 +113,7 @@ def test_path_after_a_code_span_is_no_run_step(text, cmds):
 @pytest.mark.parametrize("text,cmds", [
     ("Run `scripts/lint-notes` with `tools/pool.md`.", ["scripts/lint-notes"]),
     ("Run `scripts/lint-notes` with `x.json`.", ["scripts/lint-notes"]),
+    ("Run `scripts/lint-notes` with `strict`.", ["scripts/lint-notes"]),
     ("Run `python3.11 tools/x.py` with `tools/pool.md`.", ["python3.11 tools/x.py"]),
     ("Do not run `foo` but run `bar`.", ["bar"]),
     ("Don't run `foo`, but then run `bar` and `baz`.", ["bar", "baz"]),

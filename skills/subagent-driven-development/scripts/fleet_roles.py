@@ -687,14 +687,14 @@ def _scan(text: str, strict: bool, writer: bool = False) -> list[str]:  # O(n)
                     c = clause(start)  # O(1)
                     if writer:  # O(1) a `but` followed by a new cue starts a new run clause: a negation before it is not this clause's
                         buts = list(BUT_WORD.finditer(c))  # O(1)
-                        if buts and cue_re.search(re.sub(r"`[^`]*`", "", c[buts[-1].end():])):  # O(1)
+                        if buts and cue_re.search(c[buts[-1].end():]):  # O(1)
                             c = c[buts[-1].end():]  # O(1)
                     bare = re.sub(r"`[^`]*`", "", c)  # O(1) earlier spans of a list drop out
-                    found_cue = cue_re.search(bare)  # O(1)
+                    found_cue = cue_re.search(c if writer else bare)  # O(1) a writer cue sits right before the span: an earlier span between cue and this one makes it an argument
                     cue = found_cue is not None  # O(1)
                     neg = NEGATION.search(re.sub(r"`[^`]*`(?:\s*(?:,|\band\b|\bor\b))*\s*", "", c)) is not None  # O(1)
                     if writer and found_cue:  # O(1) `Do not lint it with`
-                        neg = neg or NEGATION.search(bare[:found_cue.start()]) is not None  # O(1)
+                        neg = neg or NEGATION.search(re.sub(r"`[^`]*`", "", c[:found_cue.start()])) is not None  # O(1)
                 verdict, prev_end = (cue, neg), _end  # O(1)
                 if writer:  # O(1)
                     if cue and not neg and not words[0].startswith("-") and not NOT_RUNNABLE_FILE.search(words[0].rsplit("/", 1)[-1]):  # O(1) a file name with a non-script extension is an argument, no command
