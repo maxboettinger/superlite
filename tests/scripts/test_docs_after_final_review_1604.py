@@ -37,3 +37,8 @@ def test_bug_fix_evidence_names_the_red_run_1622():
 
 def test_section_order_1604():
     assert VBC.index("## Requirements and delegated work") < VBC.index("## After a final review") < VBC.index("## Red flags")
+
+
+def test_approved_with_accepted_opinion_finding_gets_a_fix_round():
+    line = "- `Verdict: APPROVED` with an accepted opinion finding (a confirmed Sol finding): send it to fixers like a CHANGES_REQUESTED finding, then re-review the same way."
+    assert line in section("After a final review")
