@@ -95,6 +95,7 @@ import configparser  # O(1)
 import hashlib  # O(1)
 import importlib.util  # O(1)
 import json  # O(1)
+import math  # O(1)
 import os  # O(1)
 import posixpath  # O(1)
 import re  # O(1)
@@ -164,6 +165,7 @@ CHECK = None  # the check command result of this full run ({"command", "exit", "
 REF_DROP: dict[str, Any] = {"at": 0.0, "paths": []}  # the references a record run dropped from its tree and when; record_finish keeps the ones it never rewrote | O(1)
 OUTPUT = ""  # the full-output log of this run; write_summary records it, main clears it | O(1)
 TESTED: dict[str, Any] | None = None  # the isolated tree of this run (tree, lacks, path, overlay); write_summary records it, main clears it | O(1)
+WORKTREE = False  # a --task, fleet worker or --worker run that tested the run root, no isolated tree (#1372); write_summary records it, main clears it | O(1)
 ARTIFACTS = None  # the failed-snapshot folder of this tree run; write_summary records its file count, main clears it (#1203) | O(1)
 BUNDLES = []  # the .xcresult paths this run named; write_summary records them, main clears it | O(1)
 ENV_MODE = "env"  # the summary mode of a full run given --env: no suite verdict (#1413) | O(1)
@@ -617,18 +619,38 @@ def call_cap(env: Mapping[str, str] | None = None) -> float:  # seconds one --wa
     return call / 2 if call < 120 else call - 60  # O(1)
 
 
-def predicted_length(root: str | Path, mode: str) -> tuple[float | None, str | None]:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None) | O(L)
+def predicted_length(root: str | Path, mode: str, command: str | None = None) -> tuple[float | None, str | None]:  # (seconds, source text) the plan forecast gives for a run of this mode, else (None, None); a full run's own rows count only under its `command` (#1703) | O(L + n)
     try:  # O(1)
         import predict_live  # predict_live imports run_tests, so not at module level | O(1)
         t = predict_live.project_tests(Path(root), {})  # O(L)
+        src = t.get(f"{mode}_source")  # O(1)
+        if mode == "full" and (src is None or src == "history"):  # no run_min: a ledger median mixes every command's runs, so this command's own rows instead | O(1)
+            return own_rows_length(Path(root), command)  # O(n)
         minutes = t.get(f"{mode}_min")  # O(1)
         if minutes is None:  # O(1)
             return None, None  # O(1)
-        src = t.get(f"{mode}_source")  # O(1)
         label = f"median of {t.get(f'{mode}_runs')} ledger runs" if src == "history" else f"run_min in {src}"  # O(1)
         return float(minutes) * 60.0, label  # O(1)
     except Exception:  # a forecast failure never blocks a run | O(1)
         return None, None  # O(1)
+
+
+def own_rows_length(root: Path, command: str | None) -> tuple[float | None, str | None]:  # median of the newest 5 green plain full rows of this command, repo and host, carried rows left out, else (None, None) | O(n)
+    if not command:  # O(1)
+        return None, None  # O(1)
+    top = state.git_root(root)  # O(d)
+    common = state.common_dir(top) if top is not None else None  # O(d)
+    if common is None:  # not a git checkout: no repo key to match rows on # O(1)
+        return None, None  # O(1)
+    repo, host = str(common), socket.gethostname()  # O(d)
+    keys = (command, command.replace("--junitxml={junit}", "'--junitxml={junit}'"))  # a row stored before the report path was made safe keeps its quotes round {junit} (#1703) | O(len)
+    mine = [r for r in suite_time.load(suite_time.default_path()) if r.get("repo") == repo and r.get("host") == host and r.get("command") in keys and "from" not in r]  # O(n)
+    got = [s for s in (_finite_pos(r.get("seconds")) for r in mine) if s is not None][-5:]  # a row whose seconds is inf, nan or too large for a float is skipped alone (#1703) | O(n)
+    if not got:  # O(1)
+        return None, None  # O(1)
+    mid = sorted(got)  # O(1) at most 5
+    med = mid[len(mid) // 2] if len(mid) % 2 else (mid[len(mid) // 2 - 1] + mid[len(mid) // 2]) / 2  # O(1)
+    return med, f"median of {len(got)} suite-time run{'' if len(got) == 1 else 's'} of this command"  # O(1)
 
 
 def tree_has_run(tree: str | Path) -> bool:  # True when the tree's ledger holds a `- tests` line | O(L)
@@ -663,8 +685,8 @@ def cold_tree(a: argparse.Namespace) -> tuple[float, str | None]:  # (factor, ki
         return 1.0, None  # O(1)
 
 
-def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, root: str | Path, cold: float = 1.0, kind: str | None = "mutation", env: list[str] | None = None) -> tuple[float | None, str | None]:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
-    predicted, source = predicted_length(root, mode)  # O(L)
+def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, root: str | Path, cold: float = 1.0, kind: str | None = "mutation", env: list[str] | None = None, command: str | None = None) -> tuple[float | None, str | None]:  # <summary>.meta beside the summary: what --wait needs to size its wait, plus the `env` keys of an --env full run; returns (predicted, source) | O(L)
+    predicted, source = predicted_length(root, mode, command) if command else predicted_length(root, mode)  # O(L + n)
     if predicted is not None and cold > 1:  # the first build in a fresh mutation, task or worker tree (#1205, #1215) | O(1)
         predicted, source = predicted * cold, f"{source} x {cold:g}, first build in a fresh {kind} tree"  # O(1)
     meta = {"started": started, "mode": mode, "limit": limit, "predicted": predicted, "predicted_from": source, **({"env": env} if env else {})}  # O(e)
@@ -682,6 +704,16 @@ def run_meta(mine: str | Path) -> dict[str, Any] | None:  # the run's .meta as a
 
 def _pos(v: object) -> float | None:  # a number above 0, else None | O(1)
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None  # O(1)
+
+
+def _finite_pos(v: object) -> float | None:  # a finite number above 0, else None; an int too large for a float is None, not an error | O(1)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):  # O(1)
+        return None  # O(1)
+    try:  # O(1)
+        f = float(v)  # O(1)
+    except OverflowError:  # O(1)
+        return None  # O(1)
+    return f if math.isfinite(f) and f > 0 else None  # O(1)
 
 
 def wait_seconds(meta: dict[str, Any] | None, now: float, cap: float) -> tuple[float, bool]:  # (seconds the default --wait lasts, whether the cap cut it) | O(1)
@@ -752,16 +784,23 @@ def start_background(a: argparse.Namespace, argv: list[str]) -> int:  # O(len ar
     if a.task:  # a wait on an earlier run of this task finds its newest run (#507) | O(1)
         atomic_write(task_pointer_path(a.summary, a.task), json.dumps({**ptr, "task": a.task}) + "\n")  # O(1)
     cold, kind = cold_tree(a)  # read before the spawn: the child prepares the tree (#1215) | O(m + f)
+    try:  # the meta lets --wait size its default wait; written before the spawn, the child may finish at once | O(L + n)
+        env_run = ptr["mode"] == ENV_MODE  # O(1) it is forecast as the full run it is
+        key = None  # O(1)
+        if ptr["mode"] == "full" and plain_full(a):  # only a plain full run has suite-time rows under its command (#1703) | O(1)
+            try:  # O(1)
+                spec = fast_spec([], quiet=True)  # O(m + f)
+                key = suite_key(a, spec) if spec is not None else None  # O(len)
+            except Exception:  # noqa: BLE001 no command: no prediction | O(1)
+                key = None  # O(1)
+        predicted, source = write_run_meta(mine, ptr["started"], "full" if env_run else ptr["mode"], a.limit, Path("."), cold, kind, env_keys(a) if env_run else None, key)  # O(L + n)
+        if cold > 1 and predicted is not None:  # O(1)
+            print(f"run_tests: first run in a fresh {kind} tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
+    except OSError:  # O(1)
+        pass  # O(1)
     proc = pyrun.spawn_detached(child, mine.with_suffix(".log"))  # O(1) + process spawn
     try:  # the pid lets --wait name a child that died without a summary | O(1)
         atomic_write(mine.with_suffix(".pid"), f"{proc.pid}\n")  # O(1)
-    except OSError:  # O(1)
-        pass  # O(1)
-    try:  # the meta lets --wait size its default wait | O(L)
-        env_run = ptr["mode"] == ENV_MODE  # O(1) it is forecast as the full run it is
-        predicted, source = write_run_meta(mine, ptr["started"], "full" if env_run else ptr["mode"], a.limit, Path("."), cold, kind, env_keys(a) if env_run else None)  # O(L)
-        if cold > 1 and predicted is not None:  # O(1)
-            print(f"run_tests: first run in a fresh {kind} tree builds from scratch: predicted {predicted:.0f} s ({source})", file=sys.stderr)  # O(1)
     except OSError:  # O(1)
         pass  # O(1)
     print(f"summary: {mine}")  # O(1)
@@ -918,6 +957,8 @@ def tested_tail(data: dict[str, Any]) -> str:  # O(1) what a run tested: its tre
     def names(items: list[str], more: int = 3) -> str:  # O(1)
         return ", ".join(items[:more]) + (f" (+{len(items) - more} more)" if len(items) > more else "")  # O(1)
     parts = []  # O(1)
+    if data.get("worktree"):  # a task or worker run that tested the run root (#1372) | O(1)
+        parts.append("tested the worktree (no isolated tree)")  # O(1)
     if data.get("tree"):  # O(1)
         parts.append(f"tree {data['tree']}")  # O(1)
     lacks, drift, bundles = data.get("lacks") or [], data.get("drift") or [], data.get("result_bundles") or []  # O(1)
@@ -1234,6 +1275,8 @@ def write_summary(path: str | Path, mode: str, counts: Counts, failures: list[Fa
         data["started"] = started  # O(1)
     if AFFECTED:  # what --affected selected for this run (#847) | O(1)
         data["affected"] = AFFECTED  # O(1)
+    if WORKTREE and not queued:  # a run that never started tested nothing (#1372) | O(1)
+        data["worktree"] = True  # O(1)
     if TESTED:  # the tree this run tested, what it lacks, what changed while it ran (#818) | O(f)
         data["tree"] = TESTED["tree"]  # O(1)
         if TESTED["lacks"]:  # O(1)
@@ -2128,6 +2171,8 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         if other:  # O(1)
             print(f"run_tests: --base-skips runs alone; it cannot be combined with {other[0]}", file=sys.stderr)  # O(1)
             return 2  # O(1)
+    global WORKTREE  # O(1)
+    WORKTREE = False  # before any validation writes a summary: an earlier in-process run's worktree flag never leaks into it (#1372) | O(1)
     for flag, given in (("--base", a.base), ("--files", a.files)):  # O(1)
         if given and not a.affected:  # O(1)
             return usage_error(a, "fast", f"{flag} needs --affected")  # O(summary size)
@@ -2269,6 +2314,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         reason = f"wall-clock limit: test run killed after {secs:g} s (run_tests --limit S; 0 = none)"  # O(1)
         print(f"run_tests: {reason}", file=sys.stderr)  # O(1)
         save_output(a, e.command, -9, e.text)  # O(len text)
+        WORKTREE = bool(getattr(a, "worktree_run", False))  # the command started: the run root was tested (#1372) | O(1)
         write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], secs, error=reason)  # O(1)
         publish_summary(a)  # O(summary size)
         record_no_result(a, reason, e.command, -9, e.text.splitlines(), None, kind="wall-clock limit")  # O(L + c)
@@ -2295,6 +2341,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
         full_reason = f"disk full (ENOSPC): {e.strerror}" + (f": {e.filename}" if e.filename else "") + "; run sl trees clean and free space, then rerun" if full else ""  # O(1)
         try:  # the summary may not fit either | O(1)
             if Path(a.summary).resolve() not in WRITTEN:  # a result already written stays | O(1)
+                WORKTREE = bool(getattr(a, "worktree_run", False))  # a stop or crash after the command started: the run root was tested (#1372) | O(1)
                 write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0,  # O(1)
                                                                         "skipped_tests": []}, [], 0.0,  # O(1)
                               error=full_reason or (f"run_tests stopped by {e}; its test processes were killed" if isinstance(e, Stopped) else f"run_tests crashed: {e!r}"[:200]))  # O(1)
@@ -2993,6 +3040,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 WARNING = f"{WARNING}; {plat}" if WARNING else plat  # O(1)
                 print(f"run_tests: WARNING: {plat}", file=sys.stderr)  # O(1)
         t0, w0 = time.monotonic(), gate.waited if gate else 0.0  # O(1)
+        a.worktree_run = bool(getattr(a, "worktree_run", False) or getattr(a, "worktree_caller", False))  # the command starts now: a limit kill or stop from here on tested the run root (#1372) | O(1)
         try:  # O(1)
             results = []  # O(1)
             for d, c in runs:  # one run per destination, in order | O(o) + the runs
@@ -3006,6 +3054,8 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 xml_path.write_bytes(fetch_report.read_bytes())  # O(X)
                 fetch_report.unlink()  # O(1)
         seconds = time.monotonic() - t0 - ((gate.waited - w0) if gate else 0.0)  # the admission wait is not test time | O(1)
+        global WORKTREE  # O(1)
+        WORKTREE = WORKTREE or bool(getattr(a, "worktree_run", False))  # the command returned: the run root was tested (#1372) | O(1)
         texts = [(d, (x.stdout or "") + (x.stderr or "")) for d, x in results]  # O(o)
         text = "".join(f"run_tests: destination {d}\n{t}" if d else t for d, t in texts)  # O(o)
         rc0 = next((x.returncode for _, x in results if x.returncode), 0)  # the first non-zero exit | O(d)
@@ -3639,7 +3689,7 @@ def paths_not_named(paths: list[str], cmd: str) -> list[str]:  # O(p * w) the --
 
 
 def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner + one incident append
-    global DROPPED, TESTED, ARTIFACTS  # O(1)
+    global DROPPED, TESTED, ARTIFACTS, WORKTREE  # O(1)
     paths = [p for chunk in (a.fast or []) for p in split_fast(chunk)]  # O(p)
     if a.record and a.task:  # an absolute path under the root names the tree's copy (#1176) | O(p)
         paths = [rel_under_root(p) for p in paths]  # O(p)
@@ -3743,7 +3793,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
     if node_gone:  # no install yet: a usage error, not a test failure (#269) | O(1)
         return usage_error(a, label, node_gone)  # O(summary size)
     resolved = spec["command"]  # the command before -m or a honoured marker narrows it (#714) | O(1)
-    a.suite_command = f"{resolved} -- {shlex.join(a.passthrough)}" if resolved and a.passthrough else resolved  # the command a suite time row names, pass-through args included (#1509) | O(len)
+    a.suite_command = suite_key(a, spec) if resolved else resolved  # the command a suite time row names, pass-through args included (#1509) | O(len)
     if label == "full" and not a.task:  # HEAD and a clean tree, taken before the test command (#1509) | O(f) + two spawns
         suite_start(a)  # O(f) + two spawns
     if a.marker and not spec["python"]:  # a test-cmd.json command takes the marker only when it is pytest | O(len)
@@ -3869,6 +3919,8 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                         note = lacks_own_note(own_task, mine)  # O(f)
                         print(f"run_tests: WARNING: {note}", file=sys.stderr)  # O(1)
                         WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
+            elif not in_place and (a.task or worker):  # a task or worker run in the run root (#1372) | O(1)
+                a.worktree_caller = True  # run_other sets worktree_run when its command starts: a stop at the gate tested nothing (#1372) | O(1)
             with full_run_gate(a, "full" if whole else label, lock_toolchain(spec), spec.get("lock", True)) as gate:  # O(wait / LOCK_POLL)
                 rc = run_other(a, spec, paths, label, cwd=tree, gate=gate)  # O(X + o)
             try:  # one line naming the tree and the result bundle of this run (#818) | O(summary size)
@@ -3909,7 +3961,8 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             cmd = [*testcmd.python_command(Path("."), paths, marker, str(xml_path)), *(getattr(a, "passthrough", None) or [])]  # O(p) -rP: a passing test's prints reach the output log (#501) | + at most one probe spawn
         except pyrun.PytestUnavailable as e:  # O(1)
             return usage_error(a, label, str(e))  # the summary is written too | O(summary size)
-        a.suite_command = getattr(a, "suite_command", "") or shlex.join(cmd).replace(str(xml_path), "{junit}")  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
+        worktree_run = not in_place and bool(a.task or worker_tree_name(worker=a.worker))  # a task or worker pytest run in the run root; set once the command ran: a lock or admission stop tested nothing (#1372) | O(env)
+        a.suite_command = getattr(a, "suite_command", "") or suite_key(a, spec, cmd, str(xml_path))  # the built-in runner's command, its temp report path made stable (#1509) | O(len)
         with full_run_gate(a, label, enabled=spec.get("lock", True) if spec else True) as gate:  # O(wait / LOCK_POLL)
             py_env = child_env(getattr(a, "cli_env", None))  # read inside the gate: it exports the lock marker | O(env)
             uv_cmd, uv_add, uv_note = pyrun.uv_project_env(shlex.join(cmd), Path.cwd(), Path.cwd(), py_env)  # #1120 | O(len + d)
@@ -3918,7 +3971,9 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                 py_env = {**py_env, **uv_add}  # O(env)
                 print(f"run_tests: {uv_note}", file=sys.stderr)  # O(1)
             t0 = time.monotonic()  # O(1)
+            a.worktree_run = worktree_run  # the command starts now: a limit kill or stop from here on tested the run root (#1372) | O(1)
             r = gate.run(cmd, limit=a.limit, env=py_env)  # no SUPERLITE_FLEET_* in the pytest run (#219) | O(env)
+            WORKTREE = WORKTREE or worktree_run  # the command returned: the run root was tested (#1372) | O(1)
             seconds = time.monotonic() - t0 - gate.waited  # the admission wait is not test time | O(1)
             save_output(a, shlex.join(cmd), r.returncode, r.stdout + r.stderr)  # O(o)
             if r.returncode == 4:  # pytest's usage error (#1173) | O(1)
@@ -3949,7 +4004,10 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
             exit_red(r.returncode, counts, failures, r.stdout + r.stderr, shlex.join(cmd))  # O(o)
             if check_due(a, spec, label):  # inside the gate: the check holds the full-suite lock too (#1299) | O(1)
                 run_check(a, spec, None, py_env, gate, counts, failures)  # O(o) + the run
-    return finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
+    rc = finish_run(a, label, counts, failures, files, seconds, r.returncode)  # O(k + F)
+    if WORKTREE:  # the built-in pytest path names the worktree it tested, as the configured-command path does (#1372) | O(1)
+        print(f"run_tests: {tested_tail({'worktree': True})}", file=sys.stderr)  # O(1)
+    return rc  # O(1)
 
 
 def record_finish(a: argparse.Namespace, tree: str | Path, owns: list[str], rc: int) -> int:  # O(files) copy the tree's new, changed and dropped references back to the run root; the exit code of a record run
@@ -4234,10 +4292,27 @@ def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, li
     print(f"run_tests: tree {rel} = base + {what}: {n} file{'' if n == 1 else 's'}{kept}", file=sys.stderr)  # O(1)
 
 
-def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)
-    if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or ENV_RUN or STAMP or RECORDING or EXIT_CAUSE:  # O(1)
+def plain_full(a: argparse.Namespace, label: str = "full") -> bool:  # O(1) the pre-run parts of suite_time_eligible: a full run with no task, worker tree, --env, --record, mutation tree or --destination (#1703)
+    if label != "full" or a.task or worker_tree_name(worker=getattr(a, "worker", None)) or env_keys(a) or ENV_RUN or RECORDING or getattr(a, "record", False):  # O(e)
         return False  # O(1)
-    if getattr(a, "mutate", None) or getattr(a, "destination", None):  # O(1)
+    return not (getattr(a, "mutate", None) or getattr(a, "destination", None) or getattr(a, "remote", None) is not None)  # a --remote CMD runs its own command, never the default suite's (#1703) | O(1)
+
+
+SAFE_JUNIT = "/tmp/superlite-junit.xml"  # O(1) the report path of a suite key before {junit} replaces it: shell-safe, so shlex.join never quotes it
+
+
+def suite_key(a: argparse.Namespace, spec: dict[str, Any] | None, argv: Sequence[str] | None = None, junit: str | None = None) -> str:  # O(len) the one command key a suite-time row names: a test-cmd.json command plus ` -- <pass-through>`, else the built-in runner's argv (the child passes the one it built, its report path `junit`) with the report as {junit} (#1509, #1703)
+    words = list(getattr(a, "passthrough", None) or [])  # O(t)
+    if spec and spec.get("command"):  # O(1)
+        return f"{spec['command']} -- {shlex.join(words)}" if words else str(spec["command"])  # O(len)
+    if argv is None:  # the parent has no argv yet: it asks the runner once, for the safe report path | O(p) + at most one probe spawn
+        argv = [*testcmd.python_command(Path("."), [], getattr(a, "marker", None), SAFE_JUNIT), *words]  # O(p) + at most one probe spawn
+    safe = [w.replace(junit, SAFE_JUNIT) if junit else w for w in argv]  # the report path is made safe before quoting: a path with spaces or backslashes never leaves quotes round {junit} | O(len)
+    return shlex.join(safe).replace(SAFE_JUNIT, "{junit}")  # O(len)
+
+
+def suite_time_eligible(a: argparse.Namespace, label: str, counts: Counts) -> bool:  # O(1) True for a green plain full run: no task, worker tree, --env, stamp answer, --record, exit cause, mutation tree or --destination (#1509)
+    if not plain_full(a, label) or STAMP or EXIT_CAUSE:  # O(e)
         return False  # O(1)
     return not counts["failed"] and bool(counts["passed"])  # O(1)
 
