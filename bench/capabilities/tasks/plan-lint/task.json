@@ -1,0 +1,28 @@
+{
+  "id": "plan-lint",
+  "version": 1,
+  "capability": 3,
+  "tier": "light",
+  "checkpoints": [
+    "P1",
+    "P2",
+    "P3",
+    "P4"
+  ],
+  "required": [
+    "P1"
+  ],
+  "decision_keys": [],
+  "allowed_tools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash",
+    "Skill"
+  ],
+  "max_turns": 40,
+  "time_limit_s": 1200,
+  "fleet": false
+}
