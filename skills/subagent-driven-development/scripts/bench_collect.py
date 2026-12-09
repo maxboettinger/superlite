@@ -10,6 +10,7 @@ from typing import Any  # O(1)
 import inspect  # O(1)
 import json  # O(1)
 import os  # O(1)
+import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
 import time  # O(1)
@@ -129,9 +130,9 @@ def _weights() -> dict[str, Any]:  # O(file)
 
 
 def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c log c)
-                  session: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals]:  # O(1)
+                  session: Path | None = None, archive: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals]:  # O(1)
     """Nodes of a trial or a real run (sources read as stream, session transcripts, run folders), its session totals
-    and its roll-up with this checkout's weights."""
+    and its roll-up with this checkout's weights. `archive` holds the ended runs (default each run folder's `runs`)."""
     text = _read(stream)  # O(L)
     sources: list[tuple[str, list[NodeRecord]]] = []  # O(1)
     parts: list[dict[str, Call]] = []  # O(1)
@@ -149,7 +150,7 @@ def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c 
     others: list[tuple[str, tuple[list[NodeRecord], dict[str, Call]]]] = []  # O(1)
     if session is not None:  # O(1)
         others.append(("session", bench_session.collect_session(session)))  # O(L)
-    others.extend(("run", bench_ledger.collect_run(d)) for d in run_dirs)  # O(L)
+    others.extend(("run", bench_ledger.collect_run(d, archive)) for d in run_dirs)  # O(L)
     for kind, (nodes, calls) in others:  # O(s)
         parts.append(_rename(nodes, calls, joins, stream_ids))  # O(n + c)
         sources.append((kind, nodes))  # O(1)
@@ -229,11 +230,11 @@ def _same(a: str, b: str) -> bool:  # O(1)
         return a == b  # O(1)
 
 
-def _transcripts(run_dirs: list[Path]) -> dict[str, str]:  # O(L)
+def _transcripts(run_dirs: list[Path], archive: Path | None = None) -> dict[str, str]:  # O(L)
     """Node id to transcript text for the run folders' nodes; a missing file is left out."""
     out: dict[str, str] = {}  # O(1)
     for d in run_dirs:  # O(s)
-        for nid, p in bench_ledger.transcript_paths(d).items():  # O(m)
+        for nid, p in bench_ledger.transcript_paths(d, archive).items():  # O(m)
             try:  # O(1)
                 out[nid] = p.read_text(encoding="utf-8", errors="replace")  # O(file)
             except OSError:  # O(1)
@@ -241,16 +242,63 @@ def _transcripts(run_dirs: list[Path]) -> dict[str, str]:  # O(L)
     return out  # O(1)
 
 
+def _git(cwd: Path, *args: str) -> str | None:  # O(git)
+    """Stdout of a git command in `cwd` without the caller's GIT_DIR, GIT_INDEX_FILE and GIT_WORK_TREE; None on failure."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}  # O(env)
+    try:  # O(1)
+        r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)  # O(git)
+    except (OSError, subprocess.SubprocessError):  # O(1)
+        return None  # O(1)
+    return r.stdout if r.returncode == 0 else None  # O(1)
+
+
+def trial_trees(work: Path, before: list[Path]) -> tuple[Path, list[Path], Path]:  # O(w * git)
+    """(judged tree, run folders, archive folder) of a trial in `work`. A new tree is one `git worktree list` names that
+    `before` does not. The judged tree is the new tree that holds work (commits past the root commit, or a change
+    outside `.superlite/`) with the most such commits, then the newest HEAD commit; `work` without one. The run folders
+    are `.superlite` of `work` and of each new tree a lead of `work` does not own; the archive is `work/.superlite/runs`."""
+    work = Path(work)  # O(1)
+    sd = work / ".superlite"  # O(1)
+    listed = (_git(work, "worktree", "list", "--porcelain") or "").splitlines()  # O(w)
+    old = {Path(p).resolve() for p in [work, *before]}  # O(w)
+    new = [Path(x[len("worktree "):]) for x in listed if x.startswith("worktree ")]  # O(w)
+    new = [t for t in new if t.resolve() not in old]  # O(w)
+    roots = [f"^{r}" for r in (_git(work, "rev-list", "--max-parents=0", "HEAD") or "").split()]  # O(commits)
+    best: tuple[int, int, Path] | None = None  # O(1)
+    for t in new:  # O(w)
+        count = int((_git(t, "rev-list", "--count", "HEAD", *roots) or "0").strip() or 0)  # O(git)
+        dirty = (_git(t, "status", "--porcelain", "--", ".", ":(exclude).superlite") or "").strip()  # O(git)
+        if count == 0 and not dirty:  # O(1)
+            continue  # O(1)
+        when = int((_git(t, "log", "-1", "--format=%ct") or "0").strip() or 0)  # O(git)
+        if best is None or (count, when) > best[:2]:  # O(1)
+            best = (count, when, t)  # O(1)
+    owned = {f.resolve() for f, _, _ in bench_ledger._folders(sd)[1:]}  # noqa: SLF001  a lead's folder is read through the lead | O(w)
+    dirs = [sd] + [t / ".superlite" for t in new if (t / ".superlite").resolve() not in owned]  # O(w)
+    return (best[2] if best else work), dirs, sd / "runs"  # O(1)
+
+
 def collect_trial(stream: Path, run_dirs: list[Path], work: Path, task: Path, meta: TrialMeta,  # O(L + n * s + c log c + t)
-                  weights: dict[str, Any]) -> TrialRecord:  # O(1)
-    """Collect, merge, roll up, run the hidden tests and the task's check, and score one trial into its record."""
+                  weights: dict[str, Any], before: list[Path] | None = None) -> TrialRecord:  # O(1)
+    """Collect, merge, roll up, run the hidden tests and the task's check, and score one trial into its record. With
+    `before` (the trees that existed at launch) the hidden tests and the check run in the tree `trial_trees` judges and
+    the run folders of the new trees and the ended runs in `work/.superlite/runs` are read as well; the root transcript
+    is found from `work` either way."""
     text = _read(stream)  # O(L)
     init = _init(text)  # O(L)
     sid = str(init.get("session_id") or "root")  # O(1)
+    judged, archive = work, None  # O(1)
+    if before is not None:  # O(1)
+        judged, dirs, archive = trial_trees(work, before)  # O(w * git)
+        have = {Path(d).resolve() for d in run_dirs}  # O(s)
+        run_dirs = list(run_dirs) + [d for d in dirs if d.resolve() not in have]  # O(s)
     start = time.monotonic()  # O(1)
     try:  # O(1)
         found = bench_session.find_transcript(sid, work, meta.config_dir) if init.get("session_id") else None  # O(p)
-        nodes, session, _ = collect_nodes(stream, run_dirs, found)  # O(L + n * s + c log c)
+        if archive is None:  # O(1)
+            nodes, session, _ = collect_nodes(stream, run_dirs, found)  # O(L + n * s + c log c)
+        else:  # O(1)
+            nodes, session, _ = collect_nodes(stream, run_dirs, found, archive)  # O(L + n * s + c log c)
     except Exception as e:  # noqa: BLE001  a collector error nulls the metrics and keeps the outcome | O(1)
         print(f"bench collect: {type(e).__name__}: {e}", file=sys.stderr)  # O(1)
         nodes, session = [NodeRecord(sid, None, 0, "root", "headless", init.get("model"), usage=_NULL)], None  # O(1)
@@ -266,14 +314,14 @@ def collect_trial(stream: Path, run_dirs: list[Path], work: Path, task: Path, me
     if reason is None and listed and (loaded is None or not _same(loaded, meta.expected_plugin)):  # O(1)
         reason = "plugin"  # O(1)
     try:  # O(1)
-        hidden = run_hidden(task, work)  # O(t)
+        hidden = run_hidden(task, judged)  # O(t)
     except HiddenRunnerError as e:  # O(1)
         print(f"bench collect: hidden runner: {e}", file=sys.stderr)  # O(1)
         hidden, reason = {}, reason or "hidden runner"  # O(1)
     check = bench_events.load_module(task / "checks.py").check  # O(file)
-    args: list[Any] = [work, text, nodes, hidden]  # O(1)
+    args: list[Any] = [judged, text, nodes, hidden]  # O(1)
     if len(inspect.signature(check).parameters) >= 5:  # O(1)
-        args.append(_transcripts(run_dirs))  # O(L)
+        args.append(_transcripts(run_dirs, archive))  # O(L)
     cps = list(check(*args))  # O(check)
     score, status = score_trial(cps, reason)  # O(cps)
     spec = json.loads((task / "task.json").read_text(encoding="utf-8"))  # O(file)

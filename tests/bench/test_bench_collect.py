@@ -1,6 +1,7 @@
 """Trial assembly: node merge across stream, session transcripts and run folders, call merge, hidden tests, checks, scoring."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -426,3 +427,119 @@ def test_hidden_runner_oserror_invalid(tmp_path, trial, monkeypatch):
     monkeypatch.setattr(bench_collect.bench_process, "run_measured", missing)
     rec = bench_collect.collect_trial(stream, [], work, task, _meta(plugin), {})
     assert (rec.status, rec.invalid_reason) == ("invalid", "hidden runner")
+
+
+# trial_trees: the tree that holds the work
+
+FLEET_EXEC = REPO / "bench" / "capabilities" / "tasks" / "fleet-exec"
+
+
+def _g(cwd: Path, *args: str) -> str:
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=env, check=True,
+                          capture_output=True, text=True).stdout
+
+
+def _repo(path: Path, start: Path | None = None) -> Path:
+    """A repository on `main` with one start commit, as `bench_trial.make_work` leaves it."""
+    if start is not None:
+        shutil.copytree(start, path)
+    path.mkdir(parents=True, exist_ok=True)
+    _g(path, "init", "-q", "-b", "main")
+    _g(path, "add", "-A")
+    _g(path, "commit", "-q", "--allow-empty", "-m", "start")
+    return path
+
+
+def _tree(work: Path, name: str) -> Path:
+    """A worktree the model makes with `sl worktree ensure`: `<work>/.claude/worktrees/superlite-<name>`."""
+    wt = work / ".claude" / "worktrees" / f"superlite-{name}"
+    _g(work, "worktree", "add", "-q", str(wt), "-b", f"superlite/{name}")
+    return wt
+
+
+def _commit(tree: Path, name: str, text: str = "x\n") -> None:
+    (tree / name).write_text(text, encoding="utf-8")
+    _g(tree, "add", name)
+    _g(tree, "commit", "-q", "-m", name)
+
+
+def _res(paths) -> list[Path]:
+    return [Path(p).resolve() for p in paths]
+
+
+def test_trial_trees_ended_run(tmp_path):
+    work = _repo(tmp_path / "work")
+    wt = _tree(work, "textkit")
+    _commit(wt, "a.py")
+    _commit(wt, "b.py")
+    (wt / ".superlite").mkdir()
+    judged, run_dirs, archive = bench_collect.trial_trees(work, [work])
+    assert judged.resolve() == wt.resolve()
+    assert _res(run_dirs) == _res([work / ".superlite", wt / ".superlite"])
+    assert archive.resolve() == (work / ".superlite" / "runs").resolve()
+
+
+def test_trial_trees_tree_from_setup(tmp_path):
+    work = _repo(tmp_path / "work")
+    wt = _tree(work, "plan")
+    _commit(wt, "a.py")
+    judged, run_dirs, _ = bench_collect.trial_trees(work, [work, wt])
+    assert judged == work and _res(run_dirs) == _res([work / ".superlite"])
+
+
+def test_trial_trees_uncommitted_work(tmp_path):
+    work = _repo(tmp_path / "work")
+    idle = _tree(work, "idle")
+    (idle / ".superlite").mkdir()
+    (idle / ".superlite" / "metrics.jsonl").write_text("{}\n")
+    busy = _tree(work, "busy")
+    (busy / "slugify.py").write_text("x\n")
+    judged, run_dirs, _ = bench_collect.trial_trees(work, [work])
+    assert judged.resolve() == busy.resolve()
+    assert set(_res(run_dirs)) == set(_res([work / ".superlite", idle / ".superlite", busy / ".superlite"]))
+
+
+def test_trial_trees_most_commits_wins(tmp_path):
+    work = _repo(tmp_path / "work")
+    one, two = _tree(work, "one"), _tree(work, "two")
+    _commit(two, "a.py")
+    _commit(two, "b.py")
+    _commit(one, "c.py")
+    assert bench_collect.trial_trees(work, [work])[0].resolve() == two.resolve()
+
+
+def _fleet_stop(wid: str, t: int, transcript: Path) -> dict:
+    return {"ev": "stop", "t": t, "agent_id": wid, "type": "fleet:superlite:implementer", "transcript": str(transcript)}
+
+
+def test_collect_trial_judges_worktree(tmp_path, fast_runner, monkeypatch):
+    """The first live fleet-exec trial: the model built both tasks in a worktree it made, ran `orchestrator end` (the
+    stop records moved to `<work>/.superlite/runs/<id>`) and `fleet off` (no `fleet.json` left); `<work>` stayed at the
+    start commit."""
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    plugin = tmp_path / "checkout"
+    plugin.mkdir()
+    work = _repo(tmp_path / "work", FLEET_EXEC / "start")
+    wt = _tree(work, "textkit")
+    _commit(wt, "slugify.py", "import re\n\ndef slugify(s):\n    return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')\n")
+    _commit(wt, "wordcount.py", "import re\nfrom collections import Counter\n\n"
+                                "def word_count(s):\n    return dict(Counter(re.findall(r'[a-z0-9]+', s.lower())))\n")
+    gone = tmp_path / "tx" / "gone.jsonl"
+    dest = work / ".superlite" / "runs" / "20261209-224525-superlite-textkit"
+    stops = [_fleet_stop("W3", 3000, gone), _fleet_stop("W2", 4000, gone), _fleet_stop("W4", 5000, gone)]
+    _write(dest / "metrics.jsonl", stops)
+    (dest / "run.json").write_text(json.dumps({"id": dest.name, "worktree": str(wt)}), encoding="utf-8")
+    reports = wt / ".superlite" / "fleet" / "reports"
+    reports.mkdir(parents=True)
+    for label, wid, role, status in (("T1", "W3", "implementer", "DONE"), ("T2", "W2", "implementer", "DONE"),
+                                     ("review-section-slugify", "W4", "package-reviewer", "APPROVED")):
+        (reports / f"{label}.json").write_text(json.dumps({"id": wid, "label": label, "role": role, "status": status}))
+    stream = _write(tmp_path / "stream.jsonl", [_init(plugin=plugin), _asst("m1"), _result()])
+    asked = []
+    monkeypatch.setattr(bench_collect.bench_session, "find_transcript", lambda *a: asked.append(a))
+    rec = bench_collect.collect_trial(stream, [work / ".superlite"], work, FLEET_EXEC, _meta(plugin), {}, before=[work])
+    assert {c.id: c.passed for c in rec.checkpoints} == {"F1": True, "F2": True, "F3": True, "F4": True}
+    assert (rec.score, rec.status) == (1.0, "success")
+    assert [a[1] for a in asked] == [work]  # the root transcript is found from the folder the session started in
+    assert _by(rec.nodes)["W2"].launch == "fleet" and _by(rec.nodes)["W3"].stopped == 3000
