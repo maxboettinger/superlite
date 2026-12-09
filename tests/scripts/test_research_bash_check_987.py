@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import fleet_roles as fr  # noqa: E402
 from test_fleet import world  # noqa: E402,F401
+from test_fleet_io import world as io_world  # noqa: E402,F401
 
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -195,7 +196,7 @@ def test_cli_without_the_subcommand_is_usage():
 
 ON_PATH = {"pytest", "hyperfine", "time", "t3", "python3", "xcrun", "gh", "git", "ls", "maxapp", "fakecli"}
 CMD_HEAD = "warning: the brief asks for commands a research worker cannot run: "
-CMD_TAIL = ("; it runs only read-only commands (hooks/researcher-bash: git and gh reads, ls, grep, find, cd, xcrun simctl list), "
+CMD_TAIL = ("; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
             "so run them yourself and put their output, or a file holding it, into the brief (#1610)")
 
 
@@ -298,3 +299,109 @@ def test_brief_check_cli_warns_and_skips_the_note(world, capsys, which):
     assert fleet.main(["brief", "check", str(b), "--role", "research", "--plan", str(world.sd)]) == 0
     err = capsys.readouterr().err
     assert "(#1610)" in err and "`fakecli thread list --json`" in err and "workflow show" not in err
+
+
+@pytest.fixture
+def no_path(monkeypatch):
+    monkeypatch.setattr(fr.shutil, "which", lambda n, *a, **k: None)
+
+
+@pytest.mark.parametrize("text,cmds", [
+    ("Run `t3 thread list --help` and `t3 workflow show 12 --json`.", ["t3 thread list --help", "t3 workflow show 12 --json"]),
+    ("```bash\nt3 thread list\npytest\n```", ["t3 thread list", "pytest"]),
+    ("```console\n$ t3 thread list\nthread 1 open\n```", ["t3 thread list"]),
+    ("```shell-session\n$ ls\npytest results\n```", ["ls"]),
+    ("Read `t3 thread list --help`.", []),
+    ("Run `--web` and `f(x)`.", []),
+    ("Execute check.sh, then report.", ["check.sh"]),
+    ("Run the test script on the remote host.", ["Run the test script"]),
+    ("Run the test suite on mxn.", ["Run the test suite"]),
+    ("Run the test script tests/x.sh on mxn.", ["tests/x.sh"]),
+    ("Run pytest -q tests/a.py and report.", ["pytest -q"]),
+    ("Do not run: `pytest -q`.", []),
+    ("If no baseline exists, run `pytest -q`.", ["pytest -q"]),
+    ("Don't run the tests.", []),
+])
+def test_brief_commands_without_path(no_path, text, cmds):
+    assert fr.brief_commands(text) == cmds
+
+
+@pytest.mark.parametrize("cmd", ["git grep -n foo", "grep -rn foo skills", "find . -name x", "gh api repos/o/r"])
+def test_hook_only_reads_warn_for_fleet_workers(which, cmd):
+    assert cmd_warning(f"Run `{cmd}`.") == [CMD_HEAD + f"`{cmd}` (not on a fleet worker's allowlist)" + CMD_TAIL]
+
+
+@pytest.mark.parametrize("cmd,why", [
+    ("git grep -n foo", "not on a fleet worker's allowlist: git grep -n foo"),
+    ("git log -1 && ls", None),
+    ("pytest -q", "not on the allowlist: pytest -q"),
+    ("git diff > x.patch", "redirects into a file: git diff > x.patch"),
+])
+def test_fleet_research_refusal(cmd, why):
+    assert fr.fleet_research_refusal(cmd) == why
+
+
+def test_placeholders_stay_quiet_and_redirects_warn(which):
+    assert cmd_warning("Run `git show <sha>:docs/x.md` and `git log -- <abs file>`.") == []
+    assert "`git log < in.txt > out.txt` (redirects into a file)" in cmd_warning("Run `git log < in.txt > out.txt`.")[0]
+
+
+def test_rewrapped_note_and_rule_without_suffix_are_skipped(which, tmp_path):
+    import backlog_brief as bb
+    sd = tmp_path / ".superlite"
+    (sd / "briefs").mkdir(parents=True)
+    (sd / "briefs" / "lead.md").write_text("\n".join([
+        bb.NOTE_HEAD, "    Run the unit layer only through", "    `python3 scripts/test_layers.py run unit`.",
+        "Builds: the verdict is `maxapp test x`; copy this sentence into every worker brief.", ""]))
+    brief = ("Note: Run the unit layer only through `python3 scripts/test_layers.py run unit`. "
+             "Builds: the verdict is `maxapp test x`. Run `pytest -q`.")
+    assert "maxapp" in cmd_warning(brief)[0]
+    got = cmd_warning(brief, sd=sd)
+    assert len(got) == 1 and "`pytest -q`" in got[0] and "python3" not in got[0] and "maxapp" not in got[0]
+
+
+def test_backtick_runs_stay_linear(which):
+    import time
+    fr.brief_warnings("", "research", True)
+    text = "`" * 10000 + " pytest -q " + "``" * 5000 + "\n" + "Run `pytest -q x` and read `a.py`. " * 20000
+    t0 = time.perf_counter()
+    fr.brief_warnings(text, "research", True)
+    assert time.perf_counter() - t0 < 1.0
+
+
+def _copied_note_brief(sd):
+    import backlog_brief as bb
+    (sd / "briefs").mkdir(exist_ok=True)
+    (sd / "briefs" / "lead.md").write_text("\n".join([bb.NOTE_HEAD, "    Run `fakecli workflow show 1` first.", ""]))
+    b = sd / "briefs" / "R1.md"
+    b.write_text(f"Output: {sd}/briefs/R1-out.md\nRun `fakecli workflow show 1` first.\nRun `fakecli thread list --json`.\n")
+    return b
+
+
+def _one_line(err):
+    lines = [ln for ln in err.splitlines() if "(#1610)" in ln]
+    assert len(lines) == 1 and "`fakecli thread list --json`" in lines[0] and "workflow show" not in lines[0]
+
+
+def test_spawn_brief_skips_copied_note(world, capsys, monkeypatch, which):
+    import fleet
+    import fleet_io
+    fleet.main(["on"])
+    capsys.readouterr()
+    monkeypatch.setattr(fleet, "_spawn", lambda *a, **k: {"id": "W1"})
+    monkeypatch.setattr(fleet.ml, "gate", lambda *a, **k: None)
+    monkeypatch.setattr(fleet_io, "send_brief", lambda *a, **k: None)
+    b = _copied_note_brief(world.sd)
+    assert fleet.main(["spawn", "--brief", str(b), "--role", "research", "--plan", str(world.sd)]) == 0
+    _one_line(capsys.readouterr().err)
+
+
+def test_send_brief_skips_copied_note(io_world, capsys, which):
+    import json
+    from test_fleet_io import io
+    from test_fleet_send_brief_rules_1363 import research
+    research(io_world, io_world.proj.resolve() / ".superlite" / "briefs" / "R1-out.md")
+    b = _copied_note_brief(io_world.sd)
+    assert io.main(["send", "W1", "--brief", str(b)]) == 0
+    _one_line(capsys.readouterr().err)
+    assert json.loads((io_world.sd / "fleet.json").read_text())["workers"]["W1"]["role"] == "research"
