@@ -9,9 +9,9 @@ API:
   write_manifest(run, info)          writes run/run.json
   read_manifest(run)                 the manifest dict, {} when missing or invalid
   runs(archive)                      manifests (plus "id", "dir") newest name first
-  run_dirs(sd)                       run folders that belong to the checkout of sd, oldest first (legacy sd/runs included)
+  run_dirs(sd)                       run folders that belong to the checkout of sd, oldest first (legacy sd/runs included); skips a manifest with `reopened`
   prune(archive, keep)               trims runs older than the newest `keep` to their ledger files; returns runs trimmed
-  restore(run, sd)                   merges an archived run back into sd, removes the archive when nothing but run.json and COPIES remain; returns the sorted names put back
+  restore(run, sd)                   merges an archived run back into sd, removes the archive when nothing but run.json and COPIES remain, else marks run.json `reopened` with the `files` left; returns the sorted names put back
   plans_dir(root)                    <root>/docs/superpowers/plans when it exists, else <root>/docs/plans; creates nothing
   keep_in_plans(plan, sd, today)     copies the plan, its build report and progress.md into the plans folder (the plan's own folder when it is docs/plans or docs/superpowers/plans); returns the paths written
 Stdlib only.
@@ -119,10 +119,12 @@ def run_dirs(sd: Path) -> list[Path]:  # O(R log R)
         return []  # O(1)
     found: dict[Path, Path] = {}  # O(1)
     for r in runs(sd / "runs"):  # O(R)
+        if r.get("reopened"):  # O(1)
+            continue  # O(1)
         if not r.get("worktree") or _same(r["worktree"], sd.parent):  # O(1)
             found[r["dir"].resolve()] = r["dir"]  # O(1)
     for r in runs(archive_dir(sd)):  # O(R)
-        if r.get("worktree") and _same(r["worktree"], sd.parent):  # O(1)
+        if not r.get("reopened") and r.get("worktree") and _same(r["worktree"], sd.parent):  # O(1)
             found.setdefault(r["dir"].resolve(), r["dir"].resolve())  # O(1)
     return sorted(found.values(), key=lambda q: q.name)  # O(R log R)
 
@@ -178,8 +180,10 @@ def _merge(src: Path, dst: Path) -> bool:  # O(size)
         except OSError:  # O(1)
             return False  # O(1)
         return True  # O(1)
-    if src.is_symlink() or dst.is_symlink():  # O(1)
+    if src.is_symlink():  # O(1)
         return _drop(src)  # O(1)
+    if dst.is_symlink() or src.is_dir() != dst.is_dir():  # O(1) the live entry stays; the archived one stays too
+        return False  # O(1)
     if src.is_dir() and dst.is_dir():  # O(1)
         try:  # O(1)
             kids = list(src.iterdir())  # O(F)
@@ -225,6 +229,11 @@ def restore(run: Path, sd: Path) -> list[str]:  # O(size)
     try:  # O(1)
         if all(p.name == MANIFEST or p.name in COPIES for p in run.iterdir()):  # O(F)
             shutil.rmtree(run)  # O(F)
+        else:  # O(1) a half archive stops counting as a run
+            info = read_manifest(run)  # O(size)
+            info["reopened"] = time.strftime("%Y-%m-%dT%H:%M:%S")  # O(1)
+            info["files"] = sorted(p.name for p in run.iterdir() if p.name != MANIFEST)  # O(F log F)
+            write_manifest(run, info)  # O(size)
     except OSError:  # O(1)
         pass  # O(1)
     return done  # O(F)

@@ -94,10 +94,27 @@ def test_restore_never_follows_links(tmp_path):
     outside.mkdir()
     (sd / "scratch").symlink_to(outside, target_is_directory=True)
 
-    run_archive.restore(run, sd)
+    got = run_archive.restore(run, sd)
 
     assert list(outside.iterdir()) == []
     assert (sd / "scratch").is_symlink()
+    assert (run / "scratch" / "drive.py").is_file()
+    assert "scratch" not in got
+    assert (run / "run.json").is_file()
+
+
+def test_restore_partial_marks_manifest_reopened(tmp_path):
+    run, sd = _archive(tmp_path)
+    run = pathlib.Path(shutil.move(str(run), str(sd / "runs" / "r1")))
+    (sd / "scratch").symlink_to(tmp_path, target_is_directory=True)
+    assert run in run_archive.run_dirs(sd)
+
+    run_archive.restore(run, sd)
+
+    m = run_archive.read_manifest(run)
+    assert "reopened" in m
+    assert m["files"] == ["plan.md", "scratch"]
+    assert run_archive.run_dirs(sd) == []
 
 
 def test_restore_keeps_archive_when_an_entry_stays(tmp_path, monkeypatch):
