@@ -125,3 +125,29 @@ def test_remote_cmd_not_wrapped_twice(tmp_path):
     run(tmp_path, "--task", "T1", "--plan", ".superlite/plan.md", path=fake_maxapp(tmp_path))
     lines = (tmp_path / "maxapp.args").read_text(encoding="utf-8").splitlines()
     assert lines.count("remote") == 1 and lines[-1] == "echo hi"
+
+
+def test_bare_fast_background_refused_in_parent(tmp_path):
+    setup(tmp_path, None, tests="")
+    cp = run(tmp_path, "--fast", "--background")
+    assert cp.returncode == 2 and "--fast needs PATHS" in cp.stderr, cp.stderr
+    assert not (tmp_path / ".superlite" / "test-summary.json").exists()
+    assert not list((tmp_path / ".superlite").glob("*.pid")) and "background" not in cp.stdout.lower()
+
+
+def test_bare_fast_usage_error_summary_is_fast(tmp_path):
+    setup(tmp_path, None, tests="")
+    cp = run(tmp_path, "--fast")
+    assert cp.returncode == 2, cp.stderr
+    assert summary(tmp_path)["mode"] == "fast"
+
+
+def test_bare_fast_mutation_tree_skips_module_links(tmp_path, monkeypatch):
+    setup(tmp_path, None, tests="")
+    linked = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(rt.mutate, "tree_of", lambda _p: (tmp_path, tmp_path))
+    monkeypatch.setattr(rt, "enter_mutation_tree", lambda *_a: None)
+    monkeypatch.setattr(rt, "link_mutation_modules", lambda *a: linked.append(a))
+    rt.main(["--fast", "--summary", str(tmp_path / ".superlite" / "s.json")])
+    assert linked == []
