@@ -161,3 +161,12 @@ def test_other_start_failure_is_fatal_under_a_limit(bk, capsys, monkeypatch, clo
     spawn_fails(monkeypatch, [])
     rc, out = run(capsys, "run", "--cap", "2", "--timeout", "60", "--poll", "0")
     assert rc == 2 and "B2 lead did not start; B2 keeps its state" in out
+
+
+def test_start_clears_stale_limit_and_bg_keys(bk, capsys):
+    from backlog_fixtures import batch as b
+    from test_backlog_run import put
+    put(bk, b("B2", ["b.py"], limited_until=123, limited_account="c3", bg_at_park=["npm run dev"]))
+    rc, out = run(capsys, "start", "B2", "--cap", "2")
+    x = get(bk, "B2")
+    assert x["state"] == "running" and not {"limited_until", "limited_account", "bg_at_park"} & set(x)

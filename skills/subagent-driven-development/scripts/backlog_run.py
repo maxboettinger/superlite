@@ -712,6 +712,8 @@ def _start_once(a: argparse.Namespace) -> int:
                       "gone_seen": {}, "gone_workers": [], "phase": phase, "plan_returned": False,
                       "leads": list(x.get("leads") or []) + [{"id": rec["id"], "phase": phase, "model": lrc["lead"]["model"]}]})  # O(1)
             x.pop("after", None)  # O(1)
+            for k in ("limited_until", "limited_account", "bg_at_park"):  # O(1)
+                x.pop(k, None)  # O(1)
             if replan:  # O(1)
                 x.pop("plan", None)  # O(1)
             if arm:  # O(1)
