@@ -110,6 +110,8 @@ def test_timeout_line_past_prediction(tmp_path, monkeypatch, capsys):
 
 
 def test_timeout_line_unchanged_without_meta(tmp_path, monkeypatch, capsys):
+    run_tests.pointer_path(tmp_path / ".superlite" / "test-summary.json").parent.mkdir(exist_ok=True)  # a just-started run: its pointer names s.json, its meta is not written yet
+    run_tests.pointer_path(tmp_path / ".superlite" / "test-summary.json").write_text(json.dumps({"id": "x", "summary": str(tmp_path / "s.json")}), encoding="utf-8")
     rc, err = wait(tmp_path, monkeypatch, capsys, "--timeout", "0.5")
     line = next(ln for ln in err.splitlines() if ln.startswith("tests: no result yet"))
     assert line == f"tests: no result yet after 0.5 s; run again: {run_tests.wait_line(tmp_path / 's.json')[len('wait: '):]}"
