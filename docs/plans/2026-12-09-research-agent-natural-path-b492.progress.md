@@ -1,0 +1,132 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- Hold T4a: B484 holds skills/subagent-driven-development/fleet.md; patching Owns
+- Hold T4b: B484 holds docs/tools.md; patching Owns
+- unblocked: dispatched T1 T2 T5 at 09:22:43; held T4a T4b (B484 overlap); waiting on fixes: T6
+- tests fast passed=0 failed=1 skipped=0 seconds=0.7
+- tests fast passed=11 failed=0 skipped=0 seconds=0.4
+- tests fast passed=1 failed=3 skipped=0 seconds=0.4
+- Release T4a
+- Release T4b
+- unblocked: dispatched T4a T4b T6 at 09:23:49; waiting on fixes: none
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=0 failed=25 skipped=0 seconds=0.4
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=149 failed=4 skipped=0 seconds=3.6
+- tests fast passed=10 failed=0 skipped=0 seconds=0.5
+- tests fast passed=366 failed=2 skipped=0 seconds=9.6
+- tests fast passed=522 failed=9 skipped=0 seconds=32.4
+- commit T2 1adaf557a2 in-process Output path from the transcript
+- commit T4b 689f35e73c repo docs for the researcher hook
+- tests fast passed=20 failed=3 skipped=0 seconds=0.5
+- tests fast passed=23 failed=3 skipped=0 seconds=0.3
+- Ruling: T4b also commits tests/scripts/test_fleet_research_docs_b43.py - declared before the test run (run_tests --also)
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- Ruling: T1 also commits tests/scripts/test_fleet_research_bash_809.py - declared before the test run (run_tests --also)
+- tests fast passed=110 failed=0 skipped=0 seconds=0.6
+- unblocked: dispatched T2b at 09:29:03 (plan pass fix of T2); waiting on fixes: none
+- plan pass 1 (astra 8, sol 8): all 16 accepted. T1 follow-up (sol-1 drop git -C, astra-4 unquoted globs); T2b new (astra-1, astra-6, sol-5: Output only from the launch prompt); T3 patched (astra-2, sol-3 resolved .git; astra-3, sol-2 Bash fails closed); T7 new (astra-5, sol-4 live headless check); T6 follow-up (astra-7, astra-8, sol-6, sol-8); T5 (sol-7 "more than 3 files").
+Ruling: [scope] git -C stays refused for the researcher - another folder's repo config (diff.external, textconv, fsmonitor) can run helpers (sol-1) - a researcher reading another checkout uses Read.
+Ruling: T5 makes room under the using-superlite and SDD caps by rewording sentences another file repeats and updating their pin tests; caps stay - a cap raise is a gate change - cost: pin tests churn.
+- tests fast passed=10 failed=3 skipped=0 seconds=0.3
+- tests fast passed=532 failed=0 skipped=0 seconds=26.0
+- tests fast passed=13 failed=0 skipped=0 seconds=0.3
+- Ruling: T6 also commits tests/scripts/test_evals_suite.py - declared before the test run (run_tests --also)
+- Ruling: T6 also commits docs/testing.md - declared before the test run (run_tests --also)
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=17 failed=0 skipped=0 seconds=0.4
+- tests fast passed=22 failed=0 skipped=0 seconds=2.0
+- commit T1 c3e193f05b judge allows read-only gh, grep, find, git -C
+- Ruling: T1 also commits tests/scripts/test_fleet_research_bash_809.py - plan pass: the 809 pin lists RESEARCH_BASH, which gains the gh rules
+- commit T2b 2f41995aa4 Output only from the launch prompt
+- Ruling: T5 also commits tests/scripts/test_fleet_hint_wording.py - declared before the test run (run_tests --also)
+- Ruling: T5 also commits tests/regression/test_using_superlite_start_first_1034.py - declared before the test run (run_tests --also)
+- tests fast passed=48 failed=1 skipped=0 seconds=3.0
+- commit T4a b656067431 researcher agent text and skill docs
+- Ruling: T4a also commits evals/research-delegation/graders/research-first.md - plan pass astra-7, astra-8, sol-6, sol-8: second grader, evals suite test and testing.md count
+- Ruling: T4a also commits tests/scripts/test_evals_suite.py - plan pass astra-7, astra-8, sol-6, sol-8: second grader, evals suite test and testing.md count
+- Ruling: T4a also commits docs/testing.md - plan pass astra-7, astra-8, sol-6, sol-8: second grader, evals suite test and testing.md count
+- commit T6 d5d76e9fe2 eval case research-delegation
+- commit T4b 08f353ed04 repo docs for the researcher hook
+- Ruling: T4b also commits tests/scripts/test_fleet_research_docs_b43.py - pin of the gates.md row moves to the #1538 sentence
+- tests fast passed=49 failed=0 skipped=0 seconds=2.9
+- dispatched T3 at 09:30:54
+Ruling: T1's package review waits for T3's commit - both edit fleet_roles.py, a concurrent reviewer fix would collide - review starts later.
+- tests fast passed=13 failed=0 skipped=0 seconds=0.3
+- tests fast passed=13 failed=1 skipped=0 seconds=0.7
+- tests fast passed=4 failed=9 skipped=0 seconds=1.3
+- tests fast passed=13 failed=1 skipped=0 seconds=0.6
+- tests fast passed=14 failed=0 skipped=0 seconds=0.6
+- tests fast passed=60 failed=4 skipped=0 seconds=3.9
+- commit T5 92038928b7 one research rule in four skill files
+- Ruling: T5 also commits tests/scripts/test_fleet_hint_wording.py - T5 pins move to the files that keep each cut rule (lead's ruling a)
+- Ruling: T5 also commits tests/regression/test_using_superlite_start_first_1034.py - T5 pins move to the files that keep each cut rule (lead's ruling a)
+- commit T2b 4cac53b3b8 Output only from the launch prompt
+- Ruling: T3 also commits tests/scripts/test_researcher_bash_hook_987.py - declared before the test run (run_tests --also)
+- Ruling: T3 also commits skills/subagent-driven-development/scripts/fleet_roles.py - declared before the test run (run_tests --also)
+- tests fast passed=170 failed=0 skipped=0 seconds=5.9
+- commit T3 f3e63bb084 hook lets the in-process researcher write its Output and use the web
+- Ruling: T3 also commits skills/subagent-driven-development/scripts/fleet_roles.py - T3 edits research_hook after T1's commit (plan note); the 987 fail-open pin flips to fail closed (plan pass astra-3, sol-2)
+- Ruling: T3 also commits tests/scripts/test_researcher_bash_hook_987.py - T3 edits research_hook after T1's commit (plan note); the 987 fail-open pin flips to fail closed (plan pass astra-3, sol-2)
+- tests fast passed=0 failed=0 skipped=5 seconds=0.3
+- dispatched T7 and review T1 T3 at 09:33:54
+- tests fast passed=1 failed=0 skipped=0 seconds=14.1
+- tests fast passed=292 failed=0 skipped=0 seconds=26.5
+- commit T7 7ac165cd42 headless in-process researcher writes its Output
+- tests fast passed=5 failed=0 skipped=0 seconds=34.7
+- tests full passed=19996 failed=2 skipped=13 seconds=536.6
+- tests fast passed=5 failed=2 skipped=0 seconds=3.1
+- tests fast passed=113 failed=0 skipped=0 seconds=2.5
+- Ruling: T1 also commits skills/subagent-driven-development/scripts/research_inproc.py - final-review fix outside every Owns
+- Ruling: T1 also commits tests/scripts/test_ty_check_1356.py - final-review fix outside every Owns
+- commit T1 ec70e3a66c judge allows read-only gh, grep, find, git -C
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- commit T6 80ae8ff37c eval case research-delegation
+- commit T5 b5803bce9a one research rule in four skill files
+- Ruling: T6 also commits evals/research-delegation/graders/research-first.md - final-review fix outside every Owns
+- commit T6 f8840f8691 eval case research-delegation
+- tests fast passed=4 failed=1 skipped=0 seconds=43.4
+- tests fast passed=4 failed=1 skipped=0 seconds=31.2
+- tests fast passed=5 failed=0 skipped=0 seconds=34.2
+- commit T7 d99aa31639 headless in-process researcher writes its Output
+- Ruling: T1 also commits skills/subagent-driven-development/scripts/research_inproc.py - FR1 ty fix needs research_inproc.py (findings route --also)
+- Ruling: T6 also commits tests/regression/test_research_first_grader.py - sol-7 regression test for the research-first grader
+- commit T1 1753ea24f9 judge allows read-only gh, grep, find, git -C
+- commit T2 8ca8ee3500 in-process Output path from the transcript
+- final review round 1: CHANGES_REQUESTED (FR1 5 findings, sol 8; 11 fixed by fixers, 1 duplicate of the ty finding, 1 closed: headless layer 5 passed with the new test)
+- tests fast passed=5 failed=0 skipped=0 seconds=33.8
+- tests full passed=20005 failed=2 skipped=13 seconds=517.1
+- tests fast passed=5 failed=2 skipped=0 seconds=2.7
+- tests fast passed=22 failed=2 skipped=0 seconds=2.1
+- tests fast passed=24 failed=0 skipped=0 seconds=2.1
+- commit T2 2cc913e4d4 in-process Output path from the transcript
+- tests full passed=20007 failed=0 skipped=13 seconds=588.8
+- final review round 2: CHANGES_REQUESTED (FR2 4 findings: 3 routed, 1 closed by the headless layer run, 5 passed after F-T7-1); evals red on research-delegation (0 of 2), routed as F-T5-2
+- tests fast passed=64 failed=4 skipped=0 seconds=4.0
+- tests fast passed=5 failed=1 skipped=0 seconds=0.5
+- tests fast passed=13 failed=0 skipped=0 seconds=0.8
+- tests fast passed=177 failed=0 skipped=0 seconds=2.8
+- Ruling: T5 also commits commands/feature.md - coordinator ruling: findings route --task names this task
+- Ruling: T5 also commits commands/refactor.md - coordinator ruling: the fix needs this file (findings route --also)
+- commit T5 394dd4e607 one research rule in four skill files
+- tests fast passed=32 failed=0 skipped=0 seconds=1.9
+- tests fast passed=18 failed=0 skipped=0 seconds=0.4
+- Ruling: T1 also commits hooks/researcher-bash - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T1 also commits skills/subagent-driven-development/scripts/research_inproc.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T1 also commits tests/scripts/test_research_inproc_1538.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T1 also commits tests/scripts/test_researcher_hook_tools_1252.py - coordinator ruling: the fix needs this file (findings route --also)
+- Ruling: T1 also commits tests/scripts/test_researcher_inproc_hook_1538.py - coordinator ruling: the fix needs this file (findings route --also)
+- commit T1 30eabafd99 judge allows read-only gh, grep, find, git -C
+- Ruling: T5 also commits commands/feature.md - evals red on research-delegation: the feature read step names the research agent
+- Ruling: T5 also commits commands/refactor.md - refactor read step gets the same clause
+- commit T3 b4d77b5ef9 hook lets the in-process researcher write its Output and use the web
+- tests full passed=20010 failed=0 skipped=13 seconds=648.3
+- tests fast passed=1 failed=1 skipped=0 seconds=0.6
+- tests fast passed=2 failed=0 skipped=0 seconds=0.3
+- Ruling: T6 also commits evals/research-delegation/graders/research-first.md - final-review fix outside every Owns
+- Ruling: T6 also commits tests/regression/test_research_first_grader.py - coordinator ruling: the fix needs this file (findings route --also)
+- commit T6 77ddce3c23 eval case research-delegation
+- evals fix: research-delegation alone 2 of 2 green after the feature and refactor read steps name the research agent and the order grader reads the trace
+- final review round 3: CHANGES_REQUESTED with no code defect (FR3 asks for the headless layer and a full run on the final tree; both run before ship)
