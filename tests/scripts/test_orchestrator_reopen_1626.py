@@ -264,3 +264,16 @@ def test_symlinked_archive_run_is_never_followed(tmp_path, capsys):
     assert target.is_dir()
     assert (target / "run.json").is_file()
     assert not (sd / "progress.md").exists()
+
+
+def test_symlinked_archive_run_with_another_target_name_is_never_followed(tmp_path, capsys):
+    sd, run, _ = _ended(tmp_path, capsys)
+    target = tmp_path / "elsewhere" / "Y"
+    target.parent.mkdir()
+    shutil.move(str(run), str(target))
+    run.symlink_to(target, target_is_directory=True)
+
+    assert "run reopened" not in _set(sd, capsys)[1]
+    assert (target / "run.json").is_file()
+    assert (target / "progress.md").is_file()
+    assert not (sd / "progress.md").exists()
