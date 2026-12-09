@@ -43,6 +43,7 @@ While the budget is paused (spend above the cap), every `spawn` that names a `--
 `spawn` (not `--for-dispatch`, which dispatch gates itself) refuses on a nearly full disk: `BLOCKED: fleet spawn: disk: ...`, exit 3; below the warn level it warns on stderr (#614). A local spawn from a launchd session other than Aqua, in a project that drives a Mac app, prints one `fleet: warning: launchd session ...` stderr line (#798).
 `sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session, and leaves a lead's ready workers to that lead; `status` names it after a worker found dead or resumed without its launch argv (#577, #1587).
 `spawn --for-review|--package ... --note FILE` appends FILE to the generated review brief under `## Coordinator notes` (#604).
+`spawn --role final-reviewer --brief F --note FILE` appends FILE to F itself under `## Coordinator notes`, once, before the worker starts (#1693).
 That brief copies the lead's standing note, then the lead brief's "copy this sentence into every worker brief." sentences, before those notes (#1310).
 `spawn --role writer --brief F` needs an `Output: <file>` line in F: the writer may write only that file, inside the project or the run folder (#604).
 A remote dispatch write worker gets its pool.json entry, busy on its task, and `--for-dispatch` re-adds a lost one and drops a taskless one first, so a task is never sent twice (#1057).
@@ -1522,6 +1523,21 @@ def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewr
     return True  # O(1)
 
 
+FINAL_NOTE_INTRO = "These notes add to the review packet above; review everything it lists all the same."  # O(1)
+
+
+def add_note(brief: str | Path, note: str) -> bool:  # append the notes block to a final reviewer's brief, once; whether it changed. Read and write errors propagate (#1693) | O(L + len)
+    if not note.strip():  # O(len)
+        return False  # O(1)
+    p = Path(brief)  # O(1)
+    text = p.read_text(encoding="utf-8")  # O(file)
+    block = "## Coordinator notes\n\n" + FINAL_NOTE_INTRO + "\n\n" + note.strip() + "\n"  # O(len)
+    if block in text:  # O(L * len)
+        return False  # O(1)
+    p.write_text(text.rstrip("\n") + "\n\n" + block, encoding="utf-8")  # O(file)
+    return True  # O(1)
+
+
 def _plan_arg(argv: Sequence[str]) -> str | None:  # the value of the last --plan P or --plan=P (argparse's pick), else None | O(n)
     found = None  # O(1)
     for i, x in enumerate(argv):  # O(n)
@@ -1887,6 +1903,14 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
     if a.for_review is not None or a.package:  # O(1)
         ids = [x for v in a.for_review or [] for x in re.split(r"[,\s]+", v) if x]  # O(len)
         return for_review(sd, a.plan, state.project(sd), ids, a.package, a.over_limit, a.machine_wait, note, a.machine, **bkw)  # O(L + e + spawn + send)
+    if note and a.role == "final-reviewer" and a.brief:  # the lead's notes go in before any worker starts (#1693) | O(1)
+        import orchestrator  # noqa: E402 | O(1) lazy
+        try:  # O(1)
+            add_constraints(a.brief, orchestrator.plan_file(sd, a.plan))  # first, so the notes stay last | O(L + len)
+            add_note(a.brief, note)  # O(L + len)
+        except (OSError, UnicodeError) as e:  # O(1)
+            print(f"error: cannot add the note to brief {Path(a.brief).resolve()}: {e}", file=sys.stderr)  # O(1)
+            return 2  # O(1) before any pane
     placed = False  # the machine came from placement, not from --machine | O(1)
     web: dict[str, Any] = {"web": True} if a.web else {}  # only a set flag is passed on (#1252) | O(1)
     if a.brief and not a.machine and not forced and not (a.role == "research" and output):  # an Output: file is written here, so no placement (#1252) | O(1)
@@ -2061,7 +2085,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
     s.add_argument("--plan")  # O(1)
     s.add_argument("--for-review", nargs="*", default=None)  # O(1) task ids, commas or spaces
     s.add_argument("--package")  # O(1) alone it means --for-review of the package's committed tasks
-    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package); inline text is not accepted")  # O(1)
+    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package) or to a final reviewer's --brief F; inline text is not accepted")  # O(1)
     s.add_argument("--brief")  # O(1) a plain spawn sends this brief file to the new worker
     s.add_argument("--label", default="")  # O(1) the brief's task label
     s.add_argument("--wait", action="store_true")  # O(1) then waits for its report
@@ -2306,8 +2330,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
         if a.brief and (a.for_dispatch or a.for_review is not None or a.package):  # O(1)
             print("error: --brief is for a plain spawn", file=sys.stderr)  # O(1)
             return 2  # O(1)
-        if a.note is not None and a.for_review is None and not a.package:  # O(1)
-            print("error: --note is for --for-review or --package", file=sys.stderr)  # O(1)
+        if a.note is not None and a.for_review is None and not a.package and not (a.role == "final-reviewer" and a.brief):  # O(1)
+            print("error: --note is for --for-review, --package or --role final-reviewer --brief F", file=sys.stderr)  # O(1)
             return 2  # O(1)
         note = None  # O(1)
         if a.note is not None:  # before any pane | O(1)
