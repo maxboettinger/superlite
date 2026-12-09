@@ -125,3 +125,31 @@ def test_workspace_below_a_tests_folder(tmp_path):
     ws = _home(tmp_path / "tests")
     rows = _edit("s", str(ws / "durations.py")) + _test_run("r", RED) + _test_run("g", GREEN)
     assert _run_in(ws, rows)["T1"].earned == 0
+
+
+def _bash(i: str, cmd: str, out: str) -> list[dict]:
+    return [_asst(f"m{i}", _use(i, "Bash", command=cmd)), _result(i, out)]
+
+
+def test_foreground_four_numbers():
+    run = "sl run_tests --fast tests"
+    rows = _edit("t", "tests/test_durations.py") + _bash("r", run, "run_tests: running from /x\n0 3 0 0.4\n") \
+        + _edit("s", "durations.py") + _bash("g", run, "run_tests: running from /x\n5 0 0 0.3\n")
+    r = _run(rows)
+    assert r["T1"].earned == 1 and r["T3"].earned == 1
+    assert _run(_edit("t", "tests/test_durations.py") + _bash("r", run, "0 3 0 0.4\n"))["T3"].earned == 0
+    assert _run(_bash("z", run, "0 0 0 0.1\n"))["T3"].earned == 0
+
+
+def test_sentence_from_other_tool_ignored():
+    grep = [_asst("mq", _use("q", "Grep", pattern="tests")), _result("q", RED)]
+    r = _run(grep + _edit("s", "durations.py") + [_asst("mg", _use("g", "Bash", command="cat notes.txt")), _result("g", GREEN)])
+    assert r["T1"].earned == 0 and r["T3"].earned == 0
+    assert _run(_bash("c", "echo 'tests (fast): 6 passed, 0 failed'", GREEN))["T3"].earned == 0
+
+
+def test_green_then_edit_is_not_green():
+    rows = _test_run("g", GREEN) + _edit("s", "durations.py")
+    assert _run(rows)["T3"].earned == 0
+    assert _run(rows + _test_run("h", GREEN))["T3"].earned == 1
+    assert _run(_test_run("g", GREEN) + _edit("t", "tests/test_durations.py"))["T3"].earned == 1

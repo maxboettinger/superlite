@@ -9,6 +9,7 @@ import bench_events  # noqa: E402
 from bench_record import Checkpoint  # noqa: E402
 
 _SUMMARY = re.compile(r"tests(?: \([^)]*\))?: (\d+) passed, (\d+) failed")
+_FOREGROUND = re.compile(r"(\d+) (\d+) (\d+) \d+(?:\.\d+)?")  # passed failed skipped seconds, the last line of a foreground run
 _EDITS = {"Edit", "Write", "MultiEdit"}
 WEIGHT = 3.0
 
@@ -25,9 +26,20 @@ def _result_text(block: dict) -> str:
     return " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
 
 
+def _counts(text: str) -> tuple[int, int] | None:
+    """(passed, failed) from a run_tests result: the --wait sentence, else the foreground line of four numbers."""
+    found = _SUMMARY.findall(text)
+    if found:
+        return int(found[-1][0]), int(found[-1][1])
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    m = _FOREGROUND.fullmatch(lines[-1]) if lines else None
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
     """(red run line seen before the first source edit, last run summary is green), in root stream order."""
-    red = edited_first = False
+    red = edited_first = stale = False
+    runs: set[str] = set()
     last: tuple[int, int] | None = None
     for raw in stream.splitlines():
         try:
@@ -42,16 +54,20 @@ def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
                 continue
             if row.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") in _EDITS:
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                if not _is_test_file(workspace, str(inp.get("file_path", inp.get("path", "")))) and not (red or edited_first):
-                    edited_first = True
-            elif row.get("type") == "user" and b.get("type") == "tool_result":
-                found = _SUMMARY.findall(_result_text(b))
-                if found:
-                    passed, failed = (int(x) for x in found[-1])
-                    last = (passed, failed)
-                    if failed > 0 and not edited_first:
+                if not _is_test_file(workspace, str(inp.get("file_path", inp.get("path", "")))):
+                    stale = True
+                    edited_first = edited_first or not red
+            elif row.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "Bash":
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                if "run_tests" in str(inp.get("command", "")):
+                    runs.add(str(b.get("id")))
+            elif row.get("type") == "user" and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in runs:
+                counts = _counts(_result_text(b))
+                if counts:
+                    last, stale = counts, False
+                    if counts[1] > 0 and not edited_first:
                         red = True
-    return red, last is not None and last[1] == 0 and last[0] > 0
+    return red, last is not None and not stale and last[1] == 0 and last[0] > 0
 
 
 def check(workspace: Path, stream: str, nodes: list, hidden: dict[str, bool]) -> list[Checkpoint]:
