@@ -16,11 +16,11 @@ from typing import Any  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import accounts as ac  # noqa: E402 | O(1)
 
-LOGIN_MARKS = ("Select login method:", "Please run /login", "Invalid API key", "Not logged in", "Login reached its time limit")  # O(1) screens that mean the account is signed out on the host
+LOGIN_MARKS = ("Select login method:", "Please run /login", "Invalid API key", "Not logged in", "Login reached its time limit", "Login expired")  # O(1) screens that mean the account is signed out on the host
 SIGNED_OUT = re.compile(r"account (\S+) is not signed in on ")  # O(1) the one reason phrase of a remote sign-in failure
 
 
-AUTH_ERRORS = ("Login reached its time limit", "Not logged in", "Invalid API key")  # O(1) the texts a turn that ended on an expired login starts with (#1093)
+AUTH_ERRORS = ("Login reached its time limit", "Not logged in", "Invalid API key", "Login expired")  # O(1) the texts a turn that ended on an expired login starts with (#1093, #1182)
 
 
 def signed_out_stop(rec: dict[str, Any] | None) -> bool:  # True when a stop record's last line is one sign-in error line, not a report quoting one (#1093) | O(l)
