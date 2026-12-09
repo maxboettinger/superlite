@@ -3040,6 +3040,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 WARNING = f"{WARNING}; {plat}" if WARNING else plat  # O(1)
                 print(f"run_tests: WARNING: {plat}", file=sys.stderr)  # O(1)
         t0, w0 = time.monotonic(), gate.waited if gate else 0.0  # O(1)
+        a.worktree_run = bool(getattr(a, "worktree_run", False) or getattr(a, "worktree_caller", False))  # the command starts now: a limit kill or stop from here on tested the run root (#1372) | O(1)
         try:  # O(1)
             results = []  # O(1)
             for d, c in runs:  # one run per destination, in order | O(o) + the runs
@@ -3919,7 +3920,7 @@ def run(a: argparse.Namespace) -> int:  # O(X + T*d + B + F log F) + the runner 
                         print(f"run_tests: WARNING: {note}", file=sys.stderr)  # O(1)
                         WARNING = f"{WARNING}; {note}" if WARNING else note  # O(1)
             elif not in_place and (a.task or worker):  # a task or worker run in the run root (#1372) | O(1)
-                a.worktree_run = True  # run_other sets WORKTREE once the command ran: a stop that ran nothing tested nothing (#1372) | O(1)
+                a.worktree_caller = True  # run_other sets worktree_run when its command starts: a stop at the gate tested nothing (#1372) | O(1)
             with full_run_gate(a, "full" if whole else label, lock_toolchain(spec), spec.get("lock", True)) as gate:  # O(wait / LOCK_POLL)
                 rc = run_other(a, spec, paths, label, cwd=tree, gate=gate)  # O(X + o)
             try:  # one line naming the tree and the result bundle of this run (#818) | O(summary size)

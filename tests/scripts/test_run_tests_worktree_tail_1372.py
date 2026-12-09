@@ -230,6 +230,24 @@ def test_held_lock_pytest_worker_run_has_no_worktree(tmp_path, monkeypatch):
     assert "worktree" not in summary(tmp_path)
 
 
+def test_sigterm_at_gate_task_run_has_no_worktree(tmp_path, monkeypatch):
+    project(tmp_path, GO_PLAN, GO)
+    stop_at_gate(monkeypatch, rt.Stopped("SIGTERM"))
+    assert inproc(tmp_path, monkeypatch, "--full", "--task", "T1", "--plan", ".superlite/plan.md", "--lock-wait", "1") == 2
+    assert "worktree" not in summary(tmp_path)
+
+
+def test_crash_in_run_other_before_command_has_no_worktree(tmp_path, monkeypatch):
+    project(tmp_path, GO_PLAN, GO)
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(rt.gui_session, "preflight", boom)
+    assert inproc(tmp_path, monkeypatch, "--full", "--task", "T1", "--plan", ".superlite/plan.md", "--lock-wait", "1") == 2
+    assert "crashed" in summary(tmp_path)["failures"][0] or "crashed" in str(summary(tmp_path).get("error"))
+    assert "worktree" not in summary(tmp_path)
+
+
 def test_admission_refusal_task_run_has_no_worktree(tmp_path, monkeypatch):
     import full_gate
     project(tmp_path, GO_PLAN, GO)
