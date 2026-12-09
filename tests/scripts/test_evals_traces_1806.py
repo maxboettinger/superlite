@@ -108,10 +108,60 @@ def test_unsafe_case_name_copies_nothing(tmp_path, capsys):
     assert not (tmp_path / "e-Unsafe1").exists()
 
 
+def test_symlinked_trace_is_not_copied(tmp_path):
+    secret = tmp_path / "secret"
+    secret.write_text("S")
+    t = kept(tmp_path, "e-SymTrc1", "x", seal=False)
+    os.remove(t)
+    os.symlink(secret, t)
+    res = {"cases": [{"name": "c", "arms": {"with": [run(t)]}}]}
+    dest = tmp_path / "d"
+    assert evals_traces.keep_traces(res, dest, roots=(tmp_path,)) == (0, 1)
+    assert not dest.exists() or list(dest.iterdir()) == []
+    assert secret.read_text() == "S"
+
+
+def test_symlinked_out_is_not_copied(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "trace.jsonl").write_text("O")
+    folder = tmp_path / "e-SymOut1"
+    folder.mkdir()
+    (folder / "out").symlink_to(other, target_is_directory=True)
+    res = {"cases": [{"name": "c", "arms": {"with": [run(str(folder / "out" / "trace.jsonl"))]}}]}
+    dest = tmp_path / "d"
+    assert evals_traces.keep_traces(res, dest, roots=(tmp_path,)) == (0, 1)
+    assert not dest.exists() or list(dest.iterdir()) == []
+    assert (other / "trace.jsonl").exists()
+
+
+def test_copy_failure_keeps_the_folder(tmp_path, capsys):
+    a = kept(tmp_path, "e-Fail001", "A", seal=False)
+    b = kept(tmp_path, "e-Fail002", "B", seal=False)
+    dest = tmp_path / "dest"
+    dest.write_text("not a folder")
+    res = {"cases": [{"name": "c", "arms": {"with": [run(a), run(b)]}}]}
+    assert evals_traces.keep_traces(res, dest, roots=(tmp_path,)) == (0, 0)
+    assert (tmp_path / "e-Fail001").exists()
+    assert (tmp_path / "e-Fail002").exists()
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    for line, trace, folder in zip(lines, (a, b), ("e-Fail001", "e-Fail002")):
+        assert line.startswith(f"evals: could not keep the trace {trace}: ")
+        assert line.endswith(f"; its folder stays: {tmp_path / folder}")
+    p = kept(tmp_path, "e-Pass001", "P", seal=False)
+    res["cases"][0]["arms"]["with"].append(run(p, True))
+    assert evals_traces.keep_traces(res, dest, roots=(tmp_path,)) == (0, 1)
+    assert not (tmp_path / "e-Pass001").exists()
+    assert (tmp_path / "e-Fail001").exists()
+    assert (tmp_path / "e-Fail002").exists()
+
+
 def test_folder_outside_roots_is_kept(tmp_path):
     t = kept(tmp_path / "elsewhere", "e-AbC123", "E", seal=False)
     res = {"cases": [{"name": "c", "arms": {"with": [run(t)]}}]}
-    assert evals_traces.keep_traces(res, tmp_path / "d", roots=(tmp_path / "t",)) == (1, 0)
+    assert evals_traces.keep_traces(res, tmp_path / "d", roots=(tmp_path / "t",)) == (0, 0)
+    assert not (tmp_path / "d").exists()
     assert (tmp_path / "elsewhere" / "e-AbC123").exists()
 
 
