@@ -95,3 +95,20 @@ def test_report_no_arms_still_unknown(root, capsys, tmp_path):
     f = write(tmp_path, [{"row": "replay", "experiment": "x", "batch": "c#1"}])
     rc, _, err = cli(root, capsys, "x", "--rows", str(f))
     assert rc == 2 and "unknown experiment x" in err
+
+
+def test_rows_arms_seeds_first_declared_list():
+    assert ex.rows_arms([{"arm": "h"}, {"arms": ["s", "o"], "arm": "s"}]) == ["s", "o", "h"]
+    assert ex.rows_arms([{"arm": "a"}, {"arm": "b"}]) == ["a", "b"]
+
+
+def test_excluded_arms_newest_row_wins():
+    a = {"row": "replay", "batch": "c#1", "arm": "h"}
+    b = {"row": "replay", "batch": "c#1", "arm": "h", "end": "skipped"}
+    assert ex.excluded_arms([a, b], ["s"]) == {}
+    assert ex.excluded_arms([b, a], ["s"]) == {"h": 1}
+
+
+def test_excluded_arms_unhashable_fields_skipped():
+    rows = [{"row": "batch", "batch": "c#1", "arm": ["x"]}, {"row": "batch", "batch": {"k": 1}, "arm": "h"}]
+    assert ex.excluded_arms(rows, ["s"]) == {"h": 1}

@@ -236,8 +236,12 @@ def _rows_file(path: str | Path) -> list[dict[str, Any]]:  # O(r)
     return out  # O(1)
 
 
-def rows_arms(rows: list[dict[str, Any]]) -> list[str]:  # every arm the rows name, first seen first | O(r * a)
+def rows_arms(rows: list[dict[str, Any]]) -> list[str]:  # every arm the rows name, first declared list first | O(r * a)
     out: list[str] = []  # O(1)
+    seed = next((r["arms"] for r in rows if isinstance(r.get("arms"), list) and any(isinstance(n, str) for n in r["arms"])), [])  # O(r * a)
+    for n in seed:  # O(a)
+        if isinstance(n, str) and n not in out:  # O(a)
+            out.append(n)  # O(1)
     for r in rows:  # O(r)
         listed = r.get("arms")  # O(1)
         names: list[Any] = listed if isinstance(listed, list) else []  # O(1)
@@ -248,15 +252,15 @@ def rows_arms(rows: list[dict[str, Any]]) -> list[str]:  # every arm the rows na
 
 
 def excluded_arms(rows: list[dict[str, Any]], arms: list[str]) -> dict[str, int]:  # batches per arm outside arms | O(r)
-    """Counts each (batch, arm) pair of a batch or replay row, not skipped, whose arm is a str not in arms."""
-    seen: set[tuple[Any, str]] = set()  # O(1)
-    out: dict[str, int] = {}  # O(1)
+    """Counts each (batch, arm) pair whose newest batch or replay row is not skipped and whose arm is a str not in arms."""
+    newest: dict[tuple[str, str], dict[str, Any]] = {}  # O(1)
     for r in rows:  # O(r)
+        if r.get("row") in ("batch", "replay"):  # O(1)
+            newest[(repr(r.get("batch")), repr(r.get("arm")))] = r  # repr keys: a row's batch or arm may be unhashable | O(1)
+    out: dict[str, int] = {}  # O(1)
+    for r in newest.values():  # O(r)
         arm = r.get("arm")  # O(1)
-        if r.get("row") not in ("batch", "replay") or r.get("end") == "skipped" or not isinstance(arm, str) or arm in arms:  # O(a)
-            continue  # O(1)
-        if (r.get("batch"), arm) not in seen:  # O(1)
-            seen.add((r.get("batch"), arm))  # O(1)
+        if r.get("end") != "skipped" and isinstance(arm, str) and arm not in arms:  # O(a)
             out[arm] = out.get(arm, 0) + 1  # O(1)
     return out  # O(1)
 
