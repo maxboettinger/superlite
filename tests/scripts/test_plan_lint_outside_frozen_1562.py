@@ -66,7 +66,7 @@ def test_lock_path_in_global_constraints_passes_in_task_text(tmp_path, outside):
 
 def test_lockf_argument_in_constraints_passes(tmp_path, outside):
     (outside / "gate").write_text("")
-    header = f"## Global constraints\n\n- run tests under lockf -k {outside}/gate make test\n"
+    header = f"## Global constraints\n\n```\nrun tests under lockf -k {outside}/gate make test\n```\n"
     assert lint(tmp_path, header=header, names={"T1": f"under {outside}/gate"}) == []
 
 
@@ -78,6 +78,49 @@ def test_lock_path_named_only_in_a_task_still_warns(tmp_path, outside):
 def test_plain_file_in_constraints_still_warns_in_task(tmp_path, outside):
     header = f"## Global constraints\n\n```\nread {outside}/spec.md\n```\n"
     assert len(lint(tmp_path, header=header, names={"T1": f"read {outside}/spec.md"})) == 1
+
+
+def two_tasks(tmp_path, outside, extra_before=None, extra_last=None):
+    """Plan with T1 and T2 (no blank line between them); `extra_before` sits right before T1's heading, `extra_last` ends T1's block."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=env, check=True)
+    t = {"components": 1, "loc": 20, "tests": "fast", "model": "sonnet"}
+    plan = make_plan(tmp_path, [{"id": "T1", **t}, {"id": "T2", **t}])
+    text = plan.read_text(encoding="utf-8")
+    if extra_before:
+        text = text.replace("### T1 ", extra_before + "\n### T1 ", 1)
+    if extra_last:
+        text = text.replace("\n\n### T2 ", "\n" + extra_last + "\n### T2 ", 1)
+    plan.write_text(text, encoding="utf-8")
+    sd = tmp_path / ".superlite"
+    sd.mkdir(exist_ok=True)
+    (sd / "progress.md").write_text("- commit T1 abc1234\n", encoding="utf-8")
+    cp = pt("lint", "--plan", plan, cwd=tmp_path)
+    return [ln for ln in cp.out.splitlines() if "OUTSIDE:" in ln]
+
+
+def test_line_before_dispatched_heading_warns(tmp_path, outside):
+    (outside / "a.md").write_text("a\n")
+    hits = two_tasks(tmp_path, outside, extra_before=f"see {outside}/a.md")
+    assert len(hits) == 1 and f"{outside}/a.md" in hits[0]
+
+
+def test_last_line_of_dispatched_block_is_quiet(tmp_path, outside):
+    (outside / "b.md").write_text("b\n")
+    assert two_tasks(tmp_path, outside, extra_last=f"see {outside}/b.md") == []
+
+
+def test_unfenced_lock_constraint_still_warns(tmp_path, outside):
+    (outside / "x.lock").write_text("")
+    header = f"## Global constraints\n\n- run under lockf {outside}/x.lock make test\n"
+    hits = lint(tmp_path, header=header, names={"T1": f"under {outside}/x.lock"})
+    assert len(hits) == 1 and "line " in hits[0]
+
+
+def test_fenced_lock_constraint_does_not_pass_plan_lines(tmp_path, outside):
+    (outside / "x.lock").write_text("")
+    header = f"## Global constraints\n\n```\nlockf {outside}/x.lock make test\n```\n\nRuling: mirror {outside}/x.lock here.\n"
+    assert len(lint(tmp_path, header=header)) == 1
 
 
 def test_is_shared_path(tmp_path):
