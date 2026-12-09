@@ -97,9 +97,12 @@ if [ -z "$def" ]; then
 fi
 
 l="refs/heads/$def"; o="refs/remotes/origin/$def"   # both default refs: a stale local branch adds no merged work
-base="$(git merge-base HEAD "$l" "$o" 2>/dev/null)" \
-  || base="$(git merge-base HEAD "$o" 2>/dev/null)" \
-  || base="$(git merge-base HEAD "$l" 2>/dev/null)" || exit 0
+if base="$(git merge-base --all HEAD "$l" "$o" 2>/dev/null)"; then
+  case "$base" in *$'\n'*) base="$(git merge-base HEAD "$o" 2>/dev/null)" || exit 0 ;; esac   # HEAD holds two diverged default tips: origin decides
+else   # a missing default ref fails the lookup: use the one that exists; both present or neither: fail open
+  r="$(git for-each-ref --format='%(refname)' "$l" "$o" 2>/dev/null)"
+  case "$r" in "$o"|"$l") base="$(git merge-base HEAD "$r" 2>/dev/null)" || exit 0 ;; *) exit 0 ;; esac
+fi
 [ -n "$base" ] || exit 0
 
 files=0; lines=0

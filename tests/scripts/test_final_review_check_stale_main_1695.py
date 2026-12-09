@@ -14,8 +14,10 @@ BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
 
-def git(cwd, *a):
+def git(cwd, *a, date=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    if date is not None:
+        env.update({"GIT_AUTHOR_DATE": f"@{date} +0000", "GIT_COMMITTER_DATE": f"@{date} +0000"})
     env.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
@@ -23,25 +25,26 @@ def git(cwd, *a):
                    cwd=cwd, check=True, capture_output=True, env=env)
 
 
-def commit_files(cwd, names, nlines=25):
+def commit_files(cwd, names, nlines=25, date=None):
     for n in names:
         p = Path(cwd) / n
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x\n" * nlines)
     git(cwd, "add", "-A")
-    git(cwd, "commit", "-m", "c")
+    git(cwd, "commit", "-m", "c", date=date)
 
 
-def upstream_commits(up, count, tag):
+def upstream_commits(up, count, tag, date=None):
     for i in range(count):
-        commit_files(up, [f"{tag}{i}a.txt", f"{tag}{i}b.txt"])
+        commit_files(up, [f"{tag}{i}a.txt", f"{tag}{i}b.txt"], date=date)
 
 
 @pytest.fixture
 def log(tmp_path):
     (tmp_path / "shim").mkdir()
     g = tmp_path / "shim" / "git"
-    g.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path / "git.log"}"\nexec "{GIT}" "$@"\n')
+    g.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path / "git.log"}"\n'
+                 f'case "$*" in "merge-base --all"*) [ -n "$SHIM_FAIL_MB_ALL" ] && exit 128;; esac\nexec "{GIT}" "$@"\n')
     g.chmod(0o755)
     return tmp_path / "git.log"
 
@@ -64,11 +67,12 @@ def stale(tmp_path):
     return work
 
 
-def run(proj, log):
+def run(proj, log, env=None):
     e = {k: v for k, v in os.environ.items()
          if not k.startswith(("SUPERLITE_", "GIT_")) and k not in ("CLAUDE_PLUGIN_ROOT", "CLAUDE_CODE_ENTRYPOINT")}
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_STATE_DIR": "", "SUPERLITE_HOME": str(log.parent / "home"),
-              "PATH": f"{log.parent / 'shim'}{os.pathsep}{os.environ['PATH']}"})
+              "PATH": f"{log.parent / 'shim'}{os.pathsep}{os.environ['PATH']}",
+              "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **(env or {})})
     log.unlink(missing_ok=True)
     r = subprocess.run([BASH, str(HOOK)], input="{}", capture_output=True, text=True, env=e)
     return r, (log.read_text().splitlines() if log.exists() else [])
@@ -148,3 +152,82 @@ def test_neither_default_ref_resolves_is_silent(stale, log):
     git(stale, "update-ref", "-d", "refs/remotes/origin/main")
     r, _ = run(stale, log)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+
+
+def test_merge_of_diverged_default_tips_measures_against_origin(tmp_path, log):
+    up, work = make_clone(tmp_path)
+    commit_files(work, [f"loc/f{i}.txt" for i in range(6)], 30)
+    upstream_commits(up, 1, "u")
+    git(work, "fetch", "origin")
+    git(work, "switch", "-c", "feat", "origin/main")
+    git(work, "merge", "--no-edit", "main")
+    r, _ = run(work, log)
+    assert json.loads(r.stdout)["decision"] == "block"
+    assert "changes 6 files, 180 lines" in r.stdout
+
+
+def stale_dated(tmp_path, now):
+    up = tmp_path / "up"
+    up.mkdir()
+    git(up, "init", "-b", "main")
+    commit_files(up, ["README"], 1, date=now - 7200)
+    git(tmp_path, "clone", str(up), str(tmp_path / "work"))
+    work = tmp_path / "work"
+    upstream_commits(up, 5, "n", date=now - 3600)
+    git(work, "fetch", "origin")
+    git(work, "switch", "-c", "feat", "origin/main")
+    own_work(work)
+    return work
+
+
+def stop_at(work, t_ms):
+    d = work / ".superlite"
+    d.mkdir(exist_ok=True)
+    (d / "metrics.jsonl").write_text(json.dumps(
+        {"ev": "stop", "t": t_ms, "agent_id": "a1", "type": "superlite:final-reviewer"}) + "\n")
+
+
+def test_verdict_between_the_two_bases_still_blocks(tmp_path, log):
+    import time
+    now = int(time.time())
+    work = stale_dated(tmp_path, now)
+    stop_at(work, (now - 5400) * 1000)
+    r, _ = run(work, log)
+    assert json.loads(r.stdout)["decision"] == "block"
+
+
+def test_verdict_after_the_origin_base_is_silent(tmp_path, log):
+    import time
+    now = int(time.time())
+    work = stale_dated(tmp_path, now)
+    stop_at(work, (now - 1800) * 1000)
+    assert_silent(work, log)
+
+
+def test_stale_local_main_without_origin_head_blocks_own_work(stale, log):
+    git(stale, "remote", "set-head", "origin", "-d")
+    git(stale, "switch", "-c", "feat", "origin/main")
+    own_work(stale)
+    r, _ = run(stale, log)
+    assert json.loads(r.stdout)["decision"] == "block"
+    assert "changes 6 files, 180 lines" in r.stdout
+
+
+def test_no_origin_default_ref_measures_against_local(stale, log):
+    git(stale, "remote", "set-head", "origin", "-d")
+    git(stale, "update-ref", "-d", "refs/remotes/origin/main")
+    git(stale, "switch", "-c", "feat", "main")
+    own_work(stale)
+    r, calls = run(stale, log)
+    assert json.loads(r.stdout)["decision"] == "block"
+    assert "changes 6 files, 180 lines" in r.stdout
+    assert len([c for c in calls if c.startswith("for-each-ref")]) == 1
+
+
+def test_failed_combined_lookup_with_both_refs_fails_open(stale, log):
+    git(stale, "switch", "-c", "feat", "origin/main")
+    own_work(stale)
+    r, calls = run(stale, log, {"SHIM_FAIL_MB_ALL": "1"})
+    assert r.returncode == 0 and r.stdout == ""
+    assert len([c for c in calls if c.startswith("merge-base")]) == 1
+    assert len([c for c in calls if c.startswith("for-each-ref")]) == 1
