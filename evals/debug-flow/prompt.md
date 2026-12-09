@@ -1,1 +1,1 @@
-`python3 tests/test_core.py` fails: find the root cause and fix it
+Debug a failing test: `python3 tests/test_core.py` fails. Find the root cause and fix it.

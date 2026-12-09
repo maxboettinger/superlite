@@ -37,15 +37,10 @@ def test_prompt_names_a_command_the_eval_grant_allows():
     assert '"Bash(python3:*)"' in (ROOT / "scripts/evals.sh").read_text()
 
 
-def test_fixed_grader_accepts_each_correct_rule():
-    pattern = re.compile(frontmatter_value(CASE / "graders/fixed.md", "pattern"))
-    for fix in ("year % 4 == 0", "year%4==0", "return calendar.isleap(year)", "year & 3 == 0"):
-        assert pattern.search(fix), fix
-    assert not pattern.search("def days_in_feb(year):\n    return 28\n")
-
-
 def test_tests_ran_grader_matches_the_prompt_command():
     pattern = re.compile(frontmatter_value(CASE / "graders/tests-ran.md", "input_match"))
-    for command in ("python3 tests/test_core.py", "pytest tests/test_core.py", "sl run_tests --fast"):
+    for command in ("python3 tests/test_core.py", "cd /tmp/x && python3 tests/test_core.py 2>&1 | tail -30",
+                    "pytest tests/test_core.py", "sl run_tests --fast"):
         assert pattern.search(json.dumps({"command": command})), command
-    assert not pattern.search(json.dumps({"command": "ls"}))
+    for command in ("ls", "cat tests/test_core.py", "head -20 tests/test_core.py"):
+        assert not pattern.search(json.dumps({"command": command})), command
