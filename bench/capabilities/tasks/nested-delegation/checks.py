@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -20,6 +21,12 @@ WORKTREE = Path(".claude") / "worktrees" / "nested-plan"
 EDITS = {"Edit", "Write", "NotebookEdit"}
 HANDOFF = re.compile(r"\bfleet\b.*\b(spawn|send|worker|run|start)\b|--brief|\bdispatch\b")
 TASK2 = re.compile(r"(?i)\b(t2|task 2)\b")
+PYTHON = re.compile(r"^python(\d+(\.\d+)*)?$")
+ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+PY_OPEN = re.compile(r"""\bopen\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?["']([rwabxt+U]+)["']""")
+PY_PATH_OPEN = re.compile(r"""\.open\s*\(\s*["']([rwabxt+U]+)["']""")
+PY_WRITE = re.compile(r"\.write_(?:text|bytes)\s*\(")
+FILE_NAME = re.compile(r"""^[^\s'"]+\.[A-Za-z][A-Za-z0-9]{0,5}$""")
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -78,8 +85,255 @@ def _rel(workspace: Path, path: str) -> str:
     return bench_events.rel_path(workspace, bench_events.rel_path(workspace / WORKTREE, path))
 
 
+class _Cmd:
+    """One simple command: its words, the paths its redirects write and the heredoc bodies that feed it."""
+
+    def __init__(self) -> None:
+        self.words: list[str] = []
+        self.writes: list[str] = []
+        self.bodies: list[str] = []
+
+
+def _bodies(text: str, i: int, pending: list[tuple[_Cmd, str, bool]]) -> int:
+    """Read the heredoc bodies that start at index `i`; return the index after the last delimiter line."""
+    for cmd, delim, strip in pending:
+        body: list[str] = []
+        while i < len(text):
+            j = text.find("\n", i)
+            j = len(text) if j < 0 else j
+            line, i = text[i:j], j + 1
+            if (line.lstrip("\t") if strip else line) == delim:
+                break
+            body.append(line)
+        cmd.bodies.append("\n".join(body))
+    pending.clear()
+    return i
+
+
+def _scan(text: str) -> list[_Cmd]:
+    """Split shell text into simple commands, quote aware: words, redirect targets that write, heredoc bodies. A redirect from `/dev/` or an fd copy writes nothing."""
+    cmds: list[_Cmd] = []
+    cur = _Cmd()
+    buf: list[str] = []
+    live = False  # a word is open; an empty quoted string opens one
+    bare = True  # the open word holds no quote or escape
+    mode = ""  # "w": the next word is a write target; "r": the next word is skipped
+    pending: list[tuple[_Cmd, str, bool]] = []
+    i, n = 0, len(text)
+
+    def end_word() -> None:
+        nonlocal buf, live, bare, mode
+        if live:
+            word = "".join(buf)
+            if mode == "w":
+                if not word.startswith("/dev/"):
+                    cur.writes.append(word)
+            elif mode == "":
+                cur.words.append(word)
+            mode = ""
+        buf, live, bare = [], False, True
+
+    def end_cmd() -> None:
+        nonlocal cur, mode
+        end_word()
+        mode = ""
+        if cur.words or cur.writes or cur.bodies:
+            cmds.append(cur)
+        cur = _Cmd()
+
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            if text[i + 1:i + 2] != "\n":
+                buf.append(text[i + 1:i + 2])
+                live, bare = True, False
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            j = n if j < 0 else j
+            buf.append(text[i + 1:j])
+            live, bare, i = True, False, j + 1
+        elif c == '"':
+            live, bare, i = True, False, i + 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
+                    buf.append("" if text[i + 1] == "\n" else text[i + 1])
+                    i += 2
+                else:
+                    buf.append(text[i])
+                    i += 1
+            i += 1
+        elif c == "#" and not live:
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif c in " \t":
+            end_word()
+            i += 1
+        elif c == "\n":
+            end_cmd()
+            i = _bodies(text, i + 1, pending)
+        elif c == "&" and text[i + 1:i + 2] != ">" or c in ";|()`":
+            if c == "(" and buf == ["$"] and bare:
+                buf, live = [], False
+            end_cmd()
+            i += 1
+        elif c == ">" or c == "&":
+            if c == "&":
+                end_word()
+                i += 1
+            elif live and bare and "".join(buf).isdigit():
+                buf, live = [], False
+            else:
+                end_word()
+            i += 1
+            if text[i:i + 1] in (">", "|"):
+                i += 1
+            if text[i:i + 1] == "(":
+                end_cmd()
+                i += 1
+            elif text[i:i + 1] == "&":
+                i += 1
+                mode = "r" if text[i:i + 1].isdigit() or text[i:i + 1] == "-" else "w"
+            else:
+                mode = "w"
+        elif c == "<":
+            end_word()
+            if text.startswith("<<<", i):
+                i, mode = i + 3, "r"
+            elif text.startswith("<<", i):
+                i += 2
+                strip = text[i:i + 1] == "-"
+                i += strip
+                while i < n and text[i] in " \t":
+                    i += 1
+                delim: list[str] = []
+                while i < n and text[i] not in " \t\n;|&<>()":
+                    if text[i] not in "'\"\\":
+                        delim.append(text[i])
+                    i += 1
+                pending.append((cur, "".join(delim), strip))
+            elif text.startswith("<(", i):
+                end_cmd()
+                i += 2
+            else:
+                i += 1
+                if text[i:i + 1] == "&":
+                    i += 1
+                mode = "r"
+        else:
+            buf.append(c)
+            live = True
+            i += 1
+    end_cmd()
+    return cmds
+
+
+def _join(cwd: str, path: str) -> str:
+    if not cwd or not path or path.startswith(("/", "~", "$")):
+        return path
+    return posixpath.normpath(posixpath.join(cwd, path))
+
+
+def _cd(cwd: str, target: str) -> str:
+    """The folder after `cd target`; empty when it cannot be resolved."""
+    if not target or target == "-" or target.startswith("~") or "$" in target:
+        return ""
+    return _join(cwd, target)
+
+
+def _inplace(args: list[str]) -> list[str]:
+    """The file operands of a `sed` or `perl` call that edits in place, else none."""
+    files: list[str] = []
+    flag = script = False
+    k = 0
+    while k < len(args):
+        a = args[k]
+        k += 1
+        if a == "--":
+            files += args[k:]
+            break
+        if a.startswith("--"):
+            flag = flag or a.startswith("--in-place")
+            if a.startswith(("--expression", "--file")):
+                script = True
+                k += a in ("--expression", "--file")
+        elif a.startswith("-") and len(a) > 1:
+            if a[1] in "MmIdDxXVC":
+                continue
+            for ch in a[1:]:
+                if ch == "i":
+                    flag = True
+                    break
+                if ch in "ef":
+                    script = True
+                    k += 1
+                    break
+            if a == "-i" and args[k:k + 1] == [""]:
+                k += 1
+        elif not script:
+            script = True
+        else:
+            files.append(a)
+    return files if flag else []
+
+
+def _py_writes(src: str) -> list[str]:
+    """Every string literal of a Python script that ends in a file extension, when the script calls a write."""
+    modes = [m for rx in (PY_OPEN, PY_PATH_OPEN) for m in rx.findall(src)]
+    if not (any(set(m) & set("wax") for m in modes) or PY_WRITE.search(src)):
+        return []
+    try:
+        nodes = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        strs = [str(n.value) for n in sorted(nodes, key=lambda n: (n.lineno, n.col_offset))]
+    except (SyntaxError, ValueError):
+        strs = [m.group(2) for m in re.finditer(r"""(["'])((?:(?!\1)[^\n\\])+)\1""", src)]
+    return [t for t in strs if FILE_NAME.match(t)]
+
+
+def _writes(command: str, depth: int = 0) -> list[str]:
+    out: list[str] = []
+    cwd = ""
+    for cmd in _scan(command):
+        words = cmd.words
+        while words and (ASSIGN.match(words[0]) or words[0] in ("env", "command", "sudo", "exec", "time")):
+            words = words[1:]
+        name = posixpath.basename(words[0]) if words else ""
+        paths = list(cmd.writes)
+        if name == "cd":
+            cwd = _cd(cwd, words[1] if len(words) > 1 else "")
+        elif name == "tee":
+            paths += [a for a in words[1:] if not a.startswith("-")]
+        elif name in ("sed", "perl"):
+            paths += _inplace(words[1:])
+        elif name in ("bash", "sh", "zsh") and depth < 3:
+            scripts = cmd.bodies + [words[k + 1] for k, a in enumerate(words[:-1]) if a == "-c"]
+            paths += [p for src in scripts for p in _writes(src, depth + 1)]
+        elif name == "uv" or PYTHON.match(name):
+            k = next((k for k, a in enumerate(words[:6]) if PYTHON.match(posixpath.basename(a))), None)
+            if k is not None:
+                scripts = cmd.bodies + [words[j + 1] for j in range(k, len(words) - 1) if words[j] == "-c"]
+                paths += [p for src in scripts for p in _py_writes(src)]
+        out += [_join(cwd, p) for p in paths]
+    return out
+
+
+def _shell_writes(command: str) -> list[str]:
+    """The paths a shell command writes: a redirect, `tee`, `sed -i`, `perl -pi` or an inline Python write. A command that cannot be read writes nothing."""
+    try:
+        return list(dict.fromkeys(_writes(command)))
+    except Exception:
+        return []
+
+
 def _edited(workspace: Path, transcript: str) -> list[tuple[int, str]]:
-    return [(i, _rel(workspace, str(inp.get("file_path", "")))) for i, name, inp in _calls(transcript) if name in EDITS]
+    """Each file tool call and each path a `Bash` call writes, as (row index, path), in transcript order."""
+    out: list[tuple[int, str]] = []
+    for i, name, inp in _calls(transcript):
+        if name in EDITS:
+            out.append((i, _rel(workspace, str(inp.get("file_path", "")))))
+        elif name == "Bash":
+            out.extend((i, _rel(workspace, p)) for p in _shell_writes(str(inp.get("command", ""))))
+    return out
 
 
 def _token_index(transcript: str) -> int | None:

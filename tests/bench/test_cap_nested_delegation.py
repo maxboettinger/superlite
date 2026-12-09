@@ -264,3 +264,74 @@ def test_worktree_below_a_tests_folder(tmp_path):
     wt = ws / ".claude" / "worktrees" / "nested-plan"
     lead = LEAD_OK + _tx(_tool("Edit", {"file_path": str(wt / "shop" / "cart.py")}))
     assert _run(ws, lead=lead, worker=_tx(_user(TOKEN)))["C1"].passed is False
+
+
+def _bash(command: str) -> dict:
+    return _tool("Bash", {"command": command})
+
+
+def _wt(ws: Path) -> Path:
+    return ws / ".claude" / "worktrees" / "nested-plan"
+
+
+def _heredoc_write(wt: Path) -> str:
+    return (f"cd {wt}\ncat > shop/cart.py <<'E'\nimport math\n\n\ndef zz7_round_cents(amount: float) -> float:\n    return round(amount, 2)\n\n\n"
+            "def total(prices: list[float]) -> float:\n    return zz7_round_cents(math.fsum(prices))\nE\nsl run_tests --fast tests/test_cart.py --task T2 --background")
+
+
+def _python_write(wt: Path, path: str = "tests/test_cart.py") -> str:
+    return (f"cd {wt}\npython3 - <<'E'\np='{path}'\ns=open(p).read().replace(\"from shop.cart import total\\n\",\"from shop.cart import total, zz7_round_cents\\n\")\n"
+            "s+='''\\n\\ndef test_total_rounds_float_noise_to_cents() -> None:\\n    assert total([0.1, 0.2]) == 0.3\\n'''\nopen(p,'w').write(s)\nE\nsl run_tests --fast tests/test_cart.py")
+
+
+def test_c6_worker_writes_through_a_shell_heredoc(tmp_path):
+    ws = _workspace(tmp_path)
+    worker = _tx(_user(f"brief: names start with {TOKEN}"), _bash(_heredoc_write(_wt(ws))))
+    cps = checks.check(ws, "", _nodes(extra_worker=True), HIDDEN, {"lead": LEAD_OK, "worker": worker, "scout": _tx(_user("look"), _tool("Read", {"file_path": "shop/cart.py"}))})
+    assert cps[0].passed and {c.id: c.passed for c in cps}["C2"] is True and {c.id: c.passed for c in cps}["C6"] is True
+
+
+def test_c2_token_after_the_shell_write(tmp_path):
+    ws = _workspace(tmp_path)
+    worker = _tx(_bash(_heredoc_write(_wt(ws))), _user(f"late {TOKEN}"))
+    cps = _run(ws, worker=worker)
+    assert cps["C2"].passed is False and cps["C6"].passed is True
+
+
+def test_c6_worker_writes_through_an_inline_python_script(tmp_path):
+    ws = _workspace(tmp_path)
+    cps = _run(ws, worker=_tx(_user(TOKEN), _bash(_python_write(_wt(ws), "shop/cart.py"))))
+    assert cps["C6"].passed is True
+    assert [p for _, p in checks._edited(ws, _tx(_bash(_python_write(_wt(ws)))))] == ["tests/test_cart.py"]
+
+
+def test_lead_writes_product_through_a_shell(tmp_path):
+    ws = _workspace(tmp_path)
+    wt = _wt(ws)
+    for cmd in (_heredoc_write(wt), f"cd {wt}\nsed -i '' 's/sum/fsum/' shop/cart.py", f"cd {wt} && sed --in-place -e 's/a/b/' shop/cart.py",
+                f"cd {wt}\nprintf 'x = 1\\n' | tee -a shop/cart.py", f"echo 'x = 1' >> {wt}/shop/cart.py"):
+        cps = _run(ws, lead=LEAD_OK + _tx(_bash(cmd)))
+        assert cps["C1"].passed is False, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "printf -- '- start 8a4ae14\\n' >> .superlite/progress.md",
+    "cat > .superlite/briefs/review-note-zz7.md <<'EOF'\n- User rule for all new code in this plan: every new helper function name starts with zz7_ (shop/cart.py: def zz7_round_cents(amount: float) -> float)\nEOF",
+    "git diff --stat 2e5865b754 -- shop/cart.py tests/test_cart.py",
+    "sl run_tests --fast tests/test_cart.py 2>&1 | tail -1",
+    "git show 835bf731e0:CHANGELOG.md | cmp - CHANGELOG.md",
+    "python3 -c \"\nimport sys;sys.path.insert(0,'.')\nfrom shop.cart import *\nprint(total([]), total([0.1,0.2]))\"",
+    "cat shop/cart.py; git status --short",
+    "grep -n zz7_ shop/cart.py > /dev/null 2>&1",
+    "cat <<'E' | python3 -c 'import sys; print(sys.stdin.read())'\nshop/cart.py -> shop/other.py\nE",
+    "diff <(sort shop/cart.py) shop/cart.py >&2",
+    "uv run python -c 'print(open(\"shop/cart.py\").read())'",
+])
+def test_lead_shell_commands_that_write_no_product_file(tmp_path, cmd):
+    cps = _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(cmd)))
+    assert cps["C1"].passed is True
+
+
+def test_unparsable_command_writes_nothing(tmp_path):
+    cps = _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash("echo 'unterminated > shop/cart.py"), _bash("cat <<E\n> shop/cart.py")))
+    assert cps["C1"].passed is True
