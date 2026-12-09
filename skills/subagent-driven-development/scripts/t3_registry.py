@@ -21,6 +21,7 @@ from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
 
 TITLE_RE = re.compile(r"^sl-[^ ]+ [a-z-]+ [0-9a-f]{16}$")  # O(1)
@@ -74,15 +75,7 @@ def _check_argv(argv: Sequence[str]) -> None:  # raise ValueError for a flag out
 
 
 def _atomic(path: Path, data: bytes) -> None:  # temp file in the same folder, then replace | O(l)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")  # O(1)
-    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)  # O(1)
-    try:  # O(1)
-        with os.fdopen(fd, "wb") as f:  # O(1)
-            f.write(data)  # O(l)
-        os.replace(tmp, path)  # O(1)
-    except BaseException:  # O(1)
-        Path(tmp).unlink(missing_ok=True)  # O(1)
-        raise  # O(1)
+    jsonfile.write_atomic(path, data, mode=0o600, mkdir=False)  # O(l)
 
 
 def write(nonce: str, env: Mapping[str, str], argv: Sequence[str], meta: Mapping[str, Any]) -> Path:  # O(n * l)
