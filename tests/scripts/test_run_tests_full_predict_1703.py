@@ -153,3 +153,12 @@ def test_background_env_full_no_rows(repo):
     root, home = repo
     assert rt(root, home, "--full").returncode == 0
     assert meta_of(root, home, "--full", "--env", "K=V")["predicted"] is None
+
+
+def test_full_non_git_folder_has_no_own_rows(tmp_path, home):
+    root = tmp_path / "plain"
+    (root / ".superlite").mkdir(parents=True)
+    suite_time.record(suite_time.default_path(), {"repo": "None", "host": socket.gethostname(), "command": CMD,
+                                                  "commit": "c", "tree": "t", "seconds": 90.0})
+    assert run_tests.own_rows_length(root, CMD) == (None, None)
+    assert run_tests.predicted_length(root, "full", CMD) == (None, None)
