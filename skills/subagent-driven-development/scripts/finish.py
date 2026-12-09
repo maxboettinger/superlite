@@ -954,13 +954,15 @@ def archive_subject(plan: str, root: Path, stem: str) -> str:  # O(file) convent
     return f"Archive run {stem}: plan, build report and ledger"  # O(1)
 
 
-def archive_lines(root: Path, plan_path: str, kept: Iterable[str], checkpoints: bool, trailers: Iterable[str] = ()) -> list[str]:  # O(changes*F) + spawns; commits the archives and says what is left to do
-    files = archive_files(root, plan_path, kept)  # O(F)
+def archive_lines(root: Path, plan_path: str, kept: Iterable[str], checkpoints: bool, trailers: Iterable[str] = (), only: bool = False) -> list[str]:  # O(changes*F) + spawns; commits the archives and says what is left to do; `only` commits and lists exactly `kept` (a follow-up ledger, #1571)
+    files = list(kept) if only else archive_files(root, plan_path, kept)  # O(F)
     listed = f"archived: {', '.join(files)}"  # O(F)
     if checkpoints:  # the run's work is uncommitted by design: no git call | O(1)
         return [f"{listed} (not committed: this run's tasks are checkpoints; run sl autocommit apply, then sl finish again)",  # O(1)
                 stamp_line(root, "", "checkpoints")]  # O(file)
-    subject = archive_subject(plan_path, root, Path(plan_path).stem)  # O(file)
+    import run_archive  # O(1)
+    stem = run_archive.archive_target(plan_path, str(root / ".superlite"))[1] or Path(plan_path).stem  # the topic stem of a .superlite plan (#1560) | O(file)
+    subject = archive_subject(plan_path, root, stem)  # O(file)
     state, detail = commit_archives(root, files, subject, list(trailers))  # O(files + repo) + spawns
     out: list[str | None]  # O(1)
     if state == "committed":  # O(1)
@@ -1071,14 +1073,30 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
         out.append(history_section(plan, sl_dir or str(Path(ledger).parent)))  # see history_section
         out.append("")  # O(1)
     kept = []  # O(1)
+    why = ""  # O(1)
+    root = run_sd.parent  # O(1)
     if archive and plan_path and Path(plan_path).is_file():  # O(1)
         import run_archive  # O(1)
-        kept = run_archive.keep_in_plans(str(plan_path), str(Path(ledger).resolve().parent))  # fails open | O(F)
+        kept = run_archive.keep_in_plans(str(plan_path), str(run_sd))  # fails open | O(F)
+        if not kept:  # O(1)
+            why = run_archive.archive_target(str(plan_path), str(run_sd))[2]  # O(file)
+            if why:  # O(1)
+                out.append(f"archived: none ({why}; sl orchestrator end keeps the plan, build report and progress.md in {run_archive.archive_dir(run_sd)})")  # O(1)
     if kept:  # O(1)
-        out += archive_lines(Path(ledger).resolve().parent.parent, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
+        out += archive_lines(root, plan_path, kept, bool(cp), trailers)  # O(changes*F) + spawns
+        out.append("")  # O(1)
+    elif archive and not plan_path and run_sd.name == ".superlite":  # an inline run: its ledger goes beside the earlier planned run's plan (#1571) | O(R)
+        import run_archive  # O(1)
+        earlier, files = run_archive.keep_followup(str(run_sd))  # fails open | O(R + size)
+        if files:  # O(1)
+            out += archive_lines(root, earlier, files, bool(cp), trailers, only=True)  # O(changes*F) + spawns
+        else:  # O(1)
+            out += ["progress.md: not archived in the repository (no earlier planned run of this checkout); "  # O(1)
+                    f"sl orchestrator end moves it to {run_archive.archive_dir(run_sd)}/",
+                    stamp_line(root, "", "none")]  # O(file)
         out.append("")  # O(1)
     elif archive:  # nothing archived: the stamp line still answers (#1246) | O(file)
-        out += [stamp_line(Path(ledger).resolve().parent.parent, "", "none"), ""]  # O(file)
+        out += [stamp_line(root, "", "none"), ""]  # O(file)
     out.append(f"open incidents: {len(incidents)} ({len(ranked_incidents(incidents))} distinct)")  # O(I + G log G)
     out += group_incidents(incidents)  # O(I + G log G)
     if incidents:  # the close form for one an obsolete or fixed one (#116) | O(1)

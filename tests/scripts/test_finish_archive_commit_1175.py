@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -44,8 +45,13 @@ def repo(tmp_path, monkeypatch):
     sd.mkdir()
     (sd / "progress.md").write_text("- Ruling: x\n", encoding="utf-8")
     (sd / "plan.md").write_text("# plan\n", encoding="utf-8")
+    (root / "docs" / "plans").mkdir(parents=True)  # a .superlite plan is archived only into an existing plans folder (#1560)
     monkeypatch.chdir(root)
     return root
+
+
+def plan_subject():
+    return f"Archive run {time.strftime('%Y-%m-%d')}-plan: plan, build report and ledger"
 
 
 def run(root, capsys, *extra, plan=".superlite/plan.md"):
@@ -93,7 +99,7 @@ def test_archives_committed_and_tree_clean(repo, capsys):
                                        "they outlive the worktree)")
     assert git(repo, "status", "--porcelain") == ""
     assert line(out, "WARNING: uncommitted") is None
-    assert git(repo, "log", "-1", "--format=%B") == "Archive run plan: plan, build report and ledger"
+    assert git(repo, "log", "-1", "--format=%B") == plan_subject()
 
 
 def test_rerun_unchanged(repo, capsys):
@@ -123,7 +129,7 @@ def test_checkpoint_mode_commits_nothing(repo, capsys):
 
 def test_plan_in_docs_plans_commits_plan_and_report(repo, capsys):
     plans = repo / "docs" / "plans"
-    plans.mkdir(parents=True)
+    plans.mkdir(parents=True, exist_ok=True)
     names = ("a.md", "a.build-report.md", "a.build-report.json")
     for name in names:
         (plans / name).write_text(name + "\n", encoding="utf-8")
@@ -208,7 +214,7 @@ def test_trailers_end_the_message(repo, capsys):
     code, _ = run(repo, capsys, "--trailer", "Claude-Session: https://x", "--trailer", "Reviewed-by: y")
     assert code == 0
     assert git(repo, "log", "-1", "--format=%B").splitlines() == [
-        "Archive run plan: plan, build report and ledger", "", "Claude-Session: https://x", "Reviewed-by: y"]
+        plan_subject(), "", "Claude-Session: https://x", "Reviewed-by: y"]
 
 
 def test_bad_trailer_exits_2_before_writing(repo, capsys):
@@ -217,13 +223,13 @@ def test_bad_trailer_exits_2_before_writing(repo, capsys):
     assert code == 2
     assert out.startswith("finish: --trailer") and "'bad'" in out
     assert "apply:" not in out
-    assert not (repo / "docs").exists()
+    assert not any((repo / "docs" / "plans").iterdir())
     assert head(repo) == before
 
 
 def test_commit_archives_states(repo):
     plans = repo / "docs" / "plans"
-    plans.mkdir(parents=True)
+    plans.mkdir(parents=True, exist_ok=True)
     (plans / "a.md").write_text("a\n", encoding="utf-8")
     args = (repo, ["docs/plans/a.md"], "Archive run a: plan, build report and ledger", [])
     assert finish.commit_archives(*args) == ("committed", head(repo))
@@ -258,3 +264,13 @@ def test_commit_archives_without_git(repo, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     state, reason = finish.commit_archives(repo, ["a.md"], "s", [])
     assert state == "failed" and "git" in reason
+
+
+def test_no_plans_folder_archives_nothing(repo, capsys):
+    (repo / "docs" / "plans").rmdir()
+    (repo / "docs").rmdir()
+    before = head(repo)
+    code, out = run(repo, capsys)
+    assert code == 0
+    assert line(out, "archived: ").startswith("archived: none (no plans folder in the checkout")
+    assert head(repo) == before and not (repo / "docs").exists()
