@@ -73,10 +73,11 @@ def test_first_brief_report_is_not_signed_out(world):
     assert rw.send_brief(world.sd, "W1", brief(world), "Q1") == "Q1"
 
 
-def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys):
+@pytest.mark.parametrize("last", ["Not logged in · Please run /login", "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"])
+def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys, last):
     busy(world)
     monkeypatch.setattr(rw.fr, "sync", lambda sd, wid: 0)
-    stop(world, "Not logged in · Please run /login", t=2000)
+    stop(world, last, t=2000)
     name = record(world)["name"]
     assert rw.states(world.sd) == {name: "blocked"}
     assert "claude1" in (world.sd / "room-skip.json").read_text()
@@ -84,11 +85,12 @@ def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys):
     assert rw.states(world.sd) == {name: "blocked"} and capsys.readouterr().err == ""
 
 
-def test_states_leaves_working_and_reported_alone(world, monkeypatch):
+@pytest.mark.parametrize("last", ["Not logged in · Please run /login", "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"])
+def test_states_leaves_working_and_reported_alone(world, monkeypatch, last):
     busy(world)
     monkeypatch.setattr(rw.fr, "sync", lambda sd, wid: 0)
     name = record(world)["name"]
-    stop(world, "Not logged in · Please run /login", t=2000)
+    stop(world, last, t=2000)
     world.fh.agent_map = {name: "working"}
     assert rw.states(world.sd) == {name: "working"}
     world.fh.agent_map = {name: "idle"}

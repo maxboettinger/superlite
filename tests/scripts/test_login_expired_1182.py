@@ -33,3 +33,8 @@ def test_login_screen_login_expired():
 def test_old_marks_kept(t):
     assert fra.signed_out_stop({"last": t}) is True
     assert ac.sign_in_screen(t) is True
+
+
+def test_login_screen_ignores_midsentence_login_expired():
+    assert fra.login_screen("Investigate the Login expired case") is False
+    assert fra.login_screen("│ " + EXPIRED) is True
