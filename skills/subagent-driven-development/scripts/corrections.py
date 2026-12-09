@@ -3,7 +3,7 @@
 
     corrections.py add TEXT [--root DIR]    record one line (whitespace collapsed, home paths as `~`, at most 300
                                             characters); refused (exit 2) for empty text, a secret or an e-mail address,
-                                            or a file that would pass 2,048 bytes; a duplicate is a no-op
+                                            or a file that would pass 2,048 bytes (rm too); a duplicate is a no-op
     corrections.py list [--root DIR]        the numbered lines
     corrections.py rm N [--root DIR]        drop line N
 
@@ -50,7 +50,7 @@ def _read(root: Path) -> str | None:  # O(b)
 
 
 def _frontmatter(text: str) -> str:  # O(b)
-    """The leading `---` ... `---` block with its closing newline; "" when there is none or it never closes."""
+    """The leading `---` ... `---` block with its closing line as written; "" when there is none or it never closes."""
     if not text.startswith("---\n"):  # O(1)
         return ""  # O(1)
     pos = 4  # O(1)
@@ -58,7 +58,7 @@ def _frontmatter(text: str) -> str:  # O(b)
         end = text.find("\n", pos)  # O(b)
         ln = text[pos:] if end < 0 else text[pos:end]  # O(b)
         if ln.rstrip() == "---":  # O(1)
-            return text[:pos] + "---\n"  # O(b)
+            return text[:pos] + ln + "\n"  # the closing line as written | O(b)
         if end < 0:  # O(1)
             return ""  # O(1)
         pos = end + 1  # O(1)
@@ -210,8 +210,10 @@ def remove(root: Path, n: int, commit: bool = True) -> tuple[int, str]:  # O(b) 
         return 2, f"corrections: refused: no line {n} (the file has {len(items)})"  # O(1)
     gone = items.pop(n - 1)  # O(n)
     prefix = _frontmatter(_read(root) or "")  # O(b)
-    _write(root, items, prefix)  # O(b)
     size = len(_render(items, prefix).encode("utf-8"))  # O(b)
+    if size > MAX_BYTES:  # the rewrite adds the header a hand-made file lacks | O(1)
+        return 2, f"corrections: refused: the file would pass the {MAX_BYTES}-byte cap ({size} bytes); edit it by hand"  # O(1)
+    _write(root, items, prefix)  # O(b)
     msg = f"corrections: removed line {n} ({len(items)} left, {size}/{MAX_BYTES} bytes)"  # O(1)
     return 0, msg + (_commit(root, "remove " + gone) if commit else "")  # O(1)
 

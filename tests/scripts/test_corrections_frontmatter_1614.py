@@ -71,3 +71,23 @@ def test_no_frontmatter_unchanged_bytes(tmp_path):
     corrections.add(tmp_path, "two", commit=False)
     assert p.read_text().startswith("# Corrections\n\n")
     assert p.read_text() == H + "- one\n- two\n"
+
+
+def test_rm_over_cap_refused_unchanged(tmp_path, capsys):
+    fm = "---\nx: " + "a" * 1686 + "\n---\n"
+    keep = "c" * (2000 - len(fm) - len("- b\n- \n"))
+    text = fm + "- b\n- " + keep + "\n"
+    assert len(text.encode()) == 2000
+    p = put(tmp_path, text)
+    before = p.read_bytes()
+    assert corrections.main(["--root", str(tmp_path), "rm", "1"]) == 2
+    size = len(corrections._render([keep], fm).encode())
+    assert size > 2048
+    assert capsys.readouterr().err.strip() == (
+        f"corrections: refused: the file would pass the 2048-byte cap ({size} bytes); edit it by hand")
+    assert p.read_bytes() == before
+
+
+def test_frontmatter_keeps_closing_line():
+    assert corrections._frontmatter("---\na: 1\n---  \nrest") == "---\na: 1\n---  \n"
+    assert corrections._frontmatter("---\na: 1\n---") == "---\na: 1\n---\n"
