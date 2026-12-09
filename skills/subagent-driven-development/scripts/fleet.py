@@ -83,6 +83,7 @@ import accounts as ac  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import fleet_waits  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import jsonfile  # noqa: E402 | O(1)
 import machine_load as ml  # noqa: E402 | O(1)
 import pool  # noqa: E402 | O(1)
 import routing  # noqa: E402 | O(1)
@@ -120,9 +121,7 @@ def write_gh_seal(sd: str | Path, base_env: Mapping[str, str]) -> Path | None:  
     if not env:  # O(1)
         return None  # O(1)
     p = Path(sd) / GH_SEAL_FILE  # O(1)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1)
-    tmp.write_text(json.dumps({"env": env}, indent=2) + "\n", encoding="utf-8")  # O(1)
-    os.replace(tmp, p)  # O(1) a lead and its workers share the file: never torn
+    jsonfile.write_atomic(p, json.dumps({"env": env}, indent=2) + "\n", mkdir=False)  # O(1) a lead and its workers share the file: never torn
     return p  # O(1)
 
 

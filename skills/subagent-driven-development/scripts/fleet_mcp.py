@@ -11,12 +11,13 @@ from __future__ import annotations  # O(1)
 
 import hashlib  # O(1)
 import json  # O(1)
-import os  # O(1)
+import os  # noqa: F401 | O(1) test_fleet_mcp_576 patches fleet_mcp.os.replace
 import subprocess  # O(1)
 import sys  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 
+import jsonfile  # O(1)
 import testcmd  # O(1)
 
 MCP_ROLES = ("implementer", "fixer", "package-reviewer")  # O(1)
@@ -34,11 +35,7 @@ XCODE_NOTE = (XCODE_HEAD + "Render every Preview you add or change with RenderPr
 
 
 def _load(path: str | Path) -> dict[str, Any]:  # a JSON object from path, {} when missing, unreadable or not an object | O(f)
-    try:  # O(1)
-        d = json.loads(Path(path).read_text(encoding="utf-8"))  # O(f)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return d if isinstance(d, dict) else {}  # O(1)
+    return jsonfile.read_object(path)  # O(f)
 
 
 def _names(project: Path, quiet: bool = False) -> list[str]:  # server names from test-cmd.json "mcp", else the stack default | O(n + f)
@@ -129,10 +126,7 @@ def write_config(sd: str | Path, servers: dict[str, Any]) -> Path | None:  # <sd
         return None  # O(1)
     body = json.dumps({"mcpServers": servers}, sort_keys=True, indent=2)  # O(k)
     path = Path(sd) / "fleet" / f"mcp-{hashlib.sha256(body.encode('utf-8')).hexdigest()[:10]}.json"  # O(k)
-    path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")  # a reader never sees a half-written file while workers spawn together | O(1)
-    tmp.write_text(body + "\n", encoding="utf-8")  # O(k)
-    os.replace(tmp, path)  # O(1)
+    jsonfile.write_atomic(path, body + "\n")  # a reader never sees a half-written file while workers spawn together | O(k)
     return path  # O(1)
 
 
