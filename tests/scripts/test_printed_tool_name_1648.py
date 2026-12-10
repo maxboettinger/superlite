@@ -72,7 +72,7 @@ def test_wave_wait_without_tool_names_no_remote_command(monkeypatch):
     bb = reload("backlog_brief")
     try:
         text = bb.WAVE_WAIT.format(sl="/s/sl")
-        assert "a one-off remote run) gets no background wait" in text and "maxapp" not in text and "remote '<command>'" not in text
+        assert "a one-off remote run) that fits one Bash call" in text and "maxapp" not in text and "remote '<command>'" not in text
     finally:
         monkeypatch.setenv("SUPERLITE_SHIP_TOOL", "maxapp")
         reload("backlog_brief")

@@ -112,7 +112,9 @@ def test_task_plan_dir_runs_cmd(tmp_path):
     (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
     cp = run(tmp_path, "--fast", "some_test.py", "--task", "T1", "--plan", ".superlite")
     assert "T1 runs its **Tests:** cmd: echo 3 passed" in cp.stderr, cp.both
-    assert summary(tmp_path)["passed"] == 3
+    data = summary(tmp_path)
+    assert data["passed"] == 4
+    assert data["paths_run_after_cmd"] == ["some_test.py"]
     old = os.getcwd()
     os.chdir(tmp_path)
     try:

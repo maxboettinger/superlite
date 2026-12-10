@@ -40,6 +40,8 @@ NO_RESULT = re.compile(r"^tests: no result yet after (\S+) s(?: \(([^)\r\n]*)\))
 PID_PART = re.compile(r"\bpid (\d+) still running\b")  # O(1)
 SESSION_LINES = 200  # O(1)  transcript lines read for the session start (#914)
 SESSION_BYTES = 1_000_000  # O(1)  characters read for it
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # O(1)  an id that is safe as a file name (#1873)
+KEPT_BASELINES = 20  # O(1)  newest session baselines kept
 
 
 def unit_command(wait: float) -> str:  # O(1)
@@ -376,6 +378,53 @@ def changed_since(root: Path, paths: list[str], start: float) -> bool:  # a path
     return False  # O(1)
 
 
+def baseline_path(state: Path, sid: object) -> Path | None:  # None for an id that is no safe file name | O(1)
+    if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):  # O(1)
+        return None  # O(1)
+    return state.parent / "sessions" / f"{sid}.json"  # O(1)
+
+
+def raw_digest(root: Path, path: str) -> str | None:  # None when the file is gone; any other read error raises | O(size)
+    try:  # O(1)
+        return hashlib.sha256((root / path).read_bytes()).hexdigest()[:16]  # O(size)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):  # a file replaced by a folder is gone from the layer too | O(1)
+        return None  # O(1)
+
+
+def mtime_or_zero(path: Path) -> float:  # a file a concurrent prune unlinked sorts oldest | O(1)
+    try:  # O(1)
+        return path.stat().st_mtime  # O(1)
+    except OSError:  # O(1)
+        return 0.0  # O(1)
+
+
+def record_baseline(root: Path, state: Path, sid: object) -> None:  # the content of every repository file at the session's start, so one in no layer now, as after a dropped tui keyword, still compares equal; written once per session id (#1873) | O(n * size)
+    path = baseline_path(state, sid)  # O(1)
+    if path is None or path.exists():  # O(1)
+        return  # O(1)
+    try:  # a read or write error or a concurrent prune leaves the session without a baseline, never a crashed hook | O(1)
+        layer_store.write_json(path, {"root": checkout_key(root), "files": {p: raw_digest(root, p) for p in existing_files(root)}})  # O(n * size)
+        others = sorted((p for p in path.parent.glob("*.json") if p != path), key=mtime_or_zero, reverse=True)  # O(s log s)
+        for old in others[KEPT_BASELINES - 1:]:  # O(s)
+            old.unlink(missing_ok=True)  # O(1)
+    except OSError:  # O(1)
+        return  # O(1)
+
+
+def changed_from_baseline(root: Path, state: Path, sid: object, paths: list[str]) -> bool | None:  # whether a path's content differs from the session's baseline, None without a readable one for this checkout | O(n * size)
+    path = baseline_path(state, sid)  # O(1)
+    if path is None:  # O(1)
+        return None  # O(1)
+    try:  # O(1)
+        data = layer_store.read_json(path)  # O(size)
+        files = data.get("files")  # O(1)
+        if data.get("root") != checkout_key(root) or not isinstance(files, dict):  # O(1)
+            return None  # O(1)
+        return any(raw_digest(root, p) != files.get(p) for p in set(paths))  # O(n * size)
+    except Exception:  # O(1)  the mtime rule decides, never silence
+        return None  # O(1)
+
+
 def write_stamp(root: Path, state: Path, layer: str, digests: dict[str, str] | None = None, stamp: dict[str, Any] | None = None) -> None:  # digests taken before a run keep a file changed during it unstamped | O(1)
     digests = layer_digests(layer, Path(root)) if digests is None else digests  # O(n * size)
     layer_store.record_green(state, layer, hash_digests(digests), digests, checkout=checkout_key(root), stamp=stamp)  # O(n)
@@ -409,11 +458,19 @@ def hook_check(args: argparse.Namespace) -> int:  # O(1)
     state = Path(args.state) if args.state else layer_store.store_path(root)  # O(1)
     if any((root / ".superlite" / m).exists() for m in MARKERS):  # O(1)
         return 0  # O(1)
+    if data.get("hook_event_name") == "SessionStart":  # O(1)
+        if data.get("source") in ("startup", "clear"):  # a resumed or compacted session has already changed files | O(1)
+            record_baseline(root, state, data.get("session_id"))  # O(n * size)
+        return 0  # O(1)
     changes = stale_changes(root, state)  # O(L * n)
     if not changes:  # O(1)
         return 0  # O(1)
-    start = session_start(data.get("transcript_path"))  # O(1)
-    if start is not None and not changed_since(root, [p for paths in changes.values() for p in paths], start):  # O(n)
+    paths = [p for found in changes.values() for p in found]  # O(n)
+    changed = changed_from_baseline(root, state, data.get("session_id"), paths)  # O(n * size)
+    if changed is None:  # no baseline: the file times decide | O(1)
+        start = session_start(data.get("transcript_path"))  # O(1)
+        changed = start is None or changed_since(root, paths, start)  # O(n)
+    if not changed:  # O(1)
         return 0  # O(1)  the session changed no file of a stale layer: a reviewer is not gated on earlier changes (#914)
     names = " ".join(changes)  # O(L)
     reason = f"{names} not run since the last change: run `python3 scripts/test_layers.py run {names}` or `stamp <layer> --ruling \"<why>\"` (status: python3 scripts/test_layers.py status)"  # O(L)
