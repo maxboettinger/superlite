@@ -8,9 +8,10 @@ import fleet_lead as fl  # noqa: E402
 CHECKPOINT = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `/s/sl autocommit apply --plan .superlite` "
               "puts every task on the branch before `/s/sl finish`; a run with no plan task ids (a debug run with scope from "
               "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")
-AD_HOC = ("An ad-hoc check (a repetition loop under load, a one-off `maxapp remote '<command>'` run) gets no background wait "
-          "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
-          "into several such calls.")
+AD_HOC = ("An ad-hoc check (a repetition loop under load, a one-off `maxapp remote '<command>'` run) that fits one Bash call "
+          "runs in the foreground, with a timeout of at most 600000 ms; a longer one runs as `/s/sl run_tests --run '<command>' "
+          "--background` (`--limit S` past an hour), and you wait on it with `/s/sl fleet wait --wave --tests <summary path> "
+          "--timeout 540000 --plan .superlite`, never with a background command or a polling loop.")
 
 
 def test_finish_order_names_checkpoint_and_plain_commit():

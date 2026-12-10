@@ -354,9 +354,9 @@ WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave wit
              "wait still reports every worker that finished meanwhile. A shell loop that polls (`sleep`, `until grep`) is a defect: "
              "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off "
              + (f"`{TOOL} remote '<command>'` run" if ship_tool.name() else "remote run")
-             + ") gets no background wait "
-             "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
-             "into several such calls.")  # O(1)
+             + ") that fits one Bash call runs in the foreground, with a timeout of at most 600000 ms; a longer one runs as "
+             "`{sl} run_tests --run '<command>' --background` (`--limit S` past an hour), and you wait on it with `{sl} fleet wait "
+             "--wave --tests <summary path> --timeout 540000 --plan .superlite`, never with a background command or a polling loop.")  # O(1)
 
 BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final review (UI screenshots go in .superlite/render/, its packet lists them), the test layers. "
               "Builds: the verdict is `sl run_tests` (the project's test command"
