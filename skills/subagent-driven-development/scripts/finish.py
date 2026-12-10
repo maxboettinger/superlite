@@ -6,7 +6,7 @@
 Collects, from the progress ledger, every `Ruling:` line (in order), the
 commits and the run's test result (the last `tests full` line that is not a recorded one, else the newest line; a newer run, a recorded one too, prints beside it with the commits made after the full run, #498, #593), plus the open incidents from the log. Open means what the
 review packet counts: an incident on a file no longer on disk (inside a git checkout) or at a location a ledger `Ruling:` names, a location whose newest entry is resolved, and a test-failure the newest
-covering test summary shows green (a later full run covers every run_tests failure), are not open.
+covering test summary shows green (a later full run covers every run_tests failure) or a run_tests test-failure whose test file changed after it was logged (as `sl incident resolve` rules, #1775), are not open.
 Ledger and log default to the run folder of `--plan` once it holds a run (else the session's run, #178). The
 superlite-side stops of the run (guard blocks and rewrites, guard errors, test runs with no result, commit scope
 blocks) print as one line, `superlite stops this run: N kind (tool), ...`, and each is also logged as an `auto`
@@ -205,6 +205,12 @@ def open_incidents(path: str | Path, summary: dict[str, Any] | list[dict[str, An
     entries = pt.read_incidents(Path(path), top)  # O(I) every parsed entry, resolved ones included; paths as the packet normalizes them
     entries = _drop_gone_and_ruled(pt, Path(path), entries, top, ledger)  # O(I*R*m + I) as the packet leaves them out (B127)
     entries = [e for e in entries if not _stale(pt, e, summary)]  # the packet drops stale test failures before it counts open entries | O(I*F)
+    try:  # a run_tests failure whose test file changed after it was logged is outdated, as `sl incident resolve` rules (#1775) | O(K*(B + F*d))
+        import state  # O(1) a sibling script, on sys.path since _pt_review | O(1)
+        outdated = {id(e) for e, _ in pt.outdated_incidents(top or state.project(Path(path).resolve().parent), entries, None)}  # a private log has no git top: the launch checkout | O(K*(B + F*d))
+        entries = [e for e in entries if id(e) not in outdated]  # O(I)
+    except Exception:  # noqa: BLE001 | O(1)
+        pass  # O(1) keep the entries
     return pt.open_entries(entries, [])  # O(I) the packet's open filter; the stale ones are gone already
 
 
@@ -537,6 +543,20 @@ def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None: 
         return (base, rows) if rows else None  # O(1)
     except Exception:  # noqa: BLE001 | O(1)
         return None  # O(1)
+
+
+def inline_review(sd: str | Path) -> list[str]:  # O(B)
+    """-> the compaction block's closing-review lines of an inline build whose final review is not approved (#1794), each `next: X` as `- X`.
+    [] when approved, for the small flow, with no inline marker or on any error."""
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import compact_text  # O(1)
+        rows = compact_text.review_lines(Path(sd))  # O(B)
+        if not rows or not rows[0].startswith("final review:") or rows[0].startswith("final review: approved"):  # O(1)
+            return []  # O(1)
+        return [f"- {r[6:]}" if r.startswith("next: ") else r for r in rows]  # O(rows)
+    except Exception:  # noqa: BLE001 | O(1)
+        return []  # O(1)
 
 
 def inline_red(sd: str | Path, base: str, log: str | Path) -> list[str]:  # O(files) + git spawns
@@ -1087,12 +1107,14 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out = ["# superlite run summary", ""]  # O(1)
     run_sd = Path(ledger).resolve().parent  # O(d)
     inline = None  # (base, commits) of a run with no plan document and no commit line (#668) | O(1)
+    inline_rev: list[str] = []  # O(1)
     inline_run_base = None  # base of such a run, also with zero commits (#1793) | O(1)
     if not commits and not plan:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import orchestrator  # O(1)
         if plan == "" or orchestrator.plan_file(run_sd) is None:  # O(1)
             inline = inline_commits(run_sd)  # O(C) + spawns
+            inline_rev = inline_review(run_sd)  # the owed final review of an inline build (#1794) | O(B)
             inline_run_base = inline[0] if inline else inline_base(run_sd)  # O(1) + spawns
             have = set(rulings)  # O(R)
             rulings = rulings + [r for r in spec_rulings(run_sd) if r not in have]  # O(R)
@@ -1153,6 +1175,7 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
         out.append("tests: none recorded")  # O(1)
     out += packet_lines(sl_dir or Path(ledger).parent)  # O(S*F)
     out += review_lines(sl_dir or Path(ledger).parent)  # spawns
+    out += inline_rev  # O(rows)
     out.append("")  # O(1)
     out.append(unblocked_report(ledger, lint_log))  # see unblocked_report
     out.append("")  # O(1)
@@ -1271,7 +1294,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(R*w + I*w)
         return 2  # O(1)
     plan = a.plan  # O(1)
     import orchestrator  # O(1)
-    if plan and Path(plan).is_dir():  # a run folder: its plan file, "" when it has none (an inline run, #668) | O(d)
+    if plan and (Path(plan).is_dir() or Path(plan).name == ".superlite"):  # a run folder, also a bare `.superlite` that state resolves from a subfolder: its plan file, "" when it has none (an inline run, #668) | O(d)
         found = orchestrator.plan_file(state.plan_dir(plan))  # O(d + file)
         plan = str(found) if found else ""  # O(1)
     elif not plan and orchestrator.plan_file(sd) is None:  # O(d)

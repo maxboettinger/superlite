@@ -23,7 +23,7 @@ from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
-__all__ = ["instructions", "continuation", "own_lead", "inline_lines"]
+__all__ = ["instructions", "continuation", "own_lead", "inline_lines", "review_lines"]
 
 _LINE_MAX = 300
 _STATE_MAX = 3000
@@ -167,11 +167,12 @@ def _branch(w: Path) -> str:  # O(1)
     return head[:7]  # O(1)
 
 
-def _last_review(files: list[Path], bound: int | None) -> tuple[int, str] | None:  # O(B)
+def _last_review(files: list[Path], bound: int | None, kept: list[Path], branch: str) -> tuple[int, str] | None:  # O(B)
     """(epoch milliseconds, start of the reply) of the newest counted final-reviewer stop at or after bound, else None. A
-    `superlite:final-reviewer` stop counts; a `fleet:superlite:final-reviewer` stop counts when its reply holds `Verdict:`."""
+    `superlite:final-reviewer` stop counts; a `fleet:superlite:final-reviewer` stop counts when its reply holds `Verdict:`.
+    A line of a kept file counts only when its `branch` is a non-empty string equal to branch."""
     best: tuple[int, str] | None = None  # O(1)
-    for f in files:  # O(1)
+    for f, needs_branch in [(f, False) for f in files] + [(f, True) for f in kept]:  # O(1)
         try:  # O(1)
             with open(f, encoding="utf-8", errors="replace") as fh:  # O(1)
                 for raw in fh:  # O(lines)
@@ -182,6 +183,8 @@ def _last_review(files: list[Path], bound: int | None) -> tuple[int, str] | None
                     except ValueError:  # O(1)
                         continue  # O(1)
                     if not isinstance(e, dict) or e.get("ev") != "stop" or not isinstance(e.get("t"), (int, float)):  # O(1)
+                        continue  # O(1)
+                    if needs_branch and not (branch and e.get("branch") == branch):  # O(1)
                         continue  # O(1)
                     typ, last = e.get("type"), str(e.get("last") or "")  # O(1)
                     if typ != "superlite:final-reviewer" and not (typ == "fleet:superlite:final-reviewer" and "Verdict:" in last):  # O(1)
@@ -197,10 +200,9 @@ def _last_review(files: list[Path], bound: int | None) -> tuple[int, str] | None
     return best  # O(1)
 
 
-def inline_lines(sd: Path) -> list[str]:  # O(B)
-    """The inline build of state folder sd (no plan): flow and start, worktree and branch, design and packet files, and
-    the state of its closing final review (#1573, #1586). [] when sd marks no inline build. A link to a worktree that
-    holds a run marker (a planned run) counts as no link."""
+def _build(sd: Path) -> tuple[str, list[int], Path | None, list[Path]] | None:  # O(B)
+    """(flow, start times, worktree, state folders) of the inline build of state folder sd, None when sd marks none. A link
+    to a worktree that holds a run marker (a planned run) counts as no link."""
     import state  # noqa: PLC0415 | O(1)
     marker = _json_obj(sd / "inline-flow.json")  # O(B)
     link = _json_obj(sd / "worktree.json")  # O(B)
@@ -208,23 +210,65 @@ def inline_lines(sd: Path) -> list[str]:  # O(B)
     w = Path(path) if isinstance(path, str) and path and Path(path).is_dir() else None  # O(1)
     if w is not None and state.has_run(w / ".superlite"):  # O(1)
         w = None  # O(1)
-    flow = marker.get("flow") if isinstance(marker.get("flow"), str) else ""  # O(1)
+    raw = marker.get("flow")  # O(1)
+    flow = raw if isinstance(raw, str) else ""  # O(1)
     if not flow and w is None:  # O(1)
-        return []  # O(1)
+        return None  # O(1)
     ats = [a for a in (_int(marker.get("at")), _int(link.get("at") if w is not None else None)) if a is not None]  # O(1)
-    since = min(ats) if ats else None  # O(1)
-    bound = max(ats) if ats else None  # O(1)
-    where = "no worktree recorded"  # O(1)
     if w is None and state.linked_worktree(sd.parent):  # a marker-only folder inside a linked worktree's own .superlite | O(1)
         w = sd.parent  # O(1)
-    if w is not None:  # O(1)
-        br = _branch(w)  # O(1)
-        where = f"worktree {w}" + (f" (branch {br})" if br else "")  # O(1)
-    out = [f"inline build: flow {flow or 'not marked'} since {_utc(since) if since is not None else 'an unknown time'}; {where}"]  # O(1)
     folders: list[Path] = []  # each state folder once, by realpath | O(1)
     for d in ([w / ".superlite"] if w is not None else []) + [sd]:  # O(1)
         if os.path.realpath(d) not in [os.path.realpath(x) for x in folders]:  # O(1)
             folders.append(d)  # O(1)
+    return flow, ats, w, folders  # O(1)
+
+
+def _review(sd: Path, flow: str, ats: list[int], w: Path | None, folders: list[Path]) -> list[str]:  # O(B)
+    """The closing-review lines of a build read by _build."""
+    import state  # noqa: PLC0415 | O(1)
+    if flow == "small":  # O(1)
+        return ["review: small flow: one superlite:package-reviewer on the diff closes it; a build that grew into a "
+                "feature owes a fresh superlite:final-reviewer instead"]  # O(1)
+    bound = max(ats) if ats else None  # O(1)
+    files = [f for d in folders for f in [d / "metrics.jsonl"] + sorted(d.glob("remote/*/metrics.jsonl"))]  # O(files)
+    seen = _last_review(files, bound, [d / "final-reviews.jsonl" for d in folders],
+                        _branch(w if w is not None else state.project(sd)))  # O(B)
+    gate = "before a commit to the default branch, a push or a ship"  # O(1)
+    if seen is not None:  # O(1)
+        at, last = _utc(seen[0] // 1000), seen[1]  # O(1)
+        if "Verdict: CHANGES_REQUESTED" in last:  # O(1)
+            return [f"final review: owed, the superlite:final-reviewer at {at} requested changes",
+                    f"next: fix its findings, then run a fresh superlite:final-reviewer {gate}"]  # O(1)
+        if "Verdict: APPROVED" in last and "partial" not in last.lower():  # O(1)
+            return [f"final review: approved at {at}"]  # O(1)
+        return [f"final review: a superlite:final-reviewer stopped at {at}, its reply's start names no approval; "
+                f"read its verdict {gate}"]  # O(1)
+    return [f"final review: owed, no superlite:final-reviewer approved since {_utc(bound) if bound is not None else 'the start'}",
+            f"next: {gate}: save the design as .superlite/design.md, run sl plan_tools packet --inline --spec "
+            ".superlite/design.md --base <start-sha>, then a fresh superlite:final-reviewer (a trivial change: say so and "
+            "skip it)"]  # O(1)
+
+
+def review_lines(sd: Path) -> list[str]:  # O(B)
+    """The closing-review lines of sd's inline build (#1794, #1865), [] when sd marks none."""
+    build = _build(sd)  # O(B)
+    return [] if build is None else _review(sd, *build)  # O(B)
+
+
+def inline_lines(sd: Path) -> list[str]:  # O(B)
+    """The inline build of state folder sd (no plan): flow and start, worktree and branch, design and packet files, and
+    the state of its closing final review (#1573, #1586). [] when sd marks no inline build."""
+    build = _build(sd)  # O(B)
+    if build is None:  # O(1)
+        return []  # O(1)
+    flow, ats, w, folders = build  # O(1)
+    since = min(ats) if ats else None  # O(1)
+    where = "no worktree recorded"  # O(1)
+    if w is not None:  # O(1)
+        br = _branch(w)  # O(1)
+        where = f"worktree {w}" + (f" (branch {br})" if br else "")  # O(1)
+    out = [f"inline build: flow {flow or 'not marked'} since {_utc(since) if since is not None else 'an unknown time'}; {where}"]  # O(1)
     held = 0  # O(1)
     for d in folders:  # O(1)
         names = [n for n in ["design.md"] + sorted(p.name for p in d.glob("review-packet*.md")) if (d / n).is_file()]  # O(files)
@@ -233,28 +277,7 @@ def inline_lines(sd: Path) -> list[str]:  # O(B)
             held += 1  # O(1)
     if not held:  # O(1)
         out.append("inline state: no design.md or review packet yet")  # O(1)
-    if flow == "small":  # O(1)
-        out.append("review: small flow: one superlite:package-reviewer on the diff closes it; a build that grew into a "
-                   "feature owes a fresh superlite:final-reviewer instead")  # O(1)
-        return out  # O(1)
-    seen = _last_review([d / "metrics.jsonl" for d in folders], bound)  # O(B)
-    gate = "before a commit to the default branch, a push or a ship"  # O(1)
-    if seen is not None:  # O(1)
-        at, last = _utc(seen[0] // 1000), seen[1]  # O(1)
-        if "Verdict: CHANGES_REQUESTED" in last:  # O(1)
-            out += [f"final review: owed, the superlite:final-reviewer at {at} requested changes",
-                    f"next: fix its findings, then run a fresh superlite:final-reviewer {gate}"]  # O(1)
-        elif "Verdict: APPROVED" in last and "partial" not in last.lower():  # O(1)
-            out.append(f"final review: approved at {at}")  # O(1)
-        else:  # O(1)
-            out.append(f"final review: a superlite:final-reviewer stopped at {at}, its reply's start names no approval; "
-                       f"read its verdict {gate}")  # O(1)
-        return out  # O(1)
-    out += [f"final review: owed, no superlite:final-reviewer approved since {_utc(bound) if bound is not None else 'the start'}",
-            f"next: {gate}: save the design as .superlite/design.md, run sl plan_tools packet --inline --spec "
-            ".superlite/design.md --base <start-sha>, then a fresh superlite:final-reviewer (a trivial change: say so and "
-            "skip it)"]  # O(1)
-    return out  # O(1)
+    return out + _review(sd, *build)  # O(B)
 
 
 def own_lead(sl_dir: str, sid: str | None) -> str | None:  # O(n * w) the id of this session's stopped lead whose run folder is sl_dir, else None (#1471)
