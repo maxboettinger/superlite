@@ -488,7 +488,7 @@ def test_run_holds_lock_during_command(repo, tmp_path):
     lock = store_file(repo).parent / "running.json"
     cmd = f"unit=cp {shlex.quote(str(lock))} {shlex.quote(str(seen))}"
     assert cli(repo, "run", "unit", "--command-override", cmd).returncode == 0
-    assert json.loads(seen.read_text())["unit"]["digest"] == tl.layer_hash("unit", repo)
+    assert [r["digest"] for r in json.loads(seen.read_text())["unit"].values()] == [tl.layer_hash("unit", repo)]
 
 
 def test_stamp_ruling_records_green(repo):
