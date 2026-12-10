@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -72,11 +73,12 @@ def test_leftover_py_runs_after_cmd(tmp_path):
     lines = ledger_lines(tmp_path)
     assert len(lines) == 1 and lines[0].startswith("- tests fast passed=2 failed=0"), lines
     assert cp.stderr.count(NOTE) == 1, cp.stderr
+    assert cp.stderr.index("runs its **Tests:** cmd:") < cp.stderr.index(NOTE), cp.stderr
     outs = s["outputs"]
     assert len(outs) == 2 and outs[0] != outs[1] and s["output"] == outs[0]
     assert "cmd-half-marker" in Path(outs[0]).read_text(encoding="utf-8")
     assert "leftover-marker" in Path(outs[1]).read_text(encoding="utf-8")
-    assert not list((tmp_path / ".superlite").glob("test-summary.cmd.json")) and not list((tmp_path / ".superlite").glob("test-summary.paths.json"))
+    assert not list((tmp_path / ".superlite").glob("test-summary.cmd*.json")) and not list((tmp_path / ".superlite").glob("test-summary.paths*.json"))
 
 
 def test_leftover_red_makes_call_red(tmp_path):
@@ -151,6 +153,8 @@ def test_cmd_no_result_keeps_naming(tmp_path):
     assert cp.returncode == 2, cp.stderr
     assert summary(tmp_path)["paths_not_run"] == ["tests/a.sh", "tests/test_b.py"]
     assert not (tmp_path / "b.ran").exists()
+    assert NOTE not in cp.stderr, cp.stderr
+    assert "run them without --task: run_tests --fast tests/test_b.py" in cp.stderr, cp.stderr
 
 
 EMPTY_B = "X = 1\n"
@@ -172,6 +176,40 @@ def test_leftover_no_result_keeps_cmd_counts(tmp_path):
     assert cp.returncode == alone.returncode != 0, (cp.stderr, alone.stderr)
     check_leftover_stop(tmp_path)
     assert not ledger_lines(tmp_path)[1:], ledger_lines(tmp_path)
+    counts = [ln for ln in cp.stdout.splitlines() if re.fullmatch(r"\d+ \d+ \d+ [\d.]+", ln)]
+    assert len(counts) == 1 and counts[0].startswith("1 0 0 "), cp.stdout
+
+
+def test_leftover_limit_keeps_cmd_counts(tmp_path):
+    setup(tmp_path, b="import time\n\n\ndef test_b():\n    time.sleep(5)\n")
+    cp = task(tmp_path, "tests/a.sh", "tests/test_b.py", extra=("--limit", "1"))
+    assert cp.returncode == 2, cp.stderr
+    s = summary(tmp_path)
+    assert s["passed"] == 1 and "wall-clock limit" in s["error"], s
+    assert s["paths_run_after_cmd"] == ["tests/test_b.py"], s
+    assert [e for e in incidents(tmp_path) if e.get("kind") == "no-result"], incidents(tmp_path)
+
+
+def test_leftover_limit_background_first_summary_is_merged(tmp_path):
+    setup(tmp_path, b="import time\n\n\ndef test_b():\n    time.sleep(5)\n")
+    cp = task(tmp_path, "tests/a.sh", "tests/test_b.py", extra=("--background", "--limit", "1"))
+    assert cp.returncode == 0, cp.stderr
+    w = wait_on(tmp_path, cp)
+    assert w.returncode != 0, w.stderr
+    s = summary(tmp_path)
+    assert s["passed"] == 1 and "wall-clock limit" in s["error"], s
+
+
+def test_merged_run_keeps_existing_scratch_names(tmp_path):
+    sl = setup(tmp_path)
+    keep = {sl / "test-summary.cmd.json": "{\"keep\": 1}", sl / "test-summary.paths.json": "{\"keep\": 2}"}
+    for p, text in keep.items():
+        p.write_text(text, encoding="utf-8")
+    cp = task(tmp_path, "tests/a.sh", "tests/test_b.py")
+    assert cp.returncode == 0, cp.stderr
+    for p, text in keep.items():
+        assert p.read_text(encoding="utf-8") == text
+    assert not [p for p in sl.glob("test-summary.*-*.json") if p.name.startswith(("test-summary.cmd-", "test-summary.paths-"))]
 
 
 def wait_on(tmp_path, cp):
