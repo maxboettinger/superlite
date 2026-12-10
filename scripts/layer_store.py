@@ -4,11 +4,16 @@ from __future__ import annotations  # O(1)
 import json  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
+import sys  # O(1)
 import contextlib  # O(1)
-import tempfile  # O(1)
 from collections.abc import Generator  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
+
+SCRIPTS = str(Path(__file__).resolve().parent.parent / "skills" / "subagent-driven-development" / "scripts")  # O(1)
+if SCRIPTS not in sys.path:  # O(1)
+    sys.path.append(SCRIPTS)  # appended, so it never shadows a module of scripts/ | O(1)
+import jsonfile  # noqa: E402  # O(1)
 
 KEEP = 200  # O(1)  newest green hashes kept per layer
 STILL_ACTIVE = 259  # O(1)  Windows GetExitCodeProcess value of a live process
@@ -24,28 +29,12 @@ def store_path(root: Path) -> Path:  # O(1)
     return (Path(root) / r.stdout.strip()).resolve() / "superlite" / "test-layers.json"  # O(1)
 
 
-def read_json(path: Path) -> dict[str, Any]:  # O(1)
-    try:  # O(1)
-        data = json.loads(Path(path).read_text(encoding="utf-8"))  # O(size)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+def read_json(path: Path) -> dict[str, Any]:  # O(size)
+    return jsonfile.read_object(path)  # O(size)
 
 
-def write_json(path: Path, data: dict[str, Any]) -> None:  # O(1)
-    path = Path(path)  # O(1)
-    path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")  # O(1)
-    try:  # O(1)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:  # O(1)
-            json.dump(data, f, indent=1, sort_keys=True)  # O(size)
-        os.replace(tmp, path)  # O(1)
-    except BaseException:  # O(1)
-        try:  # O(1)
-            os.unlink(tmp)  # O(1)
-        except OSError:  # O(1)
-            pass  # O(1)
-        raise  # O(1)
+def write_json(path: Path, data: dict[str, Any], sort_keys: bool = True) -> None:  # O(size)
+    jsonfile.write_atomic(path, json.dumps(data, indent=1, sort_keys=sort_keys), mode=0o600)  # O(size)
 
 
 def layer_entry(store: Path, layer: str) -> dict[str, Any]:  # O(1)
@@ -73,41 +62,13 @@ def is_green(store: Path, layer: str, digest: str) -> bool:  # O(1)
     return isinstance(green, list) and digest in green  # O(KEEP)
 
 
-def _lock(store: Path) -> contextlib.AbstractContextManager[None]:  # O(1)  exclusive sidecar lock around a read-modify-write; unlocked when unavailable
-    return _locked(Path(store).with_name("test-layers.lock"))  # O(1)
-
-
-@contextlib.contextmanager
-def _locked(path: Path) -> Generator[None, None, None]:  # O(1)
-    fd = None  # O(1)
-    kind = ""  # O(1)
-    try:  # O(1)
-        path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)  # O(1)
-        if os.name == "nt":  # O(1)
-            import msvcrt  # O(1)
-            os.write(fd, b"0") if os.fstat(fd).st_size == 0 else None  # O(1)
-            os.lseek(fd, 0, 0)  # O(1)
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)  # O(wait)
-            kind = "nt"  # O(1)
-        else:  # O(1)
-            import fcntl  # O(1)
-            fcntl.flock(fd, fcntl.LOCK_EX)  # O(wait)
-            kind = "posix"  # O(1)
-    except (OSError, ImportError):  # O(1)
-        kind = ""  # O(1)  proceed unlocked
-    try:  # O(1)
+@contextlib.contextmanager  # O(1)
+def _lock(store: Path) -> Generator[None]:  # O(1)  exclusive sidecar lock around a read-modify-write; unlocked when unavailable
+    path = Path(store).with_name("test-layers.lock")  # O(1)
+    with contextlib.suppress(OSError):  # O(1)
+        path.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
+    with jsonfile.locked(path, best_effort=True):  # O(wait)
         yield  # O(1)
-    finally:  # O(1)
-        if fd is not None:  # O(1)
-            try:  # O(1)
-                if kind == "nt":  # O(1)
-                    import msvcrt  # O(1)
-                    os.lseek(fd, 0, 0)  # O(1)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # O(1)
-            except OSError:  # O(1)
-                pass  # O(1)
-            os.close(fd)  # O(1)
 
 
 def stamp_of(store: Path, layer: str, digest: str) -> dict[str, Any] | None:  # O(1)
@@ -160,24 +121,44 @@ def lock_path(store: Path) -> Path:  # O(1)
     return Path(store).with_name("running.json")  # O(1)
 
 
-def start_run(store: Path, layer: str, digest: str, pid: int, wait: str | None = None) -> None:  # O(1)
+def _records(lock: dict[str, Any], layer: str) -> dict[str, dict[str, Any]]:  # pid text to run record, oldest first | O(runs)
+    held = lock.get(layer)  # O(1)
+    if not isinstance(held, dict):  # O(1)
+        return {}  # O(1)
+    if "pid" in held:  # a flat record written before runs were keyed by pid | O(1)
+        return {str(held["pid"]): held}  # O(1)
+    return {k: v for k, v in held.items() if isinstance(v, dict)}  # O(runs)
+
+
+def runs(store: Path, layer: str) -> list[dict[str, Any]]:  # O(size)
+    return list(_records(read_json(lock_path(store)), layer).values())  # O(size)
+
+
+def start_run(store: Path, layer: str, digest: str, pid: int, wait: str | None = None) -> None:  # O(size)
     with _lock(store):  # O(wait)
         lock = read_json(lock_path(store))  # O(size)
-        lock[layer] = {"pid": pid, "digest": digest, **({"wait": wait} if wait else {})}  # O(1)
-        write_json(lock_path(store), lock)  # O(size)
+        records = {k: v for k, v in _records(lock, layer).items() if k != str(pid) and ("wait" in v or _live(v))}  # O(runs)
+        records[str(pid)] = {"pid": pid, "digest": digest, **({"wait": wait} if wait else {})}  # O(1)
+        lock[layer] = records  # O(1)
+        write_json(lock_path(store), lock, sort_keys=False)  # insertion order is the run order | O(size)
 
 
-def pending(store: Path, layer: str) -> dict[str, Any]:  # O(1)
-    held = read_json(lock_path(store)).get(layer)  # O(size)
-    return held if isinstance(held, dict) else {}  # O(1)
+def pending(store: Path, layer: str, digest: str | None = None) -> dict[str, Any]:  # the newest record, of these digests when given | O(size)
+    found = [r for r in runs(store, layer) if digest is None or r.get("digest") == digest]  # O(runs)
+    return found[-1] if found else {}  # O(1)
 
 
-def end_run(store: Path, layer: str) -> None:  # O(1)
+def end_run(store: Path, layer: str, pid: int | None = None) -> None:  # O(size)
     with _lock(store):  # O(wait)
         lock = read_json(lock_path(store))  # O(size)
-        if layer in lock:  # O(1)
+        records = _records(lock, layer)  # O(runs)
+        if records.pop(str(os.getpid() if pid is None else pid), None) is None:  # O(1)
+            return  # O(1)
+        if records:  # O(1)
+            lock[layer] = records  # O(1)
+        else:  # O(1)
             del lock[layer]  # O(1)
-            write_json(lock_path(store), lock)  # O(size)
+        write_json(lock_path(store), lock, sort_keys=False)  # O(size)
 
 
 def pid_alive(pid: int) -> bool:  # O(1)
@@ -209,9 +190,10 @@ def _pid_alive(pid: int) -> bool:  # O(1)
     return True  # O(1)
 
 
-def running(store: Path, layer: str, digest: str) -> bool:  # O(1)
-    held = read_json(lock_path(store)).get(layer)  # O(size)
-    if not isinstance(held, dict) or held.get("digest") != digest:  # O(1)
-        return False  # O(1)
-    pid = held.get("pid")  # O(1)
+def _live(record: dict[str, Any]) -> bool:  # O(1)
+    pid = record.get("pid")  # O(1)
     return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and pid_alive(pid)  # O(1)
+
+
+def running(store: Path, layer: str, digest: str) -> bool:  # O(size)
+    return any(r.get("digest") == digest and _live(r) for r in runs(store, layer))  # O(runs)
