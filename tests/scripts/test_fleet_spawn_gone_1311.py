@@ -2,7 +2,8 @@
 import os
 from pathlib import Path
 import pytest
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 import fleet  # noqa: E402
 import fleet_state  # noqa: E402
 

@@ -1,7 +1,7 @@
 # tests/scripts/test_build_prime_run_folder_508.py: build_prime --plan accepts the run folder (#508)
 import json, shutil, sys
 import pytest
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402
 

@@ -1,7 +1,7 @@
 """#805: lint rejects a type a Produces signature names that a task the producer does not depend on declares."""
 from __future__ import annotations
 
-from test_plan_tools import make_plan
+from helpers import make_plan
 
 import plan_tools
 

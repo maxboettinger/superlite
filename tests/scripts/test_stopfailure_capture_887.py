@@ -3,7 +3,8 @@
 # worker's stop record still lands in metrics.jsonl (the record carries the API error text in `last`).
 import json
 import pytest
-from test_fleet_hooks import HOOKS, run_hook
+from test_fleet_hooks import HOOKS
+from helpers.hooks import run_hook
 
 from superlite.hooks.dispatch import (
     legacy_hooks,  # the old per-script registration, rebuilt from hooks.json

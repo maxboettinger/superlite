@@ -3,10 +3,11 @@ import json
 import sys
 
 import pytest
-from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
+from test_fleet_io import rec, user, assistant  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 from test_fleet_wait_stale_stop_1165 import REPORT, at
 from test_fleet_wait_bg_1180 import PAUSED, turn, worker
-from test_backlog_run import bk, get, run, running  # noqa: F401  (bk is a fixture)
+from helpers.backlog import backlog_run_bk as bk, get, run, running  # noqa: F401  (bk is a fixture)
 import backlog_run as br  # noqa: E402
 
 LEAD = "Status: BLOCKED - tui red\n```json\n" + json.dumps({"status": "BLOCKED", "files": [], "tests": "none", "red": "none", "findings": [], "summary": "tui red"}) + "\n```"

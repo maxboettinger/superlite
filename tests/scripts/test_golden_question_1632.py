@@ -2,11 +2,11 @@
 import io, json, os, sys, threading, types
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden  # noqa: E402
 from tools.release import release  # noqa: E402
-from test_golden import CASE, Fake  # noqa: E402
+from helpers.golden_fakes import CASE, Fake  # noqa: E402
 from test_release import fx, go, repo, _no_publish  # noqa: E402,F401  (fixtures)
 
 BATCH = {"questions": [{"header": "Evals", "question": "Ship without evals?",

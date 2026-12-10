@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import sys
 
-from test_packet_inline import git, inline, repo, run  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.workflow import packet_inline_git as git, inline, packet_inline_repo as repo, packet_inline_run as run  # noqa: F401
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402

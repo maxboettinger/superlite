@@ -6,8 +6,8 @@ import os
 import sys
 from pathlib import Path
 
-from test_packet_inline import git, repo, run  # noqa: F401  (repo is a fixture)
-from test_plan_tools import SCRIPTS
+from helpers.workflow import packet_inline_git as git, packet_inline_repo as repo, packet_inline_run as run  # noqa: F401  (repo is a fixture)
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402

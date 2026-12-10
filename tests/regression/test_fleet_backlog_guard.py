@@ -2,9 +2,9 @@
 (env -u included): hooks/block-coordinator-edits judges it from the session's own environment."""
 import json, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-from test_fleet_hooks import run_hook  # noqa: E402
+from helpers.hooks import run_hook  # noqa: E402
 
 
 def call(sd, cmd, tool="Bash", **env):

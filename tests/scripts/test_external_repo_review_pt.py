@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from test_external_repo_cmd import PY, ext, git, plan_file, shared_repo, tree_of
-from test_plan_tools import PLAN_TOOLS, run
+from helpers import PLAN_TOOLS, run
 
 
 def test_commit_non_ascii_owned_path(tmp_path):

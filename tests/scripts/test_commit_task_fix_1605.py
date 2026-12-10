@@ -10,9 +10,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_commit_scope_batch import commit, entries  # noqa: E402
 from test_commit_task_claims_1212_1214 import repo_with  # noqa: E402
-from test_run_scripts import ENV, SCRIPTS, git, write  # noqa: E402
-from test_fleet_remote_recheckpoint_1494 import BRIEF, built, checkpoint_mode, done, fixed, fixer, entries as remote_entries  # noqa: E402,F401
-from test_fleet_remote_collect import env, frc  # noqa: E402,F401
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import ENV, git, write  # noqa: E402
+from helpers.fleet import BRIEF, built, checkpoint_mode, done, fixed, fixer, entries as remote_entries  # noqa: E402,F401
+from helpers.fleet import env, frc  # noqa: E402,F401
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

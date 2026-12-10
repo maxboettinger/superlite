@@ -3,8 +3,8 @@ import contextlib, json, os, subprocess, sys, types
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
-from test_fleet import FakeHerdr
-from test_plan_tools import SCRIPTS, make_plan
+from helpers.fleet import FakeHerdr
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from superlite.fleet import remote_shell as _fleet_remote_shell  # noqa: E402
@@ -17,80 +17,11 @@ import fleet_remote_worker as rw  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import trees  # noqa: E402
 
-TREE = str(FIXTURES / "fleet" / "remote-tree")
-
-
-class Routed(FakeHerdr):
-    """Records ("on", m) / ("off", m) around the calls made inside `on(m)`."""
-    def __init__(self):
-        super().__init__(); self.agent_map, self.list_error = {}, False
-    @contextlib.contextmanager
-    def on(self, m):
-        self.calls.append(("on", m))
-        try: yield
-        finally: self.calls.append(("off", m))
-    def agent_states(self):
-        self.calls.append(("agent_states",))
-        if self.list_error: raise self.HerdrError("timeout", "x")
-        return dict(self.agent_map)
-    def inside(self):
-        """The calls made inside an on-block, and whether any call stood outside one."""
-        depth, inside, outside = 0, [], []
-        for c in self.calls:
-            if c[0] == "on": depth += 1
-            elif c[0] == "off": depth -= 1
-            else: (inside if depth else outside).append(c)
-        return inside, outside
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    home = tmp_path / "home"; home.mkdir(); th = tmp_path / "rh" / ".maxapp" / "trees"; th.mkdir(parents=True)
-    proj = tmp_path / "proj"; sd = proj / ".superlite"; (sd / "briefs").mkdir(parents=True)
-    monkeypatch.setenv("SUPERLITE_HOME", str(home)); monkeypatch.setenv("FAKE_TREE_HOME", str(th / "proj")); monkeypatch.setenv("FAKE_TREE_LOG", str(tmp_path / "log"))
-    monkeypatch.delenv("SUPERLITE_STATE_DIR", raising=False)
-    for k in ("GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"): monkeypatch.delenv(k, raising=False)
-    (home / "machine.json").write_text(json.dumps({"remote_tree": [TREE]}))
-    monkeypatch.setattr(fr, "secrets", types.SimpleNamespace(token_hex=lambda n: "abc123"))  # one tree name per (sd, wid) for the lookups below
-    fh = Routed()
-    for m in (fleet, rw, fio, _fleet_panes, _fleet_wire, _fleet_remote_shell): monkeypatch.setattr(m, "hc", fh)
-    panes = []
-    def open_pane(sd_, wid, cwd, env, record, machine=None):
-        panes.append({"wid": wid, "cwd": cwd, "env": env, "machine": machine, "outside": [c for c in fh.calls]})
-        with fs.locked(sd_):
-            d = fs.load(sd_); d["workers"][wid] = {**record, "pane_id": "w6:p1"}; fs.save(sd_, d)
-        return "w6:p1"
-    monkeypatch.setattr(_fleet_panes, "open_pane", open_pane)
-    ssh = tmp_path / "ssh"; ssh.write_text(f"#!/bin/sh\nprintf %s {tmp_path / 'rh'}\n"); ssh.chmod(0o755)
-    monkeypatch.setenv("SUPERLITE_SSH", str(ssh)); monkeypatch.setattr(fr.hc, "machines", lambda: [{"label": "box", "target": "box", "enabled": True}])
-    monkeypatch.setattr(fr, "check", lambda label: "unreachable: ssh: refused" if label == "down" else "")
-    genv = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-    def git(*a): return subprocess.run(["git", "-C", str(proj), *a], capture_output=True, text=True, check=True, env=genv).stdout.strip()
-    git("init", "-q"); (proj / "kept.txt").write_text("old\n"); (proj / "gone.txt").write_text("x\n")
-    git("add", "kept.txt", "gone.txt"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
-    base = git("rev-parse", "HEAD")
-    monkeypatch.setattr(trees, "base_commit", lambda root: base)
-    root = tmp_path / "superlite-root"; root.mkdir()  # no .git: the lookup must not depend on the real checkout
-    monkeypatch.setattr(rw, "SUPERLITE_ROOT", str(root))
-    monkeypatch.setattr(fr, "plugin", lambda label, r, timeout_s=120: fr.push(label, r, "plugin/abc123", "abc123", [], timeout_s))
-    monkeypatch.setattr(rw.routing, "load_cfg", lambda *a, **k: dict(rw.routing.FALLBACK))
-    picks = []
-    def pick(sd_, label, model, env, remote_home, local_home=None):
-        picks.append({"label": label, "model": model, "remote_home": remote_home})
-        return ("claude2@box", "/rh/.cfg2") if world_cfg.get("cdir") else ("claude1@box", None)
-    world_cfg = {}
-    monkeypatch.setattr(rw, "pick", pick)
-    monkeypatch.setattr(rw, "_took", lambda *a, **k: True)
-    monkeypatch.chdir(proj)
-    return type("W", (), {"git": staticmethod(git), "proj": proj, "sd": sd, "fh": fh, "panes": panes, "trees": th / "proj", "tmp": tmp_path, "picks": picks, "cfg": world_cfg, "base": base})
+from helpers.fleet import Routed, TREE, fleet_remote_worker_world as world, plan_for, record
 
 
 def started(world):
     return rw.spawn(world.sd, "research", None, world.proj, "box")
-
-
-def record(world, wid="W1"):
-    return json.loads((world.sd / "fleet.json").read_text())["workers"][wid]
 
 
 def test_spawn_calls_routed(world, capsys):
@@ -325,12 +256,6 @@ def test_failed_final_push_drops_the_tree(world, capsys, monkeypatch):
     assert e.value.code == 3 and "BLOCKED: fleet spawn: machine box: final push failed" in out
     drops = [x for x in (world.tmp / "log").read_text().splitlines() if json.loads(x)["argv"][0] == "drop"]
     assert len(drops) == 2 and "kept on" not in out  # the probe drop and the error-path drop; the tree is gone
-
-
-def plan_for(world, owns="src/a.py"):
-    (world.sd / "prime.md").write_text(f"Root: {world.proj}\nplan {world.sd}/plan.md\n")
-    p = make_plan(world.proj, [{"id": "T3", "owns": owns}])
-    return Path(p)
 
 
 def test_start_commit_files_by_role(world):

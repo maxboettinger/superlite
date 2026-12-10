@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_resume_808.py: sl fleet resume continues a stopped one-turn worker in its own session (#808)
 import json
 import pytest
-from test_fleet_io import world, io  # noqa: F401
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401
 import fleet_report
 import fleet_resume
 from superlite.fleet import wire as _fleet_wire

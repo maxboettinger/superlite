@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
 ENV_DROP = ("SUPERLITE_STATE_DIR", "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_PARENT_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")

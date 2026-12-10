@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_plan_stall.py
 import sys
 import herdr_client
-from test_backlog_cli import bk, cli, load  # noqa: F401
+from helpers.backlog import bk, cli, load  # noqa: F401
 
 def test_plan_stops_a_triage_worker_whose_brief_stalls(bk, capsys, monkeypatch):
     def send(sd, wid, brief, label=""):

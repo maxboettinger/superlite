@@ -2,9 +2,10 @@
 """Fleet dispatch round fixes (#203-#206): prime check before a pane, no cap, evicted idle workers stopped, baseline in the pool and status."""
 import json, os, sys
 import pytest
-from test_fleet import FakeHerdr, world  # noqa: F401
-from test_fleet_for_dispatch import dwld, _go, FRESH  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import FakeHerdr, world  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, _go  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import assign  # noqa: E402
 import dispatch  # noqa: E402

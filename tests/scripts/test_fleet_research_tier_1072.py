@@ -9,7 +9,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-deve
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
 import routing  # noqa: E402
-from test_fleet import world  # noqa: E402,F401
+from helpers.fleet import world  # noqa: E402,F401
 import fleet  # noqa: E402
 
 CFG = routing.load_cfg()

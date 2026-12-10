@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "skills" / "writing-plans" / "review-plan.md"

@@ -6,10 +6,10 @@ import sys
 
 import pytest
 
-from test_fleet_io import io, world  # noqa: F401
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401
 from test_fleet_io_b87 import lead, script
 from test_fleet_restore_577 import fr, w, worker  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import backlog_run as br  # noqa: E402

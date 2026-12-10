@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from test_fleet import FakeHerdr, fleet, world  # noqa: F401
+from helpers.fleet import FakeHerdr, fleet, world  # noqa: F401
 
 ARGV = ["claude", "--agent", "superlite:implementer", "--strict-mcp-config"]
 

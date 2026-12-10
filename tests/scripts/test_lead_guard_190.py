@@ -1,7 +1,7 @@
 # tests/scripts/test_lead_guard_190.py
 import json, os, subprocess
 import pytest
-from test_block_coordinator_edits import BASH, HOOK
+from helpers.hooks import BASH, HOOK
 
 @pytest.fixture
 def proj(tmp_path):

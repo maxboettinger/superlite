@@ -1,13 +1,13 @@
 import json
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 
 import batch_grade  # noqa: E402
 import scoreboard as sb  # noqa: E402
-from test_batch_cost_680 import TOK0, _root, bc  # noqa: E402,F401
+from helpers.workflow import TOK0, _root, bc  # noqa: E402,F401
 
 LEGACY = {"n": 8, "cost_usd": 0.0}
 

@@ -1,6 +1,6 @@
 """`sl fleet brief check FILE` prints the refusal lines `fleet spawn --brief` would, writes nothing (#1250); `wait` with several --plan skips the fleet move (#1251)."""
-from test_fleet import world  # noqa: F401
-from test_plan_tools import make_plan  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from helpers import make_plan  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_roles  # noqa: E402

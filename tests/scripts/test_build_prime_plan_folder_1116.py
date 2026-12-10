@@ -1,7 +1,7 @@
 # tests/scripts/test_build_prime_plan_folder_1116.py: build_prime writes the plan's run folder, not the cwd (#1116)
 import json, sys
 import pytest
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402
 

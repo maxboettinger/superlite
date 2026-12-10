@@ -1,7 +1,8 @@
 """#1472: spawn and brief check warn on a missing run-folder copy; the outside-path refusal names the other checkout."""
 import pytest
 
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 from test_fleet_brief_outside_1015 import _brief, _other, roots  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402

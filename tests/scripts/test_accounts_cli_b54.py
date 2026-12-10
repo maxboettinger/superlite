@@ -1,6 +1,6 @@
 """sl accounts prints each claude-profile account with its headroom, or a usage line (#387)."""
 import json, os, subprocess, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 

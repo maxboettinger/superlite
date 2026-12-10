@@ -10,7 +10,7 @@ import json
 import pytest
 
 from test_metrics_handback import COORD, ENFORCE, SONNET, Transcript
-from test_plan_tools import run
+from helpers import run
 from test_metrics_handback import METRICS
 
 PRIME = "Read /work/app/.superlite/prime.md, then reply READY"

@@ -1,5 +1,5 @@
 import json, sys, types
-from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, load, bs, bl  # noqa: F401
 
 
 def test_decide_approve_ship_prompt(bk, capsys, monkeypatch):

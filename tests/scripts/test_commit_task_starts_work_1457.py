@@ -8,7 +8,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_commit_pix_v2 import commit, repo_with, task  # noqa: E402
-from test_run_scripts import SCRIPTS, write  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import write  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import commit_task  # noqa: E402

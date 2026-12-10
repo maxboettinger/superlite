@@ -9,9 +9,9 @@ import types
 from pathlib import Path
 
 import pytest
-from test_backlog_run import bk, put, run, get, bs  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, run, get, bs  # noqa: F401
 from backlog_fixtures import batch as b
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402

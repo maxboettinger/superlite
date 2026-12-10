@@ -1,6 +1,8 @@
 # tests/scripts/test_fleet_wait_resumed_1587.py - fleet wait ends on a worker Herdr resumed without its launch argv (#1587)
 import json
-from test_fleet_io import FakeHerdr, world, transcript, io, fs, make_plan  # noqa: F401
+from test_fleet_io import transcript, fs  # noqa: F401
+from helpers import make_plan  # noqa: F401
+from helpers.fleet import FleetIoFakeHerdr as FakeHerdr, fleet_io_world as world, io  # noqa: F401
 from test_fleet_wait_wave_683 import fleet, stop, _sleep  # noqa: F401  (the busy-worker fixture, stop records and the sleep reset)
 
 

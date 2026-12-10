@@ -6,71 +6,14 @@ import re
 import subprocess
 import sys
 
-from test_plan_tools import ROOT, SCRIPTS, make_plan, run
-from test_run_tests_plan_fallback import OUT
+from helpers import ROOT, SCRIPTS, make_plan, run
+from helpers.runner import OUT
 
-RUN_TESTS = SCRIPTS / "run_tests.py"
-SNAP = "Tests/AppTests/__Snapshots__/CardTests"
-FAST = "Tests/AppTests/CardTests.swift"
-SCRIPT = f'''
-import os, pathlib, sys
-here = pathlib.Path(__file__).parent
-mode = (here / "mode").read_text() if (here / "mode").exists() else "write"
-(here / "env.txt").write_text(os.environ.get("SNAPSHOT_TESTING_RECORD", "") + "," + os.environ.get("TEST_RUNNER_SNAPSHOT_TESTING_RECORD", ""))
-if mode == "crash":
-    sys.exit(2)
-if mode == "none":
-    sys.exit(0)
-if mode == "write" and os.environ.get("SNAPSHOT_TESTING_RECORD") == "all":
-    d = pathlib.Path("{SNAP}")
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "testCard.1.png").write_text("v2")
-    (d / "testNew.1.png").write_text("new")
-print({OUT!r})
-'''
-
-
-def git(tmp_path, *args):
-    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.email=t@t", "-c", "user.name=t", *args],
-                   check=True, capture_output=True)
-
-
-def setup(tmp_path, isolate=True):
-    snaps = tmp_path / SNAP
-    snaps.mkdir(parents=True)
-    (tmp_path / FAST).write_text("// test", encoding="utf-8")
-    (snaps / "testCard.1.png").write_text("v1", encoding="utf-8")
-    (snaps / "testOld.1.png").write_text("old", encoding="utf-8")
-    (tmp_path / ".gitignore").write_text(".superlite/\n", encoding="utf-8")
-    (tmp_path / "docs" / "plans").mkdir(parents=True)
-    plan = make_plan(tmp_path / "docs" / "plans", [{"id": "T1", "owns": "Tests/AppTests/"}], name="p.md")
-    sl = tmp_path / ".superlite"
-    sl.mkdir()
-    (sl / "rec.py").write_text(SCRIPT, encoding="utf-8")
-    cmd = f"{sys.executable} {sl / 'rec.py'}"
-    cfg = {"language": "swift", "test": cmd, "test_file": cmd}
-    cfg["isolate"] = isolate
-    (sl / "test-cmd.json").write_text(json.dumps(cfg), encoding="utf-8")
-    git(tmp_path, "init", "-q")
-    git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-q", "-m", "init")
-    return plan
+from helpers.runner import FAST, RUN_TESTS_RECORD_RUN_TESTS as RUN_TESTS, SCRIPT, SNAP, git, rec, ref, setup, summary
 
 
 def mode(tmp_path, text):
     (tmp_path / ".superlite" / "mode").write_text(text, encoding="utf-8")
-
-
-def summary(tmp_path):
-    return json.loads((tmp_path / ".superlite" / "test-summary.json").read_text(encoding="utf-8"))
-
-
-def rec(tmp_path, plan, *args):
-    return run(RUN_TESTS, *args, "--task", "T1", "--plan", plan, "--record", cwd=tmp_path)
-
-
-def ref(tmp_path, name):
-    return tmp_path / SNAP / name
 
 
 def test_record_copies_new_and_changed_references(tmp_path):

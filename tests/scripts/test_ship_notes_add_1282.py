@@ -1,9 +1,9 @@
 """#1282: a lead adds notes after its merge with `sl backlog ship B notes --add`; the record, B.notes.md, the summary and wait's shipped line show them."""
 import sys, types
 import pytest
-from test_backlog_ship import sh, ship, b1, locked  # noqa: F401
-from test_backlog_run import bk, run, running  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import sh, ship, b1, locked  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, run, running  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_state as bs  # noqa: E402

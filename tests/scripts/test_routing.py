@@ -4,38 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 
-from test_plan_tools import SCRIPTS, pt, run
+from helpers import SCRIPTS, pt, run
 from test_stable_split import DISPATCH
 
 ROUTING = SCRIPTS / "routing.py"
 BUILD_PRIME = SCRIPTS / "build_prime.py"
 
-MECH = ("**Kind:** mechanical\n**Components:** 1\n**LOC owned:** 60\n**Tests:** fast\n"
-        "Tests: `test_{n}` asserts `{n}(2) == 4`.\n")
-
-
-def task(tid, mech, mins, produces=None, consumes=None):
-    body = MECH.format(n=tid.lower()) if mech else "**Components:** 3\n**LOC owned:** 300\n**Tests:** slow\n"
-    lines = [f"### {tid} task {tid.lower()} · Complexity 3 · Est. context 30k", f"**Owns:** src/pkg/{tid.lower()}.py, tests/test_{tid.lower()}.py",
-             f"**Est. time:** {mins} min", body.rstrip()]
-    if produces:
-        lines.append(f"**Produces:** {produces}")
-    if consumes:
-        lines.append(f"**Consumes:** {consumes}")
-    return "\n".join(lines) + "\n\n"
-
-
-def plan(tmp_path, tasks, edges, name="plan.md"):
-    head = ("# Plan\n**Goal:** x.\n**Tech stack:** Python\n\nGlobal constraints (from SPEC): stdlib only.\n\n```mermaid\n%% taskgraph\nflowchart LR\n"
-            + "".join(f"  {a} --> {b}\n" for a, b in edges) + "```\n\n")
-    p = tmp_path / name
-    p.write_text(head + "".join(tasks), encoding="utf-8")
-    return p
-
-
-def mech_plan(tmp_path, n, name="plan.md"):
-    """n independent mechanical tasks (1.5 min) beside one long design task T9, so none of them is on the critical path."""
-    return plan(tmp_path, [task(f"T{i}", True, 1.5) for i in range(1, n + 1)] + [task("T9", False, 6)], [], name=name)
+from helpers.workflow import MECH, mech_plan, routing_plan as plan, task
 
 
 def haiku_lines(d):

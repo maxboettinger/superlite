@@ -1,7 +1,7 @@
 """A research worker on this machine may name existing paths outside the project, read-only; the brief file stays checked (#1158)."""
 import json
-from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
-from test_plan_tools import make_plan
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
+from helpers import make_plan
 
 TAIL = "a worker cannot read them: copy each file into"
 

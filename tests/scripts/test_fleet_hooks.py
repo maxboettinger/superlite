@@ -2,7 +2,7 @@
 import json, os, subprocess
 import pytest
 from hook_cmd import hook_argv
-from test_plan_tools import ROOT
+from helpers import ROOT
 
 from superlite.hooks.dispatch import (
     legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
@@ -10,13 +10,8 @@ from superlite.hooks.dispatch import (
 
 HOOKS = ROOT / "hooks"
 
-def run_hook(name, stdin, env, cwd):
-    e = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}; e.update(env); e["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
-    return subprocess.run(["bash", *hook_argv(name)], input=stdin, capture_output=True, text=True, env=e, cwd=cwd)
+from helpers.hooks import run_hook, sd
 
-@pytest.fixture
-def sd(tmp_path):
-    d = tmp_path / "proj" / ".superlite"; d.mkdir(parents=True); (d / "stable.json").write_text("{}"); return d
 
 def worker_env(sd):
     return {"SUPERLITE_FLEET_WORKER": "W1", "SUPERLITE_FLEET_AGENT": "superlite:implementer", "SUPERLITE_STATE_DIR": str(sd)}

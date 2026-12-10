@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import pytest
 import fleet_io  # noqa: E402
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 

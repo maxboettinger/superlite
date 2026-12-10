@@ -2,9 +2,9 @@
 import json, sys
 import pytest
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
-from test_guard_fleet_agents import fleet, guard  # noqa: F401,E402
-from test_fleet_hooks import sd  # noqa: F401,E402
-from test_plan_tools import SCRIPTS, make_plan  # noqa: E402
+from helpers.hooks import fleet, guard  # noqa: F401,E402
+from helpers.hooks import sd  # noqa: F401,E402
+from helpers import SCRIPTS, make_plan  # noqa: E402
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402
 

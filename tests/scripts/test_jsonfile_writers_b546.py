@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from test_golden import CASE, Fake, _attempt_args, env, flaky  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.golden_fakes import CASE, Fake, _attempt_args, env, flaky  # noqa: F401
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden  # noqa: E402

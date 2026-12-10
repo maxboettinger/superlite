@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 import time
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 import split  # noqa: E402  # scripts on path via SCRIPTS
 

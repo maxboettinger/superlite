@@ -1,9 +1,10 @@
 # tests/scripts/test_fleet_remote_worker_1109_1112.py
 import subprocess, sys
 import pytest
-from test_fleet_remote_worker import world, plan_for, record, start_files, show  # noqa: F401
-from test_fleet_remote_collect import env as cenv, worker, host_snapshot, git as cgit, report  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_remote_worker import start_files, show  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, plan_for, record  # noqa: F401
+from helpers.fleet import env as cenv, worker, host_snapshot, git as cgit, report  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote_collect as frc  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402

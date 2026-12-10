@@ -1,6 +1,6 @@
 import sys, types
 from backlog_fixtures import Q  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
 from superlite.backlog import base as _backlog_base  # noqa: E402

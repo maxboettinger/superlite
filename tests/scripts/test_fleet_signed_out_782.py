@@ -1,7 +1,7 @@
 """#782: a worker that stands on Claude Code's sign-in screen marks its account signed out; spawn retries once on another account."""
 import json, os
 import pytest
-from test_fleet import world, acc  # noqa: F401
+from helpers.fleet import world, acc  # noqa: F401
 import fleet
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 pytestmark = pytest.mark.skipif(REAL, reason="scripted screens need the in-process fake")

@@ -2,10 +2,10 @@
 import sys
 import types
 import pytest
-from test_backlog_ship import sh, ship, b1, locked  # noqa: F401
+from helpers.backlog import sh, ship, b1, locked  # noqa: F401
 from test_backlog_ship_from_main import fm, go  # noqa: F401
 from test_backlog_ship_587_588 import pr
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_state as bs  # noqa: E402

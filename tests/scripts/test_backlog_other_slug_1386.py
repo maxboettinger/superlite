@@ -1,9 +1,9 @@
 """Printed other-repository follow-ups name <owner>/<repo> (#1386)."""
 import pytest
 
-from test_backlog_cli import bk as cli_bk, cli  # noqa: F401
+from helpers.backlog import bk as cli_bk, cli  # noqa: F401
 from test_backlog_followups_1411 import created, seed, shipped  # noqa: F401
-from test_backlog_run import bk, run, running, bs  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, run, running, bs  # noqa: F401
 import backlog_followups as bf
 
 

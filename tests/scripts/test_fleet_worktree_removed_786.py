@@ -1,7 +1,7 @@
 """#786: removing a worktree the session's fleet served leaves the fleet and its workers in the session folder."""
 import shutil, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

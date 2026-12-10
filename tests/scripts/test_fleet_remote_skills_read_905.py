@@ -1,8 +1,9 @@
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
-from test_fleet_remote_worker import record, started, world  # noqa: F401,E402  (world is a fixture)
+from test_fleet_remote_worker import started  # noqa: F401,E402  (world is a fixture)
+from helpers.fleet import record, fleet_remote_worker_world as world  # noqa: F401,E402  (world is a fixture)
 
 
 def test_remote_worker_reads_its_machine_plugin_skills(world):

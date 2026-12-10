@@ -1,8 +1,8 @@
 """Runtime bugs the strict ty set uncovered in T10's files (#1360)."""
 from __future__ import annotations
 
-from test_plan_tools import SCRIPTS, run
-from test_wave0 import PY, plan
+from helpers import SCRIPTS, run
+from helpers.workflow import PY, wave0_plan as plan
 
 FAILING_ROUTING = """\
 import sys

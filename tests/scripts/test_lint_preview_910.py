@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from superlite.workflow import previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)

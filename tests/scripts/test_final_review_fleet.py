@@ -1,7 +1,7 @@
 # tests/scripts/test_final_review_fleet.py
 import json, time
 import pytest
-from test_final_review_check import big, metrics, repo, run  # noqa: F401  (repo is a fixture)
+from helpers.workflow import big, final_review_check_metrics as metrics, repo, final_review_check_run as run  # noqa: F401  (repo is a fixture)
 
 def now_ms(offset_s=0):
     return int((time.time() + offset_s) * 1000)

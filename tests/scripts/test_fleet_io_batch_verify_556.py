@@ -1,7 +1,7 @@
 """#556: a batched task message gives each member its own Verify line with its own --task, and says one run per task."""
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_toolchain_lock_550 import hold, shell_project, stop
 
 sys.path.insert(0, str(SCRIPTS))

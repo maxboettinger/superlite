@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autocommit import SCRIPTS, make_repo, write, git, run  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.gitops import make_repo, write, git, run  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

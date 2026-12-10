@@ -1,5 +1,5 @@
 import json, stat, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 

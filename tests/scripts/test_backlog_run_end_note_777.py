@@ -5,7 +5,7 @@ import pytest
 
 from backlog_fixtures import batch as b
 from test_backlog_run_end_590 import HEAD, end, put, rk  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402

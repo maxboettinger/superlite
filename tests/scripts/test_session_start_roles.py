@@ -1,7 +1,8 @@
 # tests/scripts/test_session_start_roles.py
 import json
 import pytest
-from test_fleet_hooks import run_hook, sd, worker_env  # noqa: F401  (sd is a fixture)
+from test_fleet_hooks import worker_env  # noqa: F401  (sd is a fixture)
+from helpers.hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
 
 BUILD = "The coordinator sends your task as a message; build it, then finish with your report."
 

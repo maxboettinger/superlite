@@ -1,5 +1,5 @@
 import json
-from test_backlog_cli import bk, cli  # noqa: F401
+from helpers.backlog import bk, cli  # noqa: F401
 from backlog_fixtures import batch, Q
 import backlog_state as bs
 

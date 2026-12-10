@@ -1,7 +1,7 @@
 # tests/scripts/test_golden_sandbox_1633.py: the eval sandbox probe on a golden machine (#1633)
 import os, re, shlex, stat, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden  # noqa: E402
 from tools.golden import golden_remote as gr  # noqa: E402

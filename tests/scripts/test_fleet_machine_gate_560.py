@@ -1,6 +1,6 @@
 """#560, #643: every fleet spawn passes the machine gate; fleet status shows the machine line."""
 import pytest
-from test_fleet import fleet, world  # noqa: F401,E402
+from helpers.fleet import fleet, world  # noqa: F401,E402
 
 import machine_load as ml  # noqa: E402
 

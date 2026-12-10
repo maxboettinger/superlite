@@ -1,6 +1,7 @@
 """#1693: `fleet spawn --role final-reviewer --brief F --note FILE` appends FILE to F under ## Coordinator notes."""
 from pathlib import Path
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 import fleet  # noqa: E402
 
 USAGE = "error: --note is for --for-review, --package or --role final-reviewer --brief F"

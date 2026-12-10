@@ -1,8 +1,8 @@
 import json
 import sys
 
-from test_plan_tools import SCRIPTS, run
-from test_wave0 import PY, plan
+from helpers import SCRIPTS, run
+from helpers.workflow import PY, wave0_plan as plan
 
 sys.path.insert(0, str(SCRIPTS))
 import next_tasks  # noqa: E402

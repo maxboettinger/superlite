@@ -2,9 +2,9 @@
 import time
 
 import pytest
-from test_plan_tools import ROOT  # noqa: F401  puts the scripts folder on sys.path
+from helpers import ROOT  # noqa: F401  puts the scripts folder on sys.path
 import fleet_roles as fr
-from test_fleet import world  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 
 TAIL = ("; a fleet research worker runs only git and gh reads, ls, cd and xcrun simctl list and searches with its Grep and Glob tools, "
         "so run them yourself, or spawn an implementer to run them (`sl fleet spawn --role implementer --brief <file>`; its brief names "

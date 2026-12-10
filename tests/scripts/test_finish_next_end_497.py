@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from test_plan_tools import ROOT, SCRIPTS, run
+from helpers import ROOT, SCRIPTS, run
 
 FINISH = SCRIPTS / "finish.py"
 TAIL = " (archives the run markers; the coordinator guard blocks every edit, a merge-conflict fix too, until it runs)"

@@ -3,8 +3,8 @@ import json
 import sys
 
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (the Herdr fake and the world fixture are reused)
-from test_plan_tools import SCRIPTS
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import worker_backend as wb  # noqa: E402

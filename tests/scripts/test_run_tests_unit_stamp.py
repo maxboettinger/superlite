@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 REPO = Path(__file__).resolve().parents[2]
 RUN_TESTS = SCRIPTS / "run_tests.py"

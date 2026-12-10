@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_plan_tools import SCRIPTS, make_plan, pt
+from helpers import SCRIPTS, make_plan, pt
 
 sys.path.insert(0, str(SCRIPTS))
 import telemetry  # noqa: E402

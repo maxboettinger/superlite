@@ -1,7 +1,7 @@
 """A worker whose account shows Claude Code's `Login expired` text counts as signed out (#1182)."""
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 import fleet_remote_account as fra  # noqa: E402

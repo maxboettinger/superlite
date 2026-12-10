@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from test_fleet import fleet, world  # noqa: F401,E402  (world is a fixture; it puts the scripts on sys.path)
+from helpers.fleet import fleet, world  # noqa: F401,E402  (world is a fixture; it puts the scripts on sys.path)
 
 import gui_session  # noqa: E402
 

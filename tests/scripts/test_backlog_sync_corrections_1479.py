@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from test_backlog_sync_590 import TAIL, commit, git, repos  # noqa: F401  repos is the fixture
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402

@@ -1,6 +1,7 @@
 # tests/scripts/test_fleet_wait_nothing_1569.py - fleet wait says why it has nothing to wait for (#1569)
 import json
-from test_fleet_io import FakeHerdr, world, io, fs  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from test_fleet_io import fs  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers.fleet import FleetIoFakeHerdr as FakeHerdr, fleet_io_world as world, io  # noqa: F401  (the Herdr fake and the world fixture are reused)
 
 NOTHING = "nothing to wait for in {}: no busy worker of this run"
 

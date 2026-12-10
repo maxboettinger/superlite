@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from test_plan_tools import PLAN_TOOLS, SCRIPTS, run  # noqa: E402
+from helpers import PLAN_TOOLS, SCRIPTS, run  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 

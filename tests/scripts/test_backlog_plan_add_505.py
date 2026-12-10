@@ -1,6 +1,6 @@
 import sys
 import pytest
-from test_backlog_cli import bk, cli, load, BATCH, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, load, BATCH, bs, bl  # noqa: F401
 
 APPROVED = {"by": "AskUserQuestion", "time": "2026-01-01T00:00:00Z"}
 NEW = {"id": "B1", "topic": "urgent", "issues": [2], "files": ["b.py"], "depends": [], "decisions": []}

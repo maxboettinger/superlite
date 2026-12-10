@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_autocommit import git, make_repo, run, write  # noqa: E402
+from helpers.gitops import git, make_repo, run, write  # noqa: E402
 
 
 def commit(repo, task, plan="plan.md"):

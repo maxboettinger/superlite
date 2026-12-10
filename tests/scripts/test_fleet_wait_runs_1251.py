@@ -2,7 +2,8 @@
 import json
 from pathlib import Path
 import pytest
-from test_fleet_io import world, transcript, io  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from test_fleet_io import transcript  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (the Herdr fake and the world fixture are reused)
 
 NAMES = {"A": "sl-proj-w1", "B": "sl-projb-w1"}
 

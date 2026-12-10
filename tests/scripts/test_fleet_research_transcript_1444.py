@@ -1,8 +1,9 @@
 # tests/scripts/test_fleet_research_transcript_1444.py: a wait from a folder that shares the fleet reads a worker's transcript (#1444)
 import json, shutil, sys
 from datetime import datetime, timezone
-from test_plan_tools import SCRIPTS
-from test_fleet_io import world, FakeHerdr, rec, user, assistant  # noqa: F401
+from helpers import SCRIPTS
+from test_fleet_io import rec, user, assistant  # noqa: F401
+from helpers.fleet import fleet_io_world as world, FleetIoFakeHerdr as FakeHerdr  # noqa: F401
 from test_fleet_io_state_dir_580 import put, stop
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402

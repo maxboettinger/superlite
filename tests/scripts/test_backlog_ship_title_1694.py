@@ -1,9 +1,9 @@
 """#1694: sl backlog ship B merge keeps the --title and --body-file given earlier for the batch on a rerun and in merge --from-main."""
 import json, sys
 import pytest
-from test_backlog_ship import sh, ship, b1, locked  # noqa: F401
+from helpers.backlog import sh, ship, b1, locked  # noqa: F401
 from test_backlog_ship_from_main import fm, go, setb, SHIPPED  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_ship as bsh  # noqa: E402

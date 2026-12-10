@@ -3,8 +3,9 @@ import subprocess
 import sys
 import pytest
 import test_backlog_cli as tc
-from test_backlog_cli import bk, briefed, cli, load, BATCH, bl  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_backlog_cli import briefed  # noqa: F401
+from helpers.backlog import bk, cli, load, BATCH, bl  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_in_progress as bip  # noqa: E402

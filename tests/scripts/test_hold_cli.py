@@ -1,8 +1,8 @@
 """sl hold: hold and release tasks in the ledger."""
 from __future__ import annotations
 
-from test_plan_tools import SCRIPTS, run
-from test_wave0 import PY, plan
+from helpers import SCRIPTS, run
+from helpers.workflow import PY, wave0_plan as plan
 
 HOLD = SCRIPTS / "hold.py"
 

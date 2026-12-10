@@ -1,6 +1,6 @@
 import sys
-from test_backlog_ship import sh, ship, locked  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import sh, ship, locked  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import batch_waits  # noqa: E402

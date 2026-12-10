@@ -1,58 +1,12 @@
 import json, os, sys, types
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
 import batch_cost  # noqa: E402
 
-TOK0 = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}
-WAKE0 = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
-Q0 = {"tasks": 0, "first_time_pass": 0, "package_findings": 0, "final_rounds": 0, "final_verdicts": [], "fixer_rounds": 0}
-REAL = os.environ.get("SUPERLITE_REAL") == "1"
+from helpers.workflow import Q0, REAL, TOK0, WAKE0, _fake_grade, _fake_snapshot, _root, _usage, bc
 FAKE_ONLY = pytest.mark.skipif(REAL, reason="asserts numbers only the fake session_usage and batch_grade.snapshot give; the real seam runs in test_batch_cost_flow_680.py")
-
-
-def _usage(turns, model="opus"):
-    t = dict(TOK0, input=turns, output=100 * turns, thinking=10 * turns)
-    return {"turns": turns, "tokens": t, "cost_usd": 0.01 * turns, "model": model, "first": 1.0, "last": 31.0, "wall_s": 30.0,
-            "kinds": {"wait": {"turns": turns, "cost_usd": 0.01 * turns}}}
-
-
-def _fake_snapshot(sd, prices=None):  # fake batch_grade.snapshot: reads a marker file
-    p = os.path.join(str(sd), "marker.json")
-    if not os.path.isfile(p):
-        return {"workers": {}, "tests": {"full": 0, "full_min": 0.0, "fast": 0, "fast_min": 0.0}, "quality": dict(Q0)}
-    return json.load(open(p))
-
-
-def _fake_grade(q, b):
-    return dict(Q0, **q, ci_red=0, ship_reruns=0, ship_waits=0, questions=0, points=0, letter="A")
-
-
-@pytest.fixture
-def bc(monkeypatch):
-    if not REAL:
-        w = types.ModuleType("batch_waits")
-        w.lead_kind = lambda blocks: "wait"
-        w.waits = lambda p: {"wakeups": dict(WAKE0, report=1), "blocked_wait_s": 5.0}
-        g = types.ModuleType("batch_grade")
-        g.snapshot, g.grade = _fake_snapshot, _fake_grade
-        monkeypatch.setattr(batch_cost, "batch_waits", w)  # batch_cost is superlite.metrics.cost: its own names, not sys.modules (W2-B)
-        monkeypatch.setattr(batch_cost, "batch_grade", g)
-        monkeypatch.setattr(metrics, "session_usage", lambda path, **k: _usage(2 if "a" in os.path.basename(str(path)) else 3), raising=False)
-    mod = batch_cost
-    yield mod
-
-
-def _root(tmp_path, stops=(), argv=None):
-    root = tmp_path / "main"
-    sd = root / ".superlite"; sd.mkdir(parents=True)
-    (sd / "metrics.jsonl").write_text("".join(json.dumps(s) + "\n" for s in stops))
-    w = {"role": "lead", "tier": "opus"}
-    if argv:
-        w["launch"] = {"argv": argv}
-    (sd / "fleet.json").write_text(json.dumps({"workers": {"W3": w}}))
-    return root
 
 
 def _stop(name, wid="W3"):

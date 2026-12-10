@@ -11,7 +11,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_0_3_1_scripts import SCRIPTS, make_plan, run  # noqa: E402
+from test_0_3_1_scripts import make_plan  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.chain_scripts import run  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import plan_tools  # noqa: E402
@@ -164,7 +166,7 @@ def test_active_rulings_order():
 
 
 def test_lockfile_quiet_when_wave0_off_soft_edge(tmp_path):
-    from test_plan_tools import make_plan as mk
+    from helpers import make_plan as mk
     sig = "f(x: int) -> int"
     tasks = [{"id": "T1", "owns": "package.json, bun.lock", "produces": sig}, {"id": "T2", "owns": "src/a.ts", "consumes": f"{sig} (T1)"}]
     plan = mk(tmp_path, tasks, [("T1", "T2")], header="**Wave0:** none")

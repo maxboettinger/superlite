@@ -1,8 +1,8 @@
 """One plan resolution (#669): stable.json, then pool.json, then plan.md, through plan_tools."""
 import json, sys
 import pytest
-from test_fleet import world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import world  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import assign  # noqa: E402
 import dispatch  # noqa: E402

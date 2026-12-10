@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_cap as bc  # noqa: E402
 import herdr_client  # noqa: E402

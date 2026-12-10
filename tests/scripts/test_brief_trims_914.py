@@ -1,6 +1,6 @@
 """#914: the task message counts other tasks' files for non-haiku tiers; the review brief lists its files once."""
 import sys
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402
 

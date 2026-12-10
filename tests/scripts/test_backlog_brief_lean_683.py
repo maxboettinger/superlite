@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 import pytest
-from test_plan_tools import SCRIPTS, pt
+from helpers import SCRIPTS, pt
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import run_config  # noqa: E402

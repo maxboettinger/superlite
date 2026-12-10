@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_send_kinds.py
 """#292: `fleet send` takes task ids, --text or --brief, never two of them."""
 import json
-from test_fleet_io import world  # noqa: F401
+from helpers.fleet import fleet_io_world as world  # noqa: F401
 import fleet_io as io
 
 TWO = "error: send takes task ids, --text or --brief, not two of them\n"

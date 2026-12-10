@@ -1,7 +1,8 @@
 """#880: a lead start that lands on Claude Code's sign-in screen marks the account signed out and retries once on another."""
 import json
 import pytest
-from test_fleet import REAL, _three_accounts, fleet, world  # noqa: F401  (world is a fixture)
+from test_fleet import _three_accounts  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="scripted screens need the in-process fake")

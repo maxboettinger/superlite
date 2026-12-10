@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_autocommit import checkpoint, git, make_repo, run, write
+from test_autocommit import checkpoint
+from helpers.gitops import git, make_repo, run, write
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK_A = "def parse(t):\n    return t.split()\n"

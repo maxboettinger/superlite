@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from test_fleet_io import world, io  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 
 OWNS = ["tests/test_a.py"]
 NONE = "none - no test"

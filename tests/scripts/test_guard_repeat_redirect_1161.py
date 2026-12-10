@@ -2,7 +2,7 @@
 housekeeping; any other write of that file, or of a folder above it, anywhere in the call keeps the block."""
 import json, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import guard_judge as gj  # noqa: E402
 

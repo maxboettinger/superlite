@@ -1,7 +1,7 @@
 """#600: the checker fleet role runs superlite:checker as a one-turn brief worker; it takes no --tier."""
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
 import routing  # noqa: E402

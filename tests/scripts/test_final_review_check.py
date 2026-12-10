@@ -9,43 +9,11 @@ import pytest
 from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = hook_argv("final-review-check")
+from helpers.workflow import (
+    BASH, HOOK, _GIT_BASH, big, commit_files, final_review_check_git as git, final_review_check_metrics as metrics,
+    final_review_check_run as run, repo,
+)
 STOP = hook_argv("capture-agent-stop")
-_GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
-BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
-
-
-def git(cwd, *a):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True,
-                   capture_output=True)
-
-
-def commit_files(cwd, names, lines=1, msg="c"):
-    for n in names:
-        p = Path(cwd) / n
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("x\n" * lines)
-    git(cwd, "add", "-A")
-    git(cwd, "commit", "-m", msg)
-
-
-@pytest.fixture
-def repo(tmp_path):
-    git(tmp_path, "init", "-b", "main")
-    commit_files(tmp_path, ["base.txt"])
-    git(tmp_path, "switch", "-c", "feat")
-    return tmp_path
-
-
-def run(proj, payload=None, env=None, hook=HOOK):
-    e = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_STATE_DIR": "", **(env or {})}
-    e.pop("SUPERLITE_FINAL_REVIEW", None) if not env or "SUPERLITE_FINAL_REVIEW" not in env else None
-    return subprocess.run([BASH, *hook], input=json.dumps(payload or {}), capture_output=True,
-                          text=True, env=e)
-
-
-def big(repo):
-    commit_files(repo, [f"src/f{i}.py" for i in range(6)])
 
 
 def test_blocks_once_on_big_branch(repo):
@@ -78,12 +46,6 @@ def test_blocks_on_many_lines(repo):
 def test_docs_only_diff_is_small(repo):
     commit_files(repo, [f"docs/d{i}.md" for i in range(8)])
     assert run(repo).stdout == ""
-
-
-def metrics(repo, rec):
-    d = repo / ".superlite"
-    d.mkdir(exist_ok=True)
-    (d / "metrics.jsonl").write_text(json.dumps(rec) + "\n")
 
 
 def test_silent_when_reviewer_stopped_after_base(repo):

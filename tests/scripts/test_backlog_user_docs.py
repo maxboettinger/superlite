@@ -1,5 +1,5 @@
 # tests/scripts/test_backlog_user_docs.py
-from test_plan_tools import ROOT
+from helpers import ROOT
 
 def read(rel):
     return (ROOT / rel).read_text(encoding="utf-8")

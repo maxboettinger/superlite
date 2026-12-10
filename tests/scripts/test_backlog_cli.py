@@ -1,45 +1,15 @@
 import json, re, sys, types
 import pytest
 from backlog_fixtures import Q
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
 import backlog_state as bs  # noqa: E402
 from superlite.backlog import base as _backlog_base  # noqa: E402
 
-ISSUES = [{"number": n, "title": t, "author": {"login": a}, "authorAssociation": r, "body": f"body {n}"}
-          for n, t, a, r in ((1, "One", "max", "OWNER"), (2, "Two", "co", "COLLABORATOR"), (3, "Three", "eve", "NONE"))]
-BATCH = {"id": "B1", "topic": "first", "issues": [1, 2], "files": ["a.py"], "depends": [], "decisions": []}
+from helpers import backlog as backlog_helpers  # `bk` reads ISSUES there: a test patches it there
+from helpers.backlog import BATCH, ISSUES, bk, cli, load
 
-@pytest.fixture
-def bk(tmp_path, monkeypatch):
-    root = tmp_path / "main"; (root / ".superlite").mkdir(parents=True)
-    ns = types.SimpleNamespace(root=root, sd=root / ".superlite", calls=[], vis="PUBLIC", batches=[BATCH],
-                               status="DONE", summary="x", gh=[])
-    monkeypatch.setattr(_backlog_base, "_root", lambda: root)
-    def gh(args):
-        ns.gh.append(args)
-        return {"nameWithOwner": "o/r", "visibility": ns.vis} if args[:2] == ["repo", "view"] else ISSUES
-    monkeypatch.setattr(_backlog_base, "_gh", gh)
-    def wait(sd, ids, timeout_ms):
-        (sd / "fleet" / "reports").mkdir(parents=True, exist_ok=True)
-        block = {"status": ns.status, "files": [], "tests": "", "findings": [], "summary": ns.summary, "batches": ns.batches}
-        (sd / "fleet" / "reports" / "triage.md").write_text("Status: DONE\n```json\n" + json.dumps(block) + "\n```")
-        return [{"id": ids[0], "status": "DONE"}]
-    log = lambda *a: ns.calls.append(a)
-    fakes = {"superlite.fleet.cli": types.SimpleNamespace(main=lambda argv: log("fleet", argv) or 0,
-                                            spawn=lambda sd, plan, tier, project, role="implementer": log("spawn", tier, role) or {"id": "W1"}),
-             "superlite.fleet.state": types.SimpleNamespace(is_on=lambda sd: False),
-             "superlite.fleet.io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, brief, label) or label, wait=wait)}
-    for k, v in fakes.items():
-        monkeypatch.setitem(sys.modules, k, v)
-    return ns
-
-def cli(capsys, *argv):
-    rc = bl.main(list(argv)); return rc, capsys.readouterr().out
-
-def load(bk):
-    return bs.load(bs.path(bk.root))
 
 HEADING = re.compile(r"^## (?:#(\d+)|(\S+)) ?(.*?)(?: \(reopened\))?$")
 
@@ -68,7 +38,7 @@ def test_plan_records_trusted_batches_and_lists_outside_issues(bk, capsys):
 
 def test_plan_fetches_bodies_and_caps_them(bk, capsys, monkeypatch):
     long = "x" * 5000
-    monkeypatch.setitem(globals(), "ISSUES", [{**ISSUES[0], "body": long}, ISSUES[1], {**ISSUES[2], "body": None}])
+    monkeypatch.setattr(backlog_helpers, "ISSUES", [{**ISSUES[0], "body": long}, ISSUES[1], {**ISSUES[2], "body": None}])
     assert cli(capsys, "plan")[0] == 0
     api = next(a for a in bk.gh if a[0] == "api")
     assert "body" in api[-1]

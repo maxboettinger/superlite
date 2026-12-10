@@ -1,9 +1,9 @@
 # tests/scripts/test_fleet_spawn_brief_578.py: `fleet spawn --brief F [--label L] --wait [--timeout T]` spawns, sends and waits in one call (#578); a worker gets the lead's fresh-pane retry (#551)
 import json, os, sys
 import pytest
-from test_fleet import world  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 from test_fleet_spawn_shell_retry import script, starts, pauses, MSG  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 from superlite.fleet import wire as _fleet_wire  # noqa: E402

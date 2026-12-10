@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from test_dispatch_evict import AGENTS, WORN, pool_file
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_routing import mixed
 from test_stable_split import DISPATCH
 

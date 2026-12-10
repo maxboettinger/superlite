@@ -1,6 +1,6 @@
 # backlog start records the seeded bytes and tells the lead when the copy differs from main (#638).
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, put, get, run, br  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, br  # noqa: F401
 import testcmd  # noqa: E402
 
 CFG = '{"language": "python", "test": "python3 -m pytest -q"}\n'

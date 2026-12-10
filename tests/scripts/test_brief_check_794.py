@@ -1,6 +1,6 @@
 # tests/scripts/test_brief_check_794.py
 import os, subprocess, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import brief_check as bc  # noqa: E402
 import fleet_report as fr  # noqa: E402

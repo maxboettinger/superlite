@@ -311,8 +311,8 @@ def test_report_counts_open_over_whole_run(tmp_path):
     sys.path.insert(0, str(SCRIPTS))
     sys.path.insert(0, str(HERE))
     import report
-    from test_metrics_history import setup_run
-    from test_routing import mech_plan
+    from helpers.workflow import setup_run
+    from helpers.workflow import mech_plan
     plan = mech_plan(tmp_path, 2)
     setup_run(tmp_path)
     sl = tmp_path / ".superlite"

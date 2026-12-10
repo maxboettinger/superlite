@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from test_run_scripts import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import feedback  # noqa: E402

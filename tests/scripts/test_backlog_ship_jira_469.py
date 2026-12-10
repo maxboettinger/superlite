@@ -1,7 +1,7 @@
 import json, sys, types
 import pytest
-from test_backlog_ship import sh, ship, b1, locked, AG  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import sh, ship, b1, locked, AG  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402
@@ -9,24 +9,11 @@ import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
 from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
-VIEW = ["acli", "jira", "workitem", "view"]
-
-
-def view(cat):
-    return (0, json.dumps({"fields": {"status": {"statusCategory": {"key": cat}}}}))
-
-
-def issues(sh, *ids, **kw):
-    bs.update(bs.path(sh.root), lambda d: bs.batch(d, "B1").update({"issues": list(ids), **kw}))
+from helpers.backlog import VIEW, issues, quiet, view
 
 
 def acli(sh, *verbs):
     return [c for c in sh.calls if c[:1] == ["acli"] and (not verbs or c[3] in verbs)]
-
-
-@pytest.fixture
-def quiet(monkeypatch):
-    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a: None)
 
 
 def test_with_closes_skips_jira_keys():

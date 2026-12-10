@@ -1,7 +1,7 @@
 """#825: task messages offer run_tests --affected and name extra runs from the Steps line."""
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402

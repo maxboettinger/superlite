@@ -1,7 +1,7 @@
 """#745: a task's Also-touches files are named as editable in `sl task` and in the fleet task message, never under `Do not touch`."""
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io  # noqa: E402

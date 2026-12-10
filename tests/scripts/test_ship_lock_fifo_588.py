@@ -1,6 +1,6 @@
 """FIFO waiter queue of the ship lock (#588)."""
 import json
-from test_plan_tools import SCRIPTS  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
 import ship_lock as sl
 
 B1 = {"batch": "B1", "lead": "W2", "agent": "a2", "repo": "o/r"}

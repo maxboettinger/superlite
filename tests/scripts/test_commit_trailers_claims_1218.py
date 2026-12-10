@@ -8,6 +8,7 @@ import sys
 import pytest
 
 import test_autocommit as ac
+from helpers import gitops  # `ac.run` reads ENV there: the fixture patches it there
 from test_finish_archive_commit_1175 import quiet, repo  # noqa: F401 (fixtures: clean git env, a finish checkout)
 from test_finish_archive_commit_1175 import plan_subject, run as run_finish
 
@@ -20,7 +21,7 @@ SESSION, AUTHOR = "Claude-Session: https://x/1", "Co-Authored-By: A <a@b.c>"
 @pytest.fixture(autouse=True)
 def child_env(monkeypatch):
     hidden = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
-    monkeypatch.setattr(ac, "ENV", {k: v for k, v in ac.ENV.items() if k not in hidden})
+    monkeypatch.setattr(gitops, "ENV", {k: v for k, v in gitops.ENV.items() if k not in hidden})
 
 
 def sl(root, *args):
@@ -48,7 +49,7 @@ def write_config(root, text):
 
 def message(root, rev):
     """The commit's message, byte for byte."""
-    raw = subprocess.run(["git", "cat-file", "commit", rev], cwd=root, env=ac.ENV, capture_output=True,
+    raw = subprocess.run(["git", "cat-file", "commit", rev], cwd=root, env=gitops.ENV, capture_output=True,
                          text=True, encoding="utf-8", check=True).stdout
     return raw.split("\n\n", 1)[1]
 

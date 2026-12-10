@@ -1,7 +1,7 @@
 """The project root never counts as outside: a linked worktree's main checkout root itself passes the #1015 scan (#1067)."""
 import os, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402

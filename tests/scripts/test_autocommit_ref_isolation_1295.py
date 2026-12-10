@@ -8,7 +8,9 @@ from datetime import date
 
 import pytest
 
-from test_autocommit import SCRIPTS, checkpoint, git, make_repo, run, write
+from test_autocommit import checkpoint
+from helpers import SCRIPTS
+from helpers.gitops import git, make_repo, run, write
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

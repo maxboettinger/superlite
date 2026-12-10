@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_slim_prime import make
 from test_prime_standing_note_738 import lead
 

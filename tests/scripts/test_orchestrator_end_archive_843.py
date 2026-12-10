@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import orchestrator  # noqa: E402
@@ -17,42 +17,12 @@ import orchestrator  # noqa: E402
 ORCH = SCRIPTS / "orchestrator.py"
 
 
-def git(cwd, *a):
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-    subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *a],
-                   check=True, capture_output=True, env=env)
+from helpers.workflow import make_run, orchestrator_end_archive_git as git
 
 
 @pytest.fixture(autouse=True)
 def private_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-
-
-def make_run(tmp_path, brief="# Lead brief: B7 (topic)\n", stable=True):
-    main = tmp_path / "main"
-    main.mkdir()
-    git(main, "init", "-q")
-    (main / "f").write_text("x")
-    git(main, "add", "f")
-    git(main, "commit", "-qm", "c")
-    wt = tmp_path / "wt"
-    git(main, "worktree", "add", "-q", str(wt), "-b", "feat")
-    plans = wt / "docs" / "plans"
-    plans.mkdir(parents=True)
-    plan = plans / "p.md"
-    plan.write_text("# plan\n")
-    (plans / "p.build-report.md").write_text("report")
-    (plans / "p.build-report.json").write_text("{}")
-    sd = wt / ".superlite"
-    (sd / "briefs").mkdir(parents=True)
-    if stable:
-        (sd / "stable.json").write_text(json.dumps({"plan": str(plan)}))
-    (sd / "progress.md").write_text("p")
-    (sd / "metrics.jsonl").write_text("{}\n")
-    if brief:
-        (sd / "briefs" / "lead.md").write_text(brief)
-    (sd / "briefs" / "T1.md").write_text("t1")
-    return main, wt, sd, plan
 
 
 def dest_of(line):

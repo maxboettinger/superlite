@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_lead_config_681.py: the lead starts from a run config (#681): lean argv, cache TTL, snapshot, MCP list
 import json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 import fleet_mcp  # noqa: E402
 import mcp_check  # noqa: E402

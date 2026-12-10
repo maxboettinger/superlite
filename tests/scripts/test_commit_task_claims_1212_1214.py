@@ -8,7 +8,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_commit_scope_batch import RULING, commit, entries  # noqa: E402
-from test_run_scripts import ENV, SCRIPTS, git, make_repo, write  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import ENV, git, make_repo, write  # noqa: E402
 from test_run_tests_paths_claims import go, two_tasks  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))

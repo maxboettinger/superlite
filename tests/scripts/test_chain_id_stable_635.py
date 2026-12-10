@@ -6,7 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 
 import shape  # noqa: E402
-from test_0_3_1_scripts import _chain_id, _chain_plan, run  # noqa: E402,F401
+from test_0_3_1_scripts import _chain_id, _chain_plan  # noqa: E402,F401
+from helpers.chain_scripts import run  # noqa: E402,F401
 
 
 def test_chain_id_ignores_minutes():

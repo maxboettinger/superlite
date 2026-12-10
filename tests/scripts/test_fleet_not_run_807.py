@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_not_run_807.py: a report naming checks it did not run shows on the wait line (#807)
 import json
 import pytest
-from test_fleet_io import world, io  # noqa: F401
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401
 import fleet_report
 
 

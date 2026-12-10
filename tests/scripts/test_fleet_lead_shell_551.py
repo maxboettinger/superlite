@@ -1,7 +1,7 @@
 """#551: a lead pane that is not a shell yet gets one more start after a pause, then one start in a fresh pane."""
 import json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from test_fleet_spawn_shell_retry import MSG, script, starts
 import fleet_lead as fl  # noqa: E402

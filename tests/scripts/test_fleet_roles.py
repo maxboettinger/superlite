@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_roles.py
 import sys
 import pytest
-from test_plan_tools import ROOT, SCRIPTS
+from helpers import ROOT, SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
 import routing  # noqa: E402
@@ -86,7 +86,7 @@ def test_brief_only_text():
 
 # --- #669: spawn --role implementer --brief without a prime ---
 import json  # noqa: E402
-from test_fleet import REAL, fleet, world  # noqa: E402,F401
+from helpers.fleet import REAL, fleet, world  # noqa: E402,F401
 
 _skip_real = pytest.mark.skipif(REAL, reason="calls are read from the in-process fake")
 

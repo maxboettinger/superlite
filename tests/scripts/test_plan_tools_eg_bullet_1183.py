@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from test_lint_probe_examples import lint, plan
-from test_plan_tools import SCRIPTS  # noqa: F401  (puts the scripts folder on sys.path)
+from helpers import SCRIPTS  # noqa: F401  (puts the scripts folder on sys.path)
 
 import plan_tools
 

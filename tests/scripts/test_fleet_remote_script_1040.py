@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_remote_script_1040.py: host script helpers of fleet_remote_worker (#1040)
 import contextlib, shlex, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
 from superlite.fleet import remote_shell as _fleet_remote_shell  # noqa: E402

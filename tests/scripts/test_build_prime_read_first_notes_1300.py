@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from test_build_prime_read_first_604 import LEAD, cfg, touch
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402

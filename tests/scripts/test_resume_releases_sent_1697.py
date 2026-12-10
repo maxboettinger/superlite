@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 import pytest
-from test_plan_tools import make_plan, pt
-from test_run_scripts import SCRIPTS
+from helpers import make_plan, pt
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

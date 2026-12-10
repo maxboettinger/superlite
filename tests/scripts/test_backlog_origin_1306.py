@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from test_backlog_cli import ISSUES, bk, cli, bl  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import ISSUES, bk, cli, bl  # noqa: F401  bk is the CLI fixture
 from test_backlog_plan_pin_433 import rest
 from superlite.backlog import base as _backlog_base  # noqa: E402
 

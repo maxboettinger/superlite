@@ -1,7 +1,7 @@
 # tests/regression/test_fleet_roles_final_b.py
 import sys
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
-from test_plan_tools import ROOT, SCRIPTS
+from helpers import ROOT, SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
 import routing  # noqa: E402

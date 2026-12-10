@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from test_fleet import FakeHerdr, world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import FakeHerdr, world  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402

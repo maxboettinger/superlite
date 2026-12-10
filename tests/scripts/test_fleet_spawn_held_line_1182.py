@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_spawn_held_line_1182.py
 import sys
-from test_fleet import world  # noqa: F401 (world is the fixture)
+from helpers.fleet import world  # noqa: F401 (world is the fixture)
 from test_fleet_placement_spawn import pl, _fail_send  # noqa: F401 (pl is the fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

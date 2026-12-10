@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import sys
 
-from test_plan_tools import make_plan, run
-from test_run_tests_plan_fallback import OUT
-from test_run_tests_record_1176 import FAST, RUN_TESTS, SNAP, git
+from helpers import make_plan, run
+from helpers.runner import OUT
+from helpers.runner import FAST, RUN_TESTS_RECORD_RUN_TESTS as RUN_TESTS, SNAP, git
 
 SCRIPT = f'''
 import os, pathlib, sys

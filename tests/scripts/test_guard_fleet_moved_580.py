@@ -1,7 +1,7 @@
 import json
 
-from test_fleet_hooks import sd  # noqa: F401  (sd is a fixture)
-from test_guard_fleet_agents import guard
+from helpers.hooks import sd  # noqa: F401  (sd is a fixture)
+from helpers.hooks import guard
 
 
 def put(d, **kw):

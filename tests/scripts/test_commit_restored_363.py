@@ -2,7 +2,8 @@
 import re
 import sys
 
-from test_autocommit import ENV, SCRIPTS, git, make_repo, run, write  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
+from helpers.gitops import ENV, git, make_repo, run, write  # noqa: F401
 
 sys.path.insert(0, str(SCRIPTS))
 

@@ -6,7 +6,8 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_autocommit import ENV, checkpoint, git, make_repo, run, write  # noqa: E402
+from test_autocommit import checkpoint  # noqa: E402
+from helpers.gitops import ENV, git, make_repo, run, write  # noqa: E402
 
 TASK_FILES = ["src/a.py", "src/b.py", "tests/test_a.py"]
 

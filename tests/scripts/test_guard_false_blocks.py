@@ -329,7 +329,7 @@ import json  # noqa: E402
 import os  # noqa: E402
 import subprocess  # noqa: E402
 
-from test_block_coordinator_edits import BASH, HOOK  # noqa: E402
+from helpers.hooks import BASH, HOOK  # noqa: E402
 
 TMP_PROG = "import tempfile, os\nd = tempfile.mkdtemp()\nopen(os.path.join(d, 'a.txt'), 'w').write('x')\n"
 

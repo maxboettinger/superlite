@@ -1,7 +1,7 @@
 """A record run that ends in a located xcsift build error keeps the old references in the run root (#1176; F-T2-4)."""
 from __future__ import annotations
 
-from test_run_tests_record_1176 import FAST, ref, rec, setup, summary
+from helpers.runner import FAST, ref, rec, setup, summary
 
 BUILD_ERROR = f'''
 import json, os, sys

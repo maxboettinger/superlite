@@ -1,7 +1,7 @@
 # Regression tests for the package review of fleet phase 3 guard and hooks (T1-T4).
 import json, os, subprocess
 import pytest
-from test_block_coordinator_edits import BASH, HOOK
+from helpers.hooks import BASH, HOOK
 
 
 def run(proj, tool, inp, env):

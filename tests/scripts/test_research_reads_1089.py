@@ -1,6 +1,6 @@
 """Standing-note copies: a missing path is text; the lead brief lists the outside paths research may read (#1089)."""
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from test_backlog_note_refs_1067 import w, B, CTX  # noqa: F401,E402
 import backlog_brief as bb  # noqa: E402

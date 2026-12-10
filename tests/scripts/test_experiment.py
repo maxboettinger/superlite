@@ -11,9 +11,11 @@ import subprocess
 import sys
 
 from test_batching import equal_plan
-from test_metrics_history import HISTORY, setup_run
-from test_plan_tools import SCRIPTS, run
-from test_routing import DISPATCH, mech_plan, pool
+from test_metrics_history import HISTORY
+from helpers.workflow import setup_run
+from helpers import SCRIPTS, run
+from test_routing import DISPATCH, pool
+from helpers.workflow import mech_plan
 
 EXPERIMENT = SCRIPTS / "experiment.py"
 BUILD_PRIME = SCRIPTS / "build_prime.py"

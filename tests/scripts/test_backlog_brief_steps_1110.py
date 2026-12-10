@@ -1,6 +1,6 @@
 # tests/scripts/test_backlog_brief_steps_1110.py
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 

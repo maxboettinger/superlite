@@ -3,7 +3,7 @@ import json
 import sys
 from types import SimpleNamespace
 import pytest
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402
 from test_findings_route import put  # noqa: E402

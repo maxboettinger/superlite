@@ -1,9 +1,9 @@
 """A machine exclusion written into the run folder through `fleet placement exclude` is honoured by placement (#1368)."""
 import json, subprocess, sys
 import pytest
-from test_fleet import world  # noqa: F401 (fixture)
+from helpers.fleet import world  # noqa: F401 (fixture)
 from test_fleet_placement import env  # noqa: F401 (fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402

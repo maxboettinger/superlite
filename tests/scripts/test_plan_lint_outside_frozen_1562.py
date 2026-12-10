@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from test_plan_tools import PLAN_TOOLS, make_plan, pt  # noqa: F401
+from helpers import PLAN_TOOLS, make_plan, pt  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import backlog_brief  # noqa: E402

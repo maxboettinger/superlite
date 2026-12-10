@@ -1,18 +1,10 @@
 # tests/scripts/test_guard_fleet_agents.py
 import json
 import pytest
-from test_fleet_hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
+from helpers.hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
 
-def agent_call(sd, agent, **extra):
-    ti = {"subagent_type": agent, "description": "d", "prompt": "p", **({"model": "sonnet"} if agent == "Explore" else {})}
-    return json.dumps({"session_id": "s1", "tool_name": "Agent", "cwd": str(sd.parent), "tool_input": ti, **extra})
+from helpers.hooks import agent_call, fleet, guard
 
-def fleet(sd, on=True):
-    (sd / "fleet.json").write_text(json.dumps({"on": on, "label": "sl:proj", "next": 2,
-                                               "workers": {"W1": {"one_turn": True, "state": "ready"}}}, indent=2))
-
-def guard(sd, agent, env=None, **extra):
-    return run_hook("block-coordinator-edits", agent_call(sd, agent, **extra), {"SUPERLITE_STATE_DIR": str(sd), **(env or {})}, sd.parent)
 
 @pytest.mark.parametrize("agent,hint", [
     ("superlite:implementer", "sl fleet spawn --role implementer "),

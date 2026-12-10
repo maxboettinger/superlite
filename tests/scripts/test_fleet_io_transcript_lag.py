@@ -1,6 +1,7 @@
 # tests/scripts/test_fleet_io_transcript_lag.py
 import json
-from test_fleet_io import world, transcript, FakeHerdr, rec, user, assistant  # noqa: F401
+from test_fleet_io import transcript, rec, user, assistant  # noqa: F401
+from helpers.fleet import fleet_io_world as world, FleetIoFakeHerdr as FakeHerdr  # noqa: F401
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 

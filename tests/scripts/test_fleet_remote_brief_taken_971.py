@@ -3,8 +3,9 @@ import json
 import os
 import sys
 import pytest
-from test_fleet_remote_worker import world, started, record  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_remote_worker import started  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, record  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as fio  # noqa: E402

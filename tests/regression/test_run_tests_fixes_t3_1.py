@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import test_run_tests_destinations_598 as d598  # noqa: E402
+from helpers import destinations as d598  # noqa: E402
 
 import run_tests as rt  # noqa: E402
 

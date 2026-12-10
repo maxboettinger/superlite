@@ -5,7 +5,7 @@ import sys
 import time
 
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from superlite.orchestrator import schedule as osched  # noqa: E402

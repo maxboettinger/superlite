@@ -1,6 +1,6 @@
 """guard_tools.capture_hint: the no-capture hint for a variable captured from sl output (#1069)."""
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import guard_tools as gt  # noqa: E402
 

@@ -2,8 +2,8 @@
 import json, sys
 import pytest
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, put, get, run  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import backlog_run_bk as bk, put, get, run  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as real_bb  # noqa: E402
 import backlog_run as br  # noqa: E402

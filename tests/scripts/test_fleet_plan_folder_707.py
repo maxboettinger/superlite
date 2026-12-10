@@ -1,7 +1,7 @@
 """#707: --plan names a missing state folder -> exit 2; bare `.superlite` walks to the nearest run; the fleet follows only into a run."""
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

@@ -1,7 +1,7 @@
 """#1279: lock files, sockets, FIFOs and lockf/flock paths a standing note names stay as written and are listed as shared, never copied."""
 import os, socket, sys, tempfile
 from pathlib import Path
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_backlog_note_refs_1067 import w, B, CTX  # noqa: F401
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402

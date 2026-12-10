@@ -1,7 +1,7 @@
 # tests/scripts/test_guard_fleet_run_state_495.py: rule 4 of hooks/block-coordinator-edits reads the session's own run (#495)
 import json
 import pytest
-from test_fleet_hooks import run_hook
+from helpers.hooks import run_hook
 
 ROLES = ["implementer", "fixer-opus", "package-reviewer", "final-reviewer"]
 

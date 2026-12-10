@@ -1,6 +1,6 @@
 # tests/scripts/test_fleet_titles_467.py
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_io as io  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="titles are pure")

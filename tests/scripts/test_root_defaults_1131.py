@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 
 
-from test_session_state import state  # noqa: F401
-from test_state_plugin_folder_1116 import plug  # noqa: F401
+from helpers.state_dirs import state  # noqa: F401
+from helpers.state_dirs import plug  # noqa: F401
 
 import autocommit
 import commit_task

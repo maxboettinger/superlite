@@ -5,10 +5,10 @@ import sys
 
 import pytest
 
-from test_backlog_cli import bk  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk  # noqa: F401  bk is the CLI fixture
 from test_backlog_sync_590 import repos, git, commit  # noqa: F401
 from test_backlog_sync_corrections_1479 import C, incoming, tracked, write  # noqa: F401  tracked is the fixture
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402

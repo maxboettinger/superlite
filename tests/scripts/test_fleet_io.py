@@ -4,51 +4,18 @@ import json, os, sys, types
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 
-class FakeHerdr:
-    def __init__(self): self.calls, self.states, self.screen, self.gone = [], [{"sl-proj-w1": "working", "sl-proj-w2": "working"}], "prompt text\n> Allow once?\n", set()
-    def agent_state(self, name):
-        self.calls.append(("agent_state", name))
-        if name in self.gone: raise self.HerdrError("agent_not_found", "agent target not found")
-        return "idle"
-    def prompt(self, name, text, until, timeout_ms): self.calls.append(("prompt", name, text, until)); return "working"
-    def wait_state(self, name, until, timeout_ms):
-        if list(until) == ["idle", "done"]: raise self.HerdrError("timeout", "still working")
-        return "idle"
-    def agent_states(self): self.calls.append(("agent_states",)); return self.states.pop(0) if len(self.states) > 1 else self.states[0]
-    def read_screen(self, name, lines=40, source="visible"): self.calls.append(("read_screen", name)); return self.screen
-    def send_keys(self, name, keys): self.calls.append(("send_keys", name, keys))
-    def call(self, args, timeout_ms=30000, env=None): self.calls.append(("call", args)); return {}  # pane rename
-    def on(self, machine):
-        import contextlib
-        @contextlib.contextmanager
-        def cm():
-            self.calls.append(("on", machine)); yield
-        return cm()
-    HerdrError = io.hc.HerdrError  # the real class, so a fake raise takes what the real one takes: (code, message) (#1355)
+from helpers.fleet import FleetIoFakeHerdr as FakeHerdr, fleet_io_world as world
 
 def transcript(path, text):
     path.write_text(json.dumps({"type": "user", "message": {"content": "task"}}) + "\n" + json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    proj = tmp_path / "proj"; sd = proj / ".superlite"; (sd / "fleet").mkdir(parents=True)
-    plan = make_plan(proj, [{"id": "T3", "title": "c", "owns": "src/c.py, tests/test_c.py"}, {"id": "T4", "title": "d", "owns": "src/d.py"}])
-    (sd / "fleet.json").write_text(json.dumps({"on": True, "label": "sl:x", "workspace_id": "w6", "root_pane": "w6:p1", "accounts": ["claude1"], "next": 3,
-        "workers": {"W1": {"name": "sl-proj-w1", "pane_id": "w6:p1", "account": "claude1", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1000},
-                    "W2": {"name": "sl-proj-w2", "pane_id": "w6:p2", "account": "claude1", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1000}}}))
-    (sd / "pool.json").write_text(json.dumps({"agents": [{"id": "W1", "tier": "sonnet", "tasks": [], "files": [], "context_k": 20, "idle_min": 0, "busy": False, "backend": "herdr"},
-                                                        {"id": "W2", "tier": "sonnet", "tasks": [], "files": [], "context_k": 20, "idle_min": 0, "busy": False, "backend": "herdr"}]}))
-    fh = FakeHerdr(); monkeypatch.setattr(io, "hc", fh); monkeypatch.setattr(_fleet_wire, "hc", fh); monkeypatch.chdir(proj)
-    clock = types.SimpleNamespace(t=[2_000_000])
-    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: clock.t[0]); monkeypatch.setattr(_fleet_wire, "sleep", lambda s: clock.t.__setitem__(0, clock.t[0] + int(s * 1000)))
-    return types.SimpleNamespace(proj=proj, sd=sd, plan=plan, fh=fh, clock=clock)
 
 def test_task_message_shape(world):
     m = io.task_message(world.plan, ["T3"], "/sl/sl", "/sl")
@@ -291,7 +258,7 @@ def test_send_text_appends_the_report_contract(world):
 
 
 # --- #226: the worker's stop hook relabels its pane, whether or not a `fleet wait` runs
-from test_fleet_hooks import run_hook  # noqa: E402
+from helpers.hooks import run_hook  # noqa: E402
 def reported(world): return ["pane", "rename", "w6:p1", io.pane_title(world.sd, "W1", "T3", "reported, waiting for coordinator")]
 
 def test_stopped_labels_the_pane_reported(world):

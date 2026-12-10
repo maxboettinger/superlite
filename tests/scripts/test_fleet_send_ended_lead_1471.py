@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 
-from test_fleet_io import world  # noqa: F401
+from helpers.fleet import fleet_io_world as world  # noqa: F401
 import fleet_io as io
 import run_archive
 from superlite.core.stores import archive as archive_store  # noqa: E402 | run_dirs moved there (W2.0); fleet_io reads it there

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 from _fixtures import FIXTURES
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import testcmd  # noqa: E402

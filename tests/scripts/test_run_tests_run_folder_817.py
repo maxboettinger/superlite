@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills/subagent-driven-developm
 sys.path.insert(0, str(SCRIPTS))
 
 import run_tests as rt  # noqa: E402
-from test_plan_tools import make_plan  # noqa: E402
+from helpers import make_plan  # noqa: E402
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
 FOLDER = "Packages/Kit"

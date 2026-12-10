@@ -1,8 +1,8 @@
 """`fleet send Wn --brief F` refuses a brief its worker cannot read in full before any prompt, as spawn does (#1015, #1024)."""
 import json
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
-from test_plan_tools import SCRIPTS, make_plan
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
+from helpers import SCRIPTS, make_plan
 import fleet_io  # noqa: E402
 import fleet  # noqa: E402
 

@@ -1,7 +1,7 @@
 """#639: `sl backlog ship lock` says whether the sync changed the tree."""
 import subprocess
 import pytest
-from test_backlog_ship import sh, ship, AG  # noqa: F401
+from helpers.backlog import sh, ship, AG  # noqa: F401
 import backlog_ship as bsh
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]

@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/subagent-driven-development/scripts"))
 
 import run_tests as rt  # noqa: E402
-from test_plan_tools import run  # noqa: E402
+from helpers import run  # noqa: E402
 from test_run_tests_plan_fallback import RUN_TESTS, setup  # noqa: E402
 
 

@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import sys
 
-from test_plan_tools import SCRIPTS, pt, run
+from helpers import SCRIPTS, pt, run
 from test_stable_split import DISPATCH
-from test_routing import plan, task
-from test_wave0 import PY, WAVE0, plan as w0plan
+from helpers.workflow import routing_plan as plan, task
+from test_wave0 import WAVE0
+from helpers.workflow import PY, wave0_plan as w0plan
 
 sys.path.insert(0, str(SCRIPTS))
 import dispatch  # noqa: E402

@@ -5,7 +5,7 @@ import json
 import sys
 
 from test_dispatch_evict import pool_file
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_routing import mixed
 
 sys.path.insert(0, str(SCRIPTS))

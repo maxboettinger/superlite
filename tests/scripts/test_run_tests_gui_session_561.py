@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
 MAC = "xcodebuild test -scheme App -destination 'platform=macOS'"

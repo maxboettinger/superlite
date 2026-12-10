@@ -2,7 +2,7 @@
 import os
 import subprocess
 
-from test_fleet import fleet, world  # noqa: F401,E402  (world is a fixture; it puts the scripts on sys.path)
+from helpers.fleet import fleet, world  # noqa: F401,E402  (world is a fixture; it puts the scripts on sys.path)
 
 import trees  # noqa: E402
 

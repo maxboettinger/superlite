@@ -6,7 +6,8 @@ import sys
 
 import pytest
 
-from test_run_scripts import SCRIPTS, git, make_repo, write
+from helpers import SCRIPTS
+from helpers.run_scripts import git, make_repo, write
 
 sys.path.insert(0, str(SCRIPTS))
 import commit_task  # noqa: E402

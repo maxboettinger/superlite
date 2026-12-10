@@ -7,10 +7,10 @@ import sys
 
 import pytest
 
-from test_wave0 import PY, plan
+from helpers.workflow import PY, wave0_plan as plan
 from test_worktree import cli, git, init
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import wave0  # noqa: E402

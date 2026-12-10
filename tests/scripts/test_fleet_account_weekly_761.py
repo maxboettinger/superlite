@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_account_weekly_761.py
 import json, sys
 import pytest
-from test_accounts import acc
-from test_plan_tools import SCRIPTS
+from helpers.fleet import acc
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

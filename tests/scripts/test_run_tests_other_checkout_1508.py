@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-deve
 RUN_TESTS = SCRIPTS / "run_tests.py"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_plan_tools import make_plan  # noqa: E402
+from helpers import make_plan  # noqa: E402
 
 OUT = "Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds"
 DROP = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "SUPERLITE_STATE_DIR")

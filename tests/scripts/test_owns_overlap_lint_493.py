@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 from test_owns_overlap_493 import TAIL, add_wt, backlog, repo
-from test_plan_tools import SCRIPTS, pt
+from helpers import SCRIPTS, pt
 
 sys.path.insert(0, str(SCRIPTS))
 import plan_tools  # noqa: E402

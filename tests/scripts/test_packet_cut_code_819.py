@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_packet_inline import SCRIPT, git
+from helpers.workflow import SCRIPT, packet_inline_git as git
 
 sys.path.insert(0, str(SCRIPT.parent))
 import pt_review  # noqa: E402

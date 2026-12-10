@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import sys
 
-from test_run_scripts import SCRIPTS, run
+from helpers import SCRIPTS
+from helpers.run_scripts import run
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402

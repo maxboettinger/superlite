@@ -1,7 +1,7 @@
 # tests/scripts/test_research_concerns_1385.py: research reports carry their concerns; an empty list on DONE_WITH_CONCERNS is flagged (#1385)
 import json
 import pytest
-from test_fleet_io import world, io  # noqa: F401
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401
 import fleet_report
 
 ADDED = "`concerns` holds each concern or unchecked claim, one line each; DONE_WITH_CONCERNS needs at least one."

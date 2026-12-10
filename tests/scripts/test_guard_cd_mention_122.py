@@ -143,7 +143,7 @@ def test_round1_cdpath_in_the_environment_voids_relative_cds(tree):
     import os
     import subprocess
 
-    from test_block_coordinator_edits import BASH, HOOK
+    from helpers.hooks import BASH, HOOK
     (tree / "src" / "docs" / "plans" / "x").mkdir(parents=True)
     (tree / "docs" / "plans" / "x").mkdir(parents=True)
     cmd = "echo a; cd docs/plans/x && echo x > a.py"

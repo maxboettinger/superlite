@@ -1,6 +1,6 @@
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_cap as bc  # noqa: E402
 from test_backlog_cap_748 import machine, room_script  # noqa: E402

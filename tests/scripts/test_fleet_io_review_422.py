@@ -2,7 +2,7 @@
 import json, sys
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402
 

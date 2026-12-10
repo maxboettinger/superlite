@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_run_scripts import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402

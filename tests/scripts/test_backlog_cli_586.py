@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from test_backlog_cli import bk, cli, load, BATCH, bs, bl  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH, bs, bl  # noqa: F401  bk is the CLI fixture
 import backlog_undo  # noqa: E402
 from backlog_fixtures import Q, batch
 

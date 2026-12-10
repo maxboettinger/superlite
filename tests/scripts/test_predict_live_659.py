@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_predict_live_605 import CFG, DEAD, bind, project
 
 sys.path.insert(0, str(SCRIPTS))

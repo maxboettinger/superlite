@@ -1,12 +1,12 @@
 """#1389: follow-ups naming a later batch's file reach that batch."""
 import sys
 from backlog_fixtures import batch as b
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
-from test_backlog_run import bk, get, put, run, running  # noqa: E402,F401  (bk is a fixture)
+from helpers.backlog import backlog_run_bk as bk, get, put, run, running  # noqa: E402,F401  (bk is a fixture)
 
 TWO = [{"id": "B1", "state": "shipped", "files": ["a.py"]}, {"id": "B2", "state": "planned", "files": ["scripts/c.py"]}]
 

@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_status_b86.py
 import sys
 from backlog_fixtures import batch
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
 

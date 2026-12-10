@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS
-from test_routing import mech_plan
+from helpers import SCRIPTS
+from helpers.workflow import mech_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import budget  # noqa: E402

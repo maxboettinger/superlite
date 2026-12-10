@@ -2,7 +2,7 @@
 import json
 import os
 import pytest
-from test_fleet_io import io, world  # noqa: F401
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401
 
 pytestmark = pytest.mark.skipif(os.environ.get("SUPERLITE_REAL") == "1", reason="scripted herdr replies")
 SLOW = ("timeout", "timed out waiting for app response after 5000 ms")

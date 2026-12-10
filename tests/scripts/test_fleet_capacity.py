@@ -1,9 +1,10 @@
 # tests/scripts/test_fleet_capacity.py
 import json
 import pytest
-from test_accounts import acc
-from test_fleet import REAL, _three_accounts, fleet, world  # noqa: F401  (world is a fixture)
-from test_plan_tools import ROOT
+from helpers.fleet import acc
+from test_fleet import _three_accounts  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers import ROOT
 
 def _rows(*names):
     return [{"name": n, "agent_status": "working", "cwd": "/u/x", "pane_id": f"w9:p{i}"} for i, n in enumerate(names, 1)]

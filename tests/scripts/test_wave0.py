@@ -4,44 +4,15 @@ from __future__ import annotations
 import json
 import subprocess
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_stable_split import DISPATCH
 
 WAVE0 = SCRIPTS / "wave0.py"
 COMMIT = SCRIPTS / "commit_task.py"
 
-HEAD = """# Plan
-**Goal:** build it.
-{stack}
-
-Global constraints (from SPEC): {constraints}
-
-```mermaid
-%% taskgraph
-flowchart LR
-  T1 --> T2
-```
-
-"""
-TASK = """### {tid} {title} · Complexity 3 · Est. context 30k
-**Owns:** {owns}
-**Est. time:** 2 min
-{extra}**Produces:** {produces}
-
-"""
+from helpers.workflow import HEAD, PY, TASK, wave0_plan as plan
 
 
-def plan(tmp_path, stack, constraints, tasks, name="plan.md"):
-    text = HEAD.format(stack=stack, constraints=constraints) + "".join(
-        TASK.format(extra=t.get("extra", ""), **{k: t[k] for k in ("tid", "title", "owns", "produces")}) for t in tasks)
-    p = tmp_path / name
-    p.write_text(text, encoding="utf-8")
-    return p
-
-
-PY = [{"tid": "T1", "title": "slug", "owns": "src/pkg/slug.py, tests/test_slug.py", "produces": "pkg.slug.slugify(text: str) -> str"},
-      {"tid": "T2", "title": "feed", "owns": "src/pkg/feed.py, tests/test_feed.py", "produces": "pkg.feed.build(items: list[str]) -> str",
-       "extra": "**Consumes:** pkg.slug.slugify(text: str) -> str\n"}]
 TS = [{"tid": "T1", "title": "slug", "owns": "src/slug.ts, src/slug.test.ts", "produces": "slug.slugify(text: string) -> string"},
       {"tid": "T2", "title": "feed", "owns": "src/feed.ts, src/feed.test.ts", "produces": "feed.build(items: string[]) -> string",
        "extra": "**Consumes:** slug.slugify(text: string) -> string\n"}]

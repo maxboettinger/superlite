@@ -1,6 +1,7 @@
 import sys
 
-from test_run_scripts import run, SCRIPTS
+from helpers import SCRIPTS
+from helpers.run_scripts import run
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402

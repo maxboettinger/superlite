@@ -1,8 +1,8 @@
 """fleet spawn refuses a machine the project excludes; fleet placement names the exclusions (#1096)."""
 import json, sys
-from test_fleet import world  # noqa: F401 (fixture)
+from helpers.fleet import world  # noqa: F401 (fixture)
 from test_fleet_placement_spawn import pl, disp  # noqa: F401 (fixtures)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402

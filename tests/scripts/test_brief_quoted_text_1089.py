@@ -1,7 +1,7 @@
 """The #1015 brief check reads quoted text and missing paths as text; research may name the outside paths the standing note lists (#1089)."""
 import os, sys, types
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import findings  # noqa: E402

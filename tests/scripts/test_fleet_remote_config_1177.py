@@ -7,9 +7,10 @@ import sys
 import tempfile
 from pathlib import Path
 import pytest
-from test_fleet_remote_worker import world, start_files, show, plan_for, record  # noqa: F401
+from test_fleet_remote_worker import start_files, show  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, plan_for, record  # noqa: F401
 from test_fleet_remote_briefs_1090 import pushes, files_of
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402

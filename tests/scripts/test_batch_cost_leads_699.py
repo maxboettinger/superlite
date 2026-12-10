@@ -1,7 +1,7 @@
 """batch cost row: every lead of a batch (#699)."""
 import json, os, sys, types
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
 import batch_cost  # noqa: E402

@@ -1,7 +1,8 @@
 """red_gap reads a batch member's own red run; a batch implementer gets the per-task report contract (#736)."""
 import json
 from pathlib import Path
-from test_fleet_io import assistant, io, rec, stop_at, user, world  # noqa: F401  (world is a fixture)
+from test_fleet_io import assistant, rec, stop_at, user  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 import fleet_report
 
 R1 = "tests (fast): 0 passed, 1 failed"

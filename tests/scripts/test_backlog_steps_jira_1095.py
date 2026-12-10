@@ -1,9 +1,9 @@
 """#1095: a Jira-source plan's main_steps name the batch's Jira keys; a bare number is matched to its key or named."""
 import sys
 
-from test_backlog_cli import bk, cli, load  # noqa: F401  bk is the CLI fixture jk builds on
+from helpers.backlog import bk, cli, load  # noqa: F401  bk is the CLI fixture jk builds on
 from test_backlog_jira_208 import JB, jk  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_checks as bc  # noqa: E402

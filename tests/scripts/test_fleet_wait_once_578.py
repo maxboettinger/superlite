@@ -1,8 +1,9 @@
 # tests/scripts/test_fleet_wait_once_578.py: fleet wait honours its timeout and returns each report once (#578)
 import json, sys
 import pytest
-from test_fleet_io import world, FakeHerdr, transcript  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_io import transcript  # noqa: F401
+from helpers.fleet import fleet_io_world as world, FleetIoFakeHerdr as FakeHerdr  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402

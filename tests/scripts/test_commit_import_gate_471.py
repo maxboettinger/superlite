@@ -7,7 +7,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_commit_pix_v2 import commit, repo_with, task  # noqa: E402
-from test_run_scripts import SCRIPTS, write  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import write  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import commit_task  # noqa: E402
@@ -85,7 +86,7 @@ def test_optional_deps_names(tmp_path):
 def test_commit_prints_skip_and_warning(tmp_path):
     repo = repo_with(tmp_path, task(1, ["tools-x/gen.py", "notebooks/frame.py"]))
     write(repo, "pyproject.toml", OPT)
-    from test_run_scripts import git
+    from helpers.run_scripts import git
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "pyproject")
     write(repo, "tools-x/gen.py", "X = 1\n")

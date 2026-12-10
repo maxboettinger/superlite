@@ -1,7 +1,7 @@
 """#1387: a mutation tree accepts --task and runs the task's **Tests:** cmd= in place."""
 from __future__ import annotations
 
-from test_plan_tools import make_plan  # noqa: E402
+from helpers import make_plan  # noqa: E402
 from test_run_tests_mutate_1178 import ROOT_TOOLS, go, project_state, repo, rt  # noqa: E402,F401
 
 CMD = "echo ran > ran.txt"

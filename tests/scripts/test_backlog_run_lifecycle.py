@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_run_lifecycle.py
 import json, sys
 from backlog_fixtures import batch as b, Q
-from test_backlog_run import bk, put, get, run, running  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, running  # noqa: F401
 
 
 def test_start_takes_several_ids_and_reports_each_refusal(bk, capsys):

@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_status_worktree_904.py: a plain fleet status names the cwd worktree's own fleet when it read another folder and the two disagree (#904)
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

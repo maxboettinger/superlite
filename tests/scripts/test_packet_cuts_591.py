@@ -5,7 +5,8 @@ import re
 import sys
 from pathlib import Path
 
-from test_packet_inline import SCRIPT, git, inline, repo, run, section  # noqa: F401  (repo is a fixture)
+from test_packet_inline import section  # noqa: F401  (repo is a fixture)
+from helpers.workflow import SCRIPT, packet_inline_git as git, inline, packet_inline_repo as repo, packet_inline_run as run  # noqa: F401  (repo is a fixture)
 
 sys.path.insert(0, str(SCRIPT.parent))
 import pt_review  # noqa: E402

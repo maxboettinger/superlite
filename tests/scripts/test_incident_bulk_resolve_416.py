@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 INCIDENT = SCRIPTS / "incident.py"
 FINISH = SCRIPTS / "finish.py"

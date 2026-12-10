@@ -8,7 +8,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import assign  # noqa: E402
-from test_fleet import world  # noqa: E402,F401  (fixture)
+from helpers.fleet import world  # noqa: E402,F401  (fixture)
 
 LIM = {"max_context_k": 80, "max_tasks": 20, "max_idle_min": 50}
 AG = {"context_k": 75, "baseline_k": 30, "tasks": ["T1"], "idle_min": 0}
@@ -73,7 +73,7 @@ def test_default_estimate_keeps_its_prefix(tmp_path):
 
 def test_pinned_model_worker_registers_under_its_tier(world):
     import run_config
-    from test_fleet import REAL, fleet
+    from helpers.fleet import REAL, fleet
     if REAL:
         pytest.skip("reads the in-process fake")
     cfg = run_config.active(world.sd, world.proj)

@@ -1,6 +1,6 @@
 import json
 import pytest
-from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker
 from superlite.backlog import base as _backlog_base  # noqa: E402
 

@@ -3,7 +3,7 @@ import json, re, sys
 from pathlib import Path
 import pytest
 from test_fleet_placement import env, workers  # noqa: F401 | env is a fixture
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_placement as fp  # noqa: E402
 import fleet_remote  # noqa: E402

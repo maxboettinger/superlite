@@ -1,8 +1,9 @@
 """#424: `fleet spawn --for-dispatch` also stops the ready implementers an earlier dispatch dropped from pool.json."""
 import json, os
 import pytest
-from test_fleet import world  # noqa: F401
-from test_fleet_for_dispatch import dwld, _go, FRESH  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, _go  # noqa: F401
 import fleet
 import pool
 REAL = os.environ.get("SUPERLITE_REAL") == "1"

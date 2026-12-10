@@ -163,7 +163,7 @@ def test_bash_timestamp_fallback_without_epochrealtime():
 
 
 def test_bash32_lint_passes():
-    from test_hooks_bash32 import offences
+    from helpers.hooks import offences
     text = LIB.read_text(encoding="utf-8")
     assert offences(text) == []
     assert b"\r" not in LIB.read_bytes()

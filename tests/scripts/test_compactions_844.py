@@ -16,10 +16,10 @@ sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
 import batch_cost  # noqa: E402
 import report  # noqa: E402
-from test_batch_cost_680 import WAKE0, _fake_grade, _fake_snapshot  # noqa: E402
+from helpers.workflow import WAKE0, _fake_grade, _fake_snapshot  # noqa: E402
 from test_coordinator_run_scope import session_with_design  # noqa: E402
 from test_main_cost_680 import abc, env, mc, root  # noqa: E402,F401
-from test_routing import mech_plan  # noqa: E402
+from helpers.workflow import mech_plan  # noqa: E402
 
 T0 = 1794520000.0
 

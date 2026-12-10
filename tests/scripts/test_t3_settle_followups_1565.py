@@ -1,7 +1,7 @@
 """t3-settle follow-ups: one formatter, a failed handshake, a lost done move, the dispatch fallback (#1565)."""
 import pytest
 from test_fleet_placement_spawn import pl, _fail_send  # noqa: F401
-from test_fleet import world  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 from test_opinion_cleanup import run, git  # noqa: F401
 from test_t3_spawn import env, _go  # noqa: F401
 import fleet  # noqa: E402

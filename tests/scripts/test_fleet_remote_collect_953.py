@@ -1,6 +1,7 @@
 # tests/scripts/test_fleet_remote_collect_953.py: collect waits for the task turn's own stop record, syncing the mirror (#953)
 import json
-from test_fleet_remote_collect import env, host_snapshot, report, collected, frc, fs, NAME, REF  # noqa: F401
+from test_fleet_remote_collect import collected  # noqa: F401
+from helpers.fleet import env, host_snapshot, report, frc, fs, NAME, REF  # noqa: F401
 
 HOST_TREE = "/rh/.maxapp/trees/proj/p-1a2b3c/W2"
 

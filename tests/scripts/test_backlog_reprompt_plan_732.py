@@ -1,7 +1,7 @@
 """backlog wait's status re-prompt to a planning lead names `DONE planned: <plan path>` (#732)."""
 import pytest
 
-from test_backlog_run import br, bk, run, running  # noqa: F401
+from helpers.backlog import br, backlog_run_bk as bk, run, running  # noqa: F401
 
 
 def texts(bk):

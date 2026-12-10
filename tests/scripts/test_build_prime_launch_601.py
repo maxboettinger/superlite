@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_slim_prime import BUILD_PRIME, make, slim
 
 sys.path.insert(0, str(SCRIPTS))

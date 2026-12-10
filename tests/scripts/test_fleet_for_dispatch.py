@@ -2,37 +2,21 @@
 """`fleet spawn --for-dispatch` (#181): one call per dispatch round runs dispatch, spawns a worker per `fresh` line and sends each line's tasks."""
 import json, os, sys, types
 import pytest
-from test_fleet import FakeHerdr, world  # noqa: F401  (the one fake herdr and its fixture; T12 extends them)
-from test_plan_tools import SCRIPTS, make_plan
+from helpers.fleet import FakeHerdr, world  # noqa: F401  (the one fake herdr and its fixture; T12 extends them)
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import dispatch  # noqa: E402
 import fleet  # noqa: E402
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_remote_worker as frw  # noqa: E402
-REAL = os.environ.get("SUPERLITE_REAL") == "1"
+from helpers.fleet import REAL, _go, brief_calls, dwld
 FRESH = "fresh tier=sonnet agent=superlite:implementer"
-
-
-@pytest.fixture
-def dwld(world, monkeypatch):
-    """Fake dispatch by default (the lines are scripted through `dwld.lines`); real dispatch.run when SUPERLITE_REAL=1."""
-    if not REAL:
-        monkeypatch.setattr(fleet_io, "hc", world.fh)  # send talks to the same fake herdr as spawn
-        monkeypatch.setattr(_fleet_wire, "hc", world.fh)
-    w = types.SimpleNamespace(**vars(world), lines=[], evict={}, tasks_plan=make_plan(world.proj, [{"id": t, "owns": f"src/{t.lower()}.py"} for t in ("T1", "T2", "T3", "T4", "T5")], name="plan2.md"))
-    if not REAL:
-        monkeypatch.setattr(dispatch, "run", lambda *a, **k: (list(w.lines), dict(w.evict)))
-    return w
 
 
 def _sent(w):
     """[(worker agent name, task message)] of every send, told apart from the prime prompt by the task heading."""
     return [(c[1], c[2]) for c in w.fh.calls if c[0] == "prompt" and c[2].startswith("# Task")]
-
-
-def _go(w):
-    return fleet.main(["spawn", "--for-dispatch", "--plan", str(w.tasks_plan)])
 
 
 @pytest.mark.skipif(REAL, reason="scripted dispatch lines need the in-process fake")
@@ -67,16 +51,6 @@ def test_blocked_spawn_continues(dwld, capsys):
 
 
 WAVE0 = "wave0 tier=haiku agent=superlite:implementer-haiku"
-
-
-@pytest.fixture
-def brief_calls(monkeypatch):
-    """T5's `fleet_io.send_brief`, faked (it may not exist yet): records its calls, prints the line T5 prints, returns the label."""
-    calls = []
-    def send_brief(sd, wid, brief, label=""):
-        calls.append((sd, wid, brief, label)); print(f"{wid} {label} sent"); return label
-    monkeypatch.setattr(fleet_io, "send_brief", send_brief, raising=False)
-    return calls
 
 
 @pytest.mark.skipif(REAL, reason="scripted dispatch lines need the in-process fake")

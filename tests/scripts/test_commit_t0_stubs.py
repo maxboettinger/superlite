@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import subprocess
 
-from test_plan_tools import run
-from test_wave0 import COMMIT, TS, plan
+from helpers import run
+from test_wave0 import COMMIT, TS
+from helpers.workflow import wave0_plan as plan
 
 W0 = {"id": "T0", "synthetic": True, "title": "Wave 0 skeleton", "owns": ["package.json"], "stubs": ["src/slug.ts"], "wait": ["T1"]}
 

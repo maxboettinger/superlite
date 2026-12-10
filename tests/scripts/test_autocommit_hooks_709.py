@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autocommit import ENV, SCRIPTS, git, make_repo, run, two_tasks  # noqa: E402
+from test_autocommit import two_tasks  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.gitops import ENV, git, make_repo, run  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

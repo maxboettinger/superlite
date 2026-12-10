@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from test_backlog_cli import bk, cli  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli  # noqa: F401  bk is the CLI fixture
 from test_backlog_plan_proposal_297 import write
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402

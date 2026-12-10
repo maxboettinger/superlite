@@ -1,38 +1,16 @@
 # tests/scripts/test_review_hold_741.py
 """#741: a committed task that shares a file with an uncommitted one gets a held line, then one group hint."""
 import json, sys
-from test_fleet_for_review_422 import rw  # noqa: F401
-from test_fleet import world  # noqa: F401
+from helpers.fleet import fleet_for_review_rw as rw  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 from test_commit_task_b94 import run  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as io  # noqa: E402
 from superlite.workflow import hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
-PLAN = """# Plan
-**Goal:** x.
-
-```mermaid
-%% taskgraph
-flowchart LR
-  T1 --> T2
-```
-
-## Package: core (lib)
-
-### T1 first · Complexity 3 · Est. context 30k
-**Owns:** src/a.py
-
-### T2 second · Complexity 3 · Est. context 30k
-**Owns:** src/a.py, src/b.py
-
-### T3 third · Complexity 3 · Est. context 30k
-**Owns:** src/b.py
-
-### T4 alone · Complexity 6 · Est. context 30k
-**Owns:** src/z.py
-"""
+from helpers.workflow import REVIEW_HOLD_PLAN as PLAN
 
 
 def mk(tmp_path, text=PLAN):

@@ -1,7 +1,7 @@
 """A ledger `Ruling: Tn also commits F - why` line puts F on Tn's message as `Also edit (claimed):`, never under `Do not touch` (#1156)."""
 import json
 from pathlib import Path
-from test_plan_tools import make_plan
+from helpers import make_plan
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 

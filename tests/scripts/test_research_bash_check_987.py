@@ -13,8 +13,8 @@ SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import fleet_roles as fr  # noqa: E402
-from test_fleet import world  # noqa: E402,F401
-from test_fleet_io import world as io_world  # noqa: E402,F401
+from helpers.fleet import world  # noqa: E402,F401
+from helpers.fleet import fleet_io_world as io_world  # noqa: E402,F401
 
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -419,7 +419,7 @@ def test_spawn_brief_skips_copied_note(world, capsys, monkeypatch, which):
 
 def test_send_brief_skips_copied_note(io_world, capsys, which):
     import json
-    from test_fleet_io import io
+    from helpers.fleet import io
     from test_fleet_send_brief_rules_1363 import research
     research(io_world, io_world.proj.resolve() / ".superlite" / "briefs" / "R1-out.md")
     b = _copied_note_brief(io_world.sd)

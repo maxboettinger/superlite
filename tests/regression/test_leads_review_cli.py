@@ -1,12 +1,12 @@
 import json, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
 from backlog_fixtures import APPROVED, batch as mk  # noqa: E402
-from test_backlog_cli import bk as cli_bk, cli, load  # noqa: E402,F401
-from test_backlog_run import bk as run_bk, put, running, run as run_cmd, get  # noqa: E402,F401
-from test_backlog_ship import sh, ship, b1, locked  # noqa: E402,F401
+from helpers.backlog import bk as cli_bk, cli, load  # noqa: E402,F401
+from helpers.backlog import backlog_run_bk as run_bk, put, running, run as run_cmd, get  # noqa: E402,F401
+from helpers.backlog import sh, ship, b1, locked  # noqa: E402,F401
 import backlog_ship as bsh  # noqa: E402
 
 

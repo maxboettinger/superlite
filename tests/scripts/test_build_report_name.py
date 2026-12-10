@@ -5,12 +5,12 @@ import json
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import report  # noqa: E402
-from test_metrics_history import setup_run  # noqa: E402
-from test_routing import mech_plan  # noqa: E402
+from helpers.workflow import setup_run  # noqa: E402
+from helpers.workflow import mech_plan  # noqa: E402
 
 
 def test_stored_paths_names():

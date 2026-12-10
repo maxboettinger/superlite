@@ -2,7 +2,7 @@
 import json, os, subprocess, sys, time
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.release import release  # noqa: E402
 

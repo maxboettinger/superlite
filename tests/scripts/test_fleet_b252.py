@@ -1,7 +1,7 @@
 """B252 fleet.py: choose_account(avoid=) takes a set, pick passes its signed-out pairs, a sign-in skip names only the account (#966); _follow prints follow's line (#786)."""
 import time
 import pytest
-from test_fleet import world, acc  # noqa: F401
+from helpers.fleet import world, acc  # noqa: F401
 from test_fleet_signed_out_782 import two  # noqa: F401
 from test_fleet_placement_signed_out_932 import env, WHY  # noqa: F401
 from superlite.fleet import panes as _fleet_panes  # noqa: E402

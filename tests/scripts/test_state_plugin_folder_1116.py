@@ -7,28 +7,11 @@ import sys
 
 import pytest
 
-from test_session_state import SCRIPTS, state  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
+from helpers.state_dirs import state  # noqa: F401
 
 REAL_SCRIPTS = SCRIPTS
-A = "a1"
-
-
-@pytest.fixture
-def plug(tmp_path, monkeypatch):
-    plugin = tmp_path / "plugin"
-    (plugin / ".git").mkdir(parents=True)
-    skills = plugin / "skills"
-    scripts = skills / "subagent-driven-development" / "scripts"
-    scripts.mkdir(parents=True)
-    proj = tmp_path / "proj"
-    (proj / ".git").mkdir(parents=True)
-    monkeypatch.setattr(state, "PLUGIN_SKILLS", skills)
-    for v in ("SUPERLITE_STATE_DIR", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR"):
-        monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("SUPERLITE_SESSION_ID", A)
-    monkeypatch.chdir(scripts)
-    monkeypatch.setenv("PWD", str(scripts))
-    return tmp_path, plugin, scripts, proj
+from helpers.state_dirs import STATE_PLUGIN_FOLDER_A as A, plug
 
 
 def test_resolve_from_plugin_goes_to_session_project(plug, monkeypatch):

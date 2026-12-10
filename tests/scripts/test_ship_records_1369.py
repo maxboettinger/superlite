@@ -1,7 +1,7 @@
 import sys
-from test_backlog_ship import sh, ship, b1, locked, AG  # noqa: F401
-from test_backlog_ship_jira_469 import view, issues, quiet, VIEW  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import sh, ship, b1, locked, AG  # noqa: F401
+from helpers.backlog import view, issues, quiet, VIEW  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402

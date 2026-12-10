@@ -1,6 +1,6 @@
 import json
 
-from test_fleet_hooks import run_hook
+from helpers.hooks import run_hook
 
 HEAD = "Project corrections (binding, from the user; docs/superlite/corrections.md):"
 CAPTURE = 'When the user corrects you in a way later runs need, record it: sl corrections add "<rule>".'

@@ -4,8 +4,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_fleet_hooks import sd  # noqa: F401  (sd is a fixture)
-from test_guard_fleet_agents import fleet, guard
+from helpers.hooks import sd  # noqa: F401  (sd is a fixture)
+from helpers.hooks import fleet, guard
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))

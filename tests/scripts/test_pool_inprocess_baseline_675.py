@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import assign  # noqa: E402

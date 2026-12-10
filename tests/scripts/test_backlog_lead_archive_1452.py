@@ -6,9 +6,9 @@ from datetime import datetime
 
 import pytest
 from backlog_fixtures import batch
-from test_backlog_ship import locked, ship, sh  # noqa: F401  (sh is a fixture)
-from test_orchestrator_end_archive_843 import make_run
-from test_plan_tools import SCRIPTS
+from helpers.backlog import locked, ship, sh  # noqa: F401  (sh is a fixture)
+from helpers.workflow import make_run
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402

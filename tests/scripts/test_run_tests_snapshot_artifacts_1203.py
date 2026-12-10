@@ -5,9 +5,9 @@ import json
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS, make_plan, run
-from test_run_tests_plan_fallback import OUT
-from test_run_tests_record_1176 import FAST, git
+from helpers import SCRIPTS, make_plan, run
+from helpers.runner import OUT
+from helpers.runner import FAST, git
 
 sys.path.insert(0, str(SCRIPTS))
 import run_tests  # noqa: E402

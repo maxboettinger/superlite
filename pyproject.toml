@@ -13,7 +13,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "src", "tests/scripts"]  # the checkout root for the repository tools (`tools.<area>.<module>`), src for the superlite package, tests/scripts for the shared test helpers
+pythonpath = [".", "src", "tests/scripts", "tests"]  # the checkout root for the repository tools (`tools.<area>.<module>`), src for the superlite package, tests/scripts for the shared test helpers, tests for tests/helpers
 markers = [
     "slow: long-running test; deselect with -m 'not slow'",
     "live: runs a real agent turn and spends quota; select with -m live",
@@ -27,6 +27,7 @@ extra-paths = [  # folders the code puts on sys.path at runtime; ty does not add
     "skills/subagent-driven-development/scripts",
     "skills/subagent-driven-development/probes",
     "scripts",
+    "tests",
     "tests/scripts",
     "tests/bench",
     "tests/regression",

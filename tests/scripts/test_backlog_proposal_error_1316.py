@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_proposal_error_1316.py: #1316 a broken proposal block names its JSON error
 import json
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_checks as bc  # noqa: E402
 

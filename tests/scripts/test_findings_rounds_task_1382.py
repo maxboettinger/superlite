@@ -3,7 +3,7 @@ import json
 import sys
 
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_findings_route import f, run  # noqa: F401  (the fixture)
 from test_findings_plan_free_1303 import bare  # noqa: F401  (the fixture)
 

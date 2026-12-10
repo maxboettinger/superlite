@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_lead_b87.py: #464 autocompact window, #454-style slow start retry, #514 trust dialog for a lead
 import json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="scripted herdr replies need the in-process fake")

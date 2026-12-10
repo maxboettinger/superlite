@@ -5,7 +5,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import (SCRIPTS, ENV, git, make_repo, run, write)  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import ENV, git, make_repo, run, write  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

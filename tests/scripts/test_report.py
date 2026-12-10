@@ -5,27 +5,15 @@ import json
 
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import report  # noqa: E402
-from test_metrics_history import setup_run
-from test_plan_tools import SCRIPTS, run
-from test_routing import mech_plan
+from helpers.workflow import setup_run
+from helpers import SCRIPTS, run
+from helpers.workflow import mech_plan
 
-REPORT = SCRIPTS / "report.py"
-
-
-def go(tmp_path, p, *extra):
-    cp = run(REPORT, "--plan", p, "--dir", tmp_path / ".superlite", *extra, cwd=tmp_path)
-    assert cp.returncode == 0, cp.both
-    return cp.out
-
-
-def fixture(tmp_path):
-    p = mech_plan(tmp_path, 2)
-    setup_run(tmp_path)
-    return p
+from helpers.reporting import REPORT, fixture, go
 
 
 def test_normal_run_with_saved_projection_and_tests(tmp_path):

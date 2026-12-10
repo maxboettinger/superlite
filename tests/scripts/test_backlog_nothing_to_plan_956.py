@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import pytest
-from test_backlog_cli import bk, cli, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, bs, bl  # noqa: F401
 import backlog_intake as bi  # noqa: E402
 
 DOC = Path(__file__).resolve().parents[2] / "commands" / "backlog.md"

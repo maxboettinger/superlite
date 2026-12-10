@@ -5,8 +5,8 @@ import contextlib
 import json
 import sys
 
-from test_lint_frozen_sent_1315 import plan
-from test_plan_tools import SCRIPTS
+from helpers.workflow import plan
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import jsonfile  # noqa: E402

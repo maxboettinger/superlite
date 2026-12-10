@@ -1,7 +1,7 @@
 # tests/scripts/test_judge_state_dirs.py
 import io, json, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import guard_judge as gj  # noqa: E402
 

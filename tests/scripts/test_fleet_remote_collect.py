@@ -2,64 +2,12 @@
 import json, os, subprocess, sys
 import pytest
 from _fixtures import FIXTURES
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote_collect as frc  # noqa: E402
 import fleet_state as fs  # noqa: E402
 
-TREE = str(FIXTURES / "fleet" / "remote-tree")
-NAME = "p-1a2b3c/W2"
-REF = "refs/superlite/remote/p-1a2b3c/W2/stop"
-
-
-def git(cwd, *a):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, capture_output=True, text=True, env=env, check=True).stdout.strip()
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    home = tmp_path / "home"; home.mkdir()
-    th = tmp_path / "trees"; th.mkdir()
-    proj = tmp_path / "proj"; (proj / "src").mkdir(parents=True)
-    git(proj, "init", "-q")
-    (proj / "src" / "a.py").write_text("one\n")
-    (proj / "docs").mkdir(); (proj / "docs" / "n.md").write_text("n\n")
-    git(proj, "add", "-A"); git(proj, "commit", "-q", "-m", "base")
-    start = git(proj, "rev-parse", "HEAD")
-    monkeypatch.setenv("SUPERLITE_HOME", str(home))
-    monkeypatch.setenv("FAKE_TREE_HOME", str(th))
-    (home / "machine.json").write_text(json.dumps({"remote_tree": [TREE]}))
-    sd = proj / ".superlite"; sd.mkdir()
-    return type("E", (), {"trees": th, "proj": proj, "sd": sd, "start": start})
-
-
-def worker(env, write=True, owns=("src/*.py",), snap="UNSET", machine="box"):
-    remote = {"label": "box", "name": NAME, "project": str(env.proj), "start": env.start, "snapshot_ref": REF, "write": write, "owns": list(owns) if owns is not None else None}
-    rec = {"state": "idle", "role": "implementer"}
-    if machine:
-        rec.update(machine=machine, remote=remote)
-    fs.save(env.sd, {**fs.default(), "workers": {"W2": rec}})
-    if snap != "UNSET":
-        d = env.sd / "remote" / "W2"; d.mkdir(parents=True, exist_ok=True)
-        lines = [{"ev": "stop", "agent_id": "W2"}] if snap is None else [{"ev": "stop", "agent_id": "W2", "snapshot": "old"}, {"ev": "stop", "agent_id": "W2", "snapshot": snap}]
-        (d / "metrics.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
-
-
-def host_snapshot(env, files):
-    host = env.trees / "p-1a2b3c" / "W2"
-    git(env.proj, "clone", "-q", str(env.proj), str(host))
-    for f, text in files.items():
-        (host / f).parent.mkdir(parents=True, exist_ok=True)
-        (host / f).write_text(text)
-    git(host, "add", "-A"); git(host, "commit", "-q", "-m", "snap")
-    sha = git(host, "rev-parse", "HEAD")
-    git(host, "update-ref", REF, sha)
-    return sha
-
-
-def report():
-    return {"status": "DONE", "files": ["src/a.py"], "concerns": []}
+from helpers.fleet import NAME, REF, TREE, env, git, host_snapshot, report, worker
 
 
 def collected(env):

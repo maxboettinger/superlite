@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from test_plan_tools import run
-from test_run_tests_record_1176 import RUN_TESTS
+from helpers import run
+from helpers.runner import RUN_TESTS_RECORD_RUN_TESTS as RUN_TESTS
 
 
 @pytest.mark.skipif(os.name == "nt", reason="pid_alive has no liveness probe on Windows")

@@ -1,6 +1,6 @@
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import opinion_run  # noqa: E402
 import t3_client  # noqa: E402

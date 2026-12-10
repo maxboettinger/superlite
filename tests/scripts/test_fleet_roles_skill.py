@@ -1,5 +1,5 @@
 # tests/scripts/test_fleet_roles_skill.py
-from test_plan_tools import ROOT
+from helpers import ROOT
 
 SDD = ROOT / "skills" / "subagent-driven-development"
 LINE = 'Fleet mode (user asks): `"$SL" fleet on` before the first dispatch, then `fleet.md`: every role a worker, never in-process; missing or BLOCKED: report BLOCKED.'

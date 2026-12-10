@@ -1,6 +1,6 @@
 """#1220: the lead spawn hint names a background unlimited wait; a TIMEOUT that still waits on a lead prints the lead's progress line."""
 import json
-from test_fleet_io import world  # noqa: F401  (fixture)
+from helpers.fleet import fleet_io_world as world  # noqa: F401  (fixture)
 from test_fleet_plan_lead_906 import env  # noqa: F401  (fixture)
 import fleet_io as io  # noqa: E402
 import fleet_lead as fl  # noqa: E402

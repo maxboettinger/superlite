@@ -4,10 +4,10 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS, make_plan
-from test_fleet import world  # noqa: F401  (fixture)
-from test_fleet_for_dispatch import dwld, brief_calls  # noqa: F401  (fixtures)
-from test_fleet_for_dispatch import _go
+from helpers import SCRIPTS, make_plan
+from helpers.fleet import world  # noqa: F401  (fixture)
+from helpers.fleet import dwld, brief_calls  # noqa: F401  (fixtures)
+from helpers.fleet import _go
 
 sys.path.insert(0, str(SCRIPTS))
 import dispatch  # noqa: E402

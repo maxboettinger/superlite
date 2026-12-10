@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 BUILD_PRIME = SCRIPTS / "build_prime.py"
 TASK = SCRIPTS / "task.py"

@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from test_plan_tools import SCRIPTS
-from test_run_tests_plan_fallback import OUT, setup
+from helpers import SCRIPTS
+from test_run_tests_plan_fallback import setup
+from helpers.runner import OUT
 
 sys.path.insert(0, str(SCRIPTS))
 import run_tests as rt  # noqa: E402

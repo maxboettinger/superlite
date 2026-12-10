@@ -4,7 +4,9 @@ import os
 import shutil
 import subprocess
 
-from test_fleet_hooks import HOOKS, ROOT, run_hook
+from test_fleet_hooks import HOOKS
+from helpers import ROOT
+from helpers.hooks import run_hook
 from hook_cmd import hook_argv
 
 HEAD = "Project corrections (binding, from the user; docs/superlite/corrections.md):"

@@ -6,7 +6,7 @@ import time
 import types
 
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 
 LATE = "herdr agent prompt timed out"

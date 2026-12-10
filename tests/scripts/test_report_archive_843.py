@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, run
-from test_report import REPORT, fixture, go
+from helpers import SCRIPTS, run
+from helpers.reporting import REPORT, fixture, go
 
 sys.path.insert(0, str(SCRIPTS))
 import report  # noqa: E402

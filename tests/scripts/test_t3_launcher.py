@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plan_tools import ROOT, SCRIPTS
+from helpers import ROOT, SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import t3_registry as reg  # noqa: E402

@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from test_fleet_io import world, io  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import run_archive  # noqa: E402

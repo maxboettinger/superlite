@@ -2,7 +2,7 @@
 import pytest
 
 from backlog_fixtures import APPROVED, batch
-from test_backlog_cli import bk, cli, load  # noqa: F401
+from helpers.backlog import bk, cli, load  # noqa: F401
 import backlog as bl
 import backlog_state as bs
 

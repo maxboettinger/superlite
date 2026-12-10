@@ -1,7 +1,7 @@
 """sl backlog run takes fleet ownership for the session that runs it (#1603)."""
 import json, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import fleet_state as fs  # noqa: E402

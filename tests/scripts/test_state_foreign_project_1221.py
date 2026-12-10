@@ -11,39 +11,21 @@ from pathlib import Path
 
 import pytest
 
-from test_session_state import A, repo, state  # noqa: F401  (repo is a fixture)
+from helpers.state_dirs import A, repo, state  # noqa: F401  (repo is a fixture)
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 
 
-def checkout(path):
-    """A main checkout: a `.git` folder, as `git init` makes it."""
-    (path / ".git").mkdir(parents=True)
-    return path
-
-
-def linked(path, common):
-    """A linked worktree of the checkout whose git folder is `common`, as `git worktree add` writes its `.git` file."""
-    path.mkdir(parents=True, exist_ok=True)
-    (path / ".git").write_text(f"gitdir: {common}/worktrees/{path.name}\n")
-    return path
-
-
-def run_of(project):
-    sd = project / ".superlite"
-    sd.mkdir(parents=True, exist_ok=True)
-    (sd / "stable.json").write_text("{}\n")
-    return sd
+from helpers.state_probes import (
+    NESTED, _cwd_holds_sd, _cwd_outside_git, _external_repo_tree, _linked_outside, _nested_below, _nested_in_task_tree,
+    _old_submodule, _own_is_a_file, _own_is_home, _own_symlinks_to_sd, _probe, _remote_tree, _same, _state_outside_git, _submodule,
+    _symlinked_run, checkout, linked, outside_git, run_of,
+)
 
 
 def said(sd, proj, top):
     return (f"superlite: SUPERLITE_STATE_DIR {sd} belongs to {proj}; the cwd is in another project ({top}), "
             f"so it is ignored. Pass --plan {sd} to use it (#1221)")
-
-
-def outside_git(tmp_path):
-    if state.git_root(tmp_path) is not None:
-        pytest.skip("tmp_path lies inside a git checkout")
 
 
 def env_for(sd, cwd, launch=None):
@@ -99,110 +81,12 @@ def test_foreign_project_ignores_the_env_once(tmp_path, at, capsys):
     assert capsys.readouterr().err.splitlines() == [said(sd, run, other)]
 
 
-def _same(tmp_path):
-    run = checkout(tmp_path / "run")
-    (run / "src").mkdir()
-    return run / "src", run_of(run)
-
-
-def _linked_outside(tmp_path):
-    run = checkout(tmp_path / "run")
-    return linked(tmp_path / "wt", run / ".git"), run_of(run)
-
-
-def _external_repo_tree(tmp_path):
-    run = checkout(tmp_path / "run")
-    sd = run_of(run)
-    ext = checkout(tmp_path / "ext")
-    return linked(sd / "repos" / "T1", ext / ".git"), sd
-
-
-def _submodule(tmp_path):
-    run = checkout(tmp_path / "run")
-    sub = run / "sub"
-    sub.mkdir()
-    (sub / ".git").write_text("gitdir: ../.git/modules/sub\n")
-    return sub, run_of(run)
-
-
-def _remote_tree(tmp_path):
-    tree = checkout(tmp_path / "tree")
-    return tree, tree / ".superlite"
-
-
-def _symlinked_run(tmp_path):
-    run = checkout(tmp_path / "run")
-    (run / "src").mkdir()
-    link = tmp_path / "link"
-    try:
-        os.symlink(run, link, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("os.symlink unavailable")
-    sd = run_of(run)
-    return run / "src", link / ".superlite"
-
-
-def _cwd_outside_git(tmp_path):
-    outside_git(tmp_path)
-    run = checkout(tmp_path / "run")
-    (tmp_path / "plain").mkdir()
-    return tmp_path / "plain", run_of(run)
-
-
-def _state_outside_git(tmp_path):
-    outside_git(tmp_path)
-    return checkout(tmp_path / "other"), tmp_path / "plain" / ".superlite"
-
-
-def _probe(tmp_path):
-    """A probe folder outside git with its own `.superlite`, and a run's state folder in a checkout."""
-    outside_git(tmp_path)
-    run = checkout(tmp_path / "run")
-    probe = tmp_path / "probe"
-    (probe / ".superlite").mkdir(parents=True)
-    return probe, run_of(run), run
-
-
 def _probe_and_state_outside(tmp_path):
     outside_git(tmp_path)
     sd = tmp_path / "a" / ".superlite"
     sd.mkdir(parents=True)
     (tmp_path / "b" / ".superlite").mkdir(parents=True)
     return tmp_path / "b", sd, tmp_path / "a"
-
-
-def _cwd_holds_sd(tmp_path):
-    outside_git(tmp_path)
-    sd = tmp_path / "a" / ".superlite"
-    sd.mkdir(parents=True)
-    return tmp_path / "a", sd
-
-
-def _own_symlinks_to_sd(tmp_path):
-    outside_git(tmp_path)
-    sd = tmp_path / "a" / ".superlite"
-    sd.mkdir(parents=True)
-    (tmp_path / "b").mkdir()
-    try:
-        os.symlink(sd, tmp_path / "b" / ".superlite", target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("os.symlink unavailable")
-    return tmp_path / "b", sd
-
-
-def _own_is_a_file(tmp_path):
-    outside_git(tmp_path)
-    run = checkout(tmp_path / "run")
-    (tmp_path / "c").mkdir()
-    (tmp_path / "c" / ".superlite").write_text("x\n")
-    return tmp_path / "c", run_of(run)
-
-
-def _own_is_home(tmp_path):
-    outside_git(tmp_path)
-    run = checkout(tmp_path / "run")
-    (tmp_path / "d" / ".superlite").mkdir(parents=True)
-    return tmp_path / "d", run_of(run), tmp_path / "d" / ".superlite"
 
 
 @pytest.mark.parametrize("layout", [_same, _linked_outside, _external_repo_tree, _submodule, _remote_tree,
@@ -412,26 +296,6 @@ def test_a_binding_into_the_ignored_run_is_skipped(tmp_path, at):
     assert state._abs(state.resolve()) == other / ".superlite"  # #1229, without the variable too
 
 
-def _nested_below(tmp_path):
-    run = checkout(tmp_path / "run")
-    return checkout(run / ".build" / "n"), run_of(run), run
-
-
-def _nested_in_task_tree(tmp_path):
-    run = checkout(tmp_path / "run")
-    sd = run_of(run)
-    t = linked(sd / "trees" / "T1", run / ".git")
-    return checkout(t / ".build" / "n"), sd, run
-
-
-def _old_submodule(tmp_path):
-    run = checkout(tmp_path / "run")
-    return checkout(run / "sub"), run_of(run), run
-
-
-NESTED = [_nested_below, _nested_in_task_tree, _old_submodule]
-
-
 @pytest.mark.parametrize("layout", NESTED)
 def test_nested_repo_is_another_project(tmp_path, at, capsys, layout):
     cwd, sd, run = layout(tmp_path)
@@ -567,7 +431,7 @@ def test_incident_add_from_a_foreign_project_stays_out_of_the_run(tmp_path):
 
 
 def test_orchestrator_refusal_names_the_binding_when_the_env_is_ignored(tmp_path, repo):
-    from test_session_state import ORCH, sl
+    from helpers.state_dirs import ORCH, sl
     main, wa, wb = (p.resolve() for p in repo)
     assert sl(main, A, "set", "ai", "--plan", wb / "docs" / "superpowers" / "plans" / "p.md").returncode == 0
     (wb / ".superlite" / "stable.json").write_text("{}\n")

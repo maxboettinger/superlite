@@ -3,7 +3,7 @@ import hashlib
 import json
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_findings_route import f, put, run  # noqa: F401  (the fixture)
 
 sys.path.insert(0, str(SCRIPTS))

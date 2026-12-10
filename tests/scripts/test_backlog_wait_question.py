@@ -2,7 +2,7 @@ import copy
 import json
 import sys
 
-from test_backlog_run import bk, put, get, run, running  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, running  # noqa: F401
 from backlog_fixtures import Q, batch as b
 
 
@@ -83,7 +83,7 @@ def test_wait_not_json_is_sent_back_then_parks(bk, capsys):
 
 def test_start_and_answer_reset_the_question_reprompt(bk, capsys, tmp_path):
     wt = running(bk, question_reprompted=True)
-    from test_backlog_run import bs
+    from helpers.backlog import bs
     bs.update(bs.path(bk.root), lambda d: bs.batch(d, "B1").update({"state": "needs_decision"}))
     qfile(wt, Q)
     f = tmp_path / "a.json"

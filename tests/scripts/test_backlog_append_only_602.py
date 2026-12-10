@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_append_only_602.py
 import sys
 from backlog_fixtures import batch
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_checks as bc  # noqa: E402
 import backlog_run  # noqa: E402

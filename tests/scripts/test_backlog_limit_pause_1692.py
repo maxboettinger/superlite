@@ -1,8 +1,8 @@
 """#1692: a lead that stopped on a usage limit pauses its batch until the reset, then gets a resume message."""
 import pytest
-from test_backlog_run import bk, get, run, running, br, bs  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, get, run, running, br, bs  # noqa: F401
 from test_backlog_run_loop_673 import clock  # noqa: F401
-from test_fleet import REAL, world  # noqa: F401
+from helpers.fleet import REAL, world  # noqa: F401
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import usage_limits
 
@@ -148,7 +148,7 @@ def spawn_fails(monkeypatch, lines):
 
 def test_start_names_a_headroom_failure(bk, capsys, monkeypatch):
     from backlog_fixtures import batch as b
-    from test_backlog_run import put
+    from helpers.backlog import put
     put(bk, b("B2", ["b.py"]))
     spawn_fails(monkeypatch, ["BLOCKED: no account with headroom"])
     out = run(capsys, "start", "B2", "--cap", "2")[1]
@@ -157,7 +157,7 @@ def test_start_names_a_headroom_failure(bk, capsys, monkeypatch):
 
 def test_other_start_failure_is_fatal_under_a_limit(bk, capsys, monkeypatch, clock):
     from backlog_fixtures import batch as b
-    from test_backlog_run import put
+    from helpers.backlog import put
     put(bk, b("B2", ["b.py"]))
     usage_limits.mark("c3", 10 ** 15)
     spawn_fails(monkeypatch, [])
@@ -167,7 +167,7 @@ def test_other_start_failure_is_fatal_under_a_limit(bk, capsys, monkeypatch, clo
 
 def test_start_clears_stale_limit_and_bg_keys(bk, capsys):
     from backlog_fixtures import batch as b
-    from test_backlog_run import put
+    from helpers.backlog import put
     put(bk, b("B2", ["b.py"], limited_until=123, limited_account="c3", bg_at_park=["npm run dev"]))
     rc, out = run(capsys, "start", "B2", "--cap", "2")
     x = get(bk, "B2")
@@ -207,7 +207,7 @@ def test_spawn_lead_stores_the_profile(world, tmp_path, monkeypatch):
 
 def test_self_park_with_empty_capture_drops_old_bg_key(bk, capsys, monkeypatch):
     from backlog_fixtures import batch as b
-    from test_backlog_run import put
+    from helpers.backlog import put
     wt = bk.root / ".claude" / "worktrees" / "superlite-b1-t"
     (wt / ".superlite").mkdir(parents=True, exist_ok=True)
     put(bk, b("B1", ["a.py"], "parked", reason="stuck", lead="W1", agent="sl-m-W1", worktree=str(wt), bg_at_park=["old cmd"]))

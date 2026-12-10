@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_roles_spawn.py
 import json, sys, types
 import pytest
-from test_accounts import acc
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import acc
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 
 pytestmark = pytest.mark.skipif(REAL, reason="argv and calls are read from the in-process fake")
 

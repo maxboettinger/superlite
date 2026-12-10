@@ -1,7 +1,7 @@
 # tests/scripts/test_telemetry_dead_937.py: a fleet worker marked DEAD writes one agent_stop line with status DEAD (#937)
 import json, sys
-from test_fleet_io import world, FakeHerdr  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import fleet_io_world as world, FleetIoFakeHerdr as FakeHerdr  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as io  # noqa: E402

@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import shutil
 
-from test_plan_tools import CONFIG, PREDICT, SCRIPTS, make_plan, pt, run
+from test_plan_tools import CONFIG
+from helpers import PREDICT, SCRIPTS, make_plan, pt, run
 
 DISPATCH = SCRIPTS / "dispatch.py"
 NEXT_TASKS = SCRIPTS / "next_tasks.py"

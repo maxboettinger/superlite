@@ -84,7 +84,7 @@ def test_add_auto_without_command_writes_no_field():
 
 
 def test_finish_main_logs_the_command(tmp_path, capsys):
-    from test_finish_closeout import finish_out, run_folder
+    from helpers.workflow import finish_out, run_folder
     plan = run_folder(tmp_path / "r", [ROW, dict(ROW, command="rm src/a.py")])
     finish_out(capsys, "--plan", str(plan))
     assert [e.get("command") for e in inbox()] == ["printf x > src/a.py", "rm src/a.py"]

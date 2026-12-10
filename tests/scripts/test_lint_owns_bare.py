@@ -1,7 +1,7 @@
 """Lint: a bare file name in an Owns list after a path entry names no folder (#195)."""
 from __future__ import annotations
 
-from test_plan_tools import make_plan, pt
+from helpers import make_plan, pt
 
 
 def lint(tmp_path, owns, *extra):

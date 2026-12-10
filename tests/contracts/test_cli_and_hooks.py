@@ -2,7 +2,8 @@
 
 Every case runs real processes in a throwaway home and git project, with fake `herdr`, `gh`, `ssh`, `t3`, `codex` and
 `claude` on PATH and an empty PYTHONPATH. What a case prints, its exit code and the state files it leaves are compared
-with tests/contracts/golden/. The cases know nothing about the code behind them, so they hold while it is rewritten.
+with tests/contracts/golden.json (one entry per case name, plus the
+`legacy-hooks`, `cli_surface` and `tools` records). The cases know nothing about the code behind them, so they hold while it is rewritten.
 
 The file is append-only while the runtime moves into src/superlite: add cases, never edit or drop a recorded one.
 A new case is recorded with `SUPERLITE_CONTRACT_RECORD=1 pytest tests/contracts`; a recorded case is never rewritten
@@ -24,15 +25,27 @@ import doc_contract_parsers as dcp
 
 ROOT = Path(__file__).resolve().parents[2]
 SL = ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl"
-GOLDEN = Path(__file__).resolve().parent / "golden"
+GOLDEN = Path(__file__).resolve().parent / "golden.json"
+RECORDS = ("legacy-hooks", "cli_surface", "tools")  # the entries of GOLDEN that are not cases
 RECORD = os.environ.get("SUPERLITE_CONTRACT_RECORD") == "1"
 BASH = shutil.which("bash") or "bash"
 FAKES = ("herdr", "gh", "ssh", "t3", "codex", "claude")
 SESSION = "contract-session-1"
 # The recorded steps name one hook script each. hooks/hooks.json now sends every event to hooks/dispatch, which runs the
-# same checks; the frozen per-script registration (legacy-hooks.json) replays each recorded step as
+# same checks; the frozen per-script registration (`legacy-hooks`) replays each recorded step as
 # `hooks/dispatch --only <check>`, and test_dispatch_merges_the_legacy_steps runs the real hooks.json against the merge.
-HOOKS = json.loads((GOLDEN / "legacy-hooks.json").read_text(encoding="utf-8"))["hooks"]
+
+
+def _golden() -> dict:
+    return json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def _record(key: str, value: object) -> None:
+    """Add one entry and leave the recorded ones as they are."""
+    GOLDEN.write_text(json.dumps({**_golden(), key: value}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+HOOKS = _golden()["legacy-hooks"]["hooks"]
 DISPATCH = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
 VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b\d\d:\d\d:\d\d\b|(?<=\"epoch\": )[\d.]+")  # a date and time, a clock time, an epoch value
@@ -250,21 +263,16 @@ def run_case(tmp: Path, name: str, real: bool = False) -> dict:
     return {"steps": steps, "files": world.files()}
 
 
-def _golden(name: str) -> Path:
-    return GOLDEN / "cases" / f"{name}.json"
-
-
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_case(name, tmp_path):
     got = run_case(tmp_path / "a", name)
-    path = _golden(name)
-    if RECORD and not path.exists():
+    if RECORD and name not in _golden():
         again = run_case(tmp_path / "b", name)  # a case that differs between two runs cannot be a contract
         assert got == again, f"{name} is not stable between two runs"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(got, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    assert path.exists(), f"no recorded result for {name}: record it with SUPERLITE_CONTRACT_RECORD=1"
-    assert got == json.loads(path.read_text(encoding="utf-8"))
+        _record(name, got)
+    golden = _golden()
+    assert name in golden, f"no recorded result for {name}: record it with SUPERLITE_CONTRACT_RECORD=1"
+    assert got == golden[name]
 
 
 def test_every_hook_event_has_a_case():
@@ -277,7 +285,7 @@ def test_every_hook_event_has_a_case():
 
 
 def test_no_recorded_case_was_dropped():
-    recorded = {p.stem for p in (GOLDEN / "cases").glob("*.json")}
+    recorded = set(_golden()) - set(RECORDS)
     assert recorded <= set(CASES), f"recorded cases without a case: {sorted(recorded - set(CASES))}"
 
 
@@ -294,10 +302,9 @@ def _missing(old: dict, new: dict, where: str) -> list[str]:
 def test_cli_surface_only_grows():
     """Every tool, subcommand, flag and choice of the recorded command surface still exists."""
     now = {k: v for k, v in dcp.parser_trees()["tools"].items() if v is not None}
-    path = GOLDEN / "cli_surface.json"
-    if RECORD and not path.exists():
-        path.write_text(json.dumps(now, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    old = json.loads(path.read_text(encoding="utf-8"))
+    if RECORD and "cli_surface" not in _golden():
+        _record("cli_surface", json.loads(json.dumps(now, sort_keys=True)))
+    old = _golden()["cli_surface"]
     gone = [f"tool {t}" for t in old if t not in now]
     gone += [line for t in old if t in now for line in _missing(old[t], now[t], f"sl {t}")]
     assert not gone, "the command surface lost:\n  " + "\n  ".join(gone)
@@ -306,10 +313,9 @@ def test_cli_surface_only_grows():
 def test_tool_list_only_grows():
     """`sl version` still lists every recorded tool name."""
     names = set(subprocess.run([BASH, str(SL), "version"], capture_output=True, text=True, check=True).stdout.split("tools: ")[1].split())
-    path = GOLDEN / "tools.txt"
-    if RECORD and not path.exists():
-        path.write_text("\n".join(sorted(names)) + "\n", encoding="utf-8")
-    assert set(path.read_text(encoding="utf-8").split()) <= names
+    if RECORD and "tools" not in _golden():
+        _record("tools", sorted(names))
+    assert set(_golden()["tools"]) <= names
 
 
 def test_entry_is_isolated_from_the_environment(tmp_path):
@@ -375,7 +381,7 @@ def test_dispatch_merges_the_legacy_steps(name, tmp_path):
     """The real hooks.json (one hooks/dispatch per event) answers each recorded hook step as the merge of its recorded
     per-check results, and leaves the same state files."""
     from superlite.hooks.dispatch import Result, merge
-    recorded = json.loads(_golden(name).read_text(encoding="utf-8"))
+    recorded = _golden()[name]
     real = run_case(tmp_path, name, real=True)
     assert real["files"] == recorded["files"]
     want, got = iter(recorded["steps"]), iter(real["steps"])

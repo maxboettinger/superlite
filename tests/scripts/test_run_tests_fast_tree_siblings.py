@@ -8,8 +8,9 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]
 
 import next_tasks as nt  # noqa: E402
 import run_tests as rt  # noqa: E402
-from test_plan_tools import make_plan, run  # noqa: E402
-from test_run_tests_plan_fallback import OUT, RUN_TESTS, git  # noqa: E402
+from helpers import make_plan, run  # noqa: E402
+from test_run_tests_plan_fallback import RUN_TESTS, git  # noqa: E402
+from helpers.runner import OUT  # noqa: E402
 
 
 def repo(tmp_path, files=("src/a.py", "src/b.py", "src/s.py", "src/c.py"), owns=("src/a.py", "src/b.py")):

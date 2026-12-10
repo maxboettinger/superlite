@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 sys.path.insert(0, str(SCRIPTS))
 import run_tests  # noqa: E402

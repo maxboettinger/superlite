@@ -1,7 +1,7 @@
 """Lint warns when Global constraints changed after build_prime wrote the prime (#1380)."""
 import sys
 import pytest
-from test_plan_tools import SCRIPTS, make_plan, run
+from helpers import SCRIPTS, make_plan, run
 
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402

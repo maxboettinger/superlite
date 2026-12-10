@@ -1,11 +1,11 @@
 import json, os, subprocess, sys
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden  # noqa: E402
 from tools.release import release  # noqa: E402
-from test_golden import CASE, Fake  # noqa: E402
+from helpers.golden_fakes import CASE, Fake  # noqa: E402
 
 GIT_ENV = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
 GREEN = {"ok": True, "exit": 0, "passed": 1, "failed": 0, "skipped": 0, "errors": 0, "out": ""}

@@ -2,8 +2,9 @@
 """#295: `fleet spawn` retries once, after a pause, a pane that is not a shell yet (a freed pane after an evict)."""
 import json, os, types
 import pytest
-from test_fleet import world  # noqa: F401
-from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, _go  # noqa: F401
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet
 import fleet_io

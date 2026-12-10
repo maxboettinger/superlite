@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 METRICS = SCRIPTS / "metrics.py"
 SONNET = "claude-sonnet-5-5"

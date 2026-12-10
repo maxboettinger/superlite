@@ -2,7 +2,7 @@
 import argparse
 import sys
 from typing import NamedTuple
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_brief as bb  # noqa: E402

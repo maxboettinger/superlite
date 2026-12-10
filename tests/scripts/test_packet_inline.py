@@ -8,46 +8,7 @@ from pathlib import Path
 
 import pytest
 
-HERE = Path(__file__).resolve().parent
-SCRIPT = HERE.parent.parent / "skills" / "subagent-driven-development" / "scripts" / "pt_review.py"
-
-SPEC = ("# Spec: double the value\n\n`a.py` doubles z. Ruling: keep the module flat.\n\n"
-        "## Review Focus\n\n- a: numeric\n- FOCUS-LINE check the doubling\n")
-
-
-def git(repo: Path, *args: str) -> str:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
-
-@pytest.fixture()
-def repo(tmp_path: Path) -> Path:
-    git(tmp_path, "init", "-q")
-    git(tmp_path, "config", "user.name", "T")
-    git(tmp_path, "config", "user.email", "t@example.com")
-    git(tmp_path, "config", "commit.gpgsign", "false")
-    (tmp_path / ".gitignore").write_text("packet.md\nspec.md\nprev.md\n", encoding="utf-8")
-    (tmp_path / "spec.md").write_text(SPEC, encoding="utf-8")
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "__init__.py").write_text("", encoding="utf-8")
-    (tmp_path / "a" / "core.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-qm", "base")
-    (tmp_path / "a" / "core.py").write_text("def f():\n    return 2\n", encoding="utf-8")
-    return tmp_path
-
-
-def run(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(SCRIPT), "packet", "--root", str(repo), "--out", str(repo / "packet.md"),
-                           "--wait-timeout", "1", *args], capture_output=True, text=True, timeout=60)
-
-
-def inline(repo: Path, *extra: str) -> str:
-    base = git(repo, "rev-parse", "HEAD")
-    r = run(repo, "--inline", "--spec", str(repo / "spec.md"), "--base", base, *extra)
-    assert r.returncode == 0, r.stderr
-    return (repo / "packet.md").read_text(encoding="utf-8")
+from helpers.workflow import HERE, SCRIPT, SPEC, inline, packet_inline_git as git, packet_inline_repo as repo, packet_inline_run as run
 
 
 def section(text: str, title: str) -> str:

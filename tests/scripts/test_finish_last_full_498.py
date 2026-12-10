@@ -3,8 +3,8 @@ finish's checkpoint note names `sl autocommit apply --trailer` (B96 follow-up)."
 import json
 import sys
 
-from test_plan_tools import SCRIPTS, run
-from test_report import fixture, go
+from helpers import SCRIPTS, run
+from helpers.reporting import fixture, go
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402

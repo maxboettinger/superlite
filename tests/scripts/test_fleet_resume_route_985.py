@@ -2,7 +2,8 @@
 import sys
 import types
 import pytest
-from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world, FakeHerdr  # noqa: F401
 import fleet  # noqa: E402
 import fleet_resume  # noqa: E402
 

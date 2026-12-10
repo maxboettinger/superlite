@@ -5,9 +5,9 @@ import os
 import stat
 
 import pytest
-from test_fleet import world  # noqa: F401
-from test_fleet_usage_unknown_917 import ERR, DIRS, unreadable, remember, usage  # noqa: F401
-from test_accounts import acc
+from helpers.fleet import world  # noqa: F401
+from helpers.fleet import ERR, DIRS, unreadable, remember, usage  # noqa: F401
+from helpers.fleet import acc
 import fleet
 
 ac = fleet.ac

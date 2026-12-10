@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 sys.path.insert(0, str(SCRIPTS))
 import testcmd  # noqa: E402

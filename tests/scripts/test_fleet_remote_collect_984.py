@@ -1,5 +1,6 @@
 # tests/scripts/test_fleet_remote_collect_984.py: collect can sync first and its recoverable concerns name `sl fleet collect Wn` (#984)
-from test_fleet_remote_collect import env, host_snapshot, report, collected, frc, NAME, REF  # noqa: F401
+from test_fleet_remote_collect import collected  # noqa: F401
+from helpers.fleet import env, host_snapshot, report, frc, NAME, REF  # noqa: F401
 from test_fleet_remote_collect_953 import seed, append_stop, clock, syncing, HOST_TREE
 
 
@@ -79,30 +80,10 @@ import pytest
 import commit_task
 import fleet_io
 import fleet_state as fs
-from test_fleet_remote_collect import worker, git
+from helpers.fleet import worker, git
 
 
-def task_worker(env, sha):
-    worker(env, snap=sha)
-    d = fs.load(env.sd)
-    d["workers"]["W2"]["task"] = "T1"
-    fs.save(env.sd, d)
-
-
-def stop(env):
-    d = fs.load(env.sd)
-    d["workers"]["W2"]["state"] = "stopped"
-    fs.save(env.sd, d)
-
-
-def claim(env, *files):
-    with open(env.sd / "progress.md", "a") as f:
-        for x in files:
-            f.write(f"Ruling: T1 also commits {x} - granted\n")
-
-
-def saved_dir(env):
-    return env.sd / "remote" / "W2" / "skipped" / "T1"
+from helpers.fleet import claim, collect_change, saved_dir, stop, task_worker
 
 
 def collect_saved(env, files):
@@ -185,20 +166,6 @@ def test_stopped_without_saved_still_refused(env, capsys):
     assert fleet_io.recollect(env.sd, "W2") == 2
     cap = capsys.readouterr()
     assert "its remote tree is gone" in cap.err + cap.out
-
-
-def collect_change(env, change):
-    """Collect a snapshot whose host tree `change(host)` edits beyond src/a.py."""
-    host_snapshot(env, {"src/a.py": "two\n"})
-    host = env.trees / "p-1a2b3c" / "W2"
-    change(host)
-    git(host, "commit", "-q", "-m", "more")
-    sha = git(host, "rev-parse", "HEAD")
-    git(host, "update-ref", REF, sha)
-    task_worker(env, sha)
-    out = frc.collect(env.sd, "W2", report())
-    stop(env)
-    return out
 
 
 def chmod_x(host):

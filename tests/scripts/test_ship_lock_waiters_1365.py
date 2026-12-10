@@ -1,7 +1,7 @@
 """ship_lock.waiters lists the queue without writing it (#1365)."""
 import sys
 from pathlib import Path
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import ship_lock  # noqa: E402
 

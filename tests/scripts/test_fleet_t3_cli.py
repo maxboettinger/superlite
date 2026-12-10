@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_t3_cli.py: fleet commands under the T3 backend (T10)
 import json
 import pytest
-from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from helpers.fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
 import fleet_state as fs  # noqa: E402
 import pool  # noqa: E402
 import t3_accounts  # noqa: E402

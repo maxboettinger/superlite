@@ -1,9 +1,9 @@
 # tests/scripts/test_review_brief_note_738.py
 """#738: the review brief a script writes carries the lead's standing note once."""
 import sys
-from test_fleet_for_review_422 import rw  # noqa: F401
-from test_fleet import world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import fleet_for_review_rw as rw  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import backlog_brief as bb  # noqa: E402

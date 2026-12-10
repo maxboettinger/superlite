@@ -1,6 +1,6 @@
 """A path the lead brief lists as a shared machine-wide path passes the #1015 check (#1364)."""
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 import backlog_brief as bb  # noqa: E402
 
 

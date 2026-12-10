@@ -6,29 +6,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from test_fleet import fleet, world  # noqa: F401  (world is a fixture)
-from test_orchestrator_end_archive_843 import make_run
+from helpers.fleet import fleet, world  # noqa: F401  (world is a fixture)
+from helpers.workflow import make_run
 import fleet_lead as fl  # noqa: E402
 import orchestrator  # noqa: E402
 
 
-@pytest.fixture
-def lead(world, tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-    main, wt, sd, plan = make_run(tmp_path, brief="# Lead brief: plan p.md\n")
-    (sd / "stable.json").write_text(json.dumps({"plan": str(plan)}))
-    (sd / "orchestrator.json").write_text(json.dumps({"mode": "ai", "time": datetime.now().isoformat(timespec="seconds")}))
-
-    def record(**kw):
-        w = {"state": "ready", "role": "lead", "pane_id": "w9:p1", "name": "lead-1", "lead_sd": str(sd),
-             "worktree": str(wt), "plan": str(plan), **kw}
-        w = {k: v for k, v in w.items() if v is not None}
-        (world.sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {"W1": w}}))
-
-    record()
-    return type("L", (), {"main": main, "wt": wt, "sd": sd, "plan": plan, "record": staticmethod(record),
-                          "runs": main / ".superlite" / "runs",
-                          "report": plan.with_name("p.build-report.md")})
+from helpers.workflow import lead
 
 
 def stopped(world):

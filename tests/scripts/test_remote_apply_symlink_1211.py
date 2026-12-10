@@ -1,7 +1,7 @@
 # tests/scripts/test_remote_apply_symlink_1211.py
 import os, shutil, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import remote_apply as ra  # noqa: E402
 from test_remote_apply import git, put  # noqa: E402
@@ -156,8 +156,8 @@ def test_new_file_under_a_deleted_symlink_behind_a_local_symlinked_parent_is_con
 
 # --- #1232: the saved-file grant rules every path as apply does ---
 import fleet_io  # noqa: E402
-from test_fleet_remote_collect import env, frc, git as cgit  # noqa: E402,F401
-from test_fleet_remote_collect_984 import collect_change, claim, saved_dir  # noqa: E402
+from helpers.fleet import env, frc, git as cgit  # noqa: E402,F401
+from helpers.fleet import collect_change, claim, saved_dir  # noqa: E402
 
 
 def _edit(*steps):

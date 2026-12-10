@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_tests  # noqa: E402
-from test_run_tests_env_args_598 import RUNNER, child_env, project, read, run, summary  # noqa: E402
+from helpers.runner import RUNNER, child_env, project, read, run_tests_env_args_run as run, summary  # noqa: E402
 
 
 @pytest.mark.parametrize("args", [

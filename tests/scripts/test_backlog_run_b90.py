@@ -1,7 +1,7 @@
 import json
 import pytest
 from backlog_fixtures import Q, batch as b
-from test_backlog_run import bk, put, get, run, running, bs  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, running, bs  # noqa: F401
 
 TELL = "superlite: main says (sl backlog tell): "
 

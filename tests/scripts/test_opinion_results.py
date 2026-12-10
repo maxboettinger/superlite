@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402

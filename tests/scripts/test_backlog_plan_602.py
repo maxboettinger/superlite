@@ -1,7 +1,7 @@
 # tests/scripts/test_backlog_plan_602.py
 import pytest
 import test_backlog_cli as tc
-from test_backlog_cli import bk, cli, BATCH, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, BATCH, bs, bl  # noqa: F401
 import backlog_intake
 import backlog_ship
 from superlite.backlog import base as _backlog_base  # noqa: E402

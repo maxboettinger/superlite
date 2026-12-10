@@ -9,10 +9,10 @@ import subprocess
 import sys
 
 import pytest
-from test_metrics_history import setup_run
-from test_plan_tools import SCRIPTS, run
-from test_report import REPORT
-from test_routing import mech_plan
+from helpers.workflow import setup_run
+from helpers import SCRIPTS, run
+from helpers.reporting import REPORT
+from helpers.workflow import mech_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import predict_live  # noqa: E402

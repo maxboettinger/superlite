@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autocommit import ENV, git, make_repo, run  # noqa: E402
+from helpers.gitops import ENV, git, make_repo, run  # noqa: E402
 from test_autocommit_hooks_709 import hooks  # noqa: E402
 from test_commit_owns_1505 import ENV_ON  # noqa: E402
-from test_run_scripts import write  # noqa: E402
+from helpers.run_scripts import write  # noqa: E402
 
 NOTE = "checkpoint, not on the branch"
 

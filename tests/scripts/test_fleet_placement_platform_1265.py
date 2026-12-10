@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from test_fleet_placement import env, workers  # noqa: F401 | env is a fixture
 from test_fleet_placement_testcmd_1265 import _cmd, _two_boxes  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_placement as fp  # noqa: E402
 

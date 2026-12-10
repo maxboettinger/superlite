@@ -1,7 +1,8 @@
 # tests/scripts/test_telemetry_stopped_remote_939.py: a remote fleet worker stopped on purpose writes one agent_stop STOPPED line (#939)
 import contextlib, sys
-from test_fleet_remote_worker import world, started, Routed  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_remote_worker import started  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, Routed  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402

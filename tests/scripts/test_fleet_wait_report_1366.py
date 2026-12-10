@@ -1,6 +1,7 @@
 # tests/scripts/test_fleet_wait_report_1366.py - wait reads the transcript before the screen, marks a cut screen, collects held complete reports (#1366)
 
-from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
+from test_fleet_io import rec, user, assistant  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 from test_fleet_wait_stale_stop_1165 import REPORT, at, sent
 from test_fleet_wait_bg_1180 import stops
 

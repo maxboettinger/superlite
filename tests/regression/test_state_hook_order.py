@@ -13,11 +13,11 @@ from hook_cmd import hook_argv
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
-from test_run_scripts import SCRIPTS  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import state  # noqa: E402
-import test_state_foreign_project_1221 as fp  # noqa: E402
+from helpers import state_probes as fp  # noqa: E402
 
 HOOK = SCRIPTS.parents[2] / "hooks" / "superlite-state.sh"
 GUARD = hook_argv("block-coordinator-edits")

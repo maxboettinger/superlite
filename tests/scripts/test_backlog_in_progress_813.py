@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_in_progress as bip  # noqa: E402

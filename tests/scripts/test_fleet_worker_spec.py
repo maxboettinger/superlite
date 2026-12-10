@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_worker_spec.py: fleet.worker_spec, the account filter and T3 workers in the counts (T9)
 import json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
-from test_fleet_for_dispatch import dwld, _go  # noqa: F401  (fixtures)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from helpers.fleet import dwld, _go  # noqa: F401  (fixtures)
 import fleet_io  # noqa: E402
 import worker_backend  # noqa: E402
 

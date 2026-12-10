@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 
-from test_plan_tools import run
-from test_wave0 import PY, WAVE0, plan
+from helpers import run
+from test_wave0 import WAVE0
+from helpers.workflow import PY, wave0_plan as plan
 
 
 def section(tmp_path):

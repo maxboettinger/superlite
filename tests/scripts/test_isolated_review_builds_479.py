@@ -11,8 +11,9 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills/subagent-driven-developm
 sys.path.insert(0, str(SCRIPTS))
 
 import run_tests as rt  # noqa: E402
-from test_plan_tools import make_plan  # noqa: E402
-from test_run_tests_plan_fallback import OUT, RUN_TESTS, git  # noqa: E402
+from helpers import make_plan  # noqa: E402
+from test_run_tests_plan_fallback import RUN_TESTS, git  # noqa: E402
+from helpers.runner import OUT  # noqa: E402
 
 RED = "Executed 2 tests, with 1 failure (0 unexpected) in 0.1 (0.1) seconds"
 FILES = ("src/a.py", "src/b.py", "src/c.py", "src/d.py")

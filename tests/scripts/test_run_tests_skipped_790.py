@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from test_plan_tools import run
+from helpers import run
 from test_run_tests_plan_fallback import RUN_TESTS
 
 SWIFT_OUT = ("◇ Test run started.\n➜ Test gatedNetworkTest() skipped: \"needs network\"\n➜ Test anotherGate() skipped.\n"

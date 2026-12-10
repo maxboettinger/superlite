@@ -1,6 +1,6 @@
 # tests/scripts/test_fleet_open_pane_t3_1641.py: open_pane takes only workers with a Herdr pane as split sources (#1641)
 import pytest
-from test_fleet import world, REAL, fleet  # noqa: F401
+from helpers.fleet import world, REAL, fleet  # noqa: F401
 
 T3_W = {"state": "ready", "pane_id": None, "backend": "t3", "thread": "t-1"}
 

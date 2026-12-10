@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_dead_send_579.py: wait ends a dead worker, send refuses a finished one (#579)
 import json, sys
-from test_fleet_io import world, FakeHerdr  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import fleet_io_world as world, FleetIoFakeHerdr as FakeHerdr  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402
 

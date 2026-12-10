@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from test_backlog_cli import bk, briefed, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
+from test_backlog_cli import briefed  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 from test_backlog_plan_pin_433 import DIRECT, direct_reads, rest
 from superlite.backlog import base as _backlog_base  # noqa: E402
 
@@ -21,7 +22,7 @@ def clean_env(monkeypatch):
 @pytest.fixture
 def probe(bk, monkeypatch):
     """bk with a gh whose open list is ISSUES; issues/N answers from probe.reads, a missing number is a 404, probe.fail[N] raises."""
-    from test_backlog_cli import ISSUES
+    from helpers.backlog import ISSUES
     st = type("P", (), {})()
     st.reads, st.fail, st.open = {}, {}, ISSUES
     st.subj = []

@@ -6,9 +6,10 @@ import json
 import sys
 from datetime import datetime
 
-from test_metrics_history import BUDGET, METRICS, transcript
-from test_plan_tools import SCRIPTS, run
-from test_routing import mech_plan
+from test_metrics_history import BUDGET, METRICS
+from helpers.workflow import transcript
+from helpers import SCRIPTS, run
+from helpers.workflow import mech_plan
 
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402

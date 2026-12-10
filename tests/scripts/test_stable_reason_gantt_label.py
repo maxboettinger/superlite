@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from test_plan_tools import make_plan, pt  # puts the scripts folder on sys.path
+from helpers import make_plan, pt  # puts the scripts folder on sys.path
 
 import next_tasks  # noqa: E402
 import plan_tools  # noqa: E402

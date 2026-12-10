@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from test_session_state import SCRIPTS, state  # noqa: F401
-from test_state_plugin_folder_1116 import plug  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
+from helpers.state_dirs import state  # noqa: F401
+from helpers.state_dirs import plug  # noqa: F401
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402

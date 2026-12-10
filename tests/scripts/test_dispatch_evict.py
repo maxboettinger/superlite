@@ -10,11 +10,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_routing import mixed
-from test_spawn_free import ENV, git, write
+from helpers.workflow import SPAWN_FREE_ENV as ENV, spawn_free_git as git, spawn_free_write as write
 from test_stable_split import DISPATCH
-from test_wave0 import PY, plan
+from helpers.workflow import PY, wave0_plan as plan
 
 sys.path.insert(0, str(SCRIPTS))
 import dispatch as dispatchmod  # noqa: E402

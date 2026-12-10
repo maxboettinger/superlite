@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 sys.path.insert(0, str(SCRIPTS))
 import report  # noqa: E402

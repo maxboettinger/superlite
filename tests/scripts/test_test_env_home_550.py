@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 IMPORT_HOME = os.environ.get("SUPERLITE_HOME")  # at import of this module, after conftest ran
-import test_0_3_1_scripts as t031  # noqa: E402
-import test_run_scripts as trs  # noqa: E402
+from helpers import chain_scripts as t031  # noqa: E402
+from helpers import run_scripts as trs  # noqa: E402
 
 
 def test_conftest_sets_a_session_home_at_import():

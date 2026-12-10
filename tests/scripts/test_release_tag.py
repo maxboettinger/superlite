@@ -1,10 +1,10 @@
 import json, os, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import release_tag as rt  # noqa: E402
 import backlog_state as bs  # noqa: E402
-from test_backlog_ship import sh, ship, locked, b1  # noqa: E402,F401
+from helpers.backlog import sh, ship, locked, b1  # noqa: E402,F401
 
 
 def test_level_examples():

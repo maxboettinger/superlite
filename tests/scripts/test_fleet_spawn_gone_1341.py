@@ -1,7 +1,8 @@
 """#1341: every spawn path registers its pane in fleet._INFLIGHT; a remote entry closes on its machine."""
 from pathlib import Path
 import pytest
-from test_fleet import world, SCRIPTS, REAL  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world, REAL  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_remote_worker  # noqa: E402

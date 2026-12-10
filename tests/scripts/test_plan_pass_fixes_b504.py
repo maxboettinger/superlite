@@ -4,7 +4,7 @@ import sys
 
 import pytest
 from test_lint_review_plan_851 import review, run_cli  # noqa: F401
-from test_plan_tools import SCRIPTS, make_plan, pt
+from helpers import SCRIPTS, make_plan, pt
 
 sys.path.insert(0, str(SCRIPTS))
 import plan_tools as ptm  # noqa: E402

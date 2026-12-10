@@ -1,41 +1,15 @@
 import json, os, sys, types
 import pytest
 from backlog_fixtures import APPROVED, batch
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
 
-AG = "sl-m-w1"
+from helpers.backlog import AG, b1, locked, sh, ship
 B2 = {"batch": "B2", "lead": "W5", "agent": "sl-x-w5", "repo": "o/r"}
 
-@pytest.fixture
-def sh(tmp_path, monkeypatch):
-    root, wt = tmp_path / "main", tmp_path / "wt"; (root / ".superlite").mkdir(parents=True); (wt / "scripts").mkdir(parents=True)
-    (wt / "scripts" / "test_layers.py").write_text("")
-    for k, v in (("SUPERLITE_HOME", str(tmp_path / "h")), ("SUPERLITE_FLEET_ROLE", "lead"), ("SUPERLITE_FLEET_WORKER", "W1")):
-        monkeypatch.setenv(k, v)
-    ns = types.SimpleNamespace(root=root, sd=root / ".superlite", wt=wt, lock=ship_lock.lock_path("o/r", tmp_path / "h"), calls=[], live={AG}, replies={})
-    bs.update(bs.path(root), lambda d: d.update({"repo": "o/r", "approved_ship": APPROVED,
-                                                 "batches": [batch("B1", ["a.py"], "running", issues=[5], lead="W1", agent=AG, worktree=str(wt))]}))
-    def run(cmd, cwd, timeout=None):
-        ns.calls.append(cmd); return next((r for p, r in ns.replies.items() if " ".join(cmd).startswith(p)), (0, ""))
-    for name, value in (("_root", lambda: root), ("_run", run), ("_live", lambda: ns.live), ("_now_ms", lambda: 10_000), ("_sleep", lambda s: None)):
-        monkeypatch.setattr(bsh, name, value)
-    if os.environ.get("SUPERLITE_REAL") != "1":
-        import backlog_brief as real_brief
-        monkeypatch.setitem(sys.modules, "superlite.backlog.brief", types.SimpleNamespace(summary=lambda b, notes: f"{b['id']} shipped: #5\nPR: #{b['pr']}\n", scope_rulings=real_brief.scope_rulings))
-    return ns
-
-def ship(capsys, *argv):
-    rc = bsh.main(list(argv)); return rc, capsys.readouterr().out
-
-def b1(sh):
-    return bs.batch(bs.load(bs.path(sh.root)), "B1")
-
-def locked(sh, capsys):
-    assert ship(capsys, "B1", "lock")[0] == 0; sh.calls.clear()
 
 def test_only_the_batch_lead_with_an_approval_ships(sh, capsys, monkeypatch):
     monkeypatch.setenv("SUPERLITE_FLEET_WORKER", "W2")

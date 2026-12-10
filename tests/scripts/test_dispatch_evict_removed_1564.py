@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 
 from test_dispatch_evict import AGENTS, go, pool_file, read
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_routing import mixed
 
 sys.path.insert(0, str(SCRIPTS))

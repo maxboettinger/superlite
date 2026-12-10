@@ -1,6 +1,7 @@
 # tests/scripts/test_capture_stop_bg_1180.py - the worker stop record says whether background work was in flight (#1180)
 import json
-from test_fleet_hooks import run_hook, worker_env, sd  # noqa: F401  (sd is a fixture)
+from test_fleet_hooks import worker_env  # noqa: F401  (sd is a fixture)
+from helpers.hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
 
 
 def hook(sd, stdin):

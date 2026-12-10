@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 from test_run_tests_stamp_639 import git as git_out, stamp
 from test_run_tests_unit_stamp import make_repo, unit_line
 

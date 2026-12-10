@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from test_orchestrator_end_archive_843 import dest_of, make_run
-from test_plan_tools import SCRIPTS
+from test_orchestrator_end_archive_843 import dest_of
+from helpers.workflow import make_run
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import orchestrator  # noqa: E402

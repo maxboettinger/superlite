@@ -1,6 +1,6 @@
 # tests/scripts/test_lead_brief_commit_wait_1576_1606_1624.py
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import fleet_lead as fl  # noqa: E402

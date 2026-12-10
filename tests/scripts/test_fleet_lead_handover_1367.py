@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 import state  # noqa: E402
 

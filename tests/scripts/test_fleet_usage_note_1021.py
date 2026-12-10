@@ -7,7 +7,7 @@ import pytest
 
 from test_fleet_mcp_worktree_910 import repos  # noqa: F401  (fixture: main checkout and a linked worktree)
 from test_fleet_spawn_mcp_576 import _argv, fleet, world  # noqa: F401  (world is a fixture)
-from test_fleet import REAL
+from helpers.fleet import REAL
 
 import fleet_mcp  # noqa: E402
 import state  # noqa: E402

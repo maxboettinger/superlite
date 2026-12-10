@@ -3,94 +3,15 @@ import json, os, sys, types
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
-from test_accounts import LIMIT_KEYS, acc, lim
-from test_plan_tools import SCRIPTS, make_plan
+from helpers.fleet import LIMIT_KEYS, acc, lim
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
-REAL = os.environ.get("SUPERLITE_REAL") == "1"
+from helpers.fleet import FakeHerdr, REAL, world
 
-class FakeHerdr:
-    """Swappable fake of herdr_client: records calls, scripted failures. The seam check (SUPERLITE_REAL=1) runs the real module against the fake binary of T3."""
-    def __init__(self):
-        self.calls, self.start_error, self.screen, self.prompt_state = [], None, "READY\n", "done"
-        self.screen_after = None
-        self.create_error = None
-        self.split_error = None
-        self.gone, self.state_error = set(), None  # agent names that no longer exist; a scripted agent_state failure code
-        self.layout, self.agent_rows, self.tab_panes = None, [], []  # scripted pane_layout and agents replies; panes of the newest tab
-        self.HerdrError = type("HerdrError", (Exception,), {"__init__": lambda s, code, message="": (setattr(s, "code", code), setattr(s, "message", message), None)[-1]})
-    def create_workspace(self, label, cwd, env_vars):
-        if self.create_error: raise self.HerdrError(self.create_error, "missing")
-        self.calls.append(("create_workspace", label, env_vars)); self.tab_panes = ["w6:p1"]; return ("w6", "w6:p1")
-    def split_pane(self, pane_id, direction, cwd, env_vars):
-        self.calls.append(("split_pane", pane_id, direction))
-        if self.split_error: e, self.split_error = self.split_error, None; raise self.HerdrError(e, "pane gone")
-        pane = f"w6:p{len(self.calls) + 1}"; self.tab_panes.append(pane); return pane
-    def create_tab(self, workspace_id, cwd, env_vars):
-        self.calls.append(("create_tab", workspace_id)); pane = f"w6:p{len(self.calls) + 1}"; self.tab_panes = [pane]
-        return (f"w6:t{len(self.calls)}", pane)
-    def pane_layout(self, pane_id):
-        self.calls.append(("pane_layout", pane_id))
-        return self.layout if self.layout is not None else [{"pane_id": p, "rows": 64, "cols": 73} for p in self.tab_panes]
-    def agent_state(self, name):  # a read, not logged
-        if name in self.gone: raise self.HerdrError("agent_not_found", "agent target not found")
-        if self.state_error: raise self.HerdrError(self.state_error, "x")
-        return "idle"
-    def agents(self): return list(self.agent_rows)  # a read, not logged: the call-order tests stay as they are
-    def agent_states(self): return {x["name"]: x["agent_status"] for x in self.agent_rows}  # a read, not logged; the real client derives it from agents()
-    def start_agent(self, name, pane_id, argv, timeout_ms=90000):
-        self.calls.append(("start_agent", name, argv))
-        if self.start_error: e, self.start_error = self.start_error, None; raise self.HerdrError(e, "blocked during startup")
-        return "idle"
-    def read_screen(self, name, lines=40, source="visible"):
-        self.calls.append(("read_screen", name))
-        if self.screen_after is not None and any(c[0] == "send_keys" for c in self.calls): return self.screen_after
-        return "\n".join(self.screen.splitlines()[-lines:]) + "\n"  # like herdr: the bottom `lines` rows of the pane
-    def prompt(self, name, text, until, timeout_ms): self.calls.append(("prompt", name, text)); return self.prompt_state
-    def send_keys(self, name, keys): self.calls.append(("send_keys", name, keys))
-    def wait_state(self, name, until, timeout_ms): self.calls.append(("wait_state", name, until)); return "idle"
-    def exit_agent(self, name, slash=False): self.calls.append(("exit_agent", name))
-    def close_pane(self, pane_id):
-        self.calls.append(("close_pane", pane_id))
-        if pane_id in self.tab_panes: self.tab_panes.remove(pane_id)
-    def close_workspace(self, ws): self.calls.append(("close_workspace", ws))
-    def on(self, machine):
-        import contextlib
-        @contextlib.contextmanager
-        def cm():
-            if machine: self.calls.append(("on", machine))
-            try: yield
-            finally:
-                if machine: self.calls.append(("off", machine))
-        return cm()
-    def machines(self): return [{"label": "box"}]
-    def machine_status(self, label, timeout_ms=10000): return "reachable"
-    def call(self, args, timeout_ms=30000, env=None): self.calls.append(("call", args)); return {}  # pane rename
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    proj = tmp_path / "proj"; (proj / ".superlite").mkdir(parents=True); sd = proj / ".superlite"
-    monkeypatch.delenv("SUPERLITE_STATE_DIR", raising=False)
-    monkeypatch.delenv("GH_CONFIG_DIR", raising=False)
-    (sd / "prime.md").write_text("rules\nReply READY\n"); (sd / "prime-haiku.md").write_text("mini\nReply READY\n")
-    plan = make_plan(proj, [{"id": "T1", "owns": "src/a.py"}])
-    fh = FakeHerdr()
-    if not REAL:
-        monkeypatch.setattr(fleet, "hc", fh)
-        monkeypatch.setattr(_fleet_panes, "hc", fh)
-        monkeypatch.setattr(_fleet_wire, "hc", fh)
-        monkeypatch.setattr(fleet_io, "hc", fh)
-    else:
-        fake_bin = FIXTURES / "fleet" / "herdr"
-        monkeypatch.setenv("SUPERLITE_HERDR_BIN", str(fake_bin)); monkeypatch.setenv("FAKE_HERDR_LOG", str(tmp_path / "h.log"))
-    usage = {"accounts": [acc("claude1", 1, weekly_all=64), acc("claude3", 3, weekly_all=3)]}
-    listing = {"accounts": [{"name": "claude1", "dir": "/u/.claude-account1"}, {"name": "claude3", "dir": "/u/.claude-account3"}]}
-    monkeypatch.setattr(fleet.ac, "read_usage", lambda env=None: usage); monkeypatch.setattr(fleet.ac, "read_listing", lambda env=None: listing)
-    monkeypatch.chdir(proj)
-    return types.SimpleNamespace(proj=proj, sd=sd, plan=plan, fh=fh, usage=usage)
 
 def test_spawn_records_launch_pool_and_state(world, capsys):
     fleet.main(["on", "--accounts", "claude1,claude3"])

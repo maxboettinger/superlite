@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from test_backlog_cli import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 from test_backlog_jira_208 import jk, JB  # noqa: F401  jk is the acli fixture
 import backlog_brief as bb
 

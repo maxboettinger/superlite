@@ -2,17 +2,14 @@
 import json, os, subprocess, sys, threading, time, types
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden  # noqa: E402
 
-ROW = {"lead": {"cost_usd": 3.0, "turns": 60, "wall_s": 1800}, "workers_total": {"cost_usd": 0.5},
-       "tests": {"full": 1}, "grade": {"tasks": 1, "final_rounds": 1}}
+from helpers.golden_fakes import CASE, Fake, ROW, _attempt_args, env, flaky
 HIDDEN = {"exit": 0, "passed": 3, "failed": 0, "skipped": 0, "errors": 0}
 SUITE = {"passed": 10, "failed": 0}
 FACTS = {"state": "parked", "reason": "BLOCKED (ship not approved)", "hidden": HIDDEN, "suite": SUITE, "row": ROW}
-CASE = {"id": "small", "baseline": {"lead_usd": 3.1, "lead_turns": 60}, "test_cmd": "pytest -q",
-        "hidden_tests": [{"path": "tests/t.py", "text": "x"}]}
 
 
 @pytest.fixture(autouse=True)
@@ -98,63 +95,6 @@ def test_hidden_check(tmp_path, monkeypatch):
     assert calls == [(["pytest", "-q", "tests/t.py"], tmp_path)]
     monkeypatch.setattr(golden, "_run", lambda cmd, cwd=None, timeout=None: (1, "red"))
     assert golden.hidden_ok(CASE, tmp_path) is False
-
-
-class Fake:
-    def __init__(self, outcomes=None, start_ok=True, row_raises=False):
-        self.outcomes = list(outcomes or [True])
-        self.start_ok, self.row_raises = start_ok, row_raises
-        self.clones, self.cleaned, self.works = [], [], []
-        self.i = 0
-
-    def seal(self, case, src, work):
-        self.works.append(work)
-        c = work / case["id"]
-        c.mkdir(parents=True)
-        self.clones.append(c)
-        return c
-
-    def start(self, clone, config=None):
-        return {"ok": True, "lead": "W1", "out": ""} if self.start_ok else {"ok": False, "lead": None, "out": "BLOCKED: B1 lead did not start"}
-
-    def wait(self, clone, timeout_s=5400):
-        return {"state": "parked", "reason": "BLOCKED (ship not approved)"}
-
-    def row(self, clone):
-        if self.row_raises:
-            raise RuntimeError("boom")
-        return ROW
-
-    def worktree(self, clone):
-        return clone
-
-    def suite(self, clone):
-        return {"passed": 10, "failed": 0}
-
-    def cleanup(self, clone):
-        self.cleaned.append(clone)
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    repo = tmp_path / "repo"
-    (repo / ".claude-plugin").mkdir(parents=True)
-    (repo / ".claude-plugin" / "plugin.json").write_text('{"version": "1.5.244"}')
-    out = tmp_path / "out" / "results.jsonl"
-    state = {"i": 0}
-
-    def fake_run(cmd, cwd=None, timeout=None):
-        if cmd[:2] == ["git", "rev-parse"]:
-            return 0, "076a39a"
-        return 0, ""
-    monkeypatch.setattr(golden, "_run", fake_run)
-    return types.SimpleNamespace(repo=repo, out=out, mp=monkeypatch, state=state)
-
-
-def flaky(env, results):  # each attempt's full suite is green or red
-    it = iter(results)
-    env.mp.setattr(Fake, "suite", lambda self, clone: {"passed": 10, "failed": 0 if next(it) else 2})
-    env.mp.setattr(golden, "hidden_run", lambda case, wt: {"ok": True, "exit": 0, "passed": 1, "failed": 0, "skipped": 0, "errors": 0, "out": "t"})
 
 
 def test_run_example(env):
@@ -572,14 +512,6 @@ def test_history_median_hidden_share(tmp_path, capsys):
 
 # --- B291: golden attempt (host side) and --machine ---
 import signal  # noqa: E402
-
-
-def _attempt_args(tmp_path, repo, case=None, extra=()):
-    f = tmp_path / "case.json"
-    f.write_text(json.dumps(case or {**CASE, "base": "abc"}))
-    d, r = tmp_path / "d", tmp_path / "r" / "row.json"
-    return f, d, r, ["attempt", "--case", str(f), "--n", "2", "--timeout", "60", "--out-dir", str(d), "--row", str(r),
-                     "--src", str(repo), *extra]
 
 
 def test_attempt_cli_writes_row(env, tmp_path, monkeypatch):

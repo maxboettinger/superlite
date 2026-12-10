@@ -2,9 +2,10 @@
 import json, shutil, subprocess
 
 import pytest
-from test_fleet_remote_collect import env, host_snapshot, report, collected, frc, fs, git, NAME, REF  # noqa: F401
+from test_fleet_remote_collect import collected  # noqa: F401
+from helpers.fleet import env, host_snapshot, report, frc, fs, git, NAME, REF  # noqa: F401
 from test_fleet_remote_collect_953 import seed as seed_953
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 PLUGIN = str(SCRIPTS.parents[2])
 HEAD = "remote worker W2 left no snapshot: its stop hook took none (remote_apply snapshot failed or ran past 30 s); its tree {} stays on box; retaking it there failed: "

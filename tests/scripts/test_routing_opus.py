@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import sys
 
-from test_metrics_history import setup_run
-from test_plan_tools import SCRIPTS, run
-from test_routing import ROUTING, mech_plan, mixed, plan, tiers
+from helpers.workflow import setup_run
+from helpers import SCRIPTS, run
+from test_routing import ROUTING, mixed, tiers
+from helpers.workflow import mech_plan, routing_plan as plan
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles  # noqa: E402

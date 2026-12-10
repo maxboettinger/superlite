@@ -9,17 +9,8 @@ from pathlib import Path
 import pytest
 from _fixtures import FIXTURES  # noqa: E402
 
-HERE = Path(__file__).resolve().parent
-SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"
-PLAN_FIX = FIXTURES / "run_plan"
-
-
-def caller_git(k):
-    return k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) or k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
-
-
-ENV = {**{k: v for k, v in os.environ.items() if not caller_git(k)}, "SUPERLITE_SL": str(PLAN_FIX / "fake_sl"), "SL_TEST_PYTHON": sys.executable,
-       "SUPERLITE_PROBE_RUN": str(PLAN_FIX / "no_such_probe.py"), "SUPERLITE_AUTOCOMMIT": "0"}
+from helpers import SCRIPTS
+from helpers.gitops import ENV, HERE, PLAN_FIX, caller_git, git, make_repo, run, write
 
 
 @pytest.fixture(autouse=True)
@@ -28,37 +19,6 @@ def _no_caller_git(monkeypatch):
     for k in list(os.environ):
         if caller_git(k):
             monkeypatch.delenv(k)
-
-
-def run(script, *args, cwd, env=None):
-    return subprocess.run([sys.executable, str(SCRIPTS / f"{script}.py"), *args], capture_output=True,
-                          text=True, cwd=cwd, env=env or ENV, encoding="utf-8")
-
-
-def git(repo, *args):
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
-
-def make_repo(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    git(repo, "config", "user.name", "Test")
-    git(repo, "config", "user.email", "test@example.com")
-    git(repo, "config", "commit.gpgsign", "false")
-    shutil.copy(PLAN_FIX / "plan.md", repo / "plan.md")
-    (repo / "README.md").write_text("base\n")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "base")
-    return repo
-
-
-def write(repo, rel, text):
-    p = repo / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
 
 
 def checkpoint(repo, *tasks):

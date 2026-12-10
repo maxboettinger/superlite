@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from test_full_suite_lock_480 import args, hold, stop
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import full_queue  # noqa: E402

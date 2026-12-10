@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from test_fleet_remote_worker import plan_for, rw, world  # noqa: F401 (fixture)
-from test_plan_tools import make_plan
+from helpers.fleet import plan_for, rw, fleet_remote_worker_world as world  # noqa: F401 (fixture)
+from helpers import make_plan
 import dispatch
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
@@ -113,7 +113,7 @@ def test_dispatch_run_records_nothing(tmp_path, monkeypatch, calls):
 
 def test_send_then_lint_stable_end_to_end(tmp_path, monkeypatch):
     """Real record_sent: a block edited before the send is no FROZEN after it; one edited after is."""
-    from test_plan_tools import pt
+    from helpers import pt
     p = make_plan(tmp_path, [{"id": "T1", "time": 2}, {"id": "T2", "time": 2}])
     assert "FROZEN" not in pt("lint", "--stable", "--plan", p).out
     owns = "**Owns:** src/pkg/t1.py, tests/test_t1.py\n"

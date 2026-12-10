@@ -1,6 +1,6 @@
 # tests/scripts/test_lead_needs_decision_906.py
 import json, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402

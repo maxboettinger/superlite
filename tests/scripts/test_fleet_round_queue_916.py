@@ -1,8 +1,9 @@
 """#916 item 3: a dispatch round starts the workers that fit and queues the rest while a worker is busy, instead of
 BLOCKED for every task; #917: the BLOCKED line says when every account's usage is unreadable."""
 import pytest
-from test_fleet import world, acc  # noqa: F401
-from test_fleet_for_dispatch import dwld, FRESH, REAL, _go  # noqa: F401
+from helpers.fleet import world, acc  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, REAL, _go  # noqa: F401
 import fleet
 import machine_load as ml
 

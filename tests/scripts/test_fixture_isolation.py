@@ -39,5 +39,5 @@ def test_fake_sl_is_run_through_bash_only():
 
 
 def test_next_tasks_ignores_live_stable_json():
-    from test_run_scripts import ready
+    from helpers.run_scripts import ready
     assert ready() == ["T2", "T5", "T4", "T1"]

@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 
 import pytest
-from test_fleet import world  # noqa: F401  (world is a fixture)
-from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
+from helpers.fleet import world  # noqa: F401  (world is a fixture)
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, _go  # noqa: F401
 from test_fleet_spawn_shell_retry import MSG, script, starts
 from test_fleet_lead_shell_551 import lead
 from test_fleet_restore_577 import w, idle_agent, fr  # noqa: F401  (w is a fixture)

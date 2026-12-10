@@ -1,6 +1,6 @@
 import sys
-from test_backlog_run import bk, running, run, get  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import backlog_run_bk as bk, running, run, get  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief  # noqa: E402
 import backlog_run as br  # noqa: E402

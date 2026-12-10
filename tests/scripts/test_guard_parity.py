@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from test_block_coordinator_edits import BASH, HOOK, bash, proj, run  # noqa: F401
+from test_block_coordinator_edits import bash, proj, run  # noqa: F401
+from helpers.hooks import BASH, HOOK  # noqa: F401
 
 HERE = Path(__file__).resolve().parent
 # #1007: run_tests --base-skips reads this tuple (by ast) to collect the same files at the base

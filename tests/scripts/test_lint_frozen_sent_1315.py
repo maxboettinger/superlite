@@ -4,18 +4,14 @@ from __future__ import annotations
 import json
 import sys
 
-from test_plan_tools import make_plan, pt
-from test_run_scripts import SCRIPTS
+from helpers import make_plan, pt
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import plan_tools  # noqa: E402
 
-PROD = "f(x: int) -> int"
+from helpers.workflow import PROD, plan
 NEW = "f(x: str) -> int"
-
-
-def plan(tmp_path, ids=("T1", "T2"), produces=PROD):
-    return make_plan(tmp_path, [{"id": i, "time": 2, **({"produces": produces} if i == "T1" else {})} for i in ids])
 
 
 def sl_dir(tmp_path):

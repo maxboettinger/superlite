@@ -1,7 +1,7 @@
 # tests/scripts/test_review_gap_1384.py
 import json, os, subprocess
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (world is a fixture; test_fleet_io puts SCRIPTS on sys.path)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture; test_fleet_io puts SCRIPTS on sys.path)
 import finish
 import review_gap
 

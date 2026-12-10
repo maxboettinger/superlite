@@ -11,19 +11,9 @@ from pathlib import Path
 import pytest
 from _fixtures import FIXTURES  # noqa: E402
 
-HERE = Path(__file__).resolve().parent
-SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"
+from helpers import SCRIPTS
+from helpers.workflow import HERE, SPAWN_FREE_ENV as ENV, spawn_free_git as git, spawn_free_run as run, spawn_free_write as write
 PLAN = FIXTURES / "run_plan" / "plan.md"
-
-ENV = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_SL", "SUPERLITE_PYTHON")}
-ENV["SUPERLITE_BASH"] = str(HERE / "no-such-bash")  # a spawn through sl would fail
-ENV["SUPERLITE_PROBE_RUN"] = str(HERE / "no_such_probe.py")
-ENV["SUPERLITE_AUTOCOMMIT"] = "1"  # these tests assert real commits
-
-
-def run(script, *args, cwd=None):
-    return subprocess.run([sys.executable, str(SCRIPTS / f"{script}.py"), *map(str, args)],
-                          capture_output=True, text=True, cwd=cwd, env=ENV, encoding="utf-8")
 
 
 def read_log(path):
@@ -144,11 +134,6 @@ def test_dispatch_depends_only_on_the_copied_plans_superlite(tmp_path):
 
 # ------------------------------------------------------------- multi-task commit_task
 
-def git(repo, *args):
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
 
 def make_repo(tmp_path):
     repo = tmp_path / "repo"
@@ -162,12 +147,6 @@ def make_repo(tmp_path):
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
     return repo
-
-
-def write(repo, rel, text):
-    p = repo / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
 
 
 def test_commit_several_tasks_in_one_call_then_dispatch(tmp_path):

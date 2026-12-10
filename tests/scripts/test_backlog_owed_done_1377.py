@@ -1,6 +1,6 @@
 """sl backlog owed --done: main marks a left-undone step done (#1377)."""
 
-from test_backlog_cli import bk, cli, load  # noqa: F401
+from helpers.backlog import bk, cli, load  # noqa: F401
 from test_backlog_owed_1389 import data, shipped, seed, main_session  # noqa: F401
 import backlog_state as bs
 

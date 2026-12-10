@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_io_brief_stall.py
 import json
 import pytest
-from test_fleet_io import io, world  # noqa: F401
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401
 
 
 def stall_cls(world):

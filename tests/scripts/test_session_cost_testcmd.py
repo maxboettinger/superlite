@@ -12,7 +12,7 @@ SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import testcmd  # noqa: E402
-from test_plan_tools import run  # noqa: E402
+from helpers import run  # noqa: E402
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
 

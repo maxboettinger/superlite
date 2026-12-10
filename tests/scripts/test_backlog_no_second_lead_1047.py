@@ -1,6 +1,6 @@
 from pathlib import Path
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, put, get, run  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run  # noqa: F401
 
 import orchestrator  # noqa: E402
 

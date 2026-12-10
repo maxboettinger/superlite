@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_seam_2a.py: fleet.py reaches workers through the worker_backend seam (T2)
 import json
 import pytest
-from test_accounts import acc
-from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from helpers.fleet import acc
+from helpers.fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import worker_backend as wb  # noqa: E402

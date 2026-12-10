@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from test_plan_tools import make_plan, pt
+from helpers import make_plan, pt
 
 ROOT = Path(__file__).resolve().parents[2]
 

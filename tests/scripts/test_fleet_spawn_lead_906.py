@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_spawn_lead_906.py: `fleet spawn --role lead --plan P` routes to fleet_lead.start_plan_lead (#906)
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402

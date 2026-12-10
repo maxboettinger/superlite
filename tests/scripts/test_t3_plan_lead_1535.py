@@ -1,6 +1,6 @@
 # tests/scripts/test_t3_plan_lead_1535.py: a T3 main starts a plan lead in a Herdr pane, as backlog mode starts its batch leads (#1535)
 import json
-from test_fleet import world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from helpers.fleet import world  # noqa: F401  (world is a fixture; the import also sets sys.path)
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import machine_load  # noqa: E402

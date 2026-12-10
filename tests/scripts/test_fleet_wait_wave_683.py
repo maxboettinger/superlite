@@ -1,7 +1,9 @@
 # tests/scripts/test_fleet_wait_wave_683.py - fleet wait --wave and --tests (#683)
 import json, subprocess, sys
 import pytest
-from test_fleet_io import FakeHerdr, world, transcript, io, fs, make_plan  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from test_fleet_io import transcript, fs  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers import make_plan  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers.fleet import FleetIoFakeHerdr as FakeHerdr, fleet_io_world as world, io  # noqa: F401  (the Herdr fake and the world fixture are reused)
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import run_tests  # noqa: E402
 

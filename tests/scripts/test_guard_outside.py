@@ -4,7 +4,8 @@ import subprocess
 
 import pytest
 
-from test_block_coordinator_edits import BASH, HOOK, bash, proj, run  # noqa: F401  (proj is a fixture)
+from test_block_coordinator_edits import bash, proj, run  # noqa: F401  (proj is a fixture)
+from helpers.hooks import BASH, HOOK  # noqa: F401  (proj is a fixture)
 
 
 @pytest.fixture

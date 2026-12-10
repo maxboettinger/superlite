@@ -12,7 +12,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _pyrun  # noqa: E402
 import run_tests  # noqa: E402
-from test_plan_tools import run  # noqa: E402
+from helpers import run  # noqa: E402
 
 GATE = "maxapp: waiting for the build gate (cpu; 1 running, 1 waiting)"
 SLOT = "maxapp pool: waiting for a build slot (local 2 of 2 in use)"

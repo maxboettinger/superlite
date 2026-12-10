@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_wait_tests_record_1197.py - fleet wait --tests judges record runs and names snapshot images (#1197, #1203)
 import json, os
 import pytest
-from test_fleet_io import io  # the fleet_io module, its scripts folder on sys.path
+from helpers.fleet import io  # the fleet_io module, its scripts folder on sys.path
 import run_tests  # noqa: E402
 
 IMAGES = {"path": "/x/.build/snapshot-artifacts", "files": 2}

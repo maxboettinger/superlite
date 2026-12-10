@@ -8,7 +8,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]
 
 import next_tasks as nt  # noqa: E402
 import run_tests as rt  # noqa: E402
-from test_plan_tools import make_plan, run  # noqa: E402
+from helpers import make_plan, run  # noqa: E402
 from test_run_tests_fast_tree_siblings import swift  # noqa: E402
 from test_run_tests_plan_fallback import RUN_TESTS, git  # noqa: E402
 

@@ -1,5 +1,5 @@
 import pytest
-from test_backlog_cli import bk, cli, load, BATCH  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH  # noqa: F401  bk is the CLI fixture
 import backlog as bl
 import backlog_state as bs
 

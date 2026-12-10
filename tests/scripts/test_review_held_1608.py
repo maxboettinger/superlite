@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan, run
+from helpers import SCRIPTS, make_plan, run
 from test_stable_split import DISPATCH
 
 sys.path.insert(0, str(SCRIPTS))

@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_fleet_io import io, world  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (the Herdr fake and the world fixture are reused)
 from test_fleet_io_seam_2a import fake, no_herdr  # noqa: F401  (a fake t3-kind backend for W1)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io  # noqa: E402

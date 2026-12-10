@@ -75,7 +75,7 @@ def test_old_forms_unchanged():
 
 
 def test_lint_uses_spec_gaps(tmp_path):
-    from test_plan_tools import run
+    from helpers import run
     from test_shape import two
     p = two(tmp_path, eg=['lang.parse("1") -> Num(1)'])
     txt = p.read_text(encoding="utf-8")

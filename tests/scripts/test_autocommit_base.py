@@ -4,7 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
-from test_autocommit import make_repo, two_tasks, run, git  # noqa: E402
+from test_autocommit import two_tasks  # noqa: E402
+from helpers.gitops import make_repo, run, git  # noqa: E402
 import autocommit  # noqa: E402
 
 

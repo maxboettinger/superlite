@@ -1,7 +1,7 @@
 """#551: a lead that does not start blocks only its own batch; the batches named after it still start."""
 import sys
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, get, put, run  # noqa: F401  (bk is a fixture)
+from helpers.backlog import backlog_run_bk as bk, get, put, run  # noqa: F401  (bk is a fixture)
 
 LINE = "BLOCKED: W9 account c3 startup: agent target pane w:p{n} is not an available shell; retried once; retried in a fresh pane after W8"
 

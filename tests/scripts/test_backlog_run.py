@@ -3,69 +3,15 @@ import contextlib, importlib, json, os, sys, types
 from pathlib import Path
 import pytest
 from backlog_fixtures import APPROVED, Q, batch as b
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import fleet_io as real_fio  # noqa: E402
 
-class Herdr(Exception):
-    pass
+from helpers.backlog import Herdr, _bk, backlog_run_bk as bk, get, put, run, running
 
-def _bk(tmp_path, monkeypatch):
-    root = tmp_path / "main"; (root / ".superlite").mkdir(parents=True)
-    ns = types.SimpleNamespace(root=root, sd=root / ".superlite", calls=[], stops={}, states={}, down=False, n=[0], fleets={})
-    log = lambda *a: ns.calls.append(a)
-    def states():
-        if ns.down:
-            raise Herdr("unreachable")
-        return dict(ns.states)
-    def spawn_lead(main_sd, wt, model="opus", env=None, rc=None):
-        ns.n[0] += 1; wid = f"W{ns.n[0]}"; ns.states[f"sl-m-{wid}"] = "working"; log("spawn", wt.name)
-        return {"id": wid, "name": f"sl-m-{wid}", "account": "c3", "pane_id": "p", "agent": "lead", "model": model, "role": "lead", "lead_sd": str(wt / ".superlite"), "rc": rc}
-    def ensure(topic, start):
-        wt = root / ".claude" / "worktrees" / f"superlite-{topic}"; (wt / ".superlite").mkdir(parents=True, exist_ok=True); return wt, "created"
-    fakes = {"superlite.fleet.cli": types.SimpleNamespace(hc=types.SimpleNamespace(agent_states=states, HerdrError=Herdr), main=lambda argv: log("fleet", argv) or 0,
-                                            stop=lambda sd, ids=None, all_=False: log("stop", ids)),
-             "superlite.fleet.state": types.SimpleNamespace(is_on=lambda sd: False, load=lambda sd: ns.fleets.get(str(sd), {"workers": {}}), name_of=lambda sd, wid, w: w.get("name") or wid),
-             "superlite.fleet.io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, Path(brief).name, label) or label,
-                                               waiting_bg=lambda rec: bool(rec) and rec.get("bg") is True,
-                                               bg_released=lambda rec, st, now: real_fio.bg_released(rec, st, now),
-                                               latest_stop=lambda sd, wid, after: ns.stops.get(wid) if ns.stops.get(wid, {}).get("t", -1) >= after else None,
-                                               main=lambda argv: log("text", argv) or 0),
-             "superlite.workflow.worktree": types.SimpleNamespace(ensure=ensure, PARENT=".claude/worktrees", bare_flag=lambda start: "", BareCheckout=type("BareCheckout", (Exception,), {}), Taken=type("Taken", (Exception,), {}), BadBranch=type("BadBranch", (Exception,), {})), "superlite.fleet.lead": types.SimpleNamespace(spawn_lead=spawn_lead),
-             "superlite.gitops.ship_lock": types.SimpleNamespace(lock_path=lambda repo, home=None: tmp_path / "x.lock", release=lambda p, batch: log("release", batch) or True)}
-    if os.environ.get("SUPERLITE_REAL") != "1":
-        fakes["superlite.backlog.brief"] = types.SimpleNamespace(lead_brief=lambda batch, ctx: f"brief {batch['id']} resume={ctx['resume']}",
-                                                      pick_summaries=lambda batch, shipped: ([x["path"] for x in shipped], 0),
-                                                      scope_rulings=__import__("backlog_brief").scope_rulings)
-    else:  # the real backlog_brief: backlog.py's start route rebinds its module global STANDING; each test starts without a standing note and teardown undoes the rebinding
-        monkeypatch.setattr(importlib.import_module("backlog_brief"), "STANDING", {})
-    before = set(sys.modules)
-    for k, v in fakes.items():
-        monkeypatch.setitem(sys.modules, k, v)
-    monkeypatch.setattr(br, "_root", lambda: root); monkeypatch.setattr(br, "_now_ms", lambda: 5000)
-    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: log("run", cmd[:3], Path(cwd).name) or (0, "shipped #201"))
-    yield ns
-    for k in set(sys.modules) - before - set(fakes):  # a module first imported under the fakes bound them (run_archive's worktree): drop it
-        sys.modules.pop(k, None)
-
-bk = pytest.fixture(_bk)  # no name=: an importer's alias (`import bk as run_bk`) names the fixture
-
-def put(bk, *batches, approved=APPROVED):
-    bs.update(bs.path(bk.root), lambda d: d.update({"repo": "o/r", "approved_ship": approved, "batches": list(batches)}))
-
-def get(bk, bid):
-    return bs.batch(bs.load(bs.path(bk.root)), bid)
-
-def run(capsys, *argv):
-    rc = br.main(list(argv)); return rc, capsys.readouterr().out
-
-def running(bk, **kw):
-    wt = bk.root / ".claude" / "worktrees" / "superlite-b1-t"; (wt / ".superlite").mkdir(parents=True, exist_ok=True)
-    put(bk, b("B1", ["a.py"], "running", lead="W1", agent="sl-m-W1", worktree=str(wt), since=1000, **kw)); bk.states["sl-m-W1"] = "done"
-    return wt
 
 def test_start_picks_disjoint_batches_up_to_the_cap(bk, capsys):
     put(bk, b("B1", ["a.py"]), b("B2", ["a.py"]), b("B3", ["c.py"]))

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden_remote as gr  # noqa: E402

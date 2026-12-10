@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_run_tests_plan_fallback import RUN_TESTS, setup, summary
 
 import run_tests  # noqa: E402

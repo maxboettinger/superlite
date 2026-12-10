@@ -2,7 +2,7 @@
 import json
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_slim_prime import make, slim
 
 sys.path.insert(0, str(SCRIPTS))

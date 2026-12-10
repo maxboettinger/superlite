@@ -6,8 +6,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
-from test_commit_never_silent import commit, log_text, setup  # noqa: E402
-from test_run_scripts import write  # noqa: E402
+from helpers.workflow import commit, log_text, setup  # noqa: E402
+from helpers.run_scripts import write  # noqa: E402
 from test_state_hook_order import BASH, HOOK, SNIPPET  # noqa: E402
 
 

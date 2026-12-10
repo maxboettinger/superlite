@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autocommit import make_repo, git, run  # noqa: E402
+from helpers.gitops import make_repo, git, run  # noqa: E402
 from test_autocommit_squash import cp, subjects  # noqa: E402
 
 

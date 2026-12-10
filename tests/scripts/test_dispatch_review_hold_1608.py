@@ -2,7 +2,7 @@
 import json
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan, run
+from helpers import SCRIPTS, make_plan, run
 from test_stable_split import DISPATCH
 import test_spawn_free as sf
 

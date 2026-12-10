@@ -12,25 +12,14 @@ from pathlib import Path
 from _fixtures import FIXTURES  # noqa: E402
 
 
-HERE = Path(__file__).resolve().parent
-SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"
+from helpers import SCRIPTS
+from helpers.chain_scripts import HERE, _env, run
 FIX = FIXTURES
 sys.path.insert(0, str(SCRIPTS))
 
 # the real sibling tools, not the fake sl launcher
 ENV = {k: v for k, v in os.environ.items() if k != "SUPERLITE_SL"}
 ENV["PYTHONIOENCODING"] = "utf-8"
-
-
-def _env():
-    """The env at call time: the per-test SUPERLITE_HOME and friends, with this module's overrides."""
-    return {**{k: v for k, v in os.environ.items() if k != "SUPERLITE_SL"}, "PYTHONIOENCODING": "utf-8"}
-
-
-def run(script, *args, cwd=None, timeout=240):
-    return subprocess.run([sys.executable, str(SCRIPTS / f"{script}.py"), *map(str, args)],
-                          capture_output=True, text=True, cwd=cwd, env=_env(), encoding="utf-8",
-                          timeout=timeout)
 
 
 def project(tmp_path, *names):

@@ -1,8 +1,9 @@
 """#783: `fleet spawn` cut short by a signal or an error ends with one BLOCKED line and leaves no worker in `starting`."""
 import json, os, signal
 import pytest
-from test_fleet import world  # noqa: F401
-from test_fleet_for_dispatch import dwld, FRESH  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld  # noqa: F401
 import fleet
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 pytestmark = pytest.mark.skipif(REAL, reason="scripted signals need the in-process fake")

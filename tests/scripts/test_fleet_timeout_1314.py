@@ -1,6 +1,6 @@
 """A bare --timeout of 1000 to 59999 is refused: it meant 1.8 s for `1800` (#1314)."""
 import pytest
-from test_fleet_io import io, world  # noqa: F401
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401
 
 
 @pytest.mark.parametrize("v", ["1000", "1800", "59999"])

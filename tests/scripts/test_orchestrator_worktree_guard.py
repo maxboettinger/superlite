@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from test_session_state import A, B, ORCH, repo, sl, state  # noqa: F401  (repo is a fixture)
+from helpers.state_dirs import A, B, ORCH, repo, sl, state  # noqa: F401  (repo is a fixture)
 
 
 def trees(repo):

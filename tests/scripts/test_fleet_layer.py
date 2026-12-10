@@ -3,7 +3,7 @@ import json, shlex, sys, types
 from pathlib import Path
 import pytest
 from test_herdr_client import fake  # noqa: F401  (fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_layer as fl  # noqa: E402
 import herdr_client as hc  # noqa: E402

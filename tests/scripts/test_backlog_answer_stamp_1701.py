@@ -3,11 +3,11 @@ import json
 import subprocess
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import backlog_run  # noqa: E402
-from test_backlog_run import bk, get, run, running, bs  # noqa: E402, F401
+from helpers.backlog import backlog_run_bk as bk, get, run, running, bs  # noqa: E402, F401
 
 QTEXT = "Evals red on ai-asks-once"
 PICK = "Main stamps the evals layer by ruling"

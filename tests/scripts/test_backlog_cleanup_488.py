@@ -1,7 +1,7 @@
 import json, subprocess, sys, types
 from pathlib import Path
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 from superlite.backlog import shipped as _backlog_shipped  # noqa: E402

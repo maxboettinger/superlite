@@ -13,9 +13,7 @@ from superlite.hooks.dispatch import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = hook_argv("block-coordinator-edits")
-_GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
-BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
+from helpers.hooks import BASH, HOOK, _GIT_BASH
 
 
 @pytest.fixture

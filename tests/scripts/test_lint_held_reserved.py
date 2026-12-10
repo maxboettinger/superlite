@@ -1,8 +1,8 @@
 """lint: an Owns entry equal to the build report is flagged; `lint --stable` prints HELD lines for held tasks."""
 from __future__ import annotations
 
-from test_plan_tools import PLAN_TOOLS, SCRIPTS, make_plan, run
-from test_wave0 import PY, plan
+from helpers import PLAN_TOOLS, SCRIPTS, make_plan, run
+from helpers.workflow import PY, wave0_plan as plan
 
 ISSUE = "T1: Owns `{}` is the build report"
 

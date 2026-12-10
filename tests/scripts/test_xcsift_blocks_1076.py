@@ -8,7 +8,7 @@ import sys
 import time
 
 from _fixtures import DISK_FREE
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import testcmd  # noqa: E402
@@ -125,4 +125,3 @@ def test_run_tests_full_sums_blocks(tmp_path):
     assert cp.returncode == 0, cp.stdout + cp.stderr
     s = json.loads((tmp_path / ".superlite" / "test-summary.json").read_text(encoding="utf-8"))
     assert (s["passed"], s["failed"], s["failures"]) == (8368, 0, [])
-

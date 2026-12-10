@@ -11,7 +11,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_commit_pix_v2 import commit, repo_with, task  # noqa: E402
-from test_run_scripts import SCRIPTS, git, write  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import git, write  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import _pyrun  # noqa: E402

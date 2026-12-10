@@ -6,7 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
-from test_run_scripts import SCRIPTS  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import feedback  # noqa: E402

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from test_lint_review_plan_851 import lint, review, run_cli
-from test_plan_tools import SCRIPTS  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
 
 import plan_tools as ptm  # noqa: E402
 

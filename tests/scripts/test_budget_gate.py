@@ -5,8 +5,8 @@ import json
 import sys
 
 from test_dispatch_evict import pool_file
-from test_fleet import fleet, world  # noqa: F401,E402  (world is a fixture)
-from test_plan_tools import SCRIPTS
+from helpers.fleet import fleet, world  # noqa: F401,E402  (world is a fixture)
+from helpers import SCRIPTS
 from test_routing import mixed
 
 sys.path.insert(0, str(SCRIPTS))

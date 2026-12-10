@@ -1,7 +1,8 @@
 """A remote worker gets the files under .superlite/briefs/ (the whole folder since #1090) at the same path in its tree (#1067)."""
 import sys
-from test_fleet_remote_worker import world, start_files, show, plan_for  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_remote_worker import start_files, show  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, plan_for  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402

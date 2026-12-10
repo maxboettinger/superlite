@@ -2,7 +2,8 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
+from test_fleet_io import rec, user, assistant  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 import fleet  # noqa: E402
 
 REPORT = "Status: DONE\n```json\n" + json.dumps({"status": "DONE", "files": ["src/c.py"], "tests": "3 passed", "red": "", "findings": [], "summary": "ok"}) + "\n```"

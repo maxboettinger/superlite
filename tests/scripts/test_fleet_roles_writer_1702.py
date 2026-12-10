@@ -2,12 +2,12 @@
 import sys
 
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
-from test_fleet import world  # noqa: E402,F401
-from test_fleet_io import world as io_world  # noqa: E402,F401
+from helpers.fleet import world  # noqa: E402,F401
+from helpers.fleet import fleet_io_world as io_world  # noqa: E402,F401
 
 HEAD = "warning: the brief asks for commands a writer cannot run: "
 TAIL = ("; a writer has no shell, so write the limits any check among them enforces (such as a line length or a banned word) "
@@ -179,7 +179,7 @@ def test_spawn_brief_warns_for_writer(world, capsys, monkeypatch):  # noqa: F811
 
 
 def test_send_brief_warns_for_writer(io_world, capsys):
-    from test_fleet_io import io
+    from helpers.fleet import io
     from test_fleet_send_brief_outside_1024 import setw
     out = io_world.proj.resolve() / ".superlite" / "briefs" / "W1-out.md"
     setw(io_world, "W1", role="writer", argv=["claude", *fr.launch("writer", None, {}, output=str(out))["argv"]])

@@ -4,7 +4,7 @@ another command of the call is a runner."""
 import json, os, subprocess, sys
 from pathlib import Path
 import pytest
-from test_block_coordinator_edits import BASH, HOOK
+from helpers.hooks import BASH, HOOK
 
 JUDGE = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts" / "guard_judge.py"
 

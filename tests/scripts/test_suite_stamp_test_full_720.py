@@ -2,7 +2,7 @@
 """Plain maxapp test follows the .maxapp test_full: an iOS part there needs the iOS stamp, narrowed to the same suites (#720)."""
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_suite_stamp_639 import commit, git, repo_with, stamp, tree
 sys.path.insert(0, str(SCRIPTS))
 import suite_stamp as ss  # noqa: E402

@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_run_tests_plan_fallback import RUN_TESTS, setup
 
 sys.path.insert(0, str(SCRIPTS))

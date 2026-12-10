@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 SC = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SC))
-from test_final_review_check import big, metrics, repo, run  # noqa: F401,E402
-from test_plan_tools import SCRIPTS, make_plan  # noqa: E402
+from helpers.workflow import big, final_review_check_metrics as metrics, repo, final_review_check_run as run  # noqa: F401,E402
+from helpers import SCRIPTS, make_plan  # noqa: E402
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402
 import herdr_client as hc  # noqa: E402

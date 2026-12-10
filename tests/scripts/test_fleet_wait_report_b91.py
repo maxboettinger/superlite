@@ -1,7 +1,8 @@
 """Seam: a labelled report reaches fleet wait whole; --full reaches a final reviewer; the docs name the Checked lines (B91)."""
 import json
 from pathlib import Path
-from test_fleet_io import assistant, io, rec, stop_at, user, world, HOOK  # noqa: F401  (world is a fixture)
+from test_fleet_io import assistant, rec, stop_at, user, HOOK  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 from test_fleet_io_ask_470 import setw, prompts  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -3,7 +3,7 @@ import json, sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from test_fleet import REAL, fleet, world  # noqa: F401,E402  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401,E402  (world is a fixture)
 import fleet_layer as fl  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_report as fr  # noqa: E402

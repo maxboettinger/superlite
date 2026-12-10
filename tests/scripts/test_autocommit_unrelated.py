@@ -3,7 +3,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_autocommit import SCRIPTS, make_repo, two_tasks, write, git, run  # noqa: E402
+from test_autocommit import two_tasks  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.gitops import make_repo, write, git, run  # noqa: E402
 
 
 def tracked_repo(tmp_path):

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 sys.path.insert(0, str(ROOT / "tests" / "scripts"))
 import findings  # noqa: E402
-from test_plan_tools import make_plan  # noqa: E402
+from helpers import make_plan  # noqa: E402
 
 ST = {"run": "p-20261113", "entries": [{"task": "T1", "sha": "a1"}, {"task": "T2", "sha": "b2"}, {"task": "T1", "sha": "c3"}]}
 TAIL = ("for an experiment make a mutation tree of that checkpoint (`sl mutate start {sha} --name NAME`), "

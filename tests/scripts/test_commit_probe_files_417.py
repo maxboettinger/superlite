@@ -1,7 +1,9 @@
 """commit_task passes --plan to the background probe_run and names the generated probe files (#417)."""
 import sys
 
-from test_autocommit import SCRIPTS, checkpoint, make_repo, write
+from test_autocommit import checkpoint
+from helpers import SCRIPTS
+from helpers.gitops import make_repo, write
 
 sys.path.insert(0, str(SCRIPTS))
 

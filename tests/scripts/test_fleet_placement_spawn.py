@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_placement_spawn.py
 import json, sys, types
 import pytest
-from test_fleet import FakeHerdr, world  # noqa: F401 (world is the fixture)
-from test_plan_tools import SCRIPTS
+from helpers.fleet import FakeHerdr, world  # noqa: F401 (world is the fixture)
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
@@ -91,7 +91,7 @@ def test_local_pick_is_local(pl, capsys):
 @pytest.fixture
 def disp(pl, monkeypatch):
     import dispatch
-    from test_plan_tools import make_plan
+    from helpers import make_plan
     plan = make_plan(pl.proj, [{"id": t, "owns": f"src/{t.lower()}.py"} for t in ("T3", "T4", "T5")], name="plan2.md")
     pl.plan2, pl.lines, pl.fsends = plan, [], []
     monkeypatch.setattr(dispatch, "run", lambda *a, **k: (list(pl.lines), {}))

@@ -4,43 +4,13 @@ import json
 import time
 
 import pytest
-from test_fleet import world, REAL  # noqa: F401
-from test_accounts import acc
+from helpers.fleet import world, REAL  # noqa: F401
+from helpers.fleet import acc
 import fleet
 
 FAKE_ONLY = pytest.mark.skipif(REAL, reason="reads the in-process herdr fake's call list")
 
-REAL_READ_USAGE = fleet.ac.read_usage  # the world fixture replaces it; these tests run the real fallback
-ERR = "not signed in with a Claude subscription (run {} auth login)"
-DIRS = {"claude1": "/u/.claude-account1", "claude3": "/u/.claude-account3"}
-
-
-def unreadable(name, n):
-    a = acc(name, n)
-    a["error"], a["limits"] = ERR.format(name), []
-    return a
-
-
-@pytest.fixture
-def usage(world, monkeypatch):
-    """Serve `report` through the real read_usage; the coordinator runs on claude3 unless a test says otherwise."""
-    box = {"report": {"accounts": []}}
-    monkeypatch.setattr(fleet.ac, "_run", lambda sub, env: box["report"])
-    monkeypatch.setattr(fleet.ac, "read_usage", REAL_READ_USAGE)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", DIRS["claude3"])
-    fleet.main(["on", "--accounts", "claude1,claude3"])
-    return box
-
-
-def remember(name, minutes_ago, **limits):
-    f = fleet.ac._store()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    last = json.loads(f.read_text()) if f.exists() else {}
-    stored = acc(name, int(name[-1]), **limits)
-    for x in stored["limits"]:
-        x["resets_at"] = "2999-01-01T00:00:00+00:00"  # a limit whose window has not reset yet
-    last[name] = {"at": time.time() - minutes_ago * 60, "account": stored}
-    f.write_text(json.dumps(last))
+from helpers.fleet import DIRS, ERR, REAL_READ_USAGE, remember, unreadable, usage
 
 
 @FAKE_ONLY

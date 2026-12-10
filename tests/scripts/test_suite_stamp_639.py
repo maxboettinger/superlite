@@ -1,7 +1,7 @@
 # tests/scripts/test_suite_stamp_639.py
 import subprocess
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import suite_stamp as ss  # noqa: E402
 

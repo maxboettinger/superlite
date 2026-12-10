@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from test_external_repo_cmd import ext, git, plan_file, shared_repo, tree_of
-from test_plan_tools import PLAN_TOOLS
+from helpers import PLAN_TOOLS
 
 sys.path.insert(0, str(PLAN_TOOLS.parent))
 import autocommit  # noqa: E402

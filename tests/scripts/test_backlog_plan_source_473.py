@@ -1,7 +1,7 @@
 """sl backlog plan remembers its source, takes --github and --max-batches, and passes the carry dict (#473, #452)."""
 import pytest
 
-from test_backlog_cli import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 from test_backlog_jira_208 import jk, JB, ACLI  # noqa: F401  jk is the acli fixture
 
 NO_SOURCE = ('BLOCKED: no backlog source remembered and {} names Jira; run sl backlog plan --jql "<query>" '

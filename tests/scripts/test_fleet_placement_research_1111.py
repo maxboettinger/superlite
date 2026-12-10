@@ -1,7 +1,7 @@
 """A research worker whose brief names a read-only reference path stays local (#1111)."""
 import sys
 from test_fleet_placement import env, workers  # noqa: F401 (env is the fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import fleet_placement as fp  # noqa: E402

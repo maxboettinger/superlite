@@ -1,7 +1,7 @@
 # tests/scripts/test_prime_stale_1380.py: a Global constraints edit after build_prime reaches primed workers (#1380)
 import sys
 import pytest
-from test_plan_tools import SCRIPTS, make_plan
+from helpers import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402
 import plan_tools as pt  # noqa: E402

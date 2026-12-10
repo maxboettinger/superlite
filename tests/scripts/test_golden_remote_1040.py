@@ -1,7 +1,7 @@
 # tests/scripts/test_golden_remote_1040.py: remote golden attempt (#1040)
 import json, sys, threading
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from tools.golden import golden_remote as gr  # noqa: E402
 import herdr_client as hc  # noqa: E402

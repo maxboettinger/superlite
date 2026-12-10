@@ -1,6 +1,7 @@
 """fleet spawn: a research worker on this machine may name outside paths; a remote one keeps the #1015 refusal (#1158)."""
 import pytest
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_placement  # noqa: E402

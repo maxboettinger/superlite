@@ -2,8 +2,9 @@
 import json
 import types
 import pytest
-from test_fleet import world, SCRIPTS  # noqa: F401
-from test_plan_tools import make_plan
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from helpers import make_plan
 import fleet  # noqa: E402
 import fleet_roles  # noqa: E402
 

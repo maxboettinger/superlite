@@ -1,8 +1,8 @@
 """backlog_run answer takes the one answer rule; _shipped runs without lead or worktree (#586)."""
 import json, sys
 from backlog_fixtures import Q
-from test_backlog_run import bk, run, running, get, put, b  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import backlog_run_bk as bk, run, running, get, put, b  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402

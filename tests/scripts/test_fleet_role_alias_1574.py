@@ -1,7 +1,7 @@
 """`--role researcher` is `research`; an unknown role is refused before any brief check (#1574)."""
 import json
 import pytest
-from test_fleet import world  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_roles  # noqa: E402

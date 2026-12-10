@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import sys
 
-from test_plan_tools import SCRIPTS, pt
-from test_routing import DISPATCH, mech_plan, plan, pool, run, task
+from helpers import SCRIPTS, pt
+from test_routing import DISPATCH, pool, run
+from helpers.workflow import mech_plan, routing_plan as plan, task
 
 
 def dispatch(tmp_path, p, agents, batch=None):

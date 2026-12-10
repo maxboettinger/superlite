@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from test_final_review_check import big, git, repo, run  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.workflow import big, final_review_check_git as git, repo, final_review_check_run as run  # noqa: F401
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import orchestrator  # noqa: E402

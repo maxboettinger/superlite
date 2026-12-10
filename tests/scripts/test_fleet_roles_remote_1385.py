@@ -1,5 +1,5 @@
 import pytest
-from test_plan_tools import ROOT  # noqa: F401  puts the scripts folder on sys.path
+from helpers import ROOT  # noqa: F401  puts the scripts folder on sys.path
 import fleet_roles as fr
 
 TXT = ("warning: the brief asks for a remote read ('{m}') but a {r} worker cannot read a remote system (no ssh; a query to another "

@@ -1,7 +1,8 @@
 # tests/scripts/test_fleet_io_roles.py
 import json, sys, types
 import pytest
-from test_fleet_io import assistant, io, rec, user, world  # noqa: F401  (world is a fixture)
+from test_fleet_io import assistant, rec, user  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 
 FINDING = {"file": "src/c.py", "line": 12, "problem": "off by one", "fix": "use <=", "tier": 1}
 

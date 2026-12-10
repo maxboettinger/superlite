@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 sys.path.insert(0, str(SCRIPTS))
 import state  # noqa: E402
@@ -20,24 +20,9 @@ from hook_cmd import hook_argv
 ROOT = SCRIPTS.parents[2]
 GUARD = hook_argv("block-coordinator-edits")
 REPLY = hook_argv("record-human-reply")
-ORCH = SCRIPTS / "orchestrator.py"
+from helpers.state_dirs import A, B, ORCH, repo, sl
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
-A, B = "aaaa-1111", "bbbb-2222"
-
-
-@pytest.fixture
-def repo(tmp_path):
-    """A main checkout with two linked worktrees (`.git` is a file there, as git writes it)."""
-    main = tmp_path / "main"
-    (main / ".git").mkdir(parents=True)
-    trees = {}
-    for name in ("wa", "wb"):
-        w = main / ".claude" / "worktrees" / name
-        (w / "docs" / "superpowers" / "plans").mkdir(parents=True)
-        (w / ".git").write_text(f"gitdir: {main}/.git/worktrees/{name}\n")
-        trees[name] = w
-    return main, trees["wa"], trees["wb"]
 
 
 def review(w, name="x"):
@@ -45,14 +30,6 @@ def review(w, name="x"):
     f.write_text("# Review\n\nplan\n")
     os.utime(f, (f.stat().st_mtime - 60, f.stat().st_mtime - 60))  # replies come later
     return f
-
-
-def sl(cwd, sid, *args):
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    if sid:
-        env["CLAUDE_CODE_SESSION_ID"] = sid
-    return subprocess.run([sys.executable, str(ORCH), *map(str, args)], capture_output=True, text=True,
-                          cwd=cwd, env=env, timeout=60)
 
 
 def hook(script, launch, sid, payload):
@@ -251,7 +228,7 @@ def test_state_dir_override(repo, monkeypatch):
 # ------------------------------------------------------------------ tools
 
 def test_lint_stable_writes_at_the_worktree_root_and_binds(repo):
-    from test_routing import mech_plan
+    from helpers.workflow import mech_plan
     main, wa, _ = repo
     p = mech_plan(wa / "docs" / "superpowers" / "plans", 2)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", CLAUDE_CODE_SESSION_ID=A)
@@ -310,7 +287,7 @@ def test_set_without_plan_never_takes_another_sessions_folder(repo):
 
 def test_pending_gate_follows_the_session_to_its_worktree(repo):
     """C2: set human before the plan, then lint --stable on the worktree's plan: still gated, and approvable there."""
-    from test_routing import mech_plan
+    from helpers.workflow import mech_plan
     main, wa, _ = repo
     assert sl(main, A, "set", "human").returncode == 0
     p = mech_plan(wa / "docs" / "superpowers" / "plans", 2)
@@ -512,7 +489,7 @@ def test_bash_and_python_resolve_the_same_folder(repo, monkeypatch, case):
 
 def test_second_session_human_gate_without_plan_is_enforced(repo):
     """N1: B's `set human` lands in its private folder; the hooks must read it and judge paths against main."""
-    from test_routing import mech_plan
+    from helpers.workflow import mech_plan
     main, _, wb = repo
     assert sl(main, A, "set", "ai").returncode == 0
     assert sl(main, B, "set", "human").returncode == 0

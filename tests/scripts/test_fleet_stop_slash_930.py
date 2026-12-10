@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_stop_slash_930.py: fleet stop tells exit_agent whether the agent takes slash commands (#930)
 import sys
 import pytest
-from test_fleet import world, REAL  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import world, REAL  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 

@@ -1,5 +1,5 @@
 """backlog run/wait name each parked batch and the way back (#1313)."""
-from test_backlog_run import bk, get, put, run  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, get, put, run  # noqa: F401
 from backlog_fixtures import batch as b
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402

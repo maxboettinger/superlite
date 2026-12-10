@@ -1,5 +1,5 @@
 import pytest
-from test_backlog_run import bk, put, get, run, running, bs  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, running, bs  # noqa: F401
 
 
 @pytest.fixture(autouse=True)

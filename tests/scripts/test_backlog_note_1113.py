@@ -1,5 +1,5 @@
 import shlex
-from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, load, bs, bl  # noqa: F401
 from test_backlog_start_note_504 import run, note  # noqa: F401
 
 

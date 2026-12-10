@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_wait_pid_1385.py - fleet wait --pid (#1385)
 import os, subprocess, sys, threading, time
 import pytest
-from test_fleet_io import world, io  # noqa: F401
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 from test_fleet_wait_wave_683 import fleet, stop, _sleep  # noqa: F401
 

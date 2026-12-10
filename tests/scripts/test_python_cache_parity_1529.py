@@ -2,7 +2,8 @@
 import os
 import subprocess
 
-from test_block_coordinator_edits import BASH, proj  # noqa: F401
+from test_block_coordinator_edits import proj  # noqa: F401
+from helpers.hooks import BASH  # noqa: F401
 from test_guard_python_cache_1529 import call, keyof, lines, setup
 
 from test_sl_start_1529 import SL

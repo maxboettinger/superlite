@@ -1,6 +1,6 @@
 # tests/scripts/test_t3_remote_placement_1534.py: under a T3 run, placement and --machine start a remote worker in a Herdr pane on its machine (#1534)
 import json
-from test_fleet import world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+from helpers.fleet import world  # noqa: F401  (world is a fixture; the import also sets sys.path)
 from test_fleet_placement_spawn import pl  # noqa: F401  (pl is a fixture)
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402

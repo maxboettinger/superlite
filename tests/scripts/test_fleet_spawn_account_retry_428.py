@@ -1,8 +1,9 @@
 """#428: a stalled prime is waited for longer and resent once; a start that stays slow is retried once on another account."""
 import json, os
 import pytest
-from test_fleet import world  # noqa: F401
-from test_fleet_for_dispatch import dwld, _go, FRESH  # noqa: F401
+from helpers.fleet import world  # noqa: F401
+from test_fleet_for_dispatch import FRESH  # noqa: F401
+from helpers.fleet import dwld, _go  # noqa: F401
 import fleet
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 pytestmark = pytest.mark.skipif(REAL, reason="scripted herdr replies need the in-process fake")

@@ -1,6 +1,6 @@
 """#557: main's answers reach a lead as orchestrator rulings; shipped summaries say who answered each decision."""
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 

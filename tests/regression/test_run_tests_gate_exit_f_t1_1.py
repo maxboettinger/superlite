@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from test_run_tests_env_args_598 import project, read, run, summary  # noqa: E402
+from helpers.runner import project, read, run_tests_env_args_run as run, summary  # noqa: E402
 
 GATE = "--maxfail=7"
 

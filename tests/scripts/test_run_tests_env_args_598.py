@@ -10,48 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import run_tests  # noqa: E402
 
-RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
-RUNNER = 'echo "$@" > .superlite/args.txt\necho "FOO=$FOO" > .superlite/env.txt\necho "1 passed"\n'
-
-
-def child_env(tmp_path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k != "FOO"}
-    env.update(SUPERLITE_HOME=os.environ.get("SUPERLITE_HOME") or str(tmp_path / "home"), PYTHONIOENCODING="utf-8")
-    env.update(SUPERLITE_DISK_FLOOR_GB="0", SUPERLITE_DISK_WARN_GB="0", SUPERLITE_MACHINE_LIMIT="0")
-    if "SUPERLITE_USER_TEST_CMD" in os.environ:
-        env["SUPERLITE_USER_TEST_CMD"] = os.environ["SUPERLITE_USER_TEST_CMD"]
-    return env
-
-
-def run(tmp_path, *args):
-    env = child_env(tmp_path)
-    sl = tmp_path / ".superlite"
-    cp = subprocess.run([sys.executable, str(RUN_TESTS), "--log", str(sl / "incidents.jsonl"),
-                         "--ledger", str(sl / "ledger.md"), "--summary", str(sl / "test-summary.json"), *map(str, args)],
-                        capture_output=True, cwd=tmp_path, env=env, timeout=120, text=True)
-    cp.both = cp.stdout + cp.stderr
-    return cp
-
-
-def project(tmp_path, cfg_env=None):
-    (tmp_path / ".superlite").mkdir()
-    (tmp_path / "runner.sh").write_text(RUNNER, encoding="utf-8")
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_x.py").write_text("def test_x():\n    pass\n", encoding="utf-8")
-    cfg = {"language": "shell", "test": "sh runner.sh"}
-    if cfg_env:
-        cfg["env"] = cfg_env
-    (tmp_path / ".superlite" / "test-cmd.json").write_text(json.dumps(cfg), encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    return tmp_path
-
-
-def read(tmp_path, name):
-    return (tmp_path / ".superlite" / name).read_text(encoding="utf-8").strip()
-
-
-def summary(tmp_path):
-    return json.loads((tmp_path / ".superlite" / "test-summary.json").read_text(encoding="utf-8"))
+from helpers.runner import RUNNER, RUN_TESTS, child_env, project, read, run_tests_env_args_run as run, summary
 
 
 def test_with_args_xcodebuild_pipe():

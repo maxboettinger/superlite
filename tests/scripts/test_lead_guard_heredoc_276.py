@@ -2,7 +2,7 @@
 command, not the same words in a heredoc body or a quoted argument that only writes them."""
 import json, os, subprocess
 import pytest
-from test_block_coordinator_edits import BASH, HOOK
+from helpers.hooks import BASH, HOOK
 
 ALLOW = [
     "cat > docs/x.md <<'EOF'\nRun `sl backlog start B1` from main.\nEOF",

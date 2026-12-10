@@ -2,7 +2,7 @@
 import json, os, re, subprocess
 import pytest
 from hook_cmd import hook_argv
-from test_plan_tools import ROOT
+from helpers import ROOT
 HOOKS = ROOT / "hooks"
 REF = "refs/superlite/remote/p/W2/stop"
 

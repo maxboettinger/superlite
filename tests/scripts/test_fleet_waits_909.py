@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_waits_909.py: fleet status names the test or build command a busy worker waits on (#909)
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_waits as fw  # noqa: E402
 import herdr_client as hc  # noqa: E402

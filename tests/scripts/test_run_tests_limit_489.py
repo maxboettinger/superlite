@@ -15,7 +15,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_tests  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
-from test_plan_tools import run  # noqa: E402
+from helpers import run  # noqa: E402
 
 HANG = "sh -c 'sleep 60 & echo $! > child.pid; sleep 60'"
 

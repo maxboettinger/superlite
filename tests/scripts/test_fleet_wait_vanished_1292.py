@@ -1,6 +1,6 @@
 """A remote worker whose pane stays missing from a reachable machine gets the machine skipped once (#1292)."""
 import json, types
-from test_fleet_io import io, world  # noqa: F401
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401
 import fleet_placement
 
 

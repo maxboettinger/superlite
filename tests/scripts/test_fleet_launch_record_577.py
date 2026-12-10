@@ -1,7 +1,8 @@
 """fleet.py records the launch and session of a worker, delegates restore, names it after a death (#577)."""
 import json, sys, types
 import pytest
-from test_fleet import world, FakeHerdr, SCRIPTS, REAL  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world, FakeHerdr, REAL  # noqa: F401
 import fleet  # noqa: E402
 
 FAKE_ONLY = pytest.mark.skipif(REAL, reason="scripts or reads the in-process herdr fake (create_workspace, agent_session, gone agents); the real herdr_client runs against the fake binary")

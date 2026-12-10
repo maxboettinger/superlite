@@ -5,10 +5,10 @@ import json
 import subprocess
 import sys
 
-from test_plan_tools import SCRIPTS, make_plan, pt, run
+from helpers import SCRIPTS, make_plan, pt, run
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
-OUT = "Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds"
+from helpers.runner import OUT
 
 
 def git(tmp_path, *args):

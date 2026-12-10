@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_capacity_helpers.py
 import sys
-from test_accounts import acc
+from helpers.fleet import acc
 from test_herdr_client import fake  # noqa: F401  (fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 import fleet_state as fs  # noqa: E402

@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from _fixtures import DISK_FREE
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_testcmd_counts_481 import BUILD_OBJ, ZERO_OBJ, dump
 
 sys.path.insert(0, str(SCRIPTS))

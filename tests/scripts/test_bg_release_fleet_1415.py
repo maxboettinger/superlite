@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from test_fleet import FakeHerdr, world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import FakeHerdr, world  # noqa: F401
+from helpers import SCRIPTS
 from test_fleet_report_stop_1366 import on, _worker  # noqa: F401  (on is a fixture)
 from test_bg_release_1409 import transcript
 from test_fleet_wait_stale_stop_1165 import REPORT

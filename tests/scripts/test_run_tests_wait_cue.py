@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_run_tests_wait import RUN_TESTS, run, setup, start
 
 sys.path.insert(0, str(SCRIPTS))

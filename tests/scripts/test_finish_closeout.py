@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import feedback  # noqa: E402
@@ -45,22 +45,7 @@ def no_result(reason="pytest produced no results"):
     return {"file": "-", "line": 0, "context": reason, "agent": "run_tests", "kind": "no-result", "resolution": "open"}
 
 
-def run_folder(root, incidents, commit="T1 abc1234567 slug"):
-    """<root>/.superlite with a run marker, a ledger and an incident log; <root>/docs/plans/plan.md -> the plan path."""
-    sl = root / ".superlite"
-    sl.mkdir(parents=True)
-    (sl / "pool.json").write_text(json.dumps({"agents": []}), encoding="utf-8")
-    (sl / "progress.md").write_text(f"- commit {commit}\n", encoding="utf-8")
-    (sl / "incidents.jsonl").write_text("".join(json.dumps(e) + "\n" for e in incidents), encoding="utf-8")
-    plan = root / "docs" / "plans" / "plan.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# plan\n", encoding="utf-8")
-    return plan
-
-
-def finish_out(capsys, *args):
-    assert finish.main(list(args)) == 0
-    return capsys.readouterr().out
+from helpers.workflow import finish_out, run_folder
 
 
 def test_finish_reports_stops_and_logs_auto(tmp_path, capsys, auto_calls):

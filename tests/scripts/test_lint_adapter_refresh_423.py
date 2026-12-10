@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import plan_tools  # noqa: E402
 import pt_review  # noqa: E402
-from test_plan_tools import make_plan, pt  # noqa: E402
+from helpers import make_plan, pt  # noqa: E402
 
 REL = ".superlite/probes/adapter.py"
 

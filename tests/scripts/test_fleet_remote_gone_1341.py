@@ -1,6 +1,7 @@
 """#1341: a remote start registers its pane in fleet._INFLIGHT until it is ready or blocked."""
 import pytest
-from test_fleet_remote_worker import world, Routed, started  # noqa: F401
+from test_fleet_remote_worker import started  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, Routed  # noqa: F401
 import fleet  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402

@@ -1,7 +1,8 @@
 """fleet wait: a turn ended on a sign-in error is BLOCKED-UI with the signed-out suffix, never ASKED (#1108)."""
 import json
 import types
-from test_fleet_io import io, world, stop_at, transcript  # noqa: F401  (world is a fixture)
+from test_fleet_io import stop_at, transcript  # noqa: F401  (world is a fixture)
+from helpers.fleet import io, fleet_io_world as world  # noqa: F401  (world is a fixture)
 import fleet  # noqa: E402
 
 LOGIN = "Login reached its time limit · Please run /login"

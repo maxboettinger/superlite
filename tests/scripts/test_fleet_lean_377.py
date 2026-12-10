@@ -1,6 +1,6 @@
 # tests/scripts/test_fleet_lean_377.py
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 
 FLAGS = ["--strict-mcp-config", "--no-chrome", "--disable-slash-commands"]
 DENY = ["Artifact", "ArtifactComments", "ArtifactData", "ListAgents", "ReadNotifications", "ReportFindings"]

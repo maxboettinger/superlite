@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_slim_prime import make
 from test_build_prime_mini import mini
 

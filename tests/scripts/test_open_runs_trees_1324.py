@@ -5,7 +5,7 @@ import sys
 
 from test_owns_overlap_493 import add_plan, add_wt, backlog, git, repo
 from test_owns_overlap_lint_493 import TWO, overlap
-from test_plan_tools import SCRIPTS, pt
+from helpers import SCRIPTS, pt
 
 sys.path.insert(0, str(SCRIPTS))
 import worktree  # noqa: E402

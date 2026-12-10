@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from test_fleet_hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
+from helpers.hooks import run_hook, sd  # noqa: F401  (sd is a fixture)
 
 
 def explore(cwd, model=None, env=None, **extra):

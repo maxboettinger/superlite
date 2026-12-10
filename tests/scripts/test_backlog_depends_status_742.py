@@ -1,8 +1,8 @@
 """status and start name the reason a planned batch waits for another (#742)."""
 import sys
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, put, run  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.backlog import backlog_run_bk as bk, put, run  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
 

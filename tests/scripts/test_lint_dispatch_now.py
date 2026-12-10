@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from test_plan_tools import make_plan, pt
+from helpers import make_plan, pt
 
 PROD = "f(x: int) -> int"
 
@@ -77,7 +77,7 @@ def test_sent_task_still_frozen(tmp_path):
 
 def test_finish_no_false_never_dispatched(tmp_path):
     import sys
-    from test_run_scripts import SCRIPTS
+    from helpers import SCRIPTS
     sys.path.insert(0, str(SCRIPTS))
     import finish
     p = two(tmp_path)

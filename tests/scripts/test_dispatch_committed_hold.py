@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_stable_split import DISPATCH
-from test_wave0 import PY, plan
+from helpers.workflow import PY, wave0_plan as plan
 
 
 def lines(cp):

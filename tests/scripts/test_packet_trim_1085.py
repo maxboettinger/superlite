@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 from test_packet_cut_code_819 import change, packet, proj  # noqa: F401
-from test_packet_inline import SCRIPT
+from helpers.workflow import SCRIPT
 
 sys.path.insert(0, str(SCRIPT.parent))
 import pt_review  # noqa: E402

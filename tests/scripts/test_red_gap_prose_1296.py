@@ -1,7 +1,7 @@
 """Prose and fixture data under Tests/ need no red run (#1296)."""
 import json
 from pathlib import Path
-from test_fleet_io import io  # noqa: F401
+from helpers.fleet import io  # noqa: F401
 
 
 def write(sd, red):

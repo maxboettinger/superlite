@@ -5,7 +5,8 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS, make_plan, run, sched
+from test_plan_tools import sched
+from helpers import SCRIPTS, make_plan, run
 
 sys.path.insert(0, str(SCRIPTS))
 

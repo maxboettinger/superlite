@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 
 import fleet_mcp  # noqa: E402
 import mcp_check  # noqa: E402

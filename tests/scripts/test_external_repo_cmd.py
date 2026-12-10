@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_plan_tools import PLAN_TOOLS, run
+from helpers import PLAN_TOOLS, run
 from test_stable_split import DISPATCH
 
 CHECK = '''import os, sys

@@ -1,9 +1,9 @@
 """#1369: shipped lines report jira failures and drop done worktree-removal steps."""
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
-from test_backlog_run import bk, get, run, running  # noqa: E402,F401  (bk is a fixture)
+from helpers.backlog import backlog_run_bk as bk, get, run, running  # noqa: E402,F401  (bk is a fixture)
 
 
 def gone_wt(tmp_path):

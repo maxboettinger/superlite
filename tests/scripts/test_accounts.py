@@ -1,22 +1,13 @@
 import json, os, sys
 from _fixtures import FIXTURES
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from typing import Any
 sys.path.insert(0, str(SCRIPTS))
 import accounts as ac  # noqa: E402
 FAKE = FIXTURES / "fleet" / "claude-profile"
 
-LIMIT_KEYS = {"kind", "label", "percent", "severity", "resets_at", "cap_percent"}
-LABELS = {"session": "Current session", "weekly_all": "Current week (all models)"}
+from helpers.fleet import LABELS, LIMIT_KEYS, acc, lim
 
-def lim(kind, percent, label=None, cap=None):
-    """One limit in the shape of `claude-profile usage --json` schema 1."""
-    return {"kind": kind, "label": label or LABELS.get(kind, kind), "percent": percent, "severity": "ok",
-            "resets_at": "2026-11-10T20:59:59+00:00", "cap_percent": cap}
-
-def acc(name, n, *extra, **limits) -> dict[str, Any]:
-    return {"name": name, "n": n, "email": "", "plan": "Ultra", "error": None,
-            "limits": [lim(k, v) for k, v in limits.items()] + list(extra)}
 
 def test_picks_lowest_weekly():
     u = {"accounts": [acc("claude1", 1, weekly_all=65), acc("claude3", 3, weekly_all=3, session=22)]}

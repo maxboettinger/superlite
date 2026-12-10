@@ -1,5 +1,5 @@
 """#1134: lock refuses uncommitted work before it takes the lock; a sync that fails without a conflict stores no base tree."""
-from test_backlog_ship import sh, ship, b1, AG  # noqa: F401
+from helpers.backlog import sh, ship, b1, AG  # noqa: F401
 from test_backlog_ship_tree_639 import real, g  # noqa: F401
 from test_backlog_ship_conflict_retry_1074_1075 import seq
 import backlog_ship as bsh  # noqa: F401

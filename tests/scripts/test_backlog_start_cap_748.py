@@ -2,7 +2,7 @@ import stat
 
 import pytest
 
-from test_backlog_cli import bk, cli  # noqa: F401
+from helpers.backlog import bk, cli  # noqa: F401
 from backlog_fixtures import batch
 import backlog_cap
 import backlog_run

@@ -1,7 +1,7 @@
 """Lint false positives from the piX reviewing-periods v2 run: placeholder markers, spec heading prefixes, frozen EXAMPLE hint."""
 from __future__ import annotations
 
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 from test_shape import two
 
 TODO, TBD = "TO" + "DO", "T" + "BD"  # built apart so this file itself carries no marker

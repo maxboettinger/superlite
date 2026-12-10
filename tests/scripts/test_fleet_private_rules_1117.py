@@ -1,7 +1,7 @@
 """A private state folder outside the project gets Read/Edit rules, not --add-dir, so no trust dialog shows (#1117)."""
 from pathlib import Path
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 from test_fleet_roles_spawn import _start
 
 pytestmark = pytest.mark.skipif(REAL, reason="argv is read from the in-process fake")

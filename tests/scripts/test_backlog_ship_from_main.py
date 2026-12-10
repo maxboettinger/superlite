@@ -1,8 +1,9 @@
 import json, sys, types
 import pytest
 from backlog_fixtures import APPROVED  # noqa: F401
-from test_backlog_ship import sh, ship, b1, AG, B2  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_backlog_ship import B2  # noqa: F401
+from helpers.backlog import sh, ship, b1, AG  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402

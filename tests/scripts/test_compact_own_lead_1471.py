@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import compact_text  # noqa: E402
 import fleet_state as fs  # noqa: E402

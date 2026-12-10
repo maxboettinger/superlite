@@ -3,7 +3,8 @@ import types
 
 import pytest
 
-from test_backlog_cli import bk, briefed, cli, load, BATCH, bl  # noqa: F401  bk is the CLI fixture
+from test_backlog_cli import briefed  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, BATCH, bl  # noqa: F401  bk is the CLI fixture
 from superlite.backlog import base as _backlog_base  # noqa: E402
 
 ACLI = [{"key": "PIX-1", "fields": {"summary": "One", "description": {"type": "doc", "version": 1, "content": [

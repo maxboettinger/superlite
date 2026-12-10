@@ -14,39 +14,9 @@ import pytest
 from pathlib import Path
 from _fixtures import FIXTURES  # noqa: E402
 
-HERE = Path(__file__).resolve().parent
-SCRIPTS = (HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts")
-FIX = FIXTURES
-PLAN_FIX = FIX / "run_plan"
+from helpers import SCRIPTS
+from helpers.run_scripts import ENV, FIX, HERE, OVERRIDES, PLAN_FIX, _env, git, make_repo, plan_args, ready, run, write
 sys.path.insert(0, str(SCRIPTS))
-
-ENV = {
-    **os.environ,
-    "SUPERLITE_SL": str(PLAN_FIX / "fake_sl"),     # D18: tools call each other via sl
-    "SL_TEST_PYTHON": sys.executable,
-    "SUPERLITE_AUTOCOMMIT": "1",                   # these tests assert real commits
-    "SUPERLITE_PROBE_RUN": str(PLAN_FIX / "no_such_probe.py"),
-}
-
-
-OVERRIDES = ("SUPERLITE_SL", "SL_TEST_PYTHON", "SUPERLITE_AUTOCOMMIT", "SUPERLITE_PROBE_RUN")
-
-
-def _env(env=None):
-    """os.environ at call time (the per-test SUPERLITE_HOME) plus ENV's overrides, then what the caller changed."""
-    base = {**os.environ, **{k: v for k, v in ENV.items() if k in OVERRIDES}}
-    changed = {k: v for k, v in (env or {}).items() if ENV.get(k) != v or k in OVERRIDES}  # keys the caller set itself
-    return {**base, **changed}
-
-
-def run(script, *args, cwd=None, env=None):
-    return subprocess.run([sys.executable, str(SCRIPTS / f"{script}.py"), *map(str, args)],
-                          capture_output=True, text=True, cwd=cwd, env=_env(env),
-                          encoding="utf-8")
-
-
-def plan_args():
-    return ["--plan", str(PLAN_FIX / "plan.md")]
 
 
 def read_log(path):
@@ -117,11 +87,6 @@ def test_prime_enforces_size_cap(tmp_path):
 
 
 # ----------------------------------------------------------------- next_tasks
-
-def ready(*extra):
-    r = run("next_tasks", *plan_args(), *extra)
-    assert r.returncode == 0, r.stderr
-    return r.stdout.split()
 
 
 def test_next_tasks_longest_first_and_cap():
@@ -197,32 +162,6 @@ def test_assign_eligibility_and_busy(tmp_path):
 
 
 # ---------------------------------------------------------------- commit_task
-
-def git(repo, *args):
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
-                       encoding="utf-8")
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
-
-def make_repo(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    git(repo, "config", "user.name", "Test")
-    git(repo, "config", "user.email", "test@example.com")
-    git(repo, "config", "commit.gpgsign", "false")
-    shutil.copy(PLAN_FIX / "plan.md", repo / "plan.md")
-    (repo / "README.md").write_text("base\n")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "base")
-    return repo
-
-
-def write(repo, rel, text):
-    p = repo / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
 
 
 def commit(repo, task="T1", *extra, env=None):

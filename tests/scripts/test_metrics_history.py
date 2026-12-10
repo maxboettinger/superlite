@@ -4,49 +4,15 @@ from __future__ import annotations
 import json
 import time
 
-from test_plan_tools import SCRIPTS, run
-from test_routing import mech_plan, mixed, plan, task
+from helpers import SCRIPTS, run
+from test_routing import mixed
+from helpers.workflow import mech_plan, routing_plan as plan, task
 from _fixtures import FIXTURES  # noqa: E402
 
 METRICS = SCRIPTS / "metrics.py"
 HISTORY = SCRIPTS / "history.py"
 BUDGET = SCRIPTS / "budget.py"
-SONNET = "claude-sonnet-5-5"
-HAIKU = "claude-haiku-5-5"
-
-
-def transcript(path, turns, model=SONNET):
-    """turns: [(task heading text, [(tool name, text)] , status text)] -> an agent JSONL."""
-    lines, n = [], 0
-    for i, (head, tools, final) in enumerate(turns):
-        t0 = 1_700_000_000 + i * 100
-        lines.append({"type": "user", "timestamp": f"2026-10-18T10:{(t0 // 60) % 60:02d}:{t0 % 60:02d}Z", "message": {"role": "user", "content": head}})
-        for k, (name, txt) in enumerate(tools + [(None, final)]):
-            n += 1
-            content = [{"type": "tool_use", "id": f"tu{n}", "name": name, "input": {"x": 1}}] if name else [{"type": "text", "text": txt}]
-            lines.append({"type": "assistant", "timestamp": f"2026-10-18T10:{((t0 + 10 * (k + 1)) // 60) % 60:02d}:{(t0 + 10 * (k + 1)) % 60:02d}Z",
-                          "message": {"id": f"m{n}", "model": model, "content": content,
-                                      "usage": {"input_tokens": 100, "output_tokens": 200, "cache_read_input_tokens": 1000,
-                                                "cache_creation_input_tokens": 500}}})
-            if name:  # a repeated snapshot of the same message id must not double count
-                lines.append(dict(lines[-1]))
-    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
-
-
-def setup_run(tmp_path, p=None):
-    sl = tmp_path / ".superlite"
-    sl.mkdir(exist_ok=True)
-    ta, tb = tmp_path / "a1.jsonl", tmp_path / "b1.jsonl"
-    transcript(ta, [("Implement T1 slug", [("Bash", ""), ("Edit", "")], "Status: DONE. tests pass"),
-                    ("Implement T2 feed", [("Bash", "")], "Status: DONE. ok")], model=HAIKU)  # one reused haiku agent, two tasks
-    transcript(tb, [("Implement T9 big", [("Bash", ""), ("Bash", ""), ("Edit", "")], "Status: BLOCKED. need decision")])
-    rows = [{"ev": "launch", "t": 1_700_000_000_000, "agent_id": "a1", "type": "superlite:implementer-haiku", "model": "haiku", "desc": "T1 slug"},
-            {"ev": "launch", "t": 1_700_000_005_000, "agent_id": "b1", "type": "superlite:implementer", "model": "sonnet", "desc": "T9 big"},
-            {"ev": "stop", "t": 1_700_000_190_000, "agent_id": "a1", "type": "superlite:implementer-haiku", "transcript": str(ta), "last": "Status: DONE"},
-            {"ev": "stop", "t": 1_700_000_080_000, "agent_id": "b1", "type": "superlite:implementer", "transcript": str(tb), "last": "Status: BLOCKED"}]
-    (sl / "metrics.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-    (sl / "pool.json").write_text(json.dumps({"agents": [{"id": "a1", "tasks": ["T1", "T2"], "tier": "haiku"}, {"id": "b1", "tasks": ["T9"]}]}), encoding="utf-8")
-    return sl
+from helpers.workflow import HAIKU, SONNET, setup_run, transcript
 
 
 def records(tmp_path, p):

@@ -8,45 +8,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import SCRIPTS, ENV, git, make_repo, run, write  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import ENV, git, make_repo, run, write  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import state  # noqa: E402
 
-PLAN = """# Plan
-**Goal:** x.
-
-```mermaid
-%% taskgraph
-flowchart LR
-  T5
-```
-
-### T5 parser · Complexity 2 · Est. context 20k
-**Owns:** src/a.py
-"""
+from helpers.workflow import PLAN, commit, log_text, setup
 SID = "never-silent-1"
-
-
-def setup(tmp_path, baseline=None, name="run"):
-    """A repo whose plan has T5 owning src/a.py; `baseline` is the run's stable.json `baseline_dirty` (None: no run file)."""
-    (tmp_path / name).mkdir()
-    repo = make_repo(tmp_path / name)
-    write(repo, "plan.md", PLAN)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "plan")
-    if baseline is not None:
-        write(repo, ".superlite/stable.json", json.dumps({"baseline_dirty": baseline}))
-    return repo
-
-
-def commit(repo, *args, env=None):
-    return run("commit_task", "T5", *args, "--plan", "plan.md", cwd=repo, env=env or ENV)
-
-
-def log_text(repo):
-    f = repo / ".superlite" / "incidents.jsonl"
-    return f.read_text(encoding="utf-8") if f.is_file() else ""
 
 
 def test_unowned_dirty_file_does_not_block(tmp_path):

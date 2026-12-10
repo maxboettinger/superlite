@@ -1,7 +1,7 @@
 """#1267: backlog.jira_named reads .claude/CLAUDE.md too, and the plain-plan refusal names the file that names Jira."""
 import pytest
 
-from test_backlog_cli import bk, cli, load, bl  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import bk, cli, load, bl  # noqa: F401  bk is the CLI fixture
 
 
 def no_source(f):

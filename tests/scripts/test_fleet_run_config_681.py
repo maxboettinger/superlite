@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_run_config_681.py: the active run config shapes workers (#681)
 import json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import run_config  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="argv and env are read from the in-process fake")

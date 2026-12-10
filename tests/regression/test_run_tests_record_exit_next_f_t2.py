@@ -6,8 +6,8 @@ import re
 import time
 from pathlib import Path
 
-from test_plan_tools import run
-from test_run_tests_record_1176 import FAST, RUN_TESTS, rec, setup, summary
+from helpers import run
+from helpers.runner import FAST, RUN_TESTS_RECORD_RUN_TESTS as RUN_TESTS, rec, setup, summary
 
 COPY_WITHOUT_COUNT = '''
 import pathlib

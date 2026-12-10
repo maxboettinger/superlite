@@ -4,7 +4,9 @@ import sys
 
 import pytest
 
-from test_autocommit import SCRIPTS, git, make_repo, run, write, two_tasks  # noqa: F401
+from test_autocommit import two_tasks  # noqa: F401
+from helpers import SCRIPTS  # noqa: F401
+from helpers.gitops import git, make_repo, run, write  # noqa: F401
 
 sys.path.insert(0, str(SCRIPTS))
 import autocommit  # noqa: E402

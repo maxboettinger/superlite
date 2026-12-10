@@ -1,7 +1,7 @@
 """#1070: a log redirected into a git-ignored .build/ through a known variable passes; #1069: the hint line names the no-capture form."""
 import io, json, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import guard_judge as gj  # noqa: E402
 import guard_tools as gt  # noqa: E402

@@ -1,9 +1,9 @@
 # tests/scripts/test_review_one_task_595.py: a one-task plan reviews its only task (#595)
 import json, sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_io as io  # noqa: E402
-from test_spawn_free import ENV, git, run, write  # noqa: E402
+from helpers.workflow import SPAWN_FREE_ENV as ENV, spawn_free_git as git, spawn_free_run as run, spawn_free_write as write  # noqa: E402
 
 ONE = "# Plan\n**Goal:** x.\n\n### T1 only · Complexity 2 · Est. context 30k\n**Owns:** src/a.py\n"
 TWO = ONE + "\n### T2 other · Complexity 2 · Est. context 30k\n**Owns:** src/b.py\n"

@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from test_plan_tools import SCRIPTS, run, make_plan
+from helpers import SCRIPTS, run, make_plan
 from test_stable_split import DISPATCH
 
 sys.path.insert(0, str(SCRIPTS))

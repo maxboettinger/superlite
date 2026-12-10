@@ -3,8 +3,9 @@ import json
 import sys
 import time
 import pytest
-from test_fleet_remote_worker import world, started, record  # noqa: F401
-from test_plan_tools import SCRIPTS
+from test_fleet_remote_worker import started  # noqa: F401
+from helpers.fleet import fleet_remote_worker_world as world, record  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import accounts  # noqa: E402
 import fleet  # noqa: E402

@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_names_wiring_467.py
 import hashlib, json
 import pytest
-from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="names are read from the in-process fake")

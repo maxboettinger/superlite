@@ -3,7 +3,7 @@ import json, os, re, subprocess, sys, threading, time
 from pathlib import Path
 import pytest
 from _fixtures import FIXTURES
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
 import fleet_state as fs  # noqa: E402

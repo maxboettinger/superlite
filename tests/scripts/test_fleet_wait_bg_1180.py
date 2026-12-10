@@ -3,7 +3,8 @@ import json
 import os
 
 import pytest
-from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
+from test_fleet_io import rec, user, assistant  # noqa: F401  (world is a fixture)
+from helpers.fleet import fleet_io_world as world, io  # noqa: F401  (world is a fixture)
 from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from test_fleet_wait_stale_stop_1165 import NOTE, REPORT, at, prompts, sent
 

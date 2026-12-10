@@ -3,8 +3,8 @@ import sys
 
 import pytest
 from backlog_fixtures import APPROVED, batch as b
-from test_backlog_cli import bk, cli, load, BATCH  # noqa: F401  bk is the CLI fixture
-from test_plan_tools import SCRIPTS
+from helpers.backlog import bk, cli, load, BATCH  # noqa: F401  bk is the CLI fixture
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402

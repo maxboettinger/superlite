@@ -3,12 +3,12 @@ import subprocess, sys, types
 from pathlib import Path
 import pytest
 from backlog_fixtures import APPROVED, batch as b
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
-from test_backlog_run import bk, get, put, run  # noqa: E402,F401  (bk is a fixture)
+from helpers.backlog import backlog_run_bk as bk, get, put, run  # noqa: E402,F401  (bk is a fixture)
 
 
 def git(cwd, *a):

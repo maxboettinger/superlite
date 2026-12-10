@@ -1,7 +1,7 @@
 """A standing note's outside paths are copied into the lead worktree's .superlite/briefs/ref/ and the note names the copies (#1067)."""
 import os, subprocess, sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import findings  # noqa: E402

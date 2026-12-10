@@ -1,10 +1,11 @@
 """#587 (pushed branch merges, done only cleans up) and #588 (queue place, bare --wait, healthy waits) of sl backlog ship."""
 import json, sys
 import pytest
-from test_backlog_ship import sh, ship, b1, locked, AG, B2  # noqa: F401
+from test_backlog_ship import B2  # noqa: F401
+from helpers.backlog import sh, ship, b1, locked, AG  # noqa: F401
 from test_backlog_ship_from_main import fm, go, setb, SHIPPED  # noqa: F401
 from test_backlog_ship_done import dn  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_ship as bsh  # noqa: E402

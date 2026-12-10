@@ -1,6 +1,6 @@
 import copy, json
 from pathlib import Path
-from test_backlog_cli import bk, cli, BATCH  # noqa: F401
+from helpers.backlog import bk, cli, BATCH  # noqa: F401
 from backlog_fixtures import Q, batch
 import backlog as bl
 import backlog_state as bs

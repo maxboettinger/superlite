@@ -1,10 +1,10 @@
 import json
 import sys
 import pytest
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_roles as fr  # noqa: E402
-from test_fleet import REAL, fleet, world  # noqa: F401,E402  (world is a fixture)
+from helpers.fleet import REAL, fleet, world  # noqa: F401,E402  (world is a fixture)
 
 fake_only = pytest.mark.skipif(REAL, reason="argv is read from the in-process fake")
 

@@ -4,7 +4,8 @@ import os
 import subprocess
 import sys
 
-from test_block_coordinator_edits import BASH, HOOK, proj  # noqa: F401
+from test_block_coordinator_edits import proj  # noqa: F401
+from helpers.hooks import BASH, HOOK  # noqa: F401
 
 
 def setup(proj, tmp_path):

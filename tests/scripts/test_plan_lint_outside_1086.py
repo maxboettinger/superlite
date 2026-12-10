@@ -1,7 +1,7 @@
 """plan_tools lint warns, naming the line, when a plan names an existing path outside the project (#1086)."""
 import os, subprocess, uuid
 import pytest
-from test_plan_tools import PLAN_TOOLS, make_plan, pt
+from helpers import PLAN_TOOLS, make_plan, pt
 
 TASK = [{"id": "T1", "components": 1, "loc": 20, "tests": "fast", "model": "sonnet"}]
 

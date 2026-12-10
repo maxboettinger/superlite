@@ -4,7 +4,7 @@ import shutil
 import sys
 
 from test_external_repo_cmd import ext, git, plan_file, shared_repo, tree_of
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import plan_tools as pt  # noqa: E402

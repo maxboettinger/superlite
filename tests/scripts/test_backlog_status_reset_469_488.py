@@ -1,6 +1,6 @@
 import os, sys
 from typing import Any
-from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
+from helpers.backlog import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker  # noqa: E402
 import backlog_run  # noqa: E402
 from superlite.backlog import shipped as _backlog_shipped  # noqa: E402

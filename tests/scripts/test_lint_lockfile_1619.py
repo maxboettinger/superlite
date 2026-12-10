@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plan_tools import make_plan, pt
+from helpers import make_plan, pt
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import plan_tools  # noqa: E402

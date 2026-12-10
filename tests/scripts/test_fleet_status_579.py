@@ -2,8 +2,8 @@
 import json, sys
 from pathlib import Path
 import pytest
-from test_fleet import world, fleet, REAL  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import world, fleet, REAL  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 
 

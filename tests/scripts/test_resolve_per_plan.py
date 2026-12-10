@@ -11,7 +11,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import SCRIPTS  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
 from _fixtures import FIXTURES  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))

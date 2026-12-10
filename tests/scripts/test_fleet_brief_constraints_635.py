@@ -1,8 +1,8 @@
 # tests/scripts/test_fleet_brief_constraints_635.py: every brief `sl fleet` sends carries the plan's Global constraints once (#635)
 import json, sys
 import pytest
-from test_fleet import world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import world  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402

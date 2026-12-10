@@ -1,9 +1,9 @@
 # tests/scripts/test_remote_claims_1156.py
 import sys
 from pathlib import Path
-from test_fleet_remote_worker import world, plan_for, record  # noqa: F401
-from test_fleet_remote_collect import env  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import fleet_remote_worker_world as world, plan_for, record  # noqa: F401
+from helpers.fleet import env  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
@@ -45,7 +45,7 @@ def test_implementer_rules_name_also_edit():
 
 
 def _collect_owns(env, monkeypatch, ledger):
-    from test_fleet_remote_collect import worker, report
+    from helpers.fleet import worker, report
     import fleet_remote_collect as frc
     import fleet_state as fs
     worker(env, owns=("src/a.py", "tests/regression/**"), snap="abc")

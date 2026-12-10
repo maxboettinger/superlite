@@ -2,58 +2,16 @@
 """`fleet spawn --for-review Tn.. | --package X` (#422): brief file, package-reviewer worker, send, review list; `--for-dispatch` prints `review:` hints."""
 import json, sys
 import pytest
-from test_fleet import FakeHerdr, world  # noqa: F401
-from test_plan_tools import SCRIPTS
+from helpers.fleet import FakeHerdr, world  # noqa: F401
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_state as fs  # noqa: E402
 from superlite.workflow import hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
-PLAN = """# Plan
-**Goal:** test.
-
-```mermaid
-%% taskgraph
-flowchart LR
-  T3 --> T4
-```
-
-## cli
-
-### T3 first · Complexity 3 (O-1) · Est. context 40k
-**Owns:** src/a.py
-
-## Core lib
-
-### T4 second · Complexity 3 (O-1) · Est. context 40k
-**Owns:** src/b.py
-"""
+from helpers.fleet import PLAN, fleet_for_review_rw as rw
 PLAN2 = PLAN.replace("## cli", "## Core lib", 1).replace("## Core lib\n\n### T4", "## other\n\n### T4")  # T3 and T4 in different sections
-
-
-@pytest.fixture
-def rw(world, monkeypatch, capsys):
-    """Plan with sections, T3 committed; spawn and send_brief faked."""
-    plan = world.proj / "rplan.md"; plan.write_text(PLAN)
-    fleet.main(["on"]); capsys.readouterr()
-    sd = world.sd
-    (sd / "progress.md").write_text("- commit T3 abc1234 first\n")
-    r = type("R", (), {})(); r.sd, r.plan, r.spawns, r.sends, r.err, r.briefs = sd, plan, [], [], None, []; r.gates = []
-    def spawn(sd_, plan_, tier, project, cfg=None, env=None, role="implementer", over=False, machine_wait=100.0):
-        r.spawns.append(role); r.gates.append((over, machine_wait))
-        with fs.locked(sd_):
-            d = fs.load(sd_); d["workers"]["W4"] = {"id": "W4", "role": role, "state": "ready"}; fs.save(sd_, d)
-        return {"id": "W4"}
-    def send_brief(sd_, wid, brief, label=""):
-        if r.err: raise r.err
-        r.sends.append((sd_, wid, brief, label)); return label
-    monkeypatch.setattr(fleet, "spawn", spawn); monkeypatch.setattr(fio, "send_brief", send_brief)
-    def fake_brief(sd_, plan_, tasks, sl, root, package=None):
-        r.briefs.append((list(tasks), package)); return f"BRIEF {tasks} {package}\n"
-    monkeypatch.setattr(fio, "review_brief", fake_brief)
-    r.world = world
-    return r
 
 
 def _go(r, *args):

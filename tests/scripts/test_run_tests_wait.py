@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from test_plan_tools import ROOT, SCRIPTS, run
+from helpers import ROOT, SCRIPTS, run
 
 RUN_TESTS = SCRIPTS / "run_tests.py"
 

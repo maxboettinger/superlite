@@ -2,7 +2,7 @@
 # backlog start seeds the main checkout's .superlite/test-cmd.json into each new lead worktree (#334).
 import sys
 from backlog_fixtures import batch as b
-from test_backlog_run import bk, put, get, run, br  # noqa: F401
+from helpers.backlog import backlog_run_bk as bk, put, get, run, br  # noqa: F401
 import backlog  # noqa: E402
 
 CFG = '{"language": "python", "test": "python3 -m pytest -q"}\n'

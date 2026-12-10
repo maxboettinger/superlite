@@ -1,6 +1,6 @@
 """One answer rule for decide and answer (#586)."""
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_answer as ba  # noqa: E402
 

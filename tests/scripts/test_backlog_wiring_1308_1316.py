@@ -5,8 +5,8 @@ import shlex
 import sys
 
 from backlog_fixtures import batch
-from test_backlog_cli import bk, cli, load, bl, bs, BATCH  # noqa: F401  bk is the CLI fixture
-from test_backlog_run import bk as run_bk, br, put, run  # noqa: F401  run_bk is the backlog_run fixture
+from helpers.backlog import bk, cli, load, bl, bs, BATCH  # noqa: F401  bk is the CLI fixture
+from helpers.backlog import backlog_run_bk as run_bk, br, put, run  # noqa: F401  run_bk is the backlog_run fixture
 import backlog_brief as real_bb
 
 BROKEN = '```json\n{"batches": [{"id": "B1", "files": ["\\.github/x.yml"]}]}\n```'

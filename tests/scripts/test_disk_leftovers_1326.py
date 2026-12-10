@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 from test_run_tests_disk_574 import run_env
 from test_run_tests_plan_fallback import setup
 

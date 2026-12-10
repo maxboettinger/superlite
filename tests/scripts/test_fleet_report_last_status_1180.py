@@ -1,6 +1,6 @@
 # tests/scripts/test_fleet_report_last_status_1180.py - the last `Status:` line of a reply is its status (#1180)
 import sys
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_report as fr  # noqa: E402
 

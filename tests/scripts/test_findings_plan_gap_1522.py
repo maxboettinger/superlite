@@ -2,7 +2,7 @@
 import sys
 
 from test_findings_route import f, run  # noqa: F401  (the route fixture)
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import findings  # noqa: E402
 import finding_check as fc  # noqa: E402

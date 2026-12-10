@@ -9,7 +9,8 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import (ENV, SCRIPTS, _env, git, make_repo, run, write)  # noqa: E402
+from helpers import SCRIPTS  # noqa: E402
+from helpers.run_scripts import ENV, _env, git, make_repo, run, write  # noqa: E402
 
 SHARED = "tests/test_shared.py"
 OLD = "def test_s():\n    assert True\n"

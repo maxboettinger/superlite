@@ -1,6 +1,7 @@
 """spawn's --note check applies fleet_io.brief_outside, the one text rule of the brief checks (#1107)."""
 import re
-from test_fleet import world, SCRIPTS  # noqa: F401
+from test_fleet import SCRIPTS  # noqa: F401
+from helpers.fleet import world  # noqa: F401
 import fleet  # noqa: E402
 
 

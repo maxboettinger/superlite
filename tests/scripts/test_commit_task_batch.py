@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from test_spawn_free import ENV, SCRIPTS, git, make_repo, run, write
+from test_spawn_free import make_repo
+from helpers import SCRIPTS
+from helpers.workflow import SPAWN_FREE_ENV as ENV, spawn_free_git as git, spawn_free_run as run, spawn_free_write as write
 
 sys.path.insert(0, str(SCRIPTS))
 import commit_task  # noqa: E402

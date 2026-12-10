@@ -7,7 +7,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_run_scripts import ENV, make_repo, run, write  # noqa: E402
+from helpers.run_scripts import ENV, make_repo, run, write  # noqa: E402
 
 
 def setup(tmp_path, stable, dirty):

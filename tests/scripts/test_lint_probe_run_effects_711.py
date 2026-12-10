@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from test_plan_edges_probe_stack_491_496 import fix_of, lint, plan, task
-from test_plan_tools import SCRIPTS, run
+from helpers import SCRIPTS, run
 
 import plan_tools as ptm  # noqa: E402
 

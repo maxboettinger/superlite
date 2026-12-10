@@ -1,6 +1,6 @@
 # tests/scripts/test_lead_hooks.py
 import json
-from test_fleet_hooks import run_hook
+from helpers.hooks import run_hook
 
 def env(sd, **kw):
     return {"SUPERLITE_FLEET_WORKER": "W2", "SUPERLITE_FLEET_AGENT": "lead", "SUPERLITE_FLEET_ROLE": "lead", "SUPERLITE_STATE_DIR": str(sd), **kw}

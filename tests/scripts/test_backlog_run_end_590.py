@@ -4,7 +4,7 @@ import types
 import pytest
 
 from backlog_fixtures import APPROVED, batch as b
-from test_plan_tools import SCRIPTS
+from helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
