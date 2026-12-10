@@ -29,7 +29,9 @@ def packet(repo, prev):
 def rounds_file(repo, ledger_age=None):
     prev = repo / "prev.md"
     prev.write_text("## Round 1\n\n- F-1 a.py:3 - p (tier 1) fp abc: routed\n", encoding="utf-8")
-    if ledger_age is not None:
+    if ledger_age is None:
+        (repo / ".superlite" / "findings.jsonl").unlink(missing_ok=True)
+    else:
         sd = repo / ".superlite"
         sd.mkdir(exist_ok=True)
         led = sd / "findings.jsonl"
@@ -53,6 +55,12 @@ def test_packet_quiet_when_the_rounds_file_is_newer_or_no_ledger(repo):
     for age in (-60, 0, None):
         r = packet(repo, rounds_file(repo, ledger_age=age))
         assert r.returncode == 0 and "is older than the findings ledger" not in r.stderr, (age, r.stderr)
+
+
+def test_rounds_file_without_ledger_age_leaves_no_ledger(repo):
+    rounds_file(repo, ledger_age=0)
+    rounds_file(repo, ledger_age=None)
+    assert not (repo / ".superlite" / "findings.jsonl").exists()
 
 
 def test_rounds_one_line_per_fingerprint_and_round():

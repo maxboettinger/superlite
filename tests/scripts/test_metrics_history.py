@@ -58,9 +58,9 @@ def records(tmp_path, p):
 def test_metrics_joins_launch_stop_and_splits_a_reused_agent(tmp_path):
     p = mech_plan(tmp_path, 2)
     setup_run(tmp_path)
-    t0 = time.time()
+    t0 = time.monotonic()
     r = records(tmp_path, p)
-    assert time.time() - t0 < 5
+    assert time.monotonic() - t0 < 5
     assert set(r) == {"T1", "T2", "T9"}
     assert r["T1"]["tool_calls"] == 2 and r["T2"]["tool_calls"] == 1 and r["T9"]["tool_calls"] == 3
     assert r["T1"]["model"] == "haiku" and r["T9"]["model"] == "sonnet"

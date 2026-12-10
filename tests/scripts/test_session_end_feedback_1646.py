@@ -49,18 +49,18 @@ def run(hook_dir, home, env=None, sid="s1"):
     e = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_FLEET_WORKER", "SUPERLITE_FEEDBACK_FILING")}
     e.update({"SUPERLITE_HOME": str(home), **(env or {})})
     payload = json.dumps({"session_id": sid, "reason": "other", "cwd": str(home)})
-    t = time.time()
+    t = time.monotonic()
     r = subprocess.run([BASH, str(hook_dir / "session-end")], input=payload, capture_output=True, text=True, env=e, timeout=60)
-    return r, time.time() - t
+    return r, time.monotonic() - t
 
 
-def wait_for(path, secs=10):
-    end = time.time() + secs
-    while time.time() < end:
+def wait_for(path, secs=30):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
         if path.exists():
             return True
         time.sleep(0.1)
-    return False
+    return path.exists()
 
 
 def pending_row(home, eid="aaaaaaaaaaaa"):
@@ -75,7 +75,7 @@ def pending_row(home, eid="aaaaaaaaaaaa"):
 
 def marker_fake_sl(tmp_path):
     out = tmp_path / "sl-ran"
-    return plugin_copy(tmp_path, f"#!/bin/sh\necho \"$@\" > {out}\n"), out
+    return plugin_copy(tmp_path, f"#!/bin/sh\necho \"$@\" > {out}.tmp && mv {out}.tmp {out}\n"), out
 
 
 def test_retry_files_pending(tmp_path):
@@ -85,8 +85,8 @@ def test_retry_files_pending(tmp_path):
     r, _ = run(ROOT / "hooks", home, {"PATH": fake_gh(tmp_path)})
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
     f = home / "feedback-filing.json"
-    end = time.time() + 10
-    while time.time() < end and not (f.exists() and json.loads(f.read_text()).get("aaaaaaaaaaaa", {}).get("status") == "filed"):
+    end = time.monotonic() + 30
+    while time.monotonic() < end and not (f.exists() and json.loads(f.read_text()).get("aaaaaaaaaaaa", {}).get("status") == "filed"):
         time.sleep(0.1)
     assert json.loads(f.read_text())["aaaaaaaaaaaa"]["status"] == "filed"
 

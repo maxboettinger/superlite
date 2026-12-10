@@ -82,10 +82,10 @@ def test_tty_stdin_exits_at_once(proj, tmp_path):
 
 
 def test_prompt_still_recorded(proj, tmp_path):
-    t0 = time.time()
+    t0 = time.monotonic()
     r = subprocess.run([BASH, str(REPLY)], input=json.dumps({"session_id": "s1", "prompt": "approve"}),
                        text=True, env=env_for(proj, tmp_path), timeout=15)
-    assert r.returncode == 0 and time.time() - t0 < 3
+    assert r.returncode == 0 and time.monotonic() - t0 < 3
     last = jsonl(proj).read_text().splitlines()[-1]
     assert '"approves":true' in last and '"text":"approve"' in last
 

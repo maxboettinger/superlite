@@ -597,14 +597,16 @@ def test_hook_ignores_changes_outside_stale_layers_in_the_session(repo, tmp_path
     """#914: only a stale layer's file changed in the session keeps the gate; a doc no layer maps does not."""
     stamp_all(repo)
     (repo / "agents" / "a.md").write_text("changed\n")
-    time.sleep(0.05)
-    transcript = session_log(tmp_path, time.time())
-    time.sleep(0.05)
+    st = (repo / "agents" / "a.md").stat()
+    start = max(st.st_mtime, st.st_ctime) + 1  # file stamps, not time.time(): the wall clock can step (#1802)
+    transcript = session_log(tmp_path, start)
     (repo / "docs").mkdir()
     (repo / "docs" / "notes.md").write_text("a doc no layer maps\n")
+    os.utime(repo / "docs" / "notes.md", (start + 60, start + 60))
     r = cli(repo, "check", "--hook", stdin=stop_input(repo, transcript))
     assert (r.returncode, r.stdout) == (0, "")
     (repo / "commands" / "a.md").write_text("changed in the session\n")
+    os.utime(repo / "commands" / "a.md", (start + 60, start + 60))
     r = cli(repo, "check", "--hook", stdin=stop_input(repo, transcript))
     assert json.loads(r.stdout)["decision"] == "block"
 
