@@ -150,3 +150,31 @@ def test_fixer_without_proven_red_covers_nothing(tmp_path):
 def test_red_gap_unchanged():
     import test_red_gap_reports_1379 as t
     assert io.red_gap("/nonexistent", "T1", ["tests/test_a.py"]) is None
+
+
+def test_precollection_failure_is_a_gap(tmp_path):
+    report(tmp_path, "F1", "FIXED - x - red: run_tests failed before collecting tests\n")
+    assert io.inline_red_gaps(tmp_path, 0.0, []) == ["fixer F1: `FIXED - x` red `run_tests failed before collecting tests` names no failing test"]
+
+
+def test_code_formatted_summary_is_proven(tmp_path):
+    report(tmp_path, "F1", "FIXED - x - red: `0 1 0 0.4`\nFIXED - y - red: `tests (fast): 2 passed, 4 failed`\n")
+    assert io.inline_red_gaps(tmp_path, 0.0, []) == []
+
+
+def test_no_test_marker_wins_over_red_marker(tmp_path):
+    report(tmp_path, "F1", "FIXED - x - no test: doc-only - red: none\n")
+    assert io.inline_red_gaps(tmp_path, 0.0, []) == []
+
+
+def test_absolute_path_credits_longest_changed_file_only(tmp_path):
+    incidents(tmp_path, inc(file="/r/pkg/tests/test_a.py"))
+    got = io.inline_red_gaps(tmp_path, 0.0, ["pkg/tests/test_a.py", "tests/test_a.py"])
+    assert len(got) == 1 and " for tests/test_a.py:" in got[0]
+
+
+def test_relative_path_ambiguous_before_filtering(tmp_path):
+    report(tmp_path, "F1", "FIXED - x - red: 1 failed\nregression pkg/tests/test_a.py\n")
+    incidents(tmp_path, inc(file="tests/test_a.py"))
+    got = io.inline_red_gaps(tmp_path, 0.0, ["pkg/tests/test_a.py", "other/tests/test_a.py"])
+    assert len(got) == 1 and " for other/tests/test_a.py:" in got[0]

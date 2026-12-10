@@ -389,21 +389,24 @@ def _norm_path(f: object) -> str:  # a posix path without a leading `./` | O(len
 
 
 _SUMMARY4 = re.compile(r"\d+ \d+ \d+ \d+(\.\d+)?")  # run_tests' summary line `P F S SECONDS` | O(1)
-_ZERO_FAIL = re.compile(r"failed\s*[=:]\s*0\b|no failures|no failing", re.I)  # a red line that says nothing failed | O(1)
+_FAIL_COUNT = re.compile(r"\b(\d+)\s+(?:failed|failing)\b|\bFAILED\s+\S+::\S+", re.I)  # a positive failed-test count or an explicit failed test result | O(1)
 
 
 def _inline_proven(red: str) -> bool:  # a fixer's red line of an inline run: a four-number summary with F > 0, else a proven red with no zero-failure form (#1793) | O(len)
+    red = red.replace("`", "").replace("**", "").strip()  # unwrap Markdown code spans and bold | O(len)
     if _SUMMARY4.fullmatch(red):  # O(len)
         return int(red.split()[1]) > 0  # O(1)
-    return _proven(red) and not _ZERO_FAIL.search(red)  # O(len)
+    return not red.lower().startswith("none") and any(m.group(1) is None or int(m.group(1)) > 0 for m in _FAIL_COUNT.finditer(red))  # O(len)
 
 
-def _inline_match(s: str, t: str, files: list[str]) -> bool:  # an incident path S proves a red run of changed test file T among FILES | O(F)
-    if s == t:  # O(1)
-        return True  # O(1)
-    if s.startswith("/"):  # an absolute incident path ends with the changed path | O(len)
-        return s.endswith("/" + t)  # O(len)
-    return t.endswith("/" + s) and sum(f == s or f.endswith("/" + s) for f in files) == 1  # a relative suffix names one changed file only | O(F)
+def _inline_resolve(s: str, files: list[str]) -> str | None:  # the one changed test file of FILES an incident path S names, else None | O(F)
+    if s in files:  # O(F)
+        return s  # O(1)
+    if s.startswith("/"):  # an absolute incident path: the longest changed path it ends with | O(F)
+        hits = [f for f in files if s.endswith("/" + f)]  # O(F)
+        return max(hits, key=len) if hits else None  # O(F)
+    hits = [f for f in files if f.endswith("/" + s)]  # a relative suffix names one changed file only | O(F)
+    return hits[0] if len(hits) == 1 else None  # O(1)
 
 
 def inline_red_gaps(sd: str | Path, since: float, tests: Iterable[str], log: str | Path | None = None) -> list[str]:  # the missing red runs of an inline run: fixer FIXED lines (reports newer than SINCE) without a proven `- red:`, and changed TESTS with no open run_tests test-failure incident since SINCE and no fixer report with a proven red naming them (#1793) | O(r*B + n)
@@ -424,9 +427,9 @@ def inline_red_gaps(sd: str | Path, since: float, tests: Iterable[str], log: str
         for m in _FIXED.finditer(text):  # O(lines) iterations
             rest = m.group(1)  # O(1)
             head, sep, red = rest.partition(" - red:")  # O(len)
+            if " - no test:" in rest:  # O(1)
+                continue  # O(1)
             if not sep:  # O(1)
-                if " - no test:" in rest:  # O(1)
-                    continue  # O(1)
                 gaps.append(f"fixer {label}: `FIXED - {rest[:80]}` has no `- red:` line")  # O(1)
             elif not _inline_proven(red.strip()):  # O(len)
                 gaps.append(f"fixer {label}: `FIXED - {head.strip()[:80]}` red `{red.strip()[:80]}` names no failing test")  # O(1)
@@ -437,6 +440,7 @@ def inline_red_gaps(sd: str | Path, since: float, tests: Iterable[str], log: str
                 name = f.rsplit("/", 1)[-1]  # O(len)
                 if f in text or (name in text and sum(g.rsplit("/", 1)[-1] == name for g in files) == 1):  # O(t)
                     covered.add(f)  # O(1)
+    all_files = files  # the complete changed-test set incident paths resolve against | O(1)
     files = [f for f in files if f not in covered]  # O(t)
     if files:  # O(1)
         seen: set[str] = set()  # test files with an open failing run_tests run since SINCE | O(1)
@@ -453,7 +457,8 @@ def inline_red_gaps(sd: str | Path, since: float, tests: Iterable[str], log: str
                 continue  # O(1)
             if ok:  # O(1)
                 seen.add(f)  # O(1)
-        missing = [t for t in files if not any(_inline_match(s, t, files) for s in seen)]  # O(t*n*t)
+        hit = {_inline_resolve(s, all_files) for s in seen}  # O(n*t)
+        missing = [t for t in files if t not in hit]  # O(t)
         if missing:  # O(1)
             names = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")  # O(t)
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(since))  # O(1)
