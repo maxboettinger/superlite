@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
+from test_compact_inline_1573 import _git, _sd, _wt  # noqa: F401
+from test_finish_open_incidents import entry, write_log
 from test_finish_plan_folder_668 import commit, quiet, repo, run_finish  # noqa: F401
+from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
@@ -13,6 +17,7 @@ import compact_text  # noqa: E402
 import finish  # noqa: E402
 
 AT = int(time.time()) - 60
+T = time.time() - 100
 OWED = "final review: owed, no superlite:final-reviewer approved since "
 NEXT = "- before a commit to the default branch, a push or a ship: "
 
@@ -93,3 +98,55 @@ def test_inline_review_error_returns_empty(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(compact_text, "review_lines", boom)
     assert finish.inline_review(sd) == []
     assert not any(ln.startswith("final review:") for ln in lines(capsys, monkeypatch, top, sd))
+
+
+def private_log(tmp_path, monkeypatch, mtime):
+    """A private session log under <home>/sessions, outside git, for a run_tests failure logged at epoch T."""
+    top, _ = repo(tmp_path)
+    test = top / "tests" / "test_a.py"
+    test.parent.mkdir()
+    test.write_text("def test_x():\n    pass\n", encoding="utf-8")
+    os.utime(test, (mtime, mtime))
+    home = tmp_path / "home"
+    monkeypatch.setenv("SUPERLITE_HOME", str(home))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(top))
+    e = entry(file="tests/test_a.py", line=5, kind="test-failure", context="test_x failed", agent="run_tests", epoch=T)
+    return write_log(home / "sessions" / "s1" / "incidents.jsonl", [e])
+
+
+def test_private_log_keeps_current_failure(tmp_path, monkeypatch):
+    log = private_log(tmp_path, monkeypatch, T - 100)
+    assert len(finish.open_incidents(log)) == 1
+
+
+def test_private_log_drops_outdated_failure(tmp_path, monkeypatch):
+    log = private_log(tmp_path, monkeypatch, T + 100)
+    assert finish.open_incidents(log) == []
+
+
+def test_plan_run_folder_from_subfolder(tmp_path, capsys, monkeypatch):
+    top, sd = inline(tmp_path)
+    (sd / "incidents.jsonl").write_text("", encoding="utf-8")
+    sub = top / "sub"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+    assert finish.main(["--plan", ".superlite"]) == 0
+    assert OWED + utc(AT) in capsys.readouterr().out.splitlines()
+
+
+def test_partial_approval_kept_as_partial(world):
+    d = world.sd / "fleet" / "reports"
+    d.mkdir(parents=True, exist_ok=True)
+    w = {"role": "final-reviewer", "one_turn": True}
+    rep, _, part = io._result(world.sd, "W7", w, "Verdict: APPROVED (partial)\n", "screen", "FR", d / "FR.json", d / "FR.md")
+    assert part and rep["status"] == "APPROVED"
+    rows = [json.loads(x) for x in (world.sd / "final-reviews.jsonl").read_text().splitlines()]
+    assert "partial" in rows[-1]["last"]
+
+
+def test_kept_partial_approval_is_not_approved(tmp_path):
+    sd = _sd(tmp_path, w2=_wt(tmp_path))
+    row = {"ev": "stop", "t": 1765170120000, "agent_id": "W5", "type": "fleet:superlite:final-reviewer",
+           "last": "Verdict: APPROVED (partial) (collected by fleet wait)", "branch": "superlite/foo"}
+    (sd / "final-reviews.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert compact_text.review_lines(sd)[0].startswith("final review: a superlite:final-reviewer stopped at")

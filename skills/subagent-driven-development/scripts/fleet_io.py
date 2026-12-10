@@ -1409,7 +1409,7 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     if role == "final-reviewer" and rep["status"] in ("APPROVED", "CHANGES_REQUESTED"):  # O(1)
         try:  # the Stop hook reads the kept file when no stop record names the verdict; a failed keep must not lose the report | O(1)
             ra = importlib.import_module("run_archive")  # O(1)
-            ra.keep_review(Path(sd), wid, rep["status"], ra.branch_of(Path(sd)))  # O(size)
+            ra.keep_review(Path(sd), wid, rep["status"] + (" (partial)" if part else ""), ra.branch_of(Path(sd)))  # O(size)
         except Exception:  # O(1)
             pass  # O(1)
     return rep, unrun, part  # O(1)
