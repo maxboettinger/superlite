@@ -1,0 +1,95 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-10T12:30:37",
+ "coverage": {
+  "covered": 1,
+  "tasks": 1
+ },
+ "headline": {
+  "wall_min": {
+   "projected": 1.617,
+   "actual": 115.878
+  },
+  "cost_usd_agents": {
+   "projected": 0.067822,
+   "actual": 0.552551
+  },
+  "task_min": {
+   "projected": 1.617,
+   "actual": 12.475
+  },
+  "agents": {
+   "projected": 1,
+   "actual": 5
+  }
+ },
+ "cost_split": {
+  "agents_usd": 0.393581,
+  "rework_usd": 0.15897,
+  "coordinator_usd": null,
+  "coordinator_session_usd": null,
+  "coordinator": null,
+  "total_usd": 0.552551
+ },
+ "concurrency": {
+  "peak": 1,
+  "projected_peak": 1
+ },
+ "critical_path": {
+  "actual": [
+   "T1"
+  ],
+  "projected": [
+   "T1"
+  ],
+  "projected_min": 1.617
+ },
+ "model_mix": {
+  "sonnet": {
+   "tasks": 1,
+   "cost_usd": 0.552551
+  }
+ },
+ "coordinator_cost_by_model": null,
+ "quality": {
+  "tests": {
+   "mode": "full",
+   "passed": 23036,
+   "failed": 2,
+   "skipped": 14,
+   "seconds": 2013.3,
+   "recorded": false
+  },
+  "tests_newer": {
+   "mode": "fast",
+   "passed": 126,
+   "failed": 0,
+   "skipped": 1,
+   "seconds": 9.8,
+   "recorded": false
+  },
+  "tests_from": "progress.md",
+  "first_time_pass": 0,
+  "first_time_n": 1,
+  "rework_dispatches": 1,
+  "open_incidents": 7
+ },
+ "tasks": [
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 1.617,
+   "actual_min": 12.475,
+   "delta": {
+    "abs": 10.858,
+    "pct": 671.5
+   },
+   "cost_usd": 0.552551,
+   "pred_cost": 0.067822,
+   "cost_delta": {
+    "abs": 0.4847,
+    "pct": 714.7
+   },
+   "first_time_pass": false
+  }
+ ]
+}
