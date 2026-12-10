@@ -730,3 +730,36 @@ def test_dotted_base_on_class_with_init_checks_bases_only(tmp_path):
 def test_dotted_base_on_a_function_is_a_mismatch(tmp_path):
     msgs, n = _dotted_check(tmp_path, "pkg.errors.boom(errors.Base)")
     assert (msgs, n) == (["T1 Produces: pkg.errors.boom: planned base classes (errors.Base), but it is not a class"], 1)
+
+
+@pytest.mark.parametrize("item, want", [
+    ("pkg.mod.f(a: int) -> int (cached)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> str (lower case)", ("pkg.mod.f", "a: int", "str")),
+    ("pkg.mod.f(a: int) -> int (T3)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> int (T3, T4)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> int: the count", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int) -> int`: the count", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int)` -> `int`", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int)` (T2, helper)", ("pkg.mod.f", "a: int", None)),
+    ("pkg.mod.f(...) -> int (cached)", ("pkg.mod.f", None, "int")),
+    ("pkg.errors.ParseError(errors.Base) (T1)", ("pkg.errors.ParseError", "errors.Base", None)),
+    ("pkg.mod.f(a) -> Callable[[int], str] | None", ("pkg.mod.f", "a", "Callable[[int], str] | None")),
+    ("pkg.mod.f(a) -> some Shape", ("pkg.mod.f", "a", None)),
+    ("Foo.bar(_:) -> Baz", None),
+    ("`Foo.bar()` and `Baz: View`", None),
+    ("`f(x)`, `g(y)`", None),
+    ("`f(x)` / `g(y)`", None),
+])
+def test_parse_sig_cuts_produces_note_1781(item, want):
+    assert pt_review.parse_sig(item) == want
+
+
+@pytest.mark.parametrize("produces, want", [
+    ("pkg.errors.boom(n: int) -> None (raises ParseError)", ([], 1)),
+    ("pkg.errors.boom(n: int) -> None (T1)", ([], 1)),
+    ("`pkg.errors.boom(n: int)` -> `None`", ([], 1)),
+    ("pkg.errors.boom(n: int) -> str (lower case)",
+     (["T1 Produces: pkg.errors.boom: returns None, planned str"], 1)),
+])
+def test_contract_reads_return_without_note_1781(tmp_path, produces, want):
+    assert _dotted_check(tmp_path, produces) == want
