@@ -1591,6 +1591,7 @@ def strip_python(text: str) -> str:  # blank Python comments and string literals
 JS_SPEC = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock)\s*\(\s*)(['"])([^'"\n]+)\1""")  # a module specifier after from, import, import(, require( or mock( | O(1)
 PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n;]+)", re.M)  # O(1)
 PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n;]*)", re.M)  # O(1)
+JS_REEXPORT = re.compile(r"""\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\1""")  # export [type] * | * as ns | { ... } from "spec" | O(1)
 JS_TS_TO_JS = {".ts": ".js", ".mts": ".mjs", ".cts": ".cjs", ".tsx": ".jsx"}  # O(1)
 
 
@@ -1612,6 +1613,8 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
         self._pkgs: list[tuple[str, str, dict[str, Any]]] | None = None  # (name, folder, package.json) | O(1)
         self._pats: dict[str, tuple[list[tuple[str, list[str]]], list[str]]] = {}  # folder -> (pattern, targets) list and baseUrl folders | O(1)
         self._memo: dict[tuple[str, str], list[str]] = {}  # O(1)
+        self._memo_f: dict[str, bool] = {}  # O(1)
+        self._memo_re: dict[str, list[str]] = {}  # file -> keys of its re-exports | O(1)
 
     def files(self) -> set[str]:  # O(files) once
         if self._files is None:  # O(1)
@@ -1740,6 +1743,55 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
         self._memo[(spec, folder)] = res  # O(1)
         return res  # O(k)
 
+    def _isfile(self, rel: str) -> bool:  # a root-relative file exists, asked once | O(1)
+        got = self._memo_f.get(rel)  # O(1)
+        if got is None:  # O(1)
+            got = self._memo_f[rel] = os.path.isfile(os.path.join(self.root, rel))  # O(1)
+        return got  # O(1)
+
+    def file_of(self, key: str) -> str | None:  # the tree file a module key resolves to | O(1)
+        files = self._isfile  # a disk check, so a call with given candidates and no alias never walks the tree | O(1)
+        ext = posixpath.splitext(key)[1]  # O(1)
+        if ext in JS_EXT and files(key):  # O(1)
+            return key  # O(1)
+        back = {v: k for k, v in JS_TS_TO_JS.items()}  # O(1)
+        if ext in back and files(key[:-len(ext)] + back[ext]):  # O(1)
+            return key[:-len(ext)] + back[ext]  # O(1)
+        for base in (key, posixpath.join(key, "index")):  # O(1) iterations
+            for e in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"):  # O(1) iterations
+                if files(base + e):  # O(1)
+                    return base + e  # O(1)
+        return None  # O(1)
+
+    def _reexports(self, f: str) -> list[str]:  # keys of the `export ... from` specifiers of one tree file, read once | O(file)
+        got = self._memo_re.get(f)  # O(1)
+        if got is None:  # O(1)
+            text = self.texts.get(f)  # O(1)
+            if text is None:  # O(1)
+                try:  # O(1)
+                    text = (Path(self.root) / f).read_text(encoding="utf-8", errors="replace")  # O(file)
+                except OSError:  # O(1)
+                    text = ""  # O(1)
+                self.texts[f] = text  # O(1)
+            got = sorted({k for m in JS_REEXPORT.finditer(strip_js(text)) for k in self.keys(re.split(r"(?<=.)[?#]", m.group(2), maxsplit=1)[0], f)})  # O(n + keys)
+            self._memo_re[f] = got  # O(1)
+        return got  # O(keys)
+
+    def closure(self, keys: set[str]) -> set[str]:  # keys plus the keys reached through re-export chains, each file visited once | O(files)
+        out = set(keys)  # O(k)
+        todo = list(keys)  # O(k)
+        seen: set[str] = set()  # O(1)
+        while todo:  # O(files) iterations
+            f = self.file_of(todo.pop())  # O(1)
+            if f is None or f in seen:  # O(1)
+                continue  # O(1)
+            seen.add(f)  # O(1)
+            for k in self._reexports(f):  # O(keys)
+                if k not in out:  # O(1)
+                    out.add(k)  # O(1)
+                    todo.append(k)  # O(1)
+        return out  # O(k)
+
 
 def _py_names(text: str, package: list[str]) -> set[str]:  # dotted module names a Python file imports, parents included | O(n)
     text = strip_python(text)  # O(n)
@@ -1801,9 +1853,11 @@ def importers(root: str, sources: list[str], cands: list[str] | None = None, tex
                 py_hits.setdefault(n, set()).add(c)  # O(1)
         else:  # O(1)
             mods = mods or JsModules(root, texts)  # O(1)
+            held: set[str] = set()  # O(1)
             for m in JS_SPEC.finditer(strip_js(text)):  # O(n)
-                for k in mods.keys(re.split(r"(?<=.)[?#]", m.group(2), maxsplit=1)[0], c):  # a leading # is a package imports alias, not a fragment | O(keys)
-                    js_hits.setdefault(k, set()).add(c)  # O(1)
+                held.update(mods.keys(re.split(r"(?<=.)[?#]", m.group(2), maxsplit=1)[0], c))  # a leading # is a package imports alias, not a fragment | O(keys)
+            for k in mods.closure(held):  # O(files)
+                js_hits.setdefault(k, set()).add(c)  # O(1)
     out: dict[str, list[str]] = {}  # O(1)
     for src in sources:  # O(s)
         stem, ext = posixpath.splitext(src)  # O(1)
