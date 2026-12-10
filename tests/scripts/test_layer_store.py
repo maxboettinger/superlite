@@ -219,6 +219,24 @@ def test_start_run_drops_dead_records_without_wait(ls, s, tmp_path):
     assert ls.runs(s, "unit") == [{"pid": waiting, "digest": "b", "wait": f"w {summary}"}, {"pid": new, "digest": "d"}]
 
 
+def test_start_run_survives_unreadable_summary(ls, s, tmp_path, monkeypatch):
+    stuck, new = dead_pid(), dead_pid()
+    summary = tmp_path / "locked" / "summary.json"
+    rec = {"pid": stuck, "digest": "b", "wait": f"w {summary}"}
+    write_lock(s, {"unit": {str(stuck): rec}})
+    real = Path.exists
+
+    def exists(self):
+        if self == summary:
+            raise PermissionError(13, "denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    ls.start_run(s, "unit", "d", new)
+    assert ls.runs(s, "unit") == [rec, {"pid": new, "digest": "d"}]
+    assert not ls.resumable(rec)
+
+
 def test_legacy_flat_record_reads_as_one_run(ls, s, live):
     a, b = live
     write_lock(s, {"unit": {"pid": a, "digest": "d"}})

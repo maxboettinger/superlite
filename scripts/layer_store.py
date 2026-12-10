@@ -138,7 +138,7 @@ def runs(store: Path, layer: str) -> list[dict[str, Any]]:  # O(size)
 def start_run(store: Path, layer: str, digest: str, pid: int, wait: str | None = None) -> None:  # O(size)
     with _lock(store):  # O(wait)
         lock = read_json(lock_path(store))  # O(size)
-        records = {k: v for k, v in _records(lock, layer).items() if k != str(pid) and (_live(v) or resumable(v))}  # O(runs)
+        records = {k: v for k, v in _records(lock, layer).items() if k != str(pid) and (_live(v) or resumable(v, True))}  # O(runs)
         records[str(pid)] = {"pid": pid, "digest": digest, **({"wait": wait} if wait else {})}  # O(1)
         lock[layer] = records  # O(1)
         write_json(lock_path(store), lock, sort_keys=False)  # insertion order is the run order | O(size)
@@ -196,7 +196,7 @@ def _live(record: dict[str, Any]) -> bool:  # O(1)
     return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and pid_alive(pid)  # O(1)
 
 
-def resumable(rec: dict[str, Any]) -> bool:  # a str wait command, and a live pid or an existing summary file | O(1)
+def resumable(rec: dict[str, Any], unchecked: bool = False) -> bool:  # a str wait command, and a live pid or an existing summary file; a summary that cannot be checked gives `unchecked` | O(1)
     wait = rec.get("wait")  # O(1)
     if not isinstance(wait, str):  # O(1)
         return False  # O(1)
@@ -204,7 +204,12 @@ def resumable(rec: dict[str, Any]) -> bool:  # a str wait command, and a live pi
         summary = Path(shlex.split(wait)[-1])  # O(1)
     except (ValueError, IndexError):  # O(1)
         return False  # O(1)
-    return _live(rec) or summary.exists()  # O(1)
+    if _live(rec):  # O(1)
+        return True  # O(1)
+    try:  # O(1)
+        return summary.exists()  # O(1)
+    except OSError:  # O(1)  Python 3.10 to 3.13 raise PermissionError and other stat errors
+        return unchecked  # O(1)
 
 
 def running(store: Path, layer: str, digest: str) -> bool:  # O(size)
