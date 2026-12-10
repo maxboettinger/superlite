@@ -1910,7 +1910,9 @@ def _sp_trust(tree: ast.AST, bound: dict[str, int]) -> set[str]:  # O(|tree|) | 
     return ok  # O(|tree|)
 
 
-def _own_names(code: str) -> set[str]:  # O(|tree|) | the names the code binds exactly once, by a module-level def, async def or class, and no other way: a bare call of one is no subprocess call (#1811)
+def _own_names(code: str) -> set[str]:  # O(|tree|) | in code that names no subprocess, the names it binds exactly once, by a module-level def, async def or class, and no other way: a bare call of one is no subprocess call (#1811)
+    if any(w in code for w in ("subprocess", "importlib", "__import__")):  # a base, a default value or a string may run one with no call spelled out  # O(len(code))
+        return set()  # O(1)
     try:  # O(1)
         tree = ast.parse(code)  # O(len(code))
     except (SyntaxError, ValueError, RecursionError, MemoryError):  # any doubt keeps the call a subprocess call  # O(1)

@@ -199,3 +199,12 @@ def test_decorated_def_blocks(P, tmp_path, monkeypatch, capsys):
 def test_def_with_module_object_rebind_blocks(P, tmp_path, monkeypatch, capsys, rebind):
     rc, err = _script(P, tmp_path, monkeypatch, capsys, OWN + rebind + "run(input())\n")
     assert rc == 2, err
+
+
+@pytest.mark.parametrize("code", ["import subprocess\n\n\nclass run(subprocess.Popen):\n pass\n\n\nrun(input())\n",
+                                  "import subprocess\n\n\ndef run(c, f=subprocess.run):\n    return f(c)\n\n\nrun(input())\n",
+                                  "import subprocess\n\n\ndef run(d):\n    print(d)\n\n\nrun(input())\n"])
+def test_own_name_with_subprocess_in_code_blocks(P, tmp_path, monkeypatch, capsys, code):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys, code)
+    assert rc == 2, err
+    assert _call_lines(err), err
