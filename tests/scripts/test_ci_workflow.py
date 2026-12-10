@@ -144,7 +144,7 @@ def test_workflow_pins_and_permissions():
     uses = re.findall(r"^\s*(?:-\s*)?uses:\s*(.+)$", text, re.M)
     assert uses
     for u in uses:
-        assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*", u.strip()), u
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", u.strip()), u
     assert re.search(r"^permissions: \{\}\s*$", text, re.M)
     assert re.search(r"^    permissions:\n      contents: read\n(?!      \S)", text, re.M)
     assert text.count("contents:") == 1 and not re.search(r"^\s+(?!contents)\w+: (read|write)$", text, re.M)

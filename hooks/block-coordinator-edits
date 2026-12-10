@@ -1086,7 +1086,7 @@ elif [ "$prot" = 1 ]; then
     'Blocked: .superlite/orchestrator.json and .superlite/human-replies.jsonl are never written directly. Change the orchestrator state only with `sl orchestrator ...` (for example `sl orchestrator approve --review <path>`); human-replies.jsonl is written only by the hook that records the human'"'"'s replies. .superlite/backlog.json is changed only by `sl backlog ...`.' >&2
 elif [ "$human" = 1 ]; then
   printf '%s\n' \
-    'Human orchestrator: no build starts until the human approves the plan. Write the review plan docs/plans/<date>-<topic>.review.md (see skills/writing-plans/review-plan.md), show its path with a five-line summary, ask the human to reply approve, end your turn, then run sl orchestrator approve --review <path>.' >&2
+    'Human orchestrator: no build starts until the human approves the plan. Write the review plan docs/plans/<date>-<topic>.review.md (see skills/writing-plans/review-plan.md), show its path with a five-line summary, ask the human to reply approve, end your turn, then run sl orchestrator approve --review <path>. Until the approval, read with Agent Explore (model: sonnet).' >&2
 else
   printf '%s\n' \
     'Blocked: the superlite coordinator must not write project code. Dispatch it instead:' \

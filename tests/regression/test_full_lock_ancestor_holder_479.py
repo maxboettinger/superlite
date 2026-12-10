@@ -24,9 +24,9 @@ fcntl.flock(fd, fcntl.LOCK_EX)
 os.ftruncate(fd, 0)
 os.write(fd, json.dumps({"pid": os.getpid(), "root": "/outer", "task": None, "started": time.time()}).encode())
 env = {k: v for k, v in os.environ.items() if k != "SUPERLITE_FULL_SUITE_LOCK"}
-t0 = time.time()
+t0 = time.monotonic()
 r = subprocess.run([sys.executable, script, "--full", "--lock-wait", "20"], cwd=proj, env=env, capture_output=True, text=True)
-print(json.dumps({"rc": r.returncode, "err": r.stderr, "secs": time.time() - t0}))
+print(json.dumps({"rc": r.returncode, "err": r.stderr, "secs": time.monotonic() - t0}))
 '''
 
 

@@ -1,0 +1,1 @@
+Build a small feature in this project: a command line tool `todo.py` that keeps a to-do list in a JSON file. It needs commands to add an item, list items, mark an item done and delete an item, and it should store the list between runs. Add tests for it.

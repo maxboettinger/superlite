@@ -1,0 +1,42 @@
+- start 83e7834b0da05b436b61db3c653063bcf5a0a108
+- unblocked: dispatched T1 T2 T3 T4 T5 at 00:10:28; waiting on fixes: none
+- tests fast passed=2 failed=1 skipped=0 seconds=0.3
+- tests fast passed=13 failed=2 skipped=0 seconds=0.5
+- tests fast passed=16 failed=9 skipped=0 seconds=1.5
+- tests fast passed=3 failed=0 skipped=0 seconds=0.2
+- tests fast passed=58 failed=1 skipped=0 seconds=9.4
+- tests fast passed=15 failed=0 skipped=0 seconds=0.5
+- tests fast passed=59 failed=0 skipped=0 seconds=6.9
+- tests fast passed=25 failed=0 skipped=0 seconds=1.9
+- commit T2 6a98354dc1 brainstorming research texts
+- commit T3 59d7e72101 hook Explore clause and researcher tools row
+- commit T4 e6c4b62df9 research-planning eval case
+- commit T5 3e32f083fc research-delegation graders drop Explore
+- tests fast passed=4 failed=1 skipped=0 seconds=0.3
+- tests fast passed=59 failed=0 skipped=0 seconds=5.9
+- tests fast passed=28 failed=0 skipped=0 seconds=0.6
+- commit T1 a80e602833 using-superlite and SDD research rule
+- tests fast passed=210 failed=0 skipped=0 seconds=13.0
+- tests full passed=22001 failed=0 skipped=17 seconds=218.0
+- commit T2 bb84f4ffcc brainstorming research texts
+- commit T3 3f91234e01 hook Explore clause and researcher tools row
+- commit T4 af5040b9d7 research-planning eval case
+- full suite round 0: 22001 passed, 0 failed, 17 skipped (test-summary-20261210T001603)
+- research-planning alone (evals flags, -j 6, both arms): $1.17; with-plugin research-first 0/3, fact-reads 0/3, facts-stated 3/3; baseline same
+- experiment E1 (W15, mxn, --ablation none, 3 runs each): V0 0/3, V1 (moved) 0/3, V2 (reworded) 0/3, V3 (reworded+moved, 1575 chars) 1/3, V4 0/3
+- plan pass: astra-3/sol-2, astra-5, astra-6, sol-4, sol-5 fixed (F1, F2); astra-4, sol-3, sol-6 rejected; astra-1/2, sol-1 are the lead's eval steps
+- question round 1: research-planning red; cost cap
+- tests fast passed=22 failed=0 skipped=0 seconds=0.7
+- answer-1 (Max): ship the texts, research-planning case to a follow-up; cost answer ($6 cap) applied only to a shipped case
+Ruling: [scope] #1717 S7: the research-planning eval case moves to a follow-up (Max's decision, answer 1), reverted in 01b6628e; #1717 gets Refs with an Unverified line, not Closes - why: red 0/3 with the approved S1 line, best of 4 variants 1/3 - cost if wrong: #1717's proof waits for the follow-up.
+Ruling: scripts/evals.sh keeps --max-cost-usd 5: Max's $6 answer applied only if the case shipped; the follow-up carries it - cost if wrong: none.
+- tests full passed=21994 failed=0 skipped=17 seconds=236.5
+- tests fast passed=5 failed=0 skipped=0 seconds=32.1
+- final review round 1: APPROVED (FR1, 0 findings); sol review-1: sol-1 and sol-3 fixed (F4), sol-4 fixed in the plan doc, sol-2 rejected; evals 10/10 green (cost 4.55), headless green, both on 01b6628e
+- commit T1 6d3022cc03 using-superlite and SDD research rule
+- commit T3 2cdcceb7c3 hook Explore clause and researcher tools row
+- tests full passed=21995 failed=0 skipped=17 seconds=235.8
+- final review round 2: CHANGES_REQUESTED (FR2, 1 finding: plan Ruling on the S4 clause placement), fixed in the plan doc
+- final review round 3: APPROVED (FR3, 0 findings)
+Ruling: skip headless - B542: headless ran green on 01b6628e; the only later skills change restores one SDD SKILL.md sentence main held before the batch ('Run each round's THEN LOG line.'), no hook or agent change
+Ruling: skip evals - B542: evals ran green on 01b6628e, 10 of 10 cases (research-delegation included, Explore no longer accepted); the only later skills change restores one SDD SKILL.md sentence main held before the batch ('Run each round's THEN LOG line.')

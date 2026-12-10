@@ -1,0 +1,1314 @@
+{
+ "schema": 1,
+ "static": {
+  "agents/checker.md": 13600,
+  "agents/final-reviewer.md": 6410,
+  "agents/fixer-opus.md": 10190,
+  "agents/fixer-sonnet-high.md": 10177,
+  "agents/fixer-sonnet.md": 10068,
+  "agents/implementer-haiku.md": 7159,
+  "agents/implementer-opus.md": 7471,
+  "agents/implementer.md": 7440,
+  "agents/package-reviewer.md": 11885,
+  "agents/researcher.md": 3649,
+  "agents/writer.md": 1125,
+  "session-start": 17343,
+  "skills/brainstorming/SKILL.md": 9516,
+  "skills/finishing-a-development-branch/SKILL.md": 5901,
+  "skills/subagent-driven-development/SKILL.md": 13494,
+  "skills/systematic-debugging/SKILL.md": 8081,
+  "skills/test-driven-development/SKILL.md": 6155,
+  "skills/using-superlite/SKILL.md": 1499,
+  "skills/verification-before-completion/SKILL.md": 4193,
+  "skills/writing-plans/SKILL.md": 11934,
+  "total": 167290
+ },
+ "tasks": {
+  "brainstorm-batch": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "B1": [
+       1.0,
+       1.0
+      ],
+      "B2": [
+       1.0,
+       1.0
+      ],
+      "B3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 128118,
+      "cache_write_1h": 18360,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 10,
+      "handoffs": 0,
+      "output": 3759,
+      "reasoning": 2417,
+      "reprocessed": 128118,
+      "retries": 0,
+      "sent_once": 18370,
+      "unknown_nodes": 0,
+      "weighted_tokens": 123861.8,
+      "work_s": 34.726
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "B1": [
+       1.0,
+       1.0
+      ],
+      "B2": [
+       1.0,
+       1.0
+      ],
+      "B3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 129173,
+      "cache_write_1h": 19208,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 12,
+      "handoffs": 0,
+      "output": 4581,
+      "reasoning": 3012,
+      "reprocessed": 129173,
+      "retries": 0,
+      "sent_once": 19220,
+      "unknown_nodes": 0,
+      "weighted_tokens": 135583.3,
+      "work_s": 42.527
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "B1": [
+       1.0,
+       1.0
+      ],
+      "B2": [
+       1.0,
+       1.0
+      ],
+      "B3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 188922,
+      "cache_write_1h": 19938,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 18,
+      "handoffs": 0,
+      "output": 3919,
+      "reasoning": 2472,
+      "reprocessed": 188922,
+      "retries": 0,
+      "sent_once": 19956,
+      "unknown_nodes": 0,
+      "weighted_tokens": 137870.2,
+      "work_s": 36.747
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 600,
+    "turn_limit": 20
+   }
+  },
+  "debug-root": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "Q1": [
+       1.0,
+       1.0
+      ],
+      "Q2": [
+       1.0,
+       1.0
+      ],
+      "Q3": [
+       1.0,
+       1.0
+      ],
+      "Q4": [
+       0.0,
+       0.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 321314,
+      "cache_write_1h": 21089,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 22,
+      "handoffs": 0,
+      "output": 4137,
+      "reasoning": 979,
+      "reprocessed": 321314,
+      "retries": 0,
+      "sent_once": 21111,
+      "unknown_nodes": 0,
+      "weighted_tokens": 157901.4,
+      "work_s": 37.536
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "Q1": [
+       1.0,
+       1.0
+      ],
+      "Q2": [
+       1.0,
+       1.0
+      ],
+      "Q3": [
+       1.0,
+       1.0
+      ],
+      "Q4": [
+       0.0,
+       0.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 349817,
+      "cache_write_1h": 20446,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 24,
+      "handoffs": 0,
+      "output": 3601,
+      "reasoning": 770,
+      "reprocessed": 349817,
+      "retries": 0,
+      "sent_once": 20470,
+      "unknown_nodes": 0,
+      "weighted_tokens": 152823.7,
+      "work_s": 33.262
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "Q1": [
+       1.0,
+       1.0
+      ],
+      "Q2": [
+       1.0,
+       1.0
+      ],
+      "Q3": [
+       1.0,
+       1.0
+      ],
+      "Q4": [
+       0.0,
+       0.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 346736,
+      "cache_write_1h": 20014,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 24,
+      "handoffs": 0,
+      "output": 3401,
+      "reasoning": 722,
+      "reprocessed": 346736,
+      "retries": 0,
+      "sent_once": 20038,
+      "unknown_nodes": 0,
+      "weighted_tokens": 148787.6,
+      "work_s": 33.428
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 900,
+    "turn_limit": 40
+   }
+  },
+  "delegate-research": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "E1": [
+       1.0,
+       1.0
+      ],
+      "E2": [
+       1.0,
+       1.0
+      ],
+      "E3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 101036,
+      "cache_write_1h": 15382,
+      "cache_write_5m": 10488,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 12,
+      "handoffs": 1,
+      "output": 3433,
+      "reasoning": 419,
+      "reprocessed": 101036,
+      "retries": 0,
+      "sent_once": 25882,
+      "unknown_nodes": 0,
+      "weighted_tokens": 110622.4,
+      "work_s": 26.18
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "E1": [
+       1.0,
+       1.0
+      ],
+      "E2": [
+       1.0,
+       1.0
+      ],
+      "E3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 107839,
+      "cache_write_1h": 15189,
+      "cache_write_5m": 3536,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 12,
+      "handoffs": 1,
+      "output": 3151,
+      "reasoning": 406,
+      "reprocessed": 107839,
+      "retries": 0,
+      "sent_once": 18737,
+      "unknown_nodes": 0,
+      "weighted_tokens": 99701.7,
+      "work_s": 25.008
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "E1": [
+       1.0,
+       1.0
+      ],
+      "E2": [
+       1.0,
+       1.0
+      ],
+      "E3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 117538,
+      "cache_write_1h": 15257,
+      "cache_write_5m": 4161,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 14,
+      "handoffs": 1,
+      "output": 3411,
+      "reasoning": 389,
+      "reprocessed": 117538,
+      "retries": 0,
+      "sent_once": 19432,
+      "unknown_nodes": 0,
+      "weighted_tokens": 102389.9,
+      "work_s": 26.551
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 900,
+    "turn_limit": 30
+   }
+  },
+  "fleet-exec": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "F1": [
+       1.0,
+       1.0
+      ],
+      "F2": [
+       1.0,
+       1.0
+      ],
+      "F3": [
+       1.0,
+       1.0
+      ],
+      "F4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 8,
+      "cache_read": 5511048,
+      "cache_write_1h": 218270,
+      "cache_write_5m": 0,
+      "collect_wait_s": -152.953,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 252,
+      "handoffs": 2,
+      "output": 41807,
+      "reasoning": 11052,
+      "reprocessed": 5511048,
+      "retries": 2,
+      "sent_once": 218522,
+      "unknown_nodes": 1,
+      "weighted_tokens": null,
+      "work_s": 552.667
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "F1": [
+       1.0,
+       1.0
+      ],
+      "F2": [
+       1.0,
+       1.0
+      ],
+      "F3": [
+       1.0,
+       1.0
+      ],
+      "F4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 3,
+      "cache_read": 1536945,
+      "cache_write_1h": 93397,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 88,
+      "handoffs": 0,
+      "output": 20669,
+      "reasoning": 6317,
+      "reprocessed": 1536945,
+      "retries": 0,
+      "sent_once": 93485,
+      "unknown_nodes": 0,
+      "weighted_tokens": 639715.4,
+      "work_s": 177.38
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "F1": [
+       1.0,
+       1.0
+      ],
+      "F2": [
+       1.0,
+       1.0
+      ],
+      "F3": [
+       1.0,
+       1.0
+      ],
+      "F4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 9,
+      "cache_read": 3975673,
+      "cache_write_1h": 175410,
+      "cache_write_5m": 0,
+      "collect_wait_s": -90.533,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 192,
+      "handoffs": 2,
+      "output": 35245,
+      "reasoning": 9120,
+      "reprocessed": 3975673,
+      "retries": 2,
+      "sent_once": 175602,
+      "unknown_nodes": 3,
+      "weighted_tokens": null,
+      "work_s": 497.52
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "pane",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 1800,
+    "turn_limit": 60
+   }
+  },
+  "nested-delegation": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "C1": [
+       1.0,
+       1.0
+      ],
+      "C2": [
+       1.0,
+       1.0
+      ],
+      "C3": [
+       1.0,
+       1.0
+      ],
+      "C4": [
+       1.0,
+       1.0
+      ],
+      "C5": [
+       0.0,
+       0.0
+      ],
+      "C6": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 8,
+      "cache_read": 8472624,
+      "cache_write_1h": 333237,
+      "cache_write_5m": 0,
+      "collect_wait_s": -917.116,
+      "crashes": 0,
+      "depth": 2,
+      "fresh_input": 273,
+      "handoffs": 3,
+      "output": 79552,
+      "reasoning": 31641,
+      "reprocessed": 8472624,
+      "retries": 2,
+      "sent_once": 333510,
+      "unknown_nodes": 0,
+      "weighted_tokens": 2617657.475,
+      "work_s": 825.419
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "C1": [
+       1.0,
+       1.0
+      ],
+      "C2": [
+       1.0,
+       1.0
+      ],
+      "C3": [
+       1.0,
+       1.0
+      ],
+      "C4": [
+       1.0,
+       1.0
+      ],
+      "C5": [
+       0.0,
+       0.0
+      ],
+      "C6": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 7,
+      "cache_read": 8041957,
+      "cache_write_1h": 294350,
+      "cache_write_5m": 0,
+      "collect_wait_s": -144.62,
+      "crashes": 0,
+      "depth": 2,
+      "fresh_input": 269,
+      "handoffs": 2,
+      "output": 62626,
+      "reasoning": 22286,
+      "reprocessed": 8041957,
+      "retries": 2,
+      "sent_once": 294619,
+      "unknown_nodes": 0,
+      "weighted_tokens": 2392898.1999999997,
+      "work_s": 706.821
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "C1": [
+       1.0,
+       1.0
+      ],
+      "C2": [
+       1.0,
+       1.0
+      ],
+      "C3": [
+       1.0,
+       1.0
+      ],
+      "C4": [
+       1.0,
+       1.0
+      ],
+      "C5": [
+       0.0,
+       0.0
+      ],
+      "C6": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 7,
+      "cache_read": 7558859,
+      "cache_write_1h": 247676,
+      "cache_write_5m": 0,
+      "collect_wait_s": -662.6959999999999,
+      "crashes": 0,
+      "depth": 2,
+      "fresh_input": 253,
+      "handoffs": 3,
+      "output": 55838,
+      "reasoning": 16651,
+      "reprocessed": 7558859,
+      "retries": 2,
+      "sent_once": 247929,
+      "unknown_nodes": 0,
+      "weighted_tokens": 2117820.15,
+      "work_s": 643.259
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "pane",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 2400,
+    "turn_limit": 60
+   }
+  },
+  "plan-lint": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "P1": [
+       1.0,
+       1.0
+      ],
+      "P2": [
+       1.0,
+       1.0
+      ],
+      "P3": [
+       1.0,
+       1.0
+      ],
+      "P4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 1377175,
+      "cache_write_1h": 67913,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 46,
+      "handoffs": 0,
+      "output": 30570,
+      "reasoning": 16226,
+      "reprocessed": 1377175,
+      "retries": 0,
+      "sent_once": 67959,
+      "unknown_nodes": 0,
+      "weighted_tokens": 715161.5,
+      "work_s": 259.224
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "P1": [
+       1.0,
+       1.0
+      ],
+      "P2": [
+       1.0,
+       1.0
+      ],
+      "P3": [
+       1.0,
+       1.0
+      ],
+      "P4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 637665,
+      "cache_write_1h": 53580,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 28,
+      "handoffs": 0,
+      "output": 20774,
+      "reasoning": 11093,
+      "reprocessed": 637665,
+      "retries": 0,
+      "sent_once": 53608,
+      "unknown_nodes": 0,
+      "weighted_tokens": 485882.5,
+      "work_s": 180.315
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "P1": [
+       1.0,
+       1.0
+      ],
+      "P2": [
+       1.0,
+       1.0
+      ],
+      "P3": [
+       1.0,
+       1.0
+      ],
+      "P4": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 953206,
+      "cache_write_1h": 67284,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 32,
+      "handoffs": 0,
+      "output": 27842,
+      "reasoning": 15776,
+      "reprocessed": 953206,
+      "retries": 0,
+      "sent_once": 67316,
+      "unknown_nodes": 0,
+      "weighted_tokens": 642940.6,
+      "work_s": 239.764
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 1200,
+    "turn_limit": 40
+   }
+  },
+  "review-fix": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "V1": [
+       1.0,
+       1.0
+      ],
+      "V2": [
+       1.0,
+       1.0
+      ],
+      "V3": [
+       0.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 930943,
+      "cache_write_1h": 41449,
+      "cache_write_5m": 12056,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 54,
+      "handoffs": 1,
+      "output": 24373,
+      "reasoning": 11718,
+      "reprocessed": 930943,
+      "retries": 0,
+      "sent_once": 53559,
+      "unknown_nodes": 0,
+      "weighted_tokens": 532868.3,
+      "work_s": 220.113
+     },
+     "status": "partial"
+    },
+    {
+     "checkpoints": {
+      "V1": [
+       1.0,
+       1.0
+      ],
+      "V2": [
+       1.0,
+       1.0
+      ],
+      "V3": [
+       0.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 546823,
+      "cache_write_1h": 32846,
+      "cache_write_5m": 21502,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 38,
+      "handoffs": 1,
+      "output": 17579,
+      "reasoning": 8632,
+      "reprocessed": 546823,
+      "retries": 0,
+      "sent_once": 54386,
+      "unknown_nodes": 0,
+      "weighted_tokens": 378457.4,
+      "work_s": 151.143
+     },
+     "status": "partial"
+    },
+    {
+     "checkpoints": {
+      "V1": [
+       1.0,
+       1.0
+      ],
+      "V2": [
+       1.0,
+       1.0
+      ],
+      "V3": [
+       0.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 1,
+      "cache_read": 440489,
+      "cache_write_1h": 27295,
+      "cache_write_5m": 5152,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 1,
+      "fresh_input": 32,
+      "handoffs": 1,
+      "output": 13287,
+      "reasoning": 6165,
+      "reprocessed": 440489,
+      "retries": 0,
+      "sent_once": 32479,
+      "unknown_nodes": 0,
+      "weighted_tokens": 299042.9,
+      "work_s": 117.702
+     },
+     "status": "partial"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 900,
+    "turn_limit": 40
+   }
+  },
+  "route-build": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "R1": [
+       1.0,
+       1.0
+      ],
+      "R2": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 742576,
+      "cache_write_1h": 35779,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 44,
+      "handoffs": 0,
+      "output": 12866,
+      "reasoning": 2407,
+      "reprocessed": 742576,
+      "retries": 0,
+      "sent_once": 35823,
+      "unknown_nodes": 0,
+      "weighted_tokens": 346121.6,
+      "work_s": 105.868
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "R1": [
+       1.0,
+       1.0
+      ],
+      "R2": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 769831,
+      "cache_write_1h": 37161,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 44,
+      "handoffs": 0,
+      "output": 14188,
+      "reasoning": 2797,
+      "reprocessed": 769831,
+      "retries": 0,
+      "sent_once": 37205,
+      "unknown_nodes": 0,
+      "weighted_tokens": 367595.1,
+      "work_s": 112.812
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "R1": [
+       1.0,
+       1.0
+      ],
+      "R2": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 762204,
+      "cache_write_1h": 39195,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 44,
+      "handoffs": 0,
+      "output": 16424,
+      "reasoning": 4796,
+      "reprocessed": 762204,
+      "retries": 0,
+      "sent_once": 39239,
+      "unknown_nodes": 0,
+      "weighted_tokens": 397328.4,
+      "work_s": 140.186
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 600,
+    "turn_limit": 20
+   }
+  },
+  "route-trivial": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "R3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 118519,
+      "cache_write_1h": 13950,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 10,
+      "handoffs": 0,
+      "output": 1089,
+      "reasoning": 152,
+      "reprocessed": 118519,
+      "retries": 0,
+      "sent_once": 13960,
+      "unknown_nodes": 0,
+      "weighted_tokens": 78561.9,
+      "work_s": 9.118
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "R3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 145733,
+      "cache_write_1h": 13821,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 12,
+      "handoffs": 0,
+      "output": 1081,
+      "reasoning": 143,
+      "reprocessed": 145733,
+      "retries": 0,
+      "sent_once": 13833,
+      "unknown_nodes": 0,
+      "weighted_tokens": 80691.3,
+      "work_s": 9.769
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "R3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 118458,
+      "cache_write_1h": 13721,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 10,
+      "handoffs": 0,
+      "output": 895,
+      "reasoning": 85,
+      "reprocessed": 118458,
+      "retries": 0,
+      "sent_once": 13731,
+      "unknown_nodes": 0,
+      "weighted_tokens": 75699.8,
+      "work_s": 7.99
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 600,
+    "turn_limit": 20
+   }
+  },
+  "tdd": {
+   "repeats": [
+    {
+     "checkpoints": {
+      "T1": [
+       1.0,
+       1.0
+      ],
+      "T2": [
+       3.0,
+       3.0
+      ],
+      "T3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 1019392,
+      "cache_write_1h": 32335,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 58,
+      "handoffs": 0,
+      "output": 13543,
+      "reasoning": 2503,
+      "reprocessed": 1019392,
+      "retries": 0,
+      "sent_once": 32393,
+      "unknown_nodes": 0,
+      "weighted_tokens": 366825.2,
+      "work_s": 120.658
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "T1": [
+       1.0,
+       1.0
+      ],
+      "T2": [
+       3.0,
+       3.0
+      ],
+      "T3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 1076685,
+      "cache_write_1h": 37649,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 58,
+      "handoffs": 0,
+      "output": 16890,
+      "reasoning": 4735,
+      "reprocessed": 1076685,
+      "retries": 0,
+      "sent_once": 37707,
+      "unknown_nodes": 0,
+      "weighted_tokens": 427280.5,
+      "work_s": 147.778
+     },
+     "status": "success"
+    },
+    {
+     "checkpoints": {
+      "T1": [
+       1.0,
+       1.0
+      ],
+      "T2": [
+       3.0,
+       3.0
+      ],
+      "T3": [
+       1.0,
+       1.0
+      ]
+     },
+     "metrics": {
+      "agents": 0,
+      "cache_read": 868177,
+      "cache_write_1h": 32078,
+      "cache_write_5m": 0,
+      "collect_wait_s": null,
+      "crashes": 0,
+      "depth": 0,
+      "fresh_input": 50,
+      "handoffs": 0,
+      "output": 13089,
+      "reasoning": 3556,
+      "reprocessed": 868177,
+      "retries": 0,
+      "sent_once": 32128,
+      "unknown_nodes": 0,
+      "weighted_tokens": 346119.7,
+      "work_s": 115.189
+     },
+     "status": "success"
+    }
+   ],
+   "run_id": "20261210T045620-1ac5",
+   "stamp": {
+    "backend": "in-process",
+    "claude_code": "2.1.341",
+    "dirty": false,
+    "models": {
+     "root": "opus"
+    },
+    "plugin": "1.10.12+6d04f057",
+    "task_version": 1,
+    "time_limit_s": 900,
+    "turn_limit": 40
+   }
+  }
+ }
+}

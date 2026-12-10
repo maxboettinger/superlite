@@ -126,9 +126,9 @@ def test_cost_cap_skips(env):
 
 
 def test_timeout_kills_by_pid(env):
-    t0 = time.time()
+    t0 = time.monotonic()
     rc, rows = run(env, "--timeout", "1", agent="--sleep 30")
-    assert rows and time.time() - t0 < 25  # a missed kill would wait 30 s per run
+    assert rows and time.monotonic() - t0 < 25  # a missed kill would wait 30 s per run
     assert all(r["end"] == "timeout" for r in rows)
 
 

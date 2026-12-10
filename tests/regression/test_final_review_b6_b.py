@@ -13,8 +13,12 @@ RED = "def test_x():\n    assert 1 == 2\n"
 GREEN = "def test_x():\n    assert 1 == 1\n"
 
 
-def rt(cwd, *args):
-    env = {**os.environ, "SUPERLITE_SL": str(FAKE_SL)}
+HOST = ("SUPERLITE_STATE_DIR", "SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR")
+
+
+def rt(cwd, *args):  # the host session's run state stays out: its plan's T3 would pick the test command and state folder
+    env = {k: v for k, v in os.environ.items() if k not in HOST and not k.startswith("SUPERLITE_FLEET_")}
+    env["SUPERLITE_SL"] = str(FAKE_SL)
     return subprocess.run([sys.executable, str(SCRIPTS / "run_tests.py"), *args], cwd=cwd, capture_output=True,
                           text=True, timeout=120, env=env)
 

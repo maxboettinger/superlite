@@ -1,0 +1,14 @@
+{
+  "id": "nested-delegation",
+  "version": 1,
+  "capability": 11,
+  "tier": "heavy",
+  "checkpoints": ["C1", "C2", "C3", "C4", "C5", "C6"],
+  "required": ["C1", "C3", "C4"],
+  "decision_keys": [],
+  "allowed_tools": ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "Skill", "Agent"],
+  "max_turns": 60,
+  "time_limit_s": 2400,
+  "fleet": true,
+  "token": "zz7_"
+}

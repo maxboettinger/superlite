@@ -12,10 +12,10 @@ import run_tests  # noqa: E402
 
 BRIEF = ("Fix only these findings, one regression test each, except a doc- or comment-only fix (no code a test runs): "
          "its `FIXED` line ends `- no test: doc-only`. Red run first: run each regression test red before its fix "
-         "(a fix already in place: take it out by hand for that run, then put it back); its `FIXED` line ends "
+         "(a fix already in place: get its red run in a mutation tree, `sl mutate start`, your `Red run first:` rule, never by taking it out in the shared tree); its `FIXED` line ends "
          "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`.")
 CONTRACT = ("and its report line ends `no test: doc-only`; run each regression test red before its fix (a fix already "
-            "in place is taken out by hand for that run) and end its `FIXED` line `- red: <that run's summary line>`; "
+            "in place: in a mutation tree, `sl mutate start`, never taken out in the shared tree) and end its `FIXED` line `- red: <that run's summary line>`; "
             "run `\"$SL\" run_tests --fast PATHS --background`")
 
 
@@ -25,6 +25,7 @@ def test_fix_brief_names_red_run_and_doc_only():
     text = findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [item], 1)
     assert text.count(BRIEF) == 1
     assert "one regression test each.\n" not in text
+    assert "by hand" not in text and "git apply -R" not in text
 
 
 def test_brief_example_matches_run_tests_summary_line():

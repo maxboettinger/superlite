@@ -11,11 +11,11 @@ OLD_RULES = [
     "`brainstorming`, no menu", "sl orchestrator set human|ai",
     "build `brainstorming`", "plan `writing-plans`", "bug `systematic-debugging`",
     "TDD `test-driven-development`", "done `verification-before-completion`", "finish `finishing-a-development-branch`",
-    "**2+ tasks: `subagent-driven-development`,**",
+    "2+ tasks: `subagent-driven-development`,",
     "inline only if small (one task, few files; say so)", "Bounded (existing flow)", "fresh `superlite:final-reviewer`",
     "<skill-dir>/../subagent-driven-development/scripts/sl <tool>", "never `python`",
     "sl feedback add --kind bug|slow|unclear|repeat|idea", "don't fix mid-task",
-    "**Superlite broke/unclear?**", '"<what, where, expected>"',
+    "Superlite broke/unclear?", '"<what, where, expected>"',
     "references/<harness>-tools.md", "agents/*.md",
 ]
 

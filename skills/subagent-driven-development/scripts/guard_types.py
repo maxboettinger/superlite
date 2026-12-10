@@ -8,6 +8,7 @@ class Redirect:  # O(1)
     target: str  # O(1)
     glob: str = field(default="", compare=False)  # the target's glob/brace flag, as Segment.globs | O(1)
     bare: bool = field(default=True, compare=False)  # an expansion of the target sits outside double quotes | O(1)
+    fd: str = field(default="", compare=False)  # the fd word glued before the operator (`2`, `{fd}`), display only | O(1)
 
 
 @dataclass
