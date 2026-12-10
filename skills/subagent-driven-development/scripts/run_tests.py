@@ -3744,6 +3744,7 @@ def half_run(a: argparse.Namespace, half: str, fast: list[str], scratch: Path, *
         with contextlib.redirect_stdout(buf):  # the half prints no count line of its own: the call prints one (#1782) | O(1)
             rc = run(b)  # O(the run)
     finally:  # O(o)
+        a.worktree_run = bool(getattr(a, "worktree_run", False) or getattr(b, "worktree_run", False))  # a limit kill or crash leaves the half's copy behind: run_main reads a (#1372) | O(1)
         lines = buf.getvalue().splitlines()  # O(o)
         b.count_line = next((ln for ln in reversed(lines) if re.fullmatch(r"\d+ \d+ \d+ [\d.]+", ln)), None)  # O(o)
         rest = [ln for ln in lines if ln != b.count_line]  # O(o)
