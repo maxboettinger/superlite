@@ -193,8 +193,8 @@ def test_scratch_sigterm_removes_tree(repo):
     p = subprocess.Popen([sys.executable, str(WORKTREE), "scratch", "--", 'echo $$ > "$SUPERLITE_RUN_ROOT/pid"; exec sleep 30'],
                          cwd=str(repo), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=clean_env())
     pidf = repo / "pid"
-    end = time.time() + 10
-    while time.time() < end and not (pidf.exists() and pidf.read_text().strip()):
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not (pidf.exists() and pidf.read_text().strip()):
         time.sleep(0.05)
     assert pidf.exists()
     child = int(pidf.read_text().strip())
@@ -202,9 +202,9 @@ def test_scratch_sigterm_removes_tree(repo):
     assert p.wait(timeout=15) == 143
     p.communicate()
     assert scratch_dirs(repo) == []
-    end = time.time() + 5
+    end = time.monotonic() + 5
     alive = True
-    while time.time() < end and alive:
+    while time.monotonic() < end and alive:
         try:
             os.kill(child, 0)
             time.sleep(0.1)
@@ -214,8 +214,8 @@ def test_scratch_sigterm_removes_tree(repo):
 
 
 def _dead(pid, secs=5):
-    end = time.time() + secs
-    while time.time() < end:
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -230,8 +230,8 @@ def test_scratch_second_sigterm_still_kills_group(repo):
                           'trap "" TERM HUP; echo $$ > "$SUPERLITE_RUN_ROOT/pid"; while :; do sleep 1; done'],
                          cwd=str(repo), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=clean_env())
     pidf = repo / "pid"
-    end = time.time() + 10
-    while time.time() < end and not (pidf.exists() and pidf.read_text().strip()):
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not (pidf.exists() and pidf.read_text().strip()):
         time.sleep(0.05)
     child = int(pidf.read_text().strip())
     p.send_signal(signal.SIGTERM)
@@ -268,8 +268,8 @@ def test_scratch_second_sigint_still_kills_group(repo):
                           'trap "" TERM HUP INT; echo $$ > "$SUPERLITE_RUN_ROOT/pid"; while :; do sleep 1; done'],
                          cwd=str(repo), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=clean_env())
     pidf = repo / "pid"
-    end = time.time() + 10
-    while time.time() < end and not (pidf.exists() and pidf.read_text().strip()):
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not (pidf.exists() and pidf.read_text().strip()):
         time.sleep(0.05)
     child = int(pidf.read_text().strip())
     p.send_signal(signal.SIGINT)
@@ -291,8 +291,8 @@ def test_scratch_sigterm_stop_is_prompt(repo):
     p = subprocess.Popen([sys.executable, str(WORKTREE), "scratch", "--", 'echo $$ > "$SUPERLITE_RUN_ROOT/pid"; exec sleep 30'],
                          cwd=str(repo), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=clean_env())
     pidf = repo / "pid"
-    end = time.time() + 10
-    while time.time() < end and not (pidf.exists() and pidf.read_text().strip()):
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not (pidf.exists() and pidf.read_text().strip()):
         time.sleep(0.05)
     time.sleep(0.5)
     start = time.monotonic()

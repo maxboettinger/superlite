@@ -1710,7 +1710,7 @@ def parse_probe_entry(text: str) -> dict[str, str]:  # O(m) total
 class ServerHandle:  # O(1)
     """A real server in its own process (own PID), port 0; killed by PID in close()."""  # O(1)
 
-    def __init__(self, root: Path, target: str, args: str | None, timeout: float = 20.0) -> None:  # O(T/0.05 * X) poll worst + process spawn
+    def __init__(self, root: Path, target: str, args: str | None, timeout: float = 60.0) -> None:  # O(T/0.05 * X) poll worst + process spawn
         self.tmp = tempfile.mkdtemp(prefix="pt_review_")  # O(1)
         self.out_path = Path(self.tmp) / "out.txt"  # O(1)
         self.err_path = Path(self.tmp) / "err.txt"  # O(1)
@@ -1721,20 +1721,29 @@ class ServerHandle:  # O(1)
             cwd=root, env=project_env(root), stdout=self._out, stderr=self._err, stdin=subprocess.DEVNULL)  # O(1)
         self.info: dict[str, Any] | None = None  # O(1)
         self.error: str | None = None  # O(1)
-        deadline = time.time() + timeout  # O(1)
-        while time.time() < deadline:  # O(T/0.05) polls worst
-            text = self.out_path.read_text(encoding="utf-8", errors="replace")  # O(X) re-reads whole output file each poll
-            for ln in text.splitlines():  # O(X) re-splits all lines each poll
-                if ln.startswith("@@READY@@"):  # O(1) per line
-                    self.info = json.loads(ln[9:])  # O(1)
-                elif ln.startswith("@@ERR@@"):  # O(1)
-                    self.error = ln[7:]  # O(1)
+        deadline = time.monotonic() + timeout  # a stepping wall clock must not end the wait | O(1)
+        while time.monotonic() < deadline:  # O(T/0.05) polls worst
+            self.info, self.error = self._read_out()  # O(X)
             if self.info or self.error or self.proc.poll() is not None:  # O(1)
                 break  # O(1)
             time.sleep(0.05)  # O(1) sleep 50 ms
+        self.info, self.error = self._read_out()  # a line written after the last poll still counts | O(X)
         if not self.info and not self.error:  # O(1)
+            rc = self.proc.poll()  # O(1)
+            why = f" in {timeout:g} s" if rc is None else f": exited {rc}"  # O(1)
             tail = self.err_path.read_text(encoding="utf-8", errors="replace").strip()[-200:]  # O(1)
-            self.error = "server did not start" + (f": {tail}" if tail else "")  # O(1)
+            self.error = "server did not start" + why + (f": {tail}" if tail else "")  # O(1)
+
+    def _read_out(self) -> tuple[dict[str, Any] | None, str | None]:  # O(X) re-reads and re-splits the whole output file
+        info: dict[str, Any] | None = None  # O(1)
+        error: str | None = None  # O(1)
+        text = self.out_path.read_text(encoding="utf-8", errors="replace")  # O(X)
+        for ln in text[:text.rfind("\n") + 1].splitlines():  # complete lines only: the child may be mid-write | O(X)
+            if ln.startswith("@@READY@@"):  # O(1) per line
+                info = json.loads(ln[9:])  # O(1)
+            elif ln.startswith("@@ERR@@"):  # O(1)
+                error = ln[7:]  # O(1)
+        return info, error  # O(1)
 
     def request(self, method: str, path: str, body: object) -> tuple[int, bytes]:  # O(response size) + network round trip
         info = self.info  # O(1)

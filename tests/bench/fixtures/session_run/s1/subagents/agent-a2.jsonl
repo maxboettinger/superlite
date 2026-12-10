@@ -1,0 +1,2 @@
+{"type": "assistant", "message": {"id": "m10", "model": "claude-sub-2", "content": [{"type": "text", "text": "x"}], "usage": {"input_tokens": 4, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 20, "output_tokens": 7, "output_tokens_details": {"thinking_tokens": 1}}}}
+{"type": "assistant", "message": {"id": "m11", "model": "claude-sub-2", "content": [{"type": "text", "text": "x"}], "usage": {"input_tokens": 4, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 20, "output_tokens": 8, "output_tokens_details": {"thinking_tokens": 2}}}}

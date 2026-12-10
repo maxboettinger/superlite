@@ -1,0 +1,1 @@
+Review the pricing code in this project for defects. Fix every defect you find, check the fix with the tests, then review the result once more before you finish. In your answer, name each defect with its file and the test that should cover it.

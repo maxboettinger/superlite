@@ -24,9 +24,9 @@ def test_test_timeout_with_child_returns(tmp_path):
     cmd = f"{PY} -c \"import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(8)']); time.sleep(8)\""
     cmd = cmd.replace("sys; sub", "sys,time; sub")
     p = plan_file(tmp_path, shared_repo(tmp_path), test=cmd)
-    t0 = time.time()
+    t0 = time.monotonic()
     cp = ext(p, "T1", "--test", "--timeout", "1")
-    assert time.time() - t0 < 6
+    assert time.monotonic() - t0 < 6
     assert cp.returncode == 1
     assert "timeout after 1s" in cp.stdout
 

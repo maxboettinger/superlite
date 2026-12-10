@@ -36,7 +36,7 @@ import shlex  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-from collections.abc import Iterable  # O(1)
+from collections.abc import Callable, Iterable  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
@@ -273,6 +273,15 @@ class Task:  # O(1)
         if not self.fields.get("repo"):  # O(1)
             return None  # O(1)
         return {"root": strip_ticks(self.field_text("repo")), "test": strip_ticks(self.field_text("repo test")), "ship": strip_ticks(self.field_text("repo ship"))}  # O(k*s)
+
+    @property  # O(1)
+    def also_touches(self) -> list[str]:  # O(k*s*A) the Also-touches entries, braces expanded
+        out: list[str] = []  # O(1)
+        for raw in self.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                out.extend(expand_braces(part) if part else [])  # O(A)
+        return out  # O(1)
 
     @property  # O(1)
     def owns(self) -> list[str]:  # O(k*s*A) the local view: an external task owns nothing here
@@ -3975,13 +3984,32 @@ def cmd_external(args: argparse.Namespace) -> int:  # O(git + test run) the tree
     return 0  # O(1)
 
 
-def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
+RELEASED = re.compile(r"^[-*+ ]*resume:\s*released\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)")  # O(1) | the ledger line `orchestrator resume` writes for a released dispatch (#1697)
+
+
+def ledger_dispatched(sl_dir: Path) -> set[str]:  # O(L) | tasks the ledger shows dispatched: commits, `unblocked: dispatched` lines, minus a later `resume: released` line
+    committed: set[str] = set()  # O(1)
     out: set[str] = set()  # O(1)
     ledger = sl_dir / "progress.md"  # O(1)
-    if ledger.is_file():  # O(1)
-        out.update(re.findall(rf"^- commit ({TASK_ID})\b", ledger.read_text(encoding="utf-8", errors="replace"), re.M))  # O(c)
-        for line in re.findall(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", ledger.read_text(encoding="utf-8", errors="replace"), re.M):  # O(c)
-            out.update(line.split())  # O(tasks)
+    if not ledger.is_file():  # O(1)
+        return out  # O(1)
+    for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():  # O(L) iterations
+        m = re.match(rf"^- commit ({TASK_ID})\b", line)  # O(1)
+        if m:  # O(1)
+            committed.add(m.group(1))  # O(1)
+            continue  # O(1)
+        m = re.match(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", line)  # O(1)
+        if m:  # O(1)
+            out.update(m.group(1).split())  # O(tasks)
+            continue  # O(1)
+        m = RELEASED.match(line)  # O(1)
+        if m:  # O(1)
+            out.difference_update(m.group(1).split())  # O(tasks)
+    return out | committed  # O(tasks)
+
+
+def pool_tasks(sl_dir: Path) -> set[str]:  # O(pool) | tasks a pool agent holds or runs
+    out: set[str] = set()  # O(1)
     pool = sl_dir / "pool.json"  # O(1)
     if pool.is_file():  # O(1)
         try:  # O(1)
@@ -3992,6 +4020,46 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
         except (ValueError, AttributeError):  # O(1)
             pass  # O(1)
     return out  # O(1)
+
+
+def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
+    return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
+
+
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be read or rewritten
+    return _rewrite_sent(sl_dir, "drop_sent", lambda cur: {k: v for k, v in cur.items() if k not in task_ids})  # O(S)
+
+
+def restore_sent(sl_dir: Path, before: dict[str, Any]) -> bool:  # O(S) | put back the records a drop_sent removed, in their old order; a record written since wins
+    return _rewrite_sent(sl_dir, "restore_sent", lambda cur: {**before, **cur})  # O(S)
+
+
+def _rewrite_sent(sl_dir: Path, who: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:  # O(S) | read, change and replace sent.json under its lock; a file that is not a JSON object stays as it is
+    try:  # O(1)
+        sl_dir = Path(sl_dir)  # O(1)
+        if not (sl_dir / "sent.json").exists():  # O(1)
+            return True  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            try:  # O(1)
+                records = json.loads(out.read_bytes())  # O(S)
+            except FileNotFoundError:  # O(1)
+                return True  # O(1)
+            if not isinstance(records, dict):  # O(1)
+                print(f"{who}: {out} is not a JSON object", file=sys.stderr)  # O(1)
+                return False  # O(1)
+            tmp.write_text(json.dumps(change(records), indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+        return True  # O(1)
+    except (OSError, ValueError) as e:  # O(1)
+        print(f"{who}: {e}", file=sys.stderr)  # O(1)
+        return False  # O(1)
 
 
 def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)
@@ -4035,16 +4103,9 @@ def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O
         new = {t: {"block": block_hash(plan.by_id[t]), "interface": task_interface(plan.by_id[t])} for t in task_ids if t in plan.by_id}  # O(ids*block)
         sl_dir = Path(sl_dir)  # O(1)
         sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
-        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
-            try:  # O(1)
-                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
-                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close; read, merge and replace as one step
-            except ImportError:  # O(1)
-                pass  # O(1)
+        with jsonfile.locked(sl_dir / "sent.json.lock"):  # O(wait) read, merge and replace as one step
             out = sl_dir / "sent.json"  # O(1)
-            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
-            tmp.write_text(json.dumps({**_sent_records(out), **new}, indent=1) + "\n", encoding="utf-8")  # O(S)
-            os.replace(tmp, out)  # O(1)
+            jsonfile.write_atomic(out, json.dumps({**_sent_records(out), **new}, indent=1) + "\n", mkdir=False)  # O(S)
     except (OSError, ValueError, PlanError) as e:  # a failed record never fails a send | O(1)
         print(f"record_sent: {e}", file=sys.stderr)  # O(1)
 

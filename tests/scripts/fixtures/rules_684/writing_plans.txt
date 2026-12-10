@@ -155,7 +155,7 @@ Self-contained modules get none. |
 Self-review checklist
 Server-->>Client: 200 {cells}
 Server->>Workbook: set(ref, raw)
-Show it in plain text, not AskUserQuestion (the hook checks your typed reply; an AskUserQuestion answer does not count): the path, a five-line summary and "Reply approve to start, or tell me what to change".
+Show it in plain text, not AskUserQuestion (the hook checks your typed reply; an AskUserQuestion answer counts only when its question or picked option names approval): the path, a five-line summary and "Reply approve to start, or tell me what to change".
 Size, not depth: a task is the smallest unit with its own test cycle that a reviewer could reject alone.
 Skip it for self-contained modules (slug, feed, errors).
 Something that looks over 6 min is two blocks from the start (server / UI, engine / CLI), not one block that lint sends back.

@@ -50,7 +50,7 @@ def test_main_lines_and_refusals(run_world, monkeypatch, capsys):
     monkeypatch.setattr(fl.state, "git_root", lambda p: str(run_world.root))
     assert fl.main(["--layer", "tui"]) == 0
     assert capsys.readouterr().out.strip() == "W5 layer-tui started account=claude3 pane=w6:p2"
-    assert fl.main(["--layer", "unit"]) == 2 and "unknown layer unit (headless, tui, evals)" in capsys.readouterr().err
+    assert fl.main(["--layer", "unit"]) == 2 and "unknown layer unit (headless, tui, evals, bench)" in capsys.readouterr().err
     (run_world.root / "scripts" / "test_layers.py").unlink()
     assert fl.main(["--layer", "headless"]) == 2 and "no scripts/test_layers.py" in capsys.readouterr().err
 
@@ -88,3 +88,17 @@ def test_herdr_failure_prints_blocked_and_frees_the_worker(run_world, monkeypatc
         fl.run(run_world.sd, "evals", run_world.root, env={"HOME": "/u"})
     assert e.value.code == 3 and capsys.readouterr().out.strip() == "BLOCKED: W5 layer evals not_found: pane gone"
     assert json.loads((run_world.sd / "fleet.json").read_text())["workers"]["W5"]["state"] == "blocked"
+
+
+def test_fleet_layer_accepts_bench():
+    assert "bench" in fl.LAYERS
+
+
+def test_fleet_md_lists_bench():
+    text = (Path(__file__).resolve().parents[2] / "docs" / "fleet.md").read_text()
+    assert text.count("headless|tui|evals|bench") == 2
+
+
+def test_skill_fleet_md_lists_bench():
+    text = (Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "fleet.md").read_text()
+    assert "--layer headless|tui|evals|bench" in text

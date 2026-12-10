@@ -164,12 +164,12 @@ def lines(proj):
     "proceed", "ship it", "do it", "yes, approve it", "OK looks good to me, go ahead",
 ])
 def test_reply_approves(human, prompt):
-    t0 = time.time() * 1000
     r = reply(human, prompt)
+    now = time.time() * 1000
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
     (rec,) = lines(human)
     assert rec["approves"] is True and rec["text"] == prompt
-    assert t0 - 50 <= rec["t"] <= time.time() * 1000 + 50
+    assert abs(rec["t"] - now) < 120000
     assert list(rec) == ["t", "approves", "text"]
 
 

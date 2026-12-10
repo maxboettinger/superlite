@@ -865,9 +865,9 @@ def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
     p = subprocess.Popen([sys.executable, str(script), str(SCRIPTS), entry, str(marks), str(root)], env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        end = time.time() + 20
+        end = time.monotonic() + 20
         while len(list(marks.glob("started-*"))) < 2:
-            assert p.poll() is None and time.time() < end, "attempts did not start"
+            assert p.poll() is None and time.monotonic() < end, "attempts did not start"
             time.sleep(0.05)
         os.kill(p.pid, sig)
         time.sleep(0.1)
@@ -999,7 +999,7 @@ def test_run_drops_the_gh_folder_1489(env, raises):
 def test_hidden_run_ends_on_abort_1489():
     timer = threading.Timer(0.3, golden.ABORT.set)
     timer.start()
-    t0 = time.time()
+    t0 = time.monotonic()
     code, _ = golden._run(["sleep", "60"])
     timer.join()
-    assert code == 130 and time.time() - t0 < 10
+    assert code == 130 and time.monotonic() - t0 < 10
