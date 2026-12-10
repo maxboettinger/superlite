@@ -79,7 +79,7 @@ Run manifest, `$SUPERLITE_HOME/bench/runs/<run_id>.json`, untracked: the request
 
 Scoring rule, the one rule every command uses. `score` is the sum of `earned` over the sum of `possible`. A checkpoint with a fraction (T2) stores the fraction times its weight as `earned`. `status`:
 
-1. `invalid` when the trial hit an account limit, a signed-out account, a spawn failure, a provider error or a hidden-test runner that could not run, or when its loaded plugin is not the runner's checkout. An invalid trial is never scored, is counted and reported, and stays out of every rate. Each invocation gives an open slot at most two attempts, the second only when the first was `invalid`; `attempt` numbers continue across invocations.
+1. `invalid` when the trial hit an account limit, a signed-out account, a spawn failure, a provider error, a hidden-test runner that could not run or a task check that raised, or when its loaded plugin is not the runner's checkout. An invalid trial is never scored, is counted and reported, and stays out of every rate. Each invocation gives an open slot at most two attempts, the second only when the first was `invalid`; `attempt` numbers continue across invocations.
 2. Else `failure` when `score` is 0 or a checkpoint marked `required` earned less than its `possible`.
 3. Else `success` when `score` is 1.
 4. Else `partial`.
@@ -313,7 +313,7 @@ Version 1 has no run-time instrumentation: it changes no hook and no fleet spawn
 
 ### 11. Errors and command contract
 
-- A missing transcript leaves that node's `output` and `reasoning` `null`, and every bucket `null` when no stream shows the node, and raises `unknown_nodes`: a node counts there when any of its five buckets is `null`, and its `weighted_tokens` is then `null`. A collector error makes metrics `null` and prints to stderr. Neither changes an outcome.
+- A missing transcript leaves that node's `output` and `reasoning` `null`, and every bucket `null` when no stream shows the node, and raises `unknown_nodes`: a node counts there when any of its five buckets is `null`, and its `weighted_tokens` is then `null`. A collector error makes metrics `null` and prints to stderr. Neither changes an outcome. When a task check raises, the collector prints one line with the exception's type and message to stderr, and the trial keeps no checkpoints.
 - A result zeroed after a crash counts as unknown (w2 section 1).
 - Results on stdout, JSON when stdout is not a terminal; diagnostics on stderr.
 - Every `sl bench run` prints its `run_id` first and writes it into every trial record.
