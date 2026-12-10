@@ -1428,12 +1428,20 @@ def log_size(log: str | Path) -> int:  # O(1) the incident log's byte size, 0 fo
         return 0  # O(1)
 
 
-def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], files: Mapping[str, Sequence[int]], green: bool = False, full: bool = False, started: float | None = None, covered: list[str] | bool | None = None, offset: int | None = None) -> None:  # O(B + I + k) read the log once, one append (#180, #380)
+def log_identity(log: str | Path) -> tuple[int, int] | None:  # O(1) the incident log's (device, inode), None for a missing file: a replaced log (archived, then re-created) has another one, so its offset means nothing (#1873)
+    try:  # O(1)
+        st = Path(log).stat()  # O(1)
+    except OSError:  # O(1)
+        return None  # O(1)
+    return (st.st_dev, st.st_ino)  # O(1)
+
+
+def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], files: Mapping[str, Sequence[int]], green: bool = False, full: bool = False, started: float | None = None, covered: list[str] | bool | None = None, offset: int | None = None, ident: tuple[int, int] | None = None) -> None:  # O(B + I + k) read the log once, one append (#180, #380)
     """Close open test-failure incidents logged before this run: a --task run closes its tests that pass now (`fixed: passed on a later run`);
     a green --task run also closes that task's `-` failures (`fixed: a green <task> run`) and re-logs other tasks' open ones there, so a sibling's red stays open; a green --full run without --task closes every
     run_tests failure (`fixed: the full suite passed`). The entry is what `sl incident resolve` writes (kind of the open entry, resolution `fixed`).
     "Logged before this run" is the incident log's byte size when the run started (`offset`, see log_size): an entry whose line starts before it is older, so no rule closes an entry logged at or after the run's start, and a clock step cannot change that (#1873);
-    a log shorter than `offset` closes nothing; without `offset` the entry's epoch against `started` decides."""
+    a log shorter than `offset` closes nothing, and so does a log whose (device, inode) differs from `ident` (replaced during the run, `ident` read on the open file); without `offset` the entry's epoch against `started` decides."""
     if RECORDING:  # a record run closes no incident | O(1)
         return  # O(1)
     p = Path(log)  # O(1)
@@ -1442,7 +1450,12 @@ def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], f
     resolved = nt.sibling("pt_review").RESOLVED  # the resolutions the packet counts as closed; lazy | O(module)
     newest = {}  # location -> its newest non-verified entry, as the packet and `finish` count open | O(1)
     stretch = {}  # `-` location -> its non-verified entries after its last resolved one, in log order | O(1)
-    raw_log = p.read_bytes()  # O(B)
+    with p.open("rb") as fh:  # O(1)
+        if offset is not None and ident is not None:  # the identity of the file read, not of the path: no swap between check and read | O(1)
+            st = os.fstat(fh.fileno())  # O(1)
+            if (st.st_dev, st.st_ino) != ident:  # a replacement log: the offset belongs to the archived one, nothing in it is known older | O(1)
+                return  # O(1)
+        raw_log = fh.read()  # O(B)
     start_at: dict[int, int] = {}  # id(entry) -> its line's byte start; kept outside the entry, raw copies are re-logged verbatim | O(1)
     pos = 0  # O(1)
     for bln in raw_log.splitlines(keepends=True):  # O(I) iterations
@@ -2257,6 +2270,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root | O(d)
     if root is not None and root != cwd:  # O(1)
         to_root(a, argv, cwd, root)  # O(len argv + p)
+    a.log_ident = log_identity(a.log)  # O(1) the log's device and inode at the start: a log replaced mid-run closes nothing (#1873)
     a.log_offset = log_size(a.log)  # after to_root, so a relative a.log names the file resolve_passed reads; its size at the start is the order closing goes by, not the clock (#1873) | O(1)
     if a.mutate and a.wait_path is None and a.fast is None:  # a --fast run links by its own command only, never unlinking under a running test (#1419) | O(1)
         link_mutation_modules(*a.mutate)  # O(F log F)
@@ -4565,7 +4579,7 @@ def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list
                 items.append((f, 0, ctx, "verified", None))  # O(1)
     add_incidents(a.log, items, a.task)  # O(k + F) one append
     if not EXIT_CAUSE:  # a cut-off run closes nothing: a test it never reached is not passing (#1491) | O(1)
-        resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered, offset=getattr(a, "log_offset", None))  # O(B + I + k) a green run closes stale failures (#180, #380)
+        resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered, offset=getattr(a, "log_offset", None), ident=getattr(a, "log_ident", None))  # O(B + I + k) a green run closes stale failures (#180, #380)
     ct.append_ledger(a.ledger, f"- tests {'record' if RECORDING else ENV_MODE if label == 'full' and ENV_RUN else label} passed={counts['passed']} "  # O(1)
                      f"failed={counts['failed']} skipped={counts['skipped']} "  # O(1)
                      f"seconds={seconds:.1f}")  # the ledger line and the incidents are on disk before the summary a --wait returns on (#1789) | O(1)

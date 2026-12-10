@@ -92,7 +92,8 @@ def test_cli_green_full_closes_entry_with_future_epoch(tmp_path):
     (tmp_path / ".superlite").mkdir()
     p = tmp_path / ".superlite" / "incidents.jsonl"
     put(p, entry(time.time() + 3600, line=2))
-    cp = subprocess.run([sys.executable, str(RUN_TESTS), "--full"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    env = {k: v for k, v in os.environ.items() if k not in run_tests.HOST_VARS}
+    cp = subprocess.run([sys.executable, str(RUN_TESTS), "--full"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     assert cp.returncode == 0, cp.stdout + cp.stderr
     last = lines(p)[-1]
     assert (last["file"], last["line"], last["context"]) == ("tests/test_a.py", 2, "fixed: the full suite passed")
@@ -110,3 +111,26 @@ def test_cli_run_from_subfolder_closes_entry(tmp_path):
     assert cp.returncode == 0, cp.stdout + cp.stderr
     last = lines(p)[-1]
     assert (last["file"], last["line"], last["context"]) == ("tests/test_a.py", 2, "fixed: the full suite passed")
+
+
+def test_cli_replaced_log_closes_nothing_in_the_replacement(tmp_path):
+    (tmp_path / ".superlite").mkdir()
+    p = tmp_path / ".superlite" / "incidents.jsonl"
+    put(p, entry(time.time() - 3600, line=2))
+    fresh = [entry(time.time(), line=n) for n in (5, 6, 7)]  # the replacement grows past the original size
+    body = (
+        "import json, os\n"
+        "def test_x():\n"
+        f"    log = {str(p)!r}\n"
+        "    os.replace(log, log + '.archive')\n"
+        "    with open(log, 'w', encoding='utf-8') as fh:\n"
+        f"        for e in {fresh!r}:\n"
+        "            fh.write(json.dumps(e) + '\\n')\n"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(body, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in run_tests.HOST_VARS}
+    cp = subprocess.run([sys.executable, str(RUN_TESTS), "--full"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    got = lines(p)
+    assert got[:3] == fresh and not [e for e in got if e.get("resolution") == "fixed"]  # a green run may append its `verified` line, never a closing
