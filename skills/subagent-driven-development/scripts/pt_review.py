@@ -331,7 +331,7 @@ class Planned:  # O(1)
         return self.qual.split(".")  # O(m)
 
 
-LIST_ITEM_RE = re.compile(r"^`[^`]*`\s*(?:,|and\b|&|\+|/)\s*`")  # a list of backticked names, not one signature with a note | O(1)
+LIST_ITEM_RE = re.compile(r"^(?:`[^`]*`|[A-Za-z_][\w.]*\s*\((?:[^()`]|\([^()`]*\))*\))\s*(?:,|and\b|or\b|&|\+|/)\s*`")  # a list of backticked names, not one signature with a note | O(1)
 
 
 def parse_sig(item: str) -> tuple[str, str | None, str | None] | None:  # O(m^2) worst case, O(m) typical
