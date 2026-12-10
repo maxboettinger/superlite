@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "PostToolUse record-human-reply",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

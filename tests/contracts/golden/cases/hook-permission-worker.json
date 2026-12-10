@@ -1,0 +1,13 @@
+{
+ "steps": [
+  {
+   "step": "PermissionRequest deny-worker-permission",
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"No human watches this pane: permission dialogs are answered no. Do not retry: a lead writes .superlite/question.json and ends with Status: NEEDS_DECISION; any other worker ends with Status: BLOCKED and the command it needed.\"}}}\n",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl"
+ ]
+}

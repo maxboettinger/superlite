@@ -1,0 +1,25 @@
+{
+ "steps": [
+  {
+   "step": "sl incident add --file src/a.py --line 3 --context parse fails on empty input --kind flaky",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "step": "sl incident summary",
+   "exit": 0,
+   "stdout": "total: 1\nkind: flaky=1\nresolution: -=1\nfiles: src/a.py=1\n",
+   "stderr": ""
+  },
+  {
+   "step": "sl incident hotspots",
+   "exit": 0,
+   "stdout": "{\"file\": \"src/a.py\", \"line\": 3, \"context\": \"parse fails on empty input\", \"kind\": \"flaky\", \"time\": \"<TIME>\", \"epoch\": <TIME>}\n",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<PROJ>/.superlite/incidents.jsonl"
+ ]
+}

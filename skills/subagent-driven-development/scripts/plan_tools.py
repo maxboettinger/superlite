@@ -4215,6 +4215,7 @@ def _telemetry_run_start(run_keys: dict[str, Any], sl_dir: Path, plan_path: str,
 
 
 def cmd_lint_stable(args: argparse.Namespace) -> int:
+    import fleet_state  # noqa: F401 | registers the fleet's bind hook: the fleet follows the session
     import orchestrator  # human mode: no lint --stable (and so no dispatch) before approval
     import state
     resolve_plan(args.plan)  # a plan that exists nowhere never binds, mkdirs or moves (#998)

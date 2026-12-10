@@ -39,10 +39,10 @@ NAMED = [  # (row prefix, text it holds exactly once)
 ]
 CODE = [  # (script, literal its source holds)
     ("run_tests.py", "is in no test target, so it maps to no test filter; skipped, never widened to the whole suite (#1119)"),
-    ("_pyrun.py", "the tests may import that folder's package, not {root}'s (#1133)"),
+    ("../../../src/superlite/core/proc.py", "the tests may import that folder's package, not {root}'s (#1133)"),
     ("pt_review.py", "chars cut \\u2026]"),
-    ("state.py", "SUPERLITE_PROJECT_DIR"),
-    ("state.py", "lies inside the superlite plugin ("),
+    ("../../../src/superlite/core/state.py", "SUPERLITE_PROJECT_DIR"),
+    ("../../../src/superlite/core/state.py", "lies inside the superlite plugin ("),
     ("backlog.py", "BLOCKED: sl backlog note runs only in the main session"),
     ("backlog_run.py", "start retried every {a.retry} s until --timeout"),
     ("backlog_run.py", "); rerun once the cap: line shows room"),

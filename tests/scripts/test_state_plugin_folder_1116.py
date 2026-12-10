@@ -153,6 +153,7 @@ def test_orchestrator_set_from_the_real_scripts_folder(tmp_path):
     (proj / ".git").mkdir(parents=True)
     scripts = tmp_path / "plugin" / "skills" / "subagent-driven-development" / "scripts"
     shutil.copytree(REAL_SCRIPTS, scripts, ignore=shutil.ignore_patterns(".superlite", "__pycache__"))
+    shutil.copytree(REAL_SCRIPTS.parents[2] / "src", tmp_path / "plugin" / "src", ignore=shutil.ignore_patterns("__pycache__"))
     env = {k: v for k, v in os.environ.items()
            if k not in ("SUPERLITE_STATE_DIR", "CLAUDE_PROJECT_DIR") and not k.startswith("SUPERLITE_FLEET_")}
     env.update(SUPERLITE_HOME=str(tmp_path / "home"), SUPERLITE_SESSION_ID=A,

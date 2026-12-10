@@ -29,7 +29,7 @@ MANIFESTS = (".*-plugin/*.json", "package.json")  # a version bump alone must no
 VERSION = re.compile(r'"version"\s*:\s*"[^"]*"')
 SL = "bash skills/subagent-driven-development/scripts/sl"
 MATRIX = {
-    "unit": (["skills/**/scripts/**", "hooks/**", "tests/scripts/**", "tests/bench/**", "bench/*.py", "scripts/*.py", "skills/**/*.py", "tests/**/*.py", "bench/**/*.py", "tools/**/*.py", "pyproject.toml", "uv.lock"], []),
+    "unit": (["skills/**/scripts/**", "hooks/**", "tests/scripts/**", "tests/bench/**", "bench/*.py", "scripts/*.py", "skills/**/*.py", "tests/**/*.py", "bench/**/*.py", "tools/**/*.py", "src/**", "pyproject.toml", "uv.lock"], []),
     "headless": (["hooks/**", "skills/**", "agents/**", "commands/**", ".claude-plugin/**", "tests/e2e/harness.py", "tests/e2e/test_headless.py"], ["skills/**/scripts/**"]),
     "tui": (["hooks/session-start", "hooks/hooks.json", "tests/e2e/tui_driver.py", "tests/e2e/test_tui.py"], []),
     "evals": (["skills/*/SKILL.md", "commands/**", "agents/**", "evals/**"], []),

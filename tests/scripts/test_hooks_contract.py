@@ -213,7 +213,7 @@ def test_hook_files_have_lf_endings(path):
 
 
 @needs_bash
-@pytest.mark.parametrize("path", HOOK_FILES, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [p for p in HOOK_FILES if p.suffix != ".py"], ids=lambda p: p.name)
 def test_hook_files_parse_under_bash(path):
     r = subprocess.run([BASH, "-n", str(path)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

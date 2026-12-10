@@ -1,5 +1,5 @@
 # Sourced by the hooks (not a hook itself): which .superlite folder this session uses. The same order as
-# skills/subagent-driven-development/scripts/state.py, so hooks and sl always agree:
+# src/superlite/core/state.py, so hooks and sl always agree:
 #   1. $SUPERLITE_STATE_DIR, ignored (as if unset) while the cwd is in another project than that folder;
 #   2. the run of the linked worktree the cwd is in (the nearest `.git` above it is a file) while its .superlite holds a
 #      run marker (stable.json, prime.md or pool.json): it wins over the session's binding (#178);

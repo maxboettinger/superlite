@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl incident summary",
+   "exit": 0,
+   "stdout": "total: 0\nkind: \nresolution: \nfiles: \n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

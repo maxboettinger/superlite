@@ -1,0 +1,14 @@
+{
+ "steps": [
+  {
+   "step": "SessionStart session-start",
+   "exit": 0,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"You are superlite fleet worker 1 (w1). The coordinator sends your task as a message; build it, then finish with your report. Do not start a superlite run.\"}}\n",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl",
+  "<HOME>/.superlite/telemetry/sessions/contract-session-1.start"
+ ]
+}

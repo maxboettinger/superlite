@@ -15,12 +15,14 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import history
 import jsonfile
+import state
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Container, Generator, Iterable, Mapping, Sequence
@@ -530,3 +532,13 @@ def live_by_account(agents: Iterable[Mapping[str, Any]], own: Container[str]) ->
         if account and account != "current":
             out[account] = out.get(account, 0) + 1
     return out
+
+
+def _follow_bound(sd: Path, sid: str, old: Path) -> None:
+    """state.bind's hook: a session that moved takes its fleet along (#580)."""
+    r = follow(sd, sid, fallback=old)
+    if r:
+        print(r["line"], file=sys.stderr)
+
+
+state.register_bind_hook(_follow_bound)

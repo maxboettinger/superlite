@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl -C no/such/dir state where",
+   "exit": 2,
+   "stdout": "",
+   "stderr": "sl: -C no/such/dir: not a directory\n"
+  }
+ ],
+ "files": []
+}

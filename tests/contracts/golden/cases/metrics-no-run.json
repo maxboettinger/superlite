@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl metrics",
+   "exit": 0,
+   "stdout": "metrics: no task records (no .superlite/metrics.jsonl or no agent mapped to a task)\n",
+   "stderr": "metrics: no metrics.jsonl in .superlite (--dir is the .superlite folder itself)\n"
+  }
+ ],
+ "files": []
+}

@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl plan_tools taskgraph --plan docs/plans/demo.md",
+   "exit": 0,
+   "stdout": "{\n  \"T1\": [],\n  \"T2\": [],\n  \"T3\": [\n    \"T1\",\n    \"T2\"\n  ],\n  \"T4\": [],\n  \"T5\": [],\n  \"T6\": [\n    \"T3\"\n  ]\n}\n",
+   "stderr": "seam T1↔T3\nseam T2↔T3\nseam T3↔T6\nwarning: mergeable T1 (variable context 2k < 18k); merge with T3\nwarning: mergeable T2 (variable context 2k < 18k); merge with T3\nwarning: mergeable T3 (variable context 12k < 18k); merge with T6\nwarning: mergeable T4 (variable context -3k < 18k); merge with T5\nwarning: mergeable T5 (variable context 7k < 18k); merge with T4\nwarning: mergeable T6 (variable context -3k < 18k); merge with T3\n"
+  }
+ ],
+ "files": []
+}

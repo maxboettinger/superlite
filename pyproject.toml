@@ -13,7 +13,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]  # the checkout root, so tests import the repository tools as `tools.<area>.<module>`
+pythonpath = [".", "src", "tests/scripts"]  # the checkout root for the repository tools (`tools.<area>.<module>`), src for the superlite package, tests/scripts for the shared test helpers
 markers = [
     "slow: long-running test; deselect with -m 'not slow'",
     "live: runs a real agent turn and spends quota; select with -m live",
@@ -23,6 +23,7 @@ markers = [
 python-version = "3.10"  # the lower bound of requires-python
 python-platform = "all"  # the scripts run on macOS and Linux and keep Windows branches: check every platform, same result on any host
 extra-paths = [  # folders the code puts on sys.path at runtime; ty does not add an importing file's own folder
+    "src",
     "skills/subagent-driven-development/scripts",
     "skills/subagent-driven-development/probes",
     "scripts",
@@ -43,7 +44,7 @@ unsound-return = "error"
 return-type-inference = "always"
 
 [tool.ty.src]
-include = ["skills", "scripts", "tests", "bench", "tools"]
+include = ["skills", "scripts", "tests", "bench", "tools", "src", "hooks/_entry.py"]
 exclude = [  # fixture trees: planted-bug tasks, reference solutions, hidden tests and sample projects
     "bench/tasks/**",
     "bench/reference/**",
@@ -68,7 +69,7 @@ missing-type-argument = "ignore"  # helper signatures in tests stay untyped (dic
 unsound-return = "ignore"  # fakes and helpers return Any or parsed JSON
 
 [tool.ruff]
-include = ["skills/**/*.py", "scripts/**/*.py", "tests/**/*.py", "bench/**/*.py", "tools/**/*.py"]
+include = ["skills/**/*.py", "scripts/**/*.py", "tests/**/*.py", "bench/**/*.py", "tools/**/*.py", "src/**/*.py", "hooks/*.py"]
 extend-exclude = [  # fixture trees, as in [tool.ty.src]
     "bench/tasks",
     "bench/reference",

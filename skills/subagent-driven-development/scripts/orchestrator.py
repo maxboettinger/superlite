@@ -826,6 +826,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"orchestrator: {state._abs(sd)} belongs to session {live[0]}, still running (pid {live[1]}); not taken over: {SECOND_LEAD}"
                   f"once that session has ended rerun this, or take it over anyway: sl orchestrator takeover --force --plan {state._abs(sd)}", file=sys.stderr)
             return 2
+        import fleet_state  # noqa: F401 | registers the fleet's bind hook: the fleet follows the session
         if not state.bind(sd, force=True):
             print(NO_SESSION, file=sys.stderr)
             return 2
@@ -851,6 +852,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         drop_trees(sd)  # the run's trees end with it (#614)
         return 0
     if a.cmd in ("bind", "set", "approve"):  # bind first: it refuses another session's folder and brings a pending gate
+        import fleet_state  # noqa: F401 | registers the fleet's bind hook: the fleet follows the session
         try:
             bound = state.bind(sd, force=getattr(a, "force", False))
         except state.Owned:

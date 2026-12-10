@@ -12,6 +12,7 @@ import functools
 import io
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -67,7 +68,11 @@ def _tool_files() -> dict:
         for p in sorted(d.glob("*.py")):
             if p.name.startswith("_"):
                 continue
-            if 'if __name__ == "__main__"' in p.read_text(encoding="utf-8", errors="replace"):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"\)', text)  # a flat name of a packaged module: its source says
+            if moved:
+                text = (ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8")
+            if 'if __name__ == "__main__"' in text:
                 tools[p.stem] = p
     return tools
 

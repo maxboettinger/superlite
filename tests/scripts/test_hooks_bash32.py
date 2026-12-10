@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = sorted(p for p in (ROOT / "hooks").iterdir() if p.is_file() and p.suffix != ".json")
+SCRIPTS = sorted(p for p in (ROOT / "hooks").iterdir() if p.is_file() and p.suffix not in (".json", ".py"))
 SCRIPTS.append(ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl")
 
 # (pattern, what to use instead)
