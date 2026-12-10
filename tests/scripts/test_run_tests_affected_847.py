@@ -8,8 +8,8 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 RUN_TESTS = SCRIPTS / "run_tests.py"
-# a remote fleet worker's marker refuses the nested full run (#1362, #1779)
-RT_ENV = {k: v for k, v in os.environ.items() if k != "SUPERLITE_REMOTE_SNAPSHOT"}
+# read at call time: conftest's autouse fixture sets per-test variables; a remote fleet worker's marker refuses the nested full run (#1362, #1779); git's hook variables would reach the caller's repo
+RT_DROP = ("SUPERLITE_REMOTE_SNAPSHOT", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")
 CFG = {"language": "python", "lock": False,
        "test": "echo FULL > .superlite/got.txt; echo '1 passed'",
        "test_file": "printf '%s\\n' {files} > .superlite/got.txt; echo '1 passed'"}
@@ -56,7 +56,7 @@ def rt(cwd, *args, root=None):
     sl = Path(root or cwd) / ".superlite"
     return subprocess.run([sys.executable, str(RUN_TESTS), *args, "--log", str(sl / "incidents.jsonl"),
                            "--ledger", str(sl / "ledger.md"), "--summary", str(sl / "test-summary.json")],
-                          cwd=cwd, capture_output=True, text=True, timeout=120, env=RT_ENV)
+                          cwd=cwd, capture_output=True, text=True, timeout=120, env={k: v for k, v in os.environ.items() if k not in RT_DROP})
 
 
 def summary(root):

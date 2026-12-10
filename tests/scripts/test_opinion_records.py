@@ -10,7 +10,6 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import opinion_records  # noqa: E402
-import opinion_cleanup  # noqa: E402  # before a test patches os.name: opinion_run builds a Path at import (#1773)
 
 def test_claim_writes_starting_record(tmp_path):
     rec = opinion_records.claim(tmp_path, "sol", "review", {"root": "/r/ü", "project": "p1"})
@@ -113,13 +112,22 @@ def test_pid_alive():
         assert opinion_records.pid_alive(bad) is False
 
 
+class _WindowsOs:
+    # "nt" for opinion_records only: pathlib reads the global os.name (#1773)
+    name = "nt"
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
 def test_pid_alive_on_windows_never_signals(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(opinion_records.os, "kill", lambda pid, sig: sent.append((pid, sig)))  # on nt, signal 0 is CTRL_C_EVENT
-    monkeypatch.setattr(opinion_records.os, "name", "nt")
+    monkeypatch.setattr(opinion_records, "os", _WindowsOs())
     assert opinion_records.pid_alive(4242) is True  # no probe: unknown counts as alive, so no caller closes a live record
     for bad in (None, "x", 0, -1, True):
         assert opinion_records.pid_alive(bad) is False
+    import opinion_cleanup
     rec = opinion_records.claim(tmp_path, "sol", "review", {"root": str(tmp_path), "project": "p1"})
     assert opinion_cleanup.clean_one(tmp_path, rec) == (False, [])  # a starting record with an unknown launcher stays open
     assert sent == []
