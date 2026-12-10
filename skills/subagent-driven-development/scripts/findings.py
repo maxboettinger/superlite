@@ -62,7 +62,9 @@ from superlite.core import git as core_git  # noqa: E402
 from superlite.core import plan as core_plan  # noqa: E402
 import state  # noqa: E402
 import testcmd  # noqa: E402
-import commit_task  # noqa: E402
+import _workflow_ledger as workflow_ledger  # noqa: E402
+from superlite.gitops import autocommit  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
 import corrections  # noqa: E402
 import finding_check as fc  # noqa: E402
 from superlite.core.stores import fleet as fleet_store  # noqa: E402
@@ -96,11 +98,8 @@ TASK_ID = re.compile(r"^[A-Z]{1,3}\d+[A-Za-z]?$")
 NOISE = {"tests", "test", "src", "py", ""}  # path words that tell nothing about a task
 
 
-def _json(path: Path) -> object:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+def _json(path: Path) -> object:  # the JSON value in path; None when missing, unreadable or not JSON
+    return read_json(path)
 
 
 def running_tasks(sd: Path) -> set[str]:
@@ -316,7 +315,7 @@ def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> st
     own = next((e for e in reversed(entries) if e["task"] == task_id), None) if task_id else None  # a task's last entry
     e = own or entries[-1]
     assert st is not None  # entries are non-empty only for a dict state
-    ref = f"{commit_task.autocommit.REF_ROOT}/{st['run']}/{e['task']}"
+    ref = f"{autocommit.REF_ROOT}/{st['run']}/{e['task']}"
     what = f"{e['task']}'s checkpoint {e['sha']}" if own else f"newest checkpoint {e['sha']} ({e['task']}"
     what += f" (ref {ref})" if own else f", ref {ref})"
     return (f"Reviewed version: {what}: `git show {e['sha']}:<path>` prints a file as reviewed; "
@@ -333,7 +332,7 @@ CURRENT: Any = object()  # checkpoints default: the current checkout's state
 def run_checkpoints(plan: Path) -> dict[str, Any] | None:  # the checkpoint state commit_task writes for this plan's checkout, or None
     gr = state.git_root(plan)
     try:
-        return json.loads((Path(gr) / commit_task.autocommit.STATE).read_text(encoding="utf-8")) if gr else None
+        return json.loads((Path(gr) / autocommit.STATE).read_text(encoding="utf-8")) if gr else None
     except (OSError, ValueError):
         return None
 
@@ -358,7 +357,7 @@ def brief_text(sl_path: str, plan: Path, task: core_plan.Task, items: list[dict[
     lines = [f"# Fix {ids} · tier {tier} · task {task.id}",
              *head_lines(sl_path, plan, note, wt, root),
              f"Task: {task.id} · Owns: {', '.join(task.owns)}{' · Claimed: ' + ', '.join(claimed) if claimed else ''}",
-             checkpoint_line(commit_task.autocommit.load_state() if checkpoints is CURRENT else checkpoints, task.id),
+             checkpoint_line(autocommit.load_state() if checkpoints is CURRENT else checkpoints, task.id),
              TREE_RULE]
     if extras:
         lines.append(f"Extra files (findings route --also; the fix may edit them too): {', '.join(extras)}")
@@ -368,7 +367,7 @@ def brief_text(sl_path: str, plan: Path, task: core_plan.Task, items: list[dict[
     lines += [finding_line(i) for i in items]
     lines += shared_lines(sl_path, task.id, plan_file or plan, task_cmd(task), worker=worker_name(items[0]["id"]))
     lines.append(f"Commit: `{sl_path} commit_task {task.id} --fix {','.join(i['id'] for i in items)} --plan {plan}`")
-    if not commit_task.autocommit.is_on():  # autocommit makes real commits: a dirty status then means files left uncommitted
+    if not autocommit.is_on():  # autocommit makes real commits: a dirty status then means files left uncommitted
         lines.append(CHECKPOINT_RULE)
     for f in outside:
         lines.append(f"Before committing {f} (outside {task.id}'s Owns): "
@@ -385,7 +384,7 @@ def coordinator_text(sl_path: str, plan: Path, items: list[dict[str, Any]], tier
     lines = [f"# Fix {ids} · tier {tier} · coordinator commit",
              *head_lines(sl_path, plan, note, wt, root),
              "Task: none · run without a plan" if plan_free else f"Task: none · running: {held}",
-             checkpoint_line(commit_task.autocommit.load_state() if checkpoints is CURRENT else checkpoints, None),
+             checkpoint_line(autocommit.load_state() if checkpoints is CURRENT else checkpoints, None),
              TREE_RULE]
     if extras:
         lines.append(f"Extra files (findings route --also; the fix may edit them too): {', '.join(extras)}")
@@ -516,13 +515,13 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         raise core_plan.PlanError(f"plan has no tasks: {plan}")
     plan_file = None if free_run else core_plan.resolve_plan(str(plan)).resolve()  # run_tests reads cmd= only from a plan file
     cps = run_checkpoints(plan)
-    committed = commit_task.committed_tasks(sd / "progress.md")
+    committed = workflow_ledger.committed_tasks(sd / "progress.md")
     running = running_tasks(sd)
     held = [t.id for t in tasks if t.id in running]  # plan order
     every: str | None = None
     per: dict[str, str] = {}  # --task: the task for every finding, and file -> task
     claims: dict[str, list[str]] = {}  # task id -> entries its ledger rulings claim
-    for entry, tid in commit_task.also_owned(sd / "progress.md").items():
+    for entry, tid in workflow_ledger.also_owned(sd / "progress.md").items():
         claims.setdefault(tid, []).append(entry)
     def target(path: str, labels: Sequence[str] = ()) -> str:  # a task id, or "C" for the coordinator
         if path in per:
@@ -771,12 +770,11 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, UnicodeError) as exc:
             print(f"error: cannot read note {Path(a.note).resolve()}: {exc}", file=sys.stderr)
             return 2  # before any brief
-        import fleet  # lazy: fleet imports this module
         import _workflow_briefs as workflow_briefs  # lazy: it imports herdr_client
         sd = state.resolve(a.plan)
         bad = workflow_briefs.brief_outside(note, state.project(sd), sd)
         if bad:
-            print(fleet.outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)
+            print(workflow_briefs.outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)
             return 2
     try:
         said = []

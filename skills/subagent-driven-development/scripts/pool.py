@@ -27,11 +27,13 @@ import os
 import sys
 import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, ContextManager, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core import config as core_config  # noqa: E402
+import _orchestrator_hooks as hooks  # noqa: E402
 import metrics as mx  # noqa: E402
 import state  # noqa: E402
 
@@ -278,15 +280,16 @@ def stop_for(aid: str, stops: dict[str, tuple[float, str]]) -> tuple[float, str]
     return max(cands, key=lambda v: v[0]) if cands else None
 
 
-def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None) -> dict[str, Any]:
+def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None, baseline_k: Callable[[str | Path, str], float | None] | None = None) -> dict[str, Any]:
+    """Refresh each agent's context_k, idle_min and busy from the stop records. BASELINE_K(sl_dir, worker id) gives a Herdr
+    or T3 worker's READY context (default: the fleet_baseline_k hook)."""
     now_ms = time.time() * 1000 if now_ms is None else now_ms
     stops = latest_stops(sl_dir)
     has_fleet = (Path(sl_dir) / "fleet.json").is_file()
     for ag in data.setdefault("agents", []):
         if has_fleet and ag.get("backend") in ("herdr", "t3") and ag.get("baseline_k") is None:
             try:  # a Herdr agent's READY baseline, so eligibility counts only what it added
-                import fleet_io  # lazy
-                base = fleet_io.baseline_k(sl_dir, ag.get("id"))
+                base = (baseline_k or hooks.get("fleet_baseline_k"))(sl_dir, ag.get("id"))
             except Exception:  # noqa: BLE001
                 base = None
             if base is not None:

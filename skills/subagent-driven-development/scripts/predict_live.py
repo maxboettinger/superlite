@@ -26,11 +26,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import finish  # noqa: E402
-import run_tests  # noqa: E402
-import state  # noqa: E402
-import testcmd  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import state  # noqa: E402
+from superlite.testing import runner_core, testcmd  # noqa: E402
 from superlite.core import git as core_git  # noqa: E402
 
 MARKERS = ("progress.md", "stable.json", "pool.json", "prime.md", "fleet.json")  # files whose mtime shows a run is active
@@ -99,7 +97,7 @@ def ledger_minutes(paths: list[Path], keep: int = 50) -> dict[str, Any]:  # {"fa
         except OSError:
             continue
         for line in reversed(lines):
-            m = finish.TESTS.match(line)
+            m = runner_core.TESTS.match(line)
             if not m or m.group(1) not in out or len(out[m.group(1)]) >= keep:
                 continue
             if int(m.group(2)) + int(m.group(3)) > 0:
@@ -231,11 +229,11 @@ def admission_waiting(root: Path) -> bool:  # a live run outside root waits at a
 def full_lock_held(root: Path) -> bool:  # a live process outside root holds any toolchain's full-suite lock, or one waits at admission
     mine = Path(root).resolve()
     try:
-        locks = sorted(run_tests.full_lock_path("x").parent.glob("full-suite-*.lock"))
+        locks = sorted(runner_core.full_lock_path("x").parent.glob("full-suite-*.lock"))
     except OSError:
         return admission_waiting(mine)
     for lock in locks:
-        info = run_tests.lock_holder(lock)
+        info = runner_core.lock_holder(lock)
         if not info or not is_alive(info.get("pid")):
             continue
         where = info.get("root")

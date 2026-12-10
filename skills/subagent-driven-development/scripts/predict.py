@@ -184,9 +184,9 @@ def cost_scales(rows: list[dict[str, Any]], models: dict[str, Any], coef: dict[s
 
 def project_language() -> str:
     """The language of the project the tools run in: the folder holding `.superlite/` above the cwd, else the cwd."""
-    import history
-    import run_tests
-    return history.detect_language(run_tests.project_root(Path.cwd()) or Path.cwd())
+    from superlite.metrics import history
+    from superlite.testing import runner_core
+    return history.detect_language(runner_core.project_root(Path.cwd()) or Path.cwd())
 
 
 def load_coef(path: str | Path | None = None) -> dict[str, Any]:
@@ -212,7 +212,7 @@ def _with_live(coef: dict[str, Any]) -> dict[str, Any]:
 
 def _history_coef(coef: dict[str, Any]) -> dict[str, Any]:  # with enough history
     try:  # history never breaks a prediction
-        import history
+        from superlite.metrics import history
         hp = history.home() / "history.jsonl"
         key = (str(hp), hp.stat().st_mtime_ns, hp.stat().st_size) if hp.is_file() else None
         if key is None:
@@ -242,9 +242,9 @@ def _history_coef(coef: dict[str, Any]) -> dict[str, Any]:  # with enough histor
 
 def live_inputs(coef: dict[str, Any]) -> dict[str, Any] | None:  # cached; else the reads of predict_live
     """The project's test minutes and the contention, read once per LIVE_TTL seconds."""
-    import run_tests
+    from superlite.testing import runner_core
     import state
-    root = run_tests.project_root(Path.cwd()) or Path.cwd()
+    root = runner_core.project_root(Path.cwd()) or Path.cwd()
     key = (str(root.resolve()), str(state.home()), os.environ.get("SUPERLITE_USER_TEST_CMD", ""))
     hit = _LIVE_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < LIVE_TTL:
@@ -324,7 +324,7 @@ def history_final_rounds(root: Path, keep: int = 30, max_rounds: int = 8) -> lis
 
 def ledger_case_fit(paths: Iterable[str | Path], keep: int = 50) -> tuple[float, float, int] | None:
     """Theil-Sen fit of the newest `- tests fast` ledger lines: (overhead seconds a run, seconds a case, lines); None under 3 case counts or when the largest is under twice the smallest."""
-    import finish
+    from superlite.testing import runner_core
     pts: list[tuple[int, float]] = []
     for p in paths:
         try:
@@ -332,7 +332,7 @@ def ledger_case_fit(paths: Iterable[str | Path], keep: int = 50) -> tuple[float,
         except OSError:
             continue
         for line in reversed(lines):
-            m = finish.TESTS.match(line)
+            m = runner_core.TESTS.match(line)
             if not m or m.group(1) != "fast" or len(pts) >= keep:
                 continue
             n, secs = int(m.group(2)) + int(m.group(3)), float(m.group(5))

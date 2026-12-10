@@ -149,7 +149,7 @@ def cmd_resolve(a: argparse.Namespace) -> int:
     """Close the incident at --file/--line, every kind at it (or every open one of --kind K), with a ruling: append an
     entry with the location's kind and a resolved resolution, so the packet and `finish` (newest non-verified entry per
     location) stop counting it as open. Open is decided as the packet decides it (#1506)."""
-    import pt_review  # the resolutions the packet counts as closed; lazy, `add` stays light
+    import _orchestrator_ledger as pt_review  # the resolutions the packet counts as closed; lazy, `add` stays light
     if a.resolution not in pt_review.RESOLVED:
         _die(f"--resolution must be one of: {', '.join(sorted(pt_review.RESOLVED))}")
     if not a.ruling:
@@ -178,7 +178,7 @@ def cmd_hotspots(a: argparse.Namespace) -> int:
         entries = [e for e in entries if _norm(e["file"]) in wanted]
     counts = Counter((_norm(e["file"]), e["line"]) for e in entries  # Counter
                      if e.get("kind") != "verified")
-    import pt_review  # the resolutions the packet counts as closed; lazy
+    import _orchestrator_ledger as pt_review  # the resolutions the packet counts as closed; lazy
     newest = {}  # location -> its newest non-verified entry, as the packet and `finish` count open
     for e in entries:
         if e.get("kind") != "verified":

@@ -120,16 +120,16 @@ def commits_after_full(ledger: str | Path) -> list[str]:  # task ids committed a
     return out
 
 
-def _pt_review() -> ModuleType | None:  # after the first import; None when pt_review cannot be imported
-    """pt_review (it pulls in plan_tools and more), or None: the closing summary must not die over its filter."""
+def _pt_review() -> ModuleType | None:  # after the first import; None when the ledger readers cannot be imported
+    """The review packet's ledger and test-summary readers (_orchestrator_ledger), or None: the closing summary must not die over its filter."""
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
     try:
-        import pt_review  # lazy
+        import _orchestrator_ledger  # lazy
     except Exception:  # noqa: BLE001 (ImportError, or any error raised while it loads)
         return None
-    return pt_review
+    return _orchestrator_ledger
 
 
 def load_test_summary(sl_dir: str | Path) -> dict[str, Any] | None:  # the newest test summary, as the review packet reads it; None when absent or unreadable
@@ -595,8 +595,9 @@ def ci_line(sd: str | Path) -> str | None:  # git spawns; the `tests (full, CI)`
         return None
 
 
-def history_section(plan: str | None, sl_dir: str | Path) -> str:
-    """Append the run's rows to history (global and project), refresh stats, and report predicted against actual."""
+def history_section(plan: str | None, sl_dir: str | Path, report_text: Callable[[str, str | Path], str] | None = None) -> str:
+    """Append the run's rows to history (global and project), refresh stats, and report predicted against actual.
+    REPORT_TEXT renders the build report (default: the report_text hook)."""
     sl = Path(sl_dir)
     if plan == "":  # a run without a plan document (#668)
         return "history: no plan document (inline run); nothing recorded"
@@ -610,8 +611,8 @@ def history_section(plan: str | None, sl_dir: str | Path) -> str:
         return f"history: not recorded ({e})"
     out = [f"history: {len(rows)} rows appended"]  # predicted vs actual is the build report's job
     try:
-        import report
-        out += ["", report.report_text(plan, sl_dir).rstrip("\n")]
+        import _orchestrator_hooks as hooks
+        out += ["", (report_text or hooks.get("report_text"))(plan, sl_dir).rstrip("\n")]
     except Exception as e:  # noqa: BLE001
         out.append(f"report: not produced ({e})")
     return chr(10).join(out)
@@ -760,8 +761,8 @@ def corrections_line(ledger: str | Path, plan: str | Path | None = None) -> str:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import corrections
         if plan:
-            import plan_tools as pt
-            root = pt.stable_root(str(plan))
+            from superlite.core import plan as core_plan
+            root = core_plan.stable_root(str(plan))
         else:
             root = _git_top(Path(ledger)) or Path(ledger).resolve().parent
         try:

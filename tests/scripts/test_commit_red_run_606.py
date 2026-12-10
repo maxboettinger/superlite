@@ -59,7 +59,7 @@ def test_red_note_values(tmp_path):
 
 
 def test_red_note_survives_a_failing_lookup(tmp_path, monkeypatch):
-    import fleet_io
+    import _workflow_hints as fleet_io
     sd = tmp_path / ".superlite"
     (sd / "fleet" / "reports").mkdir(parents=True)
 

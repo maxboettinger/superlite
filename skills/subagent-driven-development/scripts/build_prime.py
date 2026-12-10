@@ -536,7 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     kind = a.prime or prime_kind(a.tier)
     base = Path(a.out).parent if a.out else state.plan_dir(given)
     if not a.prime and kind != "mini":  # a lane build: the next big enough one takes a pending experiment (#53)
-        import experiment
+        from superlite.metrics import experiment
         claim = experiment.claim(a.plan, base)
         if claim:
             kind = claim.get("prime") if claim.get("prime") in ("full", "slim") else kind

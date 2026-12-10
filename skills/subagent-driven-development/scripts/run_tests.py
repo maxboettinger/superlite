@@ -105,7 +105,7 @@ import tempfile
 import time
 import traceback
 import uuid
-from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from types import ModuleType
 from typing import Any, NoReturn
 import xml.etree.ElementTree as ET
@@ -125,14 +125,16 @@ import suite_stamp  # noqa: E402
 import ship_tool  # noqa: E402
 import failure_sites  # noqa: E402
 import gui_session  # noqa: E402
-import commit_task as ct  # noqa: E402
+import _workflow_ledger as ct  # noqa: E402
 import state  # noqa: E402
+from superlite.testing import runner_core  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
 from superlite.testing.runner_core import full_lock_path, lock_holder, project_root, SEGMENT_END, XCODEBUILD  # noqa: E402,F401 | moved there (W2-A); flat callers keep these names
 import next_tasks as nt  # noqa: E402
 import trees  # noqa: E402
 import mutate  # noqa: E402
 import suite_time  # noqa: E402
-import worktree  # noqa: E402
+from superlite.gitops import worktree  # noqa: E402
 
 
 Failure = tuple[str, int, str]
@@ -626,9 +628,8 @@ def own_rows_length(root: Path, command: str | None) -> tuple[float | None, str 
 
 def tree_has_run(tree: str | Path) -> bool:  # True when the tree's ledger holds a `- tests` line
     try:
-        import finish
         lines = (Path(tree) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()
-        return any(finish.TESTS.match(ln) for ln in lines)
+        return any(runner_core.TESTS.match(ln) for ln in lines)
     except (OSError, ValueError):
         return False
 
@@ -666,10 +667,7 @@ def write_run_meta(mine: str | Path, started: float, mode: str, limit: float, ro
 
 
 def run_meta(mine: str | Path) -> dict[str, Any] | None:  # the run's .meta as a dict, else None
-    try:
-        data = json.loads(Path(mine).with_suffix(".meta").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    data = read_json(Path(mine).with_suffix(".meta"))
     return data if isinstance(data, dict) else None
 
 
@@ -1018,7 +1016,7 @@ def wait_background(a: argparse.Namespace) -> int:  # polls
             print(f"run_tests: {reason}", file=sys.stderr)
             global ENV_RUN
             ENV_RUN = (run_meta(mine) or {}).get("env") or []  # the dead run's --env keys: it was no suite run either (#1413)
-            write_summary(mine, "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
+            write_summary(mine, "full", zero_counts(), [], 0.0, error=reason)
             ENV_RUN = []
             data = json.loads(mine.read_text(encoding="utf-8"))
             ptr = read_pointer(a.summary)  # the published summary the packet reads must carry the error too
@@ -1129,7 +1127,7 @@ def parse_junit(xml_path: str | Path) -> tuple[Counts, list[Failure], FileCounts
     """-> (counts dict, failures [(file, line, context)], files {file: [ok, bad]});
     skipped test ids are in counts["skipped_tests"]"""
     root = ET.parse(xml_path).getroot()  # XML parse
-    counts = {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}
+    counts = zero_counts()
     failures, files = [], {}
     for case in root.iter("testcase"):
         bare = not (case.get("name") or case.get("classname") or case.get("file"))  # a test a KeyboardInterrupt cut off
@@ -1174,7 +1172,7 @@ def junit_reports(xml_path: str | Path, literal: str | Path | None) -> list[Path
 
 def merge_junit(paths: Iterable[str | Path]) -> tuple[Counts, list[Failure], FileCounts]:
     """Sum parse_junit over the reports; a file that is not XML is skipped. -> (counts, failures, files)"""
-    counts = {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}
+    counts = zero_counts()
     failures, files = [], {}
     for p in paths:
         try:
@@ -1990,12 +1988,26 @@ def remote_full_refusal(spec: dict[str, Any], label: str, whole: bool, tspec: di
     return REMOTE_FULL if refused else ""
 
 
-def usage_error(a: argparse.Namespace, label: str, reason: str) -> int:  # a usage error: stderr, zero summary, exit 2
-    print(f"run_tests: {reason}", file=sys.stderr)
-    write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
+def zero_counts() -> Counts:  # a fresh count of no tests
+    return {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}
+
+
+def no_result(a: argparse.Namespace, label: str, reason: str, seconds: float = 0.0, code: int = 2, *, say: bool = True,
+              started: float | None = None, queued: str | None = None, record: dict[str, Any] | None = None) -> int:
+    """A stop with no test result: REASON on stderr (unless SAY is off), a zero summary, the stop's trace and incident when
+    RECORD holds record_no_result's other arguments, then the `0 0 0 <seconds>` line; returns CODE."""
+    if say:
+        print(f"run_tests: {reason}", file=sys.stderr)
+    write_summary(a.summary, label, zero_counts(), [], seconds, error=reason, started=started, queued=queued)
     publish_summary(a)
-    print("0 0 0 0.0")
-    return 2
+    if record is not None:
+        record_no_result(a, **record)
+    print(f"0 0 0 {seconds:.1f}")
+    return code
+
+
+def usage_error(a: argparse.Namespace, label: str, reason: str) -> int:  # a usage error: stderr, zero summary, exit 2
+    return no_result(a, label, reason)
 
 
 def unit_snapshot(a: argparse.Namespace, label: str) -> tuple[ModuleType, Path, Any, Any] | None:  # the unit layer's digests before a full run, None when it cannot be stamped | n = repo files
@@ -2274,33 +2286,19 @@ def run_main(argv: Sequence[str] | None = None) -> int:
             reason = f"not started: queued at the build gate when the wall-clock limit ({secs:g} s) stopped the run: {line}"
             print("run_tests: no test ran: the command was still queued at a build gate; rerun when the gate is free", file=sys.stderr)
             save_output(a, e.command, -9, e.text)
-            write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], secs, error=reason, queued=line)
-            publish_summary(a)
-            print(f"0 0 0 {secs:.1f}")
-            return 2
+            return no_result(a, "fast" if narrowed(a) else "full", reason, secs, say=False, queued=line)
         reason = f"wall-clock limit: test run killed after {secs:g} s (run_tests --limit S; 0 = none)"
         print(f"run_tests: {reason}", file=sys.stderr)
         save_output(a, e.command, -9, e.text)
         WORKTREE = bool(getattr(a, "worktree_run", False))  # the command started: the run root was tested (#1372)
-        write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], secs, error=reason)
-        publish_summary(a)
-        record_no_result(a, reason, e.command, -9, e.text.splitlines(), None, kind="wall-clock limit")
-        print(f"0 0 0 {secs:.1f}")
-        return 2
+        return no_result(a, "fast" if narrowed(a) else "full", reason, secs, say=False,
+                         record={"reason": reason, "command": e.command, "rc": -9, "lines": e.text.splitlines(), "kind": "wall-clock limit"})
     except LockBusy as e:
         reason = f"full-suite lock: still held by {holder_text(e.holder)} after {e.seconds:g} s (run_tests --lock-wait S; 0 = no limit)"
-        print(f"run_tests: {reason}", file=sys.stderr)
-        write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
-        publish_summary(a)
-        print("0 0 0 0.0")
-        return 2
+        return no_result(a, "fast" if narrowed(a) else "full", reason)
     except full_gate.AdmissionBusy as e:
         reason = f"admission: {e.name} did not start the full run after {e.seconds:g} s (run_tests --lock-wait S; 0 = no limit)"
-        print(f"run_tests: {reason}", file=sys.stderr)
-        write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
-        publish_summary(a)
-        print("0 0 0 0.0")
-        return 2
+        return no_result(a, "fast" if narrowed(a) else "full", reason)
     except BaseException as e:  # a crash still leaves a (red) summary and the zero line
         if isinstance(e, SystemExit) and e.code in (0, None):
             raise
@@ -2309,8 +2307,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:
         try:  # the summary may not fit either
             if Path(a.summary).resolve() not in WRITTEN:  # a result already written stays
                 WORKTREE = bool(getattr(a, "worktree_run", False))  # a stop or crash after the command started: the run root was tested (#1372)
-                write_summary(a.summary, "fast" if narrowed(a) else "full", {"passed": 0, "failed": 0, "skipped": 0,
-                                                                        "skipped_tests": []}, [], 0.0,
+                write_summary(a.summary, "fast" if narrowed(a) else "full", zero_counts(), [], 0.0,
                               error=full_reason or (f"run_tests stopped by {e}; its test processes were killed" if isinstance(e, Stopped) else f"run_tests crashed: {e!r}"[:200]))
                 publish_summary(a)
                 print("0 0 0 0.0")
@@ -3127,38 +3124,20 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 covered = True if label == "full" else [f.replace("\\", "/") for f in paths if f.replace("\\", "/").endswith(".swift")] if label == "fast" else None
             if r.returncode and gui_session.runner_unreachable(strip_ansi(text)):  # xcodebuild could not reach its test runner: no result, not a red test (#561)
                 reason = gui_session.unreachable_reason(gui_session.session_kind() if spec.get("lock") is not False else None)
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)
-                publish_summary(a)
-                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*p["tail"]], cwd, kind="test runner unreachable")
-                print(f"0 0 0 {seconds:.1f}")
-                return 2
+                return no_result(a, label, reason, seconds, record={"reason": reason + fnote, "command": sub(spec["command"]), "rc": r.returncode, "lines": [*p["tail"]], "tree": cwd, "kind": "test runner unreachable"})
             sig = signal_name(r.returncode) if r.returncode and not (p["counted"] or p["passed"] or p["skipped"] or p["names"]) else None  # a kill with no result at all
             if sig:  # the test processes were killed from outside: no result, not a failing test (#548)
                 reason = killed_reason(sig, r.returncode)
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)
-                publish_summary(a)
-                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*p["tail"]], cwd, sig=sig, kind=f"killed by {sig}")
-                print(f"0 0 0 {seconds:.1f}")
-                return 2
+                return no_result(a, label, reason, seconds, record={"reason": reason + fnote, "command": sub(spec["command"]), "rc": r.returncode, "lines": [*p["tail"]], "tree": cwd, "sig": sig, "kind": f"killed by {sig}"})
             if r.returncode in (126, 127) and not (p["counted"] or p["names"]):  # the shell could not start the command: no result, not a failing test
                 reason = f"test command could not run (exit {r.returncode}: {'not executable' if r.returncode == 126 else 'command not found'}): {last}"[:300]
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)
-                publish_summary(a)
-                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*p["tail"]], cwd, kind="not executable" if r.returncode == 126 else "command not found")
-                print(f"0 0 0 {seconds:.1f}")
-                return 2
+                return no_result(a, label, reason, seconds, record={"reason": reason + fnote, "command": sub(spec["command"]), "rc": r.returncode, "lines": [*p["tail"]], "tree": cwd,
+                                         "kind": "not executable" if r.returncode == 126 else "command not found"})
             if r.returncode == 4 and is_pytest_command(spec["command"]) and not p["counted"]:  # pytest's usage error: a usage error, not a no-result stop (#1173)
                 return usage_error(a, label, pytest_usage_reason(text, workdir or root))
             if REMOTE_RUN and (not p["counted"] or p["passed"] + p["skipped"] + p["failed"] - bool(p.get("synthesized")) <= 0):  # a --remote run with no observed count or a zero observed total (the parser's stand-in failure is no observation) records nothing, not even a failure (#1602, F-T3-6)
                 reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count"[:300]
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason, started=getattr(a, "started", None))
-                publish_summary(a)
-                print(f"0 0 0 {seconds:.1f}")
-                return 1
+                return no_result(a, label, reason, seconds, 1, started=getattr(a, "started", None))
             if len(results) > 1:  # each red destination is named (#598)
                 failures += [("-", 0, f"destination {d}: exit {x.returncode}") for d, x in results if x.returncode]
             elif dests and r.returncode:
@@ -3182,24 +3161,15 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
                 where = folder or ("the tree root" if cwd else "the project root")
                 pkg = testcmd.read_maxapp(root).get("package")
                 reason = f'no tests ran: xcodebuild found no scheme or package in {where}: {scheme.group(0).strip()[:110]}; set test-cmd.json "cwd" to the folder that holds it' + (f" (.{ship_tool.name()} package: {pkg})" if pkg else "")
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)
-                publish_summary(a)
-                record_no_result(a, reason, sub(spec["command"]), r.returncode, [*kept, *p["tail"]], cwd, kind="scheme not found")
-                print(f"0 0 0 {seconds:.1f}")
-                return 1
+                return no_result(a, label, reason, seconds, 1, record={"reason": reason, "command": sub(spec["command"]), "rc": r.returncode, "lines": [*kept, *p["tail"]], "tree": cwd, "kind": "scheme not found"})
             red_empty = bool(r.returncode and p["empty"] and not (p["counted"] or p["names"] or p["error"]))  # a red exit whose runner says no test matched (#597)
             if red_empty or (not r.returncode and not (p["passed"] or counts["passed"] or p["failed"] or p["skipped"] or p["names"])):  # the runner counted zero tests: a stop, not a pass (#240)
                 runner = f"; runner: {p['empty']}"[:120] if p["empty"] else ""  # the runner's own "no tests" line
                 kind, cause, cause_lines = testcmd.no_count_cause(r.returncode, p, text)  # why no count: filter, build, unreadable or fallback (#1591)
                 reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count; {cause}" + (f"; log: {' | '.join(cause_lines)}" if cause_lines else "")
                 reason = reason[:400 - len(runner)] + runner
-                print(f"run_tests: {reason}", file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], seconds, error=reason)
-                publish_summary(a)
-                record_no_result(a, reason + fnote, sub(spec["command"]), r.returncode, [*kept, *p["tail"]], cwd, kind=kind + (f" (runner: {p['empty'][:80]})" if p["empty"] else ""))
-                print(f"0 0 0 {seconds:.1f}")
-                return 1
+                return no_result(a, label, reason, seconds, 1, record={"reason": reason + fnote, "command": sub(spec["command"]), "rc": r.returncode, "lines": [*kept, *p["tail"]], "tree": cwd,
+                                         "kind": kind + (f" (runner: {p['empty'][:80]})" if p["empty"] else "")})
         elif is_pytest_command(spec["command"]):  # a JUnit-writing pytest command: a pass-through gate that fails pytest is red here too (F-T1-3)
             gate_exit_red(a, r.returncode, counts, failures, text)
         if report is not None:  # a JUnit report with no failed test over a nonzero exit (#1491)
@@ -3715,11 +3685,7 @@ def run(a: argparse.Namespace) -> int:
             paths = expand_fast_paths(paths)
         except FileNotFoundError as e:
             reason = str(e)
-            print(f"run_tests: {reason}", file=sys.stderr)
-            write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
-            publish_summary(a)
-            print("0 0 0 0.0")
-            return 1
+            return no_result(a, label, reason, 0.0, 1)
     unmapped: list[str] = []  # --fast paths in no test target, named in the summary warning (#1119)
     if paths and not tspec:
         paths, unmapped = drop_unfiltered(paths)
@@ -3746,11 +3712,7 @@ def run(a: argparse.Namespace) -> int:
                   '{"language","test","test_file","junit","setup"} or a package.json scripts.test, go.mod, Cargo.toml, *.csproj or pytest project')
         if a.task:  # a task run names the plan-side fix too (#566)
             reason += f"; or name {a.task}'s own command on its Tests line: **Tests:** fast cmd=<command>"
-        print(f"run_tests: {reason}", file=sys.stderr)
-        write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, [], 0.0, error=reason)
-        publish_summary(a)
-        print("0 0 0 0.0")
-        return 2
+        return no_result(a, label, reason)
     gate = placeholder_line(Path("."), spec)
     if gate:  # a Swift placeholder in a project without Swift files: exit 2, no incident
         return usage_error(a, label, gate)
@@ -3959,13 +3921,9 @@ def run(a: argparse.Namespace) -> int:
                 sig = signal_name(r.returncode) if parsed is None else None
                 reason = f"pytest collected nothing (exit 5): {cause}" if cause else killed_reason(sig, r.returncode) if sig else f"pytest produced no results (exit {r.returncode}): " + (" | ".join(tail) or "no output")
                 print(reason, file=sys.stderr)
-                write_summary(a.summary, label, {"passed": 0, "failed": 0, "skipped": 0,
-                                                 "skipped_tests": []}, [], seconds,
-                              error=reason)
-                publish_summary(a)
-                record_no_result(a, reason, shlex.join(cmd), r.returncode, (r.stdout + r.stderr).splitlines(), cause=cause, sig=sig, kind=f"killed by {sig}" if sig else "pytest produced no results")
-                print(f"0 0 0 {seconds:.1f}")
-                return 1 if r.returncode == 5 else 2
+                return no_result(a, label, reason, seconds, 1 if r.returncode == 5 else 2, say=False,
+                                 record={"reason": reason, "command": shlex.join(cmd), "rc": r.returncode, "lines": (r.stdout + r.stderr).splitlines(),
+                                         "cause": cause, "sig": sig, "kind": f"killed by {sig}" if sig else "pytest produced no results"})
             counts, failures, files = parsed or parse_junit(xml_path)
             gate_exit_red(a, r.returncode, counts, failures, r.stdout + r.stderr)  # a pass-through gate that fails pytest is red (F-T1-1)
             exit_red(r.returncode, counts, failures, r.stdout + r.stderr, shlex.join(cmd))
@@ -4123,11 +4081,26 @@ def asked_files(asked: Iterable[str]) -> set[str]:  # the root-relative files of
     return {posixpath.normpath(rel_under_root(p).partition("::")[0]) for p in asked}
 
 
-def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path, asked: Iterable[str] = ()) -> tuple[list[str], dict[str, list[str]]]:  # five spawns: (paths to overlay, paths kept at base), both sorted; a new file in `asked` is no sibling's (#1508)
+def _tree_changes(root: str | Path, ledger: str | Path) -> tuple[str, set[str], list[str]]:  # (base commit, committed tasks, the changed paths sorted): what fast_overlay and worker_overlay start from
     base = trees.base_commit(root)
     copy, delete = trees.own_changes(root, base, ["**/*"])
-    done = ct.committed_tasks(ledger)  # one ledger read per run
-    paths = sorted(set(copy) | set(delete))
+    return base, ct.committed_tasks(ledger), sorted(set(copy) | set(delete))  # one ledger read per run
+
+
+def _split_held(paths: Iterable[str], owners_of: Callable[[str], list[str]]) -> tuple[list[str], dict[str, list[str]]]:  # (paths to overlay, {path: owners}): a path with an owner is held at base
+    overlay: list[str] = []
+    held: dict[str, list[str]] = {}
+    for p in paths:
+        owners = owners_of(p)
+        if owners:
+            held[p] = owners
+        else:
+            overlay.append(p)
+    return overlay, held
+
+
+def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], ledger: str | Path, asked: Iterable[str] = ()) -> tuple[list[str], dict[str, list[str]]]:  # five spawns: (paths to overlay, paths kept at base), both sorted; a new file in `asked` is no sibling's (#1508)
+    base, done, paths = _tree_changes(root, ledger)
     pulled = shared_siblings(paths, task, info, done)
     say_pulled(task, pulled)
     sd = Path(root) / ".superlite"
@@ -4137,17 +4110,13 @@ def fast_overlay(root: str | Path, task: str, info: dict[str, dict[str, Any]], l
     named = {p: ts for p, ts in named_by_started(paths, new, task, info, running).items() if p not in mine}
     fresh = new_file_holders(paths, new - mine, task, info, running)
     busy = busy_held(Path(root) / ".superlite", os.environ.get("SUPERLITE_FLEET_WORKER", ""), paths)
-    overlay: list[str] = []
-    held: dict[str, list[str]] = {}
-    for p in paths:
+
+    def owners_of(p: str) -> list[str]:
         owners = sorted(set([t for t in unfinished_owners(p, task, info, done) if t not in pulled]) | set(named.get(p, [])) | set(fresh.get(p, [])))
         if not nt.owns_match(p, info[task]["owns"]) and not any(nt.owns_match(p, info[t]["owns"]) for t in pulled):  # the task's and a pulled sibling's own files are never held
             owners += [f"busy {w}" for w in busy.get(p, [])]
-        if owners:
-            held[p] = owners
-        else:
-            overlay.append(p)
-    return overlay, held
+        return owners
+    return _split_held(paths, owners_of)
 
 
 def tree_drift(root: str | Path, tree: str | Path, paths: Iterable[str]) -> list[str]:  # sorted overlaid paths whose bytes differ between tree and root now; a path on one side only counts
@@ -4220,10 +4189,7 @@ def busy_held(sd: Path, me: str, paths: Iterable[str], read: Mapping[str, tuple[
 
 
 def worker_overlay(root: str | Path, key: str, info: dict[str, dict[str, Any]], ledger: str | Path, asked: Iterable[str] = ()) -> tuple[list[str], dict[str, list[str]]]:  # five spawns: (paths to overlay, {path: owners}) for a worker's tree; owners are unfinished task ids and `busy Wn`
-    base = trees.base_commit(root)
-    copy, delete = trees.own_changes(root, base, ["**/*"])
-    done = ct.committed_tasks(ledger)
-    paths = sorted(set(copy) | set(delete))
+    base, done, paths = _tree_changes(root, ledger)
     sd = Path(root) / ".superlite"
     me = key.removeprefix("worker-")
     briefs = ct.busy_briefs(sd, None)
@@ -4231,15 +4197,7 @@ def worker_overlay(root: str | Path, key: str, info: dict[str, dict[str, Any]], 
     mine = briefs.get(me)  # the calling worker's own brief: a new file it names is never held (#1508)
     fresh = new_file_holders(paths, trees.new_files(root, base) - asked_files(asked), None, info, running_siblings(None, info, done, {}, paths, sd))
     fresh = {p: ts for p, ts in fresh.items() if not (mine and names_file(mine[1], p))}
-    overlay: list[str] = []
-    held: dict[str, list[str]] = {}
-    for p in paths:
-        owners = sorted(t for t in info if t not in done and nt.owns_match(p, info[t]["owns"])) + fresh.get(p, []) + [f"busy {w}" for w in busy.get(p, [])]
-        if owners:
-            held[p] = owners
-        else:
-            overlay.append(p)
-    return overlay, held
+    return _split_held(paths, lambda p: sorted(t for t in info if t not in done and nt.owns_match(p, info[t]["owns"])) + fresh.get(p, []) + [f"busy {w}" for w in busy.get(p, [])])
 
 
 def announce_tree(tree: str | Path, task: str, fast: bool, held: Mapping[str, list[str]] | None = None) -> None:  # name the isolated tree and how many files it overlays on stderr

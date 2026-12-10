@@ -69,7 +69,7 @@ def test_folder_plan_without_plan_file_exits_2(run, capsys):
 
 
 def hints(monkeypatch, value):
-    import fleet_io
+    import _workflow_hints as fleet_io
     monkeypatch.setattr(fleet_io, "review_hints", value if callable(value) else lambda sd, plan: value)
     monkeypatch.setattr(workflow_hints, "review_hints", value if callable(value) else lambda sd, plan: value)
 

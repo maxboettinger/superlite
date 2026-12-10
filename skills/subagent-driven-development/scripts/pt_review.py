@@ -50,32 +50,27 @@ import tempfile
 import time
 import types
 from collections.abc import Generator, Sequence, Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from plan_tools import PinReport
+    from _plan_tools_orchestrator import PinReport
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _pyrun as pyrun  # noqa: E402
 import autocommit  # noqa: E402
 import pyroots  # noqa: E402
 import state  # noqa: E402
+from _orchestrator_ledger import _failure_test, _full_ran, _has_result, _imported_names, _listed, _num, _pointer, _rel, _started_before, BASE_SKIPS_FILE, changed_after, IMPORT_ROOTS, is_ruling, ledger_rulings, load_summary, module_name, newest_summary_path, norm_path, norm_summary, on_disk, open_entries, outdated_failure, outdated_incidents, read_incidents, RESOLVED, ruled, run_summaries, split_gone, stale_in_run, stale_test_failure, test_inputs  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
+from _workflow_packet_plan import _collect_fields, CATEGORIES, EDGE_RE, expand_braces, focus_packages, LABEL_RE, parse_plan, Plan, split_top, Task, TASK_RE, ToolError  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
 
-IMPORT_ROOTS: list[str] = []  # set once per command by main
-
-CATEGORIES = ("deep", "numeric", "encoding", "protocol", "file", "state")
 CHARS_PER_TOKEN = 1.9  # 20k tokens ~ 38k chars (plan section 5)
 SEAM_LOCK = "seam-rerun.lock"  # machine-wide: part 3 runs share it, a retry holds it alone (#1420)
-RESOLVED = {"fixed", "resolved", "closed", "wontfix", "accepted"}
 PASS_STATUSES = {"pass", "passed", "ok"}
 SKIP_DIRS = {".git", ".superlite", ".venv", "venv", "node_modules", "__pycache__", "tests",
              "test", "build", "dist", ".pytest_cache"}
-TASK_RE = re.compile(r"^#{2,4}\s+([A-Z]{1,3}\d+[a-z]?)\b(.*)$")
-LABEL_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([A-Za-z][A-Za-z .-]*?):?\*\*:?\s*(.*)$")
-EDGE_RE = re.compile(r"\b([A-Z]{1,3}\d+[a-z]?)(?:\[[^\]]*\])?\s*-->\s*(?:\|[^|]*\|\s*)?([A-Z]{1,3}\d+[a-z]?)\b")
 HTTP_LINE_RE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/\S*)\s*(.*)$")
 TEST_PATH_RE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.py$)")
 _DECL_GENERIC = r"(class|interface|enum|fun|func|def|function|struct|record|trait)\s+{name}\b"
@@ -122,192 +117,6 @@ REMOVES_PAREN_RE = re.compile(r"\([^()]*\)\s*$")  # any other trailing parenthet
 AMBIGUOUS_ITEMS: list[Planned] = []  # the items behind AMBIGUOUS_NOTES, skipped by the comparison
 DECLARED_NOTES: list[str] = []  # tasks checked by declaration in the last check_interfaces call
 CONSUMER_EXT = {".html", ".htm", ".js", ".mjs", ".ts", ".jsx", ".tsx", ".vue", ".py"}
-
-
-class ToolError(Exception):
-    """A usage or input error; main() prints it and returns 2."""
-
-
-# --------------------------------------------------------------------------- plan parsing
-
-
-@dataclass
-class Task:
-    id: str
-    title: str
-    start: int
-    end: int
-    fields: dict[str, list[str]] = field(default_factory=dict)  # label -> value lines
-
-    def owns(self) -> list[str]:
-        return self._paths("owns")
-
-    def also_touches(self) -> list[str]:
-        owned = set(self.owns())
-        return [path for path in self._paths("also-touches") if path not in owned]
-
-    def _paths(self, label: str) -> list[str]:
-        out: list[str] = []
-        for line in self.fields.get(label, []):
-            for tok in split_top(line, ",·"):  # tokens per field line
-                ticked = re.fullmatch(r"`([^`]+)`(?:\s*\(.*\))?", tok.strip())  # a wholly backticked path may hold spaces
-                tok = ticked.group(1) if ticked else tok.strip().strip("`")
-                tok = re.sub(r"\s*\(.*\)\s*$", "", tok.strip())
-                if tok and (ticked or " " not in tok) and ("." in tok or "/" in tok):
-                    out.extend(expand_braces(tok))  # brace expansion
-        return out
-
-    def produces(self) -> list[str]:
-        items: list[str] = []
-        here = str(Path(__file__).resolve().parent)
-        if here not in sys.path:
-            sys.path.append(here)
-        from plan_tools import EG_RE  # lazy: plan_tools imports this module
-        for line in self.fields.get("produces", []):
-            if EG_RE.match(line):  # an `e.g.` example line is not a Produces item
-                continue
-            line = re.sub(r"^\s*[-*]\s+", "", line)
-            items.extend(p.strip() for p in line.split("·") if p.strip().strip("`").strip().lower() not in ("", "none", "-", "n/a"))  # none/-/n/a/empty = nothing to check
-        return items
-
-    def consumes_ids(self) -> set[str]:
-        return set(re.findall(r"\(([A-Z]{1,3}\d+[a-z]?)\)", " ".join(self.fields.get("consumes", []))))
-
-
-@dataclass
-class Plan:
-    path: Path
-    lines: list[str]
-    tasks: dict[str, Task]
-    edges: list[tuple[str, str]]
-    headings: list[tuple[int, int, str, int]]  # (line idx, level, title, end idx)
-    probe_entries: list[str]
-
-    def section_text(self, start: int, end: int) -> str:
-        return "\n".join(self.lines[start:end])
-
-    def review_focus_span(self) -> tuple[int, int] | None:
-        """(heading line, end) of the first Review Focus section; the packet's spec section leaves it out (#130)."""
-        return next(((idx, end) for idx, _lvl, title, end in self.headings if "review focus" in title.lower()), None)
-
-    def review_focus(self) -> str:
-        span = self.review_focus_span()
-        return self.section_text(span[0] + 1, span[1]).strip() if span else ""
-
-
-def split_top(s: str, seps: str) -> list[str]:
-    out, depth, cur = [], 0, []
-    for ch in s:
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth = max(0, depth - 1)
-        if ch in seps and depth == 0:
-            out.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    out.append("".join(cur))
-    return [p for p in out if p.strip()]
-
-
-def expand_braces(s: str) -> list[str]:
-    m = re.search(r"\{([^{}]*)\}", s)
-    if not m:
-        return [s]
-    out: list[str] = []
-    for alt in m.group(1).split(","):
-        out.extend(expand_braces(s[: m.start()] + alt.strip() + s[m.end():]))
-    return out
-
-
-def parse_plan(path: str | Path) -> Plan:
-    p = Path(path)
-    if not p.is_file():
-        raise ToolError(f"plan not found: {p}")
-    lines = p.read_text(encoding="utf-8").splitlines()
-    fence_marker = ""
-    fence_id = [0] * len(lines)  # list alloc
-    fid = 0
-    heads: list[tuple[int, int, str]] = []
-    import plan_tools as _pt  # lazy: plan_tools imports this module lazily too
-    refs = _pt.ref_headings(lines, [bool(f) for f in _pt.scan_fences(lines)[0]])  # reference lines
-    for i, line in enumerate(lines):
-        m = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if m:
-            if not fence_marker:
-                fence_marker = m.group(1)
-                fid += 1
-                fence_id[i] = fid
-                continue
-            if line.strip().startswith(fence_marker[0] * len(fence_marker)) and set(line.strip()) <= {fence_marker[0]}:
-                fence_id[i] = fid
-                fence_marker = ""
-                continue
-        if fence_marker:
-            fence_id[i] = fid
-            continue
-        hm = re.match(r"^(#{1,6})\s+(.*)$", line)
-        if hm and i not in refs:  # a reference line stays in its task
-            heads.append((i, len(hm.group(1)), hm.group(2).strip()))
-    headings = []
-    for n, (i, lvl, title) in enumerate(heads):
-        end = len(lines)
-        for j, lvl2, _t in heads[n + 1:]:
-            if lvl2 <= lvl:
-                end = j
-                break
-        headings.append((i, lvl, title, end))
-
-    tasks: dict[str, Task] = {}
-    for i, lvl, title, end in headings:
-        m = TASK_RE.match(lines[i])
-        if m:
-            tasks[m.group(1)] = Task(m.group(1), title, i, end)
-
-    probe_entries: list[str] = []
-    for tid, t in tasks.items():
-        _collect_fields(lines, fence_id, t.start + 1, t.end, t.fields)  # over all tasks
-    tasks = {tid: t for tid, t in tasks.items() if re.match(r"T\d", tid) or "owns" in t.fields}  # `### S3 storage` is prose
-    plan_fields: dict[str, list[str]] = {}
-    _collect_fields(lines, fence_id, 0, len(lines), plan_fields)
-    probe_entries = [v.strip().strip("`").strip() for v in plan_fields.get("probe entry", []) if v.strip()]
-
-    edges: list[tuple[str, str]] = []
-    for i, line in enumerate(lines):
-        if "%% taskgraph" in line:
-            j = i + 1
-            while j < len(lines) and fence_id[j] == fence_id[i]:
-                m = EDGE_RE.search(lines[j])
-                if m:
-                    edges.append((m.group(1), m.group(2)))
-                j += 1
-    return Plan(p, lines, tasks, edges, headings, probe_entries)
-
-
-def _collect_fields(lines: list[str], fence_id: list[int], start: int, end: int,
-                    out: dict[str, list[str]]) -> None:
-    i = start
-    while i < end:
-        if fence_id[i]:
-            i += 1
-            continue
-        m = LABEL_RE.match(lines[i])
-        if not m:
-            i += 1
-            continue
-        label = m.group(1).strip().lower()
-        vals = [m.group(2).strip()] if m.group(2).strip() else []
-        j = i + 1
-        while j < end and not fence_id[j] and lines[j].strip() and not LABEL_RE.match(lines[j]) \
-                and not lines[j].startswith("#") and re.match(r"^(\s+|[-*]\s+)", lines[j]):
-            vals.append(lines[j].strip())
-            j += 1
-        out.setdefault(label, []).extend(vals)
-        i = j
-
-
-# --------------------------------------------------------------------------- Produces signatures
 
 
 @dataclass
@@ -919,25 +728,6 @@ def project_env(root: Path, roots: list[str] | None = None, **extra: str) -> dic
     env["PYTHONIOENCODING"] = "utf-8"
     env.update(extra)
     return env
-
-
-def module_name(root: Path, file: Path) -> str:  # path syscalls total
-    file = file.resolve()
-    best: tuple[int, list[str]] | None = None  # (base depth, dotted parts): the deepest import root wins
-    for base in (root / "src", root, *(root / r for r in IMPORT_ROOTS)):
-        b = base.resolve()
-        try:
-            rel = file.relative_to(b)
-        except ValueError:
-            continue
-        if best is None or len(b.parts) > best[0]:
-            best = (len(b.parts), list(rel.with_suffix("").parts))
-    if best is None:
-        return file.stem
-    parts = best[1]
-    if parts and parts[-1] == "__init__":
-        parts.pop()
-    return ".".join(parts)
 
 
 def find_module_file(root: Path, dotted: str) -> Path | None:
@@ -2488,108 +2278,10 @@ def cmd_adapter(a: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- packet command
 
 
-def norm_path(root: Path, file: str) -> str:  # path syscalls total
-    """A repo-relative path: the root prefix and `./` dropped, a doubled leading folder (`pkg/pkg/x`) resolved once when only the shorter path exists."""
-    f = str(file).replace("\\", "/")
-    if f in ("", "-"):
-        return f
-    f = _rel(f, root)
-    parts = f.split("/")
-    k = len(parts) // 2
-    while k >= 1:
-        if parts[:k] == parts[k:2 * k] and not (root / "/".join(parts)).exists() and (root / "/".join(parts[k:])).exists():
-            parts = parts[k:]
-            k = len(parts) // 2
-        else:
-            k -= 1
-    return "/".join(parts)
-
-
-def on_disk(root: Path, file: str) -> bool:
-    """`-` and an empty file name stand for no file; any other must be a file under the root or its src folder."""
-    if file in ("", "-"):
-        return True
-    return (root / file).exists() or (root / "src" / file).exists()  # a directory counts as present
-
-
-def split_gone(root: Path, entries: list[dict[str, Any]], changed: set[str] | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(kept, gone): verified entries are always kept; an entry whose file is missing but is the one changed path ending in `/file` is rewritten to it."""
-    kept: list[dict[str, Any]] = []
-    gone: list[dict[str, Any]] = []
-    for e in entries:
-        f = str(e["file"])
-        if e.get("kind") == "verified" or on_disk(root, f) or f in (changed or ()):  # a file this run's diff deleted is still an open finding
-            kept.append(e)
-            continue
-        hits = [c for c in (changed or ()) if c.endswith("/" + f.lstrip("/"))]
-        if len(hits) == 1:
-            kept.append({**e, "file": hits[0]})
-        else:
-            gone.append(e)
-    return kept, gone
-
-
-def ledger_rulings(path: Path) -> list[str]:
-    """The text of every `- Ruling:` line of the ledger."""
-    if not path.is_file():
-        return []
-    out: list[str] = []
-    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = re.match(r"\s*[-*]\s*Ruling:\s*(.+)", ln)
-        if m:
-            out.append(m.group(1).strip())
-    return out
-
-
-def ruled(entry: dict[str, Any], rulings: list[str]) -> bool:
-    """A ledger ruling names the entry's `file:line` (no digit after the line) or, for a test failure, its `file::test`."""
-    file, line = str(entry.get("file", "")), entry.get("line", 0)
-    if file in ("", "-"):
-        return False
-    pats = [rf"(?<![\w./-]){re.escape(file)}:{line}(?!\d)"]
-    tid = str(entry.get("context", "")).split(": ", 1)[0]
-    if entry.get("kind") == "test-failure" and "::" in tid and tid.startswith(file):
-        pats.append(rf"(?<![\w./-]){re.escape(tid)}(?!\w)")
-    return any(re.search(pt_, r) for r in rulings for pt_ in pats)
-
-
 def killed(summary: dict[str, Any]) -> bool:
     """A run that was stopped or killed (its `error` says so): no result."""
     err = str(summary.get("error") or "")
     return bool(err) and ("stopped by" in err or "were killed" in err or "SIGTERM" in err)
-
-
-def norm_summary(d: dict[str, Any], root: Path) -> dict[str, Any]:
-    """A copy of a test summary whose `files` keys and failure file parts went through norm_path."""
-    out = dict(d)
-    if isinstance(d.get("files"), dict):
-        out["files"] = {norm_path(root, k): v for k, v in d["files"].items()}
-    if isinstance(d.get("failures"), list):
-        out["failures"] = [norm_path(root, str(f).split("::", 1)[0]) + "::" + str(f).split("::", 1)[1] if "::" in str(f) else f for f in d["failures"]]
-    return out
-
-
-def read_incidents(path: Path, root: Path | None = None) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    if path.is_file():
-        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
-            try:
-                e = json.loads(ln)
-            except ValueError:
-                continue
-            if isinstance(e, dict) and "file" in e:
-                e["file"] = str(e.get("file", "")).replace("\\", "/")
-                if root is not None:
-                    e["file"] = norm_path(root, e["file"])
-                try:
-                    e["line"] = int(e.get("line") or 0)
-                except (TypeError, ValueError):
-                    e["line"] = 0
-                out.append(e)
-    return out
 
 
 def excerpt(root: Path, file: str, line: int, ctx: int = 12) -> str:
@@ -2632,12 +2324,6 @@ def _checker(agents: list[str]) -> tuple[str, bool]:
     return label + (f", +{len(names) - 3} more" if len(names) > 3 else ""), all(a in TOOL_AGENTS for a in names)
 
 
-def is_ruling(entry: dict[str, Any]) -> bool:
-    """True for the record `sl incident resolve` writes: a resolved resolution whose context starts with it."""
-    res = str(entry.get("resolution", "")).lower()
-    return res in RESOLVED and str(entry.get("context", "")).lower().startswith(res + ": ")
-
-
 def superseded(entries: list[dict[str, Any]]) -> set[tuple[str, int]]:
     """Locations whose newest non-verified entry (the log is append-only) is resolved."""
     newest: dict[tuple[str, int], bool] = {}
@@ -2645,19 +2331,6 @@ def superseded(entries: list[dict[str, Any]]) -> set[tuple[str, int]]:
         if e.get("kind") != "verified":
             newest[(e.get("file", ""), e.get("line", 0))] = str(e.get("resolution", "")).lower() in RESOLVED  # a later entry overwrites
     return {loc for loc, done in newest.items() if done}
-
-
-def open_entries(entries: list[dict[str, Any]], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The open incidents as the packet counts them: stale test failures dropped against the runs (newest first), then
-    per location only the non-verified entries logged after its newest resolved entry; a resolution not in RESOLVED
-    (`partial` too) or none is open, so a location whose newest entry is resolved has none (#1506)."""
-    kept = [e for e in entries if not stale_in_run(e, runs) and e.get("kind") != "verified"]
-    start: dict[tuple[str, int], int] = {}  # location -> index after its newest resolved entry
-    for i, e in enumerate(kept):
-        if str(e.get("resolution") or "").lower() in RESOLVED:
-            start[(e.get("file", ""), e.get("line", 0))] = i + 1
-    return [e for i, e in enumerate(kept)
-            if i >= start.get((e.get("file", ""), e.get("line", 0)), 0) and str(e.get("resolution") or "").lower() not in RESOLVED]
 
 
 def changed_since(root: Path, base: str) -> set[str] | None:
@@ -2675,18 +2348,6 @@ def changed_since(root: Path, base: str) -> set[str] | None:
     if tracked is None or fresh is None:
         return None
     return tracked | fresh
-
-
-def _rel(file: str, root: Path | None) -> str:
-    f = str(file).replace("\\", "/")
-    if root is not None:
-        for pre in (root.resolve().as_posix().rstrip("/"), root.as_posix().rstrip("/")):  # resolved and symlinked root prefixes
-            if f.startswith(pre + "/"):
-                f = f[len(pre) + 1:]  # absolute -> repo-relative
-                break
-    while f.startswith("./"):
-        f = f[2:]
-    return f
 
 
 def claimed_fix_items(entries: list[dict[str, Any]], changed: set[str], root: Path | None = None) -> list[Item]:
@@ -2773,19 +2434,6 @@ def read_probe_failures(probes: Path) -> list[Item]:
                           f"probe {r.get('category', '?')} {r.get('status')}: {file}:{line}",
                           f"- {detail}" if detail else "", file, line, "probe_run (tool)", True))
     return items
-
-
-def focus_packages(plan: Plan) -> list[tuple[str, list[str]]]:
-    text = plan.review_focus()
-    out: list[tuple[str, list[str]]] = []
-    for ln in text.splitlines():
-        m = re.match(r"^\s*(?:[-*]\s*)?\**`?([\w./-]+)`?\**\s*[:—-]\s*(.+)$", ln)
-        if not m:
-            continue
-        cats = [c for c in re.split(r"[,·/;\s]+", m.group(2).lower().replace("**", "")) if c in CATEGORIES]
-        if cats:
-            out.append((Path(m.group(1)).name, list(dict.fromkeys(cats))))
-    return out
 
 
 def package_dir(root: Path, pkg: str) -> Path | None:
@@ -3320,44 +2968,6 @@ def source_excerpts(root: Path, base: str | None, files: list[str], per_file: in
     return render_excerpts(*got, per_file=per_file, budget=budget, floor=floor, hot=files)
 
 
-def load_summary(path: Path) -> dict[str, Any] | None:
-    try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return d if isinstance(d, dict) else None
-
-
-def _failure_test(entry: dict[str, Any]) -> tuple[str, str]:
-    """(file, test name) of a test-failure incident: the node id after `::` wins; else the first `test_x` outside any path."""
-    ctx = str(entry.get("context", ""))
-    m = re.search(r"\.py::(\w+(?:::\w+)*)", ctx)  # `tests/test_a.py::test_x failed`, `...::TestK::test_x`
-    name = m.group(1) if m else (re.search(r"\btest_\w+", re.sub(r"[\w./\\-]*\.py\b\S*", " ", ctx)) or [""])[0]  # a `test_` inside a file path is not a test name
-    return str(entry.get("file", "")), str(name)
-
-
-def stale_test_failure(entry: dict[str, Any], summary: dict[str, Any] | None) -> bool:
-    """A test-failure incident is stale when the newest summary shows its file or test green; a resolve record never is (#1506)."""
-    if is_ruling(entry) or entry.get("kind") != "test-failure" or not summary:
-        return False
-    files = summary.get("files")
-    if not isinstance(files, dict):
-        return False
-    file, name = _failure_test(entry)
-    counts = files.get(file)
-    if not isinstance(counts, list) or len(counts) < 2:
-        return False
-    failures = [str(f) for f in (summary.get("failures") or [])]
-    if name:
-        return not any(re.match(rf"{re.escape(file)}::{re.escape(name)}(?!\w)", f) for f in failures)  # exact name: test_x must not match test_x2
-    return not counts[1]
-
-
-def _pointer(summary: Path) -> dict[str, Any] | None:
-    d = load_summary(summary.with_name(summary.stem + ".latest"))
-    return d if d and d.get("summary") else None
-
-
 def wait_for_full(summary: Path, timeout: float, min_age: float = 5.0) -> None:  # polls
     """Wait for an older in-flight full run (pointer mode full, its summary missing) to finish."""
     ptr = _pointer(summary)
@@ -3380,16 +2990,6 @@ def wait_for_full(summary: Path, timeout: float, min_age: float = 5.0) -> None: 
         time.sleep(0.5)
 
 
-def newest_summary_path(path: Path) -> Path:
-    ptr = _pointer(path)
-    if ptr and ptr.get("mode") == "full" and Path(str(ptr["summary"])).is_file():
-        return Path(str(ptr["summary"]))
-    return path
-
-
-BASE_SKIPS_FILE = "test-summary-base.json"
-
-
 def base_skipped(summary_path: Path, base: str | None) -> set[str] | None:
     """The test ids the run's base commit skips too (`run_tests --base-skips` writes the file beside the summary), or None
     when the file is missing, not a base file, or was made for another base (prefix match either way; no `base`: any)."""
@@ -3402,159 +3002,7 @@ def base_skipped(summary_path: Path, base: str | None) -> set[str] | None:
     return {str(t) for t in d["skipped_tests"]}
 
 
-def run_summaries(path: Path) -> list[dict[str, Any]]:
-    """Every readable test summary of the run, newest first: the one the packet reads, then `path` and `test-summary-*.json` by mtime."""
-    first = newest_summary_path(path)
-    rest = [path] + [p for p in path.parent.glob("test-summary-*.json") if p.name != BASE_SKIPS_FILE]  # the base-skips file is no run (#886)
-
-    def mtime(p: Path) -> float:
-        try:
-            return p.stat().st_mtime
-        except OSError:
-            return 0.0
-    rest.sort(key=mtime, reverse=True)
-    out: list[dict[str, Any]] = []
-    seen: set[Path] = set()
-    for p in [first] + rest:
-        if p in seen:
-            continue
-        seen.add(p)
-        d = load_summary(p)
-        if d is not None:
-            out.append(d)
-    return out
-
-
-def _listed(entry: dict[str, Any], summary: dict[str, Any]) -> bool:
-    """The summary lists this failure: a `file::test: message` line for the entry's test, under the entry's file or,
-    for a run_tests entry, under any file key (runs may key a JUnit file differently). The 200-char cuts of
-    make_entry (an ellipsis) and write_summary (a short line) still match."""
-    tid = str(entry.get("context", "")).split(": ", 1)[0]
-    cut = tid.endswith("\u2026")
-    tid = tid.rstrip("\u2026")
-    want = tid if cut else tid + ":"
-    file, any_file = str(entry.get("file", "")), entry.get("agent") == "run_tests"
-    for f in summary.get("failures") or []:
-        line = str(f)
-        where, sep, rest = line.partition("::")
-        if not sep or (where != file and not any_file):
-            continue
-        if rest == tid or rest.startswith(want) or (len(line) >= 200 and want.startswith(rest)):
-            return True
-    return False
-
-
-def _full_ran(summary: dict[str, Any]) -> bool:
-    """A full run that ran tests: a crash (an `error` key; older summaries: a bare error line without `::`) decides nothing."""
-    fails = summary.get("failures") or []
-    return bool((summary.get("mode") == "full" and not summary.get("error") and isinstance(fails, list)
-            and not summary.get("recorded")  # a recorded run (run_tests --record) never closes incidents
-            and all("::" in str(f) for f in fails)
-            and any(isinstance(summary.get(k), int) and summary[k] > 0 for k in ("passed", "failed", "skipped"))))
-
-
-def _num(v: object) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-
-
-def _started_before(summary: dict[str, Any], entry: dict[str, Any]) -> bool:
-    """The run started before the entry was logged, so it never ran the failing code; unknown times: False (#101)."""
-    started, logged = _num(summary.get("started")), _num(entry.get("epoch"))
-    return started is not None and logged is not None and started <= logged
-
-
-def _has_result(summary: dict[str, Any]) -> bool:
-    """A run that ran tests: no `error`, and passed + failed + skipped above zero."""
-    return bool(not summary.get("error") and sum(v for k in ("passed", "failed", "skipped") if isinstance((v := summary.get(k)), int)) > 0)
-
-
-def stale_in_run(entry: dict[str, Any], summaries: list[dict[str, Any]]) -> bool:
-    """The newest summary that covers the entry decides; none covers it: not stale. A summary covers an entry when
-    it holds the entry's file or lists the failure; a full run also covers every `run_tests` failure, so a later
-    full run closes each one it does not list, `-` entries from runners without JUnit included (#81). A run that
-    started before the entry was logged covers nothing (#101). A resolve record is never stale, so a later green run
-    cannot drop it and surface an older entry at its spot (#1506)."""
-    if is_ruling(entry):
-        return False
-    summaries = [s for s in summaries if isinstance(s, dict) and isinstance(s.get("failures") or [], list)]  # a malformed summary (`failures` no list) decides nothing
-    kind = entry.get("kind")
-    file = str(entry.get("file", ""))
-    if kind == "no-result" or (kind == "test-failure" and file == "-"):  # a later run with a result closes it
-        task = entry.get("task")
-        for s in summaries:
-            if not isinstance(s, dict) or _started_before(s, entry) or not _has_result(s) or s.get("recorded"):
-                continue
-            if (task and s.get("task") == task) or (kind == "no-result" and s.get("mode") == "full"):  # the newest matching run decides
-                return bool(kind == "no-result" or (not s.get("failed") and not s.get("failures")))  # a `-` failure needs it green
-        if kind == "no-result":
-            return False
-    if kind != "test-failure":
-        return False
-    for s in summaries:
-        if not isinstance(s, dict) or _started_before(s, entry):
-            continue
-        files = s.get("files")
-        if isinstance(files, dict) and file in files:
-            return stale_test_failure(entry, s)
-        if _listed(entry, s):  # still failing in that run
-            return False
-        if entry.get("agent") == "run_tests" and _full_ran(s):
-            return True
-    return False
-
-
 OUTDATED_LINES = 30  # outdated lines in section 4, summary failures and incidents together
-
-
-def _imported_names(path: Path) -> set[str]:  # read + parse total
-    """Every dotted name a module imports, with each dotted prefix (`from a.b import c` -> a, a.b, a.b.c)."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8", errors="replace"))):
-        if isinstance(node, ast.Import):
-            dotted = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            dotted = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-        else:
-            continue
-        for d in dotted:
-            parts = d.split(".")
-            names.update(".".join(parts[:k]) for k in range(1, len(parts) + 1))
-    return names
-
-
-def test_inputs(root: Path, test_file: str, changed: set[str] | None) -> list[str]:
-    """The test file, the changed `.py` files it imports, then the changed `conftest.py` files at or above its folder."""
-    out = [test_file]
-    f = root / test_file
-    if changed is None or not test_file.endswith(".py") or not f.is_file():
-        return out
-    try:
-        names = _imported_names(f)
-    except (SyntaxError, ValueError, OSError):
-        return out
-    for c in sorted(changed):
-        if c.endswith(".py") and c != test_file and Path(c).name != "conftest.py" and (root / c).is_file() \
-                and (module_name(root, root / c) in names or Path(c).stem in names):
-            out.append(c)
-    folder = Path(test_file).parent
-    out += sorted(c for c in changed if Path(c).name == "conftest.py" and (Path(c).parent == folder or Path(c).parent in folder.parents))
-    return out
-
-
-def changed_after(root: Path, files: list[str], when: float) -> str | None:
-    """The first file whose mtime is later than `when`, or that is missing; None when every file is older."""
-    for rel in files:
-        try:
-            if (root / rel).stat().st_mtime > when:
-                return rel
-        except OSError:  # a missing file counts as changed
-            return rel
-    return None
-
-
-def outdated_failure(root: Path, test_file: str, when: float, changed: set[str] | None) -> str | None:
-    """The file that changed after a run at `when` (the test file, a conftest, an imported changed module), else None."""
-    return changed_after(root, test_inputs(root, test_file, changed), when)
 
 
 WARNING_CAP = 2000  # characters of one warning line
@@ -3710,19 +3158,6 @@ def _full_run_text(full: dict[str, Any], newer: list[dict[str, Any]], root: Path
     rows, nfail = _summary_rows(norm_summary(full, root) if root is not None else full, root, changed, base_skips)
     rows += _newer_and_after(full, newer, ledger)
     return "\n".join(rows), nfail
-
-
-def outdated_incidents(root: Path, entries: list[dict[str, Any]], changed: set[str] | None) -> list[tuple[dict[str, Any], str]]:
-    """run_tests test-failure incidents whose test inputs changed after they were logged; agent-logged ones never."""
-    out: list[tuple[dict[str, Any], str]] = []
-    for e in entries:
-        epoch = e.get("epoch")
-        if is_ruling(e) or e.get("kind") != "test-failure" or e.get("agent") != "run_tests" or _num(epoch) is None or e.get("file") in ("", "-"):  # a resolve record is never outdated
-            continue
-        why = outdated_failure(root, str(e["file"]), float(_num(epoch) or 0.0), changed)
-        if why:
-            out.append((e, why))
-    return out
 
 
 def render_item(root: Path, it: Item, shown: set[tuple[str, int]], idx: str) -> str:
@@ -4167,7 +3602,7 @@ def cmd_packet(a: argparse.Namespace) -> int:
         front += ["## 0b. Earlier review rounds (findings and their fixes)", prev_body, ""]
         cuts += [f"section 0b: {n}" for n in prev_notes]
     if not inline:  # a plan's decision-category table; an inline packet's section 0 already shows the spec's (#144)
-        from plan_tools import load_coverage  # lazy: plan_tools imports this module
+        from _plan_tools_orchestrator import load_coverage  # lazy
         coverage = load_coverage()
         span = coverage.section_span(plan.lines)
         if span:
@@ -4175,7 +3610,7 @@ def cmd_packet(a: argparse.Namespace) -> int:
             cov_body, cov_notes = marked_cap(body, COVERAGE_CHARS, "coverage", plan.path.absolute())
             front += ["## 0c. Coverage (decision categories from the plan)", cov_body, ""]
             cuts += [f"section 0c: {n}" for n in cov_notes]
-    import plan_tools  # lazy: plan_tools imports this module
+    import _plan_tools_orchestrator as plan_tools  # lazy
     pin_src = a.spec if inline else a.plan
     pin_report = plan_tools.pin_section(Path(pin_src), root, a.base, Path(a.ledger) if getattr(a, "ledger", None) else sl / "progress.md") if pin_src else plan_tools.PinReport([], 0, 0)
     front += pin_report.lines  # section 0d after 0c; it counts toward the cap
@@ -4406,7 +3841,7 @@ def main(argv: list[str]) -> int:
     except SystemExit as e:
         return int(e.code) if isinstance(e.code, int) else 2
     if getattr(a, "plan", None) and Path(a.plan).is_dir() and not (a.cmd == "packet" and getattr(a, "inline", False)):  # a run folder becomes its plan file (#1575)
-        import plan_tools  # lazy: plan_tools imports this module
+        from superlite.core import plan as plan_tools  # lazy
         try:
             a.plan = str(plan_tools.resolve_plan(a.plan))
         except plan_tools.PlanError as e:

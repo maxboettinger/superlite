@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import commit_task  # noqa: E402
+import _workflow_ledger as workflow_ledger  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # run_tests' WORKER_NAME
 MUTATE = Path(".superlite") / "mutate"
@@ -144,7 +144,7 @@ def start(root: str | Path, sha: str, name: str, copies: Sequence[str]) -> Path:
     why = _remove(root, tree)  # spawns: an earlier check's tree goes first
     if why:
         raise RuntimeError(f"{(MUTATE / name).as_posix()} not removed: {why}")
-    commit_task.setup_exclude()
+    workflow_ledger.setup_exclude()
     _git(root, "worktree", "add", "--detach", "--force", str(tree), commit)
     for given, place in zip(copies, places):
         src, dst = root / given, tree / place

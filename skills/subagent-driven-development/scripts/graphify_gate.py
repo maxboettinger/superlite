@@ -12,7 +12,9 @@ import sys
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling modules
-import worktree  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import git  # noqa: E402
+from superlite.gitops.worktree import add_exclude  # noqa: E402
 
 
 def tracked_stats(root: str) -> tuple[int, int]:
@@ -59,8 +61,8 @@ def exclude_output(root: str) -> bool:
     """Keep graphify-out/ out of git: one line in the common dir's info/exclude. -> True when it is ignored after."""
     probe = "graphify-out/graph.json"  # a dir pattern matches a path below it
     try:
-        worktree.add_exclude(root, "graphify-out", probe)
-        return worktree.git(root, "check-ignore", "-q", probe)[0] == 0
+        add_exclude(root, "graphify-out", probe)
+        return git(root, "check-ignore", "-q", probe)[0] == 0
     except OSError:
         return False
 

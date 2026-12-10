@@ -21,9 +21,10 @@ from collections.abc import Sequence
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import commit_task  # noqa: E402
+import _workflow_ledger as workflow_ledger  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core import git as core_git  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
 from superlite.core import plan as core_plan  # noqa: E402
 import run_tests  # noqa: E402
 import state  # noqa: E402
@@ -72,10 +73,7 @@ def _dirty(root: str | Path) -> dict[str, str]:  # {path: porcelain code}, `.sup
 
 
 def _read(sd: str | Path) -> dict[str, Any] | None:  # the record, None when absent or unreadable
-    try:
-        data = json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    data = read_json(Path(sd) / FILE)
     return data if isinstance(data, dict) and isinstance(data.get("dirty"), dict) else None
 
 
@@ -96,7 +94,7 @@ def _owners(sd: str | Path, planfile: str | None) -> dict[str, list[str]]:  # {t
         info = core_plan.parse_plan(planfile)
     except (OSError, ValueError):
         return {}
-    commit_task.add_also_owns(info, Path(sd) / "progress.md")
+    workflow_ledger.add_also_owns(info, Path(sd) / "progress.md")
     return {tid: t["owns"] for tid, t in info.items()}  # parse_owns already dropped notes; a claimed name may hold ` (`
 
 

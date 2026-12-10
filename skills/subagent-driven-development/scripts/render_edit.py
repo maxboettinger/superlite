@@ -24,6 +24,7 @@ from collections.abc import Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core import git as core_git  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
 from superlite.core import plan as core_plan  # noqa: E402
 import state  # noqa: E402
 
@@ -37,10 +38,7 @@ def _fail(msg: str) -> int:
 
 
 def _read(sd: str | Path) -> dict[str, Any]:  # the record, {} when absent or unreadable
-    try:
-        data = json.loads((Path(sd) / FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    data = read_json(Path(sd) / FILE)
     return data if isinstance(data, dict) and isinstance(data.get("files"), dict) else {}
 
 

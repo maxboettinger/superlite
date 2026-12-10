@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
 if TYPE_CHECKING:
-    from plan_tools import Plan, Task
+    from superlite.core.plan import Plan, Task
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "routing.json"
 FALLBACK = {"default_tier": "sonnet",  # built-in copy for a missing file
@@ -40,15 +41,16 @@ def load_cfg(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def task_features(task: Task, focus: dict[str, set[str]], cp: set[str], times: dict[str, Any]) -> dict[str, Any]:
-    import plan_tools as pt  # lazy
+    import _plan_tools_orchestrator as pto  # lazy
+    from superlite.metrics import history
     f = task.explicit_features
     parts = {seg.lower() for o in task.owns for seg in re.split(r"[/.]", o)}
     cats = {c for pkg, cases in focus.items() if pkg in parts for c in cases}
     kind = f.get("kind", "design")
     tests = "fast" if f.get("tests") == "build" else f.get("tests")  # build-only routes like fast
-    return {"task": task.id, "band": __import__("history").band_of(kind, f.get("loc"), tests), "kind": kind, "loc": f.get("loc"), "components": f.get("components"), "tests": tests,
+    return {"task": task.id, "band": history.band_of(kind, f.get("loc"), tests), "kind": kind, "loc": f.get("loc"), "components": f.get("components"), "tests": tests,
             "focus": cats, "time": times.get(task.id), "critical_path": task.id in cp, "model": f.get("model"),
-            "mechanical": kind == "mechanical" and not pt.not_mechanical_reasons(task, focus)}
+            "mechanical": kind == "mechanical" and not pto.not_mechanical_reasons(task, focus)}
 
 
 def matches(when: dict[str, Any], ft: dict[str, Any]) -> bool:
@@ -132,7 +134,7 @@ def tier_note(ft: dict[str, Any], tier: str, planned: str | None, gated: bool) -
 def compute_tiers(plan: Plan, cp: Sequence[str] | set[str], times: dict[str, Any], cfg: dict[str, Any] | None = None, stats: dict[str, Any] | None = None, gated: list[Any] | None = None) -> dict[str, str]:
     """{task id: tier} for every approved task. cp = critical-path ids, times = predicted minutes, stats = history
     stats (bands_by_tier), gated = list that receives the tasks kept off a tier by the stats gate."""
-    import plan_tools as pt
+    from superlite.core import plan as pt
     cfg = cfg or load_cfg()
     focus = pt.review_focus_cases(plan)
     cp = set(cp)
@@ -142,10 +144,10 @@ def compute_tiers(plan: Plan, cp: Sequence[str] | set[str], times: dict[str, Any
 
 def tiers_for_plan(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:
     import _orchestrator_schedule as osched
-    import plan_tools as pt
+    from superlite.core import plan as pt
     plan = pt.Plan.load(plan_path)
     rep = osched.schedule_report(plan, osched.schedule_defaults(plan_path))
-    import history
+    from superlite.metrics import history
     return compute_tiers(plan, rep["critical_path"], rep["times"], cfg, history.project_stats(pt.stable_root(plan_path) / ".superlite"))
 
 
@@ -154,7 +156,7 @@ OPUS_RETRY = re.compile(r"opus-retry\s+([A-Z]{1,3}\d+[A-Za-z]?)")
 
 
 def _incident_tasks(plan_path: str, pattern: re.Pattern[str]) -> set[str]:
-    import plan_tools as pt
+    from superlite.core import plan as pt
     f = pt.stable_root(plan_path) / ".superlite" / "incidents.jsonl"
     out: set[str] = set()
     if f.is_file():
@@ -190,7 +192,7 @@ def read_tiers(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, s
 
 
 def _read_tiers(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:  # or a computation
-    import plan_tools as pt
+    from superlite.core import plan as pt
     f = pt.stable_root(plan_path) / ".superlite" / "stable.json"
     try:
         t: dict[str, str] | None = json.loads(f.read_text(encoding="utf-8")).get("tiers")
@@ -232,7 +234,7 @@ def miss(argv: Sequence[str]) -> int:
     ap.add_argument("--reason", default="NEEDS_CONTEXT, BLOCKED or red")
     a = ap.parse_args(argv)
     import next_tasks as nt
-    import plan_tools as pt
+    from superlite.core import plan as pt
     log = pt.stable_root(a.plan) / ".superlite" / "incidents.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     nt.add_incidents(str(log), [("-", 0, f"kind-miss {a.task}: {a.reason}", "assumption", "coordinator", "")])
@@ -266,7 +268,7 @@ def retry(argv: Sequence[str]) -> int:
         print(f"{a.task} already runs on opus; send it to a fixer (fixing.md)", file=sys.stderr)
         return 2
     import next_tasks as nt
-    import plan_tools as pt
+    from superlite.core import plan as pt
     log = pt.stable_root(a.plan) / ".superlite" / "incidents.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     nt.add_incidents(str(log), [("-", 0, f"opus-retry {a.task}: {a.reason}", "assumption", "coordinator", "")])

@@ -17,7 +17,7 @@ agents) for the updated ledger, with the run's batch setting (`--batch`, else th
 `dispatch` does); a dispatch failure only warns, the commits stand. (5) A `--plan` naming a run folder resolves to its plan file (`orchestrator.plan_file`; none: exit 2).
 (6) With `--dispatch` and fleet on, one `review: Tn (why); run sl fleet spawn --for-review Tn --plan P` line per task this call committed that `fleet_io.review_hints` lists.
 (7) Refuses while .superlite/render-edits.json lists applied render edits (B118 follow-up).
-(8) A new checkpoint of a task whose fleet report shows no red run (`fleet_io.red_gap`) prints `Tn: no red run (why); its review must prove each new test can fail` on stderr (#606).
+(8) A new checkpoint of a task whose fleet report shows no red run (`_workflow_hints.red_gap`) prints `Tn: no red run (why); its review must prove each new test can fail` on stderr (#606).
 
 `--also FILE` (several tasks: the first gets the files; needs `--ruling TEXT`) commits FILE with that task though
 another task owns it or nobody does, and writes `- Ruling: Tn also commits FILE - TEXT` to
@@ -90,9 +90,8 @@ from pool import currents  # noqa: E402
 import state  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core.stores.ledger import append_ledger, COMMIT_LINE, committed_tasks, SURROGATE  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_ledger import _rel, add_also_owns, ALSO_LINE, also_owned, BRIEF_ROLES, brief_names, busy_briefs, DEFAULT_LEDGER, DEFAULT_LOG, EDITOR_ROLES, git, ledger_name, names_task, others_running, report_files, setup_exclude, task_running  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
 
-DEFAULT_LEDGER = ".superlite/progress.md"
-DEFAULT_LOG = ".superlite/incidents.jsonl"
 IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking
 SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer
 RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}
@@ -180,14 +179,6 @@ for rel in files:
                          "error": f"{type(e).__name__}: {e}"[:150]})
 print(json.dumps(failures))
 """.replace("@IMPORT_MARK@", IMPORT_MARK)
-
-
-def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    r = subprocess.run(["git", *args], capture_output=True, text=True,
-                       encoding="utf-8", env=env)
-    if check and r.returncode != 0:
-        nt.die(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}", 1)
-    return r
 
 
 def index_entries(paths: list[str]) -> dict[str, list[str]]:  # process spawn; path -> its `<mode> <id> <stage>\t<path>` records (several when conflicted)
@@ -692,24 +683,6 @@ def is_module(path: str) -> bool:
             and not is_fixture(path))
 
 
-def setup_exclude() -> bool:
-    """Add `.superlite/` to the repo's .git/info/exclude (idempotent); True if it did."""
-    r = git("rev-parse", "--git-path", "info/exclude", check=False)
-    if r.returncode != 0 or not r.stdout.strip():
-        return False
-    p = Path(r.stdout.strip())
-    try:
-        old = p.read_text(encoding="utf-8") if p.exists() else ""
-        if any(ln.strip() in (".superlite", ".superlite/") for ln in old.splitlines()):
-            return False
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "a", encoding="utf-8", newline="\n") as f:
-            f.write(("" if not old or old.endswith("\n") else "\n") + ".superlite/\n")
-    except OSError:
-        return False
-    return True
-
-
 def spawn_background(cmd: Sequence[str]) -> None:
     kw: dict[str, Any] = {}
     if os.name == "nt":
@@ -725,7 +698,7 @@ def probe_categories(plan: str | Path) -> str:
 
     There is no plan or progress source for the app type, so --app-type is not passed."""
     try:
-        import pt_review  # after first import
+        import _workflow_packet_plan as pt_review  # after first import
         cats: list[str] = []
         for _pkg, cs in pt_review.focus_packages(pt_review.parse_plan(plan)):
             cats += [c for c in cs if c not in cats]  # categories <= 6
@@ -781,50 +754,6 @@ def release_agents(pool_path: str | Path, tids: Collection[str]) -> None:
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps(pool, indent=1) + "\n", encoding="utf-8")
         tmp.replace(p)
-
-
-ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (?:`([^`]+)`|(\S+)) - ")
-
-
-def ledger_name(path: str) -> str:
-    """`path` as an `also commits` ledger line names it: backticked when it holds whitespace (#1214), else bare."""
-    return f"`{path}`" if any(ch.isspace() for ch in path) else path
-
-
-def also_owned(ledger: str | Path) -> dict[str, str]:
-    """{file or dir/ entry: task} from `Ruling: Tn also commits F - why` ledger lines; a missing ledger gives {}."""
-    p = Path(ledger)
-    if not p.exists():
-        return {}
-    out: dict[str, str] = {}
-    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
-        m = ALSO_LINE.match(ln)
-        if m:
-            out[m.group(2) or m.group(3)] = m.group(1)
-    return out
-
-
-def add_also_owns(info: dict[str, dict[str, Any]], ledger: str | Path) -> None:
-    """Append to each task's owns, once each: its recorded --also entries, its plan `**Also-touches:**` files, then the in-repo targets of its owned symlinks; ids not in the plan are ignored."""
-    for entry, tid in also_owned(ledger).items():
-        if tid in info and entry not in info[tid]["owns"]:
-            info[tid]["owns"] = info[tid]["owns"] + [entry]
-    for tid, t in info.items():
-        for entry in nt.parse_owns(nt._field(t.get("body", ""), "Also-touches")):
-            if entry not in t["owns"]:
-                t["owns"] = t["owns"] + [entry]
-    cwd = os.path.realpath(".")
-    for t in info.values():
-        for entry in list(t["owns"]):
-            bare = entry.rstrip("/")
-            if not bare or not os.path.islink(bare):  # lstat
-                continue
-            rel = os.path.relpath(os.path.realpath(bare), cwd)
-            if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):  # target outside the cwd
-                continue
-            target = Path(rel).as_posix() + ("/" if entry.endswith("/") else "")
-            if target not in t["owns"]:
-                t["owns"] = t["owns"] + [target]
 
 
 def seams(plan: str | Path) -> list[tuple[str, str]]:  # plan parsed once per process (nt.taskgraph_full)
@@ -937,17 +866,6 @@ def resolve_blocked(log: str | Path, tid: str, files: Collection[str]) -> None: 
                             "exception", "commit_task", "resolved") for f in sorted(todo)])
 
 
-def _rel(f: str) -> str:
-    """Repo-relative posix form of an --also path (`./x`, absolute under the cwd)."""
-    f = f.replace("\\", "/")
-    try:
-        if os.path.isabs(f):
-            f = os.path.relpath(f, os.getcwd()).replace("\\", "/")
-    except ValueError:
-        pass
-    return os.path.normpath(f).replace("\\", "/")
-
-
 def docs_joins(f: str, owns: Iterable[str]) -> bool:
     """True when `f` (a docs.md) sits in the folder of an owned path, or is the root docs.md and the task owns anything."""
     d = os.path.dirname(f)
@@ -984,17 +902,6 @@ def running_shared(files: Iterable[str], info: Mapping[str, Mapping[str, Any]], 
     return out
 
 
-def others_running(pool_path: str | Path, tids: Collection[str]) -> list[str]:
-    """Tasks that busy pool agents are working on, other than `tids`; [] when the pool is missing or unreadable."""
-    try:
-        pool = json.loads(Path(pool_path).read_text(encoding="utf-8"))
-        agents = pool.get("agents", [])
-        return sorted({t for ag in agents if ag.get("busy") for t in currents(ag)
-                       if t not in tids})
-    except (OSError, ValueError, AttributeError, TypeError):
-        return []
-
-
 def baseline_dirty(plan: str | Path) -> set[str] | None:  # paths dirty before the run from stable.json; None when unknown (missing, broken, no key)
     try:
         data = json.loads((state.plan_dir(plan).parent / ".superlite" / "stable.json").read_text(encoding="utf-8"))
@@ -1018,30 +925,6 @@ def wave0_stubs(plan: str) -> tuple[str, list[str]] | None:
 PROBE_FILE = re.compile(r"(^|/)tests/regression/(test_probe_[^/]+\.py|_probe_adapter\.py)$")
 
 
-BRIEF_ROLES = ("fixer", "package-reviewer", "writer")  # the editing roles whose briefs hold files (not implementer, lead, research, final-reviewer)
-
-
-def busy_briefs(sd: str | Path, me: str | None, roles: Collection[str] | None = None) -> dict[str, tuple[str, str]]:  # file reads; {worker id: (task label, brief text)} of busy fixer/package-reviewer/writer workers (only `roles` of them when given)
-    import fleet_state  # lazy
-    out: dict[str, tuple[str, str]] = {}
-    try:  # an unreadable fleet.json holds nothing
-        workers = fleet_state.load(sd).get("workers") or {}
-        for wid, w in workers.items():
-            role, label = w.get("role"), w.get("task")
-            if w.get("state") != "busy" or wid == me or not role or role in ("implementer", "lead") or not label:
-                continue
-            if role not in BRIEF_ROLES or (roles is not None and role not in roles):  # read-only roles (research, final-reviewer) hold nothing: their briefs name files they never edit
-                continue
-            stored = w.get("brief")
-            paths = ([Path(stored)] if isinstance(stored, str) and stored else []) + [Path(sd) / "briefs" / f"{label}.md", Path(sd) / "briefs" / f"{str(label).replace(',', '-')}.md"]
-            brief = next((p for p in paths if p.is_file()), None)
-            if brief is not None:
-                out[wid] = (label, brief.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, AttributeError, TypeError):
-        return {}
-    return out
-
-
 def review_scope(text: str) -> list[str] | None:  # the entries of the `Files in scope:` line, None without that line
     m = re.search(r"^\s*Files in scope:(.*)$", text, re.M)
     if not m:
@@ -1056,15 +939,8 @@ def in_review_scope(path: str, text: str) -> bool:
     return nt.owns_match(path, entries)
 
 
-EDITOR_ROLES = ("", "implementer", "fixer", "package-reviewer", "writer")  # busy workers that edit files
-
-
-def names_task(label: str, tid: str) -> bool:  # True when a worker's task label names tid as a whole word
-    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label))
-
-
 def busy_editors(sd: str | Path, me: str | None, tid: str) -> dict[str, str]:  # {worker id: task label} of busy editing workers other than the caller whose label does not name tid
-    import fleet_state  # lazy
+    from superlite.core.stores import fleet as fleet_state  # lazy
     out: dict[str, str] = {}
     try:  # an unreadable fleet.json holds nothing
         for wid, w in (fleet_state.load(sd).get("workers") or {}).items():
@@ -1077,34 +953,6 @@ def busy_editors(sd: str | Path, me: str | None, tid: str) -> dict[str, str]:  #
     except (OSError, AttributeError, TypeError):
         return {}
     return out
-
-
-def task_running(sd: Path, pool_path: str, tid: str) -> bool:
-    """True when a busy pool agent's `current` lists `tid`, or a busy editing fleet worker's task label names it; unreadable files count as not running."""
-    if tid in others_running(pool_path, []):
-        return True
-    import fleet_state  # lazy
-    try:  # an unreadable fleet.json runs nothing
-        return any(w.get("state") == "busy" and (w.get("role") or "") in EDITOR_ROLES and names_task(str(w.get("task") or ""), tid)
-                   for w in (fleet_state.load(sd).get("workers") or {}).values())
-    except (OSError, ValueError, AttributeError, TypeError):
-        return False
-
-
-def report_files(sd: str | Path, tid: str) -> list[str]:  # the `files` of tid's newest fleet report (label names tid), [] when none
-    best = None  # (mtime, files)
-    for p in (Path(sd) / "fleet" / "reports").glob("*.json"):
-        try:
-            rep = json.loads(p.read_text(encoding="utf-8"))
-            when = p.stat().st_mtime
-        except (OSError, ValueError):
-            continue
-        if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:
-            continue
-        if best is None or when > best[0]:
-            best = (when, rep.get("files"))
-    files = best[1] if best else None
-    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []
 
 
 def fresh_report(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> dict[str, Any] | None:  # tid's newest fleet report (of `roles` when given) newer than `since` (epoch seconds; None = always)
@@ -1175,16 +1023,12 @@ def pool_readable(path: str | Path) -> bool:  # True when the pool file parses a
         return False
 
 
-def brief_names(text: str, f: str) -> bool:
-    return re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w/-])", text) is not None
-
-
 def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # the stderr line for a task whose fleet report shows no red run, else None (#606)
     if not (Path(sd) / "fleet" / "reports").is_dir():
         return None
     try:  # the note runs after the commit: a failed lookup must not crash the call
-        import fleet_io  # lazy: only a fleet run has reports
-        gap = fleet_io.red_gap(sd, tid, owns)
+        import _workflow_hints as hints  # lazy: only a fleet run has reports
+        gap = hints.red_gap(sd, tid, owns)
     except Exception:
         return None
     return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None
@@ -1219,45 +1063,23 @@ def fix_mark(sd: Path, ids: list[str]) -> autocommit.FixMark:  # the problem of 
     return autocommit.FixMark(tuple(ids), str(rows[-1].get("problem") or "") if rows else "")
 
 
-def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:
-    """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
-    reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
-    def fail(code: int, why: str) -> tuple[int, None]:
-        a.failed[tid] = why
-        return code, None
-    if tid not in info:
-        print(f"error: unknown task {tid}", file=sys.stderr)
-        return fail(2, "unknown task")
-    task = info[tid]
-    owns = task["owns"]
-    if not owns:
-        print(f"error: {tid} has no Owns line", file=sys.stderr)
-        return fail(2, "no Owns line")
-    owns = owns + [o for o in SHARED_OWNS if o not in owns]
-    other = [o for t, i in info.items() if t != tid for o in i["owns"]
-             if o not in SHARED_OWNS]
+def _hit(f: str, e: str) -> bool:  # file F is entry E, or sits under the directory entry E
+    return f == e or f.startswith(e + "/")
 
+
+def _sort_changes(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str], owns: list[str], other: list[str],
+                  entries: list[tuple[str, str]], also: list[str], ruled: dict[str, str], w0: Any, done: Collection[str]) -> tuple[list[str], list[str], list[str], dict[str, str], list[str]]:  # noqa: ANN401
+    """(mine, out_of_scope, theirs, claimed, cand) of the changed ENTRIES. theirs: files another task owns, no ruling;
+    claimed: file -> claimer outside this call; cand: modified tracked tests no task owns, left out of the checkpoint (#1505)."""
     call = getattr(a, "task", [tid])
-    claimed = {}  # file -> claimer outside this call, no line printed yet
-    busy_held = {}
-    mine, out_of_scope, theirs = [], [], []  # theirs: files another task owns, no ruling
-    w0, done = getattr(a, "w0", None), committed_tasks(a.ledger)  # stub record of T0, tasks already committed
     skip = plan_folder(a.plan)
-    cand = []  # modified tracked tests no task owns: left out of the checkpoint (#1505)
-    entries = changed_entries()
-    live = {f for f, _ in entries}
-    also = [_rel(f).rstrip("/") for f in (getattr(a, "also", None) or [])]
-    hit = lambda f, e: f == e or f.startswith(e + "/")  # file, or file under a directory entry
-    ruled = {e.replace("\\", "/").rstrip("/"): t for e, t in {**also_owned(a.ledger), **getattr(a, "claims", {})}.items()}  # ledger rulings and claims
-    named = {}  # entry -> name as given (directory entries keep the user's text)
-    for raw in (getattr(a, "also", None) or []):
-        named[_rel(raw).rstrip("/")] = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)
-    for e in also:
-        if not any(hit(f, e) for f in live):
-            print(f"also {e}: unchanged, ignored", file=sys.stderr)
-    also = [e for e in also if any(hit(f, e) for f in live)]  # entries committed with this task whoever owns them
+    mine: list[str] = []
+    out_of_scope: list[str] = []
+    theirs: list[str] = []
+    claimed: dict[str, str] = {}
+    cand: list[str] = []
     for f, code in entries:
-        if any(hit(f, e) for e in also):
+        if any(_hit(f, e) for e in also):
             mine.append(f)
             continue
         if skip and f.startswith(skip) and not nt.owns_match(f, owns):  # plan folder: only owned paths count
@@ -1275,33 +1097,24 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         if nt.owns_match(f, owns):
             mine.append(f)
         elif nt.owns_match(f, other):
-            t2 = next((t3 for e, t3 in ruled.items() if t3 != tid and hit(f, e)), None)  # the claimer: first ruling or claim naming the file
+            t2 = next((t3 for e, t3 in ruled.items() if t3 != tid and _hit(f, e)), None)  # the claimer: first ruling or claim naming the file
             if t2 is None:  # no ruling or claim
                 theirs.append(f)
             elif t2 not in call:  # a claimer in this call commits the file itself
                 claimed[f] = t2
             continue  # another task's file, built in parallel in this tree: leave it alone
-        elif os.path.basename(f) == "docs.md" and docs_joins(f, task["owns"]):  # a folder's docs.md joins the task owning a path in it
+        elif os.path.basename(f) == "docs.md" and docs_joins(f, info[tid]["owns"]):  # a folder's docs.md joins the task owning a path in it
             mine.append(f)
         elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it
             cand.append(f)
         else:
             out_of_scope.append(f)
+    return mine, out_of_scope, theirs, claimed, cand
 
-    if out_of_scope and not autocommit.is_on():  # a file already in the parent checkpoint (an earlier --also) is no new change
-        keep = set(changed_vs_parent(out_of_scope))
-        out_of_scope = [f for f in out_of_scope if f in keep]
-    back = reverted_owned(owns, live, a.plan)  # an owned file only the checkpoints hold, deleted or restored to HEAD since
-    for f in back:
-        if os.path.lexists(f):  # a deleted one prints nothing
-            print(f"restored {f} (back to its HEAD content)", file=sys.stderr)
-    mine += back
-    for f in (changed_vs_parent(cand) if cand else []):  # a test already in the parent checkpoint is no new change
-        if note_once(a, f"unowned-test {f}", quiet=True):  # one note per file and call, whichever task of the call meets it first
-            print(f"left uncommitted (a test outside {tid}'s Owns; if {tid} changed it: commit_task {tid} --also {shlex.quote(f)} --ruling TEXT): {f}", file=sys.stderr)
 
-    pool_path = getattr(a, "pool", None) or state.pool_path()
-    running = others_running(pool_path, call) if theirs or mine or claimed else []  # tasks running outside this call
+def _note_claims(a: argparse.Namespace, info: dict[str, dict[str, Any]], theirs: list[str], claimed: dict[str, str], call: list[str],
+                 done: Collection[str], running: list[str]) -> None:
+    """Remember files changed after their committed owner's checkpoint for main (#397, #667); note claimed files left to their claimer."""
     owned = {f: committed_owners(f, info, call, done, running) for f in theirs}
     owned = {f: o for f, o in owned.items() if o}
     if owned:  # a file changed after its committed owner's checkpoint: say so (#397)
@@ -1314,6 +1127,11 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             note_once(a, f"left uncommitted (claimed by {t2}, changed after its checkpoint; run commit_task {t2}): {f}")
         else:
             note_once(a, f"left uncommitted (claimed by {t2}; commit_task {t2} commits it once {t2} is done): {f}")
+
+
+def _scope_block(a: argparse.Namespace, tid: str, out_of_scope: list[str], pool_path: str | Path) -> str | None:
+    """The failure reason when files outside every Owns block TID; a running task's stray file and a file the run's start
+    did not hold are left uncommitted with a note instead (#179)."""
     running_tid = others_running(pool_path, [tid]) if out_of_scope else []  # a batch agent's in-call sibling counts here
     if out_of_scope and running_tid:  # a running task's stray file is not this task's block
         for f in out_of_scope:
@@ -1331,14 +1149,21 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         if unrelated:
             nt.add_incidents(a.log, [(f, 0, f"{tid}: {f} left uncommitted (outside every Owns)", "workaround", "commit_task", "accepted")
                                      for f in unrelated])
-    if out_of_scope:
-        why = {f: (" (dirty before the run)" if base and f in base else "") for f in out_of_scope}
-        for f in out_of_scope:
-            print(f"out-of-scope {f}{why[f]}")
-            a.blocked.add(f)
-        log_incidents(a.log, tid, [(f, 0, f"change outside Owns{why[f]} blocked by commit_task; "
-                                    "nothing committed") for f in out_of_scope])
-        return fail(1, "out-of-scope " + ", ".join(out_of_scope[:5]) + (" ..." if len(out_of_scope) > 5 else ""))
+    if not out_of_scope:
+        return None
+    why = {f: (" (dirty before the run)" if base and f in base else "") for f in out_of_scope}
+    for f in out_of_scope:
+        print(f"out-of-scope {f}{why[f]}")
+        a.blocked.add(f)
+    log_incidents(a.log, tid, [(f, 0, f"change outside Owns{why[f]} blocked by commit_task; "
+                                "nothing committed") for f in out_of_scope])
+    return "out-of-scope " + ", ".join(out_of_scope[:5]) + (" ..." if len(out_of_scope) > 5 else "")
+
+
+def _foreign_edits(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], theirs: list[str], call: list[str], done: Collection[str],
+                   running: list[str], pool_path: str | Path) -> str | None:
+    """The failure reason when TID edited files another task owns and no owner is in this call (#907), with the `next:` cue
+    that commits them; None when it edited none."""
     owners_of: dict[str, list[str]] = {}
     since: float | None = None
     sd_: Any = getattr(a, "sd", None)
@@ -1347,63 +1172,68 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         owners_of = {f: [t for t, i in info.items() if t != tid and nt.owns_match(f, i["owns"])] for f in theirs}
         cands = [f for f in theirs if not any(t in call for t in owners_of[f])]
         cands = changed_vs_parent(cands) if cands else []
-    if cands:
-        ck = last_checkpoint(a.ledger, tid)
-        if ck:
-            cp = git("show", "-s", "--format=%ct", ck, check=False)
-            since = float(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else None
-        reported = set(fresh_report_files(sd_, tid, since))
-        edits = [f for f in cands if f in reported]
-        rest = [f for f in cands if f not in reported]
-        if rest and call == [tid]:  # no report names it: only Tn can have written it
-            me = os.environ.get("SUPERLITE_FLEET_WORKER")
-            base = baseline_dirty(a.plan)
-            if pool_readable(pool_path) and not others_running(pool_path, call) and base is not None \
-                    and not (sd_ and busy_editors(sd_, me, tid)):
-                edits += [f for f in rest if f not in base
-                          and not any(t in done or t in running for t in owners_of[f])]
-        edits = sorted(edits)
-    else:
-        edits = []
-    if edits:  # nothing staged: the hunk would ride in with its owner later (#907)
-        if getattr(a, "owned_notes", None):  # the failure says it already
-            for f in edits:
-                a.owned_notes.pop(f, None)
-        reason = "; ".join(f"edits {f} owned by {', '.join(owners_of[f])}" for f in edits)
-        plan_arg = getattr(a, "plan_arg", a.plan)
-        unlisted = []  # edits tid's own report does not list: left to their owners (#1379)
-        if sd_ and fresh_report(sd_, tid, since) is not None:  # no report at all (fleet off): every edit keeps the --also cue
-            own = set(fresh_report_files(sd_, tid, since, roles=("implementer", "fixer")))
-            unlisted = [f for f in edits if f not in own and any(t in done or t in running for t in owners_of[f])]  # an owner that never ran has nothing to commit
-        listed = [f for f in edits if f not in unlisted]
-        groups = {}  # owners -> unlisted files
-        for f in unlisted:
-            groups.setdefault(tuple(owners_of[f]), []).append(f)
-        order = list(info)
-        for owners, fs in sorted(groups.items(), key=lambda g: [order.index(t) for t in g[0]]):  # owners in plan order
-            what = f"{', '.join(fs)} {'is' if len(fs) == 1 else 'are'} not in {tid}'s report; leave {'it to its' if len(fs) == 1 else 'them to their'} owner"
-            busy = [t for t in owners if t in running]
-            if busy:
-                note_once(a, f"next: {what}: once {', '.join(busy)} {'is' if len(busy) == 1 else 'are'} done: commit_task {' '.join(owners)} {tid} --plan {plan_arg}")
-            else:
-                note_once(a, f"next: {what}: commit_task {' '.join(owners)} --plan {plan_arg}, then commit_task {tid} --plan {plan_arg}")
-        run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in listed)]  # plan order
-        every_run = all(any(t in running for t in owners_of[f]) for f in listed)
-        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, listed))} --ruling TEXT --plan {plan_arg}"
-        if not listed:
-            pass
-        elif every_run:
-            who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"
-            note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")
+    if not cands:
+        return None
+    ck = last_checkpoint(a.ledger, tid)
+    if ck:
+        cp = git("show", "-s", "--format=%ct", ck, check=False)
+        since = float(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else None
+    reported = set(fresh_report_files(sd_, tid, since))
+    edits = [f for f in cands if f in reported]
+    rest = [f for f in cands if f not in reported]
+    if rest and call == [tid]:  # no report names it: only Tn can have written it
+        me = os.environ.get("SUPERLITE_FLEET_WORKER")
+        base = baseline_dirty(a.plan)
+        if pool_readable(pool_path) and not others_running(pool_path, call) and base is not None \
+                and not (sd_ and busy_editors(sd_, me, tid)):
+            edits += [f for f in rest if f not in base
+                      and not any(t in done or t in running for t in owners_of[f])]
+    edits = sorted(edits)
+    if not edits:
+        return None
+    if getattr(a, "owned_notes", None):  # the failure says it already; nothing staged: the hunk would ride in with its owner later (#907)
+        for f in edits:
+            a.owned_notes.pop(f, None)
+    reason = "; ".join(f"edits {f} owned by {', '.join(owners_of[f])}" for f in edits)
+    plan_arg = getattr(a, "plan_arg", a.plan)
+    unlisted = []  # edits tid's own report does not list: left to their owners (#1379)
+    if sd_ and fresh_report(sd_, tid, since) is not None:  # no report at all (fleet off): every edit keeps the --also cue
+        own = set(fresh_report_files(sd_, tid, since, roles=("implementer", "fixer")))
+        unlisted = [f for f in edits if f not in own and any(t in done or t in running for t in owners_of[f])]  # an owner that never ran has nothing to commit
+    listed = [f for f in edits if f not in unlisted]
+    groups = {}  # owners -> unlisted files
+    for f in unlisted:
+        groups.setdefault(tuple(owners_of[f]), []).append(f)
+    order = list(info)
+    for owners, fs in sorted(groups.items(), key=lambda g: [order.index(t) for t in g[0]]):  # owners in plan order
+        what = f"{', '.join(fs)} {'is' if len(fs) == 1 else 'are'} not in {tid}'s report; leave {'it to its' if len(fs) == 1 else 'them to their'} owner"
+        busy = [t for t in owners if t in running]
+        if busy:
+            note_once(a, f"next: {what}: once {', '.join(busy)} {'is' if len(busy) == 1 else 'are'} done: commit_task {' '.join(owners)} {tid} --plan {plan_arg}")
         else:
-            note_once(a, f"next: {also_call}")
-        return fail(1, reason)
+            note_once(a, f"next: {what}: commit_task {' '.join(owners)} --plan {plan_arg}, then commit_task {tid} --plan {plan_arg}")
+    run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in listed)]  # plan order
+    every_run = all(any(t in running for t in owners_of[f]) for f in listed)
+    also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, listed))} --ruling TEXT --plan {plan_arg}"
+    if listed and every_run:
+        who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"
+        note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")
+    elif listed:
+        note_once(a, f"next: {also_call}")
+    return reason
+
+
+def _hold_back(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], mine: list[str], also: list[str], ruled: dict[str, str],
+               running: list[str], w0: Any) -> tuple[list[str], str | None]:  # noqa: ANN401
+    """(the files TID commits now, the failure reason when nothing is left). A running sibling's edits in a shared file
+    (#399) and a busy package-reviewer's scope (#1097) stay out of this checkpoint."""
     sib: list[str] = []
     files = ""
     held = {}  # file -> running siblings that also own it (#399)
+    busy_held = {}
     if running and mine and not (w0 and tid == w0[0]):  # Wave 0 stubs commit while their owner runs; a running sibling's edits in a shared file stay out of this checkpoint
-        cand_hold = [f for f in mine if not any(hit(f, e) for e in also)  # --also entries and files this task is ruled to commit are never held
-                     and not any(t3 == tid and hit(f, e) for e, t3 in ruled.items())]
+        cand_hold = [f for f in mine if not any(_hit(f, e) for e in also)  # --also entries and files this task is ruled to commit are never held
+                     and not any(t3 == tid and _hit(f, e) for e, t3 in ruled.items())]
         shared_run = running_shared(cand_hold, info, running)
         if shared_run:
             diff = set(changed_vs_parent(list(shared_run)))
@@ -1422,22 +1252,23 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         for f in sorted(rev_files):
             who = rev_who[f]
             names = ", ".join(f"{wid} ({lab})" for wid, lab in who)
-            if len(who) == 1:
-                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once it is done): {f}")
-            else:
-                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once they are done): {f}")
+            once = "it is" if len(who) == 1 else "they are"
+            note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once {once} done): {f}")
             busy_held[f] = who
-    if not mine or ((held or busy_held) and not changed_vs_parent(mine)):  # nothing, or only held files differ from the newest checkpoint (#667)
-        print(f"nothing to commit for {tid}", file=sys.stderr)
-        if held:
-            return fail(1, f"nothing to commit; held for running {', '.join(sib)}: {files}")
-        if busy_held:
-            ids = sorted({wid for who in busy_held.values() for wid, _ in who})
-            return fail(1, f"nothing to commit; held for busy {', '.join(ids)}: {', '.join(sorted(busy_held))}")
-        return fail(1, "nothing to commit")
+    if mine and not ((held or busy_held) and not changed_vs_parent(mine)):
+        return mine, None
+    print(f"nothing to commit for {tid}", file=sys.stderr)  # nothing, or only held files differ from the newest checkpoint (#667)
+    if held:
+        return mine, f"nothing to commit; held for running {', '.join(sib)}: {files}"
+    if busy_held:
+        ids = sorted({wid for who in busy_held.values() for wid, _ in who})
+        return mine, f"nothing to commit; held for busy {', '.join(ids)}: {', '.join(sorted(busy_held))}"
+    return mine, "nothing to commit"
 
-    present = [f for f in mine if os.path.exists(f)]
-    py = [f for f in present if f.endswith(".py")]
+
+def _python_problems(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], done: Collection[str], mine: list[str]) -> str | None:
+    """The failure reason when a committed Python file has a syntax or import error; the import check's notes go to stderr."""
+    py = [f for f in mine if os.path.exists(f) and f.endswith(".py")]
     problems = syntax_errors(py)
     if not problems:
         gate = []  # skip and warn notes from the import check
@@ -1447,96 +1278,163 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             elif Path(f).name == "__main__.py":
                 print(f"import check skipped (__main__ runs the program): {f}", file=sys.stderr)
         problems = import_errors([f for f in py if is_module(f)], a.roots, notes=gate,
-                                stubs={t for t in info if t != tid and t not in done})
+                                 stubs={t for t in info if t != tid and t not in done})
         for kind, f, line, msg in gate:
             if kind == "skip":
                 print(f"import check skipped ({msg}): {f}", file=sys.stderr)
-            elif kind == "env":
+            elif kind in ("env", "stub"):
                 print(f"import warning {f}:{line} {msg}", file=sys.stderr)
             elif kind == "venv":
                 print(f"import check: {msg}", file=sys.stderr)
-            elif kind == "stub":
-                print(f"import warning {f}:{line} {msg}", file=sys.stderr)
             else:
                 print(f"import warning {f}:{line} {msg} (optional dependency not installed; not blocking)", file=sys.stderr)
-    if problems:
-        shown = [f"{'syntax' if msg.startswith('SyntaxError') else 'import'} {f}:{line} {msg}" for f, line, msg in problems]
-        for ln in shown:
-            print(ln)
-        log_incidents(a.log, tid, [(f, line, f"{msg}; nothing committed")
-                                   for f, line, msg in problems])
-        return fail(1, "; ".join(shown[:3]) + (" ..." if len(shown) > 3 else ""))
+    if not problems:
+        return None
+    shown = [f"{'syntax' if msg.startswith('SyntaxError') else 'import'} {f}:{line} {msg}" for f, line, msg in problems]
+    for ln in shown:
+        print(ln)
+    log_incidents(a.log, tid, [(f, line, f"{msg}; nothing committed")
+                               for f, line, msg in problems])
+    return "; ".join(shown[:3]) + (" ..." if len(shown) > 3 else "")
 
+
+def _real_commit(a: argparse.Namespace, tid: str, task: dict[str, Any], mine: list[str]) -> tuple[str | None, str | None]:
+    """`sl autocommit on`: one real commit of MINE on the user's branch; (sha, None), or (None, failure reason) with the
+    index put back (#1625)."""
+    indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))
+    add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add
+    before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625)
+    after: dict[str, list[str]] = {}
+    ita: set[str] = set()  # paths staged as intent-to-add before the call
+    empty = empty_blob() if before else ""  # one id for every record
+    if any(r.split()[1] == empty for v in before.values() for r in v):
+        ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}
+
+    def put_back() -> None:
+        text = restore_index(add, before, after, ita)
+        if text:
+            print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)
+
+    def undo(why: str) -> tuple[None, str]:  # put the index back, then fail
+        put_back()
+        return None, why
+    try:  # an nt.die between the add and the commit still puts the index back
+        if add:
+            git("--literal-pathspecs", "add", "-A", "--", *add)
+            after = index_entries(add)
+        fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None
+        title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)
+        trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218)
+        commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]
+        index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()
+        if any(os.path.exists(h) for h in heads):  # git takes no partial commit now
+            foreign, r = commit_snapshot(index, mine, commit)
+            if r is None:
+                return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "
+                            + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
+        else:  # always name the paths: a file staged at any moment stays out (#1505)
+            staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))
+            own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]
+            if not own:  # no path here would commit the whole index
+                return undo("nothing to commit")
+            r = git(*commit, "--", *own, check=False)
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout).strip()
+            print(err, file=sys.stderr)
+            return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])
+        return git("rev-parse", "HEAD").stdout.strip(), None
+    except SystemExit:
+        put_back()
+        raise
+
+
+def _after_commit(a: argparse.Namespace, tid: str, task: dict[str, Any], done: Collection[str], sha: str, reused: bool, mine: list[str],
+                  also: list[str], named: dict[str, str]) -> None:
+    """Ledger lines, resolved blocks, and for a new checkpoint the truncation warnings, probe files, probes and seam checks."""
+    if tid not in done or not reused:  # a reused checkpoint is in the ledger already
+        append_ledger(a.ledger, f"- commit {tid} {sha[:10]} {task['title']}")
+    for f in also:
+        append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")
+    resolve_blocked(a.log, tid, set(mine))
+    if reused:
+        return
+    warned = []
+    for f, old, new in shrunk(sha, mine):
+        text = f"{tid}: {f} lost {old - new} of {old} lines ({round((old - new) * 100 / old)}%); check that a write did not truncate it (#1379)"
+        print(text, file=sys.stderr)
+        warned.append((f, 0, text, "unsure", "commit_task", "open"))
+    nt.add_incidents(a.log, warned)
+    pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))
+    if pf:
+        a.probe_files[tid] = pf
+    launch_probes(sha, a.plan)
+    launch_seam_checks(a.plan, tid, a.ledger, a.log)
+
+
+def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:
+    """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
+    reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
+    def fail(code: int, why: str) -> tuple[int, None]:
+        a.failed[tid] = why
+        return code, None
+    if tid not in info:
+        print(f"error: unknown task {tid}", file=sys.stderr)
+        return fail(2, "unknown task")
+    task = info[tid]
+    owns = task["owns"]
+    if not owns:
+        print(f"error: {tid} has no Owns line", file=sys.stderr)
+        return fail(2, "no Owns line")
+    owns = owns + [o for o in SHARED_OWNS if o not in owns]
+    other = [o for t, i in info.items() if t != tid for o in i["owns"]
+             if o not in SHARED_OWNS]
+    call = getattr(a, "task", [tid])
+    w0, done = getattr(a, "w0", None), committed_tasks(a.ledger)  # stub record of T0, tasks already committed
+    entries = changed_entries()
+    live = {f for f, _ in entries}
+    ruled = {e.replace("\\", "/").rstrip("/"): t for e, t in {**also_owned(a.ledger), **getattr(a, "claims", {})}.items()}  # ledger rulings and claims
+    named = {}  # entry -> name as given (directory entries keep the user's text)
+    for raw in (getattr(a, "also", None) or []):
+        named[_rel(raw).rstrip("/")] = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)
+    also = [_rel(f).rstrip("/") for f in (getattr(a, "also", None) or [])]
+    for e in also:
+        if not any(_hit(f, e) for f in live):
+            print(f"also {e}: unchanged, ignored", file=sys.stderr)
+    also = [e for e in also if any(_hit(f, e) for f in live)]  # entries committed with this task whoever owns them
+    mine, out_of_scope, theirs, claimed, cand = _sort_changes(a, tid, info, own_files, owns, other, entries, also, ruled, w0, done)
+    if out_of_scope and not autocommit.is_on():  # a file already in the parent checkpoint (an earlier --also) is no new change
+        keep = set(changed_vs_parent(out_of_scope))
+        out_of_scope = [f for f in out_of_scope if f in keep]
+    back = reverted_owned(owns, live, a.plan)  # an owned file only the checkpoints hold, deleted or restored to HEAD since
+    for f in back:
+        if os.path.lexists(f):  # a deleted one prints nothing
+            print(f"restored {f} (back to its HEAD content)", file=sys.stderr)
+    mine += back
+    for f in (changed_vs_parent(cand) if cand else []):  # a test already in the parent checkpoint is no new change
+        if note_once(a, f"unowned-test {f}", quiet=True):  # one note per file and call, whichever task of the call meets it first
+            print(f"left uncommitted (a test outside {tid}'s Owns; if {tid} changed it: commit_task {tid} --also {shlex.quote(f)} --ruling TEXT): {f}", file=sys.stderr)
+    pool_path = getattr(a, "pool", None) or state.pool_path()
+    running = others_running(pool_path, call) if theirs or mine or claimed else []  # tasks running outside this call
+    _note_claims(a, info, theirs, claimed, call, done, running)
+    why = _scope_block(a, tid, out_of_scope, pool_path) or _foreign_edits(a, tid, info, theirs, call, done, running, pool_path)
+    if why:
+        return fail(1, why)
+    mine, why = _hold_back(a, tid, info, mine, also, ruled, running, w0)
+    why = why or _python_problems(a, tid, info, done, mine)
+    if why:
+        return fail(1, why)
     reused = False
     if autocommit.is_on():  # opt-in: a real commit on the user's branch
-        indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))
-        add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add
-        before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625)
-        after: dict[str, list[str]] = {}
-        ita: set[str] = set()  # paths staged as intent-to-add before the call
-        empty = empty_blob() if before else ""  # one id for every record
-        if any(r.split()[1] == empty for v in before.values() for r in v):
-            ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}
-
-        def put_back() -> None:
-            text = restore_index(add, before, after, ita)
-            if text:
-                print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)
-
-        def undo(why: str) -> tuple[int, None]:  # put the index back, then fail
-            put_back()
-            return fail(1, why)
-        try:  # an nt.die between the add and the commit still puts the index back
-            if add:
-                git("--literal-pathspecs", "add", "-A", "--", *add)
-                after = index_entries(add)
-            fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None
-            title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)
-            trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218)
-            commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]
-            index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()
-            if any(os.path.exists(h) for h in heads):  # git takes no partial commit now
-                foreign, r = commit_snapshot(index, mine, commit)
-                if r is None:
-                    return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "
-                                + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
-            else:  # always name the paths: a file staged at any moment stays out (#1505)
-                staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))
-                own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]
-                if not own:  # no path here would commit the whole index
-                    return undo("nothing to commit")
-                r = git(*commit, "--", *own, check=False)
-            if r.returncode != 0:
-                err = (r.stderr or r.stdout).strip()
-                print(err, file=sys.stderr)
-                return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])
-            sha = git("rev-parse", "HEAD").stdout.strip()
-        except SystemExit:
-            put_back()
-            raise
+        sha, why = _real_commit(a, tid, task, mine)
+        if sha is None:
+            return fail(1, why or "git commit failed")
     else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched
         sha, reused = autocommit.record(tid, task["title"], mine, a.plan, fix=fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None)
         if reused:  # nothing changed since the task's own checkpoint: no new commit
             if not hasattr(a, "unchanged"):
                 a.unchanged = set()
             a.unchanged.add(tid)
-    if tid not in done or not reused:  # a reused checkpoint is in the ledger already
-        append_ledger(a.ledger, f"- commit {tid} {sha[:10]} {task['title']}")
-    for f in also:
-        append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")
-    resolve_blocked(a.log, tid, set(mine))
-    if not reused:
-        warned = []
-        for f, old, new in shrunk(sha, mine):
-            text = f"{tid}: {f} lost {old - new} of {old} lines ({round((old - new) * 100 / old)}%); check that a write did not truncate it (#1379)"
-            print(text, file=sys.stderr)
-            warned.append((f, 0, text, "unsure", "commit_task", "open"))
-        nt.add_incidents(a.log, warned)
-        pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))
-        if pf:
-            a.probe_files[tid] = pf
-        launch_probes(sha, a.plan)
-        launch_seam_checks(a.plan, tid, a.ledger, a.log)
+    _after_commit(a, tid, task, done, sha, reused, mine, also, named)
     return 0, sha
 
 
@@ -1704,15 +1602,16 @@ def main(argv: list[str] | None = None) -> int:  # git spawns per task; one proc
             import dispatch  # lazy: dispatch imports this module
             batch = a.batch
             if batch is None:  # the run claimed an experiment (`sl experiment`, #53): its batch, as dispatch.main reads it
-                import experiment
+                from superlite.metrics import experiment
                 batch = (experiment.for_plan(a.plan, Path(a.pool).parent) or {}).get("batch")
             dispatch.render(*dispatch.run(a.plan, a.pool, a.ledger, None, a.running, a.cap, batch=batch))  # see dispatch.run
         except (SystemExit, Exception) as e:
             print(f"warning: dispatch failed ({e}); run `dispatch` after fixing it", file=sys.stderr)
         try:  # review hints for the tasks this call committed, only while fleet is on (#455)
-            import fleet_state, fleet_io  # lazy
+            import _workflow_hints as hints  # lazy
+            from superlite.core.stores import fleet as fleet_state
             if committed and fleet_state.is_on(sd):
-                for line in fleet_io.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed)):
+                for line in hints.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed)):
                     print(line)
         except Exception as e:
             print(f"warning: no review hints ({e})", file=sys.stderr)

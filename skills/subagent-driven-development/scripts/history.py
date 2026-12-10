@@ -98,7 +98,7 @@ def run_rows(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: st
     lang = detect_language(Path(sl).resolve().parent)
     prime = {t: (sl / name).stat().st_size if (sl / name).is_file() else None for t, name in (("sonnet", "prime.md"), ("haiku", "prime-haiku.md"), ("opus", "prime.md"))}
     rid = run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
-    import experiment
+    from superlite.metrics import experiment
     exp = (experiment.for_plan(plan_path, sl) or {}).get("id")  # the experiment this run claimed (#53)
     try:  # the run config this run ran under (#682)
         rc_id = json.loads((sl / "run-config.json").read_text(encoding="utf-8"))["id"]

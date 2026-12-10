@@ -10,7 +10,7 @@ import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite packa
 from superlite.core.stores import fleet as fleet_store
 import next_tasks as nt
 from superlite.core import plan as core_plan
-import task as taskmod
+from _workflow_ledger import also_touches
 import testcmd
 
 if TYPE_CHECKING:
@@ -115,7 +115,7 @@ def red_gap(sd: str | Path, tid: str, owns: Iterable[str]) -> str | None:  # why
 
 
 def _paths(task: core_plan.Task) -> list[str]:  # the files a task edits, Owns and Also-touches
-    return list(dict.fromkeys([*task.owns, *taskmod.also_touches(task)]))
+    return list(dict.fromkeys([*task.owns, *also_touches(task)]))
 
 
 def share_group(pl: core_plan.Plan, tid: str) -> list[str]:  # task ids sharing a file with TID, transitively, in plan order, TID included

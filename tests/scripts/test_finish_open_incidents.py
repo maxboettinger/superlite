@@ -177,7 +177,7 @@ def test_stale_dropped_before_superseded_like_the_packet(tmp_path):
 
 
 def test_pt_review_import_failure_falls_back(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "pt_review", None)  # `import pt_review` now raises ImportError
+    monkeypatch.setitem(sys.modules, "_orchestrator_ledger", None)  # `import _orchestrator_ledger` now raises ImportError (the readers moved there from pt_review, W3-A)
     sl = tmp_path / ".superlite"
     log = write_log(sl / "incidents.jsonl", [entry(), STALE])
     (sl / "test-summary.json").write_text(json.dumps(GREEN), encoding="utf-8")

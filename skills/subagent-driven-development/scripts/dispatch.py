@@ -64,10 +64,11 @@ import next_tasks as nt  # noqa: E402
 import pool as poolmod  # noqa: E402
 import state  # noqa: E402
 import trees  # noqa: E402
-try:  # fleet mode is off when the module is absent
-    import fleet_state  # noqa: E402
-except ImportError:
-    fleet_state = None
+from superlite.core.stores import fleet as fleet_state  # noqa: E402
+import _orchestrator_schedule as osched  # noqa: E402
+import _plan_tools_orchestrator as pto  # noqa: E402
+from superlite.core import plan as core_plan  # noqa: E402
+from superlite.plan import graph as plan_graph  # noqa: E402
 
 
 def prime_k(sl_dir: str | Path, tier: str) -> float:
@@ -85,8 +86,7 @@ def predictor_prefix_k() -> float:
 
 def skip_t0(ledger: str | Path, plan: str | Path | None = None, tid: str = "T0") -> bool:
     if plan is not None:
-        import plan_tools  # noqa: E402 | lazy
-        if plan_tools.wave0_off(plan):  # `**Wave0:** none` header
+        if pto.wave0_off(plan):  # `**Wave0:** none` header
             return True
     p = Path(ledger)
     if not p.is_file():
@@ -125,12 +125,11 @@ def running_from_pool(pool: dict[str, Any], committed: Iterable[str] = ()) -> li
 def stable_cp(plan: str, graph: dict[str, list[str]] | None = None, times: dict[str, float] | None = None) -> set[str]:
     """Critical-path task ids: stable.json's `critical_path` when it has one, else simulated from the plan."""
     try:
-        import plan_tools as pt  # lazy
-        saved = json.loads((pt.stable_root(plan) / ".superlite" / "stable.json").read_text(encoding="utf-8")).get("critical_path")
+        saved = json.loads((core_plan.stable_root(plan) / ".superlite" / "stable.json").read_text(encoding="utf-8")).get("critical_path")
         if saved:
             return set(saved)
         if graph and times:  # our stable.json carries no path: compute it
-            return set(pt.simulate(times, graph, 1000)["critical_path"])
+            return set(plan_graph.simulate(times, graph, 1000)["critical_path"])
     except Exception:  # noqa: BLE001 | no path known: no task is held alone for it
         pass
     return set()
@@ -139,9 +138,8 @@ def stable_cp(plan: str, graph: dict[str, list[str]] | None = None, times: dict[
 def predicted_minutes(plan: str | Path, graph: dict[str, list[str]], info: Mapping[str, dict[str, Any]]) -> dict[str, float]:
     """Per-task minutes: predictor when features exist, else stated Est. time, else default."""
     try:
-        import plan_tools as pt  # lazy
         args = argparse.Namespace(models=None, coef=None, stated=False)
-        times, _ = pt.effective_times(pt.Plan.load(str(plan)), graph, args)
+        times, _ = osched.effective_times(core_plan.Plan.load(str(plan)), graph, args)
         return {t: float(times.get(t) or info.get(t, {}).get("est_time") or nt.DEFAULT_TIME) for t in graph}
     except Exception:  # noqa: BLE001 | fall back to heading times
         return {t: (info[t]["est_time"] if t in info and info[t]["est_time"] is not None
@@ -456,10 +454,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     sd = state.for_plan(a.plan) if a.plan else state.resolve()  # the run folder: --plan's own once started (#178), else the session's
     a.pool = a.pool or str(sd / "pool.json")  # defaults follow the parsed --plan, not the session's binding
     a.ledger = a.ledger or str(sd / "progress.md")
-    import plan_tools as pt
     try:
-        plan = str(pt.resolve_plan(a.plan)) if a.plan else str(pt.run_plan(Path(a.pool).parent) or nt.DEFAULT_PLAN)  # the pool's run folder, as assign does
-    except pt.PlanError as e:
+        plan = str(core_plan.resolve_plan(a.plan)) if a.plan else str(core_plan.run_plan(Path(a.pool).parent) or nt.DEFAULT_PLAN)  # the pool's run folder, as assign does
+    except core_plan.PlanError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     import orchestrator
@@ -468,7 +465,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return blocked
     batch = a.batch
     if batch is None:  # the run claimed an experiment (`sl experiment`, #53): its batch
-        import experiment
+        from superlite.metrics import experiment
         batch = (experiment.for_plan(plan, Path(a.pool).parent) or {}).get("batch")
     if disk_check(Path(a.pool).parent) == "refuse":  # nearly full disk: no dispatch, nothing on stdout (#574)
         return 3
@@ -484,9 +481,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     render(lines, evict)
     known = nt.parse_plan(plan)
     offered = [t for tasks, _ in lines for t in tasks.split(",") if t in known]  # a synthesized T0 is no plan task
-    run_sd = pt.stable_root(plan) / ".superlite"  # the folder lint --stable reads
+    run_sd = core_plan.stable_root(plan) / ".superlite"  # the folder lint --stable reads
     if offered and (run_sd / "stable.json").is_file():  # no lint baseline: nothing to compare, write nothing
-        pt.record_sent(run_sd, plan, offered)  # the blocks as offered, for lint --stable (#1315)
+        pto.record_sent(run_sd, plan, offered)  # the blocks as offered, for lint --stable (#1315)
     try:  # the budget line when it changed (needs .superlite/metrics.jsonl)
         import budget
         budget.maybe_print(plan, str(Path(a.pool).parent))

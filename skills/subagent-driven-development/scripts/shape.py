@@ -19,7 +19,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import plan_tools as pt  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import plan as pt  # noqa: E402
+from superlite.plan import graph as plan_graph  # noqa: E402
 import _orchestrator_schedule as osched  # noqa: E402
 
 PRIMITIVE = re.compile(r"^(none|void|unit|null|undefined|bool|boolean|int|integer|float|number|str|string|bytes|any)$", re.I)
@@ -72,7 +74,7 @@ def example_issues(plan: pt.Plan, frozen: Container[str] = ()) -> list[pt.Issue]
     a consumer on a hard edge (`A -->|hard| B`) is exempt, as it builds against the real producer."""
     issues: list[pt.Issue] = []
     seen = set()
-    hard = pt.hard_edges(plan)  # a hard edge waits for the built producer, so no example stands in for it
+    hard = plan_graph.hard_edges(plan)  # a hard edge waits for the built producer, so no example stands in for it
     for cid, sig, cands in resolve_consumes(plan):
         if not cands:  # lint reports the missing Produces on its own
             continue
@@ -97,7 +99,7 @@ def removable_edges(plan: pt.Plan, graph: dict[str, list[str]], skip: Container[
     """[(producer, consumer)] edges Tb -> Ta where every interface the consumer takes from the producer has an example.
     An edge that carries no consumed interface is never removable (its tests may run the producer's code), nor is a hard
     edge (`A -->|hard| B` or `%% hard: A->B`: the consumer needs the producer built, e.g. a compiled package)."""
-    hard = pt.hard_edges(plan)
+    hard = plan_graph.hard_edges(plan)
     import wave0
     stubbed = wave0.stubbed_ids(plan, pt.stable_root(str(plan.path)) if getattr(plan, "path", None) else None)  # a producer with no stub is not faked: keep its edge
     by_pair: dict[tuple[str, str], list[tuple[dict[str, Any], bool]]] = {}
@@ -122,7 +124,7 @@ def edge_notes(plan: pt.Plan, graph: dict[str, list[str]], rep: dict[str, Any]) 
     """One advisory EDGE line per removable edge, with the critical path once that edge is dropped."""
     out = []
     for a, b in removable_edges(plan, graph):
-        sim = pt.simulate(rep["times"], drop(graph, [(a, b)]), rep["cap"])
+        sim = plan_graph.simulate(rep["times"], drop(graph, [(a, b)]), rep["cap"])
         out.append(f"EDGE: {b} waits for {a} only for interfaces that have examples; drop the edge "
                    f"(critical path {' -> '.join(sim['critical_path'])} {sim['critical_path_min']:.1f} min)")
     return out
@@ -158,7 +160,7 @@ def shape_line(plan: pt.Plan, graph: dict[str, list[str]], rep: dict[str, Any]) 
     line = (f"shape: chain {len(cp)} tasks {rep['critical_path_min']:.1f} min, peak width {rep['peak_width']}, "
             f"removable edges {len(rem)}, predicted build {rep['build_min']:.1f} min")
     if rem:
-        sim = pt.simulate(rep["times"], drop(graph, rem), rep["cap"])
+        sim = plan_graph.simulate(rep["times"], drop(graph, rem), rep["cap"])
         line += f" ({sim['build_min']:.1f} min without them)"
     return line
 
@@ -199,7 +201,7 @@ def prune(plan_path: str, args: argparse.Namespace | None = None, sl_dir: str | 
     plan = pt.Plan.load(plan_path)
     graph = pt.parse_taskgraph(plan)
     sl = Path(sl_dir) if sl_dir else pt.stable_root(plan_path) / ".superlite"
-    sent = pt.dispatched_tasks(sl)  # tasks already dispatched are frozen: their edges stay
+    sent = plan_graph.dispatched_tasks(sl)  # tasks already dispatched are frozen: their edges stay
     edges = removable_edges(plan, graph, skip=sent)
     if edges:
         removed = set(edges)

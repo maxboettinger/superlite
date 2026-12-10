@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import _moved  # noqa: F401 | puts src/ on sys.path for the superlite package
 import state
+import _orchestrator_hooks as hooks
 from superlite.feedback import rules as feedback_rules
 
 if TYPE_CHECKING:
@@ -99,8 +100,7 @@ def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not
 
 def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists)
     if skills is None:
-        import fleet_roles  # noqa: E402
-        skills = fleet_roles.SKILLS
+        skills = hooks.get("fleet_skills")
     if state.private(sd):  # a private folder is judged against the launch project (#1088)
         project = state.project(sd)
     bases = [Path(b).resolve() for b in (project, sd, skills)]
@@ -186,12 +186,11 @@ def local_path(tok: str, project: str | Path) -> str:  # TOK as outside_paths re
 
 
 def brief_outside(text: str, project: str | Path, sd: str | Path, role: str = "") -> list[str]:  # outside paths TEXT names that exist on this machine, quoted text read as text; the lead brief's shared paths pass (#1364), and research may name its research-line paths (#1089)
-    import backlog_brief as bb  # noqa: E402 | lazy: research_reads stays there
     out: list[str] = [t for t in outside_paths(feedback_rules.unquoted(text, Path(sd)), project, sd) if os.path.exists(local_path(t, project))]
     if out:
         shared = {os.path.normpath(s) for s in shared_paths(Path(sd))}
         out = [t for t in out if t.rstrip(".") not in shared and os.path.normpath(local_path(t, project)) not in shared]  # whole tokens only
     if role == "research" and out:
-        reads = [Path(x).resolve() for x in getattr(bb, "research_reads", lambda _sd: [])(Path(sd))]  # research_reads is T2's; absent means no reads
+        reads = [Path(x).resolve() for x in hooks.get("research_reads")(Path(sd))]
         out = [t for t in out if not any(Path(local_path(t, project)).resolve() == b or b in Path(local_path(t, project)).resolve().parents for b in reads)]
     return out

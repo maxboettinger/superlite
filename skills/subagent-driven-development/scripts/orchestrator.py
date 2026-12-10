@@ -40,7 +40,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,6 +48,11 @@ import state  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core.git import changed_since  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.core.owners import alive_owner, not_pruned_line  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.core import plan as core_plan  # noqa: E402
+from superlite.core.paths import stored_paths  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
+import _orchestrator_hooks as hooks  # noqa: E402
+import _plan_tools_orchestrator as pto  # noqa: E402
 
 FILE = "orchestrator.json"
 REPLIES = "human-replies.jsonl"  # written only by hooks/record-human-reply
@@ -73,10 +78,7 @@ def sl_dir(plan_or_dir: str | Path | None = None) -> Path:
 
 def read_state(plan_or_dir: str | Path | None = None) -> dict[str, Any] | None:
     f = sl_dir(plan_or_dir) / FILE
-    try:
-        d = json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    d = read_json(f)
     return d if isinstance(d, dict) and d.get("mode") in ("human", "ai") else None
 
 
@@ -264,7 +266,7 @@ def _branch(checkout: Path) -> str | None:
 OUTCOMES = ("shipped", "done", "parked", "stopped", "failed", "abandoned")
 
 
-def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome: str | None) -> dict[str, Any]:  # the run_end numbers, read before any file moves; a missing source gives None
+def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome: str | None, collect: Callable[[Path | None, Path], dict[str, Any]] | None = None) -> dict[str, Any]:  # the run_end numbers, read before any file moves; a missing source gives None; COLLECT is the build report's collect (default: the report_collect hook)
     f = {"outcome": outcome or ("stopped" if (sd / "stopped.md").is_file() else "done"), "run": None}
     for k in ("wall_s", "cost_usd", "tasks", "first_time_pass", "fix_rounds", "final_verdict", "agents", "tests_passed",
               "tests_failed", "ci_red", "questions", "projected_min", "critical_path_min"):
@@ -275,8 +277,7 @@ def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome
     except Exception:  # noqa: BLE001 telemetry never changes `end`
         pass
     try:
-        import report
-        c = report.collect(plan_path, sd)
+        c = (collect or hooks.get("report_collect"))(plan_path, sd)
         h, q = c["headline"], c.get("quality") or {}
         wall = h["wall_min"]["actual"]
         f["wall_s"] = round(wall * 60, 1) if wall is not None else None
@@ -314,10 +315,9 @@ def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome
     return f
 
 
-def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:
+def end(sd: Path, plan: str | None = None, outcome: str | None = None, collect: Callable[[Path | None, Path], dict[str, Any]] | None = None) -> str:
     """Archive the run's markers, gate files and logs (those written before the run started go to its leftovers/ folder, #1418) into the main checkout's `.superlite/runs/<time>-<label>/`
     (sd/runs outside git) with a run.json manifest and copies of the plan and its build report; release the session; one line."""
-    import report
     import run_archive
     plan_path = plan_file(sd, plan)  # resolved before stable.json moves
     checkout = Path(sd).resolve().parent
@@ -354,7 +354,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:
             (lo / "briefs").mkdir(parents=True, exist_ok=True)
             shutil.move(str(sd / "briefs" / f), str(lo / "briefs" / f))
     leftovers = sorted(old_files + [f"briefs/{f}" for f in old_briefs])
-    tel = _run_end_fields(sd, plan_path, batch, outcome)  # before stable.json and the logs move; leftovers already left sd
+    tel = _run_end_fields(sd, plan_path, batch, outcome, collect)  # before stable.json and the logs move; leftovers already left sd
     state.unbind(sd)
     (sd / "inline-flow.json").unlink(missing_ok=True)  # the inline-flow marker ends with the run (#148)
     (sd / "worktree.json").unlink(missing_ok=True)  # so does the worktree link (#1573)
@@ -397,7 +397,7 @@ def end(sd: Path, plan: str | None = None, outcome: str | None = None) -> str:
             tail = "; scratch folder removed" if not scratch.exists() else ""
     if plan_path and plan_path.is_file():  # the plan and its build report outlive the worktree
         shutil.copy2(plan_path, dest / "plan.md")
-        for src, name in zip(report.stored_paths(plan_path), ("build-report.md", "build-report.json")):
+        for src, name in zip(stored_paths(plan_path), ("build-report.md", "build-report.json")):
             if src.is_file():
                 shutil.copy2(src, dest / name)
     info = {"id": dest.name, "run_id": tel["run"], "batch": batch, "branch": branch, "worktree": str(checkout),
@@ -430,8 +430,7 @@ def plan_file(sd: Path, given: str | None = None) -> Path | None:
     """The plan of the run in sd: --plan when it is a file, else stable.json, pool.json, sd/plan.md (the first that exists)."""
     if given and Path(given).is_file():
         return Path(given)
-    import plan_tools
-    return plan_tools.run_plan(sd)
+    return core_plan.run_plan(sd)
 
 
 def test_run_line(sd: Path) -> str:
@@ -514,9 +513,8 @@ def touched_since(root: Path, ref: str, specs: list[str]) -> bool:  # a path und
 
 def resume_report(sd: Path, plan: Path) -> tuple[list[str], list[str]]:  # (report lines, ids with no checkpoint and no changed file)
     """Per plan task, what a dead coordinator left behind: checkpoint, edits after it, uncommitted Owns files."""
-    import plan_tools
     root = state.git_root(sd)
-    tasks = plan_tools.Plan.load(str(plan)).tasks
+    tasks = core_plan.Plan.load(str(plan)).tasks
     assert root is not None  # resume() returns early outside a git checkout
     entries = chain_entries(root, plan)
     shas, efiles = {}, {}
@@ -587,14 +585,14 @@ def live_fleet_tasks(sd: Path) -> set[str] | None:  # tasks a not-stopped fleet 
 
 def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # release each id that is provably idle: ledger shows dispatched, no pool agent or live fleet worker holds it, plan is the run's, local task, Owns and Also-touches unchanged (#1697); returns them, writes nothing when none
     import jsonfile  # lazy
-    import plan_tools
+    from superlite.plan import graph as plan_graph
     try:
         mine = json.loads((sd / "stable.json").read_text(encoding="utf-8")).get("plan")
     except (OSError, ValueError, AttributeError):
         mine = None
     if not isinstance(mine, str) or not mine:
         return []
-    held = plan_tools.ledger_dispatched(sd) - plan_tools.pool_tasks(sd)
+    held = plan_graph.ledger_dispatched(sd) - plan_graph.pool_tasks(sd)
     out = [i for i in ids if i in held]
     if not out:
         return []
@@ -610,7 +608,7 @@ def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # release
         print(f"resume: nothing released: {plan} is not the run's plan {mine}")
         return []
     root = state.git_root(sd)
-    by_id = {t.id: t for t in plan_tools.Plan.load(str(plan)).tasks}
+    by_id = {t.id: t for t in core_plan.Plan.load(str(plan)).tasks}
     chain = chain_entries(root, plan) if root is not None else []
     ref = chain[-1].get("sha", "") if chain else "HEAD"  # the ref the report compares an uncheckpointed task with
     keep = []
@@ -622,14 +620,14 @@ def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # release
     if not keep:
         return []
     before = jsonfile.read_object(sd / "sent.json")  # to restore when the ledger write fails
-    if not plan_tools.drop_sent(sd, keep):
+    if not pto.drop_sent(sd, keep):
         print(f"resume: not released {' '.join(keep)}: its sent record could not be dropped")
         return []
     try:
         with open(sd / "progress.md", "a", encoding="utf-8") as f:
             f.write(f"- resume: released {' '.join(keep)} (dispatched, no checkpoint, no changes) at {datetime.now().strftime('%H:%M:%S')}\n")
     except OSError:
-        plan_tools.restore_sent(sd, before)
+        pto.restore_sent(sd, before)
         print(f"resume: not released {' '.join(keep)}: the ledger could not be written")
         return []
     return keep
@@ -662,8 +660,7 @@ def resume(sd: Path, given: str | None) -> int:  # the `resume` command
         print(f"resume: {sd} is in no git checkout")
         return 2
     try:
-        import plan_tools
-        plan_tools.Plan.load(str(plan))
+        core_plan.Plan.load(str(plan))
     except Exception as err:  # noqa: BLE001 any load failure is one line
         print(f"resume: plan {plan} unreadable: {err}")
         return 2
@@ -692,8 +689,7 @@ def _anchor(value: str | None) -> str | None:
     """A relative path valid at the checkout's top but not at the cwd becomes absolute; other values stay (#1006)."""
     if not value or os.path.isabs(value):
         return value
-    import plan_tools  # lazy: every gated tool imports orchestrator
-    return plan_tools.anchor_plan(value)
+    return pto.anchor_plan(value)
 
 
 def unanchored(value: str | None) -> Path | None:
@@ -775,7 +771,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"orchestrator: {state._abs(sd)} belongs to session {live[0]}, still running (pid {live[1]}); not taken over: {SECOND_LEAD}"
                   f"once that session has ended rerun this, or take it over anyway: sl orchestrator takeover --force --plan {state._abs(sd)}", file=sys.stderr)
             return 2
-        import fleet_state  # noqa: F401 | registers the fleet's bind hook: the fleet follows the session
+        hooks.get("fleet_bind")  # loads fleet_state, which registers the fleet's bind hook: the fleet follows the session
         if not state.bind(sd, force=True):
             print(NO_SESSION, file=sys.stderr)
             return 2
@@ -801,7 +797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         drop_trees(sd)  # the run's trees end with it (#614)
         return 0
     if a.cmd in ("bind", "set", "approve"):  # bind first: it refuses another session's folder and brings a pending gate
-        import fleet_state  # noqa: F401 | registers the fleet's bind hook: the fleet follows the session
+        hooks.get("fleet_bind")  # loads fleet_state, which registers the fleet's bind hook: the fleet follows the session
         try:
             bound = state.bind(sd, force=getattr(a, "force", False))
         except state.Owned:

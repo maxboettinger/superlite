@@ -31,6 +31,7 @@ import next_tasks as nt  # noqa: E402
 import plan_tools as pt  # noqa: E402
 import state  # noqa: E402
 import wave0  # noqa: E402
+from _workflow_ledger import also_touches  # noqa: E402,F401 | moved there (W3-A); flat callers keep this name
 
 
 def producers_of(plan: pt.Plan, task: pt.Task) -> tuple[list[str], list[str]]:
@@ -140,15 +141,6 @@ def referenced_sections(plan: pt.Plan, task: pt.Task) -> list[str]:
             body = body[:-1]
         out.append("\n".join([lines[i]] + body))
         last_end = i + 1 + len(body)
-    return out
-
-
-def also_touches(task: pt.Task) -> list[str]:
-    """The task's `**Also-touches:**` files as `commit_task.add_also_owns` reads them, minus repeats and files it owns."""
-    out: list[str] = []
-    for f in nt.parse_owns(nt._field(task.text, "Also-touches")):
-        if f not in out and f not in task.owns:
-            out.append(f)
     return out
 
 
