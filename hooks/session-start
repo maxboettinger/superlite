@@ -28,7 +28,9 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ]; then  # O(1)
   [ "$shim" = "$0" ] && shim=.  # O(1)
   case $shim in /*) ;; .) shim=$PWD ;; *) shim=$PWD/$shim ;; esac  # O(1)
   shim="${shim%/*}/skills/subagent-driven-development/shim"  # O(1) the hook's folder is <root>/hooks
-  case $shim in  # a drive-letter root gets no line: a `C:` entry breaks PATH under Git Bash | O(1)
+  case $0 in *:*) shim=: ;; esac  # O(1) a drive letter in the hook path, also with backslashes
+  case $shim in  # a root holding `:` (drive letter) or not /-absolute gets no line: a `C:` entry breaks PATH under Git Bash | O(1)
+    *:*) ;;  # O(1)
     /*) printf -v shim '%q' "$shim"  # O(1)
         printf 'case ":$PATH:" in *:%s:*) ;; *) export PATH="$PATH:"%s ;; esac\n' "$shim" "$shim" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true ;;  # O(1)
   esac  # O(1)
