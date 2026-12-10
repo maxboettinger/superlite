@@ -123,3 +123,24 @@ def test_baseline_misses_second_rewrite_hash_sees_it_1869(tmp_path):
     hash2 = git(repo, "hash-object", "src/a.py")
     assert rc1 == 1 and rc2 == 1 and out1 == out2, (out1, out2)
     assert hash1 != hash2
+
+
+def test_checker_build_reports_either_side_difference_1869():
+    text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
+    sec = text.split("## Build", 1)[1].split("\n## ", 1)[0]
+    assert "Each line that one run holds and the other lacks" in sec
+    assert "Give no `Build changed` line for a path `git -C <ROOT> ls-files -- <path>` does not print" in sec
+    assert "for each such path that exists" in sec
+
+
+def test_baseline_loses_line_when_build_recreates_deleted_file_1869(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", TASK_A)
+    assert checkpoint(repo, "T1").returncode == 0
+    (repo / "src" / "a.py").unlink()
+    rc1, out1 = baseline(repo)
+    assert rc1 == 1 and any(x.startswith("restore ") and x.endswith(":src/a.py") for x in out1), out1
+    write(repo, "src/a.py", TASK_A)
+    rc2, out2 = baseline(repo)
+    lost = [x for x in out1 if x not in out2]
+    assert len(lost) == 1 and lost[0].endswith(":src/a.py"), (out1, out2)
