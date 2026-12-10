@@ -108,7 +108,7 @@ def test_starts_work_missing_path(tmp_path):
 
 
 def test_superlite_modules_keep_the_import_check():
-    for p in [SCRIPTS / n for n in ("commit_task.py", "pyroots.py", "predict.py")] + [REPO / "src/superlite/core/proc.py",
+    for p in [SCRIPTS / n for n in ("commit_task.py", "predict.py")] + [REPO / "src/superlite/testing/pyroots.py", REPO / "src/superlite/core/proc.py",
             REPO / "skills/subagent-driven-development/probes/pack/deep.py"]:
         assert commit_task.starts_work(p) is None, p
     for rel in ("skills/subagent-driven-development/scripts/commit_task.py", "bench/experiments/common.py"):

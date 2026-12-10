@@ -1185,10 +1185,7 @@ def python_command(root: Path, paths: list[str], marker: str | None = None, juni
 
 
 def _raw_config(root: Path) -> dict[str, Any] | None:
-    try:
-        d = json.loads((root / CONFIG).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    d = jsonfile.read_json(root / CONFIG)
     return d if isinstance(d, dict) else None
 
 
@@ -1821,11 +1818,8 @@ def check_command(cfg: dict[str, Any], origin: str, root: Path, notes: list[str]
 
 
 def side_check(root: Path) -> dict[str, Any]:  # {"check": value} from the project's own test-cmd.json when it holds one, else {}; read as pythonpath/related are (F-T1-1)
-    try:
-        d = json.loads((Path(root) / CONFIG).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {"check": d["check"]} if isinstance(d, dict) and "check" in d else {}
+    d = jsonfile.read_object(Path(root) / CONFIG)
+    return {"check": d["check"]} if "check" in d else {}
 
 
 def resolve(root: str | Path = ".", paths: Sequence[str] = (), notes: list[str] | None = None) -> dict[str, Any] | None:

@@ -9,9 +9,9 @@ def read(rel):
 
 
 def test_no_sl_lint_stable():
-    for rel in (f"{SDD}/scripts/next_tasks.py", f"{SDD}/SKILL.md", "docs/tools.md"):
+    for rel in ("src/superlite/plan/next_tasks.py", f"{SDD}/SKILL.md", "docs/tools.md"):
         assert "sl lint --stable" not in read(rel), rel
-    assert "rerun sl plan_tools lint --stable" in read(f"{SDD}/scripts/next_tasks.py")
+    assert "rerun sl plan_tools lint --stable" in read("src/superlite/plan/next_tasks.py")
 
 
 def test_no_sl_setup():

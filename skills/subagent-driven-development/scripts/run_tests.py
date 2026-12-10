@@ -127,6 +127,7 @@ import failure_sites  # noqa: E402
 import gui_session  # noqa: E402
 import commit_task as ct  # noqa: E402
 import state  # noqa: E402
+from superlite.testing.runner_core import full_lock_path, lock_holder, project_root, SEGMENT_END, XCODEBUILD  # noqa: E402,F401 | moved there (W2-A); flat callers keep these names
 import next_tasks as nt  # noqa: E402
 import trees  # noqa: E402
 import mutate  # noqa: E402
@@ -215,10 +216,6 @@ class LockBusy(Exception):  # the full-suite lock stayed held past --lock-wait
         self.seconds, self.holder = seconds, holder
 
 
-def full_lock_path(toolchain: str) -> Path:  # read at call time, so SUPERLITE_HOME moves it; one lock file per toolchain (#550)
-    return state.home() / "locks" / f"full-suite-{toolchain}.lock"
-
-
 def lock_toolchain(spec: dict[str, Any]) -> str:  # the toolchain a full run's lock is named for: python, xcode, or the spec's language
     if spec.get("python"):
         return "python"
@@ -228,14 +225,6 @@ def lock_toolchain(spec: dict[str, Any]) -> str:  # the toolchain a full run's l
         return "xcode"
     language = re.sub(r"[^a-z0-9]+", "-", str(spec.get("language") or "").lower()).strip("-")
     return language or "shell"
-
-
-def lock_holder(path: str | Path) -> dict[str, Any] | None:  # the holder record in the lock file, None when missing, empty, half-written or not a record
-    try:
-        info = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return info if isinstance(info, dict) and isinstance(info.get("pid"), int) and not isinstance(info.get("pid"), bool) else None
 
 
 def holder_text(info: dict[str, Any] | None) -> str:  # `pid P in ROOT (task T) since HH:MM:SS`
@@ -458,20 +447,6 @@ def full_run_gate(a: argparse.Namespace, label: str, toolchain: str = "python", 
 
 class Stopped(Exception):  # SIGTERM or SIGHUP reached run_tests; run_tree kills the test processes on the way out
     pass
-
-
-def project_root(start: str | Path) -> Path | None:
-    """Nearest ancestor-or-self of start holding a `.superlite/` directory, else None.
-
-    The walk stops at the first directory holding `.git` (file or directory): a nested
-    worktree without its own `.superlite/` does not adopt the enclosing checkout's."""
-    p = Path(start).resolve()
-    for d in (p, *p.parents):
-        if (d / ".superlite").is_dir():
-            return d
-        if (d / ".git").exists():  # git toplevel reached without .superlite
-            return None
-    return None
 
 
 ALSO_RULING = "declared before the test run (run_tests --also)"  # the ledger text of an --also claim
@@ -1779,10 +1754,6 @@ def run_captured(cmd: str | list[str], limit: float | None = None, **kw: object)
                                            err.read().decode("utf-8", errors="replace"))
 
 
-XCODEBUILD = re.compile(r"(?<![\w.-])xcodebuild(?=\s|$)")  # the xcodebuild word; a path before it is fine
-
-
-SEGMENT_END = re.compile(r"[|;&\n]")  # a command segment ends at a pipe, semicolon, ampersand or newline
 BUILDS = ("-scheme", "-xctestrun", "-testProductsPath")  # xcodebuild exits 65 on -derivedDataPath without one of these
 
 

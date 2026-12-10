@@ -43,7 +43,7 @@ CODE = [  # (script, literal its source holds)
     ("backlog_brief.py", "SPEC_LEAD = ("),
     ("backlog_run.py", "- Checkpointed tasks (ledger .superlite/progress.md; hidden checkpoints are not in the commits above): "),
     ("backlog_run.py", '"- Steps left after the park: "'),
-    ("brief_check.py", "Brief check (sl, before sending): "),
+    (str(ROOT / "src" / "superlite" / "plan" / "brief_check.py"), "Brief check (sl, before sending): "),  # moved there (W2-A)
     ("fleet_report.py", 'print(f"brief check: {path}: {item}"'),
     ("pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
     ("pt_review.py", '"Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): "'),

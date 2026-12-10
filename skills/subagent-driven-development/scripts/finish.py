@@ -36,6 +36,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core.git import _default_ref  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.testing.runner_core import TESTS  # noqa: E402,F401 | moved there (W2-A); flat callers keep these names
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -48,10 +49,6 @@ UNBLOCKED = re.compile(r"^\s*[-*+]?\s*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d
 
 RULING = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?Ruling:(?:\*\*)?\s*(.*?)\s*$")
 COMMIT = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+([0-9a-f]{7,40})\s*(.*?)\s*$")
-TESTS = re.compile(r"^\s*[-*+]?\s*tests\s+(\w+)\s+passed=(\d+)\s+failed=(\d+)"
-                   r"\s+skipped=(\d+)\s+seconds=([\d.]+)(\s+recorded)?")
-
-
 SCOPE = re.compile(r"^\[scope\]\s*(.*)$", re.I | re.S)
 
 
