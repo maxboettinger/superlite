@@ -1058,6 +1058,18 @@ def _try(root: str | Path, args: list[str]) -> tuple[int, str]:  # (returncode, 
     return r.returncode, (r.stderr.strip().splitlines() or [""])[-1]  # O(1)
 
 
+def _restore_left_autostash(root: Path) -> None:  # git 2.43 stashes before the pre-rebase hook; its refusal leaves rebase-merge/ with only `autostash` | O(changed files) + spawns
+    d = root / git(root, "rev-parse", "--git-path", "rebase-merge").strip()  # O(1) + spawn; an absolute path wins the join
+    if (d / "head-name").exists():  # O(1) a real rebase in progress: not ours to touch
+        return  # O(1)
+    try:  # O(1)
+        sha = (d / "autostash").read_text(encoding="utf-8").strip()  # O(1)
+    except OSError:  # O(1)
+        return  # O(1)
+    if sha and _try(root, ["stash", "apply", sha])[0] == 0:  # O(changed files) the work tree is HEAD again, so the apply is clean
+        shutil.rmtree(d, ignore_errors=True)  # O(1)
+
+
 def refresh(root: str | Path, onto: str | None) -> int:  # move the run onto REV when safe, then report the trees; the exit code | O(f) + spawns
     root = Path(root).resolve()  # O(1)
     try:  # O(1)
@@ -1099,8 +1111,8 @@ def refresh(root: str | Path, onto: str | None) -> int:  # move the run onto REV
         n = git(root, "rev-list", "--count", f"{rev}..{head}").strip()  # O(history)
         rc, err = _try(root, ["rebase", "--autostash", rev])  # O(commits)
         kind = "rebase"  # O(1)
-        if rc:  # O(1)
-            _try(root, ["rebase", "--abort"])  # O(1) result ignored
+        if rc and _try(root, ["rebase", "--abort"])[0]:  # O(1) abort fails when git left no rebase to abort
+            _restore_left_autostash(root)  # O(changed files)
     if rc:  # O(1)
         print(f"trees refresh: {kind} onto {onto} failed: {err}; nothing moved", file=sys.stderr)  # O(1)
         return 3  # O(1)

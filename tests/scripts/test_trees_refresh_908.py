@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -178,6 +179,32 @@ def test_onto_failure_moves_nothing(repo, capsys):
     rc, _, err = call(capsys, "refresh", "--onto", "main")
     assert rc == 3
     assert err.startswith("trees refresh: rebase onto main failed:") and err.rstrip().endswith("; nothing moved")
+    assert head(repo) == r and (repo / "src" / "a.py").read_text() == "A = 2\n"
+    assert not (repo / ".git" / "rebase-merge").exists()
+
+
+def test_onto_refused_rebase_restores_left_autostash(repo, capsys, tmp_path_factory, monkeypatch):
+    # git 2.43 creates the autostash before the pre-rebase hook; a refusal leaves rebase-merge/ with only
+    # `autostash` and the work tree reset, and `rebase --abort` then fails. This wrapper acts like that git.
+    checkpoint(repo)
+    r = own_commit(repo)
+    advance_main(repo, {"src/c.py": "C = 2\n"})
+    real = shutil.which("git")
+    bin_dir = tmp_path_factory.mktemp("oldgit")
+    (bin_dir / "git").write_text(
+        "#!/bin/sh\n"
+        f'REAL="{real}"\n'
+        'if [ "$3" = rebase ] && [ "$4" = --autostash ]; then\n'
+        '  d=$("$REAL" -C "$2" rev-parse --path-format=absolute --git-path rebase-merge) || exit 1\n'
+        '  s=$("$REAL" -C "$2" stash create) || exit 1\n'
+        '  mkdir -p "$d" && echo "$s" > "$d/autostash" && "$REAL" -C "$2" reset -q --hard || exit 1\n'
+        '  echo "fatal: The pre-rebase hook refused to rebase." >&2; exit 128\n'
+        "fi\n"
+        'exec "$REAL" "$@"\n')
+    (bin_dir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    rc, _, err = call(capsys, "refresh", "--onto", "main")
+    assert rc == 3 and err.rstrip().endswith("; nothing moved")
     assert head(repo) == r and (repo / "src" / "a.py").read_text() == "A = 2\n"
     assert not (repo / ".git" / "rebase-merge").exists()
 

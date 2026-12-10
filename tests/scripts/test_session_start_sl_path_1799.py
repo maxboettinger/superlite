@@ -69,3 +69,11 @@ def test_shim_runs_from_its_folder():
     for arg in ("sl", "./sl"):
         r = subprocess.run([BASH, arg, "version"], cwd=SHIM, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("zero", ["C:/plugin/hooks/session-start", "C:\\plugin\\hooks\\session-start"])
+def test_drive_letter_hook_path_gets_no_path_line(tmp_path, zero):
+    # $0 set through `bash -c TEXT $0`: the hook text runs with a drive-letter $0 and a /-absolute PWD (Git Bash)
+    text = (ROOT / "hooks" / "session-start").read_text()
+    f = hook(tmp_path, cmd=[BASH, "-c", text, zero], cwd=tmp_path)
+    assert "PATH" not in (f.read_text() if f.exists() else "")
