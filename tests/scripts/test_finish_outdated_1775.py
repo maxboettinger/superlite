@@ -11,7 +11,6 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402
-import pt_review  # noqa: E402
 
 T = time.time() - 100
 
@@ -50,5 +49,6 @@ def test_filter_error_keeps_entries(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("x")
 
-    monkeypatch.setattr(pt_review, "outdated_incidents", boom)
+    monkeypatch.delitem(sys.modules, "pt_review")  # another test may have reloaded it: finish then imports a new module object
+    monkeypatch.setattr(finish._pt_review(), "outdated_incidents", boom)
     assert len(finish.open_incidents(log)) == 1
