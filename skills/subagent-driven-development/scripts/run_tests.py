@@ -3200,7 +3200,7 @@ def run_other(a: argparse.Namespace, spec: dict[str, Any], paths: list[str], lab
             if r.returncode == 4 and is_pytest_command(spec["command"]) and not p["counted"]:  # pytest's usage error: a usage error, not a no-result stop (#1173) | O(len command)
                 return usage_error(a, label, pytest_usage_reason(text, workdir or root))  # O(o + summary size)
             if REMOTE_RUN and (not p["counted"] or p["passed"] + p["skipped"] + p["failed"] - bool(p.get("synthesized")) <= 0):  # a --remote run with no observed count or a zero observed total (the parser's stand-in failure is no observation) records nothing, not even a failure (#1602, F-T3-6) | O(1)
-                if REMOTE_RUN["verdict"] == "exit":  # --run: the exit code is the one test (#1787) | O(1)
+                if REMOTE_RUN["verdict"] == "exit" and (not p["counted"] or (p.get("synthesized") and p["passed"] + p["skipped"] + p["failed"] <= 1)):  # --run: a run that printed no count (or only the parser's stand-in failure) takes its exit code as the one test; an observed zero total stops below (#1787) | O(1)
                     ok = not r.returncode  # O(1)
                     return finish_remote(a, {"passed": int(ok), "failed": int(not ok), "skipped": 0, "skipped_tests": []}, [] if ok else [("-", 0, f"adhoc: exit {r.returncode} from `{spec['command'][:200]}`")], seconds, r.returncode)  # O(1)
                 reason = f"no tests ran: exit {r.returncode} from `{spec['command']}` with no test count"[:300]  # O(1)
