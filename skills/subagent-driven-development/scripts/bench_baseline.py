@@ -6,6 +6,7 @@ from dataclasses import dataclass  # O(1)
 from pathlib import Path  # O(1)
 from typing import Any  # O(1)
 import json  # O(1)
+import re  # O(1)
 import sys  # O(1)
 
 from bench_record import RunManifest, TrialRecord  # O(1)
@@ -15,6 +16,7 @@ from jsonfile import write_atomic  # O(1)
 
 SCHEMA = 1  # O(1)
 REPEATS = 3  # O(1) a release run
+_TOKEN = re.compile(r"[A-Za-z0-9._+:-]{1,80}")  # O(1) G4: no white space, slash, backslash, `~` or `@`
 _COMPARE = ("task_version", "models", "backend")  # O(1) fields a comparison must match (design section 7)
 _USAGE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "reasoning")  # O(1)
 
@@ -65,23 +67,43 @@ def load(root: Path) -> dict[str, Any]:  # O(k)
         return {"tasks": {}, "static": None}  # O(1)
 
 
-def _clean(v: object) -> bool:  # O(size of v)
-    """G4: a value is a number, null, bool, or a short id, version or model name that is no path."""
+def _token(s: object) -> bool:  # O(len)
+    """The form of an id, a version or a model name."""
+    return isinstance(s, str) and _TOKEN.fullmatch(s) is not None  # O(len)
+
+
+def _repo_path(s: object) -> bool:  # O(len)
+    """A `static` key: a relative path below the repository root."""
+    return isinstance(s, str) and len(s) <= 80 and all(_token(p) and p != ".." for p in s.split("/"))  # O(len)
+
+
+def _bad(v: object, at: str = "") -> str | None:  # O(size of v)
+    """G4: keys and values are numbers, null, bool or tokens, `static` keys paths. The key path of the first offender, without its text."""
     if isinstance(v, dict):  # O(1)
-        return all(_clean(x) for x in v.values())  # O(size)
+        key_ok = _repo_path if at == "static" else _token  # O(1)
+        for k, x in v.items():  # O(size)
+            if not key_ok(k):  # O(len)
+                return f"{at}.<key>" if at else "<key>"  # O(1)
+            found = _bad(x, f"{at}.{k}" if at else k)  # O(size)
+            if found:  # O(1)
+                return found  # O(1)
+        return None  # O(1)
     if isinstance(v, (list, tuple)):  # O(1)
-        return all(_clean(x) for x in v)  # O(size)
-    if isinstance(v, str):  # O(1)
-        return len(v) <= 120 and not any(c in v for c in "/\\") and not v.startswith("~")  # O(len)
-    return v is None or isinstance(v, (bool, int, float))  # O(1)
+        for i, x in enumerate(v):  # O(size)
+            found = _bad(x, f"{at}.{i}")  # O(size)
+            if found:  # O(1)
+                return found  # O(1)
+        return None  # O(1)
+    return None if v is None or isinstance(v, (bool, int, float)) or _token(v) else at  # O(len)
 
 
 def _write(root: Path, tasks: dict[str, Any], static: dict[str, int] | None) -> bool:  # O(k)
     """Write the file after the pre-write check; False writes nothing."""
     data = {"schema": SCHEMA, "tasks": {t: {"stamp": e["stamp"], "run_id": e["run_id"], "repeats": [_to_dict(r) for r in e["repeats"]]}  # O(k)
                                         for t, e in tasks.items()}, "static": static}  # O(k)
-    if not _clean(data):  # O(k)
-        print("baseline: refused, a value is not a number, null, id, version or model name", file=sys.stderr)  # O(1)
+    bad = _bad(data)  # O(k)
+    if bad:  # O(1)
+        print(f"baseline: refused, not a number, null, id, version or model name at {bad}", file=sys.stderr)  # O(1)
         return False  # O(1)
     write_atomic(_path(root), json.dumps(data, indent=1, sort_keys=True) + "\n")  # O(k)
     return True  # O(1)

@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
@@ -174,6 +176,42 @@ def test_prewrite_refuses_path(tmp_path):
     bad = dict(STAMP, models={"root": "/etc/opus"})
     home, root = _setup(tmp_path, _full(), stamp=bad)
     assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
+def test_prewrite_refuses_path_key(tmp_path, capsys):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"/etc/opus": "opus"}))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+    err = capsys.readouterr().err
+    assert "tasks.t0.stamp.models" in err and "/etc/opus" not in err
+
+
+def test_prewrite_refuses_free_text(tmp_path, capsys):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, claude_code="the user asked me to fix it"))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+    err = capsys.readouterr().err
+    assert "tasks.t0.stamp.claude_code" in err and "asked" not in err
+
+
+@pytest.mark.parametrize("key", ["/agents/checker.md", "agents/../checker.md", "../checker.md"])
+def test_prewrite_refuses_static_key(tmp_path, capsys, key):
+    assert not bb._write(tmp_path, {}, {key: 1}) and not _file(tmp_path).exists()
+    err = capsys.readouterr().err
+    assert "static" in err and key not in err
+
+
+def test_prewrite_writes_real_shapes(tmp_path):
+    stamp = {"plugin": "1.10.8+6589a99b", "dirty": False, "models": {"root": "claude-opus-5-5"}, "claude_code": "2.1.341",
+             "backend": "pane", "turn_limit": 60, "time_limit_s": 2400, "task_version": 2}
+    reps = bb.repeats([_rec("nested-delegation", r) for r in (1, 2, 3)], WEIGHTS)
+    entry = {"stamp": stamp, "run_id": "20261209T235322-044f", "repeats": reps}
+    static = {"session-start": 1, "agents/checker.md": 2, "skills/finishing-a-development-branch/SKILL.md": 3, "total": 6}
+    assert bb._write(tmp_path, {"nested-delegation": entry}, static) and _file(tmp_path).exists()
+
+
+def test_prewrite_writes_repository_baseline(tmp_path):
+    old = bb.load(REPO)
+    assert old["static"] and bb._write(tmp_path, old["tasks"], old["static"])
+    assert bb.load(tmp_path) == old
 
 
 def test_comparable():
