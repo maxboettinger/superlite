@@ -82,6 +82,8 @@ LIMIT_RESUME = ("superlite: the usage limit that stopped your last turn has rese
                 "end your turn only with a Status line.")
 NO_HEADROOM = ": no account with headroom; "  # the start refusal of a lead whose spawn found no account with headroom: a usage limit may clear it (#1692)
 RESUME_MS = 60000  # a paused batch resumes this long after its reset
+LAPSE_MS = 86400000  # an account with a lapsed subscription is skipped this long (#1864)
+LAPSED = ("Claude Code can't use your Claude subscription", "Claude Code can’t use your Claude subscription")  # O(1)
 TELL = "superlite: main says (sl backlog tell): {text}"
 
 CLEANUP = Path(".superlite") / "cleanup-cmd.json"  # O(1)
@@ -1227,6 +1229,68 @@ def _limit_wait(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any]) -> l
     return [f"{bid} resumed: usage limit of {acct or 'its account'} reset at {usage_limits.clock(until)}"]  # O(1)
 
 
+def lapsed_stop(rec: dict[str, Any] | None) -> bool:  # O(len)
+    """True when the stop text is Claude's lapsed-subscription message, alone on its line."""
+    last = str((rec or {}).get("last") or "").strip()  # O(len)
+    return "\n" not in last and len(last) <= usage_limits.TEXT_MAX and last.startswith(LAPSED)  # O(len)
+
+
+def _move_lead(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: Path) -> list[str]:  # O(size) + spawns
+    """The lead's account cannot use its subscription: skip it for LAPSE_MS and restart the lead on another account (#1864)."""
+    import fleet
+    import fleet_io
+    import fleet_lead
+    import backlog_brief
+    out: list[str] = []  # O(1)
+    repo, bid, old = data.get("repo", ""), b["id"], b["lead"]  # O(1)
+    acct, prof = _lead_account(sd, old), _lead_profile(sd, old)  # O(w)
+    if not acct:  # O(1)
+        _park(p, sd, repo, b, "lead stopped: its account cannot use its subscription (account unknown)", out)  # O(size)
+        return out  # O(1)
+    until = _now_ms() + LAPSE_MS  # O(1)
+    usage_limits.mark(acct, until, why="subscription unusable")  # O(a)
+    if prof and prof != acct:  # O(1)
+        usage_limits.mark(prof, until, why="subscription unusable")  # O(a)
+    why = f"account {acct} cannot use its subscription"  # O(1)
+    if acct not in usage_limits.active():  # mark swallows write errors: no recorded skip, no new lead on the same account | O(a)
+        _park(p, sd, repo, b, f"lead stopped: {why}; its skip could not be recorded", out)  # O(size)
+        return out  # O(1)
+    left = list(b.get("moved_from") or [])  # O(m)
+    if acct in left or prof in left:  # O(m)
+        _park(p, sd, repo, b, f"lead stopped again: {why}", out)  # O(size)
+        return out  # O(1)
+    phase = b.get("phase") or "single"  # O(1)
+    rc = run_config.active(wt / ".superlite")  # O(file)
+    lrc = run_config.build_lead(rc) if phase == "build" else rc  # O(1)
+    if lrc is None:  # O(1)
+        _park(p, sd, repo, b, f"lead stopped: {why}; no lead.build_model in the run config", out)  # O(size)
+        return out  # O(1)
+    brief = _write_brief(sd, data, {**b, "state": "parked", "reason": f"lead stopped: {why}"}, wt, b.get("branch") or "", lrc, phase, _summaries(sd, data, b, backlog_brief))  # O(size) + spawns
+    model = lrc["lead"]["model"]  # O(1)
+    _stop(sd, old)  # the old session stays bound to the run until stopped; stopping it after the spawn would also stop the new lead's workers | O(w)
+    since = _now_ms()  # taken before the spawn: a stop the new lead records during the brief send is kept | O(1)
+    try:  # O(1)
+        rec = fleet_lead.spawn_lead(sd, wt, model, rc=lrc)  # O(1) + spawns
+    except SystemExit:  # O(1)
+        _park(p, sd, repo, b, f"lead stopped: {why}; no lead started on another account", out)  # O(size)
+        return out  # O(1)
+    try:  # O(1)
+        fleet_io.send_brief(sd, rec["id"], str(brief), bid)  # O(w)
+    except (fleet.hc.HerdrError, OSError, KeyError):  # O(1)
+        _stop(sd, rec["id"])  # O(w)
+        _park(p, sd, repo, b, f"lead stopped: {why}; new lead {rec['id']} got no brief", out)  # O(size)
+        return out  # O(1)
+
+    def mark(d: dict[str, Any]) -> None:  # O(b)
+        x = bs.batch(d, bid)
+        x.update({"lead": rec["id"], "agent": rec["name"], "since": since,
+                  "leads": list(x.get("leads") or []) + [{"id": rec["id"], "phase": phase, "model": model}],
+                  "moved_from": left + [acct], "reprompted": False, "question_reprompted": False, "idle_reprompted": False,
+                  "idle_at": 0, "gone_seen": {}, "gone_workers": []})  # O(1)
+    bs.update(p, mark)  # O(size)
+    return [f"{bid} moved: lead {old} stopped: {why}; skipped until {usage_limits.clock(until)}; lead {rec['id']} runs on account {rec.get('account') or 'unknown'}"]  # O(1)
+
+
 def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
     import fleet_io
     import fleet
@@ -1262,7 +1326,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             fresh = False  # O(1)
         if rec is not None and not fresh and fleet_io.waiting_bg(rec):  # O(1)
             import fleet_remote_account
-            if not fleet_remote_account.signed_out_stop(rec) and usage_limits.limit_until(rec.get("last"), _now_ms()) is None:  # a limit stop passes the gate like a sign-in stop (#1692); a held background stop is no answer until fleet wait's release rule holds (#1196, #1409) | O(l)
+            if not fleet_remote_account.signed_out_stop(rec) and not lapsed_stop(rec) and usage_limits.limit_until(rec.get("last"), _now_ms()) is None:  # a limit stop passes the gate like a sign-in stop (#1692); a held background stop is no answer until fleet wait's release rule holds (#1196, #1409) | O(l)
                 if states.get("v") is None:  # O(1)
                     try:  # O(1)
                         states["v"] = fleet.hc.agent_states()  # O(w)
@@ -1307,6 +1371,9 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             continue  # O(1)
         if b.get("merged"):  # O(1)
             out.extend(_shipped(p, sd, root, b, wt))  # O(size)
+            continue  # O(1)
+        if lapsed_stop(rec) and not STATUS.search(_stop_text(rec)):  # a report with a Status line is no lapsed stop | O(size)
+            out.extend(_move_lead(p, sd, data, b, wt))  # O(size) + spawns
             continue  # O(1)
         until = usage_limits.limit_until(rec.get("last"), int(rec.get("t") or _now_ms()))  # O(len)
         if until is not None and not STATUS.search(_stop_text(rec)):  # a report with a Status line is no limit stop, even when it opens with a limit quote | O(size)  # a usage-limit stop pauses the batch, never parks it (#1692) | O(1)
