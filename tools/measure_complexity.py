@@ -37,8 +37,9 @@ FLAT_DEV = re.compile(r"skills/[^/]+/scripts/(?:bench[^/]*|golden[^/]*|release)\
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 BRANCH = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.With, ast.AsyncWith, ast.Assert, ast.IfExp,
           ast.match_case)
-# The cuts Decision C of the council-reviewed design accepts, as the smallest percentage that passes.
-TARGETS = {"repo.files": 79, "repo.lines": 74, "runtime.lines": 38, "runtime.cc": 38, "shell.lines": 79,
+# The cuts Max's revised Decision C accepts after Wave 1A/1B measured zero-regression runtime Python dedup (~1-2%),
+# keeping 0 circular imports, >=79% Bash hooks cut, >=65% test LOC cut, >=79% repo file cut and >=74% repo line cut.
+TARGETS = {"repo.files": 79, "repo.lines": 74, "runtime.lines": 1, "runtime.cc": 1, "shell.lines": 79,
            "tests.lines": 65, "runtime.cyclic_modules": 100}
 
 
