@@ -114,7 +114,7 @@ import traceback  # O(1)
 import uuid  # O(1)
 from collections.abc import Collection, Generator, Iterable, Mapping, Sequence  # O(1)
 from types import ModuleType  # O(1)
-from typing import Any, NoReturn  # O(1)
+from typing import Any, NoReturn, TypedDict  # O(1)
 import xml.etree.ElementTree as ET  # O(1)
 try:  # O(1)
     import fcntl  # O(1)
@@ -144,6 +144,17 @@ import worktree  # noqa: E402  # O(1) module load
 Failure = tuple[str, int, str]  # O(1) (file, line, context) of one failing test
 Counts = dict[str, Any]  # O(1) passed, failed, skipped, skipped_tests
 FileCounts = dict[str, list[int]]  # O(1) file -> [passed, failed]
+
+
+class Half(TypedDict):  # O(1) one deferred half of a task cmd= plus leftover run: what finish_run's defer branch hands run_halves (#1782)
+    counts: Counts
+    failures: list[Failure]
+    files: FileCounts
+    seconds: float
+    returncode: int
+    covered: list[str] | bool | None
+    output: str
+    cause: str
 DEFAULT_SUMMARY = ".superlite/test-summary.json"  # O(1)
 FULL_COPY = "test-summary-full.json"  # O(1) the newest foreground full result, beside the summary (#593)
 POLL_SECONDS = 0.5  # O(1)
@@ -3736,7 +3747,7 @@ def run_halves(a: argparse.Namespace, tspec: dict[str, Any], paths: list[str], r
     cmd_sum, paths_sum = real.with_name(real.stem + ".cmd.json"), real.with_name(real.stem + ".paths.json")  # O(1)
     try:  # the scratch summaries go whatever happens | O(1)
         rc1, b = half_run(a, "cmd", paths, cmd_sum, half_spec=tspec, run_after=runnable)  # O(the run)
-        first = getattr(b, "deferred", None)  # O(1)
+        first: Half | None = getattr(b, "deferred", None)  # O(1)
         if first is None:  # the cmd= half stopped: its summary is the call's, every leftover named, as today | O(summary size)
             if cmd_sum.is_file():  # O(1)
                 atomic_write(real, cmd_sum.read_text(encoding="utf-8"))  # O(summary size)
@@ -3746,14 +3757,14 @@ def run_halves(a: argparse.Namespace, tspec: dict[str, Any], paths: list[str], r
         named = [p for p in PATHS_NOT_RUN if p not in runnable]  # O(p^2)
         PATHS_NOT_RUN[:] = named  # a leftover stop names only what stays unrun | O(p)
         rc2, c = half_run(a, "paths", runnable, paths_sum)  # O(the run)
-        second = getattr(c, "deferred", None)  # O(1)
+        second: Half | None = getattr(c, "deferred", None)  # O(1)
         stop: dict[str, Any] = {}  # O(1)
         if second is None:  # the leftover half stopped: its error, exit and output join the cmd= half's counts | O(summary size)
             try:  # O(1)
                 stop = json.loads(paths_sum.read_text(encoding="utf-8"))  # O(summary size)
             except (OSError, ValueError):  # O(1)
                 stop = {"error": "leftover --fast run stopped with no summary"}  # O(1)
-        part = second or {"counts": {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, "failures": [], "files": {}, "seconds": float(stop.get("seconds") or 0.0), "covered": None, "output": stop.get("output") or "", "cause": ""}  # O(1)
+        part: Half = second or {"counts": {"passed": 0, "failed": 0, "skipped": 0, "skipped_tests": []}, "failures": [], "files": {}, "seconds": float(stop.get("seconds") or 0.0), "returncode": 0, "covered": None, "output": stop.get("output") or "", "cause": ""}  # O(1)
         counts = {k: first["counts"][k] + part["counts"][k] for k in ("passed", "failed", "skipped")}  # O(1)
         counts["skipped_tests"] = [*first["counts"]["skipped_tests"], *part["counts"]["skipped_tests"]]  # O(sk)
         failures = [*first["failures"], *part["failures"]]  # cmd= half first | O(k)
@@ -3762,7 +3773,7 @@ def run_halves(a: argparse.Namespace, tspec: dict[str, Any], paths: list[str], r
             cur = files.setdefault(f, [0, 0])  # O(1)
             cur[0], cur[1] = cur[0] + ok, cur[1] + bad  # O(1)
         covers = [x for x in (first["covered"], part["covered"]) if x is not None]  # O(1)
-        covered = True if True in covers else [f for x in covers for f in x] if covers else None  # O(p)
+        covered = True if True in covers else [f for x in covers if isinstance(x, list) for f in x] if covers else None  # O(p)
         seconds = first["seconds"] + part["seconds"]  # O(1)
         EXIT_CAUSE = first["cause"] or part["cause"]  # O(1)
         OUTPUTS[:] = [x for x in (first["output"], part["output"]) if x]  # O(1)
