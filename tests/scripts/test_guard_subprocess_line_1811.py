@@ -70,8 +70,31 @@ def test_method_and_async_def_pass(P, tmp_path, monkeypatch, capsys):
             "class R:\n    def run(self, d):\n        return d\n\n\nasync def call(x):\n    return x\n\n\nprint(R().run(input()))\n")
 
 
-def test_imported_run_passes(P, tmp_path, monkeypatch, capsys):
-    _passes(P, tmp_path, monkeypatch, capsys, "from m import run\nrun(input())\n")
+@pytest.mark.parametrize("head", ["from m import run\n", "from invoke import run\n", "import os\nfrom m import run\n"])
+def test_imported_run_blocks(P, tmp_path, monkeypatch, capsys, head):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys, head + "run(input())\n")
+    assert rc == 2, err
+    _blocks(err, f".superlite/scratch/repro.py:{head.count(chr(10)) + 1}: run(input())")
+
+
+def test_method_run_does_not_exempt_bare_run(P, tmp_path, monkeypatch, capsys):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys,
+                      "class R:\n    def run(self, d):\n        return d\n\n\nrun(input())\n")
+    assert rc == 2, err
+    _blocks(err, ".superlite/scratch/repro.py:6: run(input())")
+
+
+def test_def_with_dynamic_rebind_blocks(P, tmp_path, monkeypatch, capsys):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys,
+                      "import subprocess\n\n\ndef run(d):\n    print(d)\n\n\nglobals()['run'] = subprocess.run\nrun(input())\n")
+    assert rc == 2, err
+
+
+def test_wide_def_spacing_names_actual_call(P, tmp_path, monkeypatch, capsys):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys,
+                      "from subprocess import run\n\n\ndef" + " " * 20 + "run(d):\n    print(d)\n\n\nrun(input())\n")
+    assert rc == 2, err
+    _blocks(err, ".superlite/scratch/repro.py:8: run(input())")
 
 
 def test_subprocess_import_still_blocks(P, tmp_path, monkeypatch, capsys):
@@ -137,3 +160,25 @@ def test_write_block_has_no_call_line(P, tmp_path, monkeypatch, capsys):
     rc, err = _main(P, tmp_path, monkeypatch, capsys, "printf x > src/a.py")
     assert rc == 2, err
     assert not _call_lines(err), err
+
+
+ARGV = "subprocess.run(input(), cwd=sys.argv[1])"
+
+
+def test_inline_code_line_keeps_argv_text(P, tmp_path, monkeypatch, capsys):
+    rc, err = _main(P, tmp_path, monkeypatch, capsys, f"python3 -c 'import subprocess,sys; {ARGV}' echo")
+    assert rc == 2, err
+    _blocks(err, f"line 1: import subprocess,sys; {ARGV}")
+
+
+def test_script_file_line_keeps_argv_text(P, tmp_path, monkeypatch, capsys):
+    Path(P, ".superlite/scratch/repro.py").write_text(f"import subprocess, sys\n{ARGV}\n")
+    rc, err = _main(P, tmp_path, monkeypatch, capsys, "python3 .superlite/scratch/repro.py echo")
+    assert rc == 2, err
+    _blocks(err, f".superlite/scratch/repro.py:2: {ARGV}")
+
+
+def test_heredoc_line_keeps_argv_text(P, tmp_path, monkeypatch, capsys):
+    rc, err = _main(P, tmp_path, monkeypatch, capsys, f"python3 - echo <<'EOF'\nimport subprocess, sys\n{ARGV}\nEOF")
+    assert rc == 2, err
+    _blocks(err, f"line 2: {ARGV}")

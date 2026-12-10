@@ -1318,7 +1318,7 @@ CODE = {"py": ("python3", "-c"), "js": ("node", "-e"), "pl": ("perl", "-e"), "rb
 def _code_run(lang: str, text: str, argv: list[str], full: str, c: _Cmd, st: _State, ctx: _Ctx) -> Verdict | None:  # O(len) | verdict for the code of a script file (heredoc-written or on disk) of a non-shell language: its targets judged like inline code, housekeeping included
     interp, flag = CODE[lang]  # O(1)
     w = _argv_sub([interp, flag, text] + list(argv))  # O(len)
-    pairs = [(t, "?") for t in _tool_targets(ctx, w, text=ctx.text, file=full)]  # O(len)
+    pairs = [(t, "?") for t in _tool_targets(ctx, w, text=ctx.text, file=full, orig=text)]  # O(len)
     if guard_tools.makes_link():  # the script made a second name for a file: every recorded text is stale (#780) | O(1)
         st.shared["linked"] = True  # O(1)
         st.shared["scripts"].clear()  # O(1)
@@ -1435,15 +1435,21 @@ def _unread(path: str, st: _State) -> bool:  # O(s * p) | did this call write pa
     return full not in st.shared["scripts"] and full.lower() in {k.lower() for k in st.shared["wrote"]}  # O(s * p)
 
 
-def _package_main(folder: str, st: _State) -> str | None:  # O(n) | the `main` of the folder's package.json (its text from this call, else from disk), None when there is none to read
+def _package_main(folder: str, st: _State) -> str | None:  # O(n) | the `main` of the folder's package.json (its text from this call, else from disk), None when there is none to read; one past the read limit or unreadable is recorded in st.shared["badpkg"] (its main is unknown, #1777)
     path = folder + "/package.json"  # O(p)
     text = st.shared["scripts"].get(_clean(path))  # O(p)
     try:  # O(1)
         if text is None and os.path.isfile(path):  # O(1)
             with open(path, encoding="utf-8", errors="replace") as f:  # O(1)
-                text = f.read(1 << 20)  # O(n)
+                text = f.read((1 << 20) + 1)  # one character past the limit tells a cut text from a whole one | O(n)
+            if len(text) > 1 << 20:  # the `main` may lie in the part not read | O(1)
+                st.shared.setdefault("badpkg", set()).add(_clean(path))  # O(p)
+                return None  # O(1)
         data = json.loads(text) if text is not None else None  # O(n)
-    except (OSError, ValueError, RecursionError):  # O(1)
+    except OSError:  # an unreadable manifest has a `main` the guard cannot name | O(1)
+        st.shared.setdefault("badpkg", set()).add(_clean(path))  # O(p)
+        return None  # O(1)
+    except (ValueError, RecursionError):  # O(1)
         return None  # O(1)
     main_ = data.get("main") if isinstance(data, dict) else None  # O(1)
     return main_ if isinstance(main_, str) and main_ and "\0" not in main_ else None  # O(1)
@@ -1458,6 +1464,9 @@ def _node_candidates(raw: str, st: _State) -> Iterator[str]:  # O(n) | node's Co
         yield folder + "/package.json"  # O(p)
         return  # O(1)
     main_ = _package_main(folder, st)  # O(n)
+    if _clean(folder + "/package.json") in st.shared.get("badpkg", ()):  # too big or unreadable: its `main` may name any file, the package.json stands for it | O(p)
+        yield folder + "/package.json"  # O(p)
+        return  # O(1)
     if main_ is not None:  # O(1)
         m = _winpath(main_) if main_.startswith("/") else folder + "/" + main_  # O(p)
         yield m  # O(1)
@@ -1466,22 +1475,30 @@ def _node_candidates(raw: str, st: _State) -> Iterator[str]:  # O(n) | node's Co
     yield from (folder + "/index" + e for e in NODE_EXT)  # O(1)
 
 
-def _node_find(operand: str, d: str | None, st: _State) -> str | None:  # O(n) | the file node loads for a path from the folder d: the first candidate there is, else the path as written; None for data or a binary addon
+def _node_main(operand: str, d: str | None, st: _State) -> str | None:  # O(n) | the file node runs for its main script operand: the operand resolved to an absolute path first, so `pkg/` is `pkg` and tries pkg.js before pkg/index.js (a preload keeps its trailing slash, #1777)
+    return _node_find(operand, d, st, True)  # O(n)
+
+
+def _node_find(operand: str, d: str | None, st: _State, main: bool = False) -> str | None:  # O(n) | the file node loads for a path from the folder d: the first candidate there is, else the path as written; None for data or a binary addon
     raw = _joined(operand, d)  # O(p)
     if raw is None:  # O(1)
         return None  # O(1)
+    if main:  # O(1)
+        raw = _clean(raw)  # O(p)
     hit = next((p for p in _node_candidates(raw, st) if _there(p, st)), raw)  # O(n)
-    return None if hit.endswith((".json", ".node")) and not (hit.endswith("/package.json") and _unread(hit, st)) else hit  # O(s * p)
+    return None if hit.endswith((".json", ".node")) and not (hit.endswith("/package.json") and (_unread(hit, st) or _clean(hit) in st.shared.get("badpkg", ()))) else hit  # O(s * p)
 
 
-def _node_options(base: str, c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(w * p + m * n) | the preloads NODE_OPTIONS gives this node: from the command's own assignment word, else the call's shell variable; an unreadable value is unknown
+def _node_options(base: str, c: _Cmd, st: _State, ctx: _Ctx, depth: int, own_only: bool = False) -> Verdict | None:  # O(w * p + m * n) | the preloads NODE_OPTIONS gives this node: from the command's own assignment word, else the call's shell variable; an unreadable value is unknown (own_only: a command that is no node, only its own word, #1777)
     own = None  # the last NODE_OPTIONS= word before the command, prefix or env | O(1)
     for x, d in zip(c.seg.words, c.seg.dyn):  # O(w)
         if x.startswith(("NODE_OPTIONS=", "NODE_OPTIONS+=")):  # O(1)
             own = (x, d)  # O(1)
         elif _base(x) == base and not ASSIGN.match(x):  # O(p)
             break  # O(1)
-    vals: list[str | None] = [st.vars["NODE_OPTIONS"], *st.multi.get("NODE_OPTIONS", [])] if "NODE_OPTIONS" in st.vars else []  # O(v)
+    if own is None and own_only:  # O(1)
+        return None  # O(1)
+    vals: list[str | None] = ([] if own_only else [*([st.vars["NODE_OPTIONS"]] if "NODE_OPTIONS" in st.vars else []), *st.multi.get("NODE_OPTIONS", [])])  # earlier values count too, set or not (#1777) | O(v)
     if own is not None:  # O(1)
         name, val = own[0].split("=", 1)  # O(p)
         val = _node_self(val, "NODE_OPTIONS" not in st.vars)  # O(p)
@@ -1493,29 +1510,42 @@ def _node_options(base: str, c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verd
         else:  # O(1)
             vals = [new]  # O(1)
     for val in vals:  # O(v)
-        try:  # O(1)
-            words = None if val is None else shlex.split(val)  # O(p)
-        except ValueError:  # O(1)
-            words = None  # O(1)
-        if words is None:  # O(1)
-            v = _unknown(ctx, "$NODE_OPTIONS")  # O(1)
-        else:  # O(1)
-            mods = []  # O(1)
-            for i, x in enumerate(words):  # O(w)
-                m = re.match(r"--(require|import|loader|experimental-loader|preload)=(.*)", x, re.S)  # O(len(x))
-                if m:  # O(1)
-                    mods.append(m.group(2))  # O(1)
-                elif x in JS_PRELOAD and i + 1 < len(words):  # O(1)
-                    mods.append(words[i + 1])  # O(1)
-            v = _preloads(mods, c, st, ctx, depth)  # O(m * n)
+        if own_only and val is None:  # a value the guard cannot read is judged where a node reads it | O(1)
+            continue  # O(1)
+        v = _node_value(val, c, st, ctx, depth)  # O(m * n)
         if v is not None:  # O(1)
             return v  # O(1)
     return None  # O(1)
 
 
+def _node_value(val: str | None, c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(m * n) | the first verdict among the preload modules one NODE_OPTIONS value names, from the command's folders; None (unreadable) is unknown
+    try:  # O(1)
+        words = None if val is None else shlex.split(val)  # O(p)
+    except ValueError:  # O(1)
+        words = None  # O(1)
+    if words is None:  # O(1)
+        return _unknown(ctx, "$NODE_OPTIONS")  # O(1)
+    mods = []  # O(1)
+    for i, x in enumerate(words):  # O(w)
+        m = re.match(r"--(require|import|loader|experimental-loader|preload)=(.*)", x, re.S)  # O(len(x))
+        if m:  # O(1)
+            mods.append(m.group(2))  # O(1)
+        elif x in JS_PRELOAD and i + 1 < len(words):  # O(1)
+            mods.append(words[i + 1])  # O(1)
+    return _preloads(mods, c, st, ctx, depth)  # O(m * n)
+
+
+def _perl_mod(val: str, mods: list[str]) -> None:  # O(len) | add the module file a perl -M or -m value names: `X`, `-X`, `X=args`, `X qw(...)`
+    name = re.split(r"[= ]", val.removeprefix("-"), maxsplit=1)[0]  # O(len)
+    if re.fullmatch(r"[A-Za-z_]\w*(?:(?:::|')\w+)*", name):  # O(len)
+        mods.append(name.replace("::", "/").replace("'", "/") + ".pm")  # O(len)
+
+
 def _lib_args(lang: str, w: list[str]) -> tuple[list[str], list[str]]:  # O(w) | (-I folders, preloaded modules) among ruby's or perl's own options, before the script or `--`
     dirs: list[str] = []  # O(1)
     mods: list[str] = []  # O(1)
+    vals = "rI" if lang == "rb" else "MmI"  # the cluster letters that take the rest of the word as a value | O(1)
+    stop = "eEiFKxCW" if lang == "rb" else "eEiFxCdDV"  # those whose rest of the word is their own text, never an option letter | O(1)
     code = r"-[acdhlnpswvyWT0-9]*e" if lang == "rb" else r"-[acfnpsStTuUwWXlg0-7]*[eE]"  # a cluster ending in the code flag takes the next word | O(1)
     i, n = 1, len(w)  # O(1)
     while i < n:  # O(w)
@@ -1532,11 +1562,22 @@ def _lib_args(lang: str, w: list[str]) -> tuple[list[str], list[str]]:  # O(w) |
         elif lang == "rb" and x.startswith("-r"):  # O(1)
             mods.append(x[2:])  # O(len)
         elif lang == "pl" and x[:2] in ("-M", "-m"):  # attached only; `-M-X`, `-MX=args`, `-M'X qw(...)'` | O(len)
-            name = re.split(r"[= ]", x[2:].removeprefix("-"), maxsplit=1)[0]  # O(len)
-            if re.fullmatch(r"[A-Za-z_]\w*(?:(?:::|')\w+)*", name):  # O(len)
-                mods.append(name.replace("::", "/").replace("'", "/") + ".pm")  # O(len)
+            _perl_mod(x[2:], mods)  # O(len)
         elif re.fullmatch(code, x) or (lang == "rb" and x in ("-E", "-C")):  # O(len)
             i += 1  # O(1)
+        elif not x.startswith("--"):  # a cluster (`-wr./x`, `-wMx`, `-wI dir`): its first value letter takes the rest of the word, the rest of the cluster is its value (#1777) | O(len)
+            for ch in x[2:]:  # O(len)
+                if ch in vals:  # O(1)
+                    rest = x[x.index(ch, 2) + 1:]  # O(len)
+                    if ch == "I" or lang == "rb":  # a ruby -r or any -I takes the next word when nothing follows | O(1)
+                        if not rest and i + 1 < n:  # O(1)
+                            rest, i = w[i + 1], i + 1  # O(1)
+                        (dirs if ch == "I" else mods).append(rest)  # O(len)
+                    else:  # O(1)
+                        _perl_mod(rest, mods)  # O(len)
+                    break  # O(1)
+                if ch in stop:  # an option that takes the rest of the word as its own text | O(1)
+                    break  # O(1)
         i += 1  # O(1)
     return dirs, mods  # O(1)
 
@@ -1662,6 +1703,8 @@ def _run_place(full: str, kern: bool, operand: str, lang: str | None, argv: list
         return _unknown(ctx, operand + CHANGED)  # O(p)
     if _copied(full, st):  # O(c)
         return _unknown(ctx, f"{operand}: a copy in this call may have written it; copy it by its literal name to have its text judged")  # O(1)
+    if _clean(full) in st.shared.get("badpkg", ()):  # a package.json too big or unreadable to name its `main` (#1777) | O(p)
+        return _unknown(ctx, f"{operand}: its package.json is too big or unreadable to name its main file")  # O(1)
     return _disk_script(full, operand, lang, argv, c, st, ctx, depth)  # O(n)
 
 
@@ -2019,6 +2062,11 @@ def _argv_sub(w: list[str]) -> list[str]:  # O(len(w) + code) | Python code with
         a = rest[n - 1] if 1 <= n <= len(rest) else None  # O(1)
         return m.group(0) if a is None or any(ch in a for ch in "'\"\\\n$`") else repr(a)  # O(len(a))
     return w[:k] + [re.sub(r"\b(?:sys\.)?argv\[(\d+)\]", sub, w[k])] + rest  # O(code)
+
+
+def _argv_code(w: list[str]) -> str | None:  # O(w) | the Python code word after -c as written, before _argv_sub, None without one
+    k = w.index("-c", 1) + 1 if "-c" in w[1:] else len(w)  # O(w)
+    return w[k] if k < len(w) else None  # O(1)
 
 
 def _patch_dir(w: list[str]) -> str:  # O(w) | the folder `patch -d DIR` works in, "." without -d
@@ -2418,7 +2466,7 @@ def _code_links_judge(links: list[tuple[str, str, bool]], c: _Cmd, st: _State, c
     return None  # O(1)
 
 
-def _tool_targets(ctx: _Ctx, w: list[str], text: str | None = None, file: str | None = None) -> list[str]:  # O(len) | guard_tools.targets, keeping why a script's subprocess call is unknown for the block's word (#705)
+def _tool_targets(ctx: _Ctx, w: list[str], text: str | None = None, file: str | None = None, orig: str | None = None) -> list[str]:  # O(len) | guard_tools.targets, keeping why a script's subprocess call is unknown for the block's word (#705); orig: the code before _argv_sub, whose line the block names (#1811)
     ts = guard_tools.targets(w, text=text, file=file)  # O(len)
     ctx.made_link = ctx.made_link or guard_tools.makes_link()  # O(1)
     ctx.code_links.extend(guard_tools.links())  # O(links)
@@ -2428,6 +2476,8 @@ def _tool_targets(ctx: _Ctx, w: list[str], text: str | None = None, file: str | 
         site = guard_tools.call_site()  # O(1)
         if site:  # O(1)
             n, line = site  # O(1)
+            rows = orig.split("\n") if orig is not None else []  # _argv_sub keeps every newline: the call stands on the same line number of the code as written | O(len)
+            line = rows[n - 1].strip() if 1 <= n <= len(rows) else line  # O(len)
             where = f"line {n}" if file is None else f"{_rel(_real(file), ctx.projreal) or file}:{n}"  # O(p) syscalls
             ctx.toolsite = f"{where}: {_flat(line if len(line) <= 80 else line[:77] + '...', 80)}"  # O(len)
     return ts  # O(1)
@@ -2438,7 +2488,7 @@ def _prog_pairs(w: list[str], flag: str, progs: list[str], ctx: _Ctx) -> list[tu
     for doc in progs:  # O(docs)
         k = w.index("-", 1) if "-" in w[1:] else len(w)  # O(w)
         w2 = _argv_sub(w[:k] + [flag, doc] + w[k + 1:])  # O(w + doc)
-        out.extend((t, "?") for t in _tool_targets(ctx, w2, text=ctx.text))  # O(doc)
+        out.extend((t, "?") for t in _tool_targets(ctx, w2, text=ctx.text, orig=doc))  # O(doc)
     return out  # O(docs)
 
 
@@ -2500,7 +2550,7 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
         i = _operand(base, w)  # O(w)
         lang = _lang_of(base)  # O(1)
         if i is not None:  # O(1)
-            v = _run_script(w[i], lang, w[i + 1:], c, st, ctx, depth, _node_find if lang == "js" else None)  # O(n)
+            v = _run_script(w[i], lang, w[i + 1:], c, st, ctx, depth, (_node_main if base in ("node", "nodejs") else _node_find) if lang == "js" else None)  # O(n)
             if v is not None:  # O(1)
                 return v  # O(1)
         elif not c.docs and not c.piped and (len(w) == 1 or w[1] == "-"):  # `python3 < x.py`, `python3 - < x.py` | O(1)
@@ -2542,7 +2592,7 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
         elif m and not has_code and c.piped and (len(w) == 1 or "-" in w[1:]):  # a program piped in | O(w)
             pairs.append(("?", None))  # O(1)
         else:  # O(1)
-            pairs.extend((t, "?") for t in _tool_targets(ctx, _argv_sub(w) if m and flag == "-c" else w, text=ctx.text))  # O(w)
+            pairs.extend((t, "?") for t in _tool_targets(ctx, _argv_sub(w) if m and flag == "-c" else w, text=ctx.text, orig=_argv_code(w) if m and flag == "-c" else None))  # O(w)
     if ctx.made_link or base in ("ln", "link") or (base == "rsync" and any(x == "--link-dest" or x.startswith("--link-dest=") for x in w[1:])) or (base in ("cp", "install") and any(x.startswith("--") and x[2:3] in ("l", "s") or re.fullmatch(r"-[a-zA-Z]*[ls][a-zA-Z]*", x) for x in w[1:] if x.startswith("-"))) or (base in ("cp", "rsync") and _link_copy(w, wd, c, st, base)):  # a second name for a file: every recorded text is stale from here (#780) | O(w * MAX_TREE)
         st.shared["linked"] = True  # O(1)
         st.shared["scripts"].clear()  # O(1)
@@ -2999,6 +3049,10 @@ def _run_words(words: list[str], dyn: list[bool], c: _Cmd, st: _State, ctx: _Ctx
         return None  # O(1)
     if base == "mkdir":  # O(1)
         _mkdir(words, c, st, ctx)  # O(w)
+    if base not in ("node", "nodejs"):  # a NODE_OPTIONS word this command runs with: its preloads are judged here, whatever the command (a node reads them at its own run) (#1777) | O(1)
+        v = _node_options(base, c, st, ctx, depth, True)  # O(w * p + m * n)
+        if v is not None:  # O(1)
+            return v  # O(1)
     v = None  # O(1)
     fl = _flags(c.seg, ctx)  # O(w)
     if dyn[0] or fl.get(words[0]):  # a command word the guard cannot read ($(echo rm), ${RM:-rm}, /bin/r?) | O(w * d * p)
@@ -3046,7 +3100,7 @@ def _clobber(words: list[str], sub: str | None, st: _State) -> None:  # O(w + p)
     elif words and words[0] == "printf" and "-v" in words[:-1]:  # `printf -v v ...` | O(w)
         names = [words[words.index("-v") + 1].split("[")[0]]  # O(1)
     for n in names:  # O(w)
-        _assign(st, n, "" if n == "NODE_OPTIONS" and words[0] == "unset" else None)  # an unset NODE_OPTIONS preloads nothing (#1777) | O(1)
+        _assign(st, n, "" if n == "NODE_OPTIONS" and words[:1] == ["unset"] else None)  # an unset NODE_OPTIONS preloads nothing (#1777) | O(1)
 
 
 def _dyn_name(words: list[str]) -> bool:  # O(w * p) | does a declare-family, read or printf -v word make a nameref or name a variable the walk cannot read?
@@ -3205,6 +3259,10 @@ def _run_seg(c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O
                     prev = st.vars.get(name)  # O(1)
                     val = "$" if prev is None else prev + val  # O(p)
                 new = None if ("$" in val or "`" in val) else val  # O(p)
+                if name == "NODE_OPTIONS" and new is not None:  # a value that preloads code is judged where it is set, from this folder, whatever command runs next (#1777) | O(m * n)
+                    v = _node_value(new, c, st, ctx, depth)  # O(m * n)
+                    if v is not None:  # O(1)
+                        return v  # O(1)
                 if plus and not (c.cond or c.chained):  # the appended value replaces the old one; the old is not a second value | O(1)
                     st.vars[name] = new  # O(1)
                 else:  # a loop body or conditional chain: the earlier value stays possible  # O(1)
@@ -3267,8 +3325,8 @@ def _maybe_unset(st: _State, name: str) -> None:  # O(v) | past a block or chain
     if name not in st.vars:  # O(1)
         return  # O(1)
     val = st.vars[name]  # O(1)
-    if val is None:  # an unknown value stays unknown; a KNOWN name keeps the mark | O(1)
-        if name not in KNOWN:  # O(1)
+    if val is None:  # an unknown value stays unknown; a KNOWN name keeps the mark, so does NODE_OPTIONS (its value may preload code, #1777) | O(1)
+        if name not in KNOWN and name != "NODE_OPTIONS":  # O(1)
             del st.vars[name]  # O(1)
         return  # O(1)
     if name in KNOWN or name in os.environ:  # the hook's environment may hold it: the value before the command is unknown | O(1)
@@ -3302,8 +3360,10 @@ def _lead(seg: Segment) -> int:  # O(w) | index of the first word after the lead
     return k  # O(1)
 
 
-def _opens(seg: Segment) -> bool:  # O(w) | does the segment open a block (`if`, `for` ... after leading keywords)?
+def _opens(seg: Segment) -> bool:  # O(w) | does the segment open a block (`if`, `for` ... after leading keywords and `time`)?
     k = _lead(seg)  # O(w)
+    while _lit(seg, k) and seg.words[k] == "time":  # `time while ...; done` opens a block like _loopy reads it | O(w)
+        k += 1  # O(1)
     return _lit(seg, k) and seg.words[k] in OPEN_KW  # O(1)
 
 
@@ -3515,11 +3575,15 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
     skips = {}  # block depth -> the directories where the chain before its header skipped the block | O(1)
     held: dict[int, tuple[str, list[str]]] = {}  # unrolled loop (its last done copy) -> (variable, earlier values set aside while a copy runs its own value) | O(1)
     loops: dict[int, int] = {}  # header copy -> its unrolled loop: a nested loop on the same variable keeps its own held values | O(1)
-    marks: dict[int, list[Segment]] = {}  # id(done) of a rolled loop -> its header .. done, replayed after the done (#1776) | O(1)
+    marks: dict[int, tuple[list[Segment], tuple[str | None, ...], Any, int]] = {}  # id(done) of a rolled loop -> (its header .. done, the folders, variables and link count at its header), replayed after the done unless its first pass left them as they were (#1776) | O(1)
     while i < n:  # O(s)
         op = segs[i - 1].sep if i > 0 else ""  # O(1)
+        late: tuple[str | None, ...] = ()  # the skipped directories of a rolled loop: they rejoin after its replay, which starts from the folders its body left | O(1)
         if _closes(segs[i]) and depth_c in skips and not (i + 1 < n and id(segs[i + 1]) in heads):  # the block's last close: the skipped directories come back | O(d)
-            st.dirs = _union(st.dirs, skips.pop(depth_c))  # O(d)
+            if id(segs[i]) in marks:  # O(1)
+                late = skips.pop(depth_c)  # O(d)
+            else:  # O(1)
+                st.dirs = _union(st.dirs, skips.pop(depth_c))  # O(d)
         skip = (fail if op == "&&" else ok) if op in ("&&", "||") and ok is not None else None  # where the chain does not reach this segment | O(1)
         if op in ("&&", "||") and ok is not None:  # O(1)
             inn = ok if op == "&&" else fail  # O(1)
@@ -3545,7 +3609,7 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             if e is None:  # O(1)
                 ctx.wide += 1  # _walk_text runs the whole text again from the folders it leaves | O(1)
             else:  # O(1)
-                marks[id(segs[e])] = segs[i:e + 1]  # O(s)
+                marks[id(segs[e])] = (segs[i:e + 1], inn, _snap(st), ctx.alias_n)  # O(s + v)
         j = i  # O(1)
         while j < n - 1 and segs[j].sep == "|":  # a pipeline: every part runs in its own subshell | O(s)
             j += 1  # O(1)
@@ -3633,9 +3697,13 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
                 pend.remove(e)  # O(p)
                 _maybe_unset(st, e[0])  # O(v)
         if id(segs[j]) in marks:  # O(1)
-            v = _replay(marks.pop(id(segs[j])), st, ctx, depth, force_cond)  # O(MAX_DIRS * s * n)
-            if v is not None:  # O(1)
-                return v  # O(1)
+            body, hdirs, hsnap, hn = marks.pop(id(segs[j]))  # O(1)
+            if st.dirs != hdirs or ctx.alias_n != hn or _snap(st) != hsnap:  # a first pass that left them as they were has reached the fixed point: a second walk repeats it | O(d + v)
+                v = _replay(body, st, ctx, depth, force_cond)  # O(MAX_DIRS * s * n)
+                if v is not None:  # O(1)
+                    return v  # O(1)
+        if late:  # O(1)
+            st.dirs = _union(st.dirs, late)  # O(d)
         i = j + 1  # O(1)
     for loop in list(held):  # a loop whose last done did not run: its earlier values stay possible | O(v)
         _hold_back(st, held, loop)  # O(v)
