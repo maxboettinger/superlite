@@ -74,3 +74,11 @@ Ruling: [scope] the def or class run exemption (D3.1) holds only when the judged
 - tests fast passed=3409 failed=0 skipped=0 seconds=189.8
 - commit T3 a256359c83 subprocess call line
 - Ruling: T3 also commits tests/scripts/test_guard_subprocess_names_780.py - restored to base: code that imports subprocess keeps the baseline verdict (F-T3-5 ruling)
+- stopped full run 20261210T145030 (old serial command); main switched the unit layer to pytest-xdist -n 16
+- tests full passed=23155 failed=5 skipped=14 seconds=727.0
+- tests fast passed=23158 failed=2 skipped=14 seconds=740.1
+- Ruling: T2 also commits tests/scripts/test_typing_bugs_t3_1360.py - coordinator ruling: findings route --task names this task
+- commit T2 6efc1c4f3c module resolver
+- Ruling: T2 also commits tests/scripts/test_typing_bugs_t3_1360.py - the #1811 call-site keyword orig on _tool_targets is intended; the pin lists it
+- full run 20261210T164128 (xdist): 23155 passed, 5 failed: the 2 known base failures (main's ruling) plus ty check (2 tests) and test_typing_bugs_t3_1360 from this batch; F-T2-9 fixed them; its whole-suite run: 23158 passed, 2 failed (only the 2 known), ty and ruff clean
+- final review round 3 fix: F-T3-5, F-T3-6, F-T2-9 committed
