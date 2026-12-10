@@ -544,6 +544,20 @@ def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None: 
         return None  # O(1)
 
 
+def inline_review(sd: str | Path) -> list[str]:  # O(B)
+    """-> the compaction block's closing-review lines of an inline build whose final review is not approved (#1794), each `next: X` as `- X`.
+    [] when approved, for the small flow, with no inline marker or on any error."""
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import compact_text  # O(1)
+        rows = compact_text.review_lines(Path(sd))  # O(B)
+        if not rows or not rows[0].startswith("final review:") or rows[0].startswith("final review: approved"):  # O(1)
+            return []  # O(1)
+        return [f"- {r[6:]}" if r.startswith("next: ") else r for r in rows]  # O(rows)
+    except Exception:  # noqa: BLE001 | O(1)
+        return []  # O(1)
+
+
 def inline_red(sd: str | Path, base: str, log: str | Path) -> list[str]:  # O(files) + git spawns
     """-> the missing red runs of an inline run (fleet_io.inline_red_gaps, #1793): files changed since BASE (committed, uncommitted, untracked) against the open test-failure incidents of LOG, and the run's fixer reports. [] on any error."""
     try:  # O(1)
@@ -1092,12 +1106,14 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out = ["# superlite run summary", ""]  # O(1)
     run_sd = Path(ledger).resolve().parent  # O(d)
     inline = None  # (base, commits) of a run with no plan document and no commit line (#668) | O(1)
+    inline_rev: list[str] = []  # O(1)
     inline_run_base = None  # base of such a run, also with zero commits (#1793) | O(1)
     if not commits and not plan:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import orchestrator  # O(1)
         if plan == "" or orchestrator.plan_file(run_sd) is None:  # O(1)
             inline = inline_commits(run_sd)  # O(C) + spawns
+            inline_rev = inline_review(run_sd)  # the owed final review of an inline build (#1794) | O(B)
             inline_run_base = inline[0] if inline else inline_base(run_sd)  # O(1) + spawns
             have = set(rulings)  # O(R)
             rulings = rulings + [r for r in spec_rulings(run_sd) if r not in have]  # O(R)
@@ -1158,6 +1174,7 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
         out.append("tests: none recorded")  # O(1)
     out += packet_lines(sl_dir or Path(ledger).parent)  # O(S*F)
     out += review_lines(sl_dir or Path(ledger).parent)  # spawns
+    out += inline_rev  # O(rows)
     out.append("")  # O(1)
     out.append(unblocked_report(ledger, lint_log))  # see unblocked_report
     out.append("")  # O(1)
