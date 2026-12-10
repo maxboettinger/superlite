@@ -22,8 +22,9 @@ def test_row_names_stop_pause_resume_and_park():
     for part in ("at most 240 characters", "holds no Status line",
                  "paused: lead Wn hit the usage limit of account <account>; resumes after <time>",
                  "`of its account (account unknown)`", "a known account's reset goes into `~/.superlite/usage-limits.json`",
-                 "else 1 h after the stop", "at least 60 s after the reset",
+                 "or 1 h after the stop when it names no usable reset time", "at least 60 s after the reset",
                  "resumed: usage limit of <account> reset at <time>",
+                 "`of its account` when the account is unknown",
                  "usage limit reset: resume not delivered to the lead"):
         assert part in row, part
 
