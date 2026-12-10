@@ -60,3 +60,32 @@ def test_record_seed_writes_bytes_through_jsonfile(tmp_path, monkeypatch):
     assert writes == [(wt / testcmd.SEEDED, b'{"a": 1}\r\n', {"mkdir": False})]
     assert (wt / testcmd.SEEDED).read_bytes() == src.read_bytes()
     assert list((wt / ".superlite").glob("*.tmp")) == []
+
+
+def test_record_sent_reads_and_writes_inside_the_lock(tmp_path, monkeypatch):
+    p = plan(tmp_path)
+    sd = tmp_path / ".superlite"
+    plan_tools.record_sent(sd, str(p), ["T1"])
+    events = []
+    real_write, real_locked, real_read = jsonfile.write_atomic, jsonfile.locked, plan_tools._sent_records
+
+    @contextlib.contextmanager
+    def locked(path, **kw):
+        events.append("enter")
+        with real_locked(path, **kw):
+            yield
+        events.append("exit")
+
+    def write(path, data, **kw):
+        events.append("write")
+        return real_write(path, data, **kw)
+
+    def read(path):
+        events.append("read")
+        return real_read(path)
+
+    monkeypatch.setattr(jsonfile, "locked", locked)
+    monkeypatch.setattr(jsonfile, "write_atomic", write)
+    monkeypatch.setattr(plan_tools, "_sent_records", read)
+    plan_tools.record_sent(sd, str(p), ["T2"])
+    assert events == ["enter", "read", "write", "exit"]
