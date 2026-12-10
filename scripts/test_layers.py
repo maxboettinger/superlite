@@ -387,18 +387,28 @@ def baseline_path(state: Path, sid: object) -> Path | None:  # None for an id th
 def raw_digest(root: Path, path: str) -> str | None:  # None when the file is gone; any other read error raises | O(size)
     try:  # O(1)
         return hashlib.sha256((root / path).read_bytes()).hexdigest()[:16]  # O(size)
-    except (FileNotFoundError, NotADirectoryError):  # O(1)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):  # a file replaced by a folder is gone from the layer too | O(1)
         return None  # O(1)
+
+
+def mtime_or_zero(path: Path) -> float:  # a file a concurrent prune unlinked sorts oldest | O(1)
+    try:  # O(1)
+        return path.stat().st_mtime  # O(1)
+    except OSError:  # O(1)
+        return 0.0  # O(1)
 
 
 def record_baseline(root: Path, state: Path, sid: object) -> None:  # the content of every repository file at the session's start, so one in no layer now, as after a dropped tui keyword, still compares equal; written once per session id (#1873) | O(n * size)
     path = baseline_path(state, sid)  # O(1)
     if path is None or path.exists():  # O(1)
         return  # O(1)
-    layer_store.write_json(path, {"root": checkout_key(root), "files": {p: raw_digest(root, p) for p in existing_files(root)}})  # O(n * size)
-    others = sorted((p for p in path.parent.glob("*.json") if p != path), key=lambda p: p.stat().st_mtime, reverse=True)  # O(s log s)
-    for old in others[KEPT_BASELINES - 1:]:  # O(s)
-        old.unlink(missing_ok=True)  # O(1)
+    try:  # a read or write error or a concurrent prune leaves the session without a baseline, never a crashed hook | O(1)
+        layer_store.write_json(path, {"root": checkout_key(root), "files": {p: raw_digest(root, p) for p in existing_files(root)}})  # O(n * size)
+        others = sorted((p for p in path.parent.glob("*.json") if p != path), key=mtime_or_zero, reverse=True)  # O(s log s)
+        for old in others[KEPT_BASELINES - 1:]:  # O(s)
+            old.unlink(missing_ok=True)  # O(1)
+    except OSError:  # O(1)
+        return  # O(1)
 
 
 def changed_from_baseline(root: Path, state: Path, sid: object, paths: list[str]) -> bool | None:  # whether a path's content differs from the session's baseline, None without a readable one for this checkout | O(n * size)

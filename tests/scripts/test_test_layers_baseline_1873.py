@@ -1,6 +1,8 @@
 """#1873: SessionStart records a content baseline; the Stop gate compares with it instead of reading file times."""
+import importlib.util
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -93,7 +95,36 @@ def test_keyword_dropped_before_session_is_silent(repo, tmp_path):
     stamp_all(repo)
     note.write_text("gone\n")
     start(repo, "s1")
-    silent(stop(repo, "s1", session_log(tmp_path, time.time() + 60)))
+    transcript = session_log(tmp_path, time.time() - 60)  # before the keyword edit: the file times alone would block
+    silent(stop(repo, "s1", transcript))
+    blocked(stop(repo, "s9", transcript))  # the same transcript without a baseline blocks
+
+
+def test_file_replaced_by_folder_blocks(repo, tmp_path):
+    stamp_all(repo)
+    start(repo, "s1")
+    (repo / "hooks" / "x").unlink()
+    (repo / "hooks" / "x").mkdir()
+    blocked(stop(repo, "s1", session_log(tmp_path, time.time() + 60)))  # a start after every file time: only the baseline can see it
+
+
+def test_record_baseline_survives_prune_race_and_read_error(repo, tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("test_layers_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    state = store_file(repo)
+    sessions(repo).mkdir(parents=True)
+    for i in range(25):  # a listed file unlinked before its stat, as a concurrent prune leaves it
+        (sessions(repo) / f"d{i:02}.json").symlink_to(tmp_path / "gone")
+    mod.record_baseline(repo, state, "s1")
+    assert (sessions(repo) / "s1.json").exists()
+    monkeypatch.setattr(mod, "raw_digest", lambda root, path: (_ for _ in ()).throw(PermissionError(path)))
+    mod.record_baseline(repo, state, "s2")  # a read error leaves no baseline, no crash
+    assert not (sessions(repo) / "s2.json").exists()
 
 
 def test_removed_file_in_session_blocks(repo, tmp_path):
@@ -129,9 +160,12 @@ def test_session_start_keeps_first_baseline(repo, tmp_path):
 
 def test_unsafe_or_missing_session_id_writes_nothing(repo, tmp_path):
     before = sorted(p for p in tmp_path.rglob("*") if ".git" not in p.parts)
+    store_before = sorted(store_file(repo).parent.rglob("*"))
     for sid in ("../x", "", None, "a" * 129):
         silent(start(repo, sid))
     assert sorted(p for p in tmp_path.rglob("*") if ".git" not in p.parts) == before
+    assert not list(sessions(repo).glob("*.json")) if sessions(repo).exists() else True
+    assert sorted(store_file(repo).parent.rglob("*")) == store_before
 
 
 def test_other_root_baseline_falls_back(repo, tmp_path):
