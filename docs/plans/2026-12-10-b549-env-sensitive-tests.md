@@ -47,16 +47,17 @@ Ruling: T2 runs on this Mac (because astra-3 asks for the #1773 check on Python 
 
 ```mermaid
 flowchart LR
-  E["caller environment"] -->|"filtered"| A["test_autocommit.BASE_ENV"]
-  E -->|"minus SUPERLITE_REMOTE_SNAPSHOT"| R["test_run_tests_affected_847.rt"]
-  I["module imports"] -->|"real os.name"| O["test_opinion_records: opinion_cleanup"]
+  E["caller environment"] -->|"caller_git keys dropped: ENV and autouse fixture"| A["test_autocommit"]
+  E -->|"read per call, RT_DROP keys dropped"| R["test_run_tests_affected_847.rt"]
+  W["_WindowsOs proxy"] -->|"os.name nt inside opinion_records only"| O["test_opinion_records"]
 ```
 
 ## File structure
 
-- `tests/scripts/test_opinion_records.py`: `opinion_cleanup` imported at module level.
-- `tests/scripts/test_run_tests_affected_847.py`: `rt()` runs without the remote-worker marker.
-- `tests/scripts/test_autocommit.py`: `BASE_ENV` without git identity variables.
+Final state after T2 (T1's first version is described in sections 1 to 3):
+- `tests/scripts/test_opinion_records.py`: a `_WindowsOs` proxy gives `opinion_records` an `os.name` of "nt"; `import opinion_cleanup` stays inside the test.
+- `tests/scripts/test_run_tests_affected_847.py`: `rt()` reads `os.environ` per call and drops `RT_DROP` (`SUPERLITE_REMOTE_SNAPSHOT`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`).
+- `tests/scripts/test_autocommit.py`: `caller_git` names the git identity and routing variables; `ENV` drops them, and an autouse fixture deletes them from `os.environ` for each test.
 
 ## Task graph
 
