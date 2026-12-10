@@ -36,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog_checks  # noqa: E402
 import golden_case  # noqa: E402
+import jsonfile  # noqa: E402
 import golden_seal  # noqa: E402
 import scoreboard  # noqa: E402
 
@@ -498,10 +499,7 @@ def _host_attempt(a: argparse.Namespace) -> int:  # one attempt on this machine,
             if drop:  # O(1)
                 drop()  # O(1)
     dest = Path(a.row)  # O(1)
-    dest.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = Path(str(dest) + ".tmp")  # O(1)
-    tmp.write_text(json.dumps(row) + "\n", encoding="utf-8")  # O(row)
-    os.replace(tmp, dest)  # O(1)
+    jsonfile.write_atomic(dest, json.dumps(row) + "\n")  # O(row)
     print(json.dumps(row))  # O(row)
     return 0  # O(1)
 
