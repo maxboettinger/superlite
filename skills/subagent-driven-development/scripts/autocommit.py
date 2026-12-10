@@ -5,6 +5,7 @@
     autocommit.py apply [--no-squash|--final-tree] [--trailer "Key: value"]...   real commits on the current branch, one per task
                                         (--no-squash: one per checkpoint; --final-tree: every task from the final tree; each --trailer ends every commit message);
                                         `apply` runs the project's commit hooks before HEAD moves
+                                        With no checkpoint recorded, `apply` names the tasks of the plan (--plan, else the run's) whose files changed
     autocommit.py trailers [--trailer "Key: value"]... [--clear]    store (replace), drop or show the run's trailers
     autocommit.py baseline --plan P     read-only: the tree against HEAD plus the run's checkpointed files at the newest checkpoint;
                                         prints a header, then one put-back line per differing path (exit 0 none, 1 some, 2 error)
@@ -18,11 +19,13 @@ commit on the current branch as before. Library: `held_files(root)` lists the ch
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -38,6 +41,7 @@ import jsonfile  # noqa: E402 | O(1)
 CONFIG = ".superlite/autocommit.json"
 STATE = ".superlite/checkpoints.json"
 TEMP_INDEX = ".superlite/checkpoint.index"
+STATE_LOCK_NAME = "superlite-checkpoints.lock"  # lives in the git dir: never in `git status`
 REF_ROOT = "refs/superlite"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 LEAF_KINDS = ("blob", "commit")  # ls-tree kinds of a leaf entry: a file, or a submodule (gitlink)
@@ -198,9 +202,7 @@ def load_state() -> dict[str, Any] | None:
 
 
 def save_state(st: dict[str, Any]) -> None:
-    p = Path(STATE)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(st, indent=1) + "\n", encoding="utf-8")
+    jsonfile.write_atomic(STATE, json.dumps(st, indent=1) + "\n")
 
 
 def held_files(root: str | Path) -> dict[str, list[str]]:  # O(f) plus git calls
@@ -482,7 +484,15 @@ def record(tid: str, title: str, files: list[str], plan: str | Path | None, fix:
 
     A temporary index holds the parent's tree plus the owned files, so HEAD, the branch,
     the user's index and the working tree are not touched. A file gone from disk and from
-    the parent (moved away in an earlier checkpoint) has nothing left to stage."""
+    the parent (moved away in an earlier checkpoint) has nothing left to stage.
+
+    Parallel calls take turns (the state lock): they share the state file and the temporary index."""
+    with jsonfile.locked(state_lock_path()):
+        return record_locked(tid, title, files, plan, fix)
+
+
+def record_locked(tid: str, title: str, files: list[str], plan: str | Path | None, fix: FixMark | None) -> tuple[str, bool]:
+    """`record` for a caller that holds the state lock."""
     st: dict[str, Any] = load_state() or {}
     if not st or plan_key(st.get("plan")) != plan_key(plan):
         h = head_sha()
@@ -956,13 +966,62 @@ def names(files: Sequence[str]) -> str:
     return ", ".join(files[:8]) + (" ..." if len(files) > 8 else "")
 
 
-def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False) -> int:
+def unrecorded(plan: str | None) -> str:
+    """The end of apply's "no checkpoints" message: the plan's tasks with changed files and the command that
+    records them; "" without a readable plan or such a task. No --plan: the run's plan; a task's files are
+    those commit_task counts as its own."""
+    import plan_tools
+    import state
+    sd = state.for_plan(plan) if plan else state.default_dir()  # the run folder commit_task reads
+    if plan:
+        try:
+            file = plan_tools.resolve_plan(plan)
+        except plan_tools.PlanError:
+            return ""
+    else:
+        import orchestrator
+        found = orchestrator.plan_file(sd)
+        if not found:
+            return ""
+        file = found.resolve()
+        plan = str(file)
+    tasks = plan_tasks(file)
+    if not tasks:
+        return ""
+    import commit_task  # lazy: commit_task imports autocommit
+    from next_tasks import owns_match
+    commit_task.add_also_owns(tasks, sd / "progress.md")
+    changed = dirty_outside((), file)
+    ids = [tid for tid, info in tasks.items() if any(owns_match(f, info["owns"]) for f in changed)]
+    if not ids:
+        return ""
+    return (f"; {', '.join(ids)} {'has' if len(ids) == 1 else 'have'} changed files and no checkpoint: "
+            f"run sl commit_task {' '.join(ids)} --plan {shlex.quote(plan)} first")
+
+
+def state_lock_path() -> Path:
+    """The lock file in this worktree's git dir (`git rev-parse --git-path`); the lock is never unlinked."""
+    return Path(git("rev-parse", "--git-path", STATE_LOCK_NAME).stdout.strip()).resolve()
+
+
+def state_lock() -> contextlib.AbstractContextManager[None]:
+    """The state lock for apply and clean; a missing state folder holds no state, and no lock is taken."""
+    return jsonfile.locked(state_lock_path()) if Path(STATE).parent.is_dir() else contextlib.nullcontext()
+
+
+def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False, *, plan: str | None = None) -> int:
     if final_tree and not squash:
         print("apply: --final-tree and --no-squash cannot be combined", file=sys.stderr)
         return 2
+    with state_lock():  # a record that lands between load_state and clean would be deleted uncommitted (#1856)
+        return apply_locked(squash, trailers, final_tree, plan)
+
+
+def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: str | None) -> int:
+    """`apply` for a caller that holds the state lock."""
     st = load_state()
     if not st or not st.get("entries"):
-        sys.exit("apply: no checkpoints recorded (nothing to commit)")
+        sys.exit("apply: no checkpoints recorded (nothing to commit)" + unrecorded(plan))
     if git("symbolic-ref", "-q", "HEAD", check=False).stdout.strip() != st.get("branch", ""):
         sys.exit("apply: refused, the checked-out branch changed since the run started")
     files = {f for e in st["entries"] for f in e["files"]}
@@ -979,24 +1038,24 @@ def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = 
                  + ", ".join(clash[:8]) + (" ..." if len(clash) > 8 else "")
                  + "; commit the files yourself with `git add -A && git commit`")
     start = head_sha()
-    plan, note = st["entries"], ""
-    groups = squash_entries(st["entries"]) if squash else plan
-    drop = dropped_files(start, groups, plan[-1]["sha"])
+    picked, note = st["entries"], ""
+    groups = squash_entries(st["entries"]) if squash else picked
+    drop = dropped_files(start, groups, picked[-1]["sha"])
     if drop and not squash:
         print(f"apply: warning: --no-squash commits {names(drop)}, which the final tree no longer holds; "
               "apply without --no-squash keeps them out of every commit", file=sys.stderr)
         drop = []
     forced = bool(drop) or final_tree
-    hit_file = "" if forced else squash_clash(start, plan, groups, moved)
-    if not forced and not hit_file and len(groups) != len(plan):
-        plan = groups
+    hit_file = "" if forced else squash_clash(start, picked, groups, moved)
+    if not forced and not hit_file and len(groups) != len(picked):
+        picked = groups
     if hit_file or forced:  # the squash is skipped: still one commit per task, each from the final tree
         seen, deduped = set(), []
         for g in groups:
             own = [f for f in g["files"] if f not in seen]
             seen.update(own)
             deduped.append({**g, "files": own, "sha": st["entries"][-1]["sha"]})
-        plan = deduped
+        picked = deduped
         if drop:
             note = f"apply: {names(drop)} in an earlier checkpoint but not in the final tree: each task committed from the final tree"
         elif hit_file:
@@ -1004,7 +1063,7 @@ def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = 
         else:
             note = "--final-tree: each task committed from the final tree"
     parent = start
-    chain, final = build_chain(start, plan, moved or plan is not st["entries"])
+    chain, final = build_chain(start, picked, moved or picked is not st["entries"])
     edited = edited_since(final, sorted(files))
     if edited:
         sys.exit("apply: refused, files edited after their checkpoint: "
@@ -1038,7 +1097,7 @@ def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = 
         print(f"apply: skipped {e['title']} (no change left)")
     if left:
         print("apply: left uncommitted: " + ", ".join(left[:8]) + (" ..." if len(left) > 8 else ""))
-    clean()
+    clean_locked()
     return 0
 
 
@@ -1056,6 +1115,12 @@ def own_refs(st: Mapping[str, Any] | None) -> list[tuple[str, str]]:  # O(r)
 
 
 def clean() -> None:
+    with state_lock():
+        clean_locked()
+
+
+def clean_locked() -> None:
+    """`clean` for a caller that holds the state lock."""
     for r, sha in own_refs(load_state()):  # O(r)
         git("update-ref", "-d", r, sha, check=False)  # O(1)
     Path(STATE).unlink(missing_ok=True)
@@ -1109,8 +1174,11 @@ def main(argv: list[str] | None = None) -> int:
             plan_file = None  # a run folder with no plan file (an inline or debug run): any state counts
     import state
     root = state.git_root(plan) if plan else state.default_root()
+    absolute = str(Path(plan).resolve()) if plan else None  # for apply: a path given from a subfolder
     if root and Path(root) != Path("."):
         os.chdir(root)
+    if plan and not Path(plan).exists():
+        plan = absolute
     cmd = rest[0] if rest else "status"
     if cmd in ("on", "off"):
         set_on(cmd == "on")
@@ -1132,7 +1200,7 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             print(usage, file=sys.stderr)
             return 2
-        return apply(squash=squash, trailers=trailers, final_tree=final_tree)
+        return apply(squash=squash, trailers=trailers, final_tree=final_tree, plan=plan)
     elif cmd == "baseline":
         try:
             result = baseline(plan_file)
