@@ -23,7 +23,7 @@
 Measured: the test fails on Python 3.13.18 too when it runs alone (`pytest tests/scripts/test_opinion_records.py -k test_pid_alive_on_windows_never_signals`) or as part of its file. It sets the global `os.name` to "nt" and only then runs `import opinion_cleanup`, whose import of `opinion_run` builds a `pathlib.Path` at module level; with `os.name == "nt"`, `Path()` picks `WindowsPath`, which raises `cannot instantiate 'WindowsPath' on your system`. In the full suite another test in the same xdist worker has usually imported `opinion_cleanup` before, so the import is a cache hit and the test passes.
 Fix: `import opinion_cleanup` moves to the module's imports, next to `import opinion_records`, so the import runs with the real `os.name`. The test keeps patching the global `os.kill` and `os.name`, so it still catches a signal from any module.
 Ruling: the issue's "fails on Python 3.15" is the visible case of this import-order failure, not a Python 3.15 change (because the test fails alone on 3.13 as well).
-Ruling: no `os` proxy scoped to `opinion_records` (because it would stop catching an `os.kill` call made from `opinion_cleanup` or another module).
+Ruling: no `os` proxy scoped to `opinion_records` (because it would stop catching an `os.kill` call made from `opinion_cleanup` or another module). (superseded by section 4)
 
 ### 2 Remote-worker marker (#1779)
 
@@ -33,6 +33,15 @@ Ruling: no `os` proxy scoped to `opinion_records` (because it would stop catchin
 
 `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` override the repo's `user.name` and `user.email`, so `commit_task` writes the caller's identity and the `%an <%ae>` assert fails. Fix: a module-level `BASE_ENV` is `os.environ` without every key that starts with `GIT_AUTHOR_` or `GIT_COMMITTER_`; `ENV` builds on `BASE_ENV`, `git()` runs with `env=BASE_ENV`, and the side-index env in the plumbing test builds on `BASE_ENV`.
 Ruling: each file fixes its own environment; no shared conftest fixture (because a fixture in tests/conftest.py would reach files outside this batch's list).
+
+### 4 Plan pass round 1 (T2)
+
+T1 is committed; T2 changes the same three files after it. Accepted: astra-1, sol-1, astra-2, astra-3, astra-4 (without its committer assert), sol-2, sol-3, sol-5. Rejected: astra-5 and sol-4 (the lead's full run is the gate and ran: 22919 passed, 0 failed), sol-6 (the red text `cannot instantiate 'WindowsPath'` is the same on 3.13 and 3.14).
+- tests/conftest.py's autouse fixture sets per-test variables (`SUPERLITE_USER_TEST_CMD`, `SUPERLITE_DISK_FLOOR_GB`, `SUPERLITE_MACHINE_LIMIT`, ...) after collection, so T1's module-level `RT_ENV` drops them for every `rt()` child. `rt()` builds its env at call time instead, from the live `os.environ`, without `SUPERLITE_REMOTE_SNAPSHOT`, `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`; `RT_ENV` goes (astra-1, sol-1, sol-2).
+- test_autocommit.py: an autouse fixture deletes the caller's git variables (every key starting with `GIT_AUTHOR_` or `GIT_COMMITTER_`, plus `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`) from `os.environ` for each test, so `git()`, the side-index env and the in-process `autocommit.checkpoint` calls see none of them; `git()` and the side-index env go back to their base form. The module-level `ENV` drops the same keys, since it is built at import (astra-4, sol-2, sol-3). agents/implementer.md requires the three routing variables out of a temporary-repo test.
+- test_opinion_records.py: `os.name` becomes "nt" only inside `opinion_records`, through a module-level proxy class whose `name` is "nt" and whose other attributes are the real `os` module's; the test keeps its spy on the global `os.kill`, so it still catches a signal from any module, and `import opinion_cleanup` goes back inside the test (astra-2, sol-5). pathlib then never sees "nt", in any import order.
+Ruling: the os proxy replaces T1's import move (because a global `os.name` of "nt" still breaks any `Path()` a failing assert or a future `clean_one` change builds; the spy on the global `os.kill` keeps the coverage section 1's ruling wanted).
+Ruling: T2 runs on this Mac (because astra-3 asks for the #1773 check on Python 3.15, which this Mac has and mxn lacks; the task runs three test files only).
 
 ## Main diagram
 
@@ -54,7 +63,9 @@ flowchart LR
 ```mermaid
 flowchart LR
   T1[three env-proof tests]
+  T2[env read at call time]
   %% taskgraph
+  T1 --> T2
 ```
 
 ```mermaid
@@ -64,10 +75,11 @@ gantt
   dateFormat X
   axisFormat %M:%S
   section lane 1
-  T1 three tests stop depending on the cal :t1, 0, 289s
+  T1 three tests stop depending on the cal :t1, 0, 559s
+  T2 the three tests read the environment :t2, 559, 561s
 ```
 
-critical path: T1 (4.8 min) · peak width 1 · predicted build 4.8 min · predicted total ≈ 20.1 min
+critical path: T1 → T2 (18.7 min) · peak width 1 · predicted build 18.7 min · predicted total ≈ 40.0 min
 
 ## Tasks
 
@@ -88,6 +100,28 @@ critical path: T1 (4.8 min) · peak width 1 · predicted build 4.8 min · predic
 - #1790: `GIT_AUTHOR_NAME=Other GIT_AUTHOR_EMAIL=o@example.org GIT_COMMITTER_NAME=Other GIT_COMMITTER_EMAIL=o@example.org uv run --group dev python -m pytest tests/scripts/test_autocommit.py -q -p no:cacheprovider` FAILS on `test_checkpoint_leaves_branch_index_and_tree_alone`, then all 21 pass.
 **Steps:** 1 run the three red commands and record each FAIL summary line, 2 edit: (a) test_opinion_records.py: delete the `import opinion_cleanup` line inside `test_pid_alive_on_windows_never_signals` and add `import opinion_cleanup  # noqa: E402  # before a test patches os.name: opinion_run builds a Path at import (#1773)` right after `import opinion_records  # noqa: E402`; (b) test_run_tests_affected_847.py: add `RT_ENV = {k: v for k, v in os.environ.items() if k != "SUPERLITE_REMOTE_SNAPSHOT"}` with the comment `# a remote fleet worker's marker refuses the nested full run (#1362, #1779)` and pass `env=RT_ENV` in `rt()`'s `subprocess.run`; (c) test_autocommit.py: add `BASE_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}` with the comment `# the caller's git identity would override the repo's user.name (#1790)` above `ENV`, build `ENV` as `{**BASE_ENV, ...}` instead of `{**os.environ, ...}`, pass `env=BASE_ENV` in `git()`, and change the side-index env to `{**BASE_ENV, "GIT_INDEX_FILE": str(idx)}`; 3 run the three commands again: PASS; 4 verdict: `<abs sl> run_tests --fast tests/scripts/test_opinion_records.py tests/scripts/test_run_tests_affected_847.py tests/scripts/test_autocommit.py --task T1`, then `uv run ruff check` on the three files.
 **Notes:** on a remote fleet worker `SUPERLITE_REMOTE_SNAPSHOT` is already set, so step 1's #1779 command fails there without the prefix too. Change nothing else in the three files.
+
+### T2 the three tests read the environment at call time · Complexity 2 (O-1) · Est. context 26k
+**Owns:** tests/scripts/test_opinion_records.py, tests/scripts/test_run_tests_affected_847.py, tests/scripts/test_autocommit.py
+**Components:** 1
+**LOC owned:** 30
+**Tests:** fast
+**Kind:** mechanical
+**Model:** haiku
+**Covers:** 4 Plan pass round 1 (T2)
+**Consumes:** none (existing run_tests.py, commit_task.py, autocommit.py, opinion_records.py)
+**Produces:** none (test-only change)
+**Review Focus:** none (the red runs below prove each change)
+**Test code:** no new test. Edits on top of T1's commit:
+- test_run_tests_affected_847.py: delete `RT_ENV` and its comment; in `rt()` pass `env={k: v for k, v in os.environ.items() if k not in RT_DROP}`, with module-level `RT_DROP = ("SUPERLITE_REMOTE_SNAPSHOT", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")` and the comment `# read at call time: conftest's autouse fixture sets per-test variables; a remote fleet worker's marker refuses the nested full run (#1362, #1779); git's hook variables would reach the caller's repo`.
+- test_autocommit.py: add `def caller_git(k): return k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) or k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")`; delete `BASE_ENV` and its comment and build `ENV = {**{k: v for k, v in os.environ.items() if not caller_git(k)}, "SUPERLITE_SL": ...}` (rest unchanged); add an autouse fixture `_no_caller_git(monkeypatch)` that runs `monkeypatch.delenv(k)` for every `k` in `list(os.environ)` with `caller_git(k)`, comment `# the caller's git identity overrides the repo's user.name (#1790); its hook variables would reach the caller's repo`; restore `git()` to its base form (no `env=`) and the side-index env to `{**os.environ, "GIT_INDEX_FILE": str(idx)}`.
+- test_opinion_records.py: move `import opinion_cleanup` back to its base place inside `test_pid_alive_on_windows_never_signals` (after the `for bad` loop) and delete the module-level one; add a module-level class `_WindowsOs` with class attribute `name = "nt"` and `def __getattr__(self, attr): return getattr(os, attr)`, comment `# "nt" for opinion_records only: pathlib reads the global os.name (#1773)`; in the test replace `monkeypatch.setattr(opinion_records.os, "name", "nt")` with `monkeypatch.setattr(opinion_records, "os", _WindowsOs())`, keeping the `os.kill` spy line before it unchanged.
+Red and green runs, each named by its command (`uv run --group dev python -m pytest <file> -q -p no:cacheprovider`, plus `-k <test>` where named):
+- #1773 red: with `pid_alive`'s `if os.name == "nt": return True` branch removed by hand from opinion_records.py, `-k test_pid_alive_on_windows_never_signals` FAILS (a signal reaches the spy or 4242 reads dead); restore opinion_records.py with `git checkout -- skills/subagent-driven-development/scripts/opinion_records.py` and check `git status` shows it clean. Green: the same command passes run alone, and `uv run --python 3.15 --group dev python -m pytest tests/scripts/test_opinion_records.py -q -p no:cacheprovider` passes all 10 (when uv finds no local 3.15 without a download, write `Not run: Python 3.15 check - no local 3.15` and download nothing).
+- #1779 green: `SUPERLITE_REMOTE_SNAPSHOT=1 GIT_DIR=/nonexistent ... -k test_shared_setup_change_runs_the_whole_suite` passes; then the whole file passes with `SUPERLITE_REMOTE_SNAPSHOT=1`.
+- #1790 green: `GIT_AUTHOR_NAME=Other GIT_AUTHOR_EMAIL=o@example.org GIT_COMMITTER_NAME=Other GIT_COMMITTER_EMAIL=o@example.org GIT_AUTHOR_DATE=not-a-date GIT_DIR=/nonexistent` on test_autocommit.py: all 21 pass (red on T1's commit for the in-process `checkpoint` tests, since T1 kept `GIT_AUTHOR_DATE` and `GIT_DIR` there).
+**Steps:** 1 run the #1790 command on T1's code and record the red summary line, 2 make the edits, 3 run the #1773 red with the broken `pid_alive`, restore it, 4 run every green command, 5 verdict: `<abs sl> run_tests --fast tests/scripts/test_opinion_records.py tests/scripts/test_run_tests_affected_847.py tests/scripts/test_autocommit.py --task T2`, then `uv run ruff check` on the three files.
+**Notes:** a run with `GIT_DIR=/nonexistent` that fails before any test of the file runs (collection, conftest or `_fixtures`) says nothing about T2: drop that variable from the command and name it in the report. Change nothing else in the three files. opinion_records.py is not yours: only the temporary break in step 3, restored by `git checkout`.
 
 ## Review Focus
 
