@@ -27,7 +27,7 @@ Fleet mode (user asks): `"$SL" fleet on` before the first dispatch, then `fleet.
 
 ## Planning check
 
-Order: plan -> `"$SL" plan_tools prune --plan $PLAN` -> `"$SL" plan_tools lint --plan $PLAN --spec SPEC --stable` (lists STABLE and FIX tasks, writes `.superlite/stable.json`; prints `SEND BEFORE ANY PLAN EDIT:`, ends `DISPATCH NOW: T2 T4` or `none`) -> `dispatch` and start every task on that line this turn -> only then patch the FIX tasks -> re-lint -> dispatch the newly stable ones -> repeat until lint passes.
+Order: plan -> `"$SL" plan_tools prune --plan $PLAN` -> `"$SL" plan_tools lint --plan $PLAN --spec SPEC --stable` (lists STABLE and FIX tasks, writes `.superlite/stable.json`; prints `SEND BEFORE ANY PLAN EDIT:`, ends `DISPATCH NOW: T2 T4` or `none`) -> `dispatch` and start every task on that line this turn -> only then patch the FIX tasks -> re-lint -> dispatch the newly stable ones -> repeat until lint passes. Run each round's `THEN LOG` line.
 
 Lint `WARNING: TESTS: no test command resolves`: run `"$SL" testcmd --propose`, then `--write` (or `**Tests:** fast cmd=`).
 
