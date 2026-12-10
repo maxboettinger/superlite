@@ -13,41 +13,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint-and-type:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          save-cache: false
+      - name: ruff
+        run: uv run --locked --group dev ruff check
+      - name: ty
+        run: uv run --locked --group dev ty check
+      - name: layering
+        run: uv run --locked --group dev python -m pytest tests/test_layering.py -q -p no:cacheprovider
+      - name: version audit
+        run: bash scripts/bump-version.sh --audit
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: scope
-        id: scope
-        env:
-          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: python3 scripts/ci_version_only.py
-      - name: version-only commit
-        if: steps.scope.outputs.suite != 'true'
-        run: echo "::notice::version-only commit"
       - uses: astral-sh/setup-uv@v10.4.0
-        if: steps.scope.outputs.suite == 'true'
         with:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/4' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7.1.0
-        if: steps.scope.outputs.suite == 'true'
         with:
           node-version: 24
           package-manager-cache: false
       - name: pytest
-        if: steps.scope.outputs.suite == 'true'
-        run: uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4 --shard ${{ matrix.shard }}
+        run: uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n auto

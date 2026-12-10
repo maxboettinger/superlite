@@ -1,14 +1,10 @@
-# tests/scripts/test_golden_remote_maxapp.py: a remote golden attempt copies test-cmd.json; the CI shim path becomes plain `maxapp`
+"""A remote golden attempt copies test-cmd.json; the path of the CI shim `scripts/ci/maxapp` becomes plain `maxapp`."""
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-from helpers import SCRIPTS
-
-sys.path.insert(0, str(SCRIPTS))
-from tools.golden import golden_remote as gr  # noqa: E402
+from tools.golden import golden_remote as gr
 
 SRC = Path("/x")
 SHIM = "/x/scripts/ci/maxapp"
