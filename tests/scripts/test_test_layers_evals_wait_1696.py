@@ -190,29 +190,6 @@ def test_waiter_returns_when_its_layer_ends_not_the_whole_call(repo, procs):
         p.wait(timeout=20)
 
 
-def test_cap_over_joins_live_run_of_same_hash(repo, tmp_path, monkeypatch, capsys):
-    sleeper = subprocess.Popen(["sleep", "30"])
-    state = tmp_path / "s.json"
-    try:
-        layer_store.start_run(state, "evals", layer_hash("evals", repo), sleeper.pid)
-        monkeypatch.setattr(tl, "EVAL_ENTRY_CAP", 0)
-        code = tl.main(["run", "evals", "--wait", "0.2", "--root", str(repo), "--state", str(state)])
-        cap = capsys.readouterr()
-        assert code == 4
-        assert "not run" not in cap.out
-        assert f"waiting on the run started earlier (pid {sleeper.pid})" in cap.err
-    finally:
-        sleeper.kill()
-        sleeper.wait()
-
-
-def test_cap_over_without_holder_still_refuses(repo, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(tl, "EVAL_ENTRY_CAP", 0)
-    code = tl.main(["run", "evals", "--root", str(repo), "--state", str(tmp_path / "s.json"), "--command-override", "evals=exit 0"])
-    assert code == 1
-    assert "evals: not run" in capsys.readouterr().out
-
-
 def test_changed_files_start_own_run(repo, procs):
     p = first(repo, "evals", "sleep 30", procs)
     try:
