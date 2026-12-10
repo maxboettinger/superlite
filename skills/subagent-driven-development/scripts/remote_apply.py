@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import next_tasks  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -168,9 +169,9 @@ def apply(root: str | Path, start: str, stop: str, allowed: list[str] | None) ->
         meta = parts[i].lstrip(":").split()
         changes.append((parts[i + 1], meta[1], meta[4][0]))  # path, new mode, status
     applied, skipped, conflicts, writes = [], [], [], []
-    gone = {p for p, _, st in changes if st == "D" and not (p.startswith(".superlite/") or (allowed is not None and not next_tasks.owns_match(p, allowed)))}  # the deletions apply writes
+    gone = {p for p, _, st in changes if st == "D" and not (p.startswith(".superlite/") or (allowed is not None and not core_git.owns_match(p, allowed)))}  # the deletions apply writes
     for path, mode, status in changes:
-        if path.startswith(".superlite/") or (allowed is not None and not next_tasks.owns_match(path, allowed)):
+        if path.startswith(".superlite/") or (allowed is not None and not core_git.owns_match(path, allowed)):
             skipped.append(path)
             continue
         new = None if status == "D" else _blob(root, stop, path)

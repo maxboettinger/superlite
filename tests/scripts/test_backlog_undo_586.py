@@ -7,6 +7,7 @@ import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import fleet  # noqa: E402
 import fleet_state  # noqa: E402
+from superlite.core.stores import fleet as fleet_store  # noqa: E402 | workers moved there (W2.0); backlog_undo reads it there
 import ship_lock  # noqa: E402
 
 
@@ -57,6 +58,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(backlog_run, "project_cleanup", lambda r, w, br, bid: e.cleanup)
     monkeypatch.setattr(fleet, "stop", lambda sd, ids=None, all_=False, **k: e.calls.append(("stop", str(sd), ids, all_)))
     monkeypatch.setattr(fleet_state, "workers", lambda sd, state=None: {"W1": {"pane_id": "p1"}})
+    monkeypatch.setattr(fleet_store, "workers", lambda sd, state=None: {"W1": {"pane_id": "p1"}})
 
     def states():
         if isinstance(e.states, Exception):

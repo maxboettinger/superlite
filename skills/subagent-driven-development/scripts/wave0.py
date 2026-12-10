@@ -23,8 +23,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import plan_tools as pt  # noqa: E402
-import worktree  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import plan as core_plan  # noqa: E402
+from superlite.core import git as core_git  # noqa: E402
 
 SUPERLITE = Path(__file__).resolve().parents[3]  # plugin root
 MANIFESTS = ("package.json", "pyproject.toml", "go.mod", "Cargo.toml", "Makefile", "pom.xml", "build.gradle", "Gemfile")
@@ -51,7 +52,7 @@ SYNTH_OWNS = ["package.json", "package-lock.json", "tsconfig*.json", "pyproject.
 
 def bootstrap_lock(root: Path) -> tuple[str, str] | None:
     """(lockfile, command) for a linked worktree `root` that holds a known lockfile, else None."""
-    if not worktree.is_linked(root):
+    if not core_git.is_linked(root):
         return None
     return next(((lock, cmd) for lock, cmd in LOCKFILES if (Path(root) / lock).is_file()), None)
 
@@ -63,10 +64,10 @@ def bootstrap_command(root: Path) -> str | None:
 
 
 def sl_dir(plan_path: str) -> Path:
-    return pt.stable_root(plan_path) / ".superlite"
+    return core_plan.stable_root(plan_path) / ".superlite"
 
 
-def is_wave0(task: pt.Task) -> bool:
+def is_wave0(task: core_plan.Task) -> bool:
     if task.field_text("kind").strip().lower() != "mechanical":
         return False
     owns = task.owns
@@ -74,14 +75,14 @@ def is_wave0(task: pt.Task) -> bool:
                 or any(o.rsplit("/", 1)[-1] in MANIFESTS for o in owns))
 
 
-def find_wave0(plan: pt.Plan) -> pt.Task | None:
+def find_wave0(plan: core_plan.Plan) -> core_plan.Task | None:
     for t in plan.tasks:
         if is_wave0(t):
             return t
     return None
 
 
-def constraint_lines(plan: pt.Plan) -> list[str]:
+def constraint_lines(plan: core_plan.Plan) -> list[str]:
     """Global constraints, Tech stack and Architecture lines as the plan states them, plus a `## Global constraints` section."""
     out: list[str] = []
     in_sec, bullets = False, False
@@ -118,7 +119,7 @@ def resolved_language(root: Path | None) -> str:
     return "" if lang.lower() == "unknown" else lang
 
 
-def language_facts(lines: list[str], plan: pt.Plan, root: Path | None = None) -> str:
+def language_facts(lines: list[str], plan: core_plan.Plan, root: Path | None = None) -> str:
     lang = resolved_language(root)
     if lang:  # the repo's own resolved language names it alone
         return (f"The project's language: {PRETTY.get(lang.lower(), lang)} (its resolved test command, `sl testcmd`). "
@@ -138,7 +139,7 @@ def language_facts(lines: list[str], plan: pt.Plan, root: Path | None = None) ->
             "Do not assume Python.")
 
 
-def raw_items(task: pt.Task, name: str) -> list[str]:
+def raw_items(task: core_plan.Task, name: str) -> list[str]:
     """A task field's items as the plan writes them: split on ` · `, bullet marks dropped, backticks kept (balanced)."""
     out: list[str] = []
     for raw in task.fields.get(name, []):
@@ -149,7 +150,7 @@ def raw_items(task: pt.Task, name: str) -> list[str]:
     return out
 
 
-def raw_examples(task: pt.Task) -> list[str]:
+def raw_examples(task: core_plan.Task) -> list[str]:
     return [x.strip() for x in task.fields.get("e.g.", []) if x.strip()]
 
 
@@ -157,22 +158,22 @@ def quote(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)  # JSON strings are valid YAML
 
 
-def seam_names(plan: pt.Plan) -> set[str]:
+def seam_names(plan: core_plan.Plan) -> set[str]:
     """Names (full and last segment) of every Consumes item: the cross-task seams that need a stub."""
     names: set[str] = set()
     for t in plan.tasks:
         for it in t.consumes:
-            sig = pt.parse_signature(it)
+            sig = core_plan.parse_signature(it)
             if sig:
                 names.update((sig["name"], sig["name"].rsplit(".", 1)[-1]))
-            names.add(pt.strip_ticks(it))
+            names.add(core_plan.strip_ticks(it))
     return names
 
 
-def stub_items(task: pt.Task, seams: set[str]) -> list[str]:
+def stub_items(task: core_plan.Task, seams: set[str]) -> list[str]:
     """The task's Produces items another task consumes, as the plan writes them (backticks kept)."""
     return [it for it in raw_items(task, "produces")
-            if pt.strip_ticks(it) in seams or ((pt.parse_signature(it) or {}).get("name") in seams)]
+            if core_plan.strip_ticks(it) in seams or ((core_plan.parse_signature(it) or {}).get("name") in seams)]
 
 
 def exists_under(root: Path | None, path: str) -> bool:
@@ -182,20 +183,20 @@ def exists_under(root: Path | None, path: str) -> bool:
     return (Path(root) / path).is_file()
 
 
-def stub_picks(plan: pt.Plan, root: Path | None = None) -> list[tuple[pt.Task, list[str], list[str]]]:
+def stub_picks(plan: core_plan.Plan, root: Path | None = None) -> list[tuple[core_plan.Task, list[str], list[str]]]:
     """(task, consumed Produces items, files to stub) per task that needs a stub: at least one signature item and one
     non-test Owns file that does not exist yet."""
-    out: list[tuple[pt.Task, list[str], list[str]]] = []
+    out: list[tuple[core_plan.Task, list[str], list[str]]] = []
     seams = seam_names(plan)
     for t in plan.tasks:
         items = stub_items(t, seams)
         files = [o for o in t.owns if not TEST_PATH.search(o) and not exists_under(root, o)]
-        if files and any(pt.parse_signature(it) for it in items):
+        if files and any(core_plan.parse_signature(it) for it in items):
             out.append((t, items, files))
     return out
 
 
-def stubbed_ids(plan: pt.Plan, root: Path | None = None) -> set[str]:
+def stubbed_ids(plan: core_plan.Plan, root: Path | None = None) -> set[str]:
     """Ids of the tasks Wave 0 stubs: none when the plan header says `**Wave0:** none`, else the `stub_picks` tasks
     that have a file in the run's Wave 0 record `stubs` list (all of them when there is no usable record)."""
     if plan.header_wave0_off():
@@ -208,7 +209,7 @@ def stubbed_ids(plan: pt.Plan, root: Path | None = None) -> set[str]:
     return {t.id for t, _, files in picks if any(f in listed for f in files)}
 
 
-def stub_files(plan: pt.Plan, root: Path | None = None) -> list[str]:
+def stub_files(plan: core_plan.Plan, root: Path | None = None) -> list[str]:
     """Non-test files of every task that needs a stub, in plan order, deduped."""
     out: list[str] = []
     for _, _, files in stub_picks(plan, root):
@@ -216,13 +217,13 @@ def stub_files(plan: pt.Plan, root: Path | None = None) -> list[str]:
     return out
 
 
-def wait_tasks(plan: pt.Plan, stubs: list[str], wid: str) -> list[str]:
+def wait_tasks(plan: core_plan.Plan, stubs: list[str], wid: str) -> list[str]:
     """Ids of the tasks (not `wid`) that own a stub file: they wait until T0 commits."""
-    import next_tasks
-    return [t.id for t in plan.tasks if t.id != wid and any(next_tasks.owns_match(f, t.owns) for f in stubs)]
+    from superlite.core import git as core_git
+    return [t.id for t in plan.tasks if t.id != wid and any(core_git.owns_match(f, t.owns) for f in stubs)]
 
 
-def stub_spec(plan: pt.Plan, root: Path | None = None) -> str:
+def stub_spec(plan: core_plan.Plan, root: Path | None = None) -> str:
     """Language-neutral YAML: per producing task, its files and the signatures another task consumes."""
     out = ["tasks:"]
     for t, items, files in stub_picks(plan, root):
@@ -231,11 +232,11 @@ def stub_spec(plan: pt.Plan, root: Path | None = None) -> str:
         out.append(f"    files: [{', '.join(quote(o) for o in files)}]")
         out.append("    produces:")
         for it in items:
-            sig = pt.parse_signature(it)
+            sig = core_plan.parse_signature(it)
             if not sig:  # no full signature: nothing to stub
                 out.append(f"      - {{no_stub: {quote(it)}}}")
                 continue
-            params = [p.strip() for p in pt.split_top_level(sig["args"]) if p.strip()]
+            params = [p.strip() for p in core_plan.split_top_level(sig["args"]) if p.strip()]
             out.append(f"      - name: {quote(sig['name'])}")
             out.append(f"        params: [{', '.join(quote(p) for p in params)}]")
             out.append(f"        returns: {quote(sig['ret'] or '')}")
@@ -249,15 +250,15 @@ OWNS_SYNTH = ("manifest, package/module initialisers, test-runner config, shared
               "(only the files the stub spec below needs to import)")
 
 
-def build_brief(plan: pt.Plan, plan_path: str, task: pt.Task | None, tid: str) -> str:
-    root = pt.stable_root(plan_path)
+def build_brief(plan: core_plan.Plan, plan_path: str, task: core_plan.Task | None, tid: str) -> str:
+    root = core_plan.stable_root(plan_path)
     lines = constraint_lines(plan)
     if task is not None:
         owns_txt = "The plan's own Wave 0 task, verbatim:\n\n" + task.text.strip() + "\n"
     else:
         owns_txt = (f"The plan has no Wave 0 task, so you own: {OWNS_SYNTH}. Project manifest, package/module "
                     "initialisers, test-runner config, and one file of shared error/data types per source directory the stub spec names.\n")
-    found = bootstrap_lock(pt.stable_root(plan_path))  # the plan's root, when it is a linked worktree
+    found = bootstrap_lock(core_plan.stable_root(plan_path))  # the plan's root, when it is a linked worktree
     boot = f"Bootstrap: run `{found[1]}` in the worktree before anything else (lockfile {found[0]}).\n\n" if found else ""
     return f"""# {tid}: Wave 0 skeleton
 
@@ -319,15 +320,15 @@ def agent_line(brief: Path, tid: str) -> str:
     return f'Agent(subagent_type="superlite:implementer-haiku", description="{tid} Wave 0 skeleton", prompt={json.dumps(prompt)})'
 
 
-def write_brief(plan_path: str, out_path: str | None = None) -> tuple[str, str, pt.Task | None, Path]:
+def write_brief(plan_path: str, out_path: str | None = None) -> tuple[str, str, core_plan.Task | None, Path]:
     """Write the brief and its json; (agent line, task id, plan task or None, brief path)."""
-    plan = pt.Plan.load(plan_path)
+    plan = core_plan.Plan.load(plan_path)
     task = find_wave0(plan)
     tid = task.id if task else "T0"
     out = Path(out_path) if out_path else sl_dir(plan_path) / "briefs" / "wave0.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(build_brief(plan, plan_path, task, tid), encoding="utf-8", newline="\n")
-    stubs = stub_files(plan, pt.stable_root(plan_path))
+    stubs = stub_files(plan, core_plan.stable_root(plan_path))
     meta = {"id": tid, "synthetic": task is None, "title": "Wave 0 skeleton", "owns": SYNTH_OWNS if task is None else task.owns,
             "stubs": stubs, "wait": wait_tasks(plan, stubs, tid)}
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -346,7 +347,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return blocked
     try:
         line, tid, task, out = write_brief(a.plan, a.out)
-    except (pt.PlanError, OSError) as e:
+    except (core_plan.PlanError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(line)

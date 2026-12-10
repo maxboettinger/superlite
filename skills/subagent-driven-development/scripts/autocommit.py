@@ -34,6 +34,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jsonfile  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 CONFIG = ".superlite/autocommit.json"
 STATE = ".superlite/checkpoints.json"
@@ -208,7 +209,7 @@ def held_files(root: str | Path) -> dict[str, list[str]]:
 
     covered: working-tree blob equals the newest checkpoint's; edited: differs, or the file is gone.
     Read-only: no index, ref or state file is written. No or unreadable state: both lists empty."""
-    from orchestrator import changed_since  # lazy: orchestrator imports autocommit lazily too
+    from superlite.core.git import changed_since  # lazy: orchestrator imports autocommit lazily too
     try:
         st = json.loads((Path(root) / STATE).read_text(encoding="utf-8"))
         entries = st["entries"]
@@ -278,16 +279,16 @@ def plan_tasks(plan: str | Path | None) -> dict[str, dict[str, Any]] | None:
     try:
         if not plan or not Path(plan).is_file():
             return None
-        import next_tasks  # the scripts folder is on sys.path when this runs
-        return next_tasks.parse_plan(str(plan))
+        from superlite.core import plan as core_plan  # the scripts folder is on sys.path when this runs
+        return core_plan.parse_plan(str(plan))
     except (OSError, ValueError, SystemExit, ImportError):
         return None
 
 
 def task_value(info: Mapping[str, Any], name: str) -> str:
     """The task block's own unfenced `**Name:**` value (cleaned), or ""."""
-    import next_tasks
-    return clean_value(next_tasks._field(info["body"], f"(?i:{re.escape(name)})"))
+    from superlite.core import plan as core_plan
+    return clean_value(core_plan._field(info["body"], f"(?i:{re.escape(name)})"))
 
 
 def subject_template(plan: str | Path | None, root: str | Path | None = None, info: Mapping[str, Any] | None = None) -> str:
@@ -302,8 +303,8 @@ def subject_template(plan: str | Path | None, root: str | Path | None = None, in
     paths = [base / TESTCMD]
     if not paths[0].exists():
         try:
-            import testcmd
-            main = testcmd._main_checkout_root(base)
+            from superlite.core import git as core_git
+            main = core_git._main_checkout_root(base)
             if main:
                 paths.append(Path(main) / TESTCMD)
         except Exception:
@@ -1102,10 +1103,10 @@ def main(argv: list[str] | None = None) -> int:
         if not Path(plan).exists():  # before any state is read: another plan's state must not stand in for this one
             print(f"baseline: plan not found: {plan}", file=sys.stderr)
             return 2
-        import plan_tools
+        from superlite.core import plan as core_plan
         try:
-            plan_file = str(plan_tools.resolve_plan(plan).resolve())
-        except plan_tools.PlanError:
+            plan_file = str(core_plan.resolve_plan(plan).resolve())
+        except core_plan.PlanError:
             plan_file = None  # a run folder with no plan file (an inline or debug run): any state counts
     import state
     root = state.git_root(plan) if plan else state.default_root()

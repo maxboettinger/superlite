@@ -36,9 +36,10 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
 
 MARKERS = [("tsconfig.json", "typescript"), ("package.json", "javascript"), ("go.mod", "go"), ("Cargo.toml", "rust"),
            ("pyproject.toml", "python"), ("setup.py", "python"), ("requirements.txt", "python"), ("pom.xml", "java"),
@@ -160,11 +161,11 @@ def project_stats(sl_dir: str | Path) -> dict[str, Any]:
     return load_stats(Path(sl_dir) / "stats.json") or load_stats()
 
 
-def predicted_flags(plan: pt.Plan, args: argparse.Namespace | None = None) -> dict[str, dict[str, Any]]:
+def predicted_flags(plan: core_plan.Plan, args: argparse.Namespace | None = None) -> dict[str, dict[str, Any]]:
     """{task: {critical_path, slack_min, pred_min}} from the predicted schedule (unlimited lanes, CPM)."""
-    import plan_tools as pt
-    args = args or pt.build_parser().parse_args(["schedule", "--plan", "x"])
-    rep = pt.schedule_report(plan, args)
+    import _orchestrator_schedule as osched
+    args = args or osched.schedule_defaults("x")
+    rep = osched.schedule_report(plan, args)
     graph, times = rep["graph"], rep["times"]
     es: dict[str, float] = {}
     order = list(graph)
@@ -192,11 +193,11 @@ def plan_document(plan_path: str | Path) -> str | Path:  # a plan file as given;
     if not Path(plan_path).is_dir():
         return plan_path
     import orchestrator
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     import state
     found = orchestrator.plan_file(state.plan_dir(plan_path))
     if found is None:
-        raise pt.PlanError(f"--plan {plan_path} is a run folder with no plan file (stable.json, pool.json and plan.md name none); pass the plan file")
+        raise core_plan.PlanError(f"--plan {plan_path} is a run folder with no plan file (stable.json, pool.json and plan.md name none); pass the plan file")
     return found
 
 
@@ -205,15 +206,15 @@ def run_rows(plan_path: str | Path, sl_dir: str | Path | None = None, run_id: st
     import state
     sl_dir = state.default_dir() if sl_dir is None else sl_dir
     import metrics
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     plan_path = plan_document(plan_path)
     import routing
     sl = Path(sl_dir)
-    plan = pt.Plan.load(str(plan_path))
+    plan = core_plan.Plan.load(str(plan_path))
     recs = metrics.task_records(sl, plan_path)
     flags = predicted_flags(plan)
     tiers = routing.read_tiers(str(plan_path))
-    focus = pt.review_focus_cases(plan)
+    focus = core_plan.review_focus_cases(plan)
     lang = detect_language(Path(sl).resolve().parent)
     prime = {t: (sl / name).stat().st_size if (sl / name).is_file() else None for t, name in (("sonnet", "prime.md"), ("haiku", "prime-haiku.md"), ("opus", "prime.md"))}
     rid = run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -314,10 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
     if a.cmd == "write":
-        import plan_tools as pt
+        from superlite.core import plan as core_plan
         try:
             rows = record_run(a.plan, a.dir, a.run)
-        except pt.PlanError as e:
+        except core_plan.PlanError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         print(f"history: {len(rows)} rows appended to {home() / 'history.jsonl'}")

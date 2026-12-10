@@ -45,6 +45,9 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import changed_since  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.core.owners import alive_owner, not_pruned_line  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 FILE = "orchestrator.json"
 REPLIES = "human-replies.jsonl"  # written only by hooks/record-human-reply
@@ -243,8 +246,8 @@ def run_tags(sd: Path, session: str | None = None) -> dict[str, Any]:  # mode, o
     except Exception:  # noqa: BLE001
         pass
     try:
-        import fleet_state
-        out["fleet"] = fleet_state.is_on(sd)
+        from superlite.core.stores import fleet as fleet_store
+        out["fleet"] = fleet_store.is_on(sd)
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -289,12 +292,13 @@ def _run_end_fields(sd: Path, plan_path: Path | None, batch: str | None, outcome
     except Exception:  # noqa: BLE001
         pass
     try:
-        import backlog_state
+        from superlite.core import git as core_git
+        from superlite.core.stores import backlog as backlog_store
         import batch_grade
         bd = {}
         if batch:
             try:
-                bd = backlog_state.batch(backlog_state.load(backlog_state.path(backlog_state.main_root(sd.parent))), batch)
+                bd = backlog_store.batch(backlog_store.load(backlog_store.path(core_git.main_root(sd.parent))), batch)
             except (KeyError, RuntimeError):
                 bd = {}
         g = batch_grade.grade(batch_grade.quality(sd), bd)
@@ -428,29 +432,6 @@ def plan_file(sd: Path, given: str | None = None) -> Path | None:
         return Path(given)
     import plan_tools
     return plan_tools.run_plan(sd)
-
-
-def changed_since(root: Path, ref: str, files: list[str]) -> list[str]:
-    """The files (regular files, or deleted ones) whose working-tree blob differs from ref's, sorted."""
-    if not files:
-        return []
-    want = set(files)
-    run = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", ref, "--", *files], capture_output=True, text=True)
-    if run.returncode:  # ref no longer exists (rebased, pruned): compare with HEAD
-        run = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "HEAD", "--", *files], capture_output=True, text=True)
-    out = run.stdout
-    old = {}
-    for ent in out.split("\0"):
-        head, _, path = ent.partition("\t")
-        if path in want:
-            old[path] = head.split()[2]
-    live = sorted(f for f in want if (root / f).is_file())
-    now_ = {}
-    if live:
-        hashed = subprocess.run(["git", "-C", str(root), "hash-object", "--", *live],
-                                capture_output=True, text=True).stdout.split()
-        now_ = dict(zip(live, hashed))
-    return sorted(f for f in want if now_.get(f) != old.get(f) and (f in now_ or f in old))
 
 
 def test_run_line(sd: Path) -> str:
@@ -655,38 +636,6 @@ def release_stale(sd: Path, ids: list[str], plan: Path) -> list[str]:  # release
 
 
 SECOND_LEAD = "a second session never takes over a live run (a batch lead ends here with Status: BLOCKED second lead); "
-
-
-def alive_owner(sd: Path) -> tuple[str, int] | None:  # (session, pid) of the other session that owns sd, is bound to it and whose Claude process answers, else None (#1047)
-    """Unknown is never alive: no pid recorded, Windows, an unusable pid or any probe error give None."""
-    other = state.live_owner(sd)
-    if not other or os.name == "nt":
-        return None
-    try:
-        lines = state._binding(other).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    pid_text = lines[1].strip() if len(lines) > 1 else ""
-    if not pid_text.isascii() or not pid_text.isdigit() or int(pid_text) <= 0:
-        return None
-    pid = int(pid_text)
-    mine = os.environ.get("CLAUDE_PID", "")
-    if mine.isascii() and mine.isdigit() and int(mine) == pid:  # a /clear handoff in the same Claude process
-        return None
-    try:
-        os.kill(pid, 0)
-    except PermissionError:  # the process exists
-        return other, pid
-    except (OSError, ValueError, OverflowError):
-        return None
-    return other, pid
-
-
-def not_pruned_line(sd: Path, other: str) -> str:  # the pool prune refusal line for owner `other` (#1047)
-    live = alive_owner(sd)
-    if live and live[0] == other:
-        return f"pool: not pruned: {sd} belongs to session {other}, still running (pid {live[1]}); prune in that session, or once it has ended: sl orchestrator takeover --plan {sd}"
-    return f"pool: not pruned: {sd} belongs to session {other}; take the run over first: sl orchestrator takeover --plan {sd}"
 
 
 def resume(sd: Path, given: str | None) -> int:  # the `resume` command

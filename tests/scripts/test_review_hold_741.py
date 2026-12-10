@@ -8,6 +8,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as io  # noqa: E402
+import _workflow_hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
 PLAN = """# Plan
 **Goal:** x.
@@ -134,7 +135,9 @@ def test_commit_task_dispatch_prints_held_and_group_lines(run, monkeypatch, caps
     repo, sd, plan = run
     (sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {}}), encoding="utf-8")
     monkeypatch.setattr(io, "review_hints", lambda s, p: [("T1 T7", ["T1: Complexity 6", "shared a.py"]), ("T8", ["x"])])
+    monkeypatch.setattr(workflow_hints, "review_hints", lambda s, p: [("T1 T7", ["T1: Complexity 6", "shared a.py"]), ("T8", ["x"])])
     monkeypatch.setattr(io, "held_hints", lambda s, p: [("T1", ["T2", "T3"], ["a.py", "b.py"]), ("T9", ["T2"], ["c.py"])])
+    monkeypatch.setattr(workflow_hints, "held_hints", lambda s, p: [("T1", ["T2", "T3"], ["a.py", "b.py"]), ("T9", ["T2"], ["c.py"])])
     monkeypatch.setattr(dispatch, "run", lambda *a, **k: ())
     monkeypatch.setattr(dispatch, "render", lambda *a, **k: None)
     write(repo, "src/a.py", "X = 1\n")

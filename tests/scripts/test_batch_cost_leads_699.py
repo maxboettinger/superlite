@@ -39,7 +39,7 @@ def bc(monkeypatch):
         monkeypatch.setattr(metrics, "session_usage", lambda path, **k: _usage(*((2, "opus") if "a" in os.path.basename(str(path)) else (3, "sonnet"))), raising=False)
     monkeypatch.delitem(sys.modules, "batch_cost", raising=False)
     mod = importlib.import_module("batch_cost")
-    monkeypatch.setattr(mod.fleet_io, "own_stop", lambda rec, worker: True)
+    monkeypatch.setattr(mod.fleet_store, "own_stop", lambda rec, worker: True)
     yield mod
     sys.modules.pop("batch_cost", None)
 

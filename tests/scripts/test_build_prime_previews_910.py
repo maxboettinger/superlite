@@ -9,7 +9,7 @@ from test_build_prime_mini import mini
 
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402
-import fleet_mcp  # noqa: E402
+import _workflow_previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
 
 
 def LINE(m):
@@ -24,7 +24,7 @@ def cfg(tmp_path, **d):
 
 
 def fake_on(monkeypatch):
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", lambda p: Path("/w/main"))
+    monkeypatch.setattr(workflow_previews, "worktree_previews", lambda p: Path("/w/main"))
 
 
 def after_fg(text):
@@ -35,7 +35,7 @@ def after_fg(text):
 def test_preview_line_text(monkeypatch):
     fake_on(monkeypatch)
     assert build_prime.preview_line("/w/wt") == LINE("/w/main")
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", lambda p: None)
+    monkeypatch.setattr(workflow_previews, "worktree_previews", lambda p: None)
     assert build_prime.preview_line("/w/wt") == ""
 
 
@@ -61,7 +61,7 @@ def test_after_verdict_line(tmp_path, monkeypatch):
 def test_main_checkout_prime_unchanged(tmp_path, monkeypatch):
     cfg(tmp_path, language="python", test="pytest")
     p = make(tmp_path)
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", lambda q: None)
+    monkeypatch.setattr(workflow_previews, "worktree_previews", lambda q: None)
     a = build_prime.build_slim(str(p))
     monkeypatch.setattr(build_prime, "preview_line", lambda root: "")
     assert build_prime.build_slim(str(p)) == a and b"Previews:" not in a
@@ -70,7 +70,7 @@ def test_main_checkout_prime_unchanged(tmp_path, monkeypatch):
 def test_detector_error_adds_nothing(tmp_path, monkeypatch):
     def boom(p):
         raise RuntimeError("x")
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", boom)
+    monkeypatch.setattr(workflow_previews, "worktree_previews", boom)
     assert build_prime.preview_line("/w/wt") == ""
     out = build_prime.build_slim(str(make(tmp_path))).decode()
     assert "Previews:" not in out and "# superlite prime" in out

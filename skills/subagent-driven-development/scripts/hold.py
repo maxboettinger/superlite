@@ -15,9 +15,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import commit_task  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import ledger as ledger_store  # noqa: E402
 import next_tasks  # noqa: E402
-import plan_tools  # noqa: E402
+from superlite.core import plan as core_plan  # noqa: E402
 import state  # noqa: E402
 
 TASK_ID = re.compile(r"^[A-Z]{1,3}\d+[A-Za-z]?$")
@@ -41,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         ledger = (state.for_plan(a.plan) if a.plan else state.resolve()) / "progress.md"
     held = next_tasks.held_tasks(ledger)
-    done = commit_task.committed_tasks(ledger)
+    done = ledger_store.committed_tasks(ledger)
     if not a.ids and not a.release:
         shown = [(t, r) for t, r in held.items() if t not in done]
         for t, r in shown:
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         if not reason:
             return _fail("--reason is required")
         if a.plan:
-            known = plan_tools.Plan.load(a.plan).by_id
+            known = core_plan.Plan.load(a.plan).by_id
             for t in ids:
                 if t not in known:
                     return _fail(f"{t} is not in the plan (tasks: {' '.join(known)})")

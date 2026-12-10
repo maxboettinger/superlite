@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Any, ContextManager, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import assign as asg  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import config as core_config  # noqa: E402
 import metrics as mx  # noqa: E402
 import state  # noqa: E402
 
@@ -70,7 +71,7 @@ def find(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
 def add(data: dict[str, Any], aid: str, tier: str | None, current: str | None = None) -> dict[str, Any]:
     ag = find(data, aid)
     if ag is None:
-        ag = {"id": aid, "tier": tier, "tasks": [], "files": [], "context_k": asg.DEFAULT_CONTEXT_K, "idle_min": 0, "busy": False}
+        ag = {"id": aid, "tier": tier, "tasks": [], "files": [], "context_k": core_config.DEFAULT_CONTEXT_K, "idle_min": 0, "busy": False}
         data["agents"].append(ag)
     ag["tier"] = tier
     if current:
@@ -134,13 +135,13 @@ def _workers(sd: str | Path) -> tuple[dict[str, dict[str, Any]], ContextManager[
     """{wid: {"name", "state", "machine"}} of fleet.json; {} without fleet_state (it needs fcntl) and the no-op lock."""
     import contextlib
     try:
-        import fleet_state
+        from superlite.core.stores import fleet as fleet_store
     except ImportError:
         return {}, contextlib.nullcontext()
-    ws = fleet_state.load(sd).get("workers")
+    ws = fleet_store.load(sd).get("workers")
     ws = ws if isinstance(ws, dict) else {}
-    return {wid: {"name": fleet_state.name_of(sd, wid, w), "state": w.get("state"), "machine": w.get("machine"), "backend": w.get("backend")}
-            for wid, w in ws.items() if isinstance(w, dict)}, fleet_state.locked(sd)
+    return {wid: {"name": fleet_store.name_of(sd, wid, w), "state": w.get("state"), "machine": w.get("machine"), "backend": w.get("backend")}
+            for wid, w in ws.items() if isinstance(w, dict)}, fleet_store.locked(sd)
 
 
 def _count(n: int) -> str:
@@ -155,8 +156,8 @@ def prune_file(path: str | Path) -> list[str]:
     sd, sid = p.parent, state.session_id()
     other = state.live_owner(sd)
     if other:
-        import orchestrator  # lazy
-        return [orchestrator.not_pruned_line(sd, other)]
+        from superlite.core import owners as core_owners  # lazy
+        return [core_owners.not_pruned_line(sd, other)]
     workers, lock = _workers(sd)
     live = None
     if any(workers.get(ag.get("id")) not in (None, {}) and workers[ag["id"]].get("state") != "stopped"

@@ -57,7 +57,8 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assign as asg  # noqa: E402
-import commit_task as ct  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import ledger as ledger_store  # noqa: E402
 import routing  # noqa: E402
 import next_tasks as nt  # noqa: E402
 import pool as poolmod  # noqa: E402
@@ -393,7 +394,7 @@ def run(plan: str, pool_path: str | Path, ledger: str | Path, committed: str | N
     for flag, value in (("committed", committed), ("running", running)):
         if value is not None:  # only a flag that was given is checked
             nt.warn_unknown(flag, nt.task_ids(value), graph)
-    done = nt.task_ids(committed) if committed is not None else sorted(ct.committed_tasks(ledger))
+    done = nt.task_ids(committed) if committed is not None else sorted(ledger_store.committed_tasks(ledger))
     busy = nt.task_ids(running) if running is not None else running_from_pool(pool, done)
     if running is None:  # the fleet's busy workers run tasks too (#595)
         busy = busy + [t for t in fleet_running(Path(pool_path).parent, done) if t not in busy]

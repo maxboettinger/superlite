@@ -30,7 +30,8 @@ import finish  # noqa: E402
 import run_tests  # noqa: E402
 import state  # noqa: E402
 import testcmd  # noqa: E402
-import worktree  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
 
 MARKERS = ("progress.md", "stable.json", "pool.json", "prime.md", "fleet.json")  # files whose mtime shows a run is active
 SOURCES = {"test-cmd.json": "test-cmd.json", "user": "user test-cmd.json"}  # config_source label to the shown label
@@ -59,7 +60,7 @@ def checkouts(root: Path) -> list[Path]:  # root first, then every worktree of t
     root = Path(root)
     out = [root.resolve()]
     try:
-        code, text, _ = worktree.git(root, "worktree", "list", "--porcelain")
+        code, text, _ = core_git.git(root, "worktree", "list", "--porcelain")
     except Exception:
         return out
     if code != 0:

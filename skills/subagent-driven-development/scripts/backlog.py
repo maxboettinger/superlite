@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable
 from types import ModuleType
 from typing import Any
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 MAX_BATCHES = 7
@@ -451,14 +452,14 @@ def _triage(sd: Path, root: Path, trusted: list[dict[str, Any]], repo: str, tier
     import backlog_brief
     import fleet
     import fleet_io
-    import fleet_state
+    from superlite.core.stores import fleet as fleet_store
     brief = sd / "briefs" / "triage.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     ctx = {"repo": repo, "max_batches": cap or MAX_BATCHES, "carry": carry or {}, "open": open_ or []}
     if pinned is not None:  # the brief builds its own Pinned: line (#622)
         ctx["pinned"] = pinned
     brief.write_text(backlog_brief.triage_brief(trusted, ctx))
-    if not fleet_state.is_on(sd):
+    if not fleet_store.is_on(sd):
         fleet.main(["on", "--plan", str(sd)])
     w = fleet.spawn(sd, sd, tier, root, role="research")
     assert w is not None  # spawn returns a worker or raises

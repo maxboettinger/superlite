@@ -14,11 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import accounts as ac
-import fleet_state
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import fleet as fleet_store
 import herdr_client
 import state
+from superlite.core.config import _pct_ok, _pos_int, _read_json, DEFAULTS, machine_cfg  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
-DEFAULTS = {"lead_units": 2, "leads_per_repo": 6, "leads_per_machine": 12, "lead_weekly_max": None}
 FIXED_CAP = 2  # cap without a room command
 ROOM_TIMEOUT = 20  # seconds the room command may run
 ACTIVE = ("running", "needs_decision")  # as backlog_state.ACTIVE
@@ -26,42 +27,6 @@ ACTIVE = ("running", "needs_decision")  # as backlog_state.ACTIVE
 
 def _text(s: object, n: int) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(s))[:n]
-
-
-def _pos_int(v: object) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and v > 0
-
-
-def _pct_ok(v: object) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 100
-
-
-def _read_json(home: str | Path) -> tuple[dict[str, Any] | None, str]:  # (object, why) of <home>/machine.json; why "" when read, "missing" when absent
-    try:
-        data = json.loads((Path(home) / "machine.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None, "missing"
-    except (OSError, ValueError, RecursionError):
-        return None, "machine.json unreadable"
-    return (data, "") if isinstance(data, dict) else (None, "machine.json unreadable")
-
-
-def machine_cfg(home: str | Path) -> dict[str, Any]:
-    """The limits of machine.json with defaults; keys present but invalid are listed in cfg["_invalid"] as notes."""
-    cfg: dict[str, Any] = dict(DEFAULTS)
-    bad: list[Any] = []
-    data, _ = _read_json(home)
-    for key, default in DEFAULTS.items():
-        if not data or key not in data:
-            continue
-        v = data[key]
-        if (_pct_ok(v) if key == "lead_weekly_max" else _pos_int(v)):
-            cfg[key] = v
-        else:
-            bad.append("machine.json %s invalid, default %s" % (key, "none" if default is None else default))
-    if bad:
-        cfg["_invalid"] = bad
-    return cfg
 
 
 def read_room(home: str | Path, timeout: float | None = None) -> tuple[dict[str, Any] | None, str]:
@@ -109,7 +74,7 @@ def account_state(root: str | Path, tier: str | None, weekly_max: float | None, 
     if not usage.get("accounts"):
         return "unknown", []
     listing = ac.read_listing(env)
-    entries: Any = fleet_state.load(Path(root) / ".superlite").get("accounts") or [a.get("name") for a in usage["accounts"]]
+    entries: Any = fleet_store.load(Path(root) / ".superlite").get("accounts") or [a.get("name") for a in usage["accounts"]]
     allowed = [ac.entry_name(e) for e in entries]
     alias = ac.aliases(listing, entries, env)
     by = {a.get("name"): a for a in usage["accounts"]}

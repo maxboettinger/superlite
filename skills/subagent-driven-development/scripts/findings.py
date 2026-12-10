@@ -57,16 +57,18 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import next_tasks as nt  # noqa: E402
-import plan_tools as pt  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
+from superlite.core import plan as core_plan  # noqa: E402
 import state  # noqa: E402
 import testcmd  # noqa: E402
 import commit_task  # noqa: E402
 import corrections  # noqa: E402
 import finding_check as fc  # noqa: E402
-import fleet_state as fs  # noqa: E402
+from superlite.core.stores import fleet as fleet_store  # noqa: E402
 import incident  # noqa: E402
 from pool import currents  # noqa: E402
+from superlite.feedback.rules import _note_key, FINDING_TEXT, NOTE_MARK, QUOTE_SPAN, ROUND_TEXT, RULE_PHRASE, standing_note, unquoted, worker_rules  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 TIERS = {1: "sonnet", 2: "sonnet-high", 3: "opus"}  # finding tier -> fixer tier name
 RULING = "final-review fix outside every Owns"  # the --claim ruling for a file no task owns
@@ -128,7 +130,7 @@ def tokens(path: str) -> set[str]:
     return {w for w in words if w not in NOISE}
 
 
-def closest_task(path: str, tasks: list[pt.Task], committed: set[str], running: set[str]) -> pt.Task | None:
+def closest_task(path: str, tasks: list[core_plan.Task], committed: set[str], running: set[str]) -> core_plan.Task | None:
     """The committed, not running task sharing most path words with the file (later task on a tie), else None."""
     mine = tokens(path)
     best, key = None, None
@@ -142,7 +144,7 @@ def closest_task(path: str, tasks: list[pt.Task], committed: set[str], running: 
     return best
 
 
-def source_tasks(label: str, tasks: list[pt.Task]) -> list[pt.Task]:
+def source_tasks(label: str, tasks: list[core_plan.Task]) -> list[core_plan.Task]:
     """The plan tasks a `review-T3` or `review-T3,T7` report label names, in plan order; any other label names none."""
     m = re.fullmatch(r"review-([A-Z]{1,3}\d+[A-Za-z]?(?:,[A-Z]{1,3}\d+[A-Za-z]?)*)", str(label or "").strip())
     ids = set(m.group(1).split(",")) if m else set()
@@ -243,88 +245,15 @@ def last_n(sd: Path, tid: str) -> int:
 
 def plan_free(plan: Path) -> bool:
     """True when PLAN is a run folder with no plan file (#1303)."""
-    return Path(plan).is_dir() and pt.run_plan(state.plan_dir(plan)) is None
+    return Path(plan).is_dir() and core_plan.run_plan(state.plan_dir(plan)) is None
 
 
-def standing_note(sd: Path) -> list[str]:
-    """The standing-note line of `<sd>/briefs/lead.md` and the four-space lines right after it; [] when absent or unreadable."""
-    import backlog_brief as bb  # lazy, as fleet_io below
-    try:
-        rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return []
-    for i, ln in enumerate(rows):
-        if ln == bb.NOTE_HEAD:
-            out = [ln]
-            for nxt in rows[i + 1:]:
-                if not nxt.startswith("    "):
-                    break
-                out.append(nxt)
-            return out
-    return []
-
-
-RULE_PHRASE = "copy this sentence into every worker brief."  # the lead brief's mark of a sentence every worker gets (#1310)
 NOTES_HEAD = "## Coordinator notes\n\nThese notes add to the fix brief above; fix only the findings it lists all the same."
-
-
-def worker_rules(sd: Path) -> list[str]:
-    """The sentences ending in RULE_PHRASE of `<sd>/briefs/lead-build.md`, else lead.md; standing-note lines and duplicates skipped."""
-    briefs = Path(sd) / "briefs"
-    path = briefs / "lead-build.md"
-    try:
-        rows = (path if path.is_file() else briefs / "lead.md").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return []
-    import backlog_brief as bb  # lazy, as standing_note above
-    out, in_note = {}, False  # a dict keeps file order and drops duplicates
-    for ln in rows:
-        if ln == bb.NOTE_HEAD or (in_note and ln.startswith("    ")):
-            in_note = True
-            continue
-        in_note = False
-        end = ln.find(RULE_PHRASE)
-        while end >= 0:
-            cut = ln.rfind(". ", 0, end)
-            out[ln[cut + 2 if cut >= 0 else 0:end + len(RULE_PHRASE)].strip()] = None
-            end = ln.find(RULE_PHRASE, end + len(RULE_PHRASE))
-    return list(out)
 
 
 def with_note(text: str, note: str | None) -> str:  # TEXT with NOTE as `## Coordinator notes`; an empty note adds nothing
     body = (note or "").strip()
     return f"{text}\n{NOTES_HEAD}\n\n{body}\n" if body else text
-
-
-QUOTE_SPAN = re.compile(r" quote: `.*`(?=(?: fp: \S+)?$)", re.M)  # a finding's quote span, up to its fp or the line end
-FINDING_TEXT = re.compile(r"^(- \S+ .+?:\d+ - ).*( \(tier \d+, from [^()\n]*\)(?: quote: ``)?(?: fp: \S+)?)$", re.M)  # a finding line around its problem and fix text, after QUOTE_SPAN
-ROUND_TEXT = re.compile(r"^(- \S+ .+?:\S+ - ).*( \(tier [^()\n]*\) fp \S+: .*)$", re.M)  # a rounds line around its problem text
-
-
-NOTE_MARK = re.compile(r"^(?:[>*+-]\s+)+")  # leading list or quote markers of a copied note line
-
-
-def _note_key(ln: str) -> str:  # LN trimmed, leading list or quote markers dropped
-    return NOTE_MARK.sub("", ln.strip()).strip()
-
-
-def unquoted(text: str, sd: Path | None = None) -> str:  # TEXT with the standing-note block, each finding's problem, fix and quote text and each rounds line's problem blanked, line count kept; with SD, every line equal to a line of its standing note too, wherever copied (#1089, #1243, #1264)
-    import backlog_brief as bb  # lazy, as standing_note above
-    keys = {k for k in map(_note_key, standing_note(sd) + worker_rules(sd)) if k and not k.startswith(("```", "~~~"))} if sd is not None else set()  # a fence line stays: blanking one would hide the paths after it from the check; worker rule sentences blank like the note (F-T2-1)
-    out, in_note = [], False
-    for ln in text.split("\n"):
-        if ln.strip() == bb.NOTE_HEAD:
-            in_note = True
-            out.append("")
-        elif in_note and ln.startswith("    "):
-            out.append("")
-        elif _note_key(ln) in keys:
-            in_note = False
-            out.append("")
-        else:
-            in_note = False
-            out.append(ln)
-    return ROUND_TEXT.sub(r"\1\2", FINDING_TEXT.sub(r"\1\2", QUOTE_SPAN.sub(" quote: ``", "\n".join(out))))
 
 
 def task_cmd(task: object) -> str | None:  # the task's **Tests:** cmd= command, or None
@@ -370,13 +299,12 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
 
 
 def head_lines(sl_path: str, plan: Path, note: Sequence[str], wt: tuple[str, list[str]] | None, root: Path | None = None) -> list[str]:  # the sl, PLAN and worktree-sl lines
-    import fleet_io  # lazy: it imports herdr_client
+    import _workflow_briefs as workflow_briefs  # lazy: it imports herdr_client
     out = [f"sl (type it literally in every command): {sl_path}"]
     if wt:
         out += [f"Worktree sl (live checks of the tools this fix touches: {', '.join(wt[1])}; type it literally): {wt[0]}",
-                fleet_io.WORKTREE_REST]
+                workflow_briefs.WORKTREE_REST]
     return out + [f"PLAN={plan}", *([f"Root: {Path(root).resolve().as_posix()}"] if root else [])]
-
 
 
 def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> str:  # the reviewed-version line of a fix brief
@@ -421,12 +349,12 @@ def corr_lines(corr: str | None) -> list[str]:  # the corrections block after th
     return [corr, ""] if corr else []
 
 
-def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = (), claimed: Sequence[str] = ()) -> str:
+def brief_text(sl_path: str, plan: Path, task: core_plan.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = (), claimed: Sequence[str] = ()) -> str:
     ids = ", ".join(i["id"] for i in items)
     owns = [*task.owns, *claimed]  # plan Owns plus the ledger-claimed entries
-    outside = sorted({i["file"] for i in items if not nt.owns_match(i["file"], owns)})  # files no Owns of this task lists
+    outside = sorted({i["file"] for i in items if not core_git.owns_match(i["file"], owns)})  # files no Owns of this task lists
     found = {i["file"] for i in items}
-    extra_outside = sorted(e for e in extras if e not in found and not nt.owns_match(e, owns))
+    extra_outside = sorted(e for e in extras if e not in found and not core_git.owns_match(e, owns))
     lines = [f"# Fix {ids} · tier {tier} · task {task.id}",
              *head_lines(sl_path, plan, note, wt, root),
              f"Task: {task.id} · Owns: {', '.join(task.owns)}{' · Claimed: ' + ', '.join(claimed) if claimed else ''}",
@@ -583,10 +511,10 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     root = Path(state.project(sd))  # the project root, as fleet.py takes it
     plan = Path(plan).resolve()
     free_run = plan_free(plan)
-    tasks = [] if free_run else pt.Plan.load(str(plan)).tasks
+    tasks = [] if free_run else core_plan.Plan.load(str(plan)).tasks
     if not tasks and not free_run:
-        raise pt.PlanError(f"plan has no tasks: {plan}")
-    plan_file = None if free_run else pt.resolve_plan(str(plan)).resolve()  # run_tests reads cmd= only from a plan file
+        raise core_plan.PlanError(f"plan has no tasks: {plan}")
+    plan_file = None if free_run else core_plan.resolve_plan(str(plan)).resolve()  # run_tests reads cmd= only from a plan file
     cps = run_checkpoints(plan)
     committed = commit_task.committed_tasks(sd / "progress.md")
     running = running_tasks(sd)
@@ -601,8 +529,8 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
             return per[path]
         if every:
             return str(every)
-        owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # plan owners first, then ledger claimers
-        owners += [t for t in tasks if t not in owners and nt.owns_match(path, claims.get(t.id, []))]
+        owners = [t for t in tasks if core_git.owns_match(path, t.owns)]  # plan owners first, then ledger claimers
+        owners += [t for t in tasks if t not in owners and core_git.owns_match(path, claims.get(t.id, []))]
         if owners:
             free = [t for t in owners if t.id not in running]
             return free[0].id if free else "C"
@@ -660,7 +588,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     dest = {fl: target(fl, ls) for fl, ls in labels.items()}  # one task per file
     for f in found:
         groups[dest[f["file"]]].append(f)
-    import fleet_io  # lazy: it imports herdr_client
+    import _workflow_briefs as workflow_briefs  # lazy: it imports herdr_client
     sroot = superlite_root or Path(__file__).resolve().parents[3]
     briefed = [t.id for t in tasks if groups[t.id]]  # task briefs this call writes, plan order
     names = ", ".join(briefed) or "none"
@@ -702,7 +630,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         brief.parent.mkdir(parents=True, exist_ok=True)
         ex = extras.get(tid, [])
         found = [f["file"] for f in items]
-        wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])
+        wt = workflow_briefs.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])
         text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every], claims.get(t.id, [])) if t
                 else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr, ex, free_run))
         brief.write_text(with_note(text, coord_note), encoding="utf-8")
@@ -818,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "dismiss":
         try:
             code, msg = dismiss(state.resolve(a.plan), a.fp, a.ruling)
-        except (OSError, pt.PlanError) as exc:
+        except (OSError, core_plan.PlanError) as exc:
             code, msg = 2, f"error: {exc}"
         print(msg, file=sys.stderr if code else sys.stdout)
         return code
@@ -830,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
         print(text, end="" if text.endswith("\n") else "\n")
         return 0
     sl_path = str(Path(__file__).resolve().parent / "sl")
-    if a.send and not fs.is_on(state.resolve(a.plan)):
+    if a.send and not fleet_store.is_on(state.resolve(a.plan)):
         print("error: --send needs the fleet on (sl fleet on --plan PLAN); without the fleet start each brief with the Agent tool", file=sys.stderr)
         return 2
     note = None
@@ -844,9 +772,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: cannot read note {Path(a.note).resolve()}: {exc}", file=sys.stderr)
             return 2  # before any brief
         import fleet  # lazy: fleet imports this module
-        import fleet_io  # lazy: it imports herdr_client
+        import _workflow_briefs as workflow_briefs  # lazy: it imports herdr_client
         sd = state.resolve(a.plan)
-        bad = fleet_io.brief_outside(note, state.project(sd), sd)
+        bad = workflow_briefs.brief_outside(note, state.project(sd), sd)
         if bad:
             print(fleet.outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)
             return 2
@@ -859,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
     except (AlsoError, TaskError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except pt.PlanError as exc:
+    except core_plan.PlanError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     u, dm = sum(n.startswith("UNVERIFIED") for n in said), sum(n.startswith("DISMISSED") for n in said)

@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import worktree  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
 
 RULING = "- Ruling: in-place run - plan header **Worktree:** none - cost if wrong: collisions with other sessions in this checkout"
 
@@ -79,7 +80,7 @@ def check(root: str | Path, plan: str | Path, cwd: str | Path, sl: str | Path) -
     root = Path(root)
     if (root / ".superlite" / "stable.json").exists():
         return Gate(True, "resumed", [], [])
-    if worktree.no_repo_reason(root):
+    if core_git.no_repo_reason(root):
         return Gate(True, "no-repo", [], [])
     msgs: list[str] = []
     try:
@@ -89,7 +90,7 @@ def check(root: str | Path, plan: str | Path, cwd: str | Path, sl: str | Path) -
     if not inside:
         msgs.append(f"WARN: this session's directory {Path(cwd).resolve().as_posix()} is outside the run root {root.as_posix()}. "
                     f"Claude Code: EnterWorktree path={root.as_posix()}; other harnesses: cd {root.as_posix()}")
-    if worktree.is_linked(root):
+    if core_git.is_linked(root):
         return Gate(True, "linked", msgs, [])
     try:
         text = Path(plan).read_text(encoding="utf-8", errors="replace")

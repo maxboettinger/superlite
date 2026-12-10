@@ -22,7 +22,9 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import commit_task  # noqa: E402
-import next_tasks as nt  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
+from superlite.core import plan as core_plan  # noqa: E402
 import run_tests  # noqa: E402
 import state  # noqa: E402
 
@@ -91,7 +93,7 @@ def _owners(sd: str | Path, planfile: str | None) -> dict[str, list[str]]:  # {t
     if not planfile:
         return {}
     try:
-        info = nt.parse_plan(planfile)
+        info = core_plan.parse_plan(planfile)
     except (OSError, ValueError):
         return {}
     commit_task.add_also_owns(info, Path(sd) / "progress.md")
@@ -122,7 +124,7 @@ def _restore(root: Path, sd: Path, plan: str | None) -> int:
     now = _dirty(root)
     for path in sorted(set(now) | set(before)):  # a recorded file the format run made clean or deleted is seen too
         code = now.get(path)  # None: no longer dirty
-        who = sorted(t for t, owns in owners.items() if nt.owns_match(path, owns))
+        who = sorted(t for t, owns in owners.items() if core_git.owns_match(path, owns))
         if code is None and (who or path in diff):  # a run file with nothing to commit
             continue
         if who:

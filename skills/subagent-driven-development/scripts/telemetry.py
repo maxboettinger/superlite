@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 MAX_BYTES = 20 * 1024 * 1024  # rotation threshold
 KEEP = 5  # rotated files kept
@@ -126,13 +127,13 @@ def _repo_root(cwd: str | Path | None) -> str | None:  # nearest folder above th
 
 
 def _harness() -> str | None:
-    from feedback import harness  # lazy: feedback may import this module
+    from superlite.core.harness import harness  # lazy
     h = harness()
     return None if h == "unknown" else h
 
 
 def _version() -> str | None:
-    from feedback import version
+    from superlite.core.harness import version
     v = version()
     return None if v == "unknown" else v
 
@@ -284,7 +285,7 @@ def count(kind: str, run: str | None, **eq: object) -> int:  # lines of a kind (
 
 
 def batch_key(root: str | Path, batch: object) -> str:  # `<main repository folder name>-<batch>`
-    from feedback import project
+    from superlite.core.harness import project
     return f"{project(root)}-{batch}"
 
 

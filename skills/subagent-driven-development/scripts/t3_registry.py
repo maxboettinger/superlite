@@ -21,6 +21,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jsonfile  # noqa: E402
 import state  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.proc import new_nonce  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 TITLE_RE = re.compile(r"^sl-[^ ]+ [a-z-]+ [0-9a-f]{16}$")
 STRIPPED_FLAGS = ("--model", "--effort", "--settings", "--plugin-dir", "--append-system-prompt")  # T3 drops these, each with its value
@@ -34,10 +36,6 @@ _ONE_VALUE = frozenset({"--agent", "--permission-mode", "--mcp-config", "--add-d
 
 def root() -> Path:
     return state.home() / "harness" / "workers"
-
-
-def new_nonce() -> str:
-    return secrets.token_hex(8)
 
 
 def title(name: str, role: str, nonce: str) -> str:

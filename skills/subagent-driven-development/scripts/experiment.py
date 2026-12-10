@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from history import home  # $SUPERLITE_HOME
 import jsonfile
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager as ContextManager
@@ -76,9 +77,9 @@ def claim(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:
         return None
     if ((load(Path(sl_dir) / "pool.json") or {}).get("agents")):  # the run already dispatched: a mid-run rebuild
         return None  # stays on the settings it started with
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     try:
-        n = len(pt.Plan.load(str(plan)).tasks)
+        n = len(core_plan.Plan.load(str(plan)).tasks)
     except Exception:  # noqa: BLE001 | an unreadable plan claims nothing; build_prime reports it
         return None
     with jsonfile.locked(g.with_name(NAME + ".lock")):  # two builds starting at once: one claim
@@ -298,7 +299,7 @@ def _report(a: argparse.Namespace, root: Path) -> int:
 
 
 def _arms_main(a: argparse.Namespace) -> int:
-    from backlog_state import main_root
+    from superlite.core.git import main_root
     try:
         root = Path(a.root) if a.root else main_root(Path.cwd())
         if a.cmd == "set":

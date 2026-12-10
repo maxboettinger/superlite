@@ -5,6 +5,7 @@ from datetime import datetime
 from test_fleet_io import world  # noqa: F401
 import fleet_io as io
 import run_archive
+from superlite.core.stores import archive as archive_store  # noqa: E402 | run_dirs moved there (W2.0); fleet_io reads it there
 
 SPAWNED = 1_764_700_000_000  # ms
 START = "Your run has ended: before this work reopen it with "
@@ -66,6 +67,7 @@ def test_lookup_error_sends_plain_text(world, monkeypatch):
     def boom(sd):
         raise RuntimeError("x")
     monkeypatch.setattr(run_archive, "run_dirs", boom)
+    monkeypatch.setattr(archive_store, "run_dirs", boom)
     io.send_text(world.sd, "W1", "fix X")
     assert "Your run has ended" not in sent(world) and "fix X" in sent(world)
 

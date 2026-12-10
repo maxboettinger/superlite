@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import metrics
-import run_archive
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import archive as archive_store
 
 TOKENS = ("input", "cache_read", "cache_write", "output", "thinking")
 SUFFIXES = ("-sonnet-high", "-sonnet", "-opus", "-haiku")
@@ -65,7 +66,7 @@ def workers(sd: str | Path, prices: dict[str, Any] | None = None) -> dict[str, A
             roles.setdefault(str(wid), "")
     lines: list[Any] = []
     seen: set[Any] = set()  # identical records in the live file and the archives count once
-    for f in [sd / "metrics.jsonl", *(r / "metrics.jsonl" for r in run_archive.run_dirs(sd))]:
+    for f in [sd / "metrics.jsonl", *(r / "metrics.jsonl" for r in archive_store.run_dirs(sd))]:
         try:
             fl = f.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -114,7 +115,7 @@ def workers(sd: str | Path, prices: dict[str, Any] | None = None) -> dict[str, A
 def test_runs(sd: str | Path) -> dict[str, Any]:
     out = {"full": 0, "full_min": 0.0, "fast": 0, "fast_min": 0.0}
     files: dict[Any, Any] = {}  # file name -> path, deduped by name
-    for p in [*Path(sd).glob("test-summary-*.json"), *(p for r in run_archive.run_dirs(Path(sd)) for p in r.glob("test-summary-*.json"))]:  # `test-summary.json` is the newest run's copy
+    for p in [*Path(sd).glob("test-summary-*.json"), *(p for r in archive_store.run_dirs(Path(sd)) for p in r.glob("test-summary-*.json"))]:  # `test-summary.json` is the newest run's copy
         files.setdefault(p.name, p)
     for _, p in sorted(files.items()):
         d = _json(p)

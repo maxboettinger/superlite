@@ -22,8 +22,9 @@ from typing import Any
 from collections.abc import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import next_tasks as nt  # noqa: E402
-import plan_tools as pt  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
+from superlite.core import plan as core_plan  # noqa: E402
 import state  # noqa: E402
 
 USAGE = "usage: sl render_edit start F [F ...] [--plan P] | restore [F ...] | status | verify [--plan P]"
@@ -72,11 +73,11 @@ def _owner(sd: str | Path, plan: str | Path | None, rel: str) -> str | None:  # 
     if not plan:
         return None
     try:
-        loaded = pt.Plan.load(str(plan))
-    except pt.PlanError:
+        loaded = core_plan.Plan.load(str(plan))
+    except core_plan.PlanError:
         return None
     for t in loaded.tasks:
-        if nt.owns_match(rel, [o.split(" (")[0].strip() for o in t.owns]):  # folder and glob entries too
+        if core_git.owns_match(rel, [o.split(" (")[0].strip() for o in t.owns]):  # folder and glob entries too
             return t.id
     return None
 

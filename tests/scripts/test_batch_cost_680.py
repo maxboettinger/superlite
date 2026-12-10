@@ -95,7 +95,7 @@ def test_fresh_worktree_wins_and_is_saved(bc, tmp_path):
 @FAKE_ONLY
 def test_two_lead_transcripts_sum(bc, tmp_path, monkeypatch):
     root = _root(tmp_path, [_stop("a1"), _stop("a1"), _stop("b1"), _stop("child"), _stop("z", "W9")])
-    monkeypatch.setattr(bc.fleet_io, "own_stop", lambda rec, worker: "child" not in rec["transcript"])
+    monkeypatch.setattr(bc.fleet_store, "own_stop", lambda rec, worker: "child" not in rec["transcript"])
     row = bc.build_row(root, {"id": "B1", "lead": "W3"}, "shipped")
     lead = row["lead"]
     assert lead["turns"] == 5 and lead["tokens"]["input"] == 5 and lead["tokens"]["thinking"] == 50
@@ -144,8 +144,8 @@ def test_row_has_no_paths(bc, tmp_path):
 @FAKE_ONLY
 def test_lead_counts_only_batch_worktree_transcripts(bc, tmp_path):
     wt, other = tmp_path / "wt", tmp_path / "other-wt"
-    mine = f"/x/{bc.fleet_io.project_dir(wt)}/a1.jsonl"
-    theirs = f"/x/{bc.fleet_io.project_dir(other)}/b1.jsonl"
+    mine = f"/x/{bc.fleet_store.project_dir(wt)}/a1.jsonl"
+    theirs = f"/x/{bc.fleet_store.project_dir(other)}/b1.jsonl"
     stops = [{"ev": "stop", "t": 1, "agent_id": "W2", "transcript": mine},
              {"ev": "stop", "t": 2, "agent_id": "W2", "transcript": theirs}]
     root = tmp_path / "main"

@@ -166,6 +166,9 @@ def test_prune_file_rereads_fleet_json_under_the_lock(tmp_path, monkeypatch):
         return real_load(d)
     monkeypatch.setattr(fleet_state, "locked", locked)
     monkeypatch.setattr(fleet_state, "load", load)
+    from superlite.core.stores import fleet as fleet_store  # locked and load moved there (W2.0); pool reads them there
+    monkeypatch.setattr(fleet_store, "locked", locked)
+    monkeypatch.setattr(fleet_store, "load", load)
     pool.prune_file(str(sd / "pool.json"))
     assert loads[-1] is True
 

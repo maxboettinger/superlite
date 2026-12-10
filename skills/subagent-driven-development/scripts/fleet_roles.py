@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import routing  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from guard_types import Redirect, Segment
@@ -788,8 +789,8 @@ def writer_commands(text: str) -> list[str]:
 
 def _note_commands(sd: Path, writer: bool = False) -> set[str]:
     """Every span, fence line and run step of the standing note and the worker-rule sentences, each note joined into one line (#1610); WRITER adds the path steps only a writer brief counts (#1702)."""
-    import findings
-    notes = [" ".join(s.strip() for s in findings.standing_note(sd))] + findings.worker_rules(sd)
+    from superlite.feedback import rules as feedback_rules
+    notes = [" ".join(s.strip() for s in feedback_rules.standing_note(sd))] + feedback_rules.worker_rules(sd)
     return {c for n in notes for c in _scan(n, False) + (writer_commands(n) if writer else [])}
 
 
@@ -878,10 +879,10 @@ def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> l
         out.append(f"warning: the brief asks for a remote read ('{rm}') but a {role} worker cannot read a remote system (no ssh; a query to another "
                    "host or a remote data store is refused); fetch the data yourself and put it, or a local file holding it, into the brief (#1385)")
     if role == "research":
-        import findings
+        from superlite.feedback import rules as feedback_rules
         skip = _note_commands(sd) if sd is not None else set()
         bad = []
-        for cmd in brief_commands(findings.unquoted(text, sd)):
+        for cmd in brief_commands(feedback_rules.unquoted(text, sd)):
             if cmd in skip:
                 continue
             why = fleet_research_refusal(PLACEHOLDER.sub("x", cmd))
@@ -894,9 +895,9 @@ def brief_warnings(text: str, role: str, web: bool, sd: Path | None = None) -> l
                        "so run them yourself, or spawn an implementer to run them (`sl fleet spawn --role implementer --brief <file>`; its brief names "
                        "the output file), and put their output, or a file holding it, into the research brief (#1610)")
     if role == "writer":
-        import findings
+        from superlite.feedback import rules as feedback_rules
         skip = _note_commands(sd, True) if sd is not None else set()
-        asked = [c for c in writer_commands(findings.unquoted(text, sd)) if c not in skip]
+        asked = [c for c in writer_commands(feedback_rules.unquoted(text, sd)) if c not in skip]
         if asked:
             more = ", and %d more" % (len(asked) - CMD_CAP) if len(asked) > CMD_CAP else ""
             out.append("warning: the brief asks for commands a writer cannot run: " + ", ".join("`%s`" % c for c in asked[:CMD_CAP]) + more

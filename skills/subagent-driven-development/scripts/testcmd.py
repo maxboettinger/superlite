@@ -41,6 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _pyrun as pyrun  # noqa: E402
 import jsonfile  # noqa: E402
 import ship_tool  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import _main_checkout_root  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 CONFIG = ".superlite/test-cmd.json"
 SIDE_KEYS = ("pythonpath", "related", "check")  # keys read from the file itself, not the command config (#712)
@@ -66,19 +68,6 @@ def read_config(root: Path) -> dict[str, Any] | None:
         return None
     print('test-cmd.json ignored: needs a JSON object with a "test" command', file=sys.stderr)
     return None
-
-
-def _main_checkout_root(root: Path) -> Path | None:  # the main checkout's folder when root is a linked worktree, else None
-    try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=10)
-        if out.returncode != 0 or not out.stdout.strip():
-            return None
-        common = (Path(root) / out.stdout.strip()).resolve()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    if common == (Path(root) / ".git").resolve():  # the main checkout itself
-        return None
-    return common.parent
 
 
 def main_checkout_config(root: Path) -> dict[str, Any] | None:  # config of the main checkout when root is a linked worktree

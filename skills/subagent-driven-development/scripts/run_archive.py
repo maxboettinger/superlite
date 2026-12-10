@@ -39,9 +39,10 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import jsonfile  # noqa: E402
-import worktree  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
+from superlite.core.stores.archive import _same, archive_dir, MANIFEST, read_manifest, run_dirs, runs  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
-MANIFEST = "run.json"
 KEEP_FULL = 30
 FINAL_REVIEWS = "final-reviews.jsonl"
 KEEP_REVIEWS = 100
@@ -49,21 +50,6 @@ FINAL_LOCK = "final-reviews.lock"  # the writers' stable lock file; the data fil
 KEEP_ALWAYS = ("run.json", "progress.md", "metrics.jsonl", "incidents.jsonl", "build-report.md",
                "build-report.json")
 COPIES = ("plan.md", "build-report.md", "build-report.json")
-
-
-def archive_dir(sd: Path) -> Path:
-    sd = Path(sd)
-    start = sd
-    while not start.exists() and start.parent != start:
-        start = start.parent
-    try:
-        rc, out, _ = worktree.git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    except OSError:
-        return sd / "runs"
-    common = Path(out) if not rc and out else None
-    if common is None or common.name != ".git":  # a bare repo has no main checkout
-        return sd / "runs"
-    return common.parent.resolve() / ".superlite" / "runs"
 
 
 def _slug(label: str) -> str:
@@ -97,44 +83,6 @@ def write_manifest(run: Path, info: dict[str, Any]) -> Path:
     p = Path(run) / MANIFEST
     p.write_text(json.dumps(info, indent=2, default=str) + "\n")
     return p
-
-
-def read_manifest(run: Path) -> dict[str, Any]:
-    return jsonfile.read_object(Path(run) / MANIFEST)
-
-
-def runs(archive: Path) -> list[dict[str, Any]]:
-    try:
-        dirs = [p for p in Path(archive).iterdir() if p.is_dir()]
-    except OSError:
-        return []
-    out: list[dict[str, Any]] = []
-    for p in sorted(dirs, key=lambda q: q.name, reverse=True):
-        out.append({**read_manifest(p), "id": p.name, "dir": p})
-    return out
-
-
-def _same(a: str | Path, b: str | Path) -> bool:
-    try:
-        return Path(a).resolve() == Path(b).resolve()
-    except (OSError, TypeError, ValueError):
-        return False
-
-
-def run_dirs(sd: Path) -> list[Path]:
-    sd = Path(sd)
-    if not sd.is_dir():
-        return []
-    found: dict[Path, Path] = {}
-    for r in runs(sd / "runs"):
-        if r.get("reopened"):
-            continue
-        if not r.get("worktree") or _same(r["worktree"], sd.parent):
-            found[r["dir"].resolve()] = r["dir"]
-    for r in runs(archive_dir(sd)):
-        if not r.get("reopened") and r.get("worktree") and _same(r["worktree"], sd.parent):
-            found.setdefault(r["dir"].resolve(), r["dir"].resolve())
-    return sorted(found.values(), key=lambda q: q.name)
 
 
 def _trim(run: Path) -> bool:
@@ -474,7 +422,7 @@ def branch_of(sd: Path) -> str:
     """The checked-out branch of the checkout holding sd; "" when detached or unknown."""
     try:
         import state  # lazy: state is a sibling script
-        rc, out, _ = worktree.git(state.project(sd), "rev-parse", "--abbrev-ref", "HEAD")  # a private folder takes the launch checkout
+        rc, out, _ = core_git.git(state.project(sd), "rev-parse", "--abbrev-ref", "HEAD")  # a private folder takes the launch checkout
     except OSError:
         return ""
     return "" if rc or out == "HEAD" else out

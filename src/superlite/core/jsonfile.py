@@ -45,6 +45,31 @@ def read_object(path: str | Path, *, errors: str = "strict") -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def read_json(path: str | Path, default: object = None, *, errors: str = "strict") -> object:
+    """The JSON value in path, of any type; default when the file is missing, unreadable or not JSON."""
+    try:
+        return json.loads((path if isinstance(path, Path) else Path(path)).read_text(encoding="utf-8", errors=errors))
+    except (OSError, ValueError, RecursionError):
+        return default
+
+
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    """The JSON objects of a JSON Lines file, in order; a line that is not a JSON object is skipped, a missing or unreadable file gives []."""
+    try:
+        lines = (path if isinstance(path, Path) else Path(path)).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
 def write_atomic(path: str | Path, data: str | bytes, *, mode: int = 0o666, mkdir: bool = True) -> None:
     """Replace path with data through a temp file in the same folder; the temp file goes on any failure."""
     target = path if isinstance(path, Path) else Path(path)

@@ -31,6 +31,7 @@ import fleet_state as fs  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import jsonfile  # noqa: E402
 import state  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -307,10 +308,10 @@ def research_local(sd: str | Path, project: str | Path, brief: str | Path | None
     if brief is None:
         return True
     try:
-        import fleet_io  # noqa: PLC0415
+        import _workflow_briefs as workflow_briefs  # noqa: PLC0415
         text = Path(brief).read_text(encoding="utf-8", errors="replace")
-        for t in fleet_io.brief_outside(text, project, sd):
-            p = Path(fleet_io.local_path(t, project)).resolve()
+        for t in workflow_briefs.brief_outside(text, project, sd):
+            p = Path(workflow_briefs.local_path(t, project)).resolve()
             if any(p == r or r in p.parents for r in reads):
                 return True
     except Exception:  # an unreadable brief or a failing helper means local
@@ -390,8 +391,8 @@ def platform_cfg(sd: str | Path, project: str | Path) -> dict[str, Any]:  # {"pl
         cfg = jsonfile.read_object(p)
         if "platform" in cfg:
             return {"platform": cfg["platform"]}
-    import testcmd  # noqa: PLC0415
-    main = testcmd._main_checkout_root(Path(project))  # the main checkout's file, looked up only when the two above lack the key
+    from superlite.core import git as core_git  # noqa: PLC0415
+    main = core_git._main_checkout_root(Path(project))  # the main checkout's file, looked up only when the two above lack the key
     cfg = jsonfile.read_object(main / ".superlite" / "test-cmd.json") if main else {}
     return {"platform": cfg["platform"]} if "platform" in cfg else {}
 

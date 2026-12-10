@@ -21,7 +21,7 @@ NAMED = [  # (place, text it holds exactly once)
 ]
 CODE = [  # (script, literal its source holds)
     ("plan_tools.py", "def anchor_plan(value: str, cwd: str | None = None) -> str:"),
-    ("plan_tools.py", 'raise PlanError(f"plan not found: {path}")'),
+    ("../../../src/superlite/core/plan.py", 'raise PlanError(f"plan not found: {path}")'),  # resolve_plan moved there (W2.0)
     ("run_tests.py", "run_tests: --base-skips runs on the full run's host: {narrowed}"),
     ("run_tests.py", "run_tests: --base-skips: the remote test command cannot be narrowed to the skipped tests' files; it runs whole at the base: {full['command']}"),
     ("run_tests.py", '"host": host, "command": ran[:200]'),

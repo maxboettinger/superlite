@@ -59,7 +59,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generator, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from incident import append  # locked append with fsync
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores.incidents import append  # locked append with fsync
+from superlite.core.harness import harness, HARNESS_ENV, PLUGIN_ROOT, project, version  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 if TYPE_CHECKING:
     from feedback_github import Filing
 
@@ -67,7 +69,6 @@ KINDS = ("bug", "slow", "unclear", "repeat", "idea", "other", "auto")  # `auto`:
 MAX_TEXT = 500
 CLOSED_DAYS = 30  # triage matches entry ids against issues closed within this many days
 AUTO_MIN = 2  # an auto group is listed from this many entries on
-PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 SCRUB = [(re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/\s]+"), "~"),
          (re.compile(r"/(?:Users|home)/[^/\s]+|/root\b"), "~"),
          (re.compile(r"\b(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abpr]-)[A-Za-z0-9_-]{10,}"), "<secret>"),
@@ -79,7 +80,6 @@ SCRUB = [(re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/\s]+"), "~")
 ENV_SECRET = re.compile(r"""\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY)[A-Z0-9_]*=)(?!\$)(?:"[^"]*"|'[^']*'|[^\s;|&]+)""")
 STOP = {"the", "and", "for", "with", "this", "that", "from", "when", "again", "its", "was", "are", "not", "but",
         "into", "then", "than", "after", "before", "has", "had", "have", "does", "did", "should"}
-HARNESS_ENV = [("CLAUDECODE", "claude-code")]
 
 
 def home() -> Path:
@@ -101,38 +101,6 @@ def scrub_command(command: str) -> str:
 def has_secret(text: str) -> bool:
     """True when `text` holds a credential: a `SCRUB` rule that replaces with `<secret>` matches it, or an upper-case secret variable has a value."""
     return ENV_SECRET.search(text) is not None or any(rx.search(text) for rx, repl in SCRUB if "<secret>" in repl)
-
-
-def version() -> str:
-    try:
-        ver: str = json.loads((PLUGIN_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-        return ver
-    except (OSError, ValueError, KeyError):
-        return "unknown"
-
-
-def harness() -> str:
-    if os.environ.get("SUPERLITE_HARNESS"):
-        return os.environ["SUPERLITE_HARNESS"]
-    import state  # lazy: keeps the import cost off every feedback command
-    profile = state.harness_profile()
-    if profile.startswith("t3"):
-        return profile
-    return next((name for var, name in HARNESS_ENV if os.environ.get(var)), "unknown")
-
-
-def project(start: str | Path | None = None) -> str:
-    """The repository's folder name (a linked worktree's main repository), else the working folder's name."""
-    cwd = Path(start or os.getcwd()).resolve()
-    for d in (cwd, *cwd.parents):
-        git = d / ".git"
-        if git.is_dir():
-            return d.name
-        if git.is_file():
-            m = re.match(r"gitdir:\s*(.+)", git.read_text(encoding="utf-8", errors="replace").strip())
-            gd: Path | None = (d / m.group(1)).resolve() if m else None  # relative with worktree.useRelativePaths
-            return gd.parents[2].name if gd and gd.parent.name == "worktrees" else d.name
-    return cwd.name
 
 
 def read_lines(text: str) -> list[dict[str, Any]]:
@@ -440,8 +408,8 @@ def owner_session(own: str) -> str:  # the session whose fleet spawned this work
     if not run:
         return ""
     try:
-        import fleet_state  # lazy: it imports fcntl
-        sid = fleet_state.load(run).get("owner_session")
+        from superlite.core.stores import fleet as fleet_store  # lazy: it imports fcntl
+        sid = fleet_store.load(run).get("owner_session")
     except Exception:
         return ""
     return sid if isinstance(sid, str) and sid and sid != own else ""
@@ -1026,12 +994,12 @@ def triage_brief(a: argparse.Namespace, c: dict[str, Any]) -> int:
             print("filed already: `sl feedback mark " + " ".join(filed_ids) + host + "`")
         return 0
     import feedback_brief  # lazy
-    import findings  # lazy
+    from superlite.feedback import rules as feedback_rules  # lazy
     import state  # lazy
     sd = state.resolve(a.plan).absolute()  # the briefs name paths for workers in any folder; the ./.superlite fallback is relative
     entries = [e | {"text": scrub(str(e.get("text") or ""))} | ({"command": scrub_command(str(e["command"]))} if e.get("command") else {})
                for e in c["read"]]
-    tail = findings.standing_note(sd) + findings.worker_rules(sd)
+    tail = feedback_rules.standing_note(sd) + feedback_rules.worker_rules(sd)
     folder = feedback_brief.write_folder(sd, {k: v for k, v in triage_json(a, c).items() if k not in ("held_other", "held_target")}, entries, c["issues"], c["closed"], a.brief, tail,
                                        repo=a.repo, hosts=a.host)
     for ln in feedback_brief.brief_lines(folder):

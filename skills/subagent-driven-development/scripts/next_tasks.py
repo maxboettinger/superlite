@@ -18,6 +18,9 @@ import sys
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, NoReturn
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.plan import _field, _HEADING, _num, _TASK_HEADING, brace_expand, die, parse_owns, parse_plan, read_text, split_top  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.core.git import _glob_rx, owns_match  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Container, Iterable, Mapping, Sequence
@@ -26,19 +29,11 @@ SCRIPTS = Path(__file__).resolve().parent
 DEFAULT_PLAN = ".superlite/plan.md"
 DEFAULT_TIME = 1.0
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
-_TASK_HEADING = re.compile(r"^###\s+([A-Z]{1,3}\d+[A-Za-z]?)\b(.*)$")
-
 
 def default_plan() -> str:  # the running run's plan file, else <state folder>/plan.md (#1131)
     st = sibling("state")
     found = sibling("plan_tools").run_plan(st.resolve(strict=False))
     return str(found) if found else str(st.default_dir() / "plan.md")
-
-
-def die(msg: object, code: int = 2) -> NoReturn:
-    print(f"error: {msg}", file=sys.stderr)
-    sys.exit(code)
 
 
 def sl_command(tool: str, *args: object) -> list[str]:
@@ -137,153 +132,6 @@ def add_incidents(log: str | Path, items: Sequence[tuple[Any, ...]]) -> None:  #
         if r.returncode != 0:
             print(f"warning: incident not logged: {(r.stderr or r.stdout).strip()}",
                   file=sys.stderr)
-
-
-def read_text(path: str | Path) -> str:
-    p = Path(path)
-    if not p.exists():
-        die(f"file not found: {path}")
-    return p.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-
-
-def parse_plan(plan: str | Path) -> dict[str, dict[str, Any]]:
-    """{task id: info}, in plan order.
-
-    info: title, est_time (min), est_context (k tokens), owns (list), repo, body.
-    repo: {"root", "test", "ship"} for a task in another repository (owns is then []), else None.
-    """
-    lines = read_text(plan).split("\n")
-    fenced, _ = sibling("plan_tools").scan_fences(lines)
-    refs = sibling("plan_tools").ref_headings(lines, fenced)  # reference lines stay in their task
-    tasks: dict[str, dict[str, Any]] = {}
-    cur: dict[str, Any] | None = None
-    for idx, (line, fen) in enumerate(zip(lines, fenced)):
-        m = None if fen else _TASK_HEADING.match(line)
-        if m:
-            cur = {"id": m.group(1), "head": m.group(2), "body": []}
-            tasks[cur["id"]] = cur
-            continue
-        hm = None if fen or idx in refs else _HEADING.match(line)
-        if hm and len(hm.group(1)) <= 3:
-            cur = None
-            continue
-        if cur is not None:
-            cur["body"].append(line)
-    out = {}
-    for tid, t in tasks.items():
-        body = "\n".join(t["body"])
-        flags, _ = sibling("plan_tools").scan_fences(t["body"])
-        plain = "\n".join(b for b, f in zip(t["body"], flags) if not f)  # unfenced lines only
-        if not (re.match(r"T\d", tid) or "**Owns:**" in plain):  # `### S3 storage` is prose, not a task
-            continue
-        head = t["head"]
-        parts = [p.strip() for p in head.split("·")]
-        if parts and parts[0] == "":
-            parts = parts[1:]
-        title = re.sub(r"\s+", " ", parts[0]) if parts else ""
-        title = re.sub(r"^(?::\s*|[-–—]\s+)", "", title)  # `### T1: Title` and `### T1 — Title` give `Title`
-        root = _field(body, "Repo").strip().strip("`").strip()
-        repo = {"root": root, "test": _field(body, "Repo test").strip().strip("`").strip(),
-                "ship": _field(body, "Repo ship").strip().strip("`").strip()} if root else None
-        out[tid] = {
-            "id": tid,
-            "title": title or tid,
-            "est_time": _num(r"Est\.?\s*time:?\*{0,2}\s*([\d.]+)\s*min", head, plain),
-            "est_context": _num(r"Est\.?\s*context:?\*{0,2}\s*([\d.]+)\s*k", head, plain),
-            "owns": [] if repo else parse_owns(_field(body, "Owns")),
-            "repo": repo,
-            "body": body,
-        }
-    return out
-
-
-def _num(pattern: str, head: str, body: str) -> float | None:
-    for text in (head, body):
-        m = re.search(pattern, text, re.I)
-        if m:
-            return float(m.group(1))
-    return None
-
-
-def _field(body: str, name: str) -> str:
-    lines = body.split("\n")
-    fenced, _ = sibling("plan_tools").scan_fences(lines)
-    plain = "\n".join(ln for ln, f in zip(lines, fenced) if not f)
-    m = re.search(rf"^\*\*{name}:\*\*[ \t]*(.*)$", plain, re.M)
-    value: str = m.group(1) if m else ""
-    return value
-
-
-def split_top(text: str, sep: str = ",") -> list[str]:
-    """Split on `sep` outside braces, parentheses and backtick spans."""
-    parts: list[str] = []
-    cur: list[str] = []
-    depth, tick = 0, False
-    for ch in text:
-        if ch == "`":
-            tick = not tick
-        elif not tick and ch in "{(":
-            depth += 1
-        elif not tick and ch in "})":
-            depth -= 1
-        if ch == sep and depth == 0 and not tick:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur))
-    return parts
-
-
-def brace_expand(s: str) -> list[str]:  # P = number of expansions
-    m = re.search(r"\{([^{}]*)\}", s)
-    if not m:
-        return [s]
-    out = []
-    for alt in m.group(1).split(","):
-        out.extend(brace_expand(s[:m.start()] + alt.strip() + s[m.end():]))
-    return out
-
-
-def parse_owns(text: str) -> list[str]:
-    """Owned paths from an `**Owns:**` line. A trailing `/` means a directory."""
-    text = re.sub(r"\([^()]*\)", "", text)  # parenthetical notes and children
-    paths = []
-    for part in split_top(text):
-        part = part.replace("`", "").strip().rstrip(".;").strip()
-        if not part:
-            continue
-        for p in brace_expand(part):
-            p = p.strip().replace("\\", "/")
-            if p:
-                paths.append(p)
-    return paths
-
-
-def _glob_rx(g: str) -> str:
-    out, i = "", 0
-    while i < len(g):
-        if g.startswith("**/", i):
-            out, i = out + "(?:.*/)?", i + 3
-        elif g[i] == "*":
-            out, i = out + "[^/]*", i + 1
-        else:
-            out, i = out + re.escape(g[i]), i + 1
-    return out
-
-
-def owns_match(path: str, owns: Iterable[str]) -> bool:
-    path = path.replace("\\", "/")
-    for o in owns:
-        if "*" in o:  # glob (Wave 0 owns): `**/` also matches the root
-            if re.fullmatch(_glob_rx(o), path):
-                return True
-        elif o.endswith("/"):
-            if path.startswith(o):
-                return True
-        elif path == o or path.startswith(o + "/"):
-            return True
-    return False
 
 
 def wave0_waiting(sl_dir: str | Path, committed: Iterable[str] | None = None) -> set[str]:  # stub owners held until T0 commits

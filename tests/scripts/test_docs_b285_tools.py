@@ -45,7 +45,7 @@ def test_messages_match_code():
     io = (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
     assert "is outside the project, the run folder and the plugin skills folder; a worker cannot read it: move it into {sd.resolve()}/briefs/ (#1015)" in io
     assert 'f" question={question}"' in io
-    fl = (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
+    fl = (SCRIPTS / "fleet.py").read_text(encoding="utf-8") + (SCRIPTS / "_workflow_briefs.py").read_text(encoding="utf-8")  # outside_error moved there (W2.0)
     assert "names paths outside the project, the run folder and the plugin skills folder: {named}; " in fl
     assert "a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)" in fl
     assert ' and {len(paths) - 5} more' in fl

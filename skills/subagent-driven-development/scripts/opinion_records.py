@@ -10,7 +10,8 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import jsonfile  # its lock works on Windows too
-import t3_registry
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import proc as core_proc
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -59,7 +60,7 @@ def claim(sd: Path, member: str, stage: str, fields: dict[str, Any], *, folder: 
     with locked(sd, folder=folder):
         if any(x["member"] == member for x in open_records(sd, folder=folder)):
             return None
-        rec = {"nonce": t3_registry.new_nonce(), "member": member, "stage": stage, "state": "starting",
+        rec = {"nonce": core_proc.new_nonce(), "member": member, "stage": stage, "state": "starting",
                "opinion_pid": os.getpid(), "thread": None, "created": time.time(), **fields}
         _save(sd, rec, folder=folder)
     return rec

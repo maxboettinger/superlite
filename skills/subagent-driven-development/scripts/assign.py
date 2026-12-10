@@ -31,12 +31,13 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import next_tasks as nt  # noqa: E402
 import state  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.config import DEFAULT_CONTEXT_K  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 MAX_CONTEXT_K = 80.0
 MAX_TASKS = 3
 MAX_IDLE_MIN = 50.0
 MARGIN = 3
-DEFAULT_CONTEXT_K = 20.0
 
 
 def package(path: str) -> str:
@@ -116,10 +117,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     pool_path = Path(a.pool)
     pool = json.loads(pool_path.read_text(encoding="utf-8")) if pool_path.exists() \
         else {"agents": []}
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     try:
-        plan = str(pt.resolve_plan(a.plan)) if a.plan else str(pt.run_plan(pool_path.parent) or nt.DEFAULT_PLAN)
-    except pt.PlanError as e:
+        plan = str(core_plan.resolve_plan(a.plan)) if a.plan else str(core_plan.run_plan(pool_path.parent) or nt.DEFAULT_PLAN)
+    except core_plan.PlanError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     graph = nt.taskgraph(plan)

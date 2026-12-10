@@ -13,8 +13,11 @@ from typing import Any
 
 import backlog_checks as bc
 import ship_tool
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.feedback.rules import NOTE_HEAD  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _fleet_brief_rules import BUILD_TAIL, CHECKPOINT_RULE, CODE_RULE, CONFLICT_RULE, FIX_ROUND, GATE_RULE, HOST_RULE, TOOL, WAVE_WAIT  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import is_shared_path, lock_args, LOCK_WORDS, REF_SHARED, shared_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
-TOOL = ship_tool.name() or "the ship tool"  # the ship tool's command name, read once at import
 
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # control characters except \t \n \r
 SPACE = re.compile(r"[\r\n\t]+")
@@ -34,14 +37,10 @@ ROUTED_LINE = ("Follow-ups from shipped batches that name your files (fix one wh
 STARTED_LINE = "Files other started batches hold: "
 LATER_LINE = ("Files later, unstarted batches list (yours to edit when your issues need it; "
               "name each such file in .superlite/notes.md): ")
-NOTE_HEAD = ("Standing note from main (sl backlog note): follow it, and copy it into every brief and task message "
-             "you give a worker:")
 REF_CAP = (50 * 1024 * 1024, 5000)  # bytes and files copied per note
 REF_SKIP = {".git", "node_modules", ".build", "DerivedData", ".venv", "venv", "__pycache__"}
 REF_COPIED = "Standing note: {n} outside path(s) copied into {ref}/; the note above names the copies, read-only references (#1067)."
 REF_SKIPPED = "Standing note: not copied, so a worker cannot read them; keep them out of worker briefs: {items} (#1067)."
-REF_SHARED = "Standing note: shared machine-wide paths, kept as written and never copied (a lock file, socket, FIFO or device, or a path the note passes to lockf or flock), so every worktree uses the same one; copy the note's lines as they are: {items} (#1279)."
-LOCK_WORDS = {"lockf", "flock"}
 REF_READ = "Standing note: a research worker may read these outside paths read-only; name them in its brief; fleet spawn keeps a research worker whose brief names one on this machine, since a remote machine lacks them: {items} (#1089, #1132)."
 REF_READ_1089 = "Standing note: a research worker may read these outside paths read-only; name them in its brief and spawn it with --machine local, since a remote machine lacks them: {items} (#1089)."  # parsing only: the line a lead brief written before #1132 holds
 
@@ -57,19 +56,6 @@ def research_reads(sd: str | Path) -> list[str]:  # the outside paths the lead b
             if ln.startswith(head) and ln.endswith(tail) and len(ln) >= len(head) + len(tail):
                 mid = ln[len(head):len(ln) - len(tail)]
                 return [os.path.normpath(os.path.expanduser(t)) for t in mid.split("; ") if t]
-    return []
-
-
-def shared_paths(sd: str | Path) -> list[str]:  # the shared machine-wide paths the lead brief's REF_SHARED line lists (#1364)
-    try:
-        rows = (Path(sd) / "briefs" / "lead.md").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    head, tail = REF_SHARED.split("{items}")
-    for ln in rows:
-        if ln.startswith(head) and ln.endswith(tail) and len(ln) >= len(head) + len(tail):
-            items = (t.strip().removesuffix(".") for t in ln[len(head):len(ln) - len(tail)].split("; "))
-            return [t for t in items if t]
     return []
 
 
@@ -106,28 +92,6 @@ def _ref_files(p: str, limit: int | None = None) -> list[str]:  # regular non-sy
         if limit is not None and len(out) > limit:
             return out[:limit + 1]  # one past the limit is enough to be over the cap
     return out
-
-
-def lock_args(note: str) -> set[str]:  # the paths NOTE passes to lockf or flock, options and numbers skipped (#1279)
-    import fleet  # noqa: E402
-    found: set[str] = set()
-    for line in note.splitlines():
-        words = [x.strip("`'\"()[]{}<>,;:") for x in line.split()]
-        for i, word in enumerate(words):
-            if os.path.basename(word) not in LOCK_WORDS:
-                continue
-            for nxt in words[i + 1:]:
-                if nxt.startswith("-") or re.fullmatch(r"\d*\.?\d+", nxt):  # flock -w takes fractions
-                    continue  # an option or a number
-                m = fleet.OUT_TOKEN.match(nxt)
-                if m:
-                    found.add(m.group(1).rstrip("./"))
-                break  # the first other word ends the scan
-    return found
-
-
-def is_shared_path(tok: str, path: str, locks: set[str]) -> bool:  # a machine-wide path stays as written: a lockf/flock argument, a `.lock` file, a socket or FIFO (#1279, #1562)
-    return tok in locks or os.path.basename(path).lower().endswith(".lock") or (os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path))
 
 
 def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279)
@@ -259,17 +223,6 @@ SPEC_LEAD = ("An issue that links a spec, plan or design doc (a path or URL in i
 REOPEN_RULE = ("Reopened issues and comments: a reopened issue was fixed once and came back, so plan it and never leave it out as "
                "already fixed or shipped; a comment can narrow or extend what its issue asks (a contract, a regression), so plan "
                "the body and its comments together.")
-HOST_RULE = ("Host bans: a machine your standing note or an issue bans is kept out only by placement config, never by brief text: "
-             "before your first spawn run `{sl} fleet placement exclude <label> --plan .superlite` (`{sl} fleet placement --plan "
-             ".superlite` lists the labels); spawn then never places a worker there and `--machine <label>` exits 2; "
-             "`{sl} fleet placement local --plan .superlite` keeps every worker on this machine.")
-GATE_RULE = ("Gates: a gate that refuses (the disk floor, the machine gate, a lint or test gate) is passed only by fixing its cause or "
-             "by asking main, never by lowering its threshold yourself (SUPERLITE_DISK_FLOOR_GB, SUPERLITE_DISK_WARN_GB, "
-             "SUPERLITE_MACHINE_FLOOR); a disk refusal: run `{sl} trees clean --plan .superlite` and remove your own build output, "
-             "then rerun; still refused: ask main in .superlite/question.json.")
-CONFLICT_RULE = ("Merge conflicts: before you report a conflict risk with the default branch (a concern, a note, a question), run "
-                 "`git fetch origin` and `git merge-tree --write-tree origin/<default branch> HEAD` and report its result: exit 0 is a "
-                 "clean merge, so there is no risk to report; exit 1 lists the conflicting files: name them.")
 CI_RULE = ("PR checks: a check `merge` reports red (exit 6 RED, lock held) is fixed in this batch with fixers, also a failing test your "
            "files do not seem to touch (reproduce it with `{sl} run_tests` first), then run merge again; never ask main to rerun a red "
            f"check. `merge` ends this run (`{{sl}} orchestrator end`) right before `{TOOL} ship`, so its records reach the main checkout's "
@@ -340,44 +293,13 @@ QUESTION_CAP = ("Question cap: rank your open questions by what the answer saves
                 "then those whose answer shrinks the plan or makes a task mechanical enough for a cheaper model), ask at most 2 "
                 "rounds of 4 (one .superlite/question.json each) and rule the rest as `Ruling:` lines in .superlite/pr-body.md, "
                 "where main and the user can veto them.")
-CODE_RULE = ("Code questions go to a researcher worker, one pointed brief per question (the question, the files or symbols to start "
-             "from, the answer you need): `{sl} fleet spawn --role research --brief <abs file> --label R<n> --wait --timeout 540000 "
-             "--plan .superlite` (several at once: spawn each with --brief, then one wave wait); a research brief's one writable file is its "
-             "`Output: <abs file>` line (the path as the first word after the label), and `--web` gives the worker WebSearch and "
-             "WebFetch; read a file yourself only when you are about to rule on it.")
-WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave with `{sl} fleet wait --wave --timeout 540000 --plan "
-             ".superlite` in the foreground (it returns when every busy worker reported, or at the first failure; add `--tests "
-             "<summary path>` for a `run_tests --background` run, so one wait covers both; on TIMEOUT run it again), never as a "
-             "background command: under memory pressure Claude Code stops an idle session's background commands, and a restarted "
-             "wait still reports every worker that finished meanwhile. A shell loop that polls (`sleep`, `until grep`) is a defect: "
-             "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off "
-             + (f"`{TOOL} remote '<command>'` run" if ship_tool.name() else "remote run")
-             + ") gets no background wait "
-             "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
-             "into several such calls.")
 
-BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final review (UI screenshots go in .superlite/render/, its packet lists them), the test layers. "
-              "Builds: the verdict is `sl run_tests` (the project's test command"
-              + (f"; a project with `.{TOOL}` runs `{TOOL} test`, which a build pool may place on another Mac, and a full run whose "
-                 f"tree a green {TOOL} test stamp covers" if ship_tool.name() else "; a full run whose tree a green test stamp covers")
-              + " returns that "
-              "result without a run); task trees build in <tree>/.build/DerivedData and any build of your own goes under .build/ of the "
-              "worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes "
-              "scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs "
-              "only when an issue's acceptance asks for a running-app check; copy this sentence into every worker brief.")
-CHECKPOINT_RULE = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `{sl} autocommit apply --plan .superlite` "
-                   "puts every task on the branch before `{sl} finish`; a run with no plan task ids (a debug run with scope from "
-                   "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")
 FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution lines once, at the start: `{sl} autocommit trailers "
                 "--plan .superlite --trailer \"Key: value\"`, one `--trailer` per attribution line your harness requires; commit_task, "
                 "autocommit apply and finish end every commit with them; " + CHECKPOINT_RULE + "), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
                 "archives), then the run its `stamp:` line names, on that clean tree (none for a `stamp: none (<why>)` line), then ship; commit nothing after the stamped "
                 "full run (a test stamp covers only HEAD's exact tree), and never report DONE with uncommitted work or tasks that "
                 "are only checkpoints.")
-FIX_ROUND = ("Fix round (#1383): after a fix round that follows a final review (findings main sends after your DONE too), append "
-             "`- final review round <n>: <verdict>` to .superlite/progress.md, add ` (superseded)` to each `Ruling:` line the round replaced, "
-             "rerun `{sl} run_tests --full --plan .superlite`, then `{sl} finish --plan .superlite` again (it regenerates the build report "
-             "and recommits it with the ledger copy) before you report; run no `{sl} orchestrator end` before that.")
 PLAN_STOP = ("this is the plan phase: a build lead on a cheaper model (run config lead.build_model) runs your plan; it reads the plan, "
              ".superlite/notes.md and the batch record, never your transcript, so write every ruling the build needs into the plan. "
              "Dispatch no implementer, review and ship nothing. Once `{sl} plan_tools lint --plan <plan> --spec <plan> --stable` passes, "

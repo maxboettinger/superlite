@@ -88,13 +88,13 @@ import pyroots  # noqa: E402
 import _pyrun  # noqa: E402
 from pool import currents  # noqa: E402
 import state  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores.ledger import append_ledger, COMMIT_LINE, committed_tasks, SURROGATE  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 DEFAULT_LEDGER = ".superlite/progress.md"
 DEFAULT_LOG = ".superlite/incidents.jsonl"
 IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking
 SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer
-COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")
-SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8
 RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}
 TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")
 
@@ -692,17 +692,6 @@ def is_module(path: str) -> bool:
             and not is_fixture(path))
 
 
-def append_ledger(ledger: str | Path, line: str) -> None:
-    p = Path(ledger)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    line = SURROGATE.sub("\ufffd", line)
-    new = not p.exists() or p.stat().st_size == 0
-    with open(p, "a", encoding="utf-8", newline="\n") as f:
-        if new:
-            f.write("# Progress ledger\n\n")
-        f.write(line + "\n")
-
-
 def setup_exclude() -> bool:
     """Add `.superlite/` to the repo's .git/info/exclude (idempotent); True if it did."""
     r = git("rev-parse", "--git-path", "info/exclude", check=False)
@@ -792,18 +781,6 @@ def release_agents(pool_path: str | Path, tids: Collection[str]) -> None:
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps(pool, indent=1) + "\n", encoding="utf-8")
         tmp.replace(p)
-
-
-def committed_tasks(ledger: str | Path) -> set[str]:
-    p = Path(ledger)
-    if not p.exists():
-        return set()
-    out: set[str] = set()
-    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
-        m = COMMIT_LINE.match(ln)
-        if m:
-            out.add(m.group(1))
-    return out
 
 
 ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (?:`([^`]+)`|(\S+)) - ")

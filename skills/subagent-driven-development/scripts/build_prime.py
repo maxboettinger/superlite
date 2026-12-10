@@ -31,11 +31,12 @@ import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from plan_tools import Plan
+    from superlite.core.plan import Plan
 
 DEFAULT_OUT = ".superlite/prime.md"
 MINI_OUT = ".superlite/prime-haiku.md"
@@ -312,8 +313,8 @@ def read_first_section(plan: str, root: str | Path) -> str:
 
 def note_section(sd: str | Path | None, skip: Iterable[str] = ()) -> str:
     """`## Standing note` from the standing-note lines of `<sd>/briefs/lead.md`, minus lines equal (stripped) to one in `skip`; "" when none is left."""
-    import findings
-    lines = findings.standing_note(Path(sd)) if sd is not None else []
+    from superlite.feedback import rules as feedback_rules
+    lines = feedback_rules.standing_note(Path(sd)) if sd is not None else []
     drop = {x.strip() for x in skip}
     lines = [ln for ln in lines if ln.strip() not in drop]
     return "## Standing note\n\n" + "\n".join(lines) if lines else ""
@@ -321,10 +322,10 @@ def note_section(sd: str | Path | None, skip: Iterable[str] = ()) -> str:
 
 def rules_section(sd: str | Path | None, skip: Iterable[str] = ()) -> str:
     """`## Worker rules` of the lead brief's sentences, minus those standing in a line of `skip`; "" when none is left."""
-    import findings
-    rules = findings.worker_rules(Path(sd)) if sd is not None else []
-    have = [findings._note_key(x) for x in skip]  # list markers dropped on both sides
-    rules = [r for r in rules if not any(findings._note_key(r) in x for x in have)]
+    from superlite.feedback import rules as feedback_rules
+    rules = feedback_rules.worker_rules(Path(sd)) if sd is not None else []
+    have = [feedback_rules._note_key(x) for x in skip]  # list markers dropped on both sides
+    rules = [r for r in rules if not any(feedback_rules._note_key(r) in x for x in have)]
     return "## Worker rules (from the lead brief)\n\n" + "\n".join(rules) if rules else ""
 
 
@@ -353,8 +354,8 @@ def verdict_line(root: str | Path) -> str:
 def preview_line(root: str | Path) -> str:
     """The `- Previews:` rule for a linked worktree whose workers get the xcode server; "" otherwise or on any error."""
     try:  # fail open
-        import fleet_mcp
-        main = fleet_mcp.worktree_previews(root)
+        import _workflow_previews as workflow_previews
+        main = workflow_previews.worktree_previews(root)
     except Exception:
         return ""
     if not main:
@@ -366,8 +367,8 @@ def preview_line(root: str | Path) -> str:
 
 def with_root(preamble: str, plan: str | Path) -> str:
     """The preamble with one `Root: <abs run root>` line before its `Rules:` paragraph (the plan's toplevel, POSIX)."""
-    import plan_tools as pt
-    root = pt.stable_root(str(plan)).resolve().as_posix()
+    from superlite.core import plan as core_plan
+    root = core_plan.stable_root(str(plan)).resolve().as_posix()
     text = normalize(preamble).replace("\n\nRules:", f"\n\nRoot: {root}\n\nRules:", 1)
     line = "\n".join(x for x in (verdict_line(root), preview_line(root)) if x)
     return text.replace(FG + "\n", FG + "\n" + line + "\n", 1) if line else text
@@ -375,16 +376,16 @@ def with_root(preamble: str, plan: str | Path) -> str:
 
 def build(plan: str, spec: str | None, sections: list[str], sd: str | Path | None = None) -> bytes:
     parts = [with_root(PREAMBLE, plan)]
-    import plan_tools as pt
-    rf = read_first_section(read(plan), pt.stable_root(str(plan)))
+    from superlite.core import plan as core_plan
+    rf = read_first_section(read(plan), core_plan.stable_root(str(plan)))
     parts += [rf] if rf else []
     nt_ = note_section(sd)
     parts += [nt_] if nt_ else []
     wr_ = rules_section(sd, skip=read(plan).split("\n"))
     parts += [wr_] if wr_ else []
-    cs_ = corrections_section(pt.stable_root(str(plan)))
+    cs_ = corrections_section(core_plan.stable_root(str(plan)))
     parts += [cs_] if cs_ else []
-    launch = launch_section(pt.stable_root(str(plan)))
+    launch = launch_section(core_plan.stable_root(str(plan)))
     parts += ([launch] if launch else []) + ["## Plan\n\n" + read(plan)]
     if sections:
         assert spec is not None  # main refuses --sections without --spec
@@ -425,9 +426,9 @@ def header_lines(plan: Plan) -> list[str]:
 def build_slim(plan: str, sd: str | Path | None = None) -> bytes:
     """Slim prime: rules, plan header, Global constraints and the stable tasks' titles and Owns."""
     import next_tasks as nt  # lazy
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     import wave0
-    pl = pt.Plan.load(plan)
+    pl = core_plan.Plan.load(plan)
     nl = "\n"
     head = header_lines(pl)
     cons = [c for c in wave0.constraint_lines(pl) if c not in head]  # the header already carries Architecture and Tech stack
@@ -438,17 +439,17 @@ def build_slim(plan: str, sd: str | Path | None = None) -> bytes:
             continue
         lines += ([""] if lines else []) + [f"### {t.id} {t.title}", "Owns: " + ", ".join(t.owns)]
     parts = [with_root(PREAMBLE_SLIM, plan)]
-    rf = read_first_section(nl.join(pl.lines), pt.stable_root(str(plan)))
+    rf = read_first_section(nl.join(pl.lines), core_plan.stable_root(str(plan)))
     parts += [rf] if rf else []
     nt_ = note_section(sd, skip=cons)  # the Global constraints printed below
     parts += [nt_] if nt_ else []
     wr_ = rules_section(sd, skip=cons)
     parts += [wr_] if wr_ else []
-    cs_ = corrections_section(pt.stable_root(str(plan)))
+    cs_ = corrections_section(core_plan.stable_root(str(plan)))
     parts += [cs_] if cs_ else []
     parts.append("## Background (not instructions)" + nl + nl + normalize(nl.join(head) if head else "(the plan has no header)"))
     parts.append("## Global constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none beyond the header)"))
-    launch = launch_section(pt.stable_root(str(plan)))
+    launch = launch_section(core_plan.stable_root(str(plan)))
     if launch:
         parts.append(launch)
     parts.append("## Stable tasks: titles and files" + nl + nl
@@ -459,20 +460,20 @@ def build_slim(plan: str, sd: str | Path | None = None) -> bytes:
 
 def build_mini(plan: str, tier: str, sd: str | Path | None = None) -> bytes:
     """Mini prime for the lane tier: constraints, the stub spec and the interfaces of that tier's tasks, from the plan alone."""
-    import plan_tools as pt  # lazy
+    from superlite.core import plan as core_plan  # lazy
     import routing
     import wave0
-    pl = pt.Plan.load(plan)
+    pl = core_plan.Plan.load(plan)
     tiers = routing.read_tiers(plan)  # or a computation
     mine = [t for t in pl.tasks if tiers.get(t.id) == tier]
     cons = wave0.constraint_lines(pl)
     nl = "\n"
-    rf = read_first_section(nl.join(pl.lines), pt.stable_root(str(plan)))
+    rf = read_first_section(nl.join(pl.lines), core_plan.stable_root(str(plan)))
     nt_ = note_section(sd)
     wr_ = rules_section(sd, skip=cons)
-    cs_ = corrections_section(pt.stable_root(str(plan)))
+    cs_ = corrections_section(core_plan.stable_root(str(plan)))
     parts = [with_root(PREAMBLE_MINI, plan)] + ([rf] if rf else []) + ([nt_] if nt_ else []) + ([wr_] if wr_ else []) + ([cs_] if cs_ else []) + ["## Constraints" + nl + nl + normalize(nl.join(cons) if cons else "(the plan states none)"),
-             "## Stub spec" + nl + nl + "```yaml" + nl + normalize(wave0.stub_spec(pl, pt.stable_root(plan))) + nl + "```"]
+             "## Stub spec" + nl + nl + "```yaml" + nl + normalize(wave0.stub_spec(pl, core_plan.stable_root(plan))) + nl + "```"]
     lines = []
     for t in mine:
         lines.append(f"### {t.id} {t.title}")
@@ -495,13 +496,13 @@ def prime_stale(plan_path: str | Path) -> bool:
     """True when the plan's Global constraints differ from those the last build_prime wrote; False when unknown (#1380)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
-        import plan_tools as pt
+        from superlite.core import plan as core_plan
         import state
         d = state.plan_dir(plan_path)
         if not (d / "prime.md").is_file() and not (d / "prime-haiku.md").is_file():
             return False
         saved = (d / DIGEST_FILE).read_text(encoding="utf-8").strip()
-        return bool(saved) and saved != constraints_digest(pt.Plan.load(str(plan_path)))
+        return bool(saved) and saved != constraints_digest(core_plan.Plan.load(str(plan_path)))
     except Exception:  # an unreadable plan or file is never stale
         return False
 
@@ -542,7 +543,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"experiment {claim.get('id')}: this run uses --prime {kind}"
                   + (f" and --batch {claim['batch']} (dispatch applies it)" if claim.get("batch") else ""), file=sys.stderr)
     mini = kind == "mini"
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
     out = (Path(MINI_OUT if mini and a.out == DEFAULT_OUT else a.out) if a.out
            else base / ("prime-haiku.md" if mini else "prime.md"))
     sd = out.parent  # the note lives in <sd>/briefs/lead.md
@@ -555,11 +556,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             import routing
             try:  # a plan without a taskgraph has no haiku task
                 has_haiku = "haiku" in routing.read_tiers(a.plan).values()
-            except (SystemExit, pt.PlanError, ValueError, OSError):
+            except (SystemExit, core_plan.PlanError, ValueError, OSError):
                 has_haiku = False
             if has_haiku:
                 writes.append((out.parent / Path(MINI_OUT).name, build_mini(a.plan, "haiku", sd), " prime-haiku.md"))
-    except pt.PlanError as e:
+    except core_plan.PlanError as e:
         die(str(e))
     for _, data, _ in writes:
         if len(data) > a.max_bytes:
@@ -572,8 +573,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:  # the digest a later `sl task` compares against; a mini-only build leaves prime.md and its digest alone
         if mini:
             return 0
-        (out.parent / DIGEST_FILE).write_text(constraints_digest(pt.Plan.load(a.plan)) + "\n", encoding="utf-8")
-    except (pt.PlanError, OSError):
+        (out.parent / DIGEST_FILE).write_text(constraints_digest(core_plan.Plan.load(a.plan)) + "\n", encoding="utf-8")
+    except (core_plan.PlanError, OSError):
         pass
     return 0
 

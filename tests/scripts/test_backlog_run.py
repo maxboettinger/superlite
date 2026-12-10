@@ -83,7 +83,7 @@ def test_bk_leaks_no_fake_into_a_module_first_imported_under_it(tmp_path, monkey
         put(ns, b("B1", ["a.py"]))
         assert run(capsys, "start", "B1", "--cap", "1")[0] == 0
     import run_archive
-    assert not isinstance(run_archive.worktree, types.SimpleNamespace)
+    assert not isinstance(getattr(run_archive, "worktree", None), types.SimpleNamespace)  # run_archive reaches git through superlite.core.git since W2.0
     assert run_archive.archive_dir(ns.sd).parts[-2:] == (".superlite", "runs")
 
 def test_start_refusals(bk, capsys):

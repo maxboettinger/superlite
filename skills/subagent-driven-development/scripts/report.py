@@ -35,43 +35,15 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import metrics  # noqa: E402
-import plan_tools as pt  # noqa: E402
 import predict  # noqa: E402
 import run_archive  # noqa: E402
 import scoreboard  # noqa: E402
 from budget import COORDINATOR_TARGET_USD  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.paths import stored_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _orchestrator_projection import _sha, build_projection, PROJECTION, save_projection  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
-PROJECTION = "projection.json"
 TOP_MISSES = 5
-
-
-def _sha(path: str | Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
-
-
-def build_projection(plan_path: str | Path | None) -> dict[str, Any]:
-    """The forecast: per-task minutes and cost, run totals, wall-clock (CPM build minutes) and the critical path."""
-    plan = pt.Plan.load(str(plan_path))
-    rep = pt.schedule_report(plan, pt.build_parser().parse_args(["schedule", "--plan", "x"]))
-    pred = predict.predict_plan(plan, predict.load_models(), predict.load_coef())
-    times = rep["times"]
-    tasks = {t: {"pred_min": round(times[t], 3), "model": (pred["tasks"].get(t) or {}).get("model"),
-                 "cost_usd": ((pred["tasks"].get(t) or {}).get("cost") or {}).get("total")} for t in times}
-    return {"v": 1, "saved": datetime.now().isoformat(timespec="seconds"), "plan_sha": _sha(str(plan_path)),
-            "wall_min": round(rep["build_min"], 3), "critical_path": list(rep["critical_path"]),
-            "critical_path_min": round(rep["critical_path_min"], 3), "peak_width": rep["peak_width"],
-            "sum_task_min": round(sum(times.values()), 3), "cost_usd": pred["totals"]["cost_usd"]["total"],
-            "agents": len(times), "tasks": tasks}
-
-
-def save_projection(plan_path: str | Path, sl_dir: str | Path, force: bool = False) -> Path | None:
-    """Write `.superlite/projection.json` once (the first successful stable lint); later calls keep the forecast."""
-    out = Path(sl_dir) / PROJECTION
-    if out.is_file() and not force:
-        return None
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(build_projection(plan_path), indent=1), encoding="utf-8")
-    return out
 
 
 def load_projection(plan_path: str | Path | None, sl_dir: str | Path) -> tuple[dict[str, Any] | None, str]:
@@ -309,13 +281,6 @@ def summary(c: dict[str, Any], path: str) -> str:
         out.append(f"  partial forecast: {part[0]} of {part[1]} tasks; wall-clock and agents not compared")
     out += ["  takeaway: " + takeaway(c), f"Full report: {path}"]
     return "\n".join(out) + "\n"
-
-
-def stored_paths(plan_path: str | Path) -> tuple[Path, Path]:
-    """`<plan dir>/<plan basename>.build-report.md` and `.build-report.json`: one pair per build, next to the archived plan.
-    Not `<plan>.report.md`: a plan task may own that name."""
-    p = Path(plan_path)
-    return p.with_name(p.stem + ".build-report.md"), p.with_name(p.stem + ".build-report.json")
 
 
 def legacy_paths(plan_path: str | Path) -> tuple[Path, Path]:
@@ -634,9 +599,9 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
     if a.batches:
-        import backlog_state
+        from superlite.core import git as core_git
         import batch_cost
-        rows = batch_cost.read_rows(a.root or backlog_state.main_root(state.default_root().resolve()))
+        rows = batch_cost.read_rows(a.root or core_git.main_root(state.default_root().resolve()))
         sys.stdout.write(json.dumps(batches_json(rows), indent=1) + "\n" if a.json else batches_text(rows))
         return 0
     if a.list or a.show:

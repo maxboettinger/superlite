@@ -33,6 +33,8 @@ import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import git, is_linked, no_repo_reason  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -61,11 +63,6 @@ class BadFolder(Exception):
     """The --dir name is not a valid folder name."""
 
 
-def git(root: str | Path, *args: str) -> tuple[int, str, str]:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return r.returncode, r.stdout.strip(), r.stderr.strip()
-
-
 def _bare_common(start: str | Path) -> Path | None:
     """-> the common git dir (Path) when `start` is a bare-flagged normal checkout, else None."""
     if git(start, "rev-parse", "--is-bare-repository")[1] != "true":
@@ -84,27 +81,6 @@ def bare_flag(start: str | Path) -> str:
 def slug(topic: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40].strip("-")
     return s or "change"
-
-
-def is_linked(root: str | Path) -> bool:
-    try:
-        text = (Path(root) / ".git").read_text(encoding="utf-8", errors="replace")
-    except OSError:  # no .git file (a directory raises too)
-        return False
-    for line in text.splitlines():
-        if line.startswith("gitdir:"):
-            parts = line[7:].strip().replace("\\", "/").rstrip("/").split("/")
-            return len(parts) >= 2 and parts[-2] == "worktrees"
-    return False
-
-
-def no_repo_reason(start: str | Path) -> str:
-    """-> why `start` is not usable as a repository ('' when it is)."""
-    if git(start, "rev-parse", "--show-toplevel")[0]:
-        return "no git repository"
-    if git(start, "rev-parse", "--verify", "-q", "HEAD")[0]:
-        return "no commit yet"
-    return ""
 
 
 def add_exclude(root: str | Path, rel: str, probe: str) -> None:
@@ -212,8 +188,8 @@ def run_plan(root: str | Path) -> Path | None:
 def _plan_owns(plan: str | Path) -> list[str]:
     """-> every Owns entry of the plan's tasks ([] when the plan is unreadable)."""
     try:
-        import plan_tools  # noqa: E402 | lazy: only an open run's plan needs it
-        return [o for t in plan_tools.Plan.load(str(plan)).tasks for o in t.owns]
+        from superlite.core import plan as core_plan  # noqa: E402 | lazy: only an open run's plan needs it
+        return [o for t in core_plan.Plan.load(str(plan)).tasks for o in t.owns]
     except Exception:  # warn only: a broken plan gives no files
         return []
 
@@ -302,8 +278,8 @@ def record_link(path: Path, fresh: bool = False) -> Path | None:
 def default_ref(top: str | Path) -> str | None:
     """-> the default branch ref of the repository of `top` (origin/HEAD, origin/main, main, master), None when none resolves or on any failure."""
     try:
-        import finish  # noqa: E402 | lazy
-        ref: str | None = finish._default_ref(git, top)
+        from superlite.core import git as core_git  # noqa: E402 | lazy
+        ref: str | None = core_git._default_ref(git, top)
         return ref
     except Exception:
         return None
@@ -316,12 +292,12 @@ def idle_run(path: str | Path, ref: str | None) -> bool:
         if not ref:
             return False
         import state  # noqa: E402 | lazy
-        import orchestrator  # noqa: E402 | lazy
-        import fleet_state  # noqa: E402 | lazy
+        from superlite.core import owners as core_owners  # noqa: E402 | lazy
+        from superlite.core.stores import fleet as fleet_store  # noqa: E402 | lazy
         sd = Path(path) / ".superlite"
         other = state.live_owner(sd)
         if other:
-            if orchestrator.alive_owner(sd) is not None:
+            if core_owners.alive_owner(sd) is not None:
                 return False
             try:
                 lines = state._binding(other).read_text(encoding="utf-8").splitlines()
@@ -330,7 +306,7 @@ def idle_run(path: str | Path, ref: str | None) -> bool:
             pid_text = lines[1].strip() if len(lines) > 1 else ""
             if os.name == "nt" or not pid_text.isascii() or not pid_text.isdigit() or int(pid_text) <= 0:  # no usable pid (or Windows, no probe): unknown is live
                 return False
-        if any(fleet_state.workers(sd, s) for s in ("starting", "busy")):
+        if any(fleet_store.workers(sd, s) for s in ("starting", "busy")):
             return False
         rc, out, _ = git(path, "rev-list", "--count", f"{ref}..HEAD")
         if rc or out != "0":

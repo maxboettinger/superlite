@@ -49,7 +49,8 @@ CONFIG_DIR = SCRIPT_DIR.parent / "config"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import plan_tools  # noqa: E402  (plan_tools imports this module lazily, so no cycle)
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import plan as core_plan  # noqa: E402  (plan_tools imports this module lazily, so no cycle)
 
 
 FINAL_REVIEW_DEFAULTS = {"rounds": 1.25, "round_min": 2.5, "usd_round": 0.5, "history_runs": 30, "history_min_runs": 5, "max_rounds": 8}
@@ -362,7 +363,7 @@ def count_cases(path: Path) -> int:  # cached on path, mtime_ns and size
         return 0
 
 
-def suite_cases(task: plan_tools.Task, root: str | Path) -> tuple[list[str], int]:
+def suite_cases(task: core_plan.Task, root: str | Path) -> tuple[list[str], int]:
     """(files, cases): the existing test files a task's runs rerun (relative paths) and their case count."""
     root = Path(root).resolve()
     if str(SCRIPT_DIR) not in sys.path:
@@ -419,7 +420,7 @@ def suite_cases(task: plan_tools.Task, root: str | Path) -> tuple[list[str], int
     return files, cases
 
 
-def suite_info(task: plan_tools.Task, coef: dict[str, Any]) -> dict[str, Any] | None:  # with live inputs, else None
+def suite_info(task: core_plan.Task, coef: dict[str, Any]) -> dict[str, Any] | None:  # with live inputs, else None
     """{files, cases, case_s, overhead_s (above 0), run_min} of the task's existing test cases; None without live inputs, a root or cases."""
     lv = coef.get("live") or {}
     if not lv.get("root"):
@@ -496,7 +497,7 @@ def strip_live(coef: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def is_prose(task: plan_tools.Task, coef: dict[str, Any]) -> bool:
+def is_prose(task: core_plan.Task, coef: dict[str, Any]) -> bool:
     """Kind: prose, or every owned file has a prose extension; Kind: mechanical never."""
     kind = str(task.field_text("kind") or "").lower()
     if "mechanical" in kind:
@@ -537,7 +538,7 @@ def time_from(feats: dict[str, Any], model: str, models: dict[str, Any], coef: d
     return total
 
 
-def context_from(task: plan_tools.Task, feats: dict[str, Any], coef: dict[str, Any]) -> int:
+def context_from(task: core_plan.Task, feats: dict[str, Any], coef: dict[str, Any]) -> int:
     c = coef["context"]
     docs = feats.get("docs_chars")
     if docs is None:
@@ -571,7 +572,7 @@ def cost_from(feats: dict[str, Any], peak: int, model: str, models: dict[str, An
     return {"usd": {k: round(v, 6) for k, v in cost.items()}, "tokens": {k: int(round(v)) for k, v in tokens.items()}}
 
 
-def task_features(task: plan_tools.Task, coef: dict[str, Any]) -> tuple[dict[str, Any], str]:
+def task_features(task: core_plan.Task, coef: dict[str, Any]) -> tuple[dict[str, Any], str]:
     raw = task.features
     d = coef["defaults"]
     feats = {
@@ -592,7 +593,7 @@ def task_features(task: plan_tools.Task, coef: dict[str, Any]) -> tuple[dict[str
     return feats, source
 
 
-def _section_name(plan: plan_tools.Plan, task: plan_tools.Task) -> str:  # the task's `## ` section, `Package:` and a trailing (...) stripped; "" when none
+def _section_name(plan: core_plan.Plan, task: core_plan.Task) -> str:  # the task's `## ` section, `Package:` and a trailing (...) stripped; "" when none
     name = ""
     for i, ln in enumerate(plan.lines[: task.line + 1]):
         if not plan.fenced[i] and re.match(r"^## (?!#)", ln):
@@ -600,7 +601,7 @@ def _section_name(plan: plan_tools.Plan, task: plan_tools.Task) -> str:  # the t
     return name
 
 
-def security_review(task: plan_tools.Task, plan: plan_tools.Plan | None, coef: dict[str, Any]) -> list[str]:
+def security_review(task: core_plan.Task, plan: core_plan.Plan | None, coef: dict[str, Any]) -> list[str]:
     """Why a task's package is security-flagged: Review Focus lines of its package naming a `review.words` word."""
     cfg = dict(REVIEW_DEFAULTS, **(coef.get("review") or {}))
     if plan is None or float(cfg["rounds"]) <= 0:
@@ -610,11 +611,11 @@ def security_review(task: plan_tools.Task, plan: plan_tools.Plan | None, coef: d
     sec = _section_name(plan, task)
     if sec:
         parts.add(sec)
-    focus = plan_tools.review_focus_cases(plan)
+    focus = core_plan.review_focus_cases(plan)
     return [f"Review Focus {pkg}: {', '.join(sorted(cases & words))}" for pkg, cases in focus.items() if pkg in parts and cases & words]
 
 
-def predict_task(task: plan_tools.Task, models: dict[str, Any], coef: dict[str, Any], plan: plan_tools.Plan | None = None) -> dict[str, Any]:
+def predict_task(task: core_plan.Task, models: dict[str, Any], coef: dict[str, Any], plan: core_plan.Plan | None = None) -> dict[str, Any]:
     feats, source = task_features(task, coef)
     model = resolve_model(feats["model"], models, coef)
     minutes = time_from(feats, model, models, coef)
@@ -689,7 +690,7 @@ def predict_task(task: plan_tools.Task, models: dict[str, Any], coef: dict[str, 
     return out
 
 
-def predict_plan(plan: plan_tools.Plan, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:
+def predict_plan(plan: core_plan.Plan, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:
     tasks = {}
     totals = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0, "total": 0.0}
     minutes = 0.0
@@ -881,10 +882,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.plan:
             ap.error("--plan is required (or use --refit)")
-        plan = plan_tools.Plan.load(args.plan)
+        plan = core_plan.Plan.load(args.plan)
         print(json.dumps(predict_plan(plan, models, coef), indent=2, ensure_ascii=False))
         return 0
-    except (PredictError, plan_tools.PlanError) as exc:
+    except (PredictError, core_plan.PlanError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         code: int = getattr(exc, "code", 2)
         return code

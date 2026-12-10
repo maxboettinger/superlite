@@ -26,10 +26,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 FAMILIES = ("fable", "mythos", "haiku", "sonnet", "opus")
@@ -569,8 +570,8 @@ def task_records(sl_dir: str | Path, plan_path: str | Path | None = None, prices
     plan = None
     if plan_path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import plan_tools as pt
-        plan = pt.Plan.load(str(plan_path))
+        from superlite.core import plan as core_plan
+        plan = core_plan.Plan.load(str(plan_path))
     agents = agent_records(sl_dir, {t.id for t in plan.tasks} if plan else None)
     recs: dict[str, dict[str, Any]] = {}
 
@@ -651,13 +652,13 @@ def task_records(sl_dir: str | Path, plan_path: str | Path | None = None, prices
     return out
 
 
-def timing(rows: list[dict[str, Any]], plan: pt.Plan | None) -> None:
+def timing(rows: list[dict[str, Any]], plan: core_plan.Plan | None) -> None:
     """slack_s, start_lag_s and on_critical_path from the actual start and finish times (as bench/taskmetrics.py)."""
     graph = {}
     if plan is not None:
-        import plan_tools as pt
+        from superlite.core import plan as core_plan
         try:
-            graph = pt.parse_taskgraph(plan)
+            graph = core_plan.parse_taskgraph(plan)
         except Exception:  # noqa: BLE001
             graph = {}
     known = {r["task"]: r for r in rows if r["start_s"] is not None and r["done_s"] is not None}

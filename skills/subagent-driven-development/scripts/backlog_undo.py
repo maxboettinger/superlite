@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 POLL_S = 1
 STOP_WAIT_S = 10
@@ -52,13 +53,13 @@ def _refusal(b: dict[str, Any] | None, bid: str) -> str:
 
 def _stop_lead(root: Path, b: dict[str, Any]) -> str | None:  # None when stopped, else the BLOCKED line
     import fleet
-    import fleet_state
+    from superlite.core.stores import fleet as fleet_store
     bid, lead, agent = b["id"], b.get("lead"), b.get("agent")
     sd = Path(root) / ".superlite"
     pane = None
     if lead:
         try:
-            pane = (fleet_state.workers(sd).get(lead) or {}).get("pane_id")
+            pane = (fleet_store.workers(sd).get(lead) or {}).get("pane_id")
         except Exception:  # noqa: BLE001
             pane = None
         try:

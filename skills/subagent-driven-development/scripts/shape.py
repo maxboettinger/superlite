@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_tools as pt  # noqa: E402
+import _orchestrator_schedule as osched  # noqa: E402
 
 PRIMITIVE = re.compile(r"^(none|void|unit|null|undefined|bool|boolean|int|integer|float|number|str|string|bytes|any)$", re.I)
 CALL = re.compile(r"`?(?:(?:let|var|const)\s+\w+\s*(?::[^=]+)?=\s*)?(?:(?:try[?!]?|await|new|return)\s+)*([A-Za-z_][\w.]*)\s*\(")  # await/try/let x = before the call; searched, not anchored: the call may follow prose
@@ -208,10 +209,10 @@ def prune(plan_path: str, args: argparse.Namespace | None = None, sl_dir: str | 
             plan.lines[first:last] = _rewrite(plan.lines[first:last], removed)
         assert plan.path is not None  # Plan.load sets the path
         plan.path.write_bytes(plan.to_text().encode("utf-8"))
-    args = args or pt.build_parser().parse_args(["schedule", "--plan", plan_path, "--insert"])
+    args = args or osched.schedule_defaults(plan_path)
     args.insert, args.json = True, False
     fresh = pt.Plan.load(plan_path)
-    pt.insert_schedule(fresh, pt.schedule_report(fresh, args))
+    osched.insert_schedule(fresh, osched.schedule_report(fresh, args))
     return edges
 
 

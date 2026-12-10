@@ -15,7 +15,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from incident import append as _locked_append  # locked append with fsync
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores.incidents import append as _locked_append  # locked append with fsync
 
 LEDGER = "findings.jsonl"
 MAX_BYTES = 2 * 1024 * 1024

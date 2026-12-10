@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 
 def owner_text(sd: Path) -> str:
@@ -42,7 +43,7 @@ def owner_text(sd: Path) -> str:
 
 def clean_state(sd: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """(pool data, fleet data) with only well-formed entries: a corrupt or oddly shaped file never raises."""
-    import fleet_state
+    from superlite.core.stores import fleet as fleet_store
     import pool
     try:
         pool_data = pool.load(sd / "pool.json")
@@ -50,7 +51,7 @@ def clean_state(sd: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         pool_data = {}
     agents = pool_data.get("agents")
     pool_data = {"agents": [a for a in agents if isinstance(a, dict)] if isinstance(agents, list) else []}
-    fleet = dict(fleet_state.load(sd))
+    fleet = dict(fleet_store.load(sd))
     workers = fleet.get("workers")
     fleet["workers"] = {k: w for k, w in workers.items() if isinstance(w, dict)} if isinstance(workers, dict) else {}
     return pool_data, fleet
@@ -158,10 +159,10 @@ def running_map(sd: Path, pool_data: dict[str, Any], fleet: dict[str, Any]) -> d
 
 def task_states(sd: Path, ids: list[str], pool_data: dict[str, Any], fleet: dict[str, Any]) -> dict[str, str]:
     """{task id: "checkpointed" | "running (W1, ...)" | "held (reason)" | "open"} in the order of ids."""
-    import commit_task
+    from superlite.core.stores import ledger as ledger_store
     import next_tasks
     ledger = sd / "progress.md"
-    done = commit_task.committed_tasks(ledger)
+    done = ledger_store.committed_tasks(ledger)
     held = next_tasks.held_tasks(ledger)
     run = running_map(sd, pool_data, fleet)
     out = {}
@@ -293,9 +294,9 @@ def waiting_lines(sd: Path, now: float | None = None, alive: Callable[[int], boo
 
 
 def _has_tasks(plan: Path) -> bool:
-    import plan_tools
+    from superlite.core import plan as core_plan
     try:
-        return bool(plan_tools.Plan.load(str(plan)).tasks)
+        return bool(core_plan.Plan.load(str(plan)).tasks)
     except Exception:  # an unreadable plan has none
         return False
 
@@ -318,9 +319,9 @@ def _written_plan(wt: Path, since: int) -> Path | None:
 
 def lead_plan(w: dict[str, Any]) -> Path | None:
     """The plan a lead builds: its run's, else the spawn plan with tasks, else one it wrote since the spawn, else the spawn plan."""
-    import plan_tools
+    from superlite.core import plan as core_plan
     lsd = Path(w.get("lead_sd") or "")
-    run = plan_tools.run_plan(lsd)
+    run = core_plan.run_plan(lsd)
     if run is not None:
         return run
     spawn = Path(str(w["plan"])) if w.get("plan") else None
@@ -346,11 +347,11 @@ def task_title_lines(wid: str, w: dict[str, Any]) -> list[str]:
     if lsd is None:
         return []
     try:
-        import plan_tools
+        from superlite.core import plan as core_plan
         plan = lead_plan(w)
         if plan is None:
             return []
-        tasks = plan_tools.Plan.load(str(plan)).tasks
+        tasks = core_plan.Plan.load(str(plan)).tasks
         states = task_states(lsd, [t.id for t in tasks], *clean_state(lsd))
         return [f"  {i}/{len(tasks)} {t.title} ({t.id}, {states[t.id]})" for i, t in enumerate(tasks, 1)]
     except Exception:  # no line rather than a traceback
@@ -365,7 +366,7 @@ def lead_progress(wid: str, w: dict[str, Any], full: bool = False) -> str | None
     wt = w.get("worktree") or lsd.parent
     head = f"lead {wid} {wt}: "
     try:
-        import plan_tools
+        from superlite.core import plan as core_plan
         parts = []
         plan = lead_plan(w)
         pool_data, fleet = clean_state(lsd)
@@ -373,7 +374,7 @@ def lead_progress(wid: str, w: dict[str, Any], full: bool = False) -> str | None
             parts.append("plan: none yet")
         else:
             try:
-                ids = [t.id for t in plan_tools.Plan.load(str(plan)).tasks]
+                ids = [t.id for t in core_plan.Plan.load(str(plan)).tasks]
             except Exception:  # an unreadable plan is part of the line, never an error
                 parts.append(f"plan {plan} (unreadable)")
             else:
@@ -470,7 +471,7 @@ def backlog_line(sd: Path) -> str:
 
 def overview(sd: Path, plan: str | Path | None) -> list[str]:
     import orchestrator
-    import plan_tools
+    from superlite.core import plan as core_plan
     sd = Path(sd)
     pool_data, fleet = clean_state(sd)
     out = [f"run: {sd}; owner: {owner_text(sd)}", orchestrator.summary_line(sd)]
@@ -484,7 +485,7 @@ def overview(sd: Path, plan: str | Path | None) -> list[str]:
             out.append("plan: none found (pass --plan <plan.md>)")
     else:
         try:
-            tasks = plan_tools.Plan.load(str(plan)).tasks
+            tasks = core_plan.Plan.load(str(plan)).tasks
         except Exception as e:
             tasks = None
             out.append(f"plan: {plan} unreadable: {e}")

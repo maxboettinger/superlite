@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 MEDIANS = ("lead_usd", "total_usd", "lead_turns")  # rise above RISE flags
 MEANS = ("points", "first_pass")
@@ -120,9 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.root:
         root = Path(a.root)
     else:
-        import backlog_state
+        from superlite.core import git as core_git
         try:
-            root = backlog_state.main_root(Path.cwd())
+            root = core_git.main_root(Path.cwd())
         except RuntimeError as e:
             print(f"scoreboard: {e}", file=sys.stderr)
             return 2

@@ -15,8 +15,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_grade  # noqa: E402
 import batch_waits  # noqa: E402
-import fleet_io  # noqa: E402
-import fleet_state as fs  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import fleet as fleet_store  # noqa: E402
 import metrics  # noqa: E402
 
 TOKENS = ("input", "cache_read", "cache_write", "output", "thinking")
@@ -87,7 +87,7 @@ def _lead_transcripts(sd: str | Path, wid: str, worker: dict[str, Any]) -> list[
             continue
         if not isinstance(e, dict) or e.get("ev") != "stop" or e.get("agent_id") != wid or not e.get("transcript"):
             continue
-        if e["transcript"] not in out and fleet_io.own_stop(e, worker):
+        if e["transcript"] not in out and fleet_store.own_stop(e, worker):
             out.append(e["transcript"])
     return out
 
@@ -102,7 +102,7 @@ def _effort(worker: dict[str, Any] | None) -> str | None:
 
 def _one(sd: Path, batch: dict[str, Any], wid: str, recorded: str | None = None) -> dict[str, Any]:
     try:
-        state: Any = fs.load(sd)  # parsed fleet.json
+        state: Any = fleet_store.load(sd)  # parsed fleet.json
         worker = state["workers"].get(wid) or {}
     except (OSError, ValueError, KeyError, AttributeError):
         worker = {}

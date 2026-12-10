@@ -72,7 +72,6 @@ import accounts  # noqa: E402
 import fleet_remote_account  # noqa: E402
 import fleet_report  # noqa: E402
 import fleet_state as fs  # noqa: E402
-import findings  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import metrics as mx  # noqa: E402
 import next_tasks as nt  # noqa: E402
@@ -83,6 +82,10 @@ import state  # noqa: E402
 import task as taskmod  # noqa: E402
 import testcmd  # noqa: E402
 import worker_backend as wb  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores.fleet import own_stop, project_dir  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_hints import _hint_state, _own_red, _paths, _proven, _red_names_failure, _shared_files, _test_file, FAIL_COUNT, FAIL_WORD, held_hints, hint_lines, LEDGER_COMMIT, ledger_commits, red_gap, review_hints, review_reasons, RISK, share_group  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import _fleet, brief_outside, local_path, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 SLOW_MSG = "timed out waiting for app response"  # a Herdr reply that came late; the prompt may still have landed
 STALLED = "agent_prompt_stalled"  # the one Herdr prompt error a second send can fix
@@ -100,8 +103,6 @@ READ_MS = 10000  # a transcript that lags its stop record is re-read this long b
 ASK = ("Your last turn ended without your report. If your work is not done, finish it first: run any wait in the foreground and do not end your turn to wait. "
        "Then end your reply with your report.")
 HERE = Path(__file__).resolve().parent
-TOOL_DIRS = ("skills/subagent-driven-development/scripts/", "skills/subagent-driven-development/probes/")  # where sl finds its tools
-WORKTREE_REST = "Every other command (task, incident, run_tests, commit_task) stays on the sl above: it holds the run's state."
 
 
 TIMEOUT_RE = re.compile(r"^(\d+)(ms|s|m)?$")  # a --timeout value: digits and an optional unit
@@ -228,44 +229,6 @@ def task_message(plan: str | Path, tasks: list[str], sl_path: str | Path, superl
     out += ["", f"Reply in at most 200 words, starting with `{STATUS_LINE}` (pick one), then files changed, the test command and its result line, and open questions."]
     return "\n".join(out) + "\n"
 
-RISK = ("deep", "numeric", "state", "protocol")  # the Review Focus categories that make a task worth a review
-LEDGER_COMMIT = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # as commit_task.COMMIT_LINE
-
-
-def ledger_commits(ledger: str | Path) -> dict[str, list[str]]:  # {task: its `commit Tn <sha> ...` lines, oldest first}
-    out = {}
-    try:
-        text = Path(ledger).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return out
-    for ln in text.splitlines():
-        m = LEDGER_COMMIT.match(ln)
-        if m:
-            out.setdefault(m.group(1), []).append(ln.strip().lstrip("-*+ ").strip())
-    return out
-
-
-def review_reasons(plan: str | Path, tid: str) -> list[str]:  # why TID is worth a package review; KeyError for a task the plan lacks
-    pl = pt.Plan.load(str(plan))
-    task = pl.by_id[tid]  # KeyError
-    why = []
-    if (task.complexity or 0) >= 5:
-        why.append(f"Complexity {task.complexity}")
-    try:  # a plan without a taskgraph block has no seams; its exit must not end a dispatch round
-        seams = nt.taskgraph_full(str(plan))["seams"]
-    except SystemExit:
-        seams = []
-    for seam in seams:
-        if tid in seam.split("\u2194"):
-            why.append(f"seam {seam}")
-    parts = {seg.lower() for o in task.owns for seg in re.split(r"[/.]", o)}
-    hard = sorted({c for pkg, cases in pt.review_focus_cases(pl).items() if pkg in parts for c in cases} & set(RISK))
-    if hard:
-        why.append(f"Review Focus {', '.join(hard)}")
-    if not why and len(pl.tasks) == 1:  # fallback reason: a one-task plan has no package review of its own (#595)
-        why.append("only task")
-    return why
-
 
 def _sections(pl: pt.Plan) -> list[tuple[str, list[str]]]:  # [(package name, [task ids])] of the plan's unfenced `## ` headings
     heads = [(i, re.sub(r"\s*\([^()]*\)\s*$", "", re.sub(r"(?i)^package:\s*", "", ln[3:].strip())).strip())
@@ -302,77 +265,10 @@ def _hotspots(sd: str | Path, files: list[str]) -> str:  # the stdout of `incide
     return buf.getvalue().strip() or "(none)"
 
 
-def worktree_sl(root: str | Path, superlite_root: str | Path, files: Iterable[object]) -> tuple[str, list[str]] | None:  # (Root's sl, [tool names]) when Root is another superlite checkout and FILES change its tools, else None (#513)
-    root = Path(root).resolve()
-    sl = root / "skills" / "subagent-driven-development" / "scripts" / "sl"
-    if root == Path(superlite_root).resolve() or not sl.is_file():
-        return None
-    names = []
-    for f in files:
-        p = str(f).replace("\\", "/")
-        while p.startswith("./"):
-            p = p[2:]
-        if p.startswith(TOOL_DIRS) and Path(p).stem not in names:
-            names.append(Path(p).stem)
-    return (str(sl), names) if names else None
-
-
 RED_PROOF = ("Prove each new test of these tasks can fail: take out or break the code it tests, run the test red through run_tests, "
              "put the code back, and list each red run's summary line under tests; a test that stays green is a finding.")
 CONTRACT_LIMIT = 12  # plan lines a review brief lists per task; the rest are counted
-FAIL_COUNT = re.compile(r"\b(\d+)\s+(?:failed|failing)\b", re.I)  # a red-run line's failure count
-FAIL_WORD = re.compile(r"fail", re.I)
 NAME_SKIP = frozenset({"None", "True", "False", "Self", "Any"})
-
-
-def _red_names_failure(red: str) -> bool:  # a red-run line counts a failure (N failed with some N >= 1), else holds a fail word; errors alone are not red
-    counts = FAIL_COUNT.findall(red)
-    if counts:
-        return any(int(n) >= 1 for n in counts)
-    return bool(FAIL_WORD.search(red))
-
-
-def _test_file(o: str) -> bool:  # a file a test runner runs: prose and fixture data under Tests/ need no red run (#1296)
-    return testcmd.is_test_path(o) and not testcmd.is_non_test(o) and not any(d in testcmd.DATA_DIRS for d in o.replace("\\", "/").lower().split("/")[:-1])
-
-
-def _own_red(rep: dict[str, Any], tid: str) -> str:  # TID's red run line of one report: its reds[tid], else red
-    reds = rep.get("reds")  # a batch report's red run per task id; older reports have none
-    return str(reds[tid] if isinstance(reds, dict) and isinstance(reds.get(tid), str) else rep.get("red") or "").strip()
-
-
-def _proven(red: str) -> bool:  # a red-run line that names a failure and is no `none ...`
-    return bool(red) and not red.lower().startswith("none") and _red_names_failure(red)
-
-
-def red_gap(sd: str | Path, tid: str, owns: Iterable[str]) -> str | None:  # why TID's implementer reports prove no red run (any report with a proven red, or a reds_before one, counts), else None; the newest's gap (no report: None)
-    best = None  # (mtime, file name, report)
-    for p in (Path(sd) / "fleet" / "reports").glob("*.json"):
-        try:
-            rep = json.loads(p.read_text(encoding="utf-8"))
-            when = p.stat().st_mtime
-        except (OSError, ValueError):
-            continue
-        if not isinstance(rep, dict) or rep.get("role") != "implementer":
-            continue
-        before = rep.get("reds_before")  # reds an overwritten report proved (#1379), read before the label filter: a follow-up's label may omit TID
-        if isinstance(before, dict) and isinstance(before.get(tid), str) and _proven(before[tid].strip()):
-            return None
-        if tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:
-            continue
-        if _proven(_own_red(rep, tid)):
-            return None
-        if best is None or (when, p.name) >= best[:2]:
-            best = (when, p.name, rep)
-    if best is None:
-        return None
-    red = _own_red(best[2], tid)
-    if not red:
-        return "its report names no red run"
-    if red.lower().startswith("none"):
-        tests = [o for o in owns if _test_file(str(o))]
-        return f"its report says `{red}`, but it owns test files ({', '.join(tests[:3])})" if tests else None
-    return f"its red run `{red[:120]}` names no failing test"
 
 
 def _type_names(task: pt.Task) -> list[str]:  # the type names TASK defines: the classes of its Produces and the stems of its non-test owned files
@@ -466,86 +362,6 @@ def review_brief(sd: str | Path, plan: str | Path, tasks: list[str], sl_path: st
     if sec:
         lines += ["", sec]
     return "\n".join(lines) + "\n"
-
-
-def _paths(task: pt.Task) -> list[str]:  # the files a task edits, Owns and Also-touches
-    return list(dict.fromkeys([*task.owns, *taskmod.also_touches(task)]))
-
-
-def share_group(pl: pt.Plan, tid: str) -> list[str]:  # task ids sharing a file with TID, transitively, in plan order, TID included
-    paths = {t.id: set(_paths(t)) for t in pl.tasks}
-    group = {tid}
-    grew = True
-    while grew:
-        grew = False
-        held = set().union(*(paths.get(g, set()) for g in group))
-        for t in pl.tasks:
-            if t.id not in group and paths[t.id] & held:
-                group.add(t.id)
-                grew = True
-    return [t.id for t in pl.tasks if t.id in group] if tid in paths else [tid]
-
-
-def _shared_files(pl: pt.Plan, group: Iterable[str]) -> list[str]:  # files two or more members of GROUP edit, first seen first
-    seen = {}
-    for t in pl.tasks:
-        if t.id in group:
-            for f in _paths(t):
-                seen[f] = seen.get(f, 0) + 1
-    return [f for f, c in seen.items() if c > 1]
-
-
-def _hint_state(sd: str | Path, plan: str | Path) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str], list[str]]]]:  # (hints, held) as review_hints and held_hints return them
-    sd = Path(sd)
-    pl = pt.Plan.load(str(plan))
-    covered = {t for w in (fs.load(sd).get("workers") or {}).values() for t in (w.get("review") or [])}
-    commits = ledger_commits(sd / "progress.md")
-    held_ids = nt.held_tasks(sd / "progress.md")
-    why = {}  # {task: reasons} for uncovered committed tasks, empty list when none
-    for tid in commits:
-        if tid not in pl.by_id or tid in covered:
-            continue
-        r = review_reasons(plan, tid)
-        if red_gap(sd, tid, pl.by_id[tid].owns):
-            r.append("no red run")
-        why[tid] = r
-    hints, held, done = [], [], set()
-    for tid in sorted(why, key=pt.nkey):
-        if tid in done:
-            continue
-        group = share_group(pl, tid)
-        waiting = [g for g in group if g not in commits and g not in held_ids]  # a held sharer will not commit now (#1373)
-        members = [g for g in group if g in why]
-        if len(group) == 1:  # shares no file: today's hint
-            if why[tid]:
-                hints.append((tid, why[tid]))
-            continue
-        done.update(members)
-        if not any(why[m] for m in members):
-            continue
-        files = _shared_files(pl, group)
-        if waiting:
-            held += [(m, waiting, files) for m in members if why[m]]
-        else:
-            hints.append((" ".join(members), [f"{m}: {'; '.join(why[m])}" for m in members if why[m]] + ["shared " + ", ".join(files)]))
-    return sorted(hints, key=lambda x: pt.nkey(x[0].split()[0])), sorted(held, key=lambda x: pt.nkey(x[0]))
-
-
-def review_hints(sd: str | Path, plan: str | Path) -> list[tuple[str, list[str]]]:  # [(label, reasons)] for committed tasks that match a review reason, no worker has reviewed and no sharer waits; a share group gives one hint
-    return _hint_state(sd, plan)[0]
-
-
-def held_hints(sd: str | Path, plan: str | Path) -> list[tuple[str, list[str], list[str]]]:  # [(task, waiting ids, shared files)] for hint-worthy committed tasks held back by an uncommitted sharer
-    return _hint_state(sd, plan)[1]
-
-
-def hint_lines(sd: str | Path, plan: str | Path, sl_path: str | Path, only: set[str] | None = None) -> list[str]:  # the `review:` lines for review_hints and held_hints; ONLY keeps those naming one of its tasks
-    hints, held = review_hints(sd, plan), held_hints(sd, plan)
-    out = [f"review: {label} ({'; '.join(reasons)}); run {sl_path} fleet spawn --for-review {label} --plan {plan}" for label, reasons in hints if only is None or only & set(label.split())]
-    for tid, waiting, files in held:
-        if only is None or tid in only:
-            out.append(f"review: {tid} held until {', '.join(waiting)} {'commits' if len(waiting) == 1 else 'commit'} (shared {', '.join(files)})")
-    return out
 
 
 def _records(transcript: str | Path) -> list[dict[str, Any]]:
@@ -646,23 +462,6 @@ def _stops(sd: str | Path) -> list[dict[str, Any]]:  # the stop records of metri
         if isinstance(e, dict) and e.get("ev") == "stop" and isinstance(e.get("t"), int):
             out.append(e)
     return out
-
-
-def project_dir(path: object) -> str:  # the folder name Claude Code gives a project path
-    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
-
-
-def own_stop(rec: dict[str, Any], worker: dict[str, Any] | None) -> bool:  # False for a stop record a child session of the worker's worktree wrote
-    wt = (worker or {}).get("worktree")
-    tr = rec.get("transcript")
-    if not wt or not tr:
-        return True
-    folder = Path(str(tr)).parent.name
-    for p in (str(wt), str(Path(wt).resolve())):
-        d = project_dir(p)
-        if folder == d or (len(d) > 200 and folder.startswith(d[:200])):
-            return True
-    return False
 
 
 def stop_dir(w: dict[str, Any]) -> Path | None:  # the folder worker record W's stop hook writes to: its state_dir, else the run its launch env names (#1444)
@@ -1099,14 +898,14 @@ def reopen_line() -> str:  # the line a text to a lead whose run ended starts wi
 
 def lead_run_ended(w: Mapping[str, Any]) -> bool:  # a lead's run folder holds no open run and an archive of its worktree ended since the spawn (#1471)
     from datetime import datetime  # noqa: PLC0415
-    import run_archive  # noqa: PLC0415
+    from superlite.core.stores import archive as archive_store  # noqa: PLC0415
     lsd = Path(str(w.get("lead_sd") or ""))
     if not str(w.get("lead_sd") or "") or (lsd / "orchestrator.json").exists():
         return False
     spawned = w.get("spawned")
     floor = spawned / 1000 - 1 if isinstance(spawned, (int, float)) else None  # 1 s slack
-    for run in run_archive.run_dirs(lsd):
-        ended = run_archive.read_manifest(run).get("ended")
+    for run in archive_store.run_dirs(lsd):
+        ended = archive_store.read_manifest(run).get("ended")
         if not ended:
             continue
         if floor is None or datetime.fromisoformat(str(ended)).timestamp() >= floor:
@@ -1482,30 +1281,6 @@ def _collected(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # True (an
 
 def _take(sd: str | Path, wid: str, w: dict[str, Any]) -> bool:  # claim WID's current send before its report is written; False (and a line) when another wait did
     return claim(sd, wid, int(w.get("sent") or 0)) or not _collected(sd, wid, {**w, "state": "busy", "collected": int(w.get("sent") or 0)})
-
-
-def _fleet() -> ModuleType:  # the fleet module, loaded on demand
-    return importlib.import_module("fleet")
-
-
-def local_path(tok: str, project: str | Path) -> str:  # TOK as fleet.outside_paths resolves it: expanduser, a leading ../ joined to PROJECT, normpath, a leading // collapsed
-    p = os.path.expanduser(tok)
-    if p.startswith("../"):
-        p = os.path.join(str(project), p)
-    p = os.path.normpath(p)
-    return "/" + p.lstrip("/") if p.startswith("//") else p
-
-
-def brief_outside(text: str, project: str | Path, sd: str | Path, role: str = "") -> list[str]:  # outside paths TEXT names that exist on this machine, quoted text read as text; the lead brief's shared paths pass (#1364), and research may name its research-line paths (#1089)
-    import backlog_brief as bb  # noqa: E402 | lazy
-    out: list[str] = [t for t in _fleet().outside_paths(findings.unquoted(text, Path(sd)), project, sd) if os.path.exists(local_path(t, project))]
-    if out:
-        shared = {os.path.normpath(s) for s in bb.shared_paths(Path(sd))}
-        out = [t for t in out if t.rstrip(".") not in shared and os.path.normpath(local_path(t, project)) not in shared]  # whole tokens only
-    if role == "research" and out:
-        reads = [Path(x).resolve() for x in getattr(bb, "research_reads", lambda _sd: [])(Path(sd))]  # research_reads is T2's; absent means no reads
-        out = [t for t in out if not any(Path(local_path(t, project)).resolve() == b or b in Path(local_path(t, project)).resolve().parents for b in reads)]
-    return out
 
 
 def _brief_bad(sd: str | Path, real: Path, plan: str | Path | None, role: str = "") -> list[str]:  # the outside paths BRIEF (read at REAL, plus PLAN's Global constraints) names, role as brief_outside

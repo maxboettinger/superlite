@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet  # noqa: E402
 import run_config  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -267,23 +268,23 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
 
 
 def plan_brief(plan: str | Path, worktree: str | Path, sl: str | Path) -> str:  # the first message of a lead started for a plan (#906)
-    import backlog_brief as bb  # noqa: PLC0415
+    import _fleet_brief_rules as fleet_brief_rules  # noqa: PLC0415
     return "\n".join([
         f"# Lead brief: plan {plan}",
         f"You are a lead started by `sl fleet spawn --role lead`: build the plan {plan} in the worktree {worktree} with your own fleet, review it and run its test layers. Main reads your progress with `sl fleet status` and waits for your Status line; it never reads your transcript.",
         "Your run: the worktree you start in, state in .superlite/; pass --plan .superlite to every sl call.",
         f"First: `{sl} orchestrator set ai --plan .superlite`, then `{sl} fleet on --plan .superlite`.",
-        bb.CODE_RULE.format(sl=sl),
-        bb.HOST_RULE.format(sl=sl),
-        bb.GATE_RULE.format(sl=sl),
-        bb.CONFLICT_RULE,
-        f"Build: run the plan {plan} (a file without a `%% taskgraph` line is no superlite plan: write the plan from it with superlite:writing-plans first, in docs/plans/ of this worktree) with " + bb.BUILD_TAIL,
+        fleet_brief_rules.CODE_RULE.format(sl=sl),
+        fleet_brief_rules.HOST_RULE.format(sl=sl),
+        fleet_brief_rules.GATE_RULE.format(sl=sl),
+        fleet_brief_rules.CONFLICT_RULE,
+        f"Build: run the plan {plan} (a file without a `%% taskgraph` line is no superlite plan: write the plan from it with superlite:writing-plans first, in docs/plans/ of this worktree) with " + fleet_brief_rules.BUILD_TAIL,
         f"Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's `Simulators:` line marks its created ones) as one line to {worktree}/.superlite/simulators.txt; never list one you did not create; erase a clone before its first boot (`xcrun simctl erase <udid>`); shut down and delete each listed one before you end your turn with DONE; copy this sentence into every worker brief.",
-        bb.WAVE_WAIT.format(sl=sl),
+        fleet_brief_rules.WAVE_WAIT.format(sl=sl),
         'Never ask the user (AskUserQuestion is off): a major decision or an uncertainty goes to .superlite/question.json ({"questions": [...]}, the AskUserQuestion shape, 1 to 4 questions, your recommended option first and labelled "(Recommended)"); let running workers finish, then end your turn with Status: NEEDS_DECISION. Main answers with a message; continue from it. Rule minor and medium choices yourself and write each as one `Ruling: ...` line in .superlite/notes.md.',
-        f"Commit every task with commit_task on this worktree's branch ({bb.CHECKPOINT_RULE.format(sl=sl)}). Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: main decides the integration after your DONE.",
+        f"Commit every task with commit_task on this worktree's branch ({fleet_brief_rules.CHECKPOINT_RULE.format(sl=sl)}). Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: main decides the integration after your DONE.",
         f"Archive: after `{sl} finish` and the run its `stamp:` line names, and before Status: DONE, run `{sl} orchestrator end --plan .superlite` as your last command: it moves this run's records (progress, incidents, metrics, briefs, test summaries, with the plan and its build report) into the main checkout's .superlite/runs/ so they outlive this worktree. If you forget, `sl fleet stop` archives a finished run left open. A fix round main sends after DONE reopens the run first with `{sl} orchestrator set ai --plan .superlite` and ends it the same way.",
-        bb.FIX_ROUND.format(sl=sl),
+        fleet_brief_rules.FIX_ROUND.format(sl=sl),
         "End: Status: DONE once every plan task is committed, the final review approved and every test layer the changed paths require ran green; Status: DONE_WITH_CONCERNS with one `Not run: <check> - <why>` line per check you could not run; Status: NEEDS_DECISION as above; otherwise Status: BLOCKED with the reason. Then the JSON block.",
     ]) + "\n"
 
@@ -296,7 +297,7 @@ def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # the line to print f
     if not plan or not lsd or not Path(lsd).is_dir():
         return None
     import orchestrator  # noqa: PLC0415
-    import report  # noqa: PLC0415
+    from superlite.core import paths as core_paths  # noqa: PLC0415
     lsd = Path(lsd)
     if orchestrator.lead_batch(lsd):  # a batch lead's run is the backlog's to end (#933): its ship path archives it (#1452)
         return None
@@ -319,7 +320,7 @@ def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # the line to print f
             if key in seen:
                 continue
             seen.add(key)
-            rep = report.stored_paths(cand)[0]
+            rep = core_paths.stored_paths(cand)[0]
             if rep.is_file() and (start is None or rep.stat().st_mtime >= start - 2):
                 chosen = cand
                 break
@@ -369,7 +370,7 @@ def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, 
     """`fleet spawn --role lead --plan P`: a lead for plan P in P's own worktree, with its own fleet (#906)."""
     import fleet_io  # noqa: PLC0415
     import machine_load  # noqa: PLC0415
-    import plan_tools  # noqa: PLC0415
+    from superlite.core import plan as core_plan  # noqa: PLC0415
     import state  # noqa: PLC0415
     import trees  # noqa: PLC0415
     pre = f"--role lead --plan {plan}"
@@ -394,8 +395,8 @@ def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, 
             return _err(f"brief not found: {bf}")
     else:
         try:
-            planf = plan_tools.resolve_plan(plan)
-        except plan_tools.PlanError as e:
+            planf = core_plan.resolve_plan(plan)
+        except core_plan.PlanError as e:
             return _err(f"{pre}: {e}; pass a plan file, or --brief F")
     level, dline = trees.disk_gate(wt)
     if level == "refuse":
@@ -439,14 +440,15 @@ def backlog_hint(sd: str | Path, cwd: str | Path) -> str | None:
     """One `backlog:` line naming the leads a backlog in the main checkout runs, or None."""
     if os.environ.get("SUPERLITE_FLEET_WORKER"):
         return None
-    import backlog_state as bs
+    from superlite.core import git as core_git
+    from superlite.core.stores import backlog as backlog_store
     try:
-        root = bs.main_root(Path(cwd))
+        root = core_git.main_root(Path(cwd))
     except RuntimeError:
         return None
     if Path(sd).resolve() == (root / ".superlite").resolve():
         return None
-    rows = [f"{b['id']} {b['lead']}" for b in bs.load(bs.path(root)).get("batches", []) if b.get("state") in ("running", "needs_decision") and b.get("lead")]
+    rows = [f"{b['id']} {b['lead']}" for b in backlog_store.load(backlog_store.path(root)).get("batches", []) if b.get("state") in ("running", "needs_decision") and b.get("lead")]
     if not rows:
         return None
     one = len(rows) == 1

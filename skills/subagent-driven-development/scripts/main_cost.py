@@ -16,7 +16,8 @@ from typing import Any
 import backlog_state
 import batch_cost
 import batch_waits
-import fleet_io
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.stores import fleet as fleet_store
 import metrics
 
 TOKEN_KEYS = ("input", "cache_read", "cache_write", "output", "thinking")
@@ -46,7 +47,7 @@ def main_transcript(root: str | Path, session: str, env: Mapping[str, str] | Non
         paths.append(res)
     for base in bases:
         for p in paths:
-            cand = base / "projects" / fleet_io.project_dir(p) / f"{session}.jsonl"
+            cand = base / "projects" / fleet_store.project_dir(p) / f"{session}.jsonl"
             if cand.is_file():
                 return cand
     return None

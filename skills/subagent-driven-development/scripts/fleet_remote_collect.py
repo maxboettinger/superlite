@@ -28,7 +28,8 @@ import fleet_remote as fr  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_io as fio  # noqa: E402
-import next_tasks  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
 import remote_apply  # noqa: E402
 
 
@@ -184,7 +185,7 @@ def _grant_set(sd: str | Path, project: str, d: Path) -> tuple[list[str], dict[s
     man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     claimed = fio.claimed_files(Path(sd) / "progress.md", man["tasks"])  # files, dir/ entries and globs
     files: dict[str, Any] = man["files"]
-    mine = [p for p in files if next_tasks.owns_match(p, claimed)]  # matched as remote_apply.apply matches them
+    mine = [p for p in files if core_git.owns_match(p, claimed)]  # matched as remote_apply.apply matches them
     writes, conflicts = [], []
     gone = {q for q in mine if not files[q]["new"]}  # the deletions this grant writes
     for p in mine:
@@ -278,8 +279,8 @@ def _recheckpoint(sd: Path, wid: str, rec: dict[str, Any], out: dict[str, Any], 
         return fail("commit_task printed no checkpoint")
     sha = shas[-1]
     out = {**out, "collected": {**out["collected"], "checkpoint": {"task": tid, "sha": sha}}}
-    import orchestrator  # noqa: PLC0415
-    left = orchestrator.changed_since(Path(project), sha, applied)
+    from superlite.core import git as core_git  # noqa: PLC0415
+    left = core_git.changed_since(Path(project), sha, applied)
     if left:
         out["concerns"] = [*(out.get("concerns") or []), f"remote fixer {wid}'s files are applied here but not in {tid}'s checkpoint {sha}: {', '.join(left)}; claim each with sl commit_task {tid} --claim F --ruling TEXT --plan {sd}, then run sl commit_task {tid} --plan {sd}"]
     return out

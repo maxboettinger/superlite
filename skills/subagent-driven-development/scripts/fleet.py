@@ -90,6 +90,8 @@ import run_config  # noqa: E402
 import state  # noqa: E402
 import usage_limits  # noqa: E402
 import worker_backend  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from _workflow_briefs import checkout_hint, main_checkout, OUT_TOKEN, outside_error  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 TRUST = "Yes, I trust this folder"
 SHELL_PAUSE_S = 3.0
@@ -165,28 +167,8 @@ def _store_session(sd: str | Path, wid: str, name: str) -> None:  # the agent's 
 
 
 OFF_LIMITS = re.compile(r"^\s*(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:do not touch|off-limits)(?:\*\*|__)?\s*:", re.I)
-OUT_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./)[\w.@%+#~-][\w.@%+#~/-]*)")
 COPY_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./|\./|\.superlite/)[\w.@%+#~-][\w.@%+#~/-]*)")  # OUT_TOKEN plus ./ and .superlite/ (#1472)
 SYSTEM_TOP = {"dev", "bin", "sbin", "usr", "etc", "System", "Library", "opt", "Applications", "proc", "sys"}
-
-
-def main_checkout(project: str | Path) -> Path | None:  # the main checkout's root when PROJECT is a linked worktree, else None; reads .git files, no git process (#1067)
-    try:
-        dot = Path(project) / ".git"
-        if not dot.is_file():
-            return None
-        m = re.match(r"gitdir:\s*(\S.*)", dot.read_text(encoding="utf-8").strip())
-        if not m:
-            return None
-        rel_gitdir: str = m.group(1)
-        gitdir = (Path(project) / rel_gitdir).resolve()
-        cd = gitdir / "commondir"
-        if not cd.is_file():  # a submodule gitdir has no commondir: not a linked worktree
-            return None
-        common = (gitdir / cd.read_text(encoding="utf-8").strip()).resolve()
-        return common.parent if common.name == ".git" and common.is_dir() else None
-    except OSError:
-        return None
 
 
 def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not touch: / Off-limits: lines
@@ -205,9 +187,9 @@ def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not
 
 
 def missing_copies(text: str, sd: str | Path, project: str | Path, output: str | Path | None = None) -> list[str]:  # path tokens of TEXT under <sd>/briefs/ that do not exist, the Output: file excepted, first-seen (#1472)
-    import findings  # noqa: E402 | lazy
+    from superlite.feedback import rules as feedback_rules  # noqa: E402 | lazy
     import fleet_roles  # noqa: E402 | lazy
-    kept = _plain_text(findings.unquoted(text, Path(sd))).splitlines()
+    kept = _plain_text(feedback_rules.unquoted(text, Path(sd))).splitlines()
     text = "\n".join(line for line in kept if not fleet_roles.OUTPUT_LABEL.match(line))
     briefs = (Path(sd) / "briefs").resolve()
     skip = None if output is None else Path(project, output).resolve()
@@ -230,22 +212,6 @@ def _warn_missing(text: str, sd: str | Path, output: str | Path | None = None) -
             print(f"warning: the brief names {tok}, which does not exist under {sd}/briefs/: create the copy before the worker needs it, or drop the path (#1472)", file=sys.stderr)
     except Exception:  # noqa: BLE001 | a warning must not fail the command
         pass
-
-
-def checkout_hint(paths: Sequence[str], sd: str | Path) -> str:  # per other git checkout the refused PATHS lie in, how to brief a worker there; "" without one (#1472)
-    try:
-        import fleet_io as fio  # noqa: E402 | lazy
-        project = state.project(sd)
-        own = {Path(r).resolve() for r in (project, state.git_root(project), main_checkout(project)) if r is not None}
-        found: dict[Path, list[str]] = {}
-        for tok in paths:
-            root = state.git_root(fio.local_path(tok, project))
-            if root is not None and root.resolve() not in own:
-                found.setdefault(root, []).append(tok)
-        return "".join(f"; {', '.join(toks)} {'lies' if len(toks) == 1 else 'lie'} in the git checkout {r}: brief a worker there with sl fleet on --plan {r}/.superlite, "
-                       f"the brief under {r}/.superlite/briefs/ and sl fleet spawn --plan {r}/.superlite (#1472)" for r, toks in found.items())
-    except Exception:  # noqa: BLE001 | the refusal stays as it was
-        return ""
 
 
 def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists)
@@ -302,14 +268,6 @@ def state_rules(argv: Sequence[str], sd: str | Path, role: str) -> list[str]:  #
     else:
         out += ["--allowedTools", *new]
     return out
-
-
-def outside_error(what: str, where: object, paths: Sequence[str], sd: str | Path) -> str:  # the one-line refusal naming at most five outside paths (#1015)
-    named = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
-    return (f"error: {what} {where} names paths outside the project, the run folder and the plugin skills folder: {named}; "
-            f"a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)"
-            '; a path the worker must not read or write may stay on a line that starts with "Do not touch:" or "Off-limits:", and fenced code blocks are not checked (#1219)'
-            + checkout_hint(paths, sd))
 
 
 def report_refusal(sd: str | Path, brief: str | Path, label: str, project: str | Path) -> str | None:  # the refusal when BRIEF names the worker's own report file, which fleet wait overwrites (#1094), else None
@@ -459,8 +417,8 @@ def _keep(sd: str | Path, wid: str, why: str, screen: str | None, label: str) ->
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{wid}.txt").write_text(screen, encoding="utf-8")
     try:
-        import incident
-        incident.append(Path(sd) / "incidents.jsonl", [incident.make_entry(
+        from superlite.core.stores import incidents as incident_store
+        incident_store.append(Path(sd) / "incidents.jsonl", [incident_store.make_entry(
             "fleet.py", 0, f"{label}: {why}"[:150], agent=wid, kind="workaround")])
     except Exception:  # noqa: BLE001
         pass
@@ -583,9 +541,9 @@ def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | N
     lead = lead or os.environ.get("SUPERLITE_FLEET_ROLE") == "lead"
     limit, over = None, {}  # account -> weekly_all percent, for the accounts at or above the lead cap
     if lead:
-        import backlog_cap  # noqa: PLC0415
+        from superlite.core import config as core_config  # noqa: PLC0415
         import history  # noqa: PLC0415
-        limit = backlog_cap.machine_cfg(history.home())["lead_weekly_max"]
+        limit = core_config.machine_cfg(history.home())["lead_weekly_max"]
     if limit is not None:
         by = {u.get("name"): u for u in usage.get("accounts") or []}
         over = {n: ac._pct(by[alias.get(n, n)], "weekly_all") for n in allowed if alias.get(n, n) in by and ac._pct(by[alias.get(n, n)], "weekly_all") >= limit}
@@ -1061,8 +1019,8 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
     import fleet_io as fio  # noqa: E402 | lazy
     import orchestrator  # noqa: E402 | lazy
     sd = Path(sd)
-    import plan_tools as pt  # noqa: E402 | lazy
-    plan = plan or str(pt.run_plan(sd) or dp.nt.DEFAULT_PLAN)  # as `dispatch`: stable.json, pool.json, plan.md
+    from superlite.core import plan as core_plan  # noqa: E402 | lazy
+    plan = plan or str(core_plan.run_plan(sd) or dp.nt.DEFAULT_PLAN)  # as `dispatch`: stable.json, pool.json, plan.md
     shut = orchestrator.require(plan, "dispatch")  # human mode waits for approval, as `dispatch`
     if shut:
         return shut
@@ -1161,8 +1119,8 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
 def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tasks: Sequence[str] | None, package: str | None = None, over: bool = False, machine_wait: float = 100.0, note: str | None = None, machine: str | None = None, bounds: dict[str, Any] | None = None) -> int:  # a package-reviewer for TASKS (or PACKAGE's committed tasks), brief written and sent
     import fleet_io as fio  # noqa: E402 | lazy
     sd = Path(sd)
-    import plan_tools as pt  # noqa: E402 | lazy
-    plan = plan or str(pt.run_plan(sd) or fio.nt.DEFAULT_PLAN)  # as for_dispatch
+    from superlite.core import plan as core_plan  # noqa: E402 | lazy
+    plan = plan or str(core_plan.run_plan(sd) or fio.nt.DEFAULT_PLAN)  # as for_dispatch
     tasks = list(dict.fromkeys(tasks or []))
     if tasks and package:
         print("error: --for-review takes task ids or --package, not both", file=sys.stderr)
@@ -1215,11 +1173,11 @@ def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tas
     body = fio.review_brief(sd, plan, tasks, str(fio.HERE / "sl"), str(fio.HERE.parents[2]), package)
     import orchestrator  # noqa: E402 | lazy
     body = with_constraints(body, orchestrator.plan_file(sd, str(plan)))  # before the notes
-    import findings  # noqa: E402 | lazy
-    standing = findings.standing_note(sd)
+    from superlite.feedback import rules as feedback_rules  # noqa: E402 | lazy
+    standing = feedback_rules.standing_note(sd)
     if standing:  # the lead's standing note, once, after the constraints (#738)
         body = body.rstrip("\n") + "\n\n" + "\n".join(standing) + "\n"
-    rules = findings.worker_rules(sd)
+    rules = feedback_rules.worker_rules(sd)
     if rules:  # the lead brief's sentences for every worker brief, before the notes (#1310)
         body = body.rstrip("\n") + "\n\n" + "\n".join(rules) + "\n"
     if note and note.strip():
@@ -1511,9 +1469,9 @@ def before_footer(text: str, block: str) -> str:  # TEXT with BLOCK appended; be
 def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with the plan's Global constraints appended as one section; unchanged when it has them, no plan, or none stated (#635); review and fix briefs keep it by ruling (#1059)
     if plan is None or re.search(r"^#{1,4}\s+Global constraints", text, re.I | re.M):
         return text
-    import plan_tools  # noqa: E402 | lazy
+    from superlite.core import plan as core_plan  # noqa: E402 | lazy
     import wave0  # noqa: E402 | lazy
-    lines = wave0.constraint_lines(plan_tools.Plan.load(str(plan)))
+    lines = wave0.constraint_lines(core_plan.Plan.load(str(plan)))
     if not lines:
         return text
     return before_footer(text, "## Global constraints\n\n" + "\n".join(lines) + "\n")
@@ -1853,7 +1811,6 @@ def _stopped_line(name: str | None, secs: float, text: str | None = None) -> int
     return 3
 
 
-
 def _bounds(a: argparse.Namespace) -> dict[str, Any] | None:  # the --max-workers and --min-swap-free-mb values as a dict, or None when neither is set
     if a.max_workers is None and a.min_swap_free_mb is None:
         return None
@@ -1888,10 +1845,10 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
             print(why, file=sys.stderr)
             return 2  # before any pane
     if (a.for_dispatch or a.for_review is not None or a.package) and a.plan and Path(a.plan).is_dir():  # a run folder names its plan file (#508)
-        import plan_tools as pt  # noqa: E402 | lazy
+        from superlite.core import plan as core_plan  # noqa: E402 | lazy
         try:
-            a.plan = str(pt.resolve_plan(a.plan))
-        except pt.PlanError as e:
+            a.plan = str(core_plan.resolve_plan(a.plan))
+        except core_plan.PlanError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2  # before dispatch: no pane, no worker id
     if a.plan:  # a spawn that knows its plan stops while the budget is paused; the gate fails open

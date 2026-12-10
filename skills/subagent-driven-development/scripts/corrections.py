@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jsonfile
 import feedback  # the secret, e-mail and home-path pattern table
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 FILE = "docs/superlite/corrections.md"
 MAX_BYTES = 2048
@@ -141,8 +142,8 @@ def _default_branch(root: Path) -> str | None:
     branch = g(root, "symbolic-ref", "-q", "HEAD")[1].removeprefix("refs/heads/")  # empty when detached
     if not branch:
         return None
-    import finish  # lazy
-    ref = finish._default_ref(g, root)
+    from superlite.core import git as core_git  # lazy
+    ref = core_git._default_ref(g, root)
     # `remotes/origin/main` is the short name when a local branch is called origin/main
     return branch if ref is not None and ref.removeprefix("remotes/").removeprefix("origin/") == branch else None
 

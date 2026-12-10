@@ -141,10 +141,10 @@ def compute_tiers(plan: Plan, cp: Sequence[str] | set[str], times: dict[str, Any
 
 
 def tiers_for_plan(plan_path: str, cfg: dict[str, Any] | None = None) -> dict[str, str]:
+    import _orchestrator_schedule as osched
     import plan_tools as pt
     plan = pt.Plan.load(plan_path)
-    args = pt.build_parser().parse_args(["schedule", "--plan", plan_path])
-    rep = pt.schedule_report(plan, args)
+    rep = osched.schedule_report(plan, osched.schedule_defaults(plan_path))
     import history
     return compute_tiers(plan, rep["critical_path"], rep["times"], cfg, history.project_stats(pt.stable_root(plan_path) / ".superlite"))
 

@@ -16,13 +16,12 @@ from pathlib import Path
 from typing import Any
 
 import jsonfile
-import testcmd
+from _workflow_previews import _main_key, _names, BAD_MCP, worktree_previews  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 MCP_ROLES = ("implementer", "fixer", "package-reviewer")
 XCODE = {"type": "stdio", "command": "xcrun", "args": ["mcpbridge"]}
 BUILTIN = {"xcode": XCODE}
 XCODE_DENY = ("mcp__xcode__XcodeOpenWorkspace", "mcp__xcode__XcodeCloseWorkspace")
-BAD_MCP = 'test-cmd.json "mcp" must be a list of server names; ignored'
 XCODE_HEAD = "Xcode MCP tools (mcp__xcode__...) are connected. After each edit of a Swift file run XcodeRefreshCodeIssuesInFile on it and fix what it reports. "
 XCODE_RENDER = "Render every Preview you add or change with RenderPreview before you report DONE. "
 XCODE_TAIL = ("Look up Apple APIs with DocumentationSearch. Only the coordinator opens or closes an Xcode workspace; "
@@ -34,52 +33,6 @@ XCODE_NOTE = (XCODE_HEAD + "Render every Preview you add or change with RenderPr
 
 def _load(path: str | Path) -> dict[str, Any]:  # a JSON object from path, {} when missing, unreadable or not an object
     return jsonfile.read_object(path)
-
-
-def _names(project: Path, quiet: bool = False) -> list[str]:  # server names from test-cmd.json "mcp", else the stack default
-    cfg, _, _ = testcmd.config_source(project)
-    if isinstance(cfg, dict) and "mcp" in cfg:
-        v = cfg["mcp"]
-        if isinstance(v, list) and all(isinstance(x, str) for x in v):
-            out: list[str] = []
-            for x in (s.strip() for s in v):
-                if x and x not in out:
-                    out.append(x)
-            return out
-        if not quiet:
-            print(BAD_MCP, file=sys.stderr)
-    if sys.platform != "darwin":
-        return []
-    swift = isinstance(cfg, dict) and cfg.get("language") == "swift"
-    try:
-        xc = any(q.name.endswith((".xcodeproj", ".xcworkspace")) for q in project.iterdir())
-    except OSError:
-        xc = False
-    return ["xcode"] if swift or xc else []
-
-
-def _main_key(project: Path) -> Path | None:  # the main checkout's path when project is a linked worktree, else None
-    try:
-        out = subprocess.run(["git", "-C", str(project), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                             capture_output=True, text=True, timeout=10)
-        common = Path(out.stdout.strip())
-        if out.returncode != 0 or not out.stdout.strip() or common.name != ".git":
-            return None
-        main = common.parent.resolve()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return None if main == project else main
-
-
-def worktree_previews(project: str | Path) -> Path | None:  # the main checkout when project is a linked worktree whose workers get xcode, else None
-    try:
-        import state
-        p = Path(project)
-        if not state.linked_worktree(p) or "xcode" not in _names(p, quiet=True):
-            return None
-        return _main_key(p)
-    except Exception:  # any failure means no preview rule
-        return None
 
 
 def _scope(cj: dict[str, Any], key: object) -> dict[str, Any]:  # the mcpServers of one project entry in .claude.json

@@ -34,6 +34,8 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import _default_ref  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -485,15 +487,6 @@ def unblocked_report(ledger: str | Path, lint_log: str | Path, dispatch_log: str
         return (f"unblocked: NO - never dispatched: {' '.join(missing)} (pending at the last lint {_clock(lints[-1][0])}; "
                 f"no unblocked: line or commit names them); {worst}")
     return f"unblocked: yes - every stable task was dispatched before the next patch; {worst}"
-
-
-def _default_ref(g: Callable[..., tuple[int, str, str]], top: str | Path) -> str | None:  # spawns: the default branch ref a run branched from, None when none exists
-    rc, out, _ = g(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
-    names = ([out] if not rc and out else []) + ["origin/main", "main", "master"]
-    for n in names:
-        if g(top, "rev-parse", "--verify", "-q", f"{n}^{{commit}}")[0] == 0:
-            return n
-    return None
 
 
 def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None:

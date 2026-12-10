@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 MAX_RUNS = 5
 MAX_WAITS = 30  # healthy maxapp timeouts that are not counted as runs
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
@@ -114,8 +115,8 @@ def _tail(out: str, n: int = 3) -> str:
 
 
 def _incident(sd: str | Path, lead: str, text: str) -> None:
-    import incident
-    e = incident.make_entry("backlog_ship.py", 0, text, agent=lead, kind="workaround")
+    from superlite.core.stores import incidents as incident_store
+    e = incident_store.make_entry("backlog_ship.py", 0, text, agent=lead, kind="workaround")
     Path(sd).mkdir(parents=True, exist_ok=True)
     with open(Path(sd) / "incidents.jsonl", "a") as f:
         f.write(json.dumps(e) + "\n")

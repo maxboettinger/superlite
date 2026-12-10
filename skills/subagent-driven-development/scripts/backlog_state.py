@@ -19,6 +19,9 @@ import jsonfile
 import ship_tool
 import usage_limits
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.git import main_root  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.core.stores.backlog import batch, default, load, path  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, " + (ship_tool.name() or "the ship tool") + " ship into the default "
           "branch) under the ship lock?")
@@ -31,32 +34,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
 _T = TypeVar("_T")
-
-
-def main_root(start: Path) -> Path:
-    try:
-        r = subprocess.run(["git", "-C", str(start), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, text=True, check=True)
-    except (subprocess.CalledProcessError, OSError):
-        raise RuntimeError("not in a git repository") from None
-    return Path(r.stdout.strip()).parent.resolve()
-
-
-def path(root: str | Path) -> Path:
-    return Path(root) / ".superlite" / "backlog.json"
-
-
-def default() -> dict[str, Any]:
-    return {"version": 1, "repo": "", "approved_ship": None, "titles": {}, "outside": [], "admitted": [],
-            "skipped": [], "batches": []}
-
-
-def load(p: str | Path) -> dict[str, Any]:
-    try:
-        d = json.loads(Path(p).read_text())
-    except (OSError, ValueError):
-        return default()
-    return d if isinstance(d, dict) else default()
 
 
 def update(p: str | Path, fn: Callable[[dict[str, Any]], _T]) -> _T:
@@ -91,13 +68,6 @@ def _telemetry(p: Path, d: dict[str, Any], before: dict[str, Any]) -> None:  # o
                 telemetry.finish_deferred(telemetry.batch_key(root, bid), end, reason)
     except BaseException:
         pass
-
-
-def batch(data: dict[str, Any], bid: str) -> dict[str, Any]:
-    for b in data.get("batches", []):
-        if b.get("id") == bid:
-            return b
-    raise KeyError(f"unknown batch {bid}")
 
 
 def _qs(b: dict[str, Any]) -> list[dict[str, Any]]:

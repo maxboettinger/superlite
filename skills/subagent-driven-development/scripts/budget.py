@@ -29,9 +29,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 
 WARN_AT = 0.70
 COORDINATOR_TARGET_USD = 1.00  # the coordinator's own cost per committed task; the report shows it, the hint warns above it (#112)
@@ -56,7 +57,7 @@ def summaries_note(env: Mapping[str, str] | None = None) -> str | None:
     return SUMMARIES_NOTE
 
 
-def header_budget(plan: pt.Plan) -> float | None:
+def header_budget(plan: core_plan.Plan) -> float | None:
     m = re.search(r"^\*\*Budget-usd:\*\*\s*\$?\s*(\d+(?:\.\d+)?)", plan.text, re.M)
     return float(m.group(1)) if m else None
 
@@ -78,12 +79,12 @@ def ledger_caps(sl_dir: str | Path) -> list[tuple[float, str]]:
     return [(float(m.group(1)), m.group(2)) for m in CAP_LINE.finditer(f.read_text(encoding="utf-8", errors="replace"))]
 
 
-def effective_cap(plan: pt.Plan | str | Path, sl_dir: str | Path) -> float | None:
+def effective_cap(plan: core_plan.Plan | str | Path, sl_dir: str | Path) -> float | None:
     """The newest ledger cap line, else the plan header cap, else None."""
     loaded: Any = plan  # a Plan, or what Plan.load returns for a path
     if not hasattr(plan, "text"):  # a path
-        import plan_tools as pt
-        loaded = pt.Plan.load(str(plan))
+        from superlite.core import plan as core_plan
+        loaded = core_plan.Plan.load(str(plan))
     caps = ledger_caps(sl_dir)
     return caps[-1][0] if caps else header_budget(loaded)
 
@@ -98,9 +99,9 @@ def committed(sl: Path) -> set[str]:
 def compute(plan_path: str | Path, sl_dir: str | Path = ".superlite", now: float | None = None) -> dict[str, Any]:
     import history
     import metrics
-    import plan_tools as pt
+    from superlite.core.plan import Plan
     sl = Path(sl_dir)
-    plan = pt.Plan.load(str(plan_path))
+    plan = Plan.load(str(plan_path))
     rows = metrics.task_records(sl, plan_path)
     agents = metrics.agent_records(sl)
     starts = [a["first_abs"] if a.get("first_abs") else a["start_ms"] / 1000.0 for a in agents if a.get("first_abs") or a["start_ms"]]
@@ -110,8 +111,8 @@ def compute(plan_path: str | Path, sl_dir: str | Path = ".superlite", now: float
     agents_usd = metrics.agents_cost(sl)  # every agent segment, mapped to a task or not
     co_usd = co["cost_usd"] if co else 0.0
     spent = agents_usd + co_usd  # coordinator + agents
-    args = pt.build_parser().parse_args(["schedule", "--plan", str(plan_path)])
-    rep = pt.schedule_report(plan, args)
+    import _orchestrator_schedule as osched
+    rep = osched.schedule_report(plan, osched.schedule_defaults(plan_path))
     graph, pred = rep["graph"], dict(rep["times"])
     stats = history.project_stats(sl)
     done = committed(sl) | {r["task"] for r in rows if r["status"] in ("DONE", "DONE_WITH_CONCERNS") and r["complete"]}
@@ -264,13 +265,13 @@ def append_cap(sl_dir: str | Path, usd: float, kind: str, ruling: str) -> None:
 def change_cap(a: argparse.Namespace) -> int:
     """`extend` and `raise`: refusals exit 2 with one stderr line."""
     import orchestrator
-    import plan_tools as pt
+    from superlite.core import plan as core_plan
 
     def refuse(msg: str) -> int:
         print(f"budget: {a.cmd}: {msg}", file=sys.stderr)
         return 2
 
-    cap = effective_cap(pt.Plan.load(a.plan), a.dir)
+    cap = effective_cap(core_plan.Plan.load(a.plan), a.dir)
     if cap is None:
         return refuse("no cap (set **Budget-usd:** in the plan header)")
     if not (a.ruling or "").strip():

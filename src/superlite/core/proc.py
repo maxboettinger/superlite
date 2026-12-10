@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -342,3 +343,11 @@ def spawn_detached(cmd: str | Sequence[str], log: str | Path, **kw: object) -> s
     with open(log, "ab") as fh:
         return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                                 env=env, close_fds=True, **opts)
+
+
+def new_nonce() -> str:
+    return secrets.token_hex(8)
+
+
+def now_ms() -> int:  # wall-clock milliseconds, the unit the run records use
+    return int(time.time() * 1000)

@@ -48,7 +48,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import next_tasks as nt  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import git as core_git  # noqa: E402
 
 TREES = ".superlite/trees"
 STATE = ".superlite/checkpoints.json"  # same file as autocommit.STATE
@@ -186,7 +187,7 @@ def own_changes(root: str | Path, base: str, owns: Sequence[str]) -> tuple[list[
     copy: list[str] = []
     delete: list[str] = []
     for p in dict.fromkeys(changed):
-        if p.startswith(".superlite/") or not nt.owns_match(p, owns):
+        if p.startswith(".superlite/") or not core_git.owns_match(p, owns):
             continue
         (copy if (Path(root) / p).is_file() else delete).append(p)
     return copy, delete
@@ -217,7 +218,7 @@ def drop_references(tree: str | Path, tests: Sequence[str], owns: Sequence[str])
             if any((Path(tree) / o).is_file() and o not in recorded for o in others):  # another test file's folder, not recorded
                 continue
             rel = f.relative_to(tree).as_posix()
-            if nt.owns_match(rel, owns):
+            if core_git.owns_match(rel, owns):
                 f.unlink()
                 gone.append(rel)
     return sorted(set(gone))
@@ -266,7 +267,7 @@ def sync_back(root: str | Path, tree: str | Path, owns: Sequence[str], deletions
     for p in sorted(set(changed)):
         if p.split("/")[0] in (".superlite", ".build", "node_modules"):
             continue
-        if not nt.owns_match(p, owns):
+        if not core_git.owns_match(p, owns):
             out["not_copied"].append(f"{p}: outside the task's Owns")
             continue
         try:
