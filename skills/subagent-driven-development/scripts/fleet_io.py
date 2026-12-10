@@ -11,6 +11,7 @@
 A batch's task message has one Verify Tn line per member, each with its own --task, and a Batch line: one run per task (#556).
 `task_message` adds the `Also edit:` line (task.also_line) and keeps those files out of `Do not touch`; the `Batch:` line asks for per-task red runs.
 `report_contract` gives a batch implementer (task label with a comma) fleet_report.WORK_BATCH, and `_ask` uses `report_contract`; `red_gap` reads a report's `reds[tid]` before `red`.
+`inline_red_gaps` lists an inline run's missing red runs: fixer FIXED lines without a proven `- red:` and changed test files with no open test-failure incident since the base time (#1793); `red_gap` stays implementer-only.
 
 `wait` honours `--timeout` as ms, a bare number under 1000 read as seconds, a bare 1000 to 59999 refused as ambiguous #1314 (`540s`, `9m`, `1500ms` work); it returns each
 report once (`claim`): a worker another wait collected prints `Wn T3 already collected: <json>`; `BUSY`/`TIMEOUT` end with
@@ -375,6 +376,89 @@ def red_gap(sd: str | Path, tid: str, owns: Iterable[str]) -> str | None:  # why
         tests = [o for o in owns if _test_file(str(o))]  # O(o)
         return f"its report says `{red}`, but it owns test files ({', '.join(tests[:3])})" if tests else None  # O(o)
     return f"its red run `{red[:120]}` names no failing test"  # O(len)
+
+
+_FIXED = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\**FIXED\**[ \t]+-[ \t]+(.+?)[ \t]*$", re.M)  # a fixer's FIXED line | O(1)
+
+
+def _norm_path(f: object) -> str:  # a posix path without a leading `./` | O(len)
+    s = str(f).replace("\\", "/")  # O(len)
+    while s.startswith("./"):  # O(len)
+        s = s[2:]  # O(len)
+    return s  # O(1)
+
+
+_SUMMARY4 = re.compile(r"\d+ \d+ \d+ \d+(\.\d+)?")  # run_tests' summary line `P F S SECONDS` | O(1)
+_ZERO_FAIL = re.compile(r"failed\s*[=:]\s*0\b|no failures|no failing", re.I)  # a red line that says nothing failed | O(1)
+
+
+def _inline_proven(red: str) -> bool:  # a fixer's red line of an inline run: a four-number summary with F > 0, else a proven red with no zero-failure form (#1793) | O(len)
+    if _SUMMARY4.fullmatch(red):  # O(len)
+        return int(red.split()[1]) > 0  # O(1)
+    return _proven(red) and not _ZERO_FAIL.search(red)  # O(len)
+
+
+def _inline_match(s: str, t: str, files: list[str]) -> bool:  # an incident path S proves a red run of changed test file T among FILES | O(F)
+    if s == t:  # O(1)
+        return True  # O(1)
+    if s.startswith("/"):  # an absolute incident path ends with the changed path | O(len)
+        return s.endswith("/" + t)  # O(len)
+    return t.endswith("/" + s) and sum(f == s or f.endswith("/" + s) for f in files) == 1  # a relative suffix names one changed file only | O(F)
+
+
+def inline_red_gaps(sd: str | Path, since: float, tests: Iterable[str], log: str | Path | None = None) -> list[str]:  # the missing red runs of an inline run: fixer FIXED lines (reports newer than SINCE) without a proven `- red:`, and changed TESTS with no open run_tests test-failure incident since SINCE and no fixer report with a proven red naming them (#1793) | O(r*B + n)
+    gaps: list[str] = []  # O(1)
+    files = [_norm_path(t) for t in tests if _test_file(str(t))]  # O(t)
+    covered: set[str] = set()  # changed test files a fixer report with a proven red names | O(1)
+    for p in sorted((Path(sd) / "fleet" / "reports").glob("*.json")):  # O(r) iterations
+        try:  # O(1)
+            rep = json.loads(p.read_text(encoding="utf-8"))  # O(B)
+            if not isinstance(rep, dict) or rep.get("role") != "fixer" or p.stat().st_mtime < since:  # O(1)
+                continue  # O(1)
+            mp = Path(str(rep.get("report") or ""))  # O(1)
+            text = (mp if str(rep.get("report") or "") and mp.is_file() else p.with_suffix(".md")).read_text(encoding="utf-8")  # O(B)
+        except (OSError, ValueError):  # O(1)
+            continue  # O(1)
+        label = str(rep.get("label") or p.stem)  # O(1)
+        proven = False  # a FIXED line with a proven red | O(1)
+        for m in _FIXED.finditer(text):  # O(lines) iterations
+            rest = m.group(1)  # O(1)
+            head, sep, red = rest.partition(" - red:")  # O(len)
+            if not sep:  # O(1)
+                if " - no test:" in rest:  # O(1)
+                    continue  # O(1)
+                gaps.append(f"fixer {label}: `FIXED - {rest[:80]}` has no `- red:` line")  # O(1)
+            elif not _inline_proven(red.strip()):  # O(len)
+                gaps.append(f"fixer {label}: `FIXED - {head.strip()[:80]}` red `{red.strip()[:80]}` names no failing test")  # O(1)
+            else:  # O(1)
+                proven = True  # O(1)
+        if proven:  # O(1)
+            for f in files:  # O(t) iterations
+                name = f.rsplit("/", 1)[-1]  # O(len)
+                if f in text or (name in text and sum(g.rsplit("/", 1)[-1] == name for g in files) == 1):  # O(t)
+                    covered.add(f)  # O(1)
+    files = [f for f in files if f not in covered]  # O(t)
+    if files:  # O(1)
+        seen: set[str] = set()  # test files with an open failing run_tests run since SINCE | O(1)
+        try:  # O(1)
+            lines = Path(log or Path(sd) / "incidents.jsonl").read_text(encoding="utf-8").splitlines()  # O(B)
+        except OSError:  # O(1)
+            lines = []  # O(1)
+        for ln in lines:  # O(n) iterations
+            try:  # O(1)
+                e = json.loads(ln)  # O(len)
+                ok = e["kind"] == "test-failure" and e.get("resolution") == "open" and e.get("agent") == "run_tests" and float(e["epoch"]) >= since  # O(1)
+                f = _norm_path(e["file"])  # O(len)
+            except (ValueError, KeyError, TypeError, AttributeError):  # O(1)
+                continue  # O(1)
+            if ok:  # O(1)
+                seen.add(f)  # O(1)
+        missing = [t for t in files if not any(_inline_match(s, t, files) for s in seen)]  # O(t*n*t)
+        if missing:  # O(1)
+            names = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")  # O(t)
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(since))  # O(1)
+            gaps.append(f"no failing run_tests run logged since {when} for {names}: take your fix out, run the test red, put it back (a fixer's fix shows it in its `- red:` line)")  # O(1)
+    return gaps  # O(1)
 
 
 def _type_names(task: pt.Task) -> list[str]:  # the type names TASK defines: the classes of its Produces and the stems of its non-test owned files | O(k*s)
