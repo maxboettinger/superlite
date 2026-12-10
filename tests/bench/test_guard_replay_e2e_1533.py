@@ -80,7 +80,7 @@ def test_extract_freeze_eval_real_hooks(tmp_path, monkeypatch, capsys):
 
     # A .maxapp in this checkout pins the real corpus, never this synthetic one: eval a copy of its hooks without one.
     root = tmp_path / "root"
-    for part in ("hooks", "skills"):
+    for part in ("hooks", "skills", "src"):
         shutil.copytree(REPO / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
     for split_flag in ([], ["--holdout"]):
         assert guard_eval.main(["--digest", digest, "--dir", str(folder), "--root", str(root), *split_flag]) == 0

@@ -26,7 +26,7 @@ def test_pyrun_docstring_has_no_stray_import_line():
 
 
 def test_guard_tools_future_import_once_1360():
-    guard = SRC.parents[3] / "skills" / "subagent-driven-development" / "scripts" / "guard_tools.py"
+    guard = SRC.parents[1] / "guard" / "tools.py"
     tree = ast.parse(guard.read_text(encoding="utf-8"))
     futures = [
         n
