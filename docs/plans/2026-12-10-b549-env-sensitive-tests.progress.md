@@ -1,0 +1,22 @@
+- start 14541b8d0b3a342deddd6bbd61bcc2c9f2982b87
+Ruling: fleet placement excludes maxtower-wsl - the standing note puts compute on mxn; remote_margin -8 already prefers mxn over this Mac - cost if wrong: one worker waits for mxn room
+- unblocked: dispatched T1 at 09:47:27; waiting on fixes: none
+- commit T1 5dc612d07a three tests stop depending on the caller's environment
+- tests fast passed=52 failed=0 skipped=0 seconds=33.9
+- review-T1 DONE findings=0: red proved on the base tree for #1773, #1779, #1790; 52 passed on the fix
+- tests full passed=22919 failed=0 skipped=17 seconds=188.7
+- unblocked: dispatched T2 at 09:58:55; waiting on fixes: none
+- plan pass 1: astra 5, sol 6 findings; accepted astra-1..4, sol-1, sol-2, sol-3, sol-5 as T2; rejected astra-5, sol-4, sol-6
+- tests fast passed=52 failed=0 skipped=0 seconds=33.5
+- tests fast passed=10 failed=0 skipped=0 seconds=0.5
+- commit T2 ad4f797938 the three tests read the environment at call time
+- tests fast passed=52 failed=0 skipped=0 seconds=26.2
+- review-T2 DONE findings=0: #1773 red with pid_alive's nt branch removed, #1790 red on T1's commit with GIT_AUTHOR_DATE and GIT_DIR set; 3.15.2 green
+- tests full passed=22919 failed=0 skipped=17 seconds=220.4
+- tests full passed=22919 failed=0 skipped=17 (base 14541b8 skips the same 17)
+- final review round 1: APPROVED (FR1, no findings)
+- commit T1 5626d6eab5 three tests stop depending on the caller's environment
+- sol review-1: 3 findings; sol-2 fixed by W6 (F-T1-1, red 20 passed 1 failed in a mutation tree), sol-3 fixed in the plan by the lead, sol-1 deferred as a follow-up (tests/scripts/_fixtures.py is outside the batch)
+- tests full passed=22919 failed=0 skipped=17 seconds=251.8
+- final review round 2: APPROVED (fix round for sol review-1: sol-2 fixed in ee04875b, sol-3 in dfe4e5c6, sol-1 deferred as a follow-up)
+- tests full passed=22919 failed=0 skipped=17

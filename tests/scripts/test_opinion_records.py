@@ -112,10 +112,18 @@ def test_pid_alive():
         assert opinion_records.pid_alive(bad) is False
 
 
+class _WindowsOs:
+    # "nt" for opinion_records only: pathlib reads the global os.name (#1773)
+    name = "nt"
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
 def test_pid_alive_on_windows_never_signals(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(opinion_records.os, "kill", lambda pid, sig: sent.append((pid, sig)))  # on nt, signal 0 is CTRL_C_EVENT
-    monkeypatch.setattr(opinion_records.os, "name", "nt")
+    monkeypatch.setattr(opinion_records, "os", _WindowsOs())
     assert opinion_records.pid_alive(4242) is True  # no probe: unknown counts as alive, so no caller closes a live record
     for bad in (None, "x", 0, -1, True):
         assert opinion_records.pid_alive(bad) is False

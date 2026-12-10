@@ -21,9 +21,12 @@ def test_helper_roles_are_fleet_roles():
 
 def test_brainstorming_names_the_fleet_route():
     step2 = BRAIN.split("## 2. Explore and ask, once")[1].split("**Coverage pass**")[0]
-    assert "(broad sweeps: Explore on sonnet, effort low)" in step2
+    assert ("(broad sweeps: `superlite:researcher`; Explore on sonnet, effort low, only before a human orchestrator "
+            "approves the plan, when the hook refuses the researcher)") in step2
     assert BRAIN_LINE in step2
     assert step2.index("`sl` below is ") < step2.index(BRAIN_LINE)
+    assert ("For a fleet research worker that needs web pages, add `--web` to `sl fleet spawn`.") in step2
+    assert "Reading for the design is research: step 2." in BRAIN
 
 
 def test_brainstorming_trim_keeps_the_rules():
@@ -31,6 +34,10 @@ def test_brainstorming_trim_keeps_the_rules():
     assert '| "I know this kind of app, so it\'s bounded" | A new project is architectural. |' in BRAIN
     assert "**Bounded** (a change to a flow that already exists in the repo)" in BRAIN
     assert "as little ceremony as it allows" in BRAIN
+    assert ("Fact reads count: code, research reports you did not commission, docs, web pages, "
+            "other projects' ADRs, tool sources and skills you do not follow; more than 3 go to the research agent.") in BRAIN
+    assert ("Read in main, uncounted: the skills you follow, the AGENTS.md files, the notes their routing rows "
+            "for this task lead to and your researchers' reports.") in BRAIN
 
 
 def test_backlog_main_names_the_fleet_route():

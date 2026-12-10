@@ -17,12 +17,13 @@ import json  # O(1)
 import os  # O(1)
 import re  # O(1)
 import sys  # O(1)
-import tempfile  # O(1)
 from pathlib import Path  # O(1)
 from collections.abc import Collection, Generator, Mapping  # O(1)
 from typing import Any  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+import jsonfile  # noqa: E402  # O(1)
+
 STALE_MS = 2 * 3600 * 1000  # O(1)
 QUEUE_STALE_MS = 600000  # a waiter unseen this long leaves the queue | O(1)
 LIVE_GRACE_MS = 120000  # a waiter unseen this long and missing from the Herdr agent list leaves the queue | O(1)
@@ -73,15 +74,7 @@ def _stale(h: dict[str, Any], live: Collection[str] | None, now_ms: int) -> bool
 
 
 def _write(p: Path, obj: object) -> None:  # O(1)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".")  # O(1) mode 0600
-    try:  # O(1)
-        with os.fdopen(fd, "w") as f:  # O(1)
-            json.dump(obj, f)  # O(1)
-        os.replace(tmp, p)  # O(1)
-    except BaseException:  # O(1)
-        with contextlib.suppress(OSError):  # O(1)
-            os.unlink(tmp)  # O(1)
-        raise  # O(1)
+    jsonfile.write_atomic(p, json.dumps(obj), mode=0o600, mkdir=False)  # O(1)
 
 
 def _qpath(p: Path) -> Path:  # O(1)

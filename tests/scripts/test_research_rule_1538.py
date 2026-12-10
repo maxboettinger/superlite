@@ -3,9 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SK = ROOT / "skills"
-RULE = ("Research or a finding check that spans more than 3 files goes to a research agent with a pointed brief "
-        "(fleet on: `sl fleet spawn --role research`; off: `superlite:researcher`, or Explore for a broad sweep); "
-        "keep only its conclusions and file:line evidence.")
+RULE = ("Research or a finding check that spans more than 3 sources goes to a research agent with a pointed brief (fleet on: `sl fleet spawn --role research`, `--web` for web pages; off: `superlite:researcher`; Explore only before a human orchestrator approves the plan); keep only its conclusions and its evidence (file:line, or URL and section).")
 
 
 def _read(rel):
@@ -19,10 +17,10 @@ def test_rule_in_sdd():
 
 def test_rule_in_using_superlite():
     text = _read("using-superlite/SKILL.md")
-    for s in ("more than 3 files", "superlite:researcher", "--role research", "file:line"):
+    for s in ("more than 3 sources", "superlite:researcher", "--role research", "file:line"):
         assert s in text
-    assert ("Research or a finding check over more than 3 files: `superlite:researcher`, never `general-purpose` "
-            "(fleet: `--role research`); keep file:line evidence.") in text
+    assert ("Coordinator: fact reads or finding checks over more than 3 sources: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); cite file:line or URL and section.") in text
+    assert "**" not in text
     assert len(text) < 1500
 
 

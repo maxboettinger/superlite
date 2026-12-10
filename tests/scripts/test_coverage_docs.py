@@ -11,8 +11,8 @@ BRAINSTORM = (ROOT / "skills/brainstorming/SKILL.md").read_text()
 WRITING = "\n".join(p.read_text() for p in sorted((ROOT / "skills/writing-plans").glob("*.md")))
 REVIEW = (ROOT / "skills/writing-plans/review-plan.md").read_text()
 
-CAP = 10000
-OVERFLOW = ("brainstorming SKILL.md is over its 10000-character cap: cut a passage the file, or a file it sends the agent to, "
+CAP = 10600  # #1717 S3: the cap rose from 10000 to 10600 for the research texts
+OVERFLOW = ("brainstorming SKILL.md is over its 10600-character cap: cut a passage the file, or a file it sends the agent to, "
             "already states, or move detail one branch needs into the file that branch reads: coverage.md (coverage pass) "
             "or ../writing-plans/review-plan.md (human review plan) (#1613)")
 

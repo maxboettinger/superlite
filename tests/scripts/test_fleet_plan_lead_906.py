@@ -120,7 +120,7 @@ def test_start_with_brief_sends_it_unchanged(env, tmp_path):
     f.write_text("do it")
     assert fl.start_plan_lead(env.sd, str(env.b), brief=str(f)) == (0, "W2")
     assert env.calls["send"][0][2] == str(f.resolve())
-    assert not (env.b / ".superlite" / "briefs" / "lead.md").exists()
+    assert (env.b / ".superlite" / "briefs" / "lead.md").read_text() == "do it"
 
 
 def test_start_brief_not_sent_stops_lead(env, capsys, monkeypatch):

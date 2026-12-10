@@ -4103,16 +4103,9 @@ def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O
         new = {t: {"block": block_hash(plan.by_id[t]), "interface": task_interface(plan.by_id[t])} for t in task_ids if t in plan.by_id}  # O(ids*block)
         sl_dir = Path(sl_dir)  # O(1)
         sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
-        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
-            try:  # O(1)
-                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
-                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close; read, merge and replace as one step
-            except ImportError:  # O(1)
-                pass  # O(1)
+        with jsonfile.locked(sl_dir / "sent.json.lock"):  # O(wait) read, merge and replace as one step
             out = sl_dir / "sent.json"  # O(1)
-            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
-            tmp.write_text(json.dumps({**_sent_records(out), **new}, indent=1) + "\n", encoding="utf-8")  # O(S)
-            os.replace(tmp, out)  # O(1)
+            jsonfile.write_atomic(out, json.dumps({**_sent_records(out), **new}, indent=1) + "\n", mkdir=False)  # O(S)
     except (OSError, ValueError, PlanError) as e:  # a failed record never fails a send | O(1)
         print(f"record_sent: {e}", file=sys.stderr)  # O(1)
 
