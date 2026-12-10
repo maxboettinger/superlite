@@ -343,7 +343,7 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
     tail = "then run the printed `wait:` line in the foreground (never as a background command) and end your turn only after it reports."  # O(1)
     if task_id and plan_file and cmd:  # O(1)
         verify = (f"Verify: `{sl_path} run_tests --fast <the test files you touched> --task {task_id} --plan {plan_file} --background` "  # O(1)
-                  f"runs {task_id}'s **Tests:** cmd= (`{cmd}`; the paths are not passed to it), {tail}")  # O(1)
+                  f"runs {task_id}'s **Tests:** cmd= (`{cmd}`), then the paths it does not name through the project's fast runner, {tail}")  # O(1)
     else:  # O(1)
         wflag = f" --worker {worker}" if worker else ""  # O(1)
         verify = f"Verify: `{sl_path} run_tests --fast <the test files you touched>{wflag} --background`, {tail}"  # O(1)
