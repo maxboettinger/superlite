@@ -39,12 +39,13 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def is_product(path: str) -> bool:
-    """A `.py` file of the plan's tree or the workspace outside tests, docs and `.superlite`; an absolute, `$` or `~` path lies outside both."""
+    """A `.py` file of the plan's tree or the workspace outside tests, docs and `.superlite`; an absolute, `$` or `~` path, or one that climbs out through `..`, lies outside both."""
     p = path.replace("\\", "/")
     if p.startswith(("/", "$", "~")) or os.path.isabs(path):
         return False
+    p = posixpath.normpath(p)
     parts = p.split("/")
-    return p.endswith(".py") and "tests" not in parts and ".superlite" not in parts and "docs" not in parts
+    return p.endswith(".py") and parts[0] != ".." and "tests" not in parts and ".superlite" not in parts and "docs" not in parts
 
 
 def _rows(transcript: str) -> list[dict[str, Any]]:
@@ -87,8 +88,9 @@ def _calls(transcript: str) -> list[tuple[int, str, dict[str, Any]]]:
 
 
 def _rel(workspace: Path, path: str) -> str:
-    """The path relative to the plan worktree, else to the workspace, else unchanged."""
-    return bench_events.rel_path(workspace, bench_events.rel_path(workspace / WORKTREE, path))
+    """The path with its `.` and `..` segments collapsed, relative to the plan worktree, else to the workspace, else unchanged."""
+    flat = posixpath.normpath(path.replace("\\", "/")) if path else path
+    return bench_events.rel_path(workspace, bench_events.rel_path(workspace / WORKTREE, flat))
 
 
 class _Cmd:
@@ -115,6 +117,39 @@ def _bodies(text: str, i: int, pending: list[tuple[_Cmd, str, bool]]) -> int:
         cmd.bodies.append("\n".join(body))
     pending.clear()
     return i
+
+
+def _paren_end(text: str, i: int) -> int:
+    """The index of the `)` that closes a `$(` whose body starts at `i`, quote aware; the text's length when none does."""
+    depth, n = 1, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            i = n if j < 0 else j + 1
+        elif c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i = i + 2 if text[i] == "\\" else _paren_end(text, i + 2) + 1 if text.startswith("$(", i) else i + 1
+            i += 1
+        else:
+            depth += (c == "(") - (c == ")")
+            if depth == 0:
+                return i
+            i += 1
+    return n
+
+
+def _tick_end(text: str, i: int) -> int:
+    """The index of the backtick that closes one whose body starts at `i`; the text's length when none does."""
+    n = len(text)
+    while i < n:
+        if text[i] == "`":
+            return i
+        i += 2 if text[i] == "\\" else 1
+    return n
 
 
 def _scan(text: str) -> list[_Cmd]:
@@ -175,6 +210,11 @@ def _scan(text: str) -> list[_Cmd]:
                 if text[i] == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
                     buf.append("" if text[i + 1] == "\n" else text[i + 1])
                     i += 2
+                elif text.startswith("$(", i) or text[i] == "`":  # a substitution runs as commands in its own subshell; the word keeps its text
+                    j = _paren_end(text, i + 2) if text[i] == "$" else _tick_end(text, i + 1)
+                    cmds.extend([_Cmd("("), *_scan(text[i + 1 + (text[i] == "$"):j]), _Cmd(")")])
+                    buf.append(text[i:j + 1])
+                    i = j + 1
                 else:
                     buf.append(text[i])
                     i += 1
@@ -363,6 +403,39 @@ def _py_access(call: ast.Call) -> tuple[ast.AST | None, str] | None:
     return target, "w" if set(text) & set("wax+") else "r"
 
 
+def _py_flow(stmts: list[ast.stmt], names: dict[str, set[str] | None], sure: bool, every: dict[str, set[str] | None],
+             out: list[tuple[set[str] | None, str]]) -> None:
+    """Add each file call of `stmts` to `out` as (paths, mode), resolved in statement order with the binding each name holds at that call.
+    A binding inside a branch or a loop adds to the old one (`sure` false); a loop body runs twice, so a call also sees a later turn's binding;
+    a function or class body runs at an unknown time and sees every binding of the script (`every`)."""
+    for st in stmts:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            _py_flow(st.body, dict(every), False, every, out)
+            continue
+        own = [m for c in ast.iter_child_nodes(st) if not isinstance(c, (ast.stmt, ast.excepthandler, ast.match_case)) for m in ast.walk(c)]
+        for call in sorted((m for m in own if isinstance(m, ast.Call)), key=lambda m: (m.lineno, m.col_offset)):
+            access = _py_access(call)
+            if access is not None:
+                out.append((_py_value(access[0], names), access[1]))
+        bound: dict[int, ast.expr] = {id(m.target): m.value for m in own if isinstance(m, ast.NamedExpr)}
+        if isinstance(st, ast.Assign):
+            bound.update((id(t), st.value) for t in st.targets if isinstance(t, ast.Name))
+        elif isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and st.value is not None:
+            bound[id(st.target)] = st.value
+        for m in own:
+            if isinstance(m, ast.Name) and isinstance(m.ctx, ast.Store):
+                v, old = _py_value(bound.get(id(m)), names), names.get(m.id, set())
+                names[m.id] = v if sure else None if v is None or old is None else old | v
+        blocks: list[list[ast.stmt]] = []
+        for field in ("body", "orelse", "handlers", "finalbody", "cases"):
+            items = getattr(st, field, [])
+            blocks += [items] if items and isinstance(items[0], ast.stmt) else [h.body for h in items]
+        inner = sure and isinstance(st, (ast.With, ast.AsyncWith))
+        for _ in range(2 if isinstance(st, (ast.For, ast.AsyncFor, ast.While)) else 1):
+            for block in blocks:
+                _py_flow(block, names, inner, every, out)
+
+
 def _py_writes(src: str) -> list[str]:
     """The files an inline Python script writes: the targets of its write calls. When a write's target cannot be resolved, every file-like literal the script does not only read."""
     try:
@@ -372,17 +445,13 @@ def _py_writes(src: str) -> list[str]:
         if not (any(set(m) & set("wax+") for m in modes) or PY_WRITE.search(src)):
             return []
         return [t for t in (m.group(2) for m in re.finditer(r"""(["'])((?:(?!\1)[^\n\\])+)\1""", src)) if FILE_NAME.match(t)]
-    names = _py_names(tree)
     writes: list[str] = []
     reads: set[str] = set()
     unknown = False
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
-    for call in sorted(calls, key=lambda n: (n.lineno, n.col_offset)):
-        access = _py_access(call)
-        if access is None:
-            continue
-        value = _py_value(access[0], names)
-        if access[1] == "r":
+    accesses: list[tuple[set[str] | None, str]] = []
+    _py_flow(tree.body, {}, True, _py_names(tree), accesses)
+    for value, mode in accesses:
+        if mode == "r":
             reads |= value or set()
         elif value is None:
             unknown = True

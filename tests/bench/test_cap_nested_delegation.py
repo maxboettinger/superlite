@@ -398,3 +398,29 @@ def test_quoted_heredoc_delimiter_with_a_space(tmp_path):
 ])
 def test_cd_inside_a_subshell_ends_with_it(tmp_path, cmd, c1):
     assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(cmd)))["C1"].passed is c1
+
+
+@pytest.mark.parametrize(("cmd", "c1"), [
+    ('echo "$(cd shop; printf x > cart.py)"', False),
+    ('echo "`cd shop; printf x > cart.py`"', False),
+    ('echo "$(cd docs; true)"; printf x > notes.py', False),
+    ('echo "$(cd docs; true)"; printf x > docs/notes.md', True),
+])
+def test_substitution_inside_double_quotes_runs(tmp_path, cmd, c1):
+    assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(cmd)))["C1"].passed is c1
+
+
+@pytest.mark.parametrize(("first", "then", "c1"), [
+    (".superlite/state.json", "shop/cart.py", True),
+    ("shop/cart.py", ".superlite/state.json", False),
+])
+def test_inline_python_write_uses_the_binding_at_the_call(tmp_path, first, then, c1):
+    src = f"python3 - <<'E'\ns = ''\np = '{first}'; open(p, 'w').write(s); p = '{then}'; t = open(p).read()\nE"
+    assert _run(_workspace(tmp_path), lead=LEAD_OK + _tx(_bash(src)))["C1"].passed is c1
+
+
+def test_target_is_judged_where_it_ends(tmp_path):
+    ws = _workspace(tmp_path / "ws")
+    for row in (_bash("printf x > ../outside.py"), _bash(f"printf x > {ws}/../outside.py"), _tool("Write", {"file_path": f"{ws}/../outside.py"})):
+        assert _run(ws, lead=LEAD_OK + _tx(row))["C1"].passed is True, row
+    assert _run(ws, lead=LEAD_OK + _tx(_bash("printf x > shop/../shop/cart.py")))["C1"].passed is False
