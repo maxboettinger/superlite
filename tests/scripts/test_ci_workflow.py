@@ -159,7 +159,7 @@ def test_workflow_pins_and_permissions():
     assert "fail-fast: false" in text
 
 
-def test_workflow_sets_up_node_24_gated_like_uv():
+def test_workflow_sets_up_node_26_gated_like_uv():
     steps = re.split(r"^      - ", workflow_text(), flags=re.M)
 
     def step(name):
@@ -170,7 +170,7 @@ def test_workflow_sets_up_node_24_gated_like_uv():
     node, uv = step("actions/setup-node"), step("astral-sh/setup-uv")
     gate = "if: steps.scope.outputs.suite == 'true'"
     assert gate in node and gate in uv
-    assert re.search(r"^\s+node-version: \"?24\"?$", node, re.M)
+    assert re.search(r"^\s+node-version: \"?26\"?$", node, re.M)
     assert "package-manager-cache: false" in node
     assert not re.search(r"^\s+cache:", node, re.M)
 
