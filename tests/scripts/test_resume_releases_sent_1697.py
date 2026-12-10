@@ -233,7 +233,8 @@ def test_drop_failure_writes_no_release_line(tmp_path, monkeypatch, capsys):
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
     monkeypatch.setitem(sys.modules, "superlite.workflow.plan_tools", fresh)
-    for mod in {id(m): m for m in (plan_tools, fresh)}.values():
+    from superlite.orchestrator import plan_ops
+    for mod in {id(m): m for m in (plan_tools, plan_ops, fresh)}.values():
         monkeypatch.setattr(mod, "drop_sent", lambda *_a, **_k: False)
     before = snap(sd)
     assert orchestrator.release_stale(sd, ["T2"], p) == []

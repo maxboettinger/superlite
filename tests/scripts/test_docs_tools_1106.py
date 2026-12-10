@@ -37,7 +37,7 @@ CODE = [  # (script, literal its source holds)
     ("../../../src/superlite/workflow/plan_tools.py", "/briefs/ and name the copy, or drop the path (#1086)"),
     ("../../../src/superlite/orchestrator/schedule.py", 'EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))'),
     ("../../../src/superlite/orchestrator/predict.py", 'out["slow_min"] = slow_min'),
-    ("../../../src/superlite/workflow/commit_task.py", 'f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once it is done): {f}"'),
+    ("../../../src/superlite/workflow/commit_task.py", 'f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once {once} done): {f}"'),
     ("../../../src/superlite/workflow/commit_task.py", 'f"nothing to commit; held for busy {'),
     ("../../../src/superlite/workflow/ledger.py", 'BRIEF_ROLES = ("fixer", "package-reviewer", "writer")'),
     ("../../../src/superlite/workflow/run_tests.py", "console log line(s) under errors[], not counted as failures: {"),

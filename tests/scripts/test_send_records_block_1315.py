@@ -16,8 +16,9 @@ import plan_tools
 def calls(monkeypatch):
     log = []
     spy = lambda sd, plan, ids: log.append(("record", sd, plan, ids))  # noqa: E731
+    from superlite.orchestrator import plan_ops
     # another test file may re-register sys.modules["plan_tools"]; patch every copy a send path can hold
-    for mod in {id(m): m for m in (plan_tools, io.pt, rw.pt, sys.modules["plan_tools"])}.values():
+    for mod in {id(m): m for m in (plan_tools, plan_ops, io.pt, rw.pt, sys.modules["plan_tools"])}.values():
         monkeypatch.setattr(mod, "record_sent", spy, raising=False)
     return log
 
