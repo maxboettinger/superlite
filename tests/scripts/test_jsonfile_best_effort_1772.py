@@ -39,6 +39,24 @@ def test_best_effort_runs_block_when_lock_raises(tmp_path, monkeypatch):
     assert [f.closed for f in files] == [True]
 
 
+def test_interrupt_during_lock_closes_handle(tmp_path, monkeypatch):
+    files = []
+
+    def lock(f):
+        files.append(f)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(jsonfile, "_lock", lock)
+    caught = None
+    try:
+        with jsonfile.locked(tmp_path / "x.lock", best_effort=True):
+            pass
+    except KeyboardInterrupt as e:
+        caught = e  # keeps the traceback, and so the frame, alive
+    assert caught is not None
+    assert [f.closed for f in files] == [True]
+
+
 def test_strict_lock_still_raises(tmp_path):
     runs = []
     with pytest.raises(FileNotFoundError):
