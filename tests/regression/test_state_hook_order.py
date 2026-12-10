@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
@@ -19,7 +20,7 @@ import state  # noqa: E402
 import test_state_foreign_project_1221 as fp  # noqa: E402
 
 HOOK = SCRIPTS.parents[2] / "hooks" / "superlite-state.sh"
-GUARD = HOOK.parent / "block-coordinator-edits"
+GUARD = hook_argv("block-coordinator-edits")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 SID = "hook-order-1"
@@ -218,7 +219,7 @@ def test_guard_rule4_reads_the_worktree_fleet_when_the_env_is_ignored(tmp_path):
     env.update(CLAUDE_PROJECT_DIR=str(y), SUPERLITE_HOME=str(tmp_path / "home"))
 
     def guard(sd):
-        return subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True,
+        return subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True,
                               env=dict(env, SUPERLITE_STATE_DIR=str(sd)), cwd=w, timeout=60)
 
     r = guard(x)

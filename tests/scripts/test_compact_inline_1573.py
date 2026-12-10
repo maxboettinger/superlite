@@ -169,11 +169,12 @@ def test_instructions_name_inline_build():
 
 
 def _hook(tmp_path, sd, script, source="compact"):
+    from hook_cmd import hook_argv
     import shutil
     env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_STATE_DIR", "CLAUDE_ENV_FILE", "SUPERLITE_FLEET_WORKER")}
     env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), SUPERLITE_HOME=str(tmp_path / "home"), CLAUDE_PROJECT_DIR=str(tmp_path),
                SUPERLITE_STATE_DIR=str(sd))
-    r = subprocess.run([shutil.which("bash"), str(ROOT / "hooks" / script)],
+    r = subprocess.run([shutil.which("bash"), *hook_argv(script)],
                        input=json.dumps({"session_id": "s1", "source": source}), capture_output=True, text=True,
                        encoding="utf-8", cwd=tmp_path, env=env)
     assert r.returncode == 0, r.stderr

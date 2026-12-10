@@ -130,5 +130,5 @@ def main(argv: Sequence[str]) -> int:
         print(f"superlite: {what}; packaged tools: {' '.join(sorted(COMMANDS))}", file=sys.stderr)
         return 2
     tool, *args = argv
-    sys.argv = [tool, *args]  # argparse names the tool, not the entry file, in usage lines
+    sys.argv = [f"{tool}.py", *args]  # argparse names the tool as its flat script did, not the entry file
     return int(importlib.import_module(COMMANDS[tool]).main(args) or 0)

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Every superlite hook event but SessionStart: `dispatch <Event>` runs all checks of the event in one Python process
+# (superlite.hooks.dispatch: order, matchers, merge rules), `dispatch --only <check>` one of them. Without a working
+# Python 3.10+ (find_py in superlite-state.sh), Bash keeps the rules that must hold: a fleet worker's PermissionRequest is
+# denied here always, a kill by name or pattern (and a worker's git checkout|restore|stash) is still blocked, a researcher
+# call fails closed, the coordinator guard fails open after a guard-error incident, every other check passes.
+case "$*" in UserPromptSubmit|"--only record-human-reply") [ -t 0 ] && exit 0; IFS= read -r -d '' -t 5 input ;;  # a prompt: no terminal, 5 s at most
+  *) IFS= read -r -d '' input ;; esac
+hd="${BASH_SOURCE[0]%/*}"; [ "$hd" = "${BASH_SOURCE[0]}" ] && hd=.
+case $hd in /*) ;; *) hd="$PWD/$hd" ;; esac
+hd="${hd//\/.\//\/}"; hd="${hd%/.}"; export SL_HOOK_ROOT="${hd%/hooks}"
+ev="${1:-}"; only=""
+[ "$ev" = --only ] && { only="${2:-}"; ev=""; }
+re_t='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'; tool=""; [[ $input =~ $re_t ]] && tool="${BASH_REMATCH[1]}"
+tel_gate() {   # HOOK DECISION RULE TOOL TARGET: one gate line (telemetry.sh); prints nothing
+  . "$hd/telemetry.sh" 2>/dev/null || return 0
+  local re_s='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"' re_c='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  SL_TEL_SESSION=""; SL_TEL_CWD=""
+  [[ $input =~ $re_s ]] && SL_TEL_SESSION="${BASH_REMATCH[1]}"
+  [[ $input =~ $re_c ]] && SL_TEL_CWD="${BASH_REMATCH[1]}"
+  sl_tel_gate "$@" 2>/dev/null; return 0
+}
+if [ "$ev" = PermissionRequest ] || [ "$only" = deny-worker-permission ]; then
+  [ -n "${SUPERLITE_FLEET_WORKER:-}" ] || exit 0
+  tel_gate deny-worker-permission deny worker-permission "$tool" ""
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"No human watches this pane: permission dialogs are answered no. Do not retry: a lead writes .superlite/question.json and ends with Status: NEEDS_DECISION; any other worker ends with Status: BLOCKED and the command it needed."}}}'
+  exit 0
+fi
+want() {   # CHECK: this call runs CHECK (its old hooks.json matcher)
+  [ -n "$only" ] && { [ "$only" = "$1" ] || [ "$only" = "${1#block-}" ]; return; }
+  [ "$ev" = PreToolUse ] || return 1
+  case "$1:$tool" in
+    block-unsafe-kill:Bash|block-unsafe-kill:PowerShell|block-unsafe-kill:Monitor) return 0 ;;
+    block-coordinator-edits:Edit|block-coordinator-edits:Write|block-coordinator-edits:NotebookEdit|block-coordinator-edits:Bash) return 0 ;;
+    block-coordinator-edits:PowerShell|block-coordinator-edits:Monitor|block-coordinator-edits:Agent|block-coordinator-edits:mcp__t3-code__*) return 0 ;;
+    researcher-bash:Bash|researcher-bash:Edit|researcher-bash:Write|researcher-bash:NotebookEdit) return 0 ;;
+  esac
+  return 1
+}
+kill_check() {   # no Python: the coarse kill rule on the command text (command words after a separator)
+  local re_c='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' c s='(^|[;&|({!`]|\$\(|\\n|[[:space:]])' e='([[:space:]]|\\n|$|[;&|)])' n='[^;&|]*'
+  [[ $input =~ $re_c ]] || return 0
+  c="${BASH_REMATCH[1]}"
+  shopt -s nocasematch
+  if [[ $c =~ ${s}killall$e || $c =~ ${s}taskkill$n[[:space:]][-/]{1,2}(im|fi)$e || $c =~ ${s}(stop-process|spps)$n[[:space:]]-n(a|am|ame)?$e ]] ||
+     [[ $c =~ ${s}kill[[:space:]]$n-1$e ]] || { [[ $c =~ ${s}pkill$e ]] && ! [[ $c =~ ${s}pkill[[:space:]]+(-[A-Z0-9]+[[:space:]]+)?-P[[:space:]]*\\?\$\\?\$ ]]; }; then
+    tel_gate block-unsafe-kill block kill-pattern "$tool" "$c"
+    printf '%s\n' "Blocked: this command kills processes by name or pattern, which can stop other sessions' processes. End only processes you started, in the same call that started them: helper & pid=\$!; ...; kill \$pid. To end the children of this call's shell: pkill -P \$\$ <pattern>. If you have it, your harness's stop tool ends a background command (Claude Code: TaskStop). Windows: taskkill /PID <PID>." >&2
+    exit 2
+  fi
+  if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && [[ $c =~ ${s}git[[:space:]]$n(checkout|restore|stash)$e ]]; then
+    tel_gate block-unsafe-kill block worker-git "$tool" "$c"
+    printf '%s\n' "Blocked: fleet workers never run git checkout, git restore or git stash (also behind -C <dir> and other git options): the run root is shared with other workers and the coordinator, and a dirty git status is its normal state. Leave files you did not change alone; to undo your own edit, edit the file back." >&2
+    exit 2
+  fi
+  shopt -u nocasematch
+}
+researcher_check() {   # no Python: a researcher's call fails closed (WebSearch and WebFetch pass; fleet research: Write, Edit, NotebookEdit)
+  local re_a='"agent_type"[[:space:]]*:[[:space:]]*"superlite:researcher"' t="${tool:-Bash}" m rule=research-tools
+  [[ $input =~ $re_a ]] || return 0
+  case "$t" in WebSearch|WebFetch) return 0 ;; Write|Edit|NotebookEdit) [ "${SUPERLITE_FLEET_ROLE:-}" = research ] && return 0 ;; Bash) rule=research-bash ;; *) return 0 ;; esac
+  if [ "$t" = NotebookEdit ]; then
+    m="Blocked: NotebookEdit is refused for the researcher outside a fleet research worker (hooks/researcher-bash, #1252): $t."$'\n'"Only NotebookEdit is refused: the researcher may still write its brief's \`Output:\` file and use WebSearch and WebFetch."
+  else
+    m="Blocked: the researcher call could not be checked (hooks/researcher-bash, #1538): $t."$'\n'"The check helper failed or Python 3.10+ is missing, so the call is refused (fail closed)."
+  fi
+  tel_gate researcher-bash block "$rule" "$t" "${m%%.$'\n'*}"
+  printf '%s\n%s\n' "$m" "A refused call is an answer: say what you could not do and never retry it another way." >&2
+  exit 2
+}
+fallback() {   # WHY: the Bash rules when Python cannot run the checks
+  local bl="${input//\\[nt]/ }"; bl="${bl//[\'\"\\]/}"; re_bl='backlog(\.py)?[[:space:]]+(decide|answer|start|plan)([^[:alnum:]_-]|$)'
+  if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && want block-coordinator-edits && [[ $bl =~ $re_bl ]]; then   # fails closed (#276)
+    printf '%s\n' "Blocked: sl backlog ${BASH_REMATCH[2]} runs only in the main session (Max's session), never in a fleet worker or lead. Use sl backlog status or wait, and report NEEDS_DECISION instead." >&2; exit 2
+  fi
+  want block-unsafe-kill && kill_check
+  want researcher-bash && researcher_check
+  if want block-coordinator-edits && . "$hd/superlite-state.sh" 2>/dev/null && superlite_state && [ -d "$SL_SD" ]; then
+    printf '{"kind":"guard-error","agent":"coordinator","tool":"%s","target":"%s"}\n' "$tool" "$1" >> "$SL_SD/incidents.jsonl" 2>/dev/null
+  fi
+  exit 0
+}
+quiet() {   # 0 when no check of this call can act (the old hooks' Bash-only exits), so no Python starts
+  local re_c='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' c="" b oj re_ps='(^|[^a-z0-9_]|\\[nrtbf])(ps|pgrep)([^a-z0-9_]|$)'
+  if [ "$only" = compact-nudge ]; then
+    superlite_state 2>/dev/null || return 0
+    [[ $input =~ $re_sid ]] && [ -e "$SL_SD/compact-hint.${BASH_REMATCH[1]}" ]; return
+  fi
+  case "$tool" in Bash|PowerShell|Monitor) ;; *) return 1 ;; esac
+  case "$ev$only" in PreToolUse|*kill|*edits|rewrite-test-runs|researcher-bash) ;; *) return 1 ;; esac
+  [[ $input =~ $re_c ]] && c="${BASH_REMATCH[1]}"
+  [[ $input =~ \"agent_type\"[[:space:]]*:[[:space:]]*\"superlite:researcher\" ]] && return 1
+  shopt -s nocasematch
+  [[ $c == *kill* || $c == *stop-process* || $c == *spps* || $c == *'\u'* || ( -n ${SUPERLITE_FLEET_WORKER:-} && ${input//\\/} == *backlog* ) ]] && return 1
+  [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ] && [[ $c == *git* || $c =~ $re_ps ]] && return 1
+  shopt -u nocasematch
+  superlite_state 2>/dev/null && [ -d "$SL_SD" ] || return 0
+  [ -f "$SL_SD/stable.json" ] || [ -f "$SL_SD/prime.md" ] || [ -f "$SL_SD/pool.json" ] && return 1
+  oj=""; { [ -f "$SL_SD/orchestrator.json" ] && IFS= read -r -d '' oj < "$SL_SD/orchestrator.json"; } 2>/dev/null
+  [[ $oj =~ \"mode\"[[:space:]]*:[[:space:]]*\"human\" && $oj =~ \"approved\"[[:space:]]*:[[:space:]]*false ]] && return 1
+  b="${c//[\'\"\\]/}"; shopt -s nocasematch
+  [[ $b == *superlite* || $b == *orchestrator.json* || $b == *human-replies* || $b == *backlog.json* || $b == *render-edits* || $b == *harness* || $c == *"\$'"* || $b == *[][*?{]* ]] && return 1
+  shopt -u nocasematch; return 0
+}
+re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
+[ -f "$hd/_entry.py" ] && . "$hd/superlite-state.sh" 2>/dev/null || fallback "hooks/_entry.py not found"
+[ "$only" = compact-nudge ] && { [ "${SUPERLITE_NO_AUTOCOMPACT:-}" = 1 ] || [ -n "${SUPERLITE_FLEET_WORKER:-}" ]; } && exit 0
+quiet && exit 0
+find_py || fallback "no Python 3.10+ found"
+us=$'\x1f'
+for try in 1 2; do
+  ack="$RANDOM$RANDOM$$$RANDOM"
+  res="$(printf '%s' "$input" | SL_HOOK_ACK="$ack" "${PY[@]}" -I -X utf8 "$hd/_entry.py" hook ${only:+--only "$only"} ${ev:+"$ev"} 2>/dev/null; printf '%s%s' "$us" "$?")"
+  rc="${res##*"$us"}"; res="${res%"$us"*}"
+  if [[ $res == *"${us}superlite-hook ok $ack" ]]; then
+    res="${res%"${us}superlite-hook ok $ack"}"
+    err="${res##*"$us"}"; res="${res%"$us"*}"
+    [ -n "$res" ] && printf '%s' "$res"
+    [ -n "$err" ] && printf '%s' "$err" >&2
+    exit "$rc"
+  fi
+  [ "$try" = 1 ] && { find_py nocache || break; }
+done
+[ "$rc" = 0 ] && fallback "guard_judge.py exited 0 without its ok line"
+fallback "the hook checks exited $rc without their ok line"

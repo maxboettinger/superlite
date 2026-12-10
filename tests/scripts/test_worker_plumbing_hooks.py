@@ -1,6 +1,11 @@
 import json
 from test_fleet_hooks import HOOKS, run_hook
 
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
+
+
 def test_lead_stop_record_goes_to_the_parent_run(tmp_path):
     main, lsd = tmp_path / "main" / ".superlite", tmp_path / "wt" / ".superlite"
     for d in (main, lsd):
@@ -28,5 +33,5 @@ def test_permission_dialogs_are_denied_in_every_fleet_pane(tmp_path):
         dec = d["hookSpecificOutput"]
         assert (dec["hookEventName"], dec["decision"]["behavior"]) == ("PermissionRequest", "deny") and "No human watches this pane" in dec["decision"]["message"]
     assert run_hook("deny-worker-permission", req, {}, tmp_path).stdout == ""
-    cfg = json.loads((HOOKS / "hooks.json").read_text())
+    cfg = legacy_hooks()
     assert [h["command"] for e in cfg["hooks"]["PermissionRequest"] for h in e["hooks"]] == ['bash "${CLAUDE_PLUGIN_ROOT}/hooks/deny-worker-permission"']

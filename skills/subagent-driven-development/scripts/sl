@@ -2,27 +2,8 @@
 # superlite tool launcher: bash on every platform (Git Bash on Windows), no .cmd wrappers.
 #   <skill-dir>/scripts/sl [-C DIR | --root DIR] <tool> [args...]
 # Leading -C DIR / --root DIR / --root=DIR (repeatable, like git -C) runs the tool in DIR; a bad DIR exits 2.
-# <tool> is a script name without extension: incident, plan_tools, predict, pt_review,
-# coverage, next_tasks, assign, dispatch, pool, wave0, routing, metrics, history, report, budget, run_tests, commit_task, build_prime, task, finish, feedback, graphify_gate,
-# or probe_run (in ../probes), or a repository tool (bench*, golden*, release, in <root>/tools); `sl version` prints this copy's root and version. A tool with a .sh file runs under bash; a .py tool runs
-# under one Python start:
-#   1. $SUPERLITE_PYTHON, with no version check: an existing file (the path may contain
-#      spaces) runs quoted, anything else is word-split (a command such as `py -3`). If it
-#      is not runnable, sl warns and goes on to 2.
-#   2. Else the interpreter cached by an earlier call under the same PATH, working
-#      directory and VIRTUAL_ENV (one line per key, newest 32 keys kept), if it is still
-#      executable.
-#   3. Else the first candidate of python3, python, `py -3`, `uv run --no-project python`
-#      that is Python 3.10+. Its real path (sys.executable) is cached in
-#      ${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}/python and run
-#      directly, so later calls skip the probe and the py/uv wrappers.
-# Windows Store "python" stubs fail the version check and are never cached. If no Python
-# works, sl says so once and exits 3, and the caller logs the gap and continues without
-# that tool.
 set -u
-# UTF-8 pipes on every platform (Windows defaults Python 3.12 stdout to cp1252).
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
-
 here="${BASH_SOURCE[0]%/*}"
 [ "$here" = "${BASH_SOURCE[0]}" ] && here=.
 case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac
@@ -44,8 +25,6 @@ done
 tool="${1:-}"
 tools="$here/../../../tools"
 dirs=("$here" "$here/../probes" "$tools/bench" "$tools/golden" "$tools/release")  # where a tool's script may live, in search order
-
-# Error path only: print the sorted tool names (no _* helpers) from the script directories.
 list_tools() {
   local d f n
   for d in "${dirs[@]}"; do for f in "$d"/*.sh "$d"/*.py; do
@@ -55,8 +34,6 @@ list_tools() {
     printf '%s\n' "$n"
   done; done | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
 }
-
-# "superlite <version> at <root>": root is the physical plugin root (three levels above scripts/), version from its package.json.
 copy_line() {
   local root pkg version=unknown re='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'
   root="$(cd "$here/../../.." && pwd -P)"
@@ -66,7 +43,6 @@ copy_line() {
   fi
   printf 'superlite %s at %s\n' "$version" "$root"
 }
-
 if [ -z "$tool" ]; then
   copy_line >&2
   echo "usage: sl [-C DIR | --root DIR] <tool> [args...]" >&2
@@ -79,11 +55,10 @@ if [ "$tool" = "version" ]; then  # which copy is this: root line, then the tool
   echo "tools: $(list_tools)"
   exit 0
 fi
-
 for dir in "${dirs[@]}"; do
   if [ -f "$dir/$tool.sh" ]; then exec bash "$dir/$tool.sh" "$@"; fi  # stat; exec spawns bash
   if [ -f "$dir/$tool.py" ]; then
-    case "$dir" in "$tools"/*) script="$tools/_launch.py"; set -- "$tool" "$@" ;; *) script="$dir/$tool.py" ;; esac  # a repository tool runs through its launcher
+    case "$dir" in "$tools"/*) script="$tools/_launch.py" ;; *) script="${here%/*/*/*}/hooks/_entry.py" ;; esac; set -- "$tool" "$@"  # through a launcher
     break
   fi
 done
@@ -95,7 +70,6 @@ if [ -z "${script:-}" ]; then
   else
     for py in python3 python; do  # error path only; skipped silently without python
       if command -v "$py" >/dev/null 2>&1; then
-        # #1422: a word that a tool declares as a subcommand wins over the tool-name guess
         hint="$("$py" -c 'import difflib,pathlib,re,sys
 word, names = sys.argv[1], sys.argv[2].split()
 w = "[\x22\x27]" + re.escape(word) + "[\x22\x27]"
@@ -119,7 +93,6 @@ if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) +
   echo "tools: $names" >&2
   exit 2
 fi
-
 if [ -n "${SUPERLITE_PYTHON:-}" ]; then
   if [ -f "$SUPERLITE_PYTHON" ]; then sp=("$SUPERLITE_PYTHON"); else read -r -a sp <<<"$SUPERLITE_PYTHON"; fi
   if [ -x "${sp[0]}" ] || command -v "${sp[0]}" >/dev/null 2>&1; then
@@ -127,7 +100,6 @@ if [ -n "${SUPERLITE_PYTHON:-}" ]; then
   fi
   echo "sl: SUPERLITE_PYTHON '$SUPERLITE_PYTHON' is not runnable; searching" >&2
 fi
-
 cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}"
 cache="$cache_dir/python"
 key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"  # cache key: a new PATH, project or venv re-probes
@@ -145,10 +117,7 @@ if [ -f "$cache" ]; then
     exec "$hit" "$script" "$@"  # exec: the only Python start
   fi
 fi
-
-# Prints the interpreter's own path when it is Python 3.10+; prints nothing otherwise.
 resolve() { "$@" -c 'import sys; sys.exit(1) if sys.version_info < (3, 10) else print(sys.executable.replace("\\", "/"))' 2>/dev/null; }
-
 run_with() {
   local exe
   exe="$(resolve "$@")" || return 1
@@ -166,13 +135,11 @@ run_with() {
   fi
   exec "$@" "$script" ${args[@]+"${args[@]}"}  # no usable path: run through the wrapper
 }
-
 args=("$@")
 for py in python3 python; do
   if command -v "$py" >/dev/null 2>&1; then run_with "$py"; fi  # lookup + probe on hit
 done
 if command -v py >/dev/null 2>&1; then run_with py -3; fi  # lookup + probe on hit
 if command -v uv >/dev/null 2>&1; then run_with uv run --no-project python; fi  # lookup + probe on hit
-
 echo "sl: no working Python 3.10+ found (tried \$SUPERLITE_PYTHON, python3, python, py -3, uv); '$tool' skipped" >&2
 exit 3

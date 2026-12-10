@@ -6,9 +6,14 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import DISPATCH, hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "rewrite-test-runs"
+HOOK = hook_argv("rewrite-test-runs")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 SL = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl").as_posix()
@@ -26,7 +31,7 @@ def run(proj, command=None, raw=None, **extra):
         raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, **extra})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
     env.pop("CLAUDE_PLUGIN_ROOT", None)
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def rewritten(r, mode="full"):
@@ -139,18 +144,18 @@ def test_logs_rewrites(proj):
 def test_plugin_root_env_used(proj):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "CLAUDE_PLUGIN_ROOT": "C:\\plug in"}
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pytest"}})
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
     assert 'bash "C:/plug in/skills/subagent-driven-development/scripts/sl" run_tests --full' in rewritten(r, mode="full")
 
 
 def test_hooks_json_registers_hook():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    data = legacy_hooks()
     cmds = [(e["matcher"], e["hooks"][0]["command"]) for e in data["hooks"]["PreToolUse"]]
     assert ("Bash|Monitor", 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/rewrite-test-runs"') in cmds
 
 
 def test_lf_endings():
-    assert b"\r" not in HOOK.read_bytes()
+    assert b"\r" not in DISPATCH.read_bytes()
 
 
 def test_fast(proj):
@@ -166,7 +171,7 @@ def test_fast(proj):
     base = best([BASH, "-c", "exit 0"])
     for cmd in ("git status && ls", "cd app && pytest"):
         raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
-        t = best([BASH, str(HOOK)], raw)
+        t = best([BASH, *HOOK], raw)
         assert t < max(0.6, base + 0.35), (cmd, t, base)
 
 
@@ -270,7 +275,7 @@ def test_denial_check_stays_fast(proj):
         times = []
         for _ in range(3):
             t = time.perf_counter()
-            subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+            subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
             times.append(time.perf_counter() - t)
         return min(times)
 
@@ -292,12 +297,12 @@ def test_rewrite_needs_state_dir(tmp_path):
     (sd / "pool.json").write_text("{}")
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "pytest tests/a.py"}})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_STATE_DIR": str(sd)}
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
     assert r.returncode == 0 and "--fast" in r.stdout
     env["SUPERLITE_STATE_DIR"] = str(proj / "none")
     (proj / ".superlite").mkdir()
     (proj / ".superlite" / "pool.json").write_text("{}")
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
     assert r.returncode == 0 and r.stdout == ""
 
 

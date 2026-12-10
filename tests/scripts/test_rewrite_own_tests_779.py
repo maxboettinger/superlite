@@ -88,7 +88,7 @@ def test_monitor_never_rewritten(proj):
     data = {"tool_name": "Monitor", "tool_input": {"command": RAW}, "agent_id": "a1"}
     env = {k: v for k, v in os.environ.items() if k not in HOST}
     env.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj / "_home")})
-    r = subprocess.run([BASH, str(HOOK)], input=json.dumps(data), capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=json.dumps(data), capture_output=True, text=True, env=env)
     assert r.returncode == 2 and r.stdout == ""
 
 

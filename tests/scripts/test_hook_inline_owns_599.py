@@ -6,8 +6,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
-HOOK = Path(__file__).resolve().parents[2] / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 BASH = shutil.which("bash")
 INLINE = "- An inline build (the run's plan holds exactly one task): you may write that task's Owns yourself."
 ONE = "# Plan\n\n### T1 a\n**Owns:** src/app.py\n"
@@ -31,7 +32,7 @@ def run(p, tool, path):
            if k != "SUPERLITE_STATE_DIR" and k != "SUPERLITE_SESSION_ID" and not k.startswith("SUPERLITE_FLEET_")}
     env["CLAUDE_PROJECT_DIR"] = str(p)
     raw = json.dumps({"tool_name": tool, "tool_input": {"file_path": path}, "cwd": str(p)})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 @pytest.mark.parametrize("tool", ["Edit", "Write"])
@@ -90,7 +91,7 @@ def test_worktree_run_edit_passes(tmp_path):
 
     def go(path):
         raw = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": str(p)})
-        return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env).returncode
+        return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env).returncode
 
     assert go(str(w / "src" / "app.py")) == 0
     assert go(str(w / "src" / "other.py")) == 2

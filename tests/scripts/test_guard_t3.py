@@ -7,10 +7,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = ROOT / "hooks" / "block-coordinator-edits"
-INLINE = ROOT / "hooks" / "inline-worktree-guard"
+GUARD = hook_argv("block-coordinator-edits")
+INLINE = hook_argv("inline-worktree-guard")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 T3_TOOLS = ("mcp__t3-code__delegate_task", "mcp__t3-code__t3_thread_launch", "mcp__t3-code__create_threads")
@@ -40,7 +41,7 @@ def run(hook, proj, tool, tool_input, **env):
          if not k.startswith(("SUPERLITE_", "T3CODE_")) and k not in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR")}
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(home(proj)), **env})
     raw = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(proj)})
-    return subprocess.run([BASH, str(hook)], input=raw, capture_output=True, text=True, env=e)
+    return subprocess.run([BASH, *hook], input=raw, capture_output=True, text=True, env=e)
 
 
 def rules(proj):

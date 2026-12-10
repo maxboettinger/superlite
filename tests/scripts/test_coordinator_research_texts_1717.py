@@ -4,8 +4,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from hook_cmd import hook_argv
+
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = ROOT / "hooks" / "block-coordinator-edits"
+GUARD = hook_argv("block-coordinator-edits")
 SDD = ROOT / "skills" / "subagent-driven-development" / "SKILL.md"
 TOOLS = ROOT / "skills" / "using-superlite" / "references" / "claude-code-tools.md"
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
@@ -20,7 +22,7 @@ def agent(proj, subagent_type):
            and not k.startswith("SUPERLITE_")}
     env["CLAUDE_PROJECT_DIR"] = str(proj)
     env["SUPERLITE_STATE_DIR"] = str(Path(proj) / ".superlite")
-    return subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True, env=env)
 
 
 def test_researcher_block_names_explore(tmp_path):

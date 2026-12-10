@@ -9,9 +9,14 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import DISPATCH, hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "mark-inline-flow"
+HOOK = hook_argv("mark-inline-flow")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -29,7 +34,7 @@ def marker(proj):
 def run(proj, payload, **env):
     e = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj / "home"), **env})
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=e)
+    return subprocess.run([BASH, *HOOK], input=json.dumps(payload), capture_output=True, text=True, env=e)
 
 
 def prompt(proj, text, **extra):
@@ -121,13 +126,13 @@ def test_state_dir_env_names_the_folder(tmp_path):
 def test_malformed_input_fails_open(proj):
     for raw in ("", "not json", '{"prompt": "/superlite:small', '{"tool_name": 5}'):
         e = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-        r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=e)
+        r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=e)
         assert r.returncode == 0, raw
     assert not marker(proj).exists()
 
 
 def test_hooks_json_registers():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    data = legacy_hooks()["hooks"]
     mark = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/mark-inline-flow"'
     guard = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/inline-worktree-guard"'
     prompt_cmds = [h["command"] for e in data["UserPromptSubmit"] for h in e["hooks"]]
@@ -148,4 +153,4 @@ def test_hooks_json_registers():
 
 
 def test_lf_endings():
-    assert b"\r" not in HOOK.read_bytes()
+    assert b"\r" not in DISPATCH.read_bytes()

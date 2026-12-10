@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,7 @@ def run(cmd, fake, tool="Bash", path=None):
     env["PATH"] = fake["path"] if path is None else path
     env["PS_LOG"] = str(fake["log"])
     env["PS_OUT"] = fake.get("state", {}).get("out", "")
+    env["SUPERLITE_PYTHON"] = sys.executable  # the check runs in Python (hooks/dispatch); PATH only controls `ps`
     raw = json.dumps({"tool_name": tool, "tool_input": {"command": cmd}})
     return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
 

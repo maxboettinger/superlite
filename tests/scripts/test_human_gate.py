@@ -6,10 +6,15 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = ROOT / "hooks" / "block-coordinator-edits"
-REPLY = ROOT / "hooks" / "record-human-reply"
+GUARD = hook_argv("block-coordinator-edits")
+REPLY = hook_argv("record-human-reply")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -36,7 +41,7 @@ def human(tmp_path):
 def guard(proj, tool, tool_input, **extra):
     raw = json.dumps({"tool_name": tool, "tool_input": tool_input, **extra})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-    return subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True, env=env)
 
 
 def bash(proj, cmd):
@@ -138,7 +143,7 @@ def test_guard_fails_open(human):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(human)}
     for raw in ("", "not json", "[]", "{", json.dumps({"tool_name": "Agent"}),
                 json.dumps({"tool_name": "Bash", "tool_input": {"command": 5}})):
-        r = subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env)
+        r = subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True, env=env)
         if '"Agent"' in raw:
             continue  # an Agent call with no subagent_type is general-purpose
         assert r.returncode == 0 and r.stderr == "", raw
@@ -151,7 +156,7 @@ def reply(proj, prompt, raw=None):
         raw = json.dumps({"hook_event_name": "UserPromptSubmit", "cwd": str(proj), "prompt": prompt})
     env = {**os.environ}
     env.pop("CLAUDE_PROJECT_DIR", None)
-    return subprocess.run([BASH, str(REPLY)], input=raw, capture_output=True, text=True, env=env, cwd=str(proj))
+    return subprocess.run([BASH, *REPLY], input=raw, capture_output=True, text=True, env=env, cwd=str(proj))
 
 
 def lines(proj):
@@ -217,12 +222,12 @@ def test_reply_fails_open(human):
 
 
 def test_registration_and_endings():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    data = legacy_hooks()["hooks"]
     guard_entry = [e for e in data["PreToolUse"] if e["hooks"][0]["command"].endswith("block-coordinator-edits\"")][0]
     assert "Agent" in guard_entry["matcher"].split("|")
     assert data["UserPromptSubmit"][0]["hooks"][0]["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/record-human-reply"'
     for h in (GUARD, REPLY):
-        assert b"\r" not in h.read_bytes()
+        assert b"\r" not in Path(h[0]).read_bytes()
 
 
 def test_latency(human):
@@ -242,5 +247,5 @@ def test_latency(human):
         (REPLY, json.dumps({"cwd": str(human), "prompt": "yes, approve"})),
     )
     for hook, raw in cases:
-        t = best([BASH, str(hook)], raw, str(human))
-        assert t < max(0.6, base + 0.35), (hook.name, t, base)
+        t = best([BASH, *hook], raw, str(human))
+        assert t < max(0.6, base + 0.35), (hook[-1], t, base)

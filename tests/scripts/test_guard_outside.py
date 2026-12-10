@@ -205,5 +205,5 @@ def test_no_tr_spawn_on_the_hot_path(proj, tmp_path_factory):  # noqa: F811
     tr.chmod(0o755)
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "RM SRC/A.py; Python3 -c \"X\""}})
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
     assert r.returncode == 0 and not marker.exists()

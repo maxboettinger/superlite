@@ -4,8 +4,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
+
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "feedback-reminder"
+HOOK = hook_argv("feedback-reminder")
 SL = ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl"
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -17,7 +23,7 @@ def run(home, payload=None, env=None, raw=None):
     e = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
     e.update({"SUPERLITE_HOME": str(home), **(env or {})})
     data = raw if raw is not None else json.dumps(payload if payload is not None else {})
-    return subprocess.run([BASH, str(HOOK)], input=data, capture_output=True, text=True, env=e)
+    return subprocess.run([BASH, *HOOK], input=data, capture_output=True, text=True, env=e)
 
 
 def marker(home, sid="s1"):
@@ -66,6 +72,6 @@ def test_bad_input_silent(tmp_path):
 
 
 def test_registered_as_stop_hook():
-    hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["Stop"]
+    hooks = legacy_hooks()["hooks"]["Stop"]
     cmds = [h["command"] for e in hooks for h in e["hooks"]]
     assert any("hooks/feedback-reminder" in c for c in cmds)

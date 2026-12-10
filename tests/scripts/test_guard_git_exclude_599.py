@@ -6,9 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 BASH = shutil.which("bash")
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -23,7 +24,7 @@ def run(proj, cmd):
            if k not in ("SUPERLITE_STATE_DIR", "SUPERLITE_SESSION_ID") and not k.startswith("SUPERLITE_FLEET_")}
     env["CLAUDE_PROJECT_DIR"] = str(proj)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(proj)})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(proj)).returncode
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, cwd=str(proj)).returncode
 
 
 @pytest.fixture

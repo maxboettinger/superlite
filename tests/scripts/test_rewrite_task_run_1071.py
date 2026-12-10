@@ -49,7 +49,7 @@ def run_monitor(proj, command, agent_id):
     data = {"tool_name": "Monitor", "tool_input": {"command": command}, "agent_id": agent_id}
     env = {k: v for k, v in os.environ.items() if k not in HOST}
     env.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj / "_home")})
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(data), capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=json.dumps(data), capture_output=True, text=True, env=env)
 
 
 FIELD = [

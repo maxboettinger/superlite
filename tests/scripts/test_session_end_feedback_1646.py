@@ -36,8 +36,9 @@ def plugin_copy(tmp_path, sl_body):
     """A plugin folder holding the real hook files and a fake `sl`."""
     plug = tmp_path / "plugin"
     (plug / "hooks").mkdir(parents=True)
-    for n in ("session-end", "telemetry.sh"):
+    for n in ("dispatch", "superlite-state.sh", "telemetry.sh"):
         shutil.copy(ROOT / "hooks" / n, plug / "hooks" / n)
+    (plug / "hooks" / "_entry.py").symlink_to(ROOT / "hooks" / "_entry.py")  # the checks load from this checkout
     sl = plug / "skills" / "subagent-driven-development" / "scripts" / "sl"
     sl.parent.mkdir(parents=True)
     sl.write_text(sl_body, encoding="utf-8")
@@ -50,7 +51,7 @@ def run(hook_dir, home, env=None, sid="s1"):
     e.update({"SUPERLITE_HOME": str(home), **(env or {})})
     payload = json.dumps({"session_id": sid, "reason": "other", "cwd": str(home)})
     t = time.monotonic()
-    r = subprocess.run([BASH, str(hook_dir / "session-end")], input=payload, capture_output=True, text=True, env=e, timeout=60)
+    r = subprocess.run([BASH, str(hook_dir / "dispatch"), "SessionEnd"], input=payload, capture_output=True, text=True, env=e, timeout=60)
     return r, time.monotonic() - t
 
 

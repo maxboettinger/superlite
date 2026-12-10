@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(1, str(Path(__file__).resolve().parents[2] / "src"))  # superlite.hooks.dispatch: the checks of an event
 
 from guard_replay.corpus import ROOT, Fixture, HookRun, Outcome, Refusal  # noqa: E402
 
@@ -34,11 +35,26 @@ def matching_hooks(root: Path, tool: str) -> list[tuple[str, str]]:
             command = hook.get("command", "")
             if not command:
                 continue
-            m = _HOOK_NAME.search(command)
-            if fits:
-                found.append((m.group(1) if m else f"hook{index}", command))
-            index += 1
+            for name, one, ok in _checks(command, tool, fits):
+                if ok:
+                    found.append((name or f"hook{index}", one))
+                index += 1
     return found
+
+
+def _checks(command: str, tool: str, fits: bool) -> list[tuple[str | None, str, bool]]:
+    """(name, command, fits) per check: `hooks/dispatch" PreToolUse` runs each check of the event alone (`--only`), under
+    the check's own matcher, so a refusal names its check; any other command is one hook named by its script."""
+    if 'hooks/dispatch" PreToolUse' not in command:
+        m = _HOOK_NAME.search(command)
+        return [(m.group(1) if m else None, command, fits)]
+    from superlite.hooks.dispatch import CHECKS, EVENTS
+    out = []
+    for name, override in EVENTS["PreToolUse"]:
+        matcher = CHECKS[name].matcher if override is None else override
+        ok = fits and (not matcher or re.fullmatch(matcher, tool) is not None)
+        out.append((name, command.replace('hooks/dispatch" PreToolUse', f'hooks/dispatch" --only {name}'), ok))
+    return out
 
 
 def _payload(fx: Fixture, cwd: Path) -> bytes:

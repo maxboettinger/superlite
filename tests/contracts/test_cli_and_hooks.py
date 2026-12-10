@@ -29,7 +29,11 @@ RECORD = os.environ.get("SUPERLITE_CONTRACT_RECORD") == "1"
 BASH = shutil.which("bash") or "bash"
 FAKES = ("herdr", "gh", "ssh", "t3", "codex", "claude")
 SESSION = "contract-session-1"
-HOOKS = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+# The recorded steps name one hook script each. hooks/hooks.json now sends every event to hooks/dispatch, which runs the
+# same checks; the frozen per-script registration (legacy-hooks.json) replays each recorded step as
+# `hooks/dispatch --only <check>`, and test_dispatch_merges_the_legacy_steps runs the real hooks.json against the merge.
+HOOKS = json.loads((GOLDEN / "legacy-hooks.json").read_text(encoding="utf-8"))["hooks"]
+DISPATCH = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
 VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b\d\d:\d\d:\d\d\b|(?<=\"epoch\": )[\d.]+")  # a date and time, a clock time, an epoch value
 
@@ -211,10 +215,10 @@ class World:
         return sorted(out)
 
 
-def commands_for(event: str, tool: str) -> list[str]:
+def commands_for(event: str, tool: str, table: dict | None = None) -> list[str]:
     """The hook commands Claude Code runs for the event: every group whose matcher fits the tool name, in file order."""
     out = []
-    for group in HOOKS.get(event, []):
+    for group in (HOOKS if table is None else table).get(event, []):
         matcher = group.get("matcher", "")
         if event in ("PreToolUse", "PostToolUse", "PermissionRequest") and matcher and not re.fullmatch(matcher, tool):
             continue
@@ -222,7 +226,7 @@ def commands_for(event: str, tool: str) -> list[str]:
     return out
 
 
-def play(world: World, step: dict) -> list[dict]:
+def play(world: World, step: dict, real: bool = False) -> list[dict]:
     env = {k: str(world.fill(v)) for k, v in step["env"].items()}
     if "run" in step:
         argv = [str(world.fill(a)) for a in step["run"]]
@@ -231,16 +235,18 @@ def play(world: World, step: dict) -> list[dict]:
                "hook_event_name": step["event"], **world.fill(step["payload"])}
     env = {"CLAUDE_PROJECT_DIR": str(world.proj), **env}
     results = []
-    for command in commands_for(step["event"], str(payload.get("tool_name", ""))):
+    for command in commands_for(step["event"], str(payload.get("tool_name", "")), DISPATCH if real else None):
         name = command.rsplit("/", 1)[-1].strip('"')
+        if not real and name != "session-start":  # a recorded script is one check of hooks/dispatch
+            command = command.replace(f'/hooks/{name}"', f'/hooks/dispatch" --only {name}')
         r = world.run([BASH, "-c", command], json.dumps(payload), env)
-        results.append({"step": f"{step['event']} {name}", **r})
+        results.append({"step": f"{step['event']} {name.split(' ')[0].strip(chr(34))}", **r})
     return results
 
 
-def run_case(tmp: Path, name: str) -> dict:
+def run_case(tmp: Path, name: str, real: bool = False) -> dict:
     world = World(tmp)
-    steps = [r for step in CASES[name] for r in play(world, step)]
+    steps = [r for step in CASES[name] for r in play(world, step, real)]
     return {"steps": steps, "files": world.files()}
 
 
@@ -322,8 +328,9 @@ def test_entry_is_isolated_from_the_environment(tmp_path):
 
 
 def test_guard_judge_runs_isolated_from_a_consumer_checkout(tmp_path):
-    """hooks/block-coordinator-edits starts the judge as `python -I -X utf8 hooks/_entry.py guard_judge`: a consumer
-    checkout's own `superlite` package and flat guard modules, in the working directory or on PYTHONPATH, never load."""
+    """hooks/dispatch starts the hook checks (the guard judge among them) as `python -I -X utf8 hooks/_entry.py hook
+    PreToolUse`: a consumer checkout's own `superlite` package and flat guard modules, in the working directory or on
+    PYTHONPATH, never load."""
     world = World(tmp_path)
     poison = tmp_path / "poison"
     for folder in (poison, world.proj):
@@ -337,7 +344,7 @@ def test_guard_judge_runs_isolated_from_a_consumer_checkout(tmp_path):
     shim.chmod(0o755)
     env = {"PYTHONPATH": str(poison), "SUPERLITE_PYTHON": str(shim), "CLAUDE_PROJECT_DIR": str(world.proj)}
     world.run([BASH, str(SL), "orchestrator", "set", "human"], "", {**env, "SUPERLITE_SESSION_ID": SESSION})
-    hook_cmd = [BASH, str(ROOT / "hooks" / "block-coordinator-edits")]
+    hook_cmd = [BASH, str(ROOT / "hooks" / "dispatch"), "PreToolUse"]
 
     def call(command: str) -> dict:
         payload = {"session_id": SESSION, "transcript_path": str(world.home / "transcript.jsonl"), "cwd": str(world.proj),
@@ -349,9 +356,156 @@ def test_guard_judge_runs_isolated_from_a_consumer_checkout(tmp_path):
     assert "Blocked target: src/app.py" in blocked["stderr"] and "poisoned" not in blocked["stderr"]
     allowed = call("echo x > .superlite/scratch/note.txt")
     assert allowed == {"exit": 0, "stdout": "", "stderr": ""}
-    runs = [line for line in log.read_text(encoding="utf-8").splitlines() if "guard_judge" in line]
+    runs = [line for line in log.read_text(encoding="utf-8").splitlines() if "_entry.py hook" in line]  # sl runs it too
     assert len(runs) == 2, runs
     for line in runs:
-        assert line.startswith(f"-I -X utf8 -W ignore {ROOT / 'hooks' / '_entry.py'} guard_judge --mode human "), line
+        assert line == f"-I -X utf8 {ROOT / 'hooks' / '_entry.py'} hook PreToolUse", line
     incidents = world.proj / ".superlite" / "incidents.jsonl"
     assert "guard-error" not in (incidents.read_text(encoding="utf-8") if incidents.exists() else "")
+
+
+# --- hooks/dispatch: one process per event, the merge, the paths that hold without Python ----------------------------------
+
+def _hook_cases() -> list[str]:
+    return sorted(n for n, steps in CASES.items() if any(s.get("event", "SessionStart") != "SessionStart" for s in steps))
+
+
+@pytest.mark.parametrize("name", _hook_cases())
+def test_dispatch_merges_the_legacy_steps(name, tmp_path):
+    """The real hooks.json (one hooks/dispatch per event) answers each recorded hook step as the merge of its recorded
+    per-check results, and leaves the same state files."""
+    from superlite.hooks.dispatch import Result, merge
+    recorded = json.loads(_golden(name).read_text(encoding="utf-8"))
+    real = run_case(tmp_path, name, real=True)
+    assert real["files"] == recorded["files"]
+    want, got = iter(recorded["steps"]), iter(real["steps"])
+    for step in CASES[name]:
+        if "run" in step:
+            assert next(got) == next(want)
+            continue
+        tool = str(step["payload"].get("tool_name", ""))
+        legacy = [next(want) for _ in commands_for(step["event"], tool)]
+        reals = [next(got) for _ in commands_for(step["event"], tool, DISPATCH)]
+        if step["event"] == "SessionStart":
+            assert reals == legacy
+            continue
+        merged = merge(step["event"], [Result(r["exit"], r["stdout"], r["stderr"]) for r in legacy])
+        assert len(reals) == 1 or (not reals and merged == Result(0, "", "")), (step, reals)
+        if reals:
+            assert (reals[0]["exit"], reals[0]["stdout"], reals[0]["stderr"]) == tuple(merged), step
+    assert next(got, None) is None
+
+
+def _dispatch(world: World, args: list[str], payload: dict, env: dict[str, str] | None = None) -> dict:
+    base = {"session_id": SESSION, "transcript_path": str(world.home / "transcript.jsonl"), "cwd": str(world.proj)}
+    return world.run([BASH, str(ROOT / "hooks" / args[0]), *args[1:]], json.dumps({**base, **payload}),
+                     {"CLAUDE_PROJECT_DIR": str(world.proj), **(env or {})})
+
+
+def _active_run(world: World) -> None:
+    world.run([BASH, str(SL), "orchestrator", "set", "ai"], "", {"SUPERLITE_SESSION_ID": SESSION})
+    (world.proj / ".superlite").mkdir(exist_ok=True)
+    (world.proj / ".superlite" / "pool.json").write_text("{}", encoding="utf-8")
+
+
+def test_kill_guard_isolation(tmp_path):
+    """bench/harness.py KILL_GUARD runs hooks/block-unsafe-kill alone: it blocks kills by name and nothing else, so a
+    coordinator's edit passes even while a superlite run is active."""
+    world = World(tmp_path)
+    _active_run(world)
+    edit = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": str(world.proj / "src" / "app.py")}}
+    assert _dispatch(world, ["dispatch", "PreToolUse"], edit)["exit"] == 2  # the full event blocks it
+    assert _dispatch(world, ["block-unsafe-kill"], edit) == {"exit": 0, "stdout": "", "stderr": ""}
+    kill = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "pkill -f node"}}
+    r = _dispatch(world, ["block-unsafe-kill"], kill)
+    assert r["exit"] == 2 and r["stderr"].startswith("Blocked: this command kills processes by name or pattern")
+    ps = {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "tool_input": {"command": "Stop-Process -Name node"}}
+    assert _dispatch(world, ["block-unsafe-kill"], ps)["exit"] == 2
+
+
+def test_dispatch_joins_pretooluse_denials(tmp_path):
+    """Two checks that deny one call: one exit 2 with both messages, in hooks.json order (the kill check first)."""
+    world = World(tmp_path)
+    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "agent_type": "superlite:researcher", "agent_id": "a1",
+            "tool_input": {"command": "pkill -f node"}}
+    kill = _dispatch(world, ["dispatch", "--only", "block-unsafe-kill"], call)
+    research = _dispatch(world, ["dispatch", "--only", "researcher-bash"], call)
+    assert kill["exit"] == research["exit"] == 2
+    both = _dispatch(world, ["dispatch", "PreToolUse"], call)
+    assert both == {"exit": 2, "stdout": "", "stderr": kill["stderr"] + research["stderr"]}
+
+
+def test_dispatch_merge_rules():
+    """Stop joins block reasons with "; ", UserPromptSubmit joins additionalContext with a blank line, a block wins."""
+    from superlite.hooks.dispatch import Result, merge
+    a = Result(0, '{"decision":"block","reason":"first"}\n', "")
+    b = Result(0, '{"decision":"block","reason":"second"}\n', "")
+    assert merge("Stop", [a, Result(0, "", "")]) == a  # one block passes as written
+    assert merge("Stop", [a, b]) == Result(0, '{"decision":"block","reason":"first; second"}\n', "")
+    c1 = Result(0, '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"one"}}\n', "")
+    c2 = Result(0, '{"additionalContext":"two"}\n', "")
+    assert merge("UserPromptSubmit", [c1]) == c1
+    assert json.loads(merge("UserPromptSubmit", [c1, c2]).out) == {
+        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "one\n\ntwo"}}
+    assert json.loads(merge("UserPromptSubmit", [c2, c1]).out) == {"additionalContext": "two\n\none"}
+    deny, allow = Result(2, "", "Blocked: x\n"), Result(0, '{"hookSpecificOutput":{"permissionDecision":"allow"}}\n', "")
+    assert merge("PreToolUse", [allow, deny, Result(2, "", "Blocked: y\n")]) == Result(2, "", "Blocked: x\nBlocked: y\n")
+
+
+def _no_python(world: World) -> dict[str, str]:
+    """A PATH with bash, git and the core tools but no python, py or uv."""
+    nopy = world.tmp / "nopy"
+    nopy.mkdir(exist_ok=True)
+    for tool in ("bash", "git", "mkdir", "mv", "rm", "cat", "ps", "date", "tr"):
+        found = shutil.which(tool)
+        if found and not (nopy / tool).exists():
+            (nopy / tool).symlink_to(found)
+    return {"PATH": str(nopy), "SUPERLITE_PYTHON": ""}
+
+
+def test_dispatch_without_python(tmp_path):
+    """No Python 3.10+: a worker's PermissionRequest is still denied, a kill by name is still blocked, a researcher call
+    fails closed, and the coordinator guard fails open after a guard-error incident."""
+    world = World(tmp_path)
+    _active_run(world)
+    env = _no_python(world)
+    perm = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    r = _dispatch(world, ["dispatch", "PermissionRequest"], perm, {**env, **WORKER})
+    assert r["exit"] == 0 and json.loads(r["stdout"])["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+    assert _dispatch(world, ["dispatch", "PermissionRequest"], perm, env) == {"exit": 0, "stdout": "", "stderr": ""}
+    kill = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo a && killall node"}}
+    assert _dispatch(world, ["dispatch", "PreToolUse"], kill, env)["exit"] == 2
+    assert _dispatch(world, ["block-unsafe-kill"], kill, env)["exit"] == 2
+    own = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "pkill -P $$ sleep"}}
+    assert _dispatch(world, ["block-unsafe-kill"], own, env)["exit"] == 0
+    research = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "agent_type": "superlite:researcher", "agent_id": "a1",
+                "tool_input": {"command": "ls"}}
+    r = _dispatch(world, ["dispatch", "PreToolUse"], research, env)
+    assert r["exit"] == 2 and "fail closed" in r["stderr"]
+    edit = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": str(world.proj / "src" / "app.py")}}
+    assert _dispatch(world, ["dispatch", "PreToolUse"], edit, env) == {"exit": 0, "stdout": "", "stderr": ""}
+    rows = [json.loads(x) for x in (world.proj / ".superlite" / "incidents.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(x["kind"], x["agent"], x["tool"]) for x in rows] == [("guard-error", "coordinator", "Edit")]
+
+
+def test_hook_latency_sanity(tmp_path):
+    """The Bash-only paths start no Python and stay fast; one PreToolUse that needs the checks starts Python once."""
+    import time
+    world = World(tmp_path)
+
+    def best(args: list[str], payload: dict, env: dict[str, str] | None = None) -> float:
+        times = []
+        for _ in range(5):
+            t = time.perf_counter()
+            _dispatch(world, args, payload, env)
+            times.append(time.perf_counter() - t)
+        return min(times)
+
+    perm = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    quiet = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls -la"}}
+    edit = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": str(world.proj / "src" / "app.py")}}
+    fast, idle, full = best(["dispatch", "PermissionRequest"], perm, WORKER), best(["dispatch", "PreToolUse"], quiet), \
+        best(["dispatch", "PreToolUse"], edit)
+    print(f"hook latency, best of 5 with process start: worker PermissionRequest {fast * 1000:.1f} ms, "
+          f"quiet Bash PreToolUse {idle * 1000:.1f} ms, Edit PreToolUse (Python) {full * 1000:.1f} ms")
+    assert fast < 0.25 and idle < 0.5 and full < 2.0

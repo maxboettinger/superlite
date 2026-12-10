@@ -15,10 +15,11 @@ from test_plan_tools import SCRIPTS, run
 
 sys.path.insert(0, str(SCRIPTS))
 import state  # noqa: E402
+from hook_cmd import hook_argv
 
 ROOT = SCRIPTS.parents[2]
-GUARD = ROOT / "hooks" / "block-coordinator-edits"
-REPLY = ROOT / "hooks" / "record-human-reply"
+GUARD = hook_argv("block-coordinator-edits")
+REPLY = hook_argv("record-human-reply")
 ORCH = SCRIPTS / "orchestrator.py"
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -57,7 +58,7 @@ def sl(cwd, sid, *args):
 def hook(script, launch, sid, payload):
     raw = json.dumps({"session_id": sid, "cwd": str(launch), **payload})
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(launch))
-    return subprocess.run([BASH, str(script)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *script], input=raw, capture_output=True, text=True, env=env)
 
 
 def prompt(launch, sid, text):
@@ -235,7 +236,7 @@ def test_without_session_ids_the_launch_dir_still_works(tmp_path):
     (sd / "orchestrator.json").write_text('{"mode": "human", "approved": false}')
     raw = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(tmp_path / "a.py")}})
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(tmp_path))
-    assert subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env).returncode == 2
+    assert subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True, env=env).returncode == 2
 
 
 def test_state_dir_override(repo, monkeypatch):
@@ -471,7 +472,7 @@ def test_relative_state_dir_override_is_absolute_in_hooks(repo):
     (wa / ".superlite" / "orchestrator.json").write_text('{"mode": "human", "approved": false}')
     raw = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(wa / "src" / "a.py")}})
     env = dict(os.environ, SUPERLITE_STATE_DIR=".superlite")
-    r = subprocess.run([BASH, str(GUARD)], input=raw, capture_output=True, text=True, env=env, cwd=wa)
+    r = subprocess.run([BASH, *GUARD], input=raw, capture_output=True, text=True, env=env, cwd=wa)
     assert r.returncode == 2
 
 

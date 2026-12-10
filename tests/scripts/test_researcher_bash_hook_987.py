@@ -6,9 +6,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "researcher-bash"
+HOOK = hook_argv("researcher-bash")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 HEAD = "Blocked: the researcher runs only read-only commands (hooks/researcher-bash, #987): "
@@ -23,7 +28,7 @@ def run(home, command, agent="superlite:researcher", tool="Bash", env=None):
     e = dict(os.environ)
     e["SUPERLITE_HOME"] = str(home)
     e.update(env or {})
-    r = subprocess.run([BASH, str(HOOK)], input=json.dumps(p), capture_output=True, text=True, env=e, cwd=ROOT)
+    r = subprocess.run([BASH, *HOOK], input=json.dumps(p), capture_output=True, text=True, env=e, cwd=ROOT)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -75,7 +80,7 @@ def test_helper_failure_fails_closed(tmp_path, body):
 
 
 def test_hooks_json_appends_the_entry():
-    pre = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    pre = legacy_hooks()["hooks"]["PreToolUse"]
     assert pre[-1] == {"matcher": "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch", "hooks": [{"type": "command", "shell": "bash",
                        "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/researcher-bash"'}]}
     assert [e["matcher"] for e in pre[:3]] == ["Bash|PowerShell|Monitor",

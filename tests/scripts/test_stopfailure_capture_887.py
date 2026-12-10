@@ -5,6 +5,10 @@ import json
 import pytest
 from test_fleet_hooks import HOOKS, run_hook
 
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
+
 STOP_FAILURE_INPUT = {"session_id": "s1", "transcript_path": "/tmp/t1.jsonl", "cwd": "/tmp", "hook_event_name": "StopFailure",
                       "error": "rate_limit", "error_details": "429 Too Many Requests"}
 
@@ -16,7 +20,7 @@ def worker_env(sd):
     return {"SUPERLITE_FLEET_WORKER": "W3", "SUPERLITE_FLEET_AGENT": "superlite:implementer", "SUPERLITE_FLEET_PARENT_DIR": str(sd)}
 
 def test_stopfailure_bound_to_capture_worker_stop():
-    cfg = json.loads((HOOKS / "hooks.json").read_text())["hooks"]
+    cfg = legacy_hooks()["hooks"]
     assert cfg["StopFailure"] == [{"hooks": [{"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-worker-stop"', "shell": "bash"}]}]
     assert [h["command"] for e in cfg["Stop"] for h in e["hooks"]] == [
         'bash "${CLAUDE_PLUGIN_ROOT}/hooks/final-review-check"', 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-worker-stop"',

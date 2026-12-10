@@ -160,8 +160,9 @@ def test_task_default_plan_comes_from_the_pool(tmp_path):
 
 
 def test_sl_launcher_knows_task():
-    sl = (SCRIPTS / "sl").read_text(encoding="utf-8")
-    assert " task," in sl and (SCRIPTS / "task.py").is_file()
+    import subprocess
+    out = subprocess.run(["bash", str(SCRIPTS / "sl"), "version"], capture_output=True, text=True, timeout=60).stdout
+    assert " task " in out.splitlines()[-1] + " " and (SCRIPTS / "task.py").is_file()
 
 
 def test_slim_omits_plan_body(tmp_path):

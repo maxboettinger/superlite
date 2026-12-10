@@ -15,7 +15,7 @@ def test_no_sl_lint_stable():
 
 
 def test_no_sl_setup():
-    for rel in ("src/superlite/core/compact_due.py", "hooks/compact-nudge", "docs/config.md", "docs/hooks.md"):
+    for rel in ("src/superlite/core/compact_due.py", "docs/config.md", "docs/hooks.md"):
         text = read(rel)
         assert "sl setup" not in text, rel
         assert "/superlite:setup" in text, rel
