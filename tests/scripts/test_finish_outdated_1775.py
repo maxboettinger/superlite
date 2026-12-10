@@ -39,8 +39,12 @@ def test_other_agent_stays_open(tmp_path):
     assert len(finish.open_incidents(setup(tmp_path, T + 50, agent="T1"))) == 1
 
 
-def test_outside_git_uses_log_grandparent(tmp_path):
+def test_outside_git_uses_state_project_of_log_folder(tmp_path):
     assert finish.open_incidents(setup(tmp_path, T + 50, git=False)) == []
+
+
+def test_outside_git_unchanged_failure_stays_open(tmp_path):
+    assert len(finish.open_incidents(setup(tmp_path, T - 50, git=False))) == 1
 
 
 def test_filter_error_keeps_entries(tmp_path, monkeypatch):
