@@ -78,7 +78,7 @@ def test_each_new_line_appears_once():
 def test_quoted_texts_match_the_code():
     def src(name):
         return (SCRIPTS / name).read_text(encoding="utf-8")
-    acc, ml, fleet, io = src("accounts.py"), src("machine_load.py"), src("fleet.py"), src("fleet_io.py")
+    acc, ml, fleet, io = src("../../../src/superlite/core/accounts.py"), src("../../../src/superlite/core/machine_load.py"), src("fleet.py"), src("fleet_io.py")
     assert '"accounts skipped: "' in acc and "using last readings: %s" in acc and "; no stored reading: %s" in acc
     assert "gave up after {k} check" in ml and '"room comes when "' in ml and "memory frees up" in ml
     assert "; largest non-agent process " in ml and "a review spawn waits first: {waiter}" in ml
@@ -91,7 +91,7 @@ def test_quoted_texts_match_the_code():
     assert "not sent ({why})" in fleet and 'SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"' in fleet
     assert "brief not taken (the pane went idle with no turn); resending once" in io and "brief not taken after one resend" in io
     assert 'f" waits on {lab} "' in src("fleet_waits.py")
-    assert 'wait_state(name, ["unknown"], 10000)' in src("herdr_client.py")
+    assert 'wait_state(name, ["unknown"], 10000)' in src("../../../src/superlite/backends/herdr.py")
     lead = src("fleet_lead.py")
     assert "; retrying on account {account}" in lead and "; sign in once ({var}claude, then /login), then rerun" in lead
     restore = src("fleet_restore.py")

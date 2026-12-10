@@ -38,13 +38,13 @@ CODE = [  # (script, literal its source holds)
     ("run_tests.py", "--worker NAME: 1 to 64 letters, digits, - or _ (got "),
     ("run_tests.py", "of the run root: {names(lacks)}"),
     ("run_tests.py", "changed while the tests ran: {names(drift)}"),
-    ("machine_load.py", "gave up after {k} check"),
-    ("machine_load.py", '"room comes when "'),
+    ("../../../src/superlite/core/machine_load.py", "gave up after {k} check"),
+    ("../../../src/superlite/core/machine_load.py", '"room comes when "'),
     ("fleet.py", '"; rerun later, or pass --over-limit"'),
     ("fleet_state.py", "now also serves {target} ({_count(held)} workers)"),
     ("fleet.py", "placement: account {acct} skipped on {machine} (not signed in there); local"),
     ("fleet_io.py", 'extra["status_reported"]'),
-    ("accounts.py", "whatever its age, minus limits that have reset"),
+    ("../../../src/superlite/core/accounts.py", "whatever its age, minus limits that have reset"),
 ]
 
 

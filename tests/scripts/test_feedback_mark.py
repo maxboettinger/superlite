@@ -135,7 +135,7 @@ def test_mark_unreachable_host_rejects(tmp_path):
 
 
 def test_docstring_documents_mark_host_and_split():
-    path = Path(__file__).resolve().parents[2] / "skills/subagent-driven-development/scripts/feedback.py"
+    path = Path(__file__).resolve().parents[2] / "src/superlite/feedback/cli.py"
     doc = path.read_text().split('"""')[1]
     assert "feedback.py mark ID... [--host H]..." in doc
     assert "splits on whitespace" in doc and "exit 2" in doc

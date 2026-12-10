@@ -56,4 +56,4 @@ def test_quoted_strings_exist_in_code():
     pt = (SCRIPTS / "pt_review.py").read_text(encoding="utf-8")
     assert "Tests shard: " in pt and "- OUTDATED: " in pt and "- OUTDATED incident: " in pt
     assert "WARNING: IMPORT: " in (SCRIPTS / "plan_tools.py").read_text(encoding="utf-8")
-    assert "skip %s" in (SCRIPTS / "accounts.py").read_text(encoding="utf-8")
+    assert "skip %s" in (SCRIPTS / "../../../src/superlite/core/accounts.py").read_text(encoding="utf-8")
