@@ -17,10 +17,12 @@ def test_row_follows_the_no_status_row():
     assert lines[i + 1].startswith(ROW)
 
 
-def test_row_names_pause_resume_and_park():
+def test_row_names_stop_pause_resume_and_park():
     row = next(line for line in _lines() if line.startswith(ROW))
-    for part in ("paused: lead Wn hit the usage limit of account <account>; resumes after <time>",
-                 "`~/.superlite/usage-limits.json`", "60 s after the reset", "1 h after the stop",
+    for part in ("at most 240 characters", "holds no Status line",
+                 "paused: lead Wn hit the usage limit of account <account>; resumes after <time>",
+                 "`of its account (account unknown)`", "a known account's reset goes into `~/.superlite/usage-limits.json`",
+                 "else 1 h after the stop", "at least 60 s after the reset",
                  "resumed: usage limit of <account> reset at <time>",
                  "usage limit reset: resume not delivered to the lead"):
         assert part in row, part
@@ -30,12 +32,14 @@ def test_row_messages_and_times_match_the_code():
     run = (SCRIPTS / "backlog_run.py").read_text(encoding="utf-8")
     limits = (SCRIPTS / "usage_limits.py").read_text(encoding="utf-8")
     for part in ("paused: lead {b['lead']} hit the usage limit of {who}; resumes after",
-                 "resumed: usage limit of {acct or 'its account'} reset at",
-                 "usage limit reset: resume not delivered to the lead", "RESUME_MS = 60000"):
+                 '"its account (account unknown)"', "resumed: usage limit of {acct or 'its account'} reset at",
+                 "usage limit reset: resume not delivered to the lead", "RESUME_MS = 60000", "now < until + RESUME_MS"):
         assert part in run, part
-    assert "FALLBACK_MS: int = 3600000" in limits and '"usage-limits.json"' in limits
+    for part in ("FALLBACK_MS: int = 3600000", "fallback = ref_ms + FALLBACK_MS", "TEXT_MAX = 240", '"usage-limits.json"'):
+        assert part in limits, part
 
 
 def test_escalation_paragraph_names_the_limit_stop():
     text = FLEET.read_text(encoding="utf-8")
-    assert "A lead whose stop text starts with a Claude usage-limit phrase gets no re-prompt and no park." in text
+    assert "A lead that stops on a usage limit with no Status line gets no re-prompt and no park." in text
+    assert "the row `Lead stops on a usage limit` below has the details (#1692)." in text
