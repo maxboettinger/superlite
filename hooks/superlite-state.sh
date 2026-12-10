@@ -311,7 +311,7 @@ superlite_harness_file() {
 
 # superlite_harness: SL_HARNESS := the profile word. First match wins: fleet env, SUPERLITE_HARNESS, a non-T3 entrypoint,
 # then the cache's first line (t3 or t3-child, else t3-unknown). Builtins only: no process, no probe.
-# O(1): one file read, under T3 only.
+# one file read, under T3 only.
 superlite_harness() {
   local w
   SL_HARNESS=claude-code
@@ -340,60 +340,60 @@ superlite_harness() {
 # alarm with stdout in a temp file (no pipe, so a child that outlives the alarm cannot hold us), exit status ignored. A
 # `relationshipToParent` of "subagent" is t3-child, any other answer with a threadId is t3, no usable answer is
 # t3-unknown. The binary is $SUPERLITE_T3_BIN, then $T3CODE_CLI_PATH, then t3. Spawns mktemp, perl and rm.
-superlite_t3_probe() {  # O(1)
-  local out="" tmp re  # O(1)
-  SL_T3_WORD=t3-unknown; SL_T3_TITLE=""  # O(1)
-  tmp="$(mktemp "${TMPDIR:-/tmp}/sl-t3-probe.XXXXXX" 2>/dev/null)" || return 0  # O(1)
+superlite_t3_probe() {
+  local out="" tmp re
+  SL_T3_WORD=t3-unknown; SL_T3_TITLE=""
+  tmp="$(mktemp "${TMPDIR:-/tmp}/sl-t3-probe.XXXXXX" 2>/dev/null)" || return 0
   perl -e 'alarm 2; exec @ARGV' "${SUPERLITE_T3_BIN:-${T3CODE_CLI_PATH:-t3}}" thread show "${T3CODE_THREAD_ID:-}" --json --messages 0 \
-    2>/dev/null >"$tmp" || true  # O(1)
-  IFS= read -r -d '' out < "$tmp" 2>/dev/null || true  # O(n)
-  rm -f "$tmp" 2>/dev/null || true  # O(1)
-  re='"relationshipToParent"[[:space:]]*:[[:space:]]*"subagent"'  # O(1)
-  if [[ $out =~ $re ]]; then  # O(n)
-    SL_T3_WORD=t3-child  # O(1)
-  else  # O(1)
-    re='"threadId"[[:space:]]*:[[:space:]]*"'  # O(1)
-    [[ $out =~ $re ]] && SL_T3_WORD=t3  # O(n)
-  fi  # O(1)
-  re='"title"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'  # O(1)
-  [[ $out =~ $re ]] && SL_T3_TITLE="${BASH_REMATCH[1]}"  # O(n)
-  return 0  # O(1)
+    2>/dev/null >"$tmp" || true
+  IFS= read -r -d '' out < "$tmp" 2>/dev/null || true
+  rm -f "$tmp" 2>/dev/null || true
+  re='"relationshipToParent"[[:space:]]*:[[:space:]]*"subagent"'
+  if [[ $out =~ $re ]]; then
+    SL_T3_WORD=t3-child
+  else
+    re='"threadId"[[:space:]]*:[[:space:]]*"'
+    [[ $out =~ $re ]] && SL_T3_WORD=t3
+  fi
+  re='"title"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  [[ $out =~ $re ]] && SL_T3_TITLE="${BASH_REMATCH[1]}"
+  return 0
 }
 
 # superlite_harness_write WORD: write WORD to this thread's cache file atomically (<file>.$$, then rename); a failed
 # write leaves the old file. Needs T3CODE_THREAD_ID. Spawns mkdir, mv.
-superlite_harness_write() {  # O(1)
-  local tmp  # O(1)
-  superlite_harness_file  # O(1)
-  [ -n "$SL_HARNESS_FILE" ] || return 0  # O(1)
-  tmp="$SL_HARNESS_FILE.$$"  # O(1)
-  mkdir -p "${SL_HARNESS_FILE%/*}" 2>/dev/null || true  # O(1)
-  if { printf '%s\n' "$1" > "$tmp"; } 2>/dev/null; then  # O(1)
-    mv -f "$tmp" "$SL_HARNESS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true  # O(1)
-  else  # O(1)
-    rm -f "$tmp" 2>/dev/null || true  # O(1)
-  fi  # O(1)
-  return 0  # O(1)
+superlite_harness_write() {
+  local tmp
+  superlite_harness_file
+  [ -n "$SL_HARNESS_FILE" ] || return 0
+  tmp="$SL_HARNESS_FILE.$$"
+  mkdir -p "${SL_HARNESS_FILE%/*}" 2>/dev/null || true
+  if { printf '%s\n' "$1" > "$tmp"; } 2>/dev/null; then
+    mv -f "$tmp" "$SL_HARNESS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+  else
+    rm -f "$tmp" 2>/dev/null || true
+  fi
+  return 0
 }
 
 # superlite_harness_check: like superlite_harness, but first asks T3 who this thread is when the cache does not say
 # t3 or t3-child yet (superlite_t3_probe), then caches the answer (superlite_harness_write), t3-unknown included.
-superlite_harness_check() {  # O(1)
-  local w=""  # O(1)
+superlite_harness_check() {
+  local w=""
   if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] && [ -z "${SUPERLITE_HARNESS:-}" ] \
-     && [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then  # O(1)
-    superlite_harness_file  # O(1)
-    if [ -n "$SL_HARNESS_FILE" ]; then  # O(1)
-      if [ -f "$SL_HARNESS_FILE" ]; then  # O(1)
-        IFS= read -r w < "$SL_HARNESS_FILE" 2>/dev/null || true  # O(1)
-        w="${w%$'\r'}"  # O(1)
-      fi  # O(1)
-      case "$w" in  # O(1)
-        t3|t3-child) ;;  # O(1)
-        *) superlite_t3_probe; superlite_harness_write "$SL_T3_WORD" ;;  # O(1)
-      esac  # O(1)
-    fi  # O(1)
-  fi  # O(1)
-  superlite_harness  # O(1)
-  return 0  # O(1)
+     && [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then
+    superlite_harness_file
+    if [ -n "$SL_HARNESS_FILE" ]; then
+      if [ -f "$SL_HARNESS_FILE" ]; then
+        IFS= read -r w < "$SL_HARNESS_FILE" 2>/dev/null || true
+        w="${w%$'\r'}"
+      fi
+      case "$w" in
+        t3|t3-child) ;;
+        *) superlite_t3_probe; superlite_harness_write "$SL_T3_WORD" ;;
+      esac
+    fi
+  fi
+  superlite_harness
+  return 0
 }

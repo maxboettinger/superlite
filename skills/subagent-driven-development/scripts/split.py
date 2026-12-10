@@ -7,199 +7,199 @@ the context budget. Critical-path tasks run alone. Minutes are whole tenths.
 """
 from __future__ import annotations
 
-import itertools  # O(1)
-from collections.abc import Container, Iterable, Sequence  # O(1)
+import itertools
+from collections.abc import Container, Iterable, Sequence
 
 
-def tenths(minutes: float) -> int:  # O(1)
+def tenths(minutes: float) -> int:
     """Nearest tenth of a minute as an int (6 seconds)."""
-    return int(round(float(minutes) * 10))  # O(1)
+    return int(round(float(minutes) * 10))
 
 
-def lpt(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:  # O(n log n + n*A)
-    loads: list[int] = [0] * A  # O(A)
-    cl: list[float] = [0] * A  # O(A)
-    bins: list[list[int]] = [[] for _ in range(A)]  # O(A)
-    for i in sorted(range(len(ms)), key=lambda i: -ms[i]):  # O(n log n)
-        ok = [j for j in range(A) if cl[j] + ctx[i] <= cap]  # O(A)
-        if not ok:  # O(1)
-            return None  # O(1)
-        j = min(ok, key=lambda j: loads[j])  # O(A)
-        loads[j] += ms[i]  # O(1)
-        cl[j] += ctx[i]  # O(1)
-        bins[j].append(i)  # O(1)
-    return max(loads, default=0), bins  # O(A)
+def lpt(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:
+    loads: list[int] = [0] * A
+    cl: list[float] = [0] * A
+    bins: list[list[int]] = [[] for _ in range(A)]
+    for i in sorted(range(len(ms)), key=lambda i: -ms[i]):
+        ok = [j for j in range(A) if cl[j] + ctx[i] <= cap]
+        if not ok:
+            return None
+        j = min(ok, key=lambda j: loads[j])
+        loads[j] += ms[i]
+        cl[j] += ctx[i]
+        bins[j].append(i)
+    return max(loads, default=0), bins
 
 
-def fits(items: Sequence[tuple[int, float, int]], A: int, cap: int, ccap: float, memo: set[tuple[int, tuple[tuple[int, float], ...]]]) -> list[list[int]] | None:  # O(exponential worst; memoized)
+def fits(items: Sequence[tuple[int, float, int]], A: int, cap: int, ccap: float, memo: set[tuple[int, tuple[tuple[int, float], ...]]]) -> list[list[int]] | None:
     """Pack items into A bins of at most cap minutes and ccap context, or None.
 
     items: (minutes, context, id) longest first. The longest opens a bin; every
     fullest-first completion is tried. Identical twins are excluded together.
     """
-    if not items:  # O(1)
-        return []  # O(1)
-    if A == 0:  # O(1)
-        return None  # O(1)
-    total = sum(m for m, _, _ in items)  # O(n)
-    if total > A * cap:  # O(1)
-        return None  # O(1)
-    if any(m > cap or c > ccap for m, c, _ in items):  # O(n)
-        return None  # O(1)
-    if A >= len(items):  # O(n); one task per implementer — avoids O(A·n) recursion depth
-        return [[i] for _, _, i in items]  # O(n)
-    if A == 1:  # O(1)
-        return [[i for _, _, i in items]] if sum(c for _, c, _ in items) <= ccap else None  # O(n)
-    key = (A, tuple((m, c) for m, c, _ in items))  # O(n)
-    if key in memo:  # O(1)
-        return None  # O(1)
-    (m0, c0, i0), rest = items[0], items[1:]  # O(1)
-    need = total - (A - 1) * cap  # O(1)
-    suffix = [0] * (len(rest) + 1)  # O(n)
-    for k in range(len(rest) - 1, -1, -1):  # O(n)
-        suffix[k] = suffix[k + 1] + rest[k][0]  # O(1)
-    chosen: list[int] = []  # O(1)
-    chosen_set: set[int] = set()  # O(1)
+    if not items:
+        return []
+    if A == 0:
+        return None
+    total = sum(m for m, _, _ in items)
+    if total > A * cap:
+        return None
+    if any(m > cap or c > ccap for m, c, _ in items):
+        return None
+    if A >= len(items):
+        return [[i] for _, _, i in items]
+    if A == 1:
+        return [[i for _, _, i in items]] if sum(c for _, c, _ in items) <= ccap else None
+    key = (A, tuple((m, c) for m, c, _ in items))
+    if key in memo:
+        return None
+    (m0, c0, i0), rest = items[0], items[1:]
+    need = total - (A - 1) * cap
+    suffix = [0] * (len(rest) + 1)
+    for k in range(len(rest) - 1, -1, -1):
+        suffix[k] = suffix[k + 1] + rest[k][0]
+    chosen: list[int] = []
+    chosen_set: set[int] = set()
 
-    def complete(pos: int, load: int, cload: float) -> list[list[int]] | None:  # O(2^n)
-        if load + suffix[pos] < need:  # O(1)
-            return None  # O(1)
-        if pos == len(rest):  # O(1)
-            left = [it for k, it in enumerate(rest) if k not in chosen_set]  # O(n)
+    def complete(pos: int, load: int, cload: float) -> list[list[int]] | None:
+        if load + suffix[pos] < need:
+            return None
+        if pos == len(rest):
+            left = [it for k, it in enumerate(rest) if k not in chosen_set]
             sub = fits(left, A - 1, cap, ccap, memo)  # recurse
-            return None if sub is None else [[i0] + [rest[k][2] for k in chosen]] + sub  # O(n)
-        m, c, _ = rest[pos]  # O(1)
-        if load + m <= cap and cload + c <= ccap:  # O(1)
-            chosen.append(pos)  # O(1)
-            chosen_set.add(pos)  # O(1)
-            r = complete(pos + 1, load + m, cload + c)  # O(2^n)
-            chosen.pop()  # O(1)
-            chosen_set.discard(pos)  # O(1)
-            if r is not None:  # O(1)
-                return r  # O(1)
-        nxt = pos + 1  # O(1)
-        while nxt < len(rest) and rest[nxt][:2] == rest[pos][:2]:  # O(twins)
-            nxt += 1  # O(1)
-        return complete(nxt, load, cload)  # O(2^n)
+            return None if sub is None else [[i0] + [rest[k][2] for k in chosen]] + sub
+        m, c, _ = rest[pos]
+        if load + m <= cap and cload + c <= ccap:
+            chosen.append(pos)
+            chosen_set.add(pos)
+            r = complete(pos + 1, load + m, cload + c)
+            chosen.pop()
+            chosen_set.discard(pos)
+            if r is not None:
+                return r
+        nxt = pos + 1
+        while nxt < len(rest) and rest[nxt][:2] == rest[pos][:2]:
+            nxt += 1
+        return complete(nxt, load, cload)
 
-    r = complete(0, m0, c0) if c0 <= ccap and m0 <= cap else None  # O(2^n)
-    if r is None:  # O(1)
-        memo.add(key)  # O(1)
-    return r  # O(1)
+    r = complete(0, m0, c0) if c0 <= ccap and m0 <= cap else None
+    if r is None:
+        memo.add(key)
+    return r
 
 
-def exact_split(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:  # O(log(sum) * packing)
+def exact_split(ms: Sequence[int], ctx: Sequence[float], A: int, cap: float) -> tuple[int, list[list[int]]] | None:
     """Exact minimum makespan (tenths) and batches for A implementers."""
-    n = len(ms)  # O(1)
-    if n == 0:  # O(1)
-        return 0, [[] for _ in range(A)]  # O(A)
-    if A <= 0:  # O(1)
-        return None  # O(1)
-    items = sorted(((ms[i], ctx[i], i) for i in range(n)), key=lambda t: (-t[0], -t[1]))  # O(n log n)
-    srt = [t[0] for t in items]  # O(n)
-    lo = max(srt[0], -(-sum(srt) // A), srt[A - 1] + srt[A] if A < n else 0)  # O(n)
-    start = lpt(ms, ctx, A, cap)  # O(n*A)
-    hi, best = (int(start[0]), start[1]) if start else (sum(srt), None)  # O(1)
-    if best is not None and hi <= lo:  # O(1)
-        return hi, best  # O(1)
-    if best is None:  # O(1)
-        got = fits(items, A, hi, cap, set())  # O(packing)
-        if got is None:  # O(1)
-            return None  # O(1)
-        best = got  # O(1)
-    while lo < hi:  # O(log sum)
-        mid = (lo + hi) // 2  # O(1)
-        got = fits(items, A, mid, cap, set())  # O(packing)
-        if got is None:  # O(1)
-            lo = mid + 1  # O(1)
-        else:  # O(1)
-            hi, best = mid, got  # O(1)
-    return hi, best  # O(1)
+    n = len(ms)
+    if n == 0:
+        return 0, [[] for _ in range(A)]
+    if A <= 0:
+        return None
+    items = sorted(((ms[i], ctx[i], i) for i in range(n)), key=lambda t: (-t[0], -t[1]))
+    srt = [t[0] for t in items]
+    lo = max(srt[0], -(-sum(srt) // A), srt[A - 1] + srt[A] if A < n else 0)
+    start = lpt(ms, ctx, A, cap)
+    hi, best = (int(start[0]), start[1]) if start else (sum(srt), None)
+    if best is not None and hi <= lo:
+        return hi, best
+    if best is None:
+        got = fits(items, A, hi, cap, set())
+        if got is None:
+            return None
+        best = got
+    while lo < hi:
+        mid = (lo + hi) // 2
+        got = fits(items, A, mid, cap, set())
+        if got is None:
+            lo = mid + 1
+        else:
+            hi, best = mid, got
+    return hi, best
 
 
-def choose(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int, list[list[int]]] | None:  # O(A * packing)
+def choose(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int, list[list[int]]] | None:
     """Pick A* and batches. ms/busy/ctx in whole tenths; cap is context budget.
 
     Score is max(B + A, F/T). Returns (score, F, A, batches) where batches are
     task indices into ms, or None when nothing fits. No batch is empty.
     """
-    n = len(ms)  # O(1)
-    if n == 0:  # O(1)
-        return None  # O(1)
-    ctx = list(ctx) if ctx is not None else [0] * n  # O(n)
-    busy = tuple(int(b) for b in busy if b)  # O(B)
-    B = len(busy)  # O(1)
-    T = max(list(ms) + list(busy))  # O(n + B)
-    if T <= 0:  # O(1)
-        T = 1  # O(1)
-    solo = [i for i in range(n) if i in cp]  # O(n)
-    rest = [i for i in range(n) if i not in cp]  # O(n)
-    rm, rc = [ms[i] for i in rest], [ctx[i] for i in rest]  # O(n)
-    fixed = max([ms[i] for i in solo] + list(busy), default=0)  # O(n + B)
-    counts = [A for A in range(max(1, len(solo)), n + 1) if not (rest and A - len(solo) == 0)]  # O(n)
-    upper = {}  # O(1)
-    for A in counts:  # O(n)
-        k = A - len(solo)  # O(1)
-        r = lpt(rm, rc, k, cap) if k else (0, [])  # O(n*k)
-        if r is not None:  # O(1)
-            upper[A] = max(B + A, max(r[0], fixed) / T)  # O(1)
-    if not upper:  # O(1)
-        return None  # O(1)
-    U = min(upper.values())  # O(n)
+    n = len(ms)
+    if n == 0:
+        return None
+    ctx = list(ctx) if ctx is not None else [0] * n
+    busy = tuple(int(b) for b in busy if b)
+    B = len(busy)
+    T = max(list(ms) + list(busy))
+    if T <= 0:
+        T = 1
+    solo = [i for i in range(n) if i in cp]
+    rest = [i for i in range(n) if i not in cp]
+    rm, rc = [ms[i] for i in rest], [ctx[i] for i in rest]
+    fixed = max([ms[i] for i in solo] + list(busy), default=0)
+    counts = [A for A in range(max(1, len(solo)), n + 1) if not (rest and A - len(solo) == 0)]
+    upper = {}
+    for A in counts:
+        k = A - len(solo)
+        r = lpt(rm, rc, k, cap) if k else (0, [])
+        if r is not None:
+            upper[A] = max(B + A, max(r[0], fixed) / T)
+    if not upper:
+        return None
+    U = min(upper.values())
 
-    def lower_score(A: int) -> float:  # O(n log n)
-        k = A - len(solo)  # O(1)
-        lb = 0  # O(1)
-        if rm:  # O(1)
-            srt = sorted(rm, reverse=True)  # O(n log n)
-            lb = max(srt[0], -(-sum(rm) // k), srt[k - 1] + srt[k] if k < len(rm) else 0)  # O(n)
-        return max(B + A, max(lb, fixed) / T)  # O(1)
+    def lower_score(A: int) -> float:
+        k = A - len(solo)
+        lb = 0
+        if rm:
+            srt = sorted(rm, reverse=True)
+            lb = max(srt[0], -(-sum(rm) // k), srt[k - 1] + srt[k] if k < len(rm) else 0)
+        return max(B + A, max(lb, fixed) / T)
 
-    best: tuple[float, int, int, list[list[int]]] | None = None  # O(1)
-    for A in counts:  # O(n)
-        if lower_score(A) > U + 1e-12:  # O(n log n)
-            continue  # O(1)
-        k = A - len(solo)  # O(1)
-        if k == 0:  # O(1)
-            r = (0, [])  # O(1)
-        else:  # O(1)
-            r = exact_split(rm, rc, k, cap)  # O(packing)
-        if r is None:  # O(1)
-            continue  # O(1)
-        F = max(r[0], fixed)  # O(1)
-        score = max(B + A, F / T)  # O(1)
-        groups: list[list[int]] = [[rest[i] for i in b] for b in r[1] if b] + [[i] for i in solo]  # O(n)
-        groups = [g for g in groups if g]  # O(n)
-        cand = (score, F, A, groups)  # O(1)
-        if best is None or (score, F, A) < (best[0], best[1], best[2]):  # O(1)
-            best = cand  # O(1)
-    return best  # O(1)
+    best: tuple[float, int, int, list[list[int]]] | None = None
+    for A in counts:
+        if lower_score(A) > U + 1e-12:
+            continue
+        k = A - len(solo)
+        if k == 0:
+            r = (0, [])
+        else:
+            r = exact_split(rm, rc, k, cap)
+        if r is None:
+            continue
+        F = max(r[0], fixed)
+        score = max(B + A, F / T)
+        groups: list[list[int]] = [[rest[i] for i in b] for b in r[1] if b] + [[i] for i in solo]
+        groups = [g for g in groups if g]
+        cand = (score, F, A, groups)
+        if best is None or (score, F, A) < (best[0], best[1], best[2]):
+            best = cand
+    return best
 
 
-def brute(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int] | None:  # O(A^n)
+def brute(ms: Sequence[int], busy: Iterable[float] = (), ctx: Iterable[float] | None = None, cap: float = float("inf"), cp: Container[int] = ()) -> tuple[float, int, int] | None:
     """Reference: try every non-empty assignment of n tasks onto A labels."""
-    n = len(ms)  # O(1)
-    ctx = list(ctx) if ctx is not None else [0] * n  # O(n)
-    busy = tuple(int(b) for b in busy if b)  # O(B)
-    B, T = len(busy), max(list(ms) + list(busy) or [1])  # O(n + B)
-    if T <= 0:  # O(1)
-        T = 1  # O(1)
-    best = None  # O(1)
-    for A in range(1, n + 1):  # O(n)
-        Fbest = None  # O(1)
-        for assign in itertools.product(range(A), repeat=n):  # O(A^n)
-            if len(set(assign)) != A:  # O(n)
-                continue  # O(1)
-            bins = [[i for i in range(n) if assign[i] == j] for j in range(A)]  # O(n)
-            if any(sum(ctx[i] for i in b) > cap for b in bins):  # O(n)
-                continue  # O(1)
-            if any(i in cp and len(b) > 1 for b in bins for i in b):  # O(n)
-                continue  # O(1)
-            F = max([sum(ms[i] for i in b) for b in bins] + list(busy))  # O(n + B)
-            Fbest = F if Fbest is None else min(Fbest, F)  # O(1)
-        if Fbest is None:  # O(1)
-            continue  # O(1)
-        score = max(B + A, Fbest / T)  # O(1)
-        if best is None or (score, Fbest, A) < (best[0], best[1], best[2]):  # O(1)
-            best = (score, Fbest, A)  # O(1)
-    return best  # O(1)
+    n = len(ms)
+    ctx = list(ctx) if ctx is not None else [0] * n
+    busy = tuple(int(b) for b in busy if b)
+    B, T = len(busy), max(list(ms) + list(busy) or [1])
+    if T <= 0:
+        T = 1
+    best = None
+    for A in range(1, n + 1):
+        Fbest = None
+        for assign in itertools.product(range(A), repeat=n):
+            if len(set(assign)) != A:
+                continue
+            bins = [[i for i in range(n) if assign[i] == j] for j in range(A)]
+            if any(sum(ctx[i] for i in b) > cap for b in bins):
+                continue
+            if any(i in cp and len(b) > 1 for b in bins for i in b):
+                continue
+            F = max([sum(ms[i] for i in b) for b in bins] + list(busy))
+            Fbest = F if Fbest is None else min(Fbest, F)
+        if Fbest is None:
+            continue
+        score = max(B + A, Fbest / T)
+        if best is None or (score, Fbest, A) < (best[0], best[1], best[2]):
+            best = (score, Fbest, A)
+    return best

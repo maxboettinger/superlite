@@ -299,10 +299,3 @@ def test_scratch_sigterm_stop_is_prompt(repo):
     p.send_signal(signal.SIGTERM)
     assert p.wait(timeout=15) == 143
     assert time.monotonic() - start < 5
-
-
-def test_scratch_env_statement_lines_carry_complexity_comment():
-    lines = WORKTREE.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, ln in enumerate(lines) if ln.lstrip().startswith("env = dict(os.environ, SUPERLITE_SCRATCH_TREE"))
-    for ln in lines[start : start + 2]:
-        assert "# O(" in ln, ln

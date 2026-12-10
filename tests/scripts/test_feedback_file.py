@@ -12,17 +12,17 @@ SCRIPT = (Path(__file__).resolve().parents[2] / "skills"
 
 @pytest.fixture(autouse=True)
 def _home_in_tmp(tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path))  # O(1)
+    monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path))
 
 
 def run(*args, cwd=None, stdin=None):
-    return subprocess.run([sys.executable, str(SCRIPT), *args],  # O(1) + spawn
+    return subprocess.run([sys.executable, str(SCRIPT), *args],
                           capture_output=True, text=True, cwd=cwd, input=stdin,
                           env=dict(os.environ))
 
 
 def entries(home: Path):
-    return [json.loads(x) for x in (home / "feedback.jsonl").read_text(encoding="utf-8").splitlines()]  # O(i*w)
+    return [json.loads(x) for x in (home / "feedback.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def test_add_from_file(tmp_path):

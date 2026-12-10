@@ -7,191 +7,189 @@
 
 Offline, stdlib only; one pass over the transcript.
 """
-# Complexity notation:
-#   n = transcript lines, b = content blocks in one message
-from __future__ import annotations  # O(1)
-import json  # O(1)
-import re  # O(1)
-from datetime import datetime  # O(1)
-from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from __future__ import annotations
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
-LEAD_ORDER = ("wait", "ship", "dispatch", "test", "sl", "edit", "read", "skill", "other")  # O(1)
-MAIN_VERBS = ("plan", "decide", "start", "wait", "answer", "tell", "status", "ship", "skip", "unskip", "park", "reset", "notes")  # O(1)
-FLEET_WAIT = re.compile(r"fleet\s+wait\b|fleet_io\.py\s+wait\b|fleet\s+spawn\b.*--wait\b")  # O(1)
-TEST_WAIT = re.compile(r"run_tests\b.*--wait\b")  # O(1)
-LOCK_WAIT = re.compile(r"backlog\s+ship\s+\S+\s+lock\b.*--wait\b")  # O(1)
-DISPATCH = re.compile(r"fleet\s+(spawn|send|run)\b")  # O(1)
-TEST = re.compile(r"run_tests\b")  # O(1)
-SL = re.compile(r"(^|[\s/])sl\s|\$SL\s|\$\{SL\}\s|\"\$SL\"\s")  # O(1)
-READ_CMD = re.compile(r"^\s*(cat|sed|head|tail|grep|rg|ls|find|wc|git|gh|jq|diff)\b")  # O(1)
-SEGMENT = re.compile(r"&&|\|\||;|\||\n")  # O(1)
-ASSIGN = re.compile(r"^\s*[A-Za-z_]\w*=\S*\s*")  # O(1)
-SKIP_SEG = re.compile(r"^\s*(cd\b|export\s+[A-Za-z_]\w*=)")  # O(1)
-MAIN_CMD = re.compile(r"\bbacklog\s+(" + "|".join(MAIN_VERBS) + r")\b")  # O(1)
-EMPTY = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}  # O(1)
+LEAD_ORDER = ("wait", "ship", "dispatch", "test", "sl", "edit", "read", "skill", "other")
+MAIN_VERBS = ("plan", "decide", "start", "wait", "answer", "tell", "status", "ship", "skip", "unskip", "park", "reset", "notes")
+FLEET_WAIT = re.compile(r"fleet\s+wait\b|fleet_io\.py\s+wait\b|fleet\s+spawn\b.*--wait\b")
+TEST_WAIT = re.compile(r"run_tests\b.*--wait\b")
+LOCK_WAIT = re.compile(r"backlog\s+ship\s+\S+\s+lock\b.*--wait\b")
+DISPATCH = re.compile(r"fleet\s+(spawn|send|run)\b")
+TEST = re.compile(r"run_tests\b")
+SL = re.compile(r"(^|[\s/])sl\s|\$SL\s|\$\{SL\}\s|\"\$SL\"\s")
+READ_CMD = re.compile(r"^\s*(cat|sed|head|tail|grep|rg|ls|find|wc|git|gh|jq|diff)\b")
+SEGMENT = re.compile(r"&&|\|\||;|\||\n")
+ASSIGN = re.compile(r"^\s*[A-Za-z_]\w*=\S*\s*")
+SKIP_SEG = re.compile(r"^\s*(cd\b|export\s+[A-Za-z_]\w*=)")
+MAIN_CMD = re.compile(r"\bbacklog\s+(" + "|".join(MAIN_VERBS) + r")\b")
+EMPTY = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
 
 
-def ship_rx() -> re.Pattern[str]:  # backlog ship, or the configured ship tool's ship | O(1)
-    import ship_tool  # O(1)
-    tool = ship_tool.name()  # O(1)
-    return re.compile(r"backlog\s+ship\b" + (rf"|\b{re.escape(tool)}\s+ship\b" if tool else ""))  # O(1)
+def ship_rx() -> re.Pattern[str]:  # backlog ship, or the configured ship tool's ship
+    import ship_tool
+    tool = ship_tool.name()
+    return re.compile(r"backlog\s+ship\b" + (rf"|\b{re.escape(tool)}\s+ship\b" if tool else ""))
 
 
-def _uses(blocks: list[Any] | None) -> list[dict[str, Any]]:  # O(b)
-    return [b for b in blocks or [] if isinstance(b, dict) and b.get("type") == "tool_use"]  # O(b)
+def _uses(blocks: list[Any] | None) -> list[dict[str, Any]]:
+    return [b for b in blocks or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
 
 
-def _cmd(b: dict[str, Any]) -> str:  # O(1)
-    inp = b.get("input")  # O(1)
-    c = inp.get("command") if isinstance(inp, dict) else None  # O(1)
-    return c if isinstance(c, str) else ""  # O(1)
+def _cmd(b: dict[str, Any]) -> str:
+    inp = b.get("input")
+    c = inp.get("command") if isinstance(inp, dict) else None
+    return c if isinstance(c, str) else ""
 
 
-def _wait_kind(cmd: str) -> str | None:  # O(len cmd)
-    if LOCK_WAIT.search(cmd):  # O(len cmd)
-        return "lock"  # O(1)
-    if TEST_WAIT.search(cmd):  # O(len cmd)
-        return "test_wait"  # O(1)
-    if FLEET_WAIT.search(cmd):  # O(len cmd)
-        return "fleet"  # O(1)
-    return None  # O(1)
+def _wait_kind(cmd: str) -> str | None:
+    if LOCK_WAIT.search(cmd):
+        return "lock"
+    if TEST_WAIT.search(cmd):
+        return "test_wait"
+    if FLEET_WAIT.search(cmd):
+        return "fleet"
+    return None
 
 
-def _is_read(cmd: str) -> bool:  # O(len cmd)
-    for seg in SEGMENT.split(cmd):  # O(len cmd)
-        if SKIP_SEG.match(seg):  # O(len seg)
-            continue  # O(1)
-        while ASSIGN.match(seg):  # O(len seg)
-            seg = ASSIGN.sub("", seg, count=1)  # O(len seg)
-        if not seg.strip():  # O(1)
-            continue  # O(1)
-        return bool(READ_CMD.match(seg))  # O(1)
-    return False  # O(1)
+def _is_read(cmd: str) -> bool:
+    for seg in SEGMENT.split(cmd):
+        if SKIP_SEG.match(seg):
+            continue
+        while ASSIGN.match(seg):
+            seg = ASSIGN.sub("", seg, count=1)
+        if not seg.strip():
+            continue
+        return bool(READ_CMD.match(seg))
+    return False
 
 
-def _one_kind(b: dict[str, Any], ship: re.Pattern[str]) -> str:  # O(len cmd)
-    name = b.get("name")  # O(1)
-    if name in ("Agent", "Task"):  # O(1)
-        return "dispatch"  # O(1)
-    if name in ("Write", "Edit", "NotebookEdit"):  # O(1)
-        return "edit"  # O(1)
-    if name in ("Read", "Grep", "Glob"):  # O(1)
-        return "read"  # O(1)
-    if name == "Skill":  # O(1)
-        return "skill"  # O(1)
-    if name != "Bash":  # O(1)
-        return "other"  # O(1)
-    cmd = _cmd(b)  # O(1)
-    if _wait_kind(cmd):  # O(len cmd)
-        return "wait"  # O(1)
-    for kind, rx in (("ship", ship), ("dispatch", DISPATCH), ("test", TEST)):  # O(1)
-        if rx.search(cmd):  # O(len cmd)
-            return kind  # O(1)
-    if SL.search(cmd):  # O(len cmd)
-        return "sl"  # O(1)
-    return "read" if _is_read(cmd) else "other"  # O(len cmd)
+def _one_kind(b: dict[str, Any], ship: re.Pattern[str]) -> str:
+    name = b.get("name")
+    if name in ("Agent", "Task"):
+        return "dispatch"
+    if name in ("Write", "Edit", "NotebookEdit"):
+        return "edit"
+    if name in ("Read", "Grep", "Glob"):
+        return "read"
+    if name == "Skill":
+        return "skill"
+    if name != "Bash":
+        return "other"
+    cmd = _cmd(b)
+    if _wait_kind(cmd):
+        return "wait"
+    for kind, rx in (("ship", ship), ("dispatch", DISPATCH), ("test", TEST)):
+        if rx.search(cmd):
+            return kind
+    if SL.search(cmd):
+        return "sl"
+    return "read" if _is_read(cmd) else "other"
 
 
-def lead_kind(blocks: list[Any]) -> str:  # O(b)
-    uses = _uses(blocks)  # O(b)
-    if not uses:  # O(1)
-        return "text"  # O(1)
-    ship = ship_rx()  # once per call, not per tool-use block | O(1)
-    kinds = {_one_kind(b, ship) for b in uses}  # O(b)
-    return next(k for k in LEAD_ORDER if k in kinds)  # O(1)
+def lead_kind(blocks: list[Any]) -> str:
+    uses = _uses(blocks)
+    if not uses:
+        return "text"
+    ship = ship_rx()  # once per call, not per tool-use block
+    kinds = {_one_kind(b, ship) for b in uses}
+    return next(k for k in LEAD_ORDER if k in kinds)
 
 
-def main_kind(blocks: list[Any]) -> str:  # O(b)
-    uses = _uses(blocks)  # O(b)
-    if not uses:  # O(1)
-        return "text"  # O(1)
-    for b in uses:  # O(b)
-        m = MAIN_CMD.search(_cmd(b)) if b.get("name") == "Bash" else None  # O(len cmd)
-        if m:  # O(1)
-            verb: str = m.group(1)  # O(1)
-            return verb  # O(1)
-    return "other"  # O(1)
+def main_kind(blocks: list[Any]) -> str:
+    uses = _uses(blocks)
+    if not uses:
+        return "text"
+    for b in uses:
+        m = MAIN_CMD.search(_cmd(b)) if b.get("name") == "Bash" else None
+        if m:
+            verb: str = m.group(1)
+            return verb
+    return "other"
 
 
-def _ts(e: dict[str, Any]) -> float | None:  # O(1)
-    s = e.get("timestamp")  # O(1)
-    try:  # O(1)
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if isinstance(s, str) else None  # O(1)
-    except ValueError:  # O(1)
-        return None  # O(1)
+def _ts(e: dict[str, Any]) -> float | None:
+    s = e.get("timestamp")
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if isinstance(s, str) else None
+    except ValueError:
+        return None
 
 
-def _content(e: dict[str, Any]) -> list[dict[str, Any]]:  # O(b)
-    m = e.get("message")  # O(1)
-    c = m.get("content") if isinstance(m, dict) else None  # O(1)
-    if isinstance(c, str):  # O(1)
-        return [{"type": "text", "text": c}]  # O(1)
-    return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []  # O(b)
+def _content(e: dict[str, Any]) -> list[dict[str, Any]]:
+    m = e.get("message")
+    c = m.get("content") if isinstance(m, dict) else None
+    if isinstance(c, str):
+        return [{"type": "text", "text": c}]
+    return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
 
 
-def _result_text(b: dict[str, Any]) -> str:  # O(len)
-    c = b.get("content")  # O(1)
-    if isinstance(c, str):  # O(1)
-        return c  # O(1)
-    if isinstance(c, list):  # O(1)
-        joined: str = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))  # O(len)
-        return joined  # O(1)
-    return ""  # O(1)
+def _result_text(b: dict[str, Any]) -> str:
+    c = b.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        joined: str = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
+        return joined
+    return ""
 
 
-def _fleet_result(text: str) -> str:  # O(len text)
-    lines = [ln.lstrip() for ln in text.splitlines()]  # O(len text)
-    if any(ln.startswith("TIMEOUT") for ln in lines):  # O(len text)
-        return "timeout"  # O(1)
-    if any(ln.startswith("BUSY") for ln in lines):  # O(len text)
-        return "busy"  # O(1)
-    return "report"  # O(1)
+def _fleet_result(text: str) -> str:
+    lines = [ln.lstrip() for ln in text.splitlines()]
+    if any(ln.startswith("TIMEOUT") for ln in lines):
+        return "timeout"
+    if any(ln.startswith("BUSY") for ln in lines):
+        return "busy"
+    return "report"
 
 
-def waits(path: str | Path) -> dict[str, Any]:  # O(n)
-    out = {"wakeups": dict(EMPTY), "blocked_wait_s": 0.0}  # O(1)
-    uses: dict[Any, Any] = {}  # O(1)
-    seen_results: set[Any] = set()  # O(1)
-    first_prompt = True  # O(1)
-    try:  # O(1)
-        lines = Path(path).read_text(encoding="utf-8").splitlines()  # O(n)
-    except Exception:  # O(1)
-        return out  # O(1)
-    wk = out["wakeups"]  # O(1)
-    blocked = 0.0  # O(1)
-    for ln in lines:  # O(n)
-        try:  # O(1)
-            e = json.loads(ln)  # O(len ln)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        if not isinstance(e, dict):  # O(1)
-            continue  # O(1)
-        t = _ts(e)  # O(1)
-        blocks = _content(e)  # O(b)
-        if e.get("type") == "assistant":  # O(1)
-            for b in _uses(blocks):  # O(b)
-                wk_kind = _wait_kind(_cmd(b)) if b.get("name") == "Bash" else None  # O(len cmd)
-                if wk_kind and b.get("id") not in uses:  # O(1)
-                    uses[b.get("id")] = (wk_kind, t)  # O(1)
-        elif e.get("type") == "user":  # O(1)
-            texts = [b.get("text", "") for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]  # O(b)
-            for b in blocks:  # O(b)
-                uid = b.get("tool_use_id")  # O(1)
-                if b.get("type") != "tool_result" or uid not in uses or uid in seen_results:  # O(1)
-                    continue  # O(1)
-                seen_results.add(uid)  # O(1)
-                kind, t0 = uses[uid]  # O(1)
-                if kind == "fleet":  # O(1)
-                    kind = _fleet_result(_result_text(b))  # O(len)
-                wk[kind] += 1  # O(1)
-                if t is not None and t0 is not None:  # O(1)
-                    blocked += max(0.0, t - t0)  # O(1)
-            if e.get("isMeta") or not any(x.strip() and not x.lstrip().startswith("<") for x in texts):  # O(b)
-                continue  # O(1)
-            if first_prompt:  # O(1)
-                first_prompt = False  # O(1)
-            else:  # O(1)
-                wk["prompt"] += 1  # O(1)
-    out["blocked_wait_s"] = round(blocked, 1)  # O(1)
-    return out  # O(1)
+def waits(path: str | Path) -> dict[str, Any]:
+    out = {"wakeups": dict(EMPTY), "blocked_wait_s": 0.0}
+    uses: dict[Any, Any] = {}
+    seen_results: set[Any] = set()
+    first_prompt = True
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except Exception:
+        return out
+    wk = out["wakeups"]
+    blocked = 0.0
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        t = _ts(e)
+        blocks = _content(e)
+        if e.get("type") == "assistant":
+            for b in _uses(blocks):
+                wk_kind = _wait_kind(_cmd(b)) if b.get("name") == "Bash" else None
+                if wk_kind and b.get("id") not in uses:
+                    uses[b.get("id")] = (wk_kind, t)
+        elif e.get("type") == "user":
+            texts = [b.get("text", "") for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
+            for b in blocks:
+                uid = b.get("tool_use_id")
+                if b.get("type") != "tool_result" or uid not in uses or uid in seen_results:
+                    continue
+                seen_results.add(uid)
+                kind, t0 = uses[uid]
+                if kind == "fleet":
+                    kind = _fleet_result(_result_text(b))
+                wk[kind] += 1
+                if t is not None and t0 is not None:
+                    blocked += max(0.0, t - t0)
+            if e.get("isMeta") or not any(x.strip() and not x.lstrip().startswith("<") for x in texts):
+                continue
+            if first_prompt:
+                first_prompt = False
+            else:
+                wk["prompt"] += 1
+    out["blocked_wait_s"] = round(blocked, 1)
+    return out
