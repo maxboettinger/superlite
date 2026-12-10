@@ -1,0 +1,38 @@
+- start aec92a8de56eab42f5316a071c61eb626562b3e2
+- unblocked: dispatched T1 T2 at 12:37:35; waiting on fixes: none
+- tests fast passed=0 failed=6 skipped=0 seconds=1.7
+- tests fast passed=1 failed=5 skipped=0 seconds=1.1
+- tests fast passed=26 failed=0 skipped=0 seconds=1.2
+- tests fast passed=24 failed=0 skipped=0 seconds=1.0
+- commit T1 de1efde666 billing skip
+- commit T2 d8e7a5f03c limit mark reasons
+Ruling: billing state ended is lapsed whatever its date (subscription ended without a date when it is missing); only ends needs a parsable date - claude-profile writes ended only for a past end date - cost if wrong: none, an ended account cannot run
+- tests fast passed=6 failed=1 skipped=0 seconds=0.7
+- tests fast passed=27 failed=0 skipped=0 seconds=1.0
+- tests fast passed=24 failed=0 skipped=0 seconds=0.9
+- tests fast passed=0 failed=7 skipped=0 seconds=1.2
+- tests fast passed=62 failed=0 skipped=0 seconds=2.2
+- tests fast passed=6 failed=1 skipped=0 seconds=0.8
+- tests fast passed=7 failed=0 skipped=0 seconds=0.7
+- tests fast passed=62 failed=0 skipped=0 seconds=1.9
+- commit T1 49b6ce4211 billing skip
+- commit T3 672399e74e lead moves on lapse
+Ruling: plan opinion pass accepted 10 of 16 findings (5 pairs): the move stops the old lead before the spawn, stores since before the spawn, parks when the skip mark did not land, catches OSError and KeyError on the brief send, and with_fallback keeps the live billing; T4's undispatched row text follows that order - the rejected 8 are recorded with sl opinion reject - cost if wrong: one extra fix round
+- unblocked: dispatched T4 at 12:42:17; waiting on fixes: none
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=9 failed=1 skipped=0 seconds=0.8
+- tests fast passed=28 failed=0 skipped=0 seconds=0.9
+- tests fast passed=65 failed=0 skipped=0 seconds=1.9
+- commit T1 8a1ad6acb9 billing skip
+- commit T3 200dcd9c59 lead moves on lapse
+- commit T4 2c4c9f280e fleet docs
+- tests fast passed=8 failed=0 skipped=0 seconds=0.5
+- commit T1 0787c578eb billing skip
+Ruling: final review round 1 starts from a packet built without the full-run summary, since the run waits on the machine-wide full-suite lock behind other batches; a red suite adds its lines to the round - cost if wrong: one more review round
+- Ruling: T3 also commits docs/fleet.md - F-T3-6 adds one park case to T4's row
+- tests fast passed=10 failed=4 skipped=0 seconds=0.8
+- tests fast passed=11 failed=3 skipped=0 seconds=0.8
+- tests fast passed=69 failed=0 skipped=0 seconds=1.9
+- commit T3 6d0c5e5008 lead moves on lapse
+- final review round 1: APPROVED (Claude reviewer); sol opinion 2 of 8 accepted and fixed in F-T3-5/F-T3-6
+- final review round 2: APPROVED
