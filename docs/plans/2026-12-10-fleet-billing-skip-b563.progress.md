@@ -1,0 +1,9 @@
+- start aec92a8de56eab42f5316a071c61eb626562b3e2
+- unblocked: dispatched T1 at 11:55:13; waiting on fixes: none
+- tests fast passed=0 failed=23 skipped=0 seconds=1.2
+- tests fast passed=23 failed=0 skipped=0 seconds=0.6
+- tests fast passed=712 failed=1 skipped=0 seconds=19.1
+- tests fast passed=713 failed=0 skipped=0 seconds=18.9
+- commit T1 c249da1f88 billing skip
+- tests fast passed=713 failed=0 skipped=0 seconds=66.1
+- tests full passed=23039 failed=0 skipped=17 seconds=484.2

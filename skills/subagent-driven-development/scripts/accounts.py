@@ -4,7 +4,9 @@
 CLI: `sl accounts [--tier MODEL]` prints one headroom line per account of `claude-profile usage --json`.
 
 #1182: a usage reading that failed with `not signed in` is confirmed by `claude auth status --json` (`logged_in`); a
-signed-out account is skipped and named, and takes no stored reading."""
+signed-out account is skipped and named, and takes no stored reading.
+
+#1864: an account whose claude-profile billing says its access ended is skipped and named."""
 
 # Complexity notation:
 # a = accounts in the usage report, l = limits per account, e = entries of the allowed list
@@ -16,7 +18,7 @@ import os  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
-from datetime import datetime  # O(1)
+from datetime import date, datetime  # O(1)
 from pathlib import Path  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
@@ -77,7 +79,7 @@ def _remember(report: dict[str, Any], now: float) -> None:  # O(a) keep each acc
         with jsonfile.locked(store.with_name(store.name + ".lock")):  # every session on the machine shares the store; read, merge and replace as one step | O(1) + wait
             last = jsonfile.read_object(store)  # O(file)
             for name, a in good.items():  # O(a)
-                last[name] = {"at": _at(a, now), "account": {k: a[k] for k in ("name", "n", "limits") if k in a}}  # no email or plan on disk | O(1)
+                last[name] = {"at": _at(a, now), "account": {k: a[k] for k in ("name", "n", "limits", "billing") if k in a}}  # no email or plan on disk | O(1)
             jsonfile.write_atomic(store, json.dumps(last), mode=0o600)  # O(a*l)
     except OSError:  # a store that cannot be written only loses the fallback | O(1)
         pass  # O(1)
@@ -173,7 +175,7 @@ def with_fallback(report: object, env: Mapping[str, str] | None = None, now: flo
                 continue  # O(1)
         got = _stored(last.get(name), now)  # O(l)
         if got:  # O(1)
-            out.append(got[0])  # O(1)
+            out.append({**got[0], "billing": a["billing"]} if isinstance(a.get("billing"), dict) else got[0])  # the live billing is newer than the stored one (#1864) | O(1)
             print("%s: usage unreadable (%s); using its reading from %s ago" % (name, err, age_text(got[1])), file=sys.stderr)  # O(1)
             continue  # O(1)
         if listing is None:  # O(1) one listing call for the whole report
@@ -220,8 +222,33 @@ def _scoped(a: dict[str, Any], tier: str | None) -> tuple[str, float] | None:  #
     return None  # O(1)
 
 
+def _today() -> date:  # the local date, as claude-profile computes the access end | O(1)
+    return date.today()  # O(1)
+
+
+def access_ended(a: dict[str, Any], today: date | None = None) -> str | None:  # O(1)
+    """Date text of an access that ended by claude-profile `billing`, else None (#1864).
+
+    `ended` counts whatever its date (`?` without one); `ends` counts from its dated day on, since access stops at 00:00."""
+    billing = a.get("billing")  # O(1)
+    if not isinstance(billing, dict):  # O(1)
+        return None  # O(1)
+    if billing.get("state") == "ended":  # O(1)
+        return str(billing.get("date") or "?")  # O(1)
+    if billing.get("state") != "ends":  # O(1)
+        return None  # O(1)
+    try:  # O(1)
+        end = date.fromisoformat(billing.get("date"))  # O(1)
+    except (TypeError, ValueError):  # O(1)
+        return None  # O(1)
+    return end.isoformat() if end <= (today or _today()) else None  # O(1)
+
+
 def _skip(a: dict[str, Any], tier: str | None = None) -> str | None:  # O(l)
     """Reason this account is unusable, or None."""
+    ended = access_ended(a)  # no sign-in or usage fix cures it, so it is named first (#1864) | O(1)
+    if ended:  # O(1)
+        return "billing: access ended %s" % ended  # O(1)
     if a.get("signed_out"):  # O(1) the login is gone (#1182)
         text: str = "signed out: %s" % a["error"]  # O(1)
         return text  # O(1)
