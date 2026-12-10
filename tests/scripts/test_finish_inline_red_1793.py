@@ -90,3 +90,11 @@ def test_non_ascii_test_name_is_matched(tmp_path, monkeypatch, capsys):
     e2 = dict(e, file="tests/test_a.py")
     (sd / "incidents.jsonl").write_text(json.dumps(e) + "\n" + json.dumps(e2) + "\n", encoding="utf-8")
     assert "red runs:" not in run_finish(capsys, monkeypatch, top, "--plan", str(sd))
+
+
+def test_plan_run_before_first_ledger_commit_prints_no_red_gaps(tmp_path, monkeypatch, capsys):
+    top, sd = inline(tmp_path)
+    (sd / "plan.md").write_text("# Plan\n\n### Task 1: x\n", encoding="utf-8")
+    assert (sd / "progress.md").read_text(encoding="utf-8") == ""
+    out = run_finish(capsys, monkeypatch, top, "--plan", str(sd))
+    assert "red runs:" not in out and "no failing run_tests run" not in out
