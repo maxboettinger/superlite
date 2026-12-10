@@ -96,3 +96,22 @@ def test_brief_copy_lets_set_reopen_the_run(env, capsys, monkeypatch):
     capsys.readouterr()
     assert orchestrator.main(["set", "ai", "--plan", str(wsd)]) == 0
     assert "run reopened" in capsys.readouterr().out
+
+
+def test_copy_does_not_write_through_links_on_lead_md(env):
+    sd, plan, b, tmp, sent, _ = env
+    old = tmp / "old.md"
+    old.write_text("older caller brief\n")
+    lead = b / ".superlite" / "briefs" / "lead.md"
+    lead.parent.mkdir(parents=True)
+    lead.hardlink_to(old)
+    f = tmp / "mybrief.md"
+    f.write_text("new brief\n")
+    assert fl.start_plan_lead(sd, str(plan), brief=f)[0] == 0
+    assert lead.read_text() == "new brief\n"
+    assert old.read_text() == "older caller brief\n"
+    lead.unlink()
+    lead.symlink_to(old)
+    assert fl.start_plan_lead(sd, str(plan), brief=f)[0] == 0
+    assert not lead.is_symlink() and lead.read_text() == "new brief\n"
+    assert old.read_text() == "older caller brief\n"
