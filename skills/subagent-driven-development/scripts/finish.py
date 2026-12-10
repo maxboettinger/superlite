@@ -499,9 +499,8 @@ def _default_ref(g: Callable[..., tuple[int, str, str]], top: str | Path) -> str
     return None  # O(1)
 
 
-def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None:  # O(C) + git spawns
-    """-> (base, [(sha, subject), ...]) the branch commits since the run's base, oldest first (an inline run has no commit lines, #668);
-    base = checkpoints.json `base`, else the merge-base of HEAD with the default branch. None when there is no base, no commit or any error."""
+def inline_base(sd: str | Path) -> str | None:  # O(1) + git spawns
+    """-> the base commit of an inline run: checkpoints.json `base`, else the merge-base of HEAD with the default branch. None when there is no base or any error."""
     try:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import worktree  # O(1)
@@ -509,24 +508,58 @@ def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None: 
         top = _git_top(Path(sd) / "x")  # O(1) + spawn
         if top is None:  # O(1)
             return None  # O(1)
-        base = None  # O(1)
         try:  # O(1)
             b = json.loads((Path(sd) / "checkpoints.json").read_text(encoding="utf-8")).get("base")  # O(size)
             if isinstance(b, str) and b and g(top, "rev-parse", "--verify", "-q", f"{b}^{{commit}}")[0] == 0:  # O(1) + spawn
-                base = g(top, "rev-parse", f"{b}^{{commit}}")[1]  # O(1) + spawn
+                return g(top, "rev-parse", f"{b}^{{commit}}")[1] or None  # O(1) + spawn
         except (OSError, ValueError, AttributeError):  # O(1)
-            base = None  # O(1)
-        if base is None:  # O(1)
-            ref = _default_ref(g, top)  # O(1) + spawns
-            rc, mb, _ = g(top, "merge-base", "HEAD", ref) if ref else (1, "", "")  # O(1) + spawn
-            if rc or not mb:  # O(1)
-                return None  # O(1)
-            base = mb  # O(1)
+            pass  # O(1)
+        ref = _default_ref(g, top)  # O(1) + spawns
+        rc, mb, _ = g(top, "merge-base", "HEAD", ref) if ref else (1, "", "")  # O(1) + spawn
+        return None if rc or not mb else mb  # O(1)
+    except Exception:  # noqa: BLE001 | O(1)
+        return None  # O(1)
+
+
+def inline_commits(sd: str | Path) -> tuple[str, list[tuple[str, ...]]] | None:  # O(C) + git spawns
+    """-> (base, [(sha, subject), ...]) the branch commits since the run's base (inline_base), oldest first (an inline run has no commit lines, #668).
+    None when there is no base, no commit or any error."""
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import worktree  # O(1)
+        g = worktree.git  # O(1)
+        top = _git_top(Path(sd) / "x")  # O(1) + spawn
+        base = inline_base(sd)  # O(1) + spawns
+        if top is None or base is None:  # O(1)
+            return None  # O(1)
         rc, out, _ = g(top, "log", "--reverse", "--format=%H%x00%s", f"{base}..HEAD")  # O(C) + spawn
         rows = [tuple(ln.split("\0", 1)) for ln in out.split("\n") if "\0" in ln] if not rc else []  # O(C)
         return (base, rows) if rows else None  # O(1)
     except Exception:  # noqa: BLE001 | O(1)
         return None  # O(1)
+
+
+def inline_red(sd: str | Path, base: str, log: str | Path) -> list[str]:  # O(files) + git spawns
+    """-> the missing red runs of an inline run (fleet_io.inline_red_gaps, #1793): files changed since BASE (committed, uncommitted, untracked) against the open test-failure incidents of LOG, and the run's fixer reports. [] on any error."""
+    try:  # O(1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+        import fleet_io  # O(1)
+        import worktree  # O(1)
+        g = worktree.git  # O(1)
+        top = _git_top(Path(sd) / "x")  # O(1) + spawn
+        if top is None:  # O(1)
+            return []  # O(1)
+        rc, ct, _ = g(top, "show", "-s", "--format=%ct", base)  # O(1) + spawn
+        if rc:  # O(1)
+            return []  # O(1)
+        rc, changed, _ = g(top, "diff", "-z", "--name-only", "--diff-filter=AMR", base)  # O(files) + spawn
+        rc2, new, _ = g(top, "ls-files", "-z", "--others", "--exclude-standard")  # O(files) + spawn
+        if rc or rc2:  # O(1)
+            return []  # O(1)
+        files = list(dict.fromkeys(n for n in (changed + "\0" + new).split("\0") if n.strip()))  # O(files)
+        return fleet_io.inline_red_gaps(sd, float(ct.strip()), files, log)  # O(r*B + n)
+    except Exception:  # noqa: BLE001 | O(1)
+        return []  # O(1)
 
 
 def spec_rulings(sd: str | Path) -> list[str]:  # O(spec bytes) the `Ruling:` lines of <run folder>/spec.md, in order; [] when none or unreadable
@@ -1054,11 +1087,13 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     out = ["# superlite run summary", ""]  # O(1)
     run_sd = Path(ledger).resolve().parent  # O(d)
     inline = None  # (base, commits) of a run with no plan document and no commit line (#668) | O(1)
+    inline_run_base = None  # base of such a run, also with zero commits (#1793) | O(1)
     if not commits and not plan:  # O(1)
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
         import orchestrator  # O(1)
         if plan == "" or orchestrator.plan_file(run_sd) is None:  # O(1)
             inline = inline_commits(run_sd)  # O(C) + spawns
+            inline_run_base = inline[0] if inline else inline_base(run_sd)  # O(1) + spawns
             have = set(rulings)  # O(R)
             rulings = rulings + [r for r in spec_rulings(run_sd) if r not in have]  # O(R)
     have = set(rulings)  # O(R)
@@ -1070,6 +1105,11 @@ def summary(ledger: str | Path, log: str | Path, lint_log: str | Path | None = N
     else:  # O(1)
         out.append(f"{'checkpoints' if cp else 'commits'}: {len(commits)}")  # O(1)
         out += [f"- {t} {sha[:10]} {title}".rstrip() for t, sha, title in commits]  # O(C)
+    if inline_run_base:  # O(1)
+        gaps = inline_red(run_sd, inline_run_base, log)  # O(files) + spawns
+        if gaps:  # O(1)
+            out.append(f"red runs: {len(gaps)} missing")  # O(1)
+            out += [f"- {gap}" for gap in gaps]  # O(g)
     out += cp  # O(1)
     out.append("")  # O(1)
     out.append(f"rulings: {len(rulings)}")  # O(1)
