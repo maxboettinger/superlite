@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The one answer rule for backlog decide and answer: an option label, a label plus a note, or free text."""
 from __future__ import annotations
-from backlog_checks import REC, check_step, step_line
+from backlog_checks import REC, _ctrl as _bad, check_step, step_line
 from typing import Any
 
 RULE = ('an answer is an option label, a label plus a note ("<label>; note: <text>" or {"label": L, "note": N}), '
@@ -21,10 +21,6 @@ def labels_of(question: dict[str, Any]) -> list[str]:
 def _bare(s: str) -> str:
     s = s.strip()
     return s[:len(s) - len(REC)].rstrip() if s.endswith(REC) and len(s) > len(REC) else s
-
-
-def _bad(s: str) -> bool:
-    return any((ord(c) < 32 and c not in "\n\t") or ord(c) == 127 for c in s)
 
 
 def _one_of(labels: list[str]) -> str:

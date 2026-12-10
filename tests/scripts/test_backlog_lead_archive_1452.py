@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_shipped  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 import orchestrator  # noqa: E402
 
@@ -127,8 +128,8 @@ def removal_setup(tmp_path, monkeypatch):
     def remove(root, wt, branch, bid, head=None):
         r.at_removal.append((r.sd / "progress.md").exists())
         return [f"{bid} worktree {wt} removed"]
-    monkeypatch.setattr(backlog_run, "remove_worktree", remove)
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "remove_worktree", remove)
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     return r
 
 

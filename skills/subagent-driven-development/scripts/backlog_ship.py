@@ -30,15 +30,19 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.gitops import ship_lock  # noqa: E402
+import backlog_state as bs  # noqa: E402
+from superlite.core.proc import now_ms as _now_ms  # noqa: E402
+import _backlog_shipped as sh  # noqa: E402
+from _backlog_shipped import (FOLLOW, ITEM_START, UNDONE, UNVERIFIED, SCOPE, KIND, CTRL_KEEP, CTRL, _item, note_items, _keep_notes)  # noqa: E402,F401 | moved there (W3-C); outside callers keep these names
 MAX_RUNS = 5
 MAX_WAITS = 30  # healthy maxapp timeouts that are not counted as runs
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 
 
 def _root() -> Path:
-    import backlog_state
     try:
-        return backlog_state.main_root(Path.cwd())
+        return bs.main_root(Path.cwd())
     except (OSError, RuntimeError):  # the lead's worktree may be gone after its merge (#1282)
         sd = os.environ.get("SUPERLITE_FLEET_PARENT_DIR")
         if sd and (Path(sd) / "backlog.json").is_file():
@@ -55,15 +59,11 @@ def _run(cmd: Sequence[str], cwd: str | Path, timeout: float | None = None) -> t
 
 
 def _live() -> set[str] | None:
-    import herdr_client
+    from superlite.backends import herdr as herdr_client
     try:
         return {a["name"] for a in herdr_client.agents()}
     except herdr_client.HerdrError:
         return None
-
-
-def _now_ms() -> int:
-    return int(time.time() * 1000)
 
 
 def _sleep(s: float) -> None:
@@ -122,67 +122,11 @@ def _incident(sd: str | Path, lead: str, text: str) -> None:
         f.write(json.dumps(e) + "\n")
 
 
-FOLLOW = re.compile(r"(?i)^\s*(?:[-*]\s+)?(?:\*\*)?(?:B\d+\s+)?follow[- ]?ups?\b[^:\n]{0,30}:(?:\*\*)?\s*(\S.*)")
-ITEM_START = re.compile(r"(?i)^(?:[-*]\s|\s*(?:[-*]\s+)?(?:\*\*)?(?:B\d+\s+)?(?:ruling|follow[- ]?ups?|left undone|unverified|kind)\b[^:\n]{0,30}:)")
-UNDONE = re.compile(r"(?i)^\s*(?:[-*]\s*)?left undone\s*:\s*(\S.*)")
-UNVERIFIED = re.compile(r"(?i)^\s*(?:[-*]\s*)?unverified\s*:\s*(\S.*)")
-SCOPE = re.compile(r"(?i)^\s*(?:[-*]\s*)?(?:\*\*)?ruling\s*:(?:\*\*)?\s*\[scope\]\s*(\S.*)")
-KIND = re.compile(r"(?i)^\s*(?:[-*]\s*)?kind\s*:\s*design\b")
-CTRL_KEEP = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-
-
-def _item(text: str) -> str:
-    return CTRL.sub("", re.sub(r"\s+", " ", text)).strip()
-
-
-def note_items(notes: str | None) -> dict[str, Any]:
-    """Follow-up, left-undone and unverified lines of a lead's notes, and kind ("design" or None)."""
-    out = {"followups": [], "undone": [], "unverified": [], "scope": [], "kind": None}
-    cont = False  # the last line was a follow-up item or its continuation (#1369)
-    for line in (notes or "").splitlines():
-        if cont and line.strip() and not line.lstrip().startswith("#") and not ITEM_START.match(line):
-            out["followups"][-1] = _item(out["followups"][-1] + " " + line)
-            continue
-        cont = False
-        m = SCOPE.match(line)
-        if m and _item(m.group(1)):
-            out["scope"].append(_item(m.group(1)))
-        if KIND.match(line):
-            out["kind"] = "design"
-            continue
-        m = UNVERIFIED.match(line)
-        if m:
-            out["unverified"].append(_item(m.group(1)))
-            continue
-        m = UNDONE.match(line)
-        if m:
-            out["undone"].append(_item(m.group(1)))
-            continue
-        m = FOLLOW.match(line)
-        if m and _item(m.group(1)):
-            out["followups"].append(_item(m.group(1)))
-            cont = True
-    return out
-
-
-def _keep_notes(sd: str | Path, bid: str, notes: str | None) -> dict[str, Any]:
-    """Write the full notes to <sd>/backlog/<bid>.notes.md (non-blank only); return the parsed items."""
-    clean = CTRL_KEEP.sub("", (notes or "").replace("\r\n", "\n"))
-    if clean.strip():
-        f = Path(sd) / "backlog" / f"{bid}.notes.md"
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(clean, encoding="utf-8")
-    return note_items(clean)
-
-
 def _set(root: Path, bid: str, **kw: object) -> None:
-    import backlog_state as bs
     bs.update(bs.path(root), lambda d: bs.batch(d, bid).update(kw))
 
 
 def _acquire(a: argparse.Namespace, ctx: dict[str, Any], owner: dict[str, Any], again: str) -> int | None:
-    import ship_lock
     bid, waited = ctx["batch"]["id"], 0
     while True:
         r: dict[str, Any] = ship_lock.acquire(ctx["lock"], owner, _live(), _now_ms())
@@ -230,7 +174,8 @@ def tree_line(wt: str | Path, before: str | None) -> str | None:
     rc, after = _run(["git", "rev-parse", "HEAD^{tree}"], wt)
     if rc != 0 or not after.strip():
         return None
-    import suite_stamp, testcmd
+    from superlite.testing import suite_stamp
+    from superlite.testing import testcmd
     cfg = testcmd.config_source(Path(wt))[0]
     state, paths = suite_stamp.sync_change(wt, before, after.strip(), testcmd.not_code_globs(cfg))
     if state == "unchanged":
@@ -259,7 +204,6 @@ def _lock(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
     _, dirty = _run(["git", "status", "--porcelain"], wt)
     paths = [x[3:] for x in dirty.splitlines() if x.strip()]
     if paths:
-        import ship_lock
         h = ship_lock.holder(ctx["lock"])
         state = "lock held" if isinstance(h, dict) and h.get("batch") == b["id"] else "lock not taken"
         names = ", ".join(paths[:5] + ([f"+{len(paths) - 5} more"] if len(paths) > 5 else []))
@@ -341,8 +285,8 @@ def _carry_row(wt: str | Path, before: tuple[str, str]) -> list[dict[str, Any]]:
         if not head or head == before[0]:
             return []
         import socket
-        import state
-        import suite_time
+        from superlite.core import state
+        from superlite.testing import suite_time
         top = state.git_root(Path(wt))
         repo = state.common_dir(top) if top else None
         if repo is None:
@@ -436,14 +380,12 @@ def close_jira(repo: str, issues: Iterable[int | str], pr: int, b: dict[str, Any
 
 def _refuse(ctx: dict[str, Any], text: str) -> int:
     if ctx.get("main"):
-        import ship_lock
         ship_lock.release(ctx["lock"], ctx["batch"]["id"])
     return _out(2, text)
 
 
 def _give_up(ctx: dict[str, Any], rc: int, text: str) -> int:
     """Main's ship stopped: release the lock, keep the batch parked with the reason."""
-    import ship_lock
     bid = ctx["batch"]["id"]
     ship_lock.release(ctx["lock"], bid)
     _set(ctx["root"], bid, state="parked", reason=text, parked_at=_now_ms())
@@ -495,7 +437,6 @@ def _second_bump(ctx: dict[str, Any], default: str) -> int | None:
 
 def _from_main(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:
     """merge --from-main: main ships a parked batch under the ship lock; a rerun after RERUN goes straight to maxapp ship."""
-    import ship_lock
     bid, repo, wt = b["id"], data.get("repo"), b.get("worktree")
     if os.environ.get("SUPERLITE_FLEET_WORKER"):
         return _out(2, f"refused: sl backlog ship {bid} merge --from-main runs only in the main session")
@@ -574,10 +515,7 @@ def _pr_wait(ctx: dict[str, Any]) -> tuple[str, str]:
 
 def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
     import backlog_brief
-    import ship_lock
     b, wt, root, sd, bid = ctx["batch"], ctx["wt"], ctx["root"], ctx["sd"], ctx["batch"]["id"]
-    import backlog_run
-    import backlog_state as bs
     # a merge without --title or --body-file reuses the batch's last given one: a rerun must not rename or rewrite the open PR (#1694)
     title = a.title or b.get("ship_title") or f"{bid}: " + " ".join(bs.ref(n) for n in b.get("issues", []))
     body_file, source = "", None
@@ -603,7 +541,7 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
         notes = (Path(wt) / ".superlite" / "notes.md").read_text(encoding="utf-8")
     except (OSError, ValueError):
         notes = ""
-    keep = kept_open(source, issues, note_items(notes))
+    keep = kept_open(source, issues, sh.note_items(notes))
     for n in keep:
         if isinstance(n, int) and _closes(source, n):
             return _refuse(ctx, f"refused: #{n} stays open (Unverified: note or Kind: design) but the PR body closes it; write Refs #{n} instead")
@@ -613,11 +551,11 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
     stored = {k: v for k, v in (("ship_title", a.title), ("ship_body_file", body_file)) if v}
     if stored:
         _set(root, bid, **stored)
-    import ship_tool
+    from superlite.core import ship_tool
     tool = ship_tool.name() or ""  # main() already returned BLOCKED when no ship tool is set
     label = f"{tool} ship"
     cmd = [tool, "ship", "-C", str(wt), "--timeout", "8", "--title", title, "--body-file", str(body)]
-    fail = backlog_run.project_cleanup(root, Path(wt), b.get("branch") or "", bid)
+    fail = sh.project_cleanup(root, Path(wt), b.get("branch") or "", bid)
     if fail:
         ctx.setdefault("pre", []).append(fail)
     try:  # the worktree may be gone once maxapp ship returns
@@ -647,7 +585,7 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
         n = int(m.group(1))
         s = Path(sd) / "backlog" / f"{bid}.md"
         s.parent.mkdir(parents=True, exist_ok=True)
-        items = _keep_notes(sd, bid, notes)
+        items = sh._keep_notes(sd, bid, notes)
         s.write_text(backlog_brief.summary({**b, "pr": n}, notes), encoding="utf-8")
         jira = close_jira(ctx["repo"], issues, n, b, root, keep)
         left = open_issues(ctx["repo"], issues, root)
@@ -662,9 +600,7 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
                 ctx.setdefault("pre", []).append(f"tag v{b['version']} skipped: no merge commit")
         ship_lock.release(ctx["lock"], bid)
         if ctx.get("main"):
-            import backlog_run
-            import backlog_state as bs
-            lines = backlog_run._shipped(bs.path(root), Path(sd), root, {**b, "pr": n, "open_issues": left, "jira_failed": jira, "cleaned": True, **items}, wt)
+            lines = sh._shipped(bs.path(root), Path(sd), root, {**b, "pr": n, "open_issues": left, "jira_failed": jira, "cleaned": True, **items}, wt)
             return _out(0, "\n".join(ctx["pre"] + lines))  # _shipped prints jira_failed (#1369)
         return _out(0, "\n".join(ctx.get("pre", []) + [f"{bid} shipped PR #{n} {b.get('version') or '-'} summary={s}"] + [f"OPEN {bs.ref(i)}" for i in left] + jira))
     if ctx.get("main") and rc == 3:
@@ -697,7 +633,6 @@ def _merge(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
 
 
 def _release(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
-    import ship_lock
     bid = ctx["batch"]["id"]
     held = ship_lock.release(ctx["lock"], bid)
     _set(ctx["root"], bid, sync_before_tree=None)
@@ -710,9 +645,6 @@ def _release(a: argparse.Namespace, ctx: dict[str, Any]) -> int:
 
 def _done(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:
     import backlog_brief
-    import backlog_run
-    import backlog_state as bs
-    import ship_lock
     bid, n = b["id"], a.pr
     if os.environ.get("SUPERLITE_FLEET_WORKER"):
         return _out(2, f"refused: sl backlog ship {bid} done runs only in the main session")
@@ -738,7 +670,7 @@ def _done(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, 
         notes = ""
     s = root / ".superlite" / "backlog" / f"{bid}.md"
     s.parent.mkdir(parents=True, exist_ok=True)
-    items = _keep_notes(root / ".superlite", bid, notes)
+    items = sh._keep_notes(root / ".superlite", bid, notes)
     s.write_text(backlog_brief.summary({**b, "pr": n, "version": v}, notes), encoding="utf-8")
     keep = kept_open("", b.get("issues", []), items)
     jira = close_jira(repo, b.get("issues", []), n, {**b, "version": v}, root, keep)
@@ -749,15 +681,15 @@ def _done(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, 
         ship_lock.release(ship_lock.lock_path(repo), bid)
     except (OSError, ValueError):
         pass
-    lines = backlog_run._shipped(bs.path(root), root / ".superlite", root, {**b, "pr": n, "version": v, "open_issues": left, "jira_failed": [], **items}, wt, push=False, head=head or None)
+    lines = sh._shipped(bs.path(root), root / ".superlite", root, {**b, "pr": n, "version": v, "open_issues": left, "jira_failed": [], **items}, wt, push=False, head=head or None)
     return _out(0, "\n".join(lines + jira))
 
 
 def _notes(root: Path, b: dict[str, Any]) -> int:
     """Print the full reason, no-change text and notes of a batch (read-only, any session)."""
-    lines = [f"reason: {CTRL_KEEP.sub('', str(b['reason']))}"] if b.get("reason") else []
+    lines = [f"reason: {sh.CTRL_KEEP.sub('', str(b['reason']))}"] if b.get("reason") else []
     if b.get("no_change"):
-        lines.append(f"no-change: {CTRL_KEEP.sub('', str(b['no_change']))}")
+        lines.append(f"no-change: {sh.CTRL_KEEP.sub('', str(b['no_change']))}")
     text = ""
     for f in (root / ".superlite" / "backlog" / f"{b['id']}.notes.md", *([Path(b["worktree"]) / ".superlite" / "notes.md"] if b.get("worktree") else [])):
         try:
@@ -765,19 +697,18 @@ def _notes(root: Path, b: dict[str, Any]) -> int:
                 text = f.read_text(encoding="utf-8"); break
         except (OSError, ValueError):
             continue
-    return _out(0, "\n".join(lines + [CTRL_KEEP.sub("", text).rstrip("\n") or "no notes"]))
+    return _out(0, "\n".join(lines + [sh.CTRL_KEEP.sub("", text).rstrip("\n") or "no notes"]))
 
 
 def _add_notes(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[str, Any]) -> int:
     """notes --add: the batch's lead appends note lines after its merge, before the wait line is out (#1282)."""
-    import backlog_state as bs
     bid = b["id"]
     if os.environ.get("SUPERLITE_FLEET_ROLE") != "lead" or os.environ.get("SUPERLITE_FLEET_WORKER") != b.get("lead"):
         return _out(2, f"refused: sl backlog ship {bid} notes --add runs only in its lead {b.get('lead')}")
-    lines = [_item(t) for t in a.add]
+    lines = [sh._item(t) for t in a.add]
     if not all(lines):
         return _out(2, "refused: --add needs text")
-    if any(KIND.match(x) for x in lines):
+    if any(sh.KIND.match(x) for x in lines):
         return _out(2, "refused: a Kind: design line acts only before the merge; nothing written")
     if b.get("state") == "shipped":
         return _out(2, f"refused: {bid} is shipped and its wait line is out; nothing written")
@@ -793,7 +724,7 @@ def _add_notes(a: argparse.Namespace, root: Path, data: dict[str, Any], b: dict[
     f.write_text(text, encoding="utf-8")
     new = {"followups": [], "undone": [], "unverified": [], "scope": [], "late": []}
     for line in lines:
-        it = note_items(line)
+        it = sh.note_items(line)
         for k in ("followups", "undone", "unverified", "scope"):
             new[k].extend(it[k])
         if not (it["followups"] or it["undone"] or it["unverified"]):
@@ -820,8 +751,6 @@ def _env_lost(b: dict[str, Any]) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import backlog_state as bs
-    import ship_lock
     p = argparse.ArgumentParser(prog="sl backlog ship")
     p.add_argument("batch"); p.add_argument("action", choices=["lock", "bump", "merge", "release", "done", "notes"])
     p.add_argument("--wait", type=int, nargs="?", const=-1, default=500); p.add_argument("--version"); p.add_argument("--title")
@@ -837,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.add and a.action != "notes":
         return _out(2, "refused: --add goes only with notes")
     if a.action in ("lock", "bump", "merge"):  # no ship tool: stop before any lock, fetch, sync, bump or worktree step
-        import ship_tool
+        from superlite.core import ship_tool
         if not ship_tool.name():
             return _out(3, f"BLOCKED: {ship_tool.missing('ship')}")
     if a.from_main:

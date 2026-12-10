@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from typing import Any
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+import _backlog_shipped as sh  # noqa: E402
+import backlog_state as bs  # noqa: E402
 
 POLL_S = 1
 STOP_WAIT_S = 10
@@ -19,16 +21,12 @@ def _sleep(s: float) -> None:
     time.sleep(s)
 
 
-def _ref(n: int | str) -> str:
-    return f"#{n}" if isinstance(n, int) else str(n)
-
-
 def unskip_issue(data: dict[str, Any], n: int | str) -> str:
     sk = data.get("skipped", [])
     if n not in sk:
-        raise ValueError(f"{_ref(n)} is not skipped")
+        raise ValueError(f"{bs.ref(n)} is not skipped")
     sk.remove(n)
-    return (f"unskipped {_ref(n)}: the next sl backlog plan triages it again; "
+    return (f"unskipped {bs.ref(n)}: the next sl backlog plan triages it again; "
             f"sl backlog plan --issues {n} --add plans it now")
 
 
@@ -96,7 +94,6 @@ def _stop_lead(root: Path, b: dict[str, Any]) -> str | None:  # None when stoppe
 
 
 def _git(root: Path, b: dict[str, Any], discard: bool, lines: list[str]) -> list[str]:  # what was kept
-    import backlog_run
     bid, wt, br = b["id"], b.get("worktree"), b.get("branch")
     kept: list[str] = []
     wt_gone = True
@@ -106,10 +103,10 @@ def _git(root: Path, b: dict[str, Any], discard: bool, lines: list[str]) -> list
             kept.append("worktree")
             wt_gone = False
         elif Path(wt).is_dir():
-            fail = backlog_run.project_cleanup(Path(root), Path(wt), br or "", bid)
+            fail = sh.project_cleanup(Path(root), Path(wt), br or "", bid)
             if fail:
                 lines.append(fail)
-            rc, msg = backlog_run._run(["git", "worktree", "remove", *(["--force"] if discard else []), str(wt)], root)
+            rc, msg = sh._run(["git", "worktree", "remove", *(["--force"] if discard else []), str(wt)], root)
             if rc:
                 lines.append(f"{bid} worktree {wt} kept: {_last(msg)}")
                 kept.append("worktree")
@@ -117,10 +114,10 @@ def _git(root: Path, b: dict[str, Any], discard: bool, lines: list[str]) -> list
             else:
                 lines.append(f"{bid} worktree {wt} removed")
         else:
-            backlog_run._run(["git", "worktree", "prune"], root)
+            sh._run(["git", "worktree", "prune"], root)
             lines.append(f"{bid} worktree {wt} removed")
     if br and wt_gone:
-        rc, _ = backlog_run._run(["git", "branch", "-D" if discard else "-d", br], root)
+        rc, _ = sh._run(["git", "branch", "-D" if discard else "-d", br], root)
         if rc:
             lines.append(f"{bid} branch {br} kept (not merged)")
             kept.append("branch")
@@ -130,7 +127,6 @@ def _git(root: Path, b: dict[str, Any], discard: bool, lines: list[str]) -> list
 
 
 def reset_batch(root: Path, bid: str, discard: bool = False) -> tuple[int, list[str]]:
-    import backlog_state as bs
     import ship_lock
     root = Path(root)
     p = bs.path(root)

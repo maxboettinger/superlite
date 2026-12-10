@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import _backlog_base as bk
+
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 CHUNK = 100
 
@@ -51,10 +53,9 @@ def _gh_closed(repo: str, nums: list[int], root: Path, failed: list[str] | None 
 
 def _jira_done(keys: list[str], failed: list[str] | None = None) -> set[str]:
     """Keys whose status category is done, from one search; a failed search reports none and, with `failed`, adds one reason text."""
-    import backlog
     jql = "key in (" + ", ".join(keys) + ") AND statusCategory = Done"
     try:
-        res = backlog._acli(["jira", "workitem", "search", "--jql", jql, "--fields", "key", "--paginate", "--json"])
+        res = bk._acli(["jira", "workitem", "search", "--jql", jql, "--fields", "key", "--paginate", "--json"])
     except RuntimeError as e:
         if failed is not None:
             failed.append(f"Jira issue states not read ({str(e)[:80]})")
@@ -68,9 +69,8 @@ def _jira_done(keys: list[str], failed: list[str] | None = None) -> set[str]:
 
 def open_now(repo: str, issues: list[Any], root: Path, failed: list[str] | None = None) -> list[Any]:
     """The issues still open, in input order. Anything unreadable, malformed or unknown stays in the list; with `failed`, each failed read adds one reason text."""
-    import backlog
     nums = [i for i in issues if _num(i)]
-    keys = [i for i in issues if isinstance(i, str) and backlog.KEY_RE.fullmatch(i)]
+    keys = [i for i in issues if isinstance(i, str) and bk.KEY_RE.fullmatch(i)]
     ok = isinstance(repo, str) and REPO_RE.fullmatch(repo) is not None
     if nums and not ok and failed is not None:
         failed.append("GitHub issue states not read (no owner/repo for this backlog)")
@@ -81,14 +81,13 @@ def open_now(repo: str, issues: list[Any], root: Path, failed: list[str] | None 
 
 def jira_by_key(keys: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
     """(issues read, keys not read) for Jira keys, each through `acli jira workitem view`; a failed or mismatching view leaves the key unread."""
-    import backlog
     found: list[Any] = []
     unread: list[Any] = []
     for k in keys:
         item = None
-        if isinstance(k, str) and backlog.KEY_RE.fullmatch(k):
+        if isinstance(k, str) and bk.KEY_RE.fullmatch(k):
             try:
-                res = backlog._acli(["jira", "workitem", "view", k, "--fields", "key,summary,description", "--json"])
+                res = bk._acli(["jira", "workitem", "view", k, "--fields", "key,summary,description", "--json"])
             except RuntimeError:
                 res = None
             for c in res if isinstance(res, list) else [res]:
@@ -99,5 +98,5 @@ def jira_by_key(keys: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
             unread.append(k)
             continue
         f = item.get("fields") if isinstance(item.get("fields"), dict) else {}
-        found.append({"number": k, "title": str(f.get("summary") or ""), "body": backlog._body(backlog.adf_text(f.get("description")))})
+        found.append({"number": k, "title": str(f.get("summary") or ""), "body": bk._body(bk.adf_text(f.get("description")))})
     return found, unread

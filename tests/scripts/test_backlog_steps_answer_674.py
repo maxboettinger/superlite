@@ -10,6 +10,7 @@ import backlog_answer as ba  # noqa: E402
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import backlog as bl  # noqa: E402
+import _backlog_base  # noqa: E402
 
 QT = "Store assets?"
 STEP = {"runs": "main", "command": "git lfs install"}
@@ -60,7 +61,7 @@ def load(bk):
 
 def planned(bk, capsys, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
-    monkeypatch.setattr(bl, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     d = [{"questions": [{"question": QT, "header": "Assets", "options": copy.deepcopy(OPTS)}]}]
     put(bk, mk("B1", ["a.py"], decisions=d), approved=None)
 

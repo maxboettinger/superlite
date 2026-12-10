@@ -4,6 +4,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 
 def cfg(root, obj):
@@ -23,7 +24,7 @@ def repo(tmp_path, monkeypatch):
     wt = tmp_path / "wts" / "b2"
     git(r, "worktree", "add", "-q", str(wt), "-b", "superlite/b2-x")
     stops = []
-    monkeypatch.setattr(backlog_run, "_stop", lambda sd, lead: stops.append(lead))
+    monkeypatch.setattr(_backlog_shipped, "_stop", lambda sd, lead: stops.append(lead))
     return types.SimpleNamespace(root=r, wt=wt, stops=stops, tmp=tmp_path)
 
 
@@ -73,7 +74,7 @@ def test_cleanup_failure_and_timeout_lines(tmp_path, monkeypatch):
     assert backlog_run.project_cleanup(tmp_path, wt, "br", "B1") == "B1 project cleanup: exit 3: oops"
     cfg(tmp_path, {"cleanup": "exit 4"})
     assert backlog_run.project_cleanup(tmp_path, wt, "br", "B1") == "B1 project cleanup: exit 4"
-    monkeypatch.setattr(backlog_run, "CLEANUP_TIMEOUT", 1)
+    monkeypatch.setattr(_backlog_shipped, "CLEANUP_TIMEOUT", 1)
     cfg(tmp_path, {"cleanup": "sleep 5"})
     assert backlog_run.project_cleanup(tmp_path, wt, "br", "B1") == "B1 project cleanup: timed out after 1 s"
 
@@ -120,7 +121,7 @@ def test_drop_worktree_stops_the_lead_and_runs_the_cleanup_first(repo):
 
 def test_shipped_runs_the_cleanup_unless_cleaned(repo, monkeypatch):
     calls = []
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: calls.append(cmd) or (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: calls.append(cmd) or (0, ""))
     sd = repo.root / ".superlite"
     cfg(repo.root, {"cleanup": "printf x > ran.txt; echo bad; exit 2"})
     import backlog_state as bs

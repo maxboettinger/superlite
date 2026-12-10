@@ -12,11 +12,11 @@ from collections.abc import Iterable
 from typing import Any
 
 import backlog_checks as bc
-import ship_tool
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import ship_tool
 from superlite.feedback.rules import NOTE_HEAD  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from _fleet_brief_rules import BUILD_TAIL, CHECKPOINT_RULE, CODE_RULE, CONFLICT_RULE, FIX_ROUND, GATE_RULE, HOST_RULE, TOOL, WAVE_WAIT  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
-from _workflow_briefs import is_shared_path, lock_args, LOCK_WORDS, REF_SHARED, shared_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import OUT_TOKEN, is_shared_path, lock_args, LOCK_WORDS, outside_paths, REF_SHARED, shared_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # control characters except \t \n \r
@@ -98,7 +98,6 @@ def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the o
     wt = Path(wt)
     if not wt.is_dir():
         return note, []
-    import fleet  # noqa: E402
     sd = wt / ".superlite"
     ref = sd / "briefs" / "ref"
     home = os.path.normpath(os.path.expanduser("~"))
@@ -107,7 +106,7 @@ def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the o
     lines: list[str] = []
     shared_args = lock_args(note)
     nbytes = nfiles = 0
-    for tok in fleet.outside_paths(note, wt, sd):
+    for tok in outside_paths(note, wt, sd):
         p = os.path.expanduser(tok)
         if p.startswith("../"):
             p = os.path.join(str(wt), p)
@@ -157,7 +156,7 @@ def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the o
         new: str = m.group(0)[:m.start(1) - m.start()] + str(mapped[tok]) + m.group(1)[len(tok):]
         return new
     if mapped:
-        note = fleet.OUT_TOKEN.sub(sub, note)
+        note = OUT_TOKEN.sub(sub, note)
         lines.append(REF_COPIED.format(n=len(mapped), ref=ref))
     if skipped:
         lines.append(REF_SKIPPED.format(items="; ".join(f"{t} ({why})" for t, why in skipped)))
@@ -328,7 +327,7 @@ def lead_variant(batch: dict[str, Any], ctx: dict[str, Any]) -> str:
     """`lean` for a lean config text, one issue and no batch decision; else `default`. Text: ctx["text"], else the layered run config."""
     text = ctx.get("text")
     if text is None:
-        import run_config  # lazy: only the lean choice needs it
+        from superlite.core import run_config  # lazy: only the lean choice needs it
         try:
             root = None
             wt = ctx.get("worktree")

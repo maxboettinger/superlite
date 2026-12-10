@@ -4,6 +4,7 @@ from test_backlog_run import GIT, bk, brief_of, git, parked, run  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 CP = "- Checkpointed tasks (ledger .superlite/progress.md; hidden checkpoints are not in the commits above): "
 RV = "- Reviews (.superlite/fleet/reports): "
@@ -86,7 +87,7 @@ def test_resume_brief_lists_checkpoints_after_uncommitted(bk, capsys, monkeypatc
     wt = parked(bk, questions=1, answers={"Keep the v1 API?": "Drop"})
     (wt / ".superlite" / "answer-1.json").write_text("{}")
     ledger(wt / ".superlite", "- commit T1 abc1234567 ship guard")
-    monkeypatch.setattr(br, "_run", git(GIT))
+    monkeypatch.setattr(_backlog_shipped, "_run", git(GIT))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     unc = "- Uncommitted files: 2: M skills/x.py, ?? tests/y.py\n"

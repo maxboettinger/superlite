@@ -6,6 +6,7 @@ import backlog
 import backlog_in_progress
 import backlog_intake
 import backlog_tracker as bt
+import _backlog_base  # noqa: E402
 
 HITS_OFF = "SUPERLITE_IN_PROGRESS_LIVE"
 
@@ -51,11 +52,11 @@ def test_open_now_names_gh_failure(monkeypatch):
 def test_open_now_names_jira_failure(monkeypatch):
     def boom(a):
         raise RuntimeError("not logged in")
-    monkeypatch.setattr(backlog, "_acli", boom)
+    monkeypatch.setattr(_backlog_base, "_acli", boom)
     f = []
     assert bt.open_now("o/r", ["PIX-1"], Path("."), failed=f) == ["PIX-1"]
     assert f == ["Jira issue states not read (not logged in)"]
-    monkeypatch.setattr(backlog, "_acli", lambda a: {"x": 1})
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: {"x": 1})
     f = []
     bt.open_now("o/r", ["PIX-1"], Path("."), failed=f)
     assert f == ["Jira issue states not read (acli returned no list)"]
@@ -76,7 +77,7 @@ def test_status_names_failed_recheck_once(bk, capsys, monkeypatch):
     seed(bk, [shipped("B1", [1], ["PIX-1"]), shipped("B2", [2], ["PIX-2"])])
     def boom(a):
         raise RuntimeError("down")
-    monkeypatch.setattr(backlog, "_acli", boom)
+    monkeypatch.setattr(_backlog_base, "_acli", boom)
     rc, out = cli(capsys, "status")
     lines = [ln for ln in out.splitlines() if ln.startswith("re-check failed: ")]
     assert lines == ["re-check failed: Jira issue states not read (down); their markers stay as last read"]
@@ -90,7 +91,7 @@ def out_entry(n=812, reason="not planned (in progress: worktree 812-x)"):
 def test_status_drops_done_marker_and_gone_worktree(bk, capsys, monkeypatch):
     gh_open(monkeypatch)
     seed(bk, [shipped("B1", [1], ["PIX-1"])], [out_entry()])
-    monkeypatch.setattr(backlog, "_acli", lambda a: [{"key": "PIX-1"}])
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: [{"key": "PIX-1"}])
     monkeypatch.setenv(HITS_OFF, "1")
     monkeypatch.setattr(backlog_in_progress, "hits", lambda items, jira, root: ({}, []))
     rc, out = cli(capsys, "status")
@@ -155,7 +156,7 @@ def test_in_progress_jira_failure_keeps_entry(bk, monkeypatch):
     entry = out_entry("PIX-9", "not planned (in progress: Jira status In Progress)")
     seed(bk, [], [entry])
     monkeypatch.setenv(HITS_OFF, "1")
-    monkeypatch.setattr(backlog, "_acli", lambda a: [])
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: [])
     msg = "in progress: Jira status not read (down); worktrees and branches still checked"
     monkeypatch.setattr(backlog_in_progress, "hits", lambda items, jira, root: ({}, [msg]))
     f = []

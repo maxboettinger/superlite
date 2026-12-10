@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import backlog_checks
-import ship_tool
-import usage_limits
-import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import ship_tool
+from superlite.core import usage_limits
+import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 from superlite.core.git import main_root  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.core.stores.backlog import batch, default, load, path, update  # noqa: E402,F401 | moved there (W2.0, update W3.0); flat callers keep these names
 
@@ -398,7 +398,7 @@ def _lead_released(rec: dict[str, Any], agent: str | None) -> bool:  # fleet_io.
     import fleet_io
     if not rec.get("transcript") or fleet_io.now_ms() - int(rec["t"]) < fleet_io.BG_MS:
         return False
-    import herdr_client
+    from superlite.backends import herdr as herdr_client
     try:
         st = herdr_client.agent_states().get(agent)
     except herdr_client.HerdrError:
@@ -426,16 +426,18 @@ def _lead_hint(b: dict[str, Any], sd: Path | None) -> str:  # a running row's ne
     return f"{who} stopped: run sl backlog wait" if stop else "sl backlog wait"
 
 
-def _undone_ids(b: dict[str, Any]) -> list[str]:  # ids B.dN of the left-undone steps not marked done, filed or dropped
-    gone = b.get("undone_done") or []
+def _open_ids(b: dict[str, Any], letter: str, key: str) -> list[str]:  # ids B.<letter>N of the `key` steps not marked done, filed or dropped
+    gone = b.get(f"{key}_done") or []
     closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}
-    return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in closed]
+    return [f"{b['id']}.{letter}{n}" for n, t in enumerate(b.get(key) or [], 1) if t not in gone and f"{letter}{n}" not in closed]
 
 
-def _unverified_ids(b: dict[str, Any]) -> list[str]:  # ids B.uN of the unverified steps not marked verified, filed or dropped
-    gone = b.get("unverified_done") or []
-    closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}
-    return [f"{b['id']}.u{n}" for n, t in enumerate(b.get("unverified") or [], 1) if t not in gone and f"u{n}" not in closed]
+def _undone_ids(b: dict[str, Any]) -> list[str]:
+    return _open_ids(b, "d", "undone")
+
+
+def _unverified_ids(b: dict[str, Any]) -> list[str]:
+    return _open_ids(b, "u", "unverified")
 
 
 def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = None) -> list[str]:

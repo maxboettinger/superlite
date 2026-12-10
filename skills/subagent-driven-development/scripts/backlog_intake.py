@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import _backlog_base as bk
 import backlog_checks as bc
 import backlog_in_progress as bip
 
@@ -122,10 +123,9 @@ def _cut(body: object) -> str:
 
 
 def _gh_chunk(owner: str, name: str, nums: list[int], public: bool) -> dict[int, tuple[list[dict[str, Any]], bool]]:
-    import backlog
     aliases = "".join(f"i{n}:issue(number:{n}){{stateReason comments(last:10){{nodes{{authorAssociation author{{login}} body}}}}}}" for n in nums)
     q = f'query{{repository(owner:"{owner}",name:"{name}"){{{aliases}}}}}'
-    res = backlog._gh(["api", "graphql", "-f", "query=" + q])
+    res = bk._gh(["api", "graphql", "-f", "query=" + q])
     repo = ((res if isinstance(res, dict) else {}).get("data") or {}).get("repository") or {}
     out = {}
     for n in nums:
@@ -142,11 +142,10 @@ def with_comments(trusted: list[dict[str, Any]], repo: str, public: bool, jira: 
     out, lines = _with_comments(trusted, repo, public, jira)
     if not out:
         return out, lines
-    import backlog
     root = Path(".")
     if os.environ.get(bip.LIVE_ENV) != "0":
         try:
-            root = backlog._root()
+            root = bk._root()
         except RuntimeError:
             return out, lines + ["in progress: worktrees and branches not read (not in a git repository)"]
     found, more = bip.hits(out, jira, root)
@@ -157,18 +156,17 @@ def _with_comments(trusted: list[dict[str, Any]], repo: str, public: bool, jira:
     """(items, lines): each trusted issue plus its latest comments (oldest first) and reopened=True when GitHub reports a reopen; lines name every read that failed."""
     if not trusted:
         return [], []
-    import backlog
     lines: list[str] = []
     if jira:
         out = []
         for it in trusted:
             key = it["number"]
             try:
-                res = backlog._acli(["jira", "workitem", "comment", "list", "--key", str(key), "--json", "--limit", str(COMMENTS_MAX), "--order", "-created"])
+                res = bk._acli(["jira", "workitem", "comment", "list", "--key", str(key), "--json", "--limit", str(COMMENTS_MAX), "--order", "-created"])
                 cs = []
                 for c in reversed((res if isinstance(res, dict) else {}).get("comments") or []):
                     body = c.get("body")
-                    body = backlog.adf_text(body) if isinstance(body, dict) else body
+                    body = bk.adf_text(body) if isinstance(body, dict) else body
                     a = c.get("author")
                     a = (a.get("displayName") or a.get("name")) if isinstance(a, dict) else a
                     cs.append({"author": _clean(a or "ghost"), "body": _cut(body)})

@@ -7,6 +7,9 @@ import backlog_run  # noqa: E402
 import backlog_ship  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
+import _backlog_shipped  # noqa: E402
+import _backlog_base  # noqa: E402
+from superlite.metrics import main_cost as cost_rows  # noqa: E402
 
 
 @pytest.fixture
@@ -15,12 +18,10 @@ def calls(monkeypatch):
     bc = types.ModuleType("batch_cost")
     bc.record = lambda root, b, end: c.rec.append((Path(root), dict(b), end))
     bc.save_snapshot = lambda root, bid, wt: c.snap.append((Path(root), bid, str(wt)))
-    mc = types.ModuleType("main_cost")
-    mc.note_session = lambda root, env=None: c.note.append(Path(root))
-    mc.record_main = lambda root, env=None: c.main.append(Path(root))
     monkeypatch.setitem(sys.modules, "batch_cost", bc)
-    monkeypatch.setitem(sys.modules, "main_cost", mc)
-    monkeypatch.setattr(backlog_run, "_stop", lambda sd, lead: None)
+    monkeypatch.setattr(_backlog_base, "note_session", lambda root, env=None: c.note.append(Path(root)))
+    monkeypatch.setattr(cost_rows, "record_main", lambda root, env=None: c.main.append(Path(root)))
+    monkeypatch.setattr(_backlog_shipped, "_stop", lambda sd, lead: None)
     return c
 
 
@@ -37,7 +38,7 @@ def merge_ctx(root, wt, bid="B1", main=False):
 
 def merge_env(monkeypatch, tmp_path, rc, seen=None):
     wt = tmp_path / "wt"; wt.mkdir()
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda *a, **k: None)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a, **k: None)
     monkeypatch.setattr(ship_lock, "release", lambda *a, **k: None)
     monkeypatch.setattr(backlog_ship, "close_jira", lambda *a, **k: [])
     monkeypatch.setattr(backlog_ship, "open_issues", lambda *a, **k: [])
@@ -60,7 +61,7 @@ def test_merge_saves_snapshot_before_ship(tmp_path, monkeypatch, calls):
     snap = root / ".superlite" / "backlog" / "B1.snapshot.json"
     seen = []
     wt = tmp_path / "wt"; wt.mkdir()
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda *a, **k: None)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a, **k: None)
     sys.modules["batch_cost"].save_snapshot = lambda r, bid, w: (snap.parent.mkdir(parents=True, exist_ok=True), snap.write_text("{}"))
     monkeypatch.setattr(backlog_ship, "_run", lambda cmd, cwd, timeout=None: (seen.append(snap.exists()) or (3, "red")))
     backlog_ship._merge(args(), merge_ctx(root, wt))
@@ -101,8 +102,8 @@ def shipped(tmp_path, monkeypatch, calls, **extra):
     sys.modules["batch_cost"].record = lambda r, b, end: (order.append(("record", end, wt.exists())), calls.rec.append((r, b, end)))
     b = bs.batch(bs.load(p), "B1")
     wt.mkdir()
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda *a, **k: None)
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, **k: (order.append(("ship", wt.exists())) or (0, "")), raising=False)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a, **k: None)
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, **k: (order.append(("ship", wt.exists())) or (0, "")), raising=False)
     out = backlog_run._shipped(p, root / ".superlite", root, b, wt)
     return calls, order, out
 

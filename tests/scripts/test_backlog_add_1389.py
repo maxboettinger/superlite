@@ -11,6 +11,8 @@ import backlog as bl
 import backlog_run
 import backlog_state as bs
 import ship_lock
+import _backlog_base  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -84,10 +86,10 @@ def test_add_drops_outside_entry(bk, capsys):
 def test_added_key_is_transitioned_at_ship(sh, capsys, monkeypatch):
     for k in ("SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_WORKER"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(bl, "_root", lambda: sh.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: sh.root)
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda *a: None)
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a: None)
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     bs.update(bs.path(sh.root), lambda d: (d.update({"source": {"tracker": "jira"}}),
                                            bs.batch(d, "B1").update({"issues": ["PIX-1"]})))
     assert cli(capsys, "add", "B1", "PIX-9")[0] == 0

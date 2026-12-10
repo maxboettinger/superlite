@@ -5,6 +5,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_base  # noqa: E402
 
 ISSUES = [{"number": n, "title": t, "author": {"login": a}, "authorAssociation": r, "body": f"body {n}"}
           for n, t, a, r in ((1, "One", "max", "OWNER"), (2, "Two", "co", "COLLABORATOR"), (3, "Three", "eve", "NONE"))]
@@ -15,11 +16,11 @@ def bk(tmp_path, monkeypatch):
     root = tmp_path / "main"; (root / ".superlite").mkdir(parents=True)
     ns = types.SimpleNamespace(root=root, sd=root / ".superlite", calls=[], vis="PUBLIC", batches=[BATCH],
                                status="DONE", summary="x", gh=[])
-    monkeypatch.setattr(bl, "_root", lambda: root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: root)
     def gh(args):
         ns.gh.append(args)
         return {"nameWithOwner": "o/r", "visibility": ns.vis} if args[:2] == ["repo", "view"] else ISSUES
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     def wait(sd, ids, timeout_ms):
         (sd / "fleet" / "reports").mkdir(parents=True, exist_ok=True)
         block = {"status": ns.status, "files": [], "tests": "", "findings": [], "summary": ns.summary, "batches": ns.batches}

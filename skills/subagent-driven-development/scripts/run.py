@@ -11,6 +11,7 @@ edited_after_checkpoint). Exit 0 while a run is active, 1 when none, 2 on usage 
 """
 from __future__ import annotations
 
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 import argparse
 import json
 import os
@@ -21,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def cmd_active(a: argparse.Namespace) -> int:
-    import state
+    from superlite.core import state
     import status
     if a.session is not None:
         if not state._SID.match(a.session):

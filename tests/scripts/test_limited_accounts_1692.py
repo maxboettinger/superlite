@@ -9,6 +9,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_base  # noqa: E402
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402
 import usage_limits as ul  # noqa: E402
@@ -71,7 +72,7 @@ def test_status_lines_running_unpaused_unchanged():
 
 
 def test_backlog_status_prints_limited_accounts(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     monkeypatch.setattr(backlog, "machine_line", lambda r: "machine: x")
     monkeypatch.setattr(bs, "load", lambda p: {"batches": [{"id": "B0", "state": "running"}]})

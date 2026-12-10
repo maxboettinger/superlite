@@ -3,6 +3,7 @@ import pytest
 import test_backlog_cli as tc
 from test_backlog_cli import bk, cli, load, BATCH, bs, bl  # noqa: F401
 import backlog_tracker
+import _backlog_base  # noqa: E402
 
 TWO = {**BATCH, "issues": [2]}
 REAL_SUBJECTS = bl._subjects  # saved before the autouse fake patches it; no importlib.reload mid-suite
@@ -83,7 +84,7 @@ class Jira:
     def __init__(self, bk, monkeypatch, view):
         self.bk = bk
         bk.batches = [{**BATCH, "issues": ["PIX-1", "PIX-2"]}]
-        monkeypatch.setattr(bl, "_acli", lambda args: [tc_acli()[0]])
+        monkeypatch.setattr(_backlog_base, "_acli", lambda args: [tc_acli()[0]])
         self.seen = []
 
         def by_key(keys):
@@ -113,7 +114,7 @@ def test_missing_jira_key_others_plan(bk, capsys, monkeypatch):
 
 def test_all_pinned_jira_keys_missing_blocks(bk, capsys, monkeypatch):
     Jira(bk, monkeypatch, lambda keys: ([], list(keys)))
-    monkeypatch.setattr(bl, "_acli", lambda args: [])
+    monkeypatch.setattr(_backlog_base, "_acli", lambda args: [])
     rc, out = cli(capsys, "plan", "--issues", "PIX-2")
     assert (rc, out) == (3, "BLOCKED: Jira issue PIX-2 not found\n")
 

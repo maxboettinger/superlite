@@ -8,6 +8,7 @@ from backlog_fixtures import batch as b
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 CMD = ["council run --stage plan"]
 
@@ -92,7 +93,7 @@ def test_self_parked_lead_recorded(bk, bg, capsys):
 
 def test_resume_brief_lists_bg(bk, tmp_path, monkeypatch):
     wt = tmp_path / "wt"; (wt / ".superlite").mkdir(parents=True)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (0, ""))
     batch = {"lead": "W1", "reason": "stuck", "bg_at_park": ["council run --stage plan", "sl run_tests --full"]}
     out = br._resume_state(batch, wt, "superlite/b1-t")
     assert br.BG_LINE.format(cmds="`council run --stage plan`; `sl run_tests --full`") in out
@@ -101,6 +102,6 @@ def test_resume_brief_lists_bg(bk, tmp_path, monkeypatch):
 
 def test_resume_brief_cuts_each_command_to_80(tmp_path, monkeypatch):
     wt = tmp_path / "wt"; (wt / ".superlite").mkdir(parents=True)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (0, ""))
     out = br._resume_state({"lead": "W1", "reason": "stuck", "bg_at_park": ["a" * 100, "b" * 100]}, wt, "br")
     assert br.BG_LINE.format(cmds=f"`{'a' * 80}`; `{'b' * 80}`") in out

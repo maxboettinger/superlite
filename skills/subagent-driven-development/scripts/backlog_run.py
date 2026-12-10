@@ -43,14 +43,21 @@ if TYPE_CHECKING:
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+import _backlog_base as bk  # noqa: E402
+from _backlog_base import _root  # noqa: E402
+from superlite.core.jsonfile import read_json  # noqa: E402
+from superlite.core.proc import now_ms as _now_ms  # noqa: E402
+import _backlog_shipped as sh  # noqa: E402
+from _backlog_shipped import (CLEANUP, CLEANUP_TIMEOUT, _run, _stop, _cost, cleanup_cmd, simulators_owed_line, _remove_sims, stored_owed_line, project_cleanup, _run_cleanup_cmd, _archive_lead, _git_err, remove_worktree, removes_worktree, _drop_done_steps, route_followups, _route, _shipped, _git, _blocked_by_corrections, sync_after_ship, _sync)  # noqa: E402,F401 | moved there (W3-C); outside callers keep these names
 import backlog_answer as ba  # noqa: E402
 import backlog_brief as bb  # noqa: E402 | imported here, so a test's stub of lead_brief in sys.modules leaves cut_note and summary real
 import backlog_checks as bc  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import testcmd  # noqa: E402
-import usage_limits  # noqa: E402
-import run_config  # noqa: E402
-import experiment  # noqa: E402
+from superlite.testing import testcmd  # noqa: E402
+from superlite.core import usage_limits  # noqa: E402
+from superlite.core import run_config  # noqa: E402
+from superlite.metrics import experiment, main_cost  # noqa: E402
 
 ACTIVE = ("running", "needs_decision")
 STATUS = re.compile(r"\bStatus:\s*\**\s*(DONE_WITH_CONCERNS|DONE|NEEDS_DECISION|NEEDS_CONTEXT|BLOCKED)\b", re.I)
@@ -83,8 +90,6 @@ NO_HEADROOM = ": no account with headroom; "  # the start refusal of a lead whos
 RESUME_MS = 60000  # a paused batch resumes this long after its reset
 TELL = "superlite: main says (sl backlog tell): {text}"
 
-CLEANUP = Path(".superlite") / "cleanup-cmd.json"
-CLEANUP_TIMEOUT = 600
 IDLE_MIN = 10  # minutes of silence before an idle lead is re-prompted (run config lead.idle_minutes overrides; 0 is off)
 IDLE = ("superlite: backlog wait saw no stop event, no command running and no session-file write from you for {minutes} min. "
         "Go on with the batch where you left off; never end a turn while your workers run, and end your turn only with a Status line "
@@ -95,22 +100,6 @@ SHELLS = ("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh")
 GONE_MS = 30000
 GONE = ("superlite: the Herdr panes of your fleet workers {ids} are gone (a crash?), so their tasks will never report. "
         "Run `{sl} fleet stop {ids} --plan .superlite`, then dispatch their unfinished tasks again.")
-
-
-def _root() -> Path:
-    return bs.main_root(Path.cwd())
-
-
-def _now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def _run(cmd: Sequence[str], cwd: str | Path) -> tuple[int, str]:
-    try:
-        r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)
-    except OSError as e:
-        return 127, str(e)
-    return r.returncode, (r.stdout + r.stderr).strip()
 
 
 def _ctrl(s: str) -> bool:
@@ -129,13 +118,6 @@ LEDGER_COMMIT = re.compile(r"^- commit ([A-Z]{1,3}\d+[A-Za-z]?) (\S+) (.*)$")
 REVIEW_ROLES = ("package-reviewer", "final-reviewer")
 
 
-def _json(path: Path) -> object:
-    try:
-        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError, RecursionError):
-        return None
-
-
 def _progress_lines(sd: Path) -> list[str]:
     """What the parked lead already did: checkpoints, reviews, the last full run and the steps left (#829)."""
     done: dict[str, str] = {}
@@ -152,7 +134,7 @@ def _progress_lines(sd: Path) -> list[str]:
              + str(len(done)) + (": " + "; ".join(shown) + more if done else "")]
     reps = []
     for f in (sd / "fleet" / "reports").glob("*.json"):
-        d = _json(f)
+        d = read_json(f, errors="replace")
         if not isinstance(d, dict) or d.get("role") not in REVIEW_ROLES:
             continue
         try:
@@ -166,9 +148,9 @@ def _progress_lines(sd: Path) -> list[str]:
     lines.append("- Reviews (.superlite/fleet/reports): " + str(len(reps)) + (": " + earlier + "; ".join(items) if reps else ""))
     full, label = None, ".superlite/test-summary-full.json"
     if (sd / "test-summary-full.json").is_file():
-        full = _json(sd / "test-summary-full.json")
+        full = read_json(sd / "test-summary-full.json", errors="replace")
     else:
-        cand = _json(sd / "test-summary.json")
+        cand = read_json(sd / "test-summary.json", errors="replace")
         if isinstance(cand, dict) and cand.get("mode") == "full":
             full, label = cand, ".superlite/test-summary.json"
     green = False
@@ -187,16 +169,16 @@ def _progress_lines(sd: Path) -> list[str]:
 
 def _resume_state(batch: dict[str, Any], wt: Path, branch: str) -> list[str]:
     cut = _clean
-    rc, ref = _run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], wt)
+    rc, ref = sh._run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], wt)
     base = ref.split("/", 1)[1] if rc == 0 and "/" in ref else "main"
     out = [f"Previous lead {batch['lead']}: parked ({_clean(' '.join(str(batch['reason']).split()))}); its work stays in this worktree. "
            "Read it before you plan; keep, finish or drop each part on purpose:"]
-    rc, log = _run(["git", "log", "--format=%h %s", f"origin/{base}..HEAD"], wt)
+    rc, log = sh._run(["git", "log", "--format=%h %s", f"origin/{base}..HEAD"], wt)
     lines = [cut(x) for x in log.splitlines() if x.strip()] if rc == 0 else []
     more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
     head = f"- Commits on {branch} not on origin/{base}: "
     out.append(head + (f"{len(lines)}" + (": " + "; ".join(lines[:5]) + more if lines else "") if rc == 0 else "unknown (git log failed)"))
-    rc, st = _run(["git", "status", "--short"], wt)
+    rc, st = sh._run(["git", "status", "--short"], wt)
     files = [cut(x.strip()) for x in st.splitlines() if x.strip()] if rc == 0 else []
     more = f" (+{len(files) - 10} more)" if len(files) > 10 else ""
     out.append("- Uncommitted files: " + (f"{len(files)}" + (": " + ", ".join(files[:10]) + more if files else "") if rc == 0 else "unknown (git status failed)"))
@@ -258,7 +240,7 @@ def _gone(p: Path, sd: Path, b: dict[str, Any], states: Mapping[str, object]) ->
 
 
 def _lead_pid(sid: str, wt: Path) -> int | None:
-    import state
+    from superlite.core import state
     try:
         lines = (state.home() / "sessions" / sid).read_text(encoding="utf-8").splitlines()
         if len(lines) > 1 and lines[1].strip().isdigit():
@@ -275,7 +257,7 @@ def _probe(sd: Path, data: dict[str, Any], b: dict[str, Any], states: dict[str, 
     import fleet_io
     import fleet_state
     import machine_load
-    import run_config
+    from superlite.core import run_config
     import ship_lock
     wt = Path(b["worktree"])
     lim = (run_config.active(wt / ".superlite").get("lead") or {}).get("idle_minutes")
@@ -353,14 +335,6 @@ def _bg_at_park(sd: Path, lead: str) -> list[str]:  # the lead's background comm
         return [str(c) for c in fleet_waits.bg_commands(str(w["pane_id"]))]
     except Exception:
         return []
-
-
-def _stop(sd: Path, lead: str) -> None:
-    import fleet
-    try:
-        fleet.stop(sd, [lead])
-    except (Exception, SystemExit):
-        pass
 
 
 def _unanswered(b: dict[str, Any]) -> bool:
@@ -487,8 +461,7 @@ def _summaries(sd: str | Path, data: dict[str, Any], batch: dict[str, Any], back
 
 
 def _owned(sd: str | Path, starting: Container[str]) -> list[dict[str, Any]]:  # the open batches' files as stored now; the ids this start round still starts count as running
-    import backlog
-    rows = backlog.open_batches(bs.load(Path(sd) / "backlog.json"))
+    rows = bk.open_batches(bs.load(Path(sd) / "backlog.json"))
     return [{**o, "state": "running"} if o["id"] in starting else o for o in rows]
 
 
@@ -572,14 +545,12 @@ def _start_once(a: argparse.Namespace) -> int:
     import fleet_lead
     import fleet_state
     import worktree
-    import backlog
     import backlog_brief
     if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
         return _refuse("sl backlog_run start runs only in the main session")
     root = _root()
     try:
-        import main_cost
-        main_cost.note_session(root)
+        bk.note_session(root)
     except Exception:
         pass
     sd, p = root / ".superlite", bs.path(root)
@@ -609,7 +580,7 @@ def _start_once(a: argparse.Namespace) -> int:
         print("no startable batch")
         return 0
     code = 2 if msgs else 0
-    import trees  # lazy
+    from superlite.gitops import trees  # lazy
     fleet_on, warned = False, False
     deadline = time.monotonic() + a.machine_wait  # one budget for the whole call
     for bid in ids:
@@ -662,7 +633,7 @@ def _start_once(a: argparse.Namespace) -> int:
                 code = 2
                 continue
             print(f"run config: {brc['id']} for {bid} (experiment {arm['experiment']} arm {arm['arm']})", file=sys.stderr)
-        if backlog.seed_test_cmd(root, wt):  # main's .superlite/test-cmd.json before the brief (#334), recorded so it can follow main (#638)
+        if bk.seed_test_cmd(root, wt):  # main's .superlite/test-cmd.json before the brief (#334), recorded so it can follow main (#638)
             testcmd.record_seed(wt)
         branch = "superlite/" + wt.name.replace("superlite-", "", 1)
         phase = lead_phase(batch, brc)
@@ -698,7 +669,7 @@ def _start_once(a: argparse.Namespace) -> int:
         try:
             fleet_io.send_brief(sd, rec["id"], str(brief), bid)
         except fleet.hc.HerdrError as e:
-            _stop(sd, rec["id"])
+            sh._stop(sd, rec["id"])
             print(f"BLOCKED: {bid} lead {rec['id']} got no brief ({e}); lead stopped, rerun sl backlog start {bid}")
             code = 2
             continue
@@ -760,15 +731,6 @@ def _stop_text(rec: dict[str, Any]) -> str:
     return text or str(rec.get("last") or "")
 
 
-def _cost(fn: str, *args: object) -> None:
-    """Cost recording never changes a ship or park outcome."""
-    try:
-        import batch_cost
-        getattr(batch_cost, fn)(*args)
-    except Exception:
-        pass
-
-
 def _park(p: Path, sd: Path, repo: str, b: dict[str, Any], reason: str, out: list[str], capture: bool = True) -> None:
     import fleet  # noqa: F401
     import ship_lock
@@ -785,109 +747,13 @@ def _park(p: Path, sd: Path, repo: str, b: dict[str, Any], reason: str, out: lis
         else:
             x.pop("bg_at_park", None)
     bs.update(p, mark)
-    _cost("record", Path(p).parent.parent, {**b, "state": "parked", "reason": reason}, "parked")
+    sh._cost("record", Path(p).parent.parent, {**b, "state": "parked", "reason": reason}, "parked")
     try:
         ship_lock.release(ship_lock.lock_path(repo), bid)
     except (OSError, ValueError):
         pass
-    _stop(sd, lead)
+    sh._stop(sd, lead)
     out.append(f"{bid} parked: {_cut(reason, bid)}")
-
-
-def cleanup_cmd(root: str | Path) -> str | None:
-    f = Path(root) / CLEANUP
-    if not f.is_file():
-        return None
-    try:
-        d = json.loads(f.read_text())
-    except (OSError, ValueError) as e:
-        print(f"cleanup-cmd.json ignored: {e}", file=sys.stderr)
-        return None
-    c = d.get("cleanup") if isinstance(d, dict) else None
-    if not isinstance(c, str) or not c.strip():
-        print('cleanup-cmd.json ignored: needs a JSON object with a "cleanup" command', file=sys.stderr)
-        return None
-    return c
-
-
-def simulators_owed_line(bid: str, owed: list[dict[str, Any]]) -> str:
-    items = ", ".join(f"{o['sim']} ({o['why']})" for o in owed)
-    return f"{bid} simulators owed: {items}; delete each with xcrun simctl delete <udid>, then sl backlog status"
-
-
-def _remove_sims(root: Path, wt: Path, bid: str) -> None:  # records simulators_owed; best effort
-    try:
-        import trees  # lazy
-        removed, gone, owed = trees.remove_simulators(wt)
-    except Exception:
-        return None
-    if removed or gone:
-        print(f"{bid} simulators: removed {len(removed)}" + (f": {', '.join(removed)}" if removed else "") + (f"; already gone: {', '.join(gone)}" if gone else ""))
-    if not (removed or gone or owed):
-        return None
-
-    def mark(d: dict[str, Any]) -> None:
-        x = bs.batch(d, bid)
-        if owed:
-            x["simulators_owed"] = owed
-        else:
-            x.pop("simulators_owed", None)
-    try:
-        bs.update(bs.path(root), mark)
-    except Exception:  # no backlog.json or no such batch
-        pass
-    return None
-
-
-def stored_owed_line(root: Path, bid: str) -> str | None:  # the owed line of the batch's stored simulators_owed, else None
-    try:
-        owed = bs.batch(bs.load(bs.path(root)), bid).get("simulators_owed") or []
-    except Exception:
-        return None
-    return simulators_owed_line(bid, owed) if owed else None
-
-
-def project_cleanup(root: Path, wt: Path, branch: str, bid: str) -> str | None:
-    if str(wt) in ("", "."):
-        return None
-    try:  # Xcode build folders in the worktree's session scratchpads; best effort (#614)
-        import trees  # lazy
-        n, freed = trees.sweep_scratch_builds(wt)
-        if n:
-            print(f"{bid} scratch builds: removed {n} folder(s), {freed / 1024 ** 3:.1f} GB")
-    except Exception:
-        pass
-    _remove_sims(root, wt, bid)
-    return _run_cleanup_cmd(root, wt, branch, bid)
-
-
-def _run_cleanup_cmd(root: Path, wt: Path, branch: str, bid: str) -> str | None:
-    cmd = cleanup_cmd(root)
-    if not cmd:
-        return None
-    import shlex
-    cmd = cmd.replace("{worktree}", shlex.quote(str(wt)))
-    cmd = cmd.replace("{branch}", shlex.quote(branch))
-    env = {**os.environ, "SUPERLITE_WORKTREE": str(wt), "SUPERLITE_BRANCH": branch, "SUPERLITE_BATCH": bid}
-    try:
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=str(wt), env=env, capture_output=True, text=True, timeout=CLEANUP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return f"{bid} project cleanup: timed out after {CLEANUP_TIMEOUT} s"
-    except OSError as e:
-        return f"{bid} project cleanup: {e}"
-    if r.returncode == 0:
-        return None
-    lines = [x for x in (r.stdout + r.stderr).splitlines() if x.strip()]
-    return f"{bid} project cleanup: exit {r.returncode}" + (f": {lines[-1].strip()[:120]}" if lines else "")
-
-
-def _archive_lead(root: Path, wt: str | Path, bid: str) -> list[str]:
-    import orchestrator
-    if orchestrator.lead_batch(Path(wt) / ".superlite") != bid:  # no run of this batch's lead to archive
-        return []
-    import fleet_lead
-    line = fleet_lead.archive_batch_lead_run(wt, bid, root)
-    return [line] if line else []
 
 
 def drop_worktree(root: Path, b: dict[str, Any]) -> list[str]:
@@ -898,224 +764,15 @@ def drop_worktree(root: Path, b: dict[str, Any]) -> list[str]:
         return [f"{bid} worktree {wt} kept: it is the main checkout"]
     out = []
     if b.get("lead"):
-        _stop(Path(root) / ".superlite", b["lead"])
-    out.extend(_archive_lead(root, wt, bid))  # before the worktree goes (#1452)
-    fail = project_cleanup(root, Path(wt), br, bid)
+        sh._stop(Path(root) / ".superlite", b["lead"])
+    out.extend(sh._archive_lead(root, wt, bid))  # before the worktree goes (#1452)
+    fail = sh.project_cleanup(root, Path(wt), br, bid)
     if fail:
         out.append(fail)
-    owed = stored_owed_line(root, bid)
+    owed = sh.stored_owed_line(root, bid)
     if owed:
         out.append(owed)
-    return out + remove_worktree(root, Path(wt), br, bid)
-
-
-def _git_err(msg: str) -> str:  # the last fatal:/error: line of git's output, else ""
-    ls = [x.strip() for x in msg.splitlines() if x.strip().startswith(("fatal:", "error:"))]
-    return ls[-1][:200] if ls else ""
-
-
-def remove_worktree(root: Path, wt: Path, branch: str, bid: str, head: str | None = None) -> list[str]:
-    rc, msg = _run(["git", "worktree", "remove", str(wt)], root)
-    if rc:
-        last = _git_err(msg) or ([x for x in msg.splitlines() if x.strip()] or ["failed"])[-1].strip()[:200]
-        return [f"{bid} worktree {wt} kept: {last}"]
-    line = f"{bid} worktree {wt} removed"
-    if branch:
-        rc, _ = _run(["git", "branch", "-d", branch], root)
-        if rc and head:
-            rc2, tip = _run(["git", "rev-parse", branch], root)
-            if rc2 == 0 and tip.strip() == head and _run(["git", "branch", "-D", branch], root)[0] == 0:
-                return [line + f", branch {branch} deleted (PR head)"]
-        line += f", branch {branch} deleted" if rc == 0 else f", branch {branch} kept (not merged)"
-    return [line]
-
-
-def removes_worktree(text: str, wt: str, root: str) -> bool:
-    """True when the undone step only removes the gone worktree wt (#1369)."""
-    import shlex
-    t = re.sub(r"^main runs this:", "", text.strip(), flags=re.I).replace("`", "")
-    real = os.path.realpath(wt)
-    if os.path.exists(real):
-        return False
-    hit = False
-    for part in re.split(r"&&|;", t):
-        if any(c in part for c in "|&<>$\n"):  # a pipe, redirect, variable or second line is more work than a removal
-            return False
-        try:
-            a = shlex.split(part)
-        except ValueError:
-            return False
-        if not a:
-            continue
-        base = root
-        if a[0] == "rm":
-            args, flags = a[1:], None
-        elif a[0] == "git":
-            args = a[1:]
-            if args[:1] == ["-C"] and len(args) > 1:
-                base, args = os.path.join(root, os.path.expanduser(args[1])), args[2:]
-            if args[:2] == ["worktree", "prune"] and all(x.startswith("-") for x in args[2:]):
-                continue
-            if args[:2] != ["worktree", "remove"]:
-                return False
-            args, flags = args[2:], ("-f", "--force")
-        else:
-            return False
-        while args and args[0].startswith("-"):
-            if flags and args[0] not in flags:
-                return False
-            args = args[1:]
-        if not args:
-            return False
-        for x in args:
-            if x.startswith("-") or any(c in x for c in "*?[{"):
-                return False
-            path = os.path.realpath(os.path.join(base, os.path.expanduser(x)))
-            if path == real:
-                hit = True
-            elif not path.startswith(real + os.sep) and (os.sep not in x or os.path.exists(path)):  # a bare word is prose ("then push")
-                return False
-    return hit
-
-
-def _drop_done_steps(p: Path, root: Path, b: dict[str, Any], out: list[str]) -> list[str]:
-    """Drop worktree-removal steps already done from the lines, the count and the record (#1369)."""
-    bid, wt, un = b["id"], b.get("worktree"), list(b.get("undone") or [])
-    if not wt or Path(wt).exists():
-        return out
-    done = [t for t in un if removes_worktree(str(t), wt, str(root))]
-    if not done:
-        return out
-    keep = [t for t in un if t not in done]
-    gone = {f"{bid} left undone: {t}" for t in done}
-    head = re.sub(r" undone=\d+", f" undone={len(keep)}" if keep else "", out[0], count=1)
-    moved = {f"d{old}": f"d{new}" for new, old in enumerate((n for n, t in enumerate(un, 1) if t not in done), 1)}
-
-    def drop(d: dict[str, Any]) -> None:
-        x = bs.batch(d, bid)
-        x["undone"] = keep
-        if x.get("filed"):  # d<n> keys are positions in undone: renumber them, drop a dropped step's mark
-            x["filed"] = {moved.get(k, k): v for k, v in x["filed"].items() if k in moved or not k.startswith("d")}
-    bs.update(p, drop)
-    return [head] + [x for x in out[1:] if x not in gone]
-
-
-def route_followups(batches: list[dict[str, Any]], bid: str, texts: list[str]) -> list[tuple[str, str, str, str]]:
-    """(batch id, state, file, text) for each follow-up naming a file of a batch not yet shipped (#1389)."""
-    live = [o for o in batches if o.get("id") != bid and o.get("state") != "shipped"]
-    names = [Path(f).name for f in {f for o in batches for f in o.get("files") or []}]  # every batch counts, the shipping one too
-
-    def named(path: str, text: str) -> bool:
-        return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text) is not None
-
-    def hit(f: str, text: str) -> bool:
-        base = Path(f).name
-        return named(f, text) or ("/" in f and names.count(base) == 1 and named(base, text))
-
-    out: list[tuple[str, str, str, str]] = []
-    for text in texts:
-        for o in live:
-            f = next((f for f in o.get("files") or [] if hit(f, str(text))), None)
-            if f:
-                out.append((o["id"], o["state"], f, text))
-    return out
-
-
-def _route(p: Path, bid: str, texts: list[str]) -> list[str]:
-    """Routing lines for the shipping batch's follow-ups; planned and parked targets store them (#1389)."""
-    if not texts:
-        return []
-    hits = route_followups(bs.load(p)["batches"], bid, texts)
-    lines: list[str] = []
-    store: list[tuple[str, str]] = []
-    for tid, state, f, text in hits:
-        if state in ("planned", "parked"):
-            lines.append(f"{bid} follow-up routed: {tid} ({state}) holds {f}; its lead brief carries it")
-            store.append((tid, f"{bid}: {text}"))
-        else:
-            how = f"works after sl backlog answer {tid} --file F" if state == "needs_decision" else "gives it to its lead"
-            lines.append(f"{bid} follow-up routable: {tid} ({state}) holds {f}; sl backlog tell {tid} --text T {how}")
-
-    def mark(d: dict[str, Any]) -> None:
-        for tid, entry in store:
-            have = bs.batch(d, tid).setdefault("routed_followups", [])
-            if entry not in have:
-                have.append(entry)
-    if store:
-        bs.update(p, mark)
-    return lines
-
-
-def _shipped(p: Path, sd: Path, root: Path, b: dict[str, Any], wt: str | Path | None, push: bool = True, head: str | None = None) -> list[str]:
-    bid = b["id"]
-    bs.update(p, lambda d: bs.batch(d, bid).__setitem__("state", "shipped"))
-    _cost("record", root, b, "no-change" if b.get("no_change") else "shipped")
-    if b.get("lead"):
-        _stop(sd, b["lead"])
-    archived = _archive_lead(root, wt, bid) if wt is not None and Path(wt).is_dir() else []  # before cleanup (#1452)
-    pr = f" PR #{b['pr']}" if b.get("pr") else ""
-    ver = f" {b['version']}" if b.get("version") else ""
-    fu, un = list(b.get("followups") or []), list(b.get("undone") or [])
-    uv = list(b.get("unverified") or [])
-    cnt = (f" followups={len(fu)}" if fu else "") + (f" undone={len(un)}" if un else "") + (f" unverified={len(uv)}" if uv else "")
-    sc = list(b.get("scope") or [])
-    cnt += f" scope={len(sc)}" if sc else ""
-    lt = list(b.get("late") or [])
-    cnt += f" late={len(lt)}" if lt else ""
-    cnt += " design: awaits plan approval" if b.get("kind") == "design" else ""
-    summ = sd / "backlog" / (bid + ".md")
-    if b.get("no_change"):
-        out = [f"{bid} no-change: {bb.cut_note(b['no_change'], bid, 200)} summary={summ}"]
-    else:
-        out = [f"{bid} shipped{pr}{ver} summary={summ}{cnt}"]
-    import backlog_followups  # imports backlog, so not at module level
-    repo = bs.load(p).get("repo", "")
-    out.extend(archived)
-    out.extend(f"{bid} follow-up: {backlog_followups.other_slug(t, repo)}" for t in fu)
-    out.extend(_route(p, bid, fu))
-    out.extend(f"{bid} left undone: {t}" for t in un)
-    out.extend(f"{bid} UNVERIFIED: {t}" for t in uv)
-    out.extend(f"{bid} late note: {t}" for t in lt)
-    if b.get("open_issues"):
-        out.append(f"{bid} OPEN " + " ".join(bs.ref(n) for n in b["open_issues"]))
-    out.extend(f"{bid} {t}" for t in b.get("jira_failed") or [])
-    if not b.get("cleaned") and b.get("worktree"):
-        fail = project_cleanup(root, Path(b["worktree"]), b.get("branch") or "", bid)
-        if fail:
-            out.append(fail)
-    owed_line = stored_owed_line(root, bid)
-    if owed_line:
-        out.append(owed_line)
-    if not b.get("worktree") or wt is None:
-        out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))
-        return _drop_done_steps(p, root, b, out)
-    if push:
-        import ship_tool
-        tool = ship_tool.name()
-        rc, msg = _run([tool, "ship", "-C", str(wt)], root) if tool else (127, ship_tool.missing("ship"))
-        if rc:
-            line = f"{bid} cleanup: {([x for x in msg.splitlines() if x.strip()] or ['failed'])[-1].strip()[:120]}"
-            git_err = _git_err(msg)
-            if git_err and git_err not in line:
-                line += f": {git_err}"
-            import worktree
-            cause = worktree.bare_flag(root)
-            out.append(line + (f"; cause: {cause}" if cause else ""))
-        owed = out[-1] if rc else None
-    else:
-        lines = remove_worktree(root, Path(wt), b.get("branch") or "", bid, head)
-        out.extend(lines)
-        owed = lines[0] if " kept: " in lines[0] or (b.get("no_change") and "kept (not merged)" in lines[0]) else None
-
-    def mark(d: dict[str, Any]) -> None:
-        x = bs.batch(d, bid)
-        if owed:
-            x["cleanup_owed"] = owed
-        else:
-            x.pop("cleanup_owed", None)
-    bs.update(p, mark)
-    out.extend([] if b.get("no_change") else sync_after_ship(root, repo, bid))
-    return _drop_done_steps(p, root, b, out)
+    return out + sh.remove_worktree(root, Path(wt), br, bid)
 
 
 def _build_start(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: Path, plan: str, fleet_io: ModuleType) -> list[str]:  # the planning lead is done: check the plan, start the build lead
@@ -1149,11 +806,11 @@ def _build_start(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt:
     try:
         fleet_io.send_brief(sd, rec["id"], str(brief), bid)
     except fleet.hc.HerdrError:
-        _stop(sd, rec["id"])
+        sh._stop(sd, rec["id"])
         bs.update(p, lambda d, bid=bid: bs.batch(d, bid).update({"phase": "build", "plan": plan}))
         _park(p, sd, repo, b, "build lead got no brief", out)
         return out
-    _stop(sd, b["lead"])
+    sh._stop(sd, b["lead"])
 
     def mark(d: dict[str, Any]) -> None:
         x = bs.batch(d, bid)
@@ -1239,14 +896,14 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             except fleet.hc.HerdrError:
                 states["v"] = False
         if states["v"] is not False and b["agent"] in states["v"]:  # the lead parked the batch itself and still lives
-            _cost("record", root, b, "parked")
+            sh._cost("record", root, b, "parked")
             bg = _bg_at_park(sd, b["lead"])  # before the stop closes the pane
             bs.update(p, lambda d, bid=b["id"], bg=bg: bs.batch(d, bid).__setitem__("bg_at_park", bg) if bg else bs.batch(d, bid).pop("bg_at_park", None))  # the key holds this park's commands only, as _park does
             try:
                 ship_lock.release(ship_lock.lock_path(data.get("repo", "")), b["id"])
             except (OSError, ValueError):
                 pass
-            _stop(sd, b["lead"])
+            sh._stop(sd, b["lead"])
             out.append(f"{b['id']} parked: {_cut(_flat(b.get('reason') or 'parked by its lead'), b['id'])}")
     for b in [x for x in data["batches"] if x["state"] == "running"]:
         if b.get("limited_until"):
@@ -1278,7 +935,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
                     states["v"] = False
             if states["v"] is not False and b.get("agent") not in states["v"]:
                 if b.get("merged"):  # PR is merged: the lead's pane ending is the normal end
-                    out.extend(_shipped(p, sd, root, b, wt))
+                    out.extend(sh._shipped(p, sd, root, b, wt))
                     continue
                 _park(p, sd, data.get("repo", ""), b, "lead pane gone", out, capture=False)
             elif isinstance(states["v"], dict) and b.get("agent") in states["v"] and b.get("worktree"):
@@ -1305,7 +962,7 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
                 out.extend(bc.cut_lines(cuts, f"{bid} "))
             continue
         if b.get("merged"):
-            out.extend(_shipped(p, sd, root, b, wt))
+            out.extend(sh._shipped(p, sd, root, b, wt))
             continue
         until = usage_limits.limit_until(rec.get("last"), int(rec.get("t") or _now_ms()))
         if until is not None and not STATUS.search(_stop_text(rec)):  # a report with a Status line is no limit stop, even when it opens with a limit quote | # a usage-limit stop pauses the batch, never parks it (#1692)
@@ -1330,18 +987,17 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
             continue
         nc = no_change_reason(status_reason(stop, str(rec.get("last") or "lead stopped")))
         if nc:
-            import backlog_ship
             try:
                 notes = (wt / ".superlite" / "notes.md").read_text(encoding="utf-8", errors="replace")
             except OSError:
                 notes = ""
-            items = backlog_ship._keep_notes(sd, bid, notes)
+            items = sh._keep_notes(sd, bid, notes)
             summ = sd / "backlog" / f"{bid}.md"
             summ.parent.mkdir(parents=True, exist_ok=True)
             summ.write_text(bb.summary({**b, "no_change": nc, **items}, notes), encoding="utf-8")
             fields = {"no_change": nc, "open_issues": list(b.get("issues") or []), **items}
             bs.update(p, lambda d, bid=bid, fields=fields: bs.batch(d, bid).update(fields))
-            out.extend(_shipped(p, sd, root, {**b, **fields}, wt, push=False))
+            out.extend(sh._shipped(p, sd, root, {**b, **fields}, wt, push=False))
             continue
         if STATUS.search(stop):
             _park(p, sd, data.get("repo", ""), b, status_reason(stop, str(rec.get("last") or "lead stopped")), out)
@@ -1357,116 +1013,10 @@ def _round(root: Path, sd: Path, p: Path, states: dict[str, Any]) -> list[str]:
     return out
 
 
-def _git(root: str | Path, args: Sequence[str], timeout: float = 30) -> tuple[int, str, str]:  # -> (rc, stdout, last stderr line cut to 200)
-    try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as e:  # ValueError: UnicodeDecodeError on undecodable output
-        return 1, "", (str(e).strip().splitlines() or [type(e).__name__])[-1][:200]
-    err = [x for x in r.stderr.splitlines() if x.strip()]
-    return r.returncode, r.stdout.strip(), (err[-1].strip()[:200] if err else "")
-
-
-def _blocked_by_corrections(root: Path, d: str, file: str) -> tuple[str, str] | None:  # (why, command) when incoming commits change `file`
-    if _git(root, ["diff", "--quiet", "HEAD", f"origin/{d}", "--", file])[0] != 1:
-        return None
-    try:
-        mine = (root / file).read_bytes()
-        theirs = subprocess.run(["git", "-C", str(root), "show", f"origin/{d}:{file}"], capture_output=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):  # unreadable: nothing is known to be held, so name no command
-        return None
-    q = shlex.quote(str(root))
-    # the checkout drops the whole edit: safe only when HEAD has the file, origin holds the working bytes exactly and the index is HEAD's or origin's
-    held = (theirs.returncode == 0 and theirs.stdout == mine and _git(root, ["show", f"HEAD:{file}"])[0] == 0
-            and any(_git(root, ["diff", "--cached", "--quiet", ref, "--", file])[0] == 0 for ref in ("HEAD", f"origin/{d}")))
-    if held:
-        return f"whose uncommitted edit origin/{d} already holds", f"git -C {q} checkout HEAD -- {file}"
-    return (f"whose uncommitted edit origin/{d} lacks",
-            f"git -C {q} merge --ff-only --autostash origin/{d} (keeps the edit; a conflict leaves both sides in the file)")
-
-
 def sync_main(root: Path, repo: str = "") -> list[str]:
     """Plan-time sync (#590): fast-forward the main checkout, or move a detached ancestor to origin's default branch; at most one line.
     A bisect, rebase or merge in progress, a dirty tracked file and local commits are never touched; every skip is one `sync:` line."""
-    return _sync(root, repo, "; triage reads the local files")
-
-
-def sync_after_ship(root: Path, repo: str, bid: str) -> list[str]:
-    """The same move after batch `bid` shipped (#1688); the batch's own ship lock does not block it, another batch's does."""
-    return _sync(root, repo, "", own=bid)
-
-
-def _sync(root: Path, repo: str, tail: str, own: str = "") -> list[str]:
-    """Fast-forward the main checkout when it is on the default branch, clean and behind (#590); returns at most one output line.
-    A detached checkout that is an ancestor of origin's default branch moves with `git checkout --detach` (#1688).
-    An uncommitted corrections file alone does not block it; when an incoming commit changes that file, the line names the command (#1479)."""
-    if os.environ.get("SUPERLITE_FLEET_WORKER"):  # a lead or worker never moves main's checkout
-        return []
-    if not (Path(root) / ".git").exists():  # no checkout (a directory in a main checkout, a file in a linked worktree): spawn no git
-        return []
-    rc, out, _ = _git(root, ["remote"])
-    if rc != 0 or "origin" not in out.split():
-        return []
-    rc, ref, _ = _git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-    if rc != 0 or not ref.startswith("origin/"):
-        return ["sync: origin/HEAD is not set; not fast-forwarded (git remote set-head origin --auto sets it)"]
-    d = ref[len("origin/"):]
-    rc, cur, err = _git(root, ["branch", "--show-current"])
-    if rc != 0:
-        return [f"sync: git branch --show-current failed ({err}){tail}"]
-    detached = not cur
-    verb = "not moved" if detached else "not fast-forwarded"
-    if not detached and cur != d:
-        return [f"sync: main checkout is on {cur}, not {d}; not fast-forwarded{tail}"]
-    if repo:
-        import ship_lock
-        try:
-            held = ship_lock.holder(ship_lock.lock_path(repo))
-        except Exception:  # an unreadable lock dir never stops the plan
-            held = None
-        if isinstance(held, dict) and held.get("batch") and held["batch"] != own:
-            how = "moves" if detached else "fast-forwards"
-            return [f"sync: {held['batch']} holds the ship lock; {verb} (its merge {how} the checkout)"]
-    rc, _, err = _git(root, ["fetch", "--quiet", "origin", d], 60)
-    if rc != 0:
-        return [f"sync: git fetch origin {d} failed ({err}){tail}"]
-    rc, behind, err = _git(root, ["rev-list", "--count", f"HEAD..origin/{d}"])
-    if rc != 0 or not behind.isdigit():
-        return [f"sync: git rev-list failed ({err}){tail}"]
-    if behind == "0":
-        return []
-    rc, ahead, err = _git(root, ["rev-list", "--count", f"origin/{d}..HEAD"])
-    if rc != 0 or not ahead.isdigit():
-        return [f"sync: git rev-list failed ({err}){tail}"]
-    if ahead != "0":
-        return [f"sync: main checkout is {behind} behind and {ahead} ahead of origin/{d}; {verb}{tail}"]
-    names = ("BISECT_LOG", "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
-    rc, paths, err = _git(root, ["rev-parse", *[x for n in names for x in ("--git-path", n)]])
-    if rc != 0 or len(paths.splitlines()) < len(names):
-        return [f"sync: git rev-parse --git-path failed ({err}); {verb}{tail}"]
-    if any((root / x).exists() for x in paths.splitlines()):
-        return [f"sync: main checkout has a git bisect, rebase or merge in progress; {verb}{tail}"]
-    rc, dirty, _ = _git(root, ["status", "--porcelain", "--untracked-files=no"])
-    import corrections
-    kept = False
-    if dirty:
-        diffs = [_git(root, ["diff", *a, "--name-only", "--no-renames", *b]) for a, b in (([], ["HEAD", "--"]), (["--cached"], []))]
-        unmerged = _git(root, ["diff", "--name-only", "--diff-filter=U"])
-        kept = all(r[0] == 0 for r in diffs) and unmerged[0] == 0 and not unmerged[1] and {n for r in diffs for n in r[1].splitlines()} == {corrections.FILE}
-    if dirty and not kept:
-        return [f"sync: main checkout is {behind} behind origin/{d} and has uncommitted changes; {verb}{tail}"]
-    old = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]
-    cmd = ["checkout", "--detach", "--no-overwrite-ignore", "--quiet", f"origin/{d}"] if detached else ["merge", "--ff-only", "--no-autostash", "--quiet", f"origin/{d}"]
-    rc, _, err = _git(root, cmd)
-    if rc != 0:
-        why = _blocked_by_corrections(root, d, corrections.FILE) if kept else None
-        if why:
-            return [f"sync: main checkout is {behind} behind origin/{d}; {verb}: origin/{d} changes {corrections.FILE}, "
-                    f"{why[0]}; next: {why[1]}{tail}"]
-        return [f"sync: git {'checkout --detach' if detached else 'merge --ff-only'} origin/{d} failed ({err}){tail}"]
-    new = _git(root, ["rev-parse", "--short=7", "HEAD"])[1]
-    what = f"moved {old}..{new} to origin/{d} (detached, {behind} new)" if detached else f"fast-forwarded {old}..{new} to origin/{d} ({behind} new)"
-    return [f"sync: main checkout {what}"
-            + (f"; {corrections.FILE} keeps its uncommitted lines" if kept else "")]
+    return sh._sync(root, repo, "; triage reads the local files")
 
 
 def run_end(root: Path, sd: Path, p: Path) -> list[str]:
@@ -1544,7 +1094,6 @@ def _run_end_lines(root: Path, sd: Path, data: dict[str, Any]) -> list[str]:
     if not fleet_state.is_on(sd):
         return []
     try:
-        import main_cost
         main_cost.record_main(root)
     except Exception:
         pass
@@ -1648,8 +1197,7 @@ def _no_running(root: Path, sd: Path, p: Path, extra: Iterable[str] = (), head: 
 def cmd_wait(a: argparse.Namespace) -> int:
     root = _root()
     try:
-        import main_cost
-        main_cost.note_session(root)
+        bk.note_session(root)
     except Exception:
         pass
     sd, p = root / ".superlite", bs.path(root)
@@ -1726,11 +1274,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     if moved:
         print(moved, file=sys.stderr)
     try:
-        import main_cost
-        main_cost.note_session(root)
+        bk.note_session(root)
     except Exception:
         pass
-    import backlog
     sd, p = root / ".superlite", bs.path(root)
     deadline = time.monotonic() + a.timeout
     drain = a.drain  # start nothing; end after the last lead (#1365)
@@ -1741,7 +1287,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     shipped_now = lambda: {b["id"] for b in bs.load(p)["batches"] if b["state"] == "shipped"}
     while True:
         if not drain and (due or (retry and time.monotonic() - last >= a.retry)):
-            backlog.set_standing(root)
+            bk.set_standing(root)
             cap = a.cap
             if cap is None:  # read the cap again for each start round
                 data = bs.load(p)
@@ -1889,16 +1435,24 @@ def _stamp(wt: Path, batch: str, n: int, qs: Sequence[object], ans: dict[str, st
     return parts, ""
 
 
+def _main_session_batch(bid: str, command: str) -> tuple[Path, Path, dict[str, Any]] | int:
+    """(fleet folder, backlog.json, batch) for a command only Max's session runs, else the refusal's exit code."""
+    if os.environ.get("SUPERLITE_FLEET_WORKER"):  # never a lead or worker
+        return _refuse(f"{command} runs only in the main session")
+    root = _root()
+    p = bs.path(root)
+    try:
+        return root / ".superlite", p, bs.batch(bs.load(p), bid)
+    except KeyError:
+        return _refuse(f"unknown batch {bid}")
+
+
 def cmd_answer(a: argparse.Namespace) -> int:
     import fleet_io
-    if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
-        return _refuse("sl backlog_run answer runs only in the main session")
-    root = _root()
-    sd, p = root / ".superlite", bs.path(root)
-    try:
-        b = bs.batch(bs.load(p), a.batch)
-    except KeyError:
-        return _refuse(f"unknown batch {a.batch}")
+    got = _main_session_batch(a.batch, "sl backlog_run answer")
+    if isinstance(got, int):
+        return got
+    sd, p, b = got
     if b["state"] != "needs_decision":
         return _refuse(f"{a.batch} is {b['state']}, not waiting for an answer")
     ed = Path(b["worktree"]) / ".superlite"
@@ -1942,14 +1496,10 @@ def cmd_answer(a: argparse.Namespace) -> int:
 
 def cmd_tell(a: argparse.Namespace) -> int:
     import fleet_io
-    if os.environ.get("SUPERLITE_FLEET_WORKER"):  # only Max's session runs this; never a lead or worker
-        return _refuse("sl backlog tell runs only in the main session")
-    root = _root()
-    sd, p = root / ".superlite", bs.path(root)
-    try:
-        b = bs.batch(bs.load(p), a.batch)
-    except KeyError:
-        return _refuse(f"unknown batch {a.batch}")
+    got = _main_session_batch(a.batch, "sl backlog tell")
+    if isinstance(got, int):
+        return got
+    sd, p, b = got
     if b["state"] == "needs_decision":
         return _refuse(f"{a.batch} waits for an answer: sl backlog answer {a.batch} --file F")
     if b["state"] != "running" or not b.get("lead"):

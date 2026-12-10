@@ -6,6 +6,7 @@ import pytest
 
 from test_backlog_cli import ISSUES, bk, cli, bl  # noqa: F401  bk is the CLI fixture
 from test_backlog_plan_pin_433 import rest
+import _backlog_base  # noqa: E402
 
 
 def git(root, *args):
@@ -73,12 +74,12 @@ def fork_gh(bk, monkeypatch, read=None):
                 return read[n]
             raise RuntimeError(f"gh api {args[1]} failed: gh: Not Found (HTTP 404)")
         return ISSUES
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
 
 
 def test_plan_views_origin_repo(bk, capsys, monkeypatch, tmp_path):
     root = repo_with(tmp_path, "git@github.com:me/fork.git", "git@github.com:up/base.git")
-    monkeypatch.setattr(bl, "_root", lambda: root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: root)
     (root / ".superlite").mkdir()
     bk.sd = root / ".superlite"
     bk.root = root
@@ -91,7 +92,7 @@ def test_plan_views_origin_repo(bk, capsys, monkeypatch, tmp_path):
 
 def test_plan_pin_reads_by_number_on_origin(bk, capsys, monkeypatch, tmp_path):
     root = repo_with(tmp_path, "git@github.com:me/fork.git", "git@github.com:up/base.git")
-    monkeypatch.setattr(bl, "_root", lambda: root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: root)
     (root / ".superlite").mkdir()
     bk.sd = root / ".superlite"
     bk.root = root
@@ -112,10 +113,10 @@ def test_probe_uses_repo(monkeypatch):
     def gh(args):
         seen.append(args[1])
         raise RuntimeError("gh api failed: HTTP 404")
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     bl.probe_new(3, 2, "me/fork")
     assert seen == ["repos/me/fork/issues/4"]
     seen.clear()
-    monkeypatch.setattr(bl, "_gh", lambda args: seen.append(args[1]) or {"number": int(args[1].rsplit("/", 1)[1]), "title": "t", "state": "closed"})
+    monkeypatch.setattr(_backlog_base, "_gh", lambda args: seen.append(args[1]) or {"number": int(args[1].rsplit("/", 1)[1]), "title": "t", "state": "closed"})
     bl.probe_new(3, 2, "me/fork")
     assert seen == ["repos/me/fork/issues/4", "repos/me/fork/issues/5"]

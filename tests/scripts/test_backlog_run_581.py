@@ -5,6 +5,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_brief  # noqa: E402
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_shipped  # noqa: E402
 import pytest  # noqa: E402
 
 TAIL = " [cut: sl backlog ship B1 notes prints the full text]"
@@ -73,7 +74,7 @@ def test_status_reason_bare_status_falls_back_to_last():
 def test_no_change_batch_with_an_unmerged_branch_owes_cleanup(bk, capsys, monkeypatch):
     wt = running(bk, issues=[7], branch="superlite/b1-t")
     bk.stops["W1"] = {"t": 2000, "last": "Status: DONE no-change: dup of #3"}
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (1, "not fully merged") if cmd[:3] == ["git", "branch", "-d"] else (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (1, "not fully merged") if cmd[:3] == ["git", "branch", "-d"] else (0, ""))
     run(capsys, "wait", "--timeout", "0")
     b = get(bk, "B1")
     assert b["state"] == "shipped" and "kept (not merged)" in b["cleanup_owed"]

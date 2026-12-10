@@ -7,6 +7,7 @@ reviewer, a `review` line. Only counts and labels leave the transcript; no text 
 """
 from __future__ import annotations
 
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 import argparse
 import re
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import metrics as mx  # noqa: E402
+from superlite.metrics import usage as mx  # noqa: E402
 
 TASK = re.compile(r"^\s*([A-Z]{1,3}\d+[A-Za-z]?)\b")  # a plan task id at the start of an Agent description
 REVIEWERS = {"package-reviewer": "package", "final-reviewer": "final"}
@@ -79,7 +80,7 @@ def agent_stop(transcript: str | Path, agent_type: str | None, sd: str | Path | 
 
 def _review(transcript: str | Path, role: str | None, sd: str | Path | None, fields: dict[str, Any], cwd: str | None) -> None:  # one `review` line for a reviewer stop
     import fleet_report  # noqa: E402
-    import telemetry  # noqa: E402
+    from superlite.core import telemetry  # noqa: E402
     kind = REVIEWERS.get(role)
     facts = _scan(transcript) if kind else None
     if not facts:
@@ -96,7 +97,7 @@ def _review(transcript: str | Path, role: str | None, sd: str | Path | None, fie
 
 def main(a: argparse.Namespace) -> int:  # emit the lines of one agent stop; never raises, always 0
     try:
-        import telemetry  # noqa: E402
+        from superlite.core import telemetry  # noqa: E402
         sd = a.sd or None
         fields = agent_stop(Path(a.transcript), a.agent_type, sd, getattr(a, "agent_id", None))
         if fields is None:

@@ -31,10 +31,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_json  # noqa: E402
 
 
 def owner_text(sd: Path) -> str:
-    import state
+    from superlite.core import state
     own = state.owner(sd)
     if own is None:
         return "none"
@@ -76,9 +77,9 @@ def _active_batches(p: Path) -> list[dict[str, Any]]:
 def active(sd: Path) -> dict[str, Any]:
     """The run report of state folder sd (keys: active, kind, state_dir, markers, batch, worktrees,
     checkpoint_files, edited_after_checkpoint)."""
-    import autocommit
+    from superlite.gitops import autocommit
     import backlog_state
-    import state
+    from superlite.core import state
     sd = Path(sd)
     root = state.git_root(sd) or state._abs(sd).parent
     own_file = _active_batches(sd / "backlog.json")
@@ -160,7 +161,7 @@ def running_map(sd: Path, pool_data: dict[str, Any], fleet: dict[str, Any]) -> d
 def task_states(sd: Path, ids: list[str], pool_data: dict[str, Any], fleet: dict[str, Any]) -> dict[str, str]:
     """{task id: "checkpointed" | "running (W1, ...)" | "held (reason)" | "open"} in the order of ids."""
     from superlite.core.stores import ledger as ledger_store
-    import next_tasks
+    from superlite.plan import next_tasks
     ledger = sd / "progress.md"
     done = ledger_store.committed_tasks(ledger)
     held = next_tasks.held_tasks(ledger)
@@ -381,7 +382,7 @@ def lead_progress(wid: str, w: dict[str, Any], full: bool = False) -> str | None
                 parts.append(f"plan {plan} ({len(ids)} tasks)")
                 parts.append(tasks_line(lsd, ids, pool_data, fleet, full=full))
         parts.append(f"workers busy {sum(1 for x in fleet['workers'].values() if x.get('state') == 'busy')}")
-        import review_gap
+        from superlite.plan import review_gap
         rnd = review_gap.round_of(lsd)
         if rnd is not None:
             parts.append(f"final review round {rnd}")
@@ -401,10 +402,7 @@ def last_report(sd: Path, wid: str, w: dict[str, Any]) -> tuple[str, Path | None
     import fleet_io
     label = str(w.get("last_task") or w.get("task") or wid).split(",")[0]
     p = fleet_io.report_dir(sd, w) / f"{label}.json"
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "none", None
+    d = read_json(p)
     if not isinstance(d, dict) or d.get("id") != wid or not isinstance(d.get("status"), str):
         return "none", None
     status: str = d["status"]
@@ -496,7 +494,7 @@ def overview(sd: Path, plan: str | Path | None) -> list[str]:
     if not backlog and not only_leads:
         out.append(budget_line(sd, plan))
     out.append(orchestrator.test_run_line(sd))
-    import review_gap
+    from superlite.plan import review_gap
     review = review_gap.line(sd)  # spawns
     if review:
         out.append(review)

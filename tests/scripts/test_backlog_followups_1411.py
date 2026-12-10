@@ -9,6 +9,7 @@ from test_backlog_cli import bk, cli, load  # noqa: F401
 import backlog as bl
 import backlog_followups as bf
 import backlog_state as bs
+import _backlog_base  # noqa: E402
 import feedback_privacy as fp
 
 REAL_CREATE = bf.create_issue
@@ -131,7 +132,7 @@ def test_marking_failure_after_filing_exits_one_with_the_url(bk, capsys, monkeyp
 
     def gone(bs_, cur, marks):
         raise ValueError("B1.f1 left the round")
-    monkeypatch.setattr(bl, "_mark_filed", gone)
+    monkeypatch.setattr(_backlog_base, "_mark_filed", gone)
     assert cli(capsys, "followups", "--file") == (
         1, "B1.f1 filed: https://github.com/o/r/issues/77; not marked: B1.f1 left the round\n"
            "followups: 0 filed, 0 refused, 0 left out, 1 failed\n")

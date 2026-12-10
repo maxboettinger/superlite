@@ -8,6 +8,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_cap  # noqa: E402
+import _backlog_base  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +79,7 @@ def test_run_no_planned_skips_reading(bk, capsys, clock, monkeypatch):
 def test_run_route_passes_no_cap(bk, capsys, monkeypatch):
     import backlog
     seen = []
-    monkeypatch.setattr(backlog, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     monkeypatch.setattr(br, "main", lambda argv=None: seen.append(list(argv)) or 0)
     assert backlog.main(["run"]) == 0 and seen == [["run"]]
     assert "cap:" not in capsys.readouterr().out

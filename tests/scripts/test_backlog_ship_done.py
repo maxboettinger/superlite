@@ -6,6 +6,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def dn(sh, monkeypatch):
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: sh.stops.append(("stop", ids))))
     def run(cmd, cwd, timeout=None):
         sh.calls.append(cmd); return (0, "")
-    monkeypatch.setattr(backlog_run, "_run", run)
+    monkeypatch.setattr(_backlog_shipped, "_run", run)
     return sh
 
 

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import batch_cost  # noqa: E402
+import _backlog_shipped  # noqa: E402
 import fleet_io  # noqa: E402
 import main_cost  # noqa: E402
 import report  # noqa: E402
@@ -53,8 +54,8 @@ def world(tmp_path, monkeypatch):
     p = bs.path(root)
     parked = mk("B1", ["a.py"], "running", lead="W3", worktree=str(wt), branch="superlite/b1-t", ship_reds=1, ship_runs=0)
     bs.update(p, lambda d: d.update({"repo": "o/r", "round": ["B1"], "batches": [parked]}))
-    monkeypatch.setattr(br, "_stop", lambda sd_, lead: None)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (0, "shipped"))
+    monkeypatch.setattr(_backlog_shipped, "_stop", lambda sd_, lead: None)
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (0, "shipped"))
     return type("W", (), {"root": root, "sd": sd, "wt": wt, "p": p, "tmp": tmp_path, "batch": parked})
 
 

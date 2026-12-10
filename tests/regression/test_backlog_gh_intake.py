@@ -3,6 +3,7 @@ from backlog_fixtures import Q  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
+import _backlog_base  # noqa: E402
 
 
 def _run(monkeypatch, tmp_path, assoc):
@@ -15,8 +16,8 @@ def _run(monkeypatch, tmp_path, assoc):
         briefs.extend(t["number"] for t in trusted)
         return None, ["BLOCKED: stop"]
     (tmp_path / ".superlite").mkdir()
-    monkeypatch.setattr(bl, "_root", lambda: tmp_path)
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     monkeypatch.setattr(bl, "_triage", triage)
     bl.cmd_plan(types.SimpleNamespace(reset=False, tier=1, timeout_min=1))
     return seen, briefs

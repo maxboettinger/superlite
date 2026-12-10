@@ -3,6 +3,7 @@ from typing import Any
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker  # noqa: E402
 import backlog_run  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 
@@ -80,8 +81,8 @@ def test_reset_removes_dropped_worktrees(bk, capsys, monkeypatch, tmp_path):
         seen.append(b["id"])
         return real(root, b) if REAL else [f"B2 worktree {wt} removed"]
     if REAL:
-        monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd: (0, ""))
-        monkeypatch.setattr(backlog_run, "project_cleanup", lambda root, wt, br, bid: None)
+        monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (0, ""))
+        monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda root, wt, br, bid: None)
     monkeypatch.setattr(backlog_run, "drop_worktree", drop, raising=False)
     rc, out = cli(capsys, "plan", "--reset")
     assert rc == 0 and seen == ["B2"] and out.rstrip().splitlines()[-1] == f"B2 worktree {wt} removed"

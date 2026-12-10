@@ -13,11 +13,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import accounts as ac
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core import accounts as ac
 from superlite.core.stores import fleet as fleet_store
-import herdr_client
-import state
+from superlite.backends import herdr as herdr_client
+from superlite.core import state
 from superlite.core.config import _pct_ok, _pos_int, _read_json, DEFAULTS, machine_cfg  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 FIXED_CAP = 2  # cap without a room command
@@ -159,7 +159,7 @@ def start_cap(root: Path, model: str | None = None, config: str | None = None) -
     tier = model
     if tier is None:
         try:
-            import run_config
+            from superlite.core import run_config
             tier = run_config.resolve(config, root)["lead"]["model"]
         except Exception:  # any failure: no tier
             tier = None

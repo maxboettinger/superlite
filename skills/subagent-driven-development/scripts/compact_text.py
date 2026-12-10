@@ -11,6 +11,8 @@ CLI: compact_text.py instructions | continuation <sl_dir>. Stdlib only.
 """
 from __future__ import annotations
 
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_object
 import json
 import os
 import sys
@@ -137,15 +139,6 @@ def _utc(sec: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(sec))
 
 
-def _json_obj(path: Path) -> dict[str, Any]:
-    """The JSON object in path; {} when the file is missing, unreadable or not an object."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _int(v: object) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
@@ -199,9 +192,9 @@ def inline_lines(sd: Path) -> list[str]:
     """The inline build of state folder sd (no plan): flow and start, worktree and branch, design and packet files, and
     the state of its closing final review (#1573, #1586). [] when sd marks no inline build. A link to a worktree that
     holds a run marker (a planned run) counts as no link."""
-    import state  # noqa: PLC0415
-    marker = _json_obj(sd / "inline-flow.json")
-    link = _json_obj(sd / "worktree.json")
+    from superlite.core import state  # noqa: PLC0415
+    marker = read_object(sd / "inline-flow.json", errors="replace")
+    link = read_object(sd / "worktree.json", errors="replace")
     path = link.get("path")
     w = Path(path) if isinstance(path, str) and path and Path(path).is_dir() else None
     if w is not None and state.has_run(w / ".superlite"):
@@ -277,7 +270,7 @@ def own_lead(sl_dir: str, sid: str | None) -> str | None:  # the id of this sess
 def continuation(sl_dir: str, sid: str | None = None) -> str:
     """What a session reads after compaction: how to go on, then the run state when it could be read.
     A folder owned by another session (or by one when sid is unknown) gives only that fact; a folder with no run says so."""
-    import state as session_state
+    from superlite.core import state as session_state
     own = session_state.owner(sl_dir)
     if own is not None and own != sid:
         lead = own_lead(sl_dir, sid)

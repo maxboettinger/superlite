@@ -11,6 +11,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_base  # noqa: E402
 import fleet_io  # noqa: E402
 
 WAIT = "sl backlog wait"
@@ -145,7 +146,7 @@ def test_skip_takes_a_repinned_issue_out_of_the_unshipped_batch_1298():
 def test_cmd_skip_stops_the_lead_of_an_emptied_parked_batch_behind_a_shipped_one_1298(tmp_path, monkeypatch, capsys):
     stopped, released = [], []
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: stopped.extend(ids)))
     monkeypatch.setitem(sys.modules, "ship_lock", types.SimpleNamespace(lock_path=lambda repo: repo,
                                                                         release=lambda p, bid: released.append((p, bid))))
@@ -160,7 +161,7 @@ def test_cmd_skip_stops_the_lead_of_an_emptied_parked_batch_behind_a_shipped_one
 def test_cmd_skip_drops_a_left_out_repinned_issue_only_a_shipped_batch_holds_1298(tmp_path, monkeypatch, capsys):
     stopped = []
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: stopped.extend(ids)))
     (tmp_path / ".superlite").mkdir()
     shipped = b("B7", ["a.py"], "shipped", issues=[5], lead="W7")

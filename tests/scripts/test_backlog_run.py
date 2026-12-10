@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_shipped  # noqa: E402
 import fleet_io as real_fio  # noqa: E402
 
 class Herdr(Exception):
@@ -45,7 +46,7 @@ def _bk(tmp_path, monkeypatch):
     for k, v in fakes.items():
         monkeypatch.setitem(sys.modules, k, v)
     monkeypatch.setattr(br, "_root", lambda: root); monkeypatch.setattr(br, "_now_ms", lambda: 5000)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: log("run", cmd[:3], Path(cwd).name) or (0, "shipped #201"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: log("run", cmd[:3], Path(cwd).name) or (0, "shipped #201"))
     yield ns
     for k in set(sys.modules) - before - set(fakes):  # a module first imported under the fakes bound them (run_archive's worktree): drop it
         sys.modules.pop(k, None)
@@ -200,7 +201,7 @@ def brief_of(wt):
 def test_start_after_a_crash_briefs_the_worktree_state_and_the_answers(bk, capsys, monkeypatch):
     wt = parked(bk, questions=1, answers={"Keep the v1 API?": "Drop"}); (wt / ".superlite" / "answer-1.json").write_text("{}")
     calls = []
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: calls.append((cmd[0], Path(cwd))) or git(GIT)(cmd, cwd))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: calls.append((cmd[0], Path(cwd))) or git(GIT)(cmd, cwd))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert ("Previous lead W7: parked (lead pane gone); its work stays in this worktree. Read it before you plan; "
@@ -213,27 +214,27 @@ def test_start_after_a_crash_briefs_the_worktree_state_and_the_answers(bk, capsy
 def test_start_after_a_crash_caps_the_lists_and_names_git_failures(bk, capsys, monkeypatch):
     wt = parked(bk)
     log = "\n".join(f"c{i:06d} subject {i}" for i in range(7)); st = "\n".join(f"?? f{i}.py" for i in range(12))
-    monkeypatch.setattr(br, "_run", git({"git symbolic-ref": (128, "fatal: no ref"), "git log": (0, log), "git status": (0, st)}))
+    monkeypatch.setattr(_backlog_shipped, "_run", git({"git symbolic-ref": (128, "fatal: no ref"), "git log": (0, log), "git status": (0, st)}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert ("- Commits on superlite/b1-t not on origin/main: 7: c000000 subject 0; c000001 subject 1; c000002 subject 2; "
             "c000003 subject 3; c000004 subject 4 (+2 more)\n") in text
     assert "- Uncommitted files: 12: " + ", ".join(f"?? f{i}.py" for i in range(10)) + " (+2 more)\n" in text
     assert "Answers Max gave" not in text
-    parked(bk); monkeypatch.setattr(br, "_run", git({"git log": (128, "fatal: bad revision"), "git status": (0, "")}))
+    parked(bk); monkeypatch.setattr(_backlog_shipped, "_run", git({"git log": (128, "fatal: bad revision"), "git status": (0, "")}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "- Commits on superlite/b1-t not on origin/main: unknown (git log failed)\n" in text and "- Uncommitted files: 0\n" in text
 
 def test_start_after_a_crash_strips_control_characters(bk, capsys, monkeypatch):
     wt = parked(bk)
-    monkeypatch.setattr(br, "_run", git({"git log": (0, "abc1234 evil\x1b[2J subject"), "git status": (0, "?? a\x07.py")}))
+    monkeypatch.setattr(_backlog_shipped, "_run", git({"git log": (0, "abc1234 evil\x1b[2J subject"), "git status": (0, "?? a\x07.py")}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "\x1b" not in text and "\x07" not in text and "abc1234 evil?[2J subject" in text and "?? a?.py" in text
 
 def test_a_fresh_start_gets_no_worktree_state(bk, capsys, monkeypatch):
-    put(bk, b("B1", ["a.py"])); monkeypatch.setattr(br, "_run", git(GIT))
+    put(bk, b("B1", ["a.py"])); monkeypatch.setattr(_backlog_shipped, "_run", git(GIT))
     assert run(capsys, "start", "B1")[0] == 0
     assert "Previous lead" not in brief_of(bk.root / ".claude" / "worktrees" / "superlite-b1-t")
 
@@ -280,7 +281,7 @@ def test_start_clears_the_gone_worker_marks(bk, capsys):
 
 def test_start_after_a_crash_cleans_the_park_reason_in_the_header(bk, capsys, monkeypatch):
     wt = parked(bk); put(bk, b("B1", ["a.py"], "parked", reason="lead\x1b[2J pane\ngone", lead="W7", agent="sl-m-W7", worktree=str(wt)))
-    monkeypatch.setattr(br, "_run", git(GIT))
+    monkeypatch.setattr(_backlog_shipped, "_run", git(GIT))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "\x1b" not in text and "Previous lead W7: parked (lead?[2J pane gone);" in text

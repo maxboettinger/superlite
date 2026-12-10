@@ -9,6 +9,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import trees  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 UDID = "4F1A2B3C-0000-4000-8000-00000000000A"
 STAND_IN = """import json, sys
@@ -158,6 +159,6 @@ def test_drop_worktree_owed_once(bk, capsys, monkeypatch):
     owed = [{"sim": "a", "why": "x"}]
     put(bk, b("B1", ["a.py"], "shipped", worktree=str(wt)))
     monkeypatch.setattr(trees, "remove_simulators", lambda w: ([], [], owed), raising=False)
-    monkeypatch.setattr(br, "remove_worktree", lambda *a, **k: ["B1 worktree removed"])
+    monkeypatch.setattr(_backlog_shipped, "remove_worktree", lambda *a, **k: ["B1 worktree removed"])
     out = br.drop_worktree(bk.root, get(bk, "B1"))
     assert out.count(br.simulators_owed_line("B1", owed)) == 1 and len(out) == 2

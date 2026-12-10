@@ -5,6 +5,7 @@ import pytest
 
 from test_backlog_cli import bk, briefed, cli, load, BATCH, bl, bs  # noqa: F401  bk is the CLI fixture
 from test_backlog_plan_pin_433 import DIRECT, direct_reads, rest
+import _backlog_base  # noqa: E402
 
 LAST = "nothing to plan: the proposal holds no batch; sl backlog skip <issue> keeps an issue out of every later plan"
 TAIL = "an issue filed in the last minutes may be missing: sl backlog plan --issues <n> --add plans it"
@@ -38,7 +39,7 @@ def probe(bk, monkeypatch):
                 raise RuntimeError(f"gh api repos/{{owner}}/{{repo}}/issues/{n} failed: gh: Not Found (HTTP 404)")
             return st.reads[n]
         return st.open
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     monkeypatch.setattr(bl, "_subjects", lambda root, ref: st.subj)
     return st
 

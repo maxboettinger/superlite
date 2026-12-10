@@ -7,6 +7,7 @@ import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_undo  # noqa: E402
 import ship_lock  # noqa: E402
+import _backlog_shipped  # noqa: E402
 
 
 def test_follow_up_only_at_line_start():
@@ -77,7 +78,7 @@ def test_done_stores_jira_failed(sh, capsys, quiet, monkeypatch):
     import types
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE", raising=False); monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     issues(sh, "PIX-2", state="parked")
     ship_lock.acquire(sh.lock, {"batch": "B1", "lead": "W1", "agent": AG, "repo": "o/r"}, None, 9_000)
     _fail(sh, monkeypatch, 1)
@@ -95,7 +96,7 @@ def test_from_main_merge_prints_jira_line_once(sh, capsys, quiet, monkeypatch):
     import types
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE", raising=False); monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
     monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     issues(sh, "PIX-2", state="parked")
     _fail(sh, monkeypatch, 1)
     rc, out = ship(capsys, "B1", "merge", "--from-main")

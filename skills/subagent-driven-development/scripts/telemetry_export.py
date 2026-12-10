@@ -10,6 +10,7 @@ line carries `backfill: true`, sorted by `t`. Free text of the sources (`desc`, 
 `main(a)` prints the lines, or writes `--out` whole; a bad date exits 2. Never writes `events.jsonl`. Stdlib only.
 """
 from __future__ import annotations
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from collections.abc import Iterable, Iterator
 from typing import Any
 import argparse
@@ -21,8 +22,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import jsonfile  # noqa: E402
-import telemetry  # noqa: E402
+from superlite.core import jsonfile  # noqa: E402
+from superlite.core import telemetry  # noqa: E402
 
 TASK_RE = re.compile(r"^\s*([A-Z]{1,3}\d+[A-Za-z]?)\b")  # a task id at the start of a launch description, as the live writer reads it; the rest is never read
 

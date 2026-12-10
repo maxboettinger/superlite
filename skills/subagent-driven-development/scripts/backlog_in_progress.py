@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import _backlog_base as bk
+
 LIVE_ENV = "SUPERLITE_IN_PROGRESS_LIVE"
 GIT_TIMEOUT = 30
 PART_MAX = 80
@@ -84,10 +86,9 @@ def jira_in_progress(keys: list[str]) -> tuple[dict[str, str], str | None]:
     """({key: status name} for keys whose status category is In Progress, from one search; error text or None)."""
     if not keys:
         return {}, None
-    import backlog
     jql = "key in (" + ", ".join(keys) + ') AND statusCategory = "In Progress"'
     try:
-        res = backlog._acli(["jira", "workitem", "search", "--jql", jql, "--fields", "key,status", "--paginate", "--json"])
+        res = bk._acli(["jira", "workitem", "search", "--jql", jql, "--fields", "key,status", "--paginate", "--json"])
     except RuntimeError as e:
         return {}, str(e)
     if not isinstance(res, list):

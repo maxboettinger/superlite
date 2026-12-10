@@ -34,12 +34,13 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import metrics  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_json as _read_json  # noqa: E402
+from superlite.metrics import usage as metrics  # noqa: E402
 import predict  # noqa: E402
-import run_archive  # noqa: E402
+from superlite.gitops import run_archive  # noqa: E402
 import scoreboard  # noqa: E402
 from budget import COORDINATOR_TARGET_USD  # noqa: E402
-import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core.paths import stored_paths  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from _orchestrator_projection import _sha, build_projection, PROJECTION, save_projection  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
@@ -81,13 +82,6 @@ def peak_concurrency(rows: list[dict[str, Any]]) -> int:
         cur += d
         peak = max(peak, cur)
     return peak
-
-
-def _read_json(p: str | Path) -> dict[str, Any] | None:
-    try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
 
 def collect(plan_path: str | Path | None, sl_dir: str | Path) -> dict[str, Any]:
@@ -311,7 +305,7 @@ def list_reports(plans_dir: str | Path, archive: str | Path | None = None) -> st
     found = sorted(seen.items(), key=lambda kv: -kv[1].stat().st_mtime)
     out = []
     for name, f in found:
-        c = _read_json(f) or {}
+        c: Any = _read_json(f) or {}
         h = c.get("headline") or {}
         w, k = (h.get(x) or {} for x in ("wall_min", "cost_usd_agents"))
         out.append(f"{name}  {datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d}  "
@@ -323,7 +317,7 @@ def list_reports(plans_dir: str | Path, archive: str | Path | None = None) -> st
         out.append(f"archived runs in {archive}:")
     for r in arch:
         js = r["dir"] / "build-report.json"
-        c = _read_json(js) if js.is_file() else None
+        c: Any = _read_json(js) if js.is_file() else None
         stem = Path(str(r["plan"])).stem if r.get("plan") else "-"
         head = f"  {r['id']}  {stem}  {r.get('batch') or '-'}  "
         if c is None:
@@ -594,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--batches", action="store_true", help="print the batch cost and quality rows")
     ap.add_argument("--root", help="the project root holding .superlite/batch-costs.jsonl and .superlite/runs (default: the main checkout)")
     a = ap.parse_args(argv)
-    import state
+    from superlite.core import state
     a.dir = a.dir or str(state.default_dir())
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")

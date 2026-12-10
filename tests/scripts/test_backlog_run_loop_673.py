@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+import _backlog_base  # noqa: E402
 
 
 @pytest.fixture
@@ -91,7 +92,7 @@ def test_run_refuses_in_fleet_worker(bk, capsys, monkeypatch):
 def test_backlog_cli_routes_run(bk, monkeypatch):
     import backlog
     seen = []
-    monkeypatch.setattr(backlog, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     monkeypatch.setenv("SUPERLITE_LEAD_CAP_LIVE", "0")
     import backlog_cap
     monkeypatch.setattr(backlog_cap, "account_state", lambda *a, **k: ("unknown", []))
@@ -105,7 +106,7 @@ def test_run_refreshes_standing_before_each_start(bk, capsys, clock, monkeypatch
     import backlog_brief
     put(bk, b("B1", ["a.py"]))
     bs.update(bs.path(bk.root), lambda d: bs.set_note(d, "keep it short", "/x", 1))
-    monkeypatch.setattr(backlog, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     got = []
     monkeypatch.setattr(br, "cmd_start", lambda a: got.append(dict(backlog_brief.STANDING)) or 0)
     assert run(capsys, "run", "--timeout", "0")[0] == 0
