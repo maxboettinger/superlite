@@ -730,3 +730,56 @@ def test_dotted_base_on_class_with_init_checks_bases_only(tmp_path):
 def test_dotted_base_on_a_function_is_a_mismatch(tmp_path):
     msgs, n = _dotted_check(tmp_path, "pkg.errors.boom(errors.Base)")
     assert (msgs, n) == (["T1 Produces: pkg.errors.boom: planned base classes (errors.Base), but it is not a class"], 1)
+
+
+@pytest.mark.parametrize("item, want", [
+    ("pkg.mod.f(a: int) -> int (cached)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> str (lower case)", ("pkg.mod.f", "a: int", "str")),
+    ("pkg.mod.f(a: int) -> int (T3)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> int (T3, T4)", ("pkg.mod.f", "a: int", "int")),
+    ("pkg.mod.f(a: int) -> int: the count", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int) -> int`: the count", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int)` -> `int`", ("pkg.mod.f", "a: int", "int")),
+    ("`pkg.mod.f(a: int)` (T2, helper)", ("pkg.mod.f", "a: int", None)),
+    ("pkg.mod.f(...) -> int (cached)", ("pkg.mod.f", None, "int")),
+    ("pkg.errors.ParseError(errors.Base) (T1)", ("pkg.errors.ParseError", "errors.Base", None)),
+    ("pkg.mod.f(a) -> Callable[[int], str] | None", ("pkg.mod.f", "a", "Callable[[int], str] | None")),
+    ("pkg.mod.f(a) -> some Shape", ("pkg.mod.f", "a", None)),
+    ("Foo.bar(_:) -> Baz", None),
+    ("`Foo.bar()` and `Baz: View`", None),
+    ("`f(x)`, `g(y)`", None),
+    ("`f(x)` / `g(y)`", None),
+    ("`Foo.bar()` or `Baz()`", None),
+    ("Foo.bar() and `Baz()`", None),
+    ("Foo.bar(), `Baz()`", None),
+])
+def test_parse_sig_cuts_produces_note_1781(item, want):
+    assert pt_review.parse_sig(item) == want
+
+
+@pytest.mark.parametrize("produces, want", [
+    ("pkg.errors.boom(n: int) -> None (raises ParseError)", ([], 1)),
+    ("pkg.errors.boom(n: int) -> None (T1)", ([], 1)),
+    ("`pkg.errors.boom(n: int)` -> `None`", ([], 1)),
+    ("pkg.errors.boom(n: int) -> str (lower case)",
+     (["T1 Produces: pkg.errors.boom: returns None, planned str"], 1)),
+])
+def test_contract_reads_return_without_note_1781(tmp_path, produces, want):
+    assert _dotted_check(tmp_path, produces) == want
+
+
+def _swift_plan_b8(tmp_path: Path, produces: str) -> "pt_review.Plan":
+    (tmp_path / "plan.md").write_text(
+        "# kit plan\n\n```mermaid\nflowchart LR\n%% taskgraph\nT1 --> T2\n```\n\n"
+        f"### T1 kit · Complexity 3\n**Owns:** Sources/Kit/Foo.swift\n**Produces:** {produces}\n\n"
+        "### T2 client · Complexity 3\n**Owns:** Sources/Kit/Client.swift\n**Consumes:** x (T1)\n"
+        "**Produces:** none\n\n## Review Focus\n- kit: state\n", encoding="utf-8")
+    return pt_review.parse_plan(tmp_path / "plan.md")
+
+
+@pytest.mark.parametrize("produces", [
+    "`Foo.bar()` or `Baz()`", "Foo.bar() and `Baz()`", "Foo.bar(), `Baz()`",
+])
+def test_planned_items_reads_both_names_of_an_unticked_list_b8(tmp_path, produces):
+    got = [(p.task, p.qual, p.args_src) for p in pt_review.planned_items(_swift_plan_b8(tmp_path, produces), ["T1"])]
+    assert got == [("T1", "Foo.bar", None), ("T1", "Baz", None)]
