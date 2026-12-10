@@ -22,6 +22,19 @@ if [[ $input =~ $re_resume ]]; then exit 0; fi  # O(input)
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$sid" ]; then  # O(1)
   printf 'export SUPERLITE_SESSION_ID=%s\n' "$sid" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true  # O(1)
 fi  # O(1)
+# A folder holding only `sl` goes on the Bash tool's PATH (#1799): the plugin root from this hook's own path, string operations only.
+if [ -n "${CLAUDE_ENV_FILE:-}" ]; then  # O(1)
+  shim="${0%/*}"  # O(1)
+  [ "$shim" = "$0" ] && shim=.  # O(1)
+  case $shim in /*) ;; .) shim=$PWD ;; *) shim=$PWD/$shim ;; esac  # O(1)
+  shim="${shim%/*}/skills/subagent-driven-development/shim"  # O(1) the hook's folder is <root>/hooks
+  case $0 in *:*) shim=: ;; esac  # O(1) a drive letter in the hook path, also with backslashes
+  case $shim in  # a root holding `:` (drive letter) or not /-absolute gets no line: a `C:` entry breaks PATH under Git Bash | O(1)
+    *:*) ;;  # O(1)
+    /*) printf -v shim '%q' "$shim"  # O(1)
+        printf 'case ":$PATH:" in *:%s:*) ;; *) export PATH="$PATH:"%s ;; esac\n' "$shim" "$shim" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true ;;  # O(1)
+  esac  # O(1)
+fi  # O(1)
 # The launch folder goes to Bash as SUPERLITE_PROJECT_DIR (Bash has no CLAUDE_PROJECT_DIR): an `sl` call whose cwd lies
 # inside the plugin's skills folder puts its state there, never in the plugin (#1116).
 proj="${CLAUDE_PROJECT_DIR:-}"  # O(1)
@@ -209,18 +222,32 @@ fi  # O(1)
 content="${content}"$'
 '"superlite ${version} at ${root}: run its tools as ${root}/skills/subagent-driven-development/scripts/sl <tool>; never search for another copy."  # O(s)
 
-# Project corrections (docs/superlite/corrections.md, relative to the hook's folder): its "- " lines, then, in a linked
+# Project corrections (docs/superlite/corrections.md, relative to the hook's folder): its "- " lines after a leading `---` block (#1795), then, in a linked
 # worktree, the main checkout's lines not yet there (#1479); a file over 2,048 bytes adds none. Then the line that tells
 # the session to record a user correction. Builtins only; any failure adds nothing.
 clines=""  # O(1)
 add_corrections() {  # $1 = file; $2 non-empty: only lines not yet in clines, case-insensitively | O(c^2)
-  local ctext="" cl clc csize ncm=""  # O(1)
+  local ctext="" cl clc csize ncm="" fm  # O(1)
   [ -f "$1" ] && IFS= read -r -d '' ctext 2>/dev/null < "$1" || [ -n "$ctext" ] || return 0  # read -d '' returns 1 at EOF | O(c)
   clc="${LC_ALL-unset}"  # O(1)
   LC_ALL=C  # the size limit counts bytes, as the readers do | O(1)
   csize="${#ctext}"  # O(1)
   if [ "$clc" = unset ]; then unset LC_ALL; else LC_ALL="$clc"; fi  # O(1)
   [ "$csize" -le 2048 ] || return 0  # O(1)
+  ctext="${ctext//$'\r\n'/$'\n'}"  # O(c)
+  if [[ $ctext == $'---\n'* ]]; then  # a leading frontmatter block is not read, as corrections._frontmatter (#1795) | O(1)
+    fm="${ctext#*$'\n'}"  # O(c)
+    while :; do  # O(c) lines
+      cl="${fm%%$'\n'*}"  # O(c)
+      clc="${cl%"${cl##*[![:space:]]}"}"  # O(1) right trim
+      if [ "$clc" = "---" ]; then  # O(1)
+        if [ "$cl" = "$fm" ]; then ctext=""; else ctext="${fm#*$'\n'}"; fi  # O(c)
+        break  # O(1)
+      fi  # O(1)
+      [ "$cl" != "$fm" ] || break  # no closing line: the text stays whole | O(1)
+      fm="${fm#*$'\n'}"  # O(c)
+    done  # O(1)
+  fi  # O(1)
   ctext="${ctext//$'\r'/}"  # O(c)
   if shopt -q nocasematch; then ncm=1; fi  # O(1)
   shopt -s nocasematch  # O(1)

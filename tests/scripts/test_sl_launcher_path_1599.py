@@ -15,12 +15,14 @@ def test_plugin_root_has_no_bin_folder():
     assert not (ROOT / "bin").exists()
     text = _agents()
     assert "- The plugin root has no `bin/` folder." in text
-    assert "So `sl` is not a command on PATH (#1599)." in text
+    assert "So no plugin `bin/` puts `sl` on PATH (#1599); in Claude Code, hooks/session-start appends " \
+           "`skills/subagent-driven-development/shim/`, which holds only `sl`, to the Bash tool's PATH (#1799)." in text
 
 
 def test_feedback_loop_names_the_launcher():
     text = _agents()
-    assert f"Each `sl` in this file is the launcher `{LAUNCHER}`, not a command on PATH." in text
+    assert f"Each `sl` in this file is the launcher `{LAUNCHER}`. In a Claude Code session with this plugin a bare `sl` " \
+           "runs the installed copy (#1799). To run this checkout's copy, run " in text
     assert f"`bash {LAUNCHER} feedback add" in text
     assert (ROOT / LAUNCHER).is_file()
 
