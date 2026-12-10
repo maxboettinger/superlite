@@ -1,0 +1,18 @@
+- unblocked: dispatched T1 at 22:03:38; waiting on fixes: none
+- start 13e1fbf3420b36820044e5cbce43005eef5e7e48
+- commit T1 215480310c autocommit baseline
+- unblocked: dispatched T3 at 22:10:29; waiting on fixes: T2
+- commit T3 0484239235 baseline fails closed
+- tests fast passed=40 failed=0 skipped=0 seconds=21.7
+- commit T2 63825be9f5 checker uses baseline
+- tests fast passed=46 failed=0 skipped=0 seconds=2.2
+- tests full passed=21515 failed=8 skipped=13 seconds=374.2
+- rebased onto origin/main 83e7834b before the final review (B532 fixed the golden test outside git); review base 83e7834b
+- commit T2 7cbee23cb6 checker uses baseline
+- commit T1 4f5aed6037 autocommit baseline
+- final review round 1: CHANGES_REQUESTED (6 reviewer + 7 sol accepted, sol-6 rejected); fixed by fix-F-T1-1, fix-F-T2-1
+- tests full passed=22020 failed=2 skipped=17 seconds=402.7
+- full run after round 1: 22020 passed, 2 failed (test_pt_review part3 server start); both files pass alone on mxn (85 passed): runner-load flake, no change
+- final review round 2: CHANGES_REQUESTED (2 findings, both the full-run pt_review server-start failures; ruled runner-load flakes)
+Ruling: FR2's two findings (test_pt_review.py::test_part3_cmd_needs_no_pytest_of_its_own, test_pt_review_part3_env_1244.py::test_setup_failure_is_a_skip_note, both 'producer T2 server failed to start') are runner-load flakes: both files pass alone on mxn at the same tree (85 passed, 1 skipped) and pt_review is outside this diff - no change - cost if wrong: one red rerun (lead's ruling)
+- tests fast passed=5 failed=0 skipped=0 seconds=27.2

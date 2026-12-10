@@ -24,6 +24,7 @@ def test_model_rule_stated_once_for_superlite_agents_841():
 
 def test_explore_sweeps_run_on_sonnet_never_haiku_841():
     brain = (ROOT / "skills" / "brainstorming" / "SKILL.md").read_text(encoding="utf-8")
-    assert "(broad sweeps: Explore on sonnet, effort low)" in brain
+    assert ("(broad sweeps: `superlite:researcher`; Explore on sonnet, effort low, only before a human orchestrator "
+            "approves the plan, when the hook refuses the researcher)") in brain
     for p in sorted((ROOT / "skills").rglob("*.md")):
         assert "model haiku" not in p.read_text(encoding="utf-8"), p

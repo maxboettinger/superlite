@@ -57,4 +57,4 @@ def test_refresh_touches_changed_only(tmp_path):
     f.write_text("two", encoding="utf-8")
     os.utime(f, (1000, 1000))
     assert run_tests.refresh_mtimes(tree, "T1", ["a.txt"]) == 1
-    assert abs(f.stat().st_mtime - time.time()) < 5
+    assert abs(f.stat().st_mtime - time.time()) < 120

@@ -35,12 +35,19 @@ def newest(entries):
     return out
 
 
+def age(tmp_path, delta=-3600):
+    """Move the logged epochs an hour back, so a wall-clock step cannot date them after the next run's start."""
+    p = tmp_path / ".superlite" / "incidents.jsonl"
+    p.write_text("".join(json.dumps({**e, "epoch": e["epoch"] + delta}) + "\n" for e in log(tmp_path)), encoding="utf-8")
+
+
 def test_green_run_resolves_red_incidents(tmp_path):
     write(tmp_path, RED)
     assert rt(tmp_path, "--fast", "tests/test_a.py", "--task", "T3").returncode == 1
     red = [e for e in log(tmp_path) if e["kind"] == "test-failure"]
     assert len(red) == 2 and {e["task"] for e in red} == {"T3"} and {e["resolution"] for e in red} == {"open"}
     assert {e["agent"] for e in red} == {"run_tests"}
+    age(tmp_path)
     write(tmp_path, GREEN)
     assert rt(tmp_path, "--fast", "tests/test_a.py", "--task", "T3").returncode == 0
     entries = log(tmp_path)
@@ -66,6 +73,7 @@ def test_other_task_not_resolved(tmp_path):
 def test_only_passing_tests_are_resolved(tmp_path):
     write(tmp_path, RED)
     rt(tmp_path, "--fast", "tests/test_a.py", "--task", "T3")
+    age(tmp_path)
     write(tmp_path, HALF)
     assert rt(tmp_path, "--fast", "tests/test_a.py", "--task", "T3").returncode == 1
     state = [e for e in newest(log(tmp_path)).values() if e["kind"] == "test-failure"]

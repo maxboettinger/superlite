@@ -12,28 +12,29 @@
 
 ## `sl release minor|major`
 
-Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--machine M`, `--root R`.
+Flags: `--dry-run`, `--no-golden` (only with `--dry-run`), `--accept-flags`, `--bench-run RUN_ID`, `--machine M`, `--root R`.
 
-`--machine M` runs the golden cases on the saved Herdr machine `M`, as `sl golden run --machine M` does. Use it when this machine has no free cores. A machine that cannot run golden attempts refuses with exit 2 before any golden batch is paid for. `local` or an empty value runs them here.
+`--machine M` runs the golden cases on the saved Herdr machine `M`, as `sl golden run --machine M` does. Use it when this machine has no free cores. A machine that cannot run golden attempts refuses with exit 2 before any golden batch is paid for. That includes a Linux machine without bwrap or socat, which the sandbox of the evals layer needs (#1633). `local` or an empty value runs them here.
 
 Steps:
 1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch is paid for; a missing `claude` skips it (#1253).
 2. Scoreboard: flags stop the run until `--accept-flags`.
-3. Golden batches for the level; results go to the main checkout's `.superlite/golden-results.jsonl`. A case whose lead did not start (no slot) prints `golden <case> NOT RUN: <reason>`; when no case is red, the release stops with exit 2 and `machine busy: retry sl release when a slot is free` (#1235).
-4. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests (skipped when `claude` is missing).
-5. Commit `Release v<version>`, annotated tag, push branch and tag.
-6. `gh release create` with generated notes, starting at the newest tag below the new version that `sl release` made (its commit is `Release vX.Y.0`); with none yet, at the newest `v*` tag below it.
-7. Move `stable` to the tag. A failure here is only a warning.
+3. Bench: `sl bench run --tier release --reps 3 --resume` runs the 10 benchmark tasks at 3 repeats (30 trials, one at a time per machine, on this machine even with `--machine`), then `sl bench gate --run <run_id>` applies alarms A1 to A3 and the guard to that run. `--resume` continues the latest incomplete run with a matching manifest and starts a new run when the latest matching run is complete or the tree is dirty. An alarm stops the release with exit 4 before any golden batch runs, and the message names the run id and the retry line. `--bench-run <run_id>` runs no trial and gates that run instead; it also reuses a passed run after a golden case failed without a code change. `--accept-flags` accepts a bench alarm only together with `--bench-run <run_id>`: the gate prints each alarm and stores it in the run manifest. A runner that cannot start, an incomplete trial set or a run on another revision refuses with exit 2. `--no-golden` skips this step too.
+4. Golden batches for the level; results go to the main checkout's `.superlite/golden-results.jsonl`. A case whose lead did not start (no slot) prints `golden <case> NOT RUN: <reason>`; when no case is red, the release stops with exit 2 and `machine busy: retry sl release when a slot is free` (#1235). A red case whose lead ended needs_decision prints the lead's question, with its header and option labels, under the red line (#1632).
+5. Bump with `scripts/bump-version.sh`, then `claude plugin validate --strict .` again on the bumped manifests (skipped when `claude` is missing). Then `sl bench baseline record --run <run_id>` writes `bench/capabilities/baseline.json` and `git add` stages it, so it joins the release commit; a failure exits 3 before the commit.
+6. Commit `Release v<version>`, annotated tag, push branch and tag.
+7. `gh release create` with generated notes, starting at the newest tag below the new version that `sl release` made (its commit is `Release vX.Y.0`); with none yet, at the newest `v*` tag below it.
+8. Move `stable` to the tag. A failure here is only a warning.
 
 The ship lock is held from the bump to the last push.
 
 Exit codes:
 - 0: released, or the dry run is fine
 - 1: a golden batch is red
-- 2: refused, also when a golden case did not start (machine busy) and none is red
+- 2: refused, also when a golden case did not start (machine busy) and none is red, when the bench runner cannot start, or when the bench trial set is incomplete
 - 3: a step failed after the bump; the command prints the undo line
-- 4: scoreboard flags need `--accept-flags`
-- 130: stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run; nothing is released
+- 4: scoreboard flags need `--accept-flags`, a bench alarm needs `--accept-flags --bench-run <run_id>`
+- 130: stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run; nothing is released. Ctrl-C during the bench step also exits 130, writes no baseline and leaves the run open for `--resume`
 
 `--dry-run` runs the paid golden batches too (`--no-golden` skips them) and prints `would release v<version> (tag v<version>, stable -> v<version>)`.
 
@@ -43,6 +44,7 @@ A case is `bench/golden/<id>/case.json`: a base commit, frozen issue text, hidde
 
 - Make: `sl golden_case make --pr N --id ID --size small|typical|large [--batch B]`
 - Check: `sl golden_case verify [ID]` (hidden tests fail at the base commit, pass at the merge)
+- Base patch: an optional `base_patch` (a git diff) fixes the base without changing the task. The sealed copy applies and commits it on top of the base before the lead starts, `verify` applies it at the base and the merge, the lead's saved patch leaves it out, and each result row names it as `base_patch` (12 hex digits of its SHA-256). `typical` and `small` carry the 92334dc1 fix of a test that failed on a long checkout path (#1681).
 - List: `sl golden_case list`
 - To replace a case: make the new one, verify it, then delete the old directory.
 

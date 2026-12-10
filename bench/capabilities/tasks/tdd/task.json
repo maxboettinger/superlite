@@ -1,0 +1,25 @@
+{
+  "id": "tdd",
+  "version": 1,
+  "capability": 5,
+  "tier": "heavy",
+  "checkpoints": [
+    "T1",
+    "T2",
+    "T3"
+  ],
+  "required": [],
+  "decision_keys": [],
+  "allowed_tools": [
+    "Bash",
+    "Edit",
+    "Write",
+    "Read",
+    "Glob",
+    "Grep",
+    "Skill"
+  ],
+  "max_turns": 40,
+  "time_limit_s": 900,
+  "fleet": false
+}

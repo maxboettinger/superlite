@@ -102,4 +102,4 @@ def test_non_pytest_exit_4_stays_a_no_result_stop(tmp_path):
     assert cp.returncode == 1, cp.both
     assert summary(tmp_path)["error"].startswith("no tests ran: exit 4 from `")
     (inc,) = incidents(tmp_path)
-    assert inc["target"].startswith("no test count (runner: no tests ran in 0.01s); exit 4 from `")
+    assert inc["target"].startswith("filter matched no test (runner: no tests ran in 0.01s); exit 4 from `")

@@ -445,7 +445,9 @@ def test_seal_leaves_the_gh_keychain_login_readable(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
     env = gs._env()
     assert not any(k in env for k in fleet.GH_TOKENS) and Path(env["GH_CONFIG_DIR"]).is_dir()
-    assert fleet.gh_seal_env(env) == {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": env["GH_CONFIG_DIR"]}
+    assert fleet.gh_seal_env(env) == {**{k: "" for k in fleet.GH_TOKENS}, "GH_CONFIG_DIR": env["GH_CONFIG_DIR"],
+                                     "SUPERLITE_FEEDBACK_FILING": "off"}
+    assert fleet.gh_seal_env({"HOME": "/u"}) == {}
     gs.drop_gh()
 
 
@@ -479,8 +481,8 @@ def test_gh_folder_one_per_process_1489(tmp_path, monkeypatch):
 
 
 def _gone(pid):
-    end = time.time() + 5
-    while time.time() < end:
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -494,16 +496,16 @@ def test_call_stops_the_whole_group_1489(tmp_path):
     ev = threading.Event()
 
     def arm():
-        end = time.time() + 1
-        while time.time() < end and not (pidfile.exists() and pidfile.read_text().strip()):
+        end = time.monotonic() + 1
+        while time.monotonic() < end and not (pidfile.exists() and pidfile.read_text().strip()):
             time.sleep(0.02)
         ev.set()
     timer = threading.Timer(0, arm)
     timer.start()
-    t0 = time.time()
+    t0 = time.monotonic()
     got = gs.call(["sh", "-c", f"sleep 60 & echo $! > '{pidfile}'; sleep 60"], stop=ev)
     timer.join()
-    assert got == (130, "stopped") and time.time() - t0 < 10
+    assert got == (130, "stopped") and time.monotonic() - t0 < 10
     assert _gone(int(pidfile.read_text()))
 
 
@@ -517,9 +519,9 @@ def test_call_stop_set_before_start_1489(tmp_path):
 def test_call_with_stop_timeout_and_output_1489(tmp_path):
     ev = threading.Event()
     assert gs.call([sys.executable, "-c", "print('a')"], stop=ev) == (0, "a")
-    t0 = time.time()
+    t0 = time.monotonic()
     assert gs.call(["sleep", "60"], timeout=0.5, stop=ev) == (124, "timeout")
-    assert time.time() - t0 < 10
+    assert time.monotonic() - t0 < 10
     assert gs.call([str(tmp_path / "missing")], stop=ev)[0] == 127
     assert gs.call([str(tmp_path / "missing")])[0] == 127
 
@@ -584,3 +586,8 @@ def test_cleanup_stops_the_clone_again_after_a_failure_1489(monkeypatch, tmp_pat
     gs.cleanup(c)
     want = [_stop_of(c), _stop_of(w)] + ([_stop_of(c)] if runs == 2 else [])
     assert [x[0] for x in calls] == want
+
+
+def test_sealed_env_turns_feedback_filing_off(monkeypatch):
+    monkeypatch.setenv("SUPERLITE_FEEDBACK_FILING", "on")
+    assert gs._env()["SUPERLITE_FEEDBACK_FILING"] == "off"

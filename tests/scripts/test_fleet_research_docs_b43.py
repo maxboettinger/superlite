@@ -31,7 +31,7 @@ def test_gates_row_names_1252():
     gates = (ROOT / "docs" / "gates.md").read_text(encoding="utf-8")
     rows = [ln for ln in gates.splitlines() if "`researcher-bash` hook |" in ln]
     assert len(rows) == 1
-    assert "Write, Edit, NotebookEdit, WebSearch and WebFetch" in rows[0] and "#1252" in rows[0]
+    assert "NotebookEdit and any other write stay refused" in rows[0] and "#1252" in rows[0] and "#1538" in rows[0]
 
 
 def test_skill_fleet_research_bullet():

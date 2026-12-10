@@ -11,12 +11,10 @@ signed-out account is skipped and named, and takes no stored reading."""
 from __future__ import annotations  # O(1)
 
 import argparse  # O(1)
-import fcntl  # O(1)
 import json  # O(1)
 import os  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-import tempfile  # O(1)
 import time  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
@@ -27,6 +25,7 @@ if TYPE_CHECKING:  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from history import home  # $SUPERLITE_HOME | O(1)
+import jsonfile  # O(1)
 
 FIVE_HOUR_MAX = 90  # O(1) 5-hour (`session`) percent at or above this skips the account
 WEEKLY_MAX = 100  # O(1) weekly percent at or above this skips the account
@@ -44,7 +43,7 @@ def _run(sub: str, env: Mapping[str, str] | None) -> dict[str, Any]:  # O(1) plu
     return data if isinstance(data, dict) else {}  # O(1)
 
 
-SIGN_IN_MARKS = ("Select login method:", "Paste code here if prompted", "Browser didn't open? Use the url below to sign in", "Opening browser to sign in", "Login reached its time limit", "Not logged in", "Invalid API key")  # O(1) Claude Code sign-in screen lines
+SIGN_IN_MARKS = ("Select login method:", "Paste code here if prompted", "Browser didn't open? Use the url below to sign in", "Opening browser to sign in", "Login reached its time limit", "Not logged in", "Invalid API key", "Login expired")  # O(1) Claude Code sign-in screen lines
 _TUI = " \t\u23fa\u25cf\u2022\u25e6\u00b7\u25aa\u2502\u2503\u256d\u256e\u2570\u256f\u2500\u2501\u276f>\u23bf"  # O(1) the characters fleet._is_ready strips, plus the prompt arrows
 
 
@@ -75,23 +74,11 @@ def _remember(report: dict[str, Any], now: float) -> None:  # O(a) keep each acc
     store = _store()  # O(1)
     try:  # O(1)
         store.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-        with open(store.with_name(store.name + ".lock"), "a") as lf:  # every session on the machine shares the store | O(1)
-            fcntl.flock(lf, fcntl.LOCK_EX)  # O(1) blocks until free; read, merge and replace as one step
-            try:  # O(1)
-                last = json.loads(store.read_text())  # O(file)
-            except (OSError, ValueError):  # O(1)
-                last = {}  # O(1)
-            last = last if isinstance(last, dict) else {}  # O(1)
+        with jsonfile.locked(store.with_name(store.name + ".lock")):  # every session on the machine shares the store; read, merge and replace as one step | O(1) + wait
+            last = jsonfile.read_object(store)  # O(file)
             for name, a in good.items():  # O(a)
                 last[name] = {"at": _at(a, now), "account": {k: a[k] for k in ("name", "n", "limits") if k in a}}  # no email or plan on disk | O(1)
-            fd, tmp = tempfile.mkstemp(dir=str(store.parent), prefix=store.name + ".", suffix=".tmp")  # O(1) unique temp file
-            try:  # O(1)
-                with os.fdopen(fd, "w") as fh:  # O(1)
-                    fh.write(json.dumps(last))  # O(a*l)
-                os.replace(tmp, store)  # O(1) atomic rename
-            except OSError:  # O(1)
-                Path(tmp).unlink(missing_ok=True)  # O(1)
-                raise  # O(1)
+            jsonfile.write_atomic(store, json.dumps(last), mode=0o600)  # O(a*l)
     except OSError:  # a store that cannot be written only loses the fallback | O(1)
         pass  # O(1)
 
@@ -121,11 +108,7 @@ def _stored(prev: object, now: float) -> tuple[dict[str, Any], float] | None:  #
 
 
 def _load() -> dict[str, Any]:  # O(file)
-    try:  # O(1)
-        last = json.loads(_store().read_text())  # O(file)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return last if isinstance(last, dict) else {}  # O(1)
+    return jsonfile.read_object(_store())  # O(file)
 
 
 def logged_in(cdir: str, env: Mapping[str, str] | None = None) -> bool | None:  # `claude auth status --json` loggedIn for a config dir; None when unknown (#1182) | O(1) plus subprocess time

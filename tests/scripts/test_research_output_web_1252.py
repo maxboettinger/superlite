@@ -13,10 +13,10 @@ import routing  # noqa: E402
 CFG = routing.load_cfg()
 GATED = ["Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]
 HEAD = ["--permission-mode", "dontAsk", "--allowedTools", "Read", "Grep", "Glob"]
-LINE1 = ("Blocked: the researcher writes no file and uses no web tool outside a fleet research worker "
+LINE1 = ("Blocked: NotebookEdit is refused for the researcher outside a fleet research worker "
          "(hooks/researcher-bash, #1252): %s.")
-LINE2 = ("A fleet research worker may: its brief's `Output:` line names the one file it may write, and "
-         "`sl fleet spawn --role research --web` gives it WebSearch and WebFetch.")
+LINE2 = ("Only NotebookEdit is refused: the researcher may still write its brief's `Output:` file "
+         "and use WebSearch and WebFetch.")
 LINE3 = "A refused call is an answer: say what you could not do and never retry it another way."
 
 
@@ -70,14 +70,29 @@ def test_launch_writer_unchanged():
         "--allowedTools", "Edit(//p/o.md)", "--disallowedTools", "AskUserQuestion", "Bash", "NotebookEdit"]
 
 
-@pytest.mark.parametrize("tool", GATED)
-def test_research_hook_gated_tools_in_process(tool):
-    text = payload(tool, file_path="/p/x")
+def test_research_hook_notebook_refused_in_process():
+    text = payload("NotebookEdit", file_path="/p/x")
     for env in ({}, {"SUPERLITE_FLEET_ROLE": "implementer"}):
         code, msg = fr.research_hook(text, env)
         assert code == 2
-        assert msg.splitlines() == [LINE1 % tool, LINE2, LINE3]
+        assert msg.splitlines() == [LINE1 % "NotebookEdit", LINE2, LINE3]
     assert fr.research_hook(text, {"SUPERLITE_FLEET_ROLE": "research"}) == (0, "")
+
+
+@pytest.mark.parametrize("tool", ["WebSearch", "WebFetch"])
+def test_research_hook_web_passes_in_process(tool):
+    assert fr.research_hook(payload(tool, query="x"), {}) == (0, "")
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_research_hook_write_needs_output(tool):
+    code, msg = fr.research_hook(payload(tool, file_path="/p/x"), {})
+    assert code == 2
+    assert msg.splitlines()[0] == ("Blocked: the researcher writes only its brief's `Output:` file "
+                                   "(hooks/researcher-bash, #1538): %s /p/x." % tool)
+    assert "no `Output:` line" in msg.splitlines()[1]
+    assert msg.splitlines()[2] == LINE3
+    assert fr.research_hook(payload(tool, file_path="/p/x"), {"SUPERLITE_FLEET_ROLE": "research"}) == (0, "")
 
 
 @pytest.mark.parametrize("tool", GATED)
@@ -85,7 +100,7 @@ def test_research_hook_fleet_research_worker_passes(tool, monkeypatch):
     monkeypatch.setenv("SUPERLITE_FLEET_ROLE", "research")
     assert fr.research_hook(payload(tool)) == (0, "")
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE")
-    assert fr.research_hook(payload(tool))[0] == 2
+    assert fr.research_hook(payload(tool))[0] == (2 if tool in ("Write", "Edit", "NotebookEdit") else 0)
 
 
 def test_research_hook_other_agents_and_tools_pass():

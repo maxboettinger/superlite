@@ -22,7 +22,7 @@ def test_command_names_skip_and_park_with_their_reasons():
 
 def test_command_names_several_ids_done_and_the_reprompt():
     for s in ('"$SL" backlog start B7 B10', "the others still start",
-              "maxapp ship -C <worktree>", "no status in stop text"):
+              "<tool> ship -C <worktree>", "no status in stop text"):
         assert s in CMD, s
     assert CMD.index("backlog start B7 B10") < CMD.index("backlog ship B done") < CMD.index("Repeat 4 and 5")
 

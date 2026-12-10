@@ -3,7 +3,7 @@
     python bench/routing_evidence.py [--write]     # --write: bench/results/routing-recommendation.{md,json}
 
 Inputs are everything measured so far: per-task records of the score JSONs (plan features joined to
-mechanical.py metrics), the stream transcripts (startup), and the mechanical_ab results dirs. Bands with
+taskmetrics.py metrics), the stream transcripts (startup), and the mechanical_ab results dirs. Bands with
 no Haiku sample say so; thresholds are conservative extrapolations from what was measured."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
-import taskmetrics as mechanical  # noqa: E402  (old name `mechanical` is a thin alias module)
+import taskmetrics as mechanical  # noqa: E402
 
 RES = harness.RESULTS
 

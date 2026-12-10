@@ -2,9 +2,11 @@
 
     suite_time.default_path() -> Path               `$SUPERLITE_HOME/suite-times.jsonl` (machine-wide)
     suite_time.load(path) -> list[dict]              the file's object rows; a missing file or a bad line gives nothing
-    suite_time.record(path, row) -> None             append one row; past KEEP + SLACK lines keep the newest KEEP; never raises
-    suite_time.base_row(rows, ancestors, repo, command, host) -> dict | None
-                                                     the newest row of the first ancestor commit that has a matching row
+    suite_time.record(path, row) -> bool             append one row (True when appended); past KEEP + SLACK lines keep the newest KEEP; never raises
+    suite_time.base_row(rows, ancestors, repo, command, host, trees=None) -> dict | None
+                                                     the newest row of the first ancestor commit that has a matching row, or, with trees (commit -> tree), whose tree a row holds (#1554)
+    suite_time.carry(path, frm, frm_tree, to_commit, to_tree, repo, host) -> list[dict]
+                                                     copy the newest row per command of frm to a commit with the same tested content; never raises
     suite_time.compare(seconds, base, limit=LIMIT) -> (stderr line, warning, summary fields)
 
 A run warns only when its time is strictly above the base time times (1 + LIMIT); a base of 0 seconds is no base.
@@ -15,14 +17,14 @@ from __future__ import annotations  # O(1)
 
 import json  # O(1)
 import math  # O(1)
-import os  # O(1)
 import sys  # O(1)
-import tempfile  # O(1)
+import time  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import Any, Mapping  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 
+import jsonfile  # noqa: E402  # O(1)
 import state  # noqa: E402  # O(1)
 
 LIMIT = 0.10  # a run more than 10 percent slower than its base warns | O(1)
@@ -51,36 +53,59 @@ def load(path: Path) -> list[dict[str, Any]]:  # O(n)
     return rows  # O(1)
 
 
-def record(path: Path, row: dict[str, Any]) -> None:  # O(n)
+def record(path: Path, row: dict[str, Any]) -> bool:  # O(n)
     p = Path(path)  # O(1)
     try:  # O(1)
         p.parent.mkdir(parents=True, exist_ok=True)  # O(d)
         with p.open("a", encoding="utf-8") as fh:  # O(1)
             fh.write(json.dumps(row) + "\n")  # O(row)
+    except OSError:  # a record is best effort: the run's verdict never depends on it | O(1)
+        return False  # O(1)
+    try:  # the row is in: a failed trim does not undo it | O(1)
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()  # O(n)
         if len(lines) <= KEEP + SLACK:  # O(1)
-            return  # O(1)
-        fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", dir=str(p.parent))  # same folder, so os.replace is atomic | O(1)
-        try:  # O(1)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:  # O(1)
-                fh.write("".join(f"{x}\n" for x in lines[-KEEP:]))  # O(KEEP)
-            os.replace(tmp, p)  # O(1)
-        except OSError:  # O(1)
-            Path(tmp).unlink(missing_ok=True)  # O(1)
-            raise  # O(1)
-    except OSError:  # a record is best effort: the run's verdict never depends on it | O(1)
-        return  # O(1)
+            return True  # O(1)
+        jsonfile.write_atomic(p, "".join(f"{x}\n" for x in lines[-KEEP:]), mode=0o600, mkdir=False)  # O(KEEP)
+    except OSError:  # O(1)
+        return True  # O(1)
+    return True  # O(1)
 
 
-def base_row(rows: list[dict[str, Any]], ancestors: list[str], repo: str, command: str, host: str) -> dict[str, Any] | None:  # O(n + a)
+def base_row(rows: list[dict[str, Any]], ancestors: list[str], repo: str, command: str, host: str,  # O(n + a)
+             trees: Mapping[str, str] | None = None) -> dict[str, Any] | None:  # O(1)
     newest: dict[str, dict[str, Any]] = {}  # commit -> its last matching row in file order | O(1)
+    by_tree: dict[str, dict[str, Any]] = {}  # tree -> its last matching row in file order | O(1)
     for r in rows:  # O(n) iterations
         if r.get("repo") == repo and r.get("command") == command and r.get("host") == host:  # O(1)
             newest[str(r.get("commit"))] = r  # O(1)
+            if r.get("tree"):  # O(1)
+                by_tree[str(r["tree"])] = r  # O(1)
     for commit in ancestors:  # O(a) iterations
         if commit in newest:  # O(1)
             return newest[commit]  # O(1)
+        tree = (trees or {}).get(commit)  # O(1)
+        if tree and tree in by_tree:  # a squash or bump commit holding a tested tree | O(1)
+            hit = by_tree[tree]  # O(1)
+            return {**hit, "commit": commit, "via": hit.get("commit")}  # a copy: the file's row stays as it is | O(row)
     return None  # O(1)
+
+
+def carry(path: Path, frm: str, frm_tree: str, to_commit: str, to_tree: str, repo: str, host: str) -> list[dict[str, Any]]:  # O(n)
+    """Copy the newest row of each command at commit frm or tree frm_tree to the commit to_commit (#1554); [] on none or an error."""
+    try:  # never raises | O(1)
+        newest: dict[str, dict[str, Any]] = {}  # command -> its last matching row in file order | O(1)
+        for r in load(path):  # O(n) iterations
+            if r.get("repo") == repo and r.get("host") == host and (r.get("commit") == frm or (frm_tree and r.get("tree") == frm_tree)):  # O(1)
+                newest[str(r.get("command"))] = r  # O(1)
+        out = []  # O(1)
+        for r in newest.values():  # O(c) iterations
+            row = {**r, "commit": to_commit, "tree": to_tree, "from": frm, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}  # O(row)
+            if not record(path, row):  # O(n)
+                return []  # O(1)
+            out.append(row)  # O(1)
+        return out  # O(c)
+    except (OSError, ValueError, TypeError):  # O(1)
+        return []  # O(1)
 
 
 def compare(seconds: float, base: dict[str, Any] | None, limit: float = LIMIT) -> tuple[str, str, dict[str, Any]]:  # O(1)

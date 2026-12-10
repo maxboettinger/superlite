@@ -1,0 +1,66 @@
+"""Capability benchmark score for optimisation sessions: run one task, print one flat JSON object for `hillclimb eval` (design section 8). Stdlib only."""
+# Complexity notation:
+#   t = trials of the run, m = metrics
+from __future__ import annotations  # O(1)
+from pathlib import Path  # O(1)
+from statistics import median  # O(1)
+from typing import Any, Callable  # O(1)
+import json  # O(1)
+import sys  # O(1)
+
+import bench_run  # O(1)
+from bench_baseline import _ledger, _weights, comparable, load, repeats  # O(1)
+from bench_gate import guard  # O(1)
+
+_HERE = Path(__file__).resolve()  # O(1)
+
+
+def _err(msg: str) -> None:  # O(1)
+    print(msg, file=sys.stderr, flush=True)  # O(1)
+
+
+def _eval_line(task: str, reps: int, root: Path) -> str:  # O(1)
+    try:  # O(1)
+        script = _HERE.with_name("bench.py").relative_to(root).as_posix()  # O(1)
+    except ValueError:  # the script lives outside the checkout | O(1)
+        script = _HERE.with_name("bench.py").as_posix()  # O(1)
+    return f"hillclimb_eval=python3 {script} score --task {task} --reps {reps}"  # O(1)
+
+
+def score(task: str, reps: int, home: Path, root: Path, run: Callable[..., tuple[int, str | None]] = bench_run.run) -> int:  # O(t * n)
+    """Run `task` `reps` times on `root` and score only the returned run id. 0 printed, 1 rejected, else the run's exit code."""
+    home, root = Path(home), Path(root)  # O(1)
+    code, run_id = run({"task": task, "reps": reps}, home, root, False, on_start=lambda r: _err(f"bench: run {r}"))  # O(trials)
+    if code != 0 or run_id is None:  # O(1)
+        return code or 3  # O(1)
+    recs = [r for r in _ledger(home, run_id) if r.task == task and r.status != "invalid"]  # O(t)
+    if not recs:  # O(1)
+        _err(f"score: run {run_id} has no valid trial of {task}")  # O(1)
+        return 3  # O(1)
+    cand = repeats(recs, _weights(root))  # O(t * n)
+    entry = load(root)["tasks"].get(task)  # O(k)
+    base = entry["repeats"] if entry else []  # O(1)
+    differs = comparable(entry["stamp"], {**recs[0].stamp, "task_version": recs[0].task_version}) if entry else []  # O(1)
+    if base and not differs:  # O(1)
+        flipped = guard({task: base}, {task: cand})  # O(r * c)
+        if flipped:  # O(1)
+            _err("saving rejected: quality lower")  # O(1)
+            _err("flipped: " + ", ".join(flipped))  # O(1)
+            return 1  # O(1)
+    else:  # O(1)
+        _err("no baseline" + (f" (differs: {', '.join(differs)})" if differs else ""))  # O(1)
+    out: dict[str, Any] = {"success_rate": sum(r.status == "success" for r in recs) / len(recs),  # O(t)
+                           "score": sum(r.score or 0.0 for r in recs) / len(recs)}  # O(t)
+    left: list[str] = []  # O(1)
+    for name in sorted(cand[0].metrics):  # O(m)
+        vals = [r.metrics.get(name) for r in cand]  # O(t)
+        usable = all(v is not None for v in vals) and (name != "weighted_tokens" or not any(r.metrics.get("unknown_nodes") for r in cand))  # O(t)
+        if usable:  # O(1)
+            out[name] = float(median(v for v in vals if v is not None))  # O(t log t)
+        else:  # O(1)
+            left.append(name)  # O(1)
+    if left:  # O(1)
+        _err("left out, no value: " + ", ".join(left))  # O(1)
+    _err(_eval_line(task, reps, root))  # O(1)
+    print(json.dumps(out, sort_keys=True))  # O(m)
+    return 0  # O(1)

@@ -293,10 +293,10 @@ def test_large_input_with_many_do_lines_decides_repeats_in_time():
     import time
     big = "for i in 1 2; do :; done\n" * 8000 + "m() { :; }\n" * 8000 + "t=$(mktemp -d)"
     assert len(big) > 200_000
-    t0 = time.time()
+    t0 = time.monotonic()
     assert guard_judge._repeats(big) is True
     assert guard_judge._repeats(big.replace("do ", "xx ")) is False
-    assert time.time() - t0 < 2
+    assert time.monotonic() - t0 < 2
 
 
 @pytest.mark.parametrize("pre", [

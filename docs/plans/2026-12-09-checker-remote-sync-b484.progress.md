@@ -1,0 +1,35 @@
+- start afca6d2f9f60342e5bfba453b07248f107f823a2
+- unblocked: dispatched T1 T2 at 09:18:05; waiting on fixes: none
+- tests fast passed=0 failed=1 skipped=0 seconds=0.7
+- tests fast passed=0 failed=3 skipped=0 seconds=0.4
+- tests fast passed=0 failed=9 skipped=0 seconds=1.4
+- tests fast passed=3 failed=0 skipped=0 seconds=0.5
+- tests fast passed=30 failed=0 skipped=0 seconds=2.7
+- tests fast passed=24 failed=0 skipped=0 seconds=3.0
+- commit T1 162b53b654 render_edit verify
+- commit T2 6264112f5b checker and fleet text
+- tests fast passed=29 failed=0 skipped=0 seconds=2.5
+- tests fast passed=4 failed=0 skipped=0 seconds=22.4
+- tests full passed=19966 failed=0 skipped=12 seconds=504.6
+- tests fast passed=10 failed=3 skipped=0 seconds=2.9
+- tests fast passed=24 failed=0 skipped=0 seconds=4.8
+- commit T1 37f6c2038d render_edit verify
+- tests fast passed=1 failed=2 skipped=0 seconds=0.7
+- tests fast passed=22 failed=0 skipped=0 seconds=1.7
+- commit T2 8004f7cbeb checker and fleet text
+- tests full passed=19968 failed=2 skipped=12 seconds=594.5
+- tests fast passed=5 failed=2 skipped=0 seconds=2.3
+- tests fast passed=20 failed=0 skipped=0 seconds=4.8
+- commit T1 f704d4b1a1 render_edit verify
+- tests full passed=19970 failed=0 skipped=12 seconds=546.1
+- commit T1 38e16e40ec render_edit verify
+- final review round 1: APPROVED (FR1, no findings; sol 6 findings: 3 fixed by F-T1-6, 3 rejected)
+- tests full passed=19973 failed=0 skipped=12 seconds=560.4
+- tests fast passed=4 failed=0 skipped=0 seconds=29.5
+- tests full passed=20001 failed=1 skipped=12 seconds=177.0
+- tests fast passed=7 failed=0 skipped=0 seconds=13.1
+- tests full passed=20001 failed=1 skipped=12 seconds=9.4
+- Ruling: T2 also commits tests/scripts/test_run_tests_gate_queue_1372.py - final-review fix outside every Owns
+- commit T2 f4e9f46c5d checker and fleet text
+- Ruling: T2 also commits tests/scripts/test_run_tests_gate_queue_1372.py - ship fix (#1553): the load-flaky queue test failed the synced full suite twice; only its sleeps and --limit change (lead's ruling)
+- tests full passed=20002 failed=0 skipped=12 seconds=207.5

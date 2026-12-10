@@ -91,7 +91,7 @@ Run both. Replace `PLAN` and `SPEC` with the paths. `<superlite-root>` is two le
 `prune` drops the edges that examples make removable (consumer not yet dispatched), except hard edges: mark an edge whose consumer needs the producer built (a compiled package, e.g. Swift) as `T1 -->|hard| T2` or list it in a `%% hard: T1->T2` line inside the taskgraph (or set `**Edges:** hard` in the plan header to make every edge hard); prune and `EDGE:` skip it. Then it runs `schedule --insert`, which writes the Gantt, its summary line (critical path, peak width, predicted total) and a `shape:` line under a `%% schedule` marker. Never hand-edit that block. `CHAIN [chain-xxxx]` is silenced only by `Ruling: sequential [chain-xxxx] - <why>` with the id lint printed; a ruling written before lint never matches.
 
 Read the lint output:
-- **`MISSED TARGET`** is a warning, not a failure. Consider re-splitting or stubbing the tasks on the named critical path. If the chain is inherently sequential, accept the plan and record `Ruling: <why>`.
+- **`MISSED TARGET`** is a warning, not a failure. Re-split or stub the tasks on the named critical path; if the order is forced, record `Ruling: accept predicted N min - <why>`, N at least the predicted total.
 - **`NOTE:`** (under low_min) is advice only.
 - **Every other error must be fixed**: placeholders, Consumes/Produces mismatches, diagram parse errors, `SIZE:` (over high_min), `CHAIN:`, `KIND:`, `OPUS-TASK:`, `COVERAGE:`, spec sections with no task. First dispatch every task on the `DISPATCH NOW:` line, then patch the FIX tasks listed under `--stable` (edit or rewrite; keep dispatched blocks unchanged), rerun `schedule --insert` then `lint --stable`, until only `MISSED TARGET` and `NOTE:` remain. Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes.
 
@@ -120,7 +120,7 @@ Do not ask about an execution method: it is `superlite:subagent-driven-developme
 | "T5 can wait for T2, to be safe" | An edge is for code its tests execute. A stub or a name does not need one. |
 | "Draw a diagram for every module" | Only for interactions. Self-contained modules get none. |
 | "I'll write `Est. time` by gut feel" | Fill in the measurable fields. The predictor and the schedule depend on them. |
-| "Lint says MISSED TARGET, so the plan is bad" | It is a warning. Re-split or write a `Ruling:`. |
+| "Lint says MISSED TARGET, so the plan is bad" | It is a warning. Re-split or record the accept ruling above. |
 | "Its README can go in the first wave" | Docs wait for the code they describe. |
 | "Last task: integration and simulator check" | Not a task: `## Running-app checks` lines a checker runs before the final review. |
 | "The checker will find a way into that state" | `reach:` names the launch argument, fixture, URL or preview, or a task adds one. |

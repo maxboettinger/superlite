@@ -141,7 +141,7 @@ def test_partial_flag_in_result(world, tmp_path):
 
 def test_restore_rearms_wave():
     import fleet_restore
-    assert "fleet wait --wave --timeout {WAIT_MS}" in open(fleet_restore.__file__).read()
+    assert "fleet wait --wave --timeout {WAIT}" in open(fleet_restore.__file__).read()
 
 
 def _other_run_w2(world, tmp_path, state="busy"):  # W1 of this run, W2 busy in another run; herdr lists only W1

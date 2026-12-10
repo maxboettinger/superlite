@@ -1,0 +1,82 @@
+- start 37d7de68a0e447d88072b9758e3702726cf4dffd
+- unblocked: dispatched T1 T2 at 21:20:46; waiting on fixes: none
+- tests fast passed=0 failed=4 skipped=0 seconds=0.9
+- tests fast passed=53 failed=0 skipped=0 seconds=4.4
+Ruling: accept predicted 45.7 min - freeze, eval and the end-to-end test run in that order because eval loads freeze's manifest and the e2e test runs all three CLIs - a slower batch only
+- commit T2 a830f81911 feedback has_secret and URL userinfo
+- tests fast passed=53 failed=0 skipped=0 seconds=3.1
+- commit T1 bfd2874ba0 corpus types and files
+- commit T2 b2a88e6897 feedback has_secret and URL userinfo
+- tests fast passed=6 failed=0 skipped=0 seconds=0.3
+- Hold T10: waits for review-T1 (W10) on corpus.py
+- unblocked: dispatched T12 at 21:31:01; T10 held for review-T1
+- tests fast passed=0 failed=1 skipped=0 seconds=0.5
+- tests fast passed=5 failed=0 skipped=0 seconds=0.4
+- commit T3 06f1049f7b hook runner
+- commit T4 1e7f9756bb decode, drops, dedup and sample
+- commit T6 5e12575a7b freeze: classes, split, floors, manifest
+- commit T12 b9dce514c4 feedback: URL scheme in any case
+- Release T10
+- tests fast passed=0 failed=2 skipped=0 seconds=0.1
+- tests fast passed=8 failed=0 skipped=0 seconds=0.1
+- tests fast passed=5 failed=0 skipped=0 seconds=0.3
+- tests fast passed=14 failed=0 skipped=0 seconds=0.2
+- commit T4 8fbf1ae989 decode, drops, dedup and sample
+- commit T5 ca4900bd3b fidelity filter and extract CLI
+- commit T9 5285ad899c freeze: eval line, label checks, private files
+- commit T10 b818c8efa3 corpus: research role fixture, private files
+- commit T11 36f920ba0b replay: research helper crash is a crash
+- tests fast passed=17 failed=0 skipped=0 seconds=3.2
+- tests fast passed=14 failed=0 skipped=0 seconds=0.2
+- tests fast passed=12 failed=0 skipped=0 seconds=2.4
+- tests fast passed=2 failed=1 skipped=0 seconds=0.2
+- tests fast passed=11 failed=7 skipped=0 seconds=0.2
+- tests fast passed=9 failed=0 skipped=0 seconds=0.1
+- tests fast passed=30 failed=0 skipped=0 seconds=0.2
+- tests fast passed=9 failed=0 skipped=0 seconds=0.1
+- commit T3 0afc3312b6 hook runner
+- commit T6 f084041af8 freeze: classes, split, floors, manifest
+- commit T7 647e8d0f81 eval: canaries, score, CLI
+- commit T9 92843ea87f freeze: eval line, label checks, private files
+- commit T10 c0a8ac557b corpus: research role fixture, private files
+- tests fast passed=12 failed=4 skipped=0 seconds=1.5
+- tests fast passed=16 failed=0 skipped=0 seconds=1.1
+- commit T7 e8fd1991b2 eval: canaries, score, CLI
+- commit T8 764aa2fdd9 end-to-end test and docs
+- tests fast passed=19 failed=0 skipped=0 seconds=2.8
+- commit T8 d73f9d7854 end-to-end test and docs
+- commit T9 98988d8de3 freeze: eval line, label checks, private files
+- tests full passed=19770 failed=0 skipped=12 seconds=682.8
+Ruling: Produces signatures keep dict[str, Any] where the plan wrote bare dict - the repo's ty rule missing-type-argument rejects bare dict - none
+Ruling: kill-rule entries score the logged first line before any heredoc as the command; labels judge that same text - the log holds no more - a relabel if wrong
+Ruling: a policy allow without an approved value counts as unapproved (refuse) - #1533 scores unapproved policy rows as refuse - a relabel if wrong
+- tests fast passed=14 failed=1 skipped=0 seconds=0.6
+- tests fast passed=15 failed=0 skipped=0 seconds=0.4
+- commit T5 c97344a263 fidelity filter and extract CLI
+- final review round 1: CHANGES_REQUESTED (1 tier-1 finding, fixed by F-T5-1)
+- tests full passed=19771 failed=0 skipped=12 seconds=485.5
+- tests fast passed=0 failed=2 skipped=0 seconds=0.2
+- tests fast passed=12 failed=3 skipped=0 seconds=3.8
+- tests fast passed=39 failed=0 skipped=0 seconds=0.4
+- tests fast passed=20 failed=0 skipped=0 seconds=5.1
+- commit T3 fed9d55908 hook runner
+- tests fast passed=39 failed=0 skipped=0 seconds=0.3
+- tests fast passed=16 failed=2 skipped=0 seconds=1.1
+- commit T1 e1b2af384b corpus types and files
+- tests fast passed=18 failed=0 skipped=0 seconds=1.1
+- commit T7 9f346114b3 eval: canaries, score, CLI
+- tests fast passed=15 failed=2 skipped=0 seconds=0.3
+- tests fast passed=17 failed=0 skipped=0 seconds=0.2
+- tests fast passed=12 failed=2 skipped=0 seconds=0.2
+- tests fast passed=4 failed=0 skipped=0 seconds=3.0
+- commit T5 0ae7245fa9 fidelity filter and extract CLI
+- tests fast passed=32 failed=0 skipped=0 seconds=1.2
+- commit T6 4a8d5f8d3b freeze: classes, split, floors, manifest
+- final review round 1 sol pass: CHANGES_REQUESTED (8 findings, all fixed: F-T1-1, F-T3-1..3, F-T5-2..3, F-T6-1, F-T7-1..2)
+- final review round 2: CHANGES_REQUESTED (1 tier-1 finding: matcher "" and "*")
+- tests fast passed=16 failed=2 skipped=0 seconds=3.6
+- tests fast passed=18 failed=0 skipped=0 seconds=3.6
+- commit T3 91013c8001 hook runner
+- tests full passed=19784 failed=0 skipped=12 seconds=468.9
+- final review round 2 fix: F-T3-4 fixed (matcher "" and "*" match all)
+- tests full passed=19787 failed=0 skipped=12 seconds=523.8

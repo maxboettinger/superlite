@@ -1,39 +1,56 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash, Edit, Write, NotebookEdit, WebSearch, WebFetch): holds the in-process researcher (payload agent_type superlite:researcher; a fleet
 # research worker started with --agent superlite:researcher too) to the read-only allowlist
-# fleet_roles.RESEARCH_BASH and RESEARCH_DENY (#987). Plugin agent frontmatter cannot set permissionMode or
-# hooks (#809), so this hook is the binding. The agent file lists Write, Edit, WebSearch and WebFetch for the fleet,
-# so the hook also refuses those and NotebookEdit unless SUPERLITE_FLEET_ROLE is research (#1252); there the
-# fleet's permission flags decide.
+# fleet_roles.RESEARCH_BASH, RESEARCH_READ and RESEARCH_DENY (#987, #1538). Plugin agent frontmatter cannot set permissionMode or
+# hooks (#809), so this hook is the binding. The agent file lists Write, Edit, WebSearch and WebFetch for the fleet.
+# In process: WebSearch and WebFetch pass; NotebookEdit is refused here (#1252); Write and Edit pass only for the
+# `Output:` file of the researcher's own launch prompt, read from its transcript (#1538). With SUPERLITE_FLEET_ROLE
+# research the gated tools pass and the fleet's permission flags decide.
 #
-# Every other payload exits 0 before any process starts (one bash regex). A researcher's call is judged by
-# `sl fleet_roles research-bash` (Python 3.10+, guard_lex.split). Exit 2 blocks (message on stderr) only when
-# the judge exits 2 with its `Blocked: the researcher` message; anything else, including malformed input,
-# a failed helper and no Python 3.10+, exits 0 with no output (fail open). Bash 3.2 syntax.
+# Every other payload exits 0 before any process starts (one bash regex). A researcher's Bash, Write and Edit call is judged by
+# `sl fleet_roles research-bash` (Python 3.10+, guard_lex.split). It fails closed: exit 2 (message on stderr) unless the judge
+# exits 0, or exits 2 with its `Blocked: the researcher ` message, which is passed on. A failed helper, no Python 3.10+ and
+# malformed output refuse the call with a fixed message. Bash 3.2 syntax.
 
 IFS= read -r -d '' input   # builtin; returns 1 at EOF, which is fine
 re_agent='"agent_type"[[:space:]]*:[[:space:]]*"superlite:researcher"'
 [[ $input =~ $re_agent ]] || exit 0
 
-re_gated='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|NotebookEdit|WebSearch|WebFetch)"'
-if [[ $input =~ $re_gated ]] && [ "${SUPERLITE_FLEET_ROLE:-}" != research ]; then
-  # decided here, not by the helper: a failed helper must not open these tools (#1252)
-  msg="Blocked: the researcher writes no file and uses no web tool outside a fleet research worker (hooks/researcher-bash, #1252): ${BASH_REMATCH[1]}."$'\n'
-  msg="$msg"'A fleet research worker may: its brief'"'"'s `Output:` line names the one file it may write, and `sl fleet spawn --role research --web` gives it WebSearch and WebFetch.'$'\n'
-  msg="$msg"'A refused call is an answer: say what you could not do and never retry it another way.'
-else
+re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
+tool=Bash
+[[ $input =~ $re_tool ]] && tool="${BASH_REMATCH[1]}"
+fleet=0
+[ "${SUPERLITE_FLEET_ROLE:-}" = research ] && fleet=1
+
+judge=0
+case "$tool" in
+  WebSearch|WebFetch) exit 0 ;;
+  NotebookEdit)
+    [ "$fleet" = 1 ] && exit 0
+    # decided here, not by the helper: a failed helper must not open this tool (#1252)
+    msg="Blocked: NotebookEdit is refused for the researcher outside a fleet research worker (hooks/researcher-bash, #1252): ${tool}."$'\n'
+    msg="$msg"'Only NotebookEdit is refused: the researcher may still write its brief'"'"'s `Output:` file and use WebSearch and WebFetch.'$'\n'
+    msg="$msg"'A refused call is an answer: say what you could not do and never retry it another way.' ;;
+  Write|Edit) [ "$fleet" = 1 ] && exit 0; judge=1 ;;
+  Bash) judge=1 ;;
+  *) exit 0 ;;
+esac
+
+if [ "$judge" = 1 ]; then
   sl="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/sl"
   msg="$( { printf '%s' "$input" | bash "$sl" fleet_roles research-bash >/dev/null; } 2>&1 )"
   rc=$?
-  [ "$rc" = 2 ] || exit 0
-  case "$msg" in "Blocked: the researcher "*) ;; *) exit 0 ;; esac
+  [ "$rc" = 0 ] && exit 0
+  if [ "$rc" != 2 ]; then rc=1; else case "$msg" in "Blocked: the researcher "*) ;; *) rc=1 ;; esac; fi
+  if [ "$rc" = 1 ]; then
+    msg="Blocked: the researcher call could not be checked (hooks/researcher-bash, #1538): ${tool}."$'\n'
+    msg="$msg"'The check helper failed or Python 3.10+ is missing, so the call is refused (fail closed).'$'\n'
+    msg="$msg"'A refused call is an answer: say what you could not do and never retry it another way.'
+  fi
 fi
 
 line1="${msg%%$'\n'*}"
 reason="${line1#*'): '}"; reason="${reason%.}"
-re_tool='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
-tool=Bash
-[[ $input =~ $re_tool ]] && tool="${BASH_REMATCH[1]}"
 rule=research-tools
 [ "$tool" = Bash ] && rule=research-bash
 if . "${BASH_SOURCE[0]%/*}/telemetry.sh" 2>/dev/null; then

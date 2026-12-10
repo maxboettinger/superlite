@@ -9,7 +9,7 @@ import pytest
 
 import test_autocommit as ac
 from test_finish_archive_commit_1175 import quiet, repo  # noqa: F401 (fixtures: clean git env, a finish checkout)
-from test_finish_archive_commit_1175 import run as run_finish
+from test_finish_archive_commit_1175 import plan_subject, run as run_finish
 
 sys.path.insert(0, str(ac.SCRIPTS))
 import autocommit  # noqa: E402
@@ -178,17 +178,18 @@ def test_finish_archive_commit_uses_stored(repo, capsys):  # noqa: F811
     autocommit.set_trailers(["A: 1"], repo)
     code, out = run_finish(repo, capsys, "--trailer", "A: 1")
     assert code == 0, out
-    assert message(repo, "HEAD") == "Archive run plan: plan, build report and ledger\n\nA: 1\n"
+    assert message(repo, "HEAD") == plan_subject() + "\n\nA: 1\n"
 
 
 def test_finish_in_app_folder_uses_checkout_trailers(repo, capsys):  # noqa: F811
     """A monorepo app's run folder: `autocommit trailers --plan` stores at the checkout's top, finish reads there."""
     app = repo / "app"
     (app / ".superlite").mkdir(parents=True)
+    (app / "docs" / "plans").mkdir(parents=True)  # the app folder is the archive root (#1560)
     for name in ("progress.md", "plan.md"):
         (repo / ".superlite" / name).rename(app / ".superlite" / name)
     r = sl(repo, "trailers", "--plan", str(app / ".superlite" / "plan.md"), "--trailer", "A: 1")
     assert r.returncode == 0, r.stdout + r.stderr
     code, out = run_finish(app, capsys)
     assert code == 0, out
-    assert message(repo, "HEAD") == "Archive run plan: plan, build report and ledger\n\nA: 1\n"
+    assert message(repo, "HEAD") == plan_subject() + "\n\nA: 1\n"

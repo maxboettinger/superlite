@@ -77,7 +77,9 @@ def lead_argv(sl_path: str | Path, model: str, window: int | None = None, effort
     if plugin_dir:  # a sealed lead loads the plugin of the commit under test (#1051) | O(1)
         argv += ["--plugin-dir", str(plugin_dir)]  # O(1)
     if ship:  # a plan lead never ships: main decides the integration (#906) | O(1)
-        argv += ["--allowedTools", "Bash(maxapp ship *)", f"Bash({sl_path} backlog ship *)"]  # O(1)
+        import ship_tool  # O(1)
+        tool = ship_tool.name()  # O(1)
+        argv += ["--allowedTools", *([f"Bash({tool} ship *)"] if tool else []), f"Bash({sl_path} backlog ship *)"]  # O(1)
     if deny is not None or mcp_config:  # a lean start: only the servers named, no browser bridge | O(1)
         argv += ["--strict-mcp-config"] + (["--mcp-config", str(mcp_config)] if mcp_config else []) + ["--no-chrome"]  # O(1)
     argv += ["--disallowedTools", "AskUserQuestion", *dict.fromkeys(d for d in (deny or []) if d != "AskUserQuestion")]  # O(d)
@@ -125,15 +127,6 @@ def _lead_mcp(rc: dict[str, Any], wid: str, worktree: str | Path, lsd: str | Pat
         return fleet_mcp.write_config(lsd, kept) if kept else None  # O(k)
     except Exception as e:  # noqa: BLE001 | O(1)
         print(f"{wid} mcp: none: {e}", file=sys.stderr)  # O(1)
-        return None  # O(1)
-
-
-def _session(name: str) -> str | None:  # O(1) the agent's Claude session id, or None; never raises (older herdr clients lack agent_session)
-    try:  # O(1)
-        fn = getattr(fleet.hc, "agent_session", None)  # O(1)
-        sid: str | None = fn(name) if fn else None  # O(1)
-        return sid  # O(1)
-    except Exception:  # noqa: BLE001 | O(1)
         return None  # O(1)
 
 
@@ -192,7 +185,7 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     mcp = _lead_mcp(rc, wid, worktree, lsd, cdir, base)  # O(n + f)
     argv = lead_argv(sl, model, lead.get("autocompact") or main_window(base, model), lead.get("effort"), list(lead.get("deny") or []), mcp, ship, settings=seal, plugin_dir=plugin_dir() if seal else None)  # O(k)
     run_config.write_active(lsd, rc)  # the run's config snapshot, read by the lead's workers | O(f)
-    record = {"name": name, "account": account, "agent": "lead", "tier": model, "state": "starting", "task": None, "role": "lead",  # O(1)
+    record = {"name": name, "account": account, "agent": "lead", "tier": model, "state": "starting", "task": None, "role": "lead", "profile": shared,  # O(1)
               "one_turn": False, "lead_sd": lsd_s, "worktree": wt, "run_config": rc.get("id"), "launch": {"argv": argv, "env": wenv, "cwd": wt}}
     record["spawned"] = int(time.time() * 1000)  # ms | O(1)
     if plan:  # the plan this lead builds (#906) | O(1)
@@ -264,8 +257,8 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     if fleet.ac.sign_in_screen(seen):  # the start left the sign-in screen up (#880) | O(s)
         fail("", seen, signed_out=True)  # O(s)
     fs.set_state(main_sd, wid, "ready")  # O(w)
-    sid = _session(name)  # O(1)
-    if sid:  # O(1)
+    sid = fleet._hc_call("agent_session", name)  # O(1)
+    if isinstance(sid, str) and sid:  # O(1)
         _record_session(main_sd, wid, sid)  # O(w)
     fleet._launch_line(main_sd, wid, "lead", model, account, pane)  # O(1)
     fleet._INFLIGHT.clear()  # O(1)
@@ -288,7 +281,7 @@ def plan_brief(plan: str | Path, worktree: str | Path, sl: str | Path) -> str:  
         f"Simulators: append the UDID of each simulator you or a worker creates (`xcrun simctl create` or `clone`; a checker's `Simulators:` line marks its created ones) as one line to {worktree}/.superlite/simulators.txt; never list one you did not create; erase a clone before its first boot (`xcrun simctl erase <udid>`); shut down and delete each listed one before you end your turn with DONE; copy this sentence into every worker brief.",
         bb.WAVE_WAIT.format(sl=sl),
         'Never ask the user (AskUserQuestion is off): a major decision or an uncertainty goes to .superlite/question.json ({"questions": [...]}, the AskUserQuestion shape, 1 to 4 questions, your recommended option first and labelled "(Recommended)"); let running workers finish, then end your turn with Status: NEEDS_DECISION. Main answers with a message; continue from it. Rule minor and medium choices yourself and write each as one `Ruling: ...` line in .superlite/notes.md.',
-        "Commit every task with commit_task on this worktree's branch. Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: main decides the integration after your DONE.",
+        f"Commit every task with commit_task on this worktree's branch ({bb.CHECKPOINT_RULE.format(sl=sl)}). Never push, merge, open a pull request, bump a version (unless a plan task says to) or ship: main decides the integration after your DONE.",
         f"Archive: after `{sl} finish` and the run its `stamp:` line names, and before Status: DONE, run `{sl} orchestrator end --plan .superlite` as your last command: it moves this run's records (progress, incidents, metrics, briefs, test summaries, with the plan and its build report) into the main checkout's .superlite/runs/ so they outlive this worktree. If you forget, `sl fleet stop` archives a finished run left open. A fix round main sends after DONE reopens the run first with `{sl} orchestrator set ai --plan .superlite` and ends it the same way.",
         bb.FIX_ROUND.format(sl=sl),
         "End: Status: DONE once every plan task is committed, the final review approved and every test layer the changed paths require ran green; Status: DONE_WITH_CONCERNS with one `Not run: <check> - <why>` line per check you could not run; Status: NEEDS_DECISION as above; otherwise Status: BLOCKED with the reason. Then the JSON block.",

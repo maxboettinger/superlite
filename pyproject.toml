@@ -48,6 +48,7 @@ exclude = [  # fixture trees: planted-bug tasks, reference solutions, hidden tes
     "bench/reference/**",
     "bench/ladder10/**",
     "bench/hidden_tests/**",
+    "bench/capabilities/tasks/**",
     "tests/scripts/fixtures/**",
 ]
 
@@ -72,6 +73,7 @@ extend-exclude = [  # fixture trees, as in [tool.ty.src]
     "bench/reference",
     "bench/ladder10",
     "bench/hidden_tests",
+    "bench/capabilities/tasks",
     "tests/scripts/fixtures",
 ]
 

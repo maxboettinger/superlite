@@ -98,7 +98,7 @@ def test_from_main_refusals(fm, capsys, monkeypatch):
 def test_from_main_waits_for_another_batch(fm, capsys):
     sh = fm
     ship_lock.acquire(sh.lock, B2, None, 9_000); sh.live = {AG, "sl-x-w5"}
-    assert go(capsys, "--wait", "0") == (4, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 merge --from-main again, or add --wait to queue until free\n")
+    assert go(capsys, "--wait", "0") == (0, "WAIT: ship lock held by B2 (W5), queue place 1 of 1; run sl backlog ship B1 merge --from-main again, or add --wait to queue until free\n")
     assert ship_lock.holder(sh.lock)["batch"] == "B2"
     assert ["git", "fetch", "origin"] not in sh.calls
 
@@ -106,10 +106,10 @@ def test_from_main_waits_for_another_batch(fm, capsys):
 def test_from_main_rerun_keeps_the_lock_as_main(fm, capsys):
     sh = fm
     sh.replies["maxapp ship -C"] = (4, "running")
-    assert go(capsys) == (4, "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)\n")
+    assert go(capsys) == (0, "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)\n")
     assert ship_lock.holder(sh.lock) == {"batch": "B1", "lead": "main", "agent": None, "repo": "o/r", "time": 10_000}
     assert b1(sh)["state"] == "parked" and sh.stops == []
-    assert go(capsys) == (4, "RERUN: sl backlog ship B1 merge --from-main (run 2 of 5)\n")
+    assert go(capsys) == (0, "RERUN: sl backlog ship B1 merge --from-main (run 2 of 5)\n")
 
 
 def test_from_main_conflict_aborts_and_releases(fm, capsys):
@@ -171,7 +171,7 @@ def test_from_main_rerun_skips_sync_and_bump(fm, capsys):
     sh.replies["git show origin/main:package.json"] = (0, '{"version": "1.5.8"}\n')
     sh.replies["maxapp ship -C"] = (4, "running")
     rc, out = go(capsys)
-    assert rc == 4 and out.splitlines() == ["B1 version 1.5.9 (origin/main is at 1.5.8)", "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)"]
+    assert rc == 0 and out.splitlines() == ["B1 version 1.5.9 (origin/main is at 1.5.8)", "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)"]
     sh.calls.clear()
     sh.replies["maxapp ship -C"] = (0, SHIPPED)
     assert go(capsys) == (0, f"tag v1.5.9 skipped: no merge commit\nB1 shipped PR #301 1.5.9 summary={sh.sd / 'backlog' / 'B1.md'}\n")
@@ -185,7 +185,7 @@ def test_from_main_takes_over_its_lead_lock(fm, capsys):
     ship_lock.acquire(sh.lock, {"batch": "B1", "lead": "W1", "agent": AG, "repo": "o/r"}, None, 9_000)
     sh.live = {AG}
     sh.replies["maxapp ship -C"] = (4, "running")
-    assert go(capsys) == (4, "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)\n")
+    assert go(capsys) == (0, "RERUN: sl backlog ship B1 merge --from-main (run 1 of 5)\n")
     assert ["git", "fetch", "origin"] in sh.calls and ["git", "rebase", "origin/main"] in sh.calls
     assert ship_lock.holder(sh.lock) == {"batch": "B1", "lead": "main", "agent": None, "repo": "o/r", "time": 10_000}
     sh.replies["maxapp ship -C"] = (0, SHIPPED)

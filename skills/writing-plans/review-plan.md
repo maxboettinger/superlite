@@ -2,8 +2,8 @@
 
 ## Human orchestrator: the two phases
 
-1. Write the review plan, small requests too (one-page form): `<plans>/<date>-<topic>.review.md`, plain words with diagrams, no taskgraph and no code outside its `## Key code changes` snippets (`review-plan.md`). Before you show it, run `sl plan_tools lint --plan <path>`: a `.review.md` path gets only the review-plan checks (the snippet caps), and it writes nothing. Nothing is built, dispatched or written except this file before the human's approving reply.
-2. Show it in plain text, not AskUserQuestion (the hook checks your typed reply; an AskUserQuestion answer does not count): the path, a five-line summary and "Reply approve to start, or tell me what to change". END THE TURN and do nothing else until the human replies; changes mean revise and ask again.
+1. Write the review plan, small requests too (one-page form): `<plans>/<date>-<topic>.review.md`, plain words with diagrams, no taskgraph and no code outside its `## Key code changes` snippets (`review-plan.md`). Before you show it, run `sl plan_tools lint --plan <path>`: a `.review.md` path gets only the review-plan checks (the snippet caps and, when the section exists, the Coverage table), and it writes nothing. Nothing is built, dispatched or written except this file before the human's approving reply.
+2. The hook records a typed reply only after `sl orchestrator set human` (brainstorming step 2 runs it in the launch checkout, before `worktree ensure`). Show it in plain text, not AskUserQuestion (the hook checks your typed reply; an AskUserQuestion answer counts only when its question or picked option names approval): the path, a five-line summary and "Reply approve to start, or tell me what to change". END THE TURN and do nothing else until the human replies; changes mean revise and ask again.
 3. Only after an approving reply: `sl orchestrator approve --review <path>` (refused without a fresh human reply; `lint --stable`, `dispatch`, `wave0` and `build_prime` refuse until then).
 4. Write the machine plan `<plans>/<date>-<topic>.md` from the approved review plan, in the order of `SKILL.md` Plan shape (same tasks and scope, header `**Review plan:** <path>`, and the review plan's `## Coverage` table copied unchanged), then `schedule --insert`, `lint --stable`, and dispatch the stable set in the same turn.
 5. It patches the FIX tasks, re-lints and dispatches the newly stable ones without asking again, as long as each fix stays inside what was approved (sizes, splits, stubs, field corrections). A fix that changes scope, an interface the human saw, or the spec coverage goes back to the human as one question. AI orchestrator: no review plan, straight to the machine plan.
@@ -28,7 +28,7 @@ reply recorded by the hook; records the path and its sha256 in `.superlite/orche
 6. `## How it gets built`: a mermaid diagram of the build flow: what runs in parallel and what must wait (waves or lanes),
    at most 12 nodes. Optionally a mermaid `gantt` of the rough schedule.
 7. `## Decisions you can change`: each open choice with its default, for example `Storage: files on disk (default) | a database`.
-8. `## Coverage`: the coverage table in plain words: settled with where, ruled with the default, not applicable, spike, or open with the question. No row is open when you ask for approval.
+8. `## Coverage`: the coverage table `| Category | State | Basis |`, one row per category (`sl coverage` prints them all): settled with where, ruled with the default, n/a with why, spike with its task, or open with the question, the basis in plain words. No row is open when you ask for approval. Plan lint checks the table on the review plan, so the machine plan copies it unchanged.
 9. `## Risks`: what could go wrong and what we do about it.
 10. `## Out of scope`: what this will not do.
 11. `## How we will know it works`: acceptance checks a human can verify.

@@ -43,7 +43,7 @@ def test_groups_by_owning_task_with_the_highest_tier(run):
                      f"fixer tier=opus brief={b / 'fix-F-T2-1.md'} files=src/b.py,src/c.py task=T2"]
     t1 = (b / "fix-F-T1-1.md").read_text()
     assert "- F-T1-1 src/a.py:12 - off by one - use <= (tier 1, from FR1)" in t1 and "- F-T1-2 tests/test_a.py:4 - p - x (tier 2, from R-T1)" in t1
-    assert "F-T1-3" not in t1 and f"PLAN={plan.resolve()}" in t1 and "/sl/sl commit_task T1 --plan" in t1 and ".superlite/fixes/<id>.md" in t1
+    assert "F-T1-3" not in t1 and f"PLAN={plan.resolve()}" in t1 and f"/sl/sl commit_task T1 --fix F-T1-1,F-T1-2 --plan {plan.resolve()}" in t1 and ".superlite/fixes/<id>.md" in t1
 
 def test_ids_continue_after_earlier_rounds(run):
     root, sd, plan, report = run

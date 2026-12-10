@@ -1,4 +1,4 @@
-"""commit_task: a tracked, modified test under tests/ that no task owns joins the committing task."""
+"""commit_task: a tracked, modified test under tests/ that no task owns stays out of the checkpoint unless --also or --claim names it (#1505)."""
 import json
 import os
 import sys
@@ -31,34 +31,6 @@ def commit(repo, env=ENV):
 def incidents(repo):
     p = repo / ".superlite" / "incidents.jsonl"
     return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()] if p.exists() else []
-
-
-def test_modified_shared_test_joins_task(tmp_path):
-    repo = repo_with_shared(tmp_path)
-    write(repo, "src/a.py", "X = 1\n")
-    write(repo, SHARED, "def test_s():\n    assert 1 == 1\n")
-    r = commit(repo)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert r.stdout.strip() == git(repo, "rev-parse", "HEAD")
-    assert f"shared-test {SHARED}" in r.stderr
-    assert f"shared-test" not in r.stdout
-    assert git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == ["src/a.py", SHARED]
-    inc = [i for i in incidents(repo) if i.get("kind") == "workaround"]
-    assert len(inc) == 1 and "T1: shared test adjusted" in json.dumps(inc[0])
-    assert inc[0].get("resolution") == "accepted"
-
-
-def test_shared_test_joins_checkpoint(tmp_path):
-    repo = repo_with_shared(tmp_path)
-    write(repo, "src/a.py", "X = 1\n")
-    write(repo, SHARED, "def test_s():\n    assert 1 == 1\n")
-    r = commit(repo, SRC_ENV_OFF)
-    assert r.returncode == 0, r.stdout + r.stderr
-    sha = r.stdout.strip()
-    assert git(repo, "show", "--name-only", "--format=", sha).splitlines() == ["src/a.py", SHARED]
-    assert git(repo, "show", f"{sha}:{SHARED}") == "def test_s():\n    assert 1 == 1"
-    state = json.loads((repo / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))
-    assert set(state["entries"][-1]["files"]) == {"src/a.py", SHARED}
 
 
 def test_new_unowned_test_still_blocks(tmp_path):
@@ -109,7 +81,7 @@ def test_changed_entries(tmp_path, monkeypatch):
     assert commit_task.changed_files() == ["src/new.py", SHARED]
 
 
-def test_t0_never_takes_shared_test(tmp_path):
+def test_t0_leaves_unowned_test(tmp_path):
     repo = repo_with_shared(tmp_path)
     plan = (repo / "plan.md").read_text(encoding="utf-8")
     plan += "\n### T0 · setup · Complexity 1 · Est. context 5k · Est. time 1 min\n\n**Owns:** `cfg/x.txt`\n"
@@ -119,9 +91,9 @@ def test_t0_never_takes_shared_test(tmp_path):
     write(repo, "cfg/x.txt", "1\n")
     write(repo, SHARED, "def test_s():\n    assert 2 == 2\n")
     r = run("commit_task", "T0", "--plan", "plan.md", cwd=repo, env=ENV)
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert f"out-of-scope {SHARED}" in r.stdout
-    assert "shared-test" not in r.stderr
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(repo, "show", "--name-only", "--format=", r.stdout.strip()).splitlines() == ["cfg/x.txt"]
+    assert f"left uncommitted (a test outside T0's Owns;" in r.stderr
 
 
 def test_changed_entries_path_with_space(tmp_path, monkeypatch):
@@ -142,30 +114,28 @@ def test_checkpointed_shared_test_not_retaken(tmp_path):
     repo = repo_with_shared(tmp_path)
     write(repo, "src/a.py", "X = 1\n")
     write(repo, SHARED, "def test_s():\n    assert 1 == 1\n")
-    r1 = _t(repo, "T1")
-    assert r1.returncode == 0 and f"shared-test {SHARED}" in r1.stderr
+    r1 = run("commit_task", "T1", "--also", SHARED, "--ruling", "R", "--plan", "plan.md", cwd=repo, env=SRC_ENV_OFF)
+    assert r1.returncode == 0, r1.stdout + r1.stderr
     write(repo, "src/b.py", "B = 1\n")
     r2 = _t(repo, "T2")
     assert r2.returncode == 0, r2.stdout + r2.stderr
-    assert "shared-test" not in r2.stderr
+    assert "left uncommitted (a test outside" not in r2.stderr
     state = json.loads((repo / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))
     assert SHARED not in state["entries"][-1]["files"]
-    inc = [i for i in incidents(repo) if "shared test adjusted" in json.dumps(i)]
-    assert len(inc) == 1
 
 
-def test_shared_test_changed_again_is_retaken(tmp_path):
+def test_ruled_test_changed_again_stays_with_its_claimer(tmp_path):
     repo = repo_with_shared(tmp_path)
     write(repo, "src/a.py", "X = 1\n")
     write(repo, SHARED, "def test_s():\n    assert 1 == 1\n")
-    assert _t(repo, "T1").returncode == 0
+    assert run("commit_task", "T1", "--also", SHARED, "--ruling", "R", "--plan", "plan.md", cwd=repo, env=SRC_ENV_OFF).returncode == 0
     write(repo, "src/b.py", "B = 1\n")
     write(repo, SHARED, "def test_s():\n    assert 2 == 2\n")
     r2 = _t(repo, "T2")
     assert r2.returncode == 0, r2.stdout + r2.stderr
-    assert f"shared-test {SHARED}" in r2.stderr
+    assert "left uncommitted (claimed by T1, changed after its checkpoint; run commit_task T1)" in r2.stderr
     state = json.loads((repo / ".superlite" / "checkpoints.json").read_text(encoding="utf-8"))
-    assert SHARED in state["entries"][-1]["files"]
+    assert SHARED not in state["entries"][-1]["files"]
 
 
 def test_claimed_test_not_swept_as_shared(tmp_path):

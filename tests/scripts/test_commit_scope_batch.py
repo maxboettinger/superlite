@@ -164,13 +164,13 @@ def test_also_directory_entry_recorded(tmp_path):
     assert "out-of-scope" not in r.stdout
 
 
-def test_tracked_tests_docs_md_takes_shared_test_path(tmp_path):
+def test_tracked_tests_docs_md_joins_its_folder_owner(tmp_path):
     repo = setup(tmp_path, "tests/docs.md")
     write(repo, "src/a.py", "A = 1\n")
     write(repo, "tests/docs.md", "changed\n")
     r = commit(repo, "T1")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "shared-test tests/docs.md" in r.stderr
+    assert "left uncommitted (a test outside T1's Owns;" not in r.stderr
     assert "tests/docs.md" in entries(repo)[-1]["files"]
 
 

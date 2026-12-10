@@ -42,7 +42,7 @@ import sys  # O(1)
 import time  # O(1)
 from dataclasses import dataclass, field, replace  # O(1)
 from fnmatch import fnmatchcase  # O(1)
-from typing import TYPE_CHECKING, Any, Literal  # O(1)
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple  # O(1)
 
 if TYPE_CHECKING:  # O(1) names needed for types only
     import subprocess  # O(1)
@@ -99,8 +99,8 @@ TILDE_FORM = {"HOME": "~", "PWD": "~+", "OLDPWD": "~-"}  # variable -> the tilde
 KNOWN = frozenset({"PWD", "CLAUDE_PROJECT_DIR", "HOME", "IFS", "TMPDIR"})  # names whose value before the command the guard reads itself | O(1)
 PREFIXED = KNOWN | {"PATH"}  # a per-command NAME=value of these is unknown in the command's bodies (PATH: another mktemp, #1217) | O(1)
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")  # O(1)
-PID_PLACEHOLDER = "00"  # what `$$` reads as: digits with a leading zero, so no real PID, only the literal folder is judged | O(1)
-VAR = re.compile(r"\$(?:\$|\{([A-Za-z_][A-Za-z0-9_]*)(:\?[^{}$`\"'\\]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")  # `$$`, `$NAME`, `${NAME}`, `${NAME:?message}` with a plain message (#1469) | O(1)
+PID_PLACEHOLDER = "00"  # what `$$` and `$?` read as: digits with a leading zero, so no real PID, only the literal folder is judged | O(1)
+VAR = re.compile(r"\$(?:[$?]|\{([A-Za-z_][A-Za-z0-9_]*)(:\?[^{}$`\"'\\]*)?\}|([A-Za-z_][A-Za-z0-9_]*))")  # `$$`, `$?`, `$NAME`, `${NAME}`, `${NAME:?message}` with a plain message (#1469) | O(1)
 EXCLUDE_SUB = re.compile(r"^(?:\$\(\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*\)|`\s*git\s+rev-parse\s+--git-path\s+info/exclude\s*`|\$\(\s*git\s+rev-parse\s+--git-common-dir\s*\)/info/exclude|`\s*git\s+rev-parse\s+--git-common-dir\s*`/info/exclude)$")  # git's own answer for the local exclude file | O(1)
 SHADOW = re.compile(r"\bgit\s*\(\)|\bfunction\s+git\b|\balias\s+git\b|\bPATH\+?=|\bGIT_")  # a command that may redirect or replace git itself | O(1)
 STAYS = (".superlite/*",)  # folders a write may name from an unknown directory: it sits at the root or not at all | O(1)
@@ -111,8 +111,21 @@ UNRESOLVED_HINT = ("The guard cannot resolve this target: name the path literall
 SOURCE_HINT = ("The guard cannot read a program given as `<(...)`: `source <(...)` passes only as a print-only `sed -n`, `cat`, "
                "`head` or `tail` of git-tracked files. Else write the lines to {scratch}/defs.sh in one call, then run "
                "`. {scratch}/defs.sh` in the next; a script there is judged by its text.")  # O(1)
+EVAL_ALSO = "For several paths, write one `--also PATH` per path in the command."  # EVAL_HINT's last sentence, kept after a capture hint (#1503) | O(1)
 EVAL_HINT = ("eval runs text the guard cannot read (a captured `wait:` line, a variable): print the text in one call, then run "
-             "the printed command literally in the next.")  # O(1)
+             "the printed command literally in the next. " + EVAL_ALSO)  # O(1)
+SUBPROCESS_HINT = ("The guard reads a subprocess call when it can resolve the program and every argument that names code or a write "
+                   "target: write the program as a string literal (`['sl', 'fleet', 'spawn', '--brief', p]`; a list name bound once "
+                   "to a literal list counts too), and no `+` tail or `*` splat of a list built at run time. Or run one literal "
+                   "`sl ...` Bash call per brief.")  # O(1)
+SUBPROCESS_WORD = re.compile(r"^\? \(from [^:()]+: subprocess (?:program|argument \d+) is not a string literal\)$")  # the unresolved word of a subprocess call the guard cannot read (#1503) | O(1)
+SCRIPT_HINT = ("The guard cannot resolve a path that the script line named below writes: build the path from string literals. "
+               "In Python, sys.argv[N] of an argument the command gives literally counts as a literal, and a write below "
+               ".superlite/scratch/ or .superlite/briefs/ may leave only the file name unknown. A path that a function "
+               "returns stays unknown.")  # O(1)
+SCRIPT_WORD = re.compile(r"^\? \(from [^:()]+: script line \d+: .+\)$")  # the unresolved word that names the script line behind a `?` (#1503) | O(1)
+NODE_CHECK = frozenset({"--check", "-c"})  # the only node options beside which a check stays a read (#1504) | O(1)
+NAME_PART = re.compile(r"\$(?:\{\w+\}|\w+)")  # a plain `$NAME` or `${NAME}` in a file name | O(1)
 CHANGED = ": this call changed the script"  # ends the unresolved word of a script this call wrote by a route whose text is not recorded (#1469) | O(1)
 CHANGED_HINT = ("This call changed the script, so its text is unknown to the guard: change the script in one Bash call and run it "
                 "in the next Bash call, where it is judged by its text.")  # O(1)
@@ -764,7 +777,7 @@ def _expand(text: str, st: _State, ctx: _Ctx, split: bool = True, quoted: bool =
     globbed = []  # O(1)
 
     def sub(m: re.Match[str]) -> str:  # O(p)
-        if m.group(0) == "$$":  # the shell's PID: digits, never a path part | O(1)
+        if m.group(0) in ("$$", "$?"):  # the shell's PID or last status: digits, never a path part | O(1)
             return PID_PLACEHOLDER  # O(1)
         name = m.group(1) or m.group(3)  # O(1)
         if name in st.vars:  # O(1)
@@ -938,6 +951,22 @@ def _exclude_sub_ok(text: str) -> bool:  # O(len(text)) | True when the text has
     return True  # O(1)
 
 
+def _brief_name(t: str, inn: tuple[str | None, ...], ctx: _Ctx) -> bool:  # O(d * s * p) | #1503: is t `<dir>/<name>` with plain $NAME parts only in the name, and dir <sd>/briefs or <sd>/scratch (or below) from every directory, with no `..`?
+    if ctx.mentions or "/" not in t or "`" in t:  # a protected name in the command wins: the target stays unknown, so the block names it | O(p)
+        return False  # O(1)
+    d, last = t.rsplit("/", 1)  # O(p)
+    if not d or "$" in d or "?" in d or _is_glob(d) or ".." in d.split("/") or "$" not in last or "$" in NAME_PART.sub("", last) or not last.strip("."):  # O(p)
+        return False  # O(1)
+    roots = [r for sd in ctx.sds for x in (_clean(_winpath(sd)), os.path.realpath(sd)) for r in (x.rstrip("/") + "/briefs", x.rstrip("/") + "/scratch")]  # O(s * p)
+    for base in inn:  # O(d)
+        if not d.startswith("/") and not base:  # an unknown directory | O(1)
+            return False  # O(1)
+        full = _clean(_winpath(d)) if d.startswith("/") else _clean((base or "") + "/" + d)  # O(p)
+        if not any(x == r or x.startswith(r + "/") for x in (full, os.path.realpath(full)) for r in roots):  # O(s * p)
+            return False  # O(1)
+    return bool(inn)  # O(1)
+
+
 def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str | None = None, flag: str = "", quoted: bool = False, redir: bool = False) -> Verdict | None:  # O(d * (p + depth)) | verdict for one target from every possible directory
     if _tilde_user(t):  # `~name/x`: a folder the guard cannot name | O(1)
         return _unknown(ctx, t)  # O(1)
@@ -954,6 +983,9 @@ def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str
     cut = bool(m) and "$" not in m.group(1) and "`" not in m.group(1)  # O(p)
     if cut:  # O(1)
         t, inn = m.group(1), (None,)  # O(1)
+    named = redir and not cut and _brief_name(t, inn, ctx)  # a redirect into the briefs or scratch folder whose file name only holds $NAME (#1503) | O(d * s * p)
+    if named:  # O(1)
+        t = t.rsplit("/", 1)[0] + "/?"  # judged as an unknown file in that folder | O(p)
     if t == "?" or "$" in t or "`" in t:  # not a literal: unknown | O(p)
         return _unknown(ctx, word)  # O(1)
     found = None  # O(1)
@@ -983,7 +1015,7 @@ def _check(t: str, inn: tuple[str | None, ...], st: _State, ctx: _Ctx, name: str
         v = _judge_path(t, base, ctx, name, stays=not cut)  # O(p + depth)
         if v is not None and (found is None or v.kind == "protected"):  # protected wins | O(1)
             found = v  # O(1)
-    if cut and found is not None:  # blocked only because $VAR was unknown: the verdict names that word too | O(1)
+    if (cut or named) and found is not None:  # blocked only because $VAR was unknown: the verdict names that word too | O(1)
         found.word = word  # O(1)
     return found  # O(1)
 
@@ -1150,7 +1182,7 @@ def _walk_text(text: str, st: _State, ctx: _Ctx, depth: int, force_cond: bool = 
         dirs = _union(start, st.dirs)  # O(d)
         wloop = wloop or ctx.rolled != rolled  # O(1)
         changed = dirs != start or (wloop and after != before) or ctx.alias_n != an  # a link added by the last walk may sit before a write of the next one | O(d + v)
-        if v is not None or not loop or not changed:  # O(1)
+        if v is not None or not (loop and wloop) or not changed:  # a for loop the walk unrolled ran each copy already | O(1)
             break  # O(1)
         st.dirs = start = dirs  # O(1)
         before, an = after, ctx.alias_n  # O(1)
@@ -1295,8 +1327,63 @@ def _lang_of(base: str) -> str:  # O(1) | the language an interpreter command ru
     return "py" if base.startswith(("python", "pypy")) else {"node": "js", "nodejs": "js", "bun": "js", "perl": "pl", "ruby": "rb", "php": "php"}[base]  # O(1)
 
 
+class _JsArgs(NamedTuple):  # what a node or bun command line holds
+    preloads: list[str]  # the modules its preload options name, in order
+    script: int | None  # index of the script file, None for code, a module or stdin
+    code: bool  # inline code (-e, -p, --eval, --print) before the script
+
+
+JS_PRELOAD = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "--preload"})  # node and bun options whose value is a module run before the script | O(1)
+JS_VAL = frozenset({"--input-type", "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title"})  # the other node options that take the next word as a value | O(1)
+JS_CODE = frozenset({"-e", "-p", "--eval", "--print", "-pe", "-ep"})  # node's inline-code options, each followed by the code | O(1)
+
+
+def _js_args(w: list[str]) -> _JsArgs:  # O(w) | one scan of node's own options: preload modules, script index, inline-code flag; words after the script are its arguments
+    pre: list[str] = []  # O(1)
+    code = False  # O(1)
+    i, n = 1, len(w)  # O(1)
+    while i < n:  # O(w)
+        x = w[i]  # O(1)
+        if x == "--":  # O(1)
+            return _JsArgs(pre, i + 1 if i + 1 < n and not code else None, code)  # O(1)
+        if x == "-":  # stdin | O(1)
+            return _JsArgs(pre, None, code)  # O(1)
+        if x in JS_PRELOAD:  # O(1)
+            if i + 1 < n:  # O(1)
+                pre.append(w[i + 1])  # O(1)
+            i += 2  # O(1)
+        elif x in JS_CODE:  # O(1)
+            code = True  # O(1)
+            i += 2  # O(1)
+        elif x in JS_VAL:  # O(1)
+            i += 2  # O(1)
+        elif x.startswith("-"):  # O(1)
+            m = re.match(r"--(require|import|loader|experimental-loader|preload)=(.*)", x, re.S)  # O(len(x))
+            if m:  # O(1)
+                pre.append(m.group(2))  # O(1)
+            elif re.match(r"--(eval|print)=", x):  # O(1)
+                code = True  # O(1)
+            i += 1  # O(1)
+        else:  # the script file; with inline code it is an argument | O(1)
+            return _JsArgs(pre, None if code else i, code)  # O(1)
+    return _JsArgs(pre, None, code)  # O(1)
+
+
+def _preloads(mods: list[str], c: _Cmd, st: _State, ctx: _Ctx, depth: int) -> Verdict | None:  # O(m * n) | the first verdict among node's preload modules: a local file judged like the script it runs before, a URL the guard cannot read unknown, a bare package or node: builtin passes
+    for mod in mods:  # O(m)
+        url = re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", mod) is not None  # O(len)
+        if mod.startswith("node:") or not (url or mod.startswith(("./", "../", "/"))):  # a package name or builtin resolves from node_modules, not from a file here | O(len)
+            continue  # O(1)
+        v = _unknown(ctx, mod) if url else _run_script(mod, "js", [], c, st, ctx, depth)  # O(n)
+        if v is not None:  # O(1)
+            return v  # O(1)
+    return None  # O(1)
+
+
 def _operand(base: str, w: list[str]) -> int | None:  # O(w) | index of the script file an interpreter runs, None for code, a module or stdin
     i, n, lang = 1, len(w), _lang_of(base)  # O(1)
+    if lang == "js":  # O(w)
+        return _js_args(w).script  # O(w)
     while i < n:  # O(w)
         x = w[i]  # O(1)
         if x == "-" or x in ("-m", "-c", "-e", "-E", "-p", "-r", "--eval", "--print") and not (x == "-r" and lang in ("js", "rb")) and not (x == "-E" and lang != "pl") and not (x == "-p" and lang != "js"):  # -E is a Python flag, -p a Perl one | O(1)
@@ -1387,6 +1474,8 @@ def _run_place(full: str, kern: bool, operand: str, lang: str | None, argv: list
         st2.nested = True  # O(1)
         return _walk_text(scripts[key], st2, ctx, depth + 1)  # O(n)
     if {full.lower(), real.lower()} & {k.lower() for k in st.shared["wrote"]}:  # O(s)
+        return _unknown(ctx, operand + CHANGED)  # O(p)
+    if any(k.endswith("/?") and x.startswith(k[:-1].lower()) for k in st.shared["wrote"] for x in (full.lower(), real.lower())):  # a folder this call wrote a file of unknown name into (#1503): the script may be that file | O(s * p)
         return _unknown(ctx, operand + CHANGED)  # O(p)
     if _copied(full, st):  # O(c)
         return _unknown(ctx, f"{operand}: a copy in this call may have written it; copy it by its literal name to have its text judged")  # O(1)
@@ -2196,7 +2285,21 @@ def _targets(words: list[str], dyn: list[bool], base: str, xargs: bool, c: _Cmd,
     m = INTERP.match(base)  # O(1)
     if m:  # O(1)
         flag = {"node": "-e", "nodejs": "-e", "bun": "-e", "perl": "-e", "ruby": "-e", "php": "-r"}.get(base, "-c")  # O(1)
-    has_code = m is not None and (flag in w[1:] or (flag == "-c" and "-m" in w[1:]))  # O(w)
+    js = _js_args(w) if m and _lang_of(base) == "js" else None  # node, nodejs, bun: preloads, script and inline code from one scan | O(w)
+    has_code = m is not None and (js.code if js else flag in w[1:] or (flag == "-c" and "-m" in w[1:]))  # O(w)
+    if js and js.preloads:  # a preload runs before the script: judged like it | O(m * n)
+        v = _preloads(js.preloads, c, st, ctx, depth)  # O(m * n)
+        if v is not None:  # O(1)
+            return v  # O(1)
+    if m and not has_code and base in ("node", "nodejs"):  # `node --check FILE` reads the file (#1504); only node's own options before the file count, a later `-c` is the script's argument | O(w)
+        opts = []  # O(1)
+        for x in w[1:]:  # O(w)
+            if x == "--" or not x.startswith("-"):  # `--` or the file operand ends node's options | O(1)
+                break  # O(1)
+            opts.append(x)  # O(1)
+        node_options = "NODE_OPTIONS" in os.environ or "NODE_OPTIONS" in st.vars or "NODE_OPTIONS" in ctx.text or any("NODE_OPTIONS" in x for x in c.seg.words)  # it can preload code: hook environment, assignment, prefix or env word | O(n + w)
+        if opts and NODE_CHECK.issuperset(opts) and not node_options:  # an allow list: any other option may run code or write | O(w)
+            has_code = True  # its file operand is a read: no script run to judge | O(1)
     if m and not has_code:  # an interpreter's script file: written by heredoc in this call, or by this session | O(w)
         i = _operand(base, w)  # O(w)
         lang = _lang_of(base)  # O(1)
@@ -2771,9 +2874,14 @@ def _assign(st: _State, name: str, new: str | None) -> None:  # O(1) | set a she
     st.vars[name] = new  # O(1)
 
 
+def _redir_text(r: Redirect) -> str:  # O(1) | a write redirect as written: its fd, then `op target` (an fd duplicate `>&2`, `2>&-` with no space)
+    dup = r.op == ">&" and (r.target == "-" or r.target.removesuffix("-").isdigit())  # O(1)
+    return f"{r.fd}{r.op}{r.target}" if dup else f"{r.fd}{r.op} {r.target}"  # O(1)
+
+
 def _seg_text(seg: Segment) -> str:  # O(w + redirects) | the segment's words, then each write redirect as `op target`
     parts = list(seg.words)  # O(w)
-    parts += [f"{r.op} {r.target}" for r in seg.redirects if r.op in WRITE_REDIRECTS]  # O(redirects)
+    parts += [_redir_text(r) for r in seg.redirects if r.op in WRITE_REDIRECTS]  # O(redirects)
     return " ".join(parts)  # O(n)
 
 
@@ -3076,6 +3184,13 @@ def _after_loop(st: _State, name: str, vals: list[str], pre: object) -> None:  #
             st.multi.setdefault(name, []).append(old)  # O(1)
 
 
+def _hold_back(st: _State, held: dict[int, tuple[str, list[str]]], loop: int) -> None:  # O(v) | past a loop: the earlier values its copies set aside are possible again
+    name, vals = held.pop(loop, ("", []))  # O(1)
+    for old in vals:  # O(v)
+        if old != st.vars.get(name) and old not in st.multi.get(name, []):  # O(v)
+            st.multi.setdefault(name, []).append(old)  # O(1)
+
+
 def _unroll(segs: list[Segment], i: int, st: _State, ctx: _Ctx) -> tuple[int, list[Segment], dict[int, tuple[str, str]], dict[int, tuple[str, list[str], object]]] | None:  # O(s + MAX_BRACE * s) | (index of done, segments with the body once per value, binds) for a readable for loop
     seg = segs[i]  # O(1)
     p, w = _lead(seg), seg.words  # O(w)
@@ -3159,6 +3274,8 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
     bstdin = _block_stdin(segs)  # O(s * w)
     pend = []  # (name, block depth, chained) of first assignments that may not have run | O(1)
     skips = {}  # block depth -> the directories where the chain before its header skipped the block | O(1)
+    held: dict[int, tuple[str, list[str]]] = {}  # unrolled loop (its last done copy) -> (variable, earlier values set aside while a copy runs its own value) | O(1)
+    loops: dict[int, int] = {}  # header copy -> its unrolled loop: a nested loop on the same variable keeps its own held values | O(1)
     while i < n:  # O(s)
         op = segs[i - 1].sep if i > 0 else ""  # O(1)
         if _closes(segs[i]) and depth_c in skips and not (i + 1 < n and id(segs[i + 1]) in heads):  # the block's last close: the skipped directories come back | O(d)
@@ -3175,6 +3292,7 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             segs[i:un[0] + 1] = un[1]  # O(s)
             n = len(segs)  # O(1)
             heads.update(un[2])  # O(MAX_BRACE)
+            loops.update(dict.fromkeys(un[2], next(iter(un[3]))))  # O(MAX_BRACE)
             old = {id(x) for x in orig[1:]}  # the body segments are reused; the header and done copies are new | O(s)
             for x in un[1]:  # O(MAX_BRACE * s)
                 if id(x) not in old and id(x) not in bstdin:  # O(1)
@@ -3201,10 +3319,12 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
             if not inn:  # a branch that cannot run | O(1)
                 continue  # O(1)
             if id(seg) in dones:  # the last done copy: the earlier values stay possible | O(1)
+                _hold_back(st, held, id(seg))  # O(v)
                 _after_loop(st, *dones[id(seg)])  # O(v)
             if id(seg) in heads:  # an unrolled header: it binds its variable to this copy's value | O(1)
                 _tick(ctx)  # O(1)
                 st.vars[heads[id(seg)][0]] = heads[id(seg)][1]  # O(1)
+                held.setdefault(loops[id(seg)], (heads[id(seg)][0], []))[1].extend(st.multi.pop(heads[id(seg)][0], []))  # the copy's body sees only its own value | O(v)
                 if i == j:  # O(1)
                     u_ok, u_fail = inn, inn  # O(1)
                 continue  # O(1)
@@ -3265,6 +3385,8 @@ def _walk(segs: list[Segment], st: _State, ctx: _Ctx, depth: int, force_cond: bo
                 pend.remove(e)  # O(p)
                 _maybe_unset(st, e[0])  # O(v)
         i = j + 1  # O(1)
+    for loop in list(held):  # a loop whose last done did not run: its earlier values stay possible | O(v)
+        _hold_back(st, held, loop)  # O(v)
     for d in skips.values():  # a block left open: its skipped directories stay possible | O(d)
         st.dirs = _union(st.dirs, d)  # O(d)
     for e in pend:  # O(p)
@@ -3339,7 +3461,19 @@ def _hint(word: str) -> str:  # O(1) | the way out for the kind of word the guar
         return EVAL_HINT  # O(1)
     if word.endswith(CHANGED):  # O(1)
         return CHANGED_HINT  # O(1)
+    if SUBPROCESS_WORD.match(word):  # a subprocess program or argument list built at run time (#1503) | O(len)
+        return SUBPROCESS_HINT  # O(1)
+    if SCRIPT_WORD.match(word):  # a write path inside script code the guard cannot resolve (#1503) | O(len)
+        return SCRIPT_HINT  # O(1)
     return MANY_HINT if word == "too many variable values" else UNRESOLVED_HINT  # O(1)
+
+
+def _way_out(cmd: str, word: str) -> str:  # O(len) | the hint line for an unresolved word: a capture hint wins, and an eval word keeps EVAL_HINT's `--also` sentence after it (#1503); a captured run_tests wait line takes no paths
+    hint = _hint(word)  # O(1)
+    cap = guard_tools.capture_hint(cmd, word)  # O(len)
+    if not cap:  # O(1)
+        return hint  # O(1)
+    return cap + " " + EVAL_ALSO if hint == EVAL_HINT and cap != guard_tools.RUN_TESTS_CAPTURE_HINT else cap  # O(len)
 
 
 def _flat(s: str, limit: int = 120) -> str:  # O(len) | one line, no control characters
@@ -3462,14 +3596,14 @@ def main(argv: list[str] | None = None) -> int:  # O(s * n * d) | hook entry: 2 
     if v.kind == "protected" and v.word and not v.tag:  # a protected block from a word the guard cannot resolve: the cause, the way out and the word | O(len)
         found = [n for n in NAMES if n in cmd.lower()] or NAMES  # the protected names the command mentions, in NAMES order; all when the mention came from another text | O(n)
         _err("Why protected: the command names a protected file (" + ", ".join(found) + "); the target the guard cannot resolve may be one of them.")  # O(len)
-        _err((guard_tools.capture_hint(cmd, v.word) or _hint(v.word)).replace("{scratch}", _scratch_hint(project, sd)))  # O(len)
+        _err(_way_out(cmd, v.word).replace("{scratch}", _scratch_hint(project, sd)))  # O(len)
         _err(f"Unresolved word: {_flat(v.word, 500)}")  # O(len)
         _err(f"Blocked command: {_flat(cmd)}")  # O(len)
     if v.kind != "protected":  # the protected message names no target | O(1)
         if v.why:  # why the target is no housekeeping, right after the refused line | O(len)
             _err(f"Not housekeeping: {_flat(v.why, 300)}")  # O(len)
         if v.word:  # the word the guard could not resolve | O(len)
-            _err((guard_tools.capture_hint(cmd, v.word) or _hint(v.word)).replace("{scratch}", _scratch_hint(project, sd)))  # the way out for the cause, right before the word so the last lines stay as before | O(len)
+            _err(_way_out(cmd, v.word).replace("{scratch}", _scratch_hint(project, sd)))  # the way out for the cause, right before the word so the last lines stay as before | O(len)
             _err(f"Unresolved word: {_flat(v.word, 500)}")  # O(len)
         if named:  # the absolute path on its own line; the last line stays `Blocked target: <rel>` as before | O(len)
             _err(f"Absolute target: {_flat(v.abs, 500)}")  # O(len)

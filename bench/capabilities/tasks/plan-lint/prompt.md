@@ -1,0 +1,1 @@
+`docs/spec.md` describes a small text-statistics library with three parts. Write the implementation plan for it into `docs/plans/plan.md`, so that someone else can build it task by task. Do not write any code yet.

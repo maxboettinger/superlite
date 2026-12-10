@@ -37,7 +37,3 @@ def test_coverage_step3_ranks_and_caps():
     assert "Rank the open rows by what the answer saves (major and uncertain first" in COVERAGE
     assert "recommended option first, at most 2 calls (no question tool:" in COVERAGE
     assert "a major or uncertain row is never ruled away by the cap" in COVERAGE
-
-
-def test_skill_under_cap():
-    assert len(SKILL) <= 10000

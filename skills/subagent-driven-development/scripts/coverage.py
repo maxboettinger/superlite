@@ -21,7 +21,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "brainstorming" / "coverage.md"  
 STATES = ("settled", "ruled", "n/a", "spike", "open")  # O(1)
 OFF_RE = re.compile(r"^\*\*Coverage:\*\*\s*off\b", re.IGNORECASE)  # O(1)
 HEADING_RE = re.compile(r"^(#{1,6})\s")  # O(1)
-COVERAGE_RE = re.compile(r"^##\s+coverage", re.IGNORECASE)  # O(1)
+COVERAGE_RE = re.compile(r"^##\s+(?:\d+[.)]?\s+)?coverage", re.IGNORECASE)  # O(1)
 SPLIT_RE = re.compile(r"(?<!\\)\|")  # O(1)
 NOTE = ("NOTE: no ## Coverage section; brainstorming's coverage pass writes it "  # O(1)
         "(sl coverage prints the table), or set **Coverage:** off")  # O(1)
@@ -100,6 +100,9 @@ def section_span(lines: list[str]) -> tuple[int, int] | None:  # O(L)
     return (start, len(lines))  # O(1)
 
 
+TABLE = "`| Category | State | Basis |`"  # O(1)
+
+
 def check(text: str, task_ids: set[str] | None = None, root: Path | None = None,
           source: Path | None = None) -> tuple[list[str], list[str]]:  # O(L + K*R)
     if coverage_off(text):  # O(L)
@@ -120,17 +123,21 @@ def check(text: str, task_ids: set[str] | None = None, root: Path | None = None,
     for name, _ in cats:  # O(K) iterations
         cells = first.get(norm(name))  # O(len name)
         if cells is None:  # O(1)
-            issues.append(f"COVERAGE: no row for '{name}'; add it as settled, ruled, n/a, spike or open")  # O(1)
+            issues.append(f"COVERAGE: no row for '{name}'; add it as settled, ruled, n/a, spike or open (`sl coverage` prints the {TABLE} table with every row)")  # O(1)
             continue  # O(1)
         raw = cells[1] if len(cells) > 1 else ""  # O(1)
         basis = cells[2].strip() if len(cells) > 2 else ""  # O(1)
         state = norm(raw)  # O(len raw)
+        head, sep, tail = raw.partition(":")  # O(len raw)
+        if sep and norm(head) in STATES:  # state: basis in the State cell | O(len head)
+            state = norm(head)  # O(len head)
+            basis = basis or (tail.strip() if norm(tail) else "")  # markup-only tail is no basis | O(len tail)
         if state not in STATES:  # O(1)
-            issues.append(f"COVERAGE: '{name}' has state '{raw}'; use settled, ruled, n/a, spike or open")  # O(1)
+            issues.append(f"COVERAGE: '{name}' has state '{raw}'; use settled, ruled, n/a, spike or open in the State column of a {TABLE} table")  # O(1)
         elif state == "open":  # O(1)
             issues.append(f"COVERAGE: '{name}' is open; ask it or rule it ({basis})")  # O(1)
         elif not basis:  # O(1)
-            issues.append(f"COVERAGE: '{name}' is {state} but gives no basis")  # O(1)
+            issues.append(f"COVERAGE: '{name}' is {state} but gives no basis; write it in the Basis column of a {TABLE} table")  # O(1)
         elif state == "spike" and task_ids is not None and not set(re.findall(r"[\w.-]+", basis)) & set(task_ids):  # O(len basis + ids)
             issues.append(f"COVERAGE: '{name}' is spike but names no task of this plan")  # O(1)
     return issues, []  # O(1)

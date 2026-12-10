@@ -36,7 +36,7 @@ import shlex  # O(1)
 import signal  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
-from collections.abc import Iterable  # O(1)
+from collections.abc import Callable, Iterable  # O(1)
 from dataclasses import dataclass, field  # O(1)
 from datetime import datetime  # O(1)
 from pathlib import Path  # O(1)
@@ -47,6 +47,9 @@ if TYPE_CHECKING:  # O(1)
     from typing_extensions import Self  # O(1)
 
 SCRIPT_DIR = Path(__file__).resolve().parent  # O(1)
+if str(SCRIPT_DIR) not in sys.path:  # O(1)
+    sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+import jsonfile  # noqa: E402 | O(1)
 CONFIG_DIR = SCRIPT_DIR.parent / "config"  # O(1)
 REVIEW_COMMANDS = ("adapter", "packet", "contract")  # O(1)
 IMPLEMENTER_PREFIX = 18000  # O(1)
@@ -270,6 +273,15 @@ class Task:  # O(1)
         if not self.fields.get("repo"):  # O(1)
             return None  # O(1)
         return {"root": strip_ticks(self.field_text("repo")), "test": strip_ticks(self.field_text("repo test")), "ship": strip_ticks(self.field_text("repo ship"))}  # O(k*s)
+
+    @property  # O(1)
+    def also_touches(self) -> list[str]:  # O(k*s*A) the Also-touches entries, braces expanded
+        out: list[str] = []  # O(1)
+        for raw in self.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                out.extend(expand_braces(part) if part else [])  # O(A)
+        return out  # O(1)
 
     @property  # O(1)
     def owns(self) -> list[str]:  # O(k*s*A) the local view: an external task owns nothing here
@@ -870,8 +882,70 @@ def insert_schedule(plan: Plan, rep: dict[str, Any]) -> None:  # O(L+C+n log n) 
 REF_TAIL = rf"\s+\(({TASK_ID}(?:\s*[,/]\s*{TASK_ID})*)(?:\s*[,;:]\s*[^()]*)?\)\s*$"  # O(1)
 
 
+NOTE_PREV_END = ("->", "=>", ",", "|", "&", ":", "=", "(", "[", "{", "<")  # a return type continues after these | O(1)
+
+
+def paren_ends_body(t: str, i: int) -> bool:  # does the "(" at t[i] close with the last non-space character of t? | O(s)
+    depth, quote, esc = 0, "", False  # O(1)
+    for j in range(i, len(t)):  # O(s) iterations
+        if quote:  # inside "..." or '...' | O(1)
+            if esc:  # O(1)
+                esc = False  # O(1)
+            elif t[j] == "\\":  # O(1)
+                esc = True  # O(1)
+            elif t[j] == quote:  # O(1)
+                quote = ""  # O(1)
+        elif t[j] in "\"'":  # O(1)
+            quote = t[j]  # O(1)
+        elif t[j] in "([{":  # O(1)
+            depth += 1  # O(1)
+        elif t[j] in ")]}":  # O(1)
+            depth -= 1  # O(1)
+            if depth == 0:  # O(1)
+                return t[j] == ")" and not t[j + 1:].strip()  # O(s)
+    return False  # O(1)
+
+
+def return_note_start(t: str) -> int:  # index of the first top-level note start in a return type, else len(t) | O(s^2) worst case, O(s) typical
+    depth, cond, quote, esc = 0, 0, "", False  # cond counts the open `?` of conditional types | O(1)
+    for i, ch in enumerate(t):  # O(s) iterations
+        if quote:  # inside "..." or '...' | O(1)
+            if esc:  # the character after a backslash never closes the quote | O(1)
+                esc = False  # O(1)
+            elif ch == "\\":  # O(1)
+                esc = True  # O(1)
+            elif ch == quote:  # O(1)
+                quote = ""  # O(1)
+            continue  # O(1)
+        if ch in "\"'":  # O(1)
+            quote = ch  # O(1)
+        elif ch in "([{":  # O(1)
+            if ch == "(" and depth == 0 and i > 0 and t[i - 1].isspace():  # O(1)
+                before = t[:i].rstrip()  # O(s)
+                if before and not before.endswith(NOTE_PREV_END) and paren_ends_body(t, i):  # O(s)
+                    return i  # O(1)
+            depth += 1  # O(1)
+        elif ch in ")]}":  # O(1)
+            depth -= 1  # O(1)
+        elif ch == "?" and depth == 0 and 0 < i < len(t) - 1 and t[i - 1].isspace() and t[i + 1].isspace():  # a conditional type `A extends B ? C : D` | O(1)
+            cond += 1  # O(1)
+        elif ch == ":" and depth == 0 and (i + 1 == len(t) or t[i + 1].isspace()):  # O(1)
+            if cond:  # O(1)
+                cond -= 1  # O(1)
+            else:  # O(1)
+                return i  # O(1)
+    return len(t)  # O(1)
+
+
 def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
-    s = strip_ticks(item)  # O(1)
+    s = item.strip()  # O(s)
+    tick = s.find("`", 1) if s.startswith("`") else -1  # O(s)
+    if tick > 0 and not s[tick + 1:].lstrip().startswith("->"):  # a backticked signature: the rest is a note | O(s)
+        s = s[1:tick].strip()  # O(s)
+    elif tick > 0:  # `name(args)` -> `Ret` | O(1)
+        s = s.replace("`", "").strip()  # O(s)
+    else:  # O(1)
+        s = strip_ticks(s)  # O(s)
     s = re.sub(REF_TAIL, "", s)  # O(s)
     m = re.match(r"^([A-Za-z_][\w.]*)\s*\(", s)  # O(1)
     if not m:  # O(1)
@@ -888,10 +962,20 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
     if close is None:  # O(1)
         return None  # O(1)
     args = s[m.end():close].strip()  # O(s)
-    rest = s[close + 1:].strip()  # O(1)
+    tail = s[close + 1:]  # O(s)
+    if tail.lstrip().startswith("`"):  # the closing backtick of a span whose opening one was stripped | O(s)
+        tail = tail.lstrip()[1:]  # O(s)
+    rest = tail.strip()  # O(1)
     ret = None  # O(1)
+    kept = s[:close + 1]  # the signature text, without a note | O(1)
     if rest.startswith("->"):  # O(1)
-        ret = strip_ticks(rest[2:]).rstrip(".;,").strip() or None  # O(s)
+        off = len(tail) - len(tail.lstrip()) + 2  # O(1)
+        body = tail[off:]  # O(s)
+        skip = len(body) - len(body.lstrip()) + 1 if body.lstrip().startswith("`") else 0  # a backtick opening the return type | O(s)
+        inner = body[skip:]  # O(s)
+        cut = min(return_note_start(inner), inner.find("`") if "`" in inner else len(inner))  # the next backtick or the note, whichever is first | O(s)
+        ret = strip_ticks(inner[:cut]).rstrip(".;,").strip() or None  # O(s)
+        kept = (kept + tail[:off + skip + cut]).replace("`", "")  # O(s)
     segs = m.group(1).split(".")  # O(s)
     member = segs[-1]  # O(1)
     cls, mod = None, segs[:-1]  # O(1)
@@ -899,7 +983,7 @@ def parse_signature(item: str) -> dict[str, Any] | None:  # O(s) total
         cls, mod = segs[-2], segs[:-2]  # O(1)
     elif member[:1].isupper():  # O(1)
         cls, member, mod = member, "__init__", segs[:-1]  # O(1)
-    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": s}  # O(1)
+    return {"name": m.group(1), "args": args, "ret": ret, "module": mod, "cls": cls, "member": member, "item": kept.rstrip()}  # O(1)
 
 
 def param_names(args: str) -> list[str]:  # O(s) total
@@ -1298,6 +1382,43 @@ def pin_owners(plan: Plan, pins: list[str]) -> dict[str, list[str]]:  # O(n*p*o*
     return {f: [t.id for t in tasks if next_tasks.owns_match(f, t.owns)] for f in pins}  # O(n*p*o*s)
 
 
+def wait_ancestors(plan: Plan, graph: dict[str, list[str]]) -> dict[str, set[str]]:  # O(L*s + e*(q*s + n)) ancestors over the edges dispatch waits for
+    hard = hard_edges(plan)  # O(L*s)
+    w0_off = plan.header_wave0_off()  # no Wave 0 skeleton stubs the interface, so the consumer waits | O(C)
+
+    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
+        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id or w0_off or plan.by_id[d].repo:  # O(1)
+            return True  # O(1)
+        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
+
+    return ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+
+
+LOCK_MANIFESTS = ("package.json", "pyproject.toml", "Cargo.toml", "Package.swift", "go.mod", "Gemfile")  # O(1)
+
+
+def lockfile_warnings(plan: Plan, graph: dict[str, list[str]]) -> list[str]:  # O(n*o + n^2 + e*(q*s + n)) #1619: a lockfile task that can run beside another task
+    import wave0  # lazy (wave0 imports this module) | O(1)
+    locks = {name for name, _ in wave0.LOCKFILES} | {"Cargo.lock", "Package.resolved", "go.sum", "poetry.lock", "Gemfile.lock"}  # O(1)
+    live = [t for t in plan.tasks if t.status != "draft" and t.id in graph]  # O(n*k*s)
+    if len(live) < 2:  # O(1)
+        return []  # O(1)
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
+    out: list[str] = []  # O(1)
+    for t in live:  # O(n) iterations
+        held = [o for o in t.owns if o.rsplit("/", 1)[-1] in locks]  # O(o)
+        if not held:  # O(1)
+            continue  # O(1)
+        folders = {o.rpartition("/")[0] for o in held}  # O(o)
+        files = [o for o in t.owns if o in held or (o.rsplit("/", 1)[-1] in LOCK_MANIFESTS and o.rpartition("/")[0] in folders)]  # O(o)
+        beside = [u.id for u in live if u.id != t.id and t.id not in sure.get(u.id, set()) and u.id not in sure.get(t.id, set())]  # O(n)
+        if beside:  # O(1)
+            out.append(f"WARNING: LOCKFILE: {t.id} owns {', '.join(files)} and can run in parallel with {', '.join(beside)}; "  # O(o + n)
+                       "a frozen-lockfile install in a parallel task fails while the manifest and the lockfile disagree: "
+                       f"order {t.id} before or after every other task with taskgraph edges, and change the manifest and the lockfile in one step")
+    return out  # O(1)
+
+
 def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n + q*s)) #1514: source changes wait for the task that writes the pin
     pins = plan.header_pin()  # O(C)
     if not pins:  # O(1)
@@ -1329,15 +1450,8 @@ def pin_lint(plan: Plan, root: Path | None) -> list[Issue]:  # O(n*p*o*s + e*(n 
         graph = parse_taskgraph(plan)  # O(L*s + e log n)
     except PlanError:  # lint_plan reports the taskgraph itself | O(1)
         return out  # O(1)
-    hard = hard_edges(plan)  # O(L*s)
-
-    def waits(d: str, tid: str) -> bool:  # O(q*s) dispatch may start tid beside d when d only hands it an interface
-        if (d, tid) in hard or d not in plan.by_id or tid not in plan.by_id:  # O(1)
-            return True  # O(1)
-        return not {sig_text(i) for i in plan.by_id[tid].consumes} & {sig_text(i) for i in plan.by_id[d].produces}  # O(q*s)
-
     reach = ancestors(graph)  # O(e*n)
-    sure = ancestors({tid: [d for d in deps if waits(d, tid)] for tid, deps in graph.items()})  # O(e*(q*s + n))
+    sure = wait_ancestors(plan, graph)  # O(e*(q*s + n))
     for tid in sources:  # O(n) iterations
         if tid == pin or pin in sure.get(tid, set()):  # O(1)
             continue  # O(1)
@@ -1351,6 +1465,7 @@ class PinReport(NamedTuple):  # O(1) the review packet's Pin section (#1514)
     lines: list[str]  # O(1) the section, heading first, a blank line last; [] without a `**Pin:**` line
     open: int  # O(1) pin files changed after the pin, missing, without a pin point, or a failed check
     ruled: int  # O(1) pin files with an open status cleared by a `Ruling: pin <file> - <why>` line
+    files: int = 0  # O(1) pin files the plan names
 
 
 PIN_HEAD = "## 0d. Pin (tests that hold the behaviour; a pin file changed after the pin without a ruling is a finding)"  # O(1)
@@ -1418,7 +1533,7 @@ def _pin_status(root: Path, rel: str, sha: str, task: bool, pins: list[str], rul
 
 def _pin_none(pins: list[str], why: str, rulings: dict[str, str]) -> PinReport:  # O(p)
     lines = [f"- {f}: no pin point ({why})" + (f", ruled: {rulings[f]}" if f in rulings else "") for f in pins]  # O(p*s)
-    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins))  # O(p)
+    return PinReport([PIN_HEAD, "Pin point: none", *lines, ""], sum(f not in rulings for f in pins), sum(f in rulings for f in pins), len(pins))  # O(p)
 
 
 def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> PinReport:  # O(C+L + n*p*o*s + p*(B + L^2)) + git spawns
@@ -1459,59 +1574,9 @@ def pin_section(plan_path: Path, root: Path, base: str | None, ledger: Path) -> 
                 status, o, r = f"{status}, ruled: {rulings[f]}", 0, 1  # O(s)
             lines.append(f"- {f}: {status}")  # O(s)
             n_open, n_ruled = n_open + o, n_ruled + r  # O(1)
-        return PinReport([*lines, ""], n_open, n_ruled)  # O(p)
+        return PinReport([*lines, ""], n_open, n_ruled, len(pins))  # O(p)
     except (PinCheckError, OSError) as exc:  # O(1)
-        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0)  # O(1)
-
-
-def splice_pin(packet: str, report: PinReport) -> str:  # O(P) P = packet chars
-    if not report.lines:  # without a `**Pin:**` line the packet stays byte-identical | O(1)
-        return packet  # O(1)
-    lines, n = packet.split("\n"), len(report.lines)  # O(P)
-    first_h = next((i for i, x in enumerate(lines) if x.startswith("## ")), len(lines))  # O(P)
-    at = next((i for i, x in enumerate(lines) if x.startswith("## 1. Open incidents")), None)  # O(P)
-    at = at if at is not None else next((i for i, x in enumerate(lines) if x.startswith("## 4. Test summary")), None)  # O(P)
-    ends = [i for i, x in enumerate(lines) if re.fullmatch(r"End of packet \(\d+ lines\)", x)]  # O(P)
-    if at is None:  # O(1)
-        at = ends[-1] if ends else len(lines)  # O(1)
-    head = next((i for i, x in enumerate(lines) if x.startswith("This packet has ")), None)  # O(P)
-    if head is not None:  # O(1)
-        lines[head] = re.sub(r"(This packet has |End of packet \()(\d+)( lines)", lambda m: f"{m[1]}{int(m[2]) + n}{m[3]}", lines[head])  # O(s)
-    if ends:  # O(1)
-        lines[ends[-1]] = re.sub(r"\d+", lambda m: str(int(m[0]) + n), lines[ends[-1]], count=1)  # O(s)
-    if report.open + report.ruled:  # O(1)
-        if lines[0] == "# Review packet: FAST PATH":  # O(1)
-            lines[0] = "# Review packet: REVIEW REQUIRED (pin changed)"  # O(1)
-        st = next((i for i in range(first_h) if lines[i].startswith(("Nothing is open", "Open items: "))), None)  # O(P) the cut-diff variant `Nothing is open, but ...` too
-        if st is not None and lines[st].startswith("Nothing is open:"):  # O(1)
-            lines[st] = (f"Open items: {report.open} pin file(s) changed after the pin, missing or without a pin point; "  # O(1)
-                         f"{report.ruled} ruled (section 0d).")  # O(1)
-        elif st is not None:  # O(1)
-            lines[st] += f" Pin: {report.open} open, {report.ruled} ruled (section 0d)."  # O(s)
-    return "\n".join(lines[:at] + report.lines + lines[at:])  # O(P)
-
-
-def pin_packet(argv: list[str]) -> None:  # O(packet + pin_section) + file I/O; after pt_review wrote the packet
-    import pt_review  # main put SCRIPT_DIR on the path | O(1)
-    try:  # O(1)
-        a = pt_review.build_parser().parse_args(argv)  # O(1) pt_review accepted the same argv
-        src = a.spec if a.inline else a.plan  # O(1)
-        if a.cmd != "packet" or not src or not pin_files(Path(src).read_text(encoding="utf-8-sig")):  # O(C)
-            return  # O(1)
-        root = Path(a.root or ".").resolve()  # O(1)
-        out = Path(a.out) if a.out else root / ".superlite" / "review-packet.md"  # O(1) as pt_review picks it
-        ledger = Path(a.ledger) if a.ledger else root / ".superlite" / "progress.md"  # O(1)
-        pins = pin_files(Path(src).read_text(encoding="utf-8-sig"))  # O(C)
-        report = pin_section(Path(src), root, a.base, ledger)  # O(pin_section)
-        text = out.read_text(encoding="utf-8")  # O(P)
-    except (SystemExit, OSError, UnicodeDecodeError) as exc:  # O(1)
-        print(f"pin: no Pin section ({exc.__class__.__name__})", file=sys.stderr)  # O(1)
-        return  # O(1)
-    new = splice_pin(text, report)  # O(P)
-    out.write_text(new, encoding="utf-8", newline="\n")  # O(P)
-    flipped = new.split("\n", 1)[0] != text.split("\n", 1)[0]  # O(P)
-    print(f"pin: {len(pins)} file(s), {report.open} open, {report.ruled} ruled"  # O(1)
-          f"{'; FAST PATH withdrawn: REVIEW REQUIRED (pin changed)' if flipped else ''}")  # O(1)
+        return PinReport([PIN_HEAD, f"- pin check failed: {exc}", ""], 1, 0, len(pins))  # O(1)
 
 
 def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:  # O(1)
@@ -2696,6 +2761,47 @@ def destination_conds(destination: str) -> set[str]:  # O(s) the #if conditions 
     return out  # O(1)
 
 
+def host_conds() -> set[str]:  # O(1) the #if conditions a plain `swift build` compiles on this host (#1563)
+    if sys.platform == "darwin":  # O(1)
+        return destination_conds("platform=macOS")  # O(1)
+    if sys.platform.startswith("linux"):  # O(1)
+        return {"os(Linux)", "canImport(Glibc)"}  # O(1)
+    return set()  # O(1)
+
+
+def _test_full_ios(root: Path | None) -> bool:  # O(repo) the root's `.maxapp` `test_full` names iOS, so plain `maxapp test` builds it too (#1563)
+    if root is None:  # O(1)
+        return False  # O(1)
+    import suite_stamp  # lazy | O(1)
+    try:  # O(1)
+        return suite_stamp.test_full_ios(root) is not None  # O(repo)
+    except Exception:  # noqa: BLE001 | a missing git, an invalid .maxapp | O(1)
+        return False  # O(1)
+
+
+def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # O(s) the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
+    out: set[str] = set()  # O(1)
+    import testcmd  # lazy | O(1)
+    import ship_tool  # lazy | O(1)
+    tool = ship_tool.name()  # O(1)
+    for seg in testcmd._segments(cmd)[::2]:  # unquoted separators only; the operators sit between the segments | O(s)
+        try:  # O(1)
+            words = shlex.split(seg)  # O(s)
+        except ValueError:  # O(1)
+            words = seg.split()  # O(s)
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):  # O(w)
+            words.pop(0)  # O(1)
+        head = [os.path.basename(w) for w in words[:2]]  # O(1)
+        if head in (["swift", "test"], ["swift", "build"]) and not any(w.split("=", 1)[0] in ("--swift-sdk", "--triple") for w in words):  # O(w)
+            out |= host_conds()  # O(1)
+        elif tool is not None and head == [tool, "test"]:  # the configured ship tool's test command | O(1)
+            if "--ios-only" not in words:  # O(w)
+                out |= destination_conds("platform=macOS")  # O(1)
+            if "--ios" in words or "--ios-only" in words or _test_full_ios(root):  # O(w)
+                out |= destination_conds("platform=iOS Simulator")  # O(1)
+    return out  # O(1)
+
+
 def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions the project's test command builds
     if root is None:  # O(1)
         return set()  # O(1)
@@ -2708,6 +2814,7 @@ def _covered_conds(root: Path | None) -> set[str]:  # O(m + f) the conditions th
         for m in DEST_FLAG_RE.finditer((spec.get("command") or "") if spec else ""):  # O(s)
             dests.append(m.group(1) or m.group(2) or m.group(3))  # O(1)
         out: set[str] = set()  # O(1)
+        out |= _command_conds((spec.get("command") or "") if spec else "", root)  # O(s)
         for d in dests:  # O(d)
             out |= destination_conds(str(d))  # O(s)
         return out  # O(d)
@@ -2750,7 +2857,7 @@ def platform_notes(plan: Plan, root: Path | None) -> list[str]:  # O(n*(text + f
         if open_conds(t.text.splitlines()):  # O(text)
             srcs.append("task text")  # O(1)
         shown = ", ".join(conds[:3]) + (f" +{len(conds) - 3} more" if len(conds) > 3 else "")  # O(c)
-        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); a build for the host platform skips it: "  # O(s)
+        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); the project's test command does not build it: "  # O(s)
                    "put that platform's build in the task's steps or in its cmd=, joined with && (e.g. **Tests:** slow cmd=<tests> && xcodebuild build -destination 'generic/platform=iOS'), and set **Tests:** slow")  # O(1)
     return out  # O(1)
 
@@ -3069,6 +3176,47 @@ def pythonpath_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*o*d)
     return out  # O(w)
 
 
+INDEX_LINK_RE = re.compile(r"\]\((?:\./)?([^()#\s/]+\.md)(?:#[^()\s]*)?\)")  # O(1) a markdown link to a note in the same folder
+
+
+def index_warnings(plan: Plan, root: Path | None) -> list[str]:  # O(n*(o + a + size)) #1592: a new note whose folder index the task does not own
+    if root is None:  # O(1)
+        return []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import next_tasks  # lazy | O(1)
+    out: list[str] = []  # O(1)
+    for t in plan.tasks:  # O(n)
+        if t.status == "draft" or t.repo:  # O(k*s)
+            continue  # O(1)
+        held = list(t.owns)  # O(k*s*A)
+        for raw in t.fields.get("also-touches", []):  # O(k)
+            for part in split_top_level(raw):  # O(s)
+                part = strip_ticks(part.lstrip("-* ").strip())  # O(s)
+                held.extend(expand_braces(part) if part else [])  # O(A)
+        by_dir: dict[str, list[str]] = {}  # O(1)
+        for ent in t.owns:  # O(o)
+            d, _, name = ent.rpartition("/")  # O(s)
+            if not d or any(c in ent for c in "*?[{") or not name.lower().endswith(".md") or name in ("index.md", "README.md"):  # O(s)
+                continue  # a root note, a glob or an index is no new note | O(1)
+            if (Path(root) / ent).exists():  # O(1)
+                continue  # O(1)
+            by_dir.setdefault(d, []).append(ent)  # O(1)
+        for d, new in by_dir.items():  # O(d)
+            idx = next((f"{d}/{n}" for n in ("index.md", "README.md") if (Path(root) / d / n).is_file()), None)  # index.md wins | O(1)
+            if idx is None or next_tasks.owns_match(idx, held):  # O(o)
+                continue  # O(1)
+            try:  # O(1)
+                body = (Path(root) / idx).read_text(encoding="utf-8", errors="replace")  # O(size)
+            except (OSError, ValueError):  # O(1)
+                continue  # O(1)
+            if not any((Path(root) / d / n).is_file() and f"{d}/{n}" not in new for n in INDEX_LINK_RE.findall(body)):  # O(size)
+                continue  # the index links no sibling note, so it is no note index | O(1)
+            out.append(f"WARNING: INDEX: {t.id} creates {', '.join(new)} but does not own {idx}, which links the other notes in {d}/; "  # O(s)
+                       f"a notes check reports a new note as unlinked until the index links it: add {idx} to {t.id}'s Owns")  # O(1)
+    return out  # O(w)
+
+
 def also_touches_warnings(plan: Plan) -> list[str]:  # O(n*a*n) #596: Also-touches entries the task owns, nobody owns, or whose owner does not depend on the task
     try:  # O(1)
         anc = ancestors(parse_taskgraph(plan))  # O(e*n)
@@ -3135,7 +3283,7 @@ def is_review_plan(path: str | Path | None) -> bool:  # O(s)
     return bool(path) and Path(path).name.lower().endswith(".review.md")  # O(s)
 
 
-def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) total
+def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], list[str]]:  # O(L + b) total
     issues: list[str] = []  # O(1)
     secs: list[list[int]] = []  # [start, end) 0-based line indexes | O(1)
     for i, ln in enumerate(plan.lines):  # O(L)
@@ -3178,6 +3326,20 @@ def lint_review_plan(plan: Plan) -> tuple[list[str], list[str]]:  # O(L + b) tot
             issues.append(f"REVIEW: snippet at line {b.start + 1} in ## Key code changes has {len(b.content)} lines; the cap is {REVIEW_SNIPPET_LINES}")  # O(1)
     for b in outside:  # O(b)
         issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")  # O(1)
+    coverage = load_coverage()  # O(1)
+    sp = Path(spec) if spec else None  # O(1)
+    off = False  # O(1)
+    try:  # O(1)
+        off = bool(sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig")))  # a spec's **Coverage:** off switches the check off | O(L + S)
+    except (OSError, ValueError) as e:  # an unreadable or non-UTF-8 spec is a diagnostic, not a traceback; UnicodeDecodeError is a ValueError | O(1)
+        issues.append(f"REVIEW: spec not readable: {sp} ({type(e).__name__})")  # O(1)
+        off = True  # the coverage check needs the spec's switch, so it is skipped | O(1)
+    if not off:  # O(1)
+        try:  # O(1)
+            croot = stable_root(str(plan.path)) if plan.path else None  # O(d)
+        except (OSError, ValueError):  # O(1)
+            croot = None  # O(1)
+        issues.extend(coverage.check(plan.text, None, croot)[0])  # check reads the plan's own off switch; the one-page form has no Coverage section, so its note is dropped | O(L + K*R)
     return issues, []  # O(1)
 
 
@@ -3207,11 +3369,26 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     if plan.path:  # a plan built from text has no project to measure against (#1086) | O(1)
         import fleet_io  # noqa: E402 | lazy | O(1)
         oroot = stable_root(str(plan.path))  # O(d)
+        import backlog_brief  # noqa: E402 | lazy: it imports this module | O(1)
+        import fleet  # noqa: E402 | lazy | O(1)
+        import wave0  # noqa: E402 | lazy: it imports this module | O(1)
+        try:  # O(1)
+            sent = dispatched_tasks(oroot / ".superlite")  # a dispatched task's text cannot change, so its paths are not the plan's to fix (#1562) | O(c)
+        except (OSError, ValueError):  # O(1)
+            sent = set()  # O(1)
+        frozen_lines = {i for t in plan.tasks if t.id in sent for i in range(t.line, t.line + t.text.count("\n") + 1)}  # Task.line is the 0-based heading index | O(L)
+        in_block = {i for t in plan.tasks for i in range(t.line, t.line + t.text.count("\n") + 1)}  # O(L)
+        fenced_text = {ln.rstrip() for i, ln in enumerate(plan.lines) if plan.fenced[i]}  # O(L)
+        gc = "\n".join(ln for ln in wave0.constraint_lines(plan) if ln in fenced_text)  # only a fenced constraint line carries a shared path | O(L)
+        gc_locks = backlog_brief.lock_args(gc)  # O(L)
+        gc_toks = {m.rstrip("./") for m in fleet.OUT_TOKEN.findall(gc)}  # the paths the Global constraints name | O(L)
         seen: set[str] = set()  # O(1)
         for i, ln in enumerate(plan.lines):  # O(L) iterations
-            if plan.fenced[i]:  # O(1)
+            if plan.fenced[i] or i in frozen_lines:  # O(1)
                 continue  # O(1)
             for tok in fleet_io.brief_outside(ln, oroot, oroot / ".superlite"):  # O(s)
+                if i in in_block and tok.rstrip("./") in gc_toks and backlog_brief.is_shared_path(tok.rstrip("./"), os.path.normpath(os.path.expanduser(tok.rstrip("./"))), gc_locks):  # O(s)
+                    continue  # a shared lock path the Global constraints carry stays as written (#1279, #1562) | O(1)
                 if tok not in seen:  # O(1)
                     seen.add(tok)  # O(1)
                     warnings.append(f"WARNING: OUTSIDE: line {i + 1} names a path outside the project: {tok}; plan text reaches worker briefs (Global constraints, the review packet) and the #1015 check refuses it there: copy the file into {oroot / '.superlite'}/briefs/ and name the copy, or drop the path (#1086)")  # O(1)
@@ -3295,8 +3472,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                     break  # O(1)
             if not ok:  # O(1)
                 pid, psig = cands[0]  # O(1)
-                issues.append(Issue(f"{t.id} consumes {sig['name']}({sig['args']}) but {pid} produces "  # O(s)
-                                    f"{psig['name']}({psig['args']})" + (f" -> {psig['ret']}" if psig["ret"] else ""), [t.id]))  # O(1)
+                issues.append(Issue(f"{t.id} consumes {sig_line(sig)} but {pid} produces {sig_line(psig)}", [t.id]))  # O(s)
 
     try:  # a SwiftPM import gap is a warning, never an issue; a parser miss must not block a task (#388) | O(1)
         if plan.path:  # O(1)
@@ -3332,6 +3508,9 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
         warnings.extend(owns_link_warnings(plan, root_))  # O(n*o)
         warnings.extend(pythonpath_warnings(plan, root_))  # O(n*o*d)
         warnings.extend(also_touches_warnings(plan))  # O(n^2*o)
+        warnings.extend(index_warnings(plan, root_))  # O(n*(o + a + size))
+        if graph is not None:  # O(1)
+            warnings.extend(lockfile_warnings(plan, graph))  # O(n*o + n^2 + e*(q*s + n))
         warnings.extend(removes_warnings(plan))  # O(E*P*m + e*n)
         warnings.extend(subject_warnings(plan, root_))  # O(n*f)
         warnings.extend(prime_warnings(plan))  # O(L)
@@ -3374,6 +3553,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     # size band (predicted minutes), CHAIN and the time-target warning
     low_min, high_min = size_band(coef, args)  # O(1)
     miss: str | None = None  # O(1)
+    rep: dict[str, Any] = {}  # the schedule report, set once the plan has times | O(1)
     if graph is not None and not find_cycle(graph):  # O(n+e) redundant, parse_taskgraph already checked
         ex: dict[str, float] = {}  # O(1)
         why: dict[str, list[str]] = {}  # O(1)
@@ -3395,18 +3575,19 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             cp, ctimes = rep["critical_path"], [rep["times"][t] for t in rep["critical_path"]]  # O(n) draft tasks are not in rep
             work = sum(rep["times"].values())  # total predicted work | O(n)
             base = max(max(rep["times"].values(), default=0.0), work / max(1, rep["peak_width"]))  # longest task or work / width | O(n)
+            rulings_all = active_rulings(plan)  # the plan's and the run folder's progress.md standalone ruling lines | O(L + P)
             if len(cp) >= 3 and ctimes and sum(ctimes) > 2.5 * base + 1e-9:  # O(n)
                 cid = shape.chain_id(cp, ctimes)  # short hash of the chain's tasks and minutes | O(n)
-                rulings = re.findall(r"^.*Ruling:\s*sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", plan.text, re.M | re.I)  # O(C)
+                rulings = [m.groups() for m in (re.match(r"sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", r, re.I) for r in rulings_all) if m]  # O(L + P)
                 hit = [r for r in rulings if r[0].lower() == cid]  # a ruling counts only if it carries the id lint printed | O(r)
                 if hit:  # O(1)
                     warnings.append(f"NOTE: accepted Ruling: sequential [{cid}] chain {' -> '.join(cp)} {sum(ctimes):.1f} min "  # O(n)
                                     f"vs baseline {base:.1f} min (costs {sum(ctimes) - base:.1f} min): {hit[0][1].strip()}")
                 else:  # O(1)
-                    ignored = " (a Ruling: sequential without this id was ignored)" if re.search(r"Ruling:\s*sequential", plan.text, re.I) else ""  # O(C)
+                    ignored = " (a Ruling: sequential without this id was ignored)" if any(re.match(r"sequential\b", r, re.I) for r in rulings_all) else ""  # O(L + P)
                     issues.append(Issue(f"CHAIN [{cid}]: critical path {' -> '.join(cp)} is {sum(ctimes):.1f} min, over 2.5x "  # O(n)
                                         f"max(longest task, work / peak width) = {base:.1f} min{ignored}; give producers e.g. examples and "
-                                        f"run prune, or add Ruling: sequential [{cid}] - <why>", cp, "plan", chain=True))  # O(1)
+                                        f"run prune, or add Ruling: sequential [{cid}] - <why> to the plan or .superlite/progress.md", cp, "plan", chain=True))  # O(1)
             warnings.extend(shape.edge_notes(plan, rep["graph"], rep))  # EDGE: removable edges, with the path after each; rep["graph"] has no draft tasks | O(e*n*(n + e))
             if rep["target_min"] is not None and not rep["target_met"]:  # O(1)
                 miss = (f"MISSED TARGET: predicted {rep['total_min']:.1f} min vs target {rep['target_min']:.1f} min "  # O(1)
@@ -3414,6 +3595,14 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
                         f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} "  # O(1)
                         f"+ final review {rep['final_review_min']:.1f} min; the gantt draws the build only)")  # O(1)
     if miss:  # O(1)
+        acc = [(float(m[1]), m[2]) for m in (ACCEPT_TARGET_RE.match(r) for r in active_rulings(plan)) if m]  # O(L + P)
+        total_min = round(rep["total_min"], 1)  # O(1)
+        ok = sorted(a for a in acc if total_min <= a[0] + 1e-9)  # O(r log r)
+        if ok:  # O(1)
+            miss = (f"NOTE: accepted Ruling: accept predicted {ok[0][0]:g} min: predicted {rep['total_min']:.1f} min "  # O(1)
+                    f"vs target {rep['target_min']:.1f} min: {ok[0][1]}")  # O(1)
+        elif acc:  # O(1)
+            miss += f" (a Ruling: accept predicted {max(a[0] for a in acc):g} min was ignored: the prediction is above it)"  # O(r)
         warnings.append(miss)  # O(1)
 
     # Model: opus only on design tasks, never fable (D9)
@@ -3473,11 +3662,15 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     return issues, warnings  # O(1)
 
 
+def sig_line(sig: dict[str, Any]) -> str:  # O(s)
+    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+
+
 def sig_text(item: str) -> str:  # O(s)
     sig = parse_signature(item)  # O(s)
     if not sig:  # O(1)
         return re.sub(r"\s+", " ", strip_ticks(item)).strip()  # O(s)
-    return f"{sig['name']}({sig['args']})" + (f" -> {sig['ret']}" if sig["ret"] else "")  # O(s)
+    return sig_line(sig)  # O(s)
 
 
 def task_interface(task: Task) -> dict[str, Any]:  # O(k*s)
@@ -3544,6 +3737,21 @@ def cross_run_warnings(plan: Plan) -> list[str]:  # O(r*n*k) #493: tasks whose O
     return out  # O(1)
 
 
+ACCEPT_TARGET_RE = re.compile(r"^accept\s+predicted\s+~?(\d+(?:\.\d+)?)\s*min\b\s*-\s*(\S.*?)\s*$", re.I)  # O(1) a ruling's text: `accept predicted [~]N min - <why>`
+RULING_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Ruling:(?:\*\*)?\s*(.*?)\s*$", re.I)  # O(1) a standalone ruling line
+
+
+def active_rulings(plan: Plan) -> list[str]:  # O(L + P) the text after `Ruling:` of each standalone, not superseded ruling line: plan lines outside fences, then the run folder's progress.md (#1567)
+    lines = [ln for i, ln in enumerate(plan.lines) if not plan.fenced[i]]  # O(L)
+    if plan.path is not None:  # O(1)
+        try:  # O(1)
+            lines += (stable_root(str(plan.path)) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()  # O(d + P)
+        except (OSError, ValueError, UnicodeDecodeError):  # O(1)
+            pass  # O(1)
+    found = [RULING_LINE_RE.match(ln) for ln in lines if "(superseded)" not in ln]  # O(L + P)
+    return [m.group(1) for m in found if m]  # O(L + P)
+
+
 def stable_root(plan_path: str) -> Path:  # O(d) directory that holds .superlite/: the plan's git toplevel (state.plan_dir)
     import state  # O(1)
     return state.plan_dir(plan_path).parent  # O(d)
@@ -3565,6 +3773,9 @@ def _repo_key(plan: Plan, t: Task) -> str:  # O(d) the resolved external root of
 
 def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** fields of every task
     out: list[Issue] = []  # O(1)
+    if str(SCRIPT_DIR) not in sys.path:  # O(1)
+        sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
+    import ship_tool  # lazy | O(1)
     for t in plan.tasks:  # O(n) iterations
         repo = t.repo  # O(k*s)
         if repo is None:  # O(1)
@@ -3577,7 +3788,7 @@ def repo_issues(plan: Plan) -> list[Issue]:  # O(n*k*s) lint the **Repo:** field
         if not repo["test"]:  # O(1)
             out.append(Issue(f"{t.id}: external repo task has no **Repo test:** line (the test command run in its tree)", [t.id]))  # O(1)
         if not repo["ship"]:  # O(1)
-            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. maxapp ship -C {{tree}})", [t.id]))  # O(1)
+            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. {ship_tool.name() or 'the ship tool'} ship -C {{tree}})", [t.id]))  # O(1)
         elif "{tree}" not in repo["ship"] and "{root}" not in repo["ship"]:  # O(s)
             out.append(Issue(f"{t.id}: **Repo ship:** names neither {{tree}} nor {{root}}; it would run in the coordinator's checkout", [t.id]))  # O(1)
         if not plan.path:  # O(1)
@@ -3773,13 +3984,32 @@ def cmd_external(args: argparse.Namespace) -> int:  # O(git + test run) the tree
     return 0  # O(1)
 
 
-def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
+RELEASED = re.compile(r"^[-*+ ]*resume:\s*released\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)")  # O(1) | the ledger line `orchestrator resume` writes for a released dispatch (#1697)
+
+
+def ledger_dispatched(sl_dir: Path) -> set[str]:  # O(L) | tasks the ledger shows dispatched: commits, `unblocked: dispatched` lines, minus a later `resume: released` line
+    committed: set[str] = set()  # O(1)
     out: set[str] = set()  # O(1)
     ledger = sl_dir / "progress.md"  # O(1)
-    if ledger.is_file():  # O(1)
-        out.update(re.findall(rf"^- commit ({TASK_ID})\b", ledger.read_text(encoding="utf-8", errors="replace"), re.M))  # O(c)
-        for line in re.findall(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", ledger.read_text(encoding="utf-8", errors="replace"), re.M):  # O(c)
-            out.update(line.split())  # O(tasks)
+    if not ledger.is_file():  # O(1)
+        return out  # O(1)
+    for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():  # O(L) iterations
+        m = re.match(rf"^- commit ({TASK_ID})\b", line)  # O(1)
+        if m:  # O(1)
+            committed.add(m.group(1))  # O(1)
+            continue  # O(1)
+        m = re.match(r"^[-*+ ]*unblocked:\s*dispatched\s+((?:[A-Z]{1,3}\d+[A-Za-z]?\s*)+)", line)  # O(1)
+        if m:  # O(1)
+            out.update(m.group(1).split())  # O(tasks)
+            continue  # O(1)
+        m = RELEASED.match(line)  # O(1)
+        if m:  # O(1)
+            out.difference_update(m.group(1).split())  # O(tasks)
+    return out | committed  # O(tasks)
+
+
+def pool_tasks(sl_dir: Path) -> set[str]:  # O(pool) | tasks a pool agent holds or runs
+    out: set[str] = set()  # O(1)
     pool = sl_dir / "pool.json"  # O(1)
     if pool.is_file():  # O(1)
         try:  # O(1)
@@ -3790,6 +4020,46 @@ def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(c + pool)
         except (ValueError, AttributeError):  # O(1)
             pass  # O(1)
     return out  # O(1)
+
+
+def dispatched_tasks(sl_dir: Path) -> set[str]:  # O(L + pool)
+    return ledger_dispatched(sl_dir) | pool_tasks(sl_dir)  # O(L + pool)
+
+
+def drop_sent(sl_dir: Path, task_ids: list[str]) -> bool:  # O(S) | remove the sent records of these tasks (#1697); creates nothing, never raises; False when the records could not be read or rewritten
+    return _rewrite_sent(sl_dir, "drop_sent", lambda cur: {k: v for k, v in cur.items() if k not in task_ids})  # O(S)
+
+
+def restore_sent(sl_dir: Path, before: dict[str, Any]) -> bool:  # O(S) | put back the records a drop_sent removed, in their old order; a record written since wins
+    return _rewrite_sent(sl_dir, "restore_sent", lambda cur: {**before, **cur})  # O(S)
+
+
+def _rewrite_sent(sl_dir: Path, who: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:  # O(S) | read, change and replace sent.json under its lock; a file that is not a JSON object stays as it is
+    try:  # O(1)
+        sl_dir = Path(sl_dir)  # O(1)
+        if not (sl_dir / "sent.json").exists():  # O(1)
+            return True  # O(1)
+        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
+            try:  # O(1)
+                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
+                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close
+            except ImportError:  # O(1)
+                pass  # O(1)
+            out = sl_dir / "sent.json"  # O(1)
+            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
+            try:  # O(1)
+                records = json.loads(out.read_bytes())  # O(S)
+            except FileNotFoundError:  # O(1)
+                return True  # O(1)
+            if not isinstance(records, dict):  # O(1)
+                print(f"{who}: {out} is not a JSON object", file=sys.stderr)  # O(1)
+                return False  # O(1)
+            tmp.write_text(json.dumps(change(records), indent=1) + "\n", encoding="utf-8")  # O(S)
+            os.replace(tmp, out)  # O(1)
+        return True  # O(1)
+    except (OSError, ValueError) as e:  # O(1)
+        print(f"{who}: {e}", file=sys.stderr)  # O(1)
+        return False  # O(1)
 
 
 def startable(plan: Plan, sl_dir: Path) -> set[str]:  # O(L + n + e)
@@ -3813,16 +4083,18 @@ def _iface_str(i: dict[str, Any]) -> str:  # O(s)
     return f"Produces: {', '.join(i.get('produces') or []) or '-'}; Consumes: {', '.join(i.get('consumes') or []) or '-'}"  # O(s)
 
 
+def _renormalised(i: object) -> dict[str, Any]:  # O(k*s) | a stored interface with each item read again by the current sig_text
+    if not isinstance(i, dict):  # O(1)
+        return {}  # O(1)
+    return {k: [sig_text(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v for k, v in i.items()}  # O(k*s)
+
+
 def block_hash(task: Task) -> str:  # O(block bytes) whitespace-insensitive digest of one task block
     return hashlib.sha1(" ".join(task.text.split()).encode("utf-8")).hexdigest()[:12]  # O(block bytes)
 
 
 def _sent_records(path: Path) -> dict[str, Any]:  # O(S) | sent.json as a dict; a missing, corrupt or non-dict file is {}
-    try:  # O(1)
-        data = json.loads(path.read_text(encoding="utf-8"))  # O(S)
-    except (OSError, ValueError):  # O(1)
-        return {}  # O(1)
-    return data if isinstance(data, dict) else {}  # O(1)
+    return jsonfile.read_object(path)  # O(S)
 
 
 def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O(C+L + ids*block + S) | the block and interface of each task as sent (#1315); never raises
@@ -3831,16 +4103,9 @@ def record_sent(sl_dir: Path, plan_path: str, task_ids: list[str]) -> None:  # O
         new = {t: {"block": block_hash(plan.by_id[t]), "interface": task_interface(plan.by_id[t])} for t in task_ids if t in plan.by_id}  # O(ids*block)
         sl_dir = Path(sl_dir)  # O(1)
         sl_dir.mkdir(parents=True, exist_ok=True)  # O(1)
-        with open(sl_dir / "sent.json.lock", "a", encoding="utf-8") as lock:  # O(1)
-            try:  # O(1)
-                import fcntl  # lazy: plan_tools also loads where fcntl is missing | O(1)
-                fcntl.flock(lock, fcntl.LOCK_EX)  # O(wait) released on close; read, merge and replace as one step
-            except ImportError:  # O(1)
-                pass  # O(1)
+        with jsonfile.locked(sl_dir / "sent.json.lock"):  # O(wait) read, merge and replace as one step
             out = sl_dir / "sent.json"  # O(1)
-            tmp = sl_dir / f"sent.json.{os.getpid()}.tmp"  # O(1)
-            tmp.write_text(json.dumps({**_sent_records(out), **new}, indent=1) + "\n", encoding="utf-8")  # O(S)
-            os.replace(tmp, out)  # O(1)
+            jsonfile.write_atomic(out, json.dumps({**_sent_records(out), **new}, indent=1) + "\n", mkdir=False)  # O(S)
     except (OSError, ValueError, PlanError) as e:  # a failed record never fails a send | O(1)
         print(f"record_sent: {e}", file=sys.stderr)  # O(1)
 
@@ -4011,7 +4276,7 @@ def cmd_lint_stable(args: argparse.Namespace) -> int:  # O(lint + n*k*s)
                 stable.append(t)  # O(1)
                 fix = [f for f in fix if f["task"] != t]  # O(n)
             continue  # O(1)
-        if new_i != old_if[t]:  # O(1)
+        if new_i != old_if[t] and new_i != _renormalised(old_if[t]):  # a stored interface the current parser reads as the new one moved only through a parser change | O(k*s)
             frozen.append(f"FROZEN: {t} interface changed after dispatch: {_iface_str(old_if[t])} -> {_iface_str(new_i)}; add a follow-up fix task")  # O(s)
             interfaces[t] = old_if[t]  # keep the old entry | O(1)
             if t not in stable:  # O(n)
@@ -4169,7 +4434,7 @@ def cmd_lint(args: argparse.Namespace) -> int:  # O(lint) total
         return cmd_lint_stable(args)
     plan = Plan.load(args.plan)  # O(C+L)
     review = is_review_plan(plan.path)  # O(s)
-    issues, warnings = lint_review_plan(plan) if review else lint_plan(plan, args)  # O(lint)
+    issues, warnings = lint_review_plan(plan, getattr(args, "spec", None)) if review else lint_plan(plan, args)  # O(lint)
     for w in warnings:  # O(w) iterations
         print(w)  # O(1)
     line = None if review else refresh_adapter(args.plan, write=False)  # plain lint only says how to rebuild (#423) | O(file + entries)
@@ -4276,14 +4541,15 @@ def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
             sys.path.insert(0, str(SCRIPT_DIR))  # O(1)
         import pt_review  # O(1)
         try:  # O(1)
-            for i, tok in enumerate(argv):  # a run folder after --plan becomes its plan file | O(len argv)
+            keep = argv[0] == "packet" and "--inline" in argv  # O(len argv)
+            for i, tok in enumerate(argv):  # a run folder after --plan becomes its plan file; `packet --inline` keeps it as its state folder (#1575) | O(len argv)
                 if tok == "--plan" and i + 1 < len(argv):  # O(1)
                     argv[i + 1] = anchor_plan(argv[i + 1])  # O(d)
-                    if Path(argv[i + 1]).is_dir():  # O(1)
+                    if not keep and Path(argv[i + 1]).is_dir():  # O(1)
                         argv[i + 1] = str(resolve_plan(argv[i + 1]))  # O(d)
                 elif tok.startswith("--plan="):  # O(1)
                     val = anchor_plan(tok[7:])  # O(d)
-                    if Path(val).is_dir():  # O(1)
+                    if not keep and Path(val).is_dir():  # O(1)
                         val = str(resolve_plan(val))  # O(d)
                     argv[i:i + 1] = ["--plan", val]  # O(len argv)
                     break  # O(1)
@@ -4291,8 +4557,6 @@ def main(argv: list[str] | None = None) -> int:  # O(1) + dispatch
             print(f"error: {exc}", file=sys.stderr)  # O(1)
             return exc.code  # O(1)
         rc = pt_review.main(argv)  # O(1)
-        if rc == 0 and argv[0] == "packet":  # the Pin section goes in after pt_review wrote the packet (#1514) | O(1)
-            pin_packet(argv)  # O(packet + pin_section)
         return rc  # O(1) the exit code stays pt_review's
     args = build_parser().parse_args(argv)  # O(1)
     try:  # O(1)

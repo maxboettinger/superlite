@@ -678,6 +678,7 @@ class _Name(str):  # O(1) | an argument that stands for several literals (a name
 
 
 _NAMES: list[dict[str, list[str]]] = [{}]  # O(1) | the names of the code in hand that are assigned only literals
+_PARTS: list[dict[str, list[str]]] = [{}]  # O(1) | the names whose value has an unknown piece (_UNK): read only by a content writer's file name (#1503)
 _ASSIGN = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*([-+*/%|&^@]|//|\*\*|<<|>>)?=(?![=>])\s*")  # O(1)
 _TUP = re.compile(r"(?m)^[ \t]*([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)+)[ \t]*=(?![=>])[ \t]*")  # O(1) | a, b = x, y
 _FOR = re.compile(r"(?<![\w.])for\s+([A-Za-z_][\w\s,()]*?)\s+in\s+")  # O(1)
@@ -695,13 +696,18 @@ _IMPORT = re.compile(r"(?m)(?:^|[;:])[ \t]*(?:from\s+[\w.]+\s+)?import\s+(\([^)]
 _STR_OPEN = re.compile(r"([rRbBuUfF]{0,2})('''|\"\"\"|'|\")")
 
 
-def _final(v: str) -> str:  # O(len(v)) | an unknown piece becomes a `?` component below an absolute literal prefix (or an f-string's), else all is unknown
+def _final(v: str, named: bool = False) -> str:  # O(len(v)) | an unknown piece becomes a `?` component below an absolute literal prefix (or an f-string's), else all is unknown; named: a content writer takes the path
     if _UNK not in v:  # O(len(v))
         return v  # O(1)
     pre = v[:v.index(_UNK)]  # O(len(v))
     cut = max(pre.rfind("/"), pre.rfind("\\"))  # O(len(pre))
     folder = pre[:cut + 1]  # O(len(pre))
-    return folder + "?" if pre and cut >= 0 and _is_abs(pre) else "?"  # O(len(pre))
+    if pre and cut >= 0 and _is_abs(pre):  # O(len(pre))
+        return folder + "?"  # O(1)
+    parts = [x for x in folder.replace("\\", "/").split("/") if x not in ("", ".")]  # O(len(folder))
+    if named and len(parts) >= 2 and parts[0] == ".superlite" and parts[1] in ("briefs", "scratch") and ".." not in parts and not _is_abs(pre) and "/" not in v[v.index(_UNK) + 1:].replace("\\", "/"):  # a brief or scratch file whose name is the only unknown part (#1503)  # O(len(v))
+        return folder + "?"  # O(1)
+    return "?"  # O(1)
 
 
 def _scan_close(code: str, i: int) -> int:  # O(len(code)) | index of the bracket closing the one at i (len(code) if none)
@@ -769,8 +775,8 @@ def _ospath(fn: str, x: str) -> str:  # O(len(x)) | os.path.dirname / abspath / 
 
 
 def _join1(x: str, y: str) -> str:  # O(len(x) + len(y)) | os.path.join / Path division of two literals
-    if _UNK in x:  # an unknown piece swallows what follows  # O(len(x))
-        return x  # O(1)
+    if _UNK in x:  # what follows an unknown piece stays visible to _final; a wholly unknown value stays one  # O(len(x))
+        return x if x == _UNK else x + "/" + y  # O(len(x) + len(y))
     if _is_abs(y) or not x:  # an absolute part starts over  # O(1)
         return y  # O(1)
     return x + y if x.endswith("/") else x + "/" + y  # O(len(x) + len(y))
@@ -808,7 +814,7 @@ class _Comp:  # O(len(text)) | a Python path expression: literals, f-strings, na
                 right = self.prod()  # O(len(s))
                 if right is None:  # O(1)
                     return None  # O(1)
-                left = self._cross(left, right, lambda x, y: x if _UNK in x else x + y)  # plain concatenation  # O(64)
+                left = self._cross(left, right, lambda x, y: (x + y if "/" in y or "\\" in y else x) if _UNK in x else x + y)  # plain concatenation, a suffix with a folder (either separator) stays visible to _final  # O(64)
             else:  # O(1)
                 break  # O(1)
         return left  # O(1)
@@ -1001,10 +1007,10 @@ def _compose_raw(text: str, names: dict[str, list[str]], atom_only: bool = False
     return _Comp(text.strip(), names).top(atom_only)  # O(len(text))
 
 
-def _compose(text: str, names: dict[str, list[str]], atom_only: bool = False) -> list[str] | None:  # O(len(text))
+def _compose(text: str, names: dict[str, list[str]], atom_only: bool = False, named: bool = False) -> list[str] | None:  # O(len(text))
     """_compose_raw with each value finalised: "/tmp/s/?" for an unknown piece below an absolute prefix, else "?"."""
     r = _compose_raw(text, names, atom_only)  # O(len(text))
-    return _uniq([_final(v) for v in r]) if r is not None else None  # O(len(r))
+    return _uniq([_final(v, named) for v in r]) if r is not None else None  # O(len(r))
 
 
 _DOT_NAME = re.compile(r"\.name(?![\w(])")  # O(1)
@@ -1103,10 +1109,12 @@ def _split_top(text: str) -> list[str]:  # O(len(text)) | the top-level comma-se
 
 
 def _assigned(code: str, lang: str, scan: str | None = None,
-              params: list[tuple[int, str, list[str] | None]] | None = None) -> dict[str, list[str]]:  # O(len(code)) | name -> its literals; any other assignment drops it
+              params: list[tuple[int, str, list[str] | None]] | None = None,
+              part_out: dict[str, list[str]] | None = None) -> dict[str, list[str]]:  # O(len(code)) | name -> its literals; any other assignment drops it
     scan = code if scan is None else scan  # the text the events are found in (strings and comments masked)  # O(1)
     lits: dict[str, list[str]] = {}  # O(1)
     bad: set[str] = set()  # O(1)
+    partial: dict[str, list[str]] = {}  # a name assigned a value with an unknown piece: the values, for a writer's file name only  # O(1)
     events: list[Any] = [(m.start(), _ASSIGN.match(code, m.start())) for m in _ASSIGN.finditer(scan)]  # found in scan, read in code  # O(len(code))
     events += [(m.start(), _FOR.match(code, m.start())) for m in _FOR.finditer(scan)] if lang == "py" else []  # O(len(code))
     tups = [(m.start(), m) for m in _TUP.finditer(scan)] if lang == "py" else []  # tuple unpacking at a statement start  # O(len(code))
@@ -1128,7 +1136,7 @@ def _assigned(code: str, lang: str, scan: str | None = None,
                 return {}  # O(1)
     events.sort(key=lambda e: e[0])  # O(events * log events)
     for _, m in events:  # O(events)
-        known = {k: v for k, v in lits.items() if k not in bad}  # O(len(lits))
+        known = {k: v for k, v in lits.items() if k not in bad and k not in partial}  # O(len(lits))
         if isinstance(m, tuple) and len(m) == 3:  # a `with` header: `EXPR as NAME` items  # O(1)
             head = _with_header(code, m[0])  # O(len(code))
             if head.lstrip().startswith("("):  # O(1)
@@ -1200,11 +1208,16 @@ def _assigned(code: str, lang: str, scan: str | None = None,
             tail = code[end:].lstrip(" \t") if end >= 0 else "x"  # O(len(code))
             if not tail or tail[0] in ";\n,)":  # the statement ends here  # O(1)
                 vals = [_unq(pm, lang)]  # type: ignore[list-item]  # O(1)
+        pv = None  # O(1)
         if vals is None and lang == "py" and not m.group(2):  # a composition of literals and known names  # O(len(code))
             raw = _compose_raw(code[m.end():_stmt_end(code, m.end())], known)  # O(len(code))
             if raw is not None and all(_UNK not in v for v in raw):  # O(len(raw))
                 vals = raw  # O(1)
-        if vals is None or None in vals:  # O(1)
+            elif raw is not None and name not in bad:  # a partly known value  # O(1)
+                pv = raw  # O(1)
+        if pv is not None:  # O(1)
+            partial.setdefault(name, []).extend(v for v in pv if v not in partial.get(name, []))  # O(len(pv))
+        elif vals is None or None in vals:  # O(1)
             bad.add(name)  # O(1)
         else:  # O(1)
             lits.setdefault(name, []).extend(v for v in vals if v is not None and v not in lits.get(name, []))  # O(len(vals))
@@ -1215,7 +1228,9 @@ def _assigned(code: str, lang: str, scan: str | None = None,
         plain = len(re.findall(r"(?<![\w.])" + e + r"(?:\s*=\s*tempfile\.TemporaryDirectory\(|\.name(?![\w(])|\.cleanup\()", scan))  # its binding, a read of .name, cleanup()  # O(len(scan))
         if n in other or uses != plain or not _td_name_ok(code, n) or re.search(r"(?<![\w.])" + e + r"\.name(?:" + _AUG + r"|\s*(?:,[^\n()=]*)+=(?!=))|\bfor\s[^\n:]*(?<![\w.])" + e + r"\.name\b|\bas\s+" + e + r"\.name", scan) or re.search(r"\bsetattr\b", scan):  # O(len(scan))
             del lits[k]  # O(1)
-    return {k: v for k, v in lits.items() if k not in bad}  # O(len(lits))
+    if part_out is not None:  # O(len(partial))
+        part_out.update({k: v if _UNK in v else _uniq(lits.get(k, []) + v) for k, v in partial.items() if k not in bad})  # a writer judges every value the name may hold, literals bound before or after too; a wholly unknown one blocks alone  # O(len(partial) * values)
+    return {k: v for k, v in lits.items() if k not in bad and k not in partial}  # O(len(lits))
 
 
 # A call's arguments are parsed from the literal code: (keyword or None, literal text or None when not literal).
@@ -1223,7 +1238,7 @@ Arg = tuple[str | None, str | None]  # O(1)
 _ArgFn = Callable[[list[Arg], str], list[str]]  # O(1)
 
 
-def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], int]:  # O(len(code) - pos)
+def _parse_args(code: str, pos: int, lang: str, bare: bool, named: bool = False) -> tuple[list[Arg], int]:  # O(len(code) - pos)
     n = len(code)  # O(1)
     i = pos  # O(1)
     while i < n and code[i] in " \t":  # O(n)
@@ -1301,7 +1316,7 @@ def _parse_args(code: str, pos: int, lang: str, bare: bool) -> tuple[list[Arg], 
                 val = _Name(ident)  # O(1)
                 val.alts = _NAMES[0][ident]  # O(1)
         if val is None and lang == "py":  # a composition of literals and names: the path, or one with a `?` component  # O(n)
-            alts = _compose(code[start:i], _NAMES[0])  # O(n)
+            alts = _compose(code[start:i], {**_NAMES[0], **_PARTS[0]} if named else _NAMES[0], named=named)  # O(n)
             if alts and len(alts) == 1:  # O(1)
                 val = None if alts[0] == "?" else alts[0]  # O(1)
             elif alts:  # O(1)
@@ -1451,6 +1466,74 @@ def _why(reason: str) -> list[str]:  # O(|_WHY|) | record why a subprocess call 
     if reason not in _WHY:  # O(|_WHY|)
         _WHY.append(reason)  # O(1)
     return ["?"]  # O(1)
+
+
+_ORIGIN: list[tuple[str, list[list[tuple[int, int, int]]]] | None] = [None]  # O(1) | the code the guard received and the rewrites _unaliased made of it, as stages of (old start, old length, new length) (#1503)
+_EDITS: list[list[tuple[int, int, int]]] = []  # O(1) | the rewrite stages of the last _unaliased call
+_LATE: list[tuple[int, str]] = []  # O(1) | the script-line causes of the last targets() call, kept apart from the explicit _WHY causes: (offset in the code that holds the call, cause)
+
+
+def _unedit(stages: list[list[tuple[int, int, int]]], pos: int) -> int:  # O(|edits|) | the offset in the code before the rewrites that an offset after them stands for
+    for edits in reversed(stages):  # O(stages)
+        shift = 0  # O(1)
+        for start, old, new in edits:  # O(|edits|)
+            at = start + shift  # O(1)
+            if pos < at:  # O(1)
+                break  # O(1)
+            if pos < at + new:  # inside a rewritten word: its start  # O(1)
+                pos, shift = at, at - start  # O(1)
+                break  # O(1)
+            shift += new - old  # O(1)
+        pos -= shift  # O(1)
+    return pos  # O(1)
+
+
+def _line_cause(code: str, pos: int) -> str:  # O(len(code)) | the script line a call starts on, as the cause of its "?": counted and quoted in the code targets() received, before the guard's own rewrites (#1503)
+    if _ORIGIN[0] is not None:  # O(1)
+        code, pos = _ORIGIN[0][0], _unedit(_ORIGIN[0][1], pos)  # O(|edits|)
+    start = code.rfind("\n", 0, pos) + 1  # O(len(code))
+    end = code.find("\n", pos)  # O(len(code))
+    line = code[start:len(code) if end < 0 else end].strip()  # O(len(line))
+    return f"script line {code.count(chr(10), 0, pos) + 1}: " + (line[:80] + "..." if len(line) > 80 else line)  # O(len(code))
+
+
+_EXTRACT = r"\.(?:extractall|extract)\s*\("  # O(1)
+
+
+def _imported_module(code: str, pos: int) -> bool:  # O(len(code)) | the receiver before .extract is a plain name (or the full path of a module) an import binds and no other binding form of the code names (#1503)
+    m = re.search(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\s*$", code[max(0, pos - 200):pos])  # O(200)
+    if m is None:  # a call or subscript receiver is an archive  # O(1)
+        return False  # O(1)
+    recv = m.group(1)  # the guard has spelled an alias out as its module path: both readings count  # O(1)
+    try:  # O(1)
+        tree = ast.parse(code)  # O(len(code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # any doubt keeps the archive reading  # O(1)
+        return False  # O(1)
+    stands: dict[str, set[str]] = {}  # the modules each imported name stands for  # O(1)
+    spelled: dict[str, set[str]] = {}  # the paths each imported name can be written as  # O(1)
+    others: set[str] = set()  # the names another binding form names  # O(1)
+    for x in ast.walk(tree):  # O(|tree|)
+        if isinstance(x, ast.Import):  # O(1)
+            for a in x.names:  # O(|names|)
+                bound = a.asname or a.name.split(".")[0]  # `import a.b` binds a  # O(len(a.name))
+                stands.setdefault(bound, set()).add(a.name if a.asname else bound)  # O(1)
+                spelled.setdefault(bound, set()).add(a.name)  # O(1)
+        elif isinstance(x, ast.ImportFrom):  # O(1)
+            pre = "." * x.level + (x.module or "")  # O(len(module))
+            for a in x.names:  # O(|names|)
+                full = pre + ("." if x.module else "") + a.name  # O(len(full))
+                stands.setdefault(a.asname or a.name, set()).add(full)  # O(1)
+                spelled.setdefault(a.asname or a.name, set()).add(full)  # O(1)
+        elif isinstance(x, ast.Name) and not isinstance(x.ctx, ast.Load):  # O(1)
+            others.add(x.id)  # O(1)
+        elif isinstance(x, ast.arg):  # O(1)
+            others.add(x.arg)  # O(1)
+        elif isinstance(x, (ast.Global, ast.Nonlocal)):  # O(1)
+            others.update(x.names)  # O(len(names))
+        elif not isinstance(x, ast.alias):  # a def, class, except or match target  # O(1)
+            others.update(v for v in (getattr(x, "name", None), getattr(x, "rest", None)) if isinstance(v, str))  # O(1)
+    names = {b for b in stands if recv == b or recv in spelled[b]}  # O(|stands|)
+    return bool(names) and not any(len(stands[n]) > 1 or n in others for n in names) and recv.split(".")[0] not in others  # O(|names|)
 
 
 _LINK: list[bool] = [False]  # O(1) | did the last targets() call read code or shell text that makes a link (#883)
@@ -1773,8 +1856,8 @@ def _rb_included(code: str, mark: Callable[[int], None]) -> None:  # O(len(code)
         mark(m.start())  # O(links)
 
 
-def unresolved() -> str:  # O(1) | the first reason the last targets() call recorded for a "?", "" when none
-    return _WHY[0] if _WHY else ""  # O(1)
+def unresolved() -> str:  # O(1) | the first explicit reason the last targets() call recorded for a "?", else the script line of the first code run that has one (its earliest call), "" when none
+    return _WHY[0] if _WHY else _LATE[0][1] if _LATE else ""  # O(1)
 
 
 _CODE: list[str | None] = [None]  # O(1) | the Python code in hand, for the list names and sys.executable it reads (#780)
@@ -2306,6 +2389,7 @@ def _py_ends(args: list[Arg]) -> tuple[str, str]:  # O(len(args)) | the source a
     return _t(src), _t(dst)  # O(1)
 
 
+_PY_OPEN = r"(?<![\w.])open\s*\("  # O(1)
 _PYP = r"(?<![\w.])(?:(?:shutil|os|os\.path|pathlib)\.)?"
 _NODE_FS = (r"(?:(?<![\w$.])|\b(?:fs|fsp|promises|fse|fsExtra)\.|"
             r"require\(\s*['\"](?:node:)?(?:fs|fs/promises|fs-extra)['\"]\s*\)\.)")
@@ -2314,7 +2398,7 @@ _RB_FU = r"(?<![\w.])(?:FileUtils|Fileutils)(?:\.|::)"
 
 _CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
     "py": [
-        (r"(?<![\w.])open\s*\(", _a_open(0, 1)),
+        (_PY_OPEN, _a_open(0, 1)),
         (r"(?<![\w$])(?:\w+\.)*(?:ZipFile|TarFile)\s*\(", _a_open(0, 1)),
         (r"\bos\.open\s*\(", _a_osopen),
         (_PYP + r"(?:copy|copy2|copyfile|copytree|move|rename|renames|replace|link|symlink)\s*\(", _a_py_dest),
@@ -2326,7 +2410,7 @@ _CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
         (r"\bsubprocess\.\w+\s*\(", _a_sh),
         (r"(?<![\w.])(?:os\.)?(?:exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\bpty\.spawn\s*\(", _a_unknown),
         (r"(?<![\w.])(?:fileinput\.)?(?:input|FileInput)\s*\((?=[^)]*inplace\s*=\s*(?:True|1))", _a_arg(0)),
-        (r"\.(?:extractall|extract)\s*\(", lambda a, r: [_t(_pos(a)[0])] if _pos(a) else ["./"]),
+        (_EXTRACT, lambda a, r: [_t(_pos(a)[0])] if _pos(a) else ["./"]),
         (r"(?<![\w.])(?:shutil\.)?unpack_archive\s*\(", lambda a, r: [_t(_pos(a)[1])] if len(_pos(a)) > 1 else ["./"]),
         (r"(?<![\w])(?:\w+\.)*urlretrieve\s*\(", _a_arg(1)),
     ],
@@ -2396,7 +2480,7 @@ _PY_PATH = r"(?:Path|PurePath|PosixPath|WindowsPath)\(\s*(['\"])((?:(?!\1).)*)\1
 _PY_MOVE = _PYP + r"(rename|renames|replace|move|copy)\s*\(|(?<![\w])(?:\w+\.)*(copyfile|copy2|copytree)\s*\("  # O(1) | the calls that give a link a new name
 
 
-def _receiver(code: str, pos: int) -> list[str] | None:  # O(300 * len(code)) | the values of the Path expression ending at pos
+def _receiver(code: str, pos: int, named: bool = False) -> list[str] | None:  # O(300 * len(code)) | the values of the Path expression ending at pos
     """The longest single atom (a name, Path(...), (a / b)) ending right before the `.method` at pos, composed; a string
     literal is no Path, a receiver that is not understood is None."""
     j = pos  # O(1)
@@ -2408,9 +2492,9 @@ def _receiver(code: str, pos: int) -> list[str] | None:  # O(300 * len(code)) | 
             continue  # O(1)
         if _STR_OPEN.match(code, k):  # O(1)
             continue  # O(1)
-        r = _compose_raw(code[k:j], _NAMES[0], True)  # O(len(code))
+        r = _compose_raw(code[k:j], {**_NAMES[0], **_PARTS[0]} if named else _NAMES[0], True)  # O(len(code))
         if r is not None:  # an object this knows nothing about (gzip, a call) keeps the module-function reading  # O(1)
-            return None if all(v == _UNK for v in r) else _uniq([_final(v) for v in r])  # O(len(r))
+            return None if all(v == _UNK for v in r) else _uniq([_final(v, named) for v in r])  # O(len(r))
     return None  # O(1)
 
 
@@ -2469,11 +2553,12 @@ def _path_arg(code: str, pos: int) -> str | None:  # O(len(code)) | when the rec
     return call[m.end():-1].strip()  # O(len(call))
 
 
-def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] = lambda pos: None) -> list[str]:  # O(len(code))
+def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] = lambda pos: None, late: list[tuple[int, str]] | None = None) -> list[str]:  # O(len(code))
     scan = code if scan is None else scan  # O(1)
     out: list[str] = []  # O(1)
     for m in re.finditer(r"\.\s*(write_text|write_bytes|touch|unlink|open|rename|replace|symlink_to|hardlink_to|link_to)\s*\(", scan):  # O(len(code))
         name = m.group(1)  # O(1)
+        seen, first_out, held = len(_WHY), len(out), len(_LATE)  # O(1)
         if re.search(r"\b(?:os|shutil)\s*$", code[max(0, m.start() - 12):m.start()]):  # a module function, matched by name  # O(1)
             if name in _PATH_LINKS:  # no module has one: not read  # O(1)
                 _UNREAD[0] = True  # O(1)
@@ -2481,13 +2566,14 @@ def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] 
         if name == "replace" and _str_name(code, m.start()):  # str.replace on a name bound to strings is no move  # O(len(code))
             continue  # O(1)
         lits: list[str | None] = [None]  # O(1)
-        recv = _receiver(code, m.start())  # O(300 * len(code))
+        writes = name in ("write_text", "write_bytes", "open")  # a content writer: its file name may be unknown (#1503)  # O(1)
+        recv = _receiver(code, m.start(), writes)  # O(300 * len(code))
         if recv is not None:  # a Path, a name or a parenthesised composition: its values, `?` pieces included  # O(1)
             lits = list(recv)  # O(1)
         else:  # O(1)
             pm = re.search(_PY_PATH, code[max(0, m.start() - 400):m.start()])  # O(1)
             lits = [pm.group(2) if pm else None]  # O(1)
-        args0, end = _parse_args(code, m.end() - 1, "py", False)  # O(len(code))
+        args0, end = _parse_args(code, m.end() - 1, "py", False, name == "open")  # io.open('p', 'w') names its file here  # O(len(code))
         is_os = code[max(0, m.start() - 2):m.start()].endswith("os")  # O(1)
         moves = False  # a Path move: copies() reports it (#1278)  # O(1)
         if name in ("rename", "replace"):  # a Path source is written too: its values, `?` pieces kept; an unreadable Path(...) is `?` unless a tempfile made it (#1263, #1276)  # O(1)
@@ -2508,6 +2594,12 @@ def _py_methods(code: str, scan: str | None = None, mark: Callable[[int], None] 
                 if moves:  # O(1)
                     p = _pos(args)  # O(len(args))
                     _COPIED.append((lit if lit is not None else "?", _t(p[0] if p else dict(x for x in args if x[0]).get("target")), False))  # O(len(args))
+        inner = [(m.start(), c) for _, c in _LATE[held:]]  # the script lines of a nested code run stand at this call  # O(len(_LATE))
+        del _LATE[held:]  # O(len(_LATE))
+        if late is not None:  # O(1)
+            late.extend(inner)  # O(len(inner))
+            if not inner and "?" in out[first_out:] and len(_WHY) == seen:  # a "?" no cause explains: name the script line  # O(len(out))
+                late.append((m.start(), _line_cause(code, m.start())))  # O(len(code))
         mark(m.start())  # O(links)
     return out  # O(len(out))
 
@@ -2727,16 +2819,20 @@ _ALIAS_CAP = 200  # the longest dotted name an alias may stand for  # O(1)
 
 
 def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python code with a literal dynamic import written as its module and, before `.` or `(`, each alias written as what it names (`import M as X`, `from M import f as X`, `X = M.f`; also a call inside a string: code may run it), and whether one X names two targets; strings and comments otherwise stay (#1263, #1276)
+    _EDITS.clear()  # the rewrites of this call only  # O(1)
     if "import" not in code:  # O(len(code))
         return code, False  # O(1)
     loaded: set[str] = set()  # the top names of the modules loaded by a literal dynamic import  # O(1)
+    literal: list[tuple[int, int, int]] = []  # the dynamic imports written as their module: (offset, old length, new length)  # O(1)
 
     def module(m: re.Match[str]) -> str:  # O(len(m)) | __import__ gives the top package, import_module the module
         name: str = m.group(3).split(".")[0] if m.group(1) == "__import__" else m.group(3)  # O(len(m))
         loaded.add(name.split(".")[0])  # O(len(name))
+        literal.append((m.start(), m.end() - m.start(), len(name)))  # O(1)
         return name  # O(1)
 
     code = _LITERAL_IMPORT.sub(module, code)  # O(len(code))
+    _EDITS.append(literal)  # O(1)
     masked = _mask(code)  # O(len(code))
     scan = code if masked is None else masked  # the same offsets  # O(1)
     joined = scan.replace("\\\n", "  ")  # O(len(code))
@@ -2778,12 +2874,15 @@ def _unaliased(code: str) -> tuple[str, bool]:  # O(len(code) + |tree|) | Python
     hits.update((m.start(), m) for m in re.finditer(r"(?<![\w.])[^\W\d]\w*(?=\s*[.(])", scan) if m.group(0) in names)  # O(len(code))
     out: list[str] = []  # O(1)
     last = 0  # O(1)
+    spelled: list[tuple[int, int, int]] = []  # the aliases written out: (offset, old length, new length)  # O(1)
     for at in sorted(hits):  # O(hits * log hits)
         m = hits[at]  # O(1)
         if re.search(r"\b(?:def|class)[ \t]+\Z", code[max(0, at - 16):at]):  # a definition binds the name  # O(1)
             continue  # O(1)
         out += [code[last:m.start()], names[m.group(0)]]  # O(len(code)) in all
+        spelled.append((m.start(), m.end() - m.start(), len(names[m.group(0)])))  # O(1)
         last = m.end()  # O(1)
+    _EDITS.append(spelled)  # O(1)
     return "".join(out) + code[last:], clash  # O(len(code))
 
 
@@ -2808,12 +2907,15 @@ def _rebindings(code: str) -> list[tuple[str, str, str]]:  # O(|tree| * log |tre
 def _code(code: str, lang: str, root: str | None = None, file: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
     loads = False  # code calling __import__ runs text and rebinds names, also once its literal calls are rewritten  # O(1)
     source = code  # O(1)
+    stages: list[list[tuple[int, int, int]]] = []  # the rewrites _unaliased made of the code  # O(1)
     if lang == "py":  # `o.remove` after `import os as o` is read as `os.remove`  # O(1)
         loads = "__import__" in code and _BUILTIN_IMPORT.search(_mask(code) or code) is not None  # O(len(code))
         code, clash = _unaliased(code)  # O(len(code) + |tree|)
+        stages = list(_EDITS)  # a nested code run rewrites _EDITS again  # O(stages)
         if clash:  # one name for two targets: which one a call reaches is unknown  # O(1)
             return ["?"]  # O(1)
-    prev, prev_t, prev_c, prev_s = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0]  # O(1)
+    prev, prev_t, prev_c, prev_s, prev_p, prev_o = _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0], _ORIGIN[0]  # O(1)
+    _ORIGIN[0] = (source, stages)  # O(1)
     _SRC[0] = code  # O(1)
     _TEMP[0] = root  # O(1)
     _CODE[0] = (source if loads else code) if lang == "py" else None  # O(1)
@@ -2825,18 +2927,20 @@ def _code(code: str, lang: str, root: str | None = None, file: str | None = None
         unread = _DYN_IMPORT.search(code if masked is None else masked) is not None  # O(len(code))
         if masked is not None and not loads and not any(r.search(masked) for r in _RUNS_TEXT):  # O(len(code))
             scan, data = masked, True  # O(1)
-    _NAMES[0] = _assigned(code, lang, scan)  # O(len(code))
+    _PARTS[0] = {}  # O(1)
+    _NAMES[0] = _assigned(code, lang, scan, part_out=_PARTS[0])  # O(len(code))
     try:  # O(1)
         if lang == "py" and data:  # O(1)
             params = _params(code, _NAMES[0])  # O(len(code))
             if params:  # O(1)
-                _NAMES[0] = _assigned(code, lang, scan, params)  # O(len(code))
+                _PARTS[0] = {}  # O(1)
+                _NAMES[0] = _assigned(code, lang, scan, params, _PARTS[0])  # O(len(code))
         if lang == "py" and file is not None and not re.search(r"(?<![\w.])__file__\s*(?:[-+*/%|&^@]|//|\*\*|<<|>>)?=(?!=)|\bfor\s+__file__\b|\bas\s+__file__\b", code):  # O(len(code))
             _NAMES[0] = {**_NAMES[0], "__file__": [file]}  # O(len(names))
         out = _code1(code, lang, scan)  # O(len(code) * |patterns|)
         return _uniq(out + _why("dynamic import of a module the guard cannot read")) if unread else out  # O(len(out))
     finally:  # O(1)
-        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0] = prev, prev_t, prev_c, prev_s  # O(1)
+        _NAMES[0], _TEMP[0], _CODE[0], _SRC[0], _PARTS[0], _ORIGIN[0] = prev, prev_t, prev_c, prev_s, prev_p, prev_o  # O(1)
 
 
 def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len(code) * |patterns|)
@@ -2846,6 +2950,8 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     at: list[int] = []  # the call's offset of each link this code adds  # O(1)
     first_copy = len(_COPIED)  # O(1)
     copy_at: list[int] = []  # the call's offset of each copy this code adds  # O(1)
+    late: list[tuple[int, str]] = []  # the script-line causes of a "?" no other cause explains (#1503)  # O(1)
+    base = len(_LATE)  # the script lines a nested run adds start here  # O(1)
     first_shell = len(_SHELLED)  # O(1)
     shell_at: list[int] = []  # the call's offset of each shell move this code runs  # O(1)
 
@@ -2876,14 +2982,22 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
         _LINK[0] = True  # O(1)
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
+            if pat == _EXTRACT and lang == "py" and _imported_module(code, m.start()):  # an imported module's extract() is no archive call  # O(len(code))
+                continue  # O(1)
             pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
-            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"))  # O(len(code))
+            args, end = _parse_args(code, pos, lang, lang in ("rb", "pl"), pat in (_PY_OPEN, r"\bos\.open\s*\("))  # O(len(code))
             _CALL_FN[0] = re.sub(r"\W.*", "", m.group(0).split(".")[-1])  # O(len(m))
+            seen, first_out, held = len(_WHY), len(out), len(_LATE)  # O(1)
             for c in _expand(args):  # O(64)
                 out.extend(action(c, code[pos:end]))  # O(len(args))
+            inner = [(m.start(), c) for _, c in _LATE[held:]]  # the script lines of a nested code run stand at this call  # O(len(_LATE))
+            del _LATE[held:]  # O(len(_LATE))
+            late.extend(inner)  # O(len(inner))
+            if not inner and "?" in out[first_out:] and len(_WHY) == seen:  # a "?" no cause explains: name the script line, after the explained ones  # O(len(out))
+                late.append((m.start(), _line_cause(code, m.start())))  # O(len(code))
             mark(m.start())  # a shell command's links  # O(links)
     if lang == "py":  # O(1)
-        out.extend(_py_methods(code, scan, mark))  # O(len(code))
+        out.extend(_py_methods(code, scan, mark, late))  # O(len(code))
         _py_copies(code, scan, mark)  # O(calls * len(code))
     if lang in ("rb", "php", "pl"):  # backticks and qx/%x run shell text  # O(len(code))
         for m in re.finditer(r"`((?:[^`\\]|\\.)*)`|(?:\bqx|%x)\s*([({\[/'\"])", code):  # O(len(code))
@@ -2897,6 +3011,10 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     _py_moves(code, scan, first, at, lang, shelled)  # after every call's links are known  # O(calls * (len(code) + 64 * links))
     _MADE[first:] = [t for _, t in sorted(zip(at, _MADE[first:]), key=lambda x: x[0])]  # call order  # O(links * log links)
     _COPIED[first_copy:] = [t for _, t in sorted(zip(copy_at, _COPIED[first_copy:]), key=lambda x: x[0])]  # call order  # O(copies * log copies)
+    late.extend((len(code), c) for _, c in _LATE[base:])  # from a nested run no call above claimed  # O(len(_LATE))
+    del _LATE[base:]  # O(len(_LATE))
+    if late:  # only the first script line is kept, and it never masks an explicit cause  # O(1)
+        _LATE.append(min(late, key=lambda x: x[0]))  # O(late)
     return _uniq(out)  # O(len(out))
 
 
@@ -2907,7 +3025,8 @@ def _eval_code(cmd: str, args: list[str]) -> tuple[str, str] | None:  # O(len(ar
             re.fullmatch(r"-[BEIOSbdqsuvx]*c", w) is not None)  # O(1)
     elif cmd in _NODE:  # O(1)
         lang, skipv, val = "js", {"-r", "--require", "--import", "--loader", "--experimental-loader", "--input-type",
-                                  "-C", "--conditions"}, lambda w: w in ("-e", "-p", "--eval", "--print", "-pe", "-ep")
+                                  "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title", "--preload"}, (
+            lambda w: w in ("-e", "-p", "--eval", "--print", "-pe", "-ep"))
     elif cmd == "ruby":  # O(1)
         lang, skipv, val = "rb", {"-r", "-I", "-C"}, lambda w: re.fullmatch(r"-[A-Za-z0-9]*e", w) is not None  # O(1)
     elif cmd == "php":  # O(1)
@@ -3024,6 +3143,7 @@ def targets(words: list[str], cwd: str | None = None, env: Mapping[str, str | No
     (the project root), text the whole command line (a git config or git dir named anywhere makes the config unknown),
     file the path of the script whose text a Python `-c` argument is (`__file__`; None: unknown)."""
     _WHY.clear()  # the reasons of this call only (#705)  # O(1)
+    _LATE.clear()  # O(1)
     _LINK[0] = False  # O(1)
     _MADE.clear()  # O(links)
     _COPIED.clear()  # O(copies)

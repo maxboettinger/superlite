@@ -14,6 +14,9 @@ from collections.abc import Iterable  # O(1)
 from typing import Any  # O(1)
 
 import backlog_checks as bc  # O(1)
+import ship_tool  # O(1)
+
+TOOL = ship_tool.name() or "the ship tool"  # the ship tool's command name, read once at import | O(1)
 
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # O(1) control characters except \t \n \r
 SPACE = re.compile(r"[\r\n\t]+")  # O(1)
@@ -23,6 +26,8 @@ ANSWER_LIMIT = 2000  # O(1) characters kept of one decision answer in a lead bri
 NOTE_LIMIT = 400  # O(1) characters kept of one lead note line
 SUMMARY_LINES = 10  # O(1)
 STANDING: dict[str, Any] = {}  # O(1) set by backlog.py's start route: note text and the open batches' files
+STAMP_OPTION = ("Give that stamp option `\"runs\": \"main\"` and `\"command\": \"python3 scripts/test_layers.py stamp evals --ruling '<why>'\"`: "
+                "main's answer runs it in your worktree, so never ask whether it ran.")
 ROOT_DOC_RULE = ("A file your issues need outside this list is never dropped: if no other started batch holds it (a shared root doc such as "
                  "CLAUDE.md, AGENTS.md or README.md too, and a file only later, unstarted batches list), edit it and name it in "
                  ".superlite/notes.md; if another started batch holds it, write the needed change into .superlite/notes.md as a follow-up.")  # O(1)
@@ -123,6 +128,10 @@ def lock_args(note: str) -> set[str]:  # the paths NOTE passes to lockf or flock
     return found  # O(1)
 
 
+def is_shared_path(tok: str, path: str, locks: set[str]) -> bool:  # a machine-wide path stays as written: a lockf/flock argument, a `.lock` file, a socket or FIFO (#1279, #1562) | O(1)
+    return tok in locks or os.path.basename(path).lower().endswith(".lock") or (os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path))  # O(1)
+
+
 def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the outside paths NOTE names into WT/.superlite/briefs/ref and rewrite the note to the copies; lock files, sockets, FIFOs and lockf/flock paths stay as written (#1067, #1279) | O(note + copied files)
     wt = Path(wt)  # O(1)
     if not wt.is_dir():  # O(1)
@@ -143,7 +152,7 @@ def note_refs(note: str, wt: str | Path) -> tuple[str, list[str]]:  # copy the o
         p = os.path.normpath(p)  # O(len)
         if p.startswith("//"):  # O(1)
             p = "/" + p.lstrip("/")  # O(len)
-        if tok in shared_args or os.path.basename(p).lower().endswith(".lock") or (os.path.exists(p) and not os.path.isfile(p) and not os.path.isdir(p)):  # O(1)
+        if is_shared_path(tok, p, shared_args):  # O(1)
             shared.append(tok)  # a shared machine-wide path stays as written (#1279) | O(1)
             continue  # O(1)
         dest = ref / (p[len(home):].lstrip("/") if p.startswith(home + "/") else p.lstrip("/"))  # O(len)
@@ -265,7 +274,7 @@ CONFLICT_RULE = ("Merge conflicts: before you report a conflict risk with the de
                  "clean merge, so there is no risk to report; exit 1 lists the conflicting files: name them.")  # O(1)
 CI_RULE = ("PR checks: a check `merge` reports red (exit 6 RED, lock held) is fixed in this batch with fixers, also a failing test your "
            "files do not seem to touch (reproduce it with `{sl} run_tests` first), then run merge again; never ask main to rerun a red "
-           "check. `merge` ends this run (`{sl} orchestrator end`) right before `maxapp ship`, so its records reach the main checkout's "
+           f"check. `merge` ends this run (`{{sl}} orchestrator end`) right before `{TOOL} ship`, so its records reach the main checkout's "
            ".superlite/runs/ before the worktree goes (#1452); run no `orchestrator end` yourself; after a merge that did not ship, "
            "reopen the run with `{sl} orchestrator set ai --plan .superlite` before you dispatch fixers. When its fix needs a file another started batch holds or a new decision, park the batch "
            "(`{sl} backlog ship {bid} release --park \"<check>: <cause>\"`) and end with Status: BLOCKED and that reason. A rerun is only "
@@ -343,19 +352,27 @@ WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave wit
              "<summary path>` for a `run_tests --background` run, so one wait covers both; on TIMEOUT run it again), never as a "
              "background command: under memory pressure Claude Code stops an idle session's background commands, and a restarted "
              "wait still reports every worker that finished meanwhile. A shell loop that polls (`sleep`, `until grep`) is a defect: "
-             "wait with `fleet wait` or `run_tests --wait`.")  # O(1)
+             "wait with `fleet wait` or `run_tests --wait`. An ad-hoc check (a repetition loop under load, a one-off "
+             + (f"`{TOOL} remote '<command>'` run" if ship_tool.name() else "remote run")
+             + ") gets no background wait "
+             "either: run it in the foreground, one Bash call with a timeout of at most 600000 ms each, and split a longer loop "
+             "into several such calls.")  # O(1)
 
 BUILD_TAIL = ("superlite:subagent-driven-development with fleet on, the final review (UI screenshots go in .superlite/render/, its packet lists them), the test layers. "
-              "Builds: the verdict is `sl run_tests` (the project's test command; a project with `.maxapp` runs `maxapp test`, "
-              "which a build pool may place on another Mac, and a full run whose tree a green maxapp test stamp covers returns that "
+              "Builds: the verdict is `sl run_tests` (the project's test command"
+              + (f"; a project with `.{TOOL}` runs `{TOOL} test`, which a build pool may place on another Mac, and a full run whose "
+                 f"tree a green {TOOL} test stamp covers" if ship_tool.name() else "; a full run whose tree a green test stamp covers")
+              + " returns that "
               "result without a run); task trees build in <tree>/.build/DerivedData and any build of your own goes under .build/ of the "
               "worktree, never -derivedDataPath outside the worktree (your session scratchpad included; backlog cleanup removes "
               "scratchpad build folders when the worktree goes); a product, simulator or device build stays on this machine and runs "
               "only when an issue's acceptance asks for a running-app check; copy this sentence into every worker brief.")  # O(1)
+CHECKPOINT_RULE = ("with autocommit off, commit_task's SHA is a checkpoint, not on the branch: `{sl} autocommit apply --plan .superlite` "
+                   "puts every task on the branch before `{sl} finish`; a run with no plan task ids (a debug run with scope from "
+                   "main) commits with plain `git commit` instead of commit_task, with autocommit on or off")  # O(1) (#1606, #1624)
 FINISH_ORDER = ("Finish order (#1175): commit every task (store the attribution lines once, at the start: `{sl} autocommit trailers "
                 "--plan .superlite --trailer \"Key: value\"`, one `--trailer` per attribution line your harness requires; commit_task, "
-                "autocommit apply and finish end every commit with them; autocommit off: `{sl} autocommit apply --plan .superlite` "
-                "first), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
+                "autocommit apply and finish end every commit with them; " + CHECKPOINT_RULE + "), then `{sl} finish --plan .superlite` (it commits the plan, its build report and the ledger copy it "
                 "archives), then the run its `stamp:` line names, on that clean tree (none for a `stamp: none (<why>)` line), then ship; commit nothing after the stamped "
                 "full run (a test stamp covers only HEAD's exact tree), and never report DONE with uncommitted work or tasks that "
                 "are only checkpoints.")  # O(1)
@@ -539,6 +556,7 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(i + f + 
     out.append("Evals layer red on a case your batch's files do not touch: never stamp it yourself (no `test_layers.py stamp`); "
                "write .superlite/question.json naming the case and its failing graders (options: main stamps it by ruling, "
                "or the batch waits for the case's fix), then end your turn with Status: NEEDS_DECISION.")  # O(1)
+    out.append(STAMP_OPTION)  # O(1)
     ap = ctx.get("approved")  # O(1)
     prbody = ("one `Closes #N` line per issue (\"Fixes #1, #2\" closes only #1); merge adds a missing one and prints `OPEN #N` for an "
               "issue still open after the merge.")  # O(1)
@@ -551,7 +569,7 @@ def lead_brief(batch: dict[str, Any], ctx: dict[str, Any]) -> str:  # O(i + f + 
     if ap:  # O(1)
         out.append(f"Ship: allowed (approved by {approval_text(ap)}). Ship only with `{sl} backlog ship {bid} lock`, "
                    "then bump, then merge (backlog.md). Run each ship step as one bare command that starts with "
-                   f"`{sl} backlog ship` or `maxapp ship`: no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain; "
+                   f"`{sl} backlog ship` or `{TOOL} ship`: no `cd` (you start in your worktree), no pipe, no `echo`, no `&&` chain; "
                    "the allow rules match nothing else. "
                    "After `lock`, rerun the full suite only when it prints `LAYERS:` or `TREE: changed ... run the full suite`; "
                    "`TREE: unchanged` or a not-code-only change ships the tested tree. "

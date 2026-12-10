@@ -139,6 +139,7 @@ def test_negated_cond_not_covered(tmp_path):
     assert len(platform(tmp_path, cfg, ["#if !os(macOS)", "#endif"])) == 1
 
 
-def test_swift_test_covers_nothing(tmp_path):
+def test_swift_test_covers_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(plan_tools.sys, "platform", "linux")
     cfg = {"language": "swift", "test": "swift test"}
     assert len(platform(tmp_path, cfg, ["#if os(macOS)", "#endif"])) == 1

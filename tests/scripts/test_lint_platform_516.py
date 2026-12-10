@@ -39,7 +39,7 @@ def notes(p, root):
 def test_owned_swift_file_with_if_os_warns(tmp_path):
     src(tmp_path, IOS)
     assert notes(plan(tmp_path), tmp_path) == [
-        "WARNING: PLATFORM: T1 has code behind #if os(iOS) (Sources/App/Haptics.swift); a build for the host platform skips it: "
+        "WARNING: PLATFORM: T1 has code behind #if os(iOS) (Sources/App/Haptics.swift); the project's test command does not build it: "
         "put that platform's build in the task's steps or in its cmd=, joined with && (e.g. **Tests:** slow cmd=<tests> && xcodebuild build -destination 'generic/platform=iOS'), and set **Tests:** slow"]
 
 

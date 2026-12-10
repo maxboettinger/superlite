@@ -3,7 +3,7 @@ name: implementer-opus
 description: Implements one hard plan task (Model: opus, or a retry after a Sonnet failure). Primed with the shared rules first (READY), then sent its task by message. Stays idle after DONE for reuse.
 model: opus
 effort: medium
-disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request
+disallowedTools: Agent, Task, Workflow, AskUserQuestion, SendMessage, EnterWorktree, ExitWorktree, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, ScheduleWakeup, RemoteTrigger, PushNotification, TaskCreate, TaskUpdate, TaskStop, mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch, mcp__t3-code__create_threads, mcp__t3-code__t3_thread_send, mcp__t3-code__t3_thread_send_attachments, mcp__t3-code__pull_request_merge, mcp__t3-code__watch_pull_request, Artifact, ArtifactComments, ArtifactData
 experimental:
   cacheTtl: 1h
 ---

@@ -120,24 +120,24 @@ def stale_names(root, **kw):
 
 
 def stamp_all(root, **kw):
-    for layer in ("unit", "headless", "tui", "evals"):
+    for layer in ("unit", "headless", "tui", "evals", "bench"):
         assert cli(root, "stamp", layer, "--ruling", "r", **kw).returncode == 0
 
 
 def test_layers_for_matrix():
-    assert tl.layers_for(["hooks/session-start"]) == ["unit", "headless", "tui"]
-    assert tl.layers_for(["skills/brainstorming/SKILL.md"]) == ["headless", "evals"]
+    assert tl.layers_for(["hooks/session-start"]) == ["unit", "headless", "tui", "bench"]
+    assert tl.layers_for(["skills/brainstorming/SKILL.md"]) == ["headless", "evals", "bench"]
     assert tl.layers_for(["docs/testing.md"]) == []
     assert tl.layers_for(["README.md"], {"README.md": "+ set CLAUDE_CODE_FORK_SUBAGENT=0"}) == ["tui"]
     assert tl.layers_for(["tests/scripts/test_x.py"]) == ["unit"]
-    assert tl.layers_for(["agents/implementer.md"]) == ["headless", "evals"]
+    assert tl.layers_for(["agents/implementer.md"]) == ["headless", "evals", "bench"]
     assert tl.layers_for(["evals/c/graders/g.md"]) == ["evals"]
 
 
 def test_check_exit_codes(repo):
     r = cli(repo, "check")
     assert r.returncode == 2
-    assert [line.split()[0] for line in r.stdout.splitlines()] == ["unit", "headless", "tui", "evals"]
+    assert [line.split()[0] for line in r.stdout.splitlines()] == ["unit", "headless", "tui", "evals", "bench"]
     assert r.stdout.splitlines()[0] == "unit stale: no green stamp"
     stamp_all(repo)
     r = cli(repo, "check")
@@ -153,7 +153,7 @@ def test_change_after_stamp_is_stale(repo):
     stamp_all(repo)
     with open(repo / "hooks" / "session-start", "a") as f:
         f.write("more\n")
-    assert stale_names(repo) == ["unit", "headless", "tui"]
+    assert stale_names(repo) == ["unit", "headless", "tui", "bench"]
 
 
 def test_layer_hash_ignores_untracked_results(repo):
@@ -286,7 +286,7 @@ def test_hook_silent_in_git_worktree_cwd(repo, tmp_path):
     wt = tmp_path / "wt"
     git(repo, "worktree", "add", "-q", str(wt), "-b", "side")
     assert (wt / ".git").is_file()
-    for layer in ("unit", "headless", "tui", "evals"):
+    for layer in ("unit", "headless", "tui", "evals", "bench"):
         assert cli(wt, "stamp", layer, "--ruling", "r", state=None).returncode == 0
     r = hook_no_root("/", json.dumps({"stop_hook_active": False, "cwd": str(wt)}))
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
@@ -306,7 +306,7 @@ def test_hook_silent_in_non_repo_cwd(tmp_path):
 
 def test_layers_for_normalises_backslash_paths():
     assert tl.layers_for(["hooks\\session-start"]) == tl.layers_for(["hooks/session-start"])
-    assert tl.layers_for(["hooks\\session-start"]) == ["unit", "headless", "tui"]
+    assert tl.layers_for(["hooks\\session-start"]) == ["unit", "headless", "tui", "bench"]
     assert tl.layers_for(["evals\\results\\x.json"]) == []
     assert tl.layers_for(["README.md"], {"README.md": "agent_summary"}) == ["tui"]
 
@@ -350,7 +350,7 @@ def write_manifests(root, version, name="x", spaced=False):
 
 
 def hashes(root):
-    return {layer: tl.layer_hash(layer, root) for layer in ("unit", "headless", "tui", "evals")}
+    return {layer: tl.layer_hash(layer, root) for layer in ("unit", "headless", "tui", "evals", "bench")}
 
 
 def test_version_only_change_keeps_hashes(repo):
@@ -435,22 +435,24 @@ def test_status_lists_every_layer(repo, tmp_path):
     real_store.start_run(s, "headless", tl.layer_hash("headless", repo), os.getpid())
     r = cli(repo, "status")
     lines = r.stdout.splitlines()
-    assert r.returncode == 0 and len(lines) == 4
+    assert r.returncode == 0 and len(lines) == 5
     assert lines[0].startswith("unit stamped ")
     assert lines[1].startswith("headless running ")
     assert lines[2].startswith("tui stale ")
     assert lines[3].startswith("evals stale ")
+    assert lines[4].startswith("bench stale ")
     bare = tmp_path / "bare"
     bare.mkdir()
     git(bare, "init", "-q")
     (bare / "hooks").mkdir()
     (bare / "hooks" / "x").write_text("x\n")
-    assert cli(bare, "status").stdout.splitlines()[2:] == ["tui none", "evals none"]
+    tail = cli(bare, "status").stdout.splitlines()[2:]
+    assert tail[:2] == ["tui none", "evals none"] and tail[2].startswith("bench stale")
 
 
 def test_hook_skips_running_layer(repo):
     hook = json.dumps({"stop_hook_active": False, "cwd": str(repo)})
-    for layer in ("headless", "tui", "evals"):
+    for layer in ("headless", "tui", "evals", "bench"):
         assert cli(repo, "stamp", layer, "--ruling", "r").returncode == 0
     r = cli(repo, "check", "--hook", stdin=hook)
     assert json.loads(r.stdout)["decision"] == "block" and "unit" in json.loads(r.stdout)["reason"]
@@ -461,12 +463,12 @@ def test_hook_skips_running_layer(repo):
 
 def test_stale_layers_skips_green_and_running(repo, tmp_path, store_api):
     state = tmp_path / "s" / "test-layers.json"
-    assert tl.stale_layers(repo, state) == ["unit", "headless", "tui", "evals"]
+    assert tl.stale_layers(repo, state) == ["unit", "headless", "tui", "evals", "bench"]
     store_api.record_green(state, "unit", tl.layer_hash("unit", repo), tl.layer_digests("unit", repo))
     store_api.start_run(state, "headless", tl.layer_hash("headless", repo), os.getpid())
-    assert tl.stale_layers(repo, state) == ["tui", "evals"]
+    assert tl.stale_layers(repo, state) == ["tui", "evals", "bench"]
     store_api.end_run(state, "headless")
-    assert tl.stale_layers(repo, state) == ["headless", "tui", "evals"]
+    assert tl.stale_layers(repo, state) == ["headless", "tui", "evals", "bench"]
 
 
 def test_run_releases_lock(repo, tmp_path):
@@ -486,7 +488,7 @@ def test_run_holds_lock_during_command(repo, tmp_path):
     lock = store_file(repo).parent / "running.json"
     cmd = f"unit=cp {shlex.quote(str(lock))} {shlex.quote(str(seen))}"
     assert cli(repo, "run", "unit", "--command-override", cmd).returncode == 0
-    assert json.loads(seen.read_text())["unit"]["digest"] == tl.layer_hash("unit", repo)
+    assert [r["digest"] for r in json.loads(seen.read_text())["unit"].values()] == [tl.layer_hash("unit", repo)]
 
 
 def test_stamp_ruling_records_green(repo):
@@ -564,7 +566,7 @@ def test_stale_changes_names_each_stale_layers_changed_files(repo, tmp_path, sto
     """#914: each stale layer maps to its files that differ from this checkout's last green run (all of them without one)."""
     state = tmp_path / "s" / "test-layers.json"
     changes = tl.stale_changes(repo, state)
-    assert list(changes) == ["unit", "headless", "tui", "evals"] == tl.stale_layers(repo, state)
+    assert list(changes) == ["unit", "headless", "tui", "evals", "bench"] == tl.stale_layers(repo, state)
     assert changes["unit"] == ["hooks/session-start", "hooks/x", "tests/e2e/harness.py"]
     for layer in tl.LAYERS:
         store_api.record_green(state, layer, tl.layer_hash(layer, repo), tl.layer_digests(layer, repo), checkout=tl.checkout_key(repo))
@@ -572,7 +574,7 @@ def test_stale_changes_names_each_stale_layers_changed_files(repo, tmp_path, sto
     (repo / "agents" / "a.md").write_text("changed\n")
     (repo / "hooks" / "x").unlink()
     store_api.start_run(state, "evals", tl.layer_hash("evals", repo), os.getpid())
-    assert tl.stale_changes(repo, state) == {"unit": ["hooks/x"], "headless": ["agents/a.md", "hooks/x"]}
+    assert tl.stale_changes(repo, state) == {"unit": ["hooks/x"], "headless": ["agents/a.md", "hooks/x"], "bench": ["agents/a.md", "hooks/x"]}
     if isinstance(store_api, FakeStore):
         store_api.green["tui"] = []
         assert tl.stale_changes(repo, state)["tui"] == ["hooks/session-start"]
@@ -588,21 +590,23 @@ def test_hook_silent_when_the_session_changed_no_stale_file(repo, tmp_path):
     r = cli(repo, "check", "--hook", stdin=stop_input(repo, session_log(tmp_path, time.time() - 60)))
     out = json.loads(r.stdout)
     assert out["decision"] == "block"
-    assert out["reason"].startswith("unit headless evals not run since the last change: ")
+    assert out["reason"].startswith("unit headless evals bench not run since the last change: ")
 
 
 def test_hook_ignores_changes_outside_stale_layers_in_the_session(repo, tmp_path):
     """#914: only a stale layer's file changed in the session keeps the gate; a doc no layer maps does not."""
     stamp_all(repo)
     (repo / "agents" / "a.md").write_text("changed\n")
-    time.sleep(0.05)
-    transcript = session_log(tmp_path, time.time())
-    time.sleep(0.05)
+    st = (repo / "agents" / "a.md").stat()
+    start = max(st.st_mtime, st.st_ctime) + 1  # file stamps, not time.time(): the wall clock can step (#1802)
+    transcript = session_log(tmp_path, start)
     (repo / "docs").mkdir()
     (repo / "docs" / "notes.md").write_text("a doc no layer maps\n")
+    os.utime(repo / "docs" / "notes.md", (start + 60, start + 60))
     r = cli(repo, "check", "--hook", stdin=stop_input(repo, transcript))
     assert (r.returncode, r.stdout) == (0, "")
     (repo / "commands" / "a.md").write_text("changed in the session\n")
+    os.utime(repo / "commands" / "a.md", (start + 60, start + 60))
     r = cli(repo, "check", "--hook", stdin=stop_input(repo, transcript))
     assert json.loads(r.stdout)["decision"] == "block"
 
@@ -629,3 +633,22 @@ def test_testing_md_names_every_stop_hook_silence():
                    "mtime or ctime", "An unknown start keeps the gate"):
         assert phrase in para, phrase
     assert "gemini-extension.json" not in text
+
+
+def test_bench_layer_listed():
+    assert tl.LAYERS == ("unit", "headless", "tui", "evals", "bench")
+    assert tl.COMMANDS["bench"].endswith("bench run --tier light --reps 1")
+
+
+def test_bench_matrix():
+    for path in ("hooks/x", "skills/a/SKILL.md", "agents/a.md", "commands/c.md", ".claude-plugin/plugin.json",
+                 "skills/subagent-driven-development/scripts/bench_run.py", "bench/capabilities/weights.json",
+                 "bench/harness.py", "bench/taskmetrics.py"):
+        assert tl.matches("bench", path), path
+    for path in ("skills/x/scripts/y.py", "docs/x.md", "scripts/x.py", "bench/capabilities/baseline.json"):
+        assert not tl.matches("bench", path), path
+
+
+def test_agents_md_row():
+    text = (Path(__file__).resolve().parents[2] / "AGENTS.md").read_text()
+    assert "| bench | `python3 scripts/test_layers.py run bench` |" in text

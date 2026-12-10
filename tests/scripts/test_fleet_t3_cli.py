@@ -147,7 +147,7 @@ def test_finish_stopping(world, monkeypatch):
     ws = {"W2": _rec(state="stopping", task="T2", thread="thr-2", nonce=n1), "W3": _rec(state="stopping", task="T3", thread="thr-3", nonce=n2)}
     fake = FakeT3(st={"t3:thr-2": "idle", "t3:thr-3": "working"}); _use(monkeypatch, fake)
     _fleet(world, ws, pooled=["W2", "W3"])
-    assert fleet.finish_stopping(world.sd) == ["W2 stopped (thread thr-2 idle)"]
+    assert fleet.finish_stopping(world.sd) == ["W2 stopped (thread thr-2 idle)", "t3-settle: call t3_thread_organize action=settle threadId=thr-2"]
     got = _workers(world)
     assert (got["W2"]["state"], got["W2"]["task"]) == ("stopped", None)
     assert got["W3"]["state"] == "stopping" and got["W3"]["task"] == "T3"
@@ -183,7 +183,7 @@ def test_finish_stopping_runs_once_under_a_race(world, monkeypatch):
     _use(monkeypatch, Racing(st={"t3:thr-2": "idle"}))
     _fleet(world, {"W2": _rec(state="stopping", task="T2", thread="thr-2", nonce=n)}, pooled=["W2"])
     got = [fleet.finish_stopping(world.sd), inner[0]]
-    assert sorted(map(len, got)) == [0, 1]
+    assert sorted(map(len, got)) == [0, 2]  # the winner returns the stopped line and its settle line
     assert retired == [n]
 
 

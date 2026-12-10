@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EVALS = ROOT / "evals"
 CASES = {"brainstorm-first", "setup-report", "debug-flow", "brainstorm-coverage",
-         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing"}
+         "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing",
+         "research-delegation"}
 PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs", "expected_outcome", "model",
                "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env"}
 GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
@@ -57,7 +58,7 @@ def test_scaffold_scripts_are_executable_bash(tmp_path):
     scripts = sorted(EVALS.glob("*/scaffold.sh"))
     assert {s.parent.name for s in scripts} == {"setup-report", "debug-flow", "brainstorm-coverage", "ai-asks-once",
                                                      "ai-bounded-quiet", "feature-routing", "mvp-routing",
-                                                     "refactor-routing"}
+                                                     "refactor-routing", "research-delegation"}
     for s in scripts:
         assert s.read_text().startswith("#!/usr/bin/env bash")
         assert os.access(s, os.X_OK), s
@@ -230,3 +231,9 @@ def test_reads_coverage_matches_the_skill_file():
 
 def test_no_questions_tests_live_in_the_suite():
     assert not (ROOT / "tests" / "scripts" / "test_evals_no_questions_414.py").exists()
+
+
+def test_evals_sh_turns_feedback_filing_off_before_the_eval_command():
+    text = (ROOT / "scripts/evals.sh").read_text()
+    assert "export SUPERLITE_FEEDBACK_FILING=off" in text
+    assert text.index("SUPERLITE_FEEDBACK_FILING=off") < text.index("--trust-plugin")

@@ -72,8 +72,8 @@ def pid_alive(pid):
 
 
 def wait_dead(pid, seconds=8):
-    end = time.time() + seconds
-    while time.time() < end and pid_alive(pid):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and pid_alive(pid):
         time.sleep(0.1)
     return not pid_alive(pid)
 
@@ -371,8 +371,8 @@ def test_background_mode_returns_at_once(tmp_path):
                         "--background"], capture_output=True, text=True, timeout=30)
     assert p.returncode == 0 and "started" in json.loads(p.stdout)
     out = proj / ".superlite" / "probes" / "probe-results.json"
-    end = time.time() + 90
-    while time.time() < end and not out.exists():
+    end = time.monotonic() + 90
+    while time.monotonic() < end and not out.exists():
         time.sleep(0.3)
     assert out.exists()
 

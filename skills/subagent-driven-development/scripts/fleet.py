@@ -10,7 +10,7 @@
     fleet.py collect WID [--plan P]    (collect a remote write worker's late snapshot from its saved report again; exit 0 collected, 3 still BLOCKED, 2 refused: #984)
     fleet.py brief check FILE [--role R] [--plan P] [--label L] [--machine M]    (spawn's brief checks without a spawn: refusal lines on stderr, exit 2; writes nothing, #1250)
     fleet.py send | keys | wait     (delegated to fleet_io; wait takes --plan once per run, #1251)
-    fleet.py run --layer headless|tui|evals     (delegated to fleet_layer)
+    fleet.py run --layer headless|tui|evals|bench     (delegated to fleet_layer)
     fleet.py restore [--plan P]     (after a Herdr restart: delegated to fleet_restore)
     fleet.py resume WID --text T [--plan P]     (continue a stopped one-turn worker's session: delegated to fleet_resume)
 
@@ -41,8 +41,9 @@ While the run's fleet.json says off, `spawn` (both forms) starts nothing: `BLOCK
 `stop` drops the worker's tree `worker-<id>` unless a live process marks it busy (#614).
 While the budget is paused (spend above the cap), every `spawn` that names a `--plan` refuses: `BLOCKED: fleet spawn: budget: paused: ...`, exit 3, before any pane.
 `spawn` (not `--for-dispatch`, which dispatch gates itself) refuses on a nearly full disk: `BLOCKED: fleet spawn: disk: ...`, exit 3; below the warn level it warns on stderr (#614). A local spawn from a launchd session other than Aqua, in a project that drives a Mac app, prints one `fleet: warning: launchd session ...` stderr line (#798).
-`sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session; `status` names it after a worker found dead (#577).
+`sl fleet restore` re-launches every worker and lead of the run after a Herdr restart, each resuming its own Claude session, and leaves a lead's ready workers to that lead; `status` names it after a worker found dead or resumed without its launch argv (#577, #1587).
 `spawn --for-review|--package ... --note FILE` appends FILE to the generated review brief under `## Coordinator notes` (#604).
+`spawn --role final-reviewer --brief F --note FILE` appends FILE to F itself under `## Coordinator notes`, once, before a packet's footer, before the worker starts (#1693).
 That brief copies the lead's standing note, then the lead brief's "copy this sentence into every worker brief." sentences, before those notes (#1310).
 `spawn --role writer --brief F` needs an `Output: <file>` line in F: the writer may write only that file, inside the project or the run folder (#604).
 A remote dispatch write worker gets its pool.json entry, busy on its task, and `--for-dispatch` re-adds a lost one and drops a taskless one first, so a task is never sent twice (#1057).
@@ -83,11 +84,13 @@ import accounts as ac  # noqa: E402 | O(1)
 import fleet_state as fs  # noqa: E402 | O(1)
 import fleet_waits  # noqa: E402 | O(1)
 import herdr_client as hc  # noqa: E402 | O(1)
+import jsonfile  # noqa: E402 | O(1)
 import machine_load as ml  # noqa: E402 | O(1)
 import pool  # noqa: E402 | O(1)
 import routing  # noqa: E402 | O(1)
 import run_config  # noqa: E402 | O(1)
 import state  # noqa: E402 | O(1)
+import usage_limits  # noqa: E402 | O(1)
 import worker_backend  # noqa: E402 | O(1)
 
 TRUST = "Yes, I trust this folder"  # O(1)
@@ -112,7 +115,8 @@ T3_PLACEMENT = "backend: t3 (a worker placed on a machine runs in a Herdr pane t
 def gh_seal_env(base_env: Mapping[str, str], gh_dir: str | None = None) -> dict[str, str]:  # O(1) the settings env of a sealed spawner: {} unless it pins GH_CONFIG_DIR; a token it carries is left out
     if not base_env.get("GH_CONFIG_DIR"):  # O(1)
         return {}  # O(1)
-    return {**{k: "" for k in GH_TOKENS if not base_env.get(k)}, "GH_CONFIG_DIR": gh_dir or base_env["GH_CONFIG_DIR"]}  # O(1)
+    return {**{k: "" for k in GH_TOKENS if not base_env.get(k)}, "GH_CONFIG_DIR": gh_dir or base_env["GH_CONFIG_DIR"],  # O(1)
+            "SUPERLITE_FEEDBACK_FILING": "off"}  # a sealed lead and its workers never file feedback on GitHub | O(1)
 
 
 def write_gh_seal(sd: str | Path, base_env: Mapping[str, str]) -> Path | None:  # O(1) writes the seal settings file through a temp file; None when the spawner is not sealed
@@ -120,9 +124,7 @@ def write_gh_seal(sd: str | Path, base_env: Mapping[str, str]) -> Path | None:  
     if not env:  # O(1)
         return None  # O(1)
     p = Path(sd) / GH_SEAL_FILE  # O(1)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1)
-    tmp.write_text(json.dumps({"env": env}, indent=2) + "\n", encoding="utf-8")  # O(1)
-    os.replace(tmp, p)  # O(1) a lead and its workers share the file: never torn
+    jsonfile.write_atomic(p, json.dumps({"env": env}, indent=2) + "\n", mkdir=False)  # O(1) a lead and its workers share the file: never torn
     return p  # O(1)
 
 
@@ -562,9 +564,14 @@ def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | N
         entries = [e for e in entries if (cd := ac.account_dir(listing, e, env)) is not None and os.path.normpath(os.path.expanduser(cd)) in dirs]  # O(a)
     out = signed_out_accounts(sd)  # O(a)
     entries = [e for e in entries if ac.entry_name(e) not in out]  # accounts that showed the sign-in screen lately | O(a)
+    lim = usage_limits.active()  # accounts a lead stopped on a usage limit, until their reset (#1692) | O(a)
+    alias = ac.aliases(listing, entries, env)  # `current` and config dir entries -> the claude-profile account they use; the limit file names the profile account | O(a * e)
+    kept = [e for e in entries if ac.entry_name(e) not in lim and alias.get(ac.entry_name(e), ac.entry_name(e)) not in lim]  # O(a)
+    if len(kept) != len(entries):  # O(1)
+        print(usage_limits.status_line(), file=sys.stderr)  # O(a)
+    entries = kept  # O(1)
     allowed = [ac.entry_name(e) for e in entries]  # config dir paths go by basename | O(a)
     entry_of = {ac.entry_name(e): e for e in entries}  # O(a)
-    alias = ac.aliases(listing, entries, env)  # `current` and config dir entries -> the claude-profile account they use | O(a * e)
     own = {fs.name_of(sd, k, v) for k, v in data["workers"].items()} | {str(v["thread"]) for v in data["workers"].values() if v.get("backend") == "t3" and v.get("thread")}  # herdr agents and T3 threads of this run: counted below from fleet.json, not from the agent list | O(w)
     machine = worker_backend.live_by_account(own, hc)  # live workers of every other session on the machine: account -> count; no herdr agent list counts this run only | O(a)
     running = {}  # live workers of this run per account: a stopped or blocked worker holds no pane | O(1)
@@ -626,7 +633,7 @@ def open_pane(sd: str | Path, wid: str, cwd: str, env: Mapping[str, str], record
         pane = ""  # O(1) set on every path that leaves the loop
         for attempt in (0, 1):  # a split from a pane closed outside fleet fails once; the retry uses another pane | O(1)
             live = [v for v in data["workers"].values() if v.get("state") != "stopped" and v.get("machine") == machine]  # this machine's workers only | O(w)
-            src = [v["pane_id"] for v in live if v.get("state") != "blocked"]  # panes still open | O(w)
+            src = [v["pane_id"] for v in live if v.get("pane_id") and v.get("state") != "blocked"]  # panes still open; a T3 worker has none (#1641) | O(w)
             slot = (data.get("machines") or {}).get(machine) or {} if machine else data  # where this machine's workspace id is kept | O(1)
             if not slot.get("workspace_id") or not src:  # O(1)
                 ws, pane = hc.create_workspace(data.get("label") or "sl:fleet", cwd, env)  # O(1)
@@ -1303,6 +1310,10 @@ def _stop_line(w: dict[str, Any]) -> str:  # the t3-stop line the lead model act
     return str(importlib.import_module("fleet_t3").STOP_LINE).format(thread=w.get("thread"))  # O(1)
 
 
+def _settle_line(w: dict[str, Any]) -> str:  # the t3-settle line the lead model acts on once a T3 worker's thread is done (#1565) | O(1)
+    return str(importlib.import_module("t3_client").settle_line(str(w.get("thread"))))  # O(1)
+
+
 def _after_stop(sd: Path, wid: str, w: dict[str, Any], pdata: dict[str, Any] | None) -> None:  # the tail of every finished stop: dropped task, telemetry, worker tree, pool entry | O(w + tree size)
     _record_dropped(sd, wid, w)  # O(w)
     _tel_worker_stop(sd, w, "STOPPED")  # O(1)
@@ -1341,6 +1352,8 @@ def finish_stopping(sd: str | Path) -> list[str]:  # finish every `stopping` T3 
             importlib.import_module("t3_registry").retire(str(w["nonce"]))  # O(1)
         _after_stop(sd, wid, w, pdata)  # O(w + tree size)
         lines.append(f"{wid} stopped (thread {w.get('thread')} {'gone' if st is None else st})")  # O(1)
+        if st is not None and w.get("thread"):  # an idle thread is settled; a gone one is not in T3 any more (#1565) | O(1)
+            lines.append(_settle_line(w))  # O(1)
     if pdata is not None and lines:  # O(1)
         pool.save(p, pdata)  # O(w)
     return lines  # O(w)
@@ -1376,7 +1389,7 @@ def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = Fal
                 pass  # O(1)
         if worker_backend.of_worker(live[wid]) == "herdr":  # herdr: exit the agent (a lean agent gets no /exit: close_pane ends it, #930), close the pane | O(1)
             result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])  # O(1)
-        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id | O(1)
+        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id; a stopped T3 thread gets a t3-settle line (#1565) | O(1)
             with contextlib.redirect_stdout(io.StringIO()):  # O(1)
                 result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])  # O(m + w + t)
         if result == "stopping":  # an interrupt is pending: the worker stays busy, its task and pool entry stay reserved (spec 6) | O(1)
@@ -1384,6 +1397,8 @@ def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = Fal
             pending.append(wid)  # O(1)
             continue  # O(1)
         fs.set_state(sd, wid, "stopped")  # O(w)
+        if worker_backend.of_worker(live[wid]) == "t3" and live[wid].get("thread"):  # the thread is done: print the settle line next to the stop lines (#1565) | O(1)
+            print(_settle_line(live[wid]))  # O(1)
         if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418) | O(files)
             try:  # O(1)
                 import fleet_lead  # noqa: E402 | O(1) lazy
@@ -1484,6 +1499,17 @@ def _brief_arg(argv: Sequence[str]) -> str | None:  # the value of the last --br
     return found  # O(1)
 
 
+def before_footer(text: str, block: str) -> str:  # TEXT with BLOCK appended; before a review packet's `End of packet (N lines)` footer, whose counts it updates (#1693) | O(len)
+    body, _, last = text.rstrip("\n").rpartition("\n")  # O(len)
+    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):  # O(1)
+        return text.rstrip("\n") + "\n\n" + block  # O(len)
+    body = body.rstrip("\n") + "\n\n" + block.rstrip("\n")  # O(len)
+    n = body.count("\n") + 1 + 2  # the blank line and the End line, as pt_review counts | O(len)
+    head = f"This packet has {n} lines and ends with `End of packet ({n} lines)`"  # O(1)
+    body = re.sub(r"This packet has \d+ lines and ends with `End of packet \(\d+ lines\)`", head, body, count=1)  # the head line only, not a quote of it | O(len)
+    return body + f"\n\nEnd of packet ({n} lines)\n"  # O(len)
+
+
 def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with the plan's Global constraints appended as one section; unchanged when it has them, no plan, or none stated (#635); review and fix briefs keep it by ruling (#1059) | O(L + len)
     if plan is None or re.search(r"^#{1,4}\s+Global constraints", text, re.I | re.M):  # O(len)
         return text  # O(1)
@@ -1492,7 +1518,7 @@ def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with th
     lines = wave0.constraint_lines(plan_tools.Plan.load(str(plan)))  # O(L)
     if not lines:  # O(1)
         return text  # O(1)
-    return text.rstrip("\n") + "\n\n## Global constraints\n\n" + "\n".join(lines) + "\n"  # O(len)
+    return before_footer(text, "## Global constraints\n\n" + "\n".join(lines) + "\n")  # O(len)
 
 
 def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewrite the brief file with the constraints section; whether it changed. Any error leaves it as it was (#635) | O(L + len)
@@ -1505,6 +1531,35 @@ def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewr
         p.write_text(new, encoding="utf-8")  # O(file)
     except (Exception, SystemExit):  # noqa: BLE001 | O(1) a send never fails on it
         return False  # O(1)
+    return True  # O(1)
+
+
+FINAL_NOTE_INTRO = "These notes add to the review packet above; review everything it lists all the same, and answer each note in a finding or a Checked: line."  # O(1)
+
+
+def with_note(text: str, note: str) -> str:  # TEXT with the notes block last before its footer (#1693); unchanged for a blank note or when the block is there | O(len)
+    if not note.strip():  # O(len)
+        return text  # O(1)
+    block = "## Coordinator notes\n\n" + FINAL_NOTE_INTRO + "\n\n" + note.strip() + "\n"  # O(len)
+    body, _, last = text.rstrip("\n").rpartition("\n")  # O(len)
+    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):  # O(1)
+        body = text  # O(1)
+    if body.rstrip("\n").endswith(block.rstrip("\n")):  # by position: a quote of the block elsewhere does not count | O(len)
+        return text  # O(1)
+    return before_footer(text, block)  # O(len)
+
+
+def add_note(brief: str | Path, note: str, plan: str | Path | None = None) -> bool:  # give a final reviewer's brief the constraints and the notes block in one atomic write; whether it changed. Read and write errors propagate (#1693) | O(L + len)
+    p = Path(brief).resolve()  # the replace keeps a symlinked brief a link | O(depth)
+    text = p.read_text(encoding="utf-8")  # O(file)
+    try:  # O(1)
+        new = with_constraints(text, plan)  # O(L + len)
+    except (Exception, SystemExit):  # noqa: BLE001 | O(1) a send never fails on the constraints (#635)
+        new = text  # O(1)
+    new = with_note(new, note)  # O(len)
+    if new == text:  # O(len)
+        return False  # O(1)
+    jsonfile.write_atomic(p, new, mode=p.stat().st_mode & 0o777, mkdir=False)  # a failed write leaves the brief as it was; the brief's permission bits stay | O(file)
     return True  # O(1)
 
 
@@ -1539,8 +1594,10 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
     p.add_argument("--web", action="store_true")  # O(1) the research worker would be spawned with --web (#1363)
     a = p.parse_args(argv)  # O(n)
     import fleet_roles  # noqa: E402 | O(1) lazy
-    if a.role != "lead" and a.role not in fleet_roles.ROLES:  # the text launch() raises for a spawn | O(1)
-        print("error: unknown role %s; use %s" % (a.role, ", ".join(fleet_roles.ROLES)), file=sys.stderr)  # O(1)
+    a.role = fleet_roles.canon_role(a.role)  # O(1)
+    err = fleet_roles.role_error(a.role)  # the text launch() raises for a spawn | O(1)
+    if err:  # O(1)
+        print(err, file=sys.stderr)  # O(1)
         return 2  # O(1)
     probs = brief_problems(_sd(a), a.file, a.role, a.plan, a.label, a.machine)  # O(file)
     for line in probs:  # O(1)
@@ -1550,7 +1607,7 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
             print(fleet_roles.BRIEF_RULES, file=sys.stderr)  # O(1)
         return 2  # O(1)
     text = Path(a.file).read_text(encoding="utf-8", errors="replace")  # O(file)
-    for line in fleet_roles.brief_warnings(text, a.role, a.web):  # O(file)
+    for line in fleet_roles.brief_warnings(text, a.role, a.web, sd=_sd(a)):  # O(file)
         print(line, file=sys.stderr)  # O(1)
     sd = _sd(a)  # O(d)
     output = None  # O(1)
@@ -1759,11 +1816,11 @@ class _Stopped(BaseException):  # a signal during the start phase of `fleet spaw
 _INFLIGHT = {}  # O(1) the worker `_spawn` has a pane for and has not finished: sd, wid, pane
 
 
-def _inflight(sd: str | Path, wid: str, pane: str, machine: str | None = None, project: str | Path | None = None) -> None:  # the one entry of the worker a spawn has a pane for; a remote one names its machine and project | O(1)
+def _inflight(sd: str | Path, wid: str, pane: str, machine: str | None = None, project: str | Path | None = None, name: str | None = None) -> None:  # the one entry of the worker a spawn has a pane for; a remote one names its machine and project | O(1)
     _INFLIGHT.clear()  # O(1)
     _INFLIGHT.update(sd=sd, wid=wid, pane=pane)  # O(1)
     if machine:  # O(1)
-        _INFLIGHT.update(machine=machine, project=str(project))  # O(1)
+        _INFLIGHT.update(machine=machine, project=str(project), name=name)  # O(1)
 
 
 def _raise_stopped(signum: int, frame: FrameType | None) -> NoReturn:  # O(1)
@@ -1789,7 +1846,7 @@ def _stopped_line(name: str | None, secs: float, text: str | None = None) -> int
         if gone and cur.get("machine"):  # no record keeps the host tree: it goes with the pane | O(1)
             import fleet_remote_worker as frw  # noqa: E402 | O(1) lazy: it imports fleet
             with contextlib.suppress(Exception):  # O(1)
-                frw._drop(cur["machine"], cur["project"], cur["sd"], cur["wid"])  # O(1)
+                frw._drop(cur["machine"], cur["project"], cur["name"])  # O(1)
     if text is None:  # O(1)
         text = f"fleet spawn stopped by {name} after {int(secs)} s{left}; give the Bash call a timeout of 600000 ms, then rerun"  # O(1)
     else:  # O(1)
@@ -1871,6 +1928,13 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
     if a.for_review is not None or a.package:  # O(1)
         ids = [x for v in a.for_review or [] for x in re.split(r"[,\s]+", v) if x]  # O(len)
         return for_review(sd, a.plan, state.project(sd), ids, a.package, a.over_limit, a.machine_wait, note, a.machine, **bkw)  # O(L + e + spawn + send)
+    if note and a.role == "final-reviewer" and a.brief:  # the lead's notes go in before any worker starts (#1693) | O(1)
+        import orchestrator  # noqa: E402 | O(1) lazy
+        try:  # O(1)
+            add_note(a.brief, note, orchestrator.plan_file(sd, a.plan))  # O(L + len)
+        except (OSError, UnicodeError) as e:  # O(1)
+            print(f"error: cannot add the note to brief {Path(a.brief).resolve()}: {e}", file=sys.stderr)  # O(1)
+            return 2  # O(1) before any pane
     placed = False  # the machine came from placement, not from --machine | O(1)
     web: dict[str, Any] = {"web": True} if a.web else {}  # only a set flag is passed on (#1252) | O(1)
     if a.brief and not a.machine and not forced and not (a.role == "research" and output):  # an Output: file is written here, so no placement (#1252) | O(1)
@@ -1881,6 +1945,7 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
         import orchestrator  # noqa: E402 | O(1) lazy
         add_constraints(a.brief, orchestrator.plan_file(sd, a.plan))  # O(L + len)
     w: dict[str, Any] = {}  # O(1) set by the spawn below on every path that reaches its use
+    held = ""  # a placed remote worker's spawn output, printed once its brief landed (#1182) | O(1)
     try:  # O(1)
         if placed:  # a remote failure is not a block: its output is held back and the worker starts here | O(w)
             buf = io.StringIO()  # O(1)
@@ -1896,7 +1961,7 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
                 _unavailable(sd, a.machine, "; ".join(x.strip() for x in buf.getvalue().splitlines() if x.strip()) or str(e))  # O(s)
                 placed, mkw = False, {}  # O(1)
             else:  # O(1)
-                sys.stdout.write(buf.getvalue())  # O(s)
+                held = buf.getvalue()  # O(s)
         if not placed:  # O(1)
             w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw, **web)  # O(w)
     except ValueError as e:  # an unknown role or tier | O(1)
@@ -1911,25 +1976,39 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
             try:  # O(1)
                 pre = "\n\n".join(x for x in (_checker_preface(a), fleet_roles_text(w)) if x)  # the checker's simulator note first (#1363) | O(file)
                 pkw: dict[str, Any] = {"preface": pre} if pre else {}  # O(1)
-                fio.send_brief(sd, w["id"], a.brief, a.label, **pkw)  # O(w)
+                sent_buf = io.StringIO()  # O(1)
+                with contextlib.redirect_stdout(sent_buf) if placed else contextlib.nullcontext():  # a placed send's output waits for the held worker line | O(1)
+                    fio.send_brief(sd, w["id"], a.brief, a.label, **pkw)  # O(w)
+                if placed:  # O(1)
+                    sys.stdout.write(held + sent_buf.getvalue())  # the worker line first, then the send's own lines | O(s)
+                    held = ""  # O(1)
                 break  # O(1)
             except (hc.HerdrError, OSError, KeyError) as e:  # a worker that got no brief is stopped, not left ready | O(w)
                 why = getattr(e, "message", "") or e  # O(1)
                 if w["id"] not in fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1311) | O(w)
-                    _inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd))  # O(1)
+                    _inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd), name=(w.get("remote") or {}).get("name"))  # O(1)
                     raise fs.Gone(w["id"], fs.path(sd))  # O(1)
                 if not placed:  # O(1)
                     stop(sd, [w["id"]])  # O(w)
                     print(f"BLOCKED: {w['id']} {label} not sent ({why})")  # O(1)
                     return 3  # O(1)
                 try:  # O(1)
-                    with contextlib.redirect_stdout(io.StringIO()):  # the remote worker's stop lines are not this spawn's result | O(1)
+                    buf = io.StringIO()  # O(1)
+                    with contextlib.redirect_stdout(buf):  # the remote worker's stop lines are not this spawn's result, but its settle line is (#1565) | O(1)
                         stop(sd, [w["id"]])  # O(w)
                 except Exception:  # noqa: BLE001 | an unreachable host must not end the fallback | O(1)
                     pass  # O(1)
+                else:  # O(1)
+                    for x in buf.getvalue().splitlines():  # O(output)
+                        if x.startswith("t3-settle:"):  # O(1)
+                            print(x)  # O(1)
                 _unavailable(sd, a.machine, f"{w['id']} not sent: {why}")  # O(k)
-                placed = False  # O(1)
+                placed, held = False, ""  # the remote worker's line is dropped with the worker | O(1)
                 w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=True, **bkw, **web)  # O(w)
+            except Exception:  # noqa: BLE001 | a live placed worker is announced before any other failure leaves | O(1)
+                if held:  # O(1)
+                    sys.stdout.write(held)  # O(s)
+                raise  # O(1)
         _report_line(sd, w["id"], label)  # O(w)
         if a.wait:  # O(1)
             restore()  # the signal handlers end with the start phase | O(1)
@@ -2030,7 +2109,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
     s.add_argument("--plan")  # O(1)
     s.add_argument("--for-review", nargs="*", default=None)  # O(1) task ids, commas or spaces
     s.add_argument("--package")  # O(1) alone it means --for-review of the package's committed tasks
-    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package); inline text is not accepted")  # O(1)
+    s.add_argument("--note", metavar="FILE", help="path to a notes file appended as ## Coordinator notes to the review brief (--for-review or --package) or to a final reviewer's --brief F; inline text is not accepted")  # O(1)
     s.add_argument("--brief")  # O(1) a plain spawn sends this brief file to the new worker
     s.add_argument("--label", default="")  # O(1) the brief's task label
     s.add_argument("--wait", action="store_true")  # O(1) then waits for its report
@@ -2098,6 +2177,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             print(f"excluded: {', '.join(sorted(names))} ({', '.join(str(f) for f in files)})")  # O(n)
         for label, info in fp.room(sd).items():  # O(m)
             print(f"{label}: {info.get('state')} room {info.get('room') if info.get('room') is not None else '?'}" + (" (excluded)" if label != "local" and fp.is_excluded(label, names) else ""))  # O(n)
+        limited = usage_limits.status_line()  # O(a)
+        if limited:  # O(1)
+            print(limited)  # O(1)
         return 0  # O(1)
     if a.cmd == "on":  # O(1)
         if a.backend is not None and a.backend not in worker_backend.NAMES:  # O(1)
@@ -2184,6 +2266,19 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
             if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and (agent_gone(fs.name_of(sd, wid, w)) if worker_backend.of_worker(w) == "herdr" else worker_backend.for_worker(w, hc).gone(sd, wid, w)):  # herdr keeps its own probe line | O(1)
                 mark_dead(sd, wid)  # O(w)
                 newly.append(wid)  # O(1)
+        resumed, agents = [], None  # a live local Herdr worker whose claude lacks its launch argv (B508); one agent list per status | O(1)
+        for wid, w in fs.workers(sd).items():  # O(w)
+            if w.get("state") in ("ready", "busy") and not w.get("dead") and not w.get("machine") and w.get("role") != "layer" and worker_backend.of_worker(w) == "herdr" and (w.get("launch") or {}).get("argv") and wid not in newly:  # O(1)
+                if agents is None:  # O(1)
+                    try:  # O(1)
+                        agents = hc.agents()  # O(a)
+                    except Exception:  # noqa: BLE001 | O(1)
+                        agents = []  # O(1)
+                name = fs.name_of(sd, wid, w)  # O(1)
+                pane = next((x.get("pane_id") for x in agents if x.get("name") == name), None)  # O(a)
+                gone = fio._drift(pane, w["launch"]["argv"]) if pane else None  # an unlisted worker is not checked | O(p)
+                if gone:  # O(1)
+                    resumed.append(f"{wid} RESUMED (Herdr resumed its session without its launch argv: missing {', '.join(gone)}); run sl fleet restore --plan {sd}")  # O(1)
         try:  # what a busy worker waits on; never stops the status | O(w + p)
             waits = fleet_waits.suffixes(sd, fs.workers(sd))  # O(w + p)
         except Exception:  # noqa: BLE001 | O(1)
@@ -2211,6 +2306,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
                 if a.titles:  # O(1)
                     for tl in _status.task_title_lines(wid, w):  # O(t)
                         print(tl)  # O(1)
+        for line in resumed:  # O(w)
+            print(line)  # O(1)
         for wid in newly:  # O(w)
             print(f"dead: {wid} (its agent is gone); start a fresh one: {respawn_hint(sd, wid, str(sd))}")  # O(w)
         if any(worker_backend.of_worker(fs.workers(sd)[wid]) == "herdr" for wid in newly):  # a T3 worker has no pane to restore | O(w)
@@ -2223,6 +2320,11 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
         if hint:  # O(1)
             print(hint)  # O(1)
     elif a.cmd == "spawn":  # O(1)
+        import fleet_roles as fr0  # noqa: E402 | O(1) lazy
+        a.role = fr0.canon_role(a.role)  # O(1)
+        if fr0.role_error(a.role):  # before the fleet-off BLOCKED and any brief check (#1574) | O(1)
+            print(fr0.role_error(a.role), file=sys.stderr)  # O(1)
+            return 2  # O(1)
         if _bounds(a) and not a.over_limit:  # before any spawn path | O(1)
             print("error: --max-workers and --min-swap-free-mb bound --over-limit; pass --over-limit too", file=sys.stderr)  # O(1)
             return 2  # O(1)
@@ -2252,8 +2354,8 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
         if a.brief and (a.for_dispatch or a.for_review is not None or a.package):  # O(1)
             print("error: --brief is for a plain spawn", file=sys.stderr)  # O(1)
             return 2  # O(1)
-        if a.note is not None and a.for_review is None and not a.package:  # O(1)
-            print("error: --note is for --for-review or --package", file=sys.stderr)  # O(1)
+        if a.note is not None and a.for_review is None and not a.package and not (a.role == "final-reviewer" and a.brief):  # O(1)
+            print("error: --note is for --for-review, --package or --role final-reviewer --brief F", file=sys.stderr)  # O(1)
             return 2  # O(1)
         note = None  # O(1)
         if a.note is not None:  # before any pane | O(1)
@@ -2291,7 +2393,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(w) plus command cost
                     return 2  # O(1) before any pane
                 print(f"research worker: writes {output or 'nothing'}; web: {'on' if a.web else 'off'} (#1363)", file=sys.stderr)  # O(1)
             btext = Path(a.brief).read_text(encoding="utf-8", errors="replace")  # O(file)
-            for line in fr_.brief_warnings(btext, a.role, a.web):  # O(file)
+            for line in fr_.brief_warnings(btext, a.role, a.web, sd=sd):  # O(file)
                 print(line, file=sys.stderr)  # O(1)
             _warn_missing(btext, sd, output)  # O(len + t)
         tmo = 540000  # O(1)

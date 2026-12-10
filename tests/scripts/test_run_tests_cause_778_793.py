@@ -67,7 +67,7 @@ def test_target_names_no_test_count_runner(tmp_path):
     config(tmp_path, 'echo "No test files found"')
     run(tmp_path, "--full")
     (inc,) = no_result(tmp_path)
-    assert inc["target"].startswith("no test count (runner: No test files found); exit 0 from `")
+    assert inc["target"].startswith("filter matched no test (runner: No test files found); exit 0 from `")
 
 
 def test_command_junit_flags():

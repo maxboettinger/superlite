@@ -15,6 +15,7 @@ import fleet_remote_worker as rw  # noqa: E402
 import herdr_client as hc  # noqa: E402
 
 LOGIN = "Login reached its time limit · Please run /login"
+LOGINS = [LOGIN, "Login expired · Please run /login", "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"]
 
 
 def patch_record(world, **kw):
@@ -58,9 +59,10 @@ def test_sign_in_screen_new_marks():
     assert not accounts.sign_in_screen("The pane said Not logged in · run /login")
 
 
-def test_first_brief_on_logged_out_account_raises(world):
+@pytest.mark.parametrize("login", LOGINS)
+def test_first_brief_on_logged_out_account_raises(world, login):
     started(world)
-    stop(world, LOGIN)
+    stop(world, login)
     with pytest.raises(world.fh.HerdrError) as e:
         rw.send_brief(world.sd, "W1", brief(world), "Q1")
     assert e.value.code == "account_signed_out" and e.value.message == "account claude1 is not signed in on box; run /login for it there"
@@ -73,10 +75,11 @@ def test_first_brief_report_is_not_signed_out(world):
     assert rw.send_brief(world.sd, "W1", brief(world), "Q1") == "Q1"
 
 
-def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys):
+@pytest.mark.parametrize("last", ["Not logged in · Please run /login", "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"])
+def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys, last):
     busy(world)
     monkeypatch.setattr(rw.fr, "sync", lambda sd, wid: 0)
-    stop(world, "Not logged in · Please run /login", t=2000)
+    stop(world, last, t=2000)
     name = record(world)["name"]
     assert rw.states(world.sd) == {name: "blocked"}
     assert "claude1" in (world.sd / "room-skip.json").read_text()
@@ -84,11 +87,12 @@ def test_states_blocks_logged_out_busy_worker(world, monkeypatch, capsys):
     assert rw.states(world.sd) == {name: "blocked"} and capsys.readouterr().err == ""
 
 
-def test_states_leaves_working_and_reported_alone(world, monkeypatch):
+@pytest.mark.parametrize("last", ["Not logged in · Please run /login", "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"])
+def test_states_leaves_working_and_reported_alone(world, monkeypatch, last):
     busy(world)
     monkeypatch.setattr(rw.fr, "sync", lambda sd, wid: 0)
     name = record(world)["name"]
-    stop(world, "Not logged in · Please run /login", t=2000)
+    stop(world, last, t=2000)
     world.fh.agent_map = {name: "working"}
     assert rw.states(world.sd) == {name: "working"}
     world.fh.agent_map = {name: "idle"}
@@ -110,7 +114,8 @@ def test_wait_reports_blocked_ui_signed_out(world, monkeypatch, capsys):
     assert "BLOCKED-UI" in text and "(signed out: account" in text and "ASKED" not in text
 
 
-def test_placed_spawn_goes_local_on_logged_out_brief(world, capsys, monkeypatch):
+@pytest.mark.parametrize("login", LOGINS)
+def test_placed_spawn_goes_local_on_logged_out_brief(world, capsys, monkeypatch, login):
     skips, local = [], []
     fleet.main(["on"]); capsys.readouterr()
     monkeypatch.setattr(fp, "enabled", lambda sd: True)
@@ -126,10 +131,11 @@ def test_placed_spawn_goes_local_on_logged_out_brief(world, capsys, monkeypatch)
     monkeypatch.setattr(fleet, "spawn", spawn)
     sent, real_send = [], fio.send_brief
     monkeypatch.setattr(fio, "send_brief", lambda sd, wid, b, label="", **k: sent.append(wid) or (real_send(sd, wid, b, label, **k) if wid == "W1" else label))
-    stop(world, LOGIN)  # W1's first brief turn ends on the sign-in stop
+    stop(world, login)  # W1's first brief turn ends on the sign-in stop
     assert fleet.main(["spawn", "--role", "research", "--brief", brief(world)]) == 0
     out = capsys.readouterr().out
     assert "placement: account claude1 skipped on box (not signed in there); local" in out and "W2 local" in out
+    assert not [l for l in out.splitlines() if l.startswith("W1 account=")]
     assert local == ["research"] and sent == ["W1", "W2"] and skips and "claude1 is not signed in on box" in skips[0][1]
 
 

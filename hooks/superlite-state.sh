@@ -13,6 +13,8 @@
 # folder outside git (or no existing absolute cwd), a private folder, an equal top, a direct child of <folder>/repos/,
 # or a common dir (read from `.git`, no git call) equal to or below the folder's project's (a linked worktree, a
 # submodule). A repository nested below the project with its own `.git` folder is another project. Hooks say nothing.
+# The hooks keep the variable and the binding for a cwd outside git, also where state.py ignores them for a probe
+# folder with its own `.superlite` (#1221): hooks judge the session's launch folder, not a tool process's cwd.
 # superlite_state: reads $input (the raw hook JSON); sets SL_SD (the .superlite folder), SL_PROJ (the project its
 # paths are judged against: the folder's parent, or the launch directory for a session's private folder under
 # sessions/) and SL_ENV (SUPERLITE_STATE_DIR, absolute, while honoured, else empty); returns 1 when the launch folder
@@ -86,17 +88,19 @@ _sl_top() {
 }
 
 # _sl_common TOP: the git common dir of the checkout at TOP into SL_COMMON, read from `.git` as state.common_dir does
-# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file.
+# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file. SL_GITDIR gets the checkout's own
+# git dir (`.git` or the `gitdir:` target), empty in the same cases.
 _sl_common() {
   local top="${1%/}" gd c up
-  SL_COMMON=""
-  if [ -d "$top/.git" ]; then SL_COMMON="$top/.git"; return 0; fi
+  SL_COMMON=""; SL_GITDIR=""
+  if [ -d "$top/.git" ]; then SL_COMMON="$top/.git"; SL_GITDIR="$top/.git"; return 0; fi
   _sl_line "$top/.git"
   case "$SL_LINE" in gitdir:*) ;; *) return 0 ;; esac
   gd="${SL_LINE#gitdir:}"
   gd="${gd#"${gd%%[![:space:]]*}"}"; gd="${gd%"${gd##*[![:space:]]}"}"
   _sl_trim gd
   case "$gd" in /*|[A-Za-z]:/*) ;; *) gd="$top/$gd" ;; esac
+  SL_GITDIR="$gd"
   if [ -f "$gd/commondir" ]; then
     _sl_line "$gd/commondir"; c="$SL_LINE"
     c="${c%"${c##*[![:space:]]}"}"

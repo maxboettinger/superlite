@@ -6,10 +6,11 @@
 #   k = entries printed (--max), c = length of the context text, w = width of one log line, a = length of --files
 from __future__ import annotations  # O(1)
 from types import ModuleType  # O(1)
-from typing import Any, IO, NoReturn  # O(1)
+from typing import Any, NoReturn  # O(1)
 import argparse  # O(1)
 import json  # O(1)
 import os  # O(1)
+import subprocess  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from collections import Counter  # O(1)
@@ -20,29 +21,10 @@ KINDS = ("test-failure", "exception", "workaround", "spec-ambiguity",  # O(1)
 CONFIDENCE = ("low", "medium", "high")  # O(1)
 MAX_CONTEXT = 200  # O(1)
 
-if os.name == "nt":  # O(1)
-    import msvcrt  # O(1)
-
-    def _lock(f: IO[Any]) -> None:  # O(1) per attempt
-        f.seek(0)  # O(1)
-        while True:  # O(1) per attempt: retries until the lock is free (contention wait)
-            try:  # O(1)
-                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # O(1)
-                return  # O(1)
-            except OSError:  # O(1)
-                time.sleep(0.01)  # O(1) 10 ms sleep per retry
-
-    def _unlock(f: IO[Any]) -> None:  # O(1)
-        f.seek(0)  # O(1)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)  # O(1)
-else:  # O(1)
-    import fcntl  # O(1)
-
-    def _lock(f: IO[Any]) -> None:  # O(1)
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX)  # O(1) + blocks until the lock is free
-
-    def _unlock(f: IO[Any]) -> None:  # O(1)
-        fcntl.flock(f.fileno(), fcntl.LOCK_UN)  # O(1)
+HERE = os.path.dirname(os.path.abspath(__file__))  # O(1)
+if HERE not in sys.path:  # O(1)
+    sys.path.append(HERE)  # O(1)
+from jsonfile import _lock, _unlock  # noqa: E402,F401  # O(1)
 
 
 def _die(msg: str) -> NoReturn:  # O(1)
@@ -134,52 +116,92 @@ def _norm(p: object) -> str:  # O(len(path))
 TOOL_KINDS = {"probe": "probe_run", "contract": "pt_review"}  # --kind names for the tools that log without a kind | O(1)
 
 
-def _newest(entries: list[dict[str, Any]]) -> dict[tuple[str, int], dict[str, Any]]:  # O(i)
-    """Location -> its newest entry (the one the packet and `finish` count), in first-seen order."""
-    newest = {}  # O(1)
-    for e in entries:  # O(i)
-        newest[(_norm(e["file"]), e["line"])] = e  # O(1)
-    return newest  # O(1)
-
-
 def _tool(e: dict[str, Any]) -> str | None:  # O(1)
     tool: str | None = e.get("agent") or e.get("tool")  # O(1)
     return tool  # O(1)
 
 
-def _bulk_resolve(a: argparse.Namespace, entries: list[dict[str, Any]], pt_review: ModuleType) -> int:  # O(i) + one locked append
-    """Close every open location whose newest entry has kind K or was logged by tool K (#416)."""
+def _git_root(log: Path) -> Path | None:  # O(1) + one git spawn
+    """The git top of the log's folder; None outside git."""
+    try:  # O(1)
+        r = subprocess.run(["git", "-C", str(log.parent), "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=30)  # O(1) + spawn
+        if r.returncode == 0 and r.stdout.strip():  # O(1)
+            return Path(r.stdout.strip())  # O(1)
+    except (OSError, subprocess.TimeoutExpired):  # O(1)
+        pass  # O(1)
+    return None  # O(1)
+
+
+class _View:  # O(1)
+    """The log as the packet and `finish` read it (#1506): paths normalized against the git top, open entries by
+    pt_review.open_entries against the run summaries beside the log, and the newest logged entry per location."""
+
+    def __init__(self, log: str | Path, pt_review: ModuleType) -> None:  # O(B + i*S*F) + one git spawn
+        path = Path(log)  # O(1)
+        top = _git_root(path)  # O(1) + spawn
+        self.root = top or path.parent.parent  # outside git, the log folder's parent | O(1)
+        self.pt = pt_review  # O(1)
+        entries = [e for e in pt_review.read_incidents(path, self.root) if e.get("kind") != "verified"]  # a `verified` entry is no incident | O(B)
+        try:  # O(1)
+            runs = [pt_review.norm_summary(r, self.root) for r in pt_review.run_summaries(path.parent / "test-summary.json")]  # O(S*file size)
+        except (OSError, TypeError, ValueError, AttributeError):  # an unreadable summary means no runs | O(1)
+            runs = []  # O(1)
+        try:  # a file no longer on disk and a spot a progress.md `Ruling:` names are no open incident, as in the packet and `finish` | O(1)
+            if top is not None:  # outside git the gone-file filter is skipped, as in `finish` | O(1)
+                entries = pt_review.split_gone(top, entries, None)[0]  # O(i)
+            rulings = pt_review.ledger_rulings(path.with_name("progress.md"))  # O(ledger bytes)
+            entries = [e for e in entries if not pt_review.ruled(e, rulings)]  # O(i*R*m)
+            gone = {id(e) for e, _ in pt_review.outdated_incidents(self.root, entries, None)}  # a run_tests failure whose test file changed after it, as the packet moves it out; no base here, so the test file alone (#1506) | O(i*B)
+            entries = [e for e in entries if id(e) not in gone]  # O(i)
+        except Exception:  # noqa: BLE001 | O(1)
+            pass  # O(1)
+        self.opened = pt_review.open_entries(entries, runs)  # O(i*S*F)
+        self.logged: dict[tuple[str, int], dict[str, Any]] = {}  # location -> its newest entry, as logged | O(1)
+        for e in _read(path):  # O(i)
+            if e.get("kind") != "verified":  # O(1)
+                try:  # O(1)
+                    self.logged[(pt_review.norm_path(self.root, _norm(e["file"])), int(e["line"] or 0))] = e  # a later entry overwrites | O(len(path))
+                except (TypeError, ValueError):  # O(1)
+                    continue  # O(1)
+
+    def open_locs(self) -> list[str]:  # O(l log l)
+        return sorted({f"{e['file']}:{e['line']}" for e in self.opened})  # O(l log l)
+
+    def ruling(self, a: argparse.Namespace, loc: tuple[str, int], kind: str | None) -> dict[str, Any]:  # O(c)
+        """The resolve record for a location, in its newest entry's logged spelling."""
+        base = self.logged.get(loc, {"file": loc[0]})  # O(1)
+        try:  # O(1)
+            return make_entry(base["file"], loc[1], f"{a.resolution}: {a.ruling}", a.agent, kind if kind in KINDS else None, a.resolution)  # O(c)
+        except ValueError as e:  # O(1)
+            _die(str(e))  # O(1)
+
+
+def _bulk_resolve(a: argparse.Namespace, view: _View) -> int:  # O(i) + one locked append
+    """Close every open location holding an open entry of kind K or logged by tool K, one ruling per location (#416, #1506)."""
     want = TOOL_KINDS.get(a.kind, a.kind)  # O(1)
-    is_open = lambda e: str(e.get("resolution", "")).lower() not in pt_review.RESOLVED  # O(1)
-    newest = _newest(entries)  # O(i)
-    opened = [e for e in newest.values() if is_open(e)]  # O(l)
-    hit = [e for e in opened if e.get("kind") == a.kind or want in (e.get("kind"), _tool(e))
-           or (a.kind == "unknown" and not e.get("kind"))]  # `unknown` is how the no-match list names a kind-less entry | O(l)
+    hit: dict[tuple[str, int], dict[str, Any]] = {}  # location -> its newest matching open entry, first-seen order | O(1)
+    for e in view.opened:  # O(l)
+        if e.get("kind") == a.kind or want in (e.get("kind"), _tool(e)) or (a.kind == "unknown" and not e.get("kind")):  # `unknown` is how the no-match list names a kind-less entry | O(1)
+            hit[(e["file"], e["line"])] = e  # O(1)
     if not hit:  # O(1)
-        kinds = Counter(e.get("kind") or "unknown" for e in opened)  # O(l)
-        tools = Counter(_tool(e) for e in opened if _tool(e))  # O(l)
+        kinds = Counter(e.get("kind") or "unknown" for e in view.opened)  # O(l)
+        tools = Counter(_tool(e) for e in view.opened if _tool(e))  # O(l)
         lists = [f"open by kind: {', '.join(f'{k}={n}' for k, n in sorted(kinds.items()))}"]  # O(k log k)
         if tools:  # O(1)
             lists.append(f"by agent: {', '.join(f'{k}={n}' for k, n in sorted(tools.items()))}")  # O(t log t)
-        _die(f"no open incident of kind {a.kind}; " + ("; ".join(lists) if opened else "none is open"))  # O(1)
-    batch = []  # O(1)
-    for base in hit:  # O(l)
-        kind = base.get("kind") if base.get("kind") in KINDS else None  # O(1)
-        try:  # O(1)
-            batch.append(make_entry(base["file"], base["line"], f"{a.resolution}: {a.ruling}", a.agent, kind, a.resolution))  # O(c)
-        except ValueError as e:  # O(1)
-            _die(str(e))  # O(1)
+        _die(f"no open incident of kind {a.kind}; " + ("; ".join(lists) if view.opened else "none is open"))  # O(1)
+    batch = [view.ruling(a, loc, e.get("kind")) for loc, e in hit.items()]  # O(l*c)
     append(a.log, batch)  # O(total c) + one fsync
-    for base in hit:  # O(l)
-        print(f"{a.resolution} {base['file']}:{base['line']}")  # O(1)
-    print(f"closed {len(hit)} of kind {a.kind} ({a.resolution})")  # O(1)
+    for r in batch:  # O(l)
+        print(f"{a.resolution} {r['file']}:{r['line']}")  # O(1)
+    print(f"closed {len(batch)} of kind {a.kind} ({a.resolution})")  # O(1)
     return 0  # O(1)
 
 
-def cmd_resolve(a: argparse.Namespace) -> int:  # O(B) + one locked append
-    """Close the incident at --file/--line (or every open one of --kind K) with a ruling: append an entry with that
-    location's kind and a resolved resolution, so the packet and `finish` (newest non-verified entry per location)
-    stop counting it as open."""
+def cmd_resolve(a: argparse.Namespace) -> int:  # O(B + i*S*F) + one locked append
+    """Close the incident at --file/--line, every kind at it (or every open one of --kind K), with a ruling: append an
+    entry with the location's kind and a resolved resolution, so the packet and `finish` (newest non-verified entry per
+    location) stop counting it as open. Open is decided as the packet decides it (#1506)."""
     import pt_review  # the resolutions the packet counts as closed; lazy, `add` stays light | O(module)
     if a.resolution not in pt_review.RESOLVED:  # O(1)
         _die(f"--resolution must be one of: {', '.join(sorted(pt_review.RESOLVED))}")  # O(1)
@@ -189,24 +211,16 @@ def cmd_resolve(a: argparse.Namespace) -> int:  # O(B) + one locked append
         _die("give --file F --line N, or --kind K, not both")  # O(1)
     if not a.kind and (a.file is None or a.line is None):  # O(1)
         _die("give --file F --line N, or --kind K")  # O(1)
-    entries = [e for e in _read(a.log) if e.get("kind") != "verified"]  # a `verified` entry is no incident | O(B)
+    view = _View(a.log, pt_review)  # O(B + i*S*F)
     if a.kind:  # O(1)
-        return _bulk_resolve(a, entries, pt_review)  # O(i)
-    want = (_norm(a.file), a.line)  # O(1)
-    at = [e for e in entries if (_norm(e["file"]), e["line"]) == want]  # O(i)
-    if not at:  # O(1)
-        newest = _newest(entries)  # location -> its newest entry, as the packet and `finish` count open | O(i)
-        opened = sorted(f"{f}:{n}" for (f, n), e in newest.items()  # O(l log l)
-                        if str(e.get("resolution", "")).lower() not in pt_review.RESOLVED)
+        return _bulk_resolve(a, view)  # O(i)
+    want = (pt_review.norm_path(view.root, _norm(a.file)), a.line)  # any logged spelling of the file matches | O(len(path))
+    if want not in view.logged:  # O(1)
+        opened = view.open_locs()  # O(l log l)
         _die(f"no incident at {want[0]}:{a.line}" + (f"; open: {', '.join(opened[:20])}" if opened else "; none is open"))  # O(1)
-    base = at[-1]  # the location's newest entry | O(1)
-    kind = base.get("kind") if base.get("kind") in KINDS else None  # O(1)
-    try:  # O(1)
-        entry = make_entry(base["file"], a.line, f"{a.resolution}: {a.ruling}", a.agent, kind, a.resolution)  # the logged spelling | O(c)
-    except ValueError as e:  # O(1)
-        _die(str(e))  # O(1)
+    entry = view.ruling(a, want, view.logged[want].get("kind"))  # the location's newest entry: its logged spelling and kind | O(c)
     append(a.log, [entry])  # O(c) + fsync
-    print(f"{a.resolution} {base['file']}:{a.line}")  # O(1)
+    print(f"{a.resolution} {entry['file']}:{a.line}")  # O(1)
     return 0  # O(1)
 
 

@@ -47,9 +47,28 @@ def nested_args():
     return args
 
 
+def collected_paths(config, items):
+    # under --shard, tests/conftest.py stores the paths of the whole run, so the shard that lacks a parity file still counts it as collected
+    stored = getattr(config, "_superlite_shard_paths", None)
+    return set(stored) if stored is not None else {Path(str(item.path)).resolve() for item in items}
+
+
+def test_collected_paths_prefer_the_stored_shard_set():
+    class Item:
+        path = HERE / "test_guard_parity.py"
+
+    class Config:
+        pass
+
+    config = Config()
+    assert collected_paths(config, [Item()]) == {Item.path.resolve()}
+    config._superlite_shard_paths = {HERE / "other.py"}
+    assert collected_paths(config, [Item()]) == {HERE / "other.py"}
+
+
 def test_parity_existing_suites(request):
     # #739: a session that collects a parity file already runs it; only the rest is rerun here
-    collected = {Path(str(item.path)).resolve() for item in request.session.items}
+    collected = collected_paths(request.config, request.session.items)
     files = nested_files(collected)
     if not files:
         pytest.skip("every parity file runs in this session (#739)")
@@ -185,14 +204,14 @@ def test_fake_cached_python_is_not_trusted(proj, tmp_path):  # noqa: F811
     cache = tmp_path / "cache"
     cache.mkdir()
     path = os.environ["PATH"]
-    (cache / "python").write_text(f"{shutil.which('true')}\n{path}|{tmp_path}|\n", encoding="utf-8")
+    (cache / "python").write_text(f"{path}|{tmp_path}|\t{shutil.which('true')}\n", encoding="utf-8")
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "PATH": path, "SUPERLITE_CACHE_DIR": str(cache), "PWD": str(tmp_path)}
     for k in ("SUPERLITE_PYTHON", "VIRTUAL_ENV"):
         env.pop(k, None)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm src/a.py"}})
     r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 2, r.stderr
-    assert (cache / "python").read_text(encoding="utf-8").splitlines()[0] != shutil.which("true")  # the cache is rewritten
+    assert (cache / "python").read_text(encoding="utf-8").splitlines()[0].split("\t")[1] != shutil.which("true")  # the key's line is rewritten
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm docs/plans/a.md"}})
     r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 0 and r.stdout == ""

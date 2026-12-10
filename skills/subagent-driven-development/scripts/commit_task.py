@@ -23,7 +23,8 @@ agents) for the updated ledger, with the run's batch setting (`--batch`, else th
 another task owns it or nobody does, and writes `- Ruling: Tn also commits FILE - TEXT` to
 the ledger, after which that task owns FILE for the rest of the run; a FILE with no change is noted on stderr and ignored. The commit message is
 `autocommit.subject()`: `KEY Tn: title` with a `**Ticket:** KEY` (the task's own, else the plan header's), or the plan's subject template.
-With autocommit on, the run's stored trailer lines (`sl autocommit trailers`) end the commit message (#1218).
+With autocommit on, the run's stored trailer lines (`sl autocommit trailers`) end the commit message (#1218), and the commit
+holds only the task's own paths: a file someone else staged stays staged (during a merge or cherry-pick git commits the whole index, so a file already staged outside the task's fails the task).
 A FILE holding whitespace is backticked in its ledger line (#1214).
 
 Default is checkpoint mode: instead of committing, a shadow commit (never on HEAD, the
@@ -54,14 +55,10 @@ the regression test it caused. `.superlite/` is never staged and never blocks; a
 to the repo's `.git/info/exclude` at setup (`setup_exclude()` here does it, and
 commit_task also does it on every run). Unowned files under the plan's own folder (the
 directory of --plan: sibling spec, review) never block and are never staged; owned ones commit.
-A tracked, modified (not new, not deleted) file under a `tests/` folder that no task owns
-commits with the task being committed (a fixer's edit to a shared test): `shared-test <path>`
-on stderr and a `workaround` incident `Tn: shared test adjusted` (resolution `accepted`).
-(8) A shared test that a busy fixer/reviewer worker's brief names (`busy_briefs`; not the calling worker's own) is left uncommitted: `left uncommitted (edited by busy W7 (label); commit_task Tn again once it is done): F`; a task left with nothing fails `nothing to commit; held for busy W7: F`.
-(9) A modified shared test is also held while another busy editing worker (fleet.json: role implementer or unset, fixer, package-reviewer, writer; label not naming Tn; not the caller) runs: `left uncommitted (changed while busy W3 (T6) runs; commit_task Tn again once it is done): F` (several: `... W3 (T6), W7 (x) run; ... once they are done`), unless Tn's newest fleet report lists it in `files` or the calling worker's `sent` time is not later than the file's mtime.
+A tracked, modified (not new, not deleted) file under a `tests/` folder that no task owns stays out of the checkpoint (#1505), also for T0: `left uncommitted (a test outside Tn's Owns; if Tn changed it: commit_task Tn --also F --ruling TEXT): F` on stderr, once per call, only while it differs from the newest checkpoint. `--also`, `--claim` or a ledger ruling commits it. A task left with nothing fails `nothing to commit`.
 (10) The `owned by` note prints once at the end of the call, only for a file still differing from the newest checkpoint (a later task of the call may have taken it). A file the task is ruled to commit (`--claim`, earlier `--also`) is never held for a running sibling. A task whose only changes are held files fails `nothing to commit; held for ...` instead of `no change since`. Without --plan the session run's plan (stable.json, pool.json, plan.md of the state folder) is used before .superlite/plan.md.
 (11) A changed file a busy package-reviewer's brief scope covers (its `Files in scope:` line through nt.owns_match, else any mention in a brief without that line; not the caller's own) is left uncommitted while it differs from the newest checkpoint, --also and Wave 0 files too (#1097): `left uncommitted (in the review scope of busy W7 (review-T1,T2); commit_task Tn again once it is done): F`; a task left with nothing fails `nothing to commit; held for busy W7: F`. busy_briefs reads only busy fixer, package-reviewer and writer workers (never research or final-reviewer: their briefs name files they do not edit) and finds a brief by the worker's stored `brief` path, then briefs/<label>.md, then the label with commas as dashes.
-New tests, deletions and source files still block; T0 never takes shared tests.
+New tests, deletions and source files still block.
 An owned file a checkpoint of this plan holds that git status no longer lists (back to its HEAD content, or a new file deleted) is staged again when it differs from the newest checkpoint; a restored one prints `restored F (back to its HEAD content)` on stderr.
 Stdlib only.
 """
@@ -81,6 +78,7 @@ import os  # O(1)
 import py_compile  # O(1)
 import re  # O(1)
 import shlex  # O(1)
+import shutil  # O(1)
 import subprocess  # O(1)
 import sys  # O(1)
 import tempfile  # O(1)
@@ -91,6 +89,7 @@ from typing import Any  # O(1)
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 import next_tasks as nt  # noqa: E402 | O(1)
 import autocommit  # noqa: E402 | O(1)
+import finding_check  # noqa: E402 | O(1)
 import pyroots  # noqa: E402 | O(1)
 import _pyrun  # noqa: E402 | O(1)
 from pool import currents  # noqa: E402 | O(1)
@@ -102,6 +101,7 @@ IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking 
 SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer | O(1)
 COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # O(1)
 SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8 | O(1)
+RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}  # O(1)
 TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")  # O(1)
 
 IMPORT_TIMEOUT = 120  # seconds one import batch may run unless SUPERLITE_IMPORT_TIMEOUT says otherwise | O(1)
@@ -188,12 +188,46 @@ print(json.dumps(failures))
 """.replace("@IMPORT_MARK@", IMPORT_MARK)  # O(len driver)
 
 
-def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
+def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
     r = subprocess.run(["git", *args], capture_output=True, text=True,  # O(output) + process spawn
-                       encoding="utf-8")  # O(1)
+                       encoding="utf-8", env=env)  # O(1)
     if check and r.returncode != 0:  # O(1)
         nt.die(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}", 1)  # O(output)
     return r  # O(1)
+
+
+def index_entries(paths: list[str]) -> dict[str, list[str]]:  # O(index entries under paths) + process spawn; path -> its `<mode> <id> <stage>\t<path>` records (several when conflicted)
+    out: dict[str, list[str]] = {}  # O(1)
+    if not paths:  # no pathspec would list the whole index | O(1)
+        return out  # O(1)
+    for rec in git("--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths).stdout.split("\0"):  # O(e) iterations
+        if rec:  # O(1)
+            out.setdefault(rec.split("\t", 1)[1], []).append(rec)  # O(len rec)
+    return out  # O(1)
+
+
+def empty_blob() -> str:  # O(1) + process spawn; the object id of an empty blob (what an intent-to-add entry records)
+    return subprocess.run(["git", "hash-object", "-t", "blob", "--stdin"], input="", capture_output=True, text=True).stdout.strip()  # O(1) + process spawn
+
+
+def restore_index(paths: list[str], before: dict[str, list[str]], after: dict[str, list[str]], ita: set[str]) -> str | None:  # O(index entries under paths) + 3 process spawns; puts each entry this call's add changed back to `before`, the worktree untouched; a path changed since the add by another writer stays (#1625). None on success, else git's first stderr line
+    if not paths:  # O(1)
+        return None  # O(1)
+    now = index_entries(paths)  # O(e) + process spawn
+    recs = [r for v in before.values() for r in v]  # O(e)
+    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), ["0 " + "0" * 40])[0].split()[1])  # id length | O(1)
+    back = [f for f in sorted(set(now) | set(before)) if now.get(f, []) == after.get(f, [])]  # paths still as the add left them | O(e)
+    data = "".join(f"0 {'0' * width}\t{f}\0" + "".join(r + "\0" for r in ([] if f in ita else before.get(f, []))) for f in back)  # O(e)
+    if data:  # O(1)
+        r = subprocess.run(["git", "update-index", "-z", "--index-info"], input=data, capture_output=True, text=True, encoding="utf-8")  # O(e) + process spawn
+        if r.returncode != 0:  # O(1)
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git update-index failed"  # O(len)
+    again = [f for f in back if f in ita]  # intent-to-add entries go back as intent-to-add | O(e)
+    if again:  # O(1)
+        r = git("--literal-pathspecs", "add", "-N", "--", *again, check=False)  # O(e) + process spawn
+        if r.returncode != 0:  # O(1)
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git add -N failed"  # O(len)
+    return None  # O(1)
 
 
 def ignored(path: str) -> bool:  # O(len path)
@@ -841,6 +875,26 @@ def seams(plan: str | Path) -> list[tuple[str, str]]:  # O(n + e), plan parsed o
     return pairs  # O(1)
 
 
+def awaiting(log: str | Path, task: str) -> bool:  # O(K)
+    """True when an incident awaits `task`: its newest entry at the location names it and is not resolved (#1581)."""
+    p = Path(log)  # O(1)
+    if not p.is_file():  # O(1)
+        return False  # O(1)
+    newest: dict[tuple[str, int], dict[str, Any]] = {}  # O(1)
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(K) iterations
+        try:  # O(1)
+            e = json.loads(ln)  # O(m)
+        except ValueError:  # O(1)
+            continue  # O(1)
+        if isinstance(e, dict) and "file" in e and e.get("kind") != "verified":  # O(1)
+            try:  # O(1)
+                line = int(e.get("line") or 0)  # O(1)
+            except (TypeError, ValueError):  # O(1)
+                line = 0  # O(1)
+            newest[(str(e["file"]).replace("\\", "/"), line)] = e  # a later entry overwrites | O(1)
+    return any(e.get("awaits") == task and str(e.get("resolution", "")).lower() not in RESOLVED_STATES for e in newest.values())  # O(K)
+
+
 def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:  # O(c + s) + process spawn per matching seam
     """Background `pt_review contract --seam` for each seam of `task` now fully committed.
 
@@ -850,8 +904,11 @@ def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str
     for a_, b_ in seams(plan):  # O(s) iterations
         if task in (a_, b_) and a_ in done and b_ in done:  # O(1)
             spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan,  # O(1) + process spawn
-                                           "--seam", f"{a_},{b_}", "--log", log))  # O(1)
+                                           "--seam", f"{a_},{b_}", "--log", log, "--ledger", ledger))  # O(1)
             launched.append(f"{a_},{b_}")  # O(1)
+    if awaiting(log, task):  # an incident waited for this task: close it now that it is committed (#1581) | O(K)
+        spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan, "--after", task, "--log", log, "--ledger", ledger))  # O(1) + process spawn
+        launched.append(f"after {task}")  # O(1)
     return launched  # O(1)
 
 
@@ -926,14 +983,15 @@ def docs_joins(f: str, owns: Iterable[str]) -> bool:  # O(o)
     return any(not d or o.replace("\\", "/").startswith(d + "/") for o in owns)  # O(o)
 
 
-def note_once(a: argparse.Namespace, line: str) -> bool:  # O(1)
-    """Print `line` on stderr unless this call printed it already (kept in a.noted); True when printed."""
+def note_once(a: argparse.Namespace, line: str, quiet: bool = False) -> bool:  # O(1)
+    """Print `line` on stderr unless this call printed it already (kept in a.noted); True when printed (quiet: only record it)."""
     if not hasattr(a, "noted"):  # O(1)
         a.noted = set()  # O(1)
     if line in a.noted:  # O(1)
         return False  # O(1)
     a.noted.add(line)  # O(1)
-    print(line, file=sys.stderr)  # O(1)
+    if not quiet:  # O(1)
+        print(line, file=sys.stderr)  # O(1)
     return True  # O(1)
 
 
@@ -1146,17 +1204,6 @@ def pool_readable(path: str | Path) -> bool:  # O(pool bytes); True when the poo
         return False  # O(1)
 
 
-def sent_before(sd: str | Path, me: str | None, f: str | Path) -> bool:  # O(w); True when the calling fleet worker was sent its task no later than f's mtime
-    if not me:  # O(1)
-        return False  # O(1)
-    try:  # O(1)
-        import fleet_state  # O(1) lazy
-        sent = (fleet_state.load(sd).get("workers") or {}).get(me, {}).get("sent")  # O(w)
-        return bool(isinstance(sent, (int, float)) and sent <= os.stat(f).st_mtime * 1000)  # O(1) stat
-    except (OSError, AttributeError, TypeError):  # O(1)
-        return False  # O(1)
-
-
 def brief_names(text: str, f: str) -> bool:  # O(len text)
     return re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w/-])", text) is not None  # O(len text)
 
@@ -1170,6 +1217,35 @@ def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # th
     except Exception:  # O(1)
         return None  # O(1)
     return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None  # O(len)
+
+
+def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> tuple[list[str], subprocess.CompletedProcess[str] | None]:  # O(index) + git spawns
+    """Commit a whole index (all git takes during a merge or cherry-pick) from a private copy, checked on that same copy, so
+    a file staged meanwhile stays out (#1505): (the copy's staged files outside `mine`, git's result or None when refused)."""
+    with tempfile.TemporaryDirectory() as d:  # O(1)
+        env = {**os.environ, "GIT_INDEX_FILE": shutil.copy2(index, d)}  # O(index)
+        out = git("diff", "--cached", "--name-only", "--no-renames", "-z", env=env).stdout  # O(index) + process spawn
+        foreign = sorted({f for f in out.split("\0") if f} - {f.rstrip("/") for f in mine})  # O(m log m)
+        return foreign, None if foreign else git(*commit, check=False, env=env)  # O(m) + process spawn
+
+
+FIX_ID = re.compile(r"F-(?:[A-Z]{1,3}\d+[A-Za-z]?|C)-\d+")  # the middle part is a task id or C, as findings route emits it | O(1)
+
+
+def fix_ids(values: Iterable[str]) -> list[str]:  # O(k); the ids of --fix values (repeated or comma-joined), first-seen order; a bad id exits 2 naming the form
+    ids: list[str] = []  # O(1)
+    for v in values:  # O(k)
+        for x in (p.strip() for p in v.split(",")):  # O(len v)
+            if not FIX_ID.fullmatch(x):  # O(1)
+                nt.die(f"--fix takes finding ids like F-T3-1 (or F-C-1), not {x!r}")  # O(1)
+            if x not in ids:  # O(k)
+                ids.append(x)  # O(1)
+    return ids  # O(1)
+
+
+def fix_mark(sd: Path, ids: list[str]) -> autocommit.FixMark:  # O(r); the problem of the newest ledger row of the first id, "" without one
+    rows = [r for r in finding_check.load(sd) if r.get("id") == ids[0]]  # O(r)
+    return autocommit.FixMark(tuple(ids), str(rows[-1].get("problem") or "") if rows else "")  # O(1)
 
 
 def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
@@ -1196,7 +1272,7 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
     mine, out_of_scope, theirs = [], [], []  # theirs: files another task owns, no ruling | O(1)
     w0, done = getattr(a, "w0", None), committed_tasks(a.ledger)  # stub record of T0, tasks already committed | O(c)
     skip = plan_folder(a.plan)  # O(1) + process spawn
-    shared, cand = [], []  # modified tracked tests no task owns | O(1)
+    cand = []  # modified tracked tests no task owns: left out of the checkpoint (#1505) | O(1)
     entries = changed_entries()  # O(m log m) + process spawn
     live = {f for f, _ in entries}  # O(m)
     also = [_rel(f).rstrip("/") for f in (getattr(a, "also", None) or [])]  # O(k)
@@ -1234,10 +1310,10 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             elif t2 not in call:  # a claimer in this call commits the file itself | O(call)
                 claimed[f] = t2  # O(1)
             continue  # another task's file, built in parallel in this tree: leave it alone | O(1)
-        elif tid != "T0" and shared_test(f, code):  # a fixer's edit to a shared test joins this task | O(len path)
-            cand.append(f)  # O(1)
         elif os.path.basename(f) == "docs.md" and docs_joins(f, task["owns"]):  # a folder's docs.md joins the task owning a path in it | O(o)
             mine.append(f)  # O(1)
+        elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it | O(len path)
+            cand.append(f)  # O(1)
         else:  # O(1)
             out_of_scope.append(f)  # O(1)
 
@@ -1249,32 +1325,9 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         if os.path.lexists(f):  # a deleted one prints nothing | O(1) stat
             print(f"restored {f} (back to its HEAD content)", file=sys.stderr)  # O(1)
     mine += back  # O(m)
-    if cand:  # a shared test already in the parent checkpoint is not this task's change | O(1)
-        shared = changed_vs_parent(cand)  # O(m) + process spawns
-        busy_held = {}  # shared test -> [(worker id, label)] of busy workers whose brief names it (#484) or that edit meanwhile | O(1)
-        me = os.environ.get("SUPERLITE_FLEET_WORKER")  # O(1)
-        sd_: Any = getattr(a, "sd", None)  # O(1)
-        briefs = busy_briefs(sd_, me) if shared and sd_ else {}  # O(w + brief size)
-        editors = busy_editors(sd_, me, tid) if shared and sd_ else {}  # O(w)
-        reported = set(report_files(sd_, tid)) if editors else set()  # O(r*B)
-        named_by = {}  # shared test -> True when a brief names it | O(1)
-        for f in shared:  # O(m) iterations
-            who = [(wid, lab) for wid, (lab, text) in sorted(briefs.items()) if brief_names(text, f)]  # O(w * brief size)
-            if who:  # O(1)
-                busy_held[f] = who  # O(1)
-                named_by[f] = True  # O(1)
-            elif editors and f not in reported and not sent_before(sd_, me, f):  # an unnamed edit while other workers write: held | O(1)
-                busy_held[f] = sorted(editors.items())  # O(w log w)
-        shared = [f for f in shared if f not in busy_held]  # O(m)
-        mine += shared  # O(m)
-        for f, who in sorted(busy_held.items()):  # O(m) iterations
-            names = ", ".join(f"{wid} ({lab})" for wid, lab in who)  # O(w)
-            if named_by.get(f):  # O(1)
-                note_once(a, f"left uncommitted (edited by busy {names}; commit_task {tid} again once it is done): {f}")  # O(w)
-            elif len(who) == 1:  # O(1)
-                note_once(a, f"left uncommitted (changed while busy {names} runs; commit_task {tid} again once it is done): {f}")  # O(w)
-            else:  # O(1)
-                note_once(a, f"left uncommitted (changed while busy {names} run; commit_task {tid} again once they are done): {f}")  # O(w)
+    for f in (changed_vs_parent(cand) if cand else []):  # a test already in the parent checkpoint is no new change | O(m) + process spawns
+        if note_once(a, f"unowned-test {f}", quiet=True):  # one note per file and call, whichever task of the call meets it first | O(1)
+            print(f"left uncommitted (a test outside {tid}'s Owns; if {tid} changed it: commit_task {tid} --also {shlex.quote(f)} --ruling TEXT): {f}", file=sys.stderr)  # O(len f)
 
     pool_path = getattr(a, "pool", None) or state.pool_path()  # O(1)
     running = others_running(pool_path, call) if theirs or mine or claimed else []  # tasks running outside this call | O(pool bytes)
@@ -1395,7 +1448,6 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
         rev_who = {f: [(wid, lab) for wid, (lab, text) in sorted(revs.items()) if in_review_scope(f, text)] for f in mine}  # O(m*w*brief size)
         rev_files = set(changed_vs_parent([f for f, w in rev_who.items() if w]) if any(rev_who.values()) else [])  # O(m) + process spawns
         mine = [f for f in mine if f not in rev_files]  # O(m)
-        shared = [f for f in shared if f not in rev_files]  # O(m)
         for f in sorted(rev_files):  # O(m) iterations
             who = rev_who[f]  # O(1)
             names = ", ".join(f"{wid} ({lab})" for wid, lab in who)  # O(w)
@@ -1413,8 +1465,6 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
             return fail(1, f"nothing to commit; held for busy {', '.join(ids)}: {', '.join(sorted(busy_held))}")  # O(m log m)
         return fail(1, "nothing to commit")  # O(1)
 
-    for f in shared:  # O(m) iterations
-        print(f"shared-test {f}", file=sys.stderr)  # O(1)
     present = [f for f in mine if os.path.exists(f)]  # O(m) stat
     py = [f for f in present if f.endswith(".py")]  # O(m)
     problems = syntax_errors(py)  # O(size of py files)
@@ -1446,22 +1496,55 @@ def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]],
                                    for f, line, msg in problems])
         return fail(1, "; ".join(shown[:3]) + (" ..." if len(shown) > 3 else ""))  # O(problems)
 
-    if shared:  # O(1)
-        nt.add_incidents(a.log, [(f, 0, f"{tid}: shared test adjusted", "workaround", "commit_task", "accepted")  # O(m) one append
-                                 for f in shared])
     reused = False  # O(1)
     if autocommit.is_on():  # opt-in: a real commit on the user's branch | O(1)
-        git("add", "-A", "--", *mine)  # O(m) + process spawn
-        title = autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
-        trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
-        r = git("commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else []), check=False)  # O(1) + process spawn
-        if r.returncode != 0:  # O(1)
-            err = (r.stderr or r.stdout).strip()  # O(len)
-            print(err, file=sys.stderr)  # O(1)
-            return fail(1, "git commit failed: " + (err.splitlines() or ["no output"])[0][:120])  # O(len)
-        sha = git("rev-parse", "HEAD").stdout.strip()  # O(1) + process spawn
+        indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))  # O(m) + process spawn
+        add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add | O(m) stat
+        before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625) | O(e) + process spawn
+        after: dict[str, list[str]] = {}  # O(1)
+        ita: set[str] = set()  # paths staged as intent-to-add before the call | O(1)
+        empty = empty_blob() if before else ""  # one id for every record | O(1) + process spawn
+        if any(r.split()[1] == empty for v in before.values() for r in v):  # O(e)
+            ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}  # O(e) + process spawn
+
+        def put_back() -> None:  # O(e) + process spawns
+            text = restore_index(add, before, after, ita)  # O(e) + process spawns
+            if text:  # O(1)
+                print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)  # O(m)
+
+        def undo(why: str) -> tuple[int, None]:  # put the index back, then fail | O(e) + process spawns
+            put_back()  # O(e) + process spawns
+            return fail(1, why)  # O(1)
+        try:  # an nt.die between the add and the commit still puts the index back | O(1)
+            if add:  # O(1)
+                git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
+                after = index_entries(add)  # O(e) + process spawn
+            fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None  # O(r) file read
+            title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
+            trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
+            commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
+            index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
+            if any(os.path.exists(h) for h in heads):  # git takes no partial commit now | O(1) stat
+                foreign, r = commit_snapshot(index, mine, commit)  # O(index) + git spawns
+                if r is None:  # O(1)
+                    return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "  # O(m)
+                                + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
+            else:  # always name the paths: a file staged at any moment stays out (#1505) | O(1)
+                staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))  # O(index) + process spawn
+                own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]  # O(m)
+                if not own:  # no path here would commit the whole index | O(1)
+                    return undo("nothing to commit")  # O(1)
+                r = git(*commit, "--", *own, check=False)  # O(m) + process spawn
+            if r.returncode != 0:  # O(1)
+                err = (r.stderr or r.stdout).strip()  # O(len)
+                print(err, file=sys.stderr)  # O(1)
+                return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])  # O(len)
+            sha = git("rev-parse", "HEAD").stdout.strip()  # O(1) + process spawn
+        except SystemExit:  # O(1)
+            put_back()  # O(e) + process spawns
+            raise  # O(1)
     else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched | O(m) + git spawns
-        sha, reused = autocommit.record(tid, task["title"], mine, a.plan)  # O(m) + process spawn
+        sha, reused = autocommit.record(tid, task["title"], mine, a.plan, fix=fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None)  # O(m + r) + process spawn
         if reused:  # nothing changed since the task's own checkpoint: no new commit | O(1)
             if not hasattr(a, "unchanged"):  # O(1)
                 a.unchanged = set()  # O(1)
@@ -1505,6 +1588,8 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
     ap.add_argument("--claim", action="extend", nargs="+", default=[], metavar="FILE",  # O(1)
                     help="record that the one named task also commits FILE (needs --ruling); commits nothing")  # O(1)
     ap.add_argument("--ruling", help="why --also or --claim is needed; written to the ledger")  # O(1)
+    ap.add_argument("--fix", action="append", default=[], metavar="IDS",  # O(1)
+                    help="the checkpoint of one task closes these findings (F-Tn-k[,F-Tn-m], repeatable): fix subject and fix mark")  # O(1)
     a = ap.parse_args(argv)  # O(1)
     given = bool(a.plan)  # O(1)
     plan_arg = a.plan or nt.DEFAULT_PLAN  # the --plan value as passed, for the dismiss hint | O(1)
@@ -1546,6 +1631,9 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
         nt.die("--also needs --ruling TEXT")  # O(1)
     if a.claim and not a.ruling:  # O(1)
         nt.die("--claim needs --ruling TEXT")  # O(1)
+    a.fix = fix_ids(a.fix)  # O(k)
+    if a.fix and (a.claim or len(a.task) != 1):  # O(1)
+        nt.die("--fix takes one task and cannot be combined with --claim")  # O(1)
     if a.claim and a.also:  # O(1)
         nt.die("--claim and --also cannot be combined")  # O(1)
     if a.claim and len(a.task) != 1:  # O(1)
@@ -1623,6 +1711,8 @@ def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns p
                     print(f"{tid}: probe files committed: {' '.join(pf)} (a background probe_run wrote them{hint})")  # O(m)
         else:  # a task that is not checkpointed always says so, one task or several (#179) | O(1)
             print(f"{tid} FAILED: {a.failed.get(tid, 'not checkpointed')}")  # O(1)
+    if committed and not autocommit.is_on():  # the SHA is a hidden checkpoint: say how to get branch commits (#1606) | O(c)
+        print(f"{' '.join(committed)}: checkpoint, not on the branch: sl autocommit apply --plan {shlex.quote(plan_arg if given else a.plan)}", file=sys.stderr)  # O(c)
     if getattr(a, "owned_notes", None):  # a file a later task of this call checkpointed prints nothing (#667) | O(m) + process spawns
         for f in changed_vs_parent(list(a.owned_notes)):  # O(m)
             note_once(a, f"left uncommitted (owned by {', '.join(a.owned_notes[f])}, changed after its checkpoint; run commit_task {a.owned_notes[f][0]}): {f}")  # O(1)

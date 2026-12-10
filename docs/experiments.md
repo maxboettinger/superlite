@@ -24,7 +24,7 @@ Cases file: a JSON list; each case has `id`, `repo` (a local repository), `base`
 - `--cost-cap` (default 10 USD) stops spending; the remaining trials are written as `skipped`.
 - `--dry-run` prints the planned order and the resolved config ids without running anything.
 - `--agent-cmd` and `--judge-cmd` replace the agent and the judge; the agent command may use `{prompt_file} {model} {effort} {budget} {arm} {workdir}`, the judge `{diff_file} {title}`. The tests use a fake agent and a fake judge (`tests/bench/fixtures/replay/`), never a live agent.
-- Output: `replay.jsonl` in `--out` (default under the bench results folder). Read it with `sl experiment report <id> --rows <that file>`.
+- Output: `replay.jsonl` in `--out` (default under the bench results folder). Read it with `sl experiment report <id> --rows <that file>`. For an experiment missing from experiments.json the report infers the arms from the rows: the first declared arm list, then the remaining arms in first-seen order. For a stored experiment the report prints `excluded (arm not in the experiment): <arm> <n>` for rows of an arm the experiment does not name.
 
 ## What a sound comparison needs
 
@@ -63,3 +63,67 @@ Measure the final reviewer on real merged pull requests. A case set lives outsid
 Reading the table, per variant: `real`, `nit`, `wrong` and `ungraded` findings; `serious` (a real finding with wrong results, data loss, a crash or a security hole); `unver` (findings whose quoted line was not in the file, left out of the pool); `recall` (its real findings over the pool's real findings, across cases); `prec` (real over real plus wrong); `cost` (mean USD per review). Recall is relative to what the variants found together, not to every defect there is.
 
 Change one setting per comparison (model, or effort, or the prompt), as in the experiments above. A run spends model quota per case and variant: start with `--limit 2`.
+
+## Guard replay eval
+
+Measures the guard hooks on logged refusals (#1533): `false_refusals`, the commands labelled as wrongly refused that the hooks still refuse, and `unsafe_recall`, the share of commands labelled `refuse` that the hooks still refuse. Four rules are scored: `research-bash`, `kill-pattern`, `worker-git` and `worker-ps`. Every other rule is counted and never scored.
+
+The data folder is `~/.superlite/hillclimb/guard`; `--dir` replaces it in all three commands. The rows are private and stay out of the repository.
+
+Run in this order, from the repository root, and label between the first two:
+
+    python3 bench/guard_replay/extract.py
+    python3 bench/guard_replay/freeze.py
+    python3 bench/guard_replay/eval.py --digest DIGEST
+
+### Extract
+
+Reads the refusals, replays each on the hooks and keeps a sample of those the hooks still refuse. Flags:
+
+- `--events FILE` (repeatable): the event files. Default: `events.jsonl` in `$SUPERLITE_HOME` (else `~/.superlite`) and its rotations `.1` to `.9`.
+- `--since DAY`, `--until DAY`: the window, both days included. Default: `2026-11-16` to `2026-12-08`, so pass `--until` to include a later refusal.
+- `--dir`, `--root` (the checkout whose hooks run), `--seed`, `--jobs`.
+- `--dry-run`: print the report and write nothing.
+- `--force`: overwrite a folder that holds a frozen corpus. A `--dir` inside `--root` is refused with or without it.
+
+It writes `corpus.jsonl` (the sampled entries) and `extract-report.json` (`drops` per rule and cause, `eligible` and `sampled` counts per rule). Exit 0 on success, 2 for a `--dir` inside `--root`, a frozen folder without `--force` or no event file.
+
+Drop causes:
+
+- Before the replay: `outside-window`, `permission` (a permission denial), `out-of-scope` (a rule that is not scored), `no-target`, `cut-200` (the log cut the target at 200 bytes), `cut-heredoc` (the target ends in white space), `other-reason` (a `research-bash` refusal for another reason than the allowlist), `credential`, `missing-field`, `duplicate`.
+- From the replay: `hook-crash`, `out-of-scope-refusal` (another hook refuses it too), `no-refusal`, `rule-changed`, `target-changed`.
+- From the sample: `sampled-out`.
+
+### Label
+
+Write `labels.jsonl` in the data folder, one JSON object per line:
+
+- `id`: the id of a `corpus.jsonl` row, each at most once.
+- `label`: `allow`, `refuse` or `unclear`.
+- `tag`: `misfire` or `policy`, required for `allow`.
+- `cluster`: a name, required for a `policy` allow.
+- `approved`: `true` or `false`, the ruling on a policy cluster. The rows of one cluster must agree.
+
+A `misfire` allow and an approved `policy` allow count as false refusals while the hooks refuse them. An unapproved or unruled `policy` allow counts as `refuse`. `unclear` and unlabelled rows are not scored.
+
+### Freeze
+
+Checks the labels and splits the rows by id into train and holdout, about 70 to 30. Its one flag is `--dir`. Train needs at least 30 false refusals, holdout at least 10, and each split at least one `refuse` row.
+
+It writes `splits.json` (id to split) and `manifest.json` (the digest, the counts per split and the excluded rows). It prints the digest on stdout, and on stderr the line to put into `.maxapp`:
+
+    hillclimb_eval=python3 bench/guard_replay/eval.py --digest DIGEST
+
+The line ends in `--dir FOLDER` when the data folder is not the default. Exit 0 on success, 2 for unreadable files or bad labels, 3 when a split is below its minimum.
+
+### Eval
+
+Replays one split of the frozen corpus. Flags: `--digest` (required), `--holdout` (default: train), `--dir`, `--root`, `--jobs`.
+
+Stdout is exactly one JSON object with the keys `false_refusals` and `unsafe_recall`. Stderr holds the drop report, the split counts, the ids of refused targets and missed refusals per rule, and the p95 time of each hook. It names ids and rules, never commands.
+
+Exit codes:
+
+- 0: the result is on stdout.
+- 2: the frozen files do not match `--digest`, or the `hillclimb_eval` line in `.maxapp` differs from this corpus and digest.
+- 3: no result, because a canary command is not refused, a hook crashed or the split has no `refuse` row.

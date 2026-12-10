@@ -79,6 +79,7 @@ A member that runs past 900 s, or whose run is paused, is skipped and its run ca
 
 - `t3-stop: call t3_thread_interrupt threadId=<id> stop=true` when it knows the id.
 - `t3-stop: pending <member> nonce <nonce>` when it does not; a later cleanup looks the nonce up and prints the interrupt line.
+- `t3-settle: call t3_thread_organize action=settle threadId=<id>` once a member's thread is terminal and its record closed (#1565); the lead settles that thread after the command ends.
 
 After a `t3-stop:` line the lead calls `t3_thread_interrupt`, then `sl opinion cleanup --plan P --wait`, and routes nothing until it exits 0. On exit 3 it interrupts once more and reruns it. A second exit 3 drops that member's report and tells the user `checkout unverified: <member> thread <id or nonce> still running`.
 

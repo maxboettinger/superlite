@@ -57,14 +57,14 @@ def test_three_waiters_served_in_arrival_order(tmp_path):
     try:
         for i, n in enumerate(("w1", "w2", "w3")):
             procs.append(subprocess.Popen([sys.executable, "-c", WAITER, str(SCRIPTS), n, str(tmp_path)], env=env, cwd=tmp_path))
-            end = time.time() + 20
-            while len(queued_names()) < i + 1 and time.time() < end:
+            end = time.monotonic() + 20
+            while len(queued_names()) < i + 1 and time.monotonic() < end:
                 time.sleep(0.05)
             assert len(queued_names()) == i + 1
         stop(holder)
-        end = time.time() + 30
+        end = time.monotonic() + 30
         order = tmp_path / "order.txt"
-        while time.time() < end and (not order.exists() or len(order.read_text().split()) < 3):
+        while time.monotonic() < end and (not order.exists() or len(order.read_text().split()) < 3):
             time.sleep(0.1)
         assert order.read_text() == "w1\nw2\nw3\n"
     finally:
@@ -81,10 +81,10 @@ def test_dead_waiter_does_not_hold_a_place(tmp_path, monkeypatch, capsys):
     child.wait()
     lock = run_tests.full_lock_path("python")
     full_queue.join(lock, {"id": "dead", "pid": child.pid, "root": "/x", "task": None, "time": time.time(), "seen": time.time()})
-    t0 = time.time()
+    t0 = time.monotonic()
     with run_tests.full_suite_lock(args(tmp_path, lock_wait=2.0), "full"):
         pass
-    assert time.time() - t0 < 2
+    assert time.monotonic() - t0 < 2
     assert "waiting for" not in capsys.readouterr().err
 
 
@@ -123,8 +123,8 @@ def test_foreground_wait_writes_note(tmp_path, monkeypatch):
     t = threading.Thread(target=run)
     try:
         t.start()
-        end = time.time() + 10
-        while not note.exists() and time.time() < end:
+        end = time.monotonic() + 10
+        while not note.exists() and time.monotonic() < end:
             time.sleep(0.05)
         seen = json.loads(note.read_text())
     finally:

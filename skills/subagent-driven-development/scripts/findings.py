@@ -33,7 +33,7 @@ A finding of an `FR...` report needs a `quote` (the line it rests on): `screen` 
 corrects the line), drops one that is not there (`UNVERIFIED ...` on stderr), merges findings with one fingerprint at the
 highest tier, drops a dismissed fingerprint (`DISMISSED ...`), holds a finding whose problem starts `missing seam:` as a plan
 gap (`PLAN GAP <fp> <id> ...`: no brief, its id and tier kept, a repeat of it routed at its tier) and raises a finding a new report repeats by one tier (`repeat of <id>`), while a re-route of a report already routed for it
-(to add `--also` files) keeps its id and tier.
+(to add `--also` files) keeps its id and tier. A report finding's `fp` (a fixer copies its brief line's `fp:`) is its fingerprint when a routed, plan-gap or dismissed ledger row of the same file holds it; otherwise the file and quote (the problem text when unquoted) make it.
 Every screened finding is a row of `<sd>/findings.jsonl`. The briefs hold the project corrections after the standing note.
 
     findings.py dismiss FP --ruling TEXT --plan P     record that finding FP needs no fix in this run: no defect, or a deferred fix (ledger row + progress ruling)
@@ -144,6 +144,13 @@ def closest_task(path: str, tasks: list[pt.Task], committed: set[str], running: 
     return best  # O(1)
 
 
+def source_tasks(label: str, tasks: list[pt.Task]) -> list[pt.Task]:  # O(n + s)
+    """The plan tasks a `review-T3` or `review-T3,T7` report label names, in plan order; any other label names none."""
+    m = re.fullmatch(r"review-([A-Z]{1,3}\d+[A-Za-z]?(?:,[A-Z]{1,3}\d+[A-Za-z]?)*)", str(label or "").strip())  # O(s)
+    ids = set(m.group(1).split(",")) if m else set()  # O(s)
+    return [t for t in tasks if t.id in ids]  # O(n)
+
+
 class ReportError(Exception):  # O(1)
     """A report file that cannot be read or is not a JSON object."""
 
@@ -203,7 +210,10 @@ def collect(reports: list[str], root: Path) -> list[dict[str, Any]]:  # O(r + k 
             f = {"file": rel(it["file"], root), "line": line, "problem": one_line(it.get("problem", "")),  # O(s)
                  "fix": one_line(it.get("fix", "")), "tier": tier, "label": label,  # O(s)
                  "quote": one_line(it.get("quote") or ""), "srcs": [src]}  # O(s)
-            key = (f["file"], f["line"], f["problem"])  # O(1)
+            carried = it.get("fp")  # O(1)
+            if isinstance(carried, str) and re.fullmatch(r"[0-9a-f]{10}", carried.strip().lower()):  # O(1)
+                f["cfp"] = carried.strip().lower()  # O(1)
+            key = (f["file"], f["line"], f["problem"], f.get("cfp") or "")  # O(1)
             if key not in seen:  # O(1)
                 seen.add(key)  # O(1)
                 out.append(f)  # O(1)
@@ -341,8 +351,9 @@ def shared_lines(sl_path: str, task_id: str | None = None, plan_file: Path | Non
            "Per finding: read `.superlite/fixes/<id>.md` first if it exists, and rewrite it when you finish (fixing.md format). "  # O(1)
            "Fix only these findings, one regression test each, except a doc- or comment-only fix (no code a test runs): "  # O(1)
            "its `FIXED` line ends `- no test: doc-only`. Red run first: run each regression test red before its fix "  # O(1)
-           "(a fix already in place: take it out by hand for that run, then put it back); its `FIXED` line ends "  # O(1)
+           "(a fix already in place: get its red run in a mutation tree, `sl mutate start`, your `Red run first:` rule, never by taking it out in the shared tree); its `FIXED` line ends "  # O(1)
            "`- red: <that run's summary line>`, for example `- red: tests (fast): 0 passed, 1 failed`. "  # O(1)
+           "A finding you report open keeps its brief line's file and copies that line's `fp:` value into its JSON finding as `\"fp\"`, so `findings route` matches it to the finding it reports on (#1549). "  # O(1)
            "Seams (`superlite:test-driven-development`, Bugfixes), for a fix that needs a regression test: test at the "  # O(1)
            "bug's call site; when that seam is missing, test at the closest seam that fails on the unfixed code for the "  # O(1)
            "same defect and put `- missing seam: <seam>` before the `- red:` part; when no seam fails first, make no fix, "  # O(1)
@@ -374,8 +385,8 @@ def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> st
     entries = st.get("entries") if isinstance(st, dict) and st.get("run") else None  # O(1)
     entries = [e for e in entries if isinstance(e, dict) and e.get("task") and e.get("sha")] if isinstance(entries, list) else []  # O(e)
     if not entries:  # O(1)
-        return ("Reviewed version: no checkpoint yet; save `git diff -- <file>` as a patch under .superlite/ before an experiment "  # O(1)
-                "and revert with `git apply -R` of that patch, never with `git checkout --` in the shared tree.")  # O(1)
+        return ("Reviewed version: no checkpoint yet; run an experiment in a mutation tree of `HEAD` "  # O(1)
+                "(`sl mutate start HEAD --name NAME`), never edited and reverted in the shared tree, and never with `git checkout --` there.")  # O(1)
     own = next((e for e in reversed(entries) if e["task"] == task_id), None) if task_id else None  # a task's last entry | O(e)
     e = own or entries[-1]  # O(1)
     assert st is not None  # entries are non-empty only for a dict state | O(1)
@@ -383,7 +394,8 @@ def checkpoint_line(st: dict[str, Any] | None, task_id: str | None = None) -> st
     what = f"{e['task']}'s checkpoint {e['sha']}" if own else f"newest checkpoint {e['sha']} ({e['task']}"  # O(1)
     what += f" (ref {ref})" if own else f", ref {ref})"  # O(1)
     return (f"Reviewed version: {what}: `git show {e['sha']}:<path>` prints a file as reviewed; "  # O(1)
-            "restore from it or from your own saved patch, never with `git checkout --` in the shared tree.")  # O(1)
+            f"for an experiment make a mutation tree of that checkpoint (`sl mutate start {e['sha']} --name NAME`), "  # O(1)
+            "never edit and revert in the shared tree, and never with `git checkout --` there.")  # O(1)
 
 
 TREE_RULE = ("Edit only files under Root, by absolute paths; a copy elsewhere (the main checkout, the folder that holds sl) is not yours. "  # O(1)
@@ -411,15 +423,15 @@ def corr_lines(corr: str | None) -> list[str]:  # the corrections block after th
     return [corr, ""] if corr else []  # O(1)
 
 
-def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = ()) -> str:  # O(k + o)
+def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, Any]], tier: int, note: Sequence[str] = (), wt: tuple[str, list[str]] | None = None, extras: Sequence[str] = (), checkpoints: dict[str, Any] | None = CURRENT, plan_file: Path | None = None, root: Path | None = None, corr: str | None = None, forced: Sequence[str] = (), claimed: Sequence[str] = ()) -> str:  # O(k + o)
     ids = ", ".join(i["id"] for i in items)  # O(k)
-    owns = task.owns  # O(o)
+    owns = [*task.owns, *claimed]  # plan Owns plus the ledger-claimed entries | O(o)
     outside = sorted({i["file"] for i in items if not nt.owns_match(i["file"], owns)})  # files no Owns of this task lists | O(k)
     found = {i["file"] for i in items}  # O(k)
     extra_outside = sorted(e for e in extras if e not in found and not nt.owns_match(e, owns))  # O(e*o)
     lines = [f"# Fix {ids} · tier {tier} · task {task.id}",  # O(1)
              *head_lines(sl_path, plan, note, wt, root),  # O(1)
-             f"Task: {task.id} · Owns: {', '.join(owns)}",  # O(o)
+             f"Task: {task.id} · Owns: {', '.join(task.owns)}{' · Claimed: ' + ', '.join(claimed) if claimed else ''}",  # O(o)
              checkpoint_line(commit_task.autocommit.load_state() if checkpoints is CURRENT else checkpoints, task.id),  # O(e)
              TREE_RULE]  # O(1)
     if extras:  # O(1)
@@ -429,7 +441,7 @@ def brief_text(sl_path: str, plan: Path, task: pt.Task, items: list[dict[str, An
     lines.append("Findings:")  # O(1)
     lines += [finding_line(i) for i in items]  # O(k)
     lines += shared_lines(sl_path, task.id, plan_file or plan, task_cmd(task), worker=worker_name(items[0]["id"]))  # O(1)
-    lines.append(f"Commit: `{sl_path} commit_task {task.id} --plan {plan}`")  # O(1)
+    lines.append(f"Commit: `{sl_path} commit_task {task.id} --fix {','.join(i['id'] for i in items)} --plan {plan}`")  # O(k)
     if not commit_task.autocommit.is_on():  # autocommit makes real commits: a dirty status then means files left uncommitted | O(1)
         lines.append(CHECKPOINT_RULE)  # O(1)
     for f in outside:  # O(k) iterations
@@ -490,6 +502,7 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
     notes, bad, merged = [], [], {}  # O(1)
     for f in found:  # O(k) iterations
         f = dict(f)  # O(1)
+        carried = f.pop("cfp", None)  # a carried fp counts only after verification | O(1)
         need = str(f.get("label", "")).upper().startswith("FR")  # a final-review finding must quote | O(1)
         if need or f.get("quote"):  # O(1)
             v = fc.verify(root, f)  # O(L*q + s)
@@ -499,7 +512,9 @@ def _screen(found: list[dict[str, Any]], root: Path, rows: list[dict[str, Any]])
                 notes.append(f"UNVERIFIED {f['file']}:{f['line']} - {f['problem']} ({v['reason']}) from {f['label']}")  # O(1)
                 continue  # O(1)
             f["line"] = v["line"]  # a moved quote corrects the line | O(1)
-        f["fp"] = fc.fingerprint(f["file"], f.get("quote", ""), f["problem"])  # O(q)
+        own = fc.fingerprint(f["file"], f.get("quote", ""), f["problem"])  # O(q)
+        held = _newest(rows, carried) if carried else None  # a carried fp: the fixer's copy of its brief line's fp | O(r)
+        f["fp"] = carried if held and held.get("file") == f["file"] else own  # O(1)
         if f["fp"] in merged:  # O(1)
             kept = merged[f["fp"]]  # O(1)
             kept["tier"] = max(kept["tier"], f["tier"])  # O(1)
@@ -580,15 +595,26 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     held = [t.id for t in tasks if t.id in running]  # plan order | O(n)
     every: str | None = None  # O(1)
     per: dict[str, str] = {}  # --task: the task for every finding, and file -> task | O(1)
-    def target(path: str) -> str:  # a task id, or "C" for the coordinator | O(n*o)
+    claims: dict[str, list[str]] = {}  # task id -> entries its ledger rulings claim | O(1)
+    for entry, tid in commit_task.also_owned(sd / "progress.md").items():  # O(c) iterations
+        claims.setdefault(tid, []).append(entry)  # O(1)
+    def target(path: str, labels: Sequence[str] = ()) -> str:  # a task id, or "C" for the coordinator | O(n*o)
         if path in per:  # O(1)
             return per[path]  # O(1)
         if every:  # O(1)
             return str(every)  # O(1)
-        owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # O(n*o)
+        owners = [t for t in tasks if nt.owns_match(path, t.owns)]  # plan owners first, then ledger claimers | O(n*o)
+        owners += [t for t in tasks if t not in owners and nt.owns_match(path, claims.get(t.id, []))]  # O(n*o)
         if owners:  # O(1)
             free = [t for t in owners if t.id not in running]  # O(n)
             return free[0].id if free else "C"  # O(1)
+        src = [t for t in tasks if t.id not in running and any(t in source_tasks(lb, tasks) for lb in labels)]  # sources of every report on the file | O(n*l)
+        if len(src) == 1:  # O(1)
+            return src[0].id  # O(1)
+        if src:  # O(1)
+            near = closest_task(path, src, committed, running)  # O(n*o)
+            if near:  # O(1)
+                return near.id  # O(1)
         near = closest_task(path, tasks, committed, running)  # O(n*o)
         if near:  # O(1)
             return near.id  # O(1)
@@ -629,8 +655,13 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
     for fl in per if found else []:  # O(t) iterations
         if all(f["file"] != fl for f in [*found, *gaps]):  # a held gap is a finding of the call too | O(k)
             raise TaskError(f"--task {per[fl]}={fl}: no finding of this call is in {fl}")  # O(k)
+    labels: dict[str, list[str]] = {}  # file -> report labels of all its findings, srcs included | O(1)
     for f in found:  # O(k) iterations
-        groups[target(f["file"])].append(f)  # O(n*o)
+        ls = labels.setdefault(f["file"], [])  # O(1)
+        ls += [lb for lb in [f.get("label", ""), *(str(x).rpartition("@")[0] for x in f.get("srcs") or [])] if lb and lb not in ls]  # O(s)
+    dest = {fl: target(fl, ls) for fl, ls in labels.items()}  # one task per file | O(F*n*o)
+    for f in found:  # O(k) iterations
+        groups[dest[f["file"]]].append(f)  # O(1)
     import fleet_io  # lazy: it imports herdr_client | O(1)
     sroot = superlite_root or Path(__file__).resolve().parents[3]  # O(1)
     briefed = [t.id for t in tasks if groups[t.id]]  # task briefs this call writes, plan order | O(n)
@@ -674,7 +705,7 @@ def route(sd: Path, plan: Path, reports: list[str], sl_path: str, also: list[str
         ex = extras.get(tid, [])  # O(1)
         found = [f["file"] for f in items]  # O(k_t)
         wt = fleet_io.worktree_sl(root, sroot, [*(t.owns if t else []), *found, *ex])  # O(k_t)
-        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every]) if t  # O(k_t)
+        text = (brief_text(sl_path, plan, t, items, tier, note, wt, ex, cps, plan_file, root.resolve(), corr, [f['file'] for f in items if f['file'] in per or every], claims.get(t.id, [])) if t  # O(k_t)
                 else coordinator_text(sl_path, plan, items, tier, held, note, wt, cps, root.resolve(), corr, ex, free_run))  # O(k_t)
         brief.write_text(with_note(text, coord_note), encoding="utf-8")  # O(k_t) I/O
         files = ",".join(sorted({*found, *ex}))  # O(k_t log k_t)

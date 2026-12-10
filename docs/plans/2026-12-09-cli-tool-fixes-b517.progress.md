@@ -1,0 +1,31 @@
+- start b7693a74422745a2a00a5479654b27e1fd7abe6c
+- unblocked: dispatched T1 T2 T3 at 14:54:46; waiting on fixes: none
+- commit T1 4ad0ad5689 experiment report keeps every arm
+- commit T2 a6276d9412 feedback list follows a session's second id
+- commit T3 20ff6c0a80 corrections keep a leading frontmatter block
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=53 failed=0 skipped=0 seconds=3.3
+- commit T4 d80bc5ea28 tools.md names the two changes
+- unblocked: dispatched T5 T6 T7 at 15:01:29; waiting on fixes: none
+- tests fast passed=7 failed=3 skipped=0 seconds=1.0
+- tests fast passed=8 failed=2 skipped=0 seconds=0.7
+- tests fast passed=5 failed=2 skipped=0 seconds=0.6
+- tests fast passed=9 failed=1 skipped=0 seconds=0.7
+- tests fast passed=10 failed=0 skipped=0 seconds=0.6
+- tests fast passed=10 failed=0 skipped=0 seconds=0.9
+- tests fast passed=7 failed=0 skipped=0 seconds=0.6
+- commit T5 66852e96f8 experiment arms keep the declared baseline
+- commit T6 d0c42d6ff4 feedback session ids: checks per direction
+- commit T7 dafd7a210f corrections rm keeps the cap and the block's bytes
+- tests fast passed=1 failed=0 skipped=0 seconds=0.0
+- tests fast passed=28 failed=0 skipped=0 seconds=1.0
+- commit T8 224682b9de tools.md wording for the hook and rm
+- commit T5 6da9a699a1 experiment arms keep the declared baseline
+- tests full passed=20555 failed=0 skipped=13 seconds=533.1
+- commit T1 a25d34e804 experiment report keeps every arm
+- commit T2 1f795af77b feedback list follows a session's second id
+- commit T3 fff5fffd3b corrections keep a leading frontmatter block
+- commit T6 41fdcf0e10 feedback session ids: checks per direction
+- commit T7 9d4538e1fa corrections rm keeps the cap and the block's bytes
+- final review round 1: APPROVED (FR1, no findings); sol CHANGES_REQUESTED, 8 findings: 5 fixed (F-T1-1, F-T2-1, F-T3-1), 3 rejected
+- tests full passed=20560 failed=0 skipped=13 seconds=561.3

@@ -4,11 +4,17 @@
     feedback.py add [TEXT | --file PATH|-] [--kind K] [--plan P]
                                                    log one finding (what, where, expected) and carry on; the text
                                                    comes from TEXT, a file, or stdin (`-`)
+    feedback.py add --target NAME [TEXT]           also file it on GitHub at once (#1646): comment on the matching open issue, else open
+                                                   one in the target's repo; without --target the default target is superlite's own repo;
+                                                   gh down or filing off keeps the entry pending
+    feedback.py targets                            list the default target and the ones of `feedback-targets.json`
+    feedback.py retry [--quiet]                    file the pending entries (a second retry running at once exits 0 at once)
     feedback.py list [--project P] [--session S] [--since YYYY-MM-DD] [--host H]...
                                                    one line per entry (id, kind, date, text), oldest first; triaged ones are marked;
                                                    --session also matches a fleet worker's entry by its `owner_session`
                                                    (the session whose fleet spawned it, #1424) or its `root_session`
-                                                   (main's session for a batch lead's worker, #1430)
+                                                   (main's session for a batch lead's worker, #1430);
+                                                   it also matches the session's other id from its state binding (#1601)
     feedback.py show ID... [--host H]...           print entries in full by id or id prefix; the hosts are read only
                                                    for an id not found here, an unknown or ambiguous id is exit 2
     feedback.py triage [--host H]... [--all] [--since VERSION] [--json | --brief N] [--issues FILE | --repo OWNER/NAME] [--plan P]
@@ -40,6 +46,7 @@ two entries on, and matches entry ids against the open issues and those closed w
 from __future__ import annotations  # O(1)
 
 import argparse  # O(1)
+import contextlib  # O(1)
 import hashlib  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -51,10 +58,12 @@ import io  # O(1)
 import sys  # O(1)
 import time  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any, Iterable, Sequence  # O(1)
+from typing import TYPE_CHECKING, Any, Generator, Iterable, Sequence  # O(1)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
 from incident import append  # locked append with fsync | O(1)
+if TYPE_CHECKING:  # O(1)
+    from feedback_github import Filing  # O(1)
 
 KINDS = ("bug", "slow", "unclear", "repeat", "idea", "other", "auto")  # `auto`: logged by `add_auto` | O(1)
 MAX_TEXT = 500  # O(1)
@@ -67,6 +76,7 @@ SCRUB = [(re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/\s]+"), "~")
          (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "<secret>"),
          (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}"), "<secret>"),
          (re.compile(r"(?i)\b(bearer|token|password|api[_-]?key)([\s:=]+)\S{8,}"), r"\1\2<secret>"),
+         (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1<secret>@"),  # O(1)
          (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>")]
 ENV_SECRET = re.compile(r"""\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY)[A-Z0-9_]*=)(?!\$)(?:"[^"]*"|'[^']*'|[^\s;|&]+)""")  # O(1)
 STOP = {"the", "and", "for", "with", "this", "that", "from", "when", "again", "its", "was", "are", "not", "but",  # O(1)
@@ -80,7 +90,7 @@ def home() -> Path:  # O(1)
 
 def scrub(text: str) -> str:  # O(w)
     text = " ".join(text.split())  # O(w)
-    for rx, repl in SCRUB:  # O(1) iterations (7)
+    for rx, repl in SCRUB:  # O(1) iterations (8)
         text = rx.sub(repl, text)  # O(w)
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"  # O(w)
 
@@ -88,6 +98,11 @@ def scrub(text: str) -> str:  # O(w)
 def scrub_command(command: str) -> str:  # O(w)
     """`scrub` for a refused command: also hides the value of an upper-case secret variable (`GITHUB_TOKEN=...`)."""
     return scrub(ENV_SECRET.sub(r"\1<secret>", command))  # O(w)
+
+
+def has_secret(text: str) -> bool:  # O(w)
+    """True when `text` holds a credential: a `SCRUB` rule that replaces with `<secret>` matches it, or an upper-case secret variable has a value."""
+    return ENV_SECRET.search(text) is not None or any(rx.search(text) for rx, repl in SCRUB if "<secret>" in repl)  # O(w)
 
 
 def version() -> str:  # O(size of package.json)
@@ -157,13 +172,21 @@ def hosts(given: Iterable[str] | None) -> list[str]:  # O(h)
     return [ln for ln in lines if ln]  # O(h)
 
 
-def remote_read(host: str) -> list[dict[str, Any]] | None:  # O(i*w) + one ssh process (network)
-    """The entries of `host`'s inbox, or None (with one stderr line) when the host cannot be read."""
+SECTION = "@@sl-feedback "  # a marker line of the one-call remote read: no JSON line starts with it | O(1)
+READ_ERROR = "@@sl-feedback-error "  # a marker line: the file after it exists but `cat` failed | O(1)
+REMOTE_FILES = ("feedback.jsonl", "feedback-triaged.json", "feedback-filing.json")  # O(1)
+
+
+def remote_fetch(host: str, need: Sequence[str] = REMOTE_FILES[:1]) -> dict[str, str] | None:  # O(i*w) + one ssh process (network)
+    """The inbox and both state files of `host` in one ssh call, {file name: text}; a missing file is "". None (with one
+    stderr line naming the host) when the host cannot be read, or when a file of `need` exists and cannot be read.
+    Output without a marker line is the inbox alone (a legacy host)."""
     raw = os.environ.get("SUPERLITE_SSH") or "ssh -o BatchMode=yes -o ConnectTimeout=5"  # O(1)
     ssh = [raw] if os.path.isfile(raw) else shlex.split(raw, posix=os.name != "nt")  # a file path may hold spaces | O(1)
-    cmd = ssh + [host, "cat .superlite/feedback.jsonl 2>/dev/null || true"]  # O(1)
+    script = ("for f in " + " ".join(REMOTE_FILES) + f"; do echo '{SECTION}'$f; "  # O(1)
+              f"if [ -e .superlite/$f ]; then cat .superlite/$f 2>/dev/null || echo '{READ_ERROR}'$f; fi; echo; done; true")
     try:  # O(1)
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",  # O(i*w) + spawn
+        r = subprocess.run(ssh + [host, script], capture_output=True, text=True, encoding="utf-8", errors="replace",  # O(i*w) + spawn
                            stdin=subprocess.DEVNULL, timeout=30)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:  # O(1)
         print(f"feedback: host {host} unreachable ({e}), skipped", file=sys.stderr)  # O(1)
@@ -171,7 +194,57 @@ def remote_read(host: str) -> list[dict[str, Any]] | None:  # O(i*w) + one ssh p
     if r.returncode != 0:  # O(1)
         print(f"feedback: host {host} unreachable (exit {r.returncode}), skipped", file=sys.stderr)  # O(1)
         return None  # O(1)
-    return read_lines(r.stdout)  # O(i*w)
+    parts: dict[str, list[str]] = {REMOTE_FILES[0]: []}  # lines before a marker are the inbox | O(1)
+    cur = REMOTE_FILES[0]  # O(1)
+    broken: list[str] = []  # files that exist and could not be read | O(1)
+    for ln in r.stdout.splitlines():  # O(i) iterations
+        if ln.startswith(READ_ERROR):  # O(1)
+            broken.append(ln[len(READ_ERROR):].strip())  # O(1)
+        elif ln.startswith(SECTION):  # O(1)
+            cur = ln[len(SECTION):].strip()  # O(1)
+            parts.setdefault(cur, [])  # O(1)
+        else:  # O(1)
+            parts[cur].append(ln)  # O(1)
+    for name in need:  # O(1) iterations
+        if name in broken:  # O(1)
+            print(f"feedback: host {host} file {name} unreadable, skipped", file=sys.stderr)  # O(1)
+            return None  # O(1)
+    return {k: "\n".join(v) for k, v in parts.items()}  # O(i*w)
+
+
+def remote_read(host: str) -> list[dict[str, Any]] | None:  # O(i*w) + one ssh process (network)
+    """The entries of `host`'s inbox, or None (with one stderr line) when the host cannot be read."""
+    got = remote_fetch(host)  # O(i*w) + spawn
+    return None if got is None else read_lines(got.get(REMOTE_FILES[0], ""))  # O(i*w)
+
+
+def remote_state(host: str) -> tuple[list[dict[str, Any]], set[str], set[str]] | None:  # O(i*w + x) + one ssh process (network)
+    """(entries, ids that host's triaged and filing files cover, ids in that host's retry queue) from one ssh call. A missing
+    state file counts as empty; one that exists and cannot be read or is not JSON, or None from the read, skips the host for
+    this run with one stderr line naming it."""
+    got = remote_fetch(host, REMOTE_FILES)  # O(i*w) + spawn
+    if got is None:  # O(1)
+        return None  # O(1)
+    done: set[str] = set()  # O(1)
+    marked: set[str] = set()  # triaged ids and ids with a final filing status, held ones too: no pending entry | O(x)
+    for name in REMOTE_FILES[1:]:  # O(1) iterations
+        text = got.get(name, "").strip()  # O(x)
+        try:  # O(1)
+            data = json.loads(text) if text else {}  # O(x)
+        except ValueError:  # O(1)
+            data = None  # O(1)
+        if not isinstance(data, dict):  # O(1)
+            print(f"feedback: host {host} state file {name} unreadable, skipped", file=sys.stderr)  # O(1)
+            return None  # O(1)
+        if name == "feedback-triaged.json":  # O(1)
+            ids = data.get("ids")  # O(1)
+            done |= {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()  # O(x)
+            marked |= done  # O(x)
+        else:  # O(1)
+            done |= {k for k, v in data.items() if isinstance(v, dict) and v.get("status") in DONE_STATUS}  # O(x)
+            marked |= {k for k, v in data.items() if isinstance(v, dict) and v.get("status") in FINAL}  # O(x)
+    entries = read_lines(got.get(REMOTE_FILES[0], ""))  # O(i*w)
+    return entries, done, {e["id"] for e in entries if is_pending(e, marked)}  # O(i)
 
 
 def remote_entries(host: str) -> list[dict[str, Any]]:  # O(i*w) + one ssh process (network)
@@ -424,6 +497,213 @@ def add_auto(tool: str, reason: str, target: str, version: str, command: str = "
     return True  # O(1)
 
 
+FINAL = ("commented", "filed", "held")  # sidecar statuses that end filing | O(1)
+DONE_STATUS = ("commented", "filed")  # statuses after which an entry is in an issue: a held one is still untriaged | O(1)
+
+
+LOCK_WAIT = 5.0  # seconds `add` waits for the filing lock before it keeps the entry offline | O(1)
+
+
+def filing_off() -> bool:  # O(1)
+    return os.environ.get("SUPERLITE_FEEDBACK_FILING", "").strip().lower() == "off"  # O(1)
+
+
+def package_repo(folder: str | Path) -> str | None:  # O(size of package.json)
+    """OWNER/NAME of the GitHub repository in `folder`/package.json (`repository.url`, or a string): an installed copy has no git metadata."""
+    try:  # O(1)
+        repo = json.loads((Path(folder) / "package.json").read_text(encoding="utf-8")).get("repository")  # O(size)
+    except (OSError, ValueError, AttributeError):  # O(1)
+        return None  # O(1)
+    url = str(repo.get("url", "") if isinstance(repo, dict) else repo or "")  # O(1)
+    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", url) or re.match(r"^(?:github:)?([\w.-]+/[\w.-]+)$", url)  # O(len url)
+    found: str | None = m.group(1) if m else None  # O(1)
+    return found  # O(1)
+
+
+def default_repo() -> str | None:  # O(1) + one git process
+    return origin_repo(PLUGIN_ROOT) or package_repo(PLUGIN_ROOT)  # the checkout's origin, else an installed copy's package.json | O(1) + spawn
+
+
+def filing_map() -> dict[str, dict[str, Any]]:  # O(x)
+    try:  # O(1)
+        data = json.loads((home() / "feedback-filing.json").read_text(encoding="utf-8"))  # O(x)
+    except (OSError, ValueError):  # O(1)
+        return {}  # O(1)
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}  # O(x)
+
+
+def _write_json(f: Path, data: object) -> None:  # O(size)
+    f.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+    tmp = f.with_suffix(".tmp")  # O(1)
+    tmp.write_text(json.dumps(data) + "\n", encoding="utf-8")  # O(size)
+    tmp.replace(f)  # O(1) atomic replace
+
+
+@contextlib.contextmanager  # O(1)
+def filing_lock(wait: float, name: str = "feedback-filing.lock") -> Generator[bool]:  # O(wait); yields False when another process still holds the lock after `wait` seconds (0: no wait)
+    path = home() / name  # O(1)
+    path.parent.mkdir(parents=True, exist_ok=True)  # O(1)
+    with open(path, "ab+") as f:  # O(1)
+        got = False  # O(1)
+        deadline = time.monotonic() + wait  # O(1)
+        while True:  # O(wait / 0.05) iterations
+            try:  # O(1)
+                import fcntl  # O(1)
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # O(1)
+                got = True  # O(1)
+            except ImportError:  # no fcntl: Windows | O(1)
+                import msvcrt  # O(1)
+                f.seek(0)  # O(1)
+                try:  # O(1)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)  # O(1)
+                    got = True  # O(1)
+                except OSError:  # O(1)
+                    pass  # O(1)
+            except OSError:  # O(1)
+                pass  # O(1)
+            if got or time.monotonic() >= deadline:  # O(1)
+                break  # O(1)
+            time.sleep(0.05)  # O(1)
+        try:  # O(1)
+            yield got  # O(1)
+        finally:  # O(1)
+            if got:  # O(1)
+                try:  # O(1)
+                    import fcntl  # O(1)
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)  # O(1)
+                except ImportError:  # O(1)
+                    import msvcrt  # O(1)
+                    f.seek(0)  # O(1)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)  # O(1)
+
+
+def is_pending(e: dict[str, Any], marked: set[str]) -> bool:  # O(1)
+    """An entry with a `file_repo`, not of kind `auto`, that no final filing status and no triage mark covers (`marked` holds both kinds of id)."""
+    return bool(e.get("file_repo") and e.get("kind") != "auto" and e["id"] not in marked)  # O(1)
+
+
+def pending_entries() -> list[dict[str, Any]]:  # O(i*w + x)
+    """Local entries with a `file_repo`, not of kind `auto`, that no final filing status and no triage mark covers."""
+    done, sidecar = triaged(), filing_map()  # O(x)
+    marked = done | {k for k, v in sidecar.items() if v.get("status") in FINAL}  # O(x)
+    return [e for e in local_entries() if is_pending(e, marked)]  # O(i)
+
+
+def queue_lock() -> contextlib.AbstractContextManager[bool]:  # O(wait) | guards the marker and the inbox append, never a GitHub call
+    return filing_lock(float("inf"), "feedback-queue.lock")  # O(wait)
+
+
+def sync_marker() -> None:  # O(i*w + x)
+    """`<home>/feedback-pending` exists while an entry waits for filing; the session-end hook tests it."""
+    marker = home() / "feedback-pending"  # O(1)
+    if pending_entries():  # O(i*w + x)
+        marker.write_text("1\n", encoding="utf-8")  # O(1)
+    else:  # O(1)
+        marker.unlink(missing_ok=True)  # O(1)
+        if pending_entries():  # an add appended after the check above: restore the marker | O(i*w + x)
+            marker.write_text("1\n", encoding="utf-8")  # O(1)
+
+
+def posting_issue(eid: str) -> int | None:  # O(x)
+    """The issue a comment post for entry `eid` began on with its result unknown (filing state `posting`), else None."""
+    state = filing_map().get(eid, {})  # O(x)
+    issue = state.get("issue")  # O(1)
+    return issue if state.get("status") == "posting" and isinstance(issue, int) else None  # O(1)
+
+
+def record_posting(eid: str, repo: str, prefix: str, issue: int) -> None:  # O(x) | the caller holds the filing lock
+    side = filing_map()  # O(x)
+    side[eid] = {"status": "posting", "issue": issue, "url": "", "why": "", "repo": repo, "target": prefix or "superlite"}  # O(1)
+    _write_json(home() / "feedback-filing.json", side)  # O(x)
+
+
+def file_one(e: dict[str, Any], retry: bool = False) -> Filing:  # O(w*n + t*w) + gh processes; records the result in the sidecar and the triaged file
+    import feedback_github  # lazy: add_auto and the other commands never load it | O(1)
+    name = str(e.get("file_target") or "superlite")  # O(1)
+    res = feedback_github.file_entry(e, str(e["file_repo"]), "" if name == "superlite" else name, retry=retry)  # O(w*n + t*w) + spawns
+    sidecar = filing_map()  # O(x)
+    posting = posting_issue(e["id"])  # O(1)
+    sidecar[e["id"]] = {"status": res.status, "url": res.url, "why": res.why, "repo": e["file_repo"], "target": name}  # O(1)
+    if res.status == "pending" and posting is not None:  # the post's result stays unknown: the next retry reads that issue's comments first | O(1)
+        sidecar[e["id"]] |= {"status": "posting", "issue": posting}  # O(1)
+    _write_json(home() / "feedback-filing.json", sidecar)  # O(x)
+    if res.status in ("commented", "filed"):  # O(1)
+        _write_json(home() / "feedback-triaged.json", {"ids": sorted(triaged() | {e["id"]})})  # O(x)
+    return res  # O(1)
+
+
+def retry_pending(quiet: bool = False) -> int:  # O(p * filing) under the filing lock
+    """File the pending entries; the number filed or commented. Another process holding the lock: 0, nothing done."""
+    n = 0  # O(1)
+    with filing_lock(0) as got:  # O(1)
+        if not got:  # O(1)
+            return 0  # O(1)
+        down: set[str] = set()  # repos whose gh call failed in this run | O(1)
+        for e in pending_entries():  # O(p) iterations
+            if e["file_repo"] in down:  # O(1)
+                continue  # after a gh failure for a repo, its other entries stay pending with no gh call | O(1)
+            res = file_one(e, retry=True)  # O(filing)
+            if res.status == "pending":  # O(1)
+                down.add(e["file_repo"])  # O(1)
+            if res.status in ("commented", "filed"):  # O(1)
+                n += 1  # O(1)
+            if not quiet:  # O(1)
+                print(f"feedback {res.status}: {res.url or res.why} ({e['id']})")  # O(1)
+        with queue_lock():  # the empty-queue check and the marker removal never interleave with an add's append | O(wait)
+            sync_marker()  # O(i*w + x)
+    return n  # O(1)
+
+
+def cmd_retry(a: argparse.Namespace) -> int:  # O(p * filing)
+    retry_pending(a.quiet)  # O(p * filing)
+    return 0  # O(1)
+
+
+def cmd_targets(a: argparse.Namespace) -> int:  # O(t) + up to two git processes
+    import feedback_target  # lazy | O(1)
+    targets = feedback_target.load_targets(home())  # O(t*c)
+    if "superlite" not in targets:  # O(1)
+        print(f"superlite {default_repo() or '(no repo)'} (default)")  # O(1)
+    for name in sorted(targets):  # O(t)
+        print(f"{name} {targets[name].repo}" + (" (default)" if name == "superlite" else ""))  # O(1)
+    return 0  # O(1)
+
+
+def file_new(entry: dict[str, Any]) -> int:  # O(p * filing) under the filing lock
+    """Append `entry` (it names file_target and file_repo), then file it and every older pending entry; print the new one's result."""
+    home().mkdir(parents=True, exist_ok=True)  # O(1)
+    marker = home() / "feedback-pending"  # O(1)
+    with filing_lock(LOCK_WAIT) as got:  # held across the queue write and the filing: a retry never sees an entry this add is filing | O(LOCK_WAIT)
+        with queue_lock():  # marker and append, no GitHub call under it | O(wait)
+            marker.write_text("1\n", encoding="utf-8")  # the marker first: a crash after the append still leaves it | O(1)
+            append(home() / "feedback.jsonl", [entry])  # O(w) + fsync
+            if not got:  # another filing runs: the entry stays pending; the marker again, in case a retry removed it before the append | O(1)
+                marker.write_text("1\n", encoding="utf-8")  # O(1)
+        if not got:  # O(1)
+            print(f"feedback kept offline: another filing runs; the next sl feedback add or session end retries it ({entry['id']})")  # O(1)
+            return 0  # O(1)
+        down: set[str] = set()  # repos whose gh call failed in this run | O(1)
+        for e in pending_entries():  # O(p) iterations
+            if e["file_repo"] in down:  # O(1)
+                if e["id"] == entry["id"]:  # O(1)
+                    print(f"feedback kept offline: gh failed for {e['file_repo']} in this run ({e['id']}); the next sl feedback add or session end retries it")  # O(1)
+                continue  # O(1)
+            res = file_one(e, retry=e["id"] != entry["id"])  # O(filing)
+            if res.status == "pending":  # O(1)
+                down.add(e["file_repo"])  # O(1)
+            if e["id"] != entry["id"]:  # O(1)
+                continue  # O(1)
+            if res.status in ("commented", "filed"):  # O(1)
+                print(f"feedback {'filed' if res.status == 'filed' else 'commented'}: {res.url} ({e['id']})")  # O(1)
+            elif res.status == "held":  # O(1)
+                print(f"feedback held: {res.why} ({e['id']}); it stays untriaged")  # O(1)
+            else:  # O(1)
+                print(f"feedback kept offline: {res.why} ({e['id']}); the next sl feedback add or session end retries it")  # O(1)
+        with queue_lock():  # O(wait)
+            sync_marker()  # O(i*w + x)
+    return 0  # O(1)
+
+
 def cmd_add(a: argparse.Namespace) -> int:  # O(i*w) + locked append
     if a.file is not None and a.text is not None:  # O(1)
         print("error: give the text or --file, not both", file=sys.stderr)  # O(1)
@@ -436,10 +716,38 @@ def cmd_add(a: argparse.Namespace) -> int:  # O(i*w) + locked append
             return 2  # O(1)
     else:  # O(1)
         raw = a.text or ""  # O(w)
-    text = scrub(raw)  # O(w)
+    text = scrub_command(raw)  # the secret variable's value is hidden before the text is cut to MAX_TEXT: no quoted value leaks its tail | O(w)
     if not text:  # O(1)
         print("error: feedback text is empty", file=sys.stderr)  # O(1)
         return 2  # O(1)
+    if getattr(a, "target", None) is not None or not filing_off():  # O(1)
+        import feedback_target  # lazy | O(1)
+        key = getattr(a, "target", None) or "superlite"  # a plain add files to the superlite default | O(1)
+        try:  # O(1)
+            configured = feedback_target.read_targets(home())  # O(t*c)
+        except feedback_target.TargetError as e:  # the file exists and cannot be used: the default repo does not apply | O(1)
+            asked = {"file_target": scrub(key)} if key != "superlite" else {}  # an explicit target stays on the entry for triage; the repo stays unresolved | O(w)
+            entry = new_entry(a.kind, text, a.plan or "", **asked)  # O(w)
+            append(home() / "feedback.jsonl", [entry])  # O(w) + fsync
+            _emit(a.kind, None)  # O(s)
+            print(f"feedback kept offline: cannot use targets file {e} ({entry['id']})")  # O(1)
+            return 0  # O(1)
+        try:  # O(1)
+            tgt = feedback_target.resolve(key, configured,  # O(t*c)
+                                          default_repo() if key in (None, "superlite") else None)  # O(1) + spawn
+        except feedback_target.TargetError as e:  # O(1)
+            if key not in (None, "superlite"):  # O(1)
+                print(f"error: {e}", file=sys.stderr)  # O(1)
+                return 2  # O(1)
+            entry = new_entry(a.kind, text, a.plan or "")  # no repository for superlite: the entry stays in the inbox | O(w)
+            append(home() / "feedback.jsonl", [entry])  # O(w) + fsync
+            _emit(a.kind, None)  # O(s)
+            print(f"feedback kept offline: no repository for superlite; set a superlite target in {home() / 'feedback-targets.json'} ({entry['id']})")  # O(1)
+            return 0  # O(1)
+        label = tgt.name if feedback_target.is_path_key(key) else key  # a path-shaped key, however it matched, files under the resolved target's name: no path reaches a public title | O(1)
+        entry = new_entry(a.kind, text, a.plan or "", file_target=label, file_repo=tgt.repo)  # O(w)
+        _emit(a.kind, None)  # O(s)
+        return file_new(entry)  # O(p * filing)
     entry = new_entry(a.kind, text, a.plan or "")  # O(w)
     eid = entry["id"]  # O(1)
     append(home() / "feedback.jsonl", [entry])  # O(w) + fsync
@@ -478,12 +786,57 @@ def all_entries(host_args: Iterable[str] | None) -> list[dict[str, Any]]:  # O(i
     return out  # O(1)
 
 
+_SID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # O(1)
+
+
+def _bound_id(sid: str, base: str) -> str | None:  # the id of the live folder sid's binding names | O(1)
+    import state  # lazy | O(1)
+    f = state.home() / "sessions" / sid  # O(1)
+    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []  # O(1)
+    t = os.path.normpath(lines[0].strip()) if lines and os.path.isabs(lines[0].strip()) else ""  # O(1)
+    d, name = os.path.split(os.path.dirname(t)) if t and os.path.basename(t) == ".superlite" else ("", "")  # O(1)
+    if not (d and os.path.normpath(d) == base and name.endswith(".d") and _SID.fullmatch(name[:-2]) and os.path.isdir(t)):  # O(1)
+        return None  # O(1)
+    try:  # a missing owner file is unowned; a failed read cannot verify the owner | O(1)
+        o = (Path(t) / state.OWNER).read_text(encoding="utf-8").strip() or None  # O(1)
+    except FileNotFoundError:  # O(1)
+        o = None  # O(1)
+    except OSError:  # O(1)
+        return None  # O(1)
+    return name[:-2] if o in (None, sid) else None  # O(1)
+
+
+def session_ids(sid: str) -> set[str]:  # sid plus the session's other id from its state binding (#1601); never raises | O(1)
+    ids = {sid}  # O(1)
+    if not _SID.fullmatch(sid):  # O(1)
+        return ids  # O(1)
+    try:  # O(1)
+        import state  # lazy | O(1)
+        base = os.path.abspath(str(state.home() / "sessions"))  # O(1)
+    except Exception:  # O(1)
+        return ids  # O(1)
+    try:  # forward: the folder the binding names | O(1)
+        fwd = _bound_id(sid, base)  # O(1)
+        if fwd:  # O(1)
+            ids.add(fwd)  # O(1)
+    except Exception:  # O(1)
+        pass  # O(1)
+    try:  # backward: the id the session's own folder holds | O(1)
+        other = state.owner(state.private_dir(sid))  # O(1)
+        if other and _SID.fullmatch(other):  # O(1)
+            ids.add(other)  # O(1)
+    except Exception:  # O(1)
+        pass  # O(1)
+    return ids  # O(1)
+
+
 def cmd_list(a: argparse.Namespace) -> int:  # O(i*w + i log i) + h ssh processes
     if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):  # O(1)
         print("error: --since takes a date YYYY-MM-DD", file=sys.stderr)  # O(1)
         return 2  # O(1)
+    sids = session_ids(a.session) if a.session else set()  # O(1)
     es = [e for e in all_entries(a.host)  # O(i)
-          if (not a.project or e.get("project") == a.project) and (not a.session or a.session in (e.get("session"), e.get("owner_session"), e.get("root_session")))
+          if (not a.project or e.get("project") == a.project) and (not a.session or any(isinstance(v, str) and v in sids for v in (e.get("session"), e.get("owner_session"), e.get("root_session"))))
           and (not a.since or str(e.get("date", ""))[:10] >= a.since)]
     es.sort(key=lambda e: (str(e.get("date", "")), str(e["id"])))  # O(i log i)
     done = triaged()  # O(x)
@@ -573,6 +926,9 @@ def _group_json(n: int, g: dict[str, Any], issues: list[dict[str, Any]] | None) 
             "issue": {"number": iss.get("number"), "title": iss.get("title", "")} if iss else None, "ids": [e["id"] for e in es]}
 
 
+NO_REPO = "feedback triage: entries name a repository but there is no triage repo; pass --repo OWNER/NAME"  # O(1)
+
+
 def collect(a: argparse.Namespace) -> dict[str, Any] | None:  # O(i*g*w + i*t*w) + h ssh processes + up to two gh processes
     """The triage's inputs, shared by the text, --json and --brief output: None after a bad --since (one stderr line).
     Keys: total, read (entries after --all and --since), issues (open, None when unread), closed, by_id, groups, held."""
@@ -582,12 +938,55 @@ def collect(a: argparse.Namespace) -> dict[str, Any] | None:  # O(i*g*w + i*t*w)
         if not since:  # O(1)
             print("error: --since takes a version such as 1.6.8", file=sys.stderr)  # O(1)
             return None  # O(1)
-    entries = all_entries(a.host)  # O(i*w) + spawns
+    entries, seen = [], set()  # O(1)
     done = set() if a.all else triaged()  # O(x)
-    entries = [e for e in entries if e["id"] not in done]  # O(i)
+    pool = list(local_entries())  # O(i*w)
+    local_ids = {e["id"] for e in pool}  # only these may resolve a target-only entry with the local targets config | O(i)
+    queued = {e["id"] for e in pending_entries()}  # the retry queues file these: one filing owner, so triage leaves them out; held and legacy entries stay | O(i*w + x)
+    for h in hosts(a.host):  # O(h) iterations: one ssh call per host reads its inbox and both state files
+        snap = remote_state(h)  # O(i*w + x) + spawn
+        if snap is None:  # the host is skipped for this run | O(1)
+            continue  # O(1)
+        pool += snap[0]  # O(i)
+        queued |= snap[2]  # that host's retry queue files these | O(i)
+        if not a.all:  # O(1)
+            done |= snap[1]  # O(x)
+    for e in pool:  # O(i) iterations
+        if e["id"] not in seen and e["id"] not in done and e["id"] not in queued:  # O(1)
+            seen.add(e["id"])  # O(1)
+            entries.append(e)  # O(1)
     if since:  # entries of an unknown version stay: they cannot be placed | O(1)
         entries = [e for e in entries if not version_key(e.get("version", "")) or _padded(version_key(e["version"])) >= _padded(since)]  # O(i)
-    c: dict[str, Any] = {"total": len(entries), "read": entries, "issues": None, "closed": [], "by_id": {}, "groups": [], "held": []}  # O(1)
+    other: dict[str, list[str]] = {}  # entries held for another repo, by repo | O(1)
+    unrouted: dict[str, list[str]] = {}  # entries that name a target but no repo (its targets file was unreadable), by target: no destination is known | O(1)
+    if any(e.get("file_target") and not e.get("file_repo") and e["id"] in local_ids for e in entries):  # a local target saved while its targets file was broken: resolve it against the current config | O(i)
+        import feedback_target  # lazy | O(1)
+        try:  # O(1)
+            configured = feedback_target.read_targets(home())  # O(t*c)
+        except feedback_target.TargetError:  # still unreadable: the entries stay held | O(1)
+            configured = None  # O(1)
+        for n, e in enumerate(entries):  # O(i) iterations
+            if configured is not None and e["id"] in local_ids and e.get("file_target") and not e.get("file_repo"):  # a remote entry stays held: its own host's config resolves it | O(1)
+                try:  # O(1)
+                    entries[n] = e | {"file_repo": feedback_target.resolve(str(e["file_target"]), configured, None).repo}  # O(t*c)
+                except feedback_target.TargetError:  # unknown target: stays held | O(1)
+                    pass  # O(1)
+    for e in [e for e in entries if e.get("file_target") and not e.get("file_repo")]:  # O(i)
+        unrouted.setdefault(str(e["file_target"]), []).append(e["id"])  # O(1)
+    if unrouted:  # O(1)
+        gone_t = {i for ids in unrouted.values() for i in ids}  # O(i)
+        entries = [e for e in entries if e["id"] not in gone_t]  # O(i)
+    if any(e.get("file_repo") for e in entries):  # legacy inboxes spawn no git | O(i)
+        repo = a.repo or origin_repo(PLUGIN_ROOT)  # --repo, else superlite's origin; never the working folder's | O(1) + spawn
+        if not repo:  # O(1)
+            print(NO_REPO, file=sys.stderr)  # O(1)
+            return None  # O(1)
+        a.repo = repo  # gh matches against the triage repo, not the working folder's | O(1)
+        for e in [e for e in entries if e.get("file_repo") and e["file_repo"] != repo]:  # O(i)
+            other.setdefault(str(e["file_repo"]), []).append(e["id"])  # O(1)
+        gone = {i for ids in other.values() for i in ids}  # O(i)
+        entries = [e for e in entries if e["id"] not in gone]  # O(i)
+    c: dict[str, Any] = {"total": len(entries), "read": entries, "issues": None, "closed": [], "by_id": {}, "groups": [], "held": [], "other_repo": other, "unrouted": unrouted}  # O(1)
     if not entries:  # O(1)
         return c  # O(1)
     issues = open_issues(a)  # O(t) + spawn
@@ -604,12 +1003,12 @@ def triage_json(a: argparse.Namespace, c: dict[str, Any]) -> dict[str, Any]:  # 
     return {"entries": c["total"], "since": a.since, "issues_read": c["issues"] is not None,  # O(i*g*w)
             "groups": [_group_json(n, g, c["issues"]) for n, g in enumerate(c["groups"], 1)],
             "filed": [{"issue": num, "ids": [k for k in by_id if by_id[k] == num]} for num in sorted(set(by_id.values()))],
-            "held": [e["id"] for e in c["held"]]}
+            "held": [e["id"] for e in c["held"]], **({"held_other": c["other_repo"]} if c["other_repo"] else {}), **({"held_target": c["unrouted"]} if c["unrouted"] else {})}
 
 
-def triage_merge(folder: str) -> int:  # O(merge) | reads no inbox and no gh
+def triage_merge(folder: str, repo: str | None = None) -> int:  # O(merge) | reads no inbox and no gh
     import feedback_brief  # lazy: only --merge and --brief load it | O(1)
-    lines, errors = feedback_brief.merge(Path(folder))  # O(merge)
+    lines, errors = feedback_brief.merge(Path(folder), repo, lambda: origin_repo(PLUGIN_ROOT))  # O(merge)
     for err in errors:  # O(e) iterations
         print(f"feedback triage merge: {err}", file=sys.stderr)  # O(1)
     for ln in lines:  # O(l) iterations
@@ -635,11 +1034,22 @@ def triage_brief(a: argparse.Namespace, c: dict[str, Any]) -> int:  # O(i*g*w + 
     entries = [e | {"text": scrub(str(e.get("text") or ""))} | ({"command": scrub_command(str(e["command"]))} if e.get("command") else {})  # O(i*w)
                for e in c["read"]]
     tail = findings.standing_note(sd) + findings.worker_rules(sd)  # O(file)
-    folder = feedback_brief.write_folder(sd, triage_json(a, c), entries, c["issues"], c["closed"], a.brief, tail,  # O(i*w + t*w)
+    folder = feedback_brief.write_folder(sd, {k: v for k, v in triage_json(a, c).items() if k not in ("held_other", "held_target")}, entries, c["issues"], c["closed"], a.brief, tail,  # O(i*w + t*w)
                                        repo=a.repo, hosts=a.host)
     for ln in feedback_brief.brief_lines(folder):  # O(n) iterations
         print(ln)  # O(1)
     return 0  # O(1)
+
+
+def print_other_repo(other: dict[str, list[str]]) -> None:  # O(r)
+    for repo, ids in other.items():  # O(r) iterations
+        print(f"next: sl feedback triage --repo {repo}")  # O(1)
+        print(f"held for {repo}: {len(ids)} entries (sl feedback show {' '.join(ids)})")  # O(i)
+
+
+def print_unrouted(unrouted: dict[str, list[str]]) -> None:  # O(r)
+    for name, ids in unrouted.items():  # O(r) iterations
+        print(f"held for target {name}: {len(ids)} entries, no destination known (sl feedback show {' '.join(ids)})")  # O(i)
 
 
 def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh processes + one gh process
@@ -647,7 +1057,7 @@ def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh proces
         if not a.merge:  # Path("") is the working folder | O(1)
             print("feedback triage: --merge takes a --brief folder", file=sys.stderr)  # O(1)
             return 2  # O(1)
-        return triage_merge(a.merge)  # O(merge)
+        return triage_merge(a.merge, a.repo)  # O(merge)
     if a.brief is not None and a.brief < 1:  # O(1)
         print("feedback triage: --brief takes a number from 1 on", file=sys.stderr)  # O(1)
         return 2  # O(1)
@@ -659,9 +1069,11 @@ def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh proces
     total, issues, by_id, groups, held = c["total"], c["issues"], c["by_id"], c["groups"], c["held"]  # O(1)
     if not total:  # O(1)
         if a.json:  # O(1)
-            print(json.dumps({"entries": 0, "since": a.since, "issues_read": False, "groups": [], "filed": [], "held": []}, ensure_ascii=False))  # O(1)
+            print(json.dumps({"entries": 0, "since": a.since, "issues_read": False, "groups": [], "filed": [], "held": [], **({"held_other": c["other_repo"]} if c["other_repo"] else {}), **({"held_target": c["unrouted"]} if c["unrouted"] else {})}, ensure_ascii=False))  # O(1)
         else:  # O(1)
             print(f"feedback triage: 0 {'' if a.all else 'untriaged '}entries" + (f" since {a.since}" if a.since else "") + ", 0 groups")  # O(1)
+            print_other_repo(c["other_repo"])  # O(r)
+            print_unrouted(c["unrouted"])  # O(r)
         return 0  # O(1)
     if a.json:  # O(1)
         print(json.dumps(triage_json(a, c), ensure_ascii=False))  # O(i*w)
@@ -672,7 +1084,7 @@ def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh proces
         for num in sorted(set(by_id.values())):  # O(t) iterations
             ids = [k for k in by_id if by_id[k] == num]  # O(i)
             print(f"\n## filed: #{num}\n- ids: " + " ".join(ids))  # O(i)
-        print("\nfiled already: `sl feedback mark " + " ".join(by_id) + "`")  # O(i)
+        print("\nfiled already: `sl feedback mark " + " ".join(by_id) + (f" --repo {shlex.quote(a.repo)}" if a.repo else "") + "`")  # O(i)
     for n, g in enumerate(groups, 1):  # O(g) iterations
         es = g["entries"]  # O(1)
         texts = list(dict.fromkeys(scrub(e["text"]) for e in es))  # O(i*w) scrub again: older or remote entries
@@ -692,9 +1104,12 @@ def cmd_triage(a: argparse.Namespace) -> int:  # O(i*g*w + g*t*w) + h ssh proces
     if held:  # O(1)
         print(f"\n## held back: {len(held)} one-off auto entries (an auto group is listed from {AUTO_MIN} entries on)")  # O(1)
         print("- ids: " + " ".join(e["id"] for e in held))  # O(i)
-    print("\nnext: draft one issue per new group (a comment on a matched one), check drafts with `sl feedback check <draft>`, "  # O(1)
-          "ask Max to approve the batch, file each with `sl feedback file TITLE --body-file <draft>` (it refuses private text "
-          "for a public repo), then `sl feedback mark <ids>` for every group filed, merged or dropped")
+    rp = f" --repo {shlex.quote(a.repo)}" if a.repo else ""  # carried to every step when --repo was given | O(1)
+    print(f"\nnext: draft one issue per new group (a comment on a matched one), check drafts with `sl feedback check{rp} <draft>`, "  # O(1)
+          f"ask Max to approve the batch, file each with `sl feedback file TITLE --body-file <draft>{rp}` (it refuses private text "
+          f"for a public repo), then `sl feedback mark <ids>{rp}` for every group filed, merged or dropped")
+    print_other_repo(c["other_repo"])  # O(r)
+    print_unrouted(c["unrouted"])  # O(r)
     return 0  # O(1)
 
 
@@ -715,12 +1130,11 @@ def cmd_mark(a: argparse.Namespace) -> int:  # O(x + n + i) + h ssh processes on
         for t in bad:  # O(n) iterations
             print(f"feedback mark: unknown feedback id {t}{where}", file=sys.stderr)  # O(1)
         return 2  # O(1)
-    f = home() / "feedback-triaged.json"  # O(1)
-    ids = sorted(prior | set(want))  # O((x + n) log(x + n))
-    f.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = f.with_suffix(".tmp")  # O(1)
-    tmp.write_text(json.dumps({"ids": ids}) + "\n", encoding="utf-8")  # O(x + n)
-    tmp.replace(f)  # O(1) atomic replace
+    with filing_lock(float("inf")):  # blocking: the filing path writes the same file | O(wait)
+        prior = triaged()  # read again under the lock | O(x)
+        f = home() / "feedback-triaged.json"  # O(1)
+        ids = sorted(prior | set(want))  # O((x + n) log(x + n))
+        _write_json(f, {"ids": ids})  # O(x + n)
     print(f"feedback marked: {len(set(want))} ({len(ids)} triaged in total)")  # O(1)
     return 0  # O(1)
 
@@ -743,9 +1157,15 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     p.add_argument("--file", help="read the text from PATH, or from stdin with -")  # O(1)
     p.add_argument("--kind", choices=KINDS, default="other")  # O(1)
     p.add_argument("--plan")  # O(1)
+    p.add_argument("--target", help="feedback target (name, command or path of feedback-targets.json); files on GitHub at once")  # O(1)
+    p = sub.add_parser("targets", help="list the feedback targets")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
+    p = sub.add_parser("retry", help="file the pending entries on GitHub")  # O(1)
+    p.add_argument("--quiet", action="store_true", help="print nothing")  # O(1)
+    p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
     p = sub.add_parser("list", help="list entries of a project, session or date range")  # O(1)
     p.add_argument("--project", help="only entries of this project")  # O(1)
-    p.add_argument("--session", help="only entries of this session, of its fleet workers and of its leads' workers (#1424, #1430)")  # O(1)
+    p.add_argument("--session", help="only entries of this session, of its fleet workers and of its leads' workers (#1424, #1430); also matches the session's other id from its state binding (#1601)")  # O(1)
     p.add_argument("--since", help="only entries from this date on (YYYY-MM-DD)")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox to read (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
@@ -765,6 +1185,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     p.add_argument("--repo", help="OWNER/NAME for gh (default: origin of superlite's checkout, else of the working folder)")  # O(1)
     p.add_argument("--plan", help="run folder for --brief (default: this session's run); ignored otherwise")  # O(1)
     p = sub.add_parser("mark", help="record entries as triaged")  # O(1)
+    p.add_argument("--repo", help="accepted and ignored: the triage repo of the printed next step")  # O(1)
     p.add_argument("ids", nargs="+")  # O(1)
     p.add_argument("--host", action="append", help="ssh host whose inbox may hold the ids (default: feedback-hosts)")  # O(1)
     p.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
@@ -782,7 +1203,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # O(1) + the subcommand
     a = ap.parse_args(argv)  # O(1)
     if isinstance(sys.stdout, io.TextIOWrapper):  # O(1)
         sys.stdout.reconfigure(encoding="utf-8")  # O(1)
-    return {"add": cmd_add, "list": cmd_list, "show": cmd_show, "triage": cmd_triage, "mark": cmd_mark, "check": cmd_check, "file": cmd_file}[a.cmd](a)  # O(1) + the subcommand
+    return {"add": cmd_add, "targets": cmd_targets, "retry": cmd_retry, "list": cmd_list, "show": cmd_show, "triage": cmd_triage, "mark": cmd_mark, "check": cmd_check, "file": cmd_file}[a.cmd](a)  # O(1) + the subcommand
 
 
 if __name__ == "__main__":  # O(1)

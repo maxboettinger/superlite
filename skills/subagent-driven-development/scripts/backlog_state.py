@@ -8,18 +8,19 @@ A parked batch's unanswered plan questions are open questions like a planned bat
 A running batch's row names a lead that wrote question.json or stopped; the stop check needs the fleet folder `sd` (#1308)."""
 from __future__ import annotations
 
-import fcntl
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import backlog_checks
+import jsonfile
+import ship_tool
+import usage_limits
 import backlog_brief  # imported here, so a test's stub of lead_brief in sys.modules leaves cut_note real
 
-SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, maxapp ship into the default "
+SHIP_Q = ("Approve that every batch lead ships its own batch (rebase, version bump, " + (ship_tool.name() or "the ship tool") + " ship into the default "
           "branch) under the ship lock?")
 SHIP_OK, SHIP_NO = "Approve shipping", "Not yet"
 SHIP_MAIN = ("ship: main cannot rule the ship approval; ask the user, or record an approval the user's prompt gave with "
@@ -61,14 +62,11 @@ def load(p: str | Path) -> dict[str, Any]:
 def update(p: str | Path, fn: Callable[[dict[str, Any]], _T]) -> _T:
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.with_name(p.name + ".lock"), "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)  # O(wait)
+    with jsonfile.locked(p.with_name(p.name + ".lock")):  # O(wait)
         d = load(p)
         before = {b.get("id"): b.get("state") for b in d.get("batches", []) if isinstance(b, dict)}  # O(batches)
         res = fn(d)
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(json.dumps(d, indent=2))  # O(size)
-        os.replace(tmp, p)
+        jsonfile.write_atomic(p, json.dumps(d, indent=2))  # O(size)
         _telemetry(p, d, before)  # O(batches)
         return res
 
@@ -501,6 +499,12 @@ def _undone_ids(b: dict[str, Any]) -> list[str]:  # ids B.dN of the left-undone 
     return [f"{b['id']}.d{n}" for n, t in enumerate(b.get("undone") or [], 1) if t not in gone and f"d{n}" not in closed]  # O(undone)
 
 
+def _unverified_ids(b: dict[str, Any]) -> list[str]:  # ids B.uN of the unverified steps not marked verified, filed or dropped | O(unverified)
+    gone = b.get("unverified_done") or []  # O(1)
+    closed = {*(b.get("filed") or {}), *(b.get("dropped") or {})}  # O(unverified)
+    return [f"{b['id']}.u{n}" for n, t in enumerate(b.get("unverified") or [], 1) if t not in gone and f"u{n}" not in closed]  # O(unverified)
+
+
 def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = None) -> list[str]:
     bs = data.get("batches", [])
     ship = data.get("approved_ship")
@@ -528,7 +532,7 @@ def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = Non
             hold = f"clash {h}" if any(o["id"] == h for o in active) else f"start, or after {h}"  # O(batches)
             nxt = f"waits {dep}" if dep else "decide" if _unanswered(b) else hold if h else "start"
         elif s == "running":
-            nxt = _lead_hint(b, sd)  # O(m + w)
+            nxt = f"paused: usage limit of {b.get('limited_account') or 'its account'} until {usage_limits.clock(b['limited_until'])}" if b.get("limited_until") else _lead_hint(b, sd)  # O(m + w)
         elif s == "needs_decision":
             nxt = f"sl backlog decide --print --batch {b['id']}"
         elif s == "parked":
@@ -537,13 +541,13 @@ def status_lines(data: dict[str, Any], all_: bool = False, sd: Path | None = Non
                 left = ", ".join(a for a in b["after"] if not _shipped(data, a))  # O(after * batches)
                 nxt = (f"after {left}; " if left else "resumes next start; ") + nxt  # O(len)
         else:
-            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={n}" for k, n in (("followups", len(b.get("followups") or [])), ("undone", len(_undone_ids(b))), ("unverified", len(b.get("unverified") or []))) if n) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
+            nxt = ("no-change" if b.get("no_change") else b.get("version") or "-") + "".join(f" {k}={n}" for k, n in (("followups", len(b.get("followups") or [])), ("undone", len(_undone_ids(b))), ("unverified", len(_unverified_ids(b)))) if n) + (" design: awaits plan approval" if b.get("kind") == "design" else "") + (" OPEN " + " ".join(ref(i) for i in b["open_issues"]) if b.get("open_issues") else "")
         issues = " ".join(ref(i) for i in b.get("issues", []))
         nxt += " cleanup owed" if s == "shipped" and owed(b) else ""  # O(1)
         lines.append(f"{b['id']} | {issues} | {s} | {b.get('lead') or '-'} | {'#%s' % b['pr'] if b.get('pr') else '-'} | {nxt}")
     for b in rows:  # O(batches)
         if b["state"] == "shipped" and owed(b):  # O(1)
-            lines.append(f"cleanup owed: {b['id']} {b['worktree']}: {b['cleanup_owed']}; fix it, then maxapp ship -C {b['worktree']}")  # O(1)
+            lines.append(f"cleanup owed: {b['id']} {b['worktree']}: {b['cleanup_owed']}; fix it, then {ship_tool.name() or 'the ship tool'} ship -C {b['worktree']}")  # O(1)
     for b in rows:  # O(batches)
         if b["state"] == "parked" and len(str(b.get("reason") or "")) > 40:  # O(1)
             reason = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(b["reason"])).split())  # no backslash inside the f-string below: Python 3.10 and 3.11 reject it (#1354) | O(len)
