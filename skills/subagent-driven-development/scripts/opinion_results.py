@@ -6,10 +6,10 @@
 from __future__ import annotations  # O(1)
 
 import json  # O(1)
-import os  # O(1)
 import re  # O(1)
 from typing import TYPE_CHECKING, Any  # O(1)
 
+import jsonfile  # O(1)
 import opinion_git  # O(1)
 
 if TYPE_CHECKING:  # O(1)
@@ -61,9 +61,7 @@ def _load(p: Path) -> dict[str, Any]:  # O(s)
 
 
 def _save(p: Path, data: object) -> None:  # temp file then replace: a reader never sees half a file | O(s)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1)
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")  # O(s)
-    os.replace(tmp, p)  # O(1)
+    jsonfile.write_atomic(p, json.dumps(data, indent=1, ensure_ascii=False) + "\n", mkdir=False)  # O(s)
 
 
 def write_schema(sd: Path, stage: str) -> Path:  # O(s)

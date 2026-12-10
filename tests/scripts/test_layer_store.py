@@ -150,3 +150,135 @@ def test_concurrent_writers_keep_every_entry(ls, s):
         assert ls.is_green(s, layer, layer + "39")
         assert ls.is_green(s, layer, layer + "0")
         assert layer in json.loads((s.parent / "running.json").read_text())
+
+
+@pytest.fixture
+def live():
+    """Two live pids: this process and a sleeping child."""
+    child = subprocess.Popen(["sleep", "60"])
+    yield os.getpid(), child.pid
+    child.kill()
+    child.wait()
+
+
+def dead_pid():
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def lock_data(s):
+    return json.loads((s.parent / "running.json").read_text())
+
+
+def write_lock(s, data):
+    s.parent.mkdir(parents=True, exist_ok=True)
+    (s.parent / "running.json").write_text(json.dumps(data))
+
+
+def test_second_run_keeps_first_record(ls, s, live):
+    a, b = live
+    ls.start_run(s, "unit", "h1", a)
+    ls.start_run(s, "unit", "h2", b)
+    assert ls.runs(s, "unit") == [{"pid": a, "digest": "h1"}, {"pid": b, "digest": "h2"}]
+    assert lock_data(s) == {"unit": {str(a): {"pid": a, "digest": "h1"}, str(b): {"pid": b, "digest": "h2"}}}
+    assert ls.pending(s, "unit") == {"pid": b, "digest": "h2"}
+    assert ls.pending(s, "unit", "h1") == {"pid": a, "digest": "h1"}
+    assert ls.pending(s, "unit", "h3") == {}
+    assert ls.pending(s, "tui") == {}
+    assert ls.running(s, "unit", "h1") is True
+    assert ls.running(s, "unit", "h2") is True
+
+
+def test_end_run_removes_only_its_own_record(ls, s, live):
+    a, b = live
+    ls.start_run(s, "unit", "h1", a)
+    ls.start_run(s, "unit", "h2", b)
+    ls.end_run(s, "unit", b)
+    assert ls.running(s, "unit", "h1") is True
+    assert ls.runs(s, "unit") == [{"pid": a, "digest": "h1"}]
+    ls.end_run(s, "unit", a)
+    assert lock_data(s) == {}
+
+
+def test_end_run_default_pid_is_this_process(ls, s):
+    ls.start_run(s, "unit", "h", os.getpid())
+    ls.end_run(s, "unit")
+    assert lock_data(s) == {}
+
+
+def test_start_run_drops_dead_records_without_wait(ls, s, tmp_path):
+    gone, waiting, stale, new = dead_pid(), dead_pid(), dead_pid(), dead_pid()
+    summary = tmp_path / "summary.json"
+    summary.write_text("{}")
+    write_lock(s, {"unit": {str(gone): {"pid": gone, "digest": "a"},
+                            str(waiting): {"pid": waiting, "digest": "b", "wait": f"w {summary}"},
+                            str(stale): {"pid": stale, "digest": "e", "wait": f"w {tmp_path / 'none.json'}"},
+                            "0": {"pid": True, "digest": "c"}}})
+    ls.start_run(s, "unit", "d", new)
+    assert ls.runs(s, "unit") == [{"pid": waiting, "digest": "b", "wait": f"w {summary}"}, {"pid": new, "digest": "d"}]
+
+
+def test_start_run_survives_unreadable_summary(ls, s, tmp_path, monkeypatch):
+    stuck, new = dead_pid(), dead_pid()
+    summary = tmp_path / "locked" / "summary.json"
+    rec = {"pid": stuck, "digest": "b", "wait": f"w {summary}"}
+    write_lock(s, {"unit": {str(stuck): rec}})
+    real = Path.exists
+
+    def exists(self):
+        if self == summary:
+            raise PermissionError(13, "denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    ls.start_run(s, "unit", "d", new)
+    assert ls.runs(s, "unit") == [rec, {"pid": new, "digest": "d"}]
+    assert not ls.resumable(rec)
+
+
+def test_legacy_flat_record_reads_as_one_run(ls, s, live):
+    a, b = live
+    write_lock(s, {"unit": {"pid": a, "digest": "d"}})
+    assert ls.runs(s, "unit") == [{"pid": a, "digest": "d"}]
+    assert ls.running(s, "unit", "d") is True
+    ls.start_run(s, "unit", "e", b)
+    assert lock_data(s) == {"unit": {str(a): {"pid": a, "digest": "d"}, str(b): {"pid": b, "digest": "e"}}}
+
+
+def test_running_json_keeps_insertion_order(ls, s, monkeypatch):
+    monkeypatch.setattr(ls, "pid_alive", lambda pid: True)
+    ls.start_run(s, "unit", "h", 30)
+    ls.start_run(s, "unit", "h", 4)
+    assert [r["pid"] for r in ls.runs(s, "unit")] == [30, 4]
+
+
+def test_store_and_lock_go_through_jsonfile(ls, s, monkeypatch):
+    calls = []
+    real_read, real_write, real_locked = ls.jsonfile.read_object, ls.jsonfile.write_atomic, ls.jsonfile.locked
+
+    def read_object(path, **kw):
+        calls.append(("read", Path(path), kw))
+        return real_read(path, **kw)
+
+    def write_atomic(path, data, **kw):
+        calls.append(("write", Path(path), kw))
+        real_write(path, data, **kw)
+
+    def locked(path, **kw):
+        calls.append(("locked", Path(path), kw))
+        return real_locked(path, **kw)
+
+    monkeypatch.setattr(ls.jsonfile, "read_object", read_object)
+    monkeypatch.setattr(ls.jsonfile, "write_atomic", write_atomic)
+    monkeypatch.setattr(ls.jsonfile, "locked", locked)
+    ls.start_run(s, "unit", "h", os.getpid())
+    running = s.parent / "running.json"
+    assert calls == [("locked", s.parent / "test-layers.lock", {"best_effort": True}),
+                     ("read", running, {}), ("write", running, {"mode": 0o600})]
+
+
+def test_lock_unavailable_still_records(ls, s):
+    (s.parent / "test-layers.lock").mkdir(parents=True)
+    ls.start_run(s, "unit", "h", os.getpid())
+    assert lock_data(s) == {"unit": {str(os.getpid()): {"pid": os.getpid(), "digest": "h"}}}

@@ -22,6 +22,8 @@ from pathlib import Path  # O(1)
 from collections.abc import Sequence  # O(1)
 from typing import Any, NoReturn  # O(1)
 
+import jsonfile  # O(1)
+
 BUILTIN = Path(__file__).resolve().parent.parent / "config" / "run-configs.json"  # O(1)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # O(1)
 VARIANTS = ("default", "lean")  # lead brief text ids | O(1)
@@ -162,10 +164,7 @@ def resolve(name: str | None = None, project: str | Path | None = None, override
 
 def write_active(sd: str | Path, cfg: dict[str, Any]) -> Path:  # O(k)
     dest = Path(sd) / "run-config.json"  # O(1)
-    dest.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = dest.with_name(f"run-config.json.{os.getpid()}.tmp")  # O(1)
-    tmp.write_text(json.dumps(cfg, indent=1, sort_keys=True), encoding="utf-8")  # O(k)
-    os.replace(tmp, dest)  # O(1)
+    jsonfile.write_atomic(dest, json.dumps(cfg, indent=1, sort_keys=True))  # O(k)
     return dest  # O(1)
 
 
