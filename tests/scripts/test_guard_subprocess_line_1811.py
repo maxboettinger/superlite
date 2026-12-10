@@ -182,3 +182,20 @@ def test_heredoc_line_keeps_argv_text(P, tmp_path, monkeypatch, capsys):
     rc, err = _main(P, tmp_path, monkeypatch, capsys, f"python3 - echo <<'EOF'\nimport subprocess, sys\n{ARGV}\nEOF")
     assert rc == 2, err
     _blocks(err, f"line 2: {ARGV}")
+
+
+OWN = "import subprocess, sys\n\n\ndef run(d):\n    print(d)\n\n\n"
+
+
+def test_decorated_def_blocks(P, tmp_path, monkeypatch, capsys):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys,
+                      "import subprocess\n\n\ndef sp(f):\n    return subprocess.run\n\n\n@sp\ndef run(d):\n    print(d)\n\n\nrun(input())\n")
+    assert rc == 2, err
+
+
+@pytest.mark.parametrize("rebind", ["sys.modules[__name__].run = subprocess.run\n",
+                                    "import __main__\n__main__.run = subprocess.run\n",
+                                    "run.__globals__['run'] = subprocess.run\n"])
+def test_def_with_module_object_rebind_blocks(P, tmp_path, monkeypatch, capsys, rebind):
+    rc, err = _script(P, tmp_path, monkeypatch, capsys, OWN + rebind + "run(input())\n")
+    assert rc == 2, err
