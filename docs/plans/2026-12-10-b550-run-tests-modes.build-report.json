@@ -1,0 +1,166 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-10T09:53:44 (plan edited since); partial forecast: 4 of 5 tasks (only those compared; wall-clock and agents not compared)",
+ "coverage": {
+  "covered": 4,
+  "tasks": 5
+ },
+ "headline": {
+  "wall_min": {
+   "projected": null,
+   "actual": 73.545
+  },
+  "cost_usd_agents": {
+   "projected": 2.577563,
+   "actual": 4.155335
+  },
+  "task_min": {
+   "projected": 40.302,
+   "actual": 12.59
+  },
+  "agents": {
+   "projected": null,
+   "actual": 18
+  }
+ },
+ "cost_split": {
+  "agents_usd": 3.027401,
+  "rework_usd": 1.466494,
+  "coordinator_usd": null,
+  "coordinator_session_usd": null,
+  "coordinator": null,
+  "total_usd": 4.493895
+ },
+ "concurrency": {
+  "peak": 3,
+  "projected_peak": 2
+ },
+ "critical_path": {
+  "actual": [
+   "T1"
+  ],
+  "projected": [
+   "T1",
+   "T2",
+   "T4"
+  ],
+  "projected_min": 30.976
+ },
+ "model_mix": {
+  "sonnet": {
+   "tasks": 3,
+   "cost_usd": 2.3250589999999995
+  },
+  "opus": {
+   "tasks": 1,
+   "cost_usd": 2.15467
+  },
+  "haiku": {
+   "tasks": 1,
+   "cost_usd": 0.014166
+  }
+ },
+ "coordinator_cost_by_model": null,
+ "quality": {
+  "tests": {
+   "mode": "full",
+   "passed": 22968,
+   "failed": 0,
+   "skipped": 17,
+   "seconds": 419.2,
+   "recorded": false
+  },
+  "tests_newer": null,
+  "tests_from": "progress.md",
+  "first_time_pass": 1,
+  "first_time_n": 1,
+  "rework_dispatches": 5,
+  "open_incidents": 1
+ },
+ "tasks": [
+  {
+   "task": "T3",
+   "model": "haiku",
+   "pred_min": 9.326,
+   "actual_min": 1.287,
+   "delta": {
+    "abs": -8.0393,
+    "pct": -86.2
+   },
+   "cost_usd": 0.014166,
+   "pred_cost": 0.024798,
+   "cost_delta": {
+    "abs": -0.0106,
+    "pct": -42.9
+   },
+   "first_time_pass": true
+  },
+  {
+   "task": "T4",
+   "model": "sonnet",
+   "pred_min": 9.294,
+   "actual_min": 1.542,
+   "delta": {
+    "abs": -7.7523,
+    "pct": -83.4
+   },
+   "cost_usd": 0.145976,
+   "pred_cost": 0.022192,
+   "cost_delta": {
+    "abs": 0.1238,
+    "pct": 557.8
+   },
+   "first_time_pass": null
+  },
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 10.599,
+   "actual_min": 3.123,
+   "delta": {
+    "abs": -7.4757,
+    "pct": -70.5
+   },
+   "cost_usd": 1.840523,
+   "pred_cost": 0.442866,
+   "cost_delta": {
+    "abs": 1.3977,
+    "pct": 315.6
+   },
+   "first_time_pass": null
+  },
+  {
+   "task": "T2",
+   "model": "opus",
+   "pred_min": 11.083,
+   "actual_min": 6.638,
+   "delta": {
+    "abs": -4.4447,
+    "pct": -40.1
+   },
+   "cost_usd": 2.15467,
+   "pred_cost": 2.087707,
+   "cost_delta": {
+    "abs": 0.067,
+    "pct": 3.2
+   },
+   "first_time_pass": null
+  },
+  {
+   "task": "T5",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 1.175,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.33856,
+   "pred_cost": null,
+   "cost_delta": {
+    "abs": null,
+    "pct": null
+   },
+   "first_time_pass": null
+  }
+ ]
+}
