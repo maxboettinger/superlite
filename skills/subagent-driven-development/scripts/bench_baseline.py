@@ -16,7 +16,7 @@ from jsonfile import write_atomic  # O(1)
 
 SCHEMA = 1  # O(1)
 REPEATS = 3  # O(1) a release run
-_TOKEN = re.compile(r"[A-Za-z0-9._+:-]{1,80}")  # O(1) G4: no white space, slash, backslash, `~` or `@`
+_TOKEN = re.compile(r"[A-Za-z0-9._+:\[\]-]{1,80}")  # O(1) G4: brackets allowed (`opus[1m]`); no white space, slash, backslash, `~` or `@`
 _COMPARE = ("task_version", "models", "backend")  # O(1) fields a comparison must match (design section 7)
 _USAGE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "reasoning")  # O(1)
 

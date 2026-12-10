@@ -178,6 +178,17 @@ def test_prewrite_refuses_path(tmp_path):
     assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
 
 
+def test_prewrite_accepts_bracket_model_name(tmp_path):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"root": "opus[1m]"}))
+    assert bb.record("r1", home, root, HEAD) == 0 and _file(root).exists()
+    assert bb.load(root)["tasks"]["t0"]["stamp"]["models"] == {"root": "opus[1m]"}
+
+
+def test_prewrite_refuses_white_space_in_model_name(tmp_path):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"root": "opus [1m]"}))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+
+
 def test_prewrite_refuses_path_key(tmp_path, capsys):
     home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"/etc/opus": "opus"}))
     assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
