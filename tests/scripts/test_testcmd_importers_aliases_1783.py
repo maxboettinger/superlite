@@ -117,3 +117,44 @@ def test_fixture_package_json_skipped(tmp_path):
     root = project(tmp_path, {"test/fixtures/pkg/package.json": {"name": "fx", "main": "index.js"}, "test/fixtures/pkg/index.js": "",
                               "test/a.test.ts": 'import f from "fx"\n'})
     assert testcmd.JsModules(root).keys("fx", "test/a.test.ts") == []
+
+
+def test_compact_reexport_forms(tmp_path):
+    barrel = 'export*from"./a"\nexport{b}from\'./b\'\nexport*as ns from"./c"\nexport type{T}from"./d"\n'
+    files = {"src/lib/index.ts": barrel, "test/lib.test.ts": 'import x from "../src/lib"\n'}
+    files.update({f"src/lib/{n}.ts": "export {}\n" for n in "abcd"})
+    root = project(tmp_path, files)
+    for n in "abcd":
+        assert testcmd.importers(root, [f"src/lib/{n}.ts"]) == {f"src/lib/{n}.ts": ["test/lib.test.ts"]}
+
+
+def test_dot_root_extends_dir_keeps_relative_match(tmp_path, monkeypatch):
+    root = project(tmp_path, {"tsconfig.json": {"extends": "./"}, "src/a.ts": "export {}\n",
+                              "test/a.test.ts": 'import r from "react"\nimport a from "../src/a"\n'})
+    monkeypatch.chdir(root)
+    assert testcmd.importers(".", ["src/a.ts"]) == {"src/a.ts": ["test/a.test.ts"]}
+
+
+def test_wildcard_target_normalized_after_substitution(tmp_path):
+    root = project(tmp_path, {"tsconfig.json": paths_cfg({"pkg/*": ["src/*/../index.ts"]}), "src/group/index.ts": "export {}\n",
+                              "test/a.test.ts": 'import m from "pkg/group/member"\n'})
+    assert testcmd.JsModules(root).keys("pkg/group/member", "test/a.test.ts") == ["src/group/index.ts"]
+    assert testcmd.importers(root, ["src/group/index.ts"]) == {"src/group/index.ts": ["test/a.test.ts"]}
+
+
+def test_exact_alias_beats_earlier_wildcard(tmp_path):
+    root = project(tmp_path, {"tsconfig.json": paths_cfg({"foo*": ["wild/*"], "foo": ["exact/index.ts"]}),
+                              "exact/index.ts": "export {}\n", "test/a.test.ts": 'import f from "foo"\n'})
+    assert testcmd.JsModules(root).keys("foo", "test/a.test.ts") == ["exact/index.ts"]
+
+
+def test_absolute_manifest_target_never_probed(tmp_path, monkeypatch):
+    root = project(tmp_path, {"packages/p/package.json": {"name": "p", "main": "/elsewhere/index.js", "module": "C:/x/i.js", "types": "C:\\x\\i.d.ts"},
+                              "tsconfig.json": paths_cfg({"@/*": ["/abs/*"]})})
+    m = testcmd.JsModules(root)
+    probed = []
+    monkeypatch.setattr(m, "_isfile", lambda rel: probed.append(rel) or False)
+    keys = m.keys("p", "test/a.test.ts") + m.keys("@/z", "test/a.test.ts")
+    m.closure(set(keys))
+    assert not [k for k in keys + probed if k.startswith("/") or ":" in k]
+    assert "packages/p/index" in keys

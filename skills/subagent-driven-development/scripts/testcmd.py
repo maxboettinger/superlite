@@ -1591,7 +1591,8 @@ def strip_python(text: str) -> str:  # blank Python comments and string literals
 JS_SPEC = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock)\s*\(\s*)(['"])([^'"\n]+)\1""")  # a module specifier after from, import, import(, require( or mock( | O(1)
 PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n;]+)", re.M)  # O(1)
 PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n;]*)", re.M)  # O(1)
-JS_REEXPORT = re.compile(r"""\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\1""")  # export [type] * | * as ns | { ... } from "spec" | O(1)
+JS_REEXPORT = re.compile(r"""\bexport\s*(?:type\b\s*)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\1""")  # export [type] * | * as ns | { ... } from "spec", spaces optional around * and { } | O(1)
+JS_ABS_KEY = re.compile(r"[/\\]|[A-Za-z]:[/\\]")  # a key that starts at a filesystem root or a drive | O(1)
 JS_TS_TO_JS = {".ts": ".js", ".mts": ".mjs", ".cts": ".cjs", ".tsx": ".jsx"}  # O(1)
 
 
@@ -1640,15 +1641,18 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
 
     def _read_config(self, cfg: Path, pats: dict[str, list[str]], bases: list[str]) -> dict[str, Any]:  # add the paths patterns and baseUrl of one config; its own json | O(L*s)
         from plan_tools import _ts_config  # noqa: PLC0415  # plan_tools costs about 80 ms to import | O(1) module load
-        res = _ts_config(cfg)  # O(L*s)
+        try:  # an odd extends such as "./" must not abort selection | O(1)
+            res = _ts_config(Path(os.path.abspath(cfg)))  # O(L*s)
+        except ValueError:  # O(1)
+            return {}  # O(1)
         if res.get("base") is not None:  # O(1)
             bases.append(self._rel(res["base"]))  # O(len)
         if res.get("paths") is not None:  # O(1)
             table, anchor = res["paths"]  # O(1)
-            where = res["base"] if res.get("base") is not None else anchor  # O(1)
+            where = self._rel(res["base"] if res.get("base") is not None else anchor)  # O(len)
             for pat, targets in table.items():  # O(patterns)
                 if isinstance(targets, list):  # O(1)
-                    pats.setdefault(pat, []).extend(self._rel(Path(where) / t) for t in targets if isinstance(t, str))  # O(targets*len)
+                    pats.setdefault(pat, []).extend(posixpath.join(where, t) for t in targets if isinstance(t, str) and not JS_ABS_KEY.match(t))  # the template stays unnormalized until its wildcard is filled | O(targets*len)
         return res.get("data") or {}  # O(1)
 
     def config(self, folder: str) -> tuple[list[tuple[str, list[str]]], list[str]]:  # paths patterns and baseUrl folders that apply to files in folder | O(L*s) once per folder
@@ -1691,8 +1695,9 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
                 mid = spec[len(pre):len(spec) - len(suf)] if ok else ""  # O(len)
             else:  # O(1)
                 ok, mid = spec == pat, ""  # O(1)
-            if ok and len(pre) > best:  # O(1)
-                best, hit = len(pre), [t.replace("*", mid, 1) for t in targets]  # O(targets)
+            rank = len(pre) if star else 1 << 30  # an exact alias outranks every wildcard | O(1)
+            if ok and rank > best:  # O(1)
+                best, hit = rank, [t.replace("*", mid, 1) for t in targets]  # O(targets)
         out.update(hit)  # O(targets)
         return out  # O(bases + targets)
 
@@ -1725,7 +1730,7 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
                                 rels = [t.replace("*", s2[len(pre):len(s2) - len(suf)]) for t in _leaves(v)]  # O(size)
                 if not rels:  # O(1)
                     rels = [sub, "src/" + sub]  # O(1)
-            out.update(posixpath.normpath(posixpath.join(folder, r)) for r in rels)  # O(rels)
+            out.update(posixpath.normpath(posixpath.join(folder, r)) for r in rels if not JS_ABS_KEY.match(r))  # an absolute target is never a project key | O(rels)
         return out  # O(rels)
 
     def keys(self, spec: str, importer: str) -> list[str]:  # sorted root-relative module keys a specifier of the importing file can name | O(patterns + packages)
@@ -1739,7 +1744,7 @@ class JsModules:  # root-relative module keys of a JS/TS specifier: relative, ts
             out = {posixpath.join(folder, spec)}  # O(len)
         else:  # O(1)
             out = self._alias(spec, folder) | self._package(spec)  # O(patterns + packages)
-        res = sorted(k for k in {posixpath.normpath(k) for k in out if k} if k != ".." and not k.startswith("../"))  # O(k log k)
+        res = sorted(k for k in {posixpath.normpath(k) for k in out if k} if k != ".." and not k.startswith("../") and not JS_ABS_KEY.match(k))  # O(k log k)
         self._memo[(spec, folder)] = res  # O(1)
         return res  # O(k)
 
@@ -1828,7 +1833,7 @@ def _py_source_names(src: str) -> set[str]:  # the dotted names a source file an
     return {".".join(bits[i:]) for i in range(len(bits))}  # O(depth)
 
 
-def importers(root: str, sources: list[str], cands: list[str] | None = None, texts: dict[str, str] | None = None) -> dict[str, list[str]]:  # source -> sorted test files that import it by a relative JS/TS specifier or a Python module name | O(files + s)
+def importers(root: str, sources: list[str], cands: list[str] | None = None, texts: dict[str, str] | None = None) -> dict[str, list[str]]:  # source -> sorted test files that import it by a relative JS/TS specifier, a tsconfig/jsconfig paths or baseUrl alias, a workspace package name, a re-export chain (barrel), or a Python module name | O(files + s)
     if cands is None:  # O(1)
         cands = _candidates(root, (resolve(root) or {}).get("language"))  # O(files)
     js_hits: dict[str, set[str]] = {}  # resolved specifier -> tests | O(1)
