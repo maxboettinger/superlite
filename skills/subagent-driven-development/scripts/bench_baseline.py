@@ -18,6 +18,8 @@ SCHEMA = 1  # O(1)
 REPEATS = 3  # O(1) a release run
 _TOKEN = re.compile(r"[A-Za-z0-9._+:\[\]-]{1,80}")  # O(1) G4: brackets allowed (`opus[1m]`); no white space, slash, backslash, `~` or `@`
 _COMPARE = ("task_version", "models", "backend")  # O(1) fields a comparison must match (design section 7)
+_STAMP = ("plugin", "dirty", "models", "claude_code", "backend", "turn_limit", "time_limit_s", "task_version")  # O(1) G4: the only stamp keys stored
+_STAMP_MODELS = ("root",)  # O(1) the only keys of a stamp's `models`
 _USAGE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "reasoning")  # O(1)
 
 
@@ -74,7 +76,7 @@ def _token(s: object) -> bool:  # O(len)
 
 def _repo_path(s: object) -> bool:  # O(len)
     """A `static` key: a relative path below the repository root."""
-    return isinstance(s, str) and len(s) <= 80 and all(_token(p) and p != ".." for p in s.split("/"))  # O(len)
+    return isinstance(s, str) and len(s) <= 80 and ":" not in s and all(_token(p) and p != ".." for p in s.split("/"))  # O(len) no drive path
 
 
 def _bad(v: object, at: str = "") -> str | None:  # O(size of v)
@@ -97,13 +99,25 @@ def _bad(v: object, at: str = "") -> str | None:  # O(size of v)
     return None if v is None or isinstance(v, (bool, int, float)) or _token(v) else at  # O(len)
 
 
+def _unknown_key(tasks: dict[str, Any]) -> str | None:  # O(T * s)
+    """The key path of the first stamp key outside `_STAMP` or `_STAMP_MODELS`, without its text."""
+    for task, e in tasks.items():  # O(T)
+        stamp = e["stamp"]  # O(1)
+        if any(k not in _STAMP for k in stamp):  # O(s)
+            return f"tasks.{task}.stamp.<key>"  # O(1)
+        models = stamp.get("models")  # O(1)
+        if isinstance(models, dict) and any(k not in _STAMP_MODELS for k in models):  # O(s)
+            return f"tasks.{task}.stamp.models.<key>"  # O(1)
+    return None  # O(1)
+
+
 def _write(root: Path, tasks: dict[str, Any], static: dict[str, int] | None) -> bool:  # O(k)
     """Write the file after the pre-write check; False writes nothing."""
     data = {"schema": SCHEMA, "tasks": {t: {"stamp": e["stamp"], "run_id": e["run_id"], "repeats": [_to_dict(r) for r in e["repeats"]]}  # O(k)
                                         for t, e in tasks.items()}, "static": static}  # O(k)
-    bad = _bad(data)  # O(k)
+    bad = _bad(data) or _unknown_key(data["tasks"])  # O(k) `_bad` first: it proves the task ids printable
     if bad:  # O(1)
-        print(f"baseline: refused, not a number, null, id, version or model name at {bad}", file=sys.stderr)  # O(1)
+        print(f"baseline: refused, not a known stamp key, number, null, id, version or model name at {bad}", file=sys.stderr)  # O(1)
         return False  # O(1)
     write_atomic(_path(root), json.dumps(data, indent=1, sort_keys=True) + "\n")  # O(k)
     return True  # O(1)

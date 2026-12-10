@@ -225,6 +225,33 @@ def test_prewrite_writes_repository_baseline(tmp_path):
     assert bb.load(tmp_path) == old
 
 
+@pytest.mark.parametrize("field", ["account", "hostname"])  # O(1)
+def test_prewrite_refuses_unknown_stamp_field(tmp_path, capsys, field):  # O(t)
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, **{field: "madeup-token-7"}))  # O(t)
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(t)
+    err = capsys.readouterr().err  # O(1)
+    assert "tasks.t0.stamp.<key>" in err and "madeup-token-7" not in err  # O(len)
+
+
+def test_prewrite_refuses_second_model_key(tmp_path, capsys):  # O(t)
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"root": "opus", "spare-key": "madeup-token-7"}))  # O(t)
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(t)
+    err = capsys.readouterr().err  # O(1)
+    assert "tasks.t0.stamp.models.<key>" in err and "spare-key" not in err and "madeup-token-7" not in err  # O(len)
+
+
+def test_prewrite_drops_loaded_plugin_before_check(tmp_path):  # O(t)
+    stamp = dict(STAMP, models={"root": "opus[1m]"}, loaded_plugin="1.9.9+abc1234")  # O(1)
+    home, root = _setup(tmp_path, _full(), stamp=stamp)  # O(t)
+    assert bb.record("r1", home, root, HEAD) == 0 and "loaded_plugin" not in bb.load(root)["tasks"]["t0"]["stamp"]  # O(k)
+
+
+def test_prewrite_refuses_drive_static_key(tmp_path, capsys):  # O(1)
+    assert not bb._write(tmp_path, {}, {"C:/fake/file.py": 1}) and not _file(tmp_path).exists()  # O(1)
+    err = capsys.readouterr().err  # O(1)
+    assert "static.<key>" in err and "fake" not in err  # O(len)
+
+
 def test_comparable():
     assert bb.comparable({"models": {"root": "a"}}, {"models": {"root": "b"}}) == ["models"]
     assert bb.comparable(STAMP, dict(STAMP, dirty=True)) == []
