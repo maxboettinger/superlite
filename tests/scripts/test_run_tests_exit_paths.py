@@ -89,11 +89,24 @@ def test_crash_after_the_result_keeps_it(tmp_path, monkeypatch):
 
     def full(*a, **k):
         raise OSError("disk full")
-    monkeypatch.setattr(run_tests.ct, "append_ledger", full)
+    monkeypatch.setattr(run_tests, "publish_summary", full)
     assert run_tests.main(["--full"]) == 2
     data = summary(tmp_path)
     assert data["passed"] == 1
     assert "error" not in data
+
+
+def test_crash_in_ledger_line_is_red(tmp_path, monkeypatch):
+    pytest_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    def full(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(run_tests.ct, "append_ledger", full)
+    assert run_tests.main(["--full"]) == 2
+    data = summary(tmp_path)
+    assert data["error"] == "run_tests crashed: OSError('disk full')"
+    assert data["passed"] == 0
 
 
 def test_keyboard_interrupt_still_writes_a_summary(tmp_path, monkeypatch):
