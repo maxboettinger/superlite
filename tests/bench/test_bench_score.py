@@ -8,9 +8,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_baseline as bb  # noqa: E402
-import bench_score  # noqa: E402
-from bench_record import Checkpoint, NodeRecord, TrialRecord, Usage  # noqa: E402
+from tools.bench import bench_baseline as bb  # noqa: E402
+from tools.bench import bench_score  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord, TrialRecord, Usage  # noqa: E402
 
 FIVE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
 STAMP = {"plugin": "1.9.9+abc1234", "models": {"root": "opus"}, "backend": "in-process", "task_version": 1}

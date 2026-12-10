@@ -7,7 +7,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_record as br  # noqa: E402
+from tools.bench import bench_record as br  # noqa: E402
 
 STAMP = {"plugin": "1.9.9+abc1234", "dirty": False, "models": {"root": "opus"}, "claude_code": "2.1.0",
          "backend": "in-process", "turn_limit": 40, "time_limit_s": 1800}

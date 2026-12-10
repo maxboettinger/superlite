@@ -13,6 +13,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the checkout root, so tests import the repository tools as `tools.<area>.<module>`
 markers = [
     "slow: long-running test; deselect with -m 'not slow'",
     "live: runs a real agent turn and spends quota; select with -m live",
@@ -42,7 +43,7 @@ unsound-return = "error"
 return-type-inference = "always"
 
 [tool.ty.src]
-include = ["skills", "scripts", "tests", "bench"]
+include = ["skills", "scripts", "tests", "bench", "tools"]
 exclude = [  # fixture trees: planted-bug tasks, reference solutions, hidden tests and sample projects
     "bench/tasks/**",
     "bench/reference/**",
@@ -67,7 +68,7 @@ missing-type-argument = "ignore"  # helper signatures in tests stay untyped (dic
 unsound-return = "ignore"  # fakes and helpers return Any or parsed JSON
 
 [tool.ruff]
-include = ["skills/**/*.py", "scripts/**/*.py", "tests/**/*.py", "bench/**/*.py"]
+include = ["skills/**/*.py", "scripts/**/*.py", "tests/**/*.py", "bench/**/*.py", "tools/**/*.py"]
 extend-exclude = [  # fixture trees, as in [tool.ty.src]
     "bench/tasks",
     "bench/reference",

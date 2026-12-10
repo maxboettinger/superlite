@@ -8,7 +8,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402
-import golden_remote  # noqa: E402
+from tools.golden import golden_remote  # noqa: E402
 import plan_tools  # noqa: E402
 
 

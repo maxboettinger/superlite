@@ -12,11 +12,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_collect  # noqa: E402
-import bench_events  # noqa: E402
-import bench_process  # noqa: E402
-from bench_record import Call, NodeRecord, TrialMeta, Usage  # noqa: E402
-from bench_rollup import rollup  # noqa: E402
+from tools.bench import bench_collect  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
+from tools.bench import bench_process  # noqa: E402
+from tools.bench.bench_record import Call, NodeRecord, TrialMeta, Usage  # noqa: E402
+from tools.bench.bench_rollup import rollup  # noqa: E402
 
 MODEL = "claude-opus-5-5"
 NULL = Usage(None, None, None, None, None, None)
@@ -77,7 +77,7 @@ def _task(tmp: Path, name="t-demo", check=None, hidden=None) -> Path:
     t.mkdir(parents=True)
     (t / "task.json").write_text(json.dumps({"id": name, "version": 3, "capability": 1, "tier": "light"}), encoding="utf-8")
     (t / "checks.py").write_text(check or (
-        "from bench_record import Checkpoint\n"
+        "from tools.bench.bench_record import Checkpoint\n"
         "def check(workspace, stream, nodes, hidden):\n"
         "    return [Checkpoint('R1', True, 1.0, 1.0, True)]\n"), encoding="utf-8")
     if hidden is not None:
@@ -264,7 +264,7 @@ def test_session_stored(tmp_path, monkeypatch):
 
 def test_checks_loaded_by_path(tmp_path, trial):
     stream, work, plugin = trial
-    check = ("from bench_record import Checkpoint\n"
+    check = ("from tools.bench.bench_record import Checkpoint\n"
              "def check(workspace, stream, nodes, hidden):\n"
              "    return [Checkpoint(__name__, True, 1.0, 1.0, False)]\n")
     rec = bench_collect.collect_trial(stream, [], work, _task(tmp_path, check=check), _meta(plugin), {})
@@ -283,7 +283,7 @@ def test_check_gets_transcripts(tmp_path, trial):
              {"ev": "stop", "agent_id": "w2", "transcript": str(tmp_path / "tx" / "gone.jsonl"), "t": 6}]
     _write(run / "metrics.jsonl", stops)
     out = tmp_path / "seen.json"
-    five = ("import json\nfrom bench_record import Checkpoint\n"
+    five = ("import json\nfrom tools.bench.bench_record import Checkpoint\n"
             "def check(workspace, stream, nodes, hidden, transcripts):\n"
             f"    open({str(out)!r}, 'w').write(json.dumps(transcripts))\n"
             "    return [Checkpoint('C1', True, 1.0, 1.0, True)]\n")

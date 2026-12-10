@@ -2,8 +2,10 @@
 import re
 from pathlib import Path
 
+from _fixtures import FIXTURES
+
 ROOT = Path(__file__).resolve().parents[2]
-PLAN = (ROOT / "docs" / "plans" / "2026-11-11-fleet-rule-run-state.md").read_text(encoding="utf-8")
+PLAN = (FIXTURES / "plans" / "2026-11-11-fleet-rule-run-state.md").read_text(encoding="utf-8")
 DOCS = (ROOT / "docs" / "fleet.md").read_text(encoding="utf-8")
 SDD = (ROOT / "skills" / "subagent-driven-development" / "fleet.md").read_text(encoding="utf-8")
 

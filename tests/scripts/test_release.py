@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import release  # noqa: E402
+from tools.release import release  # noqa: E402
 
 REAL_BOARD, REAL_READ = release.scoreboard.board, release.batch_cost.read_rows
 
@@ -397,7 +397,7 @@ def test_golden_not_started_dry_run_exit_2(fx, monkeypatch, capsys):
 
 
 def test_docs_name_the_busy_exit():
-    root = Path(release.__file__).resolve().parents[3]
+    root = Path(release.__file__).resolve().parents[2]
     assert "machine busy: retry sl release when a slot is free" in (root / "docs/release.md").read_text()
     assert "- 2: refused, also when a golden case did not start (machine busy) and none is red" in (root / "docs/release.md").read_text()
     assert "2 refused (also machine busy: a golden case that did not start" in (root / "docs/tools.md").read_text()
@@ -509,7 +509,7 @@ def test_post_bump_validate_still_runs_1253(fx, capsys):
 
 
 def test_docs_name_the_preflight_validate_1253():
-    root = Path(release.__file__).resolve().parents[3]
+    root = Path(release.__file__).resolve().parents[2]
     rel, tools = (root / "docs/release.md").read_text(), (root / "docs/tools.md").read_text()
     assert ("1. Preflight: not in a lead or worker, on the default branch, clean tree, level with origin after `git fetch`, "
             "tag `v<next>` absent, then `claude plugin validate --strict .`: a failure refuses (exit 2) before any golden batch "
@@ -550,7 +550,7 @@ def test_help_names_the_golden_cost_1489(monkeypatch, capsys):
 
 
 def test_docs_name_the_stop_1489():
-    root = Path(release.__file__).resolve().parents[3]
+    root = Path(release.__file__).resolve().parents[2]
     rel, tools = (root / "docs/release.md").read_text(), (root / "docs/tools.md").read_text()
     assert "- 130: stopped by Ctrl-C, SIGTERM or SIGHUP during the golden run; nothing is released" in rel
     assert "`--dry-run` runs the paid golden batches too (`--no-golden` skips them)" in rel
@@ -561,7 +561,7 @@ def test_docs_name_the_stop_1489():
 
 
 def test_machine_passes_to_golden_run(fx, monkeypatch):
-    import golden_remote
+    from tools.golden import golden_remote
     seen = []
 
     def gold(cases, src, out, rerun=True, timeout_s=5400, seal=None, machine=None):
@@ -574,7 +574,7 @@ def test_machine_passes_to_golden_run(fx, monkeypatch):
 
 
 def test_machine_not_ready_refused_before_golden(fx, monkeypatch, capsys):
-    import golden_remote
+    from tools.golden import golden_remote
     monkeypatch.setattr(golden_remote, "ready", lambda label: f"no enabled Herdr machine {label} (herdr machine list)")
     assert go(fx, "minor", "--machine", "nope") == 2
     assert "refused: machine nope: no enabled Herdr machine nope (herdr machine list)" in capsys.readouterr().err

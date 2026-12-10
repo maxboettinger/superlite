@@ -11,9 +11,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_trial  # noqa: E402
-import golden_seal  # noqa: E402
-from bench_record import TrialRecord  # noqa: E402
+from tools.bench import bench_trial  # noqa: E402
+from tools.golden import golden_seal  # noqa: E402
+from tools.bench.bench_record import TrialRecord  # noqa: E402
 
 FAKE_CLAUDE = """#!{py}
 import json, os, sys

@@ -642,7 +642,7 @@ def test_bench_layer_listed():
 
 def test_bench_matrix():
     for path in ("hooks/x", "skills/a/SKILL.md", "agents/a.md", "commands/c.md", ".claude-plugin/plugin.json",
-                 "skills/subagent-driven-development/scripts/bench_run.py", "bench/capabilities/weights.json",
+                 "tools/bench/bench_run.py", "bench/capabilities/weights.json",
                  "bench/harness.py", "bench/taskmetrics.py"):
         assert tl.matches("bench", path), path
     for path in ("skills/x/scripts/y.py", "docs/x.md", "scripts/x.py", "bench/capabilities/baseline.json"):

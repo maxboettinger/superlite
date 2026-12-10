@@ -7,7 +7,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 sys.path.insert(0, str(REPO / "bench"))
 
-import bench_stream as bs  # noqa: E402
+from tools.bench import bench_stream as bs  # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "stream_nested.trim.jsonl"
 NESTED = FIX.read_text()
@@ -146,7 +146,7 @@ def test_times_are_epoch_ms():
 
 
 def test_work_s_matches_span():
-    import bench_rollup  # seam: rollup divides the ms span by 1000
+    from tools.bench import bench_rollup  # seam: rollup divides the ms span by 1000
 
     nodes, _, _ = bs.collect_stream(NESTED)
     assert bench_rollup.rollup(nodes, {}).work_s == 35.0

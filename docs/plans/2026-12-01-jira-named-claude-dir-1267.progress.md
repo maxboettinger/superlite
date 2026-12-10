@@ -1,5 +1,0 @@
-- start 8af4655dd211f3f09a6c4e57de5ab4eae3f6f561
-- unblocked: dispatched T1 at 00:08:52; waiting on fixes: none
-- commit T1 47e8e8232e jira_named reads .claude/CLAUDE.md
-- tests fast passed=26 failed=0 skipped=0 seconds=1.4
-- tests full passed=15781 failed=0 skipped=12 seconds=368.7

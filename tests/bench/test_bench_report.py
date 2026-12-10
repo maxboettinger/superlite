@@ -6,8 +6,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_report  # noqa: E402
-from bench_record import Checkpoint, NodeRecord, TrialRecord, Usage  # noqa: E402
+from tools.bench import bench_report  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord, TrialRecord, Usage  # noqa: E402
 
 
 def _node(fresh: int | None, sent: int = 0, stopped: int = 10_000) -> NodeRecord:

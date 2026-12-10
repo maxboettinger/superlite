@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_static  # noqa: E402
+from tools.bench import bench_static  # noqa: E402
 
 
 def test_cap_example():

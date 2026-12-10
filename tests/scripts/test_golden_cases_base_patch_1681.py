@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden_case  # noqa: E402
+from tools.golden import golden_case  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 IDS = ["typical", "small"]

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
-from bench_record import Checkpoint  # noqa: E402
+from tools.bench.bench_record import Checkpoint  # noqa: E402
 
 
 def _git(workspace: Path, *args: str) -> str | None:

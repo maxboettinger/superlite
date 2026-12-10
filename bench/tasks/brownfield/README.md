@@ -8,8 +8,8 @@ into the run dir and commits it before the arm starts (`seed_run_dir`).
 
 - `SPEC.md`: the feature (new `minisheet.csvio.parse_widths`, `widths=` on `to_csv_text`/`save_csv`, new package
   `sheetsite` with the `csv_widths` front matter key, `bridge.py` and a CLI). It is a feature request, not a rebuild.
-- `start/`: the combined reference (sitegen + minisheet, with its own tests and `pyproject.toml`) plus a vendored
-  copy of `rich` under `start/vendor/rich/` (unmodified package source and its `LICENSE`).
+- `start/`: the combined reference (sitegen + minisheet, with its own tests and `pyproject.toml`). The seeded run
+  repo also holds a vendored copy of `rich` under `vendor/rich/` (unmodified package source and its `LICENSE`).
 - `hidden/`: the 177 combo tests (`suite_minisheet`, `suite_sitegen`) as the regression check, plus
   `suite_feature/test_column_widths.py` with 24 feature tests. 201 tests in all.
 - `reference_patch/column-widths.patch`: a reference implementation as a `git apply` patch (changes
@@ -17,17 +17,18 @@ into the run dir and commits it before the arm starts (`seed_run_dir`).
 
 ## Vendored library
 
-`rich` 15.0.0, MIT licensed (Copyright (c) 2020 Will McGugan), pure Python, fetched from PyPI with
-`uv run --no-project --with rich` and copied from the installed package (`rich/` plus
-`rich-15.0.0.dist-info/licenses/LICENSE`). It is not imported by anything; the SPEC forbids touching or using it.
+`rich` 15.0.0, MIT licensed (Copyright (c) 2020 Will McGugan), pure Python. `task.yaml` pins it (`vendor: [rich==15.0.0]`)
+and `bench/harness.py` `seed_run_dir` fetches it from PyPI with `uv pip install --no-deps --target` when it seeds a run,
+copying the installed package (`rich/` plus `rich-15.0.0.dist-info/licenses/LICENSE`); the tree is not tracked in this
+repository. It is not imported by anything; the SPEC forbids touching or using it.
 Its own dependencies (`markdown-it-py`, `pygments`) are not vendored.
 
 ## Size (what the gate sees: tracked files, newline count)
 
 | | Files | LOC |
 |---|---|---|
-| `start/` | 134 | 42,673 |
-| seeded run repo (`start/` + `SPEC.md`) | 135 | 42,755 |
+| `start/` as tracked here | 32 | 4,139 |
+| seeded run repo (`start/` + `vendor/rich` + `SPEC.md`) | 135 | 42,755 |
 | of which `vendor/rich` | 102 (100 `.py`) | 38,534 |
 | of which everything else (sitegen, minisheet, tests, `SPEC.md`, config) | 33 | 4,221 |
 

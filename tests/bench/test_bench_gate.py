@@ -9,12 +9,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_baseline as bb  # noqa: E402
-import bench_gate as bg  # noqa: E402
-import bench_offline  # noqa: E402
-from bench_baseline import Repeat  # noqa: E402
-from bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
-from bench_static import context_bytes  # noqa: E402
+from tools.bench import bench_baseline as bb  # noqa: E402
+from tools.bench import bench_gate as bg  # noqa: E402
+from tools.bench import bench_offline  # noqa: E402
+from tools.bench.bench_baseline import Repeat  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
+from tools.bench.bench_static import context_bytes  # noqa: E402
 
 HEAD = "abc1234def5678"
 FIVE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output")

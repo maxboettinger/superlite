@@ -91,7 +91,7 @@ def test_ty_config_1356():
     ty = data["tool"]["ty"]
     assert ty["environment"]["python-version"] == data["project"]["requires-python"].removeprefix(">=")
     assert ty["environment"]["python-platform"] == "all"
-    assert ty["src"]["include"] == ["skills", "scripts", "tests", "bench"]
+    assert ty["src"]["include"] == ["skills", "scripts", "tests", "bench", "tools"]
     assert ty["rules"] == {"dynamic-function-decorator-return": "error", "missing-type-argument": "error", "possibly-unresolved-reference": "warn", "unsound-return": "error"}  # the strict-like set (#1360)
     assert ty["analysis"]["return-type-inference"] == "always"
     (override,) = ty["overrides"]

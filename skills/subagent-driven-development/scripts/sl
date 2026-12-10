@@ -4,7 +4,7 @@
 # Leading -C DIR / --root DIR / --root=DIR (repeatable, like git -C) runs the tool in DIR; a bad DIR exits 2.
 # <tool> is a script name without extension: incident, plan_tools, predict, pt_review,
 # coverage, next_tasks, assign, dispatch, pool, wave0, routing, metrics, history, report, budget, run_tests, commit_task, build_prime, task, finish, feedback, graphify_gate,
-# or probe_run (in ../probes); `sl version` prints this copy's root and version. A tool with a .sh file runs under bash; a .py tool runs
+# or probe_run (in ../probes), or a repository tool (bench*, golden*, release, in <root>/tools); `sl version` prints this copy's root and version. A tool with a .sh file runs under bash; a .py tool runs
 # under one Python start:
 #   1. $SUPERLITE_PYTHON, with no version check: an existing file (the path may contain
 #      spaces) runs quoted, anything else is word-split (a command such as `py -3`). If it
@@ -42,16 +42,18 @@ while :; do  # leading -C/--root options, each one cd | options
   cd -- "$dir" 2>/dev/null || { echo "sl: $opt $dir: not a directory" >&2; exit 2; }
 done
 tool="${1:-}"
+tools="$here/../../../tools"
+dirs=("$here" "$here/../probes" "$tools/bench" "$tools/golden" "$tools/release")  # where a tool's script may live, in search order
 
-# Error path only: print the sorted tool names (no _* helpers) from both script directories.
-list_tools() {  # files in the two directories
-  local f n
-  for f in "$here"/*.sh "$here"/*.py "$here"/../probes/*.sh "$here"/../probes/*.py; do
+# Error path only: print the sorted tool names (no _* helpers) from the script directories.
+list_tools() {
+  local d f n
+  for d in "${dirs[@]}"; do for f in "$d"/*.sh "$d"/*.py; do
     [ -f "$f" ] || continue
     n="${f##*/}"; n="${n%.*}"
     case "$n" in _*) continue ;; esac
     printf '%s\n' "$n"
-  done | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
+  done; done | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
 }
 
 # "superlite <version> at <root>": root is the physical plugin root (three levels above scripts/), version from its package.json.
@@ -78,9 +80,12 @@ if [ "$tool" = "version" ]; then  # which copy is this: root line, then the tool
   exit 0
 fi
 
-for dir in "$here" "$here/../probes"; do
+for dir in "${dirs[@]}"; do
   if [ -f "$dir/$tool.sh" ]; then exec bash "$dir/$tool.sh" "$@"; fi  # stat; exec spawns bash
-  if [ -f "$dir/$tool.py" ]; then script="$dir/$tool.py"; break; fi
+  if [ -f "$dir/$tool.py" ]; then
+    case "$dir" in "$tools"/*) script="$tools/_launch.py"; set -- "$tool" "$@" ;; *) script="$dir/$tool.py" ;; esac  # a repository tool runs through its launcher
+    break
+  fi
 done
 if [ -z "${script:-}" ]; then
   echo "sl: unknown tool '$tool'" >&2
@@ -103,7 +108,7 @@ for d in sys.argv[3:]:
 cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]
 m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]
 if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) + "?")
-' "$tool" "$names" "$here" "$here/../probes" 2>/dev/null)" || hint=""
+' "$tool" "$names" "${dirs[@]}" 2>/dev/null)" || hint=""
         [ -n "$hint" ] && echo "$hint" >&2
         break
       fi

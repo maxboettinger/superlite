@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden  # noqa: E402
+from tools.golden import golden  # noqa: E402
 
 ROW = {"lead": {"cost_usd": 3.0, "turns": 60, "wall_s": 1800}, "workers_total": {"cost_usd": 0.5},
        "tests": {"full": 1}, "grade": {"tasks": 1, "final_rounds": 1}}
@@ -654,7 +654,7 @@ def _remote(monkeypatch, rows, ready=""):
     def attempt(*a):
         calls.append(a)
         return {**rows[min(len(calls), len(rows)) - 1], "attempt": a[4]}
-    monkeypatch.setitem(sys.modules, "golden_remote", types.SimpleNamespace(ready=lambda label: ready, attempt=attempt))
+    monkeypatch.setattr("tools.golden.golden_remote", types.SimpleNamespace(ready=lambda label: ready, attempt=attempt), raising=False)
     return calls
 
 
@@ -699,7 +699,7 @@ def test_main_machine_passes_machine_to_run(cli, monkeypatch):
 def test_main_machine_local_runs_here(cli, monkeypatch):
     def ready(label):
         raise AssertionError("ready called")
-    monkeypatch.setitem(sys.modules, "golden_remote", types.SimpleNamespace(ready=ready, attempt=None))
+    monkeypatch.setattr("tools.golden.golden_remote", types.SimpleNamespace(ready=ready, attempt=None), raising=False)
     assert golden.main(["run", "--ids", "small", "--machine", "local", "--root", cli.root]) == 0
     assert cli.seen == [["small"]]
 
@@ -815,7 +815,7 @@ signal.signal(signal.SIGHUP, signal.SIG_DFL)
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 sys.path.insert(0, sys.argv[1])
-import golden
+from tools.golden import golden
 entry, marks, root = sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
 cases = [{"id": i, "test_cmd": "true", "hidden_tests": []} for i in ("small", "typical")]
 
@@ -862,7 +862,7 @@ def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
     script.write_text(CHILD)
     env = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_FLEET_WORKER", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     env["TMPDIR"] = str(tmp)
-    p = subprocess.Popen([sys.executable, str(script), str(SCRIPTS), entry, str(marks), str(root)], env=env,
+    p = subprocess.Popen([sys.executable, str(script), str(SCRIPTS.parents[2]), entry, str(marks), str(root)], env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         end = time.monotonic() + 20
@@ -891,7 +891,7 @@ def test_signal_ends_a_run_like_ctrl_c_1489(tmp_path, sig, entry):
 
 
 def test_abort_is_the_seals_event_1489():
-    import golden_seal
+    from tools.golden import golden_seal
     assert golden.ABORT is golden_seal.ABORT
 
 

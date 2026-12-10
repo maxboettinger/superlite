@@ -8,8 +8,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_session  # noqa: E402
-from bench_record import Call, Usage  # noqa: E402
+from tools.bench import bench_session  # noqa: E402
+from tools.bench.bench_record import Call, Usage  # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "session_run"
 
