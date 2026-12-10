@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EVALS = ROOT / "evals"
 CASES = {"brainstorm-first", "setup-report", "debug-flow", "brainstorm-coverage",
          "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing",
-         "research-delegation", "research-planning"}
+         "research-delegation"}
 PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs", "expected_outcome", "model",
                "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env"}
 GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
@@ -51,15 +51,14 @@ def test_frontmatter_keys_are_known():
             assert frontmatter(g).get("type") in GRADER_TYPES, g
         settings = frontmatter(d / "prompt.md") if not (d / "case.yaml").exists() else parse_lines((d / "case.yaml").read_text())
         assert settings["model"] == "sonnet", d
-        assert settings["runs"] == ("3" if d.name in ("debug-flow", "research-planning") else "2"), d
+        assert settings["runs"] == ("3" if d.name == "debug-flow" else "2"), d
 
 
 def test_scaffold_scripts_are_executable_bash(tmp_path):
     scripts = sorted(EVALS.glob("*/scaffold.sh"))
     assert {s.parent.name for s in scripts} == {"setup-report", "debug-flow", "brainstorm-coverage", "ai-asks-once",
                                                      "ai-bounded-quiet", "feature-routing", "mvp-routing",
-                                                     "refactor-routing", "research-delegation",
-                                                     "research-planning"}
+                                                     "refactor-routing", "research-delegation"}
     for s in scripts:
         assert s.read_text().startswith("#!/usr/bin/env bash")
         assert os.access(s, os.X_OK), s
