@@ -94,16 +94,19 @@ def test_no_binding_no_marker_uses_the_launch_folder(tmp_path, monkeypatch):
     assert sh == py
 
 
-def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None):
+def hooked(monkeypatch, cwd, home, env_sd=None, sid=None, launch=None, launch_var="CLAUDE_PROJECT_DIR"):
     """(SL_SD, SL_ENV, the hook's stderr, state.resolve()) for one cwd and environment; the hook runs without a PATH.
-    `launch` is the session's launch folder ($CLAUDE_PROJECT_DIR), the cwd when None."""
+    `launch` is the session's launch folder, the cwd when None, set in `launch_var` (CLAUDE_PROJECT_DIR or
+    SUPERLITE_PROJECT_DIR); launch_var=None leaves both unset."""
     monkeypatch.setattr(state, "_ENV_SAID", set())
     monkeypatch.chdir(cwd)
     monkeypatch.setenv("PWD", str(cwd))
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(cwd if launch is None else launch))
-    for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "SUPERLITE_STATE_DIR"):
+    for var in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "SUPERLITE_STATE_DIR", "CLAUDE_PROJECT_DIR",
+                "SUPERLITE_PROJECT_DIR"):
         monkeypatch.delenv(var, raising=False)
+    if launch_var:
+        monkeypatch.setenv(launch_var, str(cwd if launch is None else launch))
     if sid:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
     if env_sd is not None:
@@ -154,23 +157,22 @@ def test_hook_keeps_the_env(tmp_path, monkeypatch, layout):
         assert err == ""
 
 
-def test_hook_keeps_the_env_for_a_probe_outside_git(tmp_path, monkeypatch):
-    """state.py ignores the variable for a probe folder outside git with its own `.superlite` when the launch folder is
-    another one (#1221, a tool process's cwd moved away from it); the hook judges the launch folder, so it keeps it."""
+def test_hook_ignores_the_env_for_a_probe_outside_git(tmp_path, monkeypatch):
+    """A probe folder outside git with its own `.superlite`, the launch folder another one: state.py and the hook both
+    ignore the variable and use the probe's folder (#1221, #1812)."""
     cwd, sd, run = fp._probe(tmp_path)
     sh, env, err, py = hooked(monkeypatch, cwd, tmp_path / "home", env_sd=sd, launch=run)
-    assert env == sh == str(sd)
-    assert err == ""
-    assert py == cwd / ".superlite"  # state.py resolves to the probe
+    assert (sh, env, err) == (str(cwd / ".superlite"), "", "")
+    assert py == cwd / ".superlite"
 
 
-def test_hook_keeps_the_binding_for_a_probe_outside_git(tmp_path, monkeypatch):
+def test_hook_ignores_the_binding_for_a_probe_outside_git(tmp_path, monkeypatch):
     cwd, sd, run = fp._probe(tmp_path)
     home = tmp_path / "home"
     (home / "sessions").mkdir(parents=True)
     (home / "sessions" / SID).write_text(f"{sd}\n", encoding="utf-8")
     sh, env, err, py = hooked(monkeypatch, cwd, home, sid=SID, launch=run)
-    assert (sh, env, err) == (str(sd), "", "")
+    assert (sh, env, err) == (str(cwd / ".superlite"), "", "")
     assert py == cwd / ".superlite"
 
 
