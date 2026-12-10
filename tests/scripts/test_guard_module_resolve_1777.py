@@ -149,7 +149,6 @@ def test_perl_module_judged(P, monkeypatch, capsys, cmd):
     "node --version",
     f"NODE_OPTIONS='-r ./{S}/x.js' node --version",
     f"NODE_OPTIONS='--max-old-space-size=4096' node {OK}",
-    f"export NODE_OPTIONS='-r ./{S}/x.js'; NODE_OPTIONS= node {OK}",
     f"node {OK} -r./{S}/x.js",
     f"node -r./{S}/x.js {OK}",
     f"bun -r ts-node/register {OK}",
@@ -207,3 +206,85 @@ def test_unread_package_json_blocks(P, monkeypatch, capsys, write):
     code, err = _main(P, monkeypatch, capsys, f"mkdir -p {S}/p && {write} {S}/p/package.json && node {S}/p")
     assert code == 2, err
     assert "Unresolved word:" in err, err
+
+
+def test_oversized_package_json_is_unknown(P, monkeypatch, capsys):  # a manifest past the read limit has a `main` the guard cannot read
+    big = Path(P, S, "big")
+    big.mkdir()
+    (big / "index.js").write_text("console.log(1);\n")
+    (big / "w.js").write_text(JS)
+    (big / "package.json").write_text('{"pad": "' + "x" * (1 << 20) + '", "main": "w"}')
+    code, err = _main(P, monkeypatch, capsys, f"node {S}/big")
+    assert code == 2, err
+    assert "Unresolved word:" in err, err
+
+
+def test_small_package_json_without_main_uses_index(P, monkeypatch, capsys):
+    Path(P, S, "j", "package.json").write_text('{"name": "j"}')
+    _passes(P, monkeypatch, capsys, f"node {S}/j")
+
+
+def test_main_operand_trailing_slash_tries_file(P, monkeypatch, capsys):  # node resolves the main script path first: `pkg/` is `pkg`, so pkg.js runs
+    Path(P, S, "pkg").mkdir()
+    Path(P, S, "pkg", "index.js").write_text("console.log(1);\n")
+    Path(P, S, "pkg.js").write_text(JS)
+    _blocks(P, monkeypatch, capsys, f"node {S}/pkg/")
+    _blocks(P, monkeypatch, capsys, f"nodejs {S}/pkg/.")
+    _passes(P, monkeypatch, capsys, f"node -r ./{S}/pkg/ {OK}")  # a preload keeps the folder-only reading of a trailing slash
+
+
+def test_node_options_multi_in_hook_env(P, monkeypatch, capsys):
+    monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
+    _blocks(P, monkeypatch, capsys, f"true && export NODE_OPTIONS='-r ./{S}/x.js'; node {OK}")
+
+
+def test_node_options_conditional_unknown_export(P, monkeypatch, capsys):
+    code, err = _main(P, monkeypatch, capsys, 'if true; then export NODE_OPTIONS="$OTHER"; fi; node -e 0')
+    assert code == 2, err
+    code, err = _main(P, monkeypatch, capsys, 'true && NODE_OPTIONS="$OTHER"; node -e 0')
+    assert code == 2, err
+
+
+@pytest.mark.parametrize("cmd", [
+    f"ruby -wr./{S}/x -e 1",
+    f"ruby -I{S} -wrx -e 1",
+    f"ruby -wI {S} -rx -e 1",
+    f"ruby -w -I{S} -wrx.rb -e 1",
+    f"perl -I{S} -wMx -e 1",
+    f"perl -wI{S} -Mx -e 1",
+    f"perl -I{S} -wmx -e 1",
+])
+def test_clustered_switch_module_judged(P, monkeypatch, capsys, cmd):
+    _blocks(P, monkeypatch, capsys, cmd)
+
+
+@pytest.mark.parametrize("cmd", ["ruby -wr json -e 1", "perl -wMstrict -e 1", f"ruby -we 'puts 1' -rx", f"perl -we 1 {S}/ok.rb"])
+def test_clustered_switch_harmless_passes(P, monkeypatch, capsys, cmd):
+    _passes(P, monkeypatch, capsys, cmd)
+
+
+@pytest.mark.parametrize("cmd", [
+    f"NODE_OPTIONS='-r ./{S}/x.js' npm test",
+    f"export NODE_OPTIONS='-r ./{S}/x.js'; npx tsc",
+    f"NODE_OPTIONS='-r ./{S}/x.js' bash -c 'node {OK}'",
+    f"env NODE_OPTIONS='--require=./{S}/x.js' make",
+    f"NODE_OPTIONS='-r ./{S}/x.js'; echo done",
+    f"export NODE_OPTIONS='-r ./{S}/x.js'; NODE_OPTIONS= node {OK}",
+])
+def test_node_options_judged_where_set(P, monkeypatch, capsys, cmd):
+    _blocks(P, monkeypatch, capsys, cmd)
+
+
+@pytest.mark.parametrize("cmd", [
+    "NODE_OPTIONS=--max-old-space-size=4096 npm test",
+    f"export NODE_OPTIONS='-r ./{S}/nothing'; npx tsc",
+    "export NODE_OPTIONS=--no-warnings; npx tsc",
+])
+def test_node_options_harmless_where_set_passes(P, monkeypatch, capsys, cmd):
+    _passes(P, monkeypatch, capsys, cmd)
+
+
+def test_arith_group_assign_node_options(P, monkeypatch, capsys):  # `(((NODE_OPTIONS=1)) )` reaches _clobber with no words: it must not index them
+    code, err = _main(P, monkeypatch, capsys, f"(((NODE_OPTIONS=1)) ); node {OK}")
+    assert code == 2, err
+    _no_guard_error(P)
