@@ -77,3 +77,49 @@ def test_checker_md_names_the_baseline():
     fleet = (ROOT / "skills" / "subagent-driven-development" / "fleet.md").read_text(encoding="utf-8")
     line = next(x for x in fleet.splitlines() if x.startswith("- Checker command check (#1157): "))
     assert "autocommit baseline --plan $PLAN` exits 0" in line and "no busy implementer, fixer or reviewer" in line
+
+
+def test_checker_build_uses_baseline_1869():
+    text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
+    sec = text.split("## Build", 1)[1].split("\n## ", 1)[0]
+    assert "Run `<abs sl> autocommit baseline --plan PLAN` before the first build and after each build" in sec
+    assert "Build changed: unknown (<why>)" in sec
+    assert "Build changed: <path>" in sec
+    assert "status --porcelain" not in sec
+
+
+def test_baseline_sees_build_rewrite_of_checkpointed_file_1869(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", TASK_A)
+    assert checkpoint(repo, "T1").returncode == 0
+    rc1, out1 = baseline(repo)
+    porcelain1 = git(repo, "status", "--porcelain")
+    write(repo, "src/a.py", "a = 3\n")
+    rc2, out2 = baseline(repo)
+    porcelain2 = git(repo, "status", "--porcelain")
+    assert porcelain1 == porcelain2
+    assert rc1 == 0 and rc2 == 1, (out1, out2)
+    new = [x for x in out2 if x not in out1]
+    assert len(new) == 1
+    assert new[0].startswith("restore ") and new[0].endswith(":src/a.py"), new
+
+
+def test_checker_build_hashes_listed_paths_1869():
+    text = (ROOT / "agents" / "checker.md").read_text(encoding="utf-8")
+    sec = text.split("## Build", 1)[1].split("\n## ", 1)[0]
+    assert "git -C <ROOT> hash-object -- <path>" in sec
+    assert "git -C <ROOT> ls-files -- <path>" in sec
+
+
+def test_baseline_misses_second_rewrite_hash_sees_it_1869(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "src/a.py", TASK_A)
+    assert checkpoint(repo, "T1").returncode == 0
+    write(repo, "src/a.py", "a = 2\n")
+    rc1, out1 = baseline(repo)
+    hash1 = git(repo, "hash-object", "src/a.py")
+    write(repo, "src/a.py", "a = 3\n")
+    rc2, out2 = baseline(repo)
+    hash2 = git(repo, "hash-object", "src/a.py")
+    assert rc1 == 1 and rc2 == 1 and out1 == out2, (out1, out2)
+    assert hash1 != hash2
