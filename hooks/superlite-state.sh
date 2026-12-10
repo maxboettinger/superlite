@@ -7,7 +7,8 @@
 #      first line is the bound .superlite path (written by `sl orchestrator set|approve|bind` and `lint --stable`);
 #      used while that folder exists, its `session` file names no other session and the cwd is in no other project;
 #   4. legacy: <CLAUDE_PROJECT_DIR, else the input's cwd, else $PWD>/.superlite; after step 1 or 3 rejected a folder
-#      (#1812) <the cwd (_sl_cwd)>/.superlite as state.resolve() picks it, unless the cwd lies in <plugin root>/skills;
+#      (#1812) <the cwd (_sl_cwd)>/.superlite as state.resolve() picks it; when that folder lies in <plugin root>/skills
+#      (normalized, then resolved) the session's launch folder (CLAUDE_PROJECT_DIR, else SUPERLITE_PROJECT_DIR), else as before;
 #      either way unless its `session` file names another live session (one whose binding points at that folder):
 #      another session's run never gates this one.
 # Another project (steps 1 and 3, state.foreign_project, #1221 #1229): the cwd (the input's, else CLAUDE_PROJECT_DIR,
@@ -188,22 +189,55 @@ _sl_skills() {
   SL_SKILLS="${self%/*}/../skills"; _sl_norm SL_SKILLS
 }
 
-# _sl_probe CWD SD HOME: 0 when CWD (outside git) is a probe folder (state.foreign_project): CWD/.superlite is a folder,
-# neither SD nor HOME, and the launch folder ($CLAUDE_PROJECT_DIR, else $SUPERLITE_PROJECT_DIR; the first absolute one)
-# is known and is not CWD. Logical paths first, then resolved ones.
-_sl_probe() {
-  local own="$1/.superlite" launch="" v
-  [ -d "$own" ] || return 1
+# _sl_anylink P: 0 when P or a folder above it is a symlink (one file test per folder).
+_sl_anylink() {
+  local p="$1"
+  while [ -n "$p" ]; do
+    [ -L "$p" ] && return 0
+    [ "${p%/*}" != "$p" ] || return 1
+    p="${p%/*}"
+  done
+  return 1
+}
+
+# _sl_in_plugin DIR: 0 when the `.superlite` folder of the normalized absolute folder DIR lies in the plugin's skills
+# folder (state.in_plugin: DIR is skills or below it), logical, then resolved. The `cd -P` subshells run only when a
+# symlink lies on DIR's or the skills folder's path; a symlink as the `.superlite` itself is not followed.
+_sl_in_plugin() {
+  local rp
+  _sl_skills
+  case "$1" in "$SL_SKILLS"|"$SL_SKILLS"/*) return 0 ;; esac
+  _sl_anylink "$1" || _sl_anylink "$SL_SKILLS" || return 1
+  _sl_real "$1"; rp="$SL_REAL"
+  _sl_real "$SL_SKILLS"
+  [ -n "$rp" ] && [ -n "$SL_REAL" ] || return 1
+  case "$rp" in "$SL_REAL"|"$SL_REAL"/*) return 0 ;; esac
+  return 1
+}
+
+# _sl_session_project: SL_SESSP := the session's launch folder as state.session_project: $CLAUDE_PROJECT_DIR, else
+# $SUPERLITE_PROJECT_DIR (the first absolute one whose `.superlite` lies outside the plugin's skills), else empty (returns 1).
+_sl_session_project() {
+  local v
+  SL_SESSP=""
   for v in "${CLAUDE_PROJECT_DIR:-}" "${SUPERLITE_PROJECT_DIR:-}"; do
     v="${v//\\//}"
     case "$v" in /*|[A-Za-z]:/*) ;; *) continue ;; esac
     _sl_trim v; _sl_norm v
-    _sl_skills
-    case "$v" in "$SL_SKILLS"|"$SL_SKILLS"/*) continue ;; esac   # state.session_project skips a folder whose .superlite lies in the plugin
-    launch="$v"; break
+    ! _sl_in_plugin "$v" || continue
+    SL_SESSP="$v"; return 0
   done
-  [ -n "$launch" ] || return 1
-  _sl_apart "$1" "$launch" && _sl_apart "$own" "$2" && _sl_apart "$own" "$3"
+  return 1
+}
+
+# _sl_probe CWD SD HOME: 0 when CWD (outside git) is a probe folder (state.foreign_project): CWD/.superlite is a folder,
+# neither SD nor HOME, and the launch folder (_sl_session_project) is known and is not CWD. Logical paths first, then
+# resolved ones.
+_sl_probe() {
+  local own="$1/.superlite"
+  [ -d "$own" ] || return 1
+  _sl_session_project || return 1
+  _sl_apart "$1" "$SL_SESSP" && _sl_apart "$own" "$2" && _sl_apart "$own" "$3"
 }
 
 # _sl_foreign SD: SL_FOREIGN := the cwd's checkout top when it is another project than the state folder SD
@@ -265,7 +299,7 @@ _sl_worktree_run() {
 }
 
 superlite_state() {
-  local re sid="" o a b rej="" sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
+  local re sid="" o a b nc live="" rej="" sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
   SL_SD=""; SL_PROJ=""; SL_ENV=""
   _sl_trim sessions
   if [ -n "${SUPERLITE_STATE_DIR:-}" ]; then
@@ -297,16 +331,26 @@ superlite_state() {
       _sl_launch
       SL_PROJ="$SL_LAUNCH"
       if [ -n "$rej" ]; then   # after a rejection the cwd's folder, as state.resolve(), outside the plugin's skills (#1812)
-        _sl_skills
         _sl_cwd
-        case "$SL_CWD" in "$SL_SKILLS"|"$SL_SKILLS"/*) ;; *) SL_PROJ="$SL_CWD" ;; esac
+        case "$SL_CWD" in
+          /*|[A-Za-z]:/*)
+            _sl_norm SL_CWD
+            if ! _sl_in_plugin "$SL_CWD"; then SL_PROJ="$SL_CWD"
+            elif _sl_session_project; then SL_PROJ="$SL_SESSP"   # state._outside_plugin: the session's launch folder
+            fi ;;
+          *) SL_PROJ="$SL_CWD" ;;
+        esac
       fi
       SL_SD="$SL_PROJ/.superlite"
       _sl_line "$SL_SD/session"; o="$SL_LINE"
       if [ -n "$sid" ] && [ -n "$o" ] && [ "$o" != "$sid" ] && [[ $o =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
         _sl_line "$sessions/$o"; a="$SL_LINE"; _sl_trim a; b="$SL_SD"
-        al="$(printf '%s' "$a" | LC_ALL=C tr '[:upper:]' '[:lower:]')"; bl="$(printf '%s' "$b" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-        if [ "$al" = "$bl" ]; then SL_SD=""; SL_PROJ=""; return 1; fi   # another live session's folder
+        case "$a" in /*|[A-Za-z]:/*) _sl_norm a; _sl_norm b; nc=""   # a live owner's binding names this folder, letter case ignored
+          shopt -q nocasematch || { shopt -s nocasematch; nc=1; }
+          [[ $a == "$b" ]] && live=1
+          [ -z "$nc" ] || shopt -u nocasematch ;;
+        esac
+        if [ -n "$live" ]; then SL_SD=""; SL_PROJ=""; return 1; fi   # another live session's folder
       fi
       return 0
     fi
