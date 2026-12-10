@@ -75,3 +75,28 @@ def test_run_record_sits_beside_another_runs_record(repo, tmp_path):
     finally:
         other.kill()
         other.wait()
+
+
+def test_pid_handoff_always_leaves_a_resumable_record(repo, tmp_path, monkeypatch):
+    old, new = sleeper(), sleeper()
+    try:
+        script = tmp_path / "wait.sh"
+        script.write_text(f"echo 'tests: no result yet after 540 s (pid {new.pid} still running); run again: sh {script}' >&2\nexit 2\n")
+        store = store_file(repo)
+        layer_store.start_run(store, "unit", layer_hash("unit", repo), old.pid, wait=f"sh {script}")
+        seen = []
+        real = layer_store.write_json
+
+        def spy(path, data, sort_keys=True):
+            real(path, data, sort_keys)
+            if path == layer_store.lock_path(store):
+                seen.append([layer_store.resumable(r) for r in layer_store.runs(store, "unit")])
+
+        monkeypatch.setattr(layer_store, "write_json", spy)
+        assert tl.main(["run", "unit", "--command-override", "unit=exit 1", "--wait", "1", "--root", str(repo), "--state", str(store)]) == 4
+        assert [r["pid"] for r in layer_store.runs(store, "unit")] == [new.pid]
+        assert seen and all(any(flags) for flags in seen), seen
+    finally:
+        for p in (old, new):
+            p.kill()
+            p.wait()
