@@ -16,7 +16,7 @@ from typing import Any
 import accounts as ac
 import fleet_state
 import herdr_client
-import history
+import state
 
 DEFAULTS = {"lead_units": 2, "leads_per_repo": 6, "leads_per_machine": 12, "lead_weekly_max": None}
 FIXED_CAP = 2  # cap without a room command
@@ -176,8 +176,8 @@ def decide(active: int, room: dict[str, Any] | None, room_why: str, cfg: dict[st
 
 
 def lead_cap(data: dict[str, Any], root: str | Path, held: int = 0, tier: str | None = None, env: dict[str, str] | None = None) -> tuple[int, str]:
-    """Gather the readings (home = history.home()) and decide."""
-    home = history.home()
+    """Gather the readings (home = state.home()) and decide."""
+    home = state.home()
     cfg = machine_cfg(home)
     room, room_why = read_room(home)
     active = sum(1 for b in data.get("batches", []) if b.get("state") in ACTIVE)

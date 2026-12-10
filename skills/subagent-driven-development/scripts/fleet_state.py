@@ -20,7 +20,6 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import history
 import jsonfile
 import state
 
@@ -498,7 +497,7 @@ def place(panes: Sequence[Mapping[str, Any]], max_panes: int = MAX_PANES, min_ro
 
 
 def _registry() -> Path:
-    return history.home() / "fleet" / "agents"
+    return state.home() / "fleet" / "agents"
 
 
 def register_agent(name: str, account: str) -> None:  # atomic; overwritten on reuse, never deleted

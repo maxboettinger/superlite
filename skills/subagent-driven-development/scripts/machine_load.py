@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from history import home  # $SUPERLITE_HOME
+from state import home  # $SUPERLITE_HOME
 
 AGENTS = ("claude", "codex", "gemini", "opencode", "droid", "cursor-agent", "qwen", "kimi", "copilot", "pi")
 DEFAULT_EACH = 1 << 30  # assumed size of one agent when none runs

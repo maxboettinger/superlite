@@ -12,8 +12,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import history  # noqa: E402
 import jsonfile  # noqa: E402
+import state  # noqa: E402
 
 FALLBACK_MS: int = 3600000  # a limit text without a usable reset pauses this long
 TEXT_MAX = 240  # a longer text is a report quoting a limit, not a stop
@@ -77,7 +77,7 @@ def limit_until(text: str | None, ref_ms: int, tz: str | None = None) -> int | N
 
 
 def _path() -> Path:
-    return history.home() / "usage-limits.json"
+    return state.home() / "usage-limits.json"
 
 
 def _read() -> dict[str, int]:

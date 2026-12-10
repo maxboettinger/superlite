@@ -61,8 +61,8 @@ def admission_for(toolchain: str, home: Path | None = None) -> Admission:
     A list is the admission command for every toolchain. An object is keyed by toolchain with an optional
     "default" key; each value is a list (admission command), "self" (the machine admits the run itself) or
     "lock" (superlite's full-suite lock). Unset: Admission(None, None, None, None)."""
-    import history
-    f = Path(home or history.home()) / "machine.json"
+    import state
+    f = Path(home or state.home()) / "machine.json"
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):

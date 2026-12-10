@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from history import home  # $SUPERLITE_HOME
+from state import home  # $SUPERLITE_HOME
 import jsonfile
 
 FIVE_HOUR_MAX = 90  # 5-hour (`session`) percent at or above this skips the account
