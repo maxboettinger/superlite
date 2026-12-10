@@ -88,3 +88,17 @@ def test_steps_drop(P, tmp_path, monkeypatch, capsys, steps):
 
 
 BEFORE_STEPS = 78  # measured before #1776: the whole text was walked again from the folders the loop left
+
+
+def test_nested_timed_loop_second_round_blocks(P, tmp_path, monkeypatch, capsys):  # F-T1-1: `time while` opens a block like `while`, so the outer loop keeps its own replay
+    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do time while false; do true; done; printf x > a.md; cd ..; done", "a.md")
+
+
+def test_nested_rolled_loops_stay_in_budget(P, tmp_path, monkeypatch, capsys, steps):  # F-T1-2: a loop whose first pass leaves the folders and variables as they were is not walked again
+    n = 12
+    _passes(P, tmp_path, monkeypatch, capsys, "cd .superlite; " + "while false; do " * n + "true; " + "done; " * n)
+    assert steps[0] < 200, steps[0]
+
+
+def test_chain_skip_start_folder_is_not_replayed(P, tmp_path, monkeypatch, capsys):  # a chain that skips the loop leaves the shell in the project and runs nothing; the replay starts from the folders the body left
+    _passes(P, tmp_path, monkeypatch, capsys, f"cd {P}/../o/p && git init -q && while true; do printf x > t1.py; break; done")
