@@ -67,13 +67,13 @@ def test_runner_command_and_setup_drop_fleet_env(tmp_path):
     assert json.loads(out.read_text(encoding="utf-8")) == ["SUPERLITE_FLEET_CONFIG"]
 
 
-def test_child_env_strips_only_the_fleet_prefix(monkeypatch):
+def test_child_env_strips_the_fleet_prefix(monkeypatch):
     monkeypatch.setenv("SUPERLITE_FLEET_ROLE", "lead")
     monkeypatch.setenv("SUPERLITE_STATE_DIR", "/x/.superlite")
     monkeypatch.setenv("XSUPERLITE_FLEET_Y", "1")
     env = run_tests.child_env({"SUPERLITE_FLEET_CONFIG": "kept"})
     assert "SUPERLITE_FLEET_ROLE" not in env
-    assert env["SUPERLITE_STATE_DIR"] == "/x/.superlite" and env["XSUPERLITE_FLEET_Y"] == "1"
+    assert "SUPERLITE_STATE_DIR" not in env and env["XSUPERLITE_FLEET_Y"] == "1"
     assert env["SUPERLITE_FLEET_CONFIG"] == "kept"
-    assert run_tests.child_env() == {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_")}
+    assert run_tests.child_env() == {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_") and k not in run_tests.HOST_VARS}
     assert os.environ["SUPERLITE_FLEET_ROLE"] == "lead"

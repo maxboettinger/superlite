@@ -63,7 +63,7 @@ A green --full run (not --task, not --fast, not --record) in a git toplevel hold
 unit layer green (a configured test command too) (`run_tests: unit layer stamped`), from digests taken before the run, so a file changed during it stays stale; a stamp
 error prints `run_tests: unit layer not stamped: <err>` and never changes the exit code. `--record` never stamps.
 A Swift `--fast` run whose template holds `{only_testing}` maps each test file to `-only-testing:<Target>/<Suite>` (target from the project's target membership: Sources phase files, synchronized folders, Package.swift paths; then folder names); a path outside every test target is named and skipped, never widened to the unfiltered `test` command (#1119, was #398).
-Every test subprocess (pytest, a test-cmd.json command and its setup) gets the environment without `SUPERLITE_FLEET_*` variables (a fleet pane's worker, role and parent dir); a test-cmd.json `env` entry still applies on top.
+Every test subprocess (pytest, a test-cmd.json command and its setup) gets the environment without `SUPERLITE_FLEET_*` variables (a fleet pane's worker, role and parent dir) and without the host variables `SUPERLITE_STATE_DIR`, `SUPERLITE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PROJECT_DIR` and `SUPERLITE_PROJECT_DIR`, so a test that spawns sl never reaches the host run's `.superlite` (#1808; a mutation tree's child keeps the tree's own `SUPERLITE_STATE_DIR`); a test-cmd.json `env` entry still applies on top.
 `--env K=V` also reaches a `maxapp remote` test command (test, test_file, the --base-skips rerun): `K=V <command>` goes in front of its one quoted remote command word (`export K=V; <command>` before a compound command or one that expands `$K`); one with no command word (the `.maxapp` `ci` key) or several words exits 2 naming that form. A full run with `--env` takes no maxapp test stamp, and `--base-skips` passes `--env` to its base run (#1405).
 A full run with `--env` is no suite verdict (#1413): its summary has mode `env` and an `env` key (the keys), it takes no unit stamp, writes no `test-summary-full.json` and no `verified` incident, closes no failure as `the full suite passed`, and its result line ends `; --env K: not the suite verdict`; `--base-skips --env` prefers the env run. `-- ARGS` reach a `maxapp remote` command inside its one quoted word (before an inner pipe, as for a local command); a command with no command word or several words exits 2 naming the form maxapp remote [options] '<command>'.
 A test-cmd.json `{only_testing}` placeholder in a project with no Swift files is refused before the run (exit 2, `test-cmd.json uses {only_testing}, the Xcode (Swift) placeholder, ...`, no incident; `--background` refuses in the parent).
@@ -2106,7 +2106,8 @@ def enter_mutation_tree(project: Path, tree: Path) -> None:  # state and test co
         if target.exists() and not (link.exists() or link.is_symlink()):  # O(1)
             link.parent.mkdir(parents=True, exist_ok=True)  # O(1)
             link.symlink_to(target)  # O(1)
-    os.environ["SUPERLITE_STATE_DIR"] = str(sd)  # state.default_dir(), the setup marker, telemetry and children follow | O(1)
+    os.environ["SUPERLITE_STATE_DIR"] = str(sd)  # state.default_dir(), the setup marker and telemetry follow; child_env hands it to the test command | O(1)
+    TREE_STATE[:] = [str(sd)]  # O(1)
     rel = tree.relative_to(project).as_posix()  # O(d)
     print(f"run_tests: mutation tree {rel}: runs in place, no worker tree; state in {rel}/.superlite", file=sys.stderr)  # O(1)
 
@@ -2122,9 +2123,11 @@ def link_mutation_modules(project: Path, tree: Path, spec: dict[str, Any] | None
 
 def main(argv: Sequence[str] | None = None) -> int:  # a mutation tree's SUPERLITE_STATE_DIR lasts for this call only: an in-process caller keeps its env (#1178) | O(main)
     had = os.environ.get("SUPERLITE_STATE_DIR")  # O(1)
+    TREE_STATE.clear()  # O(1)
     try:  # O(1)
         return run_main(argv)  # O(main)
     finally:  # O(1)
+        TREE_STATE.clear()  # O(1)
         if had is None:  # O(1)
             os.environ.pop("SUPERLITE_STATE_DIR", None)  # O(1)
         else:  # O(1)
@@ -2868,8 +2871,14 @@ def finish_remote(a: argparse.Namespace, counts: Counts, failures: list[Failure]
 FLEET_PREFIX = "SUPERLITE_FLEET_"  # O(1) a fleet pane (lead, worker) exports these; no test subprocess inherits them (#219)
 
 
-def child_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:  # O(env) the test subprocess environment: os.environ without SUPERLITE_FLEET_*, then extra on top (test-cmd.json env wins)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(FLEET_PREFIX)}  # O(env)
+HOST_VARS = ("SUPERLITE_STATE_DIR", "SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "SUPERLITE_PROJECT_DIR")  # O(1) the host run's state folder, session ids and project dirs; a test that spawns sl never reaches the host's .superlite (#1808)
+TREE_STATE: list[str] = []  # O(1) the mutation tree's state folder while this run set one (else empty)
+
+
+def child_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:  # O(env) the test subprocess environment: os.environ without SUPERLITE_FLEET_* and HOST_VARS, a mutation tree's own SUPERLITE_STATE_DIR, then extra on top (test-cmd.json env wins)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(FLEET_PREFIX) and k not in HOST_VARS}  # O(env)
+    if TREE_STATE:  # O(1)
+        env["SUPERLITE_STATE_DIR"] = TREE_STATE[0]  # O(1)
     env.update(extra or {})  # O(e)
     return env  # O(1)
 
