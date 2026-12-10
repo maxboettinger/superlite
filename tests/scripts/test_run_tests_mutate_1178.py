@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills/subagent-driven-development/scripts"
@@ -127,9 +126,6 @@ def test_mutate_red_run_keeps_project_state(tmp_path):
     waited = go(x, tree, plan, "--wait", str(summary))
     assert waited.returncode == 1, waited.err
     ledger, incidents = tree / ".superlite/progress.md", tree / ".superlite/incidents.jsonl"
-    deadline = time.monotonic() + 60  # --wait returns at the summary; finish_run writes incidents and the ledger line after it
-    while time.monotonic() < deadline and not (incidents.is_file() and ledger.is_file() and "- tests fast" in ledger.read_text(encoding="utf-8")):
-        time.sleep(0.1)
     assert project_state(x) == before
     assert "- tests fast" in ledger.read_text(encoding="utf-8")
     assert incidents.is_file()
