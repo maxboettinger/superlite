@@ -1,0 +1,102 @@
+"""Session transcript collector: finds a headless root's transcript by session id and reads it and its in-process
+subagent files into nodes and per-message-id calls. Stdlib only."""
+# Complexity notation:
+#   f = subagent files, L = lines of all files read
+from __future__ import annotations  # O(1)
+from pathlib import Path  # O(1)
+from typing import Any  # O(1)
+import json  # O(1)
+
+import bench_usage  # O(1)
+import fleet_io  # O(1)
+from bench_record import Call, NodeRecord  # O(1)
+
+
+def find_transcript(session_id: str, work: Path, config_dir: str | None) -> Path | None:  # O(p)
+    """The root's transcript under the config folder it ran on (default folder when config_dir is None), or None."""
+    launch: dict[str, Any] = {"cwd": str(work)}  # O(1)
+    if config_dir is not None:  # O(1)
+        launch["env"] = {"CLAUDE_CONFIG_DIR": config_dir}  # O(1)
+    return fleet_io.session_transcript({"session": session_id, "launch": launch})  # O(p)
+
+
+def _read(path: Path) -> str:  # O(file)
+    try:  # O(1)
+        return path.read_text(encoding="utf-8", errors="replace")  # O(file)
+    except OSError:  # O(1)
+        return ""  # O(1)
+
+
+def _scan(text: str) -> tuple[str | None, dict[str, None], set[str]]:  # O(L)
+    """(model of the first line that names one, message ids in first-seen order, tool_use ids the file holds)."""
+    model: str | None = None  # O(1)
+    order: dict[str, None] = {}  # O(1)
+    uses: set[str] = set()  # O(1)
+    for raw in text.splitlines():  # O(L)
+        try:  # O(1)
+            row = json.loads(raw)  # O(line)
+        except (ValueError, RecursionError):  # O(1)
+            continue  # O(1)
+        msg = row.get("message") if isinstance(row, dict) else None  # O(1)
+        if not isinstance(msg, dict):  # O(1)
+            continue  # O(1)
+        m = msg.get("model")  # O(1)
+        if model is None and isinstance(m, str):  # O(1)
+            model = m  # O(1)
+        mid = msg.get("id")  # O(1)
+        if mid and isinstance(msg.get("usage"), dict):  # O(1)
+            order.setdefault(str(mid))  # O(1)
+        blocks = msg.get("content")  # O(1)
+        for b in blocks if isinstance(blocks, list) else []:  # O(blocks)
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id"):  # O(1)
+                uses.add(str(b["id"]))  # O(1)
+    return model, order, uses  # O(1)
+
+
+def _meta(path: Path) -> dict[str, Any]:  # O(file)
+    try:  # O(1)
+        m = json.loads(path.read_text(encoding="utf-8"))  # O(file)
+    except (OSError, ValueError, RecursionError):  # O(1)
+        return {}  # O(1)
+    return m if isinstance(m, dict) else {}  # O(1)
+
+
+def collect_session(transcript: Path) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(L + f^2)
+    """The root node and one node per `subagents/agent-*.jsonl` file beside the transcript, with the usage per message
+    id and its node. A node's id is the session id (root) or the file's `toolUseId` (else its agent id)."""
+    sid = transcript.stem  # O(1)
+    files: list[tuple[str, str, str, Path]] = [(sid, "", "", transcript)]  # (node id, agent id, role, file) | O(1)
+    parents: dict[str, str] = {}  # node id -> the node whose file holds its toolUseId | O(1)
+    sub = transcript.parent / sid / "subagents"  # O(1)
+    metas: dict[str, dict[str, Any]] = {}  # O(1)
+    for p in sorted(sub.glob("agent-*.jsonl")) if sub.is_dir() else []:  # O(f)
+        aid = p.stem[len("agent-"):]  # O(1)
+        meta = _meta(p.with_name(f"agent-{aid}.meta.json"))  # O(file)
+        nid = str(meta.get("toolUseId") or aid)  # O(1)
+        metas[nid] = meta  # O(1)
+        files.append((nid, aid, str(meta.get("agentType") or "agent"), p))  # O(1)
+    scanned = {nid: _scan(_read(p)) for nid, _, _, p in files}  # O(L)
+    owner = {u: nid for nid, (_, _, uses) in scanned.items() for u in uses}  # tool_use id -> file node | O(uses)
+    for nid, _, _, _ in files[1:]:  # O(f)
+        par = owner.get(nid, sid)  # O(1)
+        parents[nid] = par if par != nid else sid  # O(1)
+    depth: dict[str, int] = {sid: 0}  # O(1)
+    for nid, _, _, _ in files[1:]:  # O(f)
+        d, cur, seen = 0, nid, set()  # O(1)
+        while cur != sid and cur not in seen:  # O(f)
+            seen.add(cur)  # O(1)
+            cur = parents.get(cur, sid)  # O(1)
+            d += 1  # O(1)
+        depth[nid] = d if cur == sid else len(seen)  # a cycle ends at its length | O(1)
+    nodes: list[NodeRecord] = []  # O(1)
+    calls: dict[str, Call] = {}  # O(1)
+    for nid, _, role, p in files:  # O(f)
+        model, order, _ = scanned[nid]  # O(1)
+        if nid == sid:  # O(1)
+            nodes.append(NodeRecord(nid, None, 0, "root", "headless", model))  # O(1)
+        else:  # O(1)
+            nodes.append(NodeRecord(nid, parents[nid], depth[nid], role, "agent", model or metas[nid].get("model")))  # O(1)
+        usage = bench_usage.parse_usage_lines(_read(p))  # O(L)
+        for seq, mid in enumerate(order):  # O(ids)
+            calls[mid] = Call(nid, seq, usage[mid])  # O(1)
+    return nodes, calls  # O(1)

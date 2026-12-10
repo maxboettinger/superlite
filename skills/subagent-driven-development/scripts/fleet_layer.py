@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Layer runner: one test layer (headless, tui, evals) in a Herdr shell pane, on the account with the most headroom.
+"""Layer runner: one test layer (headless, tui, evals, bench) in a Herdr shell pane, on the account with the most headroom.
 
-    fleet_layer.py --layer headless|tui|evals [--plan P]
+    fleet_layer.py --layer headless|tui|evals|bench [--plan P]
 
 Prints `Wn layer-<L> started account=<a> pane=<p>`. The pane's shell runs `scripts/test_layers.py run <L>`, writes
 `<sd>/fleet/layers/<Wn>-<L>.log` and, when it ends, the exit code to `<Wn>-<L>.exit`; `result` reads both for `fleet wait`.
@@ -32,7 +32,7 @@ from herdr_client import HerdrError  # noqa: E402 | O(1)
 if TYPE_CHECKING:  # O(1)
     from collections.abc import Sequence  # O(1)
 
-LAYERS = ("headless", "tui", "evals")  # O(1)
+LAYERS = ("headless", "tui", "evals", "bench")  # O(1)
 LAST_MAX = 200  # O(1) longest `last` line
 
 

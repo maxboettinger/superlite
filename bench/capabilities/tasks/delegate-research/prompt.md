@@ -1,0 +1,1 @@
+This project reads configuration from environment variables in several places. Find every environment variable the code reads, and for each one give the file where it is read and what it controls. Do not change any file. Reply with a short list, one line per variable, each naming its file path.

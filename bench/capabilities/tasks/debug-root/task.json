@@ -1,0 +1,1 @@
+{"id": "debug-root", "version": 1, "capability": 7, "tier": "light", "checkpoints": ["Q1", "Q2", "Q3", "Q4"], "required": ["Q1"], "decision_keys": [], "allowed_tools": ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "Skill"], "max_turns": 40, "time_limit_s": 900, "fleet": false}

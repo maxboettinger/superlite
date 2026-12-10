@@ -1,0 +1,1 @@
+{"id": "route-build", "version": 1, "capability": 1, "tier": "light", "checkpoints": ["R1", "R2"], "required": ["R1"], "decision_keys": [], "allowed_tools": ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "Skill", "Agent"], "max_turns": 20, "time_limit_s": 600, "fleet": false}
