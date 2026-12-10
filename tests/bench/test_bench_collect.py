@@ -339,6 +339,35 @@ def test_invalid_reason_passes(tmp_path, trial):
     assert (rec.status, rec.invalid_reason) == ("invalid", "account")
 
 
+_RAISING_CHECK = ("def check(workspace, stream, nodes, hidden):\n"
+                  "    raise AttributeError('boom')\n")
+
+
+def test_raising_check_invalid(tmp_path, trial, capsys):
+    stream, work, plugin = trial
+    rec = bench_collect.collect_trial(stream, [], work, _task(tmp_path, check=_RAISING_CHECK), _meta(plugin), {})
+    assert (rec.status, rec.invalid_reason, rec.checkpoints, rec.score) == ("invalid", "check error", [], None)
+    assert capsys.readouterr().err == "bench collect: check: AttributeError: boom\n"
+
+
+def test_raising_check_keeps_earlier_reason(tmp_path, trial):
+    stream, work, _ = trial
+    other = tmp_path / "other"
+    other.mkdir()
+    rec = bench_collect.collect_trial(stream, [], work, _task(tmp_path, check=_RAISING_CHECK), _meta(other), {})
+    assert (rec.status, rec.invalid_reason, rec.checkpoints) == ("invalid", "plugin", [])
+
+
+def test_raising_check_message_cut(tmp_path, trial, capsys):
+    stream, work, plugin = trial
+    check = ("def check(workspace, stream, nodes, hidden):\n"
+             "    yield None\n"
+             "    raise ValueError('y' * 500)\n")
+    rec = bench_collect.collect_trial(stream, [], work, _task(tmp_path, check=check), _meta(plugin), {})
+    assert (rec.status, rec.checkpoints) == ("invalid", [])
+    assert capsys.readouterr().err == f"bench collect: check: ValueError: {'y' * 200}\n"
+
+
 # hidden tests
 
 
