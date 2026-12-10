@@ -39,7 +39,7 @@ def test_cmd_task_brief_names_task_and_plan_file(run):
     root, sd, plan, report = run
     findings.route(sd, plan, [report([f("src/a.py", 3)])], "/sl/sl")
     t = brief(sd, "F-T1-1")
-    assert f"Verify: `/sl/sl run_tests --fast <the test files you touched> --task T1 --plan {plan.resolve()} --background` runs T1's **Tests:** cmd= (`bash tests/run.sh`; the paths are not passed to it), then run the printed `wait:` line in the foreground (never as a background command) and end your turn only after it reports." in t.split("\n")
+    assert f"Verify: `/sl/sl run_tests --fast <the test files you touched> --task T1 --plan {plan.resolve()} --background` runs T1's **Tests:** cmd= (`bash tests/run.sh`), then the paths it does not name through the project's fast runner, then run the printed `wait:` line in the foreground (never as a background command) and end your turn only after it reports." in t.split("\n")
     assert PLAIN not in t.split("\n")
 
 
