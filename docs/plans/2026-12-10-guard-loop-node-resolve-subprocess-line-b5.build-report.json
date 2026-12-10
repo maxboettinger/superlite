@@ -1,0 +1,126 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-10T12:33:23 (plan edited since); partial forecast: 1 of 3 tasks (only those compared; wall-clock and agents not compared)",
+ "coverage": {
+  "covered": 1,
+  "tasks": 3
+ },
+ "headline": {
+  "wall_min": {
+   "projected": null,
+   "actual": 135.7
+  },
+  "cost_usd_agents": {
+   "projected": 0.104176,
+   "actual": 1.643359
+  },
+  "task_min": {
+   "projected": 2.153,
+   "actual": 2.95
+  },
+  "agents": {
+   "projected": null,
+   "actual": 17
+  }
+ },
+ "cost_split": {
+  "agents_usd": 2.833529,
+  "rework_usd": 3.377997,
+  "coordinator_usd": null,
+  "coordinator_session_usd": null,
+  "coordinator": null,
+  "total_usd": 6.211526
+ },
+ "concurrency": {
+  "peak": 3,
+  "projected_peak": 1
+ },
+ "critical_path": {
+  "actual": [
+   "T3"
+  ],
+  "projected": [
+   "T3"
+  ],
+  "projected_min": 2.153
+ },
+ "model_mix": {
+  "opus": {
+   "tasks": 1,
+   "cost_usd": 2.253975
+  },
+  "sonnet": {
+   "tasks": 2,
+   "cost_usd": 3.9575509999999996
+  }
+ },
+ "coordinator_cost_by_model": null,
+ "quality": {
+  "tests": {
+   "mode": "fast",
+   "passed": 3409,
+   "failed": 0,
+   "skipped": 0,
+   "seconds": 189.8,
+   "recorded": false
+  },
+  "tests_newer": null,
+  "tests_from": "progress.md",
+  "first_time_pass": 0,
+  "first_time_n": 3,
+  "rework_dispatches": 7,
+  "open_incidents": 0
+ },
+ "tasks": [
+  {
+   "task": "T3",
+   "model": "sonnet",
+   "pred_min": 2.153,
+   "actual_min": 2.95,
+   "delta": {
+    "abs": 0.797,
+    "pct": 37.0
+   },
+   "cost_usd": 1.643359,
+   "pred_cost": 0.104176,
+   "cost_delta": {
+    "abs": 1.5392,
+    "pct": 1477.5
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T1",
+   "model": "opus",
+   "pred_min": null,
+   "actual_min": 6.128,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 2.253975,
+   "pred_cost": null,
+   "cost_delta": {
+    "abs": null,
+    "pct": null
+   },
+   "first_time_pass": false
+  },
+  {
+   "task": "T2",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 4.912,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 2.314192,
+   "pred_cost": null,
+   "cost_delta": {
+    "abs": null,
+    "pct": null
+   },
+   "first_time_pass": false
+  }
+ ]
+}
