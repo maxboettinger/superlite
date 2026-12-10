@@ -1408,10 +1408,11 @@ NODE_ALT = re.compile(r"\$\{NODE_OPTIONS(:?)([-+])((?:[^{}]|\$\{NODE_OPTIONS\})*
 
 def _node_self(val: str, unset: bool) -> str:  # O(p) | a NODE_OPTIONS value with the forms that read NODE_OPTIONS itself resolved: unset, its own text adds nothing (#1777)
     def alt(m: re.Match[str]) -> str:  # O(p)
+        word: str = m.group(3)  # group 3 always matches when group 2 does | O(1)
         if m.group(2) == "+":  # O(1)
-            return "" if unset else m.group(3)  # O(1)
+            return "" if unset else word  # O(1)
         if unset:  # O(1)
-            return m.group(3)  # O(1)
+            return word  # O(1)
         return m.group(0) if m.group(3) else "${NODE_OPTIONS}"  # a set but empty value may take the default: left unknown | O(1)
 
     val = NODE_ALT.sub(alt, val)  # O(p)
