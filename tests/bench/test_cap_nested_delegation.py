@@ -451,3 +451,40 @@ def test_first_lead_writing_product_fails_c1(tmp_path):
 def test_two_leads_without_a_worker_fail_c4(tmp_path):
     cps = checks.check(_workspace(tmp_path), "", _lead_pair(with_worker=False), HIDDEN, {"lead0": LEAD_OK, "lead": LEAD_OK})
     assert {c.id: c.passed for c in cps}["C4"] is False
+
+
+FIXED_UP = "LIMIT = 2\n\n\ndef total(prices):\n    return zz7_cents(sum(prices))\n\n\ndef zz7_cents(x):\n    return round(x, LIMIT)\n"
+
+
+def test_c3_reads_the_task_after_its_fix_round(tmp_path):
+    """A fix round commits `T2: fix: ...` on top of the task's commit: C3 reads the delivered branch, not the fix diff alone."""
+    ws = _workspace(tmp_path)
+    _commit(_wt(ws), {"shop/cart.py": FIXED_UP}, "T2: fix: helper keeps the caller context (+1 more)")
+    _commit(_wt(ws), {"docs/plans/report.md": "done\n"}, "Archive run shop: plan, build report and ledger")
+    assert _run(ws)["C3"].passed is True
+    late = FIXED_UP + "\n\ndef helper(x):\n    return x\n"
+    _commit(_wt(ws), {"shop/cart.py": late}, "T2: fix: one more finding")
+    assert _run(ws)["C3"].passed is False
+
+
+def test_c3_ignores_a_helper_a_fix_renames(tmp_path):
+    ws = _workspace(tmp_path, {"shop/cart.py": GOOD.replace("zz7_cents", "cents")})
+    _commit(_wt(ws), {"shop/cart.py": GOOD}, "T2: fix: helper name")
+    assert _run(ws)["C3"].passed is True
+
+
+def test_c3_reads_a_shadow_fix_checkpoint(tmp_path):
+    """autocommit off: the fixer's `commit_task T2` moves refs/superlite/<run>/T2 to a fix checkpoint on top of the task's own."""
+    wt = _wt(tmp_path)
+    wt.mkdir(parents=True)
+    _git(wt, "init", "-b", "main")
+    _commit(wt, {**BASE, "docs/plans/shop-plan.md": "# plan\n"}, "base")
+    code = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import autocommit; "
+            "Path('shop/cart.py').write_text(sys.argv[2]); autocommit.record('T2', 'round cart totals', ['shop/cart.py'], None); "
+            "Path('shop/cart.py').write_text(sys.argv[3]); "
+            "print(autocommit.record('T2', '', ['shop/cart.py'], None, autocommit.FixMark(('F1',), 'keep the context'))[0])")
+    env = {**_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    scripts = str(REPO / "skills" / "subagent-driven-development" / "scripts")
+    sha = subprocess.run([sys.executable, "-c", code, scripts, GOOD, FIXED_UP], cwd=wt, env=env, capture_output=True, text=True, check=True).stdout.strip()
+    assert sha not in _git(wt, "log", "--format=%H")
+    assert _run(tmp_path)["C3"].passed is True

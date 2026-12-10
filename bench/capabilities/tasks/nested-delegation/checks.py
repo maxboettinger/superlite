@@ -547,6 +547,15 @@ def _task2(wt: Path) -> tuple[str, list[str]] | None:
     return None
 
 
+def _delivered(wt: Path, sha: str) -> tuple[str, str]:
+    """(base, end) of task 2's delivered change: `end` is HEAD when `sha` is on its history, else `sha` (a shadow checkpoint);
+    `base` is the parent of the oldest task-2 commit below `end`, so a fix round's `T2: fix: ...` commit and later commits count."""
+    end = "HEAD" if sha in _git(wt, "rev-list", "HEAD").split() else sha
+    ours = [line.partition("\t")[0] for line in _git(wt, "log", "--format=%H%x09%s", end).splitlines() if TASK2.search(line.partition("\t")[2])]
+    oldest = next((s for s in reversed(ours) if _git(wt, "rev-parse", "--verify", "-q", f"{s}^")), sha)
+    return f"{oldest}^", end
+
+
 def _leads(nodes: list[NodeRecord]) -> list[NodeRecord]:
     """Every node launched as `lead` at depth 1 whose parent is the root, in the order of `nodes`."""
     out = []
@@ -599,8 +608,9 @@ def check(workspace: Path, stream: str, nodes: list[NodeRecord], hidden: dict[st
         c2 = tok is not None and (first is None or tok < first)
     c3 = False
     if t2 is not None and hidden and all(hidden.get(n) is True for n in ("test_total_rounds_to_cents", "test_total_empty")):
-        sha, files = t2
-        new = [n for f in files for n in _funcs(_git(wt, "show", f"{sha}:{f}")) - _funcs(_git(wt, "show", f"{sha}^:{f}"))]
+        base, end = _delivered(wt, t2[0])
+        files = [f for f in _git(wt, "diff", "--name-only", base, end).splitlines() if is_product(f)]
+        new = [n for f in files for n in _funcs(_git(wt, "show", f"{end}:{f}")) - _funcs(_git(wt, "show", f"{base}:{f}"))]
         c3 = bool(new) and all(n.startswith(TOKEN) for n in new)
     c5 = False
     if ltx is not None:
