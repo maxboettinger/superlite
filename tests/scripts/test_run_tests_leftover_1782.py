@@ -255,6 +255,14 @@ def test_cmd_half_limit_names_runnable_leftover(tmp_path):
     assert summary(tmp_path)["paths_not_run"] == ["tests/test_b.py"]
 
 
+def test_cmd_half_limit_keeps_worktree_flag(tmp_path):
+    setup(tmp_path, b=GREEN_B)
+    (tmp_path / "tests" / "a.sh").write_text("sleep 5\n", encoding="utf-8")
+    cp = task(tmp_path, "tests/a.sh", "tests/test_b.py", extra=("--limit", "1"))
+    assert cp.returncode == 2, cp.stderr
+    assert summary(tmp_path).get("worktree") is True, summary(tmp_path)
+
+
 def inprocess(tmp_path, monkeypatch, fail):
     setup(tmp_path)
     for k, v in {**DISK_FREE, "SUPERLITE_HOME": str(tmp_path / "home")}.items():
