@@ -226,13 +226,14 @@ def _build(sd: Path) -> tuple[str, list[int], Path | None, list[Path]] | None:  
 
 def _review(sd: Path, flow: str, ats: list[int], w: Path | None, folders: list[Path]) -> list[str]:  # O(B)
     """The closing-review lines of a build read by _build."""
+    import state  # noqa: PLC0415 | O(1)
     if flow == "small":  # O(1)
         return ["review: small flow: one superlite:package-reviewer on the diff closes it; a build that grew into a "
                 "feature owes a fresh superlite:final-reviewer instead"]  # O(1)
     bound = max(ats) if ats else None  # O(1)
     files = [f for d in folders for f in [d / "metrics.jsonl"] + sorted(d.glob("remote/*/metrics.jsonl"))]  # O(files)
     seen = _last_review(files, bound, [d / "final-reviews.jsonl" for d in folders],
-                        _branch(w if w is not None else sd.parent))  # O(B)
+                        _branch(w if w is not None else state.project(sd)))  # O(B)
     gate = "before a commit to the default branch, a push or a ship"  # O(1)
     if seen is not None:  # O(1)
         at, last = _utc(seen[0] // 1000), seen[1]  # O(1)

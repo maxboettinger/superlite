@@ -3,12 +3,14 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import compact_text  # noqa: E402
-from test_compact_inline_1573 import AT, _sd, _stop, _utc, _wt  # noqa: E402
+from test_compact_inline_1573 import AT, _git, _sd, _stop, _utc, _wt  # noqa: E402
 
 APPROVED = f"final review: approved at {_utc(AT + 60)}"
 OWED = f"final review: owed, no superlite:final-reviewer approved since {_utc(AT)}"
@@ -103,3 +105,22 @@ def test_inline_lines_ends_with_review_lines(tmp_path):
     lines = compact_text.review_lines(sd)
     assert lines
     assert compact_text.inline_lines(sd)[-len(lines):] == lines
+
+
+@pytest.mark.parametrize("where", ["private", "nested"])
+def test_kept_verdict_without_worktree_uses_project_branch(tmp_path, monkeypatch, where):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "feat")
+    if where == "private":
+        monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+        sd = tmp_path / "home" / "sessions" / "s1.d" / ".superlite"
+    else:
+        sd = repo / "pkg" / ".superlite"
+    sd.mkdir(parents=True)
+    (sd / "inline-flow.json").write_text(json.dumps({"flow": "tdd", "at": 1000}), encoding="utf-8")
+    (sd / "final-reviews.jsonl").write_text(json.dumps(
+        {"ev": "stop", "t": 2000000, "agent_id": "W5", "type": "fleet:superlite:final-reviewer",
+         "last": "Verdict: APPROVED", "branch": "feat"}) + "\n", encoding="utf-8")
+    assert compact_text.review_lines(sd) == ["final review: approved at 1970-01-01 00:33 UTC"]
