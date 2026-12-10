@@ -24,6 +24,9 @@ def layer_repo(tmp_path):
     (repo / "scripts").mkdir()
     for name in ("test_layers.py", "layer_store.py"):
         shutil.copy(TOP / "scripts" / name, repo / "scripts" / name)
+    jf = repo / "skills" / "subagent-driven-development" / "scripts"
+    jf.mkdir(parents=True)
+    shutil.copy(TOP / "skills" / "subagent-driven-development" / "scripts" / "jsonfile.py", jf / "jsonfile.py")
     write(repo, ".gitignore", "__pycache__/\n*.pyc\n")
     write(repo, "skills/x/scripts/a.py", "a = 1\n")
     git(repo, "add", "-A")

@@ -207,13 +207,16 @@ def test_end_run_default_pid_is_this_process(ls, s):
     assert lock_data(s) == {}
 
 
-def test_start_run_drops_dead_records_without_wait(ls, s):
-    gone, waiting, new = dead_pid(), dead_pid(), dead_pid()
+def test_start_run_drops_dead_records_without_wait(ls, s, tmp_path):
+    gone, waiting, stale, new = dead_pid(), dead_pid(), dead_pid(), dead_pid()
+    summary = tmp_path / "summary.json"
+    summary.write_text("{}")
     write_lock(s, {"unit": {str(gone): {"pid": gone, "digest": "a"},
-                            str(waiting): {"pid": waiting, "digest": "b", "wait": "w"},
+                            str(waiting): {"pid": waiting, "digest": "b", "wait": f"w {summary}"},
+                            str(stale): {"pid": stale, "digest": "e", "wait": f"w {tmp_path / 'none.json'}"},
                             "0": {"pid": True, "digest": "c"}}})
     ls.start_run(s, "unit", "d", new)
-    assert ls.runs(s, "unit") == [{"pid": waiting, "digest": "b", "wait": "w"}, {"pid": new, "digest": "d"}]
+    assert ls.runs(s, "unit") == [{"pid": waiting, "digest": "b", "wait": f"w {summary}"}, {"pid": new, "digest": "d"}]
 
 
 def test_legacy_flat_record_reads_as_one_run(ls, s, live):
