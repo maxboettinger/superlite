@@ -43,10 +43,10 @@ if os.name == "nt":  # every child (claude, bash, uv, git, pytest) gets a hidden
     subprocess.Popen = _NoWindowPopen  # ty: ignore[invalid-assignment]  # ty types the attribute as the class literal, which no subclass matches
 
 ROOT = Path(__file__).resolve().parent.parent
-_SCRIPTS = str(ROOT / "skills" / "subagent-driven-development" / "scripts")
-if _SCRIPTS not in sys.path:
-    sys.path.insert(0, _SCRIPTS)
-import guard_lex  # noqa: E402
+_SRC = str(ROOT / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+from superlite.guard import lex as guard_lex  # noqa: E402
 # The superlite arm loads this plugin directory (default: this repo); SUPERLITE_PLUGIN_DIR points it at e.g.
 # a git worktree of an older commit, so a frozen baseline can be compared with the working tree.
 PLUGIN_DIR = Path(os.environ.get("SUPERLITE_PLUGIN_DIR") or ROOT)

@@ -319,3 +319,39 @@ def test_entry_is_isolated_from_the_environment(tmp_path):
     assert world.run([BASH, str(SL), "state", "where"], "", {"PYTHONPATH": ""}) == entry
     unknown = world.run([sys.executable, "-I", str(ROOT / "hooks" / "_entry.py"), "no_such_tool"], "", env)
     assert unknown["exit"] == 2 and "unknown tool 'no_such_tool'" in unknown["stderr"]
+
+
+def test_guard_judge_runs_isolated_from_a_consumer_checkout(tmp_path):
+    """hooks/block-coordinator-edits starts the judge as `python -I -X utf8 hooks/_entry.py guard_judge`: a consumer
+    checkout's own `superlite` package and flat guard modules, in the working directory or on PYTHONPATH, never load."""
+    world = World(tmp_path)
+    poison = tmp_path / "poison"
+    for folder in (poison, world.proj):
+        (folder / "superlite").mkdir(parents=True)
+        (folder / "superlite" / "__init__.py").write_text("raise SystemExit('poisoned superlite')\n", encoding="utf-8")
+        for name in ("guard_judge", "guard_lex", "guard_tools", "plan_tools"):
+            (folder / f"{name}.py").write_text(f"raise SystemExit('poisoned {name}')\n", encoding="utf-8")
+    log = tmp_path / "python-argv.log"
+    shim = world.bin / "logged-python"  # the interpreter the hook finds, logging how it is called
+    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    env = {"PYTHONPATH": str(poison), "SUPERLITE_PYTHON": str(shim), "CLAUDE_PROJECT_DIR": str(world.proj)}
+    world.run([BASH, str(SL), "orchestrator", "set", "human"], "", {**env, "SUPERLITE_SESSION_ID": SESSION})
+    hook_cmd = [BASH, str(ROOT / "hooks" / "block-coordinator-edits")]
+
+    def call(command: str) -> dict:
+        payload = {"session_id": SESSION, "transcript_path": str(world.home / "transcript.jsonl"), "cwd": str(world.proj),
+                   "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
+        return world.run(hook_cmd, json.dumps(payload), env)
+
+    blocked = call("echo x > src/app.py")
+    assert blocked["exit"] == 2, blocked
+    assert "Blocked target: src/app.py" in blocked["stderr"] and "poisoned" not in blocked["stderr"]
+    allowed = call("echo x > .superlite/scratch/note.txt")
+    assert allowed == {"exit": 0, "stdout": "", "stderr": ""}
+    runs = [line for line in log.read_text(encoding="utf-8").splitlines() if "guard_judge" in line]
+    assert len(runs) == 2, runs
+    for line in runs:
+        assert line.startswith(f"-I -X utf8 -W ignore {ROOT / 'hooks' / '_entry.py'} guard_judge --mode human "), line
+    incidents = world.proj / ".superlite" / "incidents.jsonl"
+    assert "guard-error" not in (incidents.read_text(encoding="utf-8") if incidents.exists() else "")

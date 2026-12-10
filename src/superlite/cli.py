@@ -10,6 +10,7 @@ import sys
 from collections.abc import Sequence
 
 COMMANDS = {
+    "guard_judge": "superlite.guard.judge",
     "state": "superlite.core.state",
 }
 

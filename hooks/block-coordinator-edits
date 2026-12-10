@@ -27,8 +27,8 @@
 # The .superlite folder is the session's own (hooks/superlite-state.sh): its binding, else the launch
 # directory's unless another session owns that one.
 # Who judges what: the path of an Edit, Write or NotebookEdit call is judged here (project_code). A Bash or PowerShell
-# command is judged by skills/subagent-driven-development/scripts/guard_judge.py (Python, `python -I`; found like `sl`
-# finds it): the hook passes it the mode (idle, active or human), the project and the state folder, and the hook JSON
+# command is judged by guard_judge (superlite.guard.judge, run as `python -I -X utf8 hooks/_entry.py guard_judge`; the
+# Python is found like `sl` finds it): the hook passes it the mode (idle, active or human), the project and the state folder, and the hook JSON
 # unchanged on stdin; the judge prints the block message and exits 2, or prints `guard: ok NONCE` and exits 0 (an exit 0
 # without that line re-runs the judge once on a Python found without the cache). The mode is decided here: human when
 # orchestrator.json says human and not approved, else active when a run marker exists, else idle. The judge runs only
@@ -415,10 +415,10 @@ bl_py() {
     w="${CW[c2]-}"; w="${w##*/}"
     [ -n "$w" ] && [[ ${BLT[j]} == *"$w'"* || ${BLT[j]} == *"$w\""* ]] && return 1
   done
-  judge="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/guard_judge.py"
+  judge="${BASH_SOURCE[0]%/*}/_entry.py"
   [ -f "$judge" ] && find_py || return 1
   nonce="$RANDOM$RANDOM$$$RANDOM"
-  out="$(printf '%s' "${BLT[j]}" | SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 -W ignore "$judge" --py-data 2>/dev/null)"
+  out="$(printf '%s' "${BLT[j]}" | SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 -W ignore "$judge" guard_judge --py-data 2>/dev/null)"
   [ $? = 0 ] && [[ $out == *"guard: ok $nonce"* ]]
 }
 
@@ -977,17 +977,17 @@ scratch_inline() {
   fi
 }
 
-# run_judge MODE: runs guard_judge.py on the hook input. Exit 2 is its block (its output is the message, passed on);
+# run_judge MODE: runs guard_judge (through hooks/_entry.py) on the hook input. Exit 2 is its block (its output is the message, passed on);
 # 0 allows only with the judge's `guard: ok NONCE` line: an exit 0 without it (a fake interpreter in the cache) re-probes
 # Python without the cache and runs the judge once more. Any other outcome fails open after a guard-error incident.
 # Never returns.
 run_judge() {
-  local judge="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/guard_judge.py" out rc try
+  local judge="${BASH_SOURCE[0]%/*}/_entry.py" out rc try
   local nonce="$RANDOM$RANDOM$$$RANDOM" nlh=$'\n' fc bc tail
-  [ -f "$judge" ] || { guard_error "guard_judge.py not found"; exit 0; }
+  [ -f "$judge" ] || { guard_error "hooks/_entry.py not found"; exit 0; }
   find_py || { guard_error "no Python 3.10+ found"; exit 0; }
   for try in 1 2; do
-    out="$(printf '%s' "$jin" | SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 -W ignore "$judge" --mode "$1" --project "$proj" --sd "$sd" 2>&1)"   # -W ignore: one SyntaxWarning per invalid escape of an inlined script would fill the message
+    out="$(printf '%s' "$jin" | SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 -W ignore "$judge" guard_judge --mode "$1" --project "$proj" --sd "$sd" 2>&1)"   # -W ignore: one SyntaxWarning per invalid escape of an inlined script would fill the message
     rc=$?
     case "$rc" in
       2) tel_gate block guard-judge "$tool_name" "${cmd:0:200}"
@@ -1060,10 +1060,10 @@ fi
 # #599: an Edit/Write the rules block in an active run still passes when it names a file the run's inline (one-task) plan
 # owns; the judge decides (`--owns`), and any doubt, error or missing ack keeps the block.
 if [ "$active" = 1 ] && [ "$human" = 0 ] && [ "$prot" = 0 ] && [ -n "$tgt" ] && { [ "$tool" = Edit ] || [ "$tool" = Write ]; }; then
-  judge="${BASH_SOURCE[0]%/*}/../skills/subagent-driven-development/scripts/guard_judge.py"
+  judge="${BASH_SOURCE[0]%/*}/_entry.py"
   if [ -f "$judge" ] && find_py; then
     nonce="$RANDOM$RANDOM$$$RANDOM"
-    out="$(SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 "$judge" --mode active --project "$proj" --sd "$sd" --owns "$tgt" </dev/null 2>/dev/null)"
+    out="$(SUPERLITE_GUARD_NONCE="$nonce" "${PY[@]}" -I -X utf8 "$judge" guard_judge --mode active --project "$proj" --sd "$sd" --owns "$tgt" </dev/null 2>/dev/null)"
     [ $? = 0 ] && [[ $out == *"guard: ok $nonce"* ]] && exit 0
   fi
 fi
