@@ -92,11 +92,14 @@ def test_match_bindings_make_a_list_name_unknown(code):
 
 @pytest.mark.parametrize("code", [
     "import subprocess\ndef run(c):\n    c.append('src')\ncmd = ['ls']\nrun(cmd)\nsubprocess.run(cmd)\n",
-    "import subprocess\ndef run(c):\n    c.append('src')\ncmd = ['ls']\nrun(cmd)\n",
     "import subprocess\nsubprocess = obj\ncmd = ['ls']\nsubprocess.run(cmd)\n",
 ])
 def test_unbound_subprocess_name_leaves_a_list_name_unknown(code):
     assert "?" in _py(code)
+
+
+def test_call_of_a_def_run_is_no_subprocess_call():  # a name the code binds only by def (#1811)
+    assert "?" not in _py("import subprocess\ndef run(c):\n    c.append('src')\ncmd = ['ls']\nrun(cmd)\n")
 
 
 def test_shell_true_judges_the_first_word_as_shell_text():
