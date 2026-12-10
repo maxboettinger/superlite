@@ -3,7 +3,7 @@ from typing import Any
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker  # noqa: E402
 import backlog_run  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 

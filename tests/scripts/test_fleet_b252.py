@@ -4,7 +4,7 @@ import pytest
 from test_fleet import world, acc  # noqa: F401
 from test_fleet_signed_out_782 import two  # noqa: F401
 from test_fleet_placement_signed_out_932 import env, WHY  # noqa: F401
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet
 import fleet_placement as fp
 import fleet_remote_account as fra

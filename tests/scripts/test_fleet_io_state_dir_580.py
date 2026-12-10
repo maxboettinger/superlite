@@ -2,7 +2,7 @@
 import json, sys
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 
 

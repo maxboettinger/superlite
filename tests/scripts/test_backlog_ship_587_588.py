@@ -10,7 +10,7 @@ import backlog_run  # noqa: E402
 import backlog_ship as bsh  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 PUSHED = {"git rev-parse --abbrev-ref HEAD": (0, "superlite/b1\n"), "git branch -r --list origin/superlite/b1": (0, "  origin/superlite/b1\n"),
           "git symbolic-ref": (0, "origin/main\n")}

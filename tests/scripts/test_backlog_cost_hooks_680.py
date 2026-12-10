@@ -7,8 +7,8 @@ import backlog_run  # noqa: E402
 import backlog_ship  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
-import _backlog_shipped  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 from superlite.metrics import main_cost as cost_rows  # noqa: E402
 
 
@@ -18,7 +18,7 @@ def calls(monkeypatch):
     bc = types.ModuleType("batch_cost")
     bc.record = lambda root, b, end: c.rec.append((Path(root), dict(b), end))
     bc.save_snapshot = lambda root, bid, wt: c.snap.append((Path(root), bid, str(wt)))
-    monkeypatch.setitem(sys.modules, "batch_cost", bc)
+    monkeypatch.setitem(sys.modules, "superlite.metrics.cost", bc)
     monkeypatch.setattr(_backlog_base, "note_session", lambda root, env=None: c.note.append(Path(root)))
     monkeypatch.setattr(cost_rows, "record_main", lambda root, env=None: c.main.append(Path(root)))
     monkeypatch.setattr(_backlog_shipped, "_stop", lambda sd, lead: None)
@@ -62,7 +62,7 @@ def test_merge_saves_snapshot_before_ship(tmp_path, monkeypatch, calls):
     seen = []
     wt = tmp_path / "wt"; wt.mkdir()
     monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a, **k: None)
-    sys.modules["batch_cost"].save_snapshot = lambda r, bid, w: (snap.parent.mkdir(parents=True, exist_ok=True), snap.write_text("{}"))
+    sys.modules["superlite.metrics.cost"].save_snapshot = lambda r, bid, w: (snap.parent.mkdir(parents=True, exist_ok=True), snap.write_text("{}"))
     monkeypatch.setattr(backlog_ship, "_run", lambda cmd, cwd, timeout=None: (seen.append(snap.exists()) or (3, "red")))
     backlog_ship._merge(args(), merge_ctx(root, wt))
     assert seen == [True]
@@ -91,7 +91,7 @@ def test_snapshot_failure_keeps_merge(tmp_path, monkeypatch, calls):
     wt = merge_env(monkeypatch, tmp_path, 3)
     def boom(*a):
         raise RuntimeError("x")
-    sys.modules["batch_cost"].save_snapshot = boom
+    sys.modules["superlite.metrics.cost"].save_snapshot = boom
     assert backlog_ship._merge(args(), merge_ctx(root, wt)) == 6
 
 
@@ -99,7 +99,7 @@ def shipped(tmp_path, monkeypatch, calls, **extra):
     wt = tmp_path / "wt"
     root, p = mkroot(tmp_path, {"id": "B1", "state": "running", "lead": "W1", "issues": [], **extra})
     order = []
-    sys.modules["batch_cost"].record = lambda r, b, end: (order.append(("record", end, wt.exists())), calls.rec.append((r, b, end)))
+    sys.modules["superlite.metrics.cost"].record = lambda r, b, end: (order.append(("record", end, wt.exists())), calls.rec.append((r, b, end)))
     b = bs.batch(bs.load(p), "B1")
     wt.mkdir()
     monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a, **k: None)
@@ -143,7 +143,7 @@ def test_record_failure_keeps_output(tmp_path, monkeypatch, calls):
     c, _, good = shipped(tmp_path / "a", monkeypatch, calls) if False else (None, None, None)
     (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
     _, _, base = shipped(tmp_path / "a", monkeypatch, calls)
-    sys.modules["batch_cost"].record = boom
+    sys.modules["superlite.metrics.cost"].record = boom
     _, _, out = shipped(tmp_path / "b", monkeypatch, calls)
     norm = lambda o, d: [x.replace(str(d), "D") for x in o]
     assert norm(out, tmp_path / "b") == norm(base, tmp_path / "a")

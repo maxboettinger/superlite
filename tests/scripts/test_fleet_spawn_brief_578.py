@@ -6,7 +6,7 @@ from test_fleet_spawn_shell_retry import script, starts, pauses, MSG  # noqa: F4
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_lead  # noqa: E402
 

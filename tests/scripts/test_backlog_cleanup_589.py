@@ -7,7 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 from test_backlog_run import bk, get, put, run  # noqa: E402,F401  (bk is a fixture)
 
 
@@ -102,7 +102,7 @@ def test_cleanup_line_carries_git_error(bk, tmp_path, monkeypatch):
 def test_cleanup_line_names_the_bare_cause(bk, tmp_path, monkeypatch):
     wt = shipped_setup(bk, tmp_path)
     monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (1, "maxapp: failed"))
-    monkeypatch.setitem(sys.modules, "worktree", types.SimpleNamespace(bare_flag=lambda s: "core.bare=true in /r/.git/config"))
+    monkeypatch.setitem(sys.modules, "superlite.workflow.worktree", types.SimpleNamespace(bare_flag=lambda s: "core.bare=true in /r/.git/config"))
     out = br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt)
     assert out[-1] == "B1 cleanup: maxapp: failed; cause: core.bare=true in /r/.git/config"
 
@@ -138,7 +138,7 @@ class BareCheckout(Exception):
 def fake_wt(monkeypatch, ensure, bare=""):
     ns = types.SimpleNamespace(ensure=ensure, BareCheckout=BareCheckout, Taken=type("Taken", (Exception,), {}),
                                BadBranch=type("BadBranch", (Exception,), {}), PARENT=".claude/worktrees", bare_flag=lambda s: bare)
-    monkeypatch.setitem(sys.modules, "worktree", ns)
+    monkeypatch.setitem(sys.modules, "superlite.workflow.worktree", ns)
 
 
 def test_start_blocks_on_bare_flag(bk, capsys, monkeypatch):

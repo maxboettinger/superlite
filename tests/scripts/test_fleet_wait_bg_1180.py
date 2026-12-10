@@ -4,7 +4,7 @@ import os
 
 import pytest
 from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from test_fleet_wait_stale_stop_1165 import NOTE, REPORT, at, prompts, sent
 
 PAUSED = "Dry run started. I'll pick up when it finishes.\nStatus: DONE_WITH_CONCERNS"

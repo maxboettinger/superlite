@@ -13,8 +13,8 @@ def sk(bk, monkeypatch):
         if ns.stop_exc:
             raise ns.stop_exc
         ns.stops.append((sd, ids))
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=stop))
-    monkeypatch.setitem(sys.modules, "ship_lock", types.SimpleNamespace(lock_path=ship_lock.lock_path, release=lambda p, b: ns.rels.append((p, b))))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=stop))
+    monkeypatch.setitem(sys.modules, "superlite.gitops.ship_lock", types.SimpleNamespace(lock_path=ship_lock.lock_path, release=lambda p, b: ns.rels.append((p, b))))
     return ns
 
 

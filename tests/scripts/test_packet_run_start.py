@@ -10,7 +10,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-deve
 sys.path.insert(0, str(SCRIPTS))
 import incident  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("pt_review_run_start", SCRIPTS / "pt_review.py")
+_spec = importlib.util.spec_from_file_location("pt_review_run_start", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "pt_review.py")
 pt = importlib.util.module_from_spec(_spec)
 sys.modules["pt_review_run_start"] = pt
 _spec.loader.exec_module(pt)

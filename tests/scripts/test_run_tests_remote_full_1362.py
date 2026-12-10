@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "script
 import run_tests  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
 
-RUN_TESTS = Path(run_tests.__file__)
+RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
 REMOTE = {"SUPERLITE_REMOTE_SNAPSHOT": "refs/superlite/x"}
 CFG = {"language": "shell", "test": "sh all.sh", "test_file": "sh run.sh {files}", "lock": False}
 

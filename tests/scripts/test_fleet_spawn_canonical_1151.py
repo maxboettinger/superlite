@@ -10,7 +10,7 @@ from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
 from test_fleet_spawn_shell_retry import MSG, script, starts
 from test_fleet_lead_shell_551 import lead
 from test_fleet_restore_577 import w, idle_agent, fr  # noqa: F401  (w is a fixture)
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet
 import fleet_lead as fl
 

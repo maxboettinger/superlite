@@ -31,26 +31,26 @@ NAMED = [  # (row, text the row holds exactly once)
     ("testcmd", "`skipped_names`"),
 ]
 CODE = [  # (script, literal its source holds)
-    ("run_tests.py", "print(f\"run_tests: {'tested ' if tree else ''}{tail}\""),
-    ("run_tests.py", "is outside the tree {TESTED['tree']}: it may hold another build's results"),
-    ("predict.py", '"case_s": 0.2'),
-    ("predict.py", '"round_min": 2.5'),
-    ("_orchestrator_schedule.py", 'EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))'),
-    ("plan_tools.py", "of it outside the size band ({', '.join(why.get(t, []))}); splitting does not shrink it"),
-    ("backlog_in_progress.py", 'LIVE_ENV = "SUPERLITE_IN_PROGRESS_LIVE"'),
-    ("backlog_in_progress.py", "); worktrees and branches still checked"),
-    ("backlog_brief.py", "SPEC_TRIAGE = ("),
-    ("backlog_brief.py", "SPEC_LEAD = ("),
-    ("backlog_run.py", "- Checkpointed tasks (ledger .superlite/progress.md; hidden checkpoints are not in the commits above): "),
-    ("backlog_run.py", '"- Steps left after the park: "'),
+    ("../../../src/superlite/workflow/run_tests.py", "print(f\"run_tests: {'tested ' if tree else ''}{tail}\""),
+    ("../../../src/superlite/workflow/run_tests.py", "is outside the tree {TESTED['tree']}: it may hold another build's results"),
+    ("../../../src/superlite/orchestrator/predict.py", '"case_s": 0.2'),
+    ("../../../src/superlite/orchestrator/predict.py", '"round_min": 2.5'),
+    ("../../../src/superlite/orchestrator/schedule.py", 'EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))'),
+    ("../../../src/superlite/workflow/plan_tools.py", "of it outside the size band ({', '.join(why.get(t, []))}); splitting does not shrink it"),
+    ("../../../src/superlite/backlog/in_progress.py", 'LIVE_ENV = "SUPERLITE_IN_PROGRESS_LIVE"'),
+    ("../../../src/superlite/backlog/in_progress.py", "); worktrees and branches still checked"),
+    ("../../../src/superlite/backlog/brief.py", "SPEC_TRIAGE = ("),
+    ("../../../src/superlite/backlog/brief.py", "SPEC_LEAD = ("),
+    ("../../../src/superlite/backlog/run.py", "- Checkpointed tasks (ledger .superlite/progress.md; hidden checkpoints are not in the commits above): "),
+    ("../../../src/superlite/backlog/run.py", '"- Steps left after the park: "'),
     (str(ROOT / "src" / "superlite" / "plan" / "brief_check.py"), "Brief check (sl, before sending): "),  # moved there (W2-A)
-    ("fleet_report.py", 'print(f"brief check: {path}: {item}"'),
-    ("pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
-    ("pt_review.py", '"Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): "'),
+    ("../../../src/superlite/fleet/report.py", 'print(f"brief check: {path}: {item}"'),
+    ("../../../src/superlite/workflow/pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
+    ("../../../src/superlite/workflow/pt_review.py", '"Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): "'),
     ("../../../src/superlite/gitops/trees.py", "def prepare_at(root: str | Path, key: str, rev: str) -> Path:"),
-    ("fleet_io.py", "def recollect(sd: str | Path, wid: str) -> int:"),
-    ("fleet_io.py", "def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:"),
-    ("fleet_roles.py", "def research_bash_refusal(command: str)"),
+    ("../../../src/superlite/fleet/io.py", "def recollect(sd: str | Path, wid: str) -> int:"),
+    ("../../../src/superlite/fleet/io.py", "def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:"),
+    ("../../../src/superlite/fleet/roles.py", "def research_bash_refusal(command: str)"),
     ("../../../src/superlite/testing/testcmd.py", "def _pytest_skipped(lines"),
 ]
 
@@ -81,8 +81,8 @@ def test_quoted_texts_match_the_code(script, literal):
     assert literal in (SCRIPTS / script).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("script,name,param", [("../../../src/superlite/gitops/trees.py", "prepare_at", "rev"), ("fleet_io.py", "recollect", "wid"),
-                                               ("fleet_io.py", "report_dir", "w")])
+@pytest.mark.parametrize("script,name,param", [("../../../src/superlite/gitops/trees.py", "prepare_at", "rev"), ("../../../src/superlite/fleet/io.py", "recollect", "wid"),
+                                               ("../../../src/superlite/fleet/io.py", "report_dir", "w")])
 def test_changed_parameter_is_noticed_1360(script, name, param, tmp_path, monkeypatch):
     source = (SCRIPTS / script).read_text(encoding="utf-8")
     head = next(x for x in source.splitlines() if x.startswith(f"def {name}("))

@@ -11,7 +11,7 @@ import t3_client  # noqa: E402
 import opinion_cleanup  # noqa: E402
 import opinion_git  # noqa: E402
 import worker_backend as wb  # noqa: E402
-import _fleet_adapters as fa  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 SETTLE1 = "t3-settle: call t3_thread_organize action=settle threadId=thr-1"
 

@@ -4,7 +4,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
-import _fleet_remote_shell  # noqa: E402
+from superlite.fleet import remote_shell as _fleet_remote_shell  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
 import herdr_client as real_hc  # noqa: E402
 

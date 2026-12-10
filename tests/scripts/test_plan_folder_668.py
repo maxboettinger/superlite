@@ -7,7 +7,7 @@ sys.path.insert(0, str(SCRIPTS))
 import plan_tools  # noqa: E402
 import orchestrator  # noqa: E402
 import next_tasks  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 
 
@@ -54,7 +54,7 @@ def test_plan_load_folder(run):
 @pytest.mark.parametrize("eq", [False, True])
 def test_review_commands_get_file(run, monkeypatch, eq):
     (run.sd / "stable.json").write_text(json.dumps({"plan": str(run.plan)}))
-    import pt_review
+    pt_review = __import__("importlib").import_module("superlite.workflow.pt_review")  # the module plan_tools dispatches to; spec-loading tests rebind the flat name
     seen = []
     monkeypatch.setattr(pt_review, "main", lambda argv: seen.append(argv) or 0)
     args = [f"--plan={run.sd}"] if eq else ["--plan", str(run.sd)]

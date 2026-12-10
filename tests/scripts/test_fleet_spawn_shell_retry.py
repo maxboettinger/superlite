@@ -4,7 +4,7 @@ import json, os, types
 import pytest
 from test_fleet import world  # noqa: F401
 from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet
 import fleet_io
 REAL = os.environ.get("SUPERLITE_REAL") == "1"

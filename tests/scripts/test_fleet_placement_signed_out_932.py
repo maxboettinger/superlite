@@ -4,7 +4,7 @@ import pytest
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402
 import fleet_remote_account as fra  # noqa: E402

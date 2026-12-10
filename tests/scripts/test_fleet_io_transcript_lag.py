@@ -1,7 +1,7 @@
 # tests/scripts/test_fleet_io_transcript_lag.py
 import json
 from test_fleet_io import world, transcript, FakeHerdr, rec, user, assistant  # noqa: F401
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 
 CHANGES = "Verdict: CHANGES_REQUESTED\n```json\n" + json.dumps({"status": "CHANGES_REQUESTED", "findings": [{"file": "a.py", "line": 3, "problem": "p", "fix": "f", "tier": 1}]}) + "\n```\n"

@@ -3,10 +3,10 @@ import json
 import pytest
 from test_accounts import acc
 from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import worker_backend as wb  # noqa: E402
-import _fleet_adapters as fa  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 
 class FakeBackend:

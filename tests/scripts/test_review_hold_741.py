@@ -8,7 +8,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as io  # noqa: E402
-import _workflow_hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
+from superlite.workflow import hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
 PLAN = """# Plan
 **Goal:** x.

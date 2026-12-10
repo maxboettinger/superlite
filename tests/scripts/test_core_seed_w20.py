@@ -8,7 +8,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import _orchestrator_schedule as osched  # noqa: E402
+from superlite.orchestrator import schedule as osched  # noqa: E402
 import plan_tools  # noqa: E402
 from superlite.core import jsonfile, plan as core_plan, proc  # noqa: E402
 

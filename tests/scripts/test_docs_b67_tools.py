@@ -50,10 +50,10 @@ def test_plan_tools_row():
 
 
 def test_quoted_strings_exist_in_code():
-    rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    rt = (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
     assert "DEFAULT_WAIT = 540.0" in rt and "no result yet after" in rt and "test-cmd.json uses {only_testing}, the Xcode (Swift) placeholder" in rt
-    assert "back to its HEAD content)" in (SCRIPTS / "commit_task.py").read_text(encoding="utf-8")
-    pt = (SCRIPTS / "pt_review.py").read_text(encoding="utf-8")
+    assert "back to its HEAD content)" in (SCRIPTS / "../../../src/superlite/workflow/commit_task.py").read_text(encoding="utf-8")
+    pt = (SCRIPTS / "../../../src/superlite/workflow/pt_review.py").read_text(encoding="utf-8")
     assert "Tests shard: " in pt and "- OUTDATED: " in pt and "- OUTDATED incident: " in pt
-    assert "WARNING: IMPORT: " in (SCRIPTS / "plan_tools.py").read_text(encoding="utf-8")
+    assert "WARNING: IMPORT: " in (SCRIPTS / "../../../src/superlite/workflow/plan_tools.py").read_text(encoding="utf-8")
     assert "skip %s" in (SCRIPTS / "../../../src/superlite/core/accounts.py").read_text(encoding="utf-8")

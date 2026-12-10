@@ -19,7 +19,7 @@ def clean_env(monkeypatch):
 def lo(bk, monkeypatch):
     """bk.left_out goes into the triage report next to the batches."""
     bk.left_out = None
-    io = sys.modules["fleet_io"]
+    io = sys.modules["superlite.fleet.io"]
 
     def wait(sd, ids, timeout_ms):
         (sd / "fleet" / "reports").mkdir(parents=True, exist_ok=True)

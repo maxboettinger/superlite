@@ -9,7 +9,7 @@ from test_build_prime_mini import mini
 
 sys.path.insert(0, str(SCRIPTS))
 import build_prime  # noqa: E402
-import _workflow_previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
+from superlite.workflow import previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
 
 
 def LINE(m):

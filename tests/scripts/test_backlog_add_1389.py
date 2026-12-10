@@ -11,8 +11,8 @@ import backlog as bl
 import backlog_run
 import backlog_state as bs
 import ship_lock
-import _backlog_base  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +87,7 @@ def test_added_key_is_transitioned_at_ship(sh, capsys, monkeypatch):
     for k in ("SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_WORKER"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(_backlog_base, "_root", lambda: sh.root)
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=lambda sd, ids: None))
     monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a: None)
     monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     bs.update(bs.path(sh.root), lambda d: (d.update({"source": {"tracker": "jira"}}),

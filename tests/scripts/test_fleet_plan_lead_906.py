@@ -8,7 +8,7 @@ import machine_load  # noqa: E402
 import state  # noqa: E402
 import trees  # noqa: E402
 
-SL = str(Path(fl.__file__).resolve().parent / "sl")
+SL = str(fl.SCRIPTS / "sl")
 
 
 @pytest.fixture

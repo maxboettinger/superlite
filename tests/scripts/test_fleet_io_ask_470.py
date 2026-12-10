@@ -1,6 +1,6 @@
 import json
 from test_fleet_io import assistant, io, rec, stop_at, user, world, HOOK  # noqa: F401  (world is a fixture)
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 
 REPORT_JSON = {"status": "DONE", "files": ["src/c.py"], "tests": "3 passed", "red": "", "findings": [], "summary": "ok"}
 REPORT = "Status: DONE\n```json\n" + json.dumps(REPORT_JSON) + "\n```"

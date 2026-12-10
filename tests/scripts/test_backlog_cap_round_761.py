@@ -8,7 +8,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_cap  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -6,7 +6,7 @@
 Library: `emit(kind, sd=None, cwd=None, session=None, **fields) -> bool` appends one line and never raises (a failed
 write, an unknown kind, or the off switch gives False). Lines hold no prompt, response or file content. At most 4096
 bytes per line. Off with `SUPERLITE_TELEMETRY=0` or the file `<home>/telemetry-off`. L0: stdlib and superlite.core only,
-so the shell that starts `main` registers the two commands in SUBCOMMANDS (scripts/telemetry.py).
+so the composition root (superlite.cli.wire) registers the two commands in SUBCOMMANDS.
 """
 from __future__ import annotations
 

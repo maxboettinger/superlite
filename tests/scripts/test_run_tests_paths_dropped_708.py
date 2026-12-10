@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "script
 import run_tests  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
 
-RUN_TESTS = Path(run_tests.__file__)
+RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
 NOTE = "--fast paths not passed, .superlite/test-cmd.json has no {files}"
 LINE = f"run_tests: {NOTE}; the whole command runs: bash all.sh"
 

@@ -5,6 +5,7 @@ from test_fleet_plan_lead_906 import env  # noqa: F401  (fixture)
 import fleet_io as io  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 import status  # noqa: E402
+from superlite.fleet import lead_view  # noqa: E402
 
 PROG = "lead {} X: plan: none yet; workers busy 0; question: none"
 
@@ -30,7 +31,7 @@ def test_lead_hint_names_a_background_unlimited_wait(env, capsys):  # noqa: F811
 
 def test_timeout_prints_each_pending_leads_progress(world, capsys, monkeypatch):  # noqa: F811
     _setup(world)
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: PROG.format(wid) if w.get("role") == "lead" else None)
+    monkeypatch.setattr(lead_view, "lead_progress", lambda wid, w, full=False: PROG.format(wid) if w.get("role") == "lead" else None)
     io.wait(world.sd, None, 5000)
     assert capsys.readouterr().out.splitlines()[-2:] == ["TIMEOUT W1 W2", PROG.format("W1")]
 
@@ -50,14 +51,14 @@ def test_timeout_without_a_lead_is_unchanged(world, capsys):  # noqa: F811
 def test_progress_error_drops_only_that_line(world, capsys, monkeypatch):  # noqa: F811
     _setup(world)
     def boom(wid, w, full=False): raise OSError("gone")
-    monkeypatch.setattr(status, "lead_progress", boom)
+    monkeypatch.setattr(lead_view, "lead_progress", boom)
     assert io.wait(world.sd, ["W1"], 5000) == []
     assert capsys.readouterr().out.splitlines()[-1] == "TIMEOUT W1"
 
 
 def test_busy_line_has_no_progress(world, capsys, monkeypatch):  # noqa: F811
     _setup(world)
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: PROG.format(wid))
+    monkeypatch.setattr(lead_view, "lead_progress", lambda wid, w, full=False: PROG.format(wid))
     world.fh.states = [{"sl-proj-w1": "working", "sl-proj-w2": "done"}]
     (world.sd / "metrics.jsonl").write_text(json.dumps({"ev": "stop", "t": 3_000_000, "agent_id": "W2", "type": "x", "transcript": "", "last": "Status: DONE"}) + "\n")
     io.wait(world.sd, ["W1", "W2"], 5000, any_=True)

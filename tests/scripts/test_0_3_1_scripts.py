@@ -230,7 +230,7 @@ def test_stubs_ignore_draft_tasks(tmp_path):
 
 # ------------------------------------------------------------------ F5: packet source excerpts
 
-_spec = importlib.util.spec_from_file_location("pt_review_f5", SCRIPTS / "pt_review.py")
+_spec = importlib.util.spec_from_file_location("pt_review_f5", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "pt_review.py")
 pt_review = importlib.util.module_from_spec(_spec)
 sys.modules["pt_review_f5"] = pt_review
 _spec.loader.exec_module(pt_review)

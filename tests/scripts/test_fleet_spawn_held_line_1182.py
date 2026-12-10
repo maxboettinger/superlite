@@ -4,7 +4,7 @@ from test_fleet import world  # noqa: F401 (world is the fixture)
 from test_fleet_placement_spawn import pl, _fail_send  # noqa: F401 (pl is the fixture)
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_remote_worker as frw  # noqa: E402

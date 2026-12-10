@@ -5,7 +5,7 @@ from test_fleet_remote_worker import world, plan_for, record  # noqa: F401
 from test_fleet_remote_collect import env  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]

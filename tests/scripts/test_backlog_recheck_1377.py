@@ -6,7 +6,7 @@ import backlog
 import backlog_in_progress
 import backlog_intake
 import backlog_tracker as bt
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 HITS_OFF = "SUPERLITE_IN_PROGRESS_LIVE"
 

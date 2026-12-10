@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import os
 import re
 import subprocess
@@ -228,10 +229,10 @@ def test_drop_failure_writes_no_release_line(tmp_path, monkeypatch, capsys):
     root, p, sd = setup(tmp_path)
     # another test file may re-register sys.modules["plan_tools"]; the lazy import then returns that copy
     import importlib.util
-    spec = importlib.util.spec_from_file_location("plan_tools", SCRIPTS / "plan_tools.py")
+    spec = importlib.util.spec_from_file_location("plan_tools", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "plan_tools.py")
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
-    monkeypatch.setitem(sys.modules, "plan_tools", fresh)
+    monkeypatch.setitem(sys.modules, "superlite.workflow.plan_tools", fresh)
     for mod in {id(m): m for m in (plan_tools, fresh)}.values():
         monkeypatch.setattr(mod, "drop_sent", lambda *_a, **_k: False)
     before = snap(sd)

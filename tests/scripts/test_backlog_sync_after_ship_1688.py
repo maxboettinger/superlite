@@ -13,7 +13,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 def head(r):

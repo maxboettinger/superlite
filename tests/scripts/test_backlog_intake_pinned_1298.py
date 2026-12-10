@@ -11,7 +11,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
 import backlog_intake as bi  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 SHIPPED = "already shipped?: #5 in B7 (PR #608): planned anyway (pinned); sl backlog skip 5 drops it"
 B7 = {"id": "B7", "state": "shipped", "issues": [5], "pr": 608}
@@ -77,10 +77,10 @@ def bk(tmp_path, monkeypatch):
         block = {"status": "DONE", "files": [], "tests": "", "findings": [], "summary": "x", "batches": [NEW]}
         (sd / "fleet" / "reports" / "triage.md").write_text("Status: DONE\n```json\n" + json.dumps(block) + "\n```")
         return [{"id": ids[0], "status": "DONE"}]
-    fakes = {"fleet": types.SimpleNamespace(main=lambda argv: 0,
+    fakes = {"superlite.fleet.cli": types.SimpleNamespace(main=lambda argv: 0,
                                             spawn=lambda sd, plan, tier, project, role="implementer": {"id": "W1"}),
-             "fleet_state": types.SimpleNamespace(is_on=lambda sd: False),
-             "fleet_io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": label, wait=wait)}
+             "superlite.fleet.state": types.SimpleNamespace(is_on=lambda sd: False),
+             "superlite.fleet.io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": label, wait=wait)}
     for k, v in fakes.items():
         monkeypatch.setitem(sys.modules, k, v)
     return ns

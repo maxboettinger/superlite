@@ -9,7 +9,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import _workflow_previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
+from superlite.workflow import previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
 import plan_tools as ptm  # noqa: E402
 
 PLAN_TOOLS = SCRIPTS / "plan_tools.py"
@@ -107,7 +107,7 @@ def test_lint_prints_preview_warning(tmp_path):
     p = proj / "plan.md"
     p.write_text(plan_text(), encoding="utf-8")
     boot = tmp_path / "boot.py"
-    boot.write_text("import sys, runpy\nsys.path.insert(0, %r)\nimport _workflow_previews\nfrom pathlib import Path\n"
+    boot.write_text("import sys, runpy\nsys.path.insert(0, %r)\nimport _moved\nfrom superlite.workflow import previews as _workflow_previews\nfrom pathlib import Path\n"
                     "_workflow_previews.worktree_previews = lambda p: Path('/w/main')\n"
                     "sys.argv = [%r, 'lint', '--plan', %r]\nrunpy.run_path(%r, run_name='__main__')\n"
                     % (str(SCRIPTS), str(PLAN_TOOLS), str(p), str(PLAN_TOOLS)), encoding="utf-8")

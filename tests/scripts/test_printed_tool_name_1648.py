@@ -14,7 +14,7 @@ import plan_tools  # noqa: E402
 
 def reload(name):
     if name == "backlog_brief":  # its ship-tool rules (BUILD_TAIL ...) moved to fleet_brief_rules (W2.0), read once at import too
-        importlib.reload(importlib.import_module("_fleet_brief_rules"))
+        importlib.reload(importlib.import_module("superlite.fleet.brief_rules"))
     return importlib.reload(importlib.import_module(name))
 
 

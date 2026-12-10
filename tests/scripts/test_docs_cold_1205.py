@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines()
 REVIEWER = (ROOT / "agents" / "package-reviewer.md").read_text(encoding="utf-8")
-MUTATE = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "mutate.py").read_text(encoding="utf-8")
+MUTATE = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/workflow/mutate.py").read_text(encoding="utf-8")
 
 
 def row(prefix):

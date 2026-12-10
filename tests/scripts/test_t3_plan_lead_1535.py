@@ -6,7 +6,7 @@ import fleet_io  # noqa: E402
 import machine_load  # noqa: E402
 import trees  # noqa: E402
 import worker_backend as wb  # noqa: E402
-import _fleet_adapters as fa  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 
 class NoT3:

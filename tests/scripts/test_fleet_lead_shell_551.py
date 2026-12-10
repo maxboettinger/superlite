@@ -2,7 +2,7 @@
 import json
 import pytest
 from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from test_fleet_spawn_shell_retry import MSG, script, starts
 import fleet_lead as fl  # noqa: E402
 

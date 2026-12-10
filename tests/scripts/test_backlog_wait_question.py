@@ -66,7 +66,7 @@ def test_wait_parks_when_the_question_fix_cannot_be_sent(bk, capsys):
     bad["questions"][0]["question"] = "a" * 320
     qfile(wt, bad)
     bk.stops["W1"] = {"t": 2000, "last": "Status: NEEDS_DECISION"}
-    sys.modules["fleet_io"].main = lambda argv: 1
+    sys.modules["superlite.fleet.io"].main = lambda argv: 1
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 parked: invalid question.json: q1 question: 1 to 300 characters\n")
 
 

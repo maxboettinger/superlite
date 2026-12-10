@@ -2,7 +2,7 @@
 import os, subprocess, sys, threading, time
 import pytest
 from test_fleet_io import world, io  # noqa: F401
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 from test_fleet_wait_wave_683 import fleet, stop, _sleep  # noqa: F401
 
 LINE = "exited (exit code unknown: fleet wait is not its parent; read its output)"

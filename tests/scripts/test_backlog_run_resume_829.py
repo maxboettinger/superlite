@@ -4,7 +4,7 @@ from test_backlog_run import GIT, bk, brief_of, git, parked, run  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 CP = "- Checkpointed tasks (ledger .superlite/progress.md; hidden checkpoints are not in the commits above): "
 RV = "- Reviews (.superlite/fleet/reports): "

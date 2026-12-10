@@ -10,7 +10,7 @@ import fleet_restore as fr  # noqa: E402
 import fleet_report  # noqa: E402
 import fleet_state as fs  # noqa: E402
 
-SL = str(Path(fr.__file__).resolve().parent / "sl")
+SL = str(fr.SCRIPTS / "sl")
 TRUST = "Yes, I trust this folder"
 
 

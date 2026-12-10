@@ -18,7 +18,7 @@ RED = "printf '=== 1 failed, 2 passed in 0.40s ===\\n'; exit 1"
 
 
 def finish_mod():
-    spec = importlib.util.spec_from_file_location("finish_for_1602", SCRIPTS / "finish.py")
+    spec = importlib.util.spec_from_file_location("finish_for_1602", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "finish.py")
     mod = importlib.util.module_from_spec(spec)
     sys.path.insert(0, str(SCRIPTS))
     spec.loader.exec_module(mod)

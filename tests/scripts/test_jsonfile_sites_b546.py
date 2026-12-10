@@ -10,7 +10,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import jsonfile  # noqa: E402
-import _plan_tools_orchestrator  # noqa: E402
+from superlite.orchestrator import plan_ops as _plan_tools_orchestrator  # noqa: E402
 import plan_tools  # noqa: E402
 import testcmd  # noqa: E402
 

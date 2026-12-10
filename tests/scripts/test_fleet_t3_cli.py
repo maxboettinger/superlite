@@ -8,7 +8,7 @@ import t3_accounts  # noqa: E402
 import t3_projects  # noqa: E402
 import t3_registry  # noqa: E402
 import worker_backend as wb  # noqa: E402
-import _fleet_adapters as fa  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 STOP1 = "t3-stop: call t3_thread_interrupt threadId=thr-1 stop=true"
 

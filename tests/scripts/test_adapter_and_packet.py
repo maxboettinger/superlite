@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SDD = ROOT / "skills" / "subagent-driven-development"
 PROBE_RUN = SDD / "probes" / "probe_run.py"
-_spec = importlib.util.spec_from_file_location("pt_review_adapter_packet", SDD / "scripts" / "pt_review.py")
+_spec = importlib.util.spec_from_file_location("pt_review_adapter_packet", ROOT / "src" / "superlite" / "workflow" / "pt_review.py")  # moved there (W3.9)
 pt = importlib.util.module_from_spec(_spec)
 sys.modules["pt_review_adapter_packet"] = pt
 _spec.loader.exec_module(pt)

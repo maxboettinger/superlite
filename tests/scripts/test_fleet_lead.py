@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import fleet_io  # noqa: E402
 from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="argv and env are read from the in-process fake")
@@ -28,7 +28,7 @@ def test_spawn_lead_starts_in_the_worktree_without_prime(world, tmp_path, monkey
     r = fl.spawn_lead(world.sd, wt, "opus", env={"HOME": "/u"}, rc=rc)
     lsd, name = str((wt / ".superlite").resolve()), fleet.fs.agent_name(world.sd, "W1", root=wt, ident="lead")
     assert r == {"id": "W1", "name": name, "account": "claude3", "pane_id": "w6:p1", "agent": "lead", "model": "opus", "role": "lead", "lead_sd": lsd, "config": rc["id"]}
-    sl = str(Path(fl.__file__).resolve().parent / "sl")
+    sl = str(fl.SCRIPTS / "sl")
     assert ("start_agent", name, fl.lead_argv(sl, "opus", 400000, "xhigh", list(rc["lead"]["deny"]))) in world.fh.calls and not any(c[0] == "prompt" for c in world.fh.calls)
     env = next(c for c in world.fh.calls if c[0] == "create_workspace")[2]
     assert (env["SUPERLITE_FLEET_ROLE"], env["SUPERLITE_STATE_DIR"], env["SUPERLITE_FLEET_PARENT_DIR"]) == ("lead", lsd, str(world.sd.resolve()))

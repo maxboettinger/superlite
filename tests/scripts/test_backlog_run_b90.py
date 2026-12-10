@@ -51,7 +51,7 @@ def test_tell_refusals(bk, capsys, monkeypatch):
     assert texts(bk) == []
     running(bk)
     import sys
-    monkeypatch.setattr(sys.modules["fleet_io"], "main", lambda argv: 1)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "main", lambda argv: 1)
     assert run(capsys, "tell", "B1", "--text", "x") == (3, "BLOCKED: B1 lead W1 not told (fleet send failed)\n")
 
 

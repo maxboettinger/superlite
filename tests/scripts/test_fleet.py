@@ -6,8 +6,8 @@ from _fixtures import FIXTURES
 from test_accounts import LIMIT_KEYS, acc, lim
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_panes  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"

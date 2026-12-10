@@ -9,7 +9,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402
 import usage_limits as ul  # noqa: E402

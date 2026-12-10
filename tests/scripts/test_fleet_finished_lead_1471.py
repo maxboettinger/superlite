@@ -84,10 +84,10 @@ def test_live_owner_kept_open_line(world, lead, monkeypatch, capsys):
 
 
 def test_lead_plan_error_falls_back_to_the_spawn_plan(world, lead, monkeypatch, capsys):
-    import status
+    from superlite.fleet import lead_view
 
     def boom(w):
         raise RuntimeError("x")
-    monkeypatch.setattr(status, "lead_plan", boom)
+    monkeypatch.setattr(lead_view, "lead_plan", boom)
     fleet.stop(world.sd, ["W1"])
     assert "W1 lead run archived:" in capsys.readouterr().err

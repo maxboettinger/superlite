@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS.parents[2] / "src" / "superlite" / "workflow" / f"{name}.py")  # both moved there (W3.9)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)

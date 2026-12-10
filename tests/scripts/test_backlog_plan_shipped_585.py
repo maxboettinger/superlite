@@ -3,7 +3,7 @@ import pytest
 import test_backlog_cli as tc
 from test_backlog_cli import bk, cli, load, BATCH, bs, bl  # noqa: F401
 import backlog_tracker
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 TWO = {**BATCH, "issues": [2]}
 REAL_SUBJECTS = bl._subjects  # saved before the autouse fake patches it; no importlib.reload mid-suite

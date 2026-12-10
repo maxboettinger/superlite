@@ -185,8 +185,8 @@ def test_spawn_calls_fleet_io_brief_refusal(world, capsys, monkeypatch):
 
 def test_location_message_lives_only_in_fleet_io():
     lit = "is outside the project, the run folder and the plugin skills folder; a worker cannot read it"
-    assert lit not in (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
-    assert (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8").count(lit) == 1
+    assert lit not in (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8")
+    assert (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8").count(lit) == 1
 
 
 def test_brief_and_constraint_paths_share_one_line(world, capsys, tmp_path):

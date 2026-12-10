@@ -7,7 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_placement as fp  # noqa: E402
 import fleet_remote  # noqa: E402
-import _fleet_remote_shell  # noqa: E402
+from superlite.fleet import remote_shell as _fleet_remote_shell  # noqa: E402
 import herdr_client as hc  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

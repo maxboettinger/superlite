@@ -9,7 +9,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import trees  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 UDID = "4F1A2B3C-0000-4000-8000-00000000000A"
 STAND_IN = """import json, sys

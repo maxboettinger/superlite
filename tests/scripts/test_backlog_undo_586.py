@@ -9,7 +9,7 @@ import fleet  # noqa: E402
 import fleet_state  # noqa: E402
 from superlite.core.stores import fleet as fleet_store  # noqa: E402 | workers moved there (W2.0); backlog_undo reads it there
 import ship_lock  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 def test_unskip_removes_int_and_key():

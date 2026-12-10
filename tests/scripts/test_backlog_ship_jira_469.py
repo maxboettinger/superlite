@@ -7,7 +7,7 @@ import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 VIEW = ["acli", "jira", "workitem", "view"]
 
@@ -117,7 +117,7 @@ def test_merge_jira_batch_closes_and_reports(sh, capsys, quiet, monkeypatch):
 
 def test_done_closes_jira_too(sh, capsys, quiet, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE", raising=False); monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=lambda sd, ids: None))
     monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     issues(sh, "PIX-1", state="parked")
     ship_lock.acquire(sh.lock, {"batch": "B1", "lead": "W1", "agent": AG, "repo": "o/r"}, None, 9_000)

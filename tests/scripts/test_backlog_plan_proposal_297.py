@@ -6,7 +6,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 Q = {"questions": [{"question": "Which store?", "header": "Dependencies!",
                     "options": [{"label": "A (Recommended)", "description": "a"}, {"label": "B", "description": "b"}]}]}

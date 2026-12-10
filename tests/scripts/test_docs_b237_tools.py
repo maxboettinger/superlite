@@ -34,14 +34,14 @@ def test_backlog_rows_name_note_size_left_out_and_by():
 def test_commit_task_row():
     parts = ("import check skipped (__main__ runs the program)", "TimeoutExpired", "SUPERLITE_IMPORT_TIMEOUT")
     check("commit_task", *parts)
-    src("commit_task.py", *parts)
+    src("../../../src/superlite/workflow/commit_task.py", *parts)
 
 
 def test_run_tests_and_trees_rows():
     check("trees", "tree index not updated", "kept at base")
     check("run_tests", "changed in the run root while the tests ran", "[run folder", "found no scheme or package", '"cwd"')
     src("../../../src/superlite/gitops/trees.py", "tree index not updated")  # trees moved there (W2-B)
-    src("run_tests.py", "kept at base", "changed in the run root while the tests ran", "[run folder", "found no scheme or package", '"cwd"')
+    src("../../../src/superlite/workflow/run_tests.py", "kept at base", "changed in the run root while the tests ran", "[run folder", "found no scheme or package", '"cwd"')
 
 
 def test_finish_and_dispatch_rows():

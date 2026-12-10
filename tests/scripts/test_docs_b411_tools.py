@@ -23,7 +23,7 @@ def test_commit_task_probe_hint_1323():
     assert ("`Tn: probe files committed: F ... (a background probe_run wrote them; only if ruled no defect: "
             "sl probe_run --dismiss ID --plan P; a test for a fixed defect stays)`") in r
     assert "without a `test_probe_*.py` file among F the line ends `(a background probe_run wrote them)` (#1323)" in r
-    code = src("commit_task.py")
+    code = src("../../../src/superlite/workflow/commit_task.py")
     assert "; only if ruled no defect: sl probe_run --dismiss " in code
     assert "; a test for a fixed defect stays" in code and "(a background probe_run wrote them{hint})" in code
 
@@ -50,7 +50,7 @@ def test_pt_review_keyword_spans_1319():
             "or only `->` follows (`async throws -> Data`, `public readonly`)") in r
     assert "keeps its name (`func open()`, `var type: String`, `func suspend()`) (#1319))." in r
     assert r.index("a comparison) declare nothing") < r.index("(#1319)") < r.index("The packet diffs")
-    assert 'NON_NAME_WORDS = frozenset({"throws", "rethrows", "readonly", "suspend"})' in src("pt_review.py")
+    assert 'NON_NAME_WORDS = frozenset({"throws", "rethrows", "readonly", "suspend"})' in src("../../../src/superlite/workflow/pt_review.py")
 
 
 def test_backlog_ship_stuck_stop_1291():
@@ -61,7 +61,7 @@ def test_backlog_ship_stuck_stop_1291():
     assert "park the batch and release the ship lock, and count neither as a run nor as a wait" in r
     assert "`lock released, B parked: main runs the rerun, then sl backlog ship B merge --from-main`" in r
     assert r.index("is a healthy wait (a `RERUN:` line") < r.index("(#1291)") < r.index("`merge` closes the tracker side")
-    code = src("backlog_ship.py")
+    code = src("../../../src/superlite/backlog/ship.py")
     for s in ("stuck check", "(status {status}, conclusion {conclusion})", "; rerun: ", "gh run rerun ",
               " on GitHub", " at {url}", "PR #{n} {stuck}",
               "lock released, {bid} parked: main runs the rerun, then sl backlog ship {bid} merge --from-main",

@@ -34,16 +34,16 @@ NAMED = [  # (row, text the row holds exactly once)
     ("accounts", "of any age"),
 ]
 CODE = [  # (script, literal its source holds)
-    ("run_tests.py", 'ap.add_argument("--worker", default=None, metavar="NAME"'),
-    ("run_tests.py", "--worker NAME: 1 to 64 letters, digits, - or _ (got "),
-    ("run_tests.py", "of the run root: {names(lacks)}"),
-    ("run_tests.py", "changed while the tests ran: {names(drift)}"),
+    ("../../../src/superlite/workflow/run_tests.py", 'ap.add_argument("--worker", default=None, metavar="NAME"'),
+    ("../../../src/superlite/workflow/run_tests.py", "--worker NAME: 1 to 64 letters, digits, - or _ (got "),
+    ("../../../src/superlite/workflow/run_tests.py", "of the run root: {names(lacks)}"),
+    ("../../../src/superlite/workflow/run_tests.py", "changed while the tests ran: {names(drift)}"),
     ("../../../src/superlite/core/machine_load.py", "gave up after {k} check"),
     ("../../../src/superlite/core/machine_load.py", '"room comes when "'),
-    ("fleet.py", '"; rerun later, or pass --over-limit"'),
-    ("fleet_state.py", "now also serves {target} ({_count(held)} workers)"),
-    ("fleet.py", "placement: account {acct} skipped on {machine} (not signed in there); local"),
-    ("fleet_io.py", 'extra["status_reported"]'),
+    ("../../../src/superlite/fleet/cli.py", '"; rerun later, or pass --over-limit"'),
+    ("../../../src/superlite/fleet/state.py", "now also serves {target} ({_count(held)} workers)"),
+    ("../../../src/superlite/fleet/cli.py", "placement: account {acct} skipped on {machine} (not signed in there); local"),
+    ("../../../src/superlite/fleet/io.py", 'extra["status_reported"]'),
     ("../../../src/superlite/core/accounts.py", "whatever its age, minus limits that have reset"),
 ]
 

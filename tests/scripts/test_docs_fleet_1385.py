@@ -36,9 +36,9 @@ def test_wait_pid_doc():
 
 
 @pytest.mark.parametrize("script,message", [
-    ("fleet_roles.py", "cannot read a remote system (no ssh;"),
-    ("fleet_io.py", "DONE_WITH_CONCERNS without concerns: read"),
-    ("fleet_io.py", "exit code unknown: fleet wait is not its parent")])
+    ("../../../src/superlite/fleet/roles.py", "cannot read a remote system (no ssh;"),
+    ("../../../src/superlite/fleet/io.py", "DONE_WITH_CONCERNS without concerns: read"),
+    ("../../../src/superlite/fleet/io.py", "exit code unknown: fleet wait is not its parent")])
 def test_quoted_messages_exist(script, message):
     assert message in (SDD_DIR / "scripts" / script).read_text(encoding="utf-8")
 

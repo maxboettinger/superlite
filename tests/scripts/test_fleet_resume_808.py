@@ -4,7 +4,7 @@ import pytest
 from test_fleet_io import world, io  # noqa: F401
 import fleet_report
 import fleet_resume
-import _fleet_wire
+from superlite.fleet import wire as _fleet_wire
 
 
 class HE(Exception):

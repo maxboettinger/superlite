@@ -16,11 +16,11 @@ NAMED = [  # (section, text the section holds exactly once)
 ]
 CODE = [  # (script, literal its source holds)
     ("../../../src/superlite/core/machine_load.py", '("" if lim else "; no count cap")'),
-    ("fleet_restore.py", 'f"fleet restore: nothing to restore in {sd}"'),
-    ("fleet_report.py", '"tests": "<test command and result line, with the tree and result bundle run_tests named>"'),
-    ("run_tests.py", "print(f\"run_tests: {'tested ' if tree else ''}{tail}\""),
-    ("run_tests.py", 'print(f"run_tests: WARNING: {note}"'),
-    ("run_tests.py", "is outside the tree {TESTED['tree']}: it may hold another build's results"),
+    ("../../../src/superlite/fleet/restore.py", 'f"fleet restore: nothing to restore in {sd}"'),
+    ("../../../src/superlite/fleet/report.py", '"tests": "<test command and result line, with the tree and result bundle run_tests named>"'),
+    ("../../../src/superlite/workflow/run_tests.py", "print(f\"run_tests: {'tested ' if tree else ''}{tail}\""),
+    ("../../../src/superlite/workflow/run_tests.py", 'print(f"run_tests: WARNING: {note}"'),
+    ("../../../src/superlite/workflow/run_tests.py", "is outside the tree {TESTED['tree']}: it may hold another build's results"),
 ]
 
 

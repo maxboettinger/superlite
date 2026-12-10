@@ -6,9 +6,9 @@ from _fixtures import FIXTURES
 from test_fleet import FakeHerdr
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_panes  # noqa: E402
-import _fleet_remote_shell  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import remote_shell as _fleet_remote_shell  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_remote as fr  # noqa: E402

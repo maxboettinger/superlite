@@ -8,8 +8,8 @@ import backlog  # noqa: E402
 import backlog_brief as bb  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state  # noqa: E402
-import _backlog_base  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import trees  # noqa: E402
 
 GB = 1024 ** 3

@@ -7,7 +7,7 @@ import pytest
 from test_fleet_remote_worker import plan_for, rw, world  # noqa: F401 (fixture)
 from test_plan_tools import make_plan
 import dispatch
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 import plan_tools
 

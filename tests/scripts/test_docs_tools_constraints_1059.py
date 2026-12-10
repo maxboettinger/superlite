@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FLEET = ROOT / "skills" / "subagent-driven-development" / "scripts" / "fleet_io.py"
+FLEET = ROOT / "src" / "superlite" / "fleet" / "io.py"  # moved there (W3.9)
 
 
 def _row() -> str:

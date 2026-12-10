@@ -39,7 +39,7 @@ def test_skill_final_review_names_unverified_and_rounds():
 
 
 def test_skill_names_corrections_add():
-    assert "corrections add" in (ROOT / "skills/subagent-driven-development/scripts/finish.py").read_text(encoding="utf-8")
+    assert "corrections add" in (ROOT / "src/superlite/workflow/finish.py").read_text(encoding="utf-8")
 
 
 def test_gates_md_row():

@@ -3,13 +3,14 @@ import sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_lead  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_waits  # noqa: E402
 import status  # noqa: E402
+from superlite.fleet import lead_view  # noqa: E402
 
 REFUSE = "error: --role lead takes no --tier, --machine, --for-dispatch, --for-review, --package or --note"
 
@@ -118,7 +119,7 @@ def test_status_prints_lead_progress(env, monkeypatch, capsys):
         "W1": {"name": "sl-l", "role": "lead", "state": "busy", "lead_sd": str(b / ".superlite"), "pane_id": "p"},
         "W2": {"name": "sl-i", "state": "busy", "pane_id": "q"}}})
     line = "lead W1 x: plan: none yet; workers busy 0; question: none"
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: line if wid == "W1" else None, raising=False)
+    monkeypatch.setattr(lead_view, "lead_progress", lambda wid, w, full=False: line if wid == "W1" else None, raising=False)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
     assert fleet.main(["status"]) == 0
     lines = capsys.readouterr().out.splitlines()

@@ -7,6 +7,7 @@ import fleet  # noqa: E402
 import fleet_io as io  # noqa: E402
 import fleet_waits  # noqa: E402
 import status  # noqa: E402
+from superlite.fleet import lead_view  # noqa: E402
 
 IDS = [f"T{n}" for n in range(1, 101)]
 A, B = "waiting on T0 commit", "coordinator rebases onto main first"
@@ -119,7 +120,7 @@ def _keyword_only(wid, w, *, full=False):
 def test_fleet_status_passes_full_by_keyword(world, capsys, monkeypatch):  # noqa: F811
     _busy_lead(world)
     monkeypatch.chdir(world.proj)
-    monkeypatch.setattr(status, "lead_progress", _keyword_only)
+    monkeypatch.setattr(lead_view, "lead_progress", _keyword_only)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
     monkeypatch.setattr(fleet, "agent_gone", lambda name: False)
     monkeypatch.setattr(fleet, "_ended_stop", lambda *a: None)
@@ -129,6 +130,6 @@ def test_fleet_status_passes_full_by_keyword(world, capsys, monkeypatch):  # noq
 
 def test_fleet_wait_passes_full_by_keyword(world, capsys, monkeypatch):  # noqa: F811
     _busy_lead(world)
-    monkeypatch.setattr(status, "lead_progress", _keyword_only)
+    monkeypatch.setattr(lead_view, "lead_progress", _keyword_only)
     io.wait(world.sd, ["W1"], 5000, task_ids=True)
     assert "fake W1 full=True" in capsys.readouterr().out

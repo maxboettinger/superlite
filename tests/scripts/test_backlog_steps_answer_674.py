@@ -10,7 +10,7 @@ import backlog_answer as ba  # noqa: E402
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import backlog as bl  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 QT = "Store assets?"
 STEP = {"runs": "main", "command": "git lfs install"}

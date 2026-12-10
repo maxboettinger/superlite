@@ -8,7 +8,7 @@ from backlog_fixtures import batch as b
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 CMD = ["council run --stage plan"]
 
@@ -22,7 +22,7 @@ def bg(bk, monkeypatch):
         if box.exc:
             raise box.exc
         return list(box.cmds)
-    monkeypatch.setitem(sys.modules, "fleet_waits", types.SimpleNamespace(bg_commands=bg_commands))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.waits", types.SimpleNamespace(bg_commands=bg_commands))
     return box
 
 

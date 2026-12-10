@@ -104,6 +104,8 @@ for d in sys.argv[3:]:
     for f in pathlib.Path(d).glob("*.py"):
         if f.stem.startswith("_") or f.stem in ("fleet_io", "backlog_run"): continue  # routed helpers
         s = f.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"_moved\.alias\(__name__, [\x22\x27]([\w.]+)", s)  # a flat shim: its packaged module holds the parser
+        if m: s = (f.parents[3] / "src" / (m.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8", errors="replace")
         if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(f.stem)
 cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]
 m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]

@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from test_plan_tools import make_plan
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 
 CLAIMED = "Also edit (claimed): a.py (ruled to this task in the run's ledger by commit_task --claim or --also; commit_task commits them with this task)"

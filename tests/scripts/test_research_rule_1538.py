@@ -41,7 +41,7 @@ def test_cut_red_flag_rules_live_elsewhere():
     assert "commit_task T3 T5 --plan $PLAN --dispatch" in step4
     for rel in ("agents/implementer.md", "agents/fixer-opus.md"):
         assert "by PID" in (ROOT / rel).read_text(encoding="utf-8"), rel
-    assert "Kill processes by PID only" in (SK / "subagent-driven-development/scripts/build_prime.py").read_text(encoding="utf-8")
+    assert "Kill processes by PID only" in (ROOT / "src/superlite/workflow/build_prime.py").read_text(encoding="utf-8")  # moved there (W3.9)
 
 
 def test_feature_and_refactor_read_step_names_researcher():

@@ -6,7 +6,7 @@ import pytest
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
@@ -335,7 +335,7 @@ def remote(world, monkeypatch):
     frw = types.SimpleNamespace(sent=[], st={"sl-proj-w2": "working"})
     frw.send_brief = lambda sd, wid, brief, label="": (frw.sent.append((wid, brief, label)), label or "Q1")[1]
     frw.states = lambda sd: frw.st
-    monkeypatch.setitem(sys.modules, "fleet_remote_worker", frw)
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_worker", frw)
     return frw
 
 def busy_w2(world):
@@ -393,7 +393,7 @@ def rwrite(world, remote, monkeypatch):
     def collect(sd, wid, report):
         col.seen.append((wid, report["status"])); return col.result(report) if col.result else report
     col.collect = collect
-    monkeypatch.setitem(sys.modules, "fleet_remote_collect", col)
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_collect", col)
     return col
 
 def stop_w2(world, tmp_path, text="Status: DONE\nFiles: src/c.py"):

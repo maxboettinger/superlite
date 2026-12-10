@@ -14,7 +14,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_brief as bb  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 import orchestrator  # noqa: E402
 
@@ -100,7 +100,7 @@ def merge_setup(sh, capsys, tmp_path, bid, rc, out):
 
 def test_merge_archives_before_maxapp_ship(sh, capsys, tmp_path, monkeypatch):
     r, fake, argv = merge_setup(sh, capsys, tmp_path, "B1", 0, "merged #12 as abc\n")
-    monkeypatch.setattr(sys.modules["backlog_ship"], "_run", fake)
+    monkeypatch.setattr(sys.modules["superlite.backlog.ship"], "_run", fake)
     code, text = ship(capsys, *argv)
     assert code == 0 and r.at_ship == [False]
     assert "B1 lead run archived: " in text
@@ -113,14 +113,14 @@ RED = "lock held: fix with fixers (reopen the run first: sl orchestrator set ai 
 @pytest.mark.parametrize("bid, tail", [("B1", RED), ("B8", "lock held: fix with fixers, commit, run merge again")])
 def test_merge_red_after_archive_says_reopen(sh, capsys, tmp_path, monkeypatch, bid, tail):
     _, fake, argv = merge_setup(sh, capsys, tmp_path, bid, 3, "check failed\n")
-    monkeypatch.setattr(sys.modules["backlog_ship"], "_run", fake)
+    monkeypatch.setattr(sys.modules["superlite.backlog.ship"], "_run", fake)
     code, text = ship(capsys, *argv)
     assert code == 6 and text.rstrip().endswith("; " + tail)
 
 
 def removal_setup(tmp_path, monkeypatch):
     r = lead_run(tmp_path, "B1")
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=lambda sd, ids: None))
     r.b = batch("B1", ["a.py"], "running", lead="W1", worktree=str(r.wt), branch="feat")
     bs.update(bs.path(r.main), lambda d: d.update({"repo": "o/r", "batches": [r.b]}))
     r.at_removal = []
@@ -167,5 +167,5 @@ def test_archive_step_without_a_lead_brief_leaves_fleet_lead_alone(tmp_path, mon
     (tmp_path / "wt" / ".superlite" / "briefs").mkdir(parents=True)
     if brief:
         (tmp_path / "wt" / ".superlite" / "briefs" / "lead.md").write_text(brief)
-    monkeypatch.setitem(sys.modules, "fleet_lead", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "superlite.fleet.lead", types.SimpleNamespace())
     assert backlog_run._archive_lead(tmp_path, tmp_path / "wt", "B1") == []

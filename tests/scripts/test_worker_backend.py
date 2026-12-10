@@ -12,9 +12,9 @@ import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import worker_backend as wb  # noqa: E402
-import _fleet_adapters as fa  # noqa: E402
-import _fleet_panes  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 
 
 class HErr(Exception):

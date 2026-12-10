@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import batch_cost  # noqa: E402
-import _backlog_shipped  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import fleet_io  # noqa: E402
 import main_cost  # noqa: E402
 import report  # noqa: E402

@@ -75,7 +75,7 @@ def test_finish_and_commit_texts():
 
 
 def test_quoted_strings_exist():
-    plan_tools = ROOT / "skills" / "subagent-driven-development" / "scripts" / "plan_tools.py"
+    plan_tools = ROOT / "src" / "superlite" / "workflow" / "plan_tools.py"  # moved there (W3.9)
     probe = ROOT / "skills" / "subagent-driven-development" / "probes" / "probe_run.py"
     assert "has a dry-run flag" in plan_tools.read_text()
     assert "adapter's run= predates the sandbox; rebuild with plan_tools adapter" in probe.read_text()

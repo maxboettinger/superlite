@@ -15,12 +15,12 @@ def run(bk, monkeypatch):
     ns = types.SimpleNamespace(routed=[], standing=[], exc=None, bk=bk)
     def main(argv):
         ns.routed.append(list(argv))
-        ns.standing.append(dict(sys.modules["backlog_brief"].STANDING))
+        ns.standing.append(dict(sys.modules["superlite.backlog.brief"].STANDING))
         if ns.exc:
             raise ns.exc
         return 0
-    monkeypatch.setitem(sys.modules, "backlog_run", types.SimpleNamespace(main=main))
-    monkeypatch.setitem(sys.modules, "backlog_brief", real_brief)
+    monkeypatch.setitem(sys.modules, "superlite.backlog.run", types.SimpleNamespace(main=main))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", real_brief)
     p = bs.path(bk.root)
     def seed(d):
         d["batches"] = [{"id": "B1", "state": "planned", "issues": [1], "files": ["a.py"], "depends": [], "decisions": []}]

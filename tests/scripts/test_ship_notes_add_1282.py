@@ -34,7 +34,7 @@ def test_add_appends_to_the_notes_and_the_record(sh, capsys):
 def test_add_rewrites_the_summary(sh, capsys, monkeypatch):
     merged(sh, capsys)
     seen = []
-    monkeypatch.setitem(sys.modules, "backlog_brief", types.SimpleNamespace(
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", types.SimpleNamespace(
         summary=lambda b, notes: seen.append(notes) or f"S {b['pr']}\n", scope_rulings=lambda n: []))
     assert ship(capsys, "B1", "notes", "--add", "Ruling: [scope] gate run by hand")[0] == 0
     assert seen == ["Ruling: x\nFollow-up: y\nRuling: [scope] gate run by hand\n"]

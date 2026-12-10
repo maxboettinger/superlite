@@ -396,7 +396,7 @@ def test_review_subcommands_route_to_pt_review(monkeypatch):
     calls = []
     fake = types.ModuleType("pt_review")
     fake.main = lambda argv: calls.append(list(argv)) or 0
-    monkeypatch.setitem(sys.modules, "pt_review", fake)
+    monkeypatch.setitem(sys.modules, "superlite.workflow.pt_review", fake)
     for sub in ("adapter", "packet", "contract"):
         assert plan_tools.main([sub, "--plan", "x.md"]) == 0
     assert calls == [[s, "--plan", "x.md"] for s in ("adapter", "packet", "contract")]

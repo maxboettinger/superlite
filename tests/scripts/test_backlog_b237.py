@@ -2,7 +2,7 @@ import json
 import pytest
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 def seed_outside(bk, outside, batches=()):

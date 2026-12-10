@@ -12,7 +12,7 @@ import run_config  # noqa: E402
 
 
 def spy(monkeypatch):
-    mod, seen = sys.modules["fleet_lead"], []
+    mod, seen = sys.modules["superlite.fleet.lead"], []
     orig = mod.spawn_lead
 
     def spawn(main_sd, wt, model="opus", env=None, rc=None):

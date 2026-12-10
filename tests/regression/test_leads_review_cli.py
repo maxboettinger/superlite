@@ -42,7 +42,7 @@ def test_merge_reads_notes_before_maxapp_removes_the_worktree(sh, capsys, monkey
     locked(sh, capsys)
     (sh.wt / ".superlite").mkdir(); (sh.wt / ".superlite" / "notes.md").write_text("Ruling: keep\n")
     seen = {}
-    monkeypatch.setitem(sys.modules, "backlog_brief", type("M", (), {"summary": staticmethod(lambda b, n: seen.setdefault("n", n) or "x")}))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", type("M", (), {"summary": staticmethod(lambda b, n: seen.setdefault("n", n) or "x")}))
     def run(cmd, cwd, timeout=None):
         if cmd[:2] != ["maxapp", "ship"]:
             return 0, "CLOSED"

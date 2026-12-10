@@ -9,7 +9,7 @@ from test_backlog_cli import bk, cli, load  # noqa: F401
 import backlog as bl
 import backlog_followups as bf
 import backlog_state as bs
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 import feedback_privacy as fp
 
 REAL_CREATE = bf.create_issue

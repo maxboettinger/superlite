@@ -49,11 +49,11 @@ def test_ship_lock_line_names_checks_and_grace():
 
 
 def test_quoted_text_is_in_the_scripts():
-    assert "BLOCKED: sl backlog note runs only in the main session" in read("backlog.py")
-    run = read("backlog_run.py")
+    assert "BLOCKED: sl backlog note runs only in the main session" in read("../../../src/superlite/backlog/cli.py")
+    run = read("../../../src/superlite/backlog/run.py")
     assert "still goes into every later lead brief; sl backlog note /dev/null clears it" in run
     assert "start retried every {a.retry} s until --timeout" in run
-    ship = read("backlog_ship.py")
+    ship = read("../../../src/superlite/backlog/ship.py")
     assert "refused: uncommitted changes in the worktree (" in ship
     assert "lock held: fix it, then run sl backlog ship {bid} lock again" in ship
     assert "LIVE_GRACE_MS = 120000" in read("../../../src/superlite/gitops/ship_lock.py")  # ship_lock moved there (W2-B)

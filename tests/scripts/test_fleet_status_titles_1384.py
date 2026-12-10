@@ -9,6 +9,7 @@ import fleet  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_waits  # noqa: E402
 import status  # noqa: E402
+from superlite.fleet import lead_view  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TITLE = "  1/3 parser (T1, checkpointed)"
@@ -26,12 +27,12 @@ def env(tmp_path, monkeypatch):
     fs.save(a / ".superlite", {**fs.default(), "on": True, "workers": {
         "W1": {"name": "sl-l", "role": "lead", "state": "busy", "lead_sd": str(b / ".superlite"), "pane_id": "p"}}})
     monkeypatch.chdir(a)
-    monkeypatch.setattr(status, "lead_progress", lambda wid, w, full=False: LEAD, raising=False)
+    monkeypatch.setattr(lead_view, "lead_progress", lambda wid, w, full=False: LEAD, raising=False)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
 
 
 def test_titles_prints_task_lines_under_the_lead(env, monkeypatch, capsys):
-    monkeypatch.setattr(status, "task_title_lines", lambda wid, w: [TITLE], raising=False)
+    monkeypatch.setattr(lead_view, "task_title_lines", lambda wid, w: [TITLE], raising=False)
     assert fleet.main(["status", "--titles"]) == 0
     lines = capsys.readouterr().out.splitlines()
     i = lines.index(LEAD)
@@ -41,7 +42,7 @@ def test_titles_prints_task_lines_under_the_lead(env, monkeypatch, capsys):
 def test_status_without_titles_is_unchanged(env, monkeypatch, capsys):
     def boom(wid, w):
         raise AssertionError("task_title_lines called")
-    monkeypatch.setattr(status, "task_title_lines", boom, raising=False)
+    monkeypatch.setattr(lead_view, "task_title_lines", boom, raising=False)
     assert fleet.main(["status"]) == 0
     assert TITLE not in capsys.readouterr().out
 

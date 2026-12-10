@@ -6,8 +6,8 @@ import json
 import _t3fake
 import pytest
 from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
-import _fleet_panes  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import t3_ready  # noqa: E402
 import t3_registry  # noqa: E402

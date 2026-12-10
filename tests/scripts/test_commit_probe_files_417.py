@@ -75,6 +75,6 @@ def test_unchanged_recheckpoint_no_line(tmp_path):
 
 
 def test_no_false_positive_wording_left():
-    src = (SCRIPTS / "commit_task.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/workflow/commit_task.py").read_text(encoding="utf-8")
     assert "a false positive: sl probe_run" not in src
     assert "only if ruled no defect: sl probe_run --dismiss ID --plan P; a test for a fixed defect stays" in src

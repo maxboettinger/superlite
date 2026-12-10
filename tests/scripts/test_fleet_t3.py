@@ -10,7 +10,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import accounts  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_t3  # noqa: E402
@@ -33,7 +33,7 @@ def world(tmp_path, monkeypatch):
         account_of_instance=lambda instance, listing, inst=None: {"claudeAgent_c1": "claude1", "claudeAgent_c4": "claude4"}.get(instance),
         live_counts=lambda own, listing, inst=None: {"claude3": 1, "own": sorted(own), "listing": listing, "inst": inst},
     )
-    monkeypatch.setitem(sys.modules, "t3_accounts", fake)
+    monkeypatch.setitem(sys.modules, "superlite.fleet.t3_accounts", fake)
     monkeypatch.setattr(accounts, "read_listing", lambda env=None: LISTING)
     return w
 
@@ -195,7 +195,7 @@ def test_live_delegates(world):
 
 def test_spawn_delegates(world, sd, monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "t3_spawn", SimpleNamespace(spawn=lambda *a, **k: seen.append((a, k)) or {"id": "W1"}))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.t3_spawn", SimpleNamespace(spawn=lambda *a, **k: seen.append((a, k)) or {"id": "W1"}))
     got = fleet_t3.T3Backend().spawn(sd, "plan.md", None, "/r", {}, {"A": "1"}, "implementer", None, brief=True)
     assert got == {"id": "W1"}
     assert seen == [((sd, "plan.md", None, "/r", {}, {"A": "1"}, "implementer", None), {"brief": True})]

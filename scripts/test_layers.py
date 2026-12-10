@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 HERE = str(Path(__file__).resolve().parent)
-if HERE not in sys.path:  # tests load this file by path, so the sibling script is not importable yet
+if HERE not in sys.path and "layer_store" not in sys.modules:  # tests load this file by path, so the sibling script is not importable yet; run_tests loads it first
     sys.path.insert(0, HERE)
 import layer_store  # noqa: E402
 

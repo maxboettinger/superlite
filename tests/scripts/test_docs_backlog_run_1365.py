@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / "skills/subagent-driven-development/backlog-main.md").read_text().splitlines()
 TOOLS = (ROOT / "docs/tools.md").read_text().splitlines()
-RUN = (ROOT / "skills/subagent-driven-development/scripts/backlog_run.py").read_text()
+RUN = (ROOT / "src/superlite/backlog/run.py").read_text()  # moved there (W3.9)
 
 
 def item(n):

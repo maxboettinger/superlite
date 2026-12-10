@@ -4,7 +4,7 @@ import types
 import pytest
 
 from test_backlog_cli import bk, briefed, cli, load, BATCH, bl  # noqa: F401  bk is the CLI fixture
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 ACLI = [{"key": "PIX-1", "fields": {"summary": "One", "description": {"type": "doc", "version": 1, "content": [
     {"type": "paragraph", "content": [{"type": "text", "text": "body one"}]}]}}},

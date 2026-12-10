@@ -3,7 +3,7 @@ import pytest
 from test_backlog_run import bk, get, run, running, br, bs  # noqa: F401
 from test_backlog_run_loop_673 import clock  # noqa: F401
 from test_fleet import REAL, world  # noqa: F401
-import _fleet_panes  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import usage_limits
 
 LIMIT = "You've hit your 5-hour limit, resets 2:20pm"
@@ -63,7 +63,7 @@ def test_resume_send_fails_parks(bk, capsys, monkeypatch):
     run(capsys, "wait", "--timeout", "0")
     until = get(bk, "B1")["limited_until"]
     monkeypatch.setattr(br, "_now_ms", lambda: until + br.RESUME_MS)
-    monkeypatch.setattr(__import__("sys").modules["fleet_io"], "main", lambda argv: 1)
+    monkeypatch.setattr(__import__("sys").modules["superlite.fleet.io"], "main", lambda argv: 1)
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["state"] == "parked" and x["reason"].startswith("usage limit reset: resume not delivered")
@@ -118,7 +118,7 @@ def test_background_limit_stop_passes_the_gate(bk, capsys):
 def test_report_with_status_after_limit_quote_parks(bk, capsys, monkeypatch):
     limited(bk, text="You have hit your limit, resets 2pm ...")
     bk.stops["W1"]["transcript"] = "t.jsonl"
-    monkeypatch.setattr(__import__("sys").modules["fleet_io"], "report_text", lambda t: "You have hit your limit, resets 2pm\nmore\nStatus: BLOCKED x", raising=False)
+    monkeypatch.setattr(__import__("sys").modules["superlite.fleet.io"], "report_text", lambda t: "You have hit your limit, resets 2pm\nmore\nStatus: BLOCKED x", raising=False)
     rc, out = run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["state"] == "parked" and "limited_until" not in x and "paused" not in out
@@ -143,7 +143,7 @@ def spawn_fails(monkeypatch, lines):
         for x in lines:
             print(x)
         raise SystemExit(3)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", boom)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", boom)
 
 
 def test_start_names_a_headroom_failure(bk, capsys, monkeypatch):

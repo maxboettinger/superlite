@@ -12,7 +12,7 @@ from test_fleet_wait_stale_stop_1165 import REPORT
 from test_fleet_wait_bg_1180 import PAUSED
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_state as fs  # noqa: E402
 

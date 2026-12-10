@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+SCRIPTS = PLUGIN_ROOT / "skills" / "subagent-driven-development" / "scripts"  # the flat tool shims and the `sl` launcher
 HARNESS_ENV = [("CLAUDECODE", "claude-code")]
 
 

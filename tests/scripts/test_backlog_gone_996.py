@@ -14,7 +14,7 @@ def fake_listing(monkeypatch, result):
     seen = []
     def fake(sd, sync=True):
         seen.append((Path(sd), sync)); return result
-    monkeypatch.setitem(sys.modules, "fleet_remote_worker", types.SimpleNamespace(states=fake))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_worker", types.SimpleNamespace(states=fake))
     return seen
 
 
@@ -101,7 +101,7 @@ def test_no_remote_listing_without_a_remote_candidate(bk, capsys, monkeypatch):
              W6={"name": "sl-r-w6", "state": "stopped", "task": "T6", "sent": 1, "machine": "m1"})
     def boom(sd, sync=True):
         raise AssertionError("remote listing without a remote candidate")
-    monkeypatch.setitem(sys.modules, "fleet_remote_worker", types.SimpleNamespace(states=boom))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_worker", types.SimpleNamespace(states=boom))
     assert run(capsys, "wait", "--timeout", "0") == (0, "TIMEOUT\n")
     assert get(bk, "B1")["gone_seen"] == {"W2": 5000}
 

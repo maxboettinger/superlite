@@ -12,7 +12,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_mcp  # noqa: E402
-import _workflow_previews as workflow_previews  # noqa: E402
+from superlite.workflow import previews as workflow_previews  # noqa: E402
 
 XCODE_CFG = {"test": "pytest", "mcp": ["xcode"]}
 

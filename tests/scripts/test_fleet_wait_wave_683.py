@@ -2,7 +2,7 @@
 import json, subprocess, sys
 import pytest
 from test_fleet_io import FakeHerdr, world, transcript, io, fs, make_plan  # noqa: F401  (the Herdr fake and the world fixture are reused)
-import _fleet_wire  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import run_tests  # noqa: E402
 
 FINDINGS = "Verdict: APPROVED\na.py:1 - bad name - rename it - tier 1\nb.py:2 - dead code - drop it - tier 2\n"

@@ -9,7 +9,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_in_progress as bip  # noqa: E402
 import backlog_intake as bi  # noqa: E402
-import _backlog_base  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 GHLINE = "in progress: #7 (branch 7-login): not planned, another session builds it; sl backlog plan --issues 7 --add plans it anyway"
 JLINE = "in progress: PIX-2 (Jira status In Progress): not planned, another session builds it; sl backlog plan --issues PIX-2 --add plans it anyway"

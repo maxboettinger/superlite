@@ -27,13 +27,13 @@ def test_takeover_paragraph_follows_the_lead_paragraph():
 
 
 def test_hints_match_the_code():
-    src = (SCRIPTS / "backlog.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/backlog/cli.py").read_text(encoding="utf-8")
     for hint in ("; sl backlog plan --reset drops them and plans every open issue again (shipped batches stay)",
                  "; --reset is refused too while a batch is running or needs_decision", "next: sl backlog plan"):
         assert f'"{hint}"' in src and f"`{hint}`" in PLAN
 
 
 def test_takeover_text_matches_the_code():
-    src = (SCRIPTS / "orchestrator.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/orchestrator/orchestrator.py").read_text(encoding="utf-8")
     assert "taken over from session {old}; this session owns it now" in src
-    assert "sl orchestrator takeover --plan" in (SCRIPTS / "finish.py").read_text(encoding="utf-8")
+    assert "sl orchestrator takeover --plan" in (SCRIPTS / "../../../src/superlite/workflow/finish.py").read_text(encoding="utf-8")
