@@ -116,3 +116,38 @@ def test_remote_count_less_unchanged(proj):
     assert r.returncode == 1
     assert "no tests ran:" in r.stderr
     assert tests_lines(proj) == []
+
+
+def test_run_zero_total_is_no_pass(proj):
+    r = run(proj, "--run", "printf 'Executed 0 tests, with 0 failures\\n'")
+    assert r.returncode == 1, r.stderr
+    assert "no tests ran:" in r.stderr
+    assert tests_lines(proj) == []
+    assert summary(proj)["passed"] == 0
+
+
+@pytest.mark.parametrize("code", [126, 127])
+def test_run_start_errors_stay_stops(proj, code):
+    r = run(proj, "--run", f"exit {code}")
+    assert r.returncode == 2, r.stderr
+    assert tests_lines(proj) == []
+    assert incidents(proj) == b""
+
+
+def test_run_fleet_wait_reports_green_and_red(proj, monkeypatch, capsys):
+    sys.path.insert(0, str(SCRIPTS))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fleet_io as io
+    s1, s2 = proj / "s1.json", proj / "s2.json"
+    assert run(proj, "--run", "true", "--background", "--summary", s1).returncode == 0
+    assert run(proj, "--run", "exit 1", "--background", "--summary", s2).returncode == 0
+    for s in (s1, s2):
+        assert run(proj, "--wait", s).returncode in (0, 1)
+    sd = proj / ".superlite"
+    (sd / "fleet").mkdir(exist_ok=True)
+    (sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {}}), encoding="utf-8")
+    monkeypatch.chdir(proj)
+    io.main(["wait", "--wave", "--tests", str(s1), "--tests", str(s2), "--timeout", "120000", "--plan", str(sd)])
+    out = capsys.readouterr().out.splitlines()
+    assert any(ln.startswith(f"tests {s1} GREEN") for ln in out), out
+    assert any(ln.startswith(f"tests {s2} RED") for ln in out), out
