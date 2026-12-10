@@ -82,10 +82,24 @@ def write_atomic(path: str | Path, data: str | bytes, *, mode: int = 0o666, mkdi
 
 
 @contextmanager  # O(1)
-def locked(path: str | Path) -> Generator[None]:  # O(1) + blocks until the lock is free
-    """Hold an exclusive lock on the file at path (created when missing) for the block."""
-    with open(path, "a") as f:  # O(1)
+def locked(path: str | Path, *, best_effort: bool = False) -> Generator[None]:  # O(1) + blocks until the lock is free
+    """Hold an exclusive lock on the file at path (created when missing) for the block.
+
+    best_effort runs the block unlocked when the file cannot be opened or locked."""
+    f: IO[str] | None = None  # O(1)
+    try:  # O(1)
+        f = open(path, "a")  # O(1)
         _lock(f)  # O(1)
+    except OSError:  # O(1)
+        if f is not None:  # O(1)
+            f.close()  # O(1)
+        if not best_effort:  # O(1)
+            raise  # O(1)
+        f = None  # O(1)
+    if f is None:  # outside the handler, so the block's errors carry no lock error | O(1)
+        yield  # O(1)
+        return  # O(1)
+    with f:  # O(1)
         try:  # O(1)
             yield  # O(1)
         finally:  # O(1)
