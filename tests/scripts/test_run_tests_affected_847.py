@@ -121,7 +121,8 @@ def test_no_change_exits_2(tmp_path):
     assert got(root) is None
 
 
-def test_shared_setup_change_runs_the_whole_suite(tmp_path):
+def test_shared_setup_change_runs_the_whole_suite(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERLITE_REMOTE_SNAPSHOT", "1")
     root = repo(tmp_path)
     edit(root, "tests/conftest.py")
     r = rt(root, "--affected")
