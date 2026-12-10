@@ -55,3 +55,28 @@ def test_record_run_writes_ledger_before_summary(tmp_path, monkeypatch):
     seen = watch(monkeypatch, a, lambda a: [("- tests external passed=2", a.ledger)])
     assert rt.main(["--record", "--passed", "2", "--command", "x", "--summary", a.summary, "--ledger", a.ledger, "--log", a.log]) == 0
     assert seen[0] == {"- tests external passed=2": True}
+
+
+def _stop_project(tmp_path, monkeypatch, test_cmd):
+    import json
+    (tmp_path / ".superlite").mkdir()
+    (tmp_path / ".superlite" / "test-cmd.json").write_text(json.dumps(test_cmd), encoding="utf-8")
+    (tmp_path / "test_empty.py").write_text("def helper():\n    pass\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SUPERLITE_STATE_DIR", str(tmp_path / ".superlite"))
+    a = ns(tmp_path)
+    return a, ["--summary", a.summary, "--ledger", a.ledger, "--log", a.log]
+
+
+def test_pytest_exit_5_stop_logs_incident_before_summary(tmp_path, monkeypatch):
+    a, paths = _stop_project(tmp_path, monkeypatch, {"language": "python", "test": "pytest -q"})
+    seen = watch(monkeypatch, a, lambda a: [("no-result", a.log)])
+    assert rt.main(["--fast", "test_empty.py", *paths]) == 1
+    assert seen and all(s == {"no-result": True} for s in seen)
+
+
+def test_limit_kill_stop_logs_incident_before_summary(tmp_path, monkeypatch):
+    a, paths = _stop_project(tmp_path, monkeypatch, {"language": "python", "test": "sleep 5"})
+    seen = watch(monkeypatch, a, lambda a: [("no-result", a.log)])
+    assert rt.main(["--full", "--limit", "1", *paths]) == 2
+    assert seen and all(s == {"no-result": True} for s in seen)
