@@ -93,7 +93,8 @@ def test_fleet_status_task_ids_flag(world, capsys, monkeypatch):  # noqa: F811
     monkeypatch.chdir(world.proj)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, ws: {})
     # no herdr here: the lead stays busy
-    monkeypatch.setattr(fleet, "agent_gone", lambda name: False)
+    from superlite.fleet import panes
+    monkeypatch.setattr(panes, "agent_gone", lambda *a, **k: False)
     monkeypatch.setattr(fleet, "_ended_stop", lambda *a: None)
     assert fleet.main(["status", "--plan", str(world.sd)]) == 0
     assert HELD in capsys.readouterr().out
