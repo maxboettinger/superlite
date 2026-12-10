@@ -87,7 +87,7 @@ def test_run_scope_word(proj):
 def test_run_refuses_other_modes(proj, extra):
     r = run(proj, "--run", "true", *extra)
     assert r.returncode == 2, r.stderr
-    assert extra[0] in r.stderr
+    assert f"run_tests: --run runs alone; it cannot be combined with {extra[0]}\n" in r.stderr
     assert tests_lines(proj) == []
 
 
