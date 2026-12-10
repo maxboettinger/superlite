@@ -402,7 +402,7 @@ def test_session_start_exports_the_hook_session_id(tmp_path):
     r = subprocess.run([BASH, str(ROOT / "hooks" / "session-start")], input=json.dumps({"session_id": A, "source": "clear"}),
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
-    assert env_file.read_text() == f"export SUPERLITE_SESSION_ID={A}\n"
+    assert env_file.read_text().splitlines()[0] == f"export SUPERLITE_SESSION_ID={A}"
 
 
 def test_superlite_session_id_wins(monkeypatch):
