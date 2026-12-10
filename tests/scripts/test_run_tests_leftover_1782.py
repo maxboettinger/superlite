@@ -241,3 +241,51 @@ def test_merged_run_skips_project_check(tmp_path):
     assert cp.returncode == 0, cp.stderr
     assert summary(tmp_path)["passed"] == 2
     assert not (tmp_path / "check.ran").exists()
+
+
+GATE = "maxapp: waiting for the build gate (cpu; 1 running, 1 waiting)"
+
+
+def test_cmd_half_limit_names_runnable_leftover(tmp_path):
+    setup(tmp_path, b=GREEN_B)
+    (tmp_path / "tests" / "a.sh").write_text("sleep 5\n", encoding="utf-8")
+    cp = task(tmp_path, "tests/a.sh", "tests/test_b.py", extra=("--limit", "1"))
+    assert cp.returncode == 2, cp.stderr
+    assert "run them without --task: run_tests --fast tests/test_b.py" in cp.stderr, cp.stderr
+    assert summary(tmp_path)["paths_not_run"] == ["tests/test_b.py"]
+
+
+def inprocess(tmp_path, monkeypatch, fail):
+    setup(tmp_path)
+    for k, v in {**DISK_FREE, "SUPERLITE_HOME": str(tmp_path / "home")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(tmp_path)
+    real = rt.half_run
+
+    def half(a, half, fast, scratch, **extra):
+        if half == "paths":
+            raise fail
+        return real(a, half, fast, scratch, **extra)
+
+    monkeypatch.setattr(rt, "half_run", half)
+    sl = tmp_path / ".superlite"
+    return rt.run_main(["--task", "T1", "--plan", ".superlite/plan.md", "--fast", "tests/a.sh", "tests/test_b.py", "--log", str(sl / "i.jsonl"),
+                        "--ledger", str(sl / "l.md"), "--summary", str(sl / "test-summary.json")])
+
+
+def test_leftover_gate_queued_limit_is_not_started(tmp_path, monkeypatch, capsys):
+    rc = inprocess(tmp_path, monkeypatch, rt.LimitHit(1.0, f"x\n{GATE}\n", "pytest"))
+    err = capsys.readouterr().err
+    assert rc == 2, err
+    assert "no test ran: the command was still queued at a build gate" in err, err
+    assert not [e for e in incidents(tmp_path) if e.get("kind") == "no-result"], incidents(tmp_path)
+    s = summary(tmp_path)
+    assert s["passed"] == 1 and s["error"].startswith("not started: queued at the build gate"), s
+
+
+def test_leftover_crash_prints_traceback_and_line(tmp_path, monkeypatch, capsys):
+    rc = inprocess(tmp_path, monkeypatch, RuntimeError("boom-1782"))
+    err = capsys.readouterr().err
+    assert rc == 2, err
+    assert "Traceback" in err and "boom-1782" in err, err
+    assert "run_tests: crashed in the leftover --fast run: RuntimeError('boom-1782')" in err, err
