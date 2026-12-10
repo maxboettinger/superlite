@@ -37,6 +37,7 @@ def _main(P, tmp_path, monkeypatch, capsys, cmd):
     monkeypatch.delenv("SUPERLITE_FLEET_PARENT_DIR", raising=False)
     monkeypatch.delenv("SUPERLITE_GUARD_NONCE", raising=False)
     monkeypatch.delenv("SUPERLITE_GUARD_SECONDS", raising=False)
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
     sd = tmp_path / "sd"
     sd.mkdir(exist_ok=True)
     hook = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": P}
@@ -108,8 +109,12 @@ def test_trailing_cd_after_while_blocks(P, tmp_path, monkeypatch, capsys):  # a 
     _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; cd ../src; done; cd ../docs")
 
 
-def test_two_loops_block(P, tmp_path, monkeypatch, capsys):
-    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; break; done; cd ../src; while true; do cd ../.superlite; done")
+def test_two_loops_pass(P, tmp_path, monkeypatch, capsys):  # the second loop never runs the first again (#1776)
+    _passes(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; break; done; cd ../src; while true; do cd ../.superlite; done")
+
+
+def test_two_loops_body_cd_blocks(P, tmp_path, monkeypatch, capsys):  # iteration 2 of the first loop writes src/a.md
+    _blocks(P, tmp_path, monkeypatch, capsys, "cd .superlite; while true; do printf x > a.md; cd ../src; done; cd ../docs; while true; do cd ..; done", "src/a.md")
 
 
 def test_steps_drop(P, tmp_path, monkeypatch, capsys, steps):

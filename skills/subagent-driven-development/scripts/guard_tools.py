@@ -1488,16 +1488,22 @@ def _unedit(stages: list[list[tuple[int, int, int]]], pos: int) -> int:  # O(|ed
     return pos  # O(1)
 
 
-def _line_cause(code: str, pos: int) -> str:  # O(len(code)) | the script line a call starts on, as the cause of its "?": counted and quoted in the code targets() received, before the guard's own rewrites (#1503)
+def _line_at(code: str, pos: int) -> tuple[int, str]:  # O(len(code)) | the script line a call starts on and its number, counted and quoted in the code targets() received, before the guard's own rewrites (#1503)
     if _ORIGIN[0] is not None:  # O(1)
         code, pos = _ORIGIN[0][0], _unedit(_ORIGIN[0][1], pos)  # O(|edits|)
     start = code.rfind("\n", 0, pos) + 1  # O(len(code))
     end = code.find("\n", pos)  # O(len(code))
-    line = code[start:len(code) if end < 0 else end].strip()  # O(len(line))
-    return f"script line {code.count(chr(10), 0, pos) + 1}: " + (line[:80] + "..." if len(line) > 80 else line)  # O(len(code))
+    return code.count("\n", 0, pos) + 1, code[start:len(code) if end < 0 else end].strip()  # O(len(code))
+
+
+def _line_cause(code: str, pos: int) -> str:  # O(len(code)) | the script line of a call, as the cause of its "?" (#1503)
+    n, line = _line_at(code, pos)  # O(len(code))
+    return f"script line {n}: " + (line[:80] + "..." if len(line) > 80 else line)  # O(len(line))
 
 
 _EXTRACT = r"\.(?:extractall|extract)\s*\("  # O(1)
+_SP_BARE = r"(?<![\w.])(?:subprocess\.)?(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)\s*\("  # O(1)
+_SITE: list[tuple[int, str] | None] = [None]  # O(1) | (script line number, line) of the call that recorded the first _WHY cause of the last targets() call (#1811)
 
 
 def _imported_module(code: str, pos: int) -> bool:  # O(len(code)) | the receiver before .extract is a plain name (or the full path of a module) an import binds and no other binding form of the code names (#1503)
@@ -1860,6 +1866,10 @@ def unresolved() -> str:  # O(1) | the first explicit reason the last targets() 
     return _WHY[0] if _WHY else _LATE[0][1] if _LATE else ""  # O(1)
 
 
+def call_site() -> tuple[int, str] | None:  # O(1) | (line number, line) of the call that recorded unresolved()'s explicit cause in the last targets() call, else None
+    return _SITE[0]  # O(1)
+
+
 _CODE: list[str | None] = [None]  # O(1) | the Python code in hand, for the list names and sys.executable it reads (#780)
 _SP_FUNCS = frozenset(("run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"))  # O(1)
 _DYN_NAMES = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", "__import__", "compile", "getattr", "delattr"))  # O(1)
@@ -1898,6 +1908,47 @@ def _sp_trust(tree: ast.AST, bound: dict[str, int]) -> set[str]:  # O(|tree|) | 
         elif isinstance(x, ast.ImportFrom) and x.module == "subprocess" and not x.level:  # O(1)
             ok.update(a.name for a in x.names if a.asname is None and a.name in _SP_FUNCS and bound.get(a.name) == 1)  # O(1)
     return ok  # O(|tree|)
+
+
+def _own_names(code: str) -> set[str]:  # O(|tree|) | in code that names no subprocess, the names it binds exactly once, by a module-level def, async def or class, and no other way: a bare call of one is no subprocess call (#1811)
+    if any(w in code for w in ("subprocess", "importlib", "__import__")):  # a base, a default value or a string may run one with no call spelled out  # O(len(code))
+        return set()  # O(1)
+    try:  # O(1)
+        tree = ast.parse(code)  # O(len(code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # any doubt keeps the call a subprocess call  # O(1)
+        return set()  # O(1)
+    for x in ast.walk(tree):  # O(|tree|)
+        if isinstance(x, ast.Name) and x.id in _DYN_NAMES or isinstance(x, ast.Attribute) and x.attr in _DYN_NAMES:  # code that binds or runs names by text  # O(1)
+            return set()  # O(1)
+        if isinstance(x, ast.ImportFrom) and any(a.name == "*" for a in x.names):  # a star import may bind any name  # O(|names|)
+            return set()  # O(1)
+        if isinstance(x, ast.Attribute) and (x.attr in _REBIND_ATTRS or x.attr.startswith("__") and x.attr.endswith("__")):  # module objects rebind names by text  # O(1)
+            return set()  # O(1)
+        if isinstance(x, ast.Import) and any(a.name.split(".")[0] in _REBIND_MODS for a in x.names):  # O(|names|)
+            return set()  # O(1)
+        if isinstance(x, ast.ImportFrom) and (x.module or "").split(".")[0] in _REBIND_MODS:  # O(1)
+            return set()  # O(1)
+    top = [x.name for x in tree.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not x.decorator_list]  # a decorator may return any function  # O(|body|)
+    bound = _bound(tree)  # O(|tree|)
+    return {i for i in top if bound.get(i) == 1}  # O(|body|)
+
+
+def _def_name_offsets(code: str) -> set[int] | None:  # O(len(code)) | where each def's name starts, however wide the space after def; None when the code does not parse (#1811)
+    try:  # O(1)
+        tree = ast.parse(code)  # O(len(code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
+        return None  # O(1)
+    starts = [0] + [m.end() for m in re.finditer(r"\r\n|\r|\n", code)]  # where each line starts, as the parser counts lines  # O(len(code))
+    head = re.compile(r"(?:async(?:[ \t\f]|\\\r?\n|\\\r)+)?def(?:[ \t\f]|\\\r?\n|\\\r)+")  # O(1)
+    out: set[int] = set()  # O(1)
+    for x in ast.walk(tree):  # O(|tree|)
+        if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)):  # O(1)
+            line = code[starts[x.lineno - 1]:starts[x.lineno] if x.lineno < len(starts) else len(code)]  # O(len(line))
+            at = starts[x.lineno - 1] + len(line.encode()[:x.col_offset].decode(errors="ignore"))  # col_offset counts UTF-8 bytes  # O(len(line))
+            m = head.match(code, at)  # O(1)
+            if m is not None:  # O(1)
+                out.add(m.end())  # O(1)
+    return out  # O(|tree|)
 
 
 def _sp_call(x: ast.AST | None, trust: set[str]) -> bool:  # O(1) | is x a call of a subprocess function?
@@ -2405,7 +2456,7 @@ _CALLS: dict[str, list[tuple[str, Callable[..., Iterable[str]]]]] = {
         (r"(?<![\w])(?:\w+\.)*(?:copyfile|copy2|copytree)\s*\(", _a_arg(1)),
         (_PYP + r"(?:remove|removedirs|unlink|rmdir|rmtree|truncate)\s*\(", _a_arg(0)),
         (r"(?<![\w.])(?:os\.)?(?:system|popen)\s*\(", _a_sh),
-        (r"(?<![\w.])(?:subprocess\.)?(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)\s*\(",
+        (_SP_BARE,
          lambda a, r: _a_sh(a, r) if re.match(r"\s*\(?\s*(?:\[|[rRbBuU]{0,2}['\"])", r) or _bare_list(r) is not None else _why("subprocess program is not a string literal")),
         (r"\bsubprocess\.\w+\s*\(", _a_sh),
         (r"(?<![\w.])(?:os\.)?(?:exec[lv]p?e?|spawn[lv]p?e?)\s*\(|\bpty\.spawn\s*\(", _a_unknown),
@@ -2980,8 +3031,18 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
     if lang == "py" and any(re.search(r"\bsymlinks\s*=\s*(?!False\b)", scan[m.end():m.end() + 400])  # O(len(code))
                             for m in re.finditer(r"(?<![\w])(?:\w+\.)*copytree\s*\(", scan)):  # O(len(code))
         _LINK[0] = True  # O(1)
+    own: set[str] | None = None  # the names a bare call of which is no subprocess call, read at the first bare call (#1811)  # O(1)
+    defs: list[set[int] | None] = []  # where each def's name starts, read at the first bare call: None when the code does not parse (#1811)  # O(1)
     for pat, action in _CALLS[lang]:  # O(|patterns|)
         for m in re.finditer(pat, scan):  # O(len(code))
+            if pat == _SP_BARE and not m.group(0).startswith("subprocess."):  # O(1)
+                if not defs:  # O(1)
+                    defs.append(_def_name_offsets(code))  # O(len(code)) once
+                if m.start() in defs[0] if defs[0] is not None else re.search(r"\bdef[ \t]+\Z", scan[max(0, m.start() - 64):m.start()]):  # a def statement is no call  # O(1)
+                    continue  # O(1)
+                own = _own_names(code) if own is None else own  # O(|tree|) once
+                if m.group(0).split("(")[0].strip() in own:  # O(len(m))
+                    continue  # O(1)
             if pat == _EXTRACT and lang == "py" and _imported_module(code, m.start()):  # an imported module's extract() is no archive call  # O(len(code))
                 continue  # O(1)
             pos = m.end() - 1 if code[m.end() - 1] == "(" else m.end()  # the opening ( is part of the argument list  # O(1)
@@ -2990,6 +3051,8 @@ def _code1(code: str, lang: str, scan: str | None = None) -> list[str]:  # O(len
             seen, first_out, held = len(_WHY), len(out), len(_LATE)  # O(1)
             for c in _expand(args):  # O(64)
                 out.extend(action(c, code[pos:end]))  # O(len(args))
+            if not seen and _WHY:  # the first cause: this call, over any call of a code run nested in it  # O(1)
+                _SITE[0] = _line_at(code, m.start())  # O(len(code))
             inner = [(m.start(), c) for _, c in _LATE[held:]]  # the script lines of a nested code run stand at this call  # O(len(_LATE))
             del _LATE[held:]  # O(len(_LATE))
             late.extend(inner)  # O(len(inner))
@@ -3144,6 +3207,7 @@ def targets(words: list[str], cwd: str | None = None, env: Mapping[str, str | No
     file the path of the script whose text a Python `-c` argument is (`__file__`; None: unknown)."""
     _WHY.clear()  # the reasons of this call only (#705)  # O(1)
     _LATE.clear()  # O(1)
+    _SITE[0] = None  # O(1)
     _LINK[0] = False  # O(1)
     _MADE.clear()  # O(links)
     _COPIED.clear()  # O(copies)

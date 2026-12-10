@@ -1,0 +1,84 @@
+- start aec92a8de56eab42f5316a071c61eb626562b3e2
+- unblocked: dispatched T3 at 12:33:40; waiting on fixes: none
+- tests fast passed=4 failed=11 skipped=0 seconds=1.4
+- tests fast passed=527 failed=0 skipped=0 seconds=24.7
+- tests fast passed=8 failed=7 skipped=0 seconds=1.2
+- tests fast passed=527 failed=0 skipped=0 seconds=23.2
+- plan pass: astra and sol skipped (usage limit); no plan findings
+- commit T3 43bf4f19c5 subprocess call line
+- tests fast passed=17 failed=29 skipped=0 seconds=1.0
+- tests fast passed=142 failed=0 skipped=0 seconds=9.5
+- tests fast passed=1915 failed=1 skipped=0 seconds=103.3
+- commit T2 5d7545799e module resolver
+- T2 concern: test_guard_subprocess_names_780.py case 2 (def run(c) then run(cmd)) flips from ? to [] under D3; correct per D3.1, the T3 package review updates it
+- tests fast passed=21 failed=11 skipped=0 seconds=1.2
+- tests fast passed=30 failed=2 skipped=0 seconds=1.1
+- tests fast passed=283 failed=1 skipped=0 seconds=14.6
+- tests fast passed=16 failed=3 skipped=0 seconds=0.8
+- tests fast passed=9 failed=10 skipped=0 seconds=0.8
+- tests fast passed=283 failed=1 skipped=0 seconds=14.3
+Ruling: test_two_loops_block flips to a pass - in bash the second loop never re-enters the first, so only .superlite/a.md is written; the old exit 2 came from the whole-text replay D1 removes - cost if wrong: one test
+- tests fast passed=285 failed=0 skipped=0 seconds=13.7
+- tests fast passed=10 failed=4 skipped=0 seconds=0.7
+- tests fast passed=285 failed=0 skipped=0 seconds=14.3
+- commit T1 038a82516c rolled loop replay
+- tests fast passed=0 failed=1 skipped=0 seconds=5.9
+- tests fast passed=46 failed=13 skipped=0 seconds=1.0
+- tests fast passed=984 failed=0 skipped=0 seconds=31.6
+- commit T2 80b067efbd module resolver
+- commit T3 af8d547567 subprocess call line
+- Ruling: T3 also commits tests/scripts/test_guard_subprocess_names_780.py - the def-bound run case of #780 flips to no ? under D3.1; the package review moved it into its own test
+Ruling: the final review starts while the full run waits for the machine-wide full-suite lock (over 60 min of queueing); the lead routes any red test from that run as a finding - cost if wrong: one more review round
+- final review round 1: CHANGES_REQUESTED (FR1 6 findings, sol 8 findings; merged to 12 in .superlite/findings-r1.json)
+Ruling: [scope] D3.1 exempts only a bare run or call name the code binds exactly once by a module-level def, async def or class (no _DYN_NAMES call); an imported bare name stays a subprocess call with its Subprocess call line, since invoke.run or a module re-exporting subprocess.run run shell text (FR1-5, sol-6) - cost if wrong: a script calling an imported run(x) keeps blocking, now with its line named
+Ruling: the preloads of a NODE_OPTIONS value the command sets are judged where it is set, for any command (npm, npx, bash -c), plus node's run-time reading (FR1-3) - cost if wrong: an over-block of a harmless command next to a writing preload
+Ruling: fix round 1 runs in two waves: guard_tools.py (FR1-5, FR1-6, sol-8) and the loop replay (sol-1, sol-5) in parallel, then the module resolver and call-site group (FR1-1..4, sol-3, sol-4, sol-7), since three groups edit guard_judge.py - cost if wrong: one wave of wall time
+- stopped the queued full run 20261210T135500 (stale once round-1 fixes land); rerun after the fixes
+- tests fast passed=14 failed=6 skipped=0 seconds=0.7
+- tests fast passed=35 failed=0 skipped=0 seconds=2.0
+- tests fast passed=67 failed=1 skipped=0 seconds=1.0
+- tests fast passed=67 failed=1 skipped=0 seconds=1.0
+- tests fast passed=67 failed=1 skipped=0 seconds=1.0
+- tests fast passed=68 failed=0 skipped=0 seconds=1.0
+- tests fast passed=2492 failed=1 skipped=0 seconds=105.2
+- commit T3 bb5359d895 subprocess call line
+- tests fast passed=3282 failed=1 skipped=0 seconds=209.8
+- commit T1 40c96eb18d rolled loop replay
+Ruling: the 780 while-false chained-cd regression (test_guard_copy_run_780.py, open finding of F-T1-1) is T1's: base aec92a8d passes it; W9 fixes it next, then the resolver group runs - cost if wrong: none
+- tests fast passed=3372 failed=0 skipped=0 seconds=189.0
+- commit T1 c81d465a87 rolled loop replay
+- tests fast passed=87 failed=20 skipped=0 seconds=1.7
+- tests fast passed=107 failed=0 skipped=0 seconds=1.5
+- tests fast passed=3404 failed=0 skipped=0 seconds=187.8
+- commit T2 e3feecceff module resolver
+- commit T3 436c2de87c subprocess call line
+- final review round 1: CHANGES_REQUESTED; 12 findings fixed in fix round 1 (F-T1-1..2 plus the 780 regression, F-T3-1..3, F-T2-1..7)
+- final review round 2: CHANGES_REQUESTED (2 tier-1 findings: decorated or sys.modules-rebound def run; unreadable NODE_OPTIONS for npm and npx)
+- tests fast passed=23 failed=4 skipped=0 seconds=0.8
+- stopped queued full run 20261210T142429 (stale once round-2 fixes land)
+- tests fast passed=3404 failed=2 skipped=0 seconds=199.4
+- tests fast passed=3404 failed=2 skipped=0 seconds=199.5
+- tests fast passed=161 failed=0 skipped=0 seconds=2.0
+- tests fast passed=3406 failed=0 skipped=0 seconds=195.1
+- commit T2 7d3a677226 module resolver
+- tests fast passed=3406 failed=0 skipped=0 seconds=195.0
+- commit T3 2b520e975f subprocess call line
+- fix round 2: F-T2-8 and F-T3-4 fixed; all guard tests 3406 passed
+- stopped queued full run 20261210T143714 (stale once round-3 fix lands)
+- final review round 3: CHANGES_REQUESTED (1 tier-1 finding: a Popen subclass or a subprocess.run default value named run passes)
+Ruling: [scope] the def or class run exemption (D3.1) holds only when the judged code names no subprocess, importlib or __import__ at all; each review round found another way to bind run to subprocess, and a script with subprocess imported keeps the baseline block with its line named - cost if wrong: a script importing subprocess with an unrelated def run keeps blocking
+- tests fast passed=27 failed=3 skipped=0 seconds=0.7
+- tests fast passed=3408 failed=1 skipped=0 seconds=200.5
+- commit T3 a30f89b9b9 subprocess call line
+- tests fast passed=47 failed=1 skipped=0 seconds=0.8
+- tests fast passed=3409 failed=0 skipped=0 seconds=189.8
+- commit T3 a256359c83 subprocess call line
+- Ruling: T3 also commits tests/scripts/test_guard_subprocess_names_780.py - restored to base: code that imports subprocess keeps the baseline verdict (F-T3-5 ruling)
+- stopped full run 20261210T145030 (old serial command); main switched the unit layer to pytest-xdist -n 16
+- tests full passed=23155 failed=5 skipped=14 seconds=727.0
+- tests fast passed=23158 failed=2 skipped=14 seconds=740.1
+- Ruling: T2 also commits tests/scripts/test_typing_bugs_t3_1360.py - coordinator ruling: findings route --task names this task
+- commit T2 6efc1c4f3c module resolver
+- Ruling: T2 also commits tests/scripts/test_typing_bugs_t3_1360.py - the #1811 call-site keyword orig on _tool_targets is intended; the pin lists it
+- full run 20261210T164128 (xdist): 23155 passed, 5 failed: the 2 known base failures (main's ruling) plus ty check (2 tests) and test_typing_bugs_t3_1360 from this batch; F-T2-9 fixed them; its whole-suite run: 23158 passed, 2 failed (only the 2 known), ty and ruff clean
+- final review round 3 fix: F-T3-5, F-T3-6, F-T2-9 committed

@@ -14,5 +14,5 @@ import guard_judge
 def test_tool_targets_names_the_keywords_it_forwards():
     # `**kw: str | None` also typed `env` (a mapping) as a string, so ty refused the forwarding call
     params = inspect.signature(guard_judge._tool_targets).parameters
-    assert list(params) == ["ctx", "w", "text", "file"]
-    assert [(params[n].annotation, params[n].default) for n in ("text", "file")] == [("str | None", None)] * 2
+    assert list(params) == ["ctx", "w", "text", "file", "orig"]
+    assert [(params[n].annotation, params[n].default) for n in ("text", "file", "orig")] == [("str | None", None)] * 3
