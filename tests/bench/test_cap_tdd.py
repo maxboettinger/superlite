@@ -189,4 +189,7 @@ def test_fewer_lines_than_runs_is_not_counted():
     two = _bash("g", _CMD2, "7 0 0 0.1")
     assert _run(first + _test_run("a", GREEN) + two)["T3"].earned == 0
     assert _run(first + two)["T3"].earned == 0
+    short = first + _test_run("a", GREEN) + two
+    assert _run(short + _test_run("b", GREEN))["T3"].earned == 1
+    assert _run(short + _test_run("c", RED))["T3"].earned == 0
     assert _run(first + _bash("g", _CMD2, _shape4("11 0 0 0.5")))["T3"].earned == 1
