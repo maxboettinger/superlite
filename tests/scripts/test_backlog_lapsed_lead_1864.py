@@ -3,6 +3,7 @@ import sys
 
 import pytest
 from test_backlog_run import bk, get, run, running, br, bs  # noqa: F401
+import orchestrator
 import usage_limits
 
 LAPSED = "Claude Code can't use your Claude subscription, usually because a payment is past due"
@@ -139,3 +140,42 @@ def test_since_is_taken_before_the_spawn(bk, capsys, monkeypatch):
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["lead"] == "W2" and x["since"] == seen[0]
+
+
+def test_short_old_mark_is_no_recorded_skip(bk, capsys, monkeypatch):
+    lapsed(bk)
+    usage_limits.mark("c3", 6000)
+    monkeypatch.setattr(br.usage_limits, "mark", lambda *a, **k: None)
+    run(capsys, "wait", "--timeout", "0")
+    x = get(bk, "B1")
+    assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; its skip could not be recorded"
+    assert not any(c[0] == "spawn" for c in bk.calls)
+
+
+def test_failed_profile_mark_parks(bk, capsys, monkeypatch):
+    lapsed(bk)
+    real = usage_limits.mark
+    monkeypatch.setattr(br.usage_limits, "mark", lambda a, u, why=None: real(a, u, why) if a == "c3" else None)
+    run(capsys, "wait", "--timeout", "0")
+    x = get(bk, "B1")
+    assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; its skip could not be recorded"
+    assert not any(c[0] == "spawn" for c in bk.calls)
+
+
+def test_live_old_owner_parks(bk, capsys, monkeypatch):
+    lapsed(bk)
+    monkeypatch.setattr(orchestrator, "alive_owner", lambda d: ("s1", 123))
+    monkeypatch.setattr(br, "OWNER_WAIT_S", 0, raising=False)
+    run(capsys, "wait", "--timeout", "0")
+    x = get(bk, "B1")
+    assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; old lead session s1 still runs (pid 123)"
+    assert not any(c[0] == "spawn" for c in bk.calls)
+
+
+def test_old_owner_gone_after_a_poll(bk, capsys, monkeypatch):
+    lapsed(bk)
+    seen = iter([("s1", 123)])
+    monkeypatch.setattr(orchestrator, "alive_owner", lambda d: next(seen, None))
+    monkeypatch.setattr(br.time, "sleep", lambda s: None)
+    rc, out = run(capsys, "wait", "--timeout", "0")
+    assert "B1 moved: lead W1" in out and get(bk, "B1")["lead"] == "W2"

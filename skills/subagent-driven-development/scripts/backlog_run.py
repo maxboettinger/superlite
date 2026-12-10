@@ -83,6 +83,7 @@ LIMIT_RESUME = ("superlite: the usage limit that stopped your last turn has rese
 NO_HEADROOM = ": no account with headroom; "  # the start refusal of a lead whose spawn found no account with headroom: a usage limit may clear it (#1692)
 RESUME_MS = 60000  # a paused batch resumes this long after its reset
 LAPSE_MS = 86400000  # an account with a lapsed subscription is skipped this long (#1864)
+OWNER_WAIT_S = 10  # the stopped lead's session may take this long to end before the move parks (#1864)
 LAPSED = ("Claude Code can't use your Claude subscription", "Claude Code can’t use your Claude subscription")  # O(1)
 TELL = "superlite: main says (sl backlog tell): {text}"
 
@@ -1241,6 +1242,7 @@ def _move_lead(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: P
     import fleet_io
     import fleet_lead
     import backlog_brief
+    import orchestrator
     out: list[str] = []  # O(1)
     repo, bid, old = data.get("repo", ""), b["id"], b["lead"]  # O(1)
     acct, prof = _lead_account(sd, old), _lead_profile(sd, old)  # O(w)
@@ -1252,7 +1254,8 @@ def _move_lead(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: P
     if prof and prof != acct:  # O(1)
         usage_limits.mark(prof, until, why="subscription unusable")  # O(a)
     why = f"account {acct} cannot use its subscription"  # O(1)
-    if acct not in usage_limits.active():  # mark swallows write errors: no recorded skip, no new lead on the same account | O(a)
+    live_marks = usage_limits.active()  # O(a)
+    if any(live_marks.get(n, 0) < until for n in ({acct, prof} if prof else {acct})):  # mark swallows write errors; an older, shorter mark is no recorded skip | O(a)
         _park(p, sd, repo, b, f"lead stopped: {why}; its skip could not be recorded", out)  # O(size)
         return out  # O(1)
     left = list(b.get("moved_from") or [])  # O(m)
@@ -1268,6 +1271,15 @@ def _move_lead(p: Path, sd: Path, data: dict[str, Any], b: dict[str, Any], wt: P
     brief = _write_brief(sd, data, {**b, "state": "parked", "reason": f"lead stopped: {why}"}, wt, b.get("branch") or "", lrc, phase, _summaries(sd, data, b, backlog_brief))  # O(size) + spawns
     model = lrc["lead"]["model"]  # O(1)
     _stop(sd, old)  # the old session stays bound to the run until stopped; stopping it after the spawn would also stop the new lead's workers | O(w)
+    live = orchestrator.alive_owner(wt / ".superlite")  # O(d)
+    for _ in range(int(OWNER_WAIT_S / 0.25)):  # the stopped lead's process may still be ending | O(1)
+        if not live:  # O(1)
+            break  # O(1)
+        time.sleep(0.25)  # O(1)
+        live = orchestrator.alive_owner(wt / ".superlite")  # O(d)
+    if live:  # its session stays bound and the new lead's orchestrator set would refuse | O(1)
+        _park(p, sd, repo, b, f"lead stopped: {why}; old lead session {live[0]} still runs (pid {live[1]})", out)  # O(size)
+        return out  # O(1)
     since = _now_ms()  # taken before the spawn: a stop the new lead records during the brief send is kept | O(1)
     try:  # O(1)
         rec = fleet_lead.spawn_lead(sd, wt, model, rc=lrc)  # O(1) + spawns
