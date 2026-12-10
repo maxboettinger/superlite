@@ -35,7 +35,7 @@ CODE = [  # (script, literal its source holds)
     ("run_tests.py", "is outside the tree {TESTED['tree']}: it may hold another build's results"),
     ("predict.py", '"case_s": 0.2'),
     ("predict.py", '"round_min": 2.5'),
-    ("plan_tools.py", 'EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))'),
+    ("_orchestrator_schedule.py", 'EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))'),
     ("plan_tools.py", "of it outside the size band ({', '.join(why.get(t, []))}); splitting does not shrink it"),
     ("backlog_in_progress.py", 'LIVE_ENV = "SUPERLITE_IN_PROGRESS_LIVE"'),
     ("backlog_in_progress.py", "); worktrees and branches still checked"),
@@ -51,7 +51,7 @@ CODE = [  # (script, literal its source holds)
     ("fleet_io.py", "def recollect(sd: str | Path, wid: str) -> int:"),
     ("fleet_io.py", "def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:"),
     ("fleet_roles.py", "def research_bash_refusal(command: str)"),
-    ("testcmd.py", "def _pytest_skipped(lines"),
+    ("../../../src/superlite/testing/testcmd.py", "def _pytest_skipped(lines"),
 ]
 
 

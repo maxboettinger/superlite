@@ -60,7 +60,7 @@ def test_fleet_io_row_names_the_red_field():
 def test_quoted_strings_exist_in_code():
     rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
     assert 'WAIT_CUE = "next: tests still running; run the wait line below now, in the foreground (never as a background command), and do not end your turn until it reports."' in rt
-    tc = (SCRIPTS / "testcmd.py").read_text(encoding="utf-8")
+    tc = (SCRIPTS / "../../../src/superlite/testing/testcmd.py").read_text(encoding="utf-8")
     for s in ("is not in a test target; running the unfiltered test command", "declares no test suite; using -only-testing:{tgt}", "-only-testing:{want}", "PBXSourcesBuildPhase", "fileSystemSynchronizedGroups"):
         assert s in tc, s
     assert 'print(f"run_tests: {n}"' in rt

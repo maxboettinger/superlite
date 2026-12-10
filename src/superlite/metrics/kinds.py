@@ -8,14 +8,12 @@ Offline, stdlib only; one pass over the transcript.
 """
 from __future__ import annotations
 import json
-import os
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from superlite.core import jsonfile, state
+from superlite.core import ship_tool
 
 LEAD_ORDER = ("wait", "ship", "dispatch", "test", "sl", "edit", "read", "skill", "other")
 MAIN_VERBS = ("plan", "decide", "start", "wait", "answer", "tell", "status", "ship", "skip", "unskip", "park", "reset", "notes")
@@ -30,31 +28,11 @@ SEGMENT = re.compile(r"&&|\|\||;|\||\n")
 ASSIGN = re.compile(r"^\s*[A-Za-z_]\w*=\S*\s*")
 SKIP_SEG = re.compile(r"^\s*(cd\b|export\s+[A-Za-z_]\w*=)")
 MAIN_CMD = re.compile(r"\bbacklog\s+(" + "|".join(MAIN_VERBS) + r")\b")
-SHIP_TOOL = r"[A-Za-z0-9][A-Za-z0-9._-]*"  # a bare command name: no path separator, no space
 EMPTY = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
 
 
-_WARNED: set[tuple[str, str]] = set()  # the invalid ship_tool values already warned of, per config file
-
-
-def ship_tool() -> str | None:  # the configured ship tool's command name, read as scripts/ship_tool.py name() reads it (#1648)
-    env = os.environ.get("SUPERLITE_SHIP_TOOL")
-    if env is not None:  # an empty value means unset
-        return env if re.fullmatch(SHIP_TOOL, env) else None
-    text = jsonfile.read_object(state.home() / "machine.json").get("ship_tool")
-    if not isinstance(text, str):
-        return None
-    if not re.fullmatch(SHIP_TOOL, text):
-        key = (str(state.home()), text)
-        if key not in _WARNED:  # warn once per process
-            _WARNED.add(key)
-            print(f"superlite: ignoring ship_tool {text}: not a command name", file=sys.stderr)
-        return None
-    return text
-
-
 def ship_rx() -> re.Pattern[str]:  # backlog ship, or the configured ship tool's ship
-    tool = ship_tool()
+    tool = ship_tool.name()
     return re.compile(r"backlog\s+ship\b" + (rf"|\b{re.escape(tool)}\s+ship\b" if tool else ""))
 
 

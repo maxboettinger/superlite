@@ -1,11 +1,10 @@
 """Paths a worker brief may name: outside-path refusals, shared lock paths and the sl a worktree runs (W2.0, from backlog_brief, fleet and fleet_io).
 
-backlog_brief, fleet and fleet_io re-export every name. `_fleet` still loads fleet for `outside_paths`, and brief_outside
-reads backlog_brief's research_reads; both stay lazy.
+backlog_brief, fleet and fleet_io re-export every name. outside_paths moved here from fleet (W3.0), so this module does
+not load fleet; outside_paths reads fleet_roles.SKILLS and brief_outside backlog_brief's research_reads, both lazily.
 """
 from __future__ import annotations
 
-import importlib
 import os
 import re
 from pathlib import Path
@@ -17,7 +16,6 @@ from superlite.feedback import rules as feedback_rules
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
-    from types import ModuleType
 
 
 REF_SHARED = "Standing note: shared machine-wide paths, kept as written and never copied (a lock file, socket, FIFO or device, or a path the note passes to lockf or flock), so every worktree uses the same one; copy the note's lines as they are: {items} (#1279)."
@@ -80,6 +78,61 @@ def main_checkout(project: str | Path) -> Path | None:  # the main checkout's ro
         return None
 
 
+OFF_LIMITS = re.compile(r"^\s*(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:do not touch|off-limits)(?:\*\*|__)?\s*:", re.I)
+SYSTEM_TOP = {"dev", "bin", "sbin", "usr", "etc", "System", "Library", "opt", "Applications", "proc", "sys"}
+
+
+def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not touch: / Off-limits: lines
+    keep: list[str] = []
+    fence: tuple[str, int] | None = None
+    for line in text.splitlines(keepends=True):  # fenced code blocks (diffs, logs) are content, not input paths
+        s = line.strip()
+        if fence is None:
+            if s.startswith("```") or s.startswith("~~~"):
+                fence = (s[0], len(s) - len(s.lstrip(s[0])))
+            elif not OFF_LIMITS.match(line):  # a Do not touch: / Off-limits: line names paths the worker must not open (#1219)
+                keep.append(line)
+        elif s.startswith(fence[0] * fence[1]) and not s.strip(fence[0]):  # closing fence: same char, at least as long
+            fence = None
+    return "".join(keep)
+
+
+def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists)
+    if skills is None:
+        import fleet_roles  # noqa: E402
+        skills = fleet_roles.SKILLS
+    if state.private(sd):  # a private folder is judged against the launch project (#1088)
+        project = state.project(sd)
+    bases = [Path(b).resolve() for b in (project, sd, skills)]
+    root = main_checkout(project)  # the main checkout's root itself passes (#1067)
+    out: list[str] = []
+    text = _plain_text(text)
+    for m in OUT_TOKEN.finditer(text):
+        tok = m.group(1).rstrip("./")
+        if not tok or tok in out:
+            continue
+        p = os.path.expanduser(tok)
+        rel = p.startswith("../")
+        if rel:
+            p = os.path.join(str(project), p)
+        p = os.path.normpath(p)
+        if p.startswith("//"):
+            p = "/" + p.lstrip("/")
+        parts = p.split("/")
+        if len(parts) > 1 and parts[1] in SYSTEM_TOP:
+            continue
+        parent = os.path.dirname(p)
+        if not (os.path.exists(p) or (not rel and parent != "/" and os.path.isdir(parent))):
+            continue
+        real = Path(p).resolve()
+        if root is not None and real == root:
+            continue
+        if any(real == b or b in real.parents for b in bases):
+            continue
+        out.append(tok)
+    return out
+
+
 def checkout_hint(paths: Sequence[str], sd: str | Path) -> str:  # per other git checkout the refused PATHS lie in, how to brief a worker there; "" without one (#1472)
     try:
         project = state.project(sd)
@@ -124,11 +177,7 @@ def worktree_sl(root: str | Path, superlite_root: str | Path, files: Iterable[ob
     return (str(sl), names) if names else None
 
 
-def _fleet() -> ModuleType:  # the fleet module, loaded on demand
-    return importlib.import_module("fleet")
-
-
-def local_path(tok: str, project: str | Path) -> str:  # TOK as fleet.outside_paths resolves it: expanduser, a leading ../ joined to PROJECT, normpath, a leading // collapsed
+def local_path(tok: str, project: str | Path) -> str:  # TOK as outside_paths resolves it: expanduser, a leading ../ joined to PROJECT, normpath, a leading // collapsed
     p = os.path.expanduser(tok)
     if p.startswith("../"):
         p = os.path.join(str(project), p)
@@ -138,7 +187,7 @@ def local_path(tok: str, project: str | Path) -> str:  # TOK as fleet.outside_pa
 
 def brief_outside(text: str, project: str | Path, sd: str | Path, role: str = "") -> list[str]:  # outside paths TEXT names that exist on this machine, quoted text read as text; the lead brief's shared paths pass (#1364), and research may name its research-line paths (#1089)
     import backlog_brief as bb  # noqa: E402 | lazy: research_reads stays there
-    out: list[str] = [t for t in _fleet().outside_paths(feedback_rules.unquoted(text, Path(sd)), project, sd) if os.path.exists(local_path(t, project))]
+    out: list[str] = [t for t in outside_paths(feedback_rules.unquoted(text, Path(sd)), project, sd) if os.path.exists(local_path(t, project))]
     if out:
         shared = {os.path.normpath(s) for s in shared_paths(Path(sd))}
         out = [t for t in out if t.rstrip(".") not in shared and os.path.normpath(local_path(t, project)) not in shared]  # whole tokens only

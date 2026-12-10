@@ -85,7 +85,7 @@ import worker_backend as wb  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core.stores.fleet import own_stop, project_dir  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from _workflow_hints import _hint_state, _own_red, _paths, _proven, _red_names_failure, _shared_files, _test_file, FAIL_COUNT, FAIL_WORD, held_hints, hint_lines, LEDGER_COMMIT, ledger_commits, red_gap, review_hints, review_reasons, RISK, share_group  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
-from _workflow_briefs import _fleet, brief_outside, local_path, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import brief_outside, local_path, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 
 SLOW_MSG = "timed out waiting for app response"  # a Herdr reply that came late; the prompt may still have landed
 STALLED = "agent_prompt_stalled"  # the one Herdr prompt error a second send can fix
@@ -550,6 +550,10 @@ def machine_of(sd: str | Path, wid: str) -> str | None:  # the saved Herdr machi
 
 def _on(machine: str | None) -> AbstractContextManager[object]:  # Herdr calls inside route to MACHINE; a local worker needs no routing
     return hc.on(machine) if machine else contextlib.nullcontext()
+
+
+def _fleet() -> ModuleType:  # the fleet module, loaded on demand (it imports this one)
+    return importlib.import_module("fleet")
 
 
 def _remote() -> ModuleType:  # the remote worker module, loaded on demand (it imports this one)

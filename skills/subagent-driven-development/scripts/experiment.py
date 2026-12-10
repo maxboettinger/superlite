@@ -21,7 +21,6 @@ from __future__ import annotations
 from typing import Any
 import argparse
 import json
-import random
 import sys
 from datetime import date
 from pathlib import Path
@@ -30,49 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.metrics.experiment import *  # noqa: E402,F403 | the L1 part moved there (W2-B); flat callers keep these names
 from superlite.metrics.experiment import _arms_path, _locked, _read_arms, _rows_file, _write  # noqa: E402,F401 | private names this file and tests read
-
-
-def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, margin: float = 10.0, min_per_arm: int = 5, force: bool = False, seed: int | None = None) -> dict[str, Any]:
-    """Start experiment exp_id over the named run configs. Refuses (ExperimentError) a corrupt store, a second active or
-    reused id, fewer than two distinct arms, an unknown or identical config and more than one differing factor."""
-    import run_config
-    arms = list(arms)
-    if len(arms) < 2 or len(set(arms)) != len(arms):
-        raise ExperimentError("--arms needs at least two different run config names")
-    if batches < 1:
-        raise ExperimentError("--batches must be at least 1")
-    with _locked(root):
-        store = _read_arms(root)
-        if exp_id in store["experiments"]:
-            raise ExperimentError(f"experiment id {exp_id} was used before; pick a new id")
-        if store["active"]:
-            raise ExperimentError(f"experiment {store['active']} is still active; let it end or remove it first")
-        try:
-            res = {a: run_config.resolve(a, root) for a in arms}
-        except run_config.ConfigError as e:
-            raise ExperimentError(str(e)) from None
-        factor = set()
-        for a in arms[1:]:
-            d = config_diff(res[arms[0]], res[a])
-            if not d:
-                raise ExperimentError(f"{arms[0]} and {a} have the same config")
-            factor.update(d)
-        factor = sorted(factor)
-        if len(factor) > 1 and not force:
-            raise ExperimentError(f"the arms differ in {len(factor)} factors ({', '.join(factor)}); the result could not "
-                                  "say which one mattered. Change one, or pass --force")
-        if seed is None:
-            seed = random.SystemRandom().randrange(2 ** 31)
-        k = random.Random(seed).randrange(len(arms))
-        rot = arms[k:] + arms[:k]
-        exp = {"id": exp_id, "arms": arms, "configs": {a: res[a]["id"] for a in arms}, "factor": factor,
-               "batches": batches, "order": [rot[i % len(rot)] for i in range(batches)], "assigned": {},
-               "margin": float(margin), "min_per_arm": int(min_per_arm), "seed": seed,
-               "set": date.today().isoformat(), "ended": None}
-        store["experiments"][exp_id] = exp
-        store["active"] = exp_id
-        _write(_arms_path(root), store)
-        return exp
 
 
 def _report(a: argparse.Namespace, root: Path) -> int:

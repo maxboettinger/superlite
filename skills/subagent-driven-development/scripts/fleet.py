@@ -92,6 +92,7 @@ import usage_limits  # noqa: E402
 import worker_backend  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from _workflow_briefs import checkout_hint, main_checkout, OUT_TOKEN, outside_error  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import _plain_text, OFF_LIMITS, outside_paths, SYSTEM_TOP  # noqa: E402,F401 | moved there (W3.0); flat callers keep these names
 
 TRUST = "Yes, I trust this folder"
 SHELL_PAUSE_S = 3.0
@@ -166,24 +167,7 @@ def _store_session(sd: str | Path, wid: str, name: str) -> None:  # the agent's 
         pass
 
 
-OFF_LIMITS = re.compile(r"^\s*(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:do not touch|off-limits)(?:\*\*|__)?\s*:", re.I)
 COPY_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./|\./|\.superlite/)[\w.@%+#~-][\w.@%+#~/-]*)")  # OUT_TOKEN plus ./ and .superlite/ (#1472)
-SYSTEM_TOP = {"dev", "bin", "sbin", "usr", "etc", "System", "Library", "opt", "Applications", "proc", "sys"}
-
-
-def _plain_text(text: str) -> str:  # TEXT without fenced code blocks and Do not touch: / Off-limits: lines
-    keep: list[str] = []
-    fence: tuple[str, int] | None = None
-    for line in text.splitlines(keepends=True):  # fenced code blocks (diffs, logs) are content, not input paths
-        s = line.strip()
-        if fence is None:
-            if s.startswith("```") or s.startswith("~~~"):
-                fence = (s[0], len(s) - len(s.lstrip(s[0])))
-            elif not OFF_LIMITS.match(line):  # a Do not touch: / Off-limits: line names paths the worker must not open (#1219)
-                keep.append(line)
-        elif s.startswith(fence[0] * fence[1]) and not s.strip(fence[0]):  # closing fence: same char, at least as long
-            fence = None
-    return "".join(keep)
 
 
 def missing_copies(text: str, sd: str | Path, project: str | Path, output: str | Path | None = None) -> list[str]:  # path tokens of TEXT under <sd>/briefs/ that do not exist, the Output: file excepted, first-seen (#1472)
@@ -214,40 +198,7 @@ def _warn_missing(text: str, sd: str | Path, output: str | Path | None = None) -
         pass
 
 
-def outside_paths(text: str, project: str | Path, sd: str | Path, skills: str | Path | None = None) -> list[str]:  # path tokens of TEXT that exist (or sit in an existing folder) outside project, sd and the skills folder, first-seen, deduplicated (#1015; #1322: a ../ token only when it exists)
-    if skills is None:
-        import fleet_roles  # noqa: E402
-        skills = fleet_roles.SKILLS
-    if state.private(sd):  # a private folder is judged against the launch project (#1088)
-        project = state.project(sd)
-    bases = [Path(b).resolve() for b in (project, sd, skills)]
-    root = main_checkout(project)  # the main checkout's root itself passes (#1067)
-    out: list[str] = []
-    text = _plain_text(text)
-    for m in OUT_TOKEN.finditer(text):
-        tok = m.group(1).rstrip("./")
-        if not tok or tok in out:
-            continue
-        p = os.path.expanduser(tok)
-        rel = p.startswith("../")
-        if rel:
-            p = os.path.join(str(project), p)
-        p = os.path.normpath(p)
-        if p.startswith("//"):
-            p = "/" + p.lstrip("/")
-        parts = p.split("/")
-        if len(parts) > 1 and parts[1] in SYSTEM_TOP:
-            continue
-        parent = os.path.dirname(p)
-        if not (os.path.exists(p) or (not rel and parent != "/" and os.path.isdir(parent))):
-            continue
-        real = Path(p).resolve()
-        if root is not None and real == root:
-            continue
-        if any(real == b or b in real.parents for b in bases):
-            continue
-        out.append(tok)
-    return out
+
 
 
 def state_rules(argv: Sequence[str], sd: str | Path, role: str) -> list[str]:  # a copy of argv with Read (and, but for writer and research, Edit) rules for the state folder SD in its one --allowedTools list (#1117)

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The worker backend seam: what a fleet does with a worker, behind one protocol (herdr panes today, T3 threads next).
 
-    worker_backend.get("herdr" | "t3")        the backend object
+    worker_backend.get("herdr" | "t3")        the backend object, built by the factory registered under that name
+    worker_backend.register(name, factory)    add or replace a backend: factory(client) -> WorkerBackend
     worker_backend.for_run(sd) / for_worker(w) the backend a run or a worker record names (`backend` key; none means herdr)
     worker_backend.states(sds)                one state map over every run in SDS
     worker_backend.lookup(states, listed, sd, wid, w)   one worker's state from that map
 
 `HerdrBackend` adds no herdr logic: each method calls the existing function in `fleet` or `fleet_io`, so their monkeypatches keep working.
 A worker's state key is its agent name (herdr) or `t3:<threadId>` (T3).
+The registry is filled at import with herdr and a lazy T3 factory; the adapters move out of this file later (W3-B) and
+register themselves at the composition root, so `get` and `register` keep their signatures.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import herdr_client  # noqa: E402
 import state  # noqa: E402
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Mapping, Sequence
+    from collections.abc import Callable, Container, Mapping, Sequence
     from types import ModuleType
 
 NAMES = ("herdr", "t3")
@@ -126,12 +129,26 @@ def of_worker(w: Mapping[str, Any]) -> str:
     return str(w.get("backend") or "herdr")
 
 
+_BACKENDS: dict[str, Callable[[ModuleType | None], WorkerBackend]] = {}  # name -> factory(client); the client is herdr's test double
+
+
+def register(name: str, factory: Callable[[ModuleType | None], WorkerBackend]) -> None:  # a later call for the same name replaces it
+    _BACKENDS[name] = factory
+
+
+def _t3(client: ModuleType | None) -> WorkerBackend:  # fleet_t3 loads on demand; T3 takes no herdr client
+    return cast("WorkerBackend", importlib.import_module("fleet_t3").T3Backend())
+
+
+register("herdr", HerdrBackend)
+register("t3", _t3)
+
+
 def get(name: str, client: ModuleType | None = None) -> WorkerBackend:  # ValueError for a name that is no backend
-    if name == "herdr":
-        return HerdrBackend(client)
-    if name == "t3":
-        return cast("WorkerBackend", importlib.import_module("fleet_t3").T3Backend())  # fleet_t3 loads on demand
-    raise ValueError(f"unknown worker backend {name!r}: use one of {', '.join(NAMES)}")
+    factory = _BACKENDS.get(name)
+    if factory is None:
+        raise ValueError(f"unknown worker backend {name!r}: use one of {', '.join(NAMES)}")
+    return factory(client)
 
 
 def for_worker(w: Mapping[str, Any], client: ModuleType | None = None) -> WorkerBackend:

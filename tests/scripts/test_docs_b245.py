@@ -33,7 +33,7 @@ def test_fleet_troubleshooting_names_the_warning():
 
 
 def test_quoted_texts_match_the_code():
-    gui = (SCRIPTS / "gui_session.py").read_text(encoding="utf-8")
+    gui = (SCRIPTS / "../../../src/superlite/testing/gui_session.py").read_text(encoding="utf-8")
     assert "launchd session {kind}, not Aqua: a worker spawned now cannot launch or drive a Mac app window or run a macOS xcodebuild test; " in gui
     assert 'os.environ.get("SUPERLITE_GUI_CHECK") == "0"' in gui
     assert "fleet: warning: {warn}" in (SCRIPTS / "fleet.py").read_text(encoding="utf-8")

@@ -135,7 +135,7 @@ def test_tools_md_row_pins_the_messages():
     at = next(i for i, line in enumerate(rows) if line.startswith("| `testcmd` |"))
     row = rows[at + 1]
     assert row.startswith("| `testcmd` remote test_file (#1147) |")
-    source = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "testcmd.py").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "superlite" / "testing" / "testcmd.py").read_text(encoding="utf-8")
     for text in ('"test" runs through {tool} remote but "test_file" runs on this machine',
                  '"test" runs through {tool} remote, so "test_file" does too'):
         assert text.replace("{tool}", "<tool>") in row

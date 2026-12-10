@@ -47,6 +47,7 @@ import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite packa
 from superlite.core.plan import _node_token, ANY_HEADING_RE, CAND_RE, EG_RE, expand_braces, FENCE_RE, FenceBlock, FIELD_RE, find_cycle, find_taskgraph_blocks, heading_phrase, HEADING_RE, is_task, Issue, nkey, NOTE_PREV_END, param_names, paren_ends_body, parse_signature, parse_taskgraph, pin_files, Plan, PlanError, ref_headings, REF_TAIL, resolve_plan, return_note_start, review_focus_cases, run_plan, scan_fences, sig_key, split_top_level, stable_root, strip_ticks, Task, TASK_FIELDS, TASK_ID, TASK_ID_RE  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from superlite.plan.graph import ancestors, dispatched_tasks, HARD_LABEL, hard_edges, ledger_dispatched, pool_tasks, RELEASED, seams_of, simulate  # noqa: E402,F401 | moved there (W2-A); flat callers keep these names
 from _orchestrator_schedule import DEFAULT_CAP, effective_times, insert_schedule, schedule_report  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _orchestrator_schedule import _predict, draft_ids, EXTRA_PARTS, extra_parts, gantt_block, summary_line  # noqa: E402,F401 | moved there (W3.0); flat callers keep these names
 CONFIG_DIR = SCRIPT_DIR.parent / "config"
 REVIEW_COMMANDS = ("adapter", "packet", "contract")
 IMPLEMENTER_PREFIX = 18000
@@ -96,21 +97,6 @@ def hidden_tasks(plan: "Plan") -> tuple[int, list[str]] | None:
 # Predictor glue and scheduling
 # --------------------------------------------------------------------------
 
-def _predict() -> ModuleType:
-    if str(SCRIPT_DIR) not in sys.path:
-        sys.path.insert(0, str(SCRIPT_DIR))
-    import predict  # noqa: WPS433 (lazy: predict imports this module) | import (cached after first)
-    return predict
-
-
-EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))  # #1121: extra_min's parts, in NOTE order
-
-
-def extra_parts(p: dict[str, Any]) -> list[str]:
-    """The names of the parts of a prediction's extra_min that are present (slow tests, existing tests, review rounds)."""
-    return [name for key, name in EXTRA_PARTS if p.get(key)]
-
-
 def effective_context(task: Task, models: dict[str, Any], coef: dict[str, Any], force_stated: bool = False) -> tuple[int | None, str]:
     """Per-task context tokens. Features present: the predictor's value wins, as for Est. time. A stated
     `Est. context` is used only for a task with no features, or with --stated. (None, "none") if neither."""
@@ -122,34 +108,6 @@ def effective_context(task: Task, models: dict[str, Any], coef: dict[str, Any], 
         est: int | None = predict.predict_task(task, models, coef)["est_context"]
         return est, "predicted"
     return None, "none"
-
-
-def summary_line(rep: dict[str, Any]) -> str:
-    path = " → ".join(rep["critical_path"]) or "-"
-    line = (f"critical path: {path} ({rep['critical_path_min']:.1f} min) · peak width {rep['peak_width']} · "
-            f"predicted build {rep['build_min']:.1f} min · predicted total ≈ {rep['total_min']:.1f} min")
-    if rep["target_min"] is not None:
-        line += " (target ✓)" if rep["target_met"] else f" (target ✗ {rep['target_min']:.1f})"
-    return line
-
-
-def gantt_block(plan: Plan, rep: dict[str, Any]) -> list[str]:
-    lines = ["```mermaid", "%% schedule", "gantt", "  title Predicted schedule (mm:ss)",
-             "  dateFormat X", "  axisFormat %M:%S"]
-    by_lane: dict[int, list[str]] = {}
-    for t in sorted(rep["start"], key=lambda x: (rep["lane"][x], rep["start"][x], nkey(x))):
-        by_lane.setdefault(rep["lane"][t], []).append(t)
-    for ln in sorted(by_lane):
-        lines.append(f"  section lane {ln}")
-        for t in by_lane[ln]:
-            task = plan.by_id.get(t)
-            title = re.sub(r"[:;#,\[\]{}]", " ", task.title if task else "")
-            label = re.sub(r"\s+", " ", f"{t} {title}").strip()[:40].rstrip()
-            s = int(round(rep["start"][t] * 60))
-            d = max(1, int(round(rep["times"][t] * 60)))
-            lines.append(f"  {label} :{t.lower()}, {s}, {d}s")
-    lines.append("```")
-    return lines
 
 
 # --------------------------------------------------------------------------
@@ -268,10 +226,6 @@ def import_check(path: Path) -> str | None:
     finally:
         sys.modules.pop(name, None)
     return None
-
-
-def draft_ids(plan: Plan) -> set[str]:
-    return {t.id for t in plan.tasks if t.status == "draft"}
 
 
 def cmd_stubs(args: argparse.Namespace) -> int:

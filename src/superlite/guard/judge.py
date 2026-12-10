@@ -42,8 +42,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 if TYPE_CHECKING:  # names needed for types only
     import subprocess
-    from collections.abc import Callable, Container, Iterable, Mapping, Sequence
-    from types import ModuleType
+    from collections.abc import Container, Iterable, Mapping, Sequence
 
     from superlite.guard.types import Redirect, Segment
 
@@ -56,14 +55,6 @@ _HERE = os.path.join(PLUGIN_ROOT, "skills", "subagent-driven-development", "scri
 
 __all__ = ["Verdict", "inline_owns", "judge", "main"]
 
-
-def _no_flat(name: str) -> ModuleType:  # the default flat_module; nothing calls it since W2-B
-    raise ImportError(f"no loader for {name}")
-
-
-# Unused since W2-B: the judge reads an inline build's plan through superlite.core.plan and superlite.core.git. Kept
-# while hooks/_entry.py and scripts/guard_judge.py still set it; the integrator removes it with them.
-flat_module: Callable[[str], ModuleType] = _no_flat
 
 MAX_DEPTH = 8  # nested bodies judged before the rest counts as an unknown target
 MAX_DIRS = 12  # directories tracked at once before the shell's directory counts as unknown

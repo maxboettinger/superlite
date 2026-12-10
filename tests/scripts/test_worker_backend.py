@@ -75,6 +75,21 @@ def test_unknown_backend_raises():
     assert "herdr" in str(e.value) and "t3" in str(e.value)
 
 
+def test_registry_holds_herdr_and_t3_and_takes_a_new_backend(monkeypatch):
+    """W3.0: get builds the backend through the factory registered under its name; register adds or replaces one."""
+    assert list(wb._BACKENDS) == ["herdr", "t3"]
+    d = Double()
+    herdr = wb.get("herdr", d)
+    assert isinstance(herdr, wb.HerdrBackend) and herdr.hc is d
+    monkeypatch.setattr(wb, "_BACKENDS", dict(wb._BACKENDS))
+    seen = []
+    fake = types.SimpleNamespace(name="pi")
+    wb.register("pi", lambda client: seen.append(client) or fake)
+    assert wb.get("pi", d) is fake and seen == [d]
+    wb.register("herdr", lambda client: fake)
+    assert wb.get("herdr") is fake
+
+
 def test_herdr_backend_delegates(tmp_path):
     d = Double()
     w = {"name": "sl-a-w1", "pane_id": "w6:p2", "launch": {"argv": ["--disable-slash-commands"]}}

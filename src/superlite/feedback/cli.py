@@ -34,9 +34,8 @@
 Files: `$SUPERLITE_HOME/feedback.jsonl` (default `~/.superlite/`), append-only, one per machine;
 `feedback-triaged.json` there holds the triaged ids; `feedback-hosts` there lists other machines (one ssh host per
 line, `#` comments) whose inbox triage reads over ssh (`$SUPERLITE_SSH` replaces the ssh command). Text is scrubbed
-when logged: home paths become `~`, e-mail addresses `<email>`, tokens `<secret>`. Stdlib and superlite.core only.
-`feedback_target` and `feedback_brief` are still flat scripts: the shell registers their imports in LOADERS
-(scripts/feedback.py).
+when logged: home paths become `~`, e-mail addresses `<email>`, tokens `<secret>`. Stdlib, superlite.core and this
+folder only; `target` and `brief` import on first use.
 
 Library: `add_auto(tool, reason, target, version, command="") -> bool` logs one machine-found stop as an entry of kind `auto` (`finish`
 calls it per distinct stop, #140). Triage lists an auto group (signature = tool + reason, a rule-block adds rule and target pattern) only from
@@ -57,8 +56,7 @@ import io
 import sys
 import time
 from pathlib import Path
-from types import ModuleType
-from typing import TYPE_CHECKING, Any, Callable, Generator, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Generator, Iterable, Sequence
 
 from superlite.core import jsonfile, state
 from superlite.core.stores.incidents import append  # locked append with fsync
@@ -68,8 +66,6 @@ from superlite.feedback.store import (ENV_SECRET, READ_ERROR, REMOTE_FILES, SCRU
                                       read_lines, record_posting, remote_fetch, remote_read, tokens)
 if TYPE_CHECKING:
     from superlite.feedback.github import Filing
-
-LOADERS: dict[str, Callable[[], ModuleType]] = {}  # "feedback_target", "feedback_brief": each imports on first use
 
 KINDS = ("bug", "slow", "unclear", "repeat", "idea", "other", "auto")  # `auto`: logged by `add_auto`
 MAX_TEXT = 500
@@ -459,7 +455,7 @@ def cmd_retry(a: argparse.Namespace) -> int:
 
 
 def cmd_targets(a: argparse.Namespace) -> int:
-    feedback_target = LOADERS["feedback_target"]()
+    from superlite.feedback import target as feedback_target
     targets = feedback_target.load_targets(home())
     if "superlite" not in targets:
         print(f"superlite {default_repo() or '(no repo)'} (default)")
@@ -520,7 +516,7 @@ def cmd_add(a: argparse.Namespace) -> int:
         print("error: feedback text is empty", file=sys.stderr)
         return 2
     if getattr(a, "target", None) is not None or not filing_off():
-        feedback_target = LOADERS["feedback_target"]()
+        from superlite.feedback import target as feedback_target
         key = getattr(a, "target", None) or "superlite"  # a plain add files to the superlite default
         try:
             configured = feedback_target.read_targets(home())
@@ -753,7 +749,7 @@ def collect(a: argparse.Namespace) -> dict[str, Any] | None:  # h ssh processes 
     other: dict[str, list[str]] = {}  # entries held for another repo, by repo
     unrouted: dict[str, list[str]] = {}  # entries that name a target but no repo (its targets file was unreadable), by target: no destination is known
     if any(e.get("file_target") and not e.get("file_repo") and e["id"] in local_ids for e in entries):  # a local target saved while its targets file was broken: resolve it against the current config
-        feedback_target = LOADERS["feedback_target"]()
+        from superlite.feedback import target as feedback_target
         try:
             configured = feedback_target.read_targets(home())
         except feedback_target.TargetError:  # still unreadable: the entries stay held
@@ -800,7 +796,7 @@ def triage_json(a: argparse.Namespace, c: dict[str, Any]) -> dict[str, Any]:
 
 
 def triage_merge(folder: str, repo: str | None = None) -> int:  # reads no inbox and no gh
-    feedback_brief = LOADERS["feedback_brief"]()  # only --merge and --brief load it
+    from superlite.feedback import brief as feedback_brief  # only --merge and --brief load it
     lines, errors = feedback_brief.merge(Path(folder), repo, lambda: origin_repo(PLUGIN_ROOT))
     for err in errors:
         print(f"feedback triage merge: {err}", file=sys.stderr)
@@ -820,7 +816,7 @@ def triage_brief(a: argparse.Namespace, c: dict[str, Any]) -> int:
             host = "".join(f" --host {shlex.quote(str(h))}" for h in a.host or [])  # as feedback_brief's merge line
             print("filed already: `sl feedback mark " + " ".join(filed_ids) + host + "`")
         return 0
-    feedback_brief = LOADERS["feedback_brief"]()
+    from superlite.feedback import brief as feedback_brief
     from superlite.feedback import rules as feedback_rules  # lazy
     sd = state.resolve(a.plan).absolute()  # the briefs name paths for workers in any folder; the ./.superlite fallback is relative
     entries = [e | {"text": scrub(str(e.get("text") or ""))} | ({"command": scrub_command(str(e["command"]))} if e.get("command") else {})

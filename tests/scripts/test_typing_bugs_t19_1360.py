@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("path", ["src/superlite/guard/lex.py", "skills/subagent-driven-development/scripts/gui_session.py"])
+@pytest.mark.parametrize("path", ["src/superlite/guard/lex.py", "src/superlite/testing/gui_session.py"])
 def test_future_annotations_is_the_first_import(path: str) -> None:
     body = ast.parse((ROOT / path).read_text(encoding="utf-8")).body
     first = next(n for n in body if isinstance(n, (ast.Import, ast.ImportFrom)))

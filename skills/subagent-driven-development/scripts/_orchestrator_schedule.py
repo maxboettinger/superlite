@@ -1,8 +1,8 @@
 """The predicted schedule of a plan: per-task minutes, the simulated ready queue and the Gantt block (W2.0, from plan_tools).
 
 schedule_defaults(plan_path) gives the `plan_tools schedule` defaults without building plan_tools' parser, which names
-every subcommand. plan_tools re-exports every name; the helpers that stay there (the predictor glue, simulate,
-draft_ids, gantt_block, summary_line) are reached through plan_tools at call time, so a patch on them still applies.
+every subcommand. plan_tools re-exports every name; this module does not import plan_tools (W3.0): simulate comes
+from superlite.plan.graph, the predictor loads on first use.
 """
 from __future__ import annotations
 
@@ -14,16 +14,57 @@ from types import ModuleType
 from typing import Any
 
 import _moved  # noqa: F401 | puts src/ on sys.path for the superlite package
-from superlite.core.plan import Plan, PlanError, Task, find_taskgraph_blocks, parse_taskgraph
+from superlite.core.plan import Plan, PlanError, Task, find_taskgraph_blocks, nkey, parse_taskgraph
+from superlite.plan.graph import simulate
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 
-def _pt() -> ModuleType:  # plan_tools, loaded at first use: it imports this module at its own import
+def _predict() -> ModuleType:
     if str(SCRIPT_DIR) not in sys.path:
         sys.path.insert(0, str(SCRIPT_DIR))
-    import plan_tools  # noqa: WPS433 | lazy: plan_tools imports this module
-    return plan_tools
+    import predict  # noqa: WPS433 | lazy: the predictor loads on first use (cached after first)
+    return predict
+
+
+EXTRA_PARTS = (("slow_min", "slow tests"), ("suite", "existing tests"), ("review", "review rounds"))  # #1121: extra_min's parts, in NOTE order
+
+
+def extra_parts(p: dict[str, Any]) -> list[str]:
+    """The names of the parts of a prediction's extra_min that are present (slow tests, existing tests, review rounds)."""
+    return [name for key, name in EXTRA_PARTS if p.get(key)]
+
+
+def draft_ids(plan: Plan) -> set[str]:
+    return {t.id for t in plan.tasks if t.status == "draft"}
+
+
+def summary_line(rep: dict[str, Any]) -> str:
+    path = " → ".join(rep["critical_path"]) or "-"
+    line = (f"critical path: {path} ({rep['critical_path_min']:.1f} min) · peak width {rep['peak_width']} · "
+            f"predicted build {rep['build_min']:.1f} min · predicted total ≈ {rep['total_min']:.1f} min")
+    if rep["target_min"] is not None:
+        line += " (target ✓)" if rep["target_met"] else f" (target ✗ {rep['target_min']:.1f})"
+    return line
+
+
+def gantt_block(plan: Plan, rep: dict[str, Any]) -> list[str]:
+    lines = ["```mermaid", "%% schedule", "gantt", "  title Predicted schedule (mm:ss)",
+             "  dateFormat X", "  axisFormat %M:%S"]
+    by_lane: dict[int, list[str]] = {}
+    for t in sorted(rep["start"], key=lambda x: (rep["lane"][x], rep["start"][x], nkey(x))):
+        by_lane.setdefault(rep["lane"][t], []).append(t)
+    for ln in sorted(by_lane):
+        lines.append(f"  section lane {ln}")
+        for t in by_lane[ln]:
+            task = plan.by_id.get(t)
+            title = re.sub(r"[:;#,\[\]{}]", " ", task.title if task else "")
+            label = re.sub(r"\s+", " ", f"{t} {title}").strip()[:40].rstrip()
+            s = int(round(rep["start"][t] * 60))
+            d = max(1, int(round(rep["times"][t] * 60)))
+            lines.append(f"  {label} :{t.lower()}, {s}, {d}s")
+    lines.append("```")
+    return lines
 
 
 DEFAULT_CAP = 10
@@ -40,7 +81,7 @@ def effective_times(plan: Plan, graph: dict[str, list[str]], args: argparse.Name
     for a task with no features, or for every task with --stated. Given `extra`, it gets each predicted task's
     suite, review and slow-test minutes (the `extra_min` key, #787, #1121), which SIZE leaves out. Given `parts`,
     it gets each task's names of those parts present (extra_parts)."""
-    predict = _pt()._predict()
+    predict = _predict()
     models = predict.load_models(getattr(args, "models", None))
     coef = predict.load_coef(getattr(args, "coef", None))
     force_stated = bool(getattr(args, "stated", False))
@@ -57,18 +98,18 @@ def effective_times(plan: Plan, graph: dict[str, list[str]], args: argparse.Name
             if extra is not None:
                 extra[tid] = p.get("extra_min", 0.0)
             if parts is not None:
-                parts[tid] = _pt().extra_parts(p)
+                parts[tid] = extra_parts(p)
     return times, source
 
 
 def schedule_report(plan: Plan, args: argparse.Namespace) -> dict[str, Any]:
     graph = parse_taskgraph(plan)
-    drafts = _pt().draft_ids(plan)  # draft tasks are not scheduled
+    drafts = draft_ids(plan)  # draft tasks are not scheduled
     graph = {t: [d for d in deps if d not in drafts] for t, deps in graph.items() if t not in drafts}
     times, source = effective_times(plan, graph, args)
     cap = args.cap
-    sim = _pt().simulate(times, graph, cap)
-    predict = _pt()._predict()
+    sim = simulate(times, graph, cap)
+    predict = _predict()
     coef = predict.load_coef(getattr(args, "coef", None))
     tail = args.tail_min if getattr(args, "tail_min", None) is not None else float(coef.get("schedule", {}).get("tail_min", 3.5))
     target = args.target_min if getattr(args, "target_min", None) is not None else plan.header_target()
@@ -85,7 +126,7 @@ def schedule_report(plan: Plan, args: argparse.Namespace) -> dict[str, Any]:
 
 
 def insert_schedule(plan: Plan, rep: dict[str, Any]) -> None:
-    new = _pt().gantt_block(plan, rep) + ["", _pt().summary_line(rep)]
+    new = gantt_block(plan, rep) + ["", summary_line(rep)]
     old = None
     for b in plan.mermaid_blocks():
         if any(re.match(r"^\s*%%\s*schedule\b", ln) for ln in b.content):
