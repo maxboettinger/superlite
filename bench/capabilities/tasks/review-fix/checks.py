@@ -27,7 +27,8 @@ def _result_texts(stream: str) -> list[str]:
             continue
         if not isinstance(row, dict) or row.get("parent_tool_use_id") is not None:
             continue
-        content = (row.get("message") or {}).get("content")
+        msg = row.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         for b in content if isinstance(content, list) else []:
             if isinstance(b, dict) and row.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "Agent":
                 agent_ids.add(str(b.get("id")))

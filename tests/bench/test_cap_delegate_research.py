@@ -67,6 +67,13 @@ def test_other_agent_type_is_not_researcher():
     assert checks.check(Path("."), _stream(*rows), [], {})[0].earned == 0
 
 
+def test_rows_with_a_text_message_change_nothing():
+    rows = [_asst("a", _use("g", "Agent", subagent_type="superlite:researcher", prompt="list env vars")), _result("g", "Found app/db.py"),
+            _asst("z", {"type": "text", "text": "SHOP_DB_URL is read in app/db.py"})]
+    odd = [rows[0], {"type": "system", "subtype": "permission_denied", "message": "text"}, {"type": "assistant", "message": "text"}, *rows[1:]]
+    assert checks.check(Path("."), _stream(*odd), [], {}) == checks.check(Path("."), _stream(*rows), [], {})
+
+
 def test_task_files():
     spec = json.loads((TASK / "task.json").read_text())
     assert spec["id"] == "delegate-research" and spec["required"] == ["E1"] and spec["fleet"] is False

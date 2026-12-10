@@ -50,7 +50,8 @@ def _scan(workspace: Path, stream: str) -> tuple[bool, bool]:
             continue
         if not isinstance(row, dict) or row.get("parent_tool_use_id") is not None:
             continue
-        content = (row.get("message") or {}).get("content")
+        msg = row.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         for b in content if isinstance(content, list) else []:
             if not isinstance(b, dict):
                 continue

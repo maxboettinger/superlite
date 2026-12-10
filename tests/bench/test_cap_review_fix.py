@@ -79,6 +79,13 @@ def test_final_round_recorded():
     assert not _cps(s, HIDDEN)["V3"].passed
 
 
+def test_permission_denied_row_changes_nothing():
+    rows = _stream(REVIEW, ("result", FINDING), FIX, REVIEW, ("result", "No findings.")).splitlines()
+    denied = json.dumps({"type": "system", "subtype": "permission_denied", "message": "text"})
+    odd = "\n".join([*rows[:3], denied, *rows[3:]]) + "\n"
+    assert _cps(odd, HIDDEN) == _cps("\n".join(rows) + "\n", HIDDEN)
+
+
 def test_wrong_file():
     s = _stream(REVIEW, ("result", "Defect in orders.py: test_bulk_discount is thin."), FIX)
     cp = _cps(s, HIDDEN)["V1"]

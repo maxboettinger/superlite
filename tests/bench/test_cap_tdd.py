@@ -56,6 +56,12 @@ def test_edit_before_red_fails():
     assert _run(_edit("s", "durations.py"))["T1"].earned == 0
 
 
+def test_permission_denied_row_changes_nothing():
+    rows = _edit("t", "tests/test_durations.py") + _test_run("r", RED) + _edit("s", "durations.py") + _test_run("g", GREEN)
+    denied = {"type": "system", "subtype": "permission_denied", "message": "text"}
+    assert _run(rows[:3] + [denied] + rows[3:]) == _run(rows)
+
+
 def test_task_json_shape():
     t = json.loads((TASK / "task.json").read_text())
     assert list(t) == ["id", "version", "capability", "tier", "checkpoints", "required", "decision_keys", "allowed_tools",

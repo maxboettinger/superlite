@@ -38,7 +38,8 @@ def _tool_use_ids(stream: str) -> dict[int, str]:
             continue
         if not isinstance(row, dict) or row.get("type") != "assistant" or row.get("parent_tool_use_id") is not None:
             continue
-        content = (row.get("message") or {}).get("content")
+        msg = row.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         ids += [b.get("id", "") for b in content if isinstance(b, dict) and b.get("type") in ("tool_use", "text")] if isinstance(content, list) else []
     return dict(enumerate(ids))
 
