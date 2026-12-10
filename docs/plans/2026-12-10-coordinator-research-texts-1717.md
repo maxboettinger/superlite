@@ -1,6 +1,6 @@
 # Superlite: coordinator texts send fact reads to the researcher (#1717)
 
-**Goal:** the texts a coordinator (top-level main or a batch lead) follows while it researches and plans name `superlite:researcher` for more than 3 fact reads, as #1717's approved spec words them (S1, S3, S3b, S4, S6), and a new eval case `research-planning` proves it (S7).
+**Goal:** the texts a coordinator (top-level main or a batch lead) follows while it researches and plans name `superlite:researcher` for more than 3 fact reads, as #1717's approved spec words them (S1, S3, S3b, S4, S6), and research-delegation's graders accept only `superlite:researcher` (S7). The new eval case `research-planning` (T4) moved to a follow-up: it was red, 0 of 3 with-plugin runs started a researcher, so the planning behaviour stays unverified (Max's decision, answer 1).
 **Architecture:** text edits in three skill files, one reference row and one hook message; pin tests move with each text; a new eval case with a scaffold of 2 rule notes and 5 fact notes and three trace graders; research-delegation's graders stop accepting Explore.
 **Tech stack:** Markdown skill files, bash (the hook), YAML and Markdown eval cases, pytest through `sl run_tests`.
 **Spec:** docs/plans/2026-12-10-coordinator-research-texts-1717.spec.md (issue #1717's body).
@@ -26,6 +26,8 @@ Ruling: the S4 sentence goes into the fleet-off part of the claude-code-tools.md
 Ruling: research-planning's 5 facts live in `docs/orbit-api/` of an `orbit-sync` scaffold, the 2 rule notes in `docs/rules/`, and AGENTS.md routes only to the rule notes, so the fact notes count as fact reads (spec S3: routed notes are uncounted) - cost if wrong: a case that measures nothing.
 Ruling: accept predicted 32.1 min - five independent tasks with no edges; the time is the review and test tail, not a chain - cost if wrong: none.
 Ruling: T4 edits docs/testing.md line 10 ("ten cases" to "eleven cases"), which the running B546 and B547 plans also own, because `tests/scripts/test_evals_suite.py` requires the count; neither has changed the file yet, and the batch that merges second merges main first - cost if wrong: a one-line merge conflict.
+Ruling: [scope] #1717 S7: T4's research-planning case moved to a follow-up and was reverted in 01b6628e (Max's decision, answer 1) - why: with the approved S1 line main read all 5 fact notes itself in 3 of 3 runs; four other wordings and placements of the line reached at best 1 of 3 - cost if wrong: #1717's proof waits for the follow-up.
+Ruling: scripts/evals.sh keeps --max-cost-usd 5: Max's $6 answer applied only to a shipped case; the follow-up carries it - cost if wrong: none.
 LAYERS: unit, headless, evals
 
 ```mermaid
