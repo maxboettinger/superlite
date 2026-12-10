@@ -57,13 +57,12 @@ _HERE = os.path.join(PLUGIN_ROOT, "skills", "subagent-driven-development", "scri
 __all__ = ["Verdict", "inline_owns", "judge", "main"]
 
 
-def _no_flat(name: str) -> ModuleType:  # the default loader: no plan parser, so no inline build
+def _no_flat(name: str) -> ModuleType:  # the default flat_module; nothing calls it since W2-B
     raise ImportError(f"no loader for {name}")
 
 
-# Loads a flat module of the plan domain by name: plan_tools (`Plan.load`, `stable_root`) and next_tasks (`owns_match`),
-# only when a write needs an inline build's Owns. superlite.guard imports no other domain, so the shell that starts the
-# judge sets the loader: hooks/_entry.py and scripts/guard_judge.py.
+# Unused since W2-B: the judge reads an inline build's plan through superlite.core.plan and superlite.core.git. Kept
+# while hooks/_entry.py and scripts/guard_judge.py still set it; the integrator removes it with them.
 flat_module: Callable[[str], ModuleType] = _no_flat
 
 MAX_DEPTH = 8  # nested bodies judged before the rest counts as an unknown target
@@ -188,12 +187,12 @@ def inline_owns(sd: str) -> tuple[str, list[str]] | None:  # (realpath of the pl
     try:
         with open(os.path.join(sd, "stable.json"), encoding="utf-8") as f:  # no stable.json: no import
             plan = json.load(f)["plan"]
-        plan_tools = flat_module("plan_tools")  # lazy
-        tasks = plan_tools.Plan.load(plan).tasks
+        from superlite.core import plan as core_plan  # lazy: only an inline build's write reads the plan
+        tasks = core_plan.Plan.load(plan).tasks
         if len(tasks) != 1 or tasks[0].repo:
             return None
         owns: list[str] = [o for o in tasks[0].owns if isinstance(o, str) and o]
-        return (os.path.realpath(plan_tools.stable_root(plan)), owns) if owns else None
+        return (os.path.realpath(core_plan.stable_root(plan)), owns) if owns else None
     except Exception:  # noqa: BLE001  any doubt: no inline Owns
         return None
 
@@ -472,7 +471,8 @@ def _owned(real: str, ctx: _Ctx) -> bool:  # does the inline task own the real p
     rel = _rel(real, inline[0])  # never "" and never outside the root
     if not rel:
         return False
-    return bool(flat_module("next_tasks").owns_match(rel, inline[1]))
+    from superlite.core.git import owns_match  # lazy
+    return owns_match(rel, inline[1])
 
 
 def _judge_path(path: str, base: str | None, ctx: _Ctx, name: str | None = None, stays: bool = True) -> Verdict | None:  # the policy's verdict for one path from directory base; a path below a link this call made is judged at its source too
@@ -1962,7 +1962,8 @@ def _tree_ok(top: str) -> bool:  # a folder of plain files, folders and links (r
 
 
 def _owns_within(rel: str, owns: list[str]) -> bool:  # does a task own the folder, a file below it, or a glob that may reach below it?
-    if flat_module("next_tasks").owns_match(rel, owns):  # the folder or one above it
+    from superlite.core.git import owns_match  # lazy
+    if owns_match(rel, owns):  # the folder or one above it
         return True
     for o in owns:
         if "*" not in o:
@@ -2093,14 +2094,14 @@ def _housekeeping_at(v: Verdict, ctx: _Ctx, folders: bool, write: bool, wrote: C
             if ctx.sd:
                 with open(os.path.join(ctx.sd, "stable.json"), encoding="utf-8") as f:
                     plan = json.load(f)["plan"]
-            plan_tools, next_tasks = flat_module("plan_tools"), flat_module("next_tasks")  # lazy
-            tasks = plan_tools.Plan.load(plan).tasks if plan else None
-            root = plan_tools.stable_root(plan) if plan else None
+            from superlite.core import plan as core_plan  # lazy
+            tasks = core_plan.Plan.load(plan).tasks if plan else None
+            root = core_plan.stable_root(plan) if plan else None
         except Exception:  # noqa: BLE001
             tasks = None
         if not tasks or root is None:
             return False, "no run plan to read Owns from"
-        next_tasks = flat_module("next_tasks")  # loaded above with the plan
+        from superlite.core.git import owns_match  # lazy
         if raw and os.path.islink(raw):  # the literal target is itself a link: v names what it leads to
             rtop = os.path.dirname(raw)
             if _tracked_ignore(os.path.basename(raw), rtop, ctx) and (write or _rel(os.path.realpath(raw), os.path.realpath(ctx.projreal)) is not None):  # an ignored link to a project path reaches it
@@ -2118,7 +2119,7 @@ def _housekeeping_at(v: Verdict, ctx: _Ctx, folders: bool, write: bool, wrote: C
         isdir = os.path.isdir(real) and not os.path.islink(v.abs)
         prel = os.path.relpath(real, os.path.realpath(root)).replace(os.sep, "/")
         for t in tasks:
-            if (_owns_within(prel, t.owns) if isdir else next_tasks.owns_match(prel, t.owns)):
+            if (_owns_within(prel, t.owns) if isdir else owns_match(prel, t.owns)):
                 return False, f"owned by task {t.id}"
         ign = _tracked_ignore(rel, top, ctx)  # only a tracked .gitignore counts
         if ign is None:

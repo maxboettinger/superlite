@@ -37,7 +37,7 @@ def test_autocommit_run_id_and_scoped_clean_1295():
             "(`git update-ref -d <ref> <sha>`, guarded by that old value)") in r
     assert "without a state file it deletes no ref" in r
     assert r.index("there is no `--no-verify`") < r.index("(#1295)") < r.index("is a usage error (exit 2)")
-    code = src("autocommit.py")
+    code = src("../../../src/superlite/gitops/autocommit.py")  # autocommit moved there (W2-B)
     assert "hexdigest()[:8]" in code and 'git("update-ref", "-d", r, sha, check=False)' in code
     assert 'stem = Path(plan).stem if plan else "run"' in code
 

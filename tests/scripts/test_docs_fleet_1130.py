@@ -56,4 +56,4 @@ def test_quoted_text_is_in_the_scripts():
     ship = read("backlog_ship.py")
     assert "refused: uncommitted changes in the worktree (" in ship
     assert "lock held: fix it, then run sl backlog ship {bid} lock again" in ship
-    assert "LIVE_GRACE_MS = 120000" in read("ship_lock.py")
+    assert "LIVE_GRACE_MS = 120000" in read("../../../src/superlite/gitops/ship_lock.py")  # ship_lock moved there (W2-B)

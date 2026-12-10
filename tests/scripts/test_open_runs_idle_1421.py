@@ -12,6 +12,7 @@ from test_owns_overlap_493 import SCRIPTS, backlog, git, repo
 
 sys.path.insert(0, str(SCRIPTS))
 import worktree  # noqa: E402
+from superlite.gitops import worktree as wt_l1  # noqa: E402 | idle_run lives in the L1 part (W2-B)
 
 OWNS = "src/x.py"
 
@@ -183,8 +184,8 @@ def test_idle_main_checkout_is_not_an_open_run(tmp_path):
 def test_a_failing_status_counts(tmp_path, monkeypatch):
     main = repo(tmp_path)
     idle_wt(main, "old")
-    real = worktree.git
-    monkeypatch.setattr(worktree, "git", lambda root, *a: (128, "", "boom") if a[:1] == ("status",) else real(root, *a))
+    real = wt_l1.git
+    monkeypatch.setattr(wt_l1, "git", lambda root, *a: (128, "", "boom") if a[:1] == ("status",) else real(root, *a))
     assert labels(main) == ["superlite/old"]
 
 
@@ -205,5 +206,5 @@ def test_owner_on_windows_counts(tmp_path, monkeypatch):
         def __getattr__(self, attr):
             return getattr(os, attr)
 
-    monkeypatch.setattr(worktree, "os", NtOs())
+    monkeypatch.setattr(wt_l1, "os", NtOs())
     assert labels(main) == ["superlite/win"]

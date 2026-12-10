@@ -1,9 +1,10 @@
 """batch cost row: every lead of a batch (#699)."""
-import importlib, json, os, sys, types
+import json, os, sys, types
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
+import batch_cost  # noqa: E402
 
 TOK0 = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}
 WAKE0 = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
@@ -34,14 +35,12 @@ def bc(monkeypatch):
         w.waits = lambda p: {"wakeups": dict(WAKE0, report=1), "blocked_wait_s": 5.0}
         g = types.ModuleType("batch_grade")
         g.snapshot, g.grade = _fake_snapshot, _fake_grade
-        monkeypatch.setitem(sys.modules, "batch_waits", w)
-        monkeypatch.setitem(sys.modules, "batch_grade", g)
+        monkeypatch.setattr(batch_cost, "batch_waits", w)  # batch_cost is superlite.metrics.cost: its own names, not sys.modules (W2-B)
+        monkeypatch.setattr(batch_cost, "batch_grade", g)
         monkeypatch.setattr(metrics, "session_usage", lambda path, **k: _usage(*((2, "opus") if "a" in os.path.basename(str(path)) else (3, "sonnet"))), raising=False)
-    monkeypatch.delitem(sys.modules, "batch_cost", raising=False)
-    mod = importlib.import_module("batch_cost")
+    mod = batch_cost
     monkeypatch.setattr(mod.fleet_store, "own_stop", lambda rec, worker: True)
     yield mod
-    sys.modules.pop("batch_cost", None)
 
 
 def _root(tmp_path):

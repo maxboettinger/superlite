@@ -7,7 +7,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import batch_cost  # noqa: E402
-import experiment  # noqa: E402
+from superlite.metrics import experiment  # noqa: E402 | batch_cost reads the L1 part (W2-B)
 
 
 def test_row_carries_config_experiment_and_arm(tmp_path, monkeypatch):

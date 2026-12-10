@@ -48,7 +48,7 @@ CODE = [  # (script, literal its source holds)
     ("backlog_run.py", "); rerun once the cap: line shows room"),
     ("backlog_ship.py", "refused: uncommitted changes in the worktree ("),
     ("backlog_ship.py", "lock held: fix it, then run sl backlog ship {bid} lock again"),
-    ("ship_lock.py", "LIVE_GRACE_MS = 120000"),
+    ("../../../src/superlite/gitops/ship_lock.py", "LIVE_GRACE_MS = 120000"),  # ship_lock moved there (W2-B)
     ("fleet_placement.py", "placement: research worker stays local: "),
 ]
 

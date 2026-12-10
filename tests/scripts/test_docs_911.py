@@ -22,7 +22,7 @@ def test_docs_911_clauses_once():
 
 def test_quoted_texts_match_code():
     plan_tools = read(SCRIPTS / "plan_tools.py")
-    auto = read(SCRIPTS / "autocommit.py")
+    auto = read(SCRIPTS / "../../../src/superlite/gitops/autocommit.py")  # autocommit moved there (W2-B)
     assert "WARNING: TICKET:" in plan_tools and "WARNING: COMMIT:" in plan_tools
     assert 'DEFAULT_SUBJECT = "{ticket} {tid}: {title}"' in auto
     assert "commit_subject" in auto

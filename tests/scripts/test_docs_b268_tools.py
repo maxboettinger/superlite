@@ -47,7 +47,7 @@ CODE = [  # (script, literal its source holds)
     ("fleet_report.py", 'print(f"brief check: {path}: {item}"'),
     ("pt_review.py", '"# Review packet: REVIEW REQUIRED (code diffs cut)"'),
     ("pt_review.py", '"Read in full before your verdict (section 8 cut their diff; read each to its end, with offsets when one Read stops early): "'),
-    ("trees.py", "def prepare_at(root: str | Path, key: str, rev: str) -> Path:"),
+    ("../../../src/superlite/gitops/trees.py", "def prepare_at(root: str | Path, key: str, rev: str) -> Path:"),
     ("fleet_io.py", "def recollect(sd: str | Path, wid: str) -> int:"),
     ("fleet_io.py", "def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:"),
     ("fleet_roles.py", "def research_bash_refusal(command: str)"),
@@ -81,15 +81,15 @@ def test_quoted_texts_match_the_code(script, literal):
     assert literal in (SCRIPTS / script).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("script,name,param", [("trees.py", "prepare_at", "rev"), ("fleet_io.py", "recollect", "wid"),
+@pytest.mark.parametrize("script,name,param", [("../../../src/superlite/gitops/trees.py", "prepare_at", "rev"), ("fleet_io.py", "recollect", "wid"),
                                                ("fleet_io.py", "report_dir", "w")])
 def test_changed_parameter_is_noticed_1360(script, name, param, tmp_path, monkeypatch):
     source = (SCRIPTS / script).read_text(encoding="utf-8")
     head = next(x for x in source.splitlines() if x.startswith(f"def {name}("))
     changed = head.replace(f" {param}:", f" {param}_x:", 1)
     assert changed != head
-    (tmp_path / script).write_text(source.replace(head, changed), encoding="utf-8")
+    (tmp_path / Path(script).name).write_text(source.replace(head, changed), encoding="utf-8")  # a moved script's file name (W2-B)
     literal = next(text for _, text in CODE if text.startswith(f"def {name}("))
     monkeypatch.setitem(globals(), "SCRIPTS", tmp_path)
     with pytest.raises(AssertionError):
-        test_quoted_texts_match_the_code(script, literal)
+        test_quoted_texts_match_the_code(Path(script).name, literal)

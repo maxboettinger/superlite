@@ -67,7 +67,7 @@ def test_quoted_strings_exist_in_code():
     ct = (SCRIPTS / "commit_task.py").read_text(encoding="utf-8")
     for s in ("changed after its checkpoint; run commit_task ", " again once it is done): ", "nothing to commit; held for running "):
         assert s in ct, s
-    ac = (SCRIPTS / "autocommit.py").read_text(encoding="utf-8")
+    ac = (SCRIPTS / "../../../src/superlite/gitops/autocommit.py").read_text(encoding="utf-8")
     assert "(no change left)" in ac and "apply: skipped " in ac and "applied {len(done)} commit(s)" in ac
     assert "shipped (sl backlog status --all lists them)" in (SCRIPTS / "backlog_state.py").read_text(encoding="utf-8")
     assert 'add_argument("--all"' in (SCRIPTS / "backlog.py").read_text(encoding="utf-8")

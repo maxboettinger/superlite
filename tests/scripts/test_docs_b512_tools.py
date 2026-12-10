@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8")
-AUTOCOMMIT = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "autocommit.py").read_text(encoding="utf-8")
+AUTOCOMMIT = (ROOT / "src" / "superlite" / "gitops" / "autocommit.py").read_text(encoding="utf-8")  # autocommit moved there (W2-B)
 
 
 def paragraph(start):

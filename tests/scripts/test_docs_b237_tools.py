@@ -40,7 +40,7 @@ def test_commit_task_row():
 def test_run_tests_and_trees_rows():
     check("trees", "tree index not updated", "kept at base")
     check("run_tests", "changed in the run root while the tests ran", "[run folder", "found no scheme or package", '"cwd"')
-    src("trees.py", "tree index not updated")
+    src("../../../src/superlite/gitops/trees.py", "tree index not updated")  # trees moved there (W2-B)
     src("run_tests.py", "kept at base", "changed in the run root while the tests ran", "[run folder", "found no scheme or package", '"cwd"')
 
 
