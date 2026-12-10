@@ -6,7 +6,7 @@
 Collects, from the progress ledger, every `Ruling:` line (in order), the
 commits and the run's test result (the last `tests full` line that is not a recorded one, else the newest line; a newer run, a recorded one too, prints beside it with the commits made after the full run, #498, #593), plus the open incidents from the log. Open means what the
 review packet counts: an incident on a file no longer on disk (inside a git checkout) or at a location a ledger `Ruling:` names, a location whose newest entry is resolved, and a test-failure the newest
-covering test summary shows green (a later full run covers every run_tests failure), are not open.
+covering test summary shows green (a later full run covers every run_tests failure) or a run_tests test-failure whose test file changed after it was logged (as `sl incident resolve` rules, #1775), are not open.
 Ledger and log default to the run folder of `--plan` once it holds a run (else the session's run, #178). The
 superlite-side stops of the run (guard blocks and rewrites, guard errors, test runs with no result, commit scope
 blocks) print as one line, `superlite stops this run: N kind (tool), ...`, and each is also logged as an `auto`
@@ -205,6 +205,11 @@ def open_incidents(path: str | Path, summary: dict[str, Any] | list[dict[str, An
     entries = pt.read_incidents(Path(path), top)  # O(I) every parsed entry, resolved ones included; paths as the packet normalizes them
     entries = _drop_gone_and_ruled(pt, Path(path), entries, top, ledger)  # O(I*R*m + I) as the packet leaves them out (B127)
     entries = [e for e in entries if not _stale(pt, e, summary)]  # the packet drops stale test failures before it counts open entries | O(I*F)
+    try:  # a run_tests failure whose test file changed after it was logged is outdated, as `sl incident resolve` rules (#1775) | O(K*(B + F*d))
+        outdated = {id(e) for e, _ in pt.outdated_incidents(top or Path(path).resolve().parent.parent, entries, None)}  # O(K*(B + F*d))
+        entries = [e for e in entries if id(e) not in outdated]  # O(I)
+    except Exception:  # noqa: BLE001 | O(1)
+        pass  # O(1) keep the entries
     return pt.open_entries(entries, [])  # O(I) the packet's open filter; the stale ones are gone already
 
 
