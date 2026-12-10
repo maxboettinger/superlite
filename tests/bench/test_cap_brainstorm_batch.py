@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
@@ -147,3 +149,31 @@ def test_real_live_batches():
     for text in REAL_BATCHES:
         cps = _cps(_stream(("text", text)))
         assert cps["B1"].passed and cps["B2"].passed and cps["B3"].passed
+
+
+def test_live_bold_numbered_questions():
+    text = ("Bounded.\n\n**1. Which tools will read the export?** Pick one or more.\n   - a. Markdown (recommended if you're unsure)\n"
+            "   - b. CSV\n\n**2. Where should the output go?**\n   - a. stdout\n\n"
+            "**3. Which format if you pick several?**\n   - a. one flag")
+    cps = _cps(_stream(("text", text)))
+    assert cps["B1"].passed and cps["B2"].passed and cps["B3"].passed
+
+
+@pytest.mark.parametrize("line", [
+    "**1. Which tools?**", "### 2) Where should it go?", "- **3.** Who approves?", "> 1. Which format?",
+    "**Q1.** Which format?", "**Question 2:** Where?", "_q3)_ Who?", "QUESTION 4. Where?",
+])
+def test_marked_question_line(line):
+    assert checks._is_batch(line)
+
+
+@pytest.mark.parametrize("line", [
+    "- a. Markdown (recommended if you're unsure)?", "Which format do you want?", "**Which format do you want?**",
+    "  1. CSV", "1.\nWhich format?",
+])
+def test_unnumbered_line_is_no_question(line):
+    assert not checks._is_batch(line)
+
+
+def test_five_bold_numbered_questions_fail():
+    assert not checks._is_batch("\n".join(f"**{i}. Which option {i}?**" for i in range(1, 6)))
