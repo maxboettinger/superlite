@@ -38,7 +38,7 @@ Prints `passed failed skipped seconds` (errors count as failed). Each failing
 test becomes a `test-failure` incident; on a --full run each test file whose
 tests all pass becomes a `verified` incident (once per distinct entry). With `--task Tn` each
 `test-failure` incident carries `task`, and a later run closes that task's open ones whose test
-now passes (`resolution` `fixed`, as `sl incident resolve` writes it); a green `--task` run closes that task's `-` failures and re-logs other tasks' open ones there, and a green `--full` run without `--task` closes every run_tests failure (#380); a pytest run that produces
+now passes (`resolution` `fixed`, as `sl incident resolve` writes it); a green `--task` run closes that task's `-` failures and re-logs other tasks' open ones there, and a green `--full` run without `--task` closes every run_tests failure (#380); no rule closes an entry logged at or after the run's start, and that order is the incident log's size when the run starts, not the clock (#1873); a pytest run that produces
 no results logs one `no-result` incident (so does a non-Python run that prints no test count: `no tests ran:`). A `--fast` path that does not exist (node suffix `::` ignored) is a usage error: exit 2, `test path not found`, no incident; a `--fast` value with spaces is split into paths unless it is one existing path; a missing `.py` path counts too when the test-cmd.json command is pytest; the built-in pytest runner refuses an existing non-`.py` path (exit 2, no incident); an xcsift JSON summary places each failure at its file and line. A pytest exit 4 (pytest's usage error) is a usage error too: exit 2, `pytest usage error (exit 4): <pytest's ERROR: line> (cwd C)`, no incident (#1173). A Node project without `node_modules` is refused the same way
 (exit 2, `node_modules missing in <dir>: run <install> first`, no incident); in an isolated `--task` tree the root's and each workspace package's `node_modules` are symlinked in first (relative link, no setup command; a `maxapp remote` command gets no link and loses earlier ones, #1419), and the guard checks the tree. Appends
 a `tests` line to the progress ledger. On every run it also writes
@@ -1421,10 +1421,19 @@ def record_no_result(a: argparse.Namespace, reason: str, command: str, rc: int, 
     add_incidents(a.log, [("-", 0, reason, "no-result", "open")], a.task, extra)  # a run with nothing to read is a stop, not a pass (#140) | O(c)
 
 
-def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], files: Mapping[str, Sequence[int]], green: bool = False, full: bool = False, started: float | None = None, covered: list[str] | bool | None = None) -> None:  # O(B + I + k) read the log once, one append (#180, #380)
+def log_size(log: str | Path) -> int:  # O(1) the incident log's byte size, 0 for a missing file: the run's place in the log, immune to a wall-clock step (#1873)
+    try:  # O(1)
+        return Path(log).stat().st_size  # O(1)
+    except OSError:  # O(1)
+        return 0  # O(1)
+
+
+def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], files: Mapping[str, Sequence[int]], green: bool = False, full: bool = False, started: float | None = None, covered: list[str] | bool | None = None, offset: int | None = None) -> None:  # O(B + I + k) read the log once, one append (#180, #380)
     """Close open test-failure incidents logged before this run: a --task run closes its tests that pass now (`fixed: passed on a later run`);
     a green --task run also closes that task's `-` failures (`fixed: a green <task> run`) and re-logs other tasks' open ones there, so a sibling's red stays open; a green --full run without --task closes every
-    run_tests failure (`fixed: the full suite passed`). The entry is what `sl incident resolve` writes (kind of the open entry, resolution `fixed`)."""
+    run_tests failure (`fixed: the full suite passed`). The entry is what `sl incident resolve` writes (kind of the open entry, resolution `fixed`).
+    "Logged before this run" is the incident log's byte size when the run started (`offset`, see log_size): an entry whose line starts before it is older, so no rule closes an entry logged at or after the run's start, and a clock step cannot change that (#1873);
+    a log shorter than `offset` closes nothing; without `offset` the entry's epoch against `started` decides."""
     if RECORDING:  # a record run closes no incident | O(1)
         return  # O(1)
     p = Path(log)  # O(1)
@@ -1433,11 +1442,18 @@ def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], f
     resolved = nt.sibling("pt_review").RESOLVED  # the resolutions the packet counts as closed; lazy | O(module)
     newest = {}  # location -> its newest non-verified entry, as the packet and `finish` count open | O(1)
     stretch = {}  # `-` location -> its non-verified entries after its last resolved one, in log order | O(1)
-    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(I) iterations; read O(B)
+    raw_log = p.read_bytes()  # O(B)
+    start_at: dict[int, int] = {}  # id(entry) -> its line's byte start; kept outside the entry, raw copies are re-logged verbatim | O(1)
+    pos = 0  # O(1)
+    for bln in raw_log.splitlines(keepends=True):  # O(I) iterations
+        at, pos = pos, pos + len(bln)  # O(1)
+        ln = bln.decode("utf-8", errors="replace")  # O(len)
         try:  # O(1)
             e = json.loads(ln)  # O(w)
         except ValueError:  # O(1)
             continue  # O(1)
+        if isinstance(e, dict):  # O(1)
+            start_at[id(e)] = at  # O(1)
         if isinstance(e, dict) and "file" in e and "line" in e and e.get("kind") != "verified":  # O(1)
             newest[(e["file"], e["line"])] = e  # O(1)
             if e["file"] == "-":  # O(1)
@@ -1450,7 +1466,9 @@ def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], f
     cov = {norm(c) for c in covered} if covered and covered is not True else set()  # O(p) a counted run's covered files count as ran (#499)
     failing = {(norm(f), ctx.split(": ", 1)[0]) for f, _line, ctx in failures}  # (file, test name) still red | O(k)
 
-    def before(e: dict[str, Any]) -> bool:  # O(1) logged before this run started
+    def before(e: dict[str, Any]) -> bool:  # O(1) logged before this run started: by log position when the run recorded one, else by epoch
+        if offset is not None:  # O(1)
+            return len(raw_log) >= offset and start_at.get(id(e), 0) < offset  # O(1)
         ep = e.get("epoch")  # O(1)
         return bool(started is None or isinstance(ep, bool) or not isinstance(ep, (int, float)) or ep < started)  # O(1)
 
@@ -2239,6 +2257,7 @@ def run_main(argv: Sequence[str] | None = None) -> int:  # O(X + T*d + B + F log
     root = project_root(cwd) if not a.wait_path else None  # --wait PATH is absolute; a bare --wait finds the shared pointer from the checkout root | O(d)
     if root is not None and root != cwd:  # O(1)
         to_root(a, argv, cwd, root)  # O(len argv + p)
+    a.log_offset = log_size(a.log)  # after to_root, so a relative a.log names the file resolve_passed reads; its size at the start is the order closing goes by, not the clock (#1873) | O(1)
     if a.mutate and a.wait_path is None and a.fast is None:  # a --fast run links by its own command only, never unlinking under a running test (#1419) | O(1)
         link_mutation_modules(*a.mutate)  # O(F log F)
     if a.command is not None and not a.record:  # O(1)
@@ -4546,7 +4565,7 @@ def finish_run(a: argparse.Namespace, label: str, counts: Counts, failures: list
                 items.append((f, 0, ctx, "verified", None))  # O(1)
     add_incidents(a.log, items, a.task)  # O(k + F) one append
     if not EXIT_CAUSE:  # a cut-off run closes nothing: a test it never reached is not passing (#1491) | O(1)
-        resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered)  # O(B + I + k) a green run closes stale failures (#180, #380)
+        resolve_passed(a.log, a.task, failures, files, green=not (counts["failed"] or not (counts["passed"] or counts["skipped"])), full=label == "full" and not ENV_RUN, started=getattr(a, "started", None), covered=covered, offset=getattr(a, "log_offset", None))  # O(B + I + k) a green run closes stale failures (#180, #380)
     ct.append_ledger(a.ledger, f"- tests {'record' if RECORDING else ENV_MODE if label == 'full' and ENV_RUN else label} passed={counts['passed']} "  # O(1)
                      f"failed={counts['failed']} skipped={counts['skipped']} "  # O(1)
                      f"seconds={seconds:.1f}")  # the ledger line and the incidents are on disk before the summary a --wait returns on (#1789) | O(1)
