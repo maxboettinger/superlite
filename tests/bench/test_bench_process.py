@@ -30,8 +30,8 @@ def _running(pid: int) -> bool:
 
 
 def _wait_gone(pids: list[int]) -> None:
-    end = time.time() + 5
-    while time.time() < end and any(_running(p) for p in pids):
+    end = time.monotonic() + 5
+    while time.monotonic() < end and any(_running(p) for p in pids):
         time.sleep(0.05)
     assert not any(_running(p) for p in pids)
 
@@ -69,9 +69,9 @@ def test_output_dropped(tmp_path, capfd):
 
 def test_timeout_kills_group(tmp_path):
     o = tmp_path / "o.txt"
-    t0 = time.time()
+    t0 = time.monotonic()
     r = bench_process.run_measured([sys.executable, "-c", GROUP_ROOT], dict(os.environ), tmp_path, 0.5, o, tmp_path / "e.txt")
-    assert r["timed_out"] is True and time.time() - t0 < 5
+    assert r["timed_out"] is True and time.monotonic() - t0 < 5
     _wait_gone(_pids(o))
 
 
@@ -79,8 +79,8 @@ def test_interrupt_kills_group(tmp_path):
     o = tmp_path / "o.txt"
 
     def fire() -> None:
-        end = time.time() + 10
-        while time.time() < end:
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
             if o.exists() and len(o.read_text().split()) == 3:
                 _thread.interrupt_main()
                 return
