@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
 import bench_collect  # noqa: E402
+import bench_events  # noqa: E402
 import bench_process  # noqa: E402
 from bench_record import Call, NodeRecord, TrialMeta, Usage  # noqa: E402
 from bench_rollup import rollup  # noqa: E402
@@ -663,3 +664,25 @@ def test_trial_same_worker_id_in_two_runs(tmp_path):
     assert (ids["W1"].usage.fresh_input, ids["r2:W1"].usage.fresh_input) == (11, 22)
     texts = bench_collect._transcripts(run_dirs, archive)
     assert texts == {"W1": t1.read_text(encoding="utf-8"), "r2:W1": t2.read_text(encoding="utf-8")}
+
+
+def test_trial_two_leads_claim_one_run_folder(tmp_path):
+    """The work folder's lead (through `lead_sd`) and a new tree's lead (through its transcript's working directory) both
+    run in tree C: the work folder's run owns C, so C's one stopped worker is one node with one transcript and F1 fails."""
+    work = _repo(tmp_path / "work")
+    a, c = _tree(work, "a"), _tree(work, "c")
+    _fleet_json(work / ".superlite", {"L1": {"role": "lead", "lead_sd": str(c / ".superlite"), "sent": 1}})
+    lead = _cwd_session(tmp_path / "tx" / "lead.jsonl", c, "lm1")
+    _write(a / ".superlite" / "metrics.jsonl", [{"ev": "stop", "t": 2000, "agent_id": "L1", "type": "fleet:lead",
+                                                 "transcript": str(lead)}])
+    _fleet_json(c / ".superlite", {"W1": {"role": "implementer", "sent": 2}})
+    tx = _cwd_session(tmp_path / "tx" / "w1.jsonl", c, "cm1")
+    _write(c / ".superlite" / "metrics.jsonl", [_fleet_stop("W1", 3000, tx)])
+    _, run_dirs, archive = bench_collect.trial_trees(work, [work])
+    nodes, _, _ = bench_collect.collect_nodes(None, run_dirs, None, archive)
+    assert [(n.id, n.parent) for n in nodes if n.launch == "fleet"] == [("L1/W1", "L1")]
+    assert {n.id for n in nodes if n.launch == "lead"} == {"L1", "r2:L1"}  # the later lead stays a node
+    texts = bench_collect._transcripts(run_dirs, archive)
+    assert texts == {"r2:L1": lead.read_text(encoding="utf-8"), "L1/W1": tx.read_text(encoding="utf-8")}
+    checks = bench_events.load_module(FLEET_EXEC / "checks.py")
+    assert {cp.id: cp.passed for cp in checks.check(work, "", nodes, {})}["F1"] is False

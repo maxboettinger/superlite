@@ -93,14 +93,16 @@ def _lead_dirs(folder: Path, owner: str | None, depth: int, runs: Path, linked: 
     return out  # O(leads)
 
 
-def _folders(run_dir: Path, archive: Path | None = None) -> list[tuple[Path, str | None, int]]:  # O(w + r + m)
+def _folders(run_dir: Path, archive: Path | None = None,  # O(w + r + m)
+             claimed: set[str] | None = None) -> list[tuple[Path, str | None, int]]:  # O(1)
     """Every run folder of the tree as (folder, lead id that owns it, depth of its workers): a lead's `lead_sd` is one;
     a lead no `fleet.json` links owns the `.superlite` of its transcript's `cwd` when that folder exists. Either route
     reads a folder only when, resolved through symlinks, it lies in the work folder (`run_dir`'s parent) or a tree
     `git worktree list` names for its repository, and not in a scratch tree (`_inside`). `archive` holds the ended
-    runs (default `run_dir/runs`)."""
+    runs (default `run_dir/runs`). `claimed` holds the resolved folders earlier run folder trees of the trial own:
+    none of them is read, and each folder read here is added (one owner per folder across the trial)."""
     out: list[tuple[Path, str | None, int]] = []  # O(1)
-    seen: set[str] = set()  # O(1)
+    seen: set[str] = claimed if claimed is not None else set()  # O(1)
     todo: list[tuple[Path, str | None, int]] = [(run_dir, None, 1)]  # O(1)
     runs = archive if archive is not None else run_dir / "runs"  # O(1)
     work = run_dir.resolve().parent  # O(1)
@@ -195,11 +197,14 @@ def _latest(stops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:  # O(m)
     return best  # O(m)
 
 
-def transcript_paths(run_dir: Path, archive: Path | None = None, scope: str = "") -> dict[str, Path]:  # O(w + r + m)
+def transcript_paths(run_dir: Path, archive: Path | None = None, scope: str = "",  # O(w + r + m)
+                     claimed: set[str] | None = None) -> dict[str, Path]:  # O(1)
     """Node id to the transcript file its newest stop record names: a fleet worker's id (with the `scope` prefix of its
     run folder, as `collect_run`), or a subagent file's `toolUseId`. `archive` holds the ended runs (default
-    `run_dir/runs`)."""
-    folders = _folders(run_dir, archive)  # O(w + r + m)
+    `run_dir/runs`); `claimed` the folders earlier run folders own, as `_folders`."""
+    folders = _folders(run_dir, archive, claimed)  # O(w + r + m)
+    if not folders:  # an earlier run folder owns this one | O(1)
+        return {}  # O(1)
     wids = {n.id for n in _fleet_nodes(folders, archive)}  # O(w + r + m)
     out: dict[str, Path] = {}  # O(1)
     for aid, e in _latest(_stops(folders, archive)).items():  # O(m)
@@ -303,11 +308,14 @@ def _fleet_nodes(folders: list[tuple[Path, str | None, int]], archive: Path | No
 
 
 def collect_run(run_dir: Path, archive: Path | None = None,  # O(w + r + L)
-                scope: str = "") -> tuple[list[NodeRecord], dict[str, Call]]:  # O(1)
+                scope: str = "", claimed: set[str] | None = None) -> tuple[list[NodeRecord], dict[str, Call]]:  # O(1)
     """Nodes of the run folder tree and the calls of every session its stop records name, each session read once.
     `archive` holds the ended runs whose `run.json` may name a folder of the tree (default `run_dir/runs`). `scope`
-    prefixes every fleet worker id (`r2:W1`, `r2:W1/W3`) on its node, parent and retry links and calls."""
-    folders = _folders(run_dir, archive)  # O(w + r + m)
+    prefixes every fleet worker id (`r2:W1`, `r2:W1/W3`) on its node, parent and retry links and calls. `claimed`
+    holds the folders earlier run folders of the trial own, as `_folders`: none of them is read."""
+    folders = _folders(run_dir, archive, claimed)  # O(w + r + m)
+    if not folders:  # an earlier run folder owns this one | O(1)
+        return [], {}  # O(1)
     nodes = _fleet_nodes(folders, archive)  # O(w + r + m)
     fleet = {n.id: n for n in nodes}  # O(w)
     calls: dict[str, Call] = {}  # O(1)

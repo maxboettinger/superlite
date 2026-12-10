@@ -6,7 +6,7 @@ up, runs a task's hidden tests and checks and scores the trial (design sections 
 from __future__ import annotations  # O(1)
 from dataclasses import fields, replace  # O(1)
 from pathlib import Path  # O(1)
-from typing import Any  # O(1)
+from typing import Any, Callable, TypeVar  # O(1)
 import inspect  # O(1)
 import json  # O(1)
 import os  # O(1)
@@ -29,6 +29,7 @@ HIDDEN_TIMEOUT_S = 900  # the limit of the existing scorer (bench/harness.py:111
 _BUCKETS = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "reasoning")  # O(1)
 _INPUT = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read")  # O(1)
 _NULL = Usage(None, None, None, None, None, None)  # O(1)
+R = TypeVar("R")  # the result of one run folder's read | O(1)
 _DERIVED = {"id", "parent", "depth", "usage", "api_calls", "cache_misses", "intake_tokens"}  # set after the merge | O(1)
 _WEIGHTS = Path(__file__).resolve().parents[3] / "bench" / "capabilities" / "weights.json"  # this checkout's weights | O(1)
 
@@ -136,6 +137,18 @@ def _scopes(run_dirs: list[Path]) -> list[str]:  # O(s log s)
     return ["" if i == 0 else f"r{rank[d]}:" for i, d in enumerate(run_dirs)]  # O(s)
 
 
+def _claims(run_dirs: list[Path], read: Callable[[Path, Path | None, str, set[str]], R],  # O(s log s + s * read)
+            archive: Path | None) -> list[R]:  # O(1)
+    """`read(run_dir, archive, scope, claimed)` of each run folder, in `run_dirs` order. The run folders claim in the
+    order `_scopes` ranks them (the first, then the further ones in sorted path order) through one shared set: a
+    folder an earlier tree reads is never read again, so nodes and transcripts give a worker one id."""
+    scopes = _scopes(run_dirs)  # O(s log s)
+    claimed: set[str] = set()  # resolved run folders read so far, each owned by the tree that read it first | O(1)
+    order = [0, *sorted(range(1, len(run_dirs)), key=lambda i: str(run_dirs[i]))] if run_dirs else []  # O(s log s)
+    got = {i: read(run_dirs[i], archive, scopes[i], claimed) for i in order}  # O(s * read)
+    return [got[i] for i in range(len(run_dirs))]  # O(s)
+
+
 def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c log c)
                   session: Path | None = None, archive: Path | None = None) -> tuple[list[NodeRecord], Usage | None, Totals]:  # O(1)
     """Nodes of a trial or a real run (sources read as stream, session transcripts, run folders), its session totals
@@ -157,7 +170,7 @@ def collect_nodes(stream: Path | None, run_dirs: list[Path],  # O(L + n * s + c 
     others: list[tuple[str, tuple[list[NodeRecord], dict[str, Call]]]] = []  # O(1)
     if session is not None:  # O(1)
         others.append(("session", bench_session.collect_session(session)))  # O(L)
-    others.extend(("run", bench_ledger.collect_run(d, archive, sc)) for d, sc in zip(run_dirs, _scopes(run_dirs), strict=True))  # O(L)
+    others.extend(("run", got) for got in _claims(run_dirs, bench_ledger.collect_run, archive))  # O(L)
     for kind, (nodes, calls) in others:  # O(s)
         parts.append(_rename(nodes, calls, joins, stream_ids))  # O(n + c)
         sources.append((kind, nodes))  # O(1)
@@ -240,8 +253,8 @@ def _same(a: str, b: str) -> bool:  # O(1)
 def _transcripts(run_dirs: list[Path], archive: Path | None = None) -> dict[str, str]:  # O(L)
     """Node id to transcript text for the run folders' nodes; a missing file is left out."""
     out: dict[str, str] = {}  # O(1)
-    for d, sc in zip(run_dirs, _scopes(run_dirs), strict=True):  # O(s)
-        for nid, p in bench_ledger.transcript_paths(d, archive, sc).items():  # O(m)
+    for paths in _claims(run_dirs, bench_ledger.transcript_paths, archive):  # O(s)
+        for nid, p in paths.items():  # O(m)
             try:  # O(1)
                 out[nid] = p.read_text(encoding="utf-8", errors="replace")  # O(file)
             except OSError:  # O(1)
