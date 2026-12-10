@@ -19,7 +19,7 @@
 **Human orchestrator** (the human validates the plan before it runs), two phases:
 **Interface stubs in Wave 0.** Wave 0 holds the skeleton (manifest, package inits, test config, shared error types) and interface stubs for every `Produces` another task consumes.
 **Keep every task inside the size band.** The only measure is predicted time, held in `config/predictor.json` as `size_band` (low_min 1.5, high_min 6.0).
-**Keep the chain short.** Lint fails with `CHAIN:` when the predicted critical path is over 2.5 times its longest task (with 3 or more tasks on it).
+**Keep the chain short.** Lint fails with `CHAIN [chain-<id>]:` when the predicted critical path is over 2.5 times the larger of the longest task and the total work divided by the peak width (with 3 or more tasks on it).
 **LOC owned:** 120
 **Limits:** the plan is near its char cap (15k or `**Max chars:**`), no task is over the size band (`SIZE:`), and schedule and lint have run.
 **Main diagram** (always): Mermaid of components and data flow.
@@ -80,7 +80,7 @@ Browser and out-of-process server suites are slow; pure functions and in-process
 Classify each package by app type, then pick its generic categories from the table.
 Client->>Server: POST /api/cells {ref, raw}
 Code the implementer would write anyway burns Opus time and invites transcription errors.
-Consider re-splitting or stubbing the tasks on the named critical path.
+Re-split or stub the tasks on the named critical path; if the chain is inherently sequential, record `Ruling: accept predicted N min - <why>`, N at least the predicted total.
 Copy into each task the cases that touch its files, as named tests with exact inputs and outcomes.
 Declare nodes above the marker.
 Diagram rules
@@ -97,7 +97,6 @@ Follow all seven rules in `split.md`.
 Here T1, T2 and T3 run in parallel; T2 and T3 build against T1's stubs, not its code.
 `opus` for one hard task (cross-module or tricky logic) or one that failed before; lint rejects opus on `Kind: mechanical`.
 If called from brainstorming, return to it for the single approval; the stable set dispatches as soon as it is approved.
-If the chain is inherently sequential, accept the plan and record `Ruling: <why>`.
 If the spec covers independent subsystems, write one plan per subsystem.
 Implementers run only fast tests during TDD, and slow suites run once in the background after commit.
 In both modes, write for the split:
@@ -163,7 +162,9 @@ Lint rejects `fable` (4.2x Sonnet's cost on replayed tasks, no more hidden tests
 Split by interface
 Split by responsibility, not by layer, and follow the repo's patterns.
 Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes.
-Stub more interfaces, or add `Ruling: sequential - <why>` when the order really is forced, such as a migration before its users.
+Stub more interfaces, or add `Ruling: sequential [chain-<id>] - <why>` when the order really is forced, such as a migration before its users.
+Copy the id from the lint line, since lint ignores a ruling without it.
+Lint reads this ruling and the `MISSED TARGET` one, `Ruling: accept predicted N min - <why>`, from the plan or `.superlite/progress.md`, each on its own line outside a code fence.
 Swift code behind `#if os(...)`, `#if canImport(...)` or `#if targetEnvironment(...)` compiles only in that platform's build: lint prints `WARNING: PLATFORM: Tn has code behind ...` until the task is `Tests: slow` and its text names that build (`-destination`, `-sdk`, `--swift-sdk` or `--triple`). |
 Swift) as `T1 -->|hard| T2` or list it in a `%% hard: T1->T2` line inside the taskgraph (or set `**Edges:** hard` in the plan header to make every edge hard); prune and `EDGE:` skip it.
 T2[app layer]
