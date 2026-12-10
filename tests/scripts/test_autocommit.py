@@ -10,7 +10,9 @@ from _fixtures import FIXTURES  # noqa: E402
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"
 PLAN_FIX = FIXTURES / "run_plan"
-ENV = {**os.environ, "SUPERLITE_SL": str(PLAN_FIX / "fake_sl"), "SL_TEST_PYTHON": sys.executable,
+# the caller's git identity would override the repo's user.name (#1790)
+BASE_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+ENV = {**BASE_ENV, "SUPERLITE_SL": str(PLAN_FIX / "fake_sl"), "SL_TEST_PYTHON": sys.executable,
        "SUPERLITE_PROBE_RUN": str(PLAN_FIX / "no_such_probe.py"), "SUPERLITE_AUTOCOMMIT": "0"}
 
 
@@ -20,7 +22,8 @@ def run(script, *args, cwd, env=None):
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                       env=BASE_ENV)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
@@ -184,7 +187,7 @@ def test_apply_refuses_when_moved_commit_touched_a_checkpointed_file(tmp_path):
     git(repo, "commit", "-q", "-m", "manual readme")
     # a manual commit that edits a checkpointed path, made on a side tree via plumbing
     idx = repo / ".git" / "side.index"
-    env = {**os.environ, "GIT_INDEX_FILE": str(idx)}
+    env = {**BASE_ENV, "GIT_INDEX_FILE": str(idx)}
     subprocess.run(["git", "read-tree", "HEAD"], cwd=repo, env=env, check=True)
     h = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, input="user\n", text=True,
                        capture_output=True, check=True).stdout.strip()
