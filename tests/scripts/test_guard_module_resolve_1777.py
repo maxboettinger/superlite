@@ -109,6 +109,12 @@ def test_node_options_unknown_blocks(P, monkeypatch, capsys):
     assert code == 2, err
 
 
+@pytest.mark.parametrize("cmd", ['NODE_OPTIONS="$X" npm test', 'export NODE_OPTIONS="$X"; npx tsc'])
+def test_node_options_unknown_blocks_through_npm(P, monkeypatch, capsys, cmd):  # npm's child node reads the unreadable value
+    code, err = _main(P, monkeypatch, capsys, cmd)
+    assert code == 2, (cmd, err)
+
+
 def test_unset_node_options_passes(P, monkeypatch, capsys):
     _passes(P, monkeypatch, capsys, f"unset NODE_OPTIONS; node {OK}")
 
