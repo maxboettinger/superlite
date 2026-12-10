@@ -32,7 +32,7 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fl, "spawn_lead", spawn)
     monkeypatch.setattr(fleet_io, "send_brief", lambda *a: calls["send"].append(a))
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: calls["stop"].append(a))
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: calls["stop"].append(a))
     monkeypatch.setattr(machine_load, "gate", lambda *a, **k: None)
     monkeypatch.setattr(trees, "disk_gate", lambda p: ("ok", "disk: fine"))
     return type("E", (), {"a": a, "b": b, "sd": a / ".superlite", "plan": plan, "calls": calls})

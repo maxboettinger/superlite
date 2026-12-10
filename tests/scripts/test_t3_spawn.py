@@ -10,6 +10,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+import _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import t3_accounts  # noqa: E402
@@ -40,7 +41,7 @@ def env(tmp_path, monkeypatch):
     sd = tmp_path / "r" / ".superlite"
     sd.mkdir(parents=True)
     spec = {"v": _spec()}
-    monkeypatch.setattr(fleet, "worker_spec", lambda *a, **k: spec["v"], raising=False)
+    monkeypatch.setattr(_fleet_panes, "worker_spec", lambda *a, **k: spec["v"], raising=False)
     monkeypatch.setattr(t3_accounts, "instances", lambda path=None: {"claudeAgent_c1": "/u/.claude-account1"})
     ready = {"v": ("ready", "completed"), "calls": []}
 
@@ -49,7 +50,7 @@ def env(tmp_path, monkeypatch):
         return ready["v"]
 
     monkeypatch.setattr(t3_ready, "wait_ready", wait)
-    monkeypatch.setattr(fleet, "_launch_line", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_panes, "_launch_line", lambda *a, **k: None)
     world.sd, world.spec, world.ready = sd, spec, ready
     return world
 

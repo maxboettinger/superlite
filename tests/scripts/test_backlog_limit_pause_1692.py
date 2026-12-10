@@ -3,6 +3,7 @@ import pytest
 from test_backlog_run import bk, get, run, running, br, bs  # noqa: F401
 from test_backlog_run_loop_673 import clock  # noqa: F401
 from test_fleet import REAL, world  # noqa: F401
+import _fleet_panes  # noqa: E402
 import usage_limits
 
 LIMIT = "You've hit your 5-hour limit, resets 2:20pm"
@@ -195,7 +196,7 @@ def test_spawn_lead_stores_the_profile(world, tmp_path, monkeypatch):
     import fleet
     import fleet_lead
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(fleet, "choose_account", lambda *a, **kw: ("current", "/u/.claude", "claude3"))
+    monkeypatch.setattr(_fleet_panes, "choose_account", lambda *a, **kw: ("current", "/u/.claude", "claude3"))
     wt = tmp_path / "wt"
     wt.mkdir()
     fleet.main(["on"])

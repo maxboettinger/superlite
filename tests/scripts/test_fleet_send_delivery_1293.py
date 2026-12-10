@@ -7,6 +7,7 @@ import types
 
 import pytest
 from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
+import _fleet_wire  # noqa: E402
 
 LATE = "herdr agent prompt timed out"
 REFUSAL = "already has B queued or running"
@@ -15,7 +16,7 @@ UNKNOWN = f"W1 B delivery unknown (Herdr: {LATE}); a resend of B is refused unti
 
 @pytest.fixture(autouse=True)
 def no_delivery_pause(monkeypatch):
-    monkeypatch.setattr(io, "DELIVERY_MS", 0, raising=False)
+    monkeypatch.setattr(_fleet_wire, "DELIVERY_MS", 0, raising=False)
 
 
 def setup(world, *outcomes, state="idle", screen=""):
@@ -133,8 +134,8 @@ def test_delivery_reads_twice_with_a_pause(world, monkeypatch):
     setup(world)
     states, slept = ["idle", "working"], []
     world.fh.agent_state = lambda name: states.pop(0)
-    monkeypatch.setattr(io, "DELIVERY_MS", 3000)
-    monkeypatch.setattr(io, "sleep", slept.append)
+    monkeypatch.setattr(_fleet_wire, "DELIVERY_MS", 3000)
+    monkeypatch.setattr(_fleet_wire, "sleep", slept.append)
     assert io.delivery(world.sd, "W1", "sl-proj-w1", "hello", world.clock.t[0]) == "queued"
     assert slept == [3.0] and states == []
 

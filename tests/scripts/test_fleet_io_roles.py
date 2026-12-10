@@ -106,7 +106,7 @@ def test_layer_worker_reports_exit_and_last_line(world, monkeypatch, capsys, sto
     p.write_text(json.dumps(data))
     results = [None, {"status": "RED", "exit": 1, "last": "FAILED tests/e2e/test_headless.py::test_x - assert 1 == 2",
                       "log": "/r/.superlite/fleet/layers/W3-headless.log"}]
-    monkeypatch.setitem(sys.modules, "fleet_layer", types.SimpleNamespace(result=lambda sd, wid, w: results.pop(0)))
+    monkeypatch.setattr(io.fleet_layer, "result", lambda sd, wid, w: results.pop(0))
     out = io.wait(world.sd, None, 60000)
     text = capsys.readouterr().out
     assert "W3 layer-headless RED exit=1 /r/.superlite/fleet/layers/W3-headless.log\n  FAILED tests/e2e/test_headless.py::test_x - assert 1 == 2" in text

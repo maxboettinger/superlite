@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_remote as fr  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import fleet_state as fs  # noqa: E402
-import fleet_io as fio  # noqa: E402
+import _fleet_wire as wire  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from superlite.core import git as core_git  # noqa: E402
 import remote_apply  # noqa: E402
@@ -95,7 +95,7 @@ def _owns(sd: Path, rec: dict[str, Any], owns: list[str] | None) -> list[str] | 
     if owns is None:
         return None
     tasks = [t.strip() for t in str(rec.get("task") or rec.get("last_task") or "").split(",") if t.strip()]  # a batch label T1,T2 gives each id
-    return [*owns, *(c for c in fio.claimed_files(sd / "progress.md", tasks) if c not in owns)]
+    return [*owns, *(c for c in wire.claimed_files(sd / "progress.md", tasks) if c not in owns)]
 
 
 def _result(text: str) -> tuple[str | None, str] | None:  # (sha or None, reason) once the output ends in an `exit N` line, None while it is incomplete
@@ -183,7 +183,7 @@ def saved(sd: str | Path, wid: str) -> list[Path]:  # the worker's saved sets (f
 
 def _grant_set(sd: str | Path, project: str, d: Path) -> tuple[list[str], dict[str, Any] | list[str], list[str], str]:  # (granted, unclaimed, conflicts, label) of one saved set, unclaimed with its manifest entries unless conflicts; writes only without a conflict
     man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
-    claimed = fio.claimed_files(Path(sd) / "progress.md", man["tasks"])  # files, dir/ entries and globs
+    claimed = wire.claimed_files(Path(sd) / "progress.md", man["tasks"])  # files, dir/ entries and globs
     files: dict[str, Any] = man["files"]
     mine = [p for p in files if core_git.owns_match(p, claimed)]  # matched as remote_apply.apply matches them
     writes, conflicts = [], []

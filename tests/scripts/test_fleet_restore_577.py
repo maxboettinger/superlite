@@ -184,7 +184,7 @@ def test_shell_retry_and_start_failure(w):
     w.fake.agents = [idle_agent()]
     w.fake.start_errors = [("agent_not_ready", "not an available shell")]
     lines, blocked = w.run()
-    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.fleet.SHELL_PAUSE_S]
+    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.panes.SHELL_PAUSE_S]
     assert sum(1 for c in w.fake.calls if c[0] == "start_agent") == 2
     w.save({"W1": worker()})
     w.fake.calls.clear()

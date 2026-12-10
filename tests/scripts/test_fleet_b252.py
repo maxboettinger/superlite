@@ -4,9 +4,11 @@ import pytest
 from test_fleet import world, acc  # noqa: F401
 from test_fleet_signed_out_782 import two  # noqa: F401
 from test_fleet_placement_signed_out_932 import env, WHY  # noqa: F401
+import _fleet_panes  # noqa: E402
 import fleet
 import fleet_placement as fp
 import fleet_remote_account as fra
+import fleet_remote_worker as rw  # noqa: E402
 
 
 def test_choose_account_avoids_a_set(two):
@@ -33,11 +35,11 @@ def test_pick_passes_signed_out_pairs_as_avoid(env, monkeypatch):
         seen.append(set(avoid or ()))
         a = "claude1" if "claude2" in (avoid or ()) else "claude2"
         return a, "/Users/u/.claude-" + a, a
-    monkeypatch.setattr(fleet, "choose_account", choose)
+    monkeypatch.setattr(_fleet_panes, "choose_account", choose)
     orig = fleet.signed_out_accounts
     e = {"HOME": "/Users/u"}
-    assert fra.pick(env.sd, "box", "sonnet", e, "/home/u", "/Users/u")[0] == "claude1@box"
-    assert fra.pick(env.sd, "other", "sonnet", e, "/home/u", "/Users/u")[0] == "claude2@other"
+    assert rw.pick(env.sd, "box", "sonnet", e, "/home/u", "/Users/u")[0] == "claude1@box"
+    assert rw.pick(env.sd, "other", "sonnet", e, "/home/u", "/Users/u")[0] == "claude2@other"
     assert seen == [{"claude2"}, set()] and fleet.signed_out_accounts is orig
 
 

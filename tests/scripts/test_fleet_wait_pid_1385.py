@@ -2,6 +2,7 @@
 import os, subprocess, sys, threading, time
 import pytest
 from test_fleet_io import world, io  # noqa: F401
+import _fleet_wire  # noqa: E402
 from test_fleet_wait_wave_683 import fleet, stop, _sleep  # noqa: F401
 
 LINE = "exited (exit code unknown: fleet wait is not its parent; read its output)"
@@ -14,8 +15,8 @@ def cli(world, monkeypatch):  # main() on the fake world's run folder
 
 
 def real_time(monkeypatch):
-    monkeypatch.setattr(io, "sleep", time.sleep)
-    monkeypatch.setattr(io, "now_ms", lambda: int(time.time() * 1000))
+    monkeypatch.setattr(_fleet_wire, "sleep", time.sleep)
+    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: int(time.time() * 1000))
 
 
 def gone_pid():

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path, PurePath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet_roles  # noqa: E402
+import _fleet_labels  # noqa: E402
 
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 TRANSCRIPT_MAX = 1024 * 1024  # bytes read from a transcript
@@ -61,10 +61,10 @@ def _output_token(prompt: str) -> str | None:
     """The one Output path of the prompt: None without an Output line, with a bad one, or with two that differ."""
     toks: set[str] = set()
     for line in prompt.splitlines():
-        m = fleet_roles.OUTPUT_LABEL.match(line)
+        m = _fleet_labels.OUTPUT_LABEL.match(line)
         if not m:
             continue
-        tok, bad = fleet_roles.output_line(line)
+        tok, bad = _fleet_labels.output_line(line)
         if tok is None or bad is not None:
             return None
         rest = m.group(1).strip()

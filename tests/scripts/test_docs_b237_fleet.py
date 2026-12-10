@@ -18,7 +18,7 @@ def section(title):
 
 def test_fleet_names_sign_in_screen():
     assert "signed out (Claude Code sign-in screen)" in FLEET and "(signed out: account" in FLEET
-    assert "signed out (Claude Code sign-in screen)" in read("fleet.py")
+    assert "signed out (Claude Code sign-in screen)" in read("_fleet_panes.py")
     assert "(signed out: account" in read("fleet_io.py")
 
 

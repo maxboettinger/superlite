@@ -88,7 +88,7 @@ def test_quoted_texts_match_the_code():
     assert '"; rerun later, or pass --over-limit"' in fleet
     assert "worktree: fleet is on in {W}, the folder fleet spawn --plan {W} uses (this status read {S}); sl fleet status --plan {W} shows its workers" in fleet
     assert "worktree: fleet is off in {W}, the folder fleet spawn --plan {W} checks (this status read {S}); run sl fleet on --plan {W} first" in fleet
-    assert "not sent ({why})" in fleet and 'SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"' in fleet
+    assert "not sent ({why})" in fleet and 'SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"' in src("_fleet_panes.py")
     assert "brief not taken (the pane went idle with no turn); resending once" in io and "brief not taken after one resend" in io
     assert 'f" waits on {lab} "' in src("fleet_waits.py")
     assert 'wait_state(name, ["unknown"], 10000)' in src("../../../src/superlite/backends/herdr.py")

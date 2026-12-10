@@ -4,6 +4,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_remote as fr  # noqa: E402
+import _fleet_remote_shell  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
 import herdr_client as real_hc  # noqa: E402
 
@@ -43,6 +44,7 @@ class FakeHc:
 def hc(monkeypatch):
     fake = FakeHc()
     monkeypatch.setattr(rw, "hc", fake)
+    monkeypatch.setattr(_fleet_remote_shell, "hc", fake)
     return fake
 
 

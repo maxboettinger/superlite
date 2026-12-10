@@ -4,6 +4,7 @@ from test_fleet import world, FakeHerdr  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import telemetry  # noqa: E402
 
@@ -35,7 +36,7 @@ def test_kind_agent_stop_stopped_once(world):
 
 
 def test_kind_agent_stop_stopped_busy_worker(world, monkeypatch):
-    monkeypatch.setattr(fleet_io, "now_ms", lambda: 2_005_000)
+    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: 2_005_000)
     seed(world, W1={"state": "busy", "task": "T3,T4", "sent": 2_000_000, "role": "package-reviewer", "model": "opus", "session": SID})
     fleet.stop(world.sd, ["W1"])
     (e,) = lines("agent_stop")

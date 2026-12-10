@@ -6,6 +6,9 @@ from _fixtures import FIXTURES
 from test_fleet import FakeHerdr
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
+import _fleet_panes  # noqa: E402
+import _fleet_remote_shell  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_remote as fr  # noqa: E402
@@ -50,14 +53,14 @@ def world(tmp_path, monkeypatch):
     (home / "machine.json").write_text(json.dumps({"remote_tree": [TREE]}))
     monkeypatch.setattr(fr, "secrets", types.SimpleNamespace(token_hex=lambda n: "abc123"))  # one tree name per (sd, wid) for the lookups below
     fh = Routed()
-    for m in (fleet, rw, fio): monkeypatch.setattr(m, "hc", fh)
+    for m in (fleet, rw, fio, _fleet_panes, _fleet_wire, _fleet_remote_shell): monkeypatch.setattr(m, "hc", fh)
     panes = []
     def open_pane(sd_, wid, cwd, env, record, machine=None):
         panes.append({"wid": wid, "cwd": cwd, "env": env, "machine": machine, "outside": [c for c in fh.calls]})
         with fs.locked(sd_):
             d = fs.load(sd_); d["workers"][wid] = {**record, "pane_id": "w6:p1"}; fs.save(sd_, d)
         return "w6:p1"
-    monkeypatch.setattr(fleet, "open_pane", open_pane)
+    monkeypatch.setattr(_fleet_panes, "open_pane", open_pane)
     ssh = tmp_path / "ssh"; ssh.write_text(f"#!/bin/sh\nprintf %s {tmp_path / 'rh'}\n"); ssh.chmod(0o755)
     monkeypatch.setenv("SUPERLITE_SSH", str(ssh)); monkeypatch.setattr(fr.hc, "machines", lambda: [{"label": "box", "target": "box", "enabled": True}])
     monkeypatch.setattr(fr, "check", lambda label: "unreachable: ssh: refused" if label == "down" else "")
@@ -76,7 +79,7 @@ def world(tmp_path, monkeypatch):
         picks.append({"label": label, "model": model, "remote_home": remote_home})
         return ("claude2@box", "/rh/.cfg2") if world_cfg.get("cdir") else ("claude1@box", None)
     world_cfg = {}
-    monkeypatch.setattr(fra, "pick", pick)
+    monkeypatch.setattr(rw, "pick", pick)
     monkeypatch.setattr(rw, "_took", lambda *a, **k: True)
     monkeypatch.chdir(proj)
     return type("W", (), {"git": staticmethod(git), "proj": proj, "sd": sd, "fh": fh, "panes": panes, "trees": th / "proj", "tmp": tmp_path, "picks": picks, "cfg": world_cfg, "base": base})
@@ -246,7 +249,7 @@ def test_spawn_accepts_trust_dialog_on_start(world):
 
 def test_spawn_drops_the_tree_when_open_pane_fails(world, capsys, monkeypatch):
     def boom(*a, **k): raise world.fh.HerdrError("create_failed", "no pane")
-    monkeypatch.setattr(fleet, "open_pane", boom)
+    monkeypatch.setattr(_fleet_panes, "open_pane", boom)
     with pytest.raises(SystemExit) as e:
         started(world)
     assert e.value.code == 3 and not (world.trees / fr.tree_name(world.sd, "W1")).exists()

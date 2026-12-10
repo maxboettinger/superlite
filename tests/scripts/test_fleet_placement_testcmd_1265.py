@@ -7,7 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_placement as fp  # noqa: E402
 import fleet_remote  # noqa: E402
-import fleet_remote_worker  # noqa: E402
+import _fleet_remote_shell  # noqa: E402
 import herdr_client as hc  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -195,9 +195,9 @@ def _remote_fakes(monkeypatch, result):
         seen["run"].append((label, cwd, script, out, title))
         return "ws1"
     monkeypatch.setattr(fleet_remote, "plugin", lambda label, root: PLUGIN)
-    monkeypatch.setattr(fleet_remote_worker, "run_script", run_script)
-    monkeypatch.setattr(fleet_remote_worker, "script_result", lambda label, out: result)
-    monkeypatch.setattr(fleet_remote_worker, "close_script", lambda label, ws: seen["closed"].append((label, ws)))
+    monkeypatch.setattr(_fleet_remote_shell, "run_script", run_script)
+    monkeypatch.setattr(_fleet_remote_shell, "script_result", lambda label, out: result)
+    monkeypatch.setattr(_fleet_remote_shell, "close_script", lambda label, ws: seen["closed"].append((label, ws)))
     return seen
 
 

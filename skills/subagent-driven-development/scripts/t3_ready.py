@@ -68,9 +68,9 @@ def wait_ready(address: str, thread: str, run: str | None, nonce: str) -> tuple[
             if row is None:
                 last = "missing"
             else:
-                import fleet_t3  # noqa: PLC0415
+                import _fleet_wire  # noqa: PLC0415
                 last = str(row.get("status") or "unknown")
-                state = fleet_t3.map_status(row)
+                state = _fleet_wire.map_status(row)
                 if state == "idle":
                     verdict = _verdict(thread, run, nonce)
                 elif state == "blocked":

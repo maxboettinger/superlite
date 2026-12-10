@@ -13,8 +13,6 @@ import contextlib
 import hashlib
 import json
 import os
-import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -23,8 +21,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet  # noqa: E402
-import fleet_io as fio  # noqa: E402
+import _fleet_panes as panes  # noqa: E402
+import accounts as ac  # noqa: E402
+import _fleet_wire as wire  # noqa: E402
 import fleet_placement  # noqa: E402
 import fleet_remote as fr  # noqa: E402
 import fleet_remote_account as fra  # noqa: E402
@@ -37,10 +36,12 @@ import remote_apply as ra  # noqa: E402
 import routing  # noqa: E402
 import task as taskmod  # noqa: E402
 import trees  # noqa: E402
+import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_object  # noqa: E402
+from _fleet_remote_shell import SUPERLITE_ROOT, _quiet, close_script, run_script, script_result  # noqa: E402,F401 | moved there (W3-B); flat callers keep these names
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
-    from types import TracebackType
 
 WRITE_ROLES = ("implementer", "fixer", "package-reviewer")  # a write worker takes one task or brief; its tree comes home as a snapshot
 ROLES = ("research", "final-reviewer") + WRITE_ROLES
@@ -53,7 +54,22 @@ SIGNED_OUT = "account_signed_out"  # the error code of a prompt the host's accou
 SNAPSHOT_MS = 30000  # the stop hook's snapshot bound: a write worker's stop record can lag this much longer
 SYNC_POLL_S = 2  # seconds between two mirror syncs of the brief-taken check (each sync is a remote read)
 CONFIG_FILES = ("test-cmd.json", "stable.json")  # the run files a remote worker reads from its tree's .superlite, re-synced on every send (#1177)
-SUPERLITE_ROOT = str(Path(__file__).resolve().parents[3])  # the checkout whose commit the host loads
+
+
+def pick(sd: str | Path, label: str, model: str, env: dict[str, str], remote_home: str, local_home: str | Path | None = None) -> tuple[str, str | None]:
+    """The account a local spawn would pick for machine LABEL, mapped to the host: `("<account>@<label>", <config dir on the host or None for the default dir>)`.
+
+    It runs `choose_account` with the pair's signed-out accounts as `avoid`; a ready remote worker counts like a local one (W3-B, from fleet_remote_account).
+    """
+    account, cdir, _ = panes.choose_account(sd, model, env, avoid=fleet_placement.signed_out_pairs(sd, label))
+    name = f"{account}@{label}"
+    if ac.is_default_dir(cdir, env):  # the host's own default dir: leave CLAUDE_CONFIG_DIR unset
+        return name, None
+    local = str(local_home if local_home is not None else Path.home()).rstrip("/")
+    if not cdir.startswith(local + "/"):
+        print(f"BLOCKED: fleet spawn: machine {label}: account {account} folder {cdir} is outside {local}")
+        raise SystemExit(3)
+    return name, remote_home.rstrip("/") + cdir[len(local):]
 
 
 def git_ident(project: str | Path) -> dict[str, str]:  # the project's git identity as the four GIT_* variables; either value unset or git failing gives remote_apply's superlite identity (#1112)
@@ -90,10 +106,7 @@ def briefs_listing(sd: str | Path) -> dict[str, list[int]]:  # rel posix path ->
 
 def briefs_delta(sd: str | Path, wid: str, skip: frozenset[str] = frozenset()) -> tuple[list[str], dict[str, list[int]]]:  # (rel names new or changed since <sd>/remote/<wid>/briefs-sent.json minus SKIP, the current listing); a missing file counts every file as new (#1090)
     now = briefs_listing(sd)
-    try:
-        sent = json.loads((Path(sd) / "remote" / wid / "briefs-sent.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        sent = {}
+    sent = read_object(Path(sd) / "remote" / wid / "briefs-sent.json")
     news = sorted(n for n, v in now.items() if n not in skip and sent.get(n) != v)
     kept = {n: v for n, v in now.items() if n not in skip}  # a skipped name went only as its mapped copy, so it is not recorded as sent raw (F-T1-1)
     kept.update({n: sent[n] for n in skip if n in sent})
@@ -107,12 +120,7 @@ def _briefs_sent(sd: str | Path, wid: str, listing: dict[str, list[int]]) -> Non
 
 
 def config_delta(sd: str | Path, wid: str, mapped: Callable[[bytes], bytes]) -> tuple[dict[str, bytes], dict[str, str]]:  # (name -> mapped bytes of each config file whose sha differs from <sd>/remote/<wid>/config-sent.json, name -> sha of every present config file); a missing record counts every file (#1177)
-    try:
-        sent = json.loads((Path(sd) / "remote" / wid / "config-sent.json").read_text(encoding="utf-8"))
-        if not isinstance(sent, dict):
-            sent = {}
-    except (OSError, ValueError):
-        sent = {}
+    sent = read_object(Path(sd) / "remote" / wid / "config-sent.json")
     changed: dict[str, bytes] = {}
     shas: dict[str, str] = {}
     for name in CONFIG_FILES:
@@ -206,12 +214,12 @@ def spawn(sd: str | Path, role: str, tier: str | None, project: str | Path, labe
         maybe = True  # a failure inside tree_path may leave a tree behind
         tree = fr.tree_path(label, str(project), name_, base)  # the host names its own tree path
         maybe = False  # tree_path dropped its probe tree: no tree exists until the final push
-        account, cdir = fra.pick(sd, label, launch["model"] or "sonnet", dict(os.environ), home)  # a SystemExit(3) prints its own BLOCKED line
+        account, cdir = pick(sd, label, launch["model"] or "sonnet", dict(os.environ), home)  # a SystemExit(3) prints its own BLOCKED line
         mapped = _mapper(sd, project, tree, plugin, plan)
         blobs = {}
-        seal = fleet.gh_seal_env(dict(os.environ), gh_dir=f"{tree}/.superlite/gh-config")
+        seal = panes.gh_seal_env(dict(os.environ), gh_dir=f"{tree}/.superlite/gh-config")
         if seal:  # the seal rides in the start commit, unmapped
-            blobs[f".superlite/{fleet.GH_SEAL_FILE}"] = (json.dumps({"env": seal}, indent=2) + "\n").encode("utf-8")
+            blobs[f".superlite/{panes.GH_SEAL_FILE}"] = (json.dumps({"env": seal}, indent=2) + "\n").encode("utf-8")
         if launch["prime"]:
             blobs[f".superlite/{prime}"] = mapped((sd / prime).read_bytes())
         if plan:
@@ -230,7 +238,7 @@ def spawn(sd: str | Path, role: str, tier: str | None, project: str | Path, labe
         if task and plan and role == "implementer":  # the task's own changes only
             t = pt.Plan.load(str(plan)).by_id[task]  # KeyError for an unknown task
             owns, also = list(t.owns), taskmod.also_touches(t)
-            also = also + [c for c in fio.claimed_files(sd / "progress.md", [task]) if c not in owns and c not in also]  # ledger claims ride in owns (#1156)
+            also = also + [c for c in wire.claimed_files(sd / "progress.md", [task]) if c not in owns and c not in also]  # ledger claims ride in owns (#1156)
             copy, delete = trees.own_changes(str(project), base, owns)
             files = copy + delete
         else:
@@ -250,8 +258,8 @@ def spawn(sd: str | Path, role: str, tier: str | None, project: str | Path, labe
                 maybe = True
         _blocked(label, (str(e) if not isinstance(e, KeyError) else f"no task {e} in the plan") + (f" (tree {name_} kept on {label})" if maybe else ""))
     name = fs.agent_name(sd, wid)
-    argv = ["--plugin-dir", plugin] + (["--settings", f"{tree}/.superlite/{fleet.GH_SEAL_FILE}"] if seal else []) + fleet_roles.skills_read(fleet.lean_argv(launch["argv"]), plugin.rstrip("/") + "/skills")
-    env = {**fleet.worker_env(sd, wid, launch["agent"], "", {}), **fleet_roles.env(role)}
+    argv = ["--plugin-dir", plugin] + (["--settings", f"{tree}/.superlite/{panes.GH_SEAL_FILE}"] if seal else []) + fleet_roles.skills_read(panes.lean_argv(launch["argv"]), plugin.rstrip("/") + "/skills")
+    env = {**panes.worker_env(sd, wid, launch["agent"], "", {}), **fleet_roles.env(role)}
     env.pop("CLAUDE_CONFIG_DIR", None)  # the host's default account unless `pick` names a folder
     if cdir:
         env["CLAUDE_CONFIG_DIR"] = cdir
@@ -265,42 +273,42 @@ def spawn(sd: str | Path, role: str, tier: str | None, project: str | Path, labe
               "one_turn": launch["one_turn"], "launch": {"argv": argv, "env": env, "cwd": tree}, "machine": label, "remote": remote,
               "state_dir": str(sd / "remote" / wid)}
     try:
-        pane = fleet.open_pane(sd, wid, tree, env, record, machine=label)
-        fleet._inflight(sd, wid, pane, machine=label, project=project, name=name_)  # a Gone from here on closes this pane and drops the tree (#1341)
+        pane = panes.open_pane(sd, wid, tree, env, record, machine=label)
+        panes._inflight(sd, wid, pane, machine=label, project=project, name=name_)  # a Gone from here on closes this pane and drops the tree (#1341)
     except hc.HerdrError as e:
         _drop(label, project, name_)
-        fleet._blocked(sd, wid, account, f"startup: {e.message or e.code}")
+        panes._blocked(sd, wid, account, f"startup: {e.message or e.code}")
     ask, screen = f"Read {tree}/.superlite/{prime}, then reply READY", ""
     try:
         with hc.on(label):
             try:
-                fleet.start_on_shell(name, pane, argv)
+                panes.start_on_shell(name, pane, argv)
             except hc.HerdrError as e:  # a one-turn worker may stand on the trust dialog at start
-                if e.code != "agent_not_ready" or fleet.TRUST not in hc.read_screen(name, fleet.SCREEN_ROWS):
+                if e.code != "agent_not_ready" or panes.TRUST not in hc.read_screen(name, panes.SCREEN_ROWS):
                     raise
-                fleet._accept_trust(name)
+                panes._accept_trust(name)
             hc.wait_state(name, ["idle", "done"], REMOTE_START_MS)
-            seen = hc.read_screen(name, fleet.SCREEN_ROWS)
+            seen = hc.read_screen(name, panes.SCREEN_ROWS)
             if fra.login_screen(seen):
                 return _signed_out(sd, wid, label, account, pane, project, name_)
-            if fleet._trust_open(seen):  # a one-turn worker may stand on the trust dialog
-                fleet._accept_trust(name)
+            if panes._trust_open(seen):  # a one-turn worker may stand on the trust dialog
+                panes._accept_trust(name)
             if launch["prime"]:  # an implementer with a plan reads its prime first
                 hc.prompt(name, ask, ["idle", "done", "blocked"], 180000)
-                screen = hc.read_screen(name, fleet.SCREEN_ROWS)
+                screen = hc.read_screen(name, panes.SCREEN_ROWS)
                 if fra.login_screen(screen):
                     return _signed_out(sd, wid, label, account, pane, project, name_)
-            fleet._store_session(sd, wid, name)
+            panes._store_session(sd, wid, name)
     except hc.HerdrError as e:
         fs.set_state(sd, wid, "blocked")
-        fleet._INFLIGHT.clear()
+        panes._INFLIGHT.clear()
         with hc.on(label), _quiet():
             hc.close_pane(pane)
         _drop(label, project, name_)
-        fleet._blocked(sd, wid, account, f"startup: {e.code}: {e.message}")
+        panes._blocked(sd, wid, account, f"startup: {e.code}: {e.message}")
     fs.set_state(sd, wid, "ready")
-    fleet._launch_line(sd, wid, launch["agent"], launch["model"], account, pane)
-    fleet._INFLIGHT.clear()
+    panes._launch_line(sd, wid, launch["agent"], launch["model"], account, pane)
+    panes._INFLIGHT.clear()
     print(f"{wid} account={account} pane={pane} agent={launch['agent']} role={role} machine={label}")
     return {"id": wid, "account": account, "pane_id": pane, "agent": launch["agent"], "model": launch["model"], "role": role, "machine": label}
 
@@ -339,16 +347,16 @@ def _stale(base: str | None) -> bool:  # True when the tree's base commit is kno
     return ct is not None and time.time() - ct > PLUGIN_MAX_AGE_S
 
 
-def _prompt(name: str, msg: str, account: str = "") -> None:  # fio._prompt with the remote wait: a new remote agent takes longer to start working
+def _prompt(name: str, msg: str, account: str = "") -> None:  # wire._prompt with the remote wait: a new remote agent takes longer to start working
     try:
         hc.prompt(name, msg, ["working"], REMOTE_PROMPT_MS)
         return
     except hc.HerdrError as e:
         _login_after_prompt(name, account)
         text = str(getattr(e, "message", "") or e)
-        if getattr(e, "code", "") == fio.STALLED:
+        if getattr(e, "code", "") == wire.STALLED:
             pass
-        elif fio.SLOW_MSG in text:
+        elif wire.SLOW_MSG in text:
             try:
                 state = hc.agent_state(name)
             except hc.HerdrError:
@@ -377,7 +385,7 @@ def _status_resend_ok(name: str, msg: str) -> bool:  # idle or done, and the fir
     if _state_of(name) not in ("idle", "done"):
         return False
     try:
-        screen = hc.read_screen(name, fleet.SCREEN_ROWS)
+        screen = hc.read_screen(name, panes.SCREEN_ROWS)
     except hc.HerdrError:
         return False
     first = (msg.strip().splitlines() or [""])[0][:40]
@@ -386,7 +394,7 @@ def _status_resend_ok(name: str, msg: str) -> bool:  # idle or done, and the fir
 
 def _login_after_prompt(name: str, account: str = "") -> None:  # an account signed out on the host starts fine and answers the first prompt with a /login line: a resend cannot help
     try:
-        screen = hc.read_screen(name, fleet.SCREEN_ROWS)
+        screen = hc.read_screen(name, panes.SCREEN_ROWS)
     except hc.HerdrError:  # an unreadable screen leaves the caller's own handling
         return
     if fra.login_screen(screen):
@@ -400,7 +408,7 @@ def _raise_signed_out(account: str) -> NoReturn:  # the one HerdrError of an acc
 
 def _signed_out(sd: str | Path, wid: str, label: str, account: str, pane: str, project: str | Path, name: str) -> NoReturn:  # the pane closes, the tree goes, the spawn is BLOCKED
     fs.set_state(sd, wid, "blocked")
-    fleet._INFLIGHT.clear()
+    panes._INFLIGHT.clear()
     with _quiet():
         hc.close_pane(pane)
     _drop(label, project, name)
@@ -450,37 +458,29 @@ def _drop(label: str, project: str | Path, name: str) -> None:  # the tree of a 
         pass
 
 
-class _quiet:  # swallow a HerdrError of a cleanup call
-    def __enter__(self) -> object:
-        return self
-
-    def __exit__(self, et: type[BaseException] | None, ev: BaseException | None, tb: TracebackType | None) -> bool:
-        return et is not None and issubclass(et, hc.HerdrError)
-
-
 def _took(sd: str | Path, wid: str, name: str, sent_ms: int, write: bool = False) -> bool | None:  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken
     try:
-        hc.wait_state(name, ["idle", "done"], fio.TOOK_MS)
+        hc.wait_state(name, ["idle", "done"], wire.TOOK_MS)
     except hc.HerdrError:  # a timeout means it is still working
         return True
-    end = fio.now_ms() + fio.SETTLE_MS + (SNAPSHOT_MS if write else 0)
+    end = wire.now_ms() + wire.SETTLE_MS + (SNAPSHOT_MS if write else 0)
     while True:
         try:
             fr.sync(sd, wid)
         except Exception:  # nothing new mirrored
             pass
-        if fio.latest_stop(sd, wid, sent_ms) is not None:
+        if wire.latest_stop(sd, wid, sent_ms) is not None:
             return True
-        if fio.now_ms() >= end:
+        if wire.now_ms() >= end:
             return False
-        fio.sleep(SYNC_POLL_S)
+        wire.sleep(SYNC_POLL_S)
 
 
 def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "") -> str:
     sd = Path(sd)
     w = fs.load(sd)["workers"][wid]  # KeyError for an unknown worker
     rec, role = w["remote"], w.get("role") or "research"
-    project = Path(rec.get("project") or fleet.state.git_root(sd) or sd.parent).resolve()
+    project = Path(rec.get("project") or panes.state.git_root(sd) or sd.parent).resolve()
     path = Path(brief).resolve()
     if not path.is_file():
         raise FileNotFoundError(str(brief))
@@ -514,21 +514,21 @@ def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "") -> 
     sync_config(sd, wid, rec, project, _mapper(sd, project, rec["tree"], rec["plugin"], None))
     msg = mapped(fleet_report.brief_message(role, str(path)))
     label = label or path.stem
-    sent = fio.now_ms()
+    sent = wire.now_ms()
     name = fs.name_of(sd, wid, w)
     first = bool(w.get("one_turn")) and not w.get("sent")
     with hc.on(rec["label"]):
         _prompt(name, msg, w.get("account") or "")
         if first and not _took(sd, wid, name, sent, bool(rec.get("write"))):
             print(f"{wid}: brief not taken (the pane went idle with no turn); resending once", file=sys.stderr)
-            sent = fio.now_ms()
+            sent = wire.now_ms()
             _prompt(name, msg, w.get("account") or "")
             if not _took(sd, wid, name, sent, bool(rec.get("write"))):
                 raise hc.HerdrError("brief_not_taken", "brief not taken after one resend")
-        if first and fra.signed_out_stop(fio.latest_stop(sd, wid, sent)):  # the first turn is the login probe: it ended on a sign-in error (#1093)
+        if first and fra.signed_out_stop(wire.latest_stop(sd, wid, sent)):  # the first turn is the login probe: it ended on a sign-in error (#1093)
             _raise_signed_out(w.get("account") or "")
-        fio._busy(sd, wid, label, sent, str(path))
-        fio.pane_label(sd, wid, fio.pane_title(sd, wid, label))
+        wire._busy(sd, wid, label, sent, str(path))
+        wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
     print(f"{wid} {label} sent")
     return label
 
@@ -554,7 +554,7 @@ def states(sd: str | Path, sync: bool = True) -> dict[str, str | None]:  # herdr
                 out[name] = None
             elif name in listed:
                 out[name] = listed[name]
-                if w.get("state") == "busy" and listed[name] in ("idle", "done") and fra.signed_out_stop(fio.latest_stop(sd, wid, int(w.get("sent") or 0))):  # a turn that ended on a sign-in error is blocked, not asked (#1093)
+                if w.get("state") == "busy" and listed[name] in ("idle", "done") and fra.signed_out_stop(wire.latest_stop(sd, wid, int(w.get("sent") or 0))):  # a turn that ended on a sign-in error is blocked, not asked (#1093)
                     out[name] = "blocked"
                     acct = w.get("account") or ""
                     fleet_placement.skip(sd, m, f"account {acct.split('@')[0]} is not signed in on {m}")  # named once on stderr
@@ -573,8 +573,7 @@ def stop(sd: str | Path, wid: str) -> None:
             hc.close_pane(w["pane_id"])
     fs.set_state(sd, wid, "stopped")
     if was != "stopped":
-        import fleet  # noqa: PLC0415 | lazy
-        fleet._tel_worker_stop(sd, w, "STOPPED")
+        panes._tel_worker_stop(sd, w, "STOPPED")
     try:
         fr.drop(rec["label"], rec.get("project") or str(sd.resolve().parent), rec["name"])
     except fr.RemoteError as e:
@@ -586,7 +585,7 @@ def send_task(sd: str | Path, wid: str, plan: str | Path, tasks: list[str], sl_p
     w = fs.load(sd)["workers"][wid]  # KeyError for an unknown worker
     rec, project = w["remote"], Path(w["remote"]["project"])
     mapped = _mapper(sd, project, rec["tree"], rec["plugin"], plan)
-    msg = mapped(fio.task_message(plan, tasks, sl_path, SUPERLITE_ROOT, w.get("tier", "sonnet"), ledger=sd / "progress.md").encode("utf-8", "surrogateescape")).decode("utf-8", "surrogateescape")
+    msg = mapped(wire.task_message(plan, tasks, sl_path, SUPERLITE_ROOT, w.get("tier", "sonnet"), ledger=sd / "progress.md").encode("utf-8", "surrogateescape")).decode("utf-8", "surrogateescape")
     if sd.resolve().is_relative_to(project.resolve()):  # the briefs/ files written since the last push ride along (#1090)
         news, listing = briefs_delta(sd, wid)
         try:
@@ -596,47 +595,12 @@ def send_task(sd: str | Path, wid: str, plan: str | Path, tasks: list[str], sl_p
             raise OSError(str(e)) from None
         _briefs_sent(sd, wid, listing)
     sync_config(sd, wid, rec, project, mapped)
-    label, sent = ",".join(tasks), fio.now_ms()
+    label, sent = ",".join(tasks), wire.now_ms()
     with hc.on(rec["label"]):
         _prompt(fs.name_of(sd, wid, w), msg, w.get("account") or "")
         pt.record_sent(sd, str(plan), tasks)  # the blocks as sent, for lint --stable (#1315)
-        fio._busy(sd, wid, label, sent)
-        fio.pane_label(sd, wid, fio.pane_title(sd, wid, label))
+        wire._busy(sd, wid, label, sent)
+        wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
     print(f"{wid} {label} sent")
 
 
-def run_script(label: str, cwd: str, script: str, out: str, title: str) -> str:  # a Herdr workspace on the host runs `script` in cwd under sh; output and a final "exit N" line go to out; returns the workspace id
-    q = shlex.quote
-    d = os.path.dirname(out) or "."
-    full = f'mkdir -p {q(d)}; ( cd {q(cwd)} && {script} ) > {q(out + ".tmp")} 2>&1; echo "exit $?" >> {q(out + ".tmp")}; mv {q(out + ".tmp")} {q(out)}'  # a subshell: an `exit` of the script still leaves the exit line
-    with hc.on(label):
-        ws, pane = hc.create_workspace(title, cwd, {})
-        try:
-            hc.run_in_pane(pane, f"sh -c {q(full)}")
-        except hc.HerdrError:  # the caller never got the workspace id: close it here
-            with _quiet():
-                hc.close_workspace(ws)
-            raise
-    workspace: str = ws
-    return workspace
-
-
-def script_result(label: str, out: str) -> tuple[int, str] | None:  # (exit code, output) once the script ended, None while out is absent or partial; a RemoteError propagates
-    parts, offset = [], 0
-    while True:  # fr.read returns one chunk per offset: read until an empty chunk
-        data = fr.read(label, out, offset)
-        if not data:
-            break
-        parts.append(data)
-        offset += len(data)
-    text = b"".join(parts).decode("utf-8", errors="replace").rstrip("\n")
-    lines = text.split("\n")
-    m = re.fullmatch(r"exit (\d+)", lines[-1]) if text else None
-    if not m:
-        return None
-    return int(m.group(1)), "\n".join(lines[:-1])
-
-
-def close_script(label: str, ws: str) -> None:  # close the script's workspace; a HerdrError is swallowed
-    with hc.on(label), _quiet():
-        hc.close_workspace(ws)

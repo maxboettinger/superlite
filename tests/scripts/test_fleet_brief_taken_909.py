@@ -7,6 +7,7 @@ from test_fleet import world as fleet_world  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 
 TOOK_MS = 10000
@@ -32,15 +33,15 @@ def brief(world):
 
 def fake_clock(monkeypatch):
     t = [1000]
-    monkeypatch.setattr(io, "now_ms", lambda: t[0])
-    monkeypatch.setattr(io, "sleep", lambda s: t.__setitem__(0, t[0] + int(s * 1000)))
+    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: t[0])
+    monkeypatch.setattr(_fleet_wire, "sleep", lambda s: t.__setitem__(0, t[0] + int(s * 1000)))
     return t
 
 
 def test_took_brief_late_stop_record_counts(world, monkeypatch):
     t = fake_clock(monkeypatch)
     monkeypatch.setattr(world.fh, "wait_state", lambda *a: "idle", raising=False)
-    monkeypatch.setattr(io, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9} if t[0] >= 1000 + 3000 else None)
+    monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9} if t[0] >= 1000 + 3000 else None)
     assert io.took_brief(world.sd, "W1", "sl-proj-w1", 5) is True
 
 
@@ -55,7 +56,7 @@ def test_took_brief_examples(world, monkeypatch):
                 raise result
             return result
         monkeypatch.setattr(world.fh, "wait_state", wait_state, raising=False)
-        monkeypatch.setattr(io, "latest_stop", lambda sd, wid, after, stops=None: stop)
+        monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after, stops=None: stop)
         return io.took_brief(world.sd, "W1", "sl-proj-w1", 5)
     assert run(world.fh.HerdrError("timeout", "x"), None) is True
     assert run("idle", None) is False
@@ -68,8 +69,8 @@ def test_took_brief_examples(world, monkeypatch):
 def test_fresh_one_turn_resent_once_then_taken(world, monkeypatch, capsys):
     patch_worker(world, "W1", one_turn=True)
     prompts, answers = [], [False, True]
-    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: prompts.append(name))
-    monkeypatch.setattr(io, "took_brief", lambda sd, wid, name, sent: answers.pop(0))
+    monkeypatch.setattr(_fleet_wire, "_prompt", lambda name, msg, judge=None: prompts.append(name))
+    monkeypatch.setattr(_fleet_wire, "took_brief", lambda sd, wid, name, sent: answers.pop(0))
     assert io.send_brief(world.sd, "W1", str(brief(world)), "R1") == "R1"
     assert len(prompts) == 2
     cap = capsys.readouterr()
@@ -80,8 +81,8 @@ def test_fresh_one_turn_resent_once_then_taken(world, monkeypatch, capsys):
 
 def test_fresh_one_turn_never_taken_raises(world, monkeypatch, capsys):
     patch_worker(world, "W1", one_turn=True)
-    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: None)
-    monkeypatch.setattr(io, "took_brief", lambda *a: False)
+    monkeypatch.setattr(_fleet_wire, "_prompt", lambda name, msg, judge=None: None)
+    monkeypatch.setattr(_fleet_wire, "took_brief", lambda *a: False)
     with pytest.raises(world.fh.HerdrError) as ei:
         io.send_brief(world.sd, "W1", str(brief(world)), "R1")
     assert ei.value.code == "brief_not_taken" and ei.value.message == "brief not taken after one resend"
@@ -91,11 +92,11 @@ def test_fresh_one_turn_never_taken_raises(world, monkeypatch, capsys):
 
 def test_primed_or_resent_worker_not_checked(world, monkeypatch):
     prompts = []
-    monkeypatch.setattr(io, "_prompt", lambda name, msg, judge=None: prompts.append(name))
+    monkeypatch.setattr(_fleet_wire, "_prompt", lambda name, msg, judge=None: prompts.append(name))
 
     def boom(*a):
         raise AssertionError("took_brief called")
-    monkeypatch.setattr(io, "took_brief", boom)
+    monkeypatch.setattr(_fleet_wire, "took_brief", boom)
     b = str(brief(world))
     io.send_brief(world.sd, "W1", b, "R1")
     patch_worker(world, "W2", one_turn=True, sent=5)
@@ -112,6 +113,7 @@ def test_brief_cli_prints_not_sent(fleet_world, monkeypatch, capsys):
         raise fleet.hc.HerdrError("brief_not_taken", "brief not taken after one resend")
     monkeypatch.setattr(fleet_io, "send_brief", boom)
     monkeypatch.setattr(fleet_io, "hc", fleet.hc)
+    monkeypatch.setattr(_fleet_wire, "hc", fleet.hc)
     capsys.readouterr()
     assert fleet.main(["spawn", "--role", "research", "--brief", str(f), "--label", "R1"]) == 3
     assert "BLOCKED: W1 R1 not sent (brief not taken after one resend)" in capsys.readouterr().out

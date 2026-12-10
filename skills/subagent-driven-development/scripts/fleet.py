@@ -63,7 +63,6 @@ import argparse
 import contextlib
 import importlib
 import io
-import json
 import os
 import re
 import signal
@@ -78,7 +77,14 @@ if TYPE_CHECKING:
     from types import FrameType, ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fleet_adapters  # noqa: E402 | registers the herdr and T3 backends; fleet installs its pane spawner below
+import _fleet_wire  # noqa: E402
 import accounts as ac  # noqa: E402
+import fleet_io as fio  # noqa: E402
+import fleet_layer  # noqa: E402
+import fleet_lead  # noqa: E402 | registers the plan lead's run archive with fleet_io.stop
+import fleet_restore  # noqa: E402
+import fleet_resume  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_waits  # noqa: E402
 import herdr_client as hc  # noqa: E402
@@ -93,16 +99,10 @@ import worker_backend  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
 from _workflow_briefs import checkout_hint, main_checkout, OUT_TOKEN, outside_error  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from _workflow_briefs import _plain_text, OFF_LIMITS, outside_paths, SYSTEM_TOP  # noqa: E402,F401 | moved there (W3.0); flat callers keep these names
+import _fleet_panes as panes  # noqa: E402
+from _fleet_panes import TRUST, SHELL_PAUSE_S, SHELL_MSG, CANON_MSG, SHELL_MSGS, PASS_THROUGH, GH_TOKENS, GH_SEAL_FILE, PLUGIN_ROOT, gh_seal_env, write_gh_seal, plugin_dir, SLOW_MSG, LEAN_FLAGS, LEAN_DENY, SCREEN_ROWS, _pause, _hc_call, _store_session, state_rules, no_shell, start_on_shell, root_session, worker_env, NoShell, _Slow, _SignedOut, SIGNED_OUT_TTL_MS, SIGNED_OUT_WHY, mark_signed_out, signed_out_accounts, _slow, _keep, _blocked, _launch_line, _register_pool, _pool_drop, _trust_open, _accept_trust, _is_ready, choose_account, open_pane, _retry_account, claude_json, lean_argv, _live_names, with_model, worker_spec, slash_commands, agent_gone, _tel_worker_stop, mark_dead, respawn_hint, _INFLIGHT, _inflight  # noqa: E402,F401 | moved there (W3-B); flat callers keep these names
+from fleet_io import report_refusal, _output_line, writer_output, research_output, _close_machine_workspace, _settle_line, _after_stop, finish_stopping, stop, _stop_run, _record_dropped, before_footer, with_constraints  # noqa: E402,F401 | moved there (W3-B): fleet_io stops a one-turn worker itself; flat callers keep these names
 
-TRUST = "Yes, I trust this folder"
-SHELL_PAUSE_S = 3.0
-SHELL_MSG = "not an available shell"
-CANON_MSG = "terminal is in canonical mode"  # herdr refuses a start line over the tty's canonical-mode line limit before the shell prompt, #1151
-SHELL_MSGS = (SHELL_MSG, CANON_MSG)
-PASS_THROUGH = ("CLAUDE_CODE_PLUGIN_CACHE_DIR", "GH_CONFIG_DIR")  # GH_CONFIG_DIR: a sealed golden run's empty gh folder reaches the lead and its workers
-GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
-GH_SEAL_FILE = "gh-seal-settings.json"
-PLUGIN_ROOT = Path(__file__).resolve().parents[3]  # the checkout these scripts belong to
 T3_REFUSALS = {  # the one stderr line a Herdr-only command prints under a T3 fleet (spec 1); `run` takes the layer name. A lead and a remote worker start on Herdr inside a T3 run, as backlog leads do (#1534, #1535)
     "restore": "error: fleet restore: Herdr-only; a T3 worker keeps its own thread, so there is no pane to bring back",
     "resume": "error: fleet resume: Herdr-only; to continue a T3 worker send to its thread with sl fleet send",
@@ -113,58 +113,12 @@ T3_REFUSALS = {  # the one stderr line a Herdr-only command prints under a T3 fl
 T3_PLACEMENT = "backend: t3 (a worker placed on a machine runs in a Herdr pane there; workers on this machine are T3 threads)"  # `fleet placement`'s second line under a T3 run (#1534)
 
 
-def gh_seal_env(base_env: Mapping[str, str], gh_dir: str | None = None) -> dict[str, str]:  # the settings env of a sealed spawner: {} unless it pins GH_CONFIG_DIR; a token it carries is left out
-    if not base_env.get("GH_CONFIG_DIR"):
-        return {}
-    return {**{k: "" for k in GH_TOKENS if not base_env.get(k)}, "GH_CONFIG_DIR": gh_dir or base_env["GH_CONFIG_DIR"],
-            "SUPERLITE_FEEDBACK_FILING": "off"}  # a sealed lead and its workers never file feedback on GitHub
-
-
-def write_gh_seal(sd: str | Path, base_env: Mapping[str, str]) -> Path | None:  # writes the seal settings file through a temp file; None when the spawner is not sealed
-    env = gh_seal_env(base_env)
-    if not env:
-        return None
-    p = Path(sd) / GH_SEAL_FILE
-    jsonfile.write_atomic(p, json.dumps({"env": env}, indent=2) + "\n", mkdir=False)  # a lead and its workers share the file: never torn
-    return p
-
-
-def plugin_dir(root: str | Path | None = None) -> Path | None:  # the plugin checkout a sealed spawner loads: root or PLUGIN_ROOT when it holds .claude-plugin/plugin.json, else None
-    p = Path(root) if root is not None else PLUGIN_ROOT
-    return p if (p / ".claude-plugin" / "plugin.json").is_file() else None
-SLOW_MSG = "timed out waiting for app response"
 STALL_WAIT_MS = 30000  # herdr's own prompt window is a fixed 5 s; a slow start gets this long to show working or blocked
-LEAN_FLAGS = ("--strict-mcp-config", "--no-chrome", "--disable-slash-commands")
-LEAN_DENY = ("Artifact", "ArtifactComments", "ArtifactData", "ListAgents", "ReadNotifications", "ReportFindings")
-SCREEN_ROWS = 1000  # spawn reads the whole pane: the fullscreen TUI pins the prompt to the bottom, READY and the trust dialog sit above it
 
 
-def _pause(s: float) -> None:  # tests swap it
-    time.sleep(s)
-
-
-def _hc_call(name: str, *args: object) -> object:  # a herdr_client function an older double may lack: its result, None when missing or failing
-    fn = getattr(hc, name, None)
-    if fn is None:
-        return None
-    try:
-        return fn(*args)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _store_session(sd: str | Path, wid: str, name: str) -> None:  # the agent's Claude session id into its fleet.json record; never raises
-    try:
-        sid = _hc_call("agent_session", name)
-        if not sid:
-            return
-        with fs.locked(sd):
-            data = fs.load(sd)
-            if wid in data["workers"]:
-                data["workers"][wid]["session"] = sid
-                fs.save(sd, data)
-    except Exception:  # noqa: BLE001
-        pass
+def die(msg: str, code: int = 2) -> int:  # one stderr line, then the exit code the command returns
+    print(msg, file=sys.stderr)
+    return code
 
 
 COPY_TOKEN = re.compile(r"(?<![^\s`'\"(\[{<=,>])(?:file://)?((?:/|~/|\.\./|\./|\.superlite/)[\w.@%+#~-][\w.@%+#~/-]*)")  # OUT_TOKEN plus ./ and .superlite/ (#1472)
@@ -198,203 +152,16 @@ def _warn_missing(text: str, sd: str | Path, output: str | Path | None = None) -
         pass
 
 
-
-
-
-def state_rules(argv: Sequence[str], sd: str | Path, role: str) -> list[str]:  # a copy of argv with Read (and, but for writer and research, Edit) rules for the state folder SD in its one --allowedTools list (#1117)
-    base = "Read(/" + Path(sd).as_posix() + "/**)"
-    rules = [base] if role in ("writer", "research") else [base, "Edit(/" + Path(sd).as_posix() + "/**)"]
-    out: list[str] = list(argv)
-    new = [r for r in rules if r not in out]
-    if not new:
-        return out
-    if "--allowedTools" in out:  # the list ends at the next argument that starts with --
-        i = out.index("--allowedTools") + 1
-        while i < len(out) and not out[i].startswith("--"):
-            i += 1
-        out[i:i] = new
-    elif "--disallowedTools" in out:
-        i = out.index("--disallowedTools")
-        out[i:i] = ["--allowedTools", *new]
-    else:
-        out += ["--allowedTools", *new]
-    return out
-
-
-def report_refusal(sd: str | Path, brief: str | Path, label: str, project: str | Path) -> str | None:  # the refusal when BRIEF names the worker's own report file, which fleet wait overwrites (#1094), else None
-    rid = label.split(",")[0]
-    rd = Path(sd).resolve() / "fleet" / "reports"
-    reserved = {rd / f"{rid}.md", rd / f"{rid}.json"}
-    text = Path(brief).read_text(encoding="utf-8", errors="replace")  # an unreadable outside brief keeps its location line (#1363)
-    rx = r"(?:file://)?([^\s`'\"()\[\]{}<>,;:=]*fleet/reports/" + re.escape(rid) + r"\.(?:md|json))(?![\w-]|\.\w)"
-    for m in re.finditer(rx, text):
-        tok = m.group(1)
-        p = Path(os.path.expanduser(tok))
-        cands = [p] if p.is_absolute() else [Path(project) / tok, Path(sd) / tok, Path(sd).parent / tok]
-        if any(c.resolve() in reserved for c in cands):
-            return (f"error: brief {Path(brief).resolve()} names {tok}: fleet wait saves the worker's reply as {rd}/{rid}.md and {rd}/{rid}.json "
-                    f"and would overwrite a report the worker writes there; name another file, such as {rd}/{rid}-full.md (#1094)")
-    return None
-
-
-def _output_line(brief: str | Path, root: str | Path, sd: str | Path, who: str) -> Path | None:  # the file on BRIEF's `Output:` line, absolute and inside root or sd, or None without the line
-    text = Path(brief).read_text(encoding="utf-8")
-    import fleet_roles  # noqa: E402 | lazy
-    raw, bad = fleet_roles.output_line(text)
-    if bad:  # an Output: line without a path is refused, never dropped (#1363)
-        raise ValueError(f"{who} brief {Path(brief).resolve()} has an Output: line without a file path: `{bad}`; write Output: <file> with the path as its first word "
-                         "(a list marker, bold label, backticks or a trailing note may stay) (#1363)")
-    if raw is None:
-        return None
-    out = Path(os.path.normpath(Path(raw) if os.path.isabs(raw) else Path(root) / raw))
-    real = out.resolve()
-    for base in (Path(root), Path(sd)):
-        b = base.resolve()
-        if real == b or b in real.parents:  # resolved containment only: a symlink cannot lead out
-            return real
-    raise ValueError(f"{who} output {out} is outside {root} and {sd}")
-
-
-def writer_output(brief: str | Path, root: str | Path, sd: str | Path) -> Path:  # the one file a writer brief names on its `Output:` line, which it must have
-    out = _output_line(brief, root, sd, "writer")
-    if out is None:
-        raise ValueError(f"writer brief {Path(brief).resolve()} names no Output: <file> line")
-    return out
-
-
-def research_output(brief: str | Path, root: str | Path, sd: str | Path) -> Path | None:  # the one file a research brief may name for its worker to write, else None (#1252)
-    return _output_line(brief, root, sd, "research")
-
-
-def no_shell(text: str | None) -> bool:  # a pane that is not a shell yet: herdr says `not an available shell` (a freed pane) or `terminal is in canonical mode` (#1151)
-    return any(m in (text or "") for m in SHELL_MSGS)
-
-
-def start_on_shell(name: str, pane: str, argv: Sequence[str]) -> str:  # one start; a freed pane, or one whose shell has not drawn its prompt yet (#1151): one pause, one more start
-    try:
-        hc.start_agent(name, pane, argv)
-        return ""
-    except hc.HerdrError as e:
-        if not no_shell(getattr(e, "message", "")):
-            raise
-    _pause(SHELL_PAUSE_S)
-    try:
-        hc.start_agent(name, pane, argv)
-    except hc.HerdrError as e:
-        e.retried = "; retried once"
-        raise
-    return "; retried once"
-
-
-def root_session(base_env: Mapping[str, str]) -> str:  # main's session when this spawner is a batch lead (its PARENT_DIR fleet file's owner_session), else ""; never raises
-    parent = base_env.get("SUPERLITE_FLEET_PARENT_DIR")
-    if not parent:
-        return ""
-    try:
-        sid = fs.load(parent).get("owner_session")
-    except Exception:
-        return ""
-    return str(sid.strip()) if isinstance(sid, str) and sid.strip() else ""
-
-
-def worker_env(sd: str | Path, wid: str, agent: str, config_dir: str, base_env: Mapping[str, str]) -> dict[str, str]:
-    env = {"SUPERLITE_FLEET_WORKER": wid, "SUPERLITE_FLEET_AGENT": agent,
-           "SUPERLITE_STATE_DIR": str(Path(sd).resolve()), "SUPERLITE_FINAL_REVIEW": "off"}
-    if not ac.is_default_dir(config_dir, base_env):  # the default dir is chosen by leaving the variable unset
-        env["CLAUDE_CONFIG_DIR"] = config_dir
-    for k in PASS_THROUGH:
-        if base_env.get(k):
-            env[k] = base_env[k]
-    root = root_session(base_env)
-    if root:
-        env["SUPERLITE_FLEET_ROOT_SESSION"] = root
-    return env
-
-
-class NoShell(Exception):  # a start whose pane stayed no shell after the pause: the caller starts once more in a fresh pane
-    def __init__(self, wid: str, account: str, why: str) -> None:
-        super().__init__(why)
-        self.wid, self.account, self.why = wid, account, why
-
-
-class _Slow(Exception):
-    """A start that stayed slow on the first try: `spawn` runs it once more on another account."""
-
-    def __init__(self, wid: str, account: str, why: str) -> None:
-        super().__init__(why)
-        self.wid, self.account, self.why = wid, account, why
-
-
-class _SignedOut(_Slow):
-    """A start that stands on Claude Code's sign-in screen: the account is marked, `spawn` runs it once more on another account."""
-
-
-SIGNED_OUT_TTL_MS = 900000  # a signed-out account stays out of `choose_account` this long
-SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"
-
-
-def mark_signed_out(sd: str | Path, account: str) -> None:
-    with fs.locked(sd):
-        data = fs.load(sd)
-        data["signed_out"] = {**(data.get("signed_out") or {}), account: int(time.time() * 1000)}
-        fs.save(sd, data)
-
-
-def signed_out_accounts(sd: str | Path, now_ms: float | None = None) -> set[str]:  # accounts marked within SIGNED_OUT_TTL_MS
-    now = int(time.time() * 1000) if now_ms is None else now_ms
-    return {a for a, t in (fs.load(sd).get("signed_out") or {}).items() if isinstance(t, (int, float)) and now - t < SIGNED_OUT_TTL_MS}
-
-
-def _slow(e: hc.HerdrError) -> bool:
-    return e.code in ("agent_prompt_stalled", "timeout") or SLOW_MSG in (getattr(e, "message", "") or "")
-
-
 def _late_prime(name: str) -> str | None:  # herdr wait: the state of a prime that started after herdr's stall window, else None
     try:
         st = hc.wait_state(name, ["working", "blocked"], STALL_WAIT_MS)
     except hc.HerdrError as e:
         if e.code != "timeout":
             raise
-        return "idle" if _is_ready(hc.read_screen(name, SCREEN_ROWS)) else None
+        return "idle" if panes._is_ready(hc.read_screen(name, panes.SCREEN_ROWS)) else None
     if st == "working":
         return hc.wait_state(name, ["idle", "done", "blocked"], 180000)
     return "blocked" if st == "blocked" else None
-
-
-def _keep(sd: str | Path, wid: str, why: str, screen: str | None, label: str) -> None:
-    """Keep the screen of a worker that did not start and log it."""
-    if screen is not None:
-        d = Path(sd) / "fleet" / "screens"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{wid}.txt").write_text(screen, encoding="utf-8")
-    try:
-        from superlite.core.stores import incidents as incident_store
-        incident_store.append(Path(sd) / "incidents.jsonl", [incident_store.make_entry(
-            "fleet.py", 0, f"{label}: {why}"[:150], agent=wid, kind="workaround")])
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _blocked(sd: str | Path, wid: str, account: str, why: str, screen: str | None = None, named: bool = True) -> NoReturn:
-    """Print the BLOCKED line, keep the screen, exit 3."""
-    _keep(sd, wid, why, screen, "fleet spawn blocked")
-    print(f"BLOCKED: {wid} account {account} {why}" if named else f"BLOCKED: {wid} {why}")
-    raise SystemExit(3)
-
-
-def _launch_line(sd: str | Path, wid: str, agent: str, model: str, account: str, pane: str) -> None:
-    line = {"ev": "launch", "t": int(time.time() * 1000), "agent_id": wid, "type": f"fleet:{agent}", "model": model, "desc": f"fleet worker {account} pane {pane}"}
-    with open(Path(sd) / "metrics.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(line) + "\n")
-
-
-def _register_pool(sd: str | Path, wid: str, tier: str | None, account: str | None, current: str | None = None, machine: str | None = None, backend: str = "herdr") -> None:
-    with fs.locked(sd):  # two parallel spawns must not drop each other's entry; callers hold no fs lock here
-        p = Path(sd) / "pool.json"
-        data = pool.load(p)
-        ag = pool.add(data, wid, tier, current)
-        ag.update({"backend": backend, "account": account, **({"machine": machine} if machine else {})})
-        pool.save(p, data)
 
 
 def _sync_remote_pool(sd: str | Path) -> tuple[list[str], list[str]]:  # -> (added ids, dropped ids) of this run's remote implementers' pool entries (#1057)
@@ -425,195 +192,6 @@ def _sync_remote_pool(sd: str | Path) -> tuple[list[str], list[str]]:  # -> (add
     return added, dropped
 
 
-def _pool_drop(sd: str | Path, wid: str) -> None:  # caller already holds fs.locked(sd)
-    p = Path(sd) / "pool.json"
-    if p.exists():
-        data = pool.load(p)
-        if pool.remove(data, wid):
-            pool.save(p, data)
-
-
-def _trust_open(screen: str) -> bool:
-    """True when the folder trust dialog is on screen and no READY line is (a ready pane that shows the text is not blocked)."""
-    return TRUST in screen and not _is_ready(screen)
-
-
-def _accept_trust(name: str) -> None:
-    hc.send_keys(name, ["Down", "Enter"])
-    hc.wait_state(name, ["idle"], 60000)
-
-
-def _is_ready(screen: str) -> bool:
-    """True when a screen line is just READY (TUI bullet and box characters aside); the echoed prime prompt does not count."""
-    for line in screen.splitlines():
-        t = line.strip(" \t\u23fa\u25cf\u2022\u25e6\u00b7\u25aa\u2502\u2503\u256d\u256e\u2570\u256f\u2500\u2501")
-        if "prime" in t.lower() and ".md" in t.lower() or "reply" in t.lower():
-            continue
-        if t == "READY":
-            return True
-    return False
-
-
-def choose_account(sd: str | Path, model: str | None, env: Mapping[str, str] | None, avoid: str | Iterable[str] | None = None, lead: bool = False, instances: Mapping[str, str] | None = None) -> tuple[str, str, str]:
-    """The account a new worker starts on: (account, its config dir, the claude-profile account other sessions count it on).
-
-    A lead (`lead`, or SUPERLITE_FLEET_ROLE=lead in os.environ) skips accounts at or above `lead_weekly_max` while another is usable.
-    INSTANCES (T3 instance id -> config dir) keeps only the accounts whose config dir is one of its values.
-    Exit 3 with a `BLOCKED: ...` line when no account has headroom or no config dir is known."""
-    sd = Path(sd)
-    data = fs.load(sd)
-    usage, listing = ac.read_usage(env), ac.read_listing(env)
-    entries = data.get("accounts") or [a["name"] for a in (usage.get("accounts") or listing.get("accounts") or [])] or ["current"]
-    skip = {avoid} if isinstance(avoid, str) else set(avoid or ())  # a str is one name
-    entries = [e for e in entries if ac.entry_name(e) not in skip]  # the accounts of a slow first try or a signed-out pair
-    if instances is not None:  # a T3 worker runs on an account that has an instance
-        dirs = {os.path.normpath(os.path.expanduser(d)) for d in instances.values()}
-        entries = [e for e in entries if (cd := ac.account_dir(listing, e, env)) is not None and os.path.normpath(os.path.expanduser(cd)) in dirs]
-    out = signed_out_accounts(sd)
-    entries = [e for e in entries if ac.entry_name(e) not in out]  # accounts that showed the sign-in screen lately
-    lim = usage_limits.active()  # accounts a lead stopped on a usage limit, until their reset (#1692)
-    alias = ac.aliases(listing, entries, env)  # `current` and config dir entries -> the claude-profile account they use; the limit file names the profile account
-    kept = [e for e in entries if ac.entry_name(e) not in lim and alias.get(ac.entry_name(e), ac.entry_name(e)) not in lim]
-    if len(kept) != len(entries):
-        print(usage_limits.status_line(), file=sys.stderr)
-    entries = kept
-    allowed = [ac.entry_name(e) for e in entries]  # config dir paths go by basename
-    entry_of = {ac.entry_name(e): e for e in entries}
-    own = {fs.name_of(sd, k, v) for k, v in data["workers"].items()} | {str(v["thread"]) for v in data["workers"].values() if v.get("backend") == "t3" and v.get("thread")}  # herdr agents and T3 threads of this run: counted below from fleet.json, not from the agent list
-    machine = worker_backend.live_by_account(own, hc)  # live workers of every other session on the machine: account -> count; no herdr agent list counts this run only
-    running = {}  # live workers of this run per account: a stopped or blocked worker holds no pane
-    for v in data["workers"].values():
-        if v.get("state") not in ("stopped", "blocked"):
-            base = (v.get("account") or "").split("@")[0] or v.get("account")  # a remote record holds `account@label`: it counts on the account
-            running[base] = running.get(base, 0) + 1
-    for n in allowed:
-        if machine.get(alias.get(n, n)):  # accounts nobody else uses stay out of the dict
-            running[n] = running.get(n, 0) + machine[alias.get(n, n)]
-    lead = lead or os.environ.get("SUPERLITE_FLEET_ROLE") == "lead"
-    limit, over = None, {}  # account -> weekly_all percent, for the accounts at or above the lead cap
-    if lead:
-        from superlite.core import config as core_config  # noqa: PLC0415
-        import history  # noqa: PLC0415
-        limit = core_config.machine_cfg(history.home())["lead_weekly_max"]
-    if limit is not None:
-        by = {u.get("name"): u for u in usage.get("accounts") or []}
-        over = {n: ac._pct(by[alias.get(n, n)], "weekly_all") for n in allowed if alias.get(n, n) in by and ac._pct(by[alias.get(n, n)], "weekly_all") >= limit}
-    ok = [n for n in allowed if n not in over]
-    account = ac.pick_account(usage, ok, running, model, alias)
-    if account is None:  # a path entry or `current` unknown to the usage report has no usage data, not a verdict; an aliased one has, and it said no
-        known = {u.get("name") for u in usage.get("accounts") or []}
-        account = next((ac.entry_name(e) for e in entries if ac.entry_name(e) in ok and (ac.is_path(e) or e == "current") and ac.entry_name(e) not in known and ac.entry_name(e) not in alias), None)
-    if account is None and over:  # every usable account is at the cap: the plain pick, with a note
-        account = ac.pick_account(usage, allowed, running, model, alias)
-        if account is not None and account in over:
-            print(f"{account}: weekly_all {over[account]:g}% >= lead_weekly_max {limit:g}%; no account under it", file=sys.stderr)
-    if account is not None:  # one stderr line naming the accounts left out and why (#909)
-        line = ac.skip_line(usage, allowed, model, alias, sorted(out))
-        if line:
-            print(line, file=sys.stderr)
-    if account is None:
-        why = ac.reasons(usage, allowed, model, alias)
-        unread = bool(why) and not out and all(r.split(": ", 1)[-1].startswith("usage unreadable") for r in why)  # #917
-        print("BLOCKED: usage unreadable for every account (claude-profile usage failed); rerun when sl accounts shows a reading" if unread else "BLOCKED: no account with headroom")
-        for r in why:
-            print(r)
-        for n in sorted(out):
-            print(f"{n}: signed out (Claude Code sign-in screen)")
-        raise SystemExit(3)
-    cdir = ac.account_dir(listing, entry_of.get(account, account), env)
-    if cdir is None:
-        hint = "" if listing.get("accounts") else " (claude-profile list unavailable; pass a config dir path instead)"
-        print(f"BLOCKED: no config dir for account {account}{hint}")
-        raise SystemExit(3)
-    return account, cdir, alias.get(account, account)
-
-
-def open_pane(sd: str | Path, wid: str, cwd: str, env: Mapping[str, str], record: dict[str, Any], machine: str | None = None) -> str:
-    """Open the pane of worker `wid` (workspace, split or tab), save `record` plus its pane id as the worker, return the pane id.
-
-    With `machine` the pane opens inside `hc.on(machine)`, in that machine's own workspace (`machines.<label>` in fleet.json),
-    split from the newest open pane of that machine's workers only; a local spawn never splits from a remote pane.
-    A HerdrError propagates; the caller reports it."""
-    sd = Path(sd)
-    with fs.locked(sd), (hc.on(machine) if machine else contextlib.nullcontext()):  # older doubles have no `on` | # layout decision and herdr call are one step; fs write helpers lock too, so save directly
-        data = fs.load(sd)
-        pane = ""  # set on every path that leaves the loop
-        for attempt in (0, 1):  # a split from a pane closed outside fleet fails once; the retry uses another pane
-            live = [v for v in data["workers"].values() if v.get("state") != "stopped" and v.get("machine") == machine]  # this machine's workers only
-            src = [v["pane_id"] for v in live if v.get("pane_id") and v.get("state") != "blocked"]  # panes still open; a T3 worker has none (#1641)
-            slot = (data.get("machines") or {}).get(machine) or {} if machine else data  # where this machine's workspace id is kept
-            if not slot.get("workspace_id") or not src:
-                ws, pane = hc.create_workspace(data.get("label") or "sl:fleet", cwd, env)
-                if machine:
-                    data.setdefault("machines", {})[machine] = {"workspace_id": ws, "root_pane": pane}
-                else:
-                    data.update({"workspace_id": ws, "root_pane": pane})
-                break
-            bad, how = src[-1], "tab"  # the pane a failing herdr call points at: the layout read first, then the split
-            try:
-                panes = [x for x in hc.pane_layout(src[-1]) if x["pane_id"] in src]  # the tab of the newest open pane, minus panes that are not this run's
-                how, at = fs.place(panes)
-                if how != "tab":
-                    bad = at
-                    assert at is not None  # place returns a pane for every direction but "tab"
-                    pane = hc.split_pane(at, how, cwd, env)
-            except hc.HerdrError:
-                if attempt:
-                    raise
-                for k, v in data["workers"].items():  # the pane is dead: stop its worker, drop it from the pool
-                    if v.get("pane_id") == bad and v.get("state") != "stopped" and v.get("machine") == machine:
-                        v.update({"state": "stopped", "task": None})
-                        _pool_drop(sd, k)  # we hold fs.locked(sd); pool.json uses the same lock
-                fs.save(sd, data)
-                continue
-            if how == "tab":  # a full or short tab: the next worker opens a new one in the same workspace
-                pane = hc.create_tab(slot["workspace_id"], cwd, env)[1]
-            break
-        data["workers"][wid] = {**record, "pane_id": pane}
-        fs.save(sd, data)
-    return pane
-
-
-def _retry_account(sd: str | Path, model: str, env: Mapping[str, str] | None, avoid: str, lead: bool = False, instances: Mapping[str, str] | None = None) -> tuple[str, str, str]:  # another account than `avoid`, else the same one
-    inst: dict[str, Any] = {} if instances is None else {"instances": instances}  # only a set filter is passed on, so a plain double of choose_account still fits
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            return choose_account(sd, model, env, avoid={avoid}, lead=lead, **inst)
-    except SystemExit as e:  # no other account has headroom
-        if e.code != 3:
-            raise
-    return choose_account(sd, model, env, lead=lead, **inst)
-
-
-def claude_json(config_dir: str, env: Mapping[str, str] | None = None) -> Path:  # the .claude.json of a worker account: next to the default dir's home, else inside the dir
-    base = os.environ if env is None else env
-    if ac.is_default_dir(config_dir, base):
-        return Path(base.get("HOME") or os.path.expanduser("~")) / ".claude.json"
-    return Path(config_dir) / ".claude.json"
-
-
-def lean_argv(argv: Sequence[str], mcp_config: str | Path | None = None, deny: Iterable[str] = ()) -> list[str]:  # a copy of argv with the lean flags before the deny list and the lean names added to it, each once
-    a = list(argv)
-    flags = [f for f in LEAN_FLAGS if f not in a]
-    if mcp_config and "--mcp-config" not in a:  # the servers the worker keeps (#576)
-        at = flags.index("--strict-mcp-config") + 1 if "--strict-mcp-config" in flags else len(flags)
-        flags[at:at] = ["--mcp-config", str(mcp_config)]
-    extra = [*LEAN_DENY, *(d for d in deny if d not in LEAN_DENY)]
-    if "--disallowedTools" not in a:
-        return a + flags + ["--disallowedTools", *extra]
-    i = a.index("--disallowedTools")
-    j = next((k for k in range(i + 1, len(a)) if a[k].startswith("--")), len(a))  # the deny list ends at the next option
-    names = [n for n in extra if n not in a[i + 1:j]]
-    return a[:i] + flags + a[i:j] + names + a[j:]
-
-
-def _live_names() -> set[str]:  # names of the live herdr agents on this machine; no agent list: none
-    try:
-        return {n for x in hc.agents() if (n := x.get("name"))}
-    except hc.HerdrError:
-        return set()
-
-
 def live_workers(sd: str | Path) -> int:  # workers of this run that hold a pane: every state but stopped and blocked
     return sum(1 for v in fs.workers(sd).values() if v.get("state") not in ("stopped", "blocked"))
 
@@ -629,7 +207,7 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
             rkw["web"] = True
         w = frw.spawn(sd, role, tier, project, machine, cfg, **rkw)
         if task and role == "implementer":  # a dispatch write worker is busy on its task from the start, like a local one (#1057)
-            _register_pool(sd, w["id"], tier, w.get("account"), current=task, machine=machine)
+            panes._register_pool(sd, w["id"], tier, w.get("account"), current=task, machine=machine)
         return w
     rank = 0 if role in ("package-reviewer", "final-reviewer") else 1  # a waiting review goes before a waiting implementer (#902)
     busy = ml.gate(f"fleet spawn ({role})", machine_wait, over, rank=rank, bounds=bounds, run_workers=(lambda: live_workers(sd)) if bounds else None)  # the first attempt only; the retry below is the same spawn
@@ -639,20 +217,8 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
     kw: dict[str, Any] = {**({"output": output} if output is not None else {}), **({"brief": True} if brief else {}), **({"plain": False} if not plain else {}), **({"web": True} if web else {})}  # only the non-default flags, so an older _spawn signature still fits
     try:
         return worker_backend.for_run(sd, hc).spawn(Path(sd), plan, tier, project, cfg, env, role, None, **kw)
-    except (_Slow, NoShell) as first:  # _SignedOut is a _Slow
+    except (panes._Slow, panes.NoShell) as first:  # _SignedOut is a _Slow
         return worker_backend.for_run(sd, hc).spawn(Path(sd), plan, tier, project, cfg, env, role, first, **kw)
-
-
-def with_model(argv: Sequence[str], model: str) -> list[str]:  # a copy of argv pinned to `model`: replace the value of --model, else insert after --agent NAME, else prepend
-    out = list(argv)
-    if "--model" in out and out.index("--model") + 1 < len(out):
-        out[out.index("--model") + 1] = model
-    elif "--agent" in out and out.index("--agent") + 1 < len(out):
-        i = out.index("--agent") + 2
-        out[i:i] = ["--model", model]
-    else:
-        out[:0] = ["--model", model]
-    return out
 
 
 def _checker_preface(a: argparse.Namespace) -> str:  # the line a checker's brief earns when it names a simulator, else "" (#1363)
@@ -667,121 +233,42 @@ def fleet_roles_text(w: dict[str, Any]) -> str:  # the brief-only preface for a 
     return fleet_roles.BRIEF_ONLY if w.get("brief_only") else ""
 
 
-def worker_spec(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: _Slow | NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False, instances: Mapping[str, str] | None = None) -> dict[str, Any]:  # everything a worker needs before a pane or thread exists: account, ids, env, argv, record
-    import fleet_roles  # noqa: E402
+def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: panes._Slow | panes.NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False) -> dict[str, Any]:
     sd = Path(sd)
     base = dict(os.environ) if env is None else env
-    cfg = cfg or routing.load_cfg()
-    launch = fleet_roles.launch(role, tier, cfg, output=output, web=web)  # a ValueError (unknown role or tier) reaches `main`
-    agent, model = launch["agent"], launch["model"]
-    pool_tier = model  # the routing tier the pool files the worker under, whatever the run config pins
-    prime = "prime-haiku.md" if model == "haiku" else "prime.md"
-    if launch["prime"] and not (sd / prime).is_file() and brief:  # a brief-only task outside a plan run: no prime, one turn, no pool
-        launch = fleet_roles.launch(role, tier, cfg, output=output, brief=True, web=web)
-    if launch["prime"] and not (sd / prime).is_file():  # no pane, account or worker id for a worker that cannot read its prime
-        flag = "--tier haiku " if model == "haiku" else ""
-        more = ", or pass --brief FILE for a brief-only task outside a plan run" if plain else ""
-        print(f"BLOCKED: no {sd.resolve() / prime}; run build_prime {flag}--plan PLAN first{more}")
-        raise SystemExit(3)
-    solo = role == "implementer" and not launch["prime"]
-    fresh = isinstance(after, NoShell)
-    tail = "" if after is None else f"; retried in a fresh pane after {after.wid}" if fresh else f"; retried after {after.wid} on {after.account}"
-    rcfg = run_config.active(sd, project)  # the run's snapshot, else the layered default
-    pin = rcfg["workers"].get(role)  # a per-role model of the run config
-    if pin:
-        model = pin  # the prime file above was chosen from the tier's own model
-    inst: dict[str, Any] = {} if instances is None else {"instances": instances}
-    account, cdir, shared = choose_account(sd, model, base, **inst) if after is None or fresh else _retry_account(sd, model, base, after.account, instances=instances)
-    if fresh:
-        print(f"{after.wid} {after.why}; retrying in a fresh pane", file=sys.stderr)
-    elif after is not None:
-        print(f"{after.wid} account {after.account} {after.why}; retrying on account {account}", file=sys.stderr)
-    wid = fs.next_id(sd)
-    name = fs.agent_name(sd, wid, taken=_live_names())  # herdr rejects `W1`; every herdr agent call below uses this name
-    wenv = {**worker_env(sd, wid, agent, cdir, base), **fleet_roles.env(role)}
-    if rcfg["cache_ttl"].get("workers"):
-        wenv["CLAUDE_CODE_PROMPT_CACHE_TTL"] = rcfg["cache_ttl"]["workers"]
-    cwd = str(project)
-    kept, names, path = {}, [], None
-    try:  # a lookup or check error never stops a spawn: the worker stays lean (#576)
-        import fleet_mcp  # noqa: E402
-        import mcp_check  # noqa: E402
-        found, notes = fleet_mcp.servers(role, project, claude_json(cdir, base))
-        for n, d in found.items():
-            why = mcp_check.check(n, d, sd, project)
-            if why:
-                notes.append(f"mcp: {n} left out: {why}")
-            else:
-                kept[n] = d
-        for note in notes:
-            print(f"{wid} {note}", file=sys.stderr)
-        names = sorted(kept)
-        path = fleet_mcp.write_config(sd, kept) if names else None
-    except Exception as e:  # noqa: BLE001
-        kept, names, path = {}, [], None
-        print(f"{wid} mcp: none: {e}", file=sys.stderr)
-    argv = lean_argv(with_model(launch["argv"], pin) if pin else launch["argv"], path, fleet_mcp.deny(names) if names else ())  # # ty: ignore[possibly-unresolved-reference]  # names is non-empty only after the import above
-    argv = fleet_roles.skills_read(argv, project=project)  # the plugin skill files are readable (#905)
-    seal = write_gh_seal(sd.resolve(), base)
-    if seal is not None:
-        argv += ["--settings", str(seal)]
-        if plugin_dir() is not None:
-            argv += ["--plugin-dir", str(plugin_dir())]
-    note = fleet_mcp.usage_note(names, project) if names else ""  # # ty: ignore[possibly-unresolved-reference]  # names is non-empty only after the import above
-    if note:
-        argv += ["--append-system-prompt", note]
-    try:  # a state dir outside the project (a worktree run) is not readable by default
-        sd.resolve().relative_to(Path(project).resolve())
-    except ValueError:
-        if state.private(sd):  # a private folder gets rules, so Claude Code shows no trust dialog (#1117)
-            argv = state_rules(argv, sd.resolve(), role)
-        else:
-            argv += ["--add-dir", str(sd.resolve())]
-    record = {"name": name, "account": account, "agent": agent, "tier": tier or model, "model": model, "state": "starting", "task": None, "role": role, "one_turn": launch["one_turn"],
-              "run_config": rcfg["id"], "launch": {"argv": argv, "env": wenv, "cwd": cwd}}
-    if solo:
-        record["brief_only"] = True
-    if names:
-        record["mcp"] = names
-    return {"wid": wid, "name": name, "account": account, "cdir": cdir, "shared": shared, "agent": agent, "model": model, "effort": launch["effort"], "launch": launch, "argv": argv, "wenv": wenv, "cwd": cwd, "record": record, "names": names, "note": note, "prime": prime, "solo": solo, "pool_tier": pool_tier, "tail": tail}
-
-
-def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: _Slow | NoShell | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False) -> dict[str, Any]:
-    sd = Path(sd)
-    base = dict(os.environ) if env is None else env
-    spec = worker_spec(sd, plan, tier, project, cfg, env, role, after, output=output, brief=brief, plain=plain, web=web)
+    spec = panes.worker_spec(sd, plan, tier, project, cfg, env, role, after, output=output, brief=brief, plain=plain, web=web)
     wid, name, account, cdir, agent, model, launch, argv, wenv, cwd, record = (spec[k] for k in ("wid", "name", "account", "cdir", "agent", "model", "launch", "argv", "wenv", "cwd", "record"))
     names, prime, solo, pool_tier, tail, shared = (spec[k] for k in ("names", "prime", "solo", "pool_tier", "tail", "shared"))
     try:
-        pane = open_pane(sd, wid, cwd, wenv, record)
-        _inflight(sd, wid, pane)  # a stop from here on blocks this worker and closes its pane (#783)
+        pane = panes.open_pane(sd, wid, cwd, wenv, record)
+        panes._inflight(sd, wid, pane)  # a stop from here on blocks this worker and closes its pane (#783)
         with contextlib.suppress(OSError):  # the registry only spreads accounts; an unwritable one must not stop a spawn
             fs.register_agent(name, shared)  # other sessions count this worker on its claude-profile account
     except hc.HerdrError as e:
-        _blocked(sd, wid, account, f"startup: {e.message or e.code}{tail}")
+        panes._blocked(sd, wid, account, f"startup: {e.message or e.code}{tail}")
     def fail(why: str, screen: str | None = None, named: bool = True, slow: bool = False, shell: bool = False, signed_out: bool = False) -> None:
         fs.set_state(sd, wid, "blocked")
-        _INFLIGHT.clear()  # only now: a vanished record leaves the pane to the Gone handler (#1311)
+        panes._INFLIGHT.clear()  # only now: a vanished record leaves the pane to the Gone handler (#1311)
         if signed_out:
-            mark_signed_out(sd, account)
-            why = SIGNED_OUT_WHY
+            panes.mark_signed_out(sd, account)
+            why = panes.SIGNED_OUT_WHY
         try:
             hc.close_pane(pane)
         except hc.HerdrError:
             pass
         if signed_out and after is None:  # the caller starts it once more on another account
-            _keep(sd, wid, why, screen, "fleet spawn retry")
-            raise _SignedOut(wid, account, why)
+            panes._keep(sd, wid, why, screen, "fleet spawn retry")
+            raise panes._SignedOut(wid, account, why)
         if signed_out:
             var = "" if ac.is_default_dir(cdir, base) else f"CLAUDE_CONFIG_DIR={cdir} "
             why += f"; sign in once ({var}claude, then /login), then rerun"
         if slow and after is None:  # the caller starts it once more on another account
-            _keep(sd, wid, why, screen, "fleet spawn retry")
-            raise _Slow(wid, account, why)
+            panes._keep(sd, wid, why, screen, "fleet spawn retry")
+            raise panes._Slow(wid, account, why)
         if shell and after is None:  # the caller starts it once more in a fresh pane
-            _keep(sd, wid, why, screen, "fleet spawn retry")
-            raise NoShell(wid, account, why)
-        _blocked(sd, wid, account, why + tail, screen, named)
+            panes._keep(sd, wid, why, screen, "fleet spawn retry")
+            raise panes.NoShell(wid, account, why)
+        panes._blocked(sd, wid, account, why + tail, screen, named)
 
     def first_line(screen: str, e: hc.HerdrError) -> str:
         return next((x.strip() for x in screen.splitlines() if x.strip()), e.message or e.code)
@@ -789,28 +276,28 @@ def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pa
     st, screen, retried = "idle", "", ""
     try:
         try:
-            retried = start_on_shell(name, pane, argv)
+            retried = panes.start_on_shell(name, pane, argv)
         except hc.HerdrError as e:
             screen = ""
             try:
-                screen = hc.read_screen(name, SCREEN_ROWS)
+                screen = hc.read_screen(name, panes.SCREEN_ROWS)
             except hc.HerdrError:
                 pass
-            if e.code != "agent_not_ready" or TRUST not in screen:
-                shell = no_shell(getattr(e, "message", ""))
+            if e.code != "agent_not_ready" or panes.TRUST not in screen:
+                shell = panes.no_shell(getattr(e, "message", ""))
                 retried = getattr(e, "retried", "")
-                fail(f"startup: {e.message if shell else first_line(screen, e)}{retried}", screen, slow=_slow(e), shell=shell)
-            _accept_trust(name)
+                fail(f"startup: {e.message if shell else first_line(screen, e)}{retried}", screen, slow=panes._slow(e), shell=shell)
+            panes._accept_trust(name)
         seen = ""  # a failed read is an empty screen, as in fleet_lead
         try:
-            seen = hc.read_screen(name, SCREEN_ROWS)
+            seen = hc.read_screen(name, panes.SCREEN_ROWS)
         except hc.HerdrError:
             pass
         if ac.sign_in_screen(seen):  # the account is signed out (#782)
             fail("", seen, signed_out=True)
         if not launch["prime"]:  # a one-turn worker may stand on the trust dialog too (#514)
-            if _trust_open(seen):
-                _accept_trust(name)
+            if panes._trust_open(seen):
+                panes._accept_trust(name)
         if launch["prime"]:  # a one-turn worker gets its brief as the first message, no prime
             ask = f"Read {sd.resolve() / prime}, then reply READY"
             try:
@@ -819,14 +306,14 @@ def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pa
                 if e.code != "agent_prompt_stalled":  # a stall is the one error a second send can fix
                     raise
                 st = _late_prime(name) or hc.prompt(name, ask, ["idle", "done", "blocked"], 180000)  # a late start is waited for, else resent once; a second stall is slow
-            screen = hc.read_screen(name, SCREEN_ROWS)
-            if _trust_open(screen):  # the dialog came up after the first prime: accept it, send the same prime once more
-                _accept_trust(name)
+            screen = hc.read_screen(name, panes.SCREEN_ROWS)
+            if panes._trust_open(screen):  # the dialog came up after the first prime: accept it, send the same prime once more
+                panes._accept_trust(name)
                 st = hc.prompt(name, ask, ["idle", "done", "blocked"], 180000)
-                screen = hc.read_screen(name, SCREEN_ROWS)
+                screen = hc.read_screen(name, panes.SCREEN_ROWS)
     except hc.HerdrError as e:  # a failed key, wait or prime call must not leave a raw traceback
-        fail(f"startup: {e.code}: {e.message}", slow=_slow(e))
-    if launch["prime"] and (st == "blocked" or not _is_ready(screen)):
+        fail(f"startup: {e.code}: {e.message}", slow=panes._slow(e))
+    if launch["prime"] and (st == "blocked" or not panes._is_ready(screen)):
         size = ""  # read before `fail` closes the pane
         try:
             mine = next((x for x in hc.pane_layout(pane) if x["pane_id"] == pane), None)
@@ -836,17 +323,20 @@ def _spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pa
         gone = "" if (sd / prime).is_file() else f"; no {sd.resolve() / prime}"  # the prime vanished while the worker started
         if ac.sign_in_screen(screen):
             fail("", screen, signed_out=True)
-        if _trust_open(screen):
+        if panes._trust_open(screen):
             fail(f"no READY: the folder trust dialog is still open in {cwd}; accept it once per account (start claude there on account {account}), then rerun", screen, named=False)
         fail("no READY" + size + gone, screen, named=False)
     if launch["pool"]:  # the pool entry first: a concurrent round must not see a ready worker outside the pool
-        _register_pool(sd, wid, pool_tier, account)
-    _store_session(sd, wid, name)
+        panes._register_pool(sd, wid, pool_tier, account)
+    panes._store_session(sd, wid, name)
     fs.set_state(sd, wid, "ready")
-    _launch_line(sd, wid, agent, model, account, pane)
-    _INFLIGHT.clear()
+    panes._launch_line(sd, wid, agent, model, account, pane)
+    panes._INFLIGHT.clear()
     print(f"{wid} account={account} pane={pane} agent={agent}" + ("" if role == "implementer" else f" role={role}") + (f" mcp={','.join(names)}" if names else ""))
     return {"id": wid, "account": account, "pane_id": pane, "agent": agent, "model": model, "role": role, **({"brief_only": True} if solo else {})}
+
+
+_fleet_adapters.install_spawn(lambda *a, **k: _spawn(*a, **k))  # HerdrBackend.spawn starts its pane here (late-bound: a patch of fleet._spawn holds)
 
 
 def _machine_line() -> None:  # the machine measurement as the status line; nothing while both checks are off or on any error
@@ -904,7 +394,7 @@ def _dispatch_machine(sd: str | Path, plan: str | Path, project: str | Path, mac
                     print(f"{w['id']} {t} sent machine={machine}")
                     continue
                 except (fio.hc.HerdrError, OSError, KeyError) as e:
-                    stop(sd, [w["id"]])
+                    fio.stop(sd, [w["id"]])
                     why = getattr(e, "message", "") or getattr(e, "code", "") or str(e)
             print(f"BLOCKED: {t} not sent ({why})")
             blocked = True  # the next task still goes out
@@ -957,7 +447,7 @@ def _dispatch_placed(sd: str | Path, plan: str | Path, project: str | Path, task
         except (fio.hc.HerdrError, OSError, KeyError) as e:  # the task did not land on the machine: it goes local like a failed start
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
-                    stop(sd, [w["id"]])
+                    fio.stop(sd, [w["id"]])
             except Exception:  # noqa: BLE001 | an unreachable host must not block the task
                 pass
             _unavailable(sd, m, f"{w['id']} not sent: {getattr(e, 'message', '') or getattr(e, 'code', '') or str(e)}")
@@ -967,7 +457,6 @@ def _dispatch_placed(sd: str | Path, plan: str | Path, project: str | Path, task
 
 def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bool = False, machine_wait: float = 100.0, machine: str | None = None, place: bool = True, bounds: dict[str, Any] | None = None) -> int:  # one dispatch round, a line after the other
     import dispatch as dp  # noqa: E402 | lazy: only this command needs it
-    import fleet_io as fio  # noqa: E402 | lazy
     import orchestrator  # noqa: E402 | lazy
     sd = Path(sd)
     from superlite.core import plan as core_plan  # noqa: E402 | lazy
@@ -999,7 +488,7 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
     state_of = {k: v.get("state") for k, v in fs.workers(sd).items()}
     ids = [k for k in evict if state_of.get(k) == "ready"]  # an evicted busy worker finishes its task
     ids += [k for k in _dropped_ready(sd) if k not in ids]  # #424: dropped by an earlier round
-    for wid in stop(sd, ids):
+    for wid in fio.stop(sd, ids):
         print(f"stopped {wid}")
     blocked = False
     deadline = time.monotonic() + machine_wait  # one wait budget for the whole round
@@ -1055,7 +544,7 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
         if queued:  # not a block: the tasks stay ready for the next round (#916)
             print(f"QUEUED: {tasks} not sent ({why}); {QUEUE_TAIL}")
         elif why is not None:
-            if no_shell(why):
+            if panes.no_shell(why):
                 why += "; rerun sl fleet spawn --for-dispatch"
             print(f"BLOCKED: {tasks} not sent ({why})")
             blocked = True  # the next line still goes out
@@ -1068,24 +557,20 @@ def for_dispatch(sd: str | Path, plan: str | None, project: str | Path, over: bo
 
 
 def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tasks: Sequence[str] | None, package: str | None = None, over: bool = False, machine_wait: float = 100.0, note: str | None = None, machine: str | None = None, bounds: dict[str, Any] | None = None) -> int:  # a package-reviewer for TASKS (or PACKAGE's committed tasks), brief written and sent
-    import fleet_io as fio  # noqa: E402 | lazy
     sd = Path(sd)
     from superlite.core import plan as core_plan  # noqa: E402 | lazy
     plan = plan or str(core_plan.run_plan(sd) or fio.nt.DEFAULT_PLAN)  # as for_dispatch
     tasks = list(dict.fromkeys(tasks or []))
     if tasks and package:
-        print("error: --for-review takes task ids or --package, not both", file=sys.stderr)
-        return 2
+        return die("error: --for-review takes task ids or --package, not both")
     if not tasks and not package:
-        print("error: --for-review needs task ids or --package", file=sys.stderr)
-        return 2
+        return die("error: --for-review needs task ids or --package")
     commits = fio.ledger_commits(sd / "progress.md")
     try:
         if package:
             ids = fio.package_tasks(plan, package)
             if not ids:
-                print(f"error: unknown package {package} (packages: {', '.join(fio.package_names(plan))})", file=sys.stderr)
-                return 2
+                return die(f"error: unknown package {package} (packages: {', '.join(fio.package_names(plan))})")
             tasks = [t for t in ids if commits.get(t)]
             if not tasks:
                 print(f"BLOCKED: no committed task in package {package}")
@@ -1094,15 +579,13 @@ def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tas
             by_id = fio.pt.Plan.load(str(plan)).by_id
             for t in tasks:
                 if t not in by_id:
-                    print(f"error: unknown task {t}", file=sys.stderr)
-                    return 2
+                    return die(f"error: unknown task {t}")
             for t in tasks:
                 if not commits.get(t):
                     print(f"BLOCKED: {t} has no commit line in progress.md; run commit_task {t} first")
                     return 3
     except OSError as e:  # an unreadable plan
-        print(f"error: {e}", file=sys.stderr)
-        return 2
+        return die(f"error: {e}")
     try:  # a task that shares a file with an uncommitted one waits for the last commit (#741)
         pl = fio.pt.Plan.load(str(plan))
         held = []
@@ -1116,14 +599,13 @@ def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tas
             print("\n".join(held))
             return 3
     except OSError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 2
+        return die(f"error: {e}")
     label = "review-" + (re.sub(r"[^a-z0-9]+", "-", package.lower()).strip("-") if package else ",".join(tasks))
     f = sd / "briefs" / (label.replace(",", "-") + ".md")
     f.parent.mkdir(parents=True, exist_ok=True)
     body = fio.review_brief(sd, plan, tasks, str(fio.HERE / "sl"), str(fio.HERE.parents[2]), package)
     import orchestrator  # noqa: E402 | lazy
-    body = with_constraints(body, orchestrator.plan_file(sd, str(plan)))  # before the notes
+    body = fio.with_constraints(body, orchestrator.plan_file(sd, str(plan)))  # before the notes
     from superlite.feedback import rules as feedback_rules  # noqa: E402 | lazy
     standing = feedback_rules.standing_note(sd)
     if standing:  # the lead's standing note, once, after the constraints (#738)
@@ -1140,7 +622,7 @@ def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tas
     try:
         fio.send_brief(sd, w["id"], str(f), label)  # prints `Wn review-.. sent`
     except (fio.hc.HerdrError, OSError, KeyError) as e:
-        stop(sd, [w["id"]])  # close the reviewer just spawned, so a rerun does not leave two
+        fio.stop(sd, [w["id"]])  # close the reviewer just spawned, so a rerun does not leave two
         print(f"BLOCKED: {w['id']} {label} not sent ({getattr(e, 'message', '') or getattr(e, 'code', '') or e})")
         return 3
     _report_line(sd, w["id"], label)
@@ -1149,29 +631,6 @@ def for_review(sd: str | Path, plan: str | Path | None, project: str | Path, tas
         data["workers"][w["id"]]["review"] = tasks
         fs.save(sd, data)
     return 0
-
-
-def _close_machine_workspace(sd: str | Path, machine: str) -> None:  # the last live worker of `machine` stopped: forget and close its workspace
-    with fs.locked(sd):
-        data = fs.load(sd)
-        if [v for v in data["workers"].values() if v.get("machine") == machine and v.get("state") != "stopped"]:
-            return
-        slot = (data.get("machines") or {}).pop(machine, None)
-        if not slot:
-            return
-        fs.save(sd, data)  # state first, as for the local workspace
-    try:
-        with hc.on(machine):
-            hc.close_workspace(slot["workspace_id"])
-    except hc.HerdrError:
-        pass
-
-
-def slash_commands(w: dict[str, Any]) -> bool:  # whether the worker's agent takes slash commands (#930)
-    argv = (w.get("launch") or {}).get("argv")
-    if isinstance(argv, list):
-        return "--disable-slash-commands" not in argv
-    return bool(w.get("role") == "lead")  # older records: only a lead keeps slash commands
 
 
 def worktree_line(sd: str | Path, on: bool) -> str | None:  # a git call: names the cwd worktree's own fleet when it disagrees with the folder status read (#904)
@@ -1194,7 +653,6 @@ def other_fleet_lines(sd: str | Path, sid: str | None = None) -> list[str]:  # o
         sid = sid or state.session_id()
         if sid is None:
             return []
-        import fleet_io as fio  # noqa: E402 | lazy
         own = fs.path(sd).resolve().parent
         lines: list[str] = []
         for h in fs.session_fleets(sid):
@@ -1204,7 +662,7 @@ def other_fleet_lines(sd: str | Path, sid: str | None = None) -> list[str]:  # o
             live = sorted(((k, v) for k, v in fs.workers(h).items() if v.get("state") != "stopped"), key=lambda kv: (len(kv[0]), kv[0]))
             if not live:
                 continue
-            runs = (fio.run_of(v) for _, v in live)
+            runs = (_fleet_wire.run_of(v) for _, v in live)
             run = next((r.resolve() for r in runs if r is not None and fs.path(r).resolve().parent == h), h)
             named = ", ".join(f"{k} {v.get('state')}" for k, v in live)
             lines.append(f"other fleet of this session: {run} has {len(live)} live worker{'s' if len(live) > 1 else ''} ({named}); sl fleet status --plan {run}")
@@ -1214,138 +672,11 @@ def other_fleet_lines(sd: str | Path, sid: str | None = None) -> list[str]:  # o
 
 
 def _stop_line(w: dict[str, Any]) -> str:  # the t3-stop line the lead model acts on for a stopping T3 worker
-    return str(importlib.import_module("fleet_t3").STOP_LINE).format(thread=w.get("thread"))
-
-
-def _settle_line(w: dict[str, Any]) -> str:  # the t3-settle line the lead model acts on once a T3 worker's thread is done (#1565)
-    return str(importlib.import_module("t3_client").settle_line(str(w.get("thread"))))
-
-
-def _after_stop(sd: Path, wid: str, w: dict[str, Any], pdata: dict[str, Any] | None) -> None:  # the tail of every finished stop: dropped task, telemetry, worker tree, pool entry
-    _record_dropped(sd, wid, w)
-    _tel_worker_stop(sd, w, "STOPPED")
-    if sd.name == ".superlite":  # the worker's tree is no longer needed (#614)
-        try:
-            import trees  # noqa: E402 | lazy
-            if not trees.is_busy(sd.parent, f"worker-{wid}"):
-                trees.drop(sd.parent, f"worker-{wid}")
-        except Exception:  # noqa: BLE001 | cleanup is best effort
-            pass
-    if pdata is not None:
-        pool.remove(pdata, wid)
-
-
-def finish_stopping(sd: str | Path) -> list[str]:  # finish every `stopping` T3 worker whose thread is idle or gone: stopped, registry retired, pool entry dropped; one line each (spec 6)
-    sd = Path(sd)
-    stopping = {k: v for k, v in fs.workers(sd).items() if v.get("state") == "stopping" and worker_backend.of_worker(v) == "t3"}
-    if not stopping:
-        return []
-    sts, listed = worker_backend.get("t3", hc).states([sd])
-    p = sd / "pool.json"
-    pdata = pool.load(p) if p.exists() else None
-    lines: list[str] = []
-    for wid, w in stopping.items():
-        st, known = worker_backend.lookup(sts, listed, sd, wid, w)
-        if not known or st not in (None, "idle"):  # still working, blocked or unreadable: the interrupt is pending
-            continue
-        with fs.locked(sd):  # one caller finishes a worker: a concurrent wait loop and command both read it `stopping`
-            data = fs.load(sd)
-            cur = data["workers"].get(wid)
-            if cur is None or cur.get("state") != "stopping":
-                continue
-            cur.update({"state": "stopped", "task": None})
-            fs.save(sd, data)
-        if w.get("nonce"):
-            importlib.import_module("t3_registry").retire(str(w["nonce"]))
-        _after_stop(sd, wid, w, pdata)
-        lines.append(f"{wid} stopped (thread {w.get('thread')} {'gone' if st is None else st})")
-        if st is not None and w.get("thread"):  # an idle thread is settled; a gone one is not in T3 any more (#1565)
-            lines.append(_settle_line(w))
-    if pdata is not None and lines:
-        pool.save(p, pdata)
-    return lines
-
-
-def stop(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, keep_workspace: bool = False, every: bool = False) -> list[str]:  # the workers stopped; a T3 worker with a pending interrupt is not in it (see _stop_run)
-    return _stop_run(sd, ids, all_, keep_workspace, every)[0]
-
-
-def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, keep_workspace: bool = False, every: bool = False) -> tuple[list[str], list[str]]:  # (stopped ids, ids left `stopping`)
-    sd = Path(sd)
-    for line in finish_stopping(sd):  # a pending interrupt that landed since the last command
-        print(line)
-    live = {k: v for k, v in fs.workers(sd).items() if v.get("state") != "stopped"}
-    import fleet_io as fio  # noqa: E402 | lazy
-    targets: list[str] = ([k for k, v in live.items() if every or fio.of_run(sd, v)] if all_ else [i for i in (ids or []) if i in live])  # all_ stays in this run, every takes all runs (#1164)
-    pending: list[str] = []
-    p = sd / "pool.json"
-    pdata = pool.load(p) if p.exists() else None
-    for wid in targets:
-        if live[wid].get("machine"):  # a remote worker: exit, close and tree drop run on its machine
-            import fleet_remote_worker as frw  # noqa: E402 | lazy
-            frw.stop(sd, wid)
-            _record_dropped(sd, wid, live[wid])
-            if pdata is not None:
-                pool.remove(pdata, wid)
-            _close_machine_workspace(sd, live[wid]["machine"])
-            continue
-        if live[wid].get("role") == "lead" and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a lead's workers exit before the lead
-            try:
-                stop(Path(live[wid]["lead_sd"]), all_=True)
-            except Exception:  # noqa: BLE001
-                pass
-        if worker_backend.of_worker(live[wid]) == "herdr":  # herdr: exit the agent (a lean agent gets no /exit: close_pane ends it, #930), close the pane
-            result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])
-        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id; a stopped T3 thread gets a t3-settle line (#1565)
-            with contextlib.redirect_stdout(io.StringIO()):
-                result = worker_backend.for_worker(live[wid], hc).stop(sd, wid, live[wid])
-        if result == "stopping":  # an interrupt is pending: the worker stays busy, its task and pool entry stay reserved (spec 6)
-            fs.set_state(sd, wid, "stopping", live[wid].get("task"))
-            pending.append(wid)
-            continue
-        fs.set_state(sd, wid, "stopped")
-        if worker_backend.of_worker(live[wid]) == "t3" and live[wid].get("thread"):  # the thread is done: print the settle line next to the stop lines (#1565)
-            print(_settle_line(live[wid]))
-        if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418)
-            try:
-                import fleet_lead  # noqa: E402 | lazy
-                line = fleet_lead.archive_lead_run(live[wid])
-                if line:
-                    print(f"{wid} {line}", file=sys.stderr)
-            except Exception:  # noqa: BLE001 | never fails the stop
-                pass
-        _after_stop(sd, wid, live[wid], pdata)
-    if pdata is not None and targets:
-        pool.save(p, pdata)
-    data = fs.load(sd)
-    if data.get("workspace_id") and not [v for v in data["workers"].values() if v.get("state") != "stopped" and not v.get("machine")]:
-        fs.set_workspace(sd, None, None)  # state first: closing the workspace kills the pane of a caller that runs inside it
-        if not keep_workspace:  # `off` closes it itself, after it has said so
-            try:
-                hc.close_workspace(data["workspace_id"])
-            except hc.HerdrError:
-                pass
-    return [t for t in targets if t not in pending], pending
-
-
-def _record_dropped(sd: str | Path, wid: str, before: dict[str, Any]) -> None:  # the task a stop left uncollected, kept on the record; a stop with no task clears an older one (#1366)
-    with fs.locked(sd):
-        data = fs.load(sd)
-        w = data["workers"].get(wid)
-        if w is None:
-            return
-        collected = before.get("sent") and w.get("collected") == before.get("sent")  # a wait took the report while the agent exited
-        if before.get("task") and not collected:
-            w.update({"dropped": before["task"], "dropped_sent": before.get("sent")})
-        else:
-            w.pop("dropped", None)
-            w.pop("dropped_sent", None)
-        fs.save(sd, data)
+    return _fleet_wire.STOP_LINE.format(thread=w.get("thread"))
 
 
 def _dropped_where(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # where a dropped report can still be read: the last stop record's transcript, else the session
-    import fleet_io as fio  # noqa: E402 | lazy
-    rec = fio.latest_stop(sd, wid, 0)
+    rec = _fleet_wire.latest_stop(sd, wid, 0)
     if rec and rec.get("transcript"):
         return f"transcript: {rec['transcript']}"
     return f"session {w['session']}" if w.get("session") else "no transcript recorded"
@@ -1365,12 +696,12 @@ def brief_problems(sd: Path, brief: str | Path, role: str = "implementer", plan_
     out = []
     if role == "writer":
         try:
-            writer_output(brief, state.project(sd), sd)
+            fio.writer_output(brief, state.project(sd), sd)
         except ValueError as e:
             out.append(f"error: {e}")
     if role == "research":
         try:
-            named = research_output(brief, state.project(sd), sd)
+            named = fio.research_output(brief, state.project(sd), sd)
         except ValueError as e:
             out.append(f"error: {e}")
         else:
@@ -1382,11 +713,10 @@ def brief_problems(sd: Path, brief: str | Path, role: str = "implementer", plan_
             plan = orchestrator.plan_file(sd, plan_arg)
         except Exception:  # noqa: BLE001 | no readable plan: the brief alone is checked
             plan = None
-        fio = importlib.import_module("fleet_io")
         why = fio.brief_refusal(sd, brief, role, plan=plan, local=role == "research" and machine in (None, "local"))
         if why:
             out.extend(why.split("\n"))  # the location and named-paths lines are two lines (#1363)
-        why = report_refusal(sd, brief, label or Path(brief).stem, state.project(sd))
+        why = fio.report_refusal(sd, brief, label or Path(brief).stem, state.project(sd))
         if why:
             out.append(why)
     return out
@@ -1406,33 +736,11 @@ def _brief_arg(argv: Sequence[str]) -> str | None:  # the value of the last --br
     return found
 
 
-def before_footer(text: str, block: str) -> str:  # TEXT with BLOCK appended; before a review packet's `End of packet (N lines)` footer, whose counts it updates (#1693)
-    body, _, last = text.rstrip("\n").rpartition("\n")
-    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):
-        return text.rstrip("\n") + "\n\n" + block
-    body = body.rstrip("\n") + "\n\n" + block.rstrip("\n")
-    n = body.count("\n") + 1 + 2  # the blank line and the End line, as pt_review counts
-    head = f"This packet has {n} lines and ends with `End of packet ({n} lines)`"
-    body = re.sub(r"This packet has \d+ lines and ends with `End of packet \(\d+ lines\)`", head, body, count=1)  # the head line only, not a quote of it
-    return body + f"\n\nEnd of packet ({n} lines)\n"
-
-
-def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with the plan's Global constraints appended as one section; unchanged when it has them, no plan, or none stated (#635); review and fix briefs keep it by ruling (#1059)
-    if plan is None or re.search(r"^#{1,4}\s+Global constraints", text, re.I | re.M):
-        return text
-    from superlite.core import plan as core_plan  # noqa: E402 | lazy
-    import wave0  # noqa: E402 | lazy
-    lines = wave0.constraint_lines(core_plan.Plan.load(str(plan)))
-    if not lines:
-        return text
-    return before_footer(text, "## Global constraints\n\n" + "\n".join(lines) + "\n")
-
-
 def add_constraints(brief: str | Path, plan: str | Path | None) -> bool:  # rewrite the brief file with the constraints section; whether it changed. Any error leaves it as it was (#635)
     try:
         p = Path(brief)
         old = p.read_text(encoding="utf-8")
-        new = with_constraints(old, plan)
+        new = fio.with_constraints(old, plan)
         if new == old:
             return False
         p.write_text(new, encoding="utf-8")
@@ -1453,14 +761,14 @@ def with_note(text: str, note: str) -> str:  # TEXT with the notes block last be
         body = text
     if body.rstrip("\n").endswith(block.rstrip("\n")):  # by position: a quote of the block elsewhere does not count
         return text
-    return before_footer(text, block)
+    return fio.before_footer(text, block)
 
 
 def add_note(brief: str | Path, note: str, plan: str | Path | None = None) -> bool:  # give a final reviewer's brief the constraints and the notes block in one atomic write; whether it changed. Read and write errors propagate (#1693)
     p = Path(brief).resolve()  # the replace keeps a symlinked brief a link
     text = p.read_text(encoding="utf-8")
     try:
-        new = with_constraints(text, plan)
+        new = fio.with_constraints(text, plan)
     except (Exception, SystemExit):  # noqa: BLE001 | a send never fails on the constraints (#635)
         new = text
     new = with_note(new, note)
@@ -1504,8 +812,7 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
     a.role = fleet_roles.canon_role(a.role)
     err = fleet_roles.role_error(a.role)  # the text launch() raises for a spawn
     if err:
-        print(err, file=sys.stderr)
-        return 2
+        return die(err)
     probs = brief_problems(_sd(a), a.file, a.role, a.plan, a.label, a.machine)
     for line in probs:
         print(line, file=sys.stderr)
@@ -1519,7 +826,7 @@ def _brief_check(argv: Sequence[str] | None) -> int:  # `brief check FILE`: spaw
     sd = _sd(a)
     output = None
     if a.role in ("writer", "research"):  # the brief passed above
-        output = (writer_output if a.role == "writer" else research_output)(a.file, state.project(sd), sd)
+        output = (fio.writer_output if a.role == "writer" else fio.research_output)(a.file, state.project(sd), sd)
     _warn_missing(text, sd, output)
     print(f"brief ok: {Path(a.file).resolve()} (role {a.role})")
     return 0
@@ -1548,56 +855,6 @@ def _plan_problem(plan: str | Path) -> str:  # why a --plan value cannot hold a 
     return "" if d.is_dir() and os.access(d, os.W_OK) else f"cannot create {sd}"
 
 
-def agent_gone(name: str, client: ModuleType | None = None) -> bool:  # True only when herdr says the agent does not exist; any other failure is unknown, so False
-    c = client or hc
-    try:
-        c.agent_state(name)
-    except Exception as e:  # noqa: BLE001
-        return bool(getattr(e, "code", None) == "agent_not_found")
-    return False
-
-
-def _tel_worker_stop(sd: str | Path, w: dict[str, Any], status: str) -> None:  # one agent_stop line (DEAD or STOPPED) for a fleet worker; never raises
-    try:
-        import fleet_io  # noqa: PLC0415
-        import telemetry  # noqa: PLC0415
-        m = re.match(r"T\d+", str(w.get("task") or ""))
-        busy = w.get("state") == "busy" and w.get("sent")
-        dur = round((fleet_io.now_ms() - w["sent"]) / 1000, 1) if busy else None
-        telemetry.emit("agent_stop", sd=sd, task=m.group(0) if m else None, role=w.get("role") or "implementer", model=w.get("model") or w.get("tier"), effort=None, account=w.get("account"), machine=w.get("machine") or None, duration_s=dur, tokens=None, cost_usd=None, tool_calls=None, status=status, agent_session=w.get("session"))
-    except BaseException:  # noqa: BLE001 | a telemetry failure never changes the state change
-        pass
-
-
-def mark_dead(sd: str | Path, wid: str) -> None:  # stopped, dead, off the pool; no pane is closed; one agent_stop DEAD line on the first transition
-    sd = Path(sd)
-    with fs.locked(sd):
-        data = fs.load(sd)
-        w = data["workers"].get(wid)
-        if w is None:
-            return
-        before = dict(w)
-        w.update({"state": "stopped", "dead": True, "was": w.get("was") if w.get("dead") else w.get("state"), "last_task": w.get("task") or w.get("last_task"), "task": None})
-        fs.save(sd, data)
-        _pool_drop(sd, wid)
-    if not before.get("dead"):
-        _tel_worker_stop(sd, before, "DEAD")
-
-
-def respawn_hint(sd: str | Path, wid: str, plan: str | Path | None = None) -> str:  # the `sl fleet spawn` line that starts a fresh worker like WID; KeyError for an unknown worker
-    w = fs.load(Path(sd))["workers"][wid]
-    role = w.get("role") or "implementer"
-    parts = ["sl fleet spawn"]
-    if role != "implementer":
-        parts.append(f"--role {role}")
-    if w.get("tier") and role in ("implementer", "fixer", "research"):  # other roles take no --tier
-        parts.append(f"--tier {w['tier']}")
-    if w.get("brief"):
-        parts.append(f"--brief {w['brief']}")
-    parts.append(f"--plan {plan or sd}")
-    return " ".join(parts)
-
-
 def _is_dropped(w: dict[str, Any]) -> bool:  # stopped before its report was collected; a later send makes the record stale (#1366)
     return bool(w.get("state") == "stopped" and w.get("dropped") and w.get("dropped_sent") == w.get("sent"))
 
@@ -1610,7 +867,7 @@ def _pane_state(sd: str | Path, wid: str, w: dict[str, Any], cache: dict[str, An
         st, _known = worker_backend.lookup(*cache[be.name], sd, wid, w)
         return st
     if "v" not in cache:
-        states = _hc_call("agent_states")
+        states = panes._hc_call("agent_states")
         cache["v"] = states if isinstance(states, dict) else {}
     st = cache["v"].get(fs.name_of(sd, wid, w))
     return st if isinstance(st, str) else None
@@ -1619,22 +876,20 @@ def _pane_state(sd: str | Path, wid: str, w: dict[str, Any], cache: dict[str, An
 def _ended_stop(sd: str | Path, wid: str, w: dict[str, Any], states: dict[str, Any] | None = None) -> dict[str, Any] | None:  # the stop record of a busy worker's turn that ended since its send, else None
     if (w.get("state") != "busy" and not _is_dropped(w)) or w.get("role") == "layer":  # a turn that ended before the stop stays readable (#1366)
         return None
-    import fleet_io as fio  # noqa: E402 | lazy
-    rec = fio.latest_stop(sd, wid, int(w.get("sent") or 0))
+    rec = _fleet_wire.latest_stop(sd, wid, int(w.get("sent") or 0))
     kind = fio.stop_turn(rec["transcript"], rec["t"]) if rec and rec.get("transcript") else "answer"
-    if kind == "after" or (kind == "note" and rec is not None and fio.now_ms() - rec["t"] < fio.NOTE_MS):  # a stop of an earlier turn is no answer (#1165)
+    if kind == "after" or (kind == "note" and rec is not None and _fleet_wire.now_ms() - rec["t"] < fio.NOTE_MS):  # a stop of an earlier turn is no answer (#1165)
         return None
     cache = states if states is not None else {}
     return None if _held_bg(rec, w, lambda: _pane_state(sd, wid, w, cache)) else rec  # a turn that ended on background work is no answer, unless released (#1196, #1415)
 
 
 def _held_bg(rec: dict[str, Any] | None, w: dict[str, Any] | None = None, st: Callable[[], str | None] | None = None) -> bool:  # a bg stop that waits on the worker's own background work: not signed out, not a lead's fresh question
-    import fleet_io as fio  # noqa: E402 | lazy
     import fleet_remote_account  # noqa: E402 | lazy
-    if not (fio.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec) and not (w is not None and fio._asks_main(w))):
+    if not (_fleet_wire.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec) and not (w is not None and fio._asks_main(w))):
         return False
     if st is not None and rec is not None and rec.get("transcript"):
-        now = fio.now_ms()
+        now = _fleet_wire.now_ms()
         if now - int(rec["t"]) >= fio.BG_MS and fio.bg_released(rec, st(), now):  # herdr is read only for an old stop (#1415)
             return False
     return True
@@ -1652,7 +907,6 @@ def _report(sd: Path, ids: Sequence[str]) -> int:  # print each worker's last re
             w = ws[x]
             rec = _ended_stop(sd, x, w, states)
             if rec is not None:  # a turn that ended and nobody collected: read it, change nothing
-                import fleet_io as fio  # noqa: E402 | lazy
                 tr = rec.get("transcript")
                 t = (fio.report_text(tr) if tr else "") or ("" if tr else rec.get("last", ""))
                 how = "before the stop; read-only" if w.get("state") == "stopped" else f"yet; read-only, collect with sl fleet wait {x}"  # a wait cannot collect a stopped worker
@@ -1678,13 +932,11 @@ def _report(sd: Path, ids: Sequence[str]) -> int:  # print each worker's last re
                 bad = True
                 continue
             label = w["last_task"]
-            import fleet_io as fio  # noqa: E402 | lazy
             rd = fio.report_dir(sd, w)
         else:  # a label: the report sits in the run of the worker that held it (#1366)
             held = [v for v in ws.values() if x in (str(v.get("task") or "").split(",")[0], str(v.get("last_task") or "").split(",")[0])]
             name = x.split(",")[0]
             if held and not any((rd / f"{name}{ext}").is_file() for ext in (".md", ".json")):  # this run's own report wins; labels repeat across runs
-                import fleet_io as fio  # noqa: E402 | lazy
                 rd = fio.report_dir(sd, max(held, key=lambda v: (fio.of_run(sd, v), int(v.get("sent") or 0))))
         key = label.split(",")[0]
         f = next((q for q in (rd / f"{key}.md", rd / f"{key}.json") if q.is_file()), None)
@@ -1720,24 +972,14 @@ class _Stopped(BaseException):  # a signal during the start phase of `fleet spaw
         self.name = name
 
 
-_INFLIGHT = {}  # the worker `_spawn` has a pane for and has not finished: sd, wid, pane
-
-
-def _inflight(sd: str | Path, wid: str, pane: str, machine: str | None = None, project: str | Path | None = None, name: str | None = None) -> None:  # the one entry of the worker a spawn has a pane for; a remote one names its machine and project
-    _INFLIGHT.clear()
-    _INFLIGHT.update(sd=sd, wid=wid, pane=pane)
-    if machine:
-        _INFLIGHT.update(machine=machine, project=str(project), name=name)
-
-
 def _raise_stopped(signum: int, frame: FrameType | None) -> NoReturn:
     raise _Stopped(signal.Signals(signum).name)
 
 
 def _stopped_line(name: str | None, secs: float, text: str | None = None) -> int:  # the one BLOCKED line of a stopped or failed spawn; the worker in flight is set blocked and its pane closed: exit code 3
     left = ""
-    cur = dict(_INFLIGHT)
-    _INFLIGHT.clear()
+    cur = dict(panes._INFLIGHT)
+    panes._INFLIGHT.clear()
     if cur:
         left = f"; {cur['wid']} left blocked"
         gone = False
@@ -1769,19 +1011,17 @@ def _bounds(a: argparse.Namespace) -> dict[str, Any] | None:  # the --max-worker
 
 
 def _report_line(sd: str | Path, wid: str, label: str) -> None:  # where the report of the brief just sent lands (#1366)
-    import fleet_io as fio  # noqa: E402 | lazy
     record = fs.workers(sd).get(wid) or {}
     print(f"{wid} {label} report: {fio.report_dir(sd, record) / (label.split(',')[0] + '.json')}")
 
 
 def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | None, tmo: int, restore: Callable[[], None]) -> int:  # the gate-to-send work of `spawn`: its exit code
     if a.role == "lead":  # a lead for a plan in its own worktree (#906)
-        import fleet_lead  # noqa: E402 | lazy
         code, wid = fleet_lead.start_plan_lead(sd, a.plan, brief=a.brief, label=a.label, over=a.over_limit, machine_wait=a.machine_wait)
         if code == 0 and a.wait:
             restore()  # the signal handlers end with the start phase
             assert wid is not None  # start_plan_lead returns code 0 only with its worker id
-            importlib.import_module("fleet_io").wait(sd, [wid], tmo)
+            fio.wait(sd, [wid], tmo)
         return code
     forced = a.machine == "local"  # forces this machine: placement is not asked
     if forced:
@@ -1871,10 +1111,8 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
         if not placed:
             w = spawn(sd, a.plan or sd, a.tier, state.project(sd), role=a.role, over=a.over_limit, machine_wait=a.machine_wait, output=output, brief=bool(a.brief), **bkw, **mkw, **web)
     except ValueError as e:  # an unknown role or tier
-        print(f"error: {e}", file=sys.stderr)
-        return 2
+        return die(f"error: {e}")
     if a.brief:
-        import fleet_io as fio  # noqa: E402 | lazy
         label = a.label or Path(a.brief).stem
         import orchestrator  # noqa: E402 | lazy
         add_constraints(a.brief, orchestrator.plan_file(sd, a.plan))
@@ -1892,16 +1130,16 @@ def _spawn_cmd(a: argparse.Namespace, sd: Path, note: str | None, output: str | 
             except (hc.HerdrError, OSError, KeyError) as e:  # a worker that got no brief is stopped, not left ready
                 why = getattr(e, "message", "") or e
                 if w["id"] not in fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1311)
-                    _inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd), name=(w.get("remote") or {}).get("name"))
+                    panes._inflight(sd, w["id"], w["pane_id"], machine=w.get("machine"), project=state.project(sd), name=(w.get("remote") or {}).get("name"))
                     raise fs.Gone(w["id"], fs.path(sd))
                 if not placed:
-                    stop(sd, [w["id"]])
+                    fio.stop(sd, [w["id"]])
                     print(f"BLOCKED: {w['id']} {label} not sent ({why})")
                     return 3
                 try:
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):  # the remote worker's stop lines are not this spawn's result, but its settle line is (#1565)
-                        stop(sd, [w["id"]])
+                        fio.stop(sd, [w["id"]])
                 except Exception:  # noqa: BLE001 | an unreachable host must not end the fallback
                     pass
                 else:
@@ -1944,30 +1182,30 @@ def _t3_refusal(argv: Sequence[str]) -> str | None:  # the T3_REFUSALS line for 
     return None
 
 
+DELEGATED = {  # subcommands another module runs: (module, whether its main takes the subcommand name too)
+    "send": (fio, True), "keys": (fio, True), "wait": (fio, True),
+    "run": (fleet_layer, False),  # a layer run: a shell pane per layer
+    "restore": (fleet_restore, False),  # after a Herdr restart: every pane again
+    "resume": (fleet_resume, False),  # continue a stopped one-turn worker's session
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     plan = _plan_arg(argv)
     lead = bool(argv) and argv[0] == "spawn" and _role_arg(argv) == "lead"  # --plan names the lead's plan, not this run (#906)
     if lead:
         plan = None
-    why = _plan_problem(plan) if plan is not None else ""
-    if why:
-        print(f"error: --plan {plan}: {why}; pass the plan file or the run's .superlite folder, or leave --plan out to use the current directory's run", file=sys.stderr)
-        return 2
-    if plan is not None and argv and argv[0] not in ("on", "name") and not argv[0].startswith("-"):  # a missing state folder is refused, nothing created, no fleet moves (#707)
-        sd = Path(state.resolve(plan)).resolve()
-        if not sd.is_dir():
-            print(f"error: --plan {plan}: no run state at {sd}", file=sys.stderr)
-            return 2
-    if argv and argv[0] == "wait":  # one --plan per run (#1251): every value is checked, as the last one was above
-        for extra in _plan_args(argv)[:-1]:
-            why = _plan_problem(extra)
-            if why:
-                print(f"error: --plan {extra}: {why}; pass the plan file or the run's .superlite folder, or leave --plan out to use the current directory's run", file=sys.stderr)
-                return 2
-            if not Path(state.resolve(extra)).resolve().is_dir():
-                print(f"error: --plan {extra}: no run state at {Path(state.resolve(extra)).resolve()}", file=sys.stderr)
-                return 2
+    checks = [] if plan is None else [(plan, bool(argv) and argv[0] not in ("on", "name") and not argv[0].startswith("-"))]  # a missing state folder is refused, nothing created, no fleet moves (#707)
+    if argv and argv[0] == "wait":  # one --plan per run (#1251): every value is checked, as the last one is
+        checks += [(extra, True) for extra in _plan_args(argv)[:-1]]
+    for value, needs_run in checks:
+        why = _plan_problem(value)
+        if why:
+            return die(f"error: --plan {value}: {why}; pass the plan file or the run's .superlite folder, or leave --plan out to use the current directory's run")
+        sd = Path(state.resolve(value)).resolve() if needs_run else None
+        if sd is not None and not sd.is_dir():
+            return die(f"error: --plan {value}: no run state at {sd}")
     if argv and argv[0] == "brief":  # after the --plan checks, before the fleet moves: it reads and writes nothing (#1250)
         return _brief_check(argv[1:])
     if argv and argv[0] != "name" and not argv[0].startswith("-") and not (argv[0] == "wait" and len(_plan_args(argv)) > 1):  # Every subcommand but name first moves this session's fleet into its folder (#580)
@@ -1979,22 +1217,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             t3_run = False
         refusal = _t3_refusal(argv) if t3_run else None
         if refusal:
-            print(refusal, file=sys.stderr)
-            return 2
+            return die(refusal)
     if argv and argv[0] == "send" and _brief_arg(argv):  # the brief gains the plan's Global constraints once (#635)
         try:
             import orchestrator  # noqa: E402 | lazy
             add_constraints(_brief_arg(argv) or "", orchestrator.plan_file(_sd(argparse.Namespace(plan=plan)), plan))
         except Exception:  # noqa: BLE001 | a send never fails on the constraints
             pass
-    if argv and argv[0] in ("send", "keys", "wait"):
-        return importlib.import_module("fleet_io").main(argv)  # delegated
-    if argv and argv[0] == "run":  # a layer run: a shell pane per layer
-        return importlib.import_module("fleet_layer").main(argv[1:])  # delegated
-    if argv and argv[0] == "restore":  # after a Herdr restart: every pane again
-        return importlib.import_module("fleet_restore").main(argv[1:])  # delegated
-    if argv and argv[0] == "resume":  # continue a stopped one-turn worker's session
-        return importlib.import_module("fleet_resume").main(argv[1:])  # delegated
+    if argv and argv[0] in DELEGATED:  # read at call time, so a patched main holds
+        mod, keep_name = DELEGATED[argv[0]]
+        return int(mod.main(argv if keep_name else argv[1:]))
     p = argparse.ArgumentParser(prog="fleet.py")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("on", help="turn fleet mode on")
@@ -2057,18 +1289,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         import fleet_placement as fp  # noqa: E402 | lazy
         if a.mode == "exclude":
             if not a.labels:
-                print("error: fleet placement exclude needs at least one machine label", file=sys.stderr)
-                return 2
+                return die("error: fleet placement exclude needs at least one machine label")
             try:
                 path, names = fp.add_excluded(sd, a.labels)
             except ValueError as e:
-                print(f"error: {e}; fix or remove it first", file=sys.stderr)
-                return 2
+                return die(f"error: {e}; fix or remove it first")
             print(f"placement: excluded {', '.join(names)} ({path})")
             return 0
         if a.labels:
-            print("error: machine labels go only with exclude", file=sys.stderr)
-            return 2
+            return die("error: machine labels go only with exclude")
         if a.mode:
             fp.set_mode(sd, a.mode)
             print(f"placement: {a.mode}")
@@ -2089,16 +1318,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if a.cmd == "on":
         if a.backend is not None and a.backend not in worker_backend.NAMES:
-            print(f"error: fleet on: unknown backend {a.backend!r}; use herdr or t3", file=sys.stderr)
-            return 2
+            return die(f"error: fleet on: unknown backend {a.backend!r}; use herdr or t3")
         prof = state.harness_profile()
         if prof in ("t3-child", "t3-unknown"):  # whatever the backend (spec 2)
-            print(f"error: fleet on: this T3 thread is {prof}; fleet runs only in a top-level T3 thread", file=sys.stderr)
-            return 2
+            return die(f"error: fleet on: this T3 thread is {prof}; fleet runs only in a top-level T3 thread")
         backend = a.backend or ("t3" if prof == "t3" else "herdr")
         if backend == "t3":  # every Claude instance must run the launcher (spec 2)
             import t3_accounts  # noqa: E402 | lazy
-            problems = t3_accounts.launcher_problems(launcher=PLUGIN_ROOT / "hooks" / "t3-claude-launch")
+            problems = t3_accounts.launcher_problems(launcher=panes.PLUGIN_ROOT / "hooks" / "t3-claude-launch")
             if problems:
                 for line in problems:
                     print(f"error: fleet on: {line}", file=sys.stderr)
@@ -2109,8 +1336,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 cfg_rc = run_config.resolve(a.config, Path(sd).resolve().parent)
             except run_config.ConfigError as e:
-                print(f"error: {e}", file=sys.stderr)
-                return 2
+                return die(f"error: {e}")
             run_config.write_active(sd, cfg_rc)
             print(f"fleet: run config {cfg_rc['id']}", file=sys.stderr)
         fs.set_on(sd, fs.full_name(sd), accts, backend=backend)
@@ -2124,9 +1350,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         t3_run = worker_backend.of_run(sd) == "t3"  # read before set_off
         pending: list[str] = []
         if t3_run:
-            _, pending = _stop_run(sd, all_=True, every=True, keep_workspace=True)
+            _, pending = fio._stop_run(sd, all_=True, every=True, keep_workspace=True)
         else:  # herdr: unchanged
-            stop(sd, all_=True, every=True, keep_workspace=True)
+            fio.stop(sd, all_=True, every=True, keep_workspace=True)
         if pending:  # an interrupt is pending: the fleet stays on until its thread is idle (spec 6)
             for wid in pending:
                 print(f"{wid} stopping: {_stop_line(fs.workers(sd)[wid])}")
@@ -2145,7 +1371,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             except hc.HerdrError:
                 pass
     elif a.cmd == "status":
-        import fleet_lead  # noqa: E402 | lazy
         hint = fleet_lead.backlog_hint(sd, Path.cwd()) if not a.plan else None  # a plain status only; --plan names a run
         if not fs.is_on(sd):
             moved = fs.load(sd).get("moved_to")
@@ -2160,17 +1385,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(hint)
             return 0
         print("fleet: on")
-        for line in finish_stopping(sd):  # a pending t3-stop interrupt that landed
+        for line in fio.finish_stopping(sd):  # a pending t3-stop interrupt that landed
             print(line)
         wl = worktree_line(sd, True) if not a.plan else None
         if wl:
             print(wl)
-        import fleet_io as fio  # noqa: E402 | lazy
         pooled = {x["id"]: x for x in pool.load(sd / "pool.json").get("agents") or []}
         newly, ended, states = [], [], {}  # STATES: one herdr listing for the whole status (#1415)
         for wid, w in fs.workers(sd).items():  # probe: a gone agent is dead, an unreachable herdr changes nothing
-            if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and (agent_gone(fs.name_of(sd, wid, w)) if worker_backend.of_worker(w) == "herdr" else worker_backend.for_worker(w, hc).gone(sd, wid, w)):  # herdr keeps its own probe line
-                mark_dead(sd, wid)
+            if w.get("state") in ("ready", "busy") and w.get("role") != "layer" and not w.get("machine") and (panes.agent_gone(fs.name_of(sd, wid, w)) if worker_backend.of_worker(w) == "herdr" else worker_backend.for_worker(w, hc).gone(sd, wid, w)):  # herdr keeps its own probe line
+                panes.mark_dead(sd, wid)
                 newly.append(wid)
         resumed, agents = [], None  # a live local Herdr worker whose claude lacks its launch argv (B508); one agent list per status
         for wid, w in fs.workers(sd).items():
@@ -2215,7 +1439,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for line in resumed:
             print(line)
         for wid in newly:
-            print(f"dead: {wid} (its agent is gone); start a fresh one: {respawn_hint(sd, wid, str(sd))}")
+            print(f"dead: {wid} (its agent is gone); start a fresh one: {panes.respawn_hint(sd, wid, str(sd))}")
         if any(worker_backend.of_worker(fs.workers(sd)[wid]) == "herdr" for wid in newly):  # a T3 worker has no pane to restore
             print(f"restore: after a Herdr restart, sl fleet restore --plan {sd} resumes the workers in their own sessions")
         for wid in ended:
@@ -2228,12 +1452,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif a.cmd == "spawn":
         import fleet_roles as fr0  # noqa: E402 | lazy
         a.role = fr0.canon_role(a.role)
-        if fr0.role_error(a.role):  # before the fleet-off BLOCKED and any brief check (#1574)
-            print(fr0.role_error(a.role), file=sys.stderr)
-            return 2
+        if err := fr0.role_error(a.role):  # before the fleet-off BLOCKED and any brief check (#1574)
+            return die(err)
         if _bounds(a) and not a.over_limit:  # before any spawn path
-            print("error: --max-workers and --min-swap-free-mb bound --over-limit; pass --over-limit too", file=sys.stderr)
-            return 2
+            return die("error: --max-workers and --min-swap-free-mb bound --over-limit; pass --over-limit too")
         if not fs.is_on(sd):  # a worktree run keeps its own fleet.json: the main checkout's `fleet on` does not reach it (#355)
             hint = "sl fleet on" + (f" --plan {a.plan}" if a.plan and a.role != "lead" else "")  # the same --plan resolves the same state dir
             moved = fs.load(sd).get("moved_to")
@@ -2241,45 +1463,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"BLOCKED: fleet is off in {sd}; run {hint} first" + (f"; {tail}" if moved else f" ({tail})"))
             return 3  # before dispatch: no task marked, no pane, no worker id
         if a.web and (a.role != "research" or a.for_dispatch or a.for_review is not None or a.package is not None):  # before any pane (#1252)
-            print("error: --web works for --role research only", file=sys.stderr)
-            return 2
+            return die("error: --web works for --role research only")
         is_lead = a.role == "lead"
         if is_lead:
             if a.tier or a.machine or a.for_dispatch or a.for_review is not None or a.package or a.note is not None:
-                print("error: --role lead takes no --tier, --machine, --for-dispatch, --for-review, --package or --note", file=sys.stderr)
-                return 2
+                return die("error: --role lead takes no --tier, --machine, --for-dispatch, --for-review, --package or --note")
             if not a.plan:
-                print("error: --role lead needs --plan P (the lead's plan; with --brief F any path inside its worktree)", file=sys.stderr)
-                return 2
+                return die("error: --role lead needs --plan P (the lead's plan; with --brief F any path inside its worktree)")
         if a.cmd == "spawn" and a.wait and not a.brief and not is_lead:  # before any pane
-            print("error: --wait needs --brief", file=sys.stderr)
-            return 2
+            return die("error: --wait needs --brief")
         if a.timeout is not None and not a.wait:
-            print("error: --timeout needs --wait", file=sys.stderr)
-            return 2
+            return die("error: --timeout needs --wait")
         if a.brief and (a.for_dispatch or a.for_review is not None or a.package):
-            print("error: --brief is for a plain spawn", file=sys.stderr)
-            return 2
+            return die("error: --brief is for a plain spawn")
         if a.note is not None and a.for_review is None and not a.package and not (a.role == "final-reviewer" and a.brief):
-            print("error: --note is for --for-review, --package or --role final-reviewer --brief F", file=sys.stderr)
-            return 2
+            return die("error: --note is for --for-review, --package or --role final-reviewer --brief F")
         note = None
         if a.note is not None:  # before any pane
             if not Path(a.note).is_file():
-                print(f"error: note not found: {Path(a.note).resolve()}; --note takes the path of a notes file, not inline text: write the notes to a file (for example under .superlite/briefs/) and pass its path", file=sys.stderr)
-                return 2
+                return die(f"error: note not found: {Path(a.note).resolve()}; --note takes the path of a notes file, not inline text: write the notes to a file (for example under .superlite/briefs/) and pass its path")
             try:
                 note = Path(a.note).read_text(encoding="utf-8")
             except (OSError, UnicodeError) as e:
-                print(f"error: cannot read note {Path(a.note).resolve()}: {e}", file=sys.stderr)
-                return 2
-            bad = importlib.import_module("fleet_io").brief_outside(note, state.project(sd), sd)
+                return die(f"error: cannot read note {Path(a.note).resolve()}: {e}")
+            bad = fio.brief_outside(note, state.project(sd), sd)
             if bad:
-                print(outside_error("note", Path(a.note).resolve(), bad, sd), file=sys.stderr)
-                return 2
+                return die(outside_error("note", Path(a.note).resolve(), bad, sd))
         if a.role == "writer" and not a.brief:
-            print("error: --role writer needs --brief naming its Output: file", file=sys.stderr)
-            return 2
+            return die("error: --role writer needs --brief naming its Output: file")
         if a.brief:  # the writer-output, brief-not-found and brief refusals, before any pane
             probs = brief_problems(sd, a.brief, a.role, a.plan, a.label, a.machine)
             if probs:
@@ -2287,7 +1498,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if not probs[0].startswith("error: brief not found:"):
                     print(importlib.import_module("fleet_roles").BRIEF_RULES, file=sys.stderr)
                 return 2
-        named = writer_output(a.brief, state.project(sd), sd) if a.role == "writer" else research_output(a.brief, state.project(sd), sd) if a.role == "research" and a.brief else None  # it passed above
+        named = fio.writer_output(a.brief, state.project(sd), sd) if a.role == "writer" else fio.research_output(a.brief, state.project(sd), sd) if a.role == "research" and a.brief else None  # it passed above
         output = None if named is None else str(named)
         if a.brief:  # the brief passed: say what the worker may write and which web it has, then warn (#1363)
             fr_ = importlib.import_module("fleet_roles")
@@ -2306,7 +1517,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         if a.brief or (is_lead and a.wait):  # before any pane: a missing brief or a bad timeout spawns nothing
             if a.brief and not is_lead:
                 import orchestrator  # noqa: E402
-                fio = importlib.import_module("fleet_io")
                 local = a.role == "research" and a.machine in (None, "local")  # a remote research worker lacks the path (#1158)
                 try:
                     plan = orchestrator.plan_file(sd, a.plan)
@@ -2321,10 +1531,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     except Exception:  # noqa: BLE001 | no line
                         pass
             try:
-                tmo = importlib.import_module("fleet_io").parse_timeout(a.timeout or "540000")
+                tmo = fio.parse_timeout(a.timeout or "540000")
             except ValueError as e:
-                print(f"error: {e}", file=sys.stderr)
-                return 2
+                return die(f"error: {e}")
         saved, t0 = {}, time.monotonic()
         def restore() -> None:
             for s_, h in saved.items():
@@ -2349,11 +1558,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         finally:
             restore()
     elif a.cmd == "collect":
-        return importlib.import_module("fleet_io").recollect(sd, a.id)
+        return fio.recollect(sd, a.id)
     elif a.cmd == "report":
         return _report(sd, a.ids)
     elif a.cmd == "stop":
-        done, pending = _stop_run(sd, a.ids, a.all)
+        done, pending = fio._stop_run(sd, a.ids, a.all)
         for wid in done:
             print(f"stopped {wid}")
             w = fs.workers(sd).get(wid) or {}

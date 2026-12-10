@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import routing  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from _fleet_labels import OUTPUT_LABEL, output_line  # noqa: E402,F401 | moved there (W3-B); flat callers keep these names
 
 if TYPE_CHECKING:
     from guard_types import Redirect, Segment
@@ -462,7 +463,6 @@ def main(argv: list[str]) -> int:
     return code
 
 
-OUTPUT_LABEL = re.compile(r"^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?Output(?:\*\*|__)?:(?:\*\*|__)?(.*)$")  # one Output: label with list marker, bold, quote (#1363)
 WEB_ASK = re.compile(r"WebSearch|WebFetch|web research|web search|official docs|official documentation", re.IGNORECASE)
 REMOTE_ASK = re.compile(r"(?<![\w./~-])ssh(?![\w-])|\bremote host\b", re.IGNORECASE)  # a remote read: ssh, not .ssh, sshd or --ssh (#1385)
 SHELL_FENCES = ("sh", "bash", "zsh", "shell")  # fence info strings whose lines are commands with a program-shaped first word (#1610); an empty one needs the word on PATH, console and shell-session take only `$ ` lines
@@ -506,22 +506,6 @@ BRIEF_RULES = (
     "spawned; a research worker has WebSearch and WebFetch only when spawned with --web.")
 
 
-def output_line(text: str) -> tuple[str | None, str | None]:
-    """The brief's first `Output:` line as (path, None), (None, the bad line) when it names no path, (None, None) without a label (#1363)."""
-    for line in text.splitlines():
-        m = OUTPUT_LABEL.match(line)
-        if not m:
-            continue
-        rest: str = m.group(1).strip()
-        if rest[:1] in ("`", '"', "'"):
-            tok = rest[1:].split(rest[0], 1)[0].strip()
-        else:
-            tok = (rest.split() or [""])[0]
-        tok = tok.rstrip(".,;:")
-        if tok and (("/" in tok and not tok.endswith("/")) or re.search(r"\w\.\w", tok)):
-            return tok, None
-        return None, line.strip()
-    return None, None
 
 
 def argv_rules(argv: list[str]) -> tuple[str | None, bool]:

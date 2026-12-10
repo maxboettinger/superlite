@@ -47,7 +47,7 @@ CODE = [  # (script, literal its source holds)
     ("fleet_resume.py", "resumed pane={pane} session={sid[:8]} ({role}, last task "),
     ("fleet_io.py", 'extra["status_reported"]'),
     ("fleet_io.py", 'f" not_run={len(unrun)}"'),
-    ("fleet_io.py", "continue its session: {fleet_resume.CMD} {wid} --text"),
+    ("fleet_io.py", "continue its session: {RESUME_CMD} {wid} --text"),
     ("fleet_placement.py", '"remote_margin"'),
     ("../../../src/superlite/core/accounts.py", "using its reading from %s ago"),
     ("../../../src/superlite/core/machine_load.py", "WAIT_TTL = 3600"),

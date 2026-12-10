@@ -15,9 +15,8 @@ FOLDER = ("One fleet per session: it follows the session into the run. Its file 
 
 def test_resume_is_delegated(world, monkeypatch):
     calls = []
-    mod = types.ModuleType("fleet_resume")
-    mod.main = lambda argv: (calls.append(argv), 5)[1]
-    monkeypatch.setitem(sys.modules, "fleet_resume", mod)
+    import fleet_resume
+    monkeypatch.setattr(fleet_resume, "main", lambda argv: (calls.append(argv), 5)[1])
     assert fleet.main(["resume", "W1", "--text", "run the check", "--plan", str(world.sd)]) == 5
     assert calls == [["W1", "--text", "run the check", "--plan", str(world.sd)]]
 

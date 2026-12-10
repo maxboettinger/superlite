@@ -17,26 +17,28 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet  # noqa: E402
+import _fleet_panes as panes  # noqa: E402
+import fleet_io  # noqa: E402
 import run_config  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_json  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
 
-NoShell = fleet.NoShell  # moved to fleet.py: workers retry in a fresh pane too
+NoShell = panes.NoShell  # moved to _fleet_panes: workers retry in a fresh pane too
 
 
 DEFAULT_WINDOW = 400000  # the window /superlite:setup offers
 OWNER_WAIT_S = 5.0  # how long a stopped lead's session may take to end before its run is kept open (#1418)
 _sleep = time.sleep  # tests replace it
-GH_TOKENS = fleet.GH_TOKENS  # the seal helpers live in fleet.py beside PASS_THROUGH (#1049)
-GH_SEAL_FILE = fleet.GH_SEAL_FILE
-PLUGIN_ROOT = fleet.PLUGIN_ROOT
-gh_seal_env = fleet.gh_seal_env
-write_gh_seal = fleet.write_gh_seal
-plugin_dir = fleet.plugin_dir
+GH_TOKENS = panes.GH_TOKENS  # the seal helpers live in fleet.py beside PASS_THROUGH (#1049)
+GH_SEAL_FILE = panes.GH_SEAL_FILE
+PLUGIN_ROOT = panes.PLUGIN_ROOT
+gh_seal_env = panes.gh_seal_env
+write_gh_seal = panes.write_gh_seal
+plugin_dir = panes.plugin_dir
 
 
 def _pos(v: object) -> int | None:
@@ -52,10 +54,7 @@ def main_window(env: Mapping[str, str], model: str) -> int:  # main's auto-compa
         return n
     cdir = env.get("CLAUDE_CONFIG_DIR")
     path = Path(cdir) / "settings.json" if cdir else Path(env.get("HOME") or Path.home()) / ".claude" / "settings.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return DEFAULT_WINDOW
+    data = read_json(path)
     if not isinstance(data, dict):
         return DEFAULT_WINDOW
     n = _pos(data.get("autoCompactWindow"))
@@ -99,9 +98,9 @@ def lead_env(main_sd: str | Path, lead_sd: str | Path, wid: str, config_dir: str
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = ttl
     if accounts:
         env["SUPERLITE_FLEET_ACCOUNTS"] = ",".join(accounts)
-    if not fleet.ac.is_default_dir(config_dir, base_env):
+    if not panes.ac.is_default_dir(config_dir, base_env):
         env["CLAUDE_CONFIG_DIR"] = config_dir
-    for k in fleet.PASS_THROUGH:
+    for k in panes.PASS_THROUGH:
         if base_env.get(k):
             env[k] = base_env[k]
     return env
@@ -114,7 +113,7 @@ def _lead_mcp(rc: dict[str, Any], wid: str, worktree: str | Path, lsd: str | Pat
     try:  # an MCP error never stops a lead: it starts lean
         import fleet_mcp  # noqa: E402
         import mcp_check  # noqa: E402
-        cj = fleet.claude_json(cdir, base)
+        cj = panes.claude_json(cdir, base)
         found, notes = fleet_mcp.servers("implementer", worktree, cj) if want == "project" else fleet_mcp.named(list(want), worktree, cj)
         kept = {}
         for n, d in found.items():
@@ -132,11 +131,11 @@ def _lead_mcp(rc: dict[str, Any], wid: str, worktree: str | Path, lsd: str | Pat
 
 
 def _record_session(main_sd: str | Path, wid: str, session: str) -> None:
-    with fleet.fs.locked(main_sd):
-        data = fleet.fs.load(main_sd)
+    with panes.fs.locked(main_sd):
+        data = panes.fs.load(main_sd)
         if wid in data["workers"]:
             data["workers"][wid]["session"] = session
-            fleet.fs.save(main_sd, data)
+            panes.fs.save(main_sd, data)
 
 
 def release_run(lsd: str | Path) -> str | None:  # hand the lead's run folder over (#1367): the released owner's session id, or None
@@ -156,22 +155,22 @@ def spawn_lead(main_sd: str | Path, worktree: str | Path, model: str | None = No
     model = model or rc["lead"]["model"]
     try:
         return _spawn_lead(main_sd, worktree, model, base, None, rc, plan, ship)
-    except (fleet._Slow, NoShell) as first:
+    except (panes._Slow, NoShell) as first:
         return _spawn_lead(main_sd, worktree, model, base, first, rc, plan, ship)
 
 
-def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Mapping[str, str], after: fleet._Slow | fleet.NoShell | None, rc: dict[str, Any], plan: str | Path | None = None, ship: bool = True) -> dict[str, Any]:
-    fs, hc = fleet.fs, fleet.hc
+def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Mapping[str, str], after: panes._Slow | panes.NoShell | None, rc: dict[str, Any], plan: str | Path | None = None, ship: bool = True) -> dict[str, Any]:
+    fs, hc = panes.fs, panes.hc
     main_sd, worktree = Path(main_sd), Path(worktree)
     fresh = isinstance(after, NoShell)
     tail = "" if after is None else f"; retried in a fresh pane after {after.wid}" if fresh else f"; retried after {after.wid} on {after.account}"
-    account, cdir, shared = fleet.choose_account(main_sd, model, base, lead=True) if after is None or fresh else fleet._retry_account(main_sd, model, base, after.account, lead=True)
+    account, cdir, shared = panes.choose_account(main_sd, model, base, lead=True) if after is None or fresh else panes._retry_account(main_sd, model, base, after.account, lead=True)
     if fresh:
         print(f"{after.wid} {after.why}; retrying in a fresh pane", file=sys.stderr)
     elif after is not None:
         print(f"{after.wid} account {after.account} {after.why}; retrying on account {account}", file=sys.stderr)
     wid = fs.next_id(main_sd)
-    name = fs.agent_name(main_sd, wid, root=worktree, ident="lead", taken=fleet._live_names())
+    name = fs.agent_name(main_sd, wid, root=worktree, ident="lead", taken=panes._live_names())
     worktree.mkdir(parents=True, exist_ok=True)
     lsd = worktree / ".superlite"
     lsd.mkdir(parents=True, exist_ok=True)
@@ -192,77 +191,77 @@ def _spawn_lead(main_sd: str | Path, worktree: str | Path, model: str, base: Map
     if plan:  # the plan this lead builds (#906)
         record["plan"] = str(Path(plan).resolve())
     try:
-        pane = fleet.open_pane(main_sd, wid, wt, wenv, record)
-        fleet._inflight(main_sd, wid, pane)  # a Gone from here on closes this pane (#1341)
+        pane = panes.open_pane(main_sd, wid, wt, wenv, record)
+        panes._inflight(main_sd, wid, pane)  # a Gone from here on closes this pane (#1341)
         try:
             fs.register_agent(name, shared)
         except OSError:
             pass
     except hc.HerdrError as e:
-        fleet._blocked(main_sd, wid, account, f"startup: {e.message or e.code}{tail}")
+        panes._blocked(main_sd, wid, account, f"startup: {e.message or e.code}{tail}")
 
     def fail(why: str, screen: str | None = None, slow: bool = False, shell: bool = False, signed_out: bool = False) -> None:
         fs.set_state(main_sd, wid, "blocked")
-        fleet._INFLIGHT.clear()  # only now: a vanished record leaves the pane to the Gone handler (#1341)
+        panes._INFLIGHT.clear()  # only now: a vanished record leaves the pane to the Gone handler (#1341)
         if signed_out:
-            fleet.mark_signed_out(main_sd, account)
-            why = fleet.SIGNED_OUT_WHY
+            panes.mark_signed_out(main_sd, account)
+            why = panes.SIGNED_OUT_WHY
         try:
             hc.close_pane(pane)
         except hc.HerdrError:
             pass
         if signed_out and after is None:  # the caller starts it once more on another account
-            fleet._keep(main_sd, wid, why, screen, "fleet spawn retry")
-            raise fleet._SignedOut(wid, account, why)
+            panes._keep(main_sd, wid, why, screen, "fleet spawn retry")
+            raise panes._SignedOut(wid, account, why)
         if signed_out:
-            var = "" if fleet.ac.is_default_dir(cdir, base) else f"CLAUDE_CONFIG_DIR={cdir} "
+            var = "" if panes.ac.is_default_dir(cdir, base) else f"CLAUDE_CONFIG_DIR={cdir} "
             why += f"; sign in once ({var}claude, then /login), then rerun"
         if slow and after is None:  # the caller starts it once more on another account
-            fleet._keep(main_sd, wid, why, screen, "fleet spawn retry")
-            raise fleet._Slow(wid, account, why)
+            panes._keep(main_sd, wid, why, screen, "fleet spawn retry")
+            raise panes._Slow(wid, account, why)
         if shell and after is None:  # the caller starts it once more in a fresh pane
-            fleet._keep(main_sd, wid, why, screen, "fleet spawn retry")
+            panes._keep(main_sd, wid, why, screen, "fleet spawn retry")
             raise NoShell(wid, account, why)
-        fleet._blocked(main_sd, wid, account, why + tail, screen)
+        panes._blocked(main_sd, wid, account, why + tail, screen)
 
     seen = ""  # the screen after a start with no trust dialog; a failed read is an empty screen
     try:
         try:
-            fleet.start_on_shell(name, pane, argv)
+            panes.start_on_shell(name, pane, argv)
         except hc.HerdrError as e:
             screen = ""
             try:
-                screen = hc.read_screen(name, fleet.SCREEN_ROWS)
+                screen = hc.read_screen(name, panes.SCREEN_ROWS)
             except hc.HerdrError:
                 pass
-            if fleet.ac.sign_in_screen(screen):  # the account is signed out (#880)
+            if panes.ac.sign_in_screen(screen):  # the account is signed out (#880)
                 fail("", screen, signed_out=True)
-            if e.code != "agent_not_ready" or fleet.TRUST not in screen:
-                shell = fleet.no_shell(getattr(e, "message", ""))
+            if e.code != "agent_not_ready" or panes.TRUST not in screen:
+                shell = panes.no_shell(getattr(e, "message", ""))
                 first = next((x.strip() for x in screen.splitlines() if x.strip()), e.message or e.code)
-                fail(f"startup: {e.message + getattr(e, 'retried', '') if shell else first}", screen, slow=fleet._slow(e), shell=shell)
+                fail(f"startup: {e.message + getattr(e, 'retried', '') if shell else first}", screen, slow=panes._slow(e), shell=shell)
             hc.send_keys(name, ["Down", "Enter"])
             hc.wait_state(name, ["idle"], 60000)
         else:
             try:
-                screen = hc.read_screen(name, fleet.SCREEN_ROWS)
+                screen = hc.read_screen(name, panes.SCREEN_ROWS)
             except hc.HerdrError:
                 screen = ""
-            if fleet.TRUST in screen and not fleet._is_ready(screen):
+            if panes.TRUST in screen and not panes._is_ready(screen):
                 hc.send_keys(name, ["Down", "Enter"])
                 hc.wait_state(name, ["idle"], 60000)
             else:
                 seen = screen
     except hc.HerdrError as e:
-        fail(f"startup: {e}", slow=fleet._slow(e))
-    if fleet.ac.sign_in_screen(seen):  # the start left the sign-in screen up (#880)
+        fail(f"startup: {e}", slow=panes._slow(e))
+    if panes.ac.sign_in_screen(seen):  # the start left the sign-in screen up (#880)
         fail("", seen, signed_out=True)
     fs.set_state(main_sd, wid, "ready")
-    sid = fleet._hc_call("agent_session", name)
+    sid = panes._hc_call("agent_session", name)
     if isinstance(sid, str) and sid:
         _record_session(main_sd, wid, sid)
-    fleet._launch_line(main_sd, wid, "lead", model, account, pane)
-    fleet._INFLIGHT.clear()
+    panes._launch_line(main_sd, wid, "lead", model, account, pane)
+    panes._INFLIGHT.clear()
     print(f"{wid} account={account} pane={pane} agent=lead role=lead")
     return {"id": wid, "name": name, "account": account, "pane_id": pane, "agent": "lead", "model": model, "role": "lead", "lead_sd": lsd_s, "config": rc.get("id")}
 
@@ -346,6 +345,9 @@ def archive_lead_run(w: Mapping[str, Any]) -> str | None:  # the line to print f
     return None
 
 
+fleet_io.on_lead_stop(lambda w: archive_lead_run(w))  # fleet_io stops a plan lead; its run archive lives here (late-bound: a patch of archive_lead_run holds)
+
+
 def archive_batch_lead_run(wt: str | Path, bid: str, root: str | Path | None = None) -> str | None:  # the line to print, None when there is nothing of bid's run to archive (#1452)
     """End the batch lead's run in `<wt>/.superlite` before the worktree goes; never the main checkout's, never raises."""
     try:
@@ -368,7 +370,6 @@ def _err(msg: object) -> tuple[int, None]:
 
 def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, label: str = "", over: bool = False, machine_wait: float = 100.0) -> tuple[int, str | None]:  # spawn: (exit code, worker id or None)
     """`fleet spawn --role lead --plan P`: a lead for plan P in P's own worktree, with its own fleet (#906)."""
-    import fleet_io  # noqa: PLC0415
     import machine_load  # noqa: PLC0415
     from superlite.core import plan as core_plan  # noqa: PLC0415
     import state  # noqa: PLC0415
@@ -384,7 +385,7 @@ def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, 
     lsd = wt / ".superlite"
     if lsd.resolve() == Path(sd).resolve():
         return _err(f"{pre}: the plan lies in this run's own worktree {wt}; a lead runs a plan in another worktree")
-    for wid, w in fleet.fs.workers(sd).items():
+    for wid, w in panes.fs.workers(sd).items():
         if w.get("role") == "lead" and w.get("state") not in ("stopped", "blocked") and w.get("lead_sd") and Path(w["lead_sd"]).resolve() == lsd.resolve():
             return _err(f"{wid} already leads {wt}; stop it first: sl fleet stop {wid}")
     planf = None
@@ -424,11 +425,11 @@ def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, 
     label = label or f"lead-{wt.name}"
     try:
         fleet_io.send_brief(sd, rec["id"], str(bpath), label)
-    except (fleet.hc.HerdrError, OSError, KeyError) as e:
-        if rec["id"] not in fleet.fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1341)
-            fleet._inflight(sd, rec["id"], rec["pane_id"])
-            raise fleet.fs.Gone(rec["id"], fleet.fs.path(sd))
-        fleet.stop(sd, [rec["id"]])
+    except (panes.hc.HerdrError, OSError, KeyError) as e:
+        if rec["id"] not in panes.fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1341)
+            panes._inflight(sd, rec["id"], rec["pane_id"])
+            raise panes.fs.Gone(rec["id"], panes.fs.path(sd))
+        fleet_io.stop(sd, [rec["id"]])
         print(f"BLOCKED: {rec['id']} {label} not sent ({getattr(e, 'message', '') or e}); lead stopped")
         return 3, None
     wid: str = rec["id"]

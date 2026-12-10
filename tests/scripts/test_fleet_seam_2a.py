@@ -3,8 +3,10 @@ import json
 import pytest
 from test_accounts import acc
 from test_fleet import fleet, world  # noqa: F401  (world is a fixture; the import also sets sys.path)
+import _fleet_panes  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import worker_backend as wb  # noqa: E402
+import _fleet_adapters as fa  # noqa: E402
 
 
 class FakeBackend:
@@ -26,7 +28,7 @@ class FakeBackend:
 
 
 def _use(monkeypatch, fake):
-    monkeypatch.setattr(wb, "get", lambda name, client=None: fake if name == "fake" else wb.HerdrBackend(client))
+    monkeypatch.setattr(wb, "get", lambda name, client=None: fake if name == "fake" else fa.HerdrBackend(client))
 
 
 def _fleet_json(world, **extra):
@@ -70,7 +72,7 @@ def test_pane_state_non_herdr(world, monkeypatch):
     assert fleet._pane_state(world.sd, "W1", w, cache) == "idle"
     assert fake.calls == [("states",)]
     reads = []
-    monkeypatch.setattr(fleet, "_hc_call", lambda name, *a: reads.append(name) or {"sl-x-w2": "working"})
+    monkeypatch.setattr(_fleet_panes, "_hc_call", lambda name, *a: reads.append(name) or {"sl-x-w2": "working"})
     hc_cache = {}
     assert fleet._pane_state(world.sd, "W2", {"name": "sl-x-w2"}, hc_cache) == "working"
     fleet._pane_state(world.sd, "W2", {"name": "sl-x-w2"}, hc_cache)

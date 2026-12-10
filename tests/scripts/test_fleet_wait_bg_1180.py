@@ -4,6 +4,7 @@ import os
 
 import pytest
 from test_fleet_io import world, io, rec, user, assistant  # noqa: F401  (world is a fixture)
+import _fleet_panes  # noqa: E402
 from test_fleet_wait_stale_stop_1165 import NOTE, REPORT, at, prompts, sent
 
 PAUSED = "Dry run started. I'll pick up when it finishes.\nStatus: DONE_WITH_CONCERNS"
@@ -185,7 +186,7 @@ def test_ended_stop_holds_bg(world, tmp_path, capsys, monkeypatch):
     capsys.readouterr()
     assert fleet.main(["report", "W1", "--plan", str(world.plan)]) == 1
     assert "is busy" in capsys.readouterr().err
-    monkeypatch.setattr(fleet, "agent_gone", lambda *a, **k: False)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda *a, **k: False)
     monkeypatch.setattr(fleet, "_follow", lambda *a, **k: None)
     fleet.main(["status", "--plan", str(world.plan)])
     out = capsys.readouterr().out

@@ -5,6 +5,7 @@ from test_fleet_remote_worker import world, plan_for, record  # noqa: F401
 from test_fleet_remote_collect import env  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+import _fleet_wire  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,7 +31,7 @@ def test_remote_send_task_passes_ledger(world, monkeypatch):
     seen = {}
     def fake(*a, **k):
         seen.update(k); return "msg"
-    monkeypatch.setattr(rw.fio, "task_message", fake)
+    monkeypatch.setattr(_fleet_wire, "task_message", fake)
     monkeypatch.setattr(rw, "_prompt", lambda *a, **k: None)
     rw.send_task(world.sd, "W1", str(plan), ["T3"], "sl")
     assert seen["ledger"] == Path(world.sd) / "progress.md"

@@ -2,7 +2,7 @@
 """Start a fleet worker as a T3 Code thread: registry entry, `t3 thread start` with the handshake, readiness wait, pool entry.
 
 `spawn` has the signature of `fleet._spawn`; the T3 backend calls it. A failed start retires the registry entry and raises
-`fleet._Slow` (`fleet._SignedOut` when signed out) on the first try, else prints a BLOCKED line and exits 3.
+`_fleet_panes._Slow` (`_SignedOut` when signed out) on the first try, else prints a BLOCKED line and exits 3.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet  # noqa: E402
+import _fleet_panes as panes  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import t3_accounts  # noqa: E402
 import t3_client  # noqa: E402
@@ -45,16 +45,16 @@ def _fail(sd: Path, spec: Mapping[str, Any], nonce: str, why: str, after: Except
     wid, account = spec["wid"], spec["account"]
     t3_registry.retire(nonce)
     if signed_out:
-        fleet.mark_signed_out(sd, account)
-        why = fleet.SIGNED_OUT_WHY
+        panes.mark_signed_out(sd, account)
+        why = panes.SIGNED_OUT_WHY
     if after is None:  # the caller starts it once more on another account
-        raise (fleet._SignedOut if signed_out else fleet._Slow)(wid, account, why)
-    fleet._blocked(sd, wid, account, why + spec["tail"])
+        raise (panes._SignedOut if signed_out else panes._Slow)(wid, account, why)
+    panes._blocked(sd, wid, account, why + spec["tail"])
 
 
 def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Path, cfg: dict[str, Any] | None, env: Mapping[str, str] | None, role: str, after: Exception | None, output: str | None = None, brief: bool = False, plain: bool = True, web: bool = False) -> dict[str, Any]:
     sd = Path(sd)
-    spec = fleet.worker_spec(sd, plan, tier, project, cfg, env, role, cast("Any", after), output=output, brief=brief, plain=plain, web=web, instances=t3_accounts.instances())
+    spec = panes.worker_spec(sd, plan, tier, project, cfg, env, role, cast("Any", after), output=output, brief=brief, plain=plain, web=web, instances=t3_accounts.instances())
     wid, name, account, agent, model, launch, record = (spec[k] for k in ("wid", "name", "account", "agent", "model", "launch", "record"))
     instance = t3_accounts.instance_for_dir(spec["cdir"]) or ""
     nonce = t3_registry.new_nonce()
@@ -86,8 +86,8 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
         stopping = verdict in _STOPPING
         _update(sd, wid, state="stopping" if stopping else "stopped", task=None)
         if stopping:
-            import fleet_t3  # noqa: PLC0415
-            print(fleet_t3.STOP_LINE.format(thread=thread))
+            import _fleet_wire  # noqa: PLC0415
+            print(_fleet_wire.STOP_LINE.format(thread=thread))
         why = {"unbound": "no binding: the thread did not start through the launcher", "no_ready": "no READY"}.get(verdict, f"no READY ({verdict}: {detail})")
         try:
             _fail(sd, spec, nonce, why, after, signed_out=verdict == "signed_out")
@@ -95,9 +95,9 @@ def spawn(sd: str | Path, plan: str | Path, tier: str | None, project: str | Pat
             if not stopping:
                 print(t3_client.settle_line(thread))
     if launch["pool"]:  # the pool entry first: a concurrent round must not see a ready worker outside the pool
-        fleet._register_pool(sd, wid, spec["pool_tier"], account, backend="t3")
+        panes._register_pool(sd, wid, spec["pool_tier"], account, backend="t3")
     _update(sd, wid, state="ready", task=None)
-    fleet._launch_line(sd, wid, agent, model, account, f"t3:{thread}")
+    panes._launch_line(sd, wid, agent, model, account, f"t3:{thread}")
     names, solo = spec["names"], spec["solo"]
     print(f"{wid} account={account} thread={thread} agent={agent}" + ("" if role == "implementer" else f" role={role}") + (f" mcp={','.join(names)}" if names else ""))
     return {"id": wid, "account": account, "thread": thread, "agent": agent, "model": model, "role": role, **({"brief_only": True} if solo else {})}

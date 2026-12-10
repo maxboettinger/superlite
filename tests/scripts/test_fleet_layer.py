@@ -25,8 +25,8 @@ def run_world(tmp_path, monkeypatch):
         seen["open"] = (wid, cwd, env, record)
         data = json.loads((sd / "fleet.json").read_text()); data["workers"][wid] = {**record, "pane_id": "w6:p2"}
         (sd / "fleet.json").write_text(json.dumps(data)); return "w6:p2"
-    monkeypatch.setattr(fl.fleet, "choose_account", choose, raising=False)
-    monkeypatch.setattr(fl.fleet, "open_pane", open_pane, raising=False)
+    monkeypatch.setattr(fl.panes, "choose_account", choose, raising=False)
+    monkeypatch.setattr(fl.panes, "open_pane", open_pane, raising=False)
     pane = Pane(); monkeypatch.setattr(fl, "hc", pane)
     return types.SimpleNamespace(root=root, sd=sd, seen=seen, pane=pane)
 
@@ -57,7 +57,7 @@ def test_main_lines_and_refusals(run_world, monkeypatch, capsys):
 def test_blocked_account_choice_opens_nothing(run_world, monkeypatch):
     def blocked(sd_, model, env):
         print("BLOCKED: no account with headroom"); raise SystemExit(3)
-    monkeypatch.setattr(fl.fleet, "choose_account", blocked, raising=False)
+    monkeypatch.setattr(fl.panes, "choose_account", blocked, raising=False)
     with pytest.raises(SystemExit) as e:
         fl.run(run_world.sd, "headless", run_world.root, env={"HOME": "/u"})
     assert e.value.code == 3 and not run_world.pane.calls and "open" not in run_world.seen

@@ -6,6 +6,7 @@ from test_fleet_spawn_shell_retry import script, starts, pauses, MSG  # noqa: F4
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_lead  # noqa: E402
 
@@ -62,6 +63,7 @@ def test_spawn_brief_send_failure_stops_worker(world, rec, monkeypatch, capsys):
     def boom(*a, **k): raise world.fh.HerdrError("agent_prompt_stalled", "x")
     monkeypatch.setattr(fleet_io, "send_brief", boom)
     monkeypatch.setattr(fleet_io, "hc", world.fh)
+    monkeypatch.setattr(_fleet_wire, "hc", world.fh)
     capsys.readouterr()
     assert fleet.main(["spawn", "--role", "fixer", "--tier", "2", "--brief", rec["brief"], "--label", "FX1"]) == 3
     assert "BLOCKED: W1 FX1 not sent (x)" in capsys.readouterr().out

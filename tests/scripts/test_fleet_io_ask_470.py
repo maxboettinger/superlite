@@ -1,5 +1,6 @@
 import json
 from test_fleet_io import assistant, io, rec, stop_at, user, world, HOOK  # noqa: F401  (world is a fixture)
+import _fleet_wire  # noqa: E402
 
 REPORT_JSON = {"status": "DONE", "files": ["src/c.py"], "tests": "3 passed", "red": "", "findings": [], "summary": "ok"}
 REPORT = "Status: DONE\n```json\n" + json.dumps(REPORT_JSON) + "\n```"
@@ -119,7 +120,7 @@ def test_ask_herdr_error_finishes_unknown(world, tmp_path, capsys, monkeypatch):
     def boom(name, msg):
         tried.append(name)
         raise io.hc.HerdrError("agent_not_found", "nope")
-    monkeypatch.setattr(io, "_prompt", boom)
+    monkeypatch.setattr(_fleet_wire, "_prompt", boom)
     monkeypatch.setattr(io, "_ask", lambda *a, **k: asks.append(real_ask(*a, **k)) or asks[-1])
     out = io.wait(world.sd, ["W1"], 5000)
     assert tried == ["sl-proj-w1"] and asks == [False]  # the ask was sent once and only _ask's except hc.HerdrError returns False; any other error leaves wait (#1355)

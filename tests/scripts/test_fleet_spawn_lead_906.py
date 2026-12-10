@@ -3,6 +3,7 @@ import sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+import _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_lead  # noqa: E402
@@ -32,7 +33,7 @@ def env(tmp_path, monkeypatch):
         return fake.ret
     fake.ret = (0, "W3")
     monkeypatch.setattr(fleet_lead, "start_plan_lead", fake, raising=False)
-    monkeypatch.setattr(fleet, "agent_gone", lambda *x, **k: False)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda *x, **k: False)
     return a, b, p, calls, fake
 
 

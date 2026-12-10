@@ -7,6 +7,7 @@ sys.path.insert(0, str(SCRIPTS))
 import plan_tools  # noqa: E402
 import orchestrator  # noqa: E402
 import next_tasks  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 
 
@@ -89,8 +90,8 @@ def test_fleet_send_folder_plan(run, monkeypatch, capsys):
     (run.sd / "fleet.json").write_text(json.dumps({"on": True, "label": "sl:x", "workspace_id": "w6", "root_pane": "w6:p1", "accounts": ["claude1"], "next": 2,
         "workers": {"W1": {"name": "sl-proj-w1", "pane_id": "w6:p1", "account": "claude1", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1000}}}))
     sent = []
-    monkeypatch.setattr(fleet_io, "_prompt", lambda name, msg, judge=None: sent.append(msg))
-    monkeypatch.setattr(fleet_io, "pane_label", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "_prompt", lambda name, msg, judge=None: sent.append(msg))
+    monkeypatch.setattr(_fleet_wire, "pane_label", lambda *a, **k: None)
     assert fleet_io.main(["send", "W1", "T1", "--plan", str(run.sd)]) == 0
     assert "# Task T1" in sent[0]
     empty = run.proj / "empty" / ".superlite"; empty.mkdir(parents=True)

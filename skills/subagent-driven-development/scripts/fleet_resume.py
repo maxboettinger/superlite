@@ -19,15 +19,11 @@ from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_io  # noqa: E402
+from fleet_io import _refuse  # noqa: E402 | one refusal line, exit 2
 import fleet_state as fs  # noqa: E402
 import state  # noqa: E402
 
-CMD = "sl fleet resume"  # the spelling every hint prints
-
-
-def _refuse(msg: str) -> int:
-    print(f"error: {msg}", file=sys.stderr)
-    return 2
+CMD = fleet_io.RESUME_CMD  # the spelling every hint prints
 
 
 def _blocked(msg: str) -> int:
@@ -41,7 +37,7 @@ def _msg(e: BaseException) -> object:
 
 def resume(sd: str | Path, wid: str, text: str) -> int:  # 0 resumed, 2 refused (nothing touched), 3 blocked (record stays stopped)
     import accounts  # noqa: E402 | lazy
-    import fleet  # noqa: E402 | lazy
+    import _fleet_panes as panes  # noqa: E402 | lazy
     import fleet_restore  # noqa: E402 | lazy
     sd = Path(sd)
     if not (text or "").strip():
@@ -49,7 +45,7 @@ def resume(sd: str | Path, wid: str, text: str) -> int:  # 0 resumed, 2 refused 
     w = fs.load(sd)["workers"].get(wid)
     if w is None:
         return _refuse(f"unknown worker {wid}")
-    hint = fleet.respawn_hint(sd, wid)
+    hint = panes.respawn_hint(sd, wid)
     role = w.get("role") or "implementer"
     if w.get("state") != "stopped":
         return _refuse(f'{wid} is {w.get("state")}, not stopped; answer it with: sl fleet send {wid} --text "..." --plan {sd}')
@@ -72,9 +68,9 @@ def resume(sd: str | Path, wid: str, text: str) -> int:  # 0 resumed, 2 refused 
     try:
         screen = fleet_restore._start(c, name, pane, fleet_restore._argv(launch, sid))
     except Exception as e:  # noqa: BLE001
-        err, screen = e, fleet_restore._try(c.read_screen, name, fleet.SCREEN_ROWS) or ""
+        err, screen = e, fleet_restore._try(c.read_screen, name, panes.SCREEN_ROWS) or ""
     if accounts.sign_in_screen(screen):
-        fleet.mark_signed_out(sd, w.get("account") or "")
+        panes.mark_signed_out(sd, w.get("account") or "")
         fleet_restore._try(c.close_pane, pane)
         return _blocked(f"{wid} not resumed (account {w.get('account')} signed out: Claude Code sign-in screen); start a fresh one: {hint}")
     if err is not None:

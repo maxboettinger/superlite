@@ -7,7 +7,7 @@ a remote scores its room minus its live workers minus a margin (`remote_margin` 
 `skip(sd, label, why)` keeps a machine out of placement for some minutes; `set_mode(sd, "local"|"spread")` is the `placement` key of fleet.json.
 A failure here never raises: it means local.
 A research worker whose brief names a path from the lead brief's research line (`backlog_brief.research_reads`) stays local; without the brief, every research worker of such a lead does (#1111).
-A brief that names git-ignored files (its `Output:` path, read as spawn reads it with `fleet_roles.output_line`, the first labelled line (#1400), or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
+A brief that names git-ignored files (its `Output:` path, read as spawn reads it with `_fleet_labels.output_line`, the first labelled line (#1400), or an existing file it reads), or a run folder outside the project, keeps its worker local: a remote tree neither carries nor brings them back (`local_only`, #1177).
 A write worker under `"lock": false` is probed for the first words of test_file and setup only and stays local (LOCK_LINE) without a test_file or when every remote lacks a word (#1362); otherwise a remote is chosen for it only after `command -v` finds the first word of test, test_file and setup there (cached in `<sd>/probe.json`) (#1265). test-cmd.json `"platform"` keeps a write worker off a remote whose `uname -s` is not listed (#1265).
 A project keeps machines out of its fleet with `.superlite/placement.json` `{"exclude": ["<label>", ...]}` (the project's and, from a linked worktree, the main checkout's; a malformed file keeps every worker local) (#1096).
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet_roles  # noqa: E402
+import _fleet_labels  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import jsonfile  # noqa: E402
@@ -347,7 +347,7 @@ def local_only(sd: str | Path, project: str | Path, brief: str | Path) -> list[s
     try:
         b = Path(brief).resolve()
         own = {b} | ({b.with_name("review-packet-tests.md").resolve()} if b.name == "review-packet.md" else set())
-        toks = [fleet_roles.output_line(text)[0] or ""]  # the path spawn reads
+        toks = [_fleet_labels.output_line(text)[0] or ""]  # the path spawn reads
         for m in NAMED.finditer(_unfenced(text)):
             tok = m.group(1).rstrip(".")
             if tok and os.path.isfile(_resolve(tok, project)):
@@ -426,7 +426,7 @@ def probe_words(sd: str | Path, project: str | Path, keys: Iterable[str] = PROBE
 
 def _probe_remote(label: str, words: list[str]) -> tuple[list[str], str]:  # (the words `command -v` does not find on the machine, its `uname -s`); raises when it cannot tell
     import fleet_remote as fr  # noqa: PLC0415
-    import fleet_remote_worker as rw  # noqa: PLC0415 | imports this module at its top
+    import _fleet_remote_shell as rw  # noqa: PLC0415
     plugin = fr.plugin(label, rw.SUPERLITE_ROOT)
     out = f"{plugin}/.superlite/probe/{secrets.token_hex(6)}.out"
     checks = []

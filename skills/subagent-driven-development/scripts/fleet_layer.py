@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import accounts as ac  # noqa: E402
-import fleet  # noqa: E402
+import _fleet_panes as panes  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import herdr_client as hc  # noqa: E402
 import state  # noqa: E402
@@ -74,11 +74,11 @@ def run(sd: str | Path, layer: str, root: str | Path, env: dict[str, str] | None
     if not script.is_file():
         raise FileNotFoundError(f"no scripts/test_layers.py in {root}")
     base = dict(os.environ) if env is None else env
-    account, cdir, _ = fleet.choose_account(sd, None, base)  # its SystemExit(3) passes through
+    account, cdir, _ = panes.choose_account(sd, None, base)  # its SystemExit(3) passes through
     pane_env = {}  # a layer's own e2e Claude sessions must not look like fleet workers: only the account and pass-through
     if not ac.is_default_dir(cdir, base):  # the default dir is chosen by leaving the variable unset
         pane_env["CLAUDE_CONFIG_DIR"] = cdir
-    for k in fleet.PASS_THROUGH:
+    for k in panes.PASS_THROUGH:
         if base.get(k):
             pane_env[k] = base[k]
     wid = fs.next_id(sd)
@@ -92,7 +92,7 @@ def run(sd: str | Path, layer: str, root: str | Path, env: dict[str, str] | None
     q = shlex.quote
     command = f"echo $$ > {q(str(pidf))}; cd {q(str(root))} && {q(sys.executable)} -u scripts/test_layers.py run {layer} > {q(str(log))} 2>&1; echo $? > {q(str(ex))}"
     try:
-        pane = fleet.open_pane(sd, wid, str(root), pane_env, record)
+        pane = panes.open_pane(sd, wid, str(root), pane_env, record)
     except HerdrError as e:
         print(f"BLOCKED: {wid} layer {layer} {e}")
         raise SystemExit(3)

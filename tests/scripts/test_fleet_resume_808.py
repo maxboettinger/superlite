@@ -4,6 +4,7 @@ import pytest
 from test_fleet_io import world, io  # noqa: F401
 import fleet_report
 import fleet_resume
+import _fleet_wire
 
 
 class HE(Exception):
@@ -66,6 +67,7 @@ class Fake:
 def fake(world, monkeypatch):
     f = Fake()
     monkeypatch.setattr(io, "hc", f)
+    monkeypatch.setattr(_fleet_wire, "hc", f)
     return f
 
 

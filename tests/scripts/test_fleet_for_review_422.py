@@ -115,7 +115,7 @@ def test_for_review_takes_ids_or_package_not_both(rw, capsys):
 
 
 def test_for_review_records_the_reviewed_tasks_after_the_send(rw, capsys, monkeypatch):
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: None)
+    monkeypatch.setattr(fio, "stop", lambda *a, **k: None)
     assert _go(rw, "--for-review", "T3") == 0
     assert json.loads((rw.sd / "fleet.json").read_text())["workers"]["W4"]["review"] == ["T3"]
     d = fs.load(rw.sd); d["workers"].pop("W4"); fs.save(rw.sd, d)
@@ -128,7 +128,7 @@ def test_for_review_records_the_reviewed_tasks_after_the_send(rw, capsys, monkey
 
 def test_for_review_stops_the_reviewer_when_the_send_fails(rw, capsys, monkeypatch):
     stopped = []
-    monkeypatch.setattr(fleet, "stop", lambda sd_, ids=None, *a, **k: stopped.append(list(ids)))
+    monkeypatch.setattr(fio, "stop", lambda sd_, ids=None, *a, **k: stopped.append(list(ids)))
     rw.err = fio.hc.HerdrError("agent_prompt_stalled", "stalled")
     capsys.readouterr()
     assert _go(rw, "--for-review", "T3") == 3

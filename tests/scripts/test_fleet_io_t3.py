@@ -9,6 +9,7 @@ from test_fleet_io_seam_2a import fake, no_herdr  # noqa: F401  (a fake t3-kind 
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+import fleet_io  # noqa: E402
 import fleet  # noqa: E402
 import worker_backend as wb  # noqa: E402
 
@@ -16,7 +17,7 @@ import worker_backend as wb  # noqa: E402
 @pytest.fixture(autouse=True)
 def finishes(monkeypatch):  # fleet.finish_stopping is T10's: record its calls
     calls = []
-    monkeypatch.setattr(fleet, "finish_stopping", lambda sd: calls.append(str(sd)) or [], raising=False)
+    monkeypatch.setattr(fleet_io, "finish_stopping", lambda sd: calls.append(str(sd)) or [], raising=False)
     return calls
 
 
@@ -119,7 +120,7 @@ def test_multi_run_w1_t3(world, fake, monkeypatch, tmp_path, capsys):
 def test_one_turn_release_retires(world, fake, monkeypatch):
     edit(world, state="busy", task="T3", sent=world.clock.t[0], one_turn=True)
     stops = []
-    monkeypatch.setattr(fleet, "stop", lambda sd, ids, *a, **k: stops.append((str(sd), list(ids))))
+    monkeypatch.setattr(fleet_io, "stop", lambda sd, ids, *a, **k: stops.append((str(sd), list(ids))))
     monkeypatch.setattr(wb, "states", lambda sds, client=None: ({"t3:thr-1": "idle"}, True))
     out = io.wait_runs([world.sd], None, io.SETTLE_MS * 3)
     assert out[0]["status"] == "DONE" and stops == [(str(world.sd), ["W1"])]
@@ -133,7 +134,7 @@ def test_wait_drops_stopped_worker(world, fake, monkeypatch, capsys):  # finish_
     def finish(sd):
         edit(world, state="stopped", task=None)
         return ["W1 stopped (thread thr-1 idle)"]
-    monkeypatch.setattr(fleet, "finish_stopping", finish)
+    monkeypatch.setattr(fleet_io, "finish_stopping", finish)
     out = io.wait_runs([world.sd], None, io.SETTLE_MS * 20)
     assert [(r["id"], r["status"]) for r in out] == [("W1", "STOPPED")]
     text = capsys.readouterr().out

@@ -54,7 +54,7 @@ def test_dispatch_fallback_keeps_settle_line(pl, capsys, monkeypatch):  # noqa: 
     def stop(sd, ids=None, **k):
         print("t3-settle: call t3_thread_organize action=settle threadId=t-2")
         print("W9 stopped (thread t-2 idle)")
-    monkeypatch.setattr(fleet, "stop", stop)
+    monkeypatch.setattr(fio, "stop", stop)
     assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 0
     out = capsys.readouterr().out
     assert "t3-settle: call t3_thread_organize action=settle threadId=t-2" in out and "W9 stopped" not in out

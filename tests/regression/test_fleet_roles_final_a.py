@@ -42,11 +42,11 @@ def test_layer_closes_the_pane_when_run_in_pane_fails(tmp_path, monkeypatch, cap
     root = tmp_path / "repo"; sd = root / ".superlite"; sd.mkdir(parents=True)
     (sd / "fleet.json").write_text(json.dumps({"on": True, "workers": {}, "next": 5}))
     (root / "scripts").mkdir(); (root / "scripts" / "test_layers.py").write_text("#\n")
-    monkeypatch.setattr(fl.fleet, "choose_account", lambda *a: ("claude3", "/u/.c3", "claude3"), raising=False)
+    monkeypatch.setattr(fl.panes, "choose_account", lambda *a: ("claude3", "/u/.c3", "claude3"), raising=False)
     def open_pane(sd_, wid, cwd, env, record):
         d = json.loads((sd / "fleet.json").read_text()); d["workers"][wid] = {**record, "pane_id": "w6:p2"}
         (sd / "fleet.json").write_text(json.dumps(d)); return "w6:p2"
-    monkeypatch.setattr(fl.fleet, "open_pane", open_pane, raising=False)
+    monkeypatch.setattr(fl.panes, "open_pane", open_pane, raising=False)
     closed = []
     def boom(p, c): raise hc.HerdrError("not_found", "gone")
     monkeypatch.setattr(fl, "hc", types.SimpleNamespace(run_in_pane=boom, close_pane=lambda p: closed.append(p)))

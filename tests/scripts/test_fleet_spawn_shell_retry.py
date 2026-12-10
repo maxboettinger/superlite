@@ -4,6 +4,7 @@ import json, os, types
 import pytest
 from test_fleet import world  # noqa: F401
 from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
+import _fleet_panes  # noqa: E402
 import fleet
 import fleet_io
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
@@ -30,7 +31,7 @@ def starts(w):
 @pytest.fixture
 def pauses(monkeypatch):
     p = []
-    monkeypatch.setattr(fleet, "_pause", p.append)
+    monkeypatch.setattr(_fleet_panes, "_pause", p.append)
     return p
 
 
@@ -93,6 +94,6 @@ def test_for_dispatch_retry_success_sends(dwld, pauses, capsys):
 def test_pause_defaults(monkeypatch):
     assert fleet.SHELL_PAUSE_S == 3.0
     seen = []
-    monkeypatch.setattr(fleet, "time", types.SimpleNamespace(sleep=seen.append))
-    fleet._pause(1.5)
+    monkeypatch.setattr(_fleet_panes, "time", types.SimpleNamespace(sleep=seen.append))
+    _fleet_panes._pause(1.5)
     assert seen == [1.5]

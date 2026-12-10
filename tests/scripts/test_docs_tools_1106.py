@@ -44,7 +44,7 @@ CODE = [  # (script, literal its source holds)
     ("run_tests.py", 'print(f"run_tests: WARNING: {note}"'),
     ("../../../src/superlite/testing/testcmd.py", r'r"^Ran (\d+) tests? in \d+(?:\.\d+)?s$"'),
     ("backlog_brief.py", 'REF_READ = "Standing note: a research worker may read these outside paths read-only; '),
-    ("fleet.py", "and would overwrite a report the worker writes there; name another file, such as {rd}/{rid}-full.md (#1094)"),
+    ("fleet_io.py", "and would overwrite a report the worker writes there; name another file, such as {rd}/{rid}-full.md (#1094)"),
     ("fleet_io.py", " (signed out: account {w.get('account')} shows the Claude Code sign-in screen; sign in there, then respawn)"),
     ("backlog_checks.py", "matches no Jira key of this batch ("),
     ("backlog_checks.py", "; write the key"),

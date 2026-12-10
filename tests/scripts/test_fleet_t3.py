@@ -10,6 +10,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import accounts  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_t3  # noqa: E402
@@ -174,7 +175,7 @@ def test_stop_working_prints_line(world, sd, entry, capsys):
 def test_stop_one_turn_final_record(world, sd, entry, monkeypatch, capsys):
     start()
     world.set_thread("thr-1", status="running")
-    monkeypatch.setattr(fleet_io, "latest_stop", lambda sd, wid, after: {"agent_id": wid, "t": after + 1})
+    monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after: {"agent_id": wid, "t": after + 1})
     assert fleet_t3.T3Backend().stop(sd, "W1", worker("thr-1", one_turn=True, sent=1000)) == "stopped"
     assert t3_registry.retired(NONCE) and "t3-stop" not in capsys.readouterr().out
 

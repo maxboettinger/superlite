@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet  # noqa: E402
+import _fleet_panes as panes  # noqa: E402
+import _fleet_wire  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import accounts as ac  # noqa: E402
@@ -45,7 +46,7 @@ NOT_RELAUNCHED = ("Not relaunched (ready when Herdr restarted): {ids}. A fleet s
 
 
 def _pause(s: float) -> None:  # tests swap it
-    fleet._pause(s)
+    panes._pause(s)
 
 
 def _client() -> ModuleType:
@@ -147,17 +148,17 @@ def _start(c: ModuleType, name: str, pane: str, argv: list[str]) -> str:  # star
             c.start_agent(name, pane, argv)
             break
         except Exception as e:  # noqa: BLE001
-            if fleet.no_shell(_msg(e)) and attempt == 0:
-                _pause(fleet.SHELL_PAUSE_S)
+            if panes.no_shell(_msg(e)) and attempt == 0:
+                _pause(panes.SHELL_PAUSE_S)
                 continue
-            screen = _try(c.read_screen, name, fleet.SCREEN_ROWS) or ""
-            if getattr(e, "code", "") == "agent_not_ready" and fleet.TRUST in screen:
+            screen = _try(c.read_screen, name, panes.SCREEN_ROWS) or ""
+            if getattr(e, "code", "") == "agent_not_ready" and panes.TRUST in screen:
                 c.send_keys(name, ["Down", "Enter"])
                 c.wait_state(name, ["idle"], 60000)
                 break
             raise
-    screen: str = _try(c.read_screen, name, fleet.SCREEN_ROWS) or ""
-    if fleet._trust_open(screen):
+    screen: str = _try(c.read_screen, name, panes.SCREEN_ROWS) or ""
+    if panes._trust_open(screen):
         c.send_keys(name, ["Down", "Enter"])
         c.wait_state(name, ["idle"], 60000)
     return screen
@@ -167,7 +168,7 @@ def _signed_out(sd: str | Path, wid: str, w: Mapping[str, Any], who: str, dead: 
     _try(c.close_pane, pane)
     account, cdir = w.get("account") or "", (w.get("launch") or {}).get("env", {}).get("CLAUDE_CONFIG_DIR")
     if not w.get("machine"):  # a remote account is a host account; fleet.json's list is this machine's
-        fleet.mark_signed_out(sd, account)
+        panes.mark_signed_out(sd, account)
     if not dead:  # a dead worker keeps its record, so a rerun tries it again
         _update(sd, wid, state="blocked")
     var = f"CLAUDE_CONFIG_DIR={cdir} " if cdir else ""
@@ -192,7 +193,7 @@ def _drift(pane_id: str, argv: Sequence[str]) -> list[str] | None:  # the record
 
 
 def _stem(sd: str | Path, wid: str) -> str | None:  # the transcript stem of the newest stop record of WID, else None
-    e = fio.latest_stop(sd, wid, 0)
+    e = _fleet_wire.latest_stop(sd, wid, 0)
     return Path(e["transcript"]).stem if e and e.get("transcript") else None
 
 
@@ -200,7 +201,7 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
     who, name, dead = f"{prefix}{wid}", fs.name_of(sd, wid, w), w.get("state") == "stopped"
     launch = w.get("launch")
     if not launch:
-        return f"BLOCKED: {who} not restored (no launch record; spawned before restore existed); start a fresh one: {fleet.respawn_hint(sd, wid)}", True
+        return f"BLOCKED: {who} not restored (no launch record; spawned before restore existed); start a fresh one: {panes.respawn_hint(sd, wid)}", True
     was = w.get("was") if dead else w.get("state")
     task: Any = w.get("last_task") if dead else w.get("task")
     if dead and was == "busy" and task:  # another worker took a task over
@@ -227,7 +228,7 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
         if dead:  # the agent lives: the record comes back
             _update(sd, wid, state=was, task=task if was == "busy" else None, pane_id=pane_now, session=sid, dead=None, was=None)
             if (w.get("role") or "implementer") == "implementer":
-                fleet._register_pool(sd, wid, w.get("tier"), w.get("account"), current=task if was == "busy" else None)
+                panes._register_pool(sd, wid, w.get("tier"), w.get("account"), current=task if was == "busy" else None)
             return f"{who} skipped (its agent is working in pane {pane_now}; record back to {was})", False
         return f"{who} skipped (its agent is working in pane {pane_now})", False
     if not sid:
@@ -251,7 +252,7 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
     try:
         screen = _start(c, name, pane, _argv(launch, sid))
     except Exception as e:  # noqa: BLE001
-        if ac.sign_in_screen(_try(c.read_screen, name, fleet.SCREEN_ROWS) or ""):
+        if ac.sign_in_screen(_try(c.read_screen, name, panes.SCREEN_ROWS) or ""):
             return _signed_out(sd, wid, w, who, dead, c, pane)
         _try(c.close_pane, pane)
         if not dead:  # a dead worker keeps its record, so a rerun tries it again
@@ -265,11 +266,11 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
     if dead:
         _update(sd, wid, state=was, task=task if was == "busy" else None, dead=None, was=None)
         if role == "implementer":  # back into the pool
-            fleet._register_pool(sd, wid, w.get("tier"), w.get("account"), current=task if was == "busy" else None)
+            panes._register_pool(sd, wid, w.get("tier"), w.get("account"), current=task if was == "busy" else None)
     line = f"{who} restored pane={pane} session={sid[:8]} {was}{gap}"
     if was != "busy":
         return line, False
-    if fio.latest_stop(sd, wid, sent):  # the turn ended with a report before the restart
+    if _fleet_wire.latest_stop(sd, wid, sent):  # the turn ended with a report before the restart
         return line + ", reported", False
     if role == "lead":
         text = "\n".join([LEAD_CONTINUE] + rearm_of_lead + [LEAD_TAIL]) + "\n\n" + fio.report_contract(w)
@@ -279,7 +280,7 @@ def _one(sd: Path, c: ModuleType, wid: str, w: dict[str, Any], rearm_of_lead: li
         c.prompt(name, text, ["working"], 15000)
     except Exception as e:  # noqa: BLE001
         return f"{line}, continue not sent ({_msg(e)}); send it: {SL} fleet send {wid} --text \"continue\" --plan {sd}", False
-    fio._busy(sd, wid, task, fio.now_ms(), w.get("brief"))
+    _fleet_wire._busy(sd, wid, task, _fleet_wire.now_ms(), w.get("brief"))
     return line + ", continued", False
 
 
@@ -322,7 +323,7 @@ def _run(sd: str | Path, c: ModuleType, prefix: str) -> tuple[list[str], list[st
                 if w.get("state") == "stopped":  # a dead record of a live agent comes back, as _one does
                     _update(sd, wid, state="ready", task=None, pane_id=pane, session=sid, dead=None, was=None)
                     if (w.get("role") or "implementer") == "implementer":
-                        fleet._register_pool(sd, wid, w.get("tier"), w.get("account"), current=None)
+                        panes._register_pool(sd, wid, w.get("tier"), w.get("account"), current=None)
                 else:  # the live pane is the record's pane, so fleet stop closes the right one
                     _update(sd, wid, pane_id=pane, session=sid)
                 lines.append(f"{prefix}{wid} kept (ready; its agent is live in pane {pane})")
@@ -336,7 +337,7 @@ def _run(sd: str | Path, c: ModuleType, prefix: str) -> tuple[list[str], list[st
                         blocked = True
                         continue
             if w.get("state") == "ready":
-                fleet.mark_dead(sd, wid)
+                panes.mark_dead(sd, wid)
             left.append(wid)
             lines.append(f"{prefix}{wid} left to its lead (ready when Herdr restarted; not relaunched)")
         elif _targets(w):

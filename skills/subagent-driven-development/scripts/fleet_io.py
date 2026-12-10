@@ -55,16 +55,13 @@ import io as _io
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-    from contextlib import AbstractContextManager
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -79,22 +76,22 @@ import plan_tools as pt  # noqa: E402
 import pool  # noqa: E402
 import review_gap  # noqa: E402
 import state  # noqa: E402
-import task as taskmod  # noqa: E402
 import testcmd  # noqa: E402
 import worker_backend as wb  # noqa: E402
+import _fleet_adapters  # noqa: E402,F401 | registers the herdr and T3 backends in worker_backend
+import _fleet_panes as panes  # noqa: E402
+import _fleet_wire as wire  # noqa: E402
+import fleet_layer  # noqa: E402
+from _fleet_labels import output_line  # noqa: E402
 import _moved  # noqa: E402,F401 | puts src/ on sys.path for the superlite package
+from superlite.core.jsonfile import read_json, read_jsonl as _records, read_object, write_atomic  # noqa: E402 | a transcript's records; a report file is written whole
 from superlite.core.stores.fleet import own_stop, project_dir  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
 from _workflow_hints import _hint_state, _own_red, _paths, _proven, _red_names_failure, _shared_files, _test_file, FAIL_COUNT, FAIL_WORD, held_hints, hint_lines, LEDGER_COMMIT, ledger_commits, red_gap, review_hints, review_reasons, RISK, share_group  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
-from _workflow_briefs import brief_outside, local_path, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _workflow_briefs import brief_outside, local_path, outside_error, TOOL_DIRS, WORKTREE_REST, worktree_sl  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from _fleet_wire import SLOW_MSG, STALLED, STATUS_LINE, SETTLE_MS, DELIVERY_MS, TOOK_MS, now_ms, sleep, DEST_RE, named_destinations, RUN_ITEM, PATH_ITEM, steps_runs, claimed_files, CLAIMED_NOTE, task_message, _stops, stop_dir, latest_stop, machine_of, _on, pane_title, pane_label, waiting_bg, _prompt, _timed_out, delivery, _say_delivery, _deliver, _busy, took_brief, run_of  # noqa: E402,F401 | moved there (W3-B); flat callers keep these names
 
-SLOW_MSG = "timed out waiting for app response"  # a Herdr reply that came late; the prompt may still have landed
-STALLED = "agent_prompt_stalled"  # the one Herdr prompt error a second send can fix
-STATUS_LINE = "Status: DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED"
 FINAL = ("DONE", "DONE_WITH_CONCERNS", "BLOCKED", "APPROVED", "CHANGES_REQUESTED")  # a one-turn worker with one of these is stopped
-SETTLE_MS = 10000  # a stop record must appear within this long after the state change
-DELIVERY_MS = 3000  # the pause between the two state reads that judge a timed-out send (#1293)
 PROBE_MS = 10000  # an unlisted busy worker is probed for existence at most this often
-TOOK_MS = 10000  # a fresh one-turn worker is given this long to start or finish a turn after its brief
 NOTE_MS = 3000  # a stop record that ended a task-notification turn is held this long before it counts as the answer (#1165)
 BG_MS = 300000  # a complete report held as IDLE-BG is collected this long after its bg stop record (#1366)
 SCREEN_LINES = 80  # pane lines a done or idle worker's screen report reads; a screen that fills them may have lost its start
@@ -103,6 +100,7 @@ READ_MS = 10000  # a transcript that lags its stop record is re-read this long b
 ASK = ("Your last turn ended without your report. If your work is not done, finish it first: run any wait in the foreground and do not end your turn to wait. "
        "Then end your reply with your report.")
 HERE = Path(__file__).resolve().parent
+RESUME_CMD = "sl fleet resume"  # the spelling every resume hint prints; fleet_resume.CMD is this
 
 
 TIMEOUT_RE = re.compile(r"^(\d+)(ms|s|m)?$")  # a --timeout value: digits and an optional unit
@@ -136,98 +134,7 @@ def claim(sd: str | Path, wid: str, sent: float | str) -> bool:  # True once per
         return True
 
 
-def now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def sleep(s: float) -> None:
-    time.sleep(s)
-
-
 DOCS = (".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc")  # files that are no code
-
-
-DEST_RE = re.compile(r"""--?destination[ =]+(?:'([^']*)'|"([^"]*)"|([^\s'"`,;.)]+(?:\.[^\s'"`,;.)]+)*))""")  # a destination flag and its value, quoted or bare
-
-
-def named_destinations(text: str | None) -> list[str]:  # the destinations TEXT names after -destination / --destination, deduped in order
-    return list(dict.fromkeys(next(g for g in m.groups() if g is not None) for m in DEST_RE.finditer(text or "")))
-
-
-RUN_ITEM = re.compile(r"^\s*\d+\s+run\b:?\s*(.+)$", re.I)  # a Steps item that runs something
-
-
-PATH_ITEM = re.compile(r"[\w./\\-]+\.\w+")  # a run item that is a file path, not a class or test name
-
-
-def steps_runs(steps: str | None) -> list[str]:  # what a task's Steps line runs beyond its FAIL/PASS runs, deduped in order
-    out: list[str] = []
-    for item in (steps or "").split(","):
-        m = RUN_ITEM.match(item)
-        x: str = m.group(1).replace("`", "").strip() if m else ""
-        if x and not re.match(r"(?i)(fail|pass)\b", x) and x not in out:
-            out.append(x)
-    return out
-
-
-def claimed_files(ledger: str | Path, tasks: Sequence[str]) -> list[str]:  # the files the run's ledger rules to TASKS (`Ruling: Tn also commits F - why`), ledger order
-    import commit_task as ct  # noqa: E402 | lazy
-    return [f for f, t in ct.also_owned(ledger).items() if t in tasks]
-
-
-CLAIMED_NOTE = "(ruled to this task in the run's ledger by commit_task --claim or --also; commit_task commits them with this task)"
-
-
-def task_message(plan: str | Path, tasks: list[str], sl_path: str | Path, superlite_root: str | Path, tier: str = "sonnet", ledger: str | Path | None = None) -> str:
-    plan = Path(plan).resolve()
-    pl = pt.Plan.load(str(plan))
-    mine = [pl.by_id[t] for t in tasks]
-    ids = ", ".join(tasks)
-    owns = [o for t in mine for o in t.owns]
-    also = list(dict.fromkeys(f for t in mine if not t.repo for f in taskmod.also_touches(t) if f not in owns))  # Also-touches files, editable
-    claimed = [f for f in claimed_files(ledger, tasks) if f not in owns and f not in also] if ledger else []
-    others = list(dict.fromkeys(o for t in pl.tasks if t.id not in tasks for o in t.owns if o not in owns and o not in also and o not in claimed))  # own files are never off limits, repeats dropped
-    ext = mine[0].repo if len(mine) == 1 else None  # dispatch never batches an external task
-    root_line = [] if ext else [f"ROOT={pt.stable_root(str(plan)).resolve().as_posix()}"]  # the run root, as build_prime.with_root writes it
-    out = [f"# Task{'s' if len(tasks) > 1 else ''} {ids}", "", f"SUPERLITE={superlite_root}", f"PLAN={plan}", *root_line, f"sl (type it literally in every command): {sl_path}"]
-    if tier == "haiku":
-        out += ["", "Your task text:", ""] + [taskmod.render(pl, t) for t in tasks]
-    else:
-        out += ["Your task text: " + " and ".join(f"`{sl_path} task {t} --plan {plan}`" for t in tasks)]
-    own_line = f"Owns (relative to the task's tree of {ext['root']}): {', '.join(mine[0].written_owns)}" if ext else f"Owns: {', '.join(owns)}"
-    dont = "Do not touch: (nothing else is owned)" if not others else f"Do not touch: {', '.join(others)}" if tier == "haiku" else f"Do not touch: any other file ({len(others)} files belong to other tasks; the prime's task list names their owners)"
-    out += [own_line] + ([taskmod.also_line(also)] if also else []) + ([f"Also edit (claimed): {', '.join(claimed)} {CLAIMED_NOTE}"] if claimed else []) + [dont]
-    cmds = {t.id: testcmd.task_command(t.field_text("tests")) for t in mine} if not ext else {}
-    tail = ", then run the printed `wait:` line in the foreground."
-
-    def line(ts: object, tid: str, tests: list[str], build: bool, code: bool) -> str | None:
-        c = cmds.get(tid)
-        t = pl.by_id[tid]
-        dest = "".join(f" --destination {shlex.quote(d)}" for d in named_destinations(t.field_text("steps") + " " + t.field_text("notes")))
-        if c:
-            return f"`{sl_path} run_tests --task {tid} --background` (runs its **Tests:** cmd=`{c}`)" + tail
-        if build:
-            return f"`{sl_path} run_tests --full --task {tid}{dest} --background` (Tests: build, a build check)" + tail
-        if not code:
-            return None
-        return f"`{sl_path} run_tests --fast {' '.join(tests)} --task {tid}{dest} --background` (or `{sl_path} run_tests --affected --task {tid}{dest} --background`, which picks the tests your change touches)" + tail
-    if ext:
-        out += [f"Verify: `{sl_path} plan_tools external {tasks[0]} --plan {plan} --test` (its **Repo test:** command in the task's tree), not run_tests."]
-    else:
-        for t in mine:
-            tt = testcmd.verify_paths(t.owns)
-            runs = steps_runs(t.field_text("steps"))
-            fast = not cmds.get(t.id) and t.features.get("tests") != "build" and bool(tt)  # only the --fast form takes path items
-            paths = [x for x in runs if PATH_ITEM.fullmatch(x) and testcmd.verify_paths([x]) == [x] and x not in tt] if fast else []
-            ln = line(None, t.id, tt + paths, t.features.get("tests") == "build", bool(tt))
-            out += [("Verify: " if len(mine) == 1 else f"Verify {t.id}: ") + (ln or "no test command (no code file in Owns); check that each owned file exists and says what the task asks.")]
-            rest = [x for x in runs if x not in paths and not (fast and x in tt)]
-            if rest:
-                out += [f"Steps also run{'' if len(mine) == 1 else ' ' + t.id}: {', '.join(rest)}; run each before you report DONE (the Verify line does not cover them)."]
-        if len(mine) > 1:
-            out += ["Batch: run each task's Verify command on its own (the red run too), never one run_tests for several tasks; a `--task Tn` run may use Tn's own tree, which holds Tn's files but not another member's unfinished ones, so each task's change must work without the other's. Report each task's red run on its own line, `Red run Tn: <summary line>`, and give the json block's `red` as an object keyed by task id."]
-    out += ["", f"Reply in at most 200 words, starting with `{STATUS_LINE}` (pick one), then files changed, the test command and its result line, and open questions."]
-    return "\n".join(out) + "\n"
 
 
 def _sections(pl: pt.Plan) -> list[tuple[str, list[str]]]:  # [(package name, [task ids])] of the plan's unfenced `## ` headings
@@ -364,22 +271,6 @@ def review_brief(sd: str | Path, plan: str | Path, tasks: list[str], sl_path: st
     return "\n".join(lines) + "\n"
 
 
-def _records(transcript: str | Path) -> list[dict[str, Any]]:
-    try:
-        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict):
-            out.append(e)
-    return out
-
-
 def _blocks_text(e: dict[str, Any]) -> str | None:  # the text blocks of a message joined; None for a message with a tool_result
     content = (e.get("message") or {}).get("content")
     if isinstance(content, str):
@@ -448,27 +339,6 @@ def report_text(transcript: str | Path) -> str:  # the best text of the latest s
     return max(reversed(texts), key=_rank) if texts else ""  # first maximum = the newest
 
 
-def _stops(sd: str | Path) -> list[dict[str, Any]]:  # the stop records of metrics.jsonl in file order
-    try:
-        lines = (Path(sd) / "metrics.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("ev") == "stop" and isinstance(e.get("t"), int):
-            out.append(e)
-    return out
-
-
-def stop_dir(w: dict[str, Any]) -> Path | None:  # the folder worker record W's stop hook writes to: its state_dir, else the run its launch env names (#1444)
-    own = w.get("state_dir")
-    return Path(own) if own else run_of(w)
-
-
 def session_transcript(w: dict[str, Any]) -> Path | None:  # the transcript of a local worker's recorded Claude session, None when it is not on this machine (#1444)
     launch = w.get("launch") or {}
     sid, cwd = w.get("session"), launch.get("cwd") or w.get("worktree")
@@ -485,28 +355,6 @@ def session_transcript(w: dict[str, Any]) -> Path | None:  # the transcript of a
             path = folder / f"{sid}.jsonl"
             if path.is_file():
                 return path
-    return None
-
-
-def latest_stop(sd: str | Path, wid: str, after_ms: float, stops: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:  # the newest own stop record of WID at or after AFTER_MS; STOPS is a pre-read _stops list
-    try:
-        worker = fs.load(Path(sd))["workers"].get(wid)  # read once
-    except (OSError, ValueError, KeyError):
-        worker = None
-    own = stop_dir(worker or {})  # the folder its stop hook writes to (#580, #1444)
-    other = own is not None and own.resolve() != Path(sd).resolve()
-    sources: list[list[dict[str, Any]] | None] = [_stops(own)] if other else []
-    if not other or not (worker or {}).get("state_dir"):  # a folder only the launch env names falls back to SD (#1444)
-        sources.append(None)  # None: SD's own records, read only when needed
-    for records in sources:
-        if records is None:
-            records = _stops(sd) if stops is None else stops
-        found = None
-        for e in records:
-            if e.get("agent_id") == wid and e["t"] >= after_ms and (found is None or e["t"] >= found["t"]) and own_stop(e, worker if (worker or {}).get("role") == "lead" else None):
-                found = e
-        if found is not None:
-            return found
     return None
 
 
@@ -528,7 +376,7 @@ def baseline_k(sd: str | Path, wid: str) -> float | None:  # context after READY
     cached = fs.load(sd)["workers"].get(wid, {}).get("baseline_k")
     if isinstance(cached, (int, float)):
         return cached
-    last = latest_stop(sd, wid, 0)  # every stop of one worker shares its session transcript; ready_k cuts it at the second turn
+    last = wire.latest_stop(sd, wid, 0)  # every stop of one worker shares its session transcript; ready_k cuts it at the second turn
     k = ready_k(last["transcript"]) if last and last.get("transcript") else None
     if k is None:
         return None
@@ -540,52 +388,12 @@ def baseline_k(sd: str | Path, wid: str) -> float | None:  # context after READY
     return k
 
 
-def machine_of(sd: str | Path, wid: str) -> str | None:  # the saved Herdr machine WID runs on; None for a local or unknown worker
-    try:
-        machine = fs.load(Path(sd))["workers"].get(wid, {}).get("machine")
-        return str(machine) if machine else None
-    except (OSError, ValueError, KeyError):
-        return None
-
-
-def _on(machine: str | None) -> AbstractContextManager[object]:  # Herdr calls inside route to MACHINE; a local worker needs no routing
-    return hc.on(machine) if machine else contextlib.nullcontext()
-
-
-def _fleet() -> ModuleType:  # the fleet module, loaded on demand (it imports this one)
-    return importlib.import_module("fleet")
-
-
 def _remote() -> ModuleType:  # the remote worker module, loaded on demand (it imports this one)
     return importlib.import_module("fleet_remote_worker")
 
 
-def pane_title(sd: str | Path, wid: str, label: str, status: str = "") -> str:  # `<full name of label> <worker> [status]`; a lead is named by its worktree, an unknown worker by the run
-    w = fs.load(Path(sd))["workers"].get(wid) or {}
-    root = Path(w["worktree"]) if w.get("worktree") else None
-    return " ".join(x for x in (fs.full_name(sd, label, root), wid, status) if x)
-
-
-def pane_label(sd: str | Path, wid: str, text: str, timeout_ms: int | None = None) -> bool:  # rename the worker's Herdr pane; a Herdr failure or an unknown worker never matters, a wrong verb or a missing hc.call does
-    try:
-        w = fs.load(Path(sd))["workers"][wid]
-        if wb.of_worker(w) != "herdr":  # a T3 thread has no pane: its backend names the thread
-            return wb.for_worker(w, hc).label(Path(sd), wid, text, timeout_ms)
-        pane = w["pane_id"]
-        args = ["pane", "rename", pane, text]
-        with _on(machine_of(sd, wid)):
-            hc.call(args) if timeout_ms is None else hc.call(args, timeout_ms=timeout_ms)  # a caller's default timeout stays hc's own
-        return True
-    except (hc.HerdrError, KeyError):
-        return False
-
-
-def waiting_bg(rec: dict[str, Any] | None) -> bool:  # True for a stop record of a turn that ended while the worker's own background work runs (#1180)
-    return bool(rec) and rec.get("bg") is True
-
-
 def bg_released(rec: dict[str, Any], st: str | None, now: float) -> bool:  # True when a held bg stop is the answer: BG_MS old, a json-valid report, pane not working; fleet wait and backlog wait (#1366, #1409)
-    tr = rec.get("transcript") if waiting_bg(rec) else None
+    tr = rec.get("transcript") if wire.waiting_bg(rec) else None
     return bool(tr) and st != "working" and now - int(rec["t"]) >= BG_MS and _rank(report_text(tr)) == 3
 
 
@@ -596,83 +404,7 @@ def stopped(sd: str | Path, wid: str, t_ms: int, bg: bool = False) -> bool:  # t
         return False
     label = w.get("task") or w.get("last_task") or wid
     status = "idle with background work" if bg else "reported, waiting for coordinator"
-    return pane_label(sd, wid, pane_title(sd, wid, label, status), 3000)
-
-
-def _prompt(name: str, msg: str, judge: Callable[[], str] | None = None) -> None:  # prompt NAME; one resend after a stall or a slow reply that did not land; JUDGE() names a slow send's delivery, else a working agent counts as landed
-    try:
-        hc.prompt(name, msg, ["working"], 15000)
-        return
-    except hc.HerdrError as e:
-        code, text = getattr(e, "code", ""), str(getattr(e, "message", "") or e)
-        if code == STALLED:
-            pass
-        elif SLOW_MSG not in text:
-            raise
-        elif judge is None:
-            try:
-                state = hc.agent_state(name)
-            except hc.HerdrError:
-                state = None
-            if state == "working":  # the prompt landed
-                return
-        else:
-            word = judge()
-            if word == "queued":
-                return
-            if word != "not delivered":
-                e.delivery = word  # judged: the caller does not judge again
-                raise
-    hc.prompt(name, msg, ["working"], 15000)  # resent once; a second failure propagates
-
-
-def _timed_out(e: hc.HerdrError) -> bool:  # a Herdr error after which the prompt may still have landed
-    late: bool = getattr(e, "code", "") == "timeout" or "timed out" in str(getattr(e, "message", "") or e)
-    return late
-
-
-def delivery(sd: str | Path, wid: str, name: str, msg: str, sent: int, was_busy: bool = False) -> str:  # whether a timed-out send of MSG at SENT landed: "queued", "not delivered" or "unknown"; WAS_BUSY: a working agent proves nothing (#1293)
-    states = []
-    for again in (False, True):
-        if again:
-            sleep(DELIVERY_MS / 1000)
-        if latest_stop(sd, wid, sent) is not None:
-            return "unknown" if was_busy else "queued"  # a busy worker's stop record may end the earlier turn
-        try:
-            now = hc.agent_state(name)
-        except hc.HerdrError:
-            now = None
-        if now == "working" and not was_busy:
-            return "queued"
-        states.append(now)
-    if any(x not in ("idle", "done") for x in states):
-        return "unknown"
-    try:
-        screen = hc.read_screen(name)
-    except hc.HerdrError:
-        return "unknown"
-    return "unknown" if " ".join(msg.split())[:40] in " ".join(screen.split()) else "not delivered"
-
-
-def _say_delivery(wid: str, label: str, word: str, why: str, claimed: bool = True) -> None:  # the one stderr line of a judged send; CLAIMED: a repeat of LABEL is refused
-    tail = "; not resent" if word == "queued" else f"; a resend of {label} is refused until {wid} reports or sl fleet stop {wid}" if word == "unknown" and claimed else ""
-    print(f"{wid} {label} {'delivery unknown' if word == 'unknown' else word} (Herdr: {why}){tail}", file=sys.stderr)
-
-
-def _deliver(sd: str | Path, wid: str, label: str, name: str, msg: str, sent: int, was_busy: bool = False, claimed: bool = True) -> None:  # prompt NAME, judging a timed-out send once: returns when it counts as sent, else raises with `.delivery` set
-    def judge(why: str = SLOW_MSG) -> str:
-        word = delivery(sd, wid, name, msg, sent, was_busy)
-        _say_delivery(wid, label, word, why, claimed)
-        return word
-
-    try:
-        _prompt(name, msg, judge)
-    except hc.HerdrError as e:
-        if getattr(e, "delivery", None) or not _timed_out(e):
-            raise
-        e.delivery = judge(str(getattr(e, "message", "") or e))
-        if e.delivery != "queued":
-            raise
+    return wire.pane_label(sd, wid, wire.pane_title(sd, wid, label, status), 3000)
 
 
 def _stopping_text(sd: str | Path, wid: str) -> str:
@@ -697,8 +429,8 @@ def claim_send(sd: str | Path, wid: str, label: str, t: int) -> str | None:  # r
         elif w.get("state") == "busy" and w.get("task") == label:
             t0 = int(w.get("sent") or 0)
         if t0 is not None:
-            last = latest_stop(sd, wid, t0)
-            if last is None or waiting_bg(last):
+            last = wire.latest_stop(sd, wid, t0)
+            if last is None or wire.waiting_bg(last):
                 return f"{wid} already has {label} queued or running (sent {max(0, t - t0) // 1000} s ago, no report yet): sl fleet wait {wid} takes its report, sl fleet stop {wid} ends it"
         w["pending"] = {"label": label, "t": t}
         fs.save(sd, data)
@@ -716,7 +448,7 @@ def _unclaim(sd: str | Path, wid: str, label: str) -> None:  # drop WID's pendin
 
 @contextlib.contextmanager
 def _claimed(sd: str | Path, wid: str, label: str) -> Generator[None]:  # one guarded send of LABEL: refused as a `send_pending` HerdrError; a failure drops the claim unless the delivery is unknown
-    why = claim_send(sd, wid, label, now_ms())
+    why = claim_send(sd, wid, label, wire.now_ms())
     if why:
         raise hc.HerdrError("send_pending", why)
     try:
@@ -731,9 +463,9 @@ def _remote_send(sd: str | Path, wid: str, label: str, call: Callable[[], object
     try:
         out = call()
     except hc.HerdrError as e:
-        if _timed_out(e):
+        if wire._timed_out(e):
             e.delivery = "unknown"
-            _say_delivery(wid, label, "unknown", str(getattr(e, "message", "") or e))
+            wire._say_delivery(wid, label, "unknown", str(getattr(e, "message", "") or e))
         raise
     _unclaim(sd, wid, label)
     return out
@@ -769,13 +501,13 @@ def send(sd: str | Path, plan: str | Path, wid: str, tasks: list[str], sl_path: 
             _remote_send(sd, wid, label, lambda: _remote().send_task(sd, wid, plan, tasks, sl_path))
             _tel_dispatch(sd, wid, label, tasks)
             return label
-        msg = task_message(plan, tasks, sl_path, superlite_root, w.get("tier", "sonnet"), ledger=sd / "progress.md")
-        sent = now_ms()
-        with _on(w.get("machine")):
+        msg = wire.task_message(plan, tasks, sl_path, superlite_root, w.get("tier", "sonnet"), ledger=sd / "progress.md")
+        sent = wire.now_ms()
+        with wire._on(w.get("machine")):
             wb.for_worker(w, hc).send(sd, wid, w, label, msg, sent, w.get("state") == "busy")
         pt.record_sent(sd, str(plan), tasks)  # the blocks as sent, for lint --stable (#1315)
-        _busy(sd, wid, label, sent)
-    pane_label(sd, wid, pane_title(sd, wid, label))
+        wire._busy(sd, wid, label, sent)
+    wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
     print(f"{wid} {label} sent")
     _tel_dispatch(sd, wid, label, tasks)
     return label
@@ -785,38 +517,6 @@ def _write_remote(w: dict[str, Any]) -> bool:  # a worker on a saved machine tha
     return bool(w.get("machine") and (w.get("remote") or {}).get("write"))
 
 
-def _busy(sd: str | Path, wid: str, label: str, sent: int, brief: str | None = None) -> None:  # worker busy on LABEL since SENT, in the pool too (a worker the pool lacks is fine); BRIEF is remembered for a respawn
-    pp = Path(sd) / "pool.json"
-    with fs.locked(sd):  # serialise the fleet.json and pool.json read-change-save
-        data = fs.load(sd)
-        if wid not in data["workers"]:
-            raise KeyError(wid)
-        data["workers"][wid].update({"state": "busy", "task": label, "sent": sent, "brief": brief})
-        data["workers"][wid].pop("pending", None)  # the send landed (#1293)
-        fs.save(sd, data)
-        if pp.exists():
-            pdata = pool.load(pp)
-            try:
-                pool.busy(pdata, wid, label, sent)
-                pool.save(pp, pdata)
-            except KeyError:  # a worker the pool does not know
-                pass
-
-
-def took_brief(sd: str | Path, wid: str, name: str, sent_ms: int) -> bool:  # False when the pane went idle after the send with no turn of its own; a failed wait counts as taken
-    try:
-        hc.wait_state(name, ["idle", "done"], TOOK_MS)
-    except hc.HerdrError:  # a timeout means it is still working
-        return True
-    end = now_ms() + SETTLE_MS  # a stop record can lag the state change by up to SETTLE_MS
-    while True:
-        if latest_stop(sd, wid, sent_ms) is not None:
-            return True
-        if now_ms() >= end:
-            return False
-        sleep(0.5)
-
-
 def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", full: bool = False, preface: str = "") -> object:
     """Tell worker WID to read the brief file and answer as its role's report contract says; returns the label
     (LABEL, else the brief's stem). FileNotFoundError for a missing brief, KeyError for an unknown worker,
@@ -824,7 +524,7 @@ def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", ful
     sd = Path(sd)
     label = label or Path(brief).stem
     with _claimed(sd, wid, label):
-        if machine_of(sd, wid):  # a remote worker: its own module copies the brief and prompts inside on(machine)
+        if wire.machine_of(sd, wid):  # a remote worker: its own module copies the brief and prompts inside on(machine)
             out = _remote_send(sd, wid, label, lambda: _remote().send_brief(sd, wid, brief, label))  # it prints the one `sent` line
             _tel_dispatch(sd, wid, out if isinstance(out, str) and out else label)
             _record_review(sd, wid, label)
@@ -836,19 +536,19 @@ def send_brief(sd: str | Path, wid: str, brief: str | Path, label: str = "", ful
         role = w.get("role") or "implementer"
         msg = fleet_report.brief_message(role, str(path), full) if full else fleet_report.brief_message(role, str(path))
         msg = f"{preface} {msg}" if preface else msg
-        sent = now_ms()
+        sent = wire.now_ms()
         be = wb.for_worker(w, hc)
         first = bool(w.get("one_turn")) and not w.get("sent")  # a fresh one-turn worker may drop its brief
         was_busy = w.get("state") == "busy"
         be.send(sd, wid, w, label, msg, sent, was_busy)
         if first and not be.took(sd, wid, w, sent):
             print(f"{wid}: brief not taken (the pane went idle with no turn); resending once", file=sys.stderr)
-            sent = now_ms()
+            sent = wire.now_ms()
             be.send(sd, wid, w, label, msg, sent, was_busy)
             if not be.took(sd, wid, w, sent):
                 raise hc.HerdrError("brief_not_taken", "brief not taken after one resend")
-        _busy(sd, wid, label, sent, str(path))
-        pane_label(sd, wid, pane_title(sd, wid, label))
+        wire._busy(sd, wid, label, sent, str(path))
+        wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
         print(f"{wid} {label} sent")
         _tel_dispatch(sd, wid, label)
         _record_review(sd, wid, label)
@@ -923,13 +623,13 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:
     fs.worker_name(sd, wid)  # KeyError for an unknown worker
     if (why := stopping_refusal(sd, wid)) is not None:
         raise hc.HerdrError("send_pending", why)
-    sent = now_ms()
+    sent = wire.now_ms()
     wrec = fs.load(sd)["workers"].get(wid, {})
     role = wrec.get("role") or "implementer"
     contract = report_contract(wrec)
     msg = f"{text}\n\n{contract}" if contract else text
     brief = lead_brief(wrec) if role == "lead" else None
-    last = latest_stop(sd, wid, int(wrec.get("sent") or 0)) if brief is not None else None
+    last = wire.latest_stop(sd, wid, int(wrec.get("sent") or 0)) if brief is not None else None
     if last is not None and brief is not None and " ".join(str(last.get("last") or "").split()) == "READY":  # the lead stopped after READY alone: its brief never ran
         msg = fleet_report.brief_message("lead", str(brief.resolve()))
         print(f"{wid} brief resent (its last stop said only READY)")
@@ -939,7 +639,7 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:
                 msg = f"{reopen_line()}\n\n{msg}"
         except Exception:  # noqa: BLE001
             pass
-    with _on(wrec.get("machine")):  # never refused, only judged on a timeout (#1293)
+    with wire._on(wrec.get("machine")):  # never refused, only judged on a timeout (#1293)
         wb.for_worker(wrec, hc).send(sd, wid, wrec, wrec.get("task") or wrec.get("last_task") or wid, msg, sent, wrec.get("state") == "busy", claimed=False)
     task = None
     with fs.locked(sd):
@@ -951,13 +651,8 @@ def send_text(sd: str | Path, wid: str, text: str) -> None:
                 w.update({"state": "busy", "task": task, "sent": sent})
                 fs.save(sd, data)
     if task:
-        pane_label(sd, wid, pane_title(sd, wid, task))
+        wire.pane_label(sd, wid, wire.pane_title(sd, wid, task))
     print(f"{wid} text sent")
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
 
 
 def _ready(sd: str | Path, wid: str, label: str) -> None:  # one lock-held write: ready, no task, LABEL remembered as the last task
@@ -971,9 +666,224 @@ def _ready(sd: str | Path, wid: str, label: str) -> None:  # one lock-held write
             fs.save(sd, data)
 
 
+_LEAD_STOP: list[Callable[[dict[str, Any]], str | None]] = []  # the run archive a stopped plan lead takes (fleet_lead.archive_lead_run), registered by fleet_lead, which sits above this module
+
+
+def on_lead_stop(archive: Callable[[dict[str, Any]], str | None]) -> None:  # fleet_lead registers its run archive at import; a later call replaces it
+    _LEAD_STOP[:] = [archive]
+
+
+def report_refusal(sd: str | Path, brief: str | Path, label: str, project: str | Path) -> str | None:  # the refusal when BRIEF names the worker's own report file, which fleet wait overwrites (#1094), else None
+    rid = label.split(",")[0]
+    rd = Path(sd).resolve() / "fleet" / "reports"
+    reserved = {rd / f"{rid}.md", rd / f"{rid}.json"}
+    text = Path(brief).read_text(encoding="utf-8", errors="replace")  # an unreadable outside brief keeps its location line (#1363)
+    rx = r"(?:file://)?([^\s`'\"()\[\]{}<>,;:=]*fleet/reports/" + re.escape(rid) + r"\.(?:md|json))(?![\w-]|\.\w)"
+    for m in re.finditer(rx, text):
+        tok = m.group(1)
+        p = Path(os.path.expanduser(tok))
+        cands = [p] if p.is_absolute() else [Path(project) / tok, Path(sd) / tok, Path(sd).parent / tok]
+        if any(c.resolve() in reserved for c in cands):
+            return (f"error: brief {Path(brief).resolve()} names {tok}: fleet wait saves the worker's reply as {rd}/{rid}.md and {rd}/{rid}.json "
+                    f"and would overwrite a report the worker writes there; name another file, such as {rd}/{rid}-full.md (#1094)")
+    return None
+
+
+def _output_line(brief: str | Path, root: str | Path, sd: str | Path, who: str) -> Path | None:  # the file on BRIEF's `Output:` line, absolute and inside root or sd, or None without the line
+    text = Path(brief).read_text(encoding="utf-8")
+    raw, bad = output_line(text)
+    if bad:  # an Output: line without a path is refused, never dropped (#1363)
+        raise ValueError(f"{who} brief {Path(brief).resolve()} has an Output: line without a file path: `{bad}`; write Output: <file> with the path as its first word "
+                         "(a list marker, bold label, backticks or a trailing note may stay) (#1363)")
+    if raw is None:
+        return None
+    out = Path(os.path.normpath(Path(raw) if os.path.isabs(raw) else Path(root) / raw))
+    real = out.resolve()
+    for base in (Path(root), Path(sd)):
+        b = base.resolve()
+        if real == b or b in real.parents:  # resolved containment only: a symlink cannot lead out
+            return real
+    raise ValueError(f"{who} output {out} is outside {root} and {sd}")
+
+
+def writer_output(brief: str | Path, root: str | Path, sd: str | Path) -> Path:  # the one file a writer brief names on its `Output:` line, which it must have
+    out = _output_line(brief, root, sd, "writer")
+    if out is None:
+        raise ValueError(f"writer brief {Path(brief).resolve()} names no Output: <file> line")
+    return out
+
+
+def research_output(brief: str | Path, root: str | Path, sd: str | Path) -> Path | None:  # the one file a research brief may name for its worker to write, else None (#1252)
+    return _output_line(brief, root, sd, "research")
+
+
+def _close_machine_workspace(sd: str | Path, machine: str) -> None:  # the last live worker of `machine` stopped: forget and close its workspace
+    with fs.locked(sd):
+        data = fs.load(sd)
+        if [v for v in data["workers"].values() if v.get("machine") == machine and v.get("state") != "stopped"]:
+            return
+        slot = (data.get("machines") or {}).pop(machine, None)
+        if not slot:
+            return
+        fs.save(sd, data)  # state first, as for the local workspace
+    try:
+        with hc.on(machine):
+            hc.close_workspace(slot["workspace_id"])
+    except hc.HerdrError:
+        pass
+
+
+def _settle_line(w: dict[str, Any]) -> str:  # the t3-settle line the lead model acts on once a T3 worker's thread is done (#1565)
+    return str(importlib.import_module("t3_client").settle_line(str(w.get("thread"))))
+
+
+def _after_stop(sd: Path, wid: str, w: dict[str, Any], pdata: dict[str, Any] | None) -> None:  # the tail of every finished stop: dropped task, telemetry, worker tree, pool entry
+    _record_dropped(sd, wid, w)
+    panes._tel_worker_stop(sd, w, "STOPPED")
+    if sd.name == ".superlite":  # the worker's tree is no longer needed (#614)
+        try:
+            import trees  # noqa: E402 | lazy
+            if not trees.is_busy(sd.parent, f"worker-{wid}"):
+                trees.drop(sd.parent, f"worker-{wid}")
+        except Exception:  # noqa: BLE001 | cleanup is best effort
+            pass
+    if pdata is not None:
+        pool.remove(pdata, wid)
+
+
+def finish_stopping(sd: str | Path) -> list[str]:  # finish every `stopping` T3 worker whose thread is idle or gone: stopped, registry retired, pool entry dropped; one line each (spec 6)
+    sd = Path(sd)
+    stopping = {k: v for k, v in fs.workers(sd).items() if v.get("state") == "stopping" and wb.of_worker(v) == "t3"}
+    if not stopping:
+        return []
+    sts, listed = wb.get("t3", hc).states([sd])
+    p = sd / "pool.json"
+    pdata = pool.load(p) if p.exists() else None
+    lines: list[str] = []
+    for wid, w in stopping.items():
+        st, known = wb.lookup(sts, listed, sd, wid, w)
+        if not known or st not in (None, "idle"):  # still working, blocked or unreadable: the interrupt is pending
+            continue
+        with fs.locked(sd):  # one caller finishes a worker: a concurrent wait loop and command both read it `stopping`
+            data = fs.load(sd)
+            cur = data["workers"].get(wid)
+            if cur is None or cur.get("state") != "stopping":
+                continue
+            cur.update({"state": "stopped", "task": None})
+            fs.save(sd, data)
+        if w.get("nonce"):
+            importlib.import_module("t3_registry").retire(str(w["nonce"]))
+        _after_stop(sd, wid, w, pdata)
+        lines.append(f"{wid} stopped (thread {w.get('thread')} {'gone' if st is None else st})")
+        if st is not None and w.get("thread"):  # an idle thread is settled; a gone one is not in T3 any more (#1565)
+            lines.append(_settle_line(w))
+    if pdata is not None and lines:
+        pool.save(p, pdata)
+    return lines
+
+
+def stop(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, keep_workspace: bool = False, every: bool = False) -> list[str]:  # the workers stopped; a T3 worker with a pending interrupt is not in it (see _stop_run)
+    return _stop_run(sd, ids, all_, keep_workspace, every)[0]
+
+
+def _stop_run(sd: str | Path, ids: Sequence[str] | None = None, all_: bool = False, keep_workspace: bool = False, every: bool = False) -> tuple[list[str], list[str]]:  # (stopped ids, ids left `stopping`)
+    sd = Path(sd)
+    for line in finish_stopping(sd):  # a pending interrupt that landed since the last command
+        print(line)
+    live = {k: v for k, v in fs.workers(sd).items() if v.get("state") != "stopped"}
+    targets: list[str] = ([k for k, v in live.items() if every or of_run(sd, v)] if all_ else [i for i in (ids or []) if i in live])  # all_ stays in this run, every takes all runs (#1164)
+    pending: list[str] = []
+    p = sd / "pool.json"
+    pdata = pool.load(p) if p.exists() else None
+    for wid in targets:
+        if live[wid].get("machine"):  # a remote worker: exit, close and tree drop run on its machine
+            import fleet_remote_worker as frw  # noqa: E402 | lazy
+            frw.stop(sd, wid)
+            _record_dropped(sd, wid, live[wid])
+            if pdata is not None:
+                pool.remove(pdata, wid)
+            _close_machine_workspace(sd, live[wid]["machine"])
+            continue
+        if live[wid].get("role") == "lead" and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a lead's workers exit before the lead
+            try:
+                stop(Path(live[wid]["lead_sd"]), all_=True)
+            except Exception:  # noqa: BLE001
+                pass
+        if wb.of_worker(live[wid]) == "herdr":  # herdr: exit the agent (a lean agent gets no /exit: close_pane ends it, #930), close the pane
+            result = wb.for_worker(live[wid], hc).stop(sd, wid, live[wid])
+        else:  # a T3 backend prints its stop line itself; the commands print it with the worker id; a stopped T3 thread gets a t3-settle line (#1565)
+            with contextlib.redirect_stdout(_io.StringIO()):
+                result = wb.for_worker(live[wid], hc).stop(sd, wid, live[wid])
+        if result == "stopping":  # an interrupt is pending: the worker stays busy, its task and pool entry stay reserved (spec 6)
+            fs.set_state(sd, wid, "stopping", live[wid].get("task"))
+            pending.append(wid)
+            continue
+        fs.set_state(sd, wid, "stopped")
+        if wb.of_worker(live[wid]) == "t3" and live[wid].get("thread"):  # the thread is done: print the settle line next to the stop lines (#1565)
+            print(_settle_line(live[wid]))
+        if live[wid].get("role") == "lead" and live[wid].get("plan") and live[wid].get("lead_sd") and Path(live[wid]["lead_sd"]).is_dir():  # a plan lead's run reaches the main checkout before its worktree can go (#1418)
+            if not _LEAD_STOP:  # never a silent skip: the run would stay in the worktree that goes next
+                raise RuntimeError("fleet stop of a plan lead needs fleet_lead loaded, which registers the run archive (fleet_io.on_lead_stop)")
+            try:
+                line = _LEAD_STOP[0](live[wid])
+                if line:
+                    print(f"{wid} {line}", file=sys.stderr)
+            except Exception:  # noqa: BLE001 | never fails the stop
+                pass
+        _after_stop(sd, wid, live[wid], pdata)
+    if pdata is not None and targets:
+        pool.save(p, pdata)
+    data = fs.load(sd)
+    if data.get("workspace_id") and not [v for v in data["workers"].values() if v.get("state") != "stopped" and not v.get("machine")]:
+        fs.set_workspace(sd, None, None)  # state first: closing the workspace kills the pane of a caller that runs inside it
+        if not keep_workspace:  # `off` closes it itself, after it has said so
+            try:
+                hc.close_workspace(data["workspace_id"])
+            except hc.HerdrError:
+                pass
+    return [t for t in targets if t not in pending], pending
+
+
+def _record_dropped(sd: str | Path, wid: str, before: dict[str, Any]) -> None:  # the task a stop left uncollected, kept on the record; a stop with no task clears an older one (#1366)
+    with fs.locked(sd):
+        data = fs.load(sd)
+        w = data["workers"].get(wid)
+        if w is None:
+            return
+        collected = before.get("sent") and w.get("collected") == before.get("sent")  # a wait took the report while the agent exited
+        if before.get("task") and not collected:
+            w.update({"dropped": before["task"], "dropped_sent": before.get("sent")})
+        else:
+            w.pop("dropped", None)
+            w.pop("dropped_sent", None)
+        fs.save(sd, data)
+
+
+def before_footer(text: str, block: str) -> str:  # TEXT with BLOCK appended; before a review packet's `End of packet (N lines)` footer, whose counts it updates (#1693)
+    body, _, last = text.rstrip("\n").rpartition("\n")
+    if not re.fullmatch(r"End of packet \(\d+ lines\)", last):
+        return text.rstrip("\n") + "\n\n" + block
+    body = body.rstrip("\n") + "\n\n" + block.rstrip("\n")
+    n = body.count("\n") + 1 + 2  # the blank line and the End line, as pt_review counts
+    head = f"This packet has {n} lines and ends with `End of packet ({n} lines)`"
+    body = re.sub(r"This packet has \d+ lines and ends with `End of packet \(\d+ lines\)`", head, body, count=1)  # the head line only, not a quote of it
+    return body + f"\n\nEnd of packet ({n} lines)\n"
+
+
+def with_constraints(text: str, plan: str | Path | None) -> str:  # TEXT with the plan's Global constraints appended as one section; unchanged when it has them, no plan, or none stated (#635); review and fix briefs keep it by ruling (#1059)
+    if plan is None or re.search(r"^#{1,4}\s+Global constraints", text, re.I | re.M):
+        return text
+    from superlite.core import plan as core_plan  # noqa: E402 | lazy
+    import wave0  # noqa: E402 | lazy
+    lines = wave0.constraint_lines(core_plan.Plan.load(str(plan)))
+    if not lines:
+        return text
+    return before_footer(text, "## Global constraints\n\n" + "\n".join(lines) + "\n")
+
+
 def _stop_worker(sd: str | Path, wid: str) -> None:
     try:  # a failed stop must not lose the report
-        importlib.import_module("fleet").stop(sd, [wid])
+        stop(sd, [wid])
     except Exception:
         pass
 
@@ -988,7 +898,7 @@ def _lags(text: str, last: str, label: str) -> bool:  # the transcript text is b
 def turn_report(sd: str | Path, wid: str, w: dict[str, Any]) -> tuple[str, str]:  # (the report of a local worker's newest transcript turn, "") or ("", why the screen is read instead) (#1180, #1444)
     if w.get("machine"):  # a remote transcript is not on this machine
         return "", f"transcript on {w['machine']}"
-    tr = (latest_stop(sd, wid, 0) or {}).get("transcript")  # an older stop record names the session transcript
+    tr = (wire.latest_stop(sd, wid, 0) or {}).get("transcript")  # an older stop record names the session transcript
     if not tr or not Path(tr).is_file():
         tr = session_transcript(w)
     if not tr:
@@ -1031,11 +941,11 @@ def _tel_finish(sd: str | Path, wid: str, w: dict[str, Any], rep: dict[str, Any]
             cur["tel_stop"] = key
             fs.save(Path(sd), data)
         role = w.get("role") or "implementer"
-        stop = latest_stop(sd, wid, sent) if sent else None
+        stop = wire.latest_stop(sd, wid, sent) if sent else None
         use = _usage_since((stop or {}).get("transcript"), sent / 1000)
         tid = (re.match(r"T\d+", label or "") or [None])[0]
         _tel("agent_stop", sd, task=tid, role=role, model=w.get("model") or w.get("tier"), effort=None, account=w.get("account"), machine=w.get("machine") or None,
-             duration_s=round((now_ms() - sent) / 1000, 1) if sent else None, status=rep["status"], agent_session=cur.get("session"), **use)
+             duration_s=round((wire.now_ms() - sent) / 1000, 1) if sent else None, status=rep["status"], agent_session=cur.get("session"), **use)
         kind = {"package-reviewer": "package", "final-reviewer": "final"}.get(role)
         if kind:
             import telemetry  # noqa: E402 | lazy
@@ -1049,7 +959,7 @@ def _tel_finish(sd: str | Path, wid: str, w: dict[str, Any], rep: dict[str, Any]
 
 def report_dir(sd: str | Path, w: dict[str, Any]) -> Path:  # the report folder of worker record W: its own run's, else the waiting run's SD
     home = Path(sd) / "fleet" / "reports"
-    sdir = stop_dir(w)
+    sdir = wire.stop_dir(w)
     if not sdir:
         return home
     run = Path(sdir)
@@ -1080,10 +990,7 @@ def _asks_main(w: dict[str, Any]) -> bool:  # True for a lead whose question.jso
 def _reds_before(jp: str | Path, w: dict[str, Any]) -> dict[str, str]:  # the proven red runs of the implementer report at JP that a new implementer report overwrites, with those it carried already (#1379)
     if (w.get("role") or "implementer") != "implementer":
         return {}
-    try:
-        old = json.loads(Path(jp).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    old = read_json(jp)
     if not isinstance(old, dict) or old.get("role") != "implementer":
         return {}
     carried = old.get("reds_before")
@@ -1117,7 +1024,7 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     before = _reds_before(jp, w)
     if before:
         extra["reds_before"] = before
-    _write(jp, json.dumps({**rep, **extra, **({"partial": True} if part else {}), "id": wid, "label": label, "role": w.get("role") or "implementer", "source": source, "report": str(mp)}, indent=2) + "\n")
+    write_atomic(jp, json.dumps({**rep, **extra, **({"partial": True} if part else {}), "id": wid, "label": label, "role": w.get("role") or "implementer", "source": source, "report": str(mp)}, indent=2) + "\n")
     if role == "final-reviewer" and rep["status"] in ("APPROVED", "CHANGES_REQUESTED"):
         try:  # the Stop hook reads the kept file when no stop record names the verdict; a failed keep must not lose the report
             ra = importlib.import_module("run_archive")
@@ -1148,7 +1055,7 @@ def _finish(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
         body = f"UNKNOWN (transcript empty or behind its stop record after {READ_MS // 1000} s: {cut[0]})\n\n" + (text + "\n\n" if text.strip() else "") + "Stop record line (cut at 160 chars, not the report):\n" + cut[1] + "\n\nLast pane lines:\n" + (tail or "")
     else:
         body = CUT_NOTE + "\n\n" + text if source == "screen" and tail is None and len(text.splitlines()) >= SCREEN_LINES else text if tail is None else "UNKNOWN (turn ended without a report)\n\n" + text + "\n\nLast pane lines:\n" + tail
-    _write(mp, body)
+    write_atomic(mp, body)
     rep, unrun, part = _result(sd, wid, w, text, source, label, jp, mp, bg=bg, screen_why=screen_why)
     n = len(rep["findings"])
     nc = len(rep.get("concerns") or [])
@@ -1159,7 +1066,7 @@ def _finish(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
         print(f"{wid} {label} DONE_WITH_CONCERNS without concerns: read {mp}")
     _tel_finish(sd, wid, w, rep, label)
     _ready(sd, wid, label)
-    pane_label(sd, wid, pane_title(sd, wid, label, "reported, waiting for coordinator"))  # before the worker may be stopped
+    wire.pane_label(sd, wid, wire.pane_title(sd, wid, label, "reported, waiting for coordinator"))  # before the worker may be stopped
     _release(sd, wid, w, rep)
     return {"id": wid, "task": label, "status": rep["status"], "report": str(jp), "source": source, "findings": n, "role": w.get("role") or "implementer", **({"partial": True} if part else {}), **({"question": question} if question else {})}
 
@@ -1190,10 +1097,7 @@ def recollect(sd: str | Path, wid: str) -> int:  # bring a remote write worker's
     mp, jp = rdir / f"{rid}.md", rdir / f"{rid}.json"
     if not mp.is_file():
         return _refuse(f"{wid} {label}: no report file in {rdir}")
-    try:
-        old = json.loads(jp.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        old = {}
+    old = read_object(jp)
     if old.get("collected"):
         print(f"{wid} {label} already collected: {jp}")
         return frc.grant(sd, wid) if frc.saved(sd, wid) else 0
@@ -1213,7 +1117,7 @@ def _pane_tail(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # the last 
     try:
         if wb.of_worker(w) != "herdr":
             return wb.for_worker(w, hc).read(Path(sd), wid, w, 20, "recent")
-        with _on(w.get("machine")):
+        with wire._on(w.get("machine")):
             return hc.read_screen(fs.name_of(sd, wid, w), 20, "recent")
     except hc.HerdrError as e:
         return f"(no screen: {e})"
@@ -1222,7 +1126,7 @@ def _pane_tail(sd: str | Path, wid: str, w: dict[str, Any]) -> str:  # the last 
 def _finish_layer(sd: str | Path, wid: str, w: dict[str, Any], r: dict[str, Any]) -> dict[str, Any]:  # a finished layer worker: its result as json and two lines, then the worker is stopped
     label = w.get("task") or wid
     jp = report_dir(sd, w) / f"{label.split(',')[0]}.json"
-    _write(jp, json.dumps({**r, "id": wid, "label": label, "role": "layer"}, indent=2) + "\n")
+    write_atomic(jp, json.dumps({**r, "id": wid, "label": label, "role": "layer"}, indent=2) + "\n")
     print(f"{wid} {label} {r['status']} exit={r['exit']} {r['log']}")
     print(f"  {r['last']}")
     _ready(sd, wid, label)
@@ -1235,13 +1139,13 @@ def _ask(sd: str | Path, wid: str, w: dict[str, Any], after: int = 0) -> bool | 
     asked = int(w.get("asked") or 0)
     if role in ("lead", "layer") or (asked and asked == int(w.get("sent") or 0)) or stopping_refusal(sd, wid) is not None or w.get("state") == "stopped":  # a stopping or stopped worker is never asked
         return None
-    sent = max(now_ms(), after + 1)  # newer than the stop record it answers, whatever the clocks say
+    sent = max(wire.now_ms(), after + 1)  # newer than the stop record it answers, whatever the clocks say
     try:
         if wb.of_worker(w) != "herdr":  # one send, no screen judging
             wb.for_worker(w, hc).send(Path(sd), wid, w, w.get("task") or wid, ASK + " " + report_contract(w), sent)
         else:
-            with _on(w.get("machine")):
-                _prompt(fs.name_of(sd, wid, w), ASK + " " + report_contract(w))
+            with wire._on(w.get("machine")):
+                wire._prompt(fs.name_of(sd, wid, w), ASK + " " + report_contract(w))
     except hc.HerdrError:
         return False
     label = w.get("task") or wid
@@ -1250,7 +1154,7 @@ def _ask(sd: str | Path, wid: str, w: dict[str, Any], after: int = 0) -> bool | 
         if wid in data["workers"]:
             data["workers"][wid].update({"state": "busy", "sent": sent, "asked": sent})
             fs.save(sd, data)
-    pane_label(sd, wid, pane_title(sd, wid, label))
+    wire.pane_label(sd, wid, wire.pane_title(sd, wid, label))
     print(f"{wid} {label} ASKED (turn ended without a report; asked once)")
     return True
 
@@ -1259,13 +1163,13 @@ def _blocked(sd: str | Path, wid: str, w: dict[str, Any], screen: str | None = N
     if screen is None and wb.of_worker(w) != "herdr":
         screen = wb.for_worker(w, hc).blocked_why(Path(sd), wid, w)
     elif screen is None:
-        with _on(w.get("machine")):
+        with wire._on(w.get("machine")):
             screen = hc.read_screen(fs.name_of(sd, wid, w), 40, "visible")
     sp = Path(sd) / "fleet" / "screens" / f"{wid}.txt"
-    _write(sp, screen)
+    write_atomic(sp, screen)
     fs.set_state(sd, wid, "blocked", w.get("task"))
     task = w.get("task") or wid
-    pane_label(sd, wid, pane_title(sd, wid, task, "BLOCKED-UI"))
+    wire.pane_label(sd, wid, wire.pane_title(sd, wid, task, "BLOCKED-UI"))
     why = f" (signed out: account {w.get('account')} shows the Claude Code sign-in screen; sign in there, then respawn)" if signed_out or accounts.sign_in_screen(screen) else ""
     print(f"{wid} {task} BLOCKED-UI {sp}{why}")
     for line in [x for x in screen.splitlines() if x.strip()][-5:]:
@@ -1292,7 +1196,7 @@ def _brief_bad(sd: str | Path, real: Path, plan: str | Path | None, role: str = 
     text = real.read_text(encoding="utf-8")
     if plan is not None:
         try:
-            text = _fleet().with_constraints(text, plan)
+            text = with_constraints(text, plan)
         except Exception:  # noqa: BLE001 | a constraints error leaves the brief text alone
             pass
     return brief_outside(text, state.project(sd), sd, role)
@@ -1320,7 +1224,7 @@ def brief_refusal(sd: str | Path, brief: str | Path, role: str = "", plan: str |
                 raise
             bad = []  # an unreadable outside brief keeps its location line
         if bad:
-            why.append(_fleet().outside_error("brief", real, bad, sd.resolve()))
+            why.append(outside_error("brief", real, bad, sd.resolve()))
     return "\n".join(why) or None
 
 
@@ -1328,7 +1232,7 @@ def _output_refusal(sd: str | Path, wid: str, w: dict[str, Any], brief: str | Pa
     import fleet_roles  # noqa: E402
     sd = Path(sd)
     try:
-        out = _fleet().research_output(brief, state.project(sd), sd)
+        out = research_output(brief, state.project(sd), sd)
     except ValueError as e:
         return f"error: {e}"
     granted, web = fleet_roles.argv_rules((w.get("launch") or {}).get("argv") or [])
@@ -1347,16 +1251,14 @@ def _refusal(sd: str | Path, wid: str) -> str | None:  # why a send or keys to W
     last = w.get("last_task") or w.get("task") or "none"
     why = f"dead (its agent is gone; last task {last})" if w.get("dead") else f"stopped ({w.get('role') or 'implementer'}, last task {last})"
     if w.get("one_turn") and w.get("launch") and not w.get("machine") and w.get("role") not in ("lead", "layer"):  # a local one-turn worker continues in its session (#808)
-        import fleet_resume  # noqa: E402 | lazy
-        return f'error: {wid} is {why}; continue its session: {fleet_resume.CMD} {wid} --text "..." --plan {sd}; or start a fresh one: {_fleet().respawn_hint(sd, wid)}'
-    return f"error: {wid} is {why}; start a fresh one: {_fleet().respawn_hint(sd, wid)}"
+        return f'error: {wid} is {why}; continue its session: {RESUME_CMD} {wid} --text "..." --plan {sd}; or start a fresh one: {panes.respawn_hint(sd, wid)}'
+    return f"error: {wid} is {why}; start a fresh one: {panes.respawn_hint(sd, wid)}"
 
 
 def _dead(sd: str | Path, wid: str, w: dict[str, Any]) -> dict[str, Any]:  # end a worker whose agent is gone: stopped, dead, off the pool; the result and its line
     task = w.get("task") or wid
-    fl = _fleet()
-    fl.mark_dead(sd, wid)
-    print(f"{wid} {task} DEAD (its agent is gone; no report); start a fresh one: {fl.respawn_hint(sd, wid)}")
+    panes.mark_dead(sd, wid)
+    print(f"{wid} {task} DEAD (its agent is gone; no report); start a fresh one: {panes.respawn_hint(sd, wid)}")
     return {"id": wid, "task": task, "status": "DEAD", "report": "", "source": "herdr", "findings": 0}
 
 
@@ -1371,7 +1273,7 @@ def _probe_dead(sd: str | Path, wid: str, w: dict[str, Any], now: float, probed:
     probed[wid] = now
     if wb.of_worker(w) != "herdr":
         return wb.for_worker(w, hc).gone(Path(sd), wid, w)
-    gone: bool = _fleet().agent_gone(fs.name_of(sd, wid, w), hc)  # only herdr's agent_not_found counts
+    gone: bool = panes.agent_gone(fs.name_of(sd, wid, w), hc)  # only herdr's agent_not_found counts
     return gone
 
 
@@ -1426,16 +1328,8 @@ def _posix() -> bool:  # tests swap it: signal 0 probes a process only on POSIX
     return os.name != "nt"
 
 
-def run_of(w: dict[str, Any]) -> Path | None:  # the run folder a worker record belongs to, None when the record names none (#1164)
-    env = (w.get("launch") or {}).get("env") or {}
-    if w.get("machine") and w.get("state_dir") and Path(w["state_dir"]).parent.name == "remote":  # a remote record: state_dir is <run>/remote/<wid>
-        return Path(w["state_dir"]).parent.parent
-    d = env.get("SUPERLITE_FLEET_PARENT_DIR") or env.get("SUPERLITE_STATE_DIR") or w.get("state_dir")  # a lead's workers belong to its parent run
-    return Path(d) if d else None
-
-
 def of_run(sd: str | Path, w: dict[str, Any]) -> bool:  # True when worker record W belongs to run SD, or names no run
-    r = run_of(w)
+    r = wire.run_of(w)
     return r is None or r.resolve() == Path(sd).resolve()
 
 
@@ -1446,7 +1340,7 @@ def idle_lines(sd: str | Path) -> list[str]:  # why a wait on run SD has nothing
     lines = [f"nothing to wait for in {sd}: no busy worker of this run"]
     for wid, w in workers.items():
         if w.get("state") == "busy" and not of_run(sd, w):
-            lines.append(f"{wid} is busy in run {run_of(w)}: wait with --plan {run_of(w)}")
+            lines.append(f"{wid} is busy in run {wire.run_of(w)}: wait with --plan {wire.run_of(w)}")
         elif w.get("state") == "stopped" and w.get("dead") and w.get("was") == "busy" and of_run(sd, w):
             lines.append(f"{wid} is dead (was busy with {w.get('task') or w.get('last_task') or 'no task'}): sl fleet restore --plan {sd} relaunches it")
     return lines
@@ -1491,7 +1385,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
         if any(fs.load(sd)["workers"].get(x, {}).get("machine") for x in pending):  # remote workers are listed by their own machine; None: unreachable, never dead
             states = {**states, **_remote().states(sd)}
         now = clock()
-        stops = _stops(sd)  # one metrics read per poll
+        stops = wire._stops(sd)  # one metrics read per poll
         agents: list[dict[str, Any]] | None = None  # Herdr's agent list, read at most once per step (#1587)
         for wid in list(pending):
             w = fs.load(sd)["workers"].get(wid, {})
@@ -1505,7 +1399,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                 pending.remove(wid)
                 continue
             if w.get("role") == "layer":  # a shell pane: its exit file tells, herdr has no agent state for it
-                r = importlib.import_module("fleet_layer").result(sd, wid, w)
+                r = fleet_layer.result(sd, wid, w)
                 if r is not None:
                     if not _take(sd, wid, w):
                         pending.remove(wid)
@@ -1514,7 +1408,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                     pending.remove(wid)
                 continue
             st, lw = wb.lookup(states, listed or bool(w.get("machine")), sd, wid, w)  # herdr lists agents by name, T3 by thread; a remote worker's state came from its own machine
-            rec = latest_stop(sd, wid, int(w.get("sent") or 0), stops)
+            rec = wire.latest_stop(sd, wid, int(w.get("sent") or 0), stops)
             label = (w.get("task") or wid).split(",")[0]
             if rec is None and w.get("machine"):  # a pane missing from a reachable machine for VANISH_MS: placement skips that machine (#1292); None is unreachable, never counted
                 nm = fs.name_of(sd, wid, w)
@@ -1524,7 +1418,7 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                         self.vanish_told.add(wid)
                         try:
                             import fleet_placement
-                            print(fleet_placement.skip_gone(run_of(w) or sd, w["machine"], [wid]), file=sys.stderr)
+                            print(fleet_placement.skip_gone(wire.run_of(w) or sd, w["machine"], [wid]), file=sys.stderr)
                         except Exception:
                             pass
                 else:
@@ -1550,9 +1444,9 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                             nf = held[wid] = (rec["t"], now)
                         if now - nf[1] < NOTE_MS:  # a queued send may still land in the transcript
                             continue
-            if waiting_bg(rec) and st == "blocked":  # the pane shows a dialog: BLOCKED-UI, never the paused text's status (#1180)
+            if wire.waiting_bg(rec) and st == "blocked":  # the pane shows a dialog: BLOCKED-UI, never the paused text's status (#1180)
                 rec = None
-            elif waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec):  # the turn ended on its own background work: no answer yet, a newer stop record follows (#1180)
+            elif wire.waiting_bg(rec) and not fleet_remote_account.signed_out_stop(rec):  # the turn ended on its own background work: no answer yet, a newer stop record follows (#1180)
                 if _asks_main(w):  # a lead's question needs main now; its background work's notification starts a later turn
                     if _take(sd, wid, w):
                         assert rec is not None  # waiting_bg(None) is False
@@ -1616,11 +1510,11 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                     continue
             text = seen[wid]["text"] if rec is not None else ""
             reported = rec is not None and fleet_report.parse(text, label)["status"] != "UNKNOWN"
-            ended = rec is not None and not reported and (st in ("done", "idle") or (st not in ("working", "blocked") and now - seen[wid]["first"] >= SETTLE_MS))
+            ended = rec is not None and not reported and (st in ("done", "idle") or (st not in ("working", "blocked") and now - seen[wid]["first"] >= wire.SETTLE_MS))
             if reported or ended:  # a stop record ends the wait in any herdr state once it holds a status
                 if ended and fleet_remote_account.signed_out_stop(rec):  # a sign-in error ends the turn: BLOCKED-UI, never an ask (#1108)
                     if not w.get("machine"):
-                        _fleet().mark_signed_out(sd, w.get("account") or "")
+                        panes.mark_signed_out(sd, w.get("account") or "")
                     results.append(_blocked(sd, wid, w, signed_out=True))
                     pending.remove(wid)
                     continue
@@ -1638,12 +1532,12 @@ class _Run:  # one run folder of a wait: its pending workers and their per-worke
                 pending.remove(wid)
             elif st in ("done", "idle"):
                 changed.setdefault(wid, now)
-                if now - changed[wid] >= SETTLE_MS:
+                if now - changed[wid] >= wire.SETTLE_MS:
                     try:
                         if wb.of_worker(w) != "herdr":
                             text = wb.for_worker(w, hc).read(sd, wid, w, SCREEN_LINES, "recent")
                         else:
-                            with _on(w.get("machine")):
+                            with wire._on(w.get("machine")):
                                 text = hc.read_screen(fs.name_of(sd, wid, w), SCREEN_LINES, "recent")
                     except hc.HerdrError as e:
                         text = f"(no screen: {e})"
@@ -1703,7 +1597,7 @@ def wait_runs(sds: Sequence[str | Path], ids: list[str] | None, timeout_ms: floa
                 for ln in ls:
                     print(f"{x}: {ln}" if many else ln)
             return []
-    clock = clock or now_ms
+    clock = clock or wire.now_ms
     runs = [_Run(sd, ids) for sd in (distinct if many else distinct.values())]
     results = []
     tp = [Path(t).absolute() for t in tests or []]  # test summaries still awaited
@@ -1716,7 +1610,7 @@ def wait_runs(sds: Sequence[str | Path], ids: list[str] | None, timeout_ms: floa
             with _prefixed(run.sd if many else None):
                 run.step(states, listed, clock, results)
                 if any(x.get("state") == "stopping" for x in fs.load(run.sd)["workers"].values()):  # a pending t3-stop interrupt: finish it once its thread is idle or gone
-                    for line in _fleet().finish_stopping(run.sd):
+                    for line in finish_stopping(run.sd):
                         print(line)
             if many:
                 for r in results[before:]:
@@ -1744,7 +1638,7 @@ def wait_runs(sds: Sequence[str | Path], ids: list[str] | None, timeout_ms: floa
                 with _prefixed(run.sd if many else None):
                     _lead_lines(run.sd, run.pending, task_ids)
             break
-        sleep(poll_s)
+        wire.sleep(poll_s)
     return results
 
 
@@ -1789,7 +1683,7 @@ def main(argv: list[str] | None = None) -> int:
     t_ms = 0
     if a.cmd == "stopped":  # the hook calls this: it never fails
         try:
-            stopped(a.sd, a.wid, a.t if a.t is not None else now_ms(), a.bg)
+            stopped(a.sd, a.wid, a.t if a.t is not None else wire.now_ms(), a.bg)
         except Exception:
             pass
         return 0
@@ -1834,7 +1728,7 @@ def main(argv: list[str] | None = None) -> int:
             print(why, file=sys.stderr)
             return 2
         if a.cmd == "keys":
-            with _on(machine_of(sd, a.wid)):
+            with wire._on(wire.machine_of(sd, a.wid)):
                 hc.send_keys(fs.worker_name(sd, a.wid), a.keys)
             print(f"{a.wid} keys sent")
         elif a.cmd == "wait":
@@ -1854,9 +1748,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: --full is for a final-reviewer worker ({a.wid} is {role})", file=sys.stderr)
                 return 2
             import fleet_roles  # noqa: E402
-            why = [brief_refusal(sd, a.brief, role, local=machine_of(sd, a.wid) is None)]  # every refusal, before any prompt (#1024, #1363)
+            why = [brief_refusal(sd, a.brief, role, local=wire.machine_of(sd, a.wid) is None)]  # every refusal, before any prompt (#1024, #1363)
             if role != "lead":
-                why.append(_fleet().report_refusal(sd, a.brief, a.label or Path(a.brief).stem, state.project(sd)))
+                why.append(report_refusal(sd, a.brief, a.label or Path(a.brief).stem, state.project(sd)))
             if role == "research":
                 why.append(_output_refusal(sd, a.wid, w, a.brief))
             if any(why):
@@ -1883,7 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e.message}", file=sys.stderr)
             return 2
         if a.cmd in ("send", "keys") and getattr(e, "code", "") == "agent_not_found":  # the agent is gone: mark it, say so
-            _fleet().mark_dead(sd, a.wid)
+            panes.mark_dead(sd, a.wid)
             print(_refusal(sd, a.wid), file=sys.stderr)
             return 2
         print(f"error: {e}", file=sys.stderr)
