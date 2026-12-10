@@ -80,7 +80,7 @@ Browser and out-of-process server suites are slow; pure functions and in-process
 Classify each package by app type, then pick its generic categories from the table.
 Client->>Server: POST /api/cells {ref, raw}
 Code the implementer would write anyway burns Opus time and invites transcription errors.
-Re-split or stub the tasks on the named critical path; if the chain is inherently sequential, record `Ruling: accept predicted N min - <why>`, N at least the predicted total.
+Re-split or stub the tasks on the named critical path; if the order is forced, record `Ruling: accept predicted N min - <why>`, N at least the predicted total.
 Copy into each task the cases that touch its files, as named tests with exact inputs and outcomes.
 Declare nodes above the marker.
 Diagram rules
@@ -142,7 +142,7 @@ Plan shape, in this order
 Plan size: aim for 15k characters
 Plan-level issues (SPEC coverage, `COVERAGE:`, `CHAIN:`, the size cap, `MISSED TARGET`) never block stable tasks.
 Quote labels that contain parentheses or punctuation.
-Re-split or write a `Ruling:`. |
+Re-split or record the accept ruling above. |
 Read the lint output:
 Record minor and medium choices as `Ruling:` lines; a major or uncertain one that surfaces while writing the plan is asked once, before the first dispatch (brainstorming step 2), unless the run is unattended.
 Replace `PLAN` and `SPEC` with the paths.
@@ -164,7 +164,7 @@ Split by responsibility, not by layer, and follow the repo's patterns.
 Stable tasks need no rework: in delegated mode they dispatch now; with a human approver they wait for the yes.
 Stub more interfaces, or add `Ruling: sequential [chain-<id>] - <why>` when the order really is forced, such as a migration before its users.
 Copy the id from the lint line, since lint ignores a ruling without it.
-Lint reads this ruling and the `MISSED TARGET` one, `Ruling: accept predicted N min - <why>`, from the plan or `.superlite/progress.md`, each on its own line outside a code fence.
+Lint reads this ruling and the `MISSED TARGET` one, `Ruling: accept predicted N min - <why>`, each on its own line, from the plan outside a code fence and from `.superlite/progress.md`; a line marked `(superseded)` does not count.
 Swift code behind `#if os(...)`, `#if canImport(...)` or `#if targetEnvironment(...)` compiles only in that platform's build: lint prints `WARNING: PLATFORM: Tn has code behind ...` until the task is `Tests: slow` and its text names that build (`-destination`, `-sdk`, `--swift-sdk` or `--triple`). |
 Swift) as `T1 -->|hard| T2` or list it in a `%% hard: T1->T2` line inside the taskgraph (or set `**Edges:** hard` in the plan header to make every edge hard); prune and `EDGE:` skip it.
 T2[app layer]
