@@ -966,10 +966,10 @@ def names(files: Sequence[str]) -> str:
     return ", ".join(files[:8]) + (" ..." if len(files) > 8 else "")
 
 
-def unrecorded(plan: str | None) -> str:
+def unrecorded(plan: str | None, shown: str | None = None) -> str:
     """The end of apply's "no checkpoints" message: the plan's tasks with changed files and the command that
     records them; "" without a readable plan or such a task. No --plan: the run's plan; a task's files are
-    those commit_task counts as its own."""
+    those commit_task counts as its own. The command names `shown`, the --plan value as the caller gave it."""
     import plan_tools
     import state
     sd = state.for_plan(plan) if plan else state.default_dir()  # the run folder commit_task reads
@@ -984,19 +984,19 @@ def unrecorded(plan: str | None) -> str:
         if not found:
             return ""
         file = found.resolve()
-        plan = str(file)
+        shown = str(file)
     tasks = plan_tasks(file)
     if not tasks:
         return ""
     import commit_task  # lazy: commit_task imports autocommit
     from next_tasks import owns_match
     commit_task.add_also_owns(tasks, sd / "progress.md")
-    changed = dirty_outside((), file)
+    changed = [f for f in dirty_outside((), file) if not commit_task.ignored(f)]  # .superlite/ at any depth
     ids = [tid for tid, info in tasks.items() if any(owns_match(f, info["owns"]) for f in changed)]
     if not ids:
         return ""
     return (f"; {', '.join(ids)} {'has' if len(ids) == 1 else 'have'} changed files and no checkpoint: "
-            f"run sl commit_task {' '.join(ids)} --plan {shlex.quote(plan)} first")
+            f"run sl commit_task {' '.join(ids)} --plan {shlex.quote(shown or str(file))} first")
 
 
 def state_lock_path() -> Path:
@@ -1005,23 +1005,24 @@ def state_lock_path() -> Path:
 
 
 def state_lock() -> contextlib.AbstractContextManager[None]:
-    """The state lock for apply and clean; a missing state folder holds no state, and no lock is taken."""
-    return jsonfile.locked(state_lock_path()) if Path(STATE).parent.is_dir() else contextlib.nullcontext()
+    """The state lock for apply, clean and status; taken also before the first record creates the state folder."""
+    return jsonfile.locked(state_lock_path())
 
 
-def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False, *, plan: str | None = None) -> int:
+def apply(squash: bool = True, trailers: Sequence[str] = (), final_tree: bool = False, *, plan: str | None = None,
+          shown: str | None = None) -> int:
     if final_tree and not squash:
         print("apply: --final-tree and --no-squash cannot be combined", file=sys.stderr)
         return 2
     with state_lock():  # a record that lands between load_state and clean would be deleted uncommitted (#1856)
-        return apply_locked(squash, trailers, final_tree, plan)
+        return apply_locked(squash, trailers, final_tree, plan, shown)
 
 
-def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: str | None) -> int:
+def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: str | None, shown: str | None) -> int:
     """`apply` for a caller that holds the state lock."""
     st = load_state()
     if not st or not st.get("entries"):
-        sys.exit("apply: no checkpoints recorded (nothing to commit)" + unrecorded(plan))
+        sys.exit("apply: no checkpoints recorded (nothing to commit)" + unrecorded(plan, shown))
     if git("symbolic-ref", "-q", "HEAD", check=False).stdout.strip() != st.get("branch", ""):
         sys.exit("apply: refused, the checked-out branch changed since the run started")
     files = {f for e in st["entries"] for f in e["files"]}
@@ -1128,6 +1129,12 @@ def clean_locked() -> None:
 
 
 def listing() -> str:
+    with state_lock():  # squash_clash replays through the temporary index a record uses
+        return listing_locked()
+
+
+def listing_locked() -> str:
+    """`listing` for a caller that holds the state lock."""
     st = load_state()
     if not st:
         return "no checkpoints"
@@ -1174,11 +1181,10 @@ def main(argv: list[str] | None = None) -> int:
             plan_file = None  # a run folder with no plan file (an inline or debug run): any state counts
     import state
     root = state.git_root(plan) if plan else state.default_root()
-    absolute = str(Path(plan).resolve()) if plan else None  # for apply: a path given from a subfolder
+    # for apply: the caller's own file wins over a same-named one at the root
+    found = str(Path(plan).resolve()) if plan and Path(plan).exists() else plan
     if root and Path(root) != Path("."):
         os.chdir(root)
-    if plan and not Path(plan).exists():
-        plan = absolute
     cmd = rest[0] if rest else "status"
     if cmd in ("on", "off"):
         set_on(cmd == "on")
@@ -1200,7 +1206,7 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             print(usage, file=sys.stderr)
             return 2
-        return apply(squash=squash, trailers=trailers, final_tree=final_tree, plan=plan)
+        return apply(squash=squash, trailers=trailers, final_tree=final_tree, plan=found, shown=plan)
     elif cmd == "baseline":
         try:
             result = baseline(plan_file)

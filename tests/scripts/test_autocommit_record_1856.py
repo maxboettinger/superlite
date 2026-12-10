@@ -114,7 +114,7 @@ def test_apply_without_checkpoints_names_every_task_in_plan_order_1856(tmp_path)
     r = run("autocommit", "apply", "--plan", "../plan.md", cwd=repo / "sub", env=OWN_ENV)  # the plan path is relative to a subfolder
     assert r.returncode == 1
     assert r.stderr == ("apply: no checkpoints recorded (nothing to commit); T2, T4 have changed files and no checkpoint: "
-                        f"run sl commit_task T2 T4 --plan {shlex.quote(str(repo.resolve() / 'plan.md'))} first\n")
+                        "run sl commit_task T2 T4 --plan ../plan.md first\n")
 
 
 def test_apply_without_checkpoints_clean_tree_1856(tmp_path):
@@ -181,3 +181,58 @@ def test_apply_waits_for_checkpoint_lock_1856(tmp_path, command):
     assert not (repo / ".superlite" / "checkpoints.json").exists()
     if command[0] == "apply":
         assert git(repo, "show", "HEAD:src/a.py") == "x = 1"
+
+
+def test_apply_hint_ignores_a_nested_superlite_file_1856(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "plan.md", plan_text(["app/"]))
+    write(repo, "app/.superlite/state.json", "{}\n")
+    r = run("autocommit", "apply", "--plan", "plan.md", cwd=repo, env=OWN_ENV)
+    assert r.returncode == 1
+    assert r.stderr == "apply: no checkpoints recorded (nothing to commit)\n"
+
+
+def test_apply_hint_reads_the_callers_plan_in_a_subfolder_1856(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "plan.md", plan_text(["src/a.py", "src/b.py"]))
+    write(repo, "sub/plan.md", plan_text(["src/b.py"]))
+    write(repo, "src/b.py", "x = 1\n")
+    r = run("autocommit", "apply", "--plan", "plan.md", cwd=repo / "sub", env=OWN_ENV)
+    assert r.returncode == 1
+    assert r.stderr == hint("T1", "plan.md")
+
+
+def waits_for_the_lock(repo, command):
+    """Run `autocommit command` while the state lock is held; it must not finish before the release."""
+    p = None
+    try:
+        with jsonfile.locked(lock_path(repo)):
+            p = subprocess.Popen([sys.executable, str(SCRIPTS / "autocommit.py"), *command], cwd=repo, env=OWN_ENV,
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            with pytest.raises(subprocess.TimeoutExpired):
+                p.wait(timeout=1)
+        out, err = p.communicate(timeout=60)
+    finally:
+        if p and p.poll() is None:
+            p.kill()
+    return p.returncode, out, err
+
+
+@pytest.mark.parametrize("command,code", [(["apply", "--plan", "plan.md"], 1), (["clean"], 0)], ids=["apply", "clean"])
+def test_first_record_lock_holds_without_state_folder_1856(tmp_path, command, code):
+    repo = make_repo(tmp_path)
+    write(repo, "plan.md", plan_text(["src/a.py"]))
+    assert not (repo / ".superlite").exists()
+    returncode, _, err = waits_for_the_lock(repo, command)
+    assert returncode == code, err
+
+
+def test_status_waits_for_checkpoint_lock_1856(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, "plan.md", plan_text(["src/a.py"]))
+    write(repo, "src/a.py", "x = 1\n")
+    subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); import autocommit; "
+                    'autocommit.record("T1", "t1", ["src/a.py"], "plan.md")'], cwd=repo, env=OWN_ENV, check=True, timeout=60)
+    returncode, out, err = waits_for_the_lock(repo, ["status"])
+    assert returncode == 0, err
+    assert "checkpoints for run " in out
