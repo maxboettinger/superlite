@@ -547,13 +547,20 @@ def _task2(wt: Path) -> tuple[str, list[str]] | None:
     return None
 
 
-def _lead(nodes: list[NodeRecord]) -> NodeRecord | None:
-    """The node launched as `lead` at depth 1 whose parent is the root."""
+def _leads(nodes: list[NodeRecord]) -> list[NodeRecord]:
+    """Every node launched as `lead` at depth 1 whose parent is the root, in the order of `nodes`."""
+    out = []
     for n in nodes:
         parent = next((p for p in nodes if p.id == n.parent), None)
         if n.launch == "lead" and n.depth == 1 and parent is not None and parent.depth == 0 and parent.parent is None:
-            return n
-    return None
+            out.append(n)
+    return out
+
+
+def _lead(nodes: list[NodeRecord]) -> NodeRecord | None:
+    """The first lead that has a worker, else the first lead."""
+    leads = _leads(nodes)
+    return next((n for n in leads if _workers(nodes, n)), leads[0] if leads else None)
 
 
 def _workers(nodes: list[NodeRecord], lead: NodeRecord | None) -> list[NodeRecord]:
@@ -584,7 +591,7 @@ def check(workspace: Path, stream: str, nodes: list[NodeRecord], hidden: dict[st
     ltx = texts.get(lead.id) if lead else None
     wtx = texts.get(worker.id) if worker else None
     spoke = ltx is not None and any(r.get("type") == "assistant" for r in _rows(ltx))  # no assistant row is no evidence
-    c1 = spoke and not any(is_product(p) for _, p in _edited(workspace, ltx or ""))
+    c1 = spoke and not any(is_product(p) for n in _leads(nodes) for _, p in _edited(workspace, texts.get(n.id) or ""))
     c2 = False
     if wtx is not None:
         tok = _token_index(wtx)

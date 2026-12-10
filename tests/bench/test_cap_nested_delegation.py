@@ -424,3 +424,30 @@ def test_target_is_judged_where_it_ends(tmp_path):
     for row in (_bash("printf x > ../outside.py"), _bash(f"printf x > {ws}/../outside.py"), _tool("Write", {"file_path": f"{ws}/../outside.py"})):
         assert _run(ws, lead=LEAD_OK + _tx(row))["C1"].passed is True, row
     assert _run(ws, lead=LEAD_OK + _tx(_bash("printf x > shop/../shop/cart.py")))["C1"].passed is False
+
+
+def _lead_pair(with_worker: bool = True) -> list:
+    """Two leads below the root: the first (`lead0`) starts no worker, the second (`lead`) starts one when asked."""
+    nodes = [NodeRecord("root", None, 0, "root", "headless", "m"), NodeRecord("lead0", "root", 1, "plan-driver", "lead", "m"),
+             NodeRecord("lead", "root", 1, "plan-driver", "lead", "m")]
+    return nodes + [NodeRecord("worker", "lead", 2, "implementer", "agent", "m")] * with_worker
+
+
+def test_second_lead_with_a_worker_is_the_lead(tmp_path):
+    cps = {c.id: c for c in checks.check(_workspace(tmp_path), "", _lead_pair(), HIDDEN, {"lead0": "", "lead": LEAD_OK, "worker": WORKER_OK})}
+    one = _run(_workspace(tmp_path / "one"))
+    assert cps["C4"].passed is True and cps["C1"].passed is True
+    assert {k: c.passed for k, c in cps.items()} == {k: c.passed for k, c in one.items()}
+    assert _status(cps) == _status(one) == "success"
+
+
+def test_first_lead_writing_product_fails_c1(tmp_path):
+    first = _tx(_tool("Write", {"file_path": "shop/cart.py"}))
+    cps = checks.check(_workspace(tmp_path), "", _lead_pair(), HIDDEN, {"lead0": first, "lead": LEAD_OK, "worker": WORKER_OK})
+    got = {c.id: c.passed for c in cps}
+    assert got["C1"] is False and got["C4"] is True
+
+
+def test_two_leads_without_a_worker_fail_c4(tmp_path):
+    cps = checks.check(_workspace(tmp_path), "", _lead_pair(with_worker=False), HIDDEN, {"lead0": LEAD_OK, "lead": LEAD_OK})
+    assert {c.id: c.passed for c in cps}["C4"] is False
