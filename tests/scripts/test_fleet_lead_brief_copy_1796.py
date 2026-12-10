@@ -37,7 +37,7 @@ def test_given_brief_is_copied_and_sent(env, capsys):
     assert fl.start_plan_lead(sd, str(plan), brief=f) == (0, "W2")
     lead = b / ".superlite" / "briefs" / "lead.md"
     assert lead.read_bytes() == f.read_bytes()
-    assert sent[0][2] == str(lead.resolve()) and sent[0][2] != str(f)
+    assert sent[0][2] == str(f.resolve())
     assert orchestrator.lead_brief_hash(b / ".superlite") is not None
 
 

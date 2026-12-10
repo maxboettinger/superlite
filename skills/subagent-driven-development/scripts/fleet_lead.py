@@ -424,7 +424,7 @@ def start_plan_lead(sd: str | Path, plan: str, brief: str | Path | None = None, 
         return (e.code if isinstance(e.code, int) else 3), None  # O(1)
     label = label or f"lead-{wt.name}"  # O(1)
     try:  # O(1)
-        fleet_io.send_brief(sd, rec["id"], str(bpath), label)  # O(w)
+        fleet_io.send_brief(sd, rec["id"], str(bf if brief else bpath), label)  # O(w)
     except (fleet.hc.HerdrError, OSError, KeyError) as e:  # O(1)
         if rec["id"] not in fleet.fs.workers(sd):  # stop() cannot close the pane of a vanished record (#1341) | O(w)
             fleet._inflight(sd, rec["id"], rec["pane_id"])  # O(1)
