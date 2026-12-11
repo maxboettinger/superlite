@@ -20,7 +20,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parents[1] / "skills" / "subagent-driven-development"
-SCRIPT_DIRS = [SKILL / "scripts", SKILL / "probes"]
+ROOT = HERE.parents[1]
+TOOLS = ROOT / "tools"  # the repository's dev tools, modules of the `tools` package
+SCRIPT_DIRS = [SKILL / "scripts", SKILL / "probes", *sorted(d for d in TOOLS.iterdir() if (d / "__init__.py").exists())]
 
 
 def _tuple_const(path: Path, name: str) -> tuple:
@@ -121,11 +123,20 @@ def _isolated(fn):
         os.chdir(cwd)
 
 
+def run_tool(path: Path) -> None:
+    """Run one tool as `sl` does: a flat script by path, a dev tool as its module of the `tools` package."""
+    if TOOLS in path.parents:
+        sys.path.insert(0, str(ROOT))
+        runpy.run_module(".".join(path.relative_to(ROOT).with_suffix("").parts), run_name="__main__", alter_sys=True)
+    else:
+        runpy.run_path(str(path), run_name="__main__")
+
+
 def _capture_tool(path: Path):
     with _Recorder() as rec:
         sys.argv = [str(path), "--help"]
-        sys.path[:0] = [str(d) for d in SCRIPT_DIRS]
-        _isolated(lambda: runpy.run_path(str(path), run_name="__main__"))
+        sys.path[:0] = [str(d) for d in SCRIPT_DIRS[:2]]
+        _isolated(lambda: run_tool(path))
     return rec.parsers[-1] if rec.parsers else None
 
 
@@ -140,7 +151,7 @@ def _capture_route(tool: str, sub: str, module: str, func: str):
         getattr(mod, func)(["--help"])
 
     with _Recorder() as rec:
-        sys.path[:0] = [str(d) for d in SCRIPT_DIRS]
+        sys.path[:0] = [str(d) for d in SCRIPT_DIRS[:2]]
         _isolated(call)
     if not rec.parsers:
         return None

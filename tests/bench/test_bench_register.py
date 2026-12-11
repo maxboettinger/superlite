@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_record  # noqa: E402
+from tools.bench import bench_record  # noqa: E402
 
 CAP = ROOT / "bench" / "capabilities"
 METRICS = json.loads((CAP / "metrics.json").read_text(encoding="utf-8"))

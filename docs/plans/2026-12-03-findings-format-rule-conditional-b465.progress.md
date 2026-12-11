@@ -1,7 +1,0 @@
-- start 70e0241715a7eba58103770474c42ad7ebffee77
-- unblocked: dispatched T1 at 04:50:09; waiting on fixes: none
-- commit T1 b37c81eb2d conditional format rule
-- Ruling: test_tools_md_names_1470 checks for one docs/tools.md line holding #1470, not the last line - docs/tools.md is append-only and four running batches append to it - cost if wrong: none
-- tests fast passed=16 failed=0 skipped=0 seconds=1.4
-- commit T1 74a50d549f conditional format rule
-- tests full passed=18233 failed=0 skipped=12 seconds=481.8

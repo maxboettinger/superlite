@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
-import bench_events  # noqa: E402
-from bench_record import Checkpoint, NodeRecord  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord  # noqa: E402
 
 _PATH = re.compile(r"[\w./-]*\w/[\w./-]*\.\w+|\b\w+\.(?:py|md|json|toml|sh|ts|js)\b")
 

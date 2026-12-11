@@ -6,8 +6,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_usage as bu  # noqa: E402
-from bench_record import Usage  # noqa: E402
+from tools.bench import bench_usage as bu  # noqa: E402
+from tools.bench.bench_record import Usage  # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 

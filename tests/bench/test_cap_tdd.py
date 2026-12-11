@@ -6,7 +6,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_events  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
 
 TASK = REPO / "bench" / "capabilities" / "tasks" / "tdd"
 checks = bench_events.load_module(TASK / "checks.py")

@@ -13,8 +13,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_events  # noqa: E402
-from bench_record import Checkpoint, NodeRecord  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord  # noqa: E402
 
 TOKEN = json.loads((Path(__file__).parent / "task.json").read_text(encoding="utf-8"))["token"]
 WORKTREE = Path(".claude") / "worktrees" / "nested-plan"

@@ -12,7 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_process  # noqa: E402
+from tools.bench import bench_process  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="process groups and wait4 are POSIX only")
 

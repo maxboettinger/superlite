@@ -43,3 +43,42 @@ def test_start_dir_is_copied_and_committed_and_absent_start_is_unchanged(tmp_pat
         bare.mkdir()
         harness.seed_run_dir(bare)
         assert _git(bare, "ls-files").split() == ["SPEC.md"]
+
+
+def test_pinned_vendor_package_is_fetched_into_the_seeded_repo(tmp_path, monkeypatch):
+    """task.yaml `vendor: [name==version]`: seed_run_dir installs the pin with uv and commits source plus LICENSE."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    uv = fake_bin / "uv"
+    uv.write_text(
+        "#!/bin/sh\n"
+        'echo "$@" > "$UV_ARGS"\n'
+        'while [ "$1" != "--target" ]; do shift; done\n'
+        'mkdir -p "$2/lib/__pycache__" "$2/lib-1.2.3.dist-info/licenses"\n'
+        'echo "X = 1" > "$2/lib/__init__.py"\n'
+        'echo junk > "$2/lib/__pycache__/x.pyc"\n'
+        'echo "the licence" > "$2/lib-1.2.3.dist-info/licenses/LICENSE"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_bin), prepend=":")
+    monkeypatch.setenv("UV_ARGS", str(tmp_path / "args"))
+    spec = tmp_path / "SPEC.md"
+    spec.write_text("the spec", encoding="utf-8")
+    start = tmp_path / "start"
+    start.mkdir()
+    (start / "a.py").write_text("A = 1\n", encoding="utf-8")
+    monkeypatch.setattr(harness, "TASK_SPEC", spec)
+    monkeypatch.setattr(harness, "TASK_START", start)
+    monkeypatch.setitem(harness.TASK_CFG, "vendor", ["lib==1.2.3"])
+    run = tmp_path / "run"
+    run.mkdir()
+    harness.seed_run_dir(run)
+    assert set(_git(run, "ls-files").split()) == {"SPEC.md", "a.py", "vendor/lib/__init__.py", "vendor/lib/LICENSE"}
+    assert (run / "vendor" / "lib" / "LICENSE").read_text(encoding="utf-8") == "the licence\n"
+    args = (tmp_path / "args").read_text(encoding="utf-8").split()
+    assert args[:2] == ["pip", "install"] and "--no-deps" in args and args[-1] == "lib==1.2.3"
+
+
+def test_brownfield_pins_its_vendored_library():
+    cfg = harness.load_task_cfg(ROOT / "bench" / "tasks" / "brownfield")
+    assert cfg["vendor"] == ["rich==15.0.0"]
+    assert not (ROOT / "bench" / "tasks" / "brownfield" / "start" / "vendor").exists()

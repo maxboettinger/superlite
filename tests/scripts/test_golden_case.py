@@ -2,7 +2,7 @@ import json, os, subprocess, sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden_case as gc  # noqa: E402
+from tools.golden import golden_case as gc  # noqa: E402
 
 REQ = {"id": "small", "size": "small", "topic": "golden-small", "base": "b", "merge": "m", "issues": [], "test_cmd": "x", "hidden_tests": []}
 

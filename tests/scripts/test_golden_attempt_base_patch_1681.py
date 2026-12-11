@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden  # noqa: E402
+from tools.golden import golden  # noqa: E402
 
 CASE = {"id": "small", "base": "abc", "base_patch": "diff --git a/x b/x\n", "baseline": {"lead_usd": 3.1, "lead_turns": 60}}
 ROW = {"lead": {"cost_usd": 3.0, "turns": 60, "wall_s": 1800}, "workers_total": {"cost_usd": 0.5},
@@ -77,7 +77,7 @@ def test_case_rows_name_base_patch_local_and_remote(tmp_path, monkeypatch):
     seal, _ = fake_seal(tmp_path)
     bp = golden.base_patch_id(CASE)
     assert case_rows(tmp_path, seal, CASE)[0]["base_patch"] == bp
-    import golden_remote
+    from tools.golden import golden_remote
     monkeypatch.setattr(golden_remote, "attempt", lambda *a, **k: golden_remote._not_run(CASE, 1, "m", "down", "p"))
     rows = case_rows(tmp_path, seal, CASE, machine="m")
     assert rows[0]["base_patch"] == bp and rows[0]["machine"] == "m"

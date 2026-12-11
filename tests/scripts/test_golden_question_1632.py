@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden  # noqa: E402
-import release  # noqa: E402
+from tools.golden import golden  # noqa: E402
+from tools.release import release  # noqa: E402
 from test_golden import CASE, Fake  # noqa: E402
 from test_release import fx, go, repo, _no_publish  # noqa: E402,F401  (fixtures)
 
@@ -245,14 +245,14 @@ def test_main_interrupt_during_machine_check(tmp_path, monkeypatch, capsys):
 
     def ready(label):
         raise KeyboardInterrupt
-    monkeypatch.setitem(sys.modules, "golden_remote", types.SimpleNamespace(ready=ready))
+    monkeypatch.setattr("tools.golden.golden_remote", types.SimpleNamespace(ready=ready), raising=False)
     assert golden.main(["run", "--ids", "small", "--machine", "mxn", "--root", str(tmp_path)]) == 130
     assert capsys.readouterr().err.strip() == "golden: stopped during the machine check; no attempt started"
     assert called == []
 
 
 def test_release_interrupt_during_machine_check(fx, monkeypatch, capsys):
-    import golden_remote
+    from tools.golden import golden_remote
 
     def ready(label):
         raise KeyboardInterrupt

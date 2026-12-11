@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -52,7 +51,7 @@ def _leaves(node, path):
 def _walk(plan: str) -> dict:
     """In this process: every leaf driven with --help --plan PLAN -> {"tool sub": accepts|rejects|unreached}."""
     tree = dcp._capture_all()["tools"]
-    sys.path[:0] = [str(d) for d in dcp.SCRIPT_DIRS]
+    sys.path[:0] = [str(d) for d in dcp.SCRIPT_DIRS[:2]]
     out = {}
     for name, path in dcp._tool_files().items():
         node = tree.get(name)
@@ -70,7 +69,7 @@ def _walk(plan: str) -> dict:
             argparse.ArgumentParser.parse_known_args = rec
             try:
                 sys.argv = [str(path), *leaf, *LEAF_ARGS.get(key, []), "--help", "--plan", plan]
-                dcp._isolated(lambda: runpy.run_path(str(path), run_name="__main__"))
+                dcp._isolated(lambda: dcp.run_tool(path))
             except Exception:
                 seen.clear()
             finally:

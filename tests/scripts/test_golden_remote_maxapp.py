@@ -8,7 +8,7 @@ from pathlib import Path
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import golden_remote as gr  # noqa: E402
+from tools.golden import golden_remote as gr  # noqa: E402
 
 SRC = Path("/x")
 SHIM = "/x/scripts/ci/maxapp"

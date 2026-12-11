@@ -3,7 +3,7 @@ import json, sys, threading
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden_remote as gr  # noqa: E402
+from tools.golden import golden_remote as gr  # noqa: E402
 import herdr_client as hc  # noqa: E402
 
 TREE = "/h/trees/superlite/golden/small-1-abc123"
@@ -82,7 +82,7 @@ class Env:
         return gr.attempt("mxn", case or {**CASE}, self.src, timeout_s, 1, PLUGIN, self.out_dir, list(earlier), abort or threading.Event())
 
     def script(self, earlier=" --earlier 0.5"):
-        return (f"python3 /h/plugin/skills/subagent-driven-development/scripts/golden.py attempt --case {TREE}/.superlite/golden/case.json "
+        return (f"python3 /h/plugin/tools/_launch.py golden attempt --case {TREE}/.superlite/golden/case.json "
                 f"--n 1 --timeout 60 --out-dir {TREE}/.superlite --row {TREE}/.superlite/golden/row.json{earlier}")
 
 

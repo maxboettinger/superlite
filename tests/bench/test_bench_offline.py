@@ -7,7 +7,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import bench_offline  # noqa: E402
+from tools.bench import bench_offline  # noqa: E402
 
 _cache: dict = {}
 

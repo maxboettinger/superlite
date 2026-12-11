@@ -1,4 +1,4 @@
-"""#1354: every script under skills/ and scripts/ compiles on the minimum Python that pyproject.toml's requires-python declares.
+"""#1354: every script under skills/, scripts/ and tools/ compiles on the minimum Python that pyproject.toml's requires-python declares.
 
 A newer interpreter accepts syntax an older one rejects (a backslash inside an f-string expression is valid only from 3.12), and
 ast.parse's feature_version does not catch it, so the files are compiled by that minimum interpreter itself.
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-ROOTS = ("skills", "scripts")
+ROOTS = ("skills", "scripts", "tools")
 COMPILE = """import json, pathlib, sys
 bad = []
 for root in sys.argv[1:]:

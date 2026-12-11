@@ -7,7 +7,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import golden_seal as gs  # noqa: E402
+from tools.golden import golden_seal as gs  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
 
