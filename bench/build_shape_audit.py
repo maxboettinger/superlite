@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from plan_tools import Plan, Task
+    from superlite.workflow.plan_tools import Plan, Task
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent

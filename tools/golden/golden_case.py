@@ -132,8 +132,8 @@ def _gh_json(root: str | Path, *args: str) -> dict[str, Any]:
 def _baseline(root: Path, batch: str | None) -> dict[str, Any]:
     if not batch:
         return {}
-    import batch_cost
-    import scoreboard
+    from superlite.metrics import cost as batch_cost
+    from superlite.reporting import scoreboard
     rows = [r for r in batch_cost.read_rows(root) if r.get("row") == "batch" and r.get("batch") == batch]
     if not rows:
         raise CaseError(f"no batch row for {batch}")

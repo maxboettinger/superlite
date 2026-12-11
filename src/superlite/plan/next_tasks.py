@@ -10,14 +10,12 @@ Headings and fields inside fenced code blocks are ignored by the plan parser.
 
 from __future__ import annotations
 import argparse
-import importlib
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from superlite.core import jsonfile, state
@@ -31,7 +29,7 @@ from superlite.plan.graph import seams_of
 if TYPE_CHECKING:
     from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 
-SCRIPTS = PLUGIN_ROOT / "skills" / "subagent-driven-development" / "scripts"  # the flat tools and the `sl` launcher
+SCRIPTS = PLUGIN_ROOT / "skills" / "subagent-driven-development" / "scripts"  # the folder of the `sl` launcher
 DEFAULT_PLAN = ".superlite/plan.md"
 DEFAULT_TIME = 1.0
 
@@ -60,12 +58,6 @@ def in_process() -> bool:
     """Sibling tools run inside this process (no spawn) unless SUPERLITE_SL swaps the
     launcher, which tests use to put fakes in their place."""
     return not os.environ.get("SUPERLITE_SL")
-
-
-def sibling(name: str) -> ModuleType:  # after the first import
-    """Import a flat tool module (plan_tools, incident) by name, for flat callers that put SCRIPTS on sys.path (run_tests).
-    Wave 3 retires it with them; nothing in the package calls it."""
-    return importlib.import_module(name)  # cached after first import
 
 
 _GRAPHS: dict[str, dict[str, Any]] = {}  # resolved plan path -> {"graph", "seams"}; one parse per process

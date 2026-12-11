@@ -3,11 +3,10 @@
     hooks.get("report_collect")(plan_path, sd)    the provider the composition root registered under that name
     hooks.register("report_collect", fn)          superlite.cli.wire() registers every name in NAMES
 
-L2a and L2b code never imports an upper layer. wire() runs in every entry: `superlite.cli.main` and each flat shim
-(through _moved). It registers each provider as a function that imports its module on every call and caches nothing,
-so a test that patches the provider's attribute reaches the caller. Every provider is callable: `fleet_skills()` returns
-the plugin's skills folder, `fleet_bind()` loads the fleet state module, which registers the bind hook. A name never
-registered raises KeyError.
+L2a and L2b code never imports an upper layer. wire() runs in the entry, `superlite.cli.main`. It registers each
+provider as a function that imports its module on every call and caches nothing, so a test that patches the provider's
+attribute reaches the caller. Every provider is callable: `fleet_skills()` returns the plugin's skills folder,
+`fleet_bind()` loads the fleet state module, which registers the bind hook. A name never registered raises KeyError.
 """
 from __future__ import annotations
 

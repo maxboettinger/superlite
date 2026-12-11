@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "src"))
 from tools.bench.bench_record import Checkpoint  # noqa: E402
 
 

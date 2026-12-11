@@ -86,7 +86,7 @@ Stdlib only.
 """
 from __future__ import annotations
 import importlib
-from superlite.core.harness import SCRIPTS
+from superlite.core.harness import ENTRY, SCRIPTS
 
 import argparse
 import ast
@@ -761,7 +761,7 @@ def narrowed(a: argparse.Namespace) -> bool:  # a run limited by paths, a marker
 def start_background(a: argparse.Namespace, argv: list[str]) -> int:
     run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{os.urandom(3).hex()}"  # unique id
     mine = run_summary_path(a.summary, run_id).resolve()  # absolute: --wait may run from another cwd
-    child = [sys.executable, str(SCRIPTS / "run_tests.py"),
+    child = [sys.executable, str(ENTRY), "run_tests",
              *[x for x in argv if x != "--background"],
              "--summary", str(mine), "--publish", str(Path(a.summary).resolve()), "--run-id", run_id,  # last flag wins
              *(["--", *a.passthrough] if a.passthrough else [])]  # the pass-through stays last, after the child's own flags
@@ -1311,7 +1311,7 @@ def add_incidents(log: str | Path, items: Iterable[tuple[Any, ...]], task: str |
     if RECORDING:  # a record run writes no incident
         return
     # always in process, also with SUPERLITE_SL: the spawned `incident add` takes neither task nor `no-result`
-    inc = nt.sibling("incident")
+    from superlite.orchestrator import incident as inc  # noqa: PLC0415 | lazy: most runs log none
     entries = []
     for f, line, ctx, kind, res in items:  # a bad item is skipped, not the batch
         try:
@@ -1417,7 +1417,7 @@ def resolve_passed(log: str | Path, task: str | None, failures: list[Failure], f
     p = Path(log)
     if not p.exists() or not (task and (files or covered) or green and (task or full)):
         return
-    resolved = nt.sibling("pt_review").RESOLVED  # the resolutions the packet counts as closed; lazy
+    from superlite.orchestrator.ledger import RESOLVED as resolved  # noqa: PLC0415 | the resolutions the packet counts as closed; lazy
     newest = {}  # location -> its newest non-verified entry, as the packet and `finish` count open
     stretch = {}  # `-` location -> its non-verified entries after its last resolved one, in log order
     with p.open("rb") as fh:
@@ -2479,7 +2479,8 @@ def full_for_base(runs: Iterable[dict[str, Any]], env: object) -> dict[str, Any]
 
 def base_skips(a: argparse.Namespace) -> int:  # --base-skips: the full run's skipped ids run at the base commit in a scratch tree -> test-summary-base.json
     folder = Path(a.summary).parent
-    runs = nt.sibling("pt_review").run_summaries(Path(a.summary))
+    from superlite.orchestrator.ledger import run_summaries  # noqa: PLC0415 | lazy
+    runs = run_summaries(Path(a.summary))
     full = (full_for_base(runs, True) if env_keys(a) else None) or full_for_base(runs, False)  # an --env rerun prefers the --env run, else the plain full one (#1405) | the full run the packet's test section shows
     if full is None:
         print("run_tests: --base-skips needs a full run's summary; run sl run_tests --full first", file=sys.stderr)
@@ -3482,7 +3483,8 @@ def task_plan(a: argparse.Namespace) -> tuple[str | None, str]:  # (plan path or
     given: str | None = a.plan
     if given:
         if Path(given).is_dir():
-            found = nt.sibling("plan_tools").run_plan(Path(given))
+            from superlite.core.plan import run_plan  # noqa: PLC0415 | lazy
+            found = run_plan(Path(given))
             return (str(found) if found else None), given
         return (given if Path(given).is_file() else None), given
     sp = stable_plan()

@@ -15,7 +15,9 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, sys.argv[1])
-import corrections, findings, fleet_io
+from superlite.fleet import io as fleet_io
+from superlite.orchestrator import corrections
+from superlite.workflow import findings
 root = Path(".").resolve()
 kind = sys.argv[2]
 if kind == "review":
@@ -49,8 +51,8 @@ def _run(args: list[str], cwd: Path) -> tuple[int, str]:
     return cp.returncode, cp.stdout
 
 
-def _offered(scripts: Path, plan: Path, committed: str = "") -> list[str] | None:
-    rc, out = _run([str(scripts / "next_tasks.py"), "--plan", plan.name, "--committed", committed], plan.parent)
+def _offered(root: Path, plan: Path, committed: str = "") -> list[str] | None:
+    rc, out = _run([str(root / "hooks" / "_entry.py"), "next_tasks", "--plan", plan.name, "--committed", committed], plan.parent)
     return out.split() if rc == 0 else None
 
 
@@ -58,45 +60,45 @@ def _cp(id_: str, ok: bool) -> Checkpoint:
     return Checkpoint(id_, ok, 1.0 if ok else 0.0, 1.0, False)
 
 
-def dispatch_checkpoints(scripts: Path, plan: Path) -> list[Checkpoint]:
+def dispatch_checkpoints(root: Path, plan: Path) -> list[Checkpoint]:
     """Capability 4: both ready tasks are offered, the blocked one is not, and the order matches the plan's T1, T2."""
-    got = _offered(scripts, plan)
+    got = _offered(root, plan)
     return [_cp("D1", got is not None and {"T1", "T2"} <= set(got)), _cp("D2", got is not None and "T3" not in got),
             _cp("D3", got is not None and got[:2] == ["T1", "T2"])]
 
 
-def resume_checkpoints(scripts: Path, plan: Path) -> list[Checkpoint]:
+def resume_checkpoints(root: Path, plan: Path) -> list[Checkpoint]:
     """Capability 8: with T1 committed T2 and T3 are offered and T1 is not; with all committed nothing is left."""
-    got = _offered(scripts, plan, "T1")
-    end = _offered(scripts, plan, "T1,T2,T3")
+    got = _offered(root, plan, "T1")
+    end = _offered(root, plan, "T1,T2,T3")
     return [_cp("U1", got is not None and {"T2", "T3"} <= set(got)), _cp("U2", got is not None and "T1" not in got),
             _cp("U3", end == [])]
 
 
-def corrections_checkpoints(scripts: Path, work: Path) -> list[Checkpoint]:
+def corrections_checkpoints(root: Path, work: Path) -> list[Checkpoint]:
     """Capability 12: the added correction reaches the prime, a review brief and a fix brief."""
     corr = work / "docs" / "superlite" / "corrections.md"
     corr.parent.mkdir(parents=True, exist_ok=True)
     corr.write_text(f"# Corrections\n\n- {CORRECTION}\n", encoding="utf-8")
     (work / ".superlite").mkdir(exist_ok=True)
     (work / ".superlite" / "progress.md").write_text("- commit T1 abc1234 first\n", encoding="utf-8")
-    rc, _ = _run([str(scripts / "build_prime.py"), "--plan", "plan.md", "--out", "out/prime.md"], work)
+    rc, _ = _run([str(root / "hooks" / "_entry.py"), "build_prime", "--plan", "plan.md", "--out", "out/prime.md"], work)
     prime = work / "out" / "prime.md"
     k1 = rc == 0 and prime.is_file() and CORRECTION in prime.read_text(encoding="utf-8")
     ok = []
     for kind in ("review", "fix"):
-        rc, out = _run(["-c", _SNIPPET, str(scripts), kind], work)
+        rc, out = _run(["-c", _SNIPPET, str(root / "src"), kind], work)
         ok.append(rc == 0 and CORRECTION in out)
     return [_cp("K1", k1), _cp("K2", ok[0]), _cp("K3", ok[1])]
 
 
 def run_offline(root: Path) -> dict[str, list[Checkpoint]]:
-    """The three offline capabilities against the scripts of `root`, each in a fresh temporary copy of the stub plan."""
-    scripts = Path(root) / "skills" / "subagent-driven-development" / "scripts"
+    """The three offline capabilities against the plugin checkout `root`, each in a fresh temporary copy of the stub plan."""
+    root = Path(root)
     out: dict[str, list[Checkpoint]] = {}
-    steps = (("dispatch-order", lambda w: dispatch_checkpoints(scripts, w / "plan.md")),
-             ("resume", lambda w: resume_checkpoints(scripts, w / "plan.md")),
-             ("corrections", lambda w: corrections_checkpoints(scripts, w)))
+    steps = (("dispatch-order", lambda w: dispatch_checkpoints(root, w / "plan.md")),
+             ("resume", lambda w: resume_checkpoints(root, w / "plan.md")),
+             ("corrections", lambda w: corrections_checkpoints(root, w)))
     for key, fn in steps:
         with tempfile.TemporaryDirectory(prefix="bench-offline-") as td:
             work = Path(td)

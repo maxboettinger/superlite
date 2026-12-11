@@ -11,7 +11,7 @@ in the worker's host tree, waits up to `RETAKE_S` for its output file and goes o
 A failed retake ends BLOCKED.
 """
 from __future__ import annotations
-from superlite.core.harness import SCRIPTS
+from superlite.core.harness import ENTRY
 
 import json
 import os
@@ -251,10 +251,8 @@ def _recheckpoint(sd: Path, wid: str, rec: dict[str, Any], out: dict[str, Any], 
         return out
     tid = m.group(1)
     env = {**os.environ, "SUPERLITE_FLEET_WORKER": wid, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    script = str(SCRIPTS / "commit_task.py")
-
     def call(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, script, *args, "--plan", str(sd)], cwd=project, env=env, capture_output=True, text=True, timeout=RECHECKPOINT_S)
+        return subprocess.run([sys.executable, str(ENTRY), "commit_task", *args, "--plan", str(sd)], cwd=project, env=env, capture_output=True, text=True, timeout=RECHECKPOINT_S)
 
     def fail(reason: str) -> dict[str, Any]:
         msg = f"remote fixer {wid}'s files are applied here, but {tid}'s checkpoint did not move: {reason}; run sl commit_task {tid} --plan {sd} before the next review packet"

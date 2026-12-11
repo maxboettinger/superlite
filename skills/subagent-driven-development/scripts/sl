@@ -24,15 +24,24 @@ while :; do  # leading -C/--root options, each one cd | options
 done
 tool="${1:-}"
 tools="$here/../../../tools"
-dirs=("$here" "$here/../probes" "$tools/bench" "$tools/golden" "$tools/release")  # where a tool's script may live, in search order
+cli="$here/../../../src/superlite/cli.py"  # the packaged tools: one `    "name": "superlite.<module>",` line each
+dirs=("$here/../probes" "$tools/bench" "$tools/golden" "$tools/release")  # where a script tool may live, in search order
+packaged() {  # the names cli.py lists, one per line
+  local line re='^    "([a-z0-9_]+)": "superlite[.]'
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ $re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+  done < "$cli"
+}
 list_tools() {
   local d f n
-  for d in "${dirs[@]}"; do for f in "$d"/*.sh "$d"/*.py; do
-    [ -f "$f" ] || continue
-    n="${f##*/}"; n="${n%.*}"
-    case "$n" in _*) continue ;; esac
-    printf '%s\n' "$n"
-  done; done | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
+  { packaged
+    for d in "${dirs[@]}"; do for f in "$d"/*.sh "$d"/*.py; do
+      [ -f "$f" ] || continue
+      n="${f##*/}"; n="${n%.*}"
+      case "$n" in _*) continue ;; esac
+      printf '%s\n' "$n"
+    done; done
+  } | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
 }
 copy_line() {
   local root pkg version=unknown re='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'
@@ -55,13 +64,18 @@ if [ "$tool" = "version" ]; then  # which copy is this: root line, then the tool
   echo "tools: $(list_tools)"
   exit 0
 fi
+entry="${here%/*/*/*}/hooks/_entry.py"
 for dir in "${dirs[@]}"; do
   if [ -f "$dir/$tool.sh" ]; then exec bash "$dir/$tool.sh" "$@"; fi  # stat; exec spawns bash
   if [ -f "$dir/$tool.py" ]; then
-    case "$dir" in "$tools"/*) script="$tools/_launch.py" ;; *) script="${here%/*/*/*}/hooks/_entry.py" ;; esac; set -- "$tool" "$@"  # through a launcher
+    case "$dir" in "$tools"/*) script="$tools/_launch.py" ;; *) script="$entry" ;; esac; set -- "$tool" "$@"  # through a launcher
     break
   fi
 done
+if [ -z "${script:-}" ] && [ -n "$tool" ]; then
+  IFS= read -r -d '' text < "$cli" || true  # builtin read: no spawn
+  case "$text" in *$'\n    "'"$tool"'": "superlite.'*) script="$entry"; set -- "$tool" "$@" ;; esac  # a packaged tool
+fi
 if [ -z "${script:-}" ]; then
   echo "sl: unknown tool '$tool'" >&2
   copy_line >&2
@@ -71,20 +85,21 @@ if [ -z "${script:-}" ]; then
     for py in python3 python; do  # error path only; skipped silently without python
       if command -v "$py" >/dev/null 2>&1; then
         hint="$("$py" -c 'import difflib,pathlib,re,sys
-word, names = sys.argv[1], sys.argv[2].split()
+word, names, cli = sys.argv[1], sys.argv[2].split(), pathlib.Path(sys.argv[3])
 w = "[\x22\x27]" + re.escape(word) + "[\x22\x27]"
+files = {m.group(1): cli.parents[1] / (m.group(2).replace(".", "/") + ".py")  # a packaged tool: its module holds the parser
+         for m in re.finditer(r"^    \x22([a-z0-9_]+)\x22: \x22(superlite[\w.]+)\x22", cli.read_text(encoding="utf-8"), re.M)}
+for d in sys.argv[4:]:
+    for f in pathlib.Path(d).glob("*.py"): files.setdefault(f.stem, f)
 hits = set()
-for d in sys.argv[3:]:
-    for f in pathlib.Path(d).glob("*.py"):
-        if f.stem.startswith("_") or f.stem in ("fleet_io", "backlog_run"): continue  # routed helpers
-        s = f.read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"_moved\.alias\(__name__, [\x22\x27]([\w.]+)", s)  # a flat shim: its packaged module holds the parser
-        if m: s = (f.parents[3] / "src" / (m.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8", errors="replace")
-        if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(f.stem)
+for stem, f in files.items():
+    if stem.startswith("_") or stem in ("fleet_io", "backlog_run") or not f.is_file(): continue  # routed helpers
+    s = f.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(stem)
 cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]
 m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]
 if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) + "?")
-' "$tool" "$names" "${dirs[@]}" 2>/dev/null)" || hint=""
+' "$tool" "$names" "$cli" "${dirs[@]}" 2>/dev/null)" || hint=""
         [ -n "$hint" ] && echo "$hint" >&2
         break
       fi

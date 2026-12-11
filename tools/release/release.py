@@ -22,10 +22,10 @@ from pathlib import Path
 
 from tools.golden import golden  # noqa: E402
 from tools.golden import golden_case  # noqa: E402
-import batch_cost  # noqa: E402
-import release_tag  # noqa: E402
-import scoreboard  # noqa: E402
-import ship_lock  # noqa: E402
+from superlite.metrics import cost as batch_cost  # noqa: E402
+from superlite.gitops import release_tag  # noqa: E402
+from superlite.reporting import scoreboard  # noqa: E402
+from superlite.gitops import ship_lock  # noqa: E402
 
 LEVEL_CASES = {"minor": ("small", "typical"), "major": ("small", "typical", "large")}
 WORKER_MSG = "release runs only in Max's own session, never in a lead or worker"
@@ -299,7 +299,7 @@ def _ship_lock(root: Path) -> Path | None:
 
     backlog_ship locks with `ship_lock.lock_path(backlog.json["repo"])` (the nameWithOwner `sl backlog` records from
     `gh repo view`); read the same record, else ask gh the same question, never a different key."""
-    import backlog_state as bs
+    from superlite.backlog import state as bs
     try:
         repo = bs.load(bs.path(bs.main_root(root))).get("repo")
     except RuntimeError:

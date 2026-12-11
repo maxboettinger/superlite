@@ -11,11 +11,11 @@ from typing import Any
 
 from guard_replay import corpus
 
-sys.path.insert(0, str(corpus.ROOT / "skills" / "subagent-driven-development" / "scripts"))
+sys.path.insert(0, str(corpus.ROOT / "src"))
 
-import feedback  # noqa: E402
-import feedback_privacy  # noqa: E402
-import telemetry  # noqa: E402
+from superlite.feedback import cli as feedback  # noqa: E402
+from superlite.feedback import privacy as feedback_privacy  # noqa: E402
+from superlite.core import telemetry  # noqa: E402
 
 ALLOWLIST_PREFIX = "not on the allowlist: "
 CUT = 200  # the bash writer cuts a target here, in bytes

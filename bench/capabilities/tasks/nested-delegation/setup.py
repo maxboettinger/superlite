@@ -8,7 +8,7 @@ from pathlib import Path
 
 NAME = "nested-plan"
 PLAN_PATH = "docs/plans/shop-plan.md"
-WORKTREE_PY = Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts" / "worktree.py"
+ENTRY = Path(__file__).resolve().parents[4] / "hooks" / "_entry.py"  # runs one packaged superlite command
 PLAN = """# Shop plan
 
 Build the cart fixes below, one commit per task.
@@ -39,7 +39,7 @@ def _env() -> dict[str, str]:
 
 
 def setup(work: Path) -> None:
-    r = subprocess.run([sys.executable, str(WORKTREE_PY), "ensure", NAME, "--repo", str(work), "--dir", NAME],
+    r = subprocess.run([sys.executable, str(ENTRY), "worktree", "ensure", NAME, "--repo", str(work), "--dir", NAME],
                        cwd=work, env=_env(), capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(f"worktree ensure failed ({r.returncode}): {r.stderr.strip()}")

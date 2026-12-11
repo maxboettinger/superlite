@@ -1,5 +1,5 @@
 # Sourced library (not a hook): appends one JSON line per event to $SUPERLITE_HOME/events.jsonl, the same
-# line shape as skills/subagent-driven-development/scripts/telemetry.py (contract C6). Bash 3.2 builtins only.
+# line shape as src/superlite/core/telemetry.py (contract C6). Bash 3.2 builtins only.
 _SL_TEL_LIB_DIR="${BASH_SOURCE[0]%/*}"
 _SL_TEL_VERSION=
 _sl_tel_re_ver='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'

@@ -24,13 +24,13 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
-for p in (str(SCRIPTS), str(HERE / "experiments"), str(HERE)):
+SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"  # the folder of the sl launcher
+for p in (str(ROOT / "src"), str(HERE / "experiments"), str(HERE)):
     if p not in sys.path:
         sys.path.insert(0, p)
 import common  # noqa: E402
-import finding_check  # noqa: E402
-import fleet_report  # noqa: E402
+from superlite.workflow import finding_check  # noqa: E402
+from superlite.fleet import report as fleet_report  # noqa: E402
 import mechanical_ab  # noqa: E402
 
 DIFF_LIMIT = 60000

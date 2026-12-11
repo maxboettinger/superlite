@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from plan_tools import Plan, Task
+    from superlite.workflow.plan_tools import Plan, Task
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
@@ -504,8 +504,8 @@ def replay_main(argv: list[str]) -> int:
             assert not missing, f"case {c['id']} lacks {', '.join(missing)}"
     except (OSError, ValueError, AssertionError, KeyError, TypeError) as exc:
         return refuse(f"cases file {a.cases}: {exc or 'not a non-empty JSON list of cases with ids'}")
-    sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
-    import run_config
+    sys.path.insert(0, str(ROOT / "src"))
+    from superlite.core import run_config
     cfgs = {}
     try:
         for arm in arms:

@@ -6,7 +6,7 @@ from typing import Any
 import json
 
 from tools.bench import bench_usage
-import fleet_io
+from superlite.fleet import io as fleet_io
 from tools.bench.bench_record import Call, NodeRecord
 
 
