@@ -3510,6 +3510,17 @@ def test_review_plan_category_table_passes(tmp_path):
 def test_review_plan_coverage_off(tmp_path):
     assert not coverage_items(review(extra=TOPIC + "\n**Coverage:** off (small)\n"), tmp_path)
 
+def test_review_plan_compact_from_spec(tmp_path):
+    rows = ("| Category | State | Basis |\n|---|---|---|\n| Scope and success criteria | settled | the user's words |\n"
+            "| Persistence and migration | n/a | no stored data |\n")
+    p = tmp_path / NAME
+    p.write_text(review(extra="\n## Coverage\n\n" + rows), encoding="utf-8")
+    spec = tmp_path / "spec.md"
+    spec.write_text("# S\n\n**Coverage:** compact\n", encoding="utf-8")
+    assert not [i for i in ptm.lint_review_plan(ptm.Plan.load(str(p)), str(spec))[0] if i.startswith("COVERAGE:")]
+    spec.write_text("# S\n", encoding="utf-8")
+    assert [i for i in ptm.lint_review_plan(ptm.Plan.load(str(p)), str(spec))[0] if i.startswith("COVERAGE:")]
+
 def test_cli_prints_coverage_issue(tmp_path):
     code, out = run_cli(tmp_path, review(extra=TOPIC))
     assert code == 1

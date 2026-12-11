@@ -10,8 +10,8 @@ When someone asks superlite to create something, it first settles who orchestrat
   machine plan from it (header `**Review plan:** <path>`), `schedule --insert`, `lint --stable`, dispatch.
 - **AI orchestrator:** does everything itself (plan, lint, dispatch, rulings). While planning it asks one batch of major or
   uncertain decisions (brainstorming step 2; minor and medium ones are rulings; none when unattended). After the first
-  dispatch it never stops to ask, except for the
-  destructive, outward-facing or security-sensitive actions in the SDD "Stop conditions".
+  dispatch it stops only for the destructive, outward-facing or security-sensitive actions and the major or
+  uncertain decisions in the SDD "Stop conditions".
 
 ## The question (brainstorming, once)
 One single-choice question, in the same `AskUserQuestion` call as brainstorming's other open questions (up to 4 per call):

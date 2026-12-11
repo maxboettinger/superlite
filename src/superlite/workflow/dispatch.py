@@ -5,8 +5,8 @@
                 [--committed T1,T2] [--running T3] [--cap 10] [--batch N]
 
 stdout, one line per batch of ready tasks (one agent, one message), longest predicted first, within the cap:
-    Tn agent=<id>        clear winner (D11 scoring, margin >= 3); that agent is now taken
-    Tn,Tm poll <id>,<id> tie or no signal: relevance-poll these idle agents
+    Tn agent=<id>        clear winner (D11 scoring, margin >= 3), else on a tie or no signal the eligible idle agent
+                         with the least context_k (#1949); that agent is now taken
     Tn fresh             no eligible idle agent: start a primed implementer
     T0 wave0             synthesized Wave 0 skeleton still pending (`sl wave0`): its own agent, first line;
                          a ledger line `- Ruling: skip T0` silences it
@@ -193,21 +193,11 @@ def is_idle(ag: dict[str, Any]) -> bool:
     return not (ag.get("busy") or ag.get("status") == "busy" or ag.get("current"))
 
 
-def resolve_poll(decision: str, pool: dict[str, Any]) -> str:
-    """Fleet mode: 'poll A,B' becomes 'agent=<lowest context_k>' (ties: first listed); other decisions pass through."""
-    if not decision.startswith("poll "):
-        return decision
-    ids = decision[5:].split(",")
-    ctx = {ag["id"]: float(ag.get("context_k", 0)) for ag in pool.get("agents", [])}
-    best = min(range(len(ids)), key=lambda i: (ctx.get(ids[i], 0), i))
-    return "agent=" + ids[best]
-
-
 def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running: list[str], cap: int, tiers: dict[str, str] | None = None, cfg: dict[str, Any] | None = None, lane_virtual: int = 0, sl_dir: str | Path | None = None, batch: int | None = None, held: Container[str] | None = None) -> tuple[list[tuple[str, str]], dict[str, str]]:
     """[(tasks, decision)] and {agent id: evict reason}; tasks is "Tn" or a batch "Tn,Tm"; `batch=1` forces one
-    task per agent, else split.choose packs them. Decision is 'agent=ID tier=T', 'poll IDS tier=T' or
+    task per agent, else split.choose packs them. Decision is 'agent=ID tier=T' or
     'fresh tier=T agent=TYPE'. A task only goes to an idle agent of its own tier; the lane tier (haiku) reuses
-    an idle eligible lane agent (lowest context, then fewest tasks) with no poll, else starts a fresh one."""
+    an idle eligible lane agent (lowest context, then fewest tasks), else starts a fresh one."""
     cfg = cfg or routing.load_cfg()
     graph = nt.taskgraph(plan)
     info = nt.parse_plan(plan)
@@ -234,7 +224,7 @@ def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running
     lane = cfg.get("lane") or {}
     lane_tier = lane.get("tier")
     agents = pool.get("agents", [])
-    fleet = bool(fleet_state and sl_dir is not None and fleet_state.is_on(Path(sl_dir)))  # fleet mode never polls
+    fleet = bool(fleet_state and sl_dir is not None and fleet_state.is_on(Path(sl_dir)))
     fleet_busy = set(fleet_state.workers(Path(sl_dir), "busy")) if fleet else set()  # #553: a worker fleet.json marks busy, such as one answering a send --text, is never idle; pool.json stays as it is
     idle = [ag for ag in agents if is_idle(ag) and ag.get("id") not in fleet_busy]
     prefix_k = predictor_prefix_k()
@@ -262,28 +252,21 @@ def plan_dispatch(plan: str, pool: dict[str, Any], committed: list[str], running
             eligible_somewhere.add(ag["id"])
             eligible[t][ag["id"]] = asg.score(ag, t, deps, owns, info)
 
-    def rank(t: str) -> int:  # resolve signal first: clear winners, then polls with signal, then none
-        d, top = asg.decide(eligible[t]), max(eligible[t].values(), default=0)
-        return 0 if d.startswith("agent=") else (1 if top > 0 else 2)
+    def rank(t: str) -> int:  # resolve signal first: clear winners, then ties with signal, then none
+        top = max(eligible[t].values(), default=0)
+        return 0 if asg.clear_winner(eligible[t]) else (1 if top > 0 else 2)
 
     order = {t: i for i, t in enumerate(ready)}
-    taken = set()  # agents on an earlier resolved line (agent= or poll)
+    taken = set()  # agents on an earlier resolved line
     decided: dict[str, str] = {}
     in_lane = [t for t in ready if lane_tier and tier(t) == lane_tier]
     ctx = {ag["id"]: float(ag.get("context_k", 0)) for ag in agents}  # lowest context first
     ntasks = {ag["id"]: len(ag.get("tasks", [])) for ag in agents}  # then fewest tasks done
     for t in sorted((x for x in ready if x not in in_lane), key=lambda x: (rank(x), order[x])):
         scores = {k: v for k, v in eligible[t].items() if k not in taken}
-        decision = asg.decide(scores)
+        decision = asg.decide(scores, ctx)
         if decision.startswith("agent="):
             taken.add(decision.split("=", 1)[1])
-        elif decision == "poll":  # polled agents are reserved too: a poll winner has one task
-            decision = "poll " + ",".join(scores)
-            if fleet:  # the lowest-context polled agent wins, the others stay free
-                decision = resolve_poll(decision, pool)
-                taken.add(decision.split("=", 1)[1])
-            else:
-                taken.update(scores)
         decided[t] = decision
     for t in in_lane:  # the lane: reuse an idle eligible member, no poll; fresh only when none is left
         free = sorted((k for k in eligible[t] if k not in taken), key=lambda k: (ctx.get(k, 0), ntasks.get(k, 0), k))

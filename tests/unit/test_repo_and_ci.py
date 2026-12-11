@@ -80,7 +80,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EVALS = ROOT / "evals"
 CASES = {"brainstorm-first", "setup-report", "debug-flow", "brainstorm-coverage",
          "ai-asks-once", "ai-bounded-quiet", "feature-routing", "mvp-routing", "refactor-routing",
-         "research-delegation"}
+         "research-delegation", "research-delegation-sweep"}
 PROMPT_KEYS = {"schema_version", "name", "description", "tags", "plugins", "runs", "expected_outcome", "model",
                "max_turns", "timeout_seconds", "allowed_tools", "append_system_prompt", "env"}
 GRADER_TYPES = {"regex", "tool_used", "tool_order", "file_exists", "llm", "baseline"}
@@ -128,7 +128,7 @@ def test_scaffold_scripts_are_executable_bash(tmp_path):
     scripts = sorted(EVALS.glob("*/scaffold.sh"))
     assert {s.parent.name for s in scripts} == {"setup-report", "debug-flow", "brainstorm-coverage", "ai-asks-once",
                                                      "ai-bounded-quiet", "feature-routing", "mvp-routing",
-                                                     "refactor-routing", "research-delegation"}
+                                                     "refactor-routing", "research-delegation", "research-delegation-sweep"}
     for s in scripts:
         assert s.read_text().startswith("#!/usr/bin/env bash")
         assert os.access(s, os.X_OK), s
@@ -233,6 +233,19 @@ def test_testing_doc_counts_cases():
     row = next(l for l in (ROOT / "docs/testing.md").read_text().splitlines() if l.startswith("| evals"))
     words = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}
     assert f"{words[len(CASES)]} cases" in row
+
+
+def test_research_delegation_grades_answers_not_a_source_count():
+    """#1948: the small case passes an accurate, cited inline read; the sweep case is where delegation must win."""
+    small = EVALS / "research-delegation" / "graders"
+    agent = frontmatter(small / "research-agent.md")
+    assert agent["type"] == "tool_used" and agent["max"] == "0" and "general-purpose" in agent["input_match"]
+    first = frontmatter(small / "research-first.md")["criteria"]
+    assert "does not matter whether the coordinator read the files itself" in first and "three" not in first
+    sweep = EVALS / "research-delegation-sweep" / "graders"
+    assert "superlite:researcher" in frontmatter(sweep / "research-agent.md")["input_match"]
+    assert "at most five" in frontmatter(sweep / "context-kept.md")["criteria"]
+    assert "cmd_export, cmd_stats and cmd_sync" in frontmatter(sweep / "outliers-found.md")["criteria"]
 
 
 def test_one_batch_counts_only_decisions():

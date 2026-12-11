@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use first on any bug report, failing test or unexpected behavior, even when the fix looks obvious, before reading code to fix it
+description: Use first on any bug report, failing test or unexpected behavior, even when the fix looks obvious, before changing code to fix it
 ---
 
 # Systematic Debugging
@@ -36,13 +36,13 @@ A typo, a missing import, a clear stack trace pointing at the faulty line, a fai
    - deterministic, or for a flaky bug a measured reproduction rate (for example 37 of 50 runs);
    - unattended, or a scripted human step when no unattended repro exists.
 
-   Without such a command, form no hypothesis. Reading code to build a theory first is the failure this step prevents. Cannot build one: stop, list what you tried, and ask for access to an environment that reproduces it or a redacted capture (log, HAR file, recording with timestamps). A fixer reports NOT_FIXED with that list.
+   Reading code to find where the loop should reach is part of building it; a fix still waits for the red loop. Cannot build one: stop, list what you tried, and ask for access to an environment that reproduces it or a redacted capture (log, HAR file, recording with timestamps). A fixer reports NOT_FIXED with that list.
 
    Scripted human step: when only a human can trigger the bug, copy `<skill-dir>/scripts/hitl-loop.template.sh` under `.superlite/scratch/`, edit its steps, and have the human run `bash <copy> > <copy>.out` in a terminal. Prompts go to stderr, so `<copy>.out` gets only the answers, as `KEY=VALUE` lines for you to read. Signing in stays a step for the human, never a captured value. A fixer cannot reach a human: it reports NOT_FIXED instead.
 2. **Minimise.** Cut inputs, callers, config, data and steps one at a time, re-running the loop after each cut, until every remaining element is load-bearing: removing any one turns the loop green. The minimal repro becomes the regression test.
 3. **Check what changed.** Recent diffs, new dependencies, config and environment differences often point straight at the cause.
 4. **Trace the evidence.** In multi-component systems, log or inspect what enters and leaves each boundary to find which component breaks. For bad values, trace backward through the call chain to where the bad value originates and fix it there, not at the symptom. Compare with similar working code and list every difference. A test that passes alone and fails in the suite: bisect the test files for the one that leaves state behind.
-5. **Hypothesize.** Write 3 to 5 ranked hypotheses before testing any; with only one, you stop at the first plausible idea. Each is falsifiable: "If X is the cause, changing Y makes the bug go away (or changing Z makes it worse)." One you cannot state that way is a hunch: sharpen it or drop it. With a human orchestrator, show the ranked list as information and go on without waiting for a reply; with an AI orchestrator, go on.
+5. **Hypothesize.** Write ranked hypotheses before testing any, as many as the evidence supports; when it does not already point at one cause, write more than one, so you do not stop at the first plausible idea. Each is falsifiable: "If X is the cause, changing Y makes the bug go away (or changing Z makes it worse)." One you cannot state that way is a hunch: sharpen it or drop it. With a human orchestrator, show the ranked list as information and go on without waiting for a reply; with an AI orchestrator, go on.
 6. **Probe.** Test the top hypothesis with the smallest possible change or observation: a debugger breakpoint, one targeted log at a boundary that separates two hypotheses, one input. Never log everything and grep. Change one thing at a time. Confirmed: go on. Refuted: take the next hypothesis, or form a new one from what you learned. Do not pile fixes on top. Tag every temporary log with one unique prefix (`[DEBUG-a4f2]`), so one `grep` finds them all for removal.
 7. **Fix.** Turn the minimised repro into a regression test by the Bugfixes rule of `superlite:test-driven-development`: the ideal seam, else the closest seam that fails on the unfixed code for the same defect (name the missing seam); no seam fails first: no fix, report the missing seam with the loop's evidence. See it fail, apply one fix at the root cause, and run the focused tests. Do not bundle refactors or "while I'm here" changes. A flaky test waits for its condition (poll the state or event, with a timeout), never a sleep or a longer timeout.
 8. **Verify.** Confirm the original, un-minimised loop now passes and nothing nearby broke (focused run; the full suite goes through `<skill-dir>/../subagent-driven-development/scripts/sl run_tests --full` at the wave or branch end; focused: `--fast PATHS`; read its one-line summary). `grep` for the debug tag finds nothing, and throwaway harnesses are deleted.
@@ -63,7 +63,6 @@ Logs mislead here. Measure a baseline first (a timing harness, a profiler, the q
 - Proposing a fix before tracing where the bad value comes from.
 - Another fix attempt without new evidence.
 - "It's probably X" with nothing checked.
-- A theory built from reading code before the loop command exists.
 
 ## Handing off investigation
 

@@ -215,6 +215,21 @@ def test_coverage_spike_crlf_extras_and_skeleton(tmp_path):
     assert sk.splitlines()[0] == "| Category | State | Basis |" and len(issues) == 14 and all("is open" in i for i in issues) and notes == []
 
 
+def test_coverage_compact_keeps_only_applicable_rows():
+    """#1949: **Coverage:** compact lists the rows that apply plus Persistence and migration; a missing row reads as n/a."""
+    short = ("**Coverage:** compact\n\n## Coverage\n\n| Category | State | Basis |\n|---|---|---|\n"
+             "| Scope and success criteria | settled | spec 1 |\n| Persistence and migration | n/a | no stored data changes |\n")
+    assert cov.coverage_compact(short) and not cov.coverage_compact("**Coverage:** on\n") and not cov.coverage_compact("```\n**Coverage:** compact\n```\n")
+    assert chk(short) == ([], [])
+    no_keep = short.replace("| Persistence and migration | n/a | no stored data changes |\n", "")
+    assert chk(no_keep)[0] == ["COVERAGE: no row for 'Persistence and migration'; a **Coverage:** compact table keeps it "
+                               "(a plan that migrates stored data writes the full table)"]
+    assert chk(short.replace("| n/a | no stored data changes |", "| open | which store? |"))[0] == [
+        "COVERAGE: 'Persistence and migration' is open; ask it or rule it (which store?)"]
+    body = short.split("\n\n", 1)[1]  # the table without the switch: full mode, so every other row is missing
+    assert len(chk(body)[0]) == 12 and chk(body, compact=True) == ([], [])  # the spec's switch, passed in by lint
+
+
 def test_coverage_cli(tmp_path, capsys):
     assert cov.main(["--root", str(NR)]) == 0 and capsys.readouterr().out.startswith("| Category | State | Basis |")
     f = tmp_path / "d.md"

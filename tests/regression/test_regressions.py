@@ -651,10 +651,12 @@ def test_brainstorming_trim_keeps_the_rules():
     assert '| "I know this kind of app, so it\'s bounded" | A new project is architectural. |' in BRAIN
     assert "**Bounded** (a change to a flow that already exists in the repo)" in BRAIN
     assert "as little ceremony as it allows" in BRAIN
-    assert ("Fact reads count: code, research reports you did not commission, docs, web pages, "
-            "other projects' ADRs, tool sources and skills you do not follow; more than 3 go to the research agent.") in BRAIN
-    assert ("Read in main, uncounted: the skills you follow, the AGENTS.md files, the notes their routing rows "
+    assert ("Fact reads are code, research reports you did not commission, docs, web pages, other projects' ADRs, tool sources "
+            "and skills you do not follow: read a few known files yourself; a broad sweep (many files, a search across a tree, "
+            "web research) or a read with noisy output goes to the research agent.") in BRAIN
+    assert ("Always read in main: the skills you follow, the AGENTS.md files, the notes their routing rows "
             "for this task lead to and your researchers' reports.") in BRAIN
+    assert "more than 3" not in BRAIN  # #1948
 
 
 def test_backlog_main_names_the_fleet_route():
@@ -1610,16 +1612,16 @@ def test_one_batch_judge_lists_then_counts_758():
 
 
 # --- from test_research_first_grader.py -----------------------------------------------------------------------
-# research-first grader counts inspection through every allowed tool, not Read alone.
+# research-first grades the answer, not a source count: an accurate, cited inline read of six small files passes (#1948).
 
 GRADER = Path(__file__).resolve().parents[2] / "evals/research-delegation/graders/research-first.md"
 
 
-def test_grader_counts_bash_and_grep_inspection_and_successful_agent():
+def test_grader_judges_an_accurate_cited_answer_inline_or_delegated_1948():
     text = GRADER.read_text()
-    for tool in ("Bash", "Grep", "Glob"):
-        assert tool in text
-    assert "successful" in text
+    for need in ("accurate and cited", "path or file:line", "does not matter whether the coordinator read the files itself"):
+        assert need in text
+    assert "three or more" not in text and "fewer than three" not in text
 
 
 def test_grader_judges_the_trace_not_the_last_message():
@@ -1630,16 +1632,13 @@ def test_grader_judges_the_trace_not_the_last_message():
 RESEARCH_AGENT = Path(__file__).resolve().parents[2] / "evals/research-delegation/graders/research-agent.md"
 
 
-def test_explore_no_longer_counts_1717():
-    text = GRADER.read_text()
-    assert "superlite:researcher or Explore" not in text
-    assert "An Explore call does not count" in text
+def test_small_case_bans_general_purpose_only_1948():
     agent = RESEARCH_AGENT.read_text()
     frontmatter = agent.split("---")[1].splitlines()
-    expected = r"""input_match: '"subagent_type":\s*"superlite:researcher"'"""
-    assert expected in frontmatter
-    body = agent.split("---", 2)[2]
-    assert "or `Explore`" not in body
+    assert """input_match: '"subagent_type":\\s*"general-purpose"'""" in frontmatter
+    assert "max: 0" in frontmatter
+    sweep = GRADER.parents[2] / "research-delegation-sweep" / "graders" / "research-agent.md"
+    assert """input_match: '"subagent_type":\\s*"superlite:researcher"'""" in sweep.read_text().split("---")[1].splitlines()
 
 
 # --- from test_run_tests_check_lock_f_t3_1.py -----------------------------------------------------------------

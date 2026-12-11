@@ -2052,9 +2052,10 @@ def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], li
         issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")
     coverage = load_coverage()
     sp = Path(spec) if spec else None
-    off = False
+    off = compact = False
     try:
-        off = bool(sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig")))  # a spec's **Coverage:** off switches the check off
+        stext = sp.read_text(encoding="utf-8-sig") if sp and sp.is_file() else ""
+        off, compact = coverage.coverage_off(stext), coverage.coverage_compact(stext)  # a spec's **Coverage:** off switches the check off, compact allows a short table
     except (OSError, ValueError) as e:  # an unreadable or non-UTF-8 spec is a diagnostic, not a traceback; UnicodeDecodeError is a ValueError
         issues.append(f"REVIEW: spec not readable: {sp} ({type(e).__name__})")
         off = True  # the coverage check needs the spec's switch, so it is skipped
@@ -2063,7 +2064,7 @@ def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], li
             croot = stable_root(str(plan.path)) if plan.path else None
         except (OSError, ValueError):
             croot = None
-        issues.extend(coverage.check(plan.text, None, croot)[0])  # check reads the plan's own off switch; the one-page form has no Coverage section, so its note is dropped
+        issues.extend(coverage.check(plan.text, None, croot, compact=compact)[0])  # check reads the plan's own off switch; the one-page form has no Coverage section, so its note is dropped
     return issues, []
 
 
@@ -2360,7 +2361,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
     issues.extend(pin_lint(plan, proot))
 
     # SPEC coverage
-    spec_off = False
+    spec_off = spec_compact = False
     if getattr(args, "spec", None):
         sp = Path(args.spec)
         if not sp.is_file():
@@ -2369,6 +2370,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             stext = sp.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
             coverage = load_coverage()
             spec_off = coverage.coverage_off(plan.text) or coverage.coverage_off(stext)  # plan or spec may switch it off
+            spec_compact = coverage.coverage_compact(stext)
             if not spec_off:
                 for raw in spec_gaps(stext, plan):  # heading stack and Covers entries live in spec_gaps
                     issues.append(Issue(f"SPEC section {raw!r} has no task", scope="plan"))
@@ -2378,7 +2380,7 @@ def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str
             croot = stable_root(str(plan.path)) if plan.path else None
         except (OSError, ValueError):
             croot = None
-        cissues, cnotes = coverage.check(plan.text, set(ids), croot)
+        cissues, cnotes = coverage.check(plan.text, set(ids), croot, compact=spec_compact)
         issues.extend(Issue(m, scope="plan") for m in cissues)
         warnings.extend(cnotes)
     return issues, warnings

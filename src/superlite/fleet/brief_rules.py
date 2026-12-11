@@ -30,11 +30,11 @@ CONFLICT_RULE = ("Merge conflicts: before you report a conflict risk with the de
                  "clean merge, so there is no risk to report; exit 1 lists the conflicting files: name them.")
 
 
-CODE_RULE = ("Code questions go to a researcher worker, one pointed brief per question (the question, the files or symbols to start "
+CODE_RULE = ("Broad code sweeps (many files, a search across a tree) and noisy reads go to a researcher worker, one pointed brief per question (the question, the files or symbols to start "
              "from, the answer you need): `{sl} fleet spawn --role research --brief <abs file> --label R<n> --wait --timeout 540000 "
              "--plan .superlite` (several at once: spawn each with --brief, then one wave wait); a research brief's one writable file is its "
              "`Output: <abs file>` line (the path as the first word after the label), and `--web` gives the worker WebSearch and "
-             "WebFetch; read a file yourself only when you are about to rule on it.")
+             "WebFetch; read a few known files yourself.")
 
 
 WAVE_WAIT = ("Never end your turn while your workers run: wait once per wave with `{sl} fleet wait --wave --timeout 540000 --plan "

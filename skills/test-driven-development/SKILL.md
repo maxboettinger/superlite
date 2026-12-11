@@ -7,7 +7,7 @@ description: Use when implementing any feature or bugfix, before writing impleme
 
 Write the test first. Watch it fail. Write the minimum code to pass. No production code without a failing test that demands it.
 
-If you wrote code before the test, delete it and restart from the test. Do not keep it as "reference".
+If you wrote code before the test, write the test now and prove it fails without that code (undo the change or run the test against the parent commit), then restore the code.
 
 ## Seams
 

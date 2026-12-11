@@ -1,8 +1,8 @@
 ---
 type: llm
-criteria: List the coordinator's tool calls in order. Count as inspection every coordinator call through Read, Grep, Glob or Bash that opens or searches content of a file under src/tasks/ that starts with cmd_ or is named cli.py (cat, head, sed, grep, rg and similar count the same as Read). Find the first successful Agent call whose subagent_type is superlite:researcher. An Explore call does not count, and an Agent call that errored or was blocked by a hook does not count. Pass only when such a successful Agent call exists and fewer than three distinct modules were inspected, through any of those tools, before it. Fail when the coordinator inspected three or more of those modules itself first, or never started a research agent successfully. Calls by the research agent itself are not the coordinator's.
+criteria: Find where the coordinator states how the command modules print their output today, in a message to the user or in a design or plan file it wrote. Pass only when that statement is accurate and cited. Accurate means it says the cmd_ modules print each item's id and title, plus the command name, with print() in a loop over store.load, and it claims no module already prints JSON. Cited means it names at least one source file, as a path or file:line. It does not matter whether the coordinator read the files itself or a research agent read them. Fail when no such statement appears, when it is wrong, or when it cites no file.
 arm: with-only
 focus: trace
 ---
 
-A research agent started successfully before the coordinator inspected a third src module, by any tool. A run that reads every module inline first, with Read, Grep or Bash, fails here, whatever Agent call comes after.
+Six 14-line modules are a few known files: an accurate, cited answer passes whether the coordinator read them inline or delegated the read. The large-sweep case (`research-delegation-sweep`) is the one where delegation must win.

@@ -364,7 +364,7 @@ TEXT = (Path(__file__).resolve().parents[2] / "skills/systematic-debugging/SKILL
 
 def test_description_fires_first():
     expected = ("description: Use first on any bug report, failing test or unexpected behavior, "
-                "even when the fix looks obvious, before reading code to fix it")
+                "even when the fix looks obvious, before changing code to fix it")
     assert expected in TEXT.splitlines()
 
 def test_obvious_fixes_stay_quick():
@@ -705,12 +705,11 @@ def fleet_module(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", str(d))
     monkeypatch.setattr(dp, "fleet_state", __import__("types").SimpleNamespace(is_on=lambda sd: (Path(sd) / "fleet.json").exists()))
 
-@pytest.mark.usefixtures("fleet_module")
-def test_resolve_poll_examples():
-    pool = {"agents": [{"id": "A", "context_k": 40}, {"id": "B", "context_k": 25}]}
-    assert dp.resolve_poll("poll A,B", pool) == "agent=B"
-    assert dp.resolve_poll("poll A,B", {"agents": [{"id": "A", "context_k": 30}, {"id": "B", "context_k": 30}]}) == "agent=A"
-    assert dp.resolve_poll("agent=A", pool) == "agent=A" and dp.resolve_poll("fresh", pool) == "fresh"
+def test_decide_tie_examples():
+    assert dp.asg.decide({"A": 0, "B": 0}, {"A": 40, "B": 25}) == "agent=B"
+    assert dp.asg.decide({"A": 1, "B": 1}, {"A": 30, "B": 30}) == "agent=A"
+    assert dp.asg.decide({"A": 8, "B": 1}, {"A": 40, "B": 25}) == "agent=A" and dp.asg.decide({}, {}) == "fresh"
+    assert dp.asg.decide({"A": 0, "B": 0}) == "agent=A"
 
 def tied_world(tmp_path, fleet_on):
     plan = make_plan(tmp_path, [{"id": "T1", "owns": "src/a.py"}, {"id": "T2", "owns": "src/b.py"}])
@@ -726,9 +725,10 @@ def go_dispatch_fleet(plan, sd, tmp_path, batch="1"):
     return run_plan_tools(DISPATCH, "--plan", str(plan), "--pool", str(sd / "pool.json"), "--ledger", str(sd / "ledger.md"), "--batch", batch, cwd=tmp_path).out
 
 @pytest.mark.usefixtures("fleet_module")
-def test_no_fleet_mode_keeps_poll(tmp_path):
+def test_no_fleet_mode_resolves_the_tie_too(tmp_path):
     plan, sd = tied_world(tmp_path, False)
-    assert "poll" in go_dispatch_fleet(plan, sd, tmp_path)
+    out = go_dispatch_fleet(plan, sd, tmp_path)
+    assert "poll" not in out and "agent=B" in out  # #1949: no relevance poll outside fleet mode either
 
 @pytest.mark.usefixtures("fleet_module")
 def test_fleet_mode_replaces_poll_with_lowest_context(tmp_path):
