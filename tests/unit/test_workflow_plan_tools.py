@@ -562,6 +562,53 @@ def test_predict_refit_holdout_needs_a_training_run(tmp_path):
     cp = run(PREDICT, "--refit", _results(tmp_path), "--coef", CONFIG / "predictor.json", "--dry-run", "--holdout-runs", "1")
     assert cp.returncode == 2 and "--holdout-runs 1 leaves no training run" in cp.err
 
+def _history(tmp_path, runs, name="history.jsonl"):
+    """runs: [(run id or None, date or None, how many _results rows)] -> a history JSONL file."""
+    rows = json.loads(_results(tmp_path).read_text(encoding="utf-8"))["tasks"]
+    f = tmp_path / name
+    with f.open("w", encoding="utf-8") as fh:
+        for rid, day, n in runs:
+            for r in rows[:n]:
+                row = {"v": 1, "task": r["task"], "loc": r["loc"], "components": r["components"], "tests": r["tests"],
+                       "model": "sonnet", "duration_s": r["actual_s"], "date": day, "language": str(rid)}
+                if rid is not None:
+                    row["run"] = rid
+                fh.write(json.dumps(row) + "\n")
+    return f
+
+def test_predict_refit_counts_a_run_read_from_two_sources_once(tmp_path):
+    hist = _history(tmp_path, [("r0", "2026-01-01", 12), ("r1", "2026-01-02", 12)])
+    rows = json.loads(_results(tmp_path).read_text(encoding="utf-8"))["tasks"]
+    dup = tmp_path / "copy-of-r1.json"
+    dup.write_text(json.dumps({"run": "r1", "date": "2026-01-02", "tasks": rows}), encoding="utf-8")
+    out = predict_json("--refit", hist, dup, "--coef", CONFIG / "predictor.json", "--dry-run", "--holdout-runs", "1")
+    assert out["fit"]["n"] == 24
+    assert (out["fit"]["holdout"]["n_train"], out["fit"]["holdout"]["n_test"]) == (12, 12)
+
+def test_predict_refit_holdout_orders_runs_by_date_and_skips_rows_without_run(tmp_path):
+    hist = _history(tmp_path, [("b-old", "2026-01-01", 8), ("a-new", "2026-02-01", 5), (None, "2026-03-01", 6)])
+    cp = run(PREDICT, "--refit", hist, "--coef", CONFIG / "predictor.json", "--dry-run", "--holdout-runs", "1")
+    assert cp.returncode in (0, 1), cp.both
+    out = json.loads(cp.out)
+    assert (out["fit"]["holdout"]["n_train"], out["fit"]["holdout"]["n_test"]) == (8, 5)  # the later date is held out
+    assert out["fit"]["n"] == 13
+    assert "skips 6 row(s) without a run id" in cp.err
+
+def test_predict_refit_holdout_rejects_zero_runs(tmp_path):
+    hist = _history(tmp_path, [("r0", "2026-01-01", 12), ("r1", "2026-01-02", 12)])
+    cp = run(PREDICT, "--refit", hist, "--coef", CONFIG / "predictor.json", "--dry-run", "--holdout-runs", "0")
+    assert cp.returncode == 2 and "--holdout-runs must be at least 1, got 0" in cp.err
+
+def test_predict_refit_holdout_on_empty_history(tmp_path):
+    hist = tmp_path / "history.jsonl"
+    hist.write_text("", encoding="utf-8")
+    cp = run(PREDICT, "--refit", hist, "--coef", CONFIG / "predictor.json", "--dry-run", "--holdout-runs", "1")
+    assert cp.returncode == 2 and "the results hold 0 run(s)" in cp.err
+
+def test_predict_holdout_runs_without_refit_is_a_usage_error(tmp_path):
+    cp = run(PREDICT, "--plan", make_plan(tmp_path, [{"id": "T1", "time": 2}]), "--holdout-runs", "1")
+    assert cp.returncode == 2 and "--holdout-runs needs --refit" in cp.err
+
 def test_predict_refit_needs_data(tmp_path):
     f = tmp_path / "few.json"
     f.write_text(json.dumps([{"loc": 10, "actual_min": 1.0}]), encoding="utf-8")

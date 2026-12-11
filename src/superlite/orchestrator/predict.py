@@ -8,9 +8,10 @@ Reads each task's measurable features (Components, LOC owned, Tests: fast|slow, 
 computes Est. time, Est. context and a per-task cost, and prints run totals as JSON.
 Prices and speeds live in config/models.json; coefficients in config/predictor.json.
 --refit fits the time coefficients to predicted-against-actual data (ridge toward the
-current coefficients) and writes them back. --holdout-runs N first fits on all runs but the last N (a results file
-is one run; history rows group by their run) and writes only when that fit has a lower MAE on the held-out runs than
-the current coefficients; otherwise it writes nothing and exits 1. `fit.holdout` names both errors. With LANG_MIN_ROWS history rows of the project's
+current coefficients) and writes them back. --holdout-runs N first fits on all runs but the latest N and writes
+only when that fit has a lower MAE on the held-out runs than the current coefficients; otherwise it writes nothing
+and exits 1. Observations group by run id (a results record's run, else its file's stem) and runs order by date, then
+run id; rows without a run id are skipped, and a (run, task) read twice counts once. `fit.holdout` names both errors. With LANG_MIN_ROWS history rows of the project's
 language, its time is scaled by their median actual/predicted ratio (clamped). Stdlib only.
 
 Live inputs (#605): with no explicit --coef and SUPERLITE_FORECAST_LIVE not "0", load_coef adds the project's
@@ -33,6 +34,7 @@ from __future__ import annotations
 from superlite.core.harness import SCRIPTS
 
 import argparse
+import datetime
 import glob
 import io
 import json
@@ -132,7 +134,7 @@ def history_observations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(loc, (int, float)) and isinstance(secs, (int, float)) and secs > 0:
             obs.append({"components": float(r.get("components") or 1.0), "loc": float(loc), "slow": r.get("tests") == "slow",
                         "model": r.get("model"), "actual": secs / 60.0, "overhead": None, "language": r.get("language"),
-                        "run": r.get("run")})
+                        "run": r.get("run"), "task": r.get("task"), "date": r.get("date")})
     return obs
 
 
@@ -750,7 +752,9 @@ def _num(rec: dict[str, Any], *names: str) -> float | None:
 
 
 def load_observations(paths: list[str]) -> list[dict[str, Any]]:
-    """Observations from results JSON files (each file one run) and history JSONL files (rows grouped by their run)."""
+    """Observations from results JSON files and history JSONL files. A results record's run is its `run`, else the file's
+    `run`, else the file stem (as history.import_file names it); its date likewise, else the file's mtime day. The first
+    observation of each (run, task) wins, so a run read from two sources counts once."""
     obs = []
     for pattern in paths:
         files = sorted(glob.glob(pattern)) or [pattern]
@@ -762,6 +766,9 @@ def load_observations(paths: list[str]) -> list[dict[str, Any]]:
                 obs += history_observations(history.read_rows(f))
                 continue
             data = _load_json(Path(f), "results file")
+            top = data if isinstance(data, dict) else {}
+            file_run = top.get("run") or Path(f).stem
+            file_date = top.get("date") or datetime.date.fromtimestamp(Path(f).stat().st_mtime).isoformat()
             for r in _record_list(data):
                 if not isinstance(r, dict):
                     continue
@@ -778,8 +785,18 @@ def load_observations(paths: list[str]) -> list[dict[str, Any]]:
                     s_ov = _num(r, "start_overhead_s", "agent_start_overhead_s", "overhead_s")
                     ov = s_ov / 60 if s_ov is not None else None
                 obs.append({"components": _num(r, "components") or 1.0, "loc": loc, "slow": bool(slow),
-                            "model": r.get("model"), "actual": actual, "overhead": ov, "run": f})
-    return obs
+                            "model": r.get("model"), "actual": actual, "overhead": ov, "run": r.get("run") or file_run,
+                            "task": r.get("task"), "date": r.get("date") or file_date})
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for o in obs:
+        key = (str(o["run"]), str(o["task"])) if o.get("run") is not None and o.get("task") is not None else None
+        if key in seen:
+            continue
+        if key is not None:
+            seen.add(key)
+        out.append(o)
+    return out
 
 
 def _solve(a: list[list[float]], b: list[float]) -> list[float]:
@@ -860,14 +877,22 @@ def refit(obs: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any
 
 
 def holdout_check(obs: list[dict[str, Any]], runs: int, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:
-    """Fit on every run but the last `runs` (in the order they first appear) and compare the MAE of coef and of that
-    fit on the held-out runs. A refit ships only when it predicts unseen runs better than the coefficients it replaces."""
-    order = list(dict.fromkeys(o.get("run") for o in obs))
-    if runs < 1 or runs >= len(order):
+    """Fit on every run but the latest `runs` and compare the MAE of coef and of that fit on the held-out runs. Runs are
+    ordered by time: their earliest date, then their run id (superlite run ids are YYYYMMDD-HHMMSS stamps). Every
+    observation needs a run id (main drops the others). A refit ships only when it predicts unseen runs better than the
+    coefficients it replaces."""
+    if runs < 1:
+        raise PredictError(f"--holdout-runs must be at least 1, got {runs}")
+    first: dict[str, str] = {}
+    for o in obs:
+        run, day = str(o["run"]), str(o.get("date") or "")
+        first[run] = min(first.get(run, day), day)
+    order = sorted(first, key=lambda r: (first[r], r))
+    if runs >= len(order):
         raise PredictError(f"--holdout-runs {runs} leaves no training run: the results hold {len(order)} run(s)")
     held = set(order[-runs:])
-    train = [o for o in obs if o.get("run") not in held]
-    test = [o for o in obs if o.get("run") in held]
+    train = [o for o in obs if str(o["run"]) not in held]
+    test = [o for o in obs if str(o["run"]) in held]
     fitted, _ = refit(train, models, coef)
     before = mean_abs_error(test, models, strip_live(coef))
     after = mean_abs_error(test, models, fitted)
@@ -893,11 +918,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--holdout-runs", type=int, metavar="N",
                     help="with --refit: check a fit on all but the last N runs against them; write only if it beats the current coefficients (else exit 1)")
     args = ap.parse_args(argv)
+    if args.holdout_runs is not None and not args.refit:
+        ap.error("--holdout-runs needs --refit")
     try:
         models = load_models(args.models)
         coef = load_coef(args.coef)
         if args.refit:
             obs = load_observations(args.refit)
+            if args.holdout_runs is not None:
+                dropped = sum(1 for o in obs if o.get("run") is None)
+                if dropped:
+                    print(f"predict: --holdout-runs skips {dropped} row(s) without a run id", file=sys.stderr)
+                obs = [o for o in obs if o.get("run") is not None]
             held = holdout_check(obs, args.holdout_runs, models, coef) if args.holdout_runs is not None else None
             new, fit = refit(obs, models, coef)
             if held is not None:
