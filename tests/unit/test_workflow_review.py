@@ -2665,7 +2665,17 @@ def test_brief_rule_follows_the_read_paragraph():
     i = next(k for k, ln in enumerate(lines) if ln.startswith("Read `.superlite/review-packet.md` whole"))
     assert lines[i + 2] == R_BRIEF
     assert "no searching, no other reads" not in REVIEWER
-    assert "Answer in one turn: no other searches or reads." in lines[i]
+    assert "Answer in one turn: no other searches or reads beyond the bounded checks below." in lines[i]
+
+
+def test_bounded_checks_follow_the_brief_rule():  # #1950: a capped Grep, Glob or Read on a named risk, each with a Checked: line
+    lines = REVIEWER.splitlines()
+    i = next(k for k, ln in enumerate(lines) if ln.startswith("- Your brief (the message"))
+    rule = lines[i + 2]
+    assert rule.startswith("- Bounded checks: ")
+    for s in ("concrete risk you can name", "at most 5 Grep, Glob or Read calls", "`Checked:` line", "Never browse the codebase",
+              "never replace reading the packet to its last line"):
+        assert s in rule, s
 
 def test_checked_lines_cover_brief_files_and_searches():
     checked = next(ln for ln in REVIEWER.splitlines() if ln.startswith("After the findings, add `Checked:`"))
