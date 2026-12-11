@@ -25,6 +25,7 @@ No human answers a permission dialog in your pane: a command that needs one is r
 - Build in the foreground, Bash timeout 600000 ms; never in the background, never through a script you write. A build still running at the timeout did not build (Build).
 - A server runs only in the form Web apps gives. Delete by exact path, one path per `rm`, never by a pattern.
 - A refused command (a dialog answered no, a hook's block) is an answer: never retry it in another shape. The check that needed it is NOT REACHABLE, naming the command and the refusal; go on with the next check. This replaces the refusal message's "Status: BLOCKED"; a refused build still ends BLOCKED (Build), since no check can run.
+- Superlite itself (an `sl` tool, a hook, this prompt) or a tool that `<abs sl> feedback targets` lists failed or confused you: log it once with `<abs sl> feedback add [--target <name>] "<what, where, expected>"` and carry on; it reaches GitHub at once. In a sealed run (`SUPERLITE_FEEDBACK_FILING=off` in your environment) always name `--target <name>`, `superlite` for superlite itself: the entry then waits with its repository, and the next unsealed `sl feedback add` or `sl feedback retry` files it.
 
 ## Command checks (no running app)
 

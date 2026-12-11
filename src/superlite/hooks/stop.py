@@ -4,10 +4,14 @@ researcher's read-only allowlist (PreToolUse).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from superlite.hooks import state
 from superlite.hooks.base import python_set_broken, S, SL_REL, Ctx, hook_root, call, emit, env, first_line, read, strip_nl, tel_value
@@ -197,8 +201,156 @@ def final_review_check(ctx: Ctx) -> None:
             'packet, or state why not, then stop again. Shown once per branch."}' % (b, files, lines))
 
 
+SAMPLE = 10  # one session in SAMPLE gets the general reminder once, with no event in its transcript (#1951)
+OPEN_CAP = 200  # calls whose result the scan has not seen yet, kept in the marker between stops
+_INTERRUPTED = "[Tool call interrupted"
+_DECLINED = "The user doesn't want to"  # a rejected call ("... to proceed with this tool use") or one stopped with Esc ("... to take this action right now")
+_TS = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?", re.I)
+
+
+def utc_seconds(text: object) -> float | None:
+    """An ISO 8601 date (`2026-12-11T10:00:01.234Z`, `2026-12-11T11:00:01+01:00`; no zone means UTC) as epoch seconds; None when unreadable."""
+    m = _TS.fullmatch(str(text or "").strip())
+    if not m:
+        return None
+    try:
+        d = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    zone = (m.group(3) or "Z").upper()
+    try:
+        if zone != "Z":
+            sign, hours, minutes = -1 if zone[0] == "-" else 1, int(zone[1:3]), int(zone[-2:])
+            if hours > 23 or minutes > 59:
+                return None
+            d -= sign * timedelta(hours=hours, minutes=minutes)
+        return d.timestamp() + (float(m.group(2)) if m.group(2) else 0.0)
+    except (OverflowError, ValueError):  # a zone that moves the date past year 1 or 9999
+        return None
+
+
+def _result_text(content: object) -> str:
+    if isinstance(content, list):
+        return " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return str(content or "")
+
+
+def fresh_scan(path: str = "", ident: str = "") -> dict[str, Any]:
+    return {"path": path, "file": ident, "offset": 0, "prev": "", "prev_id": "", "prev_err": False, "open": {}}
+
+
+def _usable(scan: dict[str, Any] | None, path: str, ident: str, size: int) -> bool:
+    """A kept scan fits this transcript: same path, same file (device, inode and first line) and an offset inside it."""
+    return bool(isinstance(scan, dict) and scan.get("path") == path and scan.get("file") == ident and isinstance(scan.get("offset"), int)
+            and 0 <= scan["offset"] <= size and isinstance(scan.get("prev"), str) and isinstance(scan.get("prev_id"), str)
+            and isinstance(scan.get("prev_err"), bool) and isinstance(scan.get("open"), dict))
+
+
+def tool_events(path: str, scan: dict[str, Any] | None = None) -> tuple[list[tuple[float, str]], dict[str, Any] | None]:
+    """(epoch seconds, tool) per tool error, refusal and retry in the transcript lines past `scan`'s offset, oldest first,
+    and the scan state to resume from; ([], scan) unchanged when the transcript cannot be read. A retry is a call with the same tool
+    and input as the call right before it, which failed: a fix in between (a failed test, an Edit, the test again) is no
+    retry. A declined or interrupted call never counts; a Bash command's own non-zero exit (`Exit code N`) counts only
+    when it is retried. A transcript that is new, replaced (another device, inode or first line) or shorter than the
+    offset is read from its start."""
+    out: list[tuple[float, str]] = []
+    try:
+        with open(path, "rb") as f:
+            info = os.fstat(f.fileno())
+            head = f.read(65536).split(b"\n", 1)[0]
+            ident = f"{info.st_dev}:{info.st_ino}:{hashlib.sha256(head).hexdigest()[:16]}"  # a replaced or rewritten transcript starts over
+            st = dict(scan) if scan is not None and _usable(scan, path, ident, info.st_size) else fresh_scan(path, ident)
+            f.seek(st["offset"])
+            data = f.read()
+    except (OSError, ValueError):
+        return [], scan
+    cut = data.rfind(b"\n") + 1  # a half-written last line waits for the next stop
+    st["offset"] += cut
+    calls: dict[str, list[str]] = dict(st.get("open") or {})
+    for line in data[:cut].decode("utf-8", "replace").splitlines():
+        if '"tool_use"' not in line and '"tool_result"' not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        msg = rec.get("message") if isinstance(rec, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        ts = utc_seconds(rec.get("timestamp"))
+        when = ts if ts is not None else float("inf")  # no date: no feedback entry can cover it
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                name = str(b.get("name") or "")
+                key = hashlib.sha256(json.dumps([name, b.get("input")], sort_keys=True).encode("utf-8")).hexdigest()[:16]  # the marker keeps keys, not inputs
+                if st["prev_err"] and key == st["prev"]:
+                    out.append((when, name))
+                cid = str(b.get("id"))
+                st.update(prev=key, prev_id=cid, prev_err=False)
+                calls[cid] = [name, key]
+            elif b.get("type") == "tool_result":
+                cid = str(b.get("tool_use_id"))
+                name = (calls.pop(cid, None) or ["", ""])[0]
+                if b.get("is_error") is not True:
+                    continue
+                text = _result_text(b.get("content"))
+                if text.startswith(_INTERRUPTED) or text.startswith(_DECLINED):
+                    continue
+                if cid == st["prev_id"]:
+                    st["prev_err"] = True
+                if not (name == "Bash" and text.startswith("Exit code ")):
+                    out.append((when, name))
+    st["open"] = dict(list(calls.items())[-OPEN_CAP:])
+    return out, st
+
+
+def last_logged(sid: str) -> float | None:
+    """Epoch seconds of this session's newest `sl feedback add` entry in the inbox, None when it has none."""
+    try:
+        from superlite.feedback.cli import session_ids
+        ids = session_ids(sid)
+    except Exception:  # noqa: BLE001  the session's own id still matches
+        ids = {sid}
+    newest: float | None = None
+    for line in read(f"{state.home()}/feedback.jsonl").splitlines():
+        if not any(i in line for i in ids):
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"] in ids and e.get("kind") != "auto":
+            when = utc_seconds(e.get("date"))
+            if when is not None and (newest is None or when > newest):
+                newest = when
+    return newest
+
+
+def sampled(sid: str) -> bool:
+    return int(hashlib.sha256(sid.encode("utf-8")).hexdigest()[:8], 16) % SAMPLE == 0
+
+
+def _load_marker(path: str) -> dict[str, Any]:
+    """The marker's state: the transcript scan to resume and whether this session had its reminder. An older marker
+    (an empty or a date line) means the session was reminded."""
+    if not os.path.isfile(path):
+        return {"reminded": False, "scan": None}
+    try:
+        got = json.loads(read(path))
+    except ValueError:
+        got = None
+    if not isinstance(got, dict) or not isinstance(got.get("scan"), dict):
+        return {"reminded": True, "scan": None}
+    return {"reminded": bool(got.get("reminded")), "scan": got["scan"]}
+
+
 def feedback_reminder(ctx: Ctx) -> None:
-    """feedback-reminder: once per session, block the first stop with the `sl feedback add` reminder."""
+    """feedback-reminder: block a stop when the transcript holds a tool error, refusal or retry that no `sl feedback add`
+    of this session logged after it, once per such event; a sampled session gets the general reminder once (#1951).
+    The marker keeps the scan's byte offset, so each stop reads only the transcript lines added since the last one."""
     if env("CLAUDE_CODE_ENTRYPOINT").startswith("sdk-") or ctx.has(_ACTIVE):
         ctx.exit(0)
     if state.harness() in ("fleet-worker", "fleet-lead", "t3-child"):
@@ -207,17 +359,41 @@ def feedback_reminder(ctx: Ctx) -> None:
     if not sid:
         ctx.exit(0)
     marker = f"{state.home()}/telemetry/sessions/{sid}.fbremind"
-    if os.path.exists(marker):
+    old = _load_marker(marker)
+    tr = ctx.jstr("transcript_path")
+    events: list[tuple[float, str]] = []
+    scan = old["scan"]
+    try:  # a scan or inbox error never escapes the Stop hook: the stop goes through
+        if tr:
+            events, scan = tool_events(tr, scan)
+        if events:
+            floor = last_logged(sid)
+            events = [e for e in events if floor is None or e[0] >= floor + 1]  # inbox dates have whole seconds
+    except Exception:  # noqa: BLE001
         ctx.exit(0)
-    try:
-        os.makedirs(os.path.dirname(marker), exist_ok=True)
-        open(marker, "w").close()
-    except OSError:
+    sample = not events and not old["reminded"] and sampled(sid)
+    new = {"reminded": old["reminded"] or bool(events) or sample, "scan": scan}
+    if new != old:
+        try:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            tmp = f"{marker}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps(new) + "\n")
+            os.replace(tmp, marker)
+        except OSError:
+            ctx.exit(0)  # no marker, no reminder: it would repeat at every stop
+    if not events and not sample:
         ctx.exit(0)
-    s = (hook_root() + SL_REL).replace("\\", "\\\\").replace('"', '\\"')
-    ctx.say('{"decision":"block","reason":"superlite: did a tool fail or confuse you this session (superlite, or one that %s feedback '
-            'targets lists)? File each problem now: %s feedback add [--target NAME] \\"<what, where, expected>\\"; it reaches GitHub at '
-            'once. Nothing to report: end your turn."}' % (s, s))
+    s = hook_root() + SL_REL
+    tail = (f"File each problem now: {s} feedback add [--target NAME] \"<what, where, expected>\"; it reaches GitHub at once. "
+            "Nothing to report: end your turn.")
+    if events:
+        tools = ", ".join(list(dict.fromkeys(n or "a tool" for _, n in events))[:5])
+        reason = (f"superlite: {len(events)} tool error(s), refusal(s) or retried call(s) this session ({tools}) have no sl feedback add "
+                  f"entry. Did superlite, or a tool that {s} feedback targets lists, cause one? " + tail)
+    else:
+        reason = (f"superlite: did a tool fail or confuse you this session (superlite, or one that {s} feedback targets lists)? " + tail)
+    ctx.say(json.dumps({"decision": "block", "reason": reason}, separators=(",", ":")))
 
 
 def pre_compact(ctx: Ctx) -> None:

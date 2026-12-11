@@ -16,6 +16,7 @@ from hook_cmd import hook_argv
 from superlite.feedback import (
     cli as feedback, github as feedback_github, privacy as feedback_privacy, target as feedback_target,
 )
+from superlite.hooks import stop as stop_hook
 from superlite.hooks.dispatch import legacy_hooks
 from helpers import ENTRY  # noqa: E402 | runs one packaged tool: [python, ENTRY, <tool>]
 
@@ -1474,40 +1475,242 @@ def marker(home, sid="s1"):
     return Path(home) / "telemetry" / "sessions" / f"{sid}.fbremind"
 
 
-def test_first_stop_blocks(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1", "cwd": str(tmp_path)})
+def sid_where(want):  # the first session id s<n> whose sample bucket is `want`
+    return next(f"s{n}" for n in range(1000) if stop_hook.sampled(f"s{n}") is want)
+
+
+QUIET, SAMPLED = sid_where(False), sid_where(True)
+
+
+def use(i, name, inp, ts):
+    return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": f"tu{i}", "name": name, "input": inp}]}}
+
+
+def result(i, text, ts, error=True):
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": f"tu{i}", "is_error": error, "content": text}]}}
+
+
+def transcript(tmp_path, *recs):
+    f = tmp_path / "transcript.jsonl"
+    with open(f, "a", encoding="utf-8") as fh:
+        for r in recs:
+            fh.write(json.dumps(r) + "\n")
+    return f
+
+
+def stop(tmp_path, sid, tr=None, env=None):
+    p = {"session_id": sid, "cwd": str(tmp_path), **({"transcript_path": str(tr)} if tr else {})}
+    return run_reminder(tmp_path / "home", p, env=env)
+
+
+def logged(tmp_path, sid, date, kind="bug"):
+    h = tmp_path / "home"
+    h.mkdir(exist_ok=True)
+    with open(h / "feedback.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"v": 1, "id": "e" * 12, "date": date, "kind": kind, "text": "x", "session": sid}) + "\n")
+
+
+REFUSED = (use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00.100Z"),
+           result(1, "PreToolUse:Edit hook error: Blocked: outside the owned files", "2026-12-11T10:00:01.200Z"))
+
+
+def test_clean_stop_silent(tmp_path):  # #1951: no event and no sample, no reminder and no marker
+    tr = transcript(tmp_path, use(1, "Read", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"), result(1, "ok", "2026-12-11T10:00:01Z", error=False))
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stdout == ""
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["reminded"] is False
+    assert stop(tmp_path, QUIET).stdout == ""
+
+
+def test_sampled_session_reminded_once(tmp_path):
+    r = stop(tmp_path, SAMPLED)
     assert r.returncode == 0
     out = json.loads(r.stdout)
-    assert out["decision"] == "block"
+    assert out["decision"] == "block" and out["reason"].startswith("superlite: did a tool fail or confuse you this session")
     assert "sl feedback add" in out["reason"] and str(SL) in out["reason"]
-    assert marker(tmp_path).exists()
+    assert marker(tmp_path / "home", SAMPLED).exists()
+    assert stop(tmp_path, SAMPLED).stdout == ""
 
 
-def test_second_stop_silent(tmp_path):
-    p = {"session_id": "s1", "cwd": str(tmp_path)}
-    assert run_reminder(tmp_path, p).stdout != ""
-    r = run_reminder(tmp_path, p)
-    assert r.returncode == 0 and r.stdout == ""
+def test_unlogged_refusal_blocks_once(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    out = json.loads(stop(tmp_path, QUIET, tr).stdout)
+    assert out["decision"] == "block" and out["reason"].startswith("superlite: 1 tool error(s), refusal(s) or retried call(s) this session (Edit)")
+    assert str(SL) + " feedback add [--target NAME]" in out["reason"]
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["reminded"] is True
+    assert stop(tmp_path, QUIET, tr).stdout == ""  # the same event never reminds twice
+    transcript(tmp_path, use(2, "Read", {"file_path": "b.py"}, "2026-12-11T10:05:00Z"), result(2, "File does not exist.", "2026-12-11T10:05:01Z"))
+    assert "(Read)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]  # a newer one does
+
+
+def test_logged_event_silent(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T10:00:30Z")
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_entry_before_the_event_does_not_cover_it(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T09:59:00Z")
+    logged(tmp_path, QUIET, "2026-12-11T10:30:00Z", kind="auto")  # a machine-logged entry is no agent's report
+    logged(tmp_path, "other-session", "2026-12-11T10:30:00Z")
+    assert json.loads(stop(tmp_path, QUIET, tr).stdout)["decision"] == "block"
+
+
+def test_bash_exit_counts_only_when_retried(tmp_path):
+    cmd = {"command": "sl fleet wait"}
+    tr = transcript(tmp_path, use(1, "Bash", cmd, "2026-12-11T10:00:00Z"), result(1, "Exit code 1\nfailed", "2026-12-11T10:00:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    transcript(tmp_path, use(2, "Bash", cmd, "2026-12-11T10:01:00Z"), result(2, "ok", "2026-12-11T10:01:01Z", error=False))
+    assert "1 tool error(s)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]
+
+
+def test_red_green_loop_is_no_retry(tmp_path):  # a failed test, a fix, the same test again: no retry (#1951 review)
+    cmd = {"command": "uv run pytest -q tests/test_a.py"}
+    tr = transcript(tmp_path, use(1, "Bash", cmd, "2026-12-11T10:00:00Z"), result(1, "Exit code 1\n1 failed", "2026-12-11T10:00:01Z"),
+                    use(2, "Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y"}, "2026-12-11T10:00:10Z"),
+                    result(2, "The file a.py has been updated.", "2026-12-11T10:00:11Z", error=False),
+                    use(3, "Bash", cmd, "2026-12-11T10:00:20Z"), result(3, "1 passed", "2026-12-11T10:00:21Z", error=False))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_esc_stopped_call_silent(tmp_path):  # Claude Code writes an Esc-stopped call as declined, not as a tool error
+    tr = transcript(tmp_path, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"),
+                    result(1, "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+                           "2026-12-11T10:00:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+HEAD = {"type": "summary", "summary": "session one", "leafUuid": "u1"}
+
+
+def blank_after_head(tr):  # rewrite the file in place, first line kept: the scan sees the same file
+    lines = tr.read_text(encoding="utf-8").splitlines(True)
+    tr.write_text(lines[0] + "".join(" " * (len(x) - 1) + "\n" for x in lines[1:]), encoding="utf-8")
+
+
+def test_scan_resumes_at_the_marker_offset(tmp_path):  # each stop reads only the lines added since the last one
+    from superlite.hooks import stop as hook
+    tr = transcript(tmp_path, HEAD, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    events, scan = hook.tool_events(str(tr))
+    assert events == [] and scan["offset"] == tr.stat().st_size and scan["prev_err"] is True
+    blank_after_head(tr)  # a rescan from 0 would find no failed call
+    with open(tr, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z")) + "\n" + '{"half": ')
+    events, scan2 = hook.tool_events(str(tr), scan)
+    assert events == [(hook.utc_seconds("2026-12-11T10:01:00Z"), "Bash")]  # the retry, seen through the state kept from the first scan
+    assert scan2["offset"] == tr.stat().st_size - len('{"half": ')  # a half-written line waits
+    assert hook.tool_events(str(tr), {**scan2, "offset": 10 ** 9})[1]["offset"] == scan2["offset"]  # a shorter file is read from its start
+    d = tmp_path / "hook"
+    d.mkdir()
+    tr = transcript(d, HEAD, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    assert stop(d, QUIET, tr).stdout == ""
+    assert json.loads(marker(d / "home", QUIET).read_text())["scan"]["offset"] == tr.stat().st_size
+    blank_after_head(tr)
+    transcript(d, use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z"))
+    assert "(Bash)" in json.loads(stop(d, QUIET, tr).stdout)["reason"]  # the hook resumed from its marker
+    assert stop(d, QUIET, tr).stdout == ""
+
+
+def test_replaced_transcript_is_read_from_its_start(tmp_path):  # compaction or rotation: a larger file under the same path
+    from superlite.hooks import stop as hook
+    make = use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z")
+    tr = transcript(tmp_path, HEAD, make, result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    _, scan = hook.tool_events(str(tr))
+    new = tmp_path / "new.jsonl"
+    recs = [{**HEAD, "summary": "session one, compacted"}, use(7, "Bash", {"command": "make"}, "2026-12-11T11:00:00Z"), *REFUSED,
+            {"type": "user", "timestamp": "2026-12-11T11:00:02Z", "message": {"role": "user", "content": "x" * 400}}]
+    new.write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    assert new.stat().st_size > tr.stat().st_size
+    os.replace(new, tr)
+    events, scan2 = hook.tool_events(str(tr), scan)
+    assert events == [(hook.utc_seconds("2026-12-11T10:00:01.200Z"), "Edit")]  # the refusal before the old offset; no retry from the old state
+    assert scan2["file"] != scan["file"] and scan2["offset"] == tr.stat().st_size
+    _, scan3 = hook.tool_events(str(tr), scan2)
+    first = tr.read_text(encoding="utf-8").splitlines(True)
+    tr.write_text(first[0].replace("compacted", "rewritten"), encoding="utf-8")  # same inode, new first line
+    tr.write_text(tr.read_text(encoding="utf-8") + "".join(first[1:]), encoding="utf-8")
+    assert hook.tool_events(str(tr), scan3)[0] == events
+
+
+def test_call_and_its_error_in_different_stops(tmp_path):  # the open call keeps its name across stops
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["scan"]["open"]["tu1"][0] == "Edit"
+    transcript(tmp_path, result(1, "PreToolUse:Edit hook error: Blocked", "2026-12-11T10:00:05Z"))
+    assert "this session (Edit)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["scan"]["open"] == {}
+
+
+def test_edge_dates_and_a_broken_marker_never_break_the_stop(tmp_path):
+    from superlite.hooks import stop as hook
+    for d in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "2026-13-01T00:00:00Z", "2026-12-11T10:00:00+99:99"):
+        assert hook.utc_seconds(d) is None, d
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "9999-12-31T23:59:59-01:00"),
+                    result(1, "Blocked: no", "0001-01-01T00:00:00+01:00"))
+    logged(tmp_path, QUIET, "0001-01-01T00:00:00+01:00")
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stderr == "" and json.loads(r.stdout)["decision"] == "block"  # an undated event counts
+    m = marker(tmp_path / "home", QUIET)
+    m.write_text(json.dumps({"reminded": False, "scan": {"path": str(tr), "file": 5, "offset": "x", "open": []}}), encoding="utf-8")
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stderr == ""
+
+
+def test_inbox_date_with_an_offset_is_compared_in_utc(tmp_path):
+    from superlite.hooks import stop as hook
+    assert hook.utc_seconds("2026-12-11T11:00:30+01:00") == hook.utc_seconds("2026-12-11T10:00:30Z") == hook.utc_seconds("2026-12-11T10:00:30")
+    assert hook.utc_seconds("2026-12-11T10:00:30.500Z") == hook.utc_seconds("2026-12-11T10:00:30Z") + 0.5
+    assert hook.utc_seconds("yesterday") is None
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T11:00:30+01:00")  # 10:00:30 UTC, after the 10:00:01 refusal: as a string it sorts earlier
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    tr2 = tmp_path / "t2"
+    tr2.mkdir()
+    logged(tr2, QUIET, "2026-12-11T10:30:00-01:00")  # 11:30 UTC, after the refusal
+    assert stop(tr2, QUIET, transcript(tr2, *REFUSED)).stdout == ""
+    tr3 = tmp_path / "t3"
+    tr3.mkdir()
+    logged(tr3, QUIET, "2026-12-11T10:30:00+01:00")  # 09:30 UTC, before the refusal: as a string it sorts later
+    assert json.loads(stop(tr3, QUIET, transcript(tr3, *REFUSED)).stdout)["decision"] == "block"
+
+
+def test_rejection_and_interruption_silent(tmp_path):
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"),
+                    result(1, "The user doesn't want to proceed with this tool use. The tool use was rejected", "2026-12-11T10:00:01Z"),
+                    use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z"),
+                    result(2, "[Tool call interrupted: the session ended before this call's result was recorded", "2026-12-11T10:01:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_unreadable_transcript_silent(tmp_path):
+    assert stop(tmp_path, QUIET, tmp_path / "missing.jsonl").stdout == ""
+    assert not marker(tmp_path / "home", QUIET).exists()  # nothing read, nothing to keep
+    (tmp_path / "bad.jsonl").write_text("{\n" + json.dumps(REFUSED[0])[:40] + "\n", encoding="utf-8")
+    assert stop(tmp_path, QUIET, tmp_path / "bad.jsonl").stdout == ""
 
 
 def test_skips_print_mode(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
 
 
 def test_skips_worker(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"SUPERLITE_FLEET_WORKER": "W3"})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"SUPERLITE_FLEET_WORKER": "W3"})
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
 
 
 def test_skips_t3_child(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"SUPERLITE_HARNESS": "t3-child"})
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"SUPERLITE_HARNESS": "t3-child"})
     assert r.returncode == 0 and r.stdout == ""
 
 
 def test_stop_hook_active(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1", "stop_hook_active": True})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    p = {"session_id": SAMPLED, "stop_hook_active": True, "transcript_path": str(transcript(tmp_path, *REFUSED))}
+    r = run_reminder(tmp_path / "home", p)
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", SAMPLED).exists()
 
 
 def test_bad_input_silent(tmp_path):
@@ -1519,6 +1722,48 @@ def test_registered_as_stop_hook():
     hooks = legacy_hooks()["hooks"]["Stop"]
     cmds = [h["command"] for e in hooks for h in e["hooks"]]
     assert any("hooks/feedback-reminder" in c for c in cmds)
+
+
+# --- isolated_role_filing_1951 ---------------------------------------------------------------------------------------
+# #1951 (D9 option A): SUPERLITE_FEEDBACK_FILING=off stays a sealed spawner's setting. A sealed role names --target so
+# its entry waits with its repository and files on the next retry; an unsealed role's plain add files at once.
+
+SHELL_ROLES = ("checker", "fixer-opus", "fixer-sonnet", "fixer-sonnet-high", "implementer", "implementer-haiku", "implementer-opus",
+               "package-reviewer")
+FILING_RULE = ("- Superlite itself (an `sl` tool, a hook, this prompt) or a tool that `<abs sl> feedback targets` lists failed or confused you: "
+               "log it once with `<abs sl> feedback add [--target <name>] \"<what, where, expected>\"` and carry on; it reaches GitHub at once. "
+               "In a sealed run (`SUPERLITE_FEEDBACK_FILING=off` in your environment) always name `--target <name>`, `superlite` for superlite itself: "
+               "the entry then waits with its repository, and the next unsealed `sl feedback add` or `sl feedback retry` files it.")
+
+
+def test_isolated_roles_name_the_filing_rule():
+    for role in SHELL_ROLES:
+        assert (ROOT / "agents" / f"{role}.md").read_text(encoding="utf-8").splitlines().count(FILING_RULE) == 1, role
+    for role in ("final-reviewer", "writer", "researcher"):  # no shell, or a read-only one: they cannot run sl
+        assert "feedback add" not in (ROOT / "agents" / f"{role}.md").read_text(encoding="utf-8"), role
+
+
+@POSIX_ONLY
+def test_sealed_target_add_queues_and_retry_files(tmp_path):
+    targets_file()
+    sealed = {**fake_gh(tmp_path), "SUPERLITE_FEEDBACK_FILING": "off"}
+    r = run_add_target("add", "--target", "max-core", "plan skips neon", env=sealed, cwd=tmp_path)
+    assert r.returncode == 0 and "feedback kept offline: filing off" in r.stdout
+    r = run_add_target("add", "fleet wait hangs", env=sealed, cwd=tmp_path)  # without --target a sealed add only writes the inbox
+    assert r.returncode == 0 and r.stdout.startswith("feedback logged: ")
+    queued, plain = [json.loads(x) for x in (home() / "feedback.jsonl").read_text().splitlines()]
+    assert queued["file_repo"] == "o/max-core" and "file_repo" not in plain
+    assert not (tmp_path / "gh.log").exists() and (home() / "feedback-pending").exists()
+    assert [e["id"] for e in feedback.pending_entries()] == [queued["id"]]
+    r = run_add_target("retry", env=fake_gh(tmp_path), cwd=tmp_path)
+    assert r.returncode == 0 and f"feedback filed: https://github.com/o/max-core/issues/9 ({queued['id']})" in r.stdout
+    assert creates(tmp_path) == 1 and not (home() / "feedback-pending").exists()
+
+
+def test_unsealed_spawner_leaves_filing_on():
+    from superlite.fleet import panes
+    assert panes.gh_seal_env({"HOME": "/u"}) == {}
+    assert panes.gh_seal_env({"HOME": "/u", "GH_CONFIG_DIR": "/e"})["SUPERLITE_FEEDBACK_FILING"] == "off"
 
 
 # --- feedback_target_1646 -------------------------------------------------------------------------------------------

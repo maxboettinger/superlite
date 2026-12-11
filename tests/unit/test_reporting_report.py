@@ -155,7 +155,7 @@ READ = ("Read `.superlite/review-packet.md` whole, to its last line `End of pack
         "and every image the packet lists under `## Render evidence`, one Read each, also on the fast path, each with a `Checked:` line. "
         "A truncated file, a Cut file, the tests shard and every file the brief names are read to their last line: when one Read stops early, Read on with an offset until the last line; "
         "list a file as `unverified` only when a Read was refused. "
-        "Answer in one turn: no other searches or reads. The packet holds open incidents, probe failures, categories with no `verified` entry, contract mismatches, "
+        "Answer in one turn: no other searches or reads beyond the bounded checks below. The packet holds open incidents, probe failures, categories with no `verified` entry, contract mismatches, "
         "the test summary, cross-package seams, code excerpts, the diff stat and the plan's Review Focus. An inline build's packet adds the spec (section 0); "
         "a later round adds the earlier findings and their fixes (section 0b) and, after `--since`, the changes since the reviewed head (section 0e). Judge from it.")
 PARTIAL = ("- Partial: an approval that did not read every packet line up to `End of packet` starts `Verdict: APPROVED (partial: lines A-B not read)` "
