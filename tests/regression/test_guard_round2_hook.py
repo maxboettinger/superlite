@@ -7,10 +7,9 @@ import subprocess
 import sys
 
 import pytest
+from hook_cmd import hook_argv
 
-from pathlib import Path
-
-HOOK = Path(__file__).resolve().parents[2] / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -32,7 +31,7 @@ def go(proj, tool, tool_input, **env):
     raw = json.dumps({"tool_name": tool, "tool_input": tool_input})
     e = {k: v for k, v in os.environ.items() if k not in ("SUPERLITE_CACHE_DIR", "XDG_CACHE_HOME", "SUPERLITE_PYTHON")}
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "HOME": str(proj.parent / "home"), **env})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=e, cwd=str(proj))
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=e, cwd=str(proj))
 
 
 def write(proj, rel, **env):

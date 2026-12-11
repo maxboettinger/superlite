@@ -10,6 +10,8 @@ from test_human_gate import BASH, REPLY, lines, make, reply  # noqa: E402
 
 import pytest  # noqa: E402
 
+from superlite.hooks.dispatch import legacy_hooks  # noqa: E402  the old per-script registration, rebuilt from hooks.json
+
 ROOT = Path(__file__).resolve().parents[2]
 SL = ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl"
 
@@ -124,7 +126,7 @@ def test_approve_accepts_question_tool_answer(human):
 
 
 def test_hooks_json_registers_question_tool():
-    h = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+    h = legacy_hooks()["hooks"]
     ent = [e for e in h["PostToolUse"] if e.get("matcher") == "AskUserQuestion"]
     assert ent and "hooks/record-human-reply" in ent[0]["hooks"][0]["command"]
     assert "hooks/record-human-reply" in h["UserPromptSubmit"][0]["hooks"][0]["command"]

@@ -1,6 +1,7 @@
 """usage_limits: parse a lead's limit stop text, keep the machine-wide reset file (#1692)."""
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ REF = 1796810400000  # Dec 09 10:00 UTC
 
 @pytest.fixture(autouse=True)
 def _clock(monkeypatch):
-    monkeypatch.setattr(ul.time, "time", lambda: REF / 1000)
+    monkeypatch.setattr(time, "time", lambda: REF / 1000)
 
 
 def test_report_quoting_a_limit_is_no_stop():

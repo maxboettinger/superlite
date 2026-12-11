@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CMD = (ROOT / "commands" / "backlog.md").read_text(encoding="utf-8")
 MAIN = (ROOT / "skills" / "subagent-driven-development" / "backlog-main.md").read_text(encoding="utf-8")
-RUN = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "backlog_run.py").read_text(encoding="utf-8")
+RUN = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/backlog/run.py").read_text(encoding="utf-8")
 
 CMD_TEXT = ("`building` (`B building lead=Wn model=M plan=P`): a planning lead (run config `lead.build_model`) ended "
             "`Status: DONE planned: <plan>`, its plan linted and a build lead on model M took the batch over with plan P; "

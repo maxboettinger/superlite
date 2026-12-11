@@ -10,7 +10,7 @@ import fleet_restore as fr  # noqa: E402
 import fleet_report  # noqa: E402
 import fleet_state as fs  # noqa: E402
 
-SL = str(Path(fr.__file__).resolve().parent / "sl")
+SL = str(fr.SCRIPTS / "sl")
 TRUST = "Yes, I trust this folder"
 
 
@@ -184,7 +184,7 @@ def test_shell_retry_and_start_failure(w):
     w.fake.agents = [idle_agent()]
     w.fake.start_errors = [("agent_not_ready", "not an available shell")]
     lines, blocked = w.run()
-    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.fleet.SHELL_PAUSE_S]
+    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.panes.SHELL_PAUSE_S]
     assert sum(1 for c in w.fake.calls if c[0] == "start_agent") == 2
     w.save({"W1": worker()})
     w.fake.calls.clear()

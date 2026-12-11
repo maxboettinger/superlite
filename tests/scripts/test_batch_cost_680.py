@@ -1,8 +1,9 @@
-import importlib, json, os, sys, types
+import json, os, sys, types
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
+import batch_cost  # noqa: E402
 
 TOK0 = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "thinking": 0}
 WAKE0 = {"report": 0, "busy": 0, "timeout": 0, "test_wait": 0, "lock": 0, "prompt": 0}
@@ -36,13 +37,11 @@ def bc(monkeypatch):
         w.waits = lambda p: {"wakeups": dict(WAKE0, report=1), "blocked_wait_s": 5.0}
         g = types.ModuleType("batch_grade")
         g.snapshot, g.grade = _fake_snapshot, _fake_grade
-        monkeypatch.setitem(sys.modules, "batch_waits", w)
-        monkeypatch.setitem(sys.modules, "batch_grade", g)
+        monkeypatch.setattr(batch_cost, "batch_waits", w)  # batch_cost is superlite.metrics.cost: its own names, not sys.modules (W2-B)
+        monkeypatch.setattr(batch_cost, "batch_grade", g)
         monkeypatch.setattr(metrics, "session_usage", lambda path, **k: _usage(2 if "a" in os.path.basename(str(path)) else 3), raising=False)
-    monkeypatch.delitem(sys.modules, "batch_cost", raising=False)
-    mod = importlib.import_module("batch_cost")
+    mod = batch_cost
     yield mod
-    sys.modules.pop("batch_cost", None)
 
 
 def _root(tmp_path, stops=(), argv=None):
@@ -95,7 +94,7 @@ def test_fresh_worktree_wins_and_is_saved(bc, tmp_path):
 @FAKE_ONLY
 def test_two_lead_transcripts_sum(bc, tmp_path, monkeypatch):
     root = _root(tmp_path, [_stop("a1"), _stop("a1"), _stop("b1"), _stop("child"), _stop("z", "W9")])
-    monkeypatch.setattr(bc.fleet_io, "own_stop", lambda rec, worker: "child" not in rec["transcript"])
+    monkeypatch.setattr(bc.fleet_store, "own_stop", lambda rec, worker: "child" not in rec["transcript"])
     row = bc.build_row(root, {"id": "B1", "lead": "W3"}, "shipped")
     lead = row["lead"]
     assert lead["turns"] == 5 and lead["tokens"]["input"] == 5 and lead["tokens"]["thinking"] == 50
@@ -144,8 +143,8 @@ def test_row_has_no_paths(bc, tmp_path):
 @FAKE_ONLY
 def test_lead_counts_only_batch_worktree_transcripts(bc, tmp_path):
     wt, other = tmp_path / "wt", tmp_path / "other-wt"
-    mine = f"/x/{bc.fleet_io.project_dir(wt)}/a1.jsonl"
-    theirs = f"/x/{bc.fleet_io.project_dir(other)}/b1.jsonl"
+    mine = f"/x/{bc.fleet_store.project_dir(wt)}/a1.jsonl"
+    theirs = f"/x/{bc.fleet_store.project_dir(other)}/b1.jsonl"
     stops = [{"ev": "stop", "t": 1, "agent_id": "W2", "transcript": mine},
              {"ev": "stop", "t": 2, "agent_id": "W2", "transcript": theirs}]
     root = tmp_path / "main"

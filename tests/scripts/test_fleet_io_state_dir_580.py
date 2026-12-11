@@ -2,6 +2,7 @@
 import json, sys
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 
 
@@ -37,6 +38,6 @@ def test_stopped_follows_moved_to(tmp_path, monkeypatch):
     (s / "fleet.json").write_text(json.dumps({"on": False, "moved_to": str(w)}), encoding="utf-8")
     put(w, {"W1": {"sent": 5, "task": "T1", "pane_id": "p"}})
     seen = []
-    monkeypatch.setattr(io, "pane_label", lambda sd, wid, text, timeout_ms=None: seen.append(sd) or True)
+    monkeypatch.setattr(_fleet_wire, "pane_label", lambda sd, wid, text, timeout_ms=None: seen.append(sd) or True)
     assert io.stopped(s, "W1", 10) is True
     assert [str(x) for x in seen] == [str(w)]

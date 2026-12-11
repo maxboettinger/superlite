@@ -46,10 +46,10 @@ def test_command_step_one_names_status_all():
 
 
 def test_quoted_strings_exist_in_code():
-    run = (SCRIPTS / "backlog_run.py").read_text(encoding="utf-8")
+    run = (SCRIPTS / "../../../src/superlite/backlog/run.py").read_text(encoding="utf-8")
     assert "cuts = bc.fit_question(obj)" in run and "question_reprompted" in run and "(an over-long header, label or description is cut for you)" in run
-    assert "a lead's question keeps its text" in (SCRIPTS / "backlog_checks.py").read_text(encoding="utf-8")
-    assert "shipped (sl backlog status --all lists them)" in (SCRIPTS / "backlog_state.py").read_text(encoding="utf-8")
-    rep = (SCRIPTS / "fleet_report.py").read_text(encoding="utf-8")
+    assert "a lead's question keeps its text" in (SCRIPTS / "../../../src/superlite/backlog/checks.py").read_text(encoding="utf-8")
+    assert "shipped (sl backlog status --all lists them)" in (SCRIPTS / "../../../src/superlite/backlog/state.py").read_text(encoding="utf-8")
+    rep = (SCRIPTS / "../../../src/superlite/fleet/report.py").read_text(encoding="utf-8")
     assert "Red run" in rep and '"red": red or _red_line(text)' in rep
-    assert 'ASK + " " + report_contract(w)' in (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
+    assert 'ASK + " " + report_contract(w)' in (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")

@@ -1,0 +1,2260 @@
+{
+ "accounts": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--tier",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "assign": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--pool",
+   "--task",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "backlog": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "add": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "answer": {
+    "choices": {},
+    "flags": [
+     "--file",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "decide": {
+    "choices": {},
+    "flags": [
+     "--approve-ship",
+     "--batch",
+     "--file",
+     "--help",
+     "--plan",
+     "--print",
+     "--source",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "followups": {
+    "choices": {},
+    "flags": [
+     "--allow",
+     "--file",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "note": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "notes": {
+    "choices": {},
+    "flags": [
+     "--add",
+     "--body-file",
+     "--from-main",
+     "--help",
+     "--park",
+     "--plan",
+     "--pr",
+     "--title",
+     "--version",
+     "--wait",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "owed": {
+    "choices": {},
+    "flags": [
+     "--done",
+     "--drop",
+     "--filed",
+     "--help",
+     "--plan",
+     "--reason",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "park": {
+    "choices": {},
+    "flags": [
+     "--after",
+     "--help",
+     "--plan",
+     "--reason",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "plan": {
+    "choices": {},
+    "flags": [
+     "--add",
+     "--github",
+     "--help",
+     "--issues",
+     "--jql",
+     "--max-batches",
+     "--plan",
+     "--proposal",
+     "--reset",
+     "--tier",
+     "--timeout-min",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "reset": {
+    "choices": {},
+    "flags": [
+     "--discard",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "run": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--config",
+     "--drain",
+     "--help",
+     "--machine-wait",
+     "--model",
+     "--over-limit",
+     "--plan",
+     "--poll",
+     "--retry",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "ship": {
+    "choices": {},
+    "flags": [
+     "--add",
+     "--body-file",
+     "--from-main",
+     "--help",
+     "--park",
+     "--plan",
+     "--pr",
+     "--title",
+     "--version",
+     "--wait",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "skip": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "start": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--config",
+     "--help",
+     "--machine-wait",
+     "--model",
+     "--note",
+     "--over-limit",
+     "--plan",
+     "--retry",
+     "--room-wait",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "status": {
+    "choices": {},
+    "flags": [
+     "--all",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "tell": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--text",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "unskip": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "wait": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--poll",
+     "--timeout",
+     "--window",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "backlog_run": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "answer": {
+    "choices": {},
+    "flags": [
+     "--file",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "run": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--config",
+     "--drain",
+     "--help",
+     "--machine-wait",
+     "--model",
+     "--over-limit",
+     "--plan",
+     "--poll",
+     "--retry",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "start": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--config",
+     "--help",
+     "--machine-wait",
+     "--model",
+     "--over-limit",
+     "--plan",
+     "--retry",
+     "--room-wait",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "tell": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--text",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "wait": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--poll",
+     "--timeout",
+     "--window",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "backlog_ship": {
+  "choices": {},
+  "flags": [
+   "--add",
+   "--body-file",
+   "--from-main",
+   "--help",
+   "--park",
+   "--plan",
+   "--pr",
+   "--title",
+   "--version",
+   "--wait",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "bench": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "baseline": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {
+     "record": {
+      "choices": {},
+      "flags": [
+       "--help",
+       "--plan",
+       "--run",
+       "--static",
+       "-h"
+      ],
+      "subs": {}
+     }
+    }
+   },
+   "collect": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--run",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "gate": {
+    "choices": {},
+    "flags": [
+     "--accept",
+     "--help",
+     "--plan",
+     "--run",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "report": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--last",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "run": {
+    "choices": {
+     "--tier": [
+      "light",
+      "release"
+     ]
+    },
+    "flags": [
+     "--help",
+     "--plan",
+     "--reps",
+     "--resume",
+     "--task",
+     "--tier",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "score": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--reps",
+     "--task",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "budget": {
+  "choices": {},
+  "flags": [
+   "--changed",
+   "--dir",
+   "--help",
+   "--json",
+   "--plan",
+   "--ruling",
+   "--to",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "build_prime": {
+  "choices": {
+   "--prime": [
+    "full",
+    "slim",
+    "mini"
+   ]
+  },
+  "flags": [
+   "--help",
+   "--max-bytes",
+   "--out",
+   "--plan",
+   "--prime",
+   "--sections",
+   "--spec",
+   "--tier",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "commit_task": {
+  "choices": {},
+  "flags": [
+   "--allow-other-tasks",
+   "--also",
+   "--batch",
+   "--cap",
+   "--claim",
+   "--dispatch",
+   "--fix",
+   "--help",
+   "--ledger",
+   "--log",
+   "--plan",
+   "--pool",
+   "--ruling",
+   "--running",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "corrections": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--root",
+   "-h"
+  ],
+  "subs": {
+   "add": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "list": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "rm": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "coverage": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--root",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "dispatch": {
+  "choices": {},
+  "flags": [
+   "--batch",
+   "--cap",
+   "--committed",
+   "--help",
+   "--ledger",
+   "--plan",
+   "--pool",
+   "--running",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "experiment": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "clear": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "next": {
+    "choices": {},
+    "flags": [
+     "--batch",
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "report": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--json",
+     "--margin",
+     "--min",
+     "--plan",
+     "--root",
+     "--rows",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "set": {
+    "choices": {
+     "--prime": [
+      "full",
+      "slim"
+     ]
+    },
+    "flags": [
+     "--arms",
+     "--batch",
+     "--batches",
+     "--force",
+     "--help",
+     "--id",
+     "--margin",
+     "--min-per-arm",
+     "--min-tasks",
+     "--plan",
+     "--prime",
+     "--root",
+     "--runs",
+     "--seed",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "show": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "feedback": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "add": {
+    "choices": {
+     "--kind": [
+      "bug",
+      "slow",
+      "unclear",
+      "repeat",
+      "idea",
+      "other",
+      "auto"
+     ]
+    },
+    "flags": [
+     "--file",
+     "--help",
+     "--kind",
+     "--plan",
+     "--target",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "check": {
+    "choices": {},
+    "flags": [
+     "--allow",
+     "--help",
+     "--plan",
+     "--repo",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "file": {
+    "choices": {},
+    "flags": [
+     "--allow",
+     "--body-file",
+     "--help",
+     "--plan",
+     "--repo",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "list": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--host",
+     "--plan",
+     "--project",
+     "--session",
+     "--since",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "mark": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--host",
+     "--plan",
+     "--repo",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "retry": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--quiet",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "show": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--host",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "targets": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "triage": {
+    "choices": {},
+    "flags": [
+     "--all",
+     "--brief",
+     "--help",
+     "--host",
+     "--issues",
+     "--json",
+     "--merge",
+     "--plan",
+     "--repo",
+     "--since",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "findings": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "dismiss": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--ruling",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "rounds": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--out",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "route": {
+    "choices": {},
+    "flags": [
+     "--also",
+     "--help",
+     "--note",
+     "--plan",
+     "--send",
+     "--task",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "finish": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--ledger",
+   "--lint-log",
+   "--log",
+   "--plan",
+   "--trailer",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "fleet": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "brief": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--label",
+     "--machine",
+     "--plan",
+     "--role",
+     "--web",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "collect": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "keys": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "name": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "off": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "on": {
+    "choices": {},
+    "flags": [
+     "--accounts",
+     "--backend",
+     "--config",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "placement": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "report": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "restore": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "resume": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--text",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "run": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--layer",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "send": {
+    "choices": {},
+    "flags": [
+     "--brief",
+     "--full",
+     "--help",
+     "--label",
+     "--plan",
+     "--root",
+     "--sl",
+     "--text",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "spawn": {
+    "choices": {},
+    "flags": [
+     "--brief",
+     "--for-dispatch",
+     "--for-review",
+     "--help",
+     "--label",
+     "--machine",
+     "--machine-wait",
+     "--max-workers",
+     "--min-swap-free-mb",
+     "--note",
+     "--over-limit",
+     "--package",
+     "--plan",
+     "--role",
+     "--tier",
+     "--timeout",
+     "--wait",
+     "--web",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "status": {
+    "choices": {},
+    "flags": [
+     "--all",
+     "--help",
+     "--plan",
+     "--task-ids",
+     "--titles",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "stop": {
+    "choices": {},
+    "flags": [
+     "--all",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "wait": {
+    "choices": {},
+    "flags": [
+     "--any",
+     "--help",
+     "--pid",
+     "--plan",
+     "--poll",
+     "--task-ids",
+     "--tests",
+     "--timeout",
+     "--wave",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "fleet_io": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "keys": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "send": {
+    "choices": {},
+    "flags": [
+     "--brief",
+     "--full",
+     "--help",
+     "--label",
+     "--plan",
+     "--root",
+     "--sl",
+     "--text",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "stopped": {
+    "choices": {},
+    "flags": [
+     "--bg",
+     "--help",
+     "--plan",
+     "--sd",
+     "--t",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "wait": {
+    "choices": {},
+    "flags": [
+     "--any",
+     "--help",
+     "--pid",
+     "--plan",
+     "--poll",
+     "--task-ids",
+     "--tests",
+     "--timeout",
+     "--wave",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "fleet_layer": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--layer",
+   "--plan",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "fleet_restore": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "fleet_resume": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--text",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "golden": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "attempt": {
+    "choices": {},
+    "flags": [
+     "--case",
+     "--earlier",
+     "--help",
+     "--n",
+     "--out-dir",
+     "--plan",
+     "--row",
+     "--src",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "history": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "run": {
+    "choices": {
+     "--level": [
+      "major",
+      "minor"
+     ]
+    },
+    "flags": [
+     "--help",
+     "--ids",
+     "--level",
+     "--machine",
+     "--no-rerun",
+     "--plan",
+     "--root",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "golden_case": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "--root",
+   "-h"
+  ],
+  "subs": {
+   "list": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "make": {
+    "choices": {
+     "--size": [
+      "small",
+      "typical",
+      "large"
+     ]
+    },
+    "flags": [
+     "--batch",
+     "--help",
+     "--id",
+     "--plan",
+     "--pr",
+     "--size",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "verify": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "graphify_gate": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--min-files",
+   "--min-loc",
+   "--plan",
+   "--root",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "history": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "derive": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--project",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "import": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "read": {
+    "choices": {},
+    "flags": [
+     "--band",
+     "--help",
+     "--n",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "write": {
+    "choices": {},
+    "flags": [
+     "--dir",
+     "--help",
+     "--plan",
+     "--run",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "hold": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--ledger",
+   "--plan",
+   "--reason",
+   "--release",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "incident": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "add": {
+    "choices": {
+     "--kind": [
+      "test-failure",
+      "exception",
+      "workaround",
+      "spec-ambiguity",
+      "assumption",
+      "flaky",
+      "perf",
+      "unsure",
+      "verified"
+     ]
+    },
+    "flags": [
+     "--agent",
+     "--confidence",
+     "--context",
+     "--file",
+     "--help",
+     "--kind",
+     "--line",
+     "--log",
+     "--resolution",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "hotspots": {
+    "choices": {},
+    "flags": [
+     "--files",
+     "--help",
+     "--log",
+     "--max",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "resolve": {
+    "choices": {},
+    "flags": [
+     "--agent",
+     "--file",
+     "--help",
+     "--kind",
+     "--line",
+     "--log",
+     "--reason",
+     "--resolution",
+     "--ruling",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "summary": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--log",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "member_call": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "close": {
+    "choices": {},
+    "flags": [
+     "--caller",
+     "--help",
+     "--json",
+     "--nonce",
+     "--plan",
+     "--ref-prefix",
+     "--state-dir",
+     "--wait",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "read": {
+    "choices": {},
+    "flags": [
+     "--caller",
+     "--help",
+     "--json",
+     "--nonce",
+     "--plan",
+     "--ref-prefix",
+     "--state-dir",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "settle": {
+    "choices": {},
+    "flags": [
+     "--caller",
+     "--help",
+     "--json",
+     "--nonce",
+     "--plan",
+     "--ref-prefix",
+     "--state-dir",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "start": {
+    "choices": {},
+    "flags": [
+     "--brief-file",
+     "--caller",
+     "--help",
+     "--json",
+     "--member",
+     "--model",
+     "--plan",
+     "--ref-prefix",
+     "--root",
+     "--schema-file",
+     "--stage",
+     "--state-dir",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "metrics": {
+  "choices": {},
+  "flags": [
+   "--all",
+   "--dir",
+   "--help",
+   "--json",
+   "--plan",
+   "--reconcile",
+   "--task",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "mutate": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "end": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "start": {
+    "choices": {},
+    "flags": [
+     "--copy",
+     "--help",
+     "--name",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "next_tasks": {
+  "choices": {},
+  "flags": [
+   "--cap",
+   "--committed",
+   "--help",
+   "--plan",
+   "--running",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "orchestrator": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "approve": {
+    "choices": {},
+    "flags": [
+     "--by",
+     "--help",
+     "--plan",
+     "--review",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "bind": {
+    "choices": {},
+    "flags": [
+     "--force",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "end": {
+    "choices": {
+     "--outcome": [
+      "shipped",
+      "done",
+      "parked",
+      "stopped",
+      "failed",
+      "abandoned"
+     ]
+    },
+    "flags": [
+     "--help",
+     "--outcome",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "resume": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "set": {
+    "choices": {},
+    "flags": [
+     "--by",
+     "--help",
+     "--plan",
+     "--ruling",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "status": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--review",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "takeover": {
+    "choices": {},
+    "flags": [
+     "--force",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "plan_tools": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "adapter": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--out",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "contract": {
+    "choices": {},
+    "flags": [
+     "--after",
+     "--help",
+     "--ledger",
+     "--log",
+     "--plan",
+     "--root",
+     "--seam",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "external": {
+    "choices": {},
+    "flags": [
+     "--commit",
+     "--done",
+     "--help",
+     "--ledger",
+     "--plan",
+     "--pool",
+     "--sha",
+     "--test",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "lint": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--coef",
+     "--help",
+     "--max-chars",
+     "--max-task-min",
+     "--models",
+     "--plan",
+     "--spec",
+     "--stable",
+     "--stated",
+     "--tail-min",
+     "--target-min",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "packet": {
+    "choices": {},
+    "flags": [
+     "--base",
+     "--full-diff",
+     "--help",
+     "--inline",
+     "--ledger",
+     "--log",
+     "--max-tokens",
+     "--out",
+     "--plan",
+     "--previous",
+     "--probes",
+     "--root",
+     "--since",
+     "--spec",
+     "--tests",
+     "--wait-timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "prune": {
+    "choices": {},
+    "flags": [
+     "--dir",
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "schedule": {
+    "choices": {},
+    "flags": [
+     "--cap",
+     "--coef",
+     "--help",
+     "--insert",
+     "--json",
+     "--models",
+     "--plan",
+     "--stated",
+     "--tail-min",
+     "--target-min",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "stubs": {
+    "choices": {},
+    "flags": [
+     "--dry-run",
+     "--help",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "taskgraph": {
+    "choices": {
+     "--format": [
+      "graph",
+      "full"
+     ]
+    },
+    "flags": [
+     "--coef",
+     "--format",
+     "--help",
+     "--models",
+     "--plan",
+     "--stated",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "pool": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "add": {
+    "choices": {},
+    "flags": [
+     "--current",
+     "--help",
+     "--plan",
+     "--pool",
+     "--tier",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "busy": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "free": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "list": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "prune": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "remove": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "sync": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--pool",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "predict": {
+  "choices": {},
+  "flags": [
+   "--coef",
+   "--dry-run",
+   "--help",
+   "--models",
+   "--out",
+   "--plan",
+   "--refit",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "probe_run": {
+  "choices": {},
+  "flags": [
+   "--adapter",
+   "--app-type",
+   "--background",
+   "--categories",
+   "--commit",
+   "--dismiss",
+   "--files",
+   "--help",
+   "--log",
+   "--out",
+   "--plan",
+   "--probes",
+   "--raises",
+   "--reason",
+   "--root",
+   "--timeout",
+   "--worker",
+   "--workers",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "pt_review": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "adapter": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--out",
+     "--plan",
+     "--root",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "contract": {
+    "choices": {},
+    "flags": [
+     "--after",
+     "--help",
+     "--ledger",
+     "--log",
+     "--plan",
+     "--root",
+     "--seam",
+     "--timeout",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "packet": {
+    "choices": {},
+    "flags": [
+     "--base",
+     "--full-diff",
+     "--help",
+     "--inline",
+     "--ledger",
+     "--log",
+     "--max-tokens",
+     "--out",
+     "--plan",
+     "--previous",
+     "--probes",
+     "--root",
+     "--since",
+     "--spec",
+     "--tests",
+     "--wait-timeout",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "release": {
+  "choices": {},
+  "flags": [
+   "--accept-flags",
+   "--bench-run",
+   "--dry-run",
+   "--help",
+   "--machine",
+   "--no-golden",
+   "--plan",
+   "--root",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "remote_apply": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "snapshot": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--ref",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "report": {
+  "choices": {},
+  "flags": [
+   "--batches",
+   "--dir",
+   "--full",
+   "--help",
+   "--json",
+   "--list",
+   "--plan",
+   "--plans",
+   "--root",
+   "--show",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "routing": {
+  "choices": {},
+  "flags": [
+   "--config",
+   "--help",
+   "--json",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "miss": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--reason",
+     "--task",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "retry": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--reason",
+     "--task",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "run": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "active": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--json",
+     "--plan",
+     "--session",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "run_config": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "list": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "--project",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "show": {
+    "choices": {},
+    "flags": [
+     "--config",
+     "--help",
+     "--plan",
+     "--project",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "run_tests": {
+  "choices": {},
+  "flags": [
+   "--affected",
+   "--also",
+   "--background",
+   "--base",
+   "--base-skips",
+   "--command",
+   "--destination",
+   "--env",
+   "--failed",
+   "--fast",
+   "--files",
+   "--full",
+   "--help",
+   "--ledger",
+   "--limit",
+   "--lock-wait",
+   "--log",
+   "--marker",
+   "--passed",
+   "--plan",
+   "--publish",
+   "--record",
+   "--remote",
+   "--ruling",
+   "--run-id",
+   "--scope",
+   "--seconds",
+   "--skipped",
+   "--summary",
+   "--task",
+   "--timeout",
+   "--wait",
+   "--worker",
+   "-h",
+   "-m"
+  ],
+  "subs": {}
+ },
+ "scoreboard": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--json",
+   "--plan",
+   "--root",
+   "--window",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "shape": {
+  "choices": {},
+  "flags": [
+   "--dir",
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "state": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "where": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--plan",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "status": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "task": {
+  "choices": {},
+  "flags": [
+   "--constraints",
+   "--help",
+   "--plan",
+   "--pool",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "telemetry": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--plan",
+   "-h"
+  ],
+  "subs": {
+   "agent-stop": {
+    "choices": {},
+    "flags": [
+     "--agent-id",
+     "--agent-type",
+     "--cwd",
+     "--help",
+     "--plan",
+     "--sd",
+     "--transcript",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "export": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--out",
+     "--plan",
+     "--root",
+     "--since",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ },
+ "telemetry_export": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--out",
+   "--plan",
+   "--root",
+   "--since",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "testcmd": {
+  "choices": {},
+  "flags": [
+   "--fast",
+   "--help",
+   "--language",
+   "--plan",
+   "--propose",
+   "--root",
+   "--shared",
+   "--test",
+   "--test-file",
+   "--write",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "version": {
+  "choices": {},
+  "flags": [],
+  "subs": {}
+ },
+ "wave0": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "--out",
+   "--plan",
+   "-h"
+  ],
+  "subs": {}
+ },
+ "worktree": {
+  "choices": {},
+  "flags": [
+   "--help",
+   "-h"
+  ],
+  "subs": {
+   "ensure": {
+    "choices": {},
+    "flags": [
+     "--branch",
+     "--dir",
+     "--help",
+     "--repo",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "inplace": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--reason",
+     "-h"
+    ],
+    "subs": {}
+   },
+   "scratch": {
+    "choices": {},
+    "flags": [
+     "--help",
+     "--repo",
+     "--rev",
+     "-h"
+    ],
+    "subs": {}
+   }
+  }
+ }
+}

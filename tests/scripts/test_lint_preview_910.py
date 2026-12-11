@@ -9,7 +9,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import fleet_mcp  # noqa: E402
+from superlite.workflow import previews as workflow_previews  # noqa: E402 | worktree_previews moved there from fleet_mcp (W2.0)
 import plan_tools as ptm  # noqa: E402
 
 PLAN_TOOLS = SCRIPTS / "plan_tools.py"
@@ -42,7 +42,7 @@ def W(tid, snip):
 
 @pytest.fixture(autouse=True)
 def fake(monkeypatch):
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", lambda p: Path("/w/main"))
+    monkeypatch.setattr(workflow_previews, "worktree_previews", lambda p: Path("/w/main"))
 
 
 def warns(text, root=Path("/w/wt")):
@@ -59,7 +59,7 @@ def test_renderpreview_word_alone_warns():
 
 
 def test_main_checkout_quiet(monkeypatch):
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", lambda p: None)
+    monkeypatch.setattr(workflow_previews, "worktree_previews", lambda p: None)
     assert warns(plan_text()) == []
     assert ptm.preview_warnings(ptm.Plan(plan_text()), None) == []
 
@@ -96,7 +96,7 @@ def test_long_snippet_cut():
 def test_detector_error_quiet(monkeypatch):
     def boom(p):
         raise RuntimeError("x")
-    monkeypatch.setattr(fleet_mcp, "worktree_previews", boom)
+    monkeypatch.setattr(workflow_previews, "worktree_previews", boom)
     assert warns(plan_text()) == []
 
 
@@ -107,8 +107,8 @@ def test_lint_prints_preview_warning(tmp_path):
     p = proj / "plan.md"
     p.write_text(plan_text(), encoding="utf-8")
     boot = tmp_path / "boot.py"
-    boot.write_text("import sys, runpy\nsys.path.insert(0, %r)\nimport fleet_mcp\nfrom pathlib import Path\n"
-                    "fleet_mcp.worktree_previews = lambda p: Path('/w/main')\n"
+    boot.write_text("import sys, runpy\nsys.path.insert(0, %r)\nimport _moved\nfrom superlite.workflow import previews as _workflow_previews\nfrom pathlib import Path\n"
+                    "_workflow_previews.worktree_previews = lambda p: Path('/w/main')\n"
                     "sys.argv = [%r, 'lint', '--plan', %r]\nrunpy.run_path(%r, run_name='__main__')\n"
                     % (str(SCRIPTS), str(PLAN_TOOLS), str(p), str(PLAN_TOOLS)), encoding="utf-8")
     env = dict(os.environ, PYTHONIOENCODING="utf-8", SUPERLITE_HOME=str(tmp_path / "home"))

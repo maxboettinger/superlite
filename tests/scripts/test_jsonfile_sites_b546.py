@@ -10,6 +10,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import jsonfile  # noqa: E402
+from superlite.orchestrator import plan_ops as _plan_tools_orchestrator  # noqa: E402
 import plan_tools  # noqa: E402
 import testcmd  # noqa: E402
 
@@ -86,6 +87,6 @@ def test_record_sent_reads_and_writes_inside_the_lock(tmp_path, monkeypatch):
 
     monkeypatch.setattr(jsonfile, "locked", locked)
     monkeypatch.setattr(jsonfile, "write_atomic", write)
-    monkeypatch.setattr(plan_tools, "_sent_records", read)
+    monkeypatch.setattr(_plan_tools_orchestrator, "_sent_records", read)  # record_sent moved there (W3-A)
     plan_tools.record_sent(sd, str(p), ["T2"])
     assert events == ["enter", "read", "write", "exit"]

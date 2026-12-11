@@ -3,12 +3,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "rewrite-test-runs"
+HOOK = hook_argv("rewrite-test-runs")
 BASH = shutil.which("bash")
 SL = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl").as_posix()
 SLFULL = f'bash "{SL}" run_tests --full'
@@ -35,7 +37,7 @@ def run(proj, command, env_extra=None, **extra):
     env.pop("CLAUDE_PLUGIN_ROOT", None)
     env["CLAUDE_PROJECT_DIR"] = str(proj)
     env.update(env_extra or {})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def unchanged(r):
@@ -176,11 +178,13 @@ def test_isolate_stack_runner_in_another_repo_not_denied(tree):
 
 
 def test_builtins_only(tree):
+    """No tool from PATH: the checks need only the interpreter SUPERLITE_PYTHON names."""
     o, p = tree["other"], tree["proj"]
-    assert unchanged(run(p, f"cd {o} && npm test", env_extra={"PATH": ""}))
+    bare = {"PATH": "", "SUPERLITE_PYTHON": sys.executable}
+    assert unchanged(run(p, f"cd {o} && npm test", env_extra=bare))
     link = tree["tmp"] / "alias2"
     link.symlink_to(p, target_is_directory=True)
-    assert rewritten(run(p, f"cd {link} && pytest", env_extra={"PATH": ""})) == f"cd {link} && {SLFULL} "
+    assert rewritten(run(p, f"cd {link} && pytest", env_extra=bare)) == f"cd {link} && {SLFULL} "
 
 
 def test_null_runner_with_spanning_quote_still_denied(tree):

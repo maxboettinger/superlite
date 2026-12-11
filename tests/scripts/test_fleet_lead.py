@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 import pytest
+import fleet_io  # noqa: E402
 from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet_lead as fl  # noqa: E402
 
 pytestmark = pytest.mark.skipif(REAL, reason="argv and env are read from the in-process fake")
@@ -26,7 +28,7 @@ def test_spawn_lead_starts_in_the_worktree_without_prime(world, tmp_path, monkey
     r = fl.spawn_lead(world.sd, wt, "opus", env={"HOME": "/u"}, rc=rc)
     lsd, name = str((wt / ".superlite").resolve()), fleet.fs.agent_name(world.sd, "W1", root=wt, ident="lead")
     assert r == {"id": "W1", "name": name, "account": "claude3", "pane_id": "w6:p1", "agent": "lead", "model": "opus", "role": "lead", "lead_sd": lsd, "config": rc["id"]}
-    sl = str(Path(fl.__file__).resolve().parent / "sl")
+    sl = str(fl.SCRIPTS / "sl")
     assert ("start_agent", name, fl.lead_argv(sl, "opus", 400000, "xhigh", list(rc["lead"]["deny"]))) in world.fh.calls and not any(c[0] == "prompt" for c in world.fh.calls)
     env = next(c for c in world.fh.calls if c[0] == "create_workspace")[2]
     assert (env["SUPERLITE_FLEET_ROLE"], env["SUPERLITE_STATE_DIR"], env["SUPERLITE_FLEET_PARENT_DIR"]) == ("lead", lsd, str(world.sd.resolve()))
@@ -139,7 +141,7 @@ def test_unsealed_lead_loads_the_installed_plugin(world, tmp_path, monkeypatch):
 
 def test_sealed_lead_without_a_plugin_manifest_loads_the_installed_plugin(world, tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(fleet, "PLUGIN_ROOT", tmp_path / "bare")
+    monkeypatch.setattr(_fleet_panes, "PLUGIN_ROOT", tmp_path / "bare")
     wt, gh = tmp_path / "wt", tmp_path / "gh"
     wt.mkdir(); gh.mkdir()
     fleet.main(["on", "--accounts", "claude1,claude3"])
@@ -186,7 +188,7 @@ def test_unsealed_worker_starts_without_settings_or_plugin_dir(world):
 
 
 def test_sealed_worker_without_a_plugin_manifest_loads_the_installed_plugin(world, tmp_path, monkeypatch):
-    monkeypatch.setattr(fleet, "PLUGIN_ROOT", tmp_path / "bare")
+    monkeypatch.setattr(_fleet_panes, "PLUGIN_ROOT", tmp_path / "bare")
     gh = tmp_path / "gh"; gh.mkdir()
     fleet.main(["on", "--accounts", "claude1,claude3"])
     fleet.spawn(world.sd, world.plan, "sonnet", world.proj, env={"HOME": "/u", "GH_CONFIG_DIR": str(gh)})
@@ -253,7 +255,7 @@ def test_plan_lead_brief_send_with_vanished_record_raises_gone(tmp_path, monkeyp
     monkeypatch.setattr(fl, "spawn_lead", lambda *a, **k: {"id": "W2", "pane_id": "w6:p9", "lead_sd": str(b / ".superlite")})
     def send(*a, **k): raise KeyError("W2")
     monkeypatch.setattr(fleet_io, "send_brief", send)
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: stops.append(a))
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: stops.append(a))
     monkeypatch.setattr(machine_load, "gate", lambda *a, **k: None)
     monkeypatch.setattr(trees, "disk_gate", lambda p: ("ok", "disk: fine"))
     with pytest.raises(fleet.fs.Gone):

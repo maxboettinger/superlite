@@ -2,6 +2,7 @@
 import json, subprocess, sys
 import pytest
 from test_fleet_io import FakeHerdr, world, transcript, io, fs, make_plan  # noqa: F401  (the Herdr fake and the world fixture are reused)
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import run_tests  # noqa: E402
 
 FINDINGS = "Verdict: APPROVED\na.py:1 - bad name - rename it - tier 1\nb.py:2 - dead code - drop it - tier 2\n"
@@ -18,20 +19,20 @@ def fleet(world, n=4):  # n busy workers W1..Wn on tasks T1..Tn; the Herdr fake 
     world.fh.states = [{f"sl-proj-w{i}": "working" for i in range(1, n + 1)}]
     world.sent = world.clock.t[0]
     world.todo = []
-    real_sleep = io.sleep
+    real_sleep = _fleet_wire.sleep
 
     def sleep(s):  # advance the fake clock, then fire what is due
         real_sleep(s)
         for item in list(world.todo):
             if world.clock.t[0] - world.sent >= item[0] * 1000:
                 world.todo.remove(item); item[1]()
-    io.sleep = sleep
+    _fleet_wire.sleep = sleep
     return plan
 
 
 @pytest.fixture(autouse=True)
 def _sleep(monkeypatch):
-    monkeypatch.setattr(io, "sleep", io.sleep)  # restored after the test; fleet() replaces it
+    monkeypatch.setattr(_fleet_wire, "sleep", _fleet_wire.sleep)  # restored after the test; fleet() replaces it
 
 
 def stop(world, tmp_path, wid, secs, text):  # a stop record for WID appears SECS after the send

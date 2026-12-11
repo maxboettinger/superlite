@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl testcmd",
+   "exit": 0,
+   "stdout": "null\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

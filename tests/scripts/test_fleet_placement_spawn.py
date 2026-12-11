@@ -149,7 +149,7 @@ def test_placed_value_error_is_not_a_remote_failure(pl, capsys, monkeypatch):
 def _fail_send(pl, monkeypatch, fail_ids):
     """send_brief raises a Herdr timeout for the worker ids in `fail_ids` ("*" = every worker); stop is recorded and prints a line."""
     stopped = []
-    monkeypatch.setattr(fleet, "stop", lambda sd, ids=None, **k: stopped.extend(ids or []) or print("stopped " + ",".join(ids or [])))
+    monkeypatch.setattr(fio, "stop", lambda sd, ids=None, **k: stopped.extend(ids or []) or print("stopped " + ",".join(ids or [])))
 
     def send(sd, wid, b, label="", **k):
         if "*" in fail_ids or wid in fail_ids:
@@ -187,7 +187,7 @@ def test_forced_machine_send_failure_still_blocks(pl, capsys, monkeypatch):
 
 def test_for_dispatch_send_failure_goes_local(disp, capsys, monkeypatch):
     stops = []
-    monkeypatch.setattr(fleet, "stop", lambda sd, ids=None, **k: (stops.append(list(ids or [])), print(f"stopped {list(ids or [])}"), list(ids or []))[-1])
+    monkeypatch.setattr(fio, "stop", lambda sd, ids=None, **k: (stops.append(list(ids or [])), print(f"stopped {list(ids or [])}"), list(ids or []))[-1])
 
     def bad(sd, wid, plan, tasks, sl):
         raise fio.hc.HerdrError("account_signed_out", "the account is signed out on this machine; run /login for it there")
@@ -206,7 +206,7 @@ def test_placed_send_failure_survives_failing_stop(pl, capsys, monkeypatch):
 
     def boom(sd, ids=None, **k):
         raise OSError("host unreachable")
-    monkeypatch.setattr(fleet, "stop", boom)
+    monkeypatch.setattr(fio, "stop", boom)
     assert fleet.main(["spawn", "--role", "research", "--brief", str(pl.brief)]) == 0
     out = capsys.readouterr().out
     assert "placement: box unavailable" in out and "W2 local" in out and pl.sent_briefs == ["W2"]

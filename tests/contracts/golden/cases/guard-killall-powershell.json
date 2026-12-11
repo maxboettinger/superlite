@@ -1,0 +1,19 @@
+{
+ "steps": [
+  {
+   "step": "PreToolUse block-unsafe-kill",
+   "exit": 2,
+   "stdout": "",
+   "stderr": "Blocked: this command kills processes by name or pattern, which can stop other sessions' processes. End only processes you started, in the same call that started them: $p = Start-Process <cmd> -PassThru; ...; Stop-Process -Id $p.Id. If you have it, your harness's stop tool ends a background command (Claude Code: TaskStop). An auto-mode classifier may refuse Stop-Process -Id <PID> of a process from an earlier call: leave that process to end on its own and start the next helper so it ends by itself (a loop with a deadline).\n"
+  },
+  {
+   "step": "PreToolUse block-coordinator-edits",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl"
+ ]
+}

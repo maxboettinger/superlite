@@ -13,6 +13,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 def head(r):
@@ -120,7 +121,7 @@ def test_shipped_appends_the_sync_lines(bk, monkeypatch):  # noqa: F811
     b = {"id": "B1", "topic": "t", "issues": [1], "files": [], "depends": [], "decisions": [], "state": "planned"}
     p.write_text(json.dumps({**bs.default(), "repo": "o/r", "batches": [b]}))
     calls = []
-    monkeypatch.setattr(backlog_run, "sync_after_ship", lambda r, repo, bid: calls.append((r, repo, bid)) or ["sync: X"])
+    monkeypatch.setattr(_backlog_shipped, "sync_after_ship", lambda r, repo, bid: calls.append((r, repo, bid)) or ["sync: X"])
     out = backlog_run._shipped(p, sd, root, b, None)
     assert "sync: X" in out and calls == [(root, "o/r", "B1")]
     calls.clear()
@@ -135,7 +136,7 @@ def fail_once(monkeypatch, match):
         if args[:len(match)] == match:
             return 1, "", "boom"
         return real(root, args, *a, **k)
-    monkeypatch.setattr(backlog_run, "_git", fake)
+    monkeypatch.setattr(_backlog_shipped, "_git", fake)
 
 
 def test_failed_branch_lookup_moves_nothing(repos, monkeypatch):

@@ -11,7 +11,7 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent.parent / "skills" / "subagent-driven-development" / "scripts" / "pt_review.py"
-_spec = importlib.util.spec_from_file_location("pt_review_822", SCRIPT)
+_spec = importlib.util.spec_from_file_location("pt_review_822", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "pt_review.py")
 pt = importlib.util.module_from_spec(_spec)
 sys.modules["pt_review_822"] = pt
 _spec.loader.exec_module(pt)

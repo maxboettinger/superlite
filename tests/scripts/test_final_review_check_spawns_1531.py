@@ -5,11 +5,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the tests put sh shims on PATH")
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "final-review-check"
+HOOK = hook_argv("final-review-check")
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
@@ -60,7 +61,7 @@ def run(proj, log, env=None):
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(log.parent / "home"),
               "PATH": f"{log.parent / 'shim'}{os.pathsep}{os.environ['PATH']}", **(env or {})})
     log.unlink(missing_ok=True)
-    r = subprocess.run([BASH, str(HOOK)], input="{}", capture_output=True, text=True, env=e)
+    r = subprocess.run([BASH, *HOOK], input="{}", capture_output=True, text=True, env=e)
     return r, (log.read_text().splitlines() if log.exists() else [])
 
 

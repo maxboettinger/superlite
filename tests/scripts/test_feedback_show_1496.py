@@ -179,7 +179,7 @@ def test_list_hint_only_when_cut(tmp_path):
 
 
 def test_show_is_documented():
-    doc = SCRIPT.read_text(encoding="utf-8")
+    doc = (Path(__file__).resolve().parents[2] / "src/superlite/feedback/cli.py").read_text(encoding="utf-8")
     assert "feedback.py show ID... [--host H]..." in doc
     r = subprocess.run([sys.executable, str(SCRIPT), "show", "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "--host" in r.stdout

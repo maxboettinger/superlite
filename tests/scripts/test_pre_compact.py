@@ -6,10 +6,15 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
-HOOK = ROOT / "hooks" / "pre-compact"
+HOOK = hook_argv("pre-compact")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -33,7 +38,7 @@ def _run(tmp_path, trigger="auto", **extra):
     env.update(extra)
     inp = json.dumps({"session_id": "s1", "hook_event_name": "PreCompact", "trigger": trigger,
                       "custom_instructions": None})
-    return subprocess.run([BASH, str(HOOK)], input=inp, capture_output=True, text=True, encoding="utf-8",
+    return subprocess.run([BASH, *HOOK], input=inp, capture_output=True, text=True, encoding="utf-8",
                           env=env, cwd=str(tmp_path))
 
 
@@ -100,7 +105,7 @@ def test_fails_open_without_python(tmp_path):
 
 
 def test_hooks_json_registers_pre_compact_for_auto_and_manual():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    data = legacy_hooks()["hooks"]
     groups = data["PreCompact"]
     assert [h["command"] for g in groups for h in g["hooks"]] == ['bash "${CLAUDE_PLUGIN_ROOT}/hooks/pre-compact"']
     assert all("matcher" not in g for g in groups)   # no matcher: both triggers

@@ -5,6 +5,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 def test_note_items_examples():
@@ -36,7 +37,7 @@ def test_done_records_items(dn, capsys, monkeypatch):
     sh, seen = dn, []
     (sh.wt / ".superlite").mkdir(exist_ok=True); (sh.wt / ".superlite" / "notes.md").write_text("Follow-up: q")
     sh.replies = {"gh pr view": (0, "MERGED\n")}
-    monkeypatch.setattr(backlog_run, "_shipped", lambda p, sd, root, b, wt, **kw: seen.append((b, kw)) or ["x"])
+    monkeypatch.setattr(_backlog_shipped, "_shipped", lambda p, sd, root, b, wt, **kw: seen.append((b, kw)) or ["x"])
     assert ship(capsys, "B1", "done", "--pr", "262")[0] == 0
     assert b1(sh)["followups"] == ["q"] and seen[0][0]["followups"] == ["q"] and seen[0][0]["undone"] == []
     assert seen[0][1].get("push") is False

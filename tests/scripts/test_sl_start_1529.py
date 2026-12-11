@@ -65,7 +65,7 @@ def spy_env(tmp):
 def test_script_path_identical_for_every_form(tmp_path):
     fake = fake_python(tmp_path)
     env = base_env(tmp_path, SUPERLITE_PYTHON=str(fake))
-    want = str(SCRIPTS / "pool.py")
+    want = str(ROOT / "hooks" / "_entry.py")  # sl runs every packaged tool through the entry file
     link = tmp_path / "link"
     link.symlink_to(ROOT)
     rel = "skills/subagent-driven-development/scripts/sl"
@@ -75,7 +75,7 @@ def test_script_path_identical_for_every_form(tmp_path):
         (f"{ROOT}/skills/using-superlite/../subagent-driven-development/scripts/sl", ROOT, want),
         ("../" + rel, ROOT / "docs", want),
         ("./sl", SCRIPTS, want),
-        (f"{link}/{rel}", tmp_path, f"{link}/skills/subagent-driven-development/scripts/pool.py"),
+        (f"{link}/{rel}", tmp_path, f"{link}/hooks/_entry.py"),
     ]
     for script, cwd, expect in forms:
         r = sl(["pool"], cwd, env, script=script)
@@ -90,7 +90,7 @@ def test_relative_sl_with_C_runs_in_dir(tmp_path):
     work.mkdir()
     r = sl(["-C", work, "pool"], ROOT, env,
            script="skills/subagent-driven-development/scripts/sl")
-    assert r.stdout.splitlines() == [str(SCRIPTS / "pool.py"), str(work)]
+    assert r.stdout.splitlines() == [str(ROOT / "hooks" / "_entry.py"), str(work)]
 
 
 def test_clean_path_runs_no_dirname(tmp_path):

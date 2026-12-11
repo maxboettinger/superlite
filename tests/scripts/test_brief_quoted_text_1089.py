@@ -7,6 +7,7 @@ import backlog_brief as bb  # noqa: E402
 import findings  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_roles  # noqa: E402
+from superlite.fleet import brief_rules  # noqa: E402
 
 
 def F(quote=None, fp=None, tier=1):
@@ -61,7 +62,7 @@ def test_note_block_and_quote_pass(r):
 
 
 def test_research_may_name_paths_the_note_lists(r, monkeypatch):
-    monkeypatch.setattr(bb, "research_reads", lambda sd: [str(r.other)], raising=False)
+    monkeypatch.setattr(brief_rules, "research_reads", lambda sd: [str(r.other)])
     text = f"Read {r.other}/src/a.py and {r.home}/github\n"
     assert fleet_io.brief_outside(text, r.proj, r.sd, role="research") == [f"{r.home}/github"]
     assert fleet_io.brief_outside(text, r.proj, r.sd, role="implementer") == [f"{r.other}/src/a.py", f"{r.home}/github"]

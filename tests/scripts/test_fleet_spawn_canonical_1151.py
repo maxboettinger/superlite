@@ -10,6 +10,7 @@ from test_fleet_for_dispatch import dwld, FRESH, _go  # noqa: F401
 from test_fleet_spawn_shell_retry import MSG, script, starts
 from test_fleet_lead_shell_551 import lead
 from test_fleet_restore_577 import w, idle_agent, fr  # noqa: F401  (w is a fixture)
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet
 import fleet_lead as fl
 
@@ -24,7 +25,7 @@ REFUSED = ("agent_start_failed", CANON)
 @pytest.fixture
 def pauses(monkeypatch):
     p = []
-    monkeypatch.setattr(fleet, "_pause", p.append)
+    monkeypatch.setattr(_fleet_panes, "_pause", p.append)
     return p
 
 
@@ -102,7 +103,7 @@ def test_restore_retries_the_canonical_refusal(w):
     w.fake.agents = [idle_agent()]
     w.fake.start_errors = [REFUSED]
     lines, blocked = w.run()
-    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.fleet.SHELL_PAUSE_S]
+    assert not blocked and lines[0].startswith("W1 restored") and w.pauses == [fr.panes.SHELL_PAUSE_S]
     assert sum(1 for c in w.fake.calls if c[0] == "start_agent") == 2
 
 

@@ -9,6 +9,7 @@ from test_run_scripts import SCRIPTS, git, make_repo, write
 
 sys.path.insert(0, str(SCRIPTS))
 import commit_task  # noqa: E402
+from superlite.workflow import hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
 PLAN = """# P
 
@@ -68,8 +69,9 @@ def test_folder_plan_without_plan_file_exits_2(run, capsys):
 
 
 def hints(monkeypatch, value):
-    import fleet_io
+    from superlite.workflow import hints as fleet_io
     monkeypatch.setattr(fleet_io, "review_hints", value if callable(value) else lambda sd, plan: value)
+    monkeypatch.setattr(workflow_hints, "review_hints", value if callable(value) else lambda sd, plan: value)
 
 
 def test_dispatch_prints_review_line_for_committed_task(run, monkeypatch, capsys):

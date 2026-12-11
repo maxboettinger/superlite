@@ -47,8 +47,8 @@ def test_fleet_wait_uses_the_shared_rule(world, tmp_path, monkeypatch):  # a you
 def lead_stop(bk, tmp_path, monkeypatch, age, pane):  # a bg stop of lead W1 with a complete report, AGE ms before now
     running(bk); bk.states["sl-m-W1"] = pane
     bk.stops["W1"] = {"t": 2000, "last": "Status: BLOCKED - tui red", "transcript": transcript(tmp_path, LEAD), "bg": True}
-    monkeypatch.setattr(sys.modules["fleet_io"], "report_text", io.report_text, raising=False)
-    monkeypatch.setattr(sys.modules["fleet_io"], "READ_MS", io.READ_MS, raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "report_text", io.report_text, raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "READ_MS", io.READ_MS, raising=False)
     monkeypatch.setattr(br, "_now_ms", lambda: 2000 + age)
 
 

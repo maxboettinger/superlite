@@ -8,9 +8,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import DISPATCH, hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "inline-worktree-guard"
+HOOK = hook_argv("inline-worktree-guard")
 SL = ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl"
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
@@ -51,7 +52,7 @@ def edit(repo, path, tool="Edit", raw=None, agent_id=None, **env):
     body = {"tool_name": tool, "tool_input": {key: str(path)}, "cwd": str(repo)}
     if agent_id:
         body["agent_id"] = agent_id
-    return subprocess.run([BASH, str(HOOK)], input=raw if raw is not None else json.dumps(body), capture_output=True,
+    return subprocess.run([BASH, *HOOK], input=raw if raw is not None else json.dumps(body), capture_output=True,
                           text=True, env=env_for(repo, **env))
 
 
@@ -191,4 +192,4 @@ def test_no_git_dir_passes(tmp_path):
 
 
 def test_lf_endings():
-    assert b"\r" not in HOOK.read_bytes()
+    assert b"\r" not in DISPATCH.read_bytes()

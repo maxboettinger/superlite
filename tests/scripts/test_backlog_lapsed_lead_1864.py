@@ -81,7 +81,7 @@ def test_no_other_account_parks(bk, capsys, monkeypatch):
     def none(*a, **k):
         print("BLOCKED: no account with headroom")
         raise SystemExit(3)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", none)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", none)
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; no lead started on another account"
@@ -92,8 +92,8 @@ def test_new_lead_without_brief_parks(bk, capsys, monkeypatch):
     lapsed(bk)
 
     def fail(sd, wid, brief, label=""):
-        raise sys.modules["fleet"].hc.HerdrError("pane gone")
-    monkeypatch.setattr(sys.modules["fleet_io"], "send_brief", fail)
+        raise sys.modules["superlite.fleet.cli"].hc.HerdrError("pane gone")
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "send_brief", fail)
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; new lead W2 got no brief"
@@ -105,7 +105,7 @@ def test_new_lead_send_errors_park(bk, capsys, monkeypatch):
 
     def fail(sd, wid, brief, label=""):
         raise KeyError(wid)
-    monkeypatch.setattr(sys.modules["fleet_io"], "send_brief", fail)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "send_brief", fail)
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["state"] == "parked" and x["reason"] == "lead stopped: account c3 cannot use its subscription; new lead W2 got no brief"
@@ -131,12 +131,12 @@ def test_since_is_taken_before_the_spawn(bk, capsys, monkeypatch):
         return last[0]
     monkeypatch.setattr(br, "_now_ms", now)
     seen = []
-    real = sys.modules["fleet_lead"].spawn_lead
+    real = sys.modules["superlite.fleet.lead"].spawn_lead
 
     def spawn(*a, **k):
         seen.append(last[0])
         return real(*a, **k)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", spawn)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", spawn)
     run(capsys, "wait", "--timeout", "0")
     x = get(bk, "B1")
     assert x["lead"] == "W2" and x["since"] == seen[0]

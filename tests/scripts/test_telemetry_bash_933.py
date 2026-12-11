@@ -150,7 +150,7 @@ def test_bash_session_file():
 def test_bash_session_file_prints_nothing_and_spawns_no_subshell():
     r = sh("sl_tel_session_file s1 mode; echo done")
     assert r.stdout == "done\n"
-    for hook in ("session-start", "session-end", "mark-inline-flow"):
+    for hook in ("session-start", "dispatch"):
         text = (LIB.parent / hook).read_text(encoding="utf-8")
         assert "$(sl_tel_session_file" not in text
 

@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import fleet_io as real_fio  # noqa: E402
 
 class Herdr(Exception):
@@ -25,18 +26,18 @@ def _bk(tmp_path, monkeypatch):
         return {"id": wid, "name": f"sl-m-{wid}", "account": "c3", "pane_id": "p", "agent": "lead", "model": model, "role": "lead", "lead_sd": str(wt / ".superlite"), "rc": rc}
     def ensure(topic, start):
         wt = root / ".claude" / "worktrees" / f"superlite-{topic}"; (wt / ".superlite").mkdir(parents=True, exist_ok=True); return wt, "created"
-    fakes = {"fleet": types.SimpleNamespace(hc=types.SimpleNamespace(agent_states=states, HerdrError=Herdr), main=lambda argv: log("fleet", argv) or 0,
+    fakes = {"superlite.fleet.cli": types.SimpleNamespace(hc=types.SimpleNamespace(agent_states=states, HerdrError=Herdr), main=lambda argv: log("fleet", argv) or 0,
                                             stop=lambda sd, ids=None, all_=False: log("stop", ids)),
-             "fleet_state": types.SimpleNamespace(is_on=lambda sd: False, load=lambda sd: ns.fleets.get(str(sd), {"workers": {}}), name_of=lambda sd, wid, w: w.get("name") or wid),
-             "fleet_io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, Path(brief).name, label) or label,
+             "superlite.fleet.state": types.SimpleNamespace(is_on=lambda sd: False, load=lambda sd: ns.fleets.get(str(sd), {"workers": {}}), name_of=lambda sd, wid, w: w.get("name") or wid),
+             "superlite.fleet.io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, Path(brief).name, label) or label,
                                                waiting_bg=lambda rec: bool(rec) and rec.get("bg") is True,
                                                bg_released=lambda rec, st, now: real_fio.bg_released(rec, st, now),
                                                latest_stop=lambda sd, wid, after: ns.stops.get(wid) if ns.stops.get(wid, {}).get("t", -1) >= after else None,
                                                main=lambda argv: log("text", argv) or 0),
-             "worktree": types.SimpleNamespace(ensure=ensure, PARENT=".claude/worktrees", bare_flag=lambda start: "", BareCheckout=type("BareCheckout", (Exception,), {}), Taken=type("Taken", (Exception,), {}), BadBranch=type("BadBranch", (Exception,), {})), "fleet_lead": types.SimpleNamespace(spawn_lead=spawn_lead),
-             "ship_lock": types.SimpleNamespace(lock_path=lambda repo, home=None: tmp_path / "x.lock", release=lambda p, batch: log("release", batch) or True)}
+             "superlite.workflow.worktree": types.SimpleNamespace(ensure=ensure, PARENT=".claude/worktrees", bare_flag=lambda start: "", BareCheckout=type("BareCheckout", (Exception,), {}), Taken=type("Taken", (Exception,), {}), BadBranch=type("BadBranch", (Exception,), {})), "superlite.fleet.lead": types.SimpleNamespace(spawn_lead=spawn_lead),
+             "superlite.gitops.ship_lock": types.SimpleNamespace(lock_path=lambda repo, home=None: tmp_path / "x.lock", release=lambda p, batch: log("release", batch) or True)}
     if os.environ.get("SUPERLITE_REAL") != "1":
-        fakes["backlog_brief"] = types.SimpleNamespace(lead_brief=lambda batch, ctx: f"brief {batch['id']} resume={ctx['resume']}",
+        fakes["superlite.backlog.brief"] = types.SimpleNamespace(lead_brief=lambda batch, ctx: f"brief {batch['id']} resume={ctx['resume']}",
                                                       pick_summaries=lambda batch, shipped: ([x["path"] for x in shipped], 0),
                                                       scope_rulings=__import__("backlog_brief").scope_rulings)
     else:  # the real backlog_brief: backlog.py's start route rebinds its module global STANDING; each test starts without a standing note and teardown undoes the rebinding
@@ -45,7 +46,7 @@ def _bk(tmp_path, monkeypatch):
     for k, v in fakes.items():
         monkeypatch.setitem(sys.modules, k, v)
     monkeypatch.setattr(br, "_root", lambda: root); monkeypatch.setattr(br, "_now_ms", lambda: 5000)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: log("run", cmd[:3], Path(cwd).name) or (0, "shipped #201"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: log("run", cmd[:3], Path(cwd).name) or (0, "shipped #201"))
     yield ns
     for k in set(sys.modules) - before - set(fakes):  # a module first imported under the fakes bound them (run_archive's worktree): drop it
         sys.modules.pop(k, None)
@@ -83,7 +84,7 @@ def test_bk_leaks_no_fake_into_a_module_first_imported_under_it(tmp_path, monkey
         put(ns, b("B1", ["a.py"]))
         assert run(capsys, "start", "B1", "--cap", "1")[0] == 0
     import run_archive
-    assert not isinstance(run_archive.worktree, types.SimpleNamespace)
+    assert not isinstance(getattr(run_archive, "worktree", None), types.SimpleNamespace)  # run_archive reaches git through superlite.core.git since W2.0
     assert run_archive.archive_dir(ns.sd).parts[-2:] == (".superlite", "runs")
 
 def test_start_refusals(bk, capsys):
@@ -102,7 +103,7 @@ def test_start_resumes_a_parked_batch_and_survives_a_blocked_spawn(bk, capsys, m
     assert "resume=True" in brief or "Resume: this batch was parked (tui red)" in brief
     def boom(*a, **k):
         print("BLOCKED: no account with headroom"); raise SystemExit(3)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", boom)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", boom)
     assert run(capsys, "start", "B2")[0] == 2 and get(bk, "B2")["state"] == "planned"
 
 def test_wait_needs_decision_or_invalid_question(bk, capsys):
@@ -148,7 +149,7 @@ def test_answer_sends_the_file_and_resumes_the_lead(bk, capsys, tmp_path):
 
 def test_start_passes_summary_paths_not_contents(bk, capsys, monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "backlog_brief", types.SimpleNamespace(lead_brief=lambda batch, ctx: seen.append(ctx["summaries"]) or "brief", pick_summaries=lambda batch, shipped: ([x["path"] for x in shipped], 0)))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", types.SimpleNamespace(lead_brief=lambda batch, ctx: seen.append(ctx["summaries"]) or "brief", pick_summaries=lambda batch, shipped: ([x["path"] for x in shipped], 0)))
     f = bk.sd / "backlog" / "B1.md"; f.parent.mkdir(parents=True); f.write_text("# ruling text\nbody")
     put(bk, b("B1", ["a.py"], "shipped"), b("B2", ["c.py"]))
     assert run(capsys, "start")[0] == 0 and seen == [[str(f)]]
@@ -200,7 +201,7 @@ def brief_of(wt):
 def test_start_after_a_crash_briefs_the_worktree_state_and_the_answers(bk, capsys, monkeypatch):
     wt = parked(bk, questions=1, answers={"Keep the v1 API?": "Drop"}); (wt / ".superlite" / "answer-1.json").write_text("{}")
     calls = []
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: calls.append((cmd[0], Path(cwd))) or git(GIT)(cmd, cwd))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: calls.append((cmd[0], Path(cwd))) or git(GIT)(cmd, cwd))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert ("Previous lead W7: parked (lead pane gone); its work stays in this worktree. Read it before you plan; "
@@ -213,27 +214,27 @@ def test_start_after_a_crash_briefs_the_worktree_state_and_the_answers(bk, capsy
 def test_start_after_a_crash_caps_the_lists_and_names_git_failures(bk, capsys, monkeypatch):
     wt = parked(bk)
     log = "\n".join(f"c{i:06d} subject {i}" for i in range(7)); st = "\n".join(f"?? f{i}.py" for i in range(12))
-    monkeypatch.setattr(br, "_run", git({"git symbolic-ref": (128, "fatal: no ref"), "git log": (0, log), "git status": (0, st)}))
+    monkeypatch.setattr(_backlog_shipped, "_run", git({"git symbolic-ref": (128, "fatal: no ref"), "git log": (0, log), "git status": (0, st)}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert ("- Commits on superlite/b1-t not on origin/main: 7: c000000 subject 0; c000001 subject 1; c000002 subject 2; "
             "c000003 subject 3; c000004 subject 4 (+2 more)\n") in text
     assert "- Uncommitted files: 12: " + ", ".join(f"?? f{i}.py" for i in range(10)) + " (+2 more)\n" in text
     assert "Answers Max gave" not in text
-    parked(bk); monkeypatch.setattr(br, "_run", git({"git log": (128, "fatal: bad revision"), "git status": (0, "")}))
+    parked(bk); monkeypatch.setattr(_backlog_shipped, "_run", git({"git log": (128, "fatal: bad revision"), "git status": (0, "")}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "- Commits on superlite/b1-t not on origin/main: unknown (git log failed)\n" in text and "- Uncommitted files: 0\n" in text
 
 def test_start_after_a_crash_strips_control_characters(bk, capsys, monkeypatch):
     wt = parked(bk)
-    monkeypatch.setattr(br, "_run", git({"git log": (0, "abc1234 evil\x1b[2J subject"), "git status": (0, "?? a\x07.py")}))
+    monkeypatch.setattr(_backlog_shipped, "_run", git({"git log": (0, "abc1234 evil\x1b[2J subject"), "git status": (0, "?? a\x07.py")}))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "\x1b" not in text and "\x07" not in text and "abc1234 evil?[2J subject" in text and "?? a?.py" in text
 
 def test_a_fresh_start_gets_no_worktree_state(bk, capsys, monkeypatch):
-    put(bk, b("B1", ["a.py"])); monkeypatch.setattr(br, "_run", git(GIT))
+    put(bk, b("B1", ["a.py"])); monkeypatch.setattr(_backlog_shipped, "_run", git(GIT))
     assert run(capsys, "start", "B1")[0] == 0
     assert "Previous lead" not in brief_of(bk.root / ".claude" / "worktrees" / "superlite-b1-t")
 
@@ -268,7 +269,7 @@ def test_wait_forgets_a_worker_pane_that_comes_back_and_skips_herdr_outages(bk, 
 def test_wait_names_a_lead_it_could_not_tell(bk, capsys, monkeypatch):
     wt = running(bk, gone_seen={"W2": 0}); bk.states["sl-m-W1"] = "working"
     fleet_of(bk, wt, W2={"name": "sl-l-w2", "state": "busy", "task": "T2"})
-    monkeypatch.setattr(br, "_now_ms", lambda: br.GONE_MS); monkeypatch.setattr(sys.modules["fleet_io"], "main", lambda argv: 1)
+    monkeypatch.setattr(br, "_now_ms", lambda: br.GONE_MS); monkeypatch.setattr(sys.modules["superlite.fleet.io"], "main", lambda argv: 1)
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 worker panes gone: W2; lead W1 not told (send failed)\n")
     assert get(bk, "B1")["gone_workers"] == ["W2"]
 
@@ -280,7 +281,7 @@ def test_start_clears_the_gone_worker_marks(bk, capsys):
 
 def test_start_after_a_crash_cleans_the_park_reason_in_the_header(bk, capsys, monkeypatch):
     wt = parked(bk); put(bk, b("B1", ["a.py"], "parked", reason="lead\x1b[2J pane\ngone", lead="W7", agent="sl-m-W7", worktree=str(wt)))
-    monkeypatch.setattr(br, "_run", git(GIT))
+    monkeypatch.setattr(_backlog_shipped, "_run", git(GIT))
     assert run(capsys, "start", "B1")[0] == 0
     text = brief_of(wt)
     assert "\x1b" not in text and "Previous lead W7: parked (lead?[2J pane gone);" in text

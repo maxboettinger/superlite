@@ -22,7 +22,7 @@ def call(proj, cache, path, folder, cmd="rm src/a.py"):
     for k in ("SUPERLITE_PYTHON", "VIRTUAL_ENV", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
         env.pop(k, None)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(folder))
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, cwd=str(folder))
 
 
 def keyof(path, folder):

@@ -7,6 +7,7 @@ import sys
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_mcp  # noqa: E402
 import jsonfile  # noqa: E402
@@ -62,7 +63,7 @@ def test_mcp_check_load_uses_read_object(tmp_path, monkeypatch):
 def test_write_gh_seal_uses_write_atomic_mkdir_false(tmp_path, monkeypatch):
     calls = record(monkeypatch)
     env = {"GH_TOKEN": "x"}
-    monkeypatch.setattr(fleet, "gh_seal_env", lambda base: env)
+    monkeypatch.setattr(_fleet_panes, "gh_seal_env", lambda base: env)
     p = fleet.write_gh_seal(tmp_path, {})
     text = json.dumps({"env": env}, indent=2) + "\n"
     assert p == tmp_path / fleet.GH_SEAL_FILE and p.read_text() == text

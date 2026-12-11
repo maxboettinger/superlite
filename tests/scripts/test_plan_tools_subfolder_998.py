@@ -115,7 +115,7 @@ def test_review_command_from_subfolder(repo, monkeypatch, capsys):
     seen = []
     import types
     fake = types.SimpleNamespace(main=lambda argv: seen.append(list(argv)) or 0)
-    monkeypatch.setitem(sys.modules, "pt_review", fake)
+    monkeypatch.setitem(sys.modules, "superlite.workflow.pt_review", fake)
     assert plan_tools.main(["contract", "--plan", "docs/plans/p.md"]) == 0
     assert "plan not found" not in capsys.readouterr().err
     assert seen[0][seen[0].index("--plan") + 1] == str(top / "docs/plans/p.md")

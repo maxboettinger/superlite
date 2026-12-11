@@ -7,6 +7,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 SHIPPED = "pr https://github.com/o/r/pull/301\nmerged #301 as abc\n"
 
@@ -16,10 +17,10 @@ def fm(sh, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE", raising=False)
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
     sh.stops = []
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: sh.stops.append(("stop", ids))))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=lambda sd, ids: sh.stops.append(("stop", ids))))
     def run(cmd, cwd, timeout=None):
         sh.calls.append(cmd); return (0, "")
-    monkeypatch.setattr(backlog_run, "_run", run)
+    monkeypatch.setattr(_backlog_shipped, "_run", run)
     setb(sh, state="parked", reason="merge denied", version="1.5.8")
     (sh.wt / "scripts" / "bump-version.sh").write_text("")
     (sh.wt / "package.json").write_text('{"version": "1.5.8"}')

@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines()
 AGENTS = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
-RUN_TESTS = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "run_tests.py").read_text(encoding="utf-8")
+RUN_TESTS = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
 
 RT_1491 = ("A test command that exits nonzero while its JUnit report or output holds no failed test is red for every"
            " runner (#1491): one failure names the cause from pytest's own output (`pytest interrupted (exit N): ...`,"

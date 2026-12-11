@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl run_config show",
+   "exit": 0,
+   "stdout": "{\n \"cache_ttl\": {\n  \"lead\": \"1h\",\n  \"workers\": \"1h\"\n },\n \"id\": \"default-801050ba\",\n \"lead\": {\n  \"autocompact\": null,\n  \"deny\": [\n   \"AskUserQuestion\",\n   \"Artifact\",\n   \"ArtifactComments\",\n   \"ArtifactData\",\n   \"ListAgents\",\n   \"ReadNotifications\",\n   \"ReportFindings\",\n   \"ScheduleWakeup\",\n   \"Workflow\"\n  ],\n  \"effort\": \"xhigh\",\n  \"mcp\": \"project\",\n  \"model\": \"opus\",\n  \"text\": \"default\"\n },\n \"name\": \"default\",\n \"sources\": [\n  \"builtin\"\n ],\n \"workers\": {\n  \"final-reviewer\": null,\n  \"fixer\": null,\n  \"implementer\": null,\n  \"package-reviewer\": null\n }\n}\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

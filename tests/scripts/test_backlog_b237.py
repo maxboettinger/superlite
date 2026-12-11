@@ -2,6 +2,7 @@ import json
 import pytest
 from test_backlog_cli import bk, cli, load, bs, bl  # noqa: F401
 import backlog_tracker
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 def seed_outside(bk, outside, batches=()):
@@ -89,7 +90,7 @@ def test_decide_print_names_by(bk, capsys):
 @pytest.mark.parametrize("argv", (["decide", "--help"], ["answer", "B", "--help"]))
 def test_help_names_by(argv, capsys, monkeypatch):
     import backlog_run
-    monkeypatch.setattr(bl, "_root", lambda: None)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: None)
     with pytest.raises(SystemExit):
         if argv[0] == "decide":
             bl.main(argv)

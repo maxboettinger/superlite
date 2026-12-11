@@ -5,6 +5,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
+
 REPO = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash")
 HOOK = str(REPO / "hooks" / "session-start")
@@ -137,7 +141,7 @@ def test_resume_outside_t3_silent(tmp_path):
 
 
 def test_hooks_json_matchers():
-    hooks = json.loads((REPO / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    hooks = legacy_hooks()["hooks"]
     assert hooks["SessionStart"][0]["matcher"] == "startup|clear|compact|resume"
     pre = [e for e in hooks["PreToolUse"] if "block-coordinator-edits" in e["hooks"][0]["command"]]
     assert pre[0]["matcher"].endswith(

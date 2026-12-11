@@ -35,7 +35,7 @@ def test_main_step6_names_stuck_stop():
 
 
 def test_stuck_texts_match_backlog_ship():
-    code = (SDD / "scripts" / "backlog_ship.py").read_text(encoding="utf-8")
+    code = (SDD / "scripts" / "../../../src/superlite/backlog/ship.py").read_text(encoding="utf-8")
     for s in ("(status {status}, conclusion {conclusion})", "gh run rerun ", " on GitHub", " at {url}",
               "lock released, {bid} parked: main runs the rerun, then sl backlog ship {bid} merge --from-main"):
         assert s in code, s

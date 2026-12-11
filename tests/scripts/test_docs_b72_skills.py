@@ -21,10 +21,10 @@ def test_writing_plans_states_the_probe_rule():
 
 
 def test_probe_messages_match_the_code():
-    lint = (SCRIPTS / "plan_tools.py").read_text(encoding="utf-8")
+    lint = (SCRIPTS / "../../../src/superlite/workflow/plan_tools.py").read_text(encoding="utf-8")
     assert 'f"PROBE: call={target} takes {counts[0]} required parameters; probes pass one text argument"' in lint
     assert 'f"PROBE: call={target} is not a Produces of this plan"' in lint
-    pt = (SCRIPTS / "pt_review.py").read_text(encoding="utf-8")
+    pt = (SCRIPTS / "../../../src/superlite/workflow/pt_review.py").read_text(encoding="utf-8")
     assert "obj = getattr(parent(), obj.__name__)" in pt and "return obj(text)" in pt
 
 
@@ -35,11 +35,11 @@ def test_sdd_names_takeover_and_keeps_its_cap():
     assert "a real change is a follow-up" not in SDD and "names the task to unblock first" not in SDD
     budget = next(ln for ln in SDD.splitlines() if ln.startswith("`lint` and `dispatch` print `budget:` lines"))
     assert budget.endswith("then the user's `budget raise` (`metrics.md`).")
-    assert '"takeover"' in (SCRIPTS / "orchestrator.py").read_text(encoding="utf-8")
+    assert '"takeover"' in (SCRIPTS / "../../../src/superlite/orchestrator/orchestrator.py").read_text(encoding="utf-8")
 
 
 def test_package_reviewer_names_the_next_cue():
     lines = PR.splitlines()
     i = next(k for k, ln in enumerate(lines) if ln.startswith("- Focused tests, in the background:"))
     assert lines[i + 1] == NEXT
-    assert 'WAIT_CUE = "next: ' in (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    assert 'WAIT_CUE = "next: ' in (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")

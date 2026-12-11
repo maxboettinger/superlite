@@ -7,6 +7,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import fleet_state as fs  # noqa: E402
+import superlite.core.stores.fleet as core_fleet  # noqa: E402
 import state  # noqa: E402
 
 
@@ -160,7 +161,7 @@ def test_lock_retries_when_the_file_became_a_link(tmp_path, monkeypatch):
         if not calls:
             calls.append(1); fs.link(A, h)
         return p
-    monkeypatch.setattr(fs, "path", path)
+    monkeypatch.setattr(core_fleet, "path", path)  # locked and load moved there (W2.0) and call its own path
     with fs.locked(A):
         label = fs.load(A)["label"]
     assert label == "home" and (h / "fleet.json.lock").exists()

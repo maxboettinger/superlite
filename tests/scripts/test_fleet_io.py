@@ -6,6 +6,7 @@ import pytest
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
@@ -44,9 +45,9 @@ def world(tmp_path, monkeypatch):
                     "W2": {"name": "sl-proj-w2", "pane_id": "w6:p2", "account": "claude1", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1000}}}))
     (sd / "pool.json").write_text(json.dumps({"agents": [{"id": "W1", "tier": "sonnet", "tasks": [], "files": [], "context_k": 20, "idle_min": 0, "busy": False, "backend": "herdr"},
                                                         {"id": "W2", "tier": "sonnet", "tasks": [], "files": [], "context_k": 20, "idle_min": 0, "busy": False, "backend": "herdr"}]}))
-    fh = FakeHerdr(); monkeypatch.setattr(io, "hc", fh); monkeypatch.chdir(proj)
+    fh = FakeHerdr(); monkeypatch.setattr(io, "hc", fh); monkeypatch.setattr(_fleet_wire, "hc", fh); monkeypatch.chdir(proj)
     clock = types.SimpleNamespace(t=[2_000_000])
-    monkeypatch.setattr(io, "now_ms", lambda: clock.t[0]); monkeypatch.setattr(io, "sleep", lambda s: clock.t.__setitem__(0, clock.t[0] + int(s * 1000)))
+    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: clock.t[0]); monkeypatch.setattr(_fleet_wire, "sleep", lambda s: clock.t.__setitem__(0, clock.t[0] + int(s * 1000)))
     return types.SimpleNamespace(proj=proj, sd=sd, plan=plan, fh=fh, clock=clock)
 
 def test_task_message_shape(world):
@@ -184,6 +185,7 @@ def test_real_herdr_binary_argv(world, tmp_path, monkeypatch):
     import herdr_client
     log = tmp_path / "log"; monkeypatch.setenv("SUPERLITE_HERDR_BIN", str(FIXTURES / "fleet" / "herdr")); monkeypatch.setenv("FAKE_HERDR_LOG", str(log))
     monkeypatch.setattr(io, "hc", herdr_client)
+    monkeypatch.setattr(_fleet_wire, "hc", herdr_client)
     io.send(world.sd, world.plan, "W1", ["T3"], "/sl/sl", "/sl")
     logged = [json.loads(l) for l in log.read_text().splitlines()]; argv = logged[0]; assert argv[:3] == ["agent", "prompt", "sl-proj-w1"] and "--until" in argv and "working" in argv
     assert ["pane", "rename", "w6:p1", io.pane_title(world.sd, "W1", "T3")] in logged  # the real verb reaches the binary
@@ -248,7 +250,7 @@ def test_wait_reads_metrics_once_per_poll(world, monkeypatch):
     io.send(world.sd, world.plan, "W1", ["T3"], "/sl/sl", "/sl"); io.send(world.sd, world.plan, "W2", ["T4"], "/sl/sl", "/sl")
     world.fh.states = [{"sl-proj-w1": "working", "sl-proj-w2": "working"}]
     calls, real = [], io._stops
-    monkeypatch.setattr(io, "_stops", lambda sd: calls.append(1) or real(sd))
+    monkeypatch.setattr(_fleet_wire, "_stops", lambda sd: calls.append(1) or real(sd))
     assert io.wait(world.sd, ["W1", "W2"], 5000) == []
     polls = sum(1 for c in world.fh.calls if c == ("agent_states",))
     assert polls >= 2 and len(calls) == polls
@@ -333,7 +335,7 @@ def remote(world, monkeypatch):
     frw = types.SimpleNamespace(sent=[], st={"sl-proj-w2": "working"})
     frw.send_brief = lambda sd, wid, brief, label="": (frw.sent.append((wid, brief, label)), label or "Q1")[1]
     frw.states = lambda sd: frw.st
-    monkeypatch.setitem(sys.modules, "fleet_remote_worker", frw)
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_worker", frw)
     return frw
 
 def busy_w2(world):
@@ -391,7 +393,7 @@ def rwrite(world, remote, monkeypatch):
     def collect(sd, wid, report):
         col.seen.append((wid, report["status"])); return col.result(report) if col.result else report
     col.collect = collect
-    monkeypatch.setitem(sys.modules, "fleet_remote_collect", col)
+    monkeypatch.setitem(sys.modules, "superlite.fleet.remote_collect", col)
     return col
 
 def stop_w2(world, tmp_path, text="Status: DONE\nFiles: src/c.py"):

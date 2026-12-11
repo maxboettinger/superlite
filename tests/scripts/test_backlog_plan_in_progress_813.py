@@ -9,6 +9,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_in_progress as bip  # noqa: E402
 import backlog_intake as bi  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 GHLINE = "in progress: #7 (branch 7-login): not planned, another session builds it; sl backlog plan --issues 7 --add plans it anyway"
 JLINE = "in progress: PIX-2 (Jira status In Progress): not planned, another session builds it; sl backlog plan --issues PIX-2 --add plans it anyway"
@@ -68,11 +69,11 @@ def test_with_comments_attaches_busy(monkeypatch):
         seen.append(jira)
         return {5: [{"kind": "branch", "name": "5-x"}]}, ["in progress: worktrees and branches not read (x)"]
     monkeypatch.setattr(bip, "hits", hits)
-    monkeypatch.setattr(backlog, "_gh", lambda a: {"data": {"repository": {}}})
+    monkeypatch.setattr(_backlog_base, "_gh", lambda a: {"data": {"repository": {}}})
     out, lines = bi.with_comments([item(5), item(6)], "o/r", True)
     assert out[0]["busy"] == [{"kind": "branch", "name": "5-x"}] and "busy" not in out[1]
     assert lines[-1] == "in progress: worktrees and branches not read (x)"
-    monkeypatch.setattr(backlog, "_acli", lambda a: {"comments": []})
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: {"comments": []})
     bi.with_comments([item("PIX-1")], "", False, True)
     assert seen == [False, True]
 
@@ -84,8 +85,8 @@ def test_with_comments_empty_reads_nothing(monkeypatch):
 
 def test_with_comments_gate_off_runs_no_git(monkeypatch):
     monkeypatch.setenv("SUPERLITE_IN_PROGRESS_LIVE", "0")
-    monkeypatch.setattr(backlog, "_root", lambda: (_ for _ in ()).throw(AssertionError("git")))
-    monkeypatch.setattr(backlog, "_gh", lambda a: {"data": {"repository": {}}})
+    monkeypatch.setattr(_backlog_base, "_root", lambda: (_ for _ in ()).throw(AssertionError("git")))
+    monkeypatch.setattr(_backlog_base, "_gh", lambda a: {"data": {"repository": {}}})
     out, lines = bi.with_comments([item(5)], "o/r", True)
     assert all("busy" not in o for o in out) and not any(line.startswith("in progress") for line in lines)
 
@@ -95,9 +96,9 @@ def test_with_comments_outside_git_fails_soft(monkeypatch):
 
     def no_root():
         raise RuntimeError("not in a git repository")
-    monkeypatch.setattr(backlog, "_root", no_root)
+    monkeypatch.setattr(_backlog_base, "_root", no_root)
     monkeypatch.setattr(bip, "hits", lambda *a: (_ for _ in ()).throw(AssertionError("read")))
-    monkeypatch.setattr(backlog, "_gh", lambda a: {"data": {"repository": {}}})
+    monkeypatch.setattr(_backlog_base, "_gh", lambda a: {"data": {"repository": {}}})
     out, lines = bi.with_comments([item(5)], "o/r", True)
     assert all("busy" not in o for o in out)
     assert lines[-1] == "in progress: worktrees and branches not read (not in a git repository)"
@@ -129,7 +130,7 @@ def test_plan_jira_leaves_out_in_progress(bk, capsys, monkeypatch):
         if args[:3] == ["jira", "workitem", "search"] and "statusCategory" in args[4]:
             return [{"key": "PIX-2", "fields": {"status": {"name": "In Progress"}}}]
         return acli_issues if args[:3] == ["jira", "workitem", "search"] else {"comments": []}
-    monkeypatch.setattr(bl, "_acli", acli)
+    monkeypatch.setattr(_backlog_base, "_acli", acli)
     bk.batches = [{**BATCH, "issues": ["PIX-1"]}]
     rc, out = cli(capsys, "plan", "--jql", "project = PIX")
     assert rc == 0 and JLINE in out
@@ -140,7 +141,7 @@ def test_plan_jira_leaves_out_in_progress(bk, capsys, monkeypatch):
 
 def test_plan_github_leaves_out_issue_with_branch(bk, capsys, monkeypatch):
     monkeypatch.delenv("SUPERLITE_IN_PROGRESS_LIVE", raising=False)
-    monkeypatch.setattr(bl, "_gh", lambda a: _gh(bk, a))
+    monkeypatch.setattr(_backlog_base, "_gh", lambda a: _gh(bk, a))
     (bk.root / "f").write_text("x")
     git_root(bk.root, "7-login")
     bk.batches = [{**BATCH, "issues": [8]}]
@@ -151,7 +152,7 @@ def test_plan_github_leaves_out_issue_with_branch(bk, capsys, monkeypatch):
 
 def test_plan_pinned_in_progress_is_planned(bk, capsys, monkeypatch):
     monkeypatch.delenv("SUPERLITE_IN_PROGRESS_LIVE", raising=False)
-    monkeypatch.setattr(bl, "_gh", lambda a: _gh(bk, a))
+    monkeypatch.setattr(_backlog_base, "_gh", lambda a: _gh(bk, a))
     (bk.root / "f").write_text("x")
     git_root(bk.root, "7-login")
     bk.batches = [{**BATCH, "issues": [7]}]

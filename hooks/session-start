@@ -1,20 +1,14 @@
 #!/usr/bin/env bash
 # SessionStart hook for the superlite plugin (Claude Code)
-
 set -euo pipefail
 PWD="${PWD-}"  # a deleted launch folder with no inherited PWD leaves it unset: set -u must not end the hook
-
-# The hook's session id goes to Bash as SUPERLITE_SESSION_ID (CLAUDE_ENV_FILE is sourced before each Bash command),
-# so `sl` binds state under the same id the hooks read, also after /clear starts a new session.
 input=""
 [ -t 0 ] || IFS= read -r -d '' input || true  # builtin; returns 1 at EOF
 re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
 sid=""
 [[ $input =~ $re_sid ]] && sid="${BASH_REMATCH[1]}"
-# T3 identity (top-level, delegated child, unknown): one cached probe per thread; builtins only outside T3.
 SL_HARNESS=claude-code
 if . "${0%/*}/superlite-state.sh" 2>/dev/null; then superlite_harness_check || true; fi  # outside T3; the probe spawns only under T3
-# A resumed session only runs the probe above (it fills the cache for the hooks): no context, no exports, no telemetry.
 re_resume='"source"[[:space:]]*:[[:space:]]*"resume"'
 if [[ $input =~ $re_resume ]]; then exit 0; fi
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$sid" ]; then
@@ -33,15 +27,12 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
         printf 'case ":$PATH:" in *:%s:*) ;; *) export PATH="$PATH:"%s ;; esac\n' "$shim" "$shim" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true ;;
   esac
 fi
-# The launch folder goes to Bash as SUPERLITE_PROJECT_DIR (Bash has no CLAUDE_PROJECT_DIR): an `sl` call whose cwd lies
-# inside the plugin's skills folder puts its state there, never in the plugin (#1116).
 proj="${CLAUDE_PROJECT_DIR:-}"
 re_proj_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
 if [ -z "$proj" ] && [[ $input =~ $re_proj_cwd ]]; then proj="${BASH_REMATCH[1]}"; fi
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$proj" ]; then
   printf 'export SUPERLITE_PROJECT_DIR=%q\n' "$proj" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true
 fi
-# Telemetry (#933): one session_start line, and <sid>.start (epoch s) when absent. Fails open, prints nothing.
 re_src='"source"[[:space:]]*:[[:space:]]*"(startup|clear|compact)"'
 if [ -n "$sid" ] && [[ $input =~ $re_src ]]; then
   tel_src="${BASH_REMATCH[1]}"
@@ -60,8 +51,6 @@ if [ -n "$sid" ] && [[ $input =~ $re_src ]]; then
   } >/dev/null 2>&1 || true
   set -eu
 fi
-# /clear starts a new session id in the same Claude process: hand that process's binding (line 2 = CLAUDE_PID, written
-# by sl) and folder ownership to the new id, so a pending gate and its replies stay with the conversation.
 re_clear='"source"[[:space:]]*:[[:space:]]*"clear"'
 if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ ]]; then
   sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
@@ -83,27 +72,16 @@ if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ 
     fi
   fi
 fi
-
-# A closed stdout (EPIPE) must not fail the hook: ignore SIGPIPE, hide the write error, exit 0.
 emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }
-
-# A delegated T3 child does the brief itself: the note only, and its folder's marker stays.
 if [ "$SL_HARNESS" = t3-child ]; then
   emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no subagents unless the brief asks for them."
   exit 0
 fi
-
-# A compaction (manual, automatic or idle): the continuation text is added to the context further down.
 re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'
-
-# A new session (startup or /clear) ends any inline-flow marker (#148); /compact keeps it.
 re_new='"source"[[:space:]]*:[[:space:]]*"(startup|clear)"'
 if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then
   if superlite_state 2>/dev/null && [ -n "$SL_SD" ] && [ -d "$SL_SD" ]; then
     rm -f "$SL_SD/inline-flow.json" "$SL_SD/worktree.json" 2>/dev/null || true
-    # Drop the nudge stamps (last-compact, last-compact.<sid>) and the hint markers (compact-hint.<sid>) of sessions that
-    # no longer exist (#466): a marker stays while its session is this one or still has a binding. Not in a fleet pane,
-    # and not in a folder another live session owns.
     if [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then
       sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
       owner=""; [ ! -f "$SL_SD/session" ] || { IFS= read -r owner < "$SL_SD/session" || true; }
@@ -130,8 +108,6 @@ if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] &
     fi
   fi
 fi
-
-# Fleet worker: a short worker note instead of the start menu. printf only (no heredoc).
 if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ]; then
   case "${SUPERLITE_FLEET_ROLE:-implementer}" in  # a known brief role gets the brief note; any other value keeps the implementer note
     fixer|package-reviewer|final-reviewer|research|checker|writer)
@@ -153,11 +129,8 @@ if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead
   emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$wnote"
   exit 0
 fi
-
 case "$0" in */*|*\\*) SCRIPT_DIR="${0%[/\\]*}";; *) SCRIPT_DIR=".";; esac
 PLUGIN_ROOT="${SCRIPT_DIR}/.."
-
-# Builtins only: no cat, dirname or subshell on a normal start.
 skill_md="${PLUGIN_ROOT}/skills/using-superlite/SKILL.md"
 content=""
 if [ -r "$skill_md" ] && IFS= read -r -d '' content 2>/dev/null < "$skill_md" || [ -n "$content" ]; then  # read -d '' returns 1 at EOF
@@ -165,7 +138,6 @@ if [ -r "$skill_md" ] && IFS= read -r -d '' content 2>/dev/null < "$skill_md" ||
 else
   content="Error reading using-superlite skill"
 fi
-
 escape_for_json() {  # sets escaped, prints nothing
     local s="$1"
     s="${s//\\/\\\\}"
@@ -175,8 +147,6 @@ escape_for_json() {  # sets escaped, prints nothing
     s="${s//$'\t'/\\t}"
     escaped="$s"
 }
-
-# T3 Code: its tool notes follow the skill text; an unidentified thread also gets the unknown note.
 if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then
   t3page=""
   if [ -r "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" ] && IFS= read -r -d '' t3page 2>/dev/null < "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" || [ -n "$t3page" ]; then
@@ -187,8 +157,6 @@ if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then
     content="${content}"$'\n\n'"superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the check succeeds, which every prompt retries; if it keeps failing, run /clear."
   fi
 fi
-
-# Project state hint for the start menu: bash builtins only (no spawned process).
 state="empty folder"
 shopt -s nullglob dotglob
 entries=(./*)  # directory entries
@@ -199,11 +167,7 @@ elif [ -d .git ] || [ "${#entries[@]}" -gt 0 ]; then
   state="existing code"
 fi
 shopt -u nullglob dotglob
-content="${content}"$'
-
-'"Project state: ${state}."
-
-# Name the running copy: the physical plugin root (pwd -P) and its version, so no one searches for another copy.
+content="${content}"$'\n\n'"Project state: ${state}."
 cwd_gone=""  # set when the hook cannot return to the launch folder (deleted): it then sits in the plugin root
 if cd -P -- "$PLUGIN_ROOT" 2>/dev/null; then
   root="$PWD"
@@ -217,12 +181,7 @@ if [ -f "$root/package.json" ]; then
   pkg=$(<"$root/package.json") || pkg=""  # builtin read, no spawned process
   [[ $pkg =~ $re_ver ]] && version="${BASH_REMATCH[1]}"
 fi
-content="${content}"$'
-'"superlite ${version} at ${root}: run its tools as ${root}/skills/subagent-driven-development/scripts/sl <tool>; never search for another copy."
-
-# Project corrections (docs/superlite/corrections.md, relative to the hook's folder): its "- " lines after a leading `---` block (#1795), then, in a linked
-# worktree, the main checkout's lines not yet there (#1479); a file over 2,048 bytes adds none. Then the line that tells
-# the session to record a user correction. Builtins only; any failure adds nothing.
+content="${content}"$'\n'"superlite ${version} at ${root}: run its tools as ${root}/skills/subagent-driven-development/scripts/sl <tool>; never search for another copy."
 clines=""
 add_corrections() {  # $1 = file; $2 non-empty: only lines not yet in clines, case-insensitively
   local ctext="" cl clc csize ncm="" fm
@@ -283,21 +242,15 @@ if [ -z "$cwd_gone" ]; then
   fi
 fi
 content="${content}"$'\n\n''When the user corrects you in a way later runs need, record it: sl corrections add "<rule>".'
-
-# After a compaction a session with a run (main or a batch lead; a worker left above) is told how to go on and shown the
-# run state (compact_text.py: `sl status` lines, capped). Off with SUPERLITE_NO_AUTOCOMPACT=1; any failure adds nothing.
 if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then
   if superlite_state 2>/dev/null && { superlite_has_run || [ -f "$SL_SD/worktree.json" ]; }; then
     superlite_tools
     more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" "$sid" 2>/dev/null) || more=""
     if [ -n "$more" ]; then
-      content="${content}"$'
-
-'"${more}"
+      content="${content}"$'\n\n'"${more}"
     fi
   fi
 fi
-
 escaped=""; escape_for_json "$content"
 lead_note=""
 if [ "${SUPERLITE_FLEET_ROLE:-}" = lead ]; then  # a batch lead runs as an AI orchestrator with the full context
@@ -306,15 +259,9 @@ if [ "${SUPERLITE_FLEET_ROLE:-}" = lead ]; then  # a batch lead runs as an AI or
   lead_note="You are superlite batch lead ${lid}. Your brief arrives as your first message; follow it as an AI orchestrator. AskUserQuestion is off: write a new major decision to .superlite/question.json and end your turn with Status: NEEDS_DECISION. Never end your turn while your fleet workers run.\n\n"
 fi
 session_context="${lead_note}You have superlite. Its 'superlite:using-superlite' skill follows; load other skills with the Skill tool.\n\n${escaped}"
-
-# Emit only the field the current platform consumes:
-# - Claude Code sets CLAUDE_PLUGIN_ROOT and expects hookSpecificOutput.additionalContext (nested); it reads BOTH forms, so never emit both.
-# - No CLAUDE_PLUGIN_ROOT (a hand run, a test): top-level additionalContext.
-# printf only (no heredoc) to avoid the bash 5.3+ heredoc hang.
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
   emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$session_context"
 else
   emit_json '{"additionalContext":"%s"}\n' "$session_context"
 fi
-
 exit 0

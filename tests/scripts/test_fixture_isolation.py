@@ -34,7 +34,7 @@ def test_no_module_reads_live_fixtures():
 
 
 def test_fake_sl_is_run_through_bash_only():
-    src = (SCRIPTS / "next_tasks.py").read_text()
+    src = (ROOT / "src" / "superlite" / "plan" / "next_tasks.py").read_text()  # moved there (W2-A)
     assert 'os.environ.get("SUPERLITE_BASH") or "bash", launcher' in src
 
 

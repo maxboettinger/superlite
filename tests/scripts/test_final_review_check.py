@@ -6,10 +6,11 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "final-review-check"
-STOP = ROOT / "hooks" / "capture-agent-stop"
+HOOK = hook_argv("final-review-check")
+STOP = hook_argv("capture-agent-stop")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -39,7 +40,7 @@ def repo(tmp_path):
 def run(proj, payload=None, env=None, hook=HOOK):
     e = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_STATE_DIR": "", **(env or {})}
     e.pop("SUPERLITE_FINAL_REVIEW", None) if not env or "SUPERLITE_FINAL_REVIEW" not in env else None
-    return subprocess.run([BASH, str(hook)], input=json.dumps(payload or {}), capture_output=True,
+    return subprocess.run([BASH, *hook], input=json.dumps(payload or {}), capture_output=True,
                           text=True, env=e)
 
 

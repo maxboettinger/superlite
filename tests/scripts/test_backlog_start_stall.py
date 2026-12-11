@@ -12,7 +12,7 @@ def fail_for(bk, monkeypatch, *wids):
             raise Herdr(STALL)
         bk.calls.append(("send", wid, Path(brief).name, label))
         return label
-    monkeypatch.setattr(sys.modules["fleet_io"], "send_brief", send, raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "send_brief", send, raising=False)
 
 def test_start_stops_a_lead_whose_brief_stalls_and_starts_the_rest(bk, capsys, monkeypatch):
     put(bk, b("B1", ["a.py"]), b("B3", ["c.py"]))

@@ -7,14 +7,15 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 import telemetry  # noqa: E402
 import telemetry_agents  # noqa: E402
 
-LAUNCH = ROOT / "hooks" / "capture-agent-launch"
-STOP = ROOT / "hooks" / "capture-agent-stop"
+LAUNCH = hook_argv("capture-agent-launch")
+STOP = hook_argv("capture-agent-stop")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "SUPERLITE_SESSION_ID", "SUPERLITE_STATE_DIR")
@@ -31,7 +32,7 @@ def proj(tmp_path):
 def run(hook, proj, payload):
     env = {k: v for k, v in os.environ.items() if k not in SESSION_ENV}
     env["CLAUDE_PROJECT_DIR"] = str(proj)
-    return subprocess.run([BASH, str(hook)], input=json.dumps(payload), capture_output=True, text=True, env=env, cwd=proj)
+    return subprocess.run([BASH, *hook], input=json.dumps(payload), capture_output=True, text=True, env=env, cwd=proj)
 
 
 def launch(desc="T3 parser", model="claude-sonnet-5-5", agent_id="a1", typ="superlite:implementer"):

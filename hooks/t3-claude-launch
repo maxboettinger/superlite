@@ -2,27 +2,16 @@
 # t3-claude-launch <claude args...>: what `claude-t3` runs before `exec claude`. T3 starts every thread with no
 # environment and no flags of ours, so a superlite worker thread (title `<agent> <role> <nonce>`) gets its identity here:
 # the registry entry <SUPERLITE_HOME>/harness/workers/<nonce>/ holds its env and argv (NUL-separated). Steps (spec 4):
-#   1 no T3CODE_THREAD_ID, or SUPERLITE_FLEET_WORKER set: plain claude.   2 a binding by-thread/<key>: that entry.
-#   3 the profile cache says t3 or t3-child: plain.   4 else one probe (superlite_t3_probe).
-#   5 a worker title: check, bind, export, exec claude "$@" <argv>; a missing, retired or foreign entry or a failed
-#     check refuses (exit 1, one stderr line).   6 any other title: cache the word, plain claude.
-# bash 3.2: no associative arrays, no ${x,,}. No `set -e`/`-u`: an empty array under -u fails in 3.2.
-
-# allowlist:begin  (the same sets as t3_registry.ARGV_FLAGS and ENV_KEYS; a unit test compares them)
 SL_ARGV_FLAGS=(--agent --permission-mode --allowedTools --disallowedTools --strict-mcp-config --no-chrome --disable-slash-commands --mcp-config --add-dir)
 SL_ENV_KEYS=(SUPERLITE_FLEET_WORKER SUPERLITE_FLEET_AGENT SUPERLITE_STATE_DIR SUPERLITE_FINAL_REVIEW CLAUDE_CODE_PLUGIN_CACHE_DIR GH_CONFIG_DIR SUPERLITE_FLEET_ROOT_SESSION SUPERLITE_FLEET_ROLE CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION CLAUDE_CODE_PROMPT_CACHE_TTL SUPERLITE_FLEET_MCP_NOTE)
-# allowlist:end
 SL_ONE_VALUE=(--agent --permission-mode --mcp-config --add-dir)  # flags with exactly one value; the tool lists run to the next `--` word
-
 die() {
   printf 't3-claude-launch: %s\n' "$1" >&2
   exit 1
 }
-
 plain() {
   exec claude "$@"
 }
-
 in_list() {  # in_list WORD ITEM...: 0 when WORD is one of ITEMs
   local w="$1" x
   shift
@@ -31,8 +20,6 @@ in_list() {  # in_list WORD ITEM...: 0 when WORD is one of ITEMs
   done
   return 1
 }
-
-# read_nul FILE ARRAY: the NUL-separated items of FILE into the global array ARRAY.
 read_nul() {
   local x
   eval "$2=()"
@@ -41,8 +28,6 @@ read_nul() {
   done < "$1"
   return 0
 }
-
-# worker NONCE ARGS...: steps 5: check the entry, bind it to this thread, export its env and exec claude. Never returns.
 worker() {
   local nonce="$1" d key f k v value=0 a bound by tmp skip
   local reg_argv=() reg_env=() t3args=() keep=()
@@ -81,7 +66,6 @@ worker() {
   for a in ${reg_env[@]+"${reg_env[@]}"}; do
     export "$a"
   done
-  # A role without its own --permission-mode drops T3's bypass flags, so the user's default mode applies.
   if in_list --permission-mode ${reg_argv[@]+"${reg_argv[@]}"}; then
     t3args=("$@")
   else
@@ -102,15 +86,12 @@ worker() {
   fi
   exec claude ${t3args[@]+"${t3args[@]}"} ${reg_argv[@]+"${reg_argv[@]}"}
 }
-
-# The hooks folder: where this file lives, symlinks followed.
 self="${BASH_SOURCE[0]}"
 while [ -L "$self" ]; do
   link="$(readlink "$self")"
   case "$link" in /*) self="$link" ;; *) self="${self%/*}/$link" ;; esac
 done
 H="$(cd "$(dirname "$self")" && pwd)"
-
 [ -n "${T3CODE_THREAD_ID:-}" ] && [ -z "${SUPERLITE_FLEET_WORKER:-}" ] || plain "$@"  # step 1
 . "$H/superlite-state.sh"
 W="${SUPERLITE_HOME:-$HOME/.superlite}/harness/workers"

@@ -4,7 +4,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 LINES = (ROOT / "docs" / "fleet.md").read_text(encoding="utf-8").splitlines()
-SCRIPT = ROOT / "skills" / "subagent-driven-development" / "scripts" / "fleet_remote_collect.py"
+SCRIPT = ROOT / "src" / "superlite" / "fleet" / "remote_collect.py"  # moved there (W3.9)
 
 NAMED = [  # text the "## Remote machines" section holds exactly once
     "is first retaken on the worker's machine",

@@ -22,14 +22,14 @@ def real(bk, monkeypatch, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
-    monkeypatch.setitem(sys.modules, "backlog_brief", real_bb)
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", real_bb)
     seen = []
-    orig = sys.modules["fleet_lead"].spawn_lead
+    orig = sys.modules["superlite.fleet.lead"].spawn_lead
 
     def spawn(main_sd, wt, model="opus", env=None, rc=None):
         seen.append((model, rc))
         return orig(main_sd, wt, model, env, rc)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", spawn)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", spawn)
     bk.home, bk.seen = home, seen
     return bk
 
@@ -192,7 +192,7 @@ def test_wait_planned_lagging_transcript_starts_build_lead(real, capsys, monkeyp
     rcfg = run_config.resolve(None, real.root)
     (wt / ".superlite" / "run-config.json").write_text(json.dumps(rcfg), encoding="utf-8")
     monkeypatch.setattr(br, "plan_errors", lambda w, p: [])
-    fio = sys.modules["fleet_io"]
+    fio = sys.modules["superlite.fleet.io"]
     monkeypatch.setattr(fio, "READ_MS", 10000, raising=False)
     monkeypatch.setattr(fio, "report_text", lambda tr: "", raising=False)
     monkeypatch.setattr(br, "_now_ms", lambda: 60000)
@@ -211,15 +211,15 @@ def test_spawn_failure_keeps_plan_for_build_restart(real, capsys, monkeypatch):
     machine(real)
     monkeypatch.setattr(br, "plan_errors", lambda w, p: [])
     real.stops["W1"] = {"t": 2000, "last": "Status: DONE planned: docs/plans/p.md"}
-    good = sys.modules["fleet_lead"].spawn_lead
+    good = sys.modules["superlite.fleet.lead"].spawn_lead
 
     def boom(*a, **k):
         raise SystemExit(1)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", boom)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", boom)
     run(capsys, "wait", "--timeout", "0")
     x = get(real, "B1")
     assert x["state"] == "parked" and x["phase"] == "build" and x["plan"] == "docs/plans/p.md"
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", good)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", good)
     real.seen.clear()
     real.states.pop("sl-m-W1", None)  # the planning lead's pane is gone
     rc, out = run(capsys, "start", "B1")

@@ -78,7 +78,7 @@ def test_each_new_line_appears_once():
 def test_quoted_texts_match_the_code():
     def src(name):
         return (SCRIPTS / name).read_text(encoding="utf-8")
-    acc, ml, fleet, io = src("accounts.py"), src("machine_load.py"), src("fleet.py"), src("fleet_io.py")
+    acc, ml, fleet, io = src("../../../src/superlite/core/accounts.py"), src("../../../src/superlite/core/machine_load.py"), src("../../../src/superlite/fleet/cli.py"), src("../../../src/superlite/fleet/io.py")
     assert '"accounts skipped: "' in acc and "using last readings: %s" in acc and "; no stored reading: %s" in acc
     assert "gave up after {k} check" in ml and '"room comes when "' in ml and "memory frees up" in ml
     assert "; largest non-agent process " in ml and "a review spawn waits first: {waiter}" in ml
@@ -88,16 +88,16 @@ def test_quoted_texts_match_the_code():
     assert '"; rerun later, or pass --over-limit"' in fleet
     assert "worktree: fleet is on in {W}, the folder fleet spawn --plan {W} uses (this status read {S}); sl fleet status --plan {W} shows its workers" in fleet
     assert "worktree: fleet is off in {W}, the folder fleet spawn --plan {W} checks (this status read {S}); run sl fleet on --plan {W} first" in fleet
-    assert "not sent ({why})" in fleet and 'SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"' in fleet
+    assert "not sent ({why})" in fleet and 'SIGNED_OUT_WHY = "signed out: Claude Code sign-in screen"' in src("../../../src/superlite/fleet/panes.py")
     assert "brief not taken (the pane went idle with no turn); resending once" in io and "brief not taken after one resend" in io
-    assert 'f" waits on {lab} "' in src("fleet_waits.py")
-    assert 'wait_state(name, ["unknown"], 10000)' in src("herdr_client.py")
-    lead = src("fleet_lead.py")
+    assert 'f" waits on {lab} "' in src("../../../src/superlite/fleet/waits.py")
+    assert 'wait_state(name, ["unknown"], 10000)' in src("../../../src/superlite/backends/herdr.py")
+    lead = src("../../../src/superlite/fleet/lead.py")
     assert "; retrying on account {account}" in lead and "; sign in once ({var}claude, then /login), then rerun" in lead
-    restore = src("fleet_restore.py")
+    restore = src("../../../src/superlite/fleet/restore.py")
     assert "not restored (account {account} signed out: Claude Code sign-in screen; sign in once ({var}claude, then /login), then rerun {SL_CMD})" in restore
     assert 'SL_CMD = "sl fleet restore"' in restore
-    assert 'STATUS_MSG = "timed out waiting for agent status"' in src("fleet_remote_worker.py")
-    place = src("fleet_placement.py")
+    assert 'STATUS_MSG = "timed out waiting for agent status"' in src("../../../src/superlite/fleet/remote_worker.py")
+    place = src("../../../src/superlite/fleet/placement.py")
     assert "PAIR_MINUTES = 15.0" in place and "stays in placement with its other accounts; " in place
     assert "sign {name} in there once (claude, then /login)" in place

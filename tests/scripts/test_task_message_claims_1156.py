@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from test_plan_tools import make_plan
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 
 CLAIMED = "Also edit (claimed): a.py (ruled to this task in the run's ledger by commit_task --claim or --also; commit_task commits them with this task)"
@@ -70,10 +71,10 @@ def test_send_passes_run_ledger(tmp_path, monkeypatch):
     (sd / "fleet.json").write_text(json.dumps({"on": True, "label": "l", "workspace_id": "w", "root_pane": "w:p1", "accounts": ["c"], "next": 2,
         "workers": {"W1": {"name": "n", "pane_id": "w:p1", "account": "c", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1}}}))
     seen = {}
-    monkeypatch.setattr(io, "task_message", lambda *a, **k: seen.update(k) or "msg")
-    monkeypatch.setattr(io, "_prompt", lambda *a, **k: None)
-    monkeypatch.setattr(io, "_busy", lambda *a, **k: None)
-    monkeypatch.setattr(io, "pane_label", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "task_message", lambda *a, **k: seen.update(k) or "msg")
+    monkeypatch.setattr(_fleet_wire, "_prompt", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "_busy", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "pane_label", lambda *a, **k: None)
     monkeypatch.setattr(io, "_tel_dispatch", lambda *a, **k: None)
     io.send(sd, tmp_path / "p.md", "W1", ["T7"], "/sl/sl", "/sl")
     assert seen["ledger"] == Path(sd) / "progress.md"

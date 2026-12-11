@@ -1,47 +1,18 @@
-# Sourced by the hooks (not a hook itself): which .superlite folder this session uses. The same order as
-# skills/subagent-driven-development/scripts/state.py, so hooks and sl always agree:
-#   1. $SUPERLITE_STATE_DIR, ignored (as if unset) while the cwd is in another project than that folder;
-#   2. the run of the linked worktree the cwd is in (the nearest `.git` above it is a file) while its .superlite holds a
-#      run marker (stable.json, prime.md or pool.json): it wins over the session's binding (#178);
-#   3. the session's binding: ${SUPERLITE_HOME:-$HOME/.superlite}/sessions/<session_id from the hook input>, whose
-#      first line is the bound .superlite path (written by `sl orchestrator set|approve|bind` and `lint --stable`);
-#      used while that folder exists, its `session` file names no other session and the cwd is in no other project;
-#   4. legacy: <CLAUDE_PROJECT_DIR, else the input's cwd, else $PWD>/.superlite; after step 1 or 3 rejected a folder
-#      (#1812) <the cwd (_sl_cwd)>/.superlite as state.resolve() picks it; when that folder lies in <plugin root>/skills
-#      (normalized, then resolved) the session's launch folder (CLAUDE_PROJECT_DIR, else SUPERLITE_PROJECT_DIR), else as before;
-#      either way unless its `session` file names another live session (one whose binding points at that folder):
-#      another session's run never gates this one.
-# Another project (steps 1 and 3, state.foreign_project, #1221 #1229): the cwd (the input's, else CLAUDE_PROJECT_DIR,
-# else $PWD) and the folder lie in two git checkouts with different tops and git common dirs. Same project: a cwd or
-# folder outside git (a probe folder excepted, below; or no existing absolute cwd), a private folder, an equal top, a direct child of <folder>/repos/,
-# or a common dir (read from `.git`, no git call) equal to or below the folder's project's (a linked worktree, a
-# submodule). A repository nested below the project with its own `.git` folder is another project. Hooks say nothing.
-# A cwd outside git is another project only as a probe folder (#1221, #1812): it holds a `.superlite` folder that is
-# neither the folder nor the superlite home, the launch folder (CLAUDE_PROJECT_DIR, else SUPERLITE_PROJECT_DIR) is
-# known and the cwd is not it; the hooks then ignore the variable and the binding as state.py does.
-# superlite_state: reads $input (the raw hook JSON); sets SL_SD (the .superlite folder), SL_PROJ (the project its
-# paths are judged against: the folder's parent, or the launch directory for a session's private folder under
-# sessions/) and SL_ENV (SUPERLITE_STATE_DIR, absolute, while honoured, else empty); returns 1 when the launch folder
-# belongs to another session. Bash builtins only: no process is spawned, except `cd -P` subshells that resolve
-# symlinks when no logical path match shows the same project.
-
-# _sl_line FILE: first line of FILE, CR dropped, into SL_LINE (empty when unreadable).
+# Sourced by session-start, t3-claude-launch, telemetry.sh and dispatch (not a hook itself): superlite_state picks the
+# session's .superlite folder in the order of src/superlite/core/state.py (and superlite.hooks.state); the harness
+# functions cache the T3 profile; find_py finds the Python 3.10+ that runs the hook checks. Bash builtins only.
 _sl_line() {
   SL_LINE=""
   [ -f "$1" ] || return 0
   IFS= read -r SL_LINE < "$1" || true
   SL_LINE="${SL_LINE%$'\r'}"
 }
-
-# _sl_trim VAR: forward slashes, no trailing slash.
 _sl_trim() {
   local v="${!1}"
   v="${v//\\//}"
   while [[ $v == */ && $v != / ]]; do v="${v%/}"; done
   printf -v "$1" '%s' "$v"
 }
-
-# _sl_launch: the launch directory into SL_LAUNCH.
 _sl_launch() {
   local re
   SL_LAUNCH="${CLAUDE_PROJECT_DIR:-}"
@@ -52,8 +23,6 @@ _sl_launch() {
   [ -n "$SL_LAUNCH" ] || SL_LAUNCH="$PWD"
   _sl_trim SL_LAUNCH
 }
-
-# _sl_cwd: the call's folder into SL_CWD: the input's cwd, else CLAUDE_PROJECT_DIR, else $PWD.
 _sl_cwd() {
   local re
   SL_CWD=""
@@ -62,8 +31,6 @@ _sl_cwd() {
   [ -n "$SL_CWD" ] || SL_CWD="${CLAUDE_PROJECT_DIR:-$PWD}"
   _sl_trim SL_CWD
 }
-
-# _sl_norm VAR: an absolute path with `//`, `.` and `..` collapsed by string operations (symlinks kept).
 _sl_norm() {
   local _p="${!1}/" _pre="" _seg _out=""
   case "$_p" in [A-Za-z]:/*) _pre="${_p:0:2}"; _p="${_p:2}" ;; esac
@@ -77,9 +44,6 @@ _sl_norm() {
   done
   printf -v "$1" '%s' "$_pre${_out:-/}"
 }
-
-# _sl_top P: the nearest folder holding `.git` at or above P (above P's parent when P is no folder) into SL_TOP, else
-# empty (state.git_root).
 _sl_top() {
   local d="$1"
   SL_TOP=""
@@ -90,10 +54,6 @@ _sl_top() {
     d="${d%/*}"
   done
 }
-
-# _sl_common TOP: the git common dir of the checkout at TOP into SL_COMMON, read from `.git` as state.common_dir does
-# (not resolved, `..` kept); empty when `.git` is neither a folder nor a `gitdir:` file. SL_GITDIR gets the checkout's own
-# git dir (`.git` or the `gitdir:` target), empty in the same cases.
 _sl_common() {
   local top="${1%/}" gd c up
   SL_COMMON=""; SL_GITDIR=""
@@ -115,9 +75,6 @@ _sl_common() {
     if [ "${up##*/}" = worktrees ]; then SL_COMMON="${up%/*}"; else SL_COMMON="$gd"; fi
   fi
 }
-
-# _sl_real P: P with symlinks resolved into SL_REAL: the nearest existing folder's physical path plus the rest (empty
-# for an empty P or an unreadable folder). Spawns one subshell, so only the slow path calls it.
 _sl_real() {
   local d="$1" rest=""
   SL_REAL=""
@@ -127,10 +84,6 @@ _sl_real() {
   SL_REAL="${d%/}$rest"
   _sl_norm SL_REAL
 }
-
-# _sl_same TOP PROJ REPOS MINE THEIRS: 0 when the paths show one project: TOP is PROJ or a direct child of REPOS, or
-# the common dir MINE is THEIRS or below it. Letter case is ignored when TOP or the cwd (SL_CWD: Git Bash resolves to
-# /c/...) is a drive-letter path, as state.py's WindowsPath does.
 _sl_same() {
   local rc=1 nc=""
   case "$1" in [A-Za-z]:/*) nc=1 ;; esac
@@ -146,8 +99,6 @@ _sl_same() {
   [ -z "$nc" ] || shopt -u nocasematch
   return "$rc"
 }
-
-# _sl_eq A B: 0 when the strings A and B are equal; letter case is ignored when either is a drive-letter path.
 _sl_eq() {
   local rc=1 nc=""
   case "$1" in [A-Za-z]:/*) nc=1 ;; esac
@@ -159,8 +110,6 @@ _sl_eq() {
   [ -z "$nc" ] || shopt -u nocasematch
   return "$rc"
 }
-
-# _sl_links P Q: 0 when a folder of P below the part P shares with Q is a symlink (one file test per folder).
 _sl_links() {
   local p="$1"
   while :; do
@@ -170,9 +119,6 @@ _sl_links() {
     p="${p%/*}"
   done
 }
-
-# _sl_apart A B: 0 when the normalized absolute paths A and B differ, logical and resolved. Two paths that differ
-# logically differ resolved too unless a symlink lies in their unshared parts; only then `cd -P` subshells resolve them.
 _sl_apart() {
   local ra
   ! _sl_eq "$1" "$2" || return 1
@@ -181,15 +127,11 @@ _sl_apart() {
   _sl_real "$2"
   ! _sl_eq "$ra" "$SL_REAL"
 }
-
-# _sl_skills: the plugin's skills folder (this file's folder's parent, then skills) into SL_SKILLS, normalized.
 _sl_skills() {
   local self="${BASH_SOURCE[0]//\\//}"
   case "$self" in /*|[A-Za-z]:/*) ;; *) self="${PWD//\\//}/$self" ;; esac
   SL_SKILLS="${self%/*}/../skills"; _sl_norm SL_SKILLS
 }
-
-# _sl_anylink P: 0 when P or a folder above it is a symlink (one file test per folder).
 _sl_anylink() {
   local p="$1"
   while [ -n "$p" ]; do
@@ -199,10 +141,6 @@ _sl_anylink() {
   done
   return 1
 }
-
-# _sl_in_plugin DIR: 0 when the `.superlite` folder of the normalized absolute folder DIR lies in the plugin's skills
-# folder (state.in_plugin: DIR is skills or below it), logical, then resolved. The `cd -P` subshells run only when a
-# symlink lies on DIR's or the skills folder's path; a symlink as the `.superlite` itself is not followed.
 _sl_in_plugin() {
   local rp
   _sl_skills
@@ -214,9 +152,6 @@ _sl_in_plugin() {
   case "$rp" in "$SL_REAL"|"$SL_REAL"/*) return 0 ;; esac
   return 1
 }
-
-# _sl_session_project: SL_SESSP := the session's launch folder as state.session_project: $CLAUDE_PROJECT_DIR, else
-# $SUPERLITE_PROJECT_DIR (the first absolute one whose `.superlite` lies outside the plugin's skills), else empty (returns 1).
 _sl_session_project() {
   local v
   SL_SESSP=""
@@ -229,19 +164,12 @@ _sl_session_project() {
   done
   return 1
 }
-
-# _sl_probe CWD SD HOME: 0 when CWD (outside git) is a probe folder (state.foreign_project): CWD/.superlite is a folder,
-# neither SD nor HOME, and the launch folder (_sl_session_project) is known and is not CWD. Logical paths first, then
-# resolved ones.
 _sl_probe() {
   local own="$1/.superlite"
   [ -d "$own" ] || return 1
   _sl_session_project || return 1
   _sl_apart "$1" "$SL_SESSP" && _sl_apart "$own" "$2" && _sl_apart "$own" "$3"
 }
-
-# _sl_foreign SD: SL_FOREIGN := the cwd's checkout top when it is another project than the state folder SD
-# (state.foreign_project), else empty. Reads $input and $sessions. Logical paths first, then resolved ones.
 _sl_foreign() {
   local sd="$1" base="$sessions" cwd top proj mine theirs lmine ltheirs rsd rbase rtop rproj rrepos
   SL_FOREIGN=""
@@ -264,7 +192,6 @@ _sl_foreign() {
   [ -z "$lmine" ] || _sl_norm lmine
   [ -z "$ltheirs" ] || _sl_norm ltheirs
   ! _sl_same "$top" "$proj" "${sd%/}/repos" "$lmine" "$ltheirs" || return 0
-  # slow path: resolve; the common dirs come unnormalized, as `cd -P` takes their `..` physically
   _sl_real "$sd"; rsd="$SL_REAL"
   _sl_real "$base"; rbase="$SL_REAL"
   case "$rsd" in "$rbase"|"$rbase"/*) return 0 ;; esac
@@ -276,9 +203,6 @@ _sl_foreign() {
   ! _sl_same "$rtop" "$rproj" "$rrepos" "$mine" "$theirs" || return 0
   SL_FOREIGN="$top"
 }
-
-# _sl_worktree_run: SL_SD := <linked worktree above the cwd>/.superlite when it holds a run marker, else SL_SD stays
-# empty. The cwd is _sl_cwd's. Builtins only; one file test per ancestor and three on a worktree.
 _sl_worktree_run() {
   local d m
   _sl_cwd
@@ -297,7 +221,6 @@ _sl_worktree_run() {
     d="${d%/*}"
   done
 }
-
 superlite_state() {
   local re sid="" o a b nc live="" rej="" sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
   SL_SD=""; SL_PROJ=""; SL_ENV=""
@@ -362,27 +285,6 @@ superlite_state() {
   esac
   return 0
 }
-
-# _sl_exclude PROJ: keep PROJ/.superlite out of `git status` by listing it in the repo's info/exclude (idempotent; silent
-# on any failure, e.g. not a git repo). Spawns one git process, so call it only when the folder is first created.
-_sl_exclude() {
-  local x line
-  x="$(cd "$1" 2>/dev/null && git rev-parse --git-path info/exclude 2>/dev/null)" || return 0
-  [ -n "$x" ] || return 0
-  case "$x" in /*|[A-Za-z]:*) ;; *) x="$1/$x" ;; esac
-  if [ -f "$x" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do
-      line="${line%$'\r'}"
-      [ "$line" = ".superlite" ] || [ "$line" = ".superlite/" ] && return 0
-    done < "$x" 2>/dev/null
-  fi
-  mkdir -p "${x%/*}" 2>/dev/null || return 0
-  printf '.superlite/\n' >> "$x" 2>/dev/null
-  return 0
-}
-
-# superlite_has_run: 0 when $SL_SD holds a run's own file (an orchestrator choice, a backlog, a plan's markers or an
-# inline flow); a folder that only keeps test summaries or incidents is not a run. Call after superlite_state. Builtins only.
 superlite_has_run() {
   local m
   [ -n "${SL_SD:-}" ] && [ -d "$SL_SD" ] || return 1
@@ -391,9 +293,6 @@ superlite_has_run() {
   done
   return 1
 }
-
-# superlite_tools: SL_ROOT (the plugin root, forward slashes: $CLAUDE_PLUGIN_ROOT, else the folder above this file's
-# hooks/) and SL_PY (the Python a hook runs a script with: $SUPERLITE_PYTHON, else python, else python3).
 superlite_tools() {
   local self
   SL_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
@@ -408,13 +307,6 @@ superlite_tools() {
     if command -v python >/dev/null 2>&1; then SL_PY=python; else SL_PY=python3; fi
   fi
 }
-
-# Harness profile (T3 Code identity). The word is one of fleet-lead, fleet-worker, t3, t3-child, t3-unknown, claude-code.
-# Cache: ${SUPERLITE_HOME:-$HOME/.superlite}/harness/<key>, key = $T3CODE_THREAD_ID with every byte outside
-# [A-Za-z0-9_-] turned into `_`, cut to 200 characters; the file holds one word and a newline. Sourcing defines functions only.
-
-# superlite_harness_file: SL_HARNESS_FILE := the cache file of this T3 thread (empty when T3CODE_THREAD_ID is empty).
-# Builtins only.
 superlite_harness_file() {
   local LC_ALL=C key="${T3CODE_THREAD_ID:-}"
   SL_HARNESS_FILE=""
@@ -423,10 +315,6 @@ superlite_harness_file() {
   SL_HARNESS_FILE="${SUPERLITE_HOME:-$HOME/.superlite}/harness/${key:0:200}"
   return 0
 }
-
-# superlite_harness: SL_HARNESS := the profile word. First match wins: fleet env, SUPERLITE_HARNESS, a non-T3 entrypoint,
-# then the cache's first line (t3 or t3-child, else t3-unknown). Builtins only: no process, no probe.
-# one file read, under T3 only.
 superlite_harness() {
   local w
   SL_HARNESS=claude-code
@@ -449,12 +337,6 @@ superlite_harness() {
   case "$w" in t3|t3-child) SL_HARNESS="$w" ;; esac
   return 0
 }
-
-# superlite_t3_probe: ask T3 who this thread is and set SL_T3_WORD (t3, t3-child or t3-unknown) and SL_T3_TITLE (the
-# thread's title, empty when unknown); writes no cache. `t3 thread show <id> --json --messages 0` runs under a 2 s perl
-# alarm with stdout in a temp file (no pipe, so a child that outlives the alarm cannot hold us), exit status ignored. A
-# `relationshipToParent` of "subagent" is t3-child, any other answer with a threadId is t3, no usable answer is
-# t3-unknown. The binary is $SUPERLITE_T3_BIN, then $T3CODE_CLI_PATH, then t3. Spawns mktemp, perl and rm.
 superlite_t3_probe() {
   local out="" tmp re
   SL_T3_WORD=t3-unknown; SL_T3_TITLE=""
@@ -474,9 +356,6 @@ superlite_t3_probe() {
   [[ $out =~ $re ]] && SL_T3_TITLE="${BASH_REMATCH[1]}"
   return 0
 }
-
-# superlite_harness_write WORD: write WORD to this thread's cache file atomically (<file>.$$, then rename); a failed
-# write leaves the old file. Needs T3CODE_THREAD_ID. Spawns mkdir, mv.
 superlite_harness_write() {
   local tmp
   superlite_harness_file
@@ -490,9 +369,6 @@ superlite_harness_write() {
   fi
   return 0
 }
-
-# superlite_harness_check: like superlite_harness, but first asks T3 who this thread is when the cache does not say
-# t3 or t3-child yet (superlite_t3_probe), then caches the answer (superlite_harness_write), t3-unknown included.
 superlite_harness_check() {
   local w=""
   if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] && [ -z "${SUPERLITE_HARNESS:-}" ] \
@@ -511,4 +387,42 @@ superlite_harness_check() {
   fi
   superlite_harness
   return 0
+}
+find_py() {   # [nocache]: into PY: $SUPERLITE_PYTHON, else the cached interpreter while it is the one PATH finds, else the first 3.10+ probe (cached)
+  local cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}" cache cached="" key exe cand line n nl=$'\n' tab=$'\t'
+  local -a c
+  cache="$cache_dir/python"; key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"; PY=()
+  if [ -n "${SUPERLITE_PYTHON:-}" ]; then
+    if [ -f "$SUPERLITE_PYTHON" ]; then PY=("$SUPERLITE_PYTHON"); else read -r -a PY <<< "$SUPERLITE_PYTHON"; fi
+    { [ -x "${PY[0]:-}" ] || command -v "${PY[0]:-}" >/dev/null 2>&1; } && return 0
+    PY=()
+  fi
+  if [ "${1:-}" != nocache ] && [ -f "$cache" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ $line == *"$tab"* ]] && [ "${line%"$tab"*}" = "$key" ] && { cached="${line##*"$tab"}"; break; }
+    done < "$cache" 2>/dev/null
+    if [ -n "$cached" ] && [ -x "$cached" ]; then
+      for cand in python3 python; do
+        exe="$(command -v "$cand" 2>/dev/null)" && [ -n "$exe" ] && [ "$cached" -ef "$exe" ] && { PY=("$cached"); return 0; }
+      done
+    fi
+  fi
+  for cand in python3 python "py -3" "uv run --no-project python"; do
+    read -r -a c <<< "$cand"
+    command -v "${c[0]}" >/dev/null 2>&1 || continue
+    exe="$("${c[@]}" -c 'import sys; sys.exit(1) if sys.version_info < (3, 10) else print(sys.executable.replace("\\", "/"))' 2>/dev/null)" || continue
+    [ -n "$exe" ] || continue
+    [ -x "$exe" ] || { PY=("${c[@]}"); return 0; }
+    if [[ $exe != *"$tab"* && $exe != *"$nl"* && $key != *"$nl"* ]] && mkdir -p "$cache_dir" 2>/dev/null; then
+      { printf '%s\t%s\n' "$key" "$exe"; n=1
+        if [ -f "$cache" ]; then while IFS= read -r line || [ -n "$line" ]; do
+          [[ $line == *"$tab"* ]] && [ "${line%"$tab"*}" != "$key" ] || continue
+          [ "$n" -lt 32 ] || break
+          printf '%s\n' "$line"; n=$((n + 1))
+        done < "$cache"; fi
+      } > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null
+    fi
+    PY=("$exe"); return 0
+  done
+  return 1
 }

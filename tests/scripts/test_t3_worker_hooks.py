@@ -5,10 +5,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from hook_cmd import hook_argv
+
 REPO = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash")
 START = str(REPO / "hooks" / "session-start")
-GUARD = str(REPO / "hooks" / "block-coordinator-edits")
+GUARD = hook_argv("block-coordinator-edits")
 DROP = ("SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_AGENT", "SUPERLITE_FLEET_MCP_NOTE",
         "CLAUDE_ENV_FILE", "SUPERLITE_HOME", "CLAUDE_PID", "SUPERLITE_HARNESS", "CLAUDE_CODE_ENTRYPOINT",
         "T3CODE_THREAD_ID", "T3CODE_CLI_PATH", "CLAUDE_PROJECT_DIR")
@@ -53,7 +55,7 @@ def _guard(tmp_path, tool, path, **extra):
     payload = {"tool_name": tool, "tool_input": {key: str(path)}, "cwd": str(proj)}
     payload.update(extra.pop("payload", {}))
     env = _env(tmp_path, CLAUDE_PROJECT_DIR=str(proj), **extra)
-    return subprocess.run([BASH, GUARD], input=json.dumps(payload), text=True, capture_output=True, cwd=proj, env=env)
+    return subprocess.run([BASH, *GUARD], input=json.dumps(payload), text=True, capture_output=True, cwd=proj, env=env)
 
 
 def _blocked(r):

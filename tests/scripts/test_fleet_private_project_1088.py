@@ -73,7 +73,7 @@ def test_spawn_from_private_folder_starts_in_the_project(world, tmp_path, monkey
 
 
 def test_fleet_takes_every_project_from_state_project():
-    src = (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8")
     assert "state.git_root(sd) or sd.parent" not in src
     assert src.count("state.project(sd)") >= 10
     assert "(#1088)" in fleet.__doc__

@@ -4,9 +4,11 @@ import pytest
 from _fixtures import FIXTURES
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_placement as fp  # noqa: E402
 import fleet_remote_account as fra  # noqa: E402
+import fleet_remote_worker as rw  # noqa: E402
 import herdr_client as hc  # noqa: E402
 
 ROOM = str(FIXTURES / "fleet" / "room")
@@ -78,7 +80,7 @@ def test_pick_skips_signed_out_pair(env, monkeypatch):
     def choose(sd, model, e, avoid=None, lead=False):
         a = "claude1" if "claude2" in (avoid or ()) else "claude2"
         return a, "/Users/u/.claude-" + a, a
-    monkeypatch.setattr(fleet, "choose_account", choose)
+    monkeypatch.setattr(_fleet_panes, "choose_account", choose)
     e = {"HOME": "/Users/u"}
-    assert fra.pick(env.sd, "box", "sonnet", e, "/home/u", "/Users/u")[0] == "claude1@box"
-    assert fra.pick(env.sd, "other", "sonnet", e, "/home/u", "/Users/u")[0] == "claude2@other"
+    assert rw.pick(env.sd, "box", "sonnet", e, "/home/u", "/Users/u")[0] == "claude1@box"
+    assert rw.pick(env.sd, "other", "sonnet", e, "/home/u", "/Users/u")[0] == "claude2@other"

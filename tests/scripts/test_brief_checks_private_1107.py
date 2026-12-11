@@ -37,7 +37,7 @@ def test_review_brief_root_is_the_launch_project(world, monkeypatch):  # inputs 
 
 
 def test_findings_route_takes_state_project():
-    for name in ("findings.py", "fleet_io.py"):
+    for name in ("../../../src/superlite/workflow/findings.py", "../../../src/superlite/fleet/io.py"):  # moved there (W3.9)
         text = (SCRIPTS / name).read_text(encoding="utf-8")
         assert "state.git_root(sd) or sd.parent" not in text and "state.project(sd)" in text
 

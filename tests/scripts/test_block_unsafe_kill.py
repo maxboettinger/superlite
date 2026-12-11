@@ -103,8 +103,13 @@ def test_hooks_json_has_both_entries():
     data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     assert "SessionStart" in data["hooks"]
     pre = data["hooks"]["PreToolUse"]
-    assert pre[0]["matcher"] == "Bash|PowerShell|Monitor"
-    assert pre[0]["hooks"][0]["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/block-unsafe-kill"'
+    assert {"Bash", "PowerShell", "Monitor"} <= set(pre[0]["matcher"].split("|"))
+    assert pre[0]["hooks"][0]["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch" PreToolUse'
+    from superlite.hooks import (
+        dispatch,  # the kill check runs first of the event's checks
+    )
+    assert dispatch.EVENTS["PreToolUse"][0][0] == "block-unsafe-kill"
+    assert dispatch.CHECKS["block-unsafe-kill"].matcher == "Bash|PowerShell|Monitor"
 
 
 def test_blocks_multiline_and_escaped_newlines():

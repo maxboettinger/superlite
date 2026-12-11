@@ -187,7 +187,7 @@ Arms are `superpowers` and `superlite`. Environment variables: `SUPERLITE_PLUGIN
 
 Analysis scripts:
 
-    python bench/report_mechanical.py bench/results/combo-superlite-x1.mechanical.json bench/results/*.json
+    python bench/report_mechanical.py bench/results/<run>.mechanical.json bench/results/*.json
     python bench/report_mechanical.py --history ~/.superlite/history.jsonl [--focus opus,haiku] [--baseline sonnet]
     python bench/mechanical_ab.py RUN_DIR [--tasks T8,T5] [--n 3] [--cost-cap 2.0] [--timeout 300] [--dry-run] [--wait]
     python bench/routing_evidence.py [--write]

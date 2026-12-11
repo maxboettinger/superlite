@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl fleet status",
+   "exit": 0,
+   "stdout": "fleet: off\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

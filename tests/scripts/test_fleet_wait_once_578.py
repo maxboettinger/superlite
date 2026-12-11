@@ -4,6 +4,7 @@ import pytest
 from test_fleet_io import world, FakeHerdr, transcript  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io  # noqa: E402
 
 
@@ -82,7 +83,7 @@ def test_worker_collected_mid_wait_leaves_pending(world, tmp_path, capsys, monke
         if len(calls) == 1:
             io._ready(world.sd, "W1", "T3")  # another process collected W1
             stop(world, "W2", tr, sent + 10); world.fh.states = [{"sl-proj-w1": "idle", "sl-proj-w2": "done"}]
-    monkeypatch.setattr(io, "sleep", fake_sleep)
+    monkeypatch.setattr(_fleet_wire, "sleep", fake_sleep)
     out = io.wait(world.sd, ["W1", "W2"], 60000)
     text = capsys.readouterr().out
     assert [r["id"] for r in out] == ["W2"] and "W1 T3 already collected" in text and "W2 T4 DONE" in text

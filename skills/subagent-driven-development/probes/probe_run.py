@@ -565,7 +565,14 @@ class Cfg:
 
 @functools.lru_cache(maxsize=1)  # one load per process: the sync memo (#1145) lives in that module
 def _pyrun_module() -> types.ModuleType:
-    """scripts/_pyrun.py loaded by path under a private name (no sys.path change, no clash)."""
+    """scripts/_pyrun.py loaded by path under a private name (no clash). It is a flat shim: its `import _moved` needs
+    scripts/_moved.py, loaded by path first (it puts <root>/src on sys.path, as every flat shim does)."""
+    if "_moved" not in sys.modules:
+        mspec = importlib.util.spec_from_file_location("_moved", HERE.parent / "scripts" / "_moved.py")
+        assert mspec is not None and mspec.loader is not None
+        moved = importlib.util.module_from_spec(mspec)
+        sys.modules["_moved"] = moved
+        mspec.loader.exec_module(moved)
     spec = importlib.util.spec_from_file_location(
         "_superlite_pyrun", HERE.parent / "scripts" / "_pyrun.py")
     assert spec is not None and spec.loader is not None  # a .py path always gets a loader

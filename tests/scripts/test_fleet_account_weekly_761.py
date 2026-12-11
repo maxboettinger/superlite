@@ -4,6 +4,7 @@ import pytest
 from test_accounts import acc
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_lead  # noqa: E402
 
@@ -68,7 +69,7 @@ def test_retry_account_passes_lead(tmp_path, monkeypatch):
     def fake(sd, model, env, avoid=None, lead=False):
         calls.append(lead)
         raise SystemExit(3)
-    monkeypatch.setattr(fleet, "choose_account", fake)
+    monkeypatch.setattr(_fleet_panes, "choose_account", fake)
     with pytest.raises(SystemExit):
         fleet._retry_account(tmp_path, None, {}, "a1", lead=True)
     assert calls == [True, True]
@@ -79,7 +80,7 @@ def test_spawn_lead_asks_lead_pick(tmp_path, monkeypatch):
     def fake(*a, **kw):
         seen.append(kw)
         raise SystemExit(3)
-    monkeypatch.setattr(fleet, "choose_account", fake)
+    monkeypatch.setattr(_fleet_panes, "choose_account", fake)
     rc = {"lead": {"model": "opus"}}
     with pytest.raises(SystemExit):
         fleet_lead._spawn_lead(tmp_path / "sd", tmp_path / "wt", "opus", {}, None, rc)

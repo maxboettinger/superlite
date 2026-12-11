@@ -3,6 +3,7 @@ import json
 import pytest
 from test_fleet_io import io, world  # noqa: F401  (world is a fixture)
 from test_plan_tools import SCRIPTS, make_plan
+import fleet_io  # noqa: E402
 import fleet  # noqa: E402
 
 TAIL = "a worker cannot read them: copy each file into"
@@ -120,5 +121,5 @@ def test_brief_refusal_ignores_a_broken_plan(world, tmp_path, monkeypatch):
     b = _brief(world, "Answer the question.\n")
     def boom(*a, **k):
         raise ValueError("bad plan")
-    monkeypatch.setattr(fleet, "with_constraints", boom)
+    monkeypatch.setattr(fleet_io, "with_constraints", boom)
     assert io.brief_refusal(world.sd, b, "research", plan=tmp_path / "p.md") is None

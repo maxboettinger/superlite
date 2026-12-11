@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_in_progress as bip  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 ACLI_ERR = "acli jira workitem search failed: x"
 
@@ -76,7 +77,7 @@ def fake_acli(monkeypatch, reply, calls):
         if isinstance(reply, Exception):
             raise reply
         return reply
-    monkeypatch.setattr(backlog, "_acli", acli)
+    monkeypatch.setattr(_backlog_base, "_acli", acli)
 
 
 def test_jira_in_progress_one_search(monkeypatch):

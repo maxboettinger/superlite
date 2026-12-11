@@ -1,12 +1,18 @@
 # tests/scripts/test_fleet_hooks.py
 import json, os, subprocess
 import pytest
+from hook_cmd import hook_argv
 from test_plan_tools import ROOT
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
+
 HOOKS = ROOT / "hooks"
 
 def run_hook(name, stdin, env, cwd):
     e = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}; e.update(env); e["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
-    return subprocess.run(["bash", str(HOOKS / name)], input=stdin, capture_output=True, text=True, env=e, cwd=cwd)
+    return subprocess.run(["bash", *hook_argv(name)], input=stdin, capture_output=True, text=True, env=e, cwd=cwd)
 
 @pytest.fixture
 def sd(tmp_path):
@@ -46,7 +52,7 @@ def test_session_start_worker_note(sd):
     assert "You are superlite fleet worker" not in normal.stdout and "superlite" in normal.stdout
 
 def test_hooks_json_registers_worker_stop():
-    cfg = json.loads((HOOKS / "hooks.json").read_text())
+    cfg = legacy_hooks()
     cmds = [h["command"] for entry in cfg["hooks"]["Stop"] for h in entry["hooks"]]
     assert any("final-review-check" in c for c in cmds) and any("capture-worker-stop" in c for c in cmds)
     assert [i for i, c in enumerate(cmds) if "final-review-check" in c][0] < [i for i, c in enumerate(cmds) if "capture-worker-stop" in c][0]

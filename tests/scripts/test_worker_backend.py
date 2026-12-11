@@ -12,6 +12,9 @@ import fleet  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import worker_backend as wb  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 
 
 class HErr(Exception):
@@ -75,50 +78,65 @@ def test_unknown_backend_raises():
     assert "herdr" in str(e.value) and "t3" in str(e.value)
 
 
+def test_registry_holds_herdr_and_t3_and_takes_a_new_backend(monkeypatch):
+    """W3.0: get builds the backend through the factory registered under its name; register adds or replaces one."""
+    assert list(wb._BACKENDS) == ["herdr", "t3"]
+    d = Double()
+    herdr = wb.get("herdr", d)
+    assert isinstance(herdr, fa.HerdrBackend) and herdr.hc is d
+    monkeypatch.setattr(wb, "_BACKENDS", dict(wb._BACKENDS))
+    seen = []
+    fake = types.SimpleNamespace(name="pi")
+    wb.register("pi", lambda client: seen.append(client) or fake)
+    assert wb.get("pi", d) is fake and seen == [d]
+    wb.register("herdr", lambda client: fake)
+    assert wb.get("herdr") is fake
+
+
 def test_herdr_backend_delegates(tmp_path):
     d = Double()
     w = {"name": "sl-a-w1", "pane_id": "w6:p2", "launch": {"argv": ["--disable-slash-commands"]}}
-    assert wb.HerdrBackend(d).stop(tmp_path, "W1", w) == "stopped"
+    assert fa.HerdrBackend(d).stop(tmp_path, "W1", w) == "stopped"
     assert d.calls == [("exit_agent", "sl-a-w1", False), ("close_pane", "w6:p2")]
     for err in ("exit", "close"):
-        assert wb.HerdrBackend(Double(error=err)).stop(tmp_path, "W1", w) == "stopped"
+        assert fa.HerdrBackend(Double(error=err)).stop(tmp_path, "W1", w) == "stopped"
 
 
 def test_herdr_gone_passes_client(tmp_path, monkeypatch):
     got = []
-    monkeypatch.setattr(fleet, "agent_gone", lambda name, client=None: got.append((name, client)) or True)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda name, client=None: got.append((name, client)) or True)
     d = Double()
-    assert wb.HerdrBackend(d).gone(tmp_path, "W1", {"name": "sl-a-w1"}) is True
+    assert fa.HerdrBackend(d).gone(tmp_path, "W1", {"name": "sl-a-w1"}) is True
     assert got == [("sl-a-w1", d)]
 
 
 def test_herdr_spawn_calls_fleet_spawn(tmp_path, monkeypatch):
     got = []
     monkeypatch.setattr(fleet, "_spawn", lambda *a, **k: got.append((a, k)) or {"id": "W1"})
-    r = wb.HerdrBackend(Double()).spawn(tmp_path, "plan", "sonnet", "proj", None, None, "implementer", None, output="x")
+    r = fa.HerdrBackend(Double()).spawn(tmp_path, "plan", "sonnet", "proj", None, None, "implementer", None, output="x")
     assert r == {"id": "W1"}
     assert got == [((tmp_path, "plan", "sonnet", "proj", None, None, "implementer", None), {"output": "x"})]
 
 
 def test_herdr_send_took_label_delegate(tmp_path, monkeypatch):
     got = []
-    monkeypatch.setattr(fleet_io, "_deliver", lambda *a: got.append(("deliver", a)))
-    monkeypatch.setattr(fleet_io, "took_brief", lambda *a: got.append(("took", a)) or True)
-    monkeypatch.setattr(fleet_io, "pane_label", lambda *a: got.append(("label", a)) or True)
-    b, w = wb.HerdrBackend(Double()), {"name": "sl-a-w1"}
+    monkeypatch.setattr(_fleet_wire, "_deliver", lambda *a: got.append(("deliver", a)))
+    monkeypatch.setattr(_fleet_wire, "took_brief", lambda *a: got.append(("took", a)) or True)
+    monkeypatch.setattr(_fleet_wire, "pane_label", lambda *a: got.append(("label", a)) or True)
+    b, w = fa.HerdrBackend(Double()), {"name": "sl-a-w1"}
     b.send(tmp_path, "W1", w, "T1", "msg", 5, True, False)
     assert b.took(tmp_path, "W1", w, 7) is True and b.label(tmp_path, "W1", "txt", 9) is True
     assert got == [("deliver", (tmp_path, "W1", "T1", "sl-a-w1", "msg", 5, True, False)), ("took", (tmp_path, "W1", "sl-a-w1", 7)), ("label", (tmp_path, "W1", "txt", 9))]
 
 
 def test_herdr_states_listed_false_on_error(tmp_path):
-    assert wb.HerdrBackend(Double(error=True)).states([tmp_path]) == ({}, False)
-    assert wb.HerdrBackend(Double(states={"sl-a-w1": "idle"})).states([tmp_path]) == ({"sl-a-w1": "idle"}, True)
+    assert fa.HerdrBackend(Double(error=True)).states([tmp_path]) == ({}, False)
+    assert fa.HerdrBackend(Double(states={"sl-a-w1": "idle"})).states([tmp_path]) == ({"sl-a-w1": "idle"}, True)
 
 
 def test_herdr_read_and_blocked(tmp_path):
     d = Double()
-    b, w = wb.HerdrBackend(d), {"name": "sl-a-w1"}
+    b, w = fa.HerdrBackend(d), {"name": "sl-a-w1"}
     assert b.read(tmp_path, "W1", w, 20, "recent") == "screen"
     assert b.blocked_why(tmp_path, "W1", w) == "screen"
     assert d.calls == [("read_screen", "sl-a-w1", 20, "recent"), ("read_screen", "sl-a-w1", 40, "visible")]
@@ -128,9 +146,9 @@ def test_herdr_live(tmp_path, monkeypatch):
     rows = [{"name": "sl-x-w1"}]
     seen = []
     monkeypatch.setattr(fs, "live_by_account", lambda r, own: seen.append((r, own)) or {"c1": 1})
-    assert wb.HerdrBackend(Double(rows=rows)).live({"own"}) == {"c1": 1}
+    assert fa.HerdrBackend(Double(rows=rows)).live({"own"}) == {"c1": 1}
     assert seen == [(rows, {"own"})]
-    assert wb.HerdrBackend(Double(error=True)).live({"own"}) == {}
+    assert fa.HerdrBackend(Double(error=True)).live({"own"}) == {}
 
 
 class FakeT3:

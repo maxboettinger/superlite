@@ -12,9 +12,10 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from guard_tools import targets  # noqa: E402
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -53,7 +54,7 @@ def proj(tmp_path):
 def hook(proj, cmd):
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=proj)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, cwd=proj)
 
 
 @pytest.mark.parametrize("code,expected", [

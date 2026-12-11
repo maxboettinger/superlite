@@ -8,6 +8,7 @@ import t3_accounts  # noqa: E402
 import t3_projects  # noqa: E402
 import t3_registry  # noqa: E402
 import worker_backend as wb  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 STOP1 = "t3-stop: call t3_thread_interrupt threadId=thr-1 stop=true"
 
@@ -26,7 +27,7 @@ class FakeT3:
 
 
 def _use(monkeypatch, fake):
-    monkeypatch.setattr(wb, "get", lambda name, client=None: fake if name == "t3" else wb.HerdrBackend(client))
+    monkeypatch.setattr(wb, "get", lambda name, client=None: fake if name == "t3" else fa.HerdrBackend(client))
 
 
 def _rec(**kw):

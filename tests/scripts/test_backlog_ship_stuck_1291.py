@@ -77,7 +77,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _tagged(monkeypatch):
-    monkeypatch.setitem(sys.modules, "release_tag", types.SimpleNamespace(tag=lambda root, version, sha: f"tag v{version} at {sha}"))
+    monkeypatch.setitem(sys.modules, "superlite.gitops.release_tag", types.SimpleNamespace(tag=lambda root, version, sha: f"tag v{version} at {sha}"))
 
 
 def _every_gh_call_names_the_repo(calls):

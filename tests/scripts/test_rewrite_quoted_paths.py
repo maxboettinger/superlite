@@ -8,9 +8,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "rewrite-test-runs"
+HOOK = hook_argv("rewrite-test-runs")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -26,7 +27,7 @@ def run(proj, command, **extra):
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, **extra})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
     env.pop("CLAUDE_PLUGIN_ROOT", None)
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def unchanged(r, proj):

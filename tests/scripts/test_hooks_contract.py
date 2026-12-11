@@ -3,7 +3,8 @@
 `FAIL_CLOSED` with its reason; a hook that talks on stdout in every run is listed in `TALKS`.
 
 The cases come from hooks/hooks.json, so a new entry is checked without
-editing this file. deny-worker-permission and capture-worker-stop act only with SUPERLITE_FLEET_WORKER
+editing this file: each `hooks/dispatch <Event>` entry runs as a whole, and each check it holds also runs alone through
+`hooks/dispatch --only <check>` (the per-check registration superlite.hooks.dispatch.legacy_hooks rebuilds). deny-worker-permission and capture-worker-stop act only with SUPERLITE_FLEET_WORKER
 set and final-review-check only inside a git repository; the runs here are outside both."""
 import json
 import os
@@ -14,6 +15,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import EVENTS as DISPATCH_EVENTS
+from superlite.hooks.dispatch import legacy_hooks
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "hooks"
@@ -30,7 +35,7 @@ TOOLS = {"Bash", "PowerShell", "Monitor", "Edit", "Write", "NotebookEdit", "Mult
 MATCHER_WORDS = {"SessionStart": {"startup", "resume", "clear", "compact"}, "PreCompact": {"manual", "auto"},
                  **{e: TOOLS | {"mcp__t3-code__delegate_task", "mcp__t3-code__t3_thread_launch", "mcp__t3-code__create_threads"}
                     for e in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest")}}
-COMMAND = {"claude": re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([\w-]+)"')}
+COMMAND = {"claude": re.compile(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([\w-]+)"(?: ([A-Za-z]+))?')}
 PLUGIN_ROOT_VAR = {"claude": "CLAUDE_PLUGIN_ROOT"}
 
 
@@ -45,9 +50,15 @@ class Hook(NamedTuple):
         m = COMMAND[self.host].fullmatch(str(self.entry.get("command")))
         return m.group(1) if m else None
 
+    @property
+    def name(self) -> str | None:
+        """The script, or `dispatch <Event>` for an entry that passes the event."""
+        m = COMMAND[self.host].fullmatch(str(self.entry.get("command")))
+        return " ".join(g for g in m.groups() if g) if m else None
 
-def registered(manifest: Path) -> list[Hook]:
-    data = json.loads(manifest.read_text(encoding="utf-8"))
+
+def registered(manifest: Path | dict) -> list[Hook]:
+    data = manifest if isinstance(manifest, dict) else json.loads(manifest.read_text(encoding="utf-8"))
     found = []
     for event, groups in data["hooks"].items():  # Claude: {event: [{matcher?, hooks: [{...}]}]}
         for g in groups:
@@ -102,12 +113,22 @@ def project(tmp_path: Path, state: str) -> Path:
     return proj
 
 
-def run_hook(script: Path, raw: str, project: Path, host: str = "claude") -> subprocess.CompletedProcess:
+def argv_for(name: str) -> list[str]:
+    """`dispatch <Event>` runs the whole event; a check name runs that check alone (hook_cmd.hook_argv)."""
+    return [str(HOOKS / "dispatch"), name.split()[1]] if name.startswith("dispatch ") else hook_argv(name)
+
+
+def checks_of(name: str) -> list[str]:
+    """The checks a case runs: the event's for `dispatch <Event>`, else the one named."""
+    return [c for c, _m in DISPATCH_EVENTS[name.split()[1]]] if name.startswith("dispatch ") else [name]
+
+
+def run_hook(script: Path | list[str], raw: str, project: Path, host: str = "claude") -> subprocess.CompletedProcess:
     drop = ("SUPERLITE_FLEET_", "CLAUDE_", "SUPERLITE_STATE_DIR", "SUPERLITE_FINAL_REVIEW")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     env.update({"HOME": str(project.parent / "home"), "CLAUDE_PROJECT_DIR": str(project),
-                PLUGIN_ROOT_VAR[host]: str(script.parent.parent)})
-    return subprocess.run([BASH, str(script)], input=raw, capture_output=True, text=True, encoding="utf-8",
+                PLUGIN_ROOT_VAR[host]: str(ROOT if isinstance(script, list) else script.parent.parent)})
+    return subprocess.run([BASH, *(script if isinstance(script, list) else [str(script)])], input=raw, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", cwd=project, env=env, timeout=60)
 
 
@@ -213,7 +234,7 @@ def test_hook_files_have_lf_endings(path):
 
 
 @needs_bash
-@pytest.mark.parametrize("path", HOOK_FILES, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [p for p in HOOK_FILES if p.suffix != ".py"], ids=lambda p: p.name)
 def test_hook_files_parse_under_bash(path):
     r = subprocess.run([BASH, "-n", str(path)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -268,7 +289,8 @@ TALKS = {
 }
 
 SESSION_START_INPUTS = ("empty", "garbage", "binary")
-SCRIPTS = sorted({(h.host, h.script) for h in CLAUDE if h.script})
+LEGACY = registered(legacy_hooks())  # one entry per check
+SCRIPTS = sorted({(h.host, h.name) for h in CLAUDE + LEGACY if h.name and h.name != "dispatch"})
 CASES = [pytest.param(host, script, state, name, id=f"{host}-{script}-{state}-{name}")
          for host, script in SCRIPTS for state in STATES for name in MALFORMED
          if script != "session-start" or name in SESSION_START_INPUTS]
@@ -278,11 +300,12 @@ CASES = [pytest.param(host, script, state, name, id=f"{host}-{script}-{state}-{n
 @pytest.mark.parametrize("host,script,state,name", CASES)
 def test_fails_open(host, script, state, name, tmp_path):
     proj = project(tmp_path, state)
-    r = run_hook(HOOKS / script, MALFORMED[name], proj, host)
-    if (script, state, name) in FAIL_CLOSED:
-        assert blocks(r), (script, state, name, FAIL_CLOSED[(script, state, name)], r.returncode, r.stdout[:200])
+    r = run_hook(argv_for(script), MALFORMED[name], proj, host)
+    closed = [(c, state, name) for c in checks_of(script) if (c, state, name) in FAIL_CLOSED]
+    if closed:
+        assert blocks(r), (script, state, name, FAIL_CLOSED[closed[0]], r.returncode, r.stdout[:200])
     else:
-        assert run_problems(r, script in TALKS) == [], (script, state, name, r.stdout[:300], r.stderr[:300])
+        assert run_problems(r, any(c in TALKS for c in checks_of(script))) == [], (script, state, name, r.stdout[:300], r.stderr[:300])
     for log in (proj / ".superlite").glob("*.jsonl"):
         for line in log.read_text(encoding="utf-8").splitlines():
             json.loads(line)
@@ -314,7 +337,7 @@ VALID = {
     "session": json.dumps({"session_id": "s1", "source": "startup", "reason": "other", "cwd": "/tmp"}),
 }
 RO_INPUTS = {**MALFORMED, **{f"valid-{k}": v for k, v in VALID.items()}}
-HOOK_SCRIPTS = sorted({h.script for h in CLAUDE if h.script})
+HOOK_SCRIPTS = sorted(name for _host, name in SCRIPTS)
 
 
 def run_with_home(script: str, raw: str, proj: Path, sl_home: Path) -> subprocess.CompletedProcess:
@@ -322,7 +345,7 @@ def run_with_home(script: str, raw: str, proj: Path, sl_home: Path) -> subproces
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     env.update({"HOME": str(proj.parent / "home"), "CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(sl_home),
                 "CLAUDE_PLUGIN_ROOT": str(ROOT)})
-    return subprocess.run([BASH, str(HOOKS / script), ], input=raw, capture_output=True, text=True, encoding="utf-8",
+    return subprocess.run([BASH, *argv_for(script)], input=raw, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", cwd=proj, env=env, timeout=60)
 
 
@@ -338,7 +361,7 @@ def test_hooks_fail_open_read_only_home(script, tmp_path):
             continue
         a = run_with_home(script, raw, proj, writable)
         b = run_with_home(script, raw, proj, read_only)
-        if script == "feedback-reminder":  # a reminder needs its once-per-session marker: unwritable, it stays silent
+        if "feedback-reminder" in checks_of(script):  # a reminder needs its once-per-session marker: unwritable, it stays silent
             assert (b.returncode, b.stdout, b.stderr) == (0, "", ""), (script, name)
             continue
         assert (b.returncode, b.stdout, b.stderr) == (a.returncode, a.stdout, a.stderr), (script, name)

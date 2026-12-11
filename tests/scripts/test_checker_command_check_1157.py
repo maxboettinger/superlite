@@ -8,12 +8,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 import guard_judge as gj  # noqa: E402
 
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 BASH = shutil.which("bash")
 BULLET = ("- A project check that writes files (a reproduction or verification command such as `make record-fixtures`): "
           "give it to a checker as a `C<n>: run <command>; see: <what must hold>` line (fleet on: "
@@ -60,7 +61,7 @@ def _hook(p, tool, path):
            if k not in ("SUPERLITE_STATE_DIR", "SUPERLITE_SESSION_ID") and not k.startswith("SUPERLITE_FLEET_")}
     env["CLAUDE_PROJECT_DIR"] = str(p)
     raw = json.dumps({"tool_name": tool, "tool_input": {"file_path": path}, "cwd": str(p)})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 @pytest.mark.parametrize("tool", ["Edit", "Write"])

@@ -6,11 +6,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the tests put sh shims on PATH")
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "compact-nudge"
+HOOK = hook_argv("compact-nudge")
 BASH = shutil.which("bash")
 _DROPPED = ("SUPERLITE_STATE_DIR", "CLAUDE_PLUGIN_ROOT", "SUPERLITE_NO_AUTOCOMPACT", "SUPERLITE_FLEET_WORKER",
             "SUPERLITE_FLEET_ROLE", "SUPERLITE_PYTHON", "SUPERLITE_HARNESS", "CLAUDE_CODE_ENTRYPOINT")
@@ -32,7 +33,7 @@ def _run(tmp_path, sid):
     env.update({"CLAUDE_PROJECT_DIR": str(tmp_path), "SUPERLITE_HOME": str(tmp_path / "home"),
                 "SUPERLITE_PYTHON": str(py)})
     inp = json.dumps({"session_id": sid, "cwd": str(tmp_path), "hook_event_name": "UserPromptSubmit", "prompt": "go on"})
-    r = subprocess.run([BASH, str(HOOK)], input=inp, capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    r = subprocess.run([BASH, *HOOK], input=inp, capture_output=True, text=True, env=env, cwd=str(tmp_path))
     return r, (tmp_path / "fake-python.ran").exists()
 
 

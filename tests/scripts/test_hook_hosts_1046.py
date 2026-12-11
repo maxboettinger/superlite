@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "hooks"
@@ -29,7 +30,7 @@ def _env(tmp_path, **extra):
 
 
 def _hook(tmp_path, name, inp, **extra):
-    r = subprocess.run([BASH, str(HOOKS / name)], input=json.dumps(inp), capture_output=True, text=True,
+    r = subprocess.run([BASH, *hook_argv(name)], input=json.dumps(inp), capture_output=True, text=True,
                        encoding="utf-8", env=_env(tmp_path, **extra), cwd=str(tmp_path))
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
@@ -87,8 +88,9 @@ def test_compact_nudge_without_claude_plugin_root_keeps_top_level_fallback(tmp_p
 
 def test_hooks_name_no_removed_host():
     assert not (HOOKS / "hooks-cursor.json").exists()
-    for name in ("session-start", "compact-nudge", "pre-compact", "telemetry.sh"):
-        text = (HOOKS / name).read_text(encoding="utf-8")
+    for path in (HOOKS / "session-start", HOOKS / "dispatch", HOOKS / "telemetry.sh",
+                 ROOT / "src" / "superlite" / "hooks" / "prompt.py", ROOT / "src" / "superlite" / "hooks" / "stop.py"):
+        name, text = path.name, path.read_text(encoding="utf-8")
         for word in GONE_VARS + ("CODEX_", "GEMINI_CLI", "Cursor", "Copilot", "Muse", "Factory Droid", "Qwen"):
             assert word not in text, (name, word)
     assert "hooks-cursor.json" not in (ROOT / "docs" / "hooks.md").read_text(encoding="utf-8")

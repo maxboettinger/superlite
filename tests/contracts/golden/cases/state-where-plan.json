@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl state where --plan docs/plans/demo.md",
+   "exit": 0,
+   "stdout": "<PROJ>/.superlite (plan)\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

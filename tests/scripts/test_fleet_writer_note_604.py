@@ -1,6 +1,7 @@
 """fleet spawn: the writer role needs a brief with an Output: line; --note adds coordinator notes to a review brief (#604)."""
 import pytest
 from test_fleet import world, FakeHerdr, SCRIPTS  # noqa: F401
+import fleet_io  # noqa: E402
 import fleet  # noqa: E402
 
 
@@ -64,7 +65,7 @@ def _review_stubs(world, monkeypatch):
     monkeypatch.setattr(fleet_io, "review_brief", lambda *a, **k: "BRIEF\n")
     monkeypatch.setattr(fleet_io, "send_brief", lambda *a, **k: None)
     monkeypatch.setattr(fleet, "spawn", lambda *a, **k: {"id": "W1"})
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: [])
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: [])
     fleet.fs.save(world.sd, {**fleet.fs.load(world.sd), "workers": {"W1": {"state": "ready"}}})
 
 

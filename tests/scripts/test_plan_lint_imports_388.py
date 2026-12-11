@@ -12,7 +12,7 @@ SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 PLAN_TOOLS = SCRIPTS / "plan_tools.py"
 sys.path.insert(0, str(SCRIPTS))
 
-_spec = importlib.util.spec_from_file_location("plan_tools", PLAN_TOOLS)
+_spec = importlib.util.spec_from_file_location("plan_tools", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "plan_tools.py")
 plan_tools = importlib.util.module_from_spec(_spec)
 sys.modules["plan_tools"] = plan_tools
 _spec.loader.exec_module(plan_tools)

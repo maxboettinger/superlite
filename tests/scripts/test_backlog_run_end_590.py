@@ -25,8 +25,8 @@ def rk(tmp_path, monkeypatch):
         if isinstance(ns.result, BaseException):
             raise ns.result
         return ns.result
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(main=fmain, hc=types.SimpleNamespace(agent_states=lambda: {}, HerdrError=Exception)))
-    monkeypatch.setitem(sys.modules, "fleet_state", types.SimpleNamespace(is_on=lambda sd: ns.on, load=lambda sd: {"workers": ns.workers},
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(main=fmain, hc=types.SimpleNamespace(agent_states=lambda: {}, HerdrError=Exception)))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.state", types.SimpleNamespace(is_on=lambda sd: ns.on, load=lambda sd: {"workers": ns.workers},
                                                                           name_of=lambda sd, wid, w: w.get("name") or wid))
     monkeypatch.setattr(br, "_root", lambda: root)
     monkeypatch.setattr(br, "_now_ms", lambda: 5000)

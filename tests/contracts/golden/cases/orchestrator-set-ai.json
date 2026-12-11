@@ -1,0 +1,28 @@
+{
+ "steps": [
+  {
+   "step": "sl orchestrator set ai",
+   "exit": 0,
+   "stdout": "orchestrator: AI (set <TIME> by user)\n",
+   "stderr": ""
+  },
+  {
+   "step": "sl orchestrator status",
+   "exit": 0,
+   "stdout": "orchestrator: AI (set <TIME> by user)\n",
+   "stderr": ""
+  },
+  {
+   "step": "sl state where",
+   "exit": 0,
+   "stdout": "<PROJ>/.superlite (session binding)\n",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl",
+  "<HOME>/.superlite/sessions/contract-session-1",
+  "<PROJ>/.superlite/orchestrator.json",
+  "<PROJ>/.superlite/session"
+ ]
+}

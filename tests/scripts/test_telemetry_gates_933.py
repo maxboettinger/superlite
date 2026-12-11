@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
@@ -42,7 +43,7 @@ def env_for(proj, **extra):
 
 
 def run_hook(name, payload, env):
-    return subprocess.run([BASH, str(HOOKS / name)], input=json.dumps(payload), capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *hook_argv(name)], input=json.dumps(payload), capture_output=True, text=True, env=env)
 
 
 def gate(name, payload, env, rc=None):

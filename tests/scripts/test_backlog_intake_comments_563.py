@@ -4,6 +4,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_intake as bi  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 def node(assoc, body, login="max", state=None):
@@ -22,7 +23,7 @@ def fake_gh(monkeypatch, fn):
     def _gh(args):
         calls.append(args)
         return fn(args)
-    monkeypatch.setattr(backlog, "_gh", _gh)
+    monkeypatch.setattr(_backlog_base, "_gh", _gh)
     return calls
 
 
@@ -38,7 +39,7 @@ def test_with_comments_examples(monkeypatch):
     assert got == ([{"number": 6, "title": "B", "body": "", "comments": []}],
                    ["comments: not read (gh api failed: boom); triage sees the issue bodies only"])
 
-    monkeypatch.setattr(backlog, "_acli", lambda a: {"comments": [{"author": "Ann", "body": "newest"}, {"author": "Bo", "body": "older"}]})
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: {"comments": [{"author": "Ann", "body": "newest"}, {"author": "Bo", "body": "older"}]})
     got = bi.with_comments([{"number": "PIX-1", "title": "C", "body": ""}], "", False, True)
     assert got == ([{"number": "PIX-1", "title": "C", "body": "",
                      "comments": [{"author": "Bo", "body": "older"}, {"author": "Ann", "body": "newest"}]}], [])
@@ -104,7 +105,7 @@ def test_empty_list_makes_no_call(monkeypatch):
 def test_jira_failure_line(monkeypatch):
     def boom(a):
         raise RuntimeError("acli failed")
-    monkeypatch.setattr(backlog, "_acli", boom)
+    monkeypatch.setattr(_backlog_base, "_acli", boom)
     got, lines = bi.with_comments([{"number": "PIX-1"}], "", False, True)
     assert got[0]["comments"] == []
     assert lines == ["comments: not read for PIX-1 (acli failed)"]

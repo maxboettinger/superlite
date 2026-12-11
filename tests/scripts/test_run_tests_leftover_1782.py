@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagen
 import run_tests as rt  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
 
-RUN_TESTS = Path(rt.__file__)
+RUN_TESTS = (rt.SCRIPTS / "run_tests.py")
 PLAN = "# Plan\n\n### T1 a\n**Owns:** x.py\n**Tests:** fast cmd={cmd}\n"
 GREEN_B = "def test_b():\n    print('leftover-marker')\n"
 RED_B = "def test_b():\n    print('leftover-marker')\n    assert False\n"

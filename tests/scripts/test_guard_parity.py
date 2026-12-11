@@ -131,7 +131,7 @@ def hook(proj, tmp_path, cmd, path):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "PATH": path, "SUPERLITE_CACHE_DIR": str(tmp_path / "cache")}
     env.pop("SUPERLITE_PYTHON", None)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def incidents(proj):
@@ -209,10 +209,10 @@ def test_fake_cached_python_is_not_trusted(proj, tmp_path):  # noqa: F811
     for k in ("SUPERLITE_PYTHON", "VIRTUAL_ENV"):
         env.pop(k, None)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm src/a.py"}})
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 2, r.stderr
     assert (cache / "python").read_text(encoding="utf-8").splitlines()[0].split("\t")[1] != shutil.which("true")  # the key's line is rewritten
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm docs/plans/a.md"}})
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 0 and r.stdout == ""
     assert all(x["kind"] != "guard-error" for x in incidents(proj)), incidents(proj)

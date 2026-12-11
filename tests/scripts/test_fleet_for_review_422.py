@@ -8,6 +8,7 @@ sys.path.insert(0, str(SCRIPTS))
 import fleet  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_state as fs  # noqa: E402
+from superlite.workflow import hints as workflow_hints  # noqa: E402 | the hint functions moved there (W2.0); callers read them there
 
 PLAN = """# Plan
 **Goal:** test.
@@ -114,7 +115,7 @@ def test_for_review_takes_ids_or_package_not_both(rw, capsys):
 
 
 def test_for_review_records_the_reviewed_tasks_after_the_send(rw, capsys, monkeypatch):
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: None)
+    monkeypatch.setattr(fio, "stop", lambda *a, **k: None)
     assert _go(rw, "--for-review", "T3") == 0
     assert json.loads((rw.sd / "fleet.json").read_text())["workers"]["W4"]["review"] == ["T3"]
     d = fs.load(rw.sd); d["workers"].pop("W4"); fs.save(rw.sd, d)
@@ -127,7 +128,7 @@ def test_for_review_records_the_reviewed_tasks_after_the_send(rw, capsys, monkey
 
 def test_for_review_stops_the_reviewer_when_the_send_fails(rw, capsys, monkeypatch):
     stopped = []
-    monkeypatch.setattr(fleet, "stop", lambda sd_, ids=None, *a, **k: stopped.append(list(ids)))
+    monkeypatch.setattr(fio, "stop", lambda sd_, ids=None, *a, **k: stopped.append(list(ids)))
     rw.err = fio.hc.HerdrError("agent_prompt_stalled", "stalled")
     capsys.readouterr()
     assert _go(rw, "--for-review", "T3") == 3
@@ -140,11 +141,13 @@ def test_for_dispatch_prints_review_hints(rw, capsys, monkeypatch):
     import dispatch
     monkeypatch.setattr(dispatch, "run", lambda *a, **k: ([], {}))
     monkeypatch.setattr(fio, "review_hints", lambda sd, plan: [("T3", ["Complexity 6", "seam T1↔T3"])])
+    monkeypatch.setattr(workflow_hints, "review_hints", lambda sd, plan: [("T3", ["Complexity 6", "seam T1↔T3"])])
     capsys.readouterr()
     assert _go(rw, "--for-dispatch") == 0
     sl = str(fio.HERE / "sl")
     assert f"review: T3 (Complexity 6; seam T1↔T3); run {sl} fleet spawn --for-review T3 --plan {rw.plan}" in capsys.readouterr().out
     def bad(sd, plan): raise ValueError("bad")
     monkeypatch.setattr(fio, "review_hints", bad)
+    monkeypatch.setattr(workflow_hints, "review_hints", bad)
     assert _go(rw, "--for-dispatch") == 0
     assert "warning: no review hints (bad)" in capsys.readouterr().err

@@ -18,26 +18,26 @@ def section(title):
 
 def test_fleet_names_sign_in_screen():
     assert "signed out (Claude Code sign-in screen)" in FLEET and "(signed out: account" in FLEET
-    assert "signed out (Claude Code sign-in screen)" in read("fleet.py")
-    assert "(signed out: account" in read("fleet_io.py")
+    assert "signed out (Claude Code sign-in screen)" in read("../../../src/superlite/fleet/panes.py")
+    assert "(signed out: account" in read("../../../src/superlite/fleet/io.py")
 
 
 def test_fleet_names_spawn_timeout():
     for text in (FLEET, SDD):
         assert "`fleet spawn` Bash call" in text and "600000 ms" in text
-    assert "give the Bash call a timeout of 600000 ms" in read("fleet.py")
+    assert "give the Bash call a timeout of 600000 ms" in read("../../../src/superlite/fleet/cli.py")
 
 
 def test_fleet_names_standing_note_end():
     assert "run end: standing note" in FLEET and "sl backlog note /dev/null" in FLEET
-    src = read("backlog_run.py")
+    src = read("../../../src/superlite/backlog/run.py")
     assert "run end: standing note" in src and "sl backlog note /dev/null" in src
 
 
 def test_fleet_names_git_deny_and_root():
     for p in ("Bash(git checkout *)", "Bash(git restore *)", "Bash(git stash *)", "ROOT="):
         assert p in FLEET, p
-    src = read("fleet_roles.py")
+    src = read("../../../src/superlite/fleet/roles.py")
     for p in ("Bash(git checkout *)", "Bash(git restore *)", "Bash(git stash)", "Bash(git stash *)"):
         assert p in src, p
 

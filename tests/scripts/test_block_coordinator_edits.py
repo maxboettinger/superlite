@@ -6,9 +6,14 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import DISPATCH, hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -24,7 +29,7 @@ def run(proj, tool, tool_input, raw=None, **extra):
     if raw is None:
         raw = json.dumps({"tool_name": tool, "tool_input": tool_input, **extra})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def bash(proj, cmd, tool="Bash"):
@@ -145,7 +150,7 @@ def test_other_tools_ignored(proj):
 
 
 def test_hooks_json_registers_hook():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    data = legacy_hooks()
     e = data["hooks"]["PreToolUse"][1]
     assert e["matcher"] == ("Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent|mcp__t3-code__delegate_task"
                             "|mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads")
@@ -194,7 +199,7 @@ def test_monitor_backlog_guard_837(proj, monkeypatch):
 
 
 def test_hook_has_lf_endings():
-    assert b"\r" not in HOOK.read_bytes()
+    assert b"\r" not in DISPATCH.read_bytes()
 
 
 def test_typical_allowed_call_is_fast(proj):
@@ -212,7 +217,7 @@ def test_typical_allowed_call_is_fast(proj):
     base = best([BASH, "-c", "exit 0"])
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status && ls src"}})
     for hook_raw in (raw, json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x"}, "agent_id": "a"})):
-        t = best([BASH, str(HOOK)], hook_raw)
+        t = best([BASH, *HOOK], hook_raw)
         assert t < max(0.6, base + 0.35), (t, base)
 
 
@@ -297,7 +302,7 @@ def test_dir_target_judged_against_project_not_cwd(proj, tmp_path_factory):
     (proj / "docs" / "plans").mkdir(parents=True)
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": "cp /tmp/x.md docs/plans"}})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env,
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env,
                        cwd=str(tmp_path_factory.mktemp("elsewhere")))
     assert r.returncode == 0
 
@@ -324,7 +329,7 @@ def _srun(proj, tool, tool_input, home, env_extra=None, bash_exe=None):
     env = {k: v for k, v in os.environ.items() if k != "SUPERLITE_STATE_DIR" and not k.startswith("SUPERLITE_FLEET_")}
     env.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(home), **(env_extra or {})})
     raw = json.dumps({"tool_name": tool, "tool_input": tool_input})
-    return subprocess.run([bash_exe or BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([bash_exe or BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 @pytest.fixture

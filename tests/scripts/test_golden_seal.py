@@ -129,7 +129,7 @@ def test_start_unsealed_still_refused(bk, capsys):
 
 def test_start_sealed_passes_gate(bk, capsys, monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "backlog_brief", types.SimpleNamespace(lead_brief=lambda batch, ctx: seen.append(ctx.get("issue_dir")) or "brief", pick_summaries=lambda batch, shipped: ([], 0)))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", types.SimpleNamespace(lead_brief=lambda batch, ctx: seen.append(ctx.get("issue_dir")) or "brief", pick_summaries=lambda batch, shipped: ([], 0)))
     put(bk, b("B1", ["a.py"]), approved=None)
     issues = bk.root / ".superlite" / "golden" / "issues"
     bs.update(bs.path(bk.root), lambda d: d.update({"sealed": {"issue_dir": str(issues)}}))

@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl pool list",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

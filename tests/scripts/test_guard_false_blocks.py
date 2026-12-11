@@ -337,7 +337,7 @@ TMP_PROG = "import tempfile, os\nd = tempfile.mkdtemp()\nopen(os.path.join(d, 'a
 def hook_tmpdir(proj, cmd, tmpdir):
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "TMPDIR": str(tmpdir)}
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def test_heredoc_script_writing_below_the_temp_root_passes(proj, tmp_path_factory):
@@ -399,7 +399,7 @@ def test_nested_failing_arithmetic_keeps_the_hook_verdict(proj):
     def verdict(cmd):
         raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-        return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env, timeout=60).returncode
+        return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env, timeout=60).returncode
 
     assert verdict("echo " + "$(( (" * 40 + ")" * 40) == 2  # nested past the judge's depth: an unknown target, blocked as before
     assert verdict("echo " + "$(( (" * 40 + "echo 1 > src/a.py" + ")" * 40) == 2
@@ -460,7 +460,7 @@ def test_693_quoted_tmpdir_with_space_passes(proj, tmp_path_factory):
     d.mkdir()
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": 'echo x > "$TMPDIR/o.txt"'}})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), "TMPDIR": str(d)}
-    r = subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    r = subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
     assert r.returncode == 0
 
 

@@ -8,6 +8,8 @@ import backlog  # noqa: E402
 import backlog_brief as bb  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import trees  # noqa: E402
 
 GB = 1024 ** 3
@@ -37,7 +39,7 @@ def _levels(monkeypatch, free_gb, floor="20", warn="50"):
         def fake_line(bid, owed):
             return f"{bid} simulators owed: " + ", ".join(f"{o['sim']} ({o['why']})" for o in owed) + \
                 "; delete each with xcrun simctl delete <udid>, then sl backlog status"
-        monkeypatch.setattr(backlog_run, "simulators_owed_line", fake_line, raising=False)
+        monkeypatch.setattr(_backlog_shipped, "simulators_owed_line", fake_line, raising=False)
 
 
 def test_machine_line_below_warn(monkeypatch, tmp_path):
@@ -57,7 +59,7 @@ def test_machine_line_levels_off(monkeypatch, tmp_path):
 
 
 def _status(monkeypatch, tmp_path, capsys, batches):
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     backlog_state.update(backlog_state.path(tmp_path), lambda d: d["batches"].extend(batches))
     assert backlog.cmd_status(argparse.Namespace(all=False)) == 0
@@ -121,7 +123,7 @@ def test_status_owed_kept_when_list_fails(monkeypatch, tmp_path, capsys):
 def test_status_owed_all_present_does_not_write(monkeypatch, tmp_path, capsys):
     _levels(monkeypatch, 90.0)
     monkeypatch.setattr(trees, "present_simulators", lambda s: [U1, U2], raising=False)
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     backlog_state.update(backlog_state.path(tmp_path), lambda d: d["batches"].append(_shipped("B7", _owed(U1, U2))))
     calls = []

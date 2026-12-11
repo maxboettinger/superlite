@@ -6,10 +6,15 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-LAUNCH = ROOT / "hooks" / "capture-agent-launch"
-STOP = ROOT / "hooks" / "capture-agent-stop"
+LAUNCH = hook_argv("capture-agent-launch")
+STOP = hook_argv("capture-agent-stop")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -38,7 +43,7 @@ def run(hook, proj, payload=None, raw=None):
     if raw is None:
         raw = json.dumps(payload)
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
-    return subprocess.run([BASH, str(hook)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *hook], input=raw, capture_output=True, text=True, env=env)
 
 
 def records(proj):
@@ -136,7 +141,7 @@ def test_truncation(proj):
 
 
 def test_hooks_json_registers_both():
-    data = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    data = legacy_hooks()["hooks"]
     post = data["PostToolUse"][0]
     assert post["matcher"] == "Agent"
     assert post["hooks"][0]["command"] == 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/capture-agent-launch"'
@@ -145,7 +150,7 @@ def test_hooks_json_registers_both():
 
 def test_lf_endings():
     for h in (LAUNCH, STOP):
-        assert b"\r" not in h.read_bytes()
+        assert b"\r" not in Path(h[0]).read_bytes()
 
 
 def test_fast(proj):
@@ -160,5 +165,5 @@ def test_fast(proj):
 
     base = best([BASH, "-c", "exit 0"])
     for hook, payload in ((LAUNCH, LAUNCH_PAYLOAD), (STOP, STOP_PAYLOAD)):
-        t = best([BASH, str(hook)], json.dumps(payload))
-        assert t < max(0.6, base + 0.35), (hook.name, t, base)
+        t = best([BASH, *hook], json.dumps(payload))
+        assert t < max(0.6, base + 0.35), (hook[-1], t, base)

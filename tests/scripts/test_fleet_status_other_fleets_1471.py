@@ -5,6 +5,7 @@ import pytest
 
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_lead  # noqa: E402
 import fleet_state as fs  # noqa: E402
@@ -53,7 +54,7 @@ def line(run_dir):
 @pytest.fixture
 def stubbed(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(fleet, "agent_gone", lambda *a, **k: False)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda *a, **k: False)
     monkeypatch.setattr(fleet, "_follow", lambda *a, **k: None)
     monkeypatch.setattr(fleet_lead, "backlog_hint", lambda sd, cwd: None)
 

@@ -1,6 +1,7 @@
 # tests/scripts/test_fleet_io_transcript_lag.py
 import json
 from test_fleet_io import world, transcript, FakeHerdr, rec, user, assistant  # noqa: F401
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 
 CHANGES = "Verdict: CHANGES_REQUESTED\n```json\n" + json.dumps({"status": "CHANGES_REQUESTED", "findings": [{"file": "a.py", "line": 3, "problem": "p", "fix": "f", "tier": 1}]}) + "\n```\n"
@@ -21,7 +22,7 @@ def test_transcript_appearing_after_first_poll_is_the_report(world, tmp_path, mo
     def sl(s):
         if not n: transcript(tr, CHANGES)
         n.append(1); real(s)
-    monkeypatch.setattr(io, "sleep", sl)
+    monkeypatch.setattr(_fleet_wire, "sleep", sl)
     out = io.wait(world.sd, ["W1"], 60000)
     assert out[0]["status"] == "CHANGES_REQUESTED" and out[0]["findings"] == 1
     assert (world.sd / "fleet" / "reports" / "T3.md").read_text() == CHANGES
@@ -34,7 +35,7 @@ def test_stale_transcript_without_status_is_reread(world, tmp_path, monkeypatch)
     def sl(s):
         if not n: rec(tr, user("task"), assistant("Reading the packet."), assistant("Verdict: APPROVED\nChecked: x"))
         n.append(1); real(s)
-    monkeypatch.setattr(io, "sleep", sl)
+    monkeypatch.setattr(_fleet_wire, "sleep", sl)
     assert io.wait(world.sd, ["W1"], 60000)[0]["status"] == "APPROVED"
     assert (world.sd / "fleet" / "reports" / "T3.md").read_text() == "Verdict: APPROVED\nChecked: x"
 

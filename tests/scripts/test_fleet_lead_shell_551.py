@@ -2,6 +2,7 @@
 import json
 import pytest
 from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 from test_fleet_spawn_shell_retry import MSG, script, starts
 import fleet_lead as fl  # noqa: E402
 
@@ -12,7 +13,7 @@ SHELL = ("agent_start_failed", MSG)
 @pytest.fixture
 def pauses(monkeypatch):
     p = []
-    monkeypatch.setattr(fleet, "_pause", p.append)
+    monkeypatch.setattr(_fleet_panes, "_pause", p.append)
     return p
 
 

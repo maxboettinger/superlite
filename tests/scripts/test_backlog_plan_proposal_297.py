@@ -6,6 +6,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 Q = {"questions": [{"question": "Which store?", "header": "Dependencies!",
                     "options": [{"label": "A (Recommended)", "description": "a"}, {"label": "B", "description": "b"}]}]}
@@ -101,13 +102,13 @@ def test_deeply_nested_and_non_dict_batches_are_rejected_not_crashed(bk, capsys)
 def test_a_batch_started_meanwhile_is_not_overwritten_and_names_no_triage(bk, capsys, monkeypatch):
     import backlog as bl
     f = write(bk, {"batches": [BATCH]})
-    real = bl._gh
+    real = _backlog_base._gh
 
     def gh(*a, **k):
         r = real(*a, **k)
         bs.update(bs.path(bk.root), lambda d: d["batches"].append({**BATCH, "id": "B9", "state": "running"}))
         return r
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     rc, out = cli(capsys, "plan", "--proposal", f)
     assert rc == 3 and "changed while the proposal was checked" in out and "triage" not in out
 

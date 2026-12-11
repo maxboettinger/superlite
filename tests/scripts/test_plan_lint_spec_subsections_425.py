@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-_spec = importlib.util.spec_from_file_location("plan_tools", SCRIPTS / "plan_tools.py")
+_spec = importlib.util.spec_from_file_location("plan_tools", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "plan_tools.py")
 plan_tools = importlib.util.module_from_spec(_spec)
 sys.modules["plan_tools"] = plan_tools
 _spec.loader.exec_module(plan_tools)

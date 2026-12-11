@@ -85,7 +85,7 @@ def call(sd, cmd, tool="Bash", role="lead", **extra):
     e.update({"CLAUDE_PROJECT_DIR": str(sd.parent), "SUPERLITE_FLEET_WORKER": "W2", "SUPERLITE_FLEET_ROLE": role,
               "SUPERLITE_STATE_DIR": str(sd)})
     raw = json.dumps({"session_id": "s276", "tool_name": tool, "tool_input": {"command": cmd, **extra}, "cwd": str(sd.parent)})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=e, cwd=sd.parent)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=e, cwd=sd.parent)
 
 
 @pytest.mark.parametrize("cmd", ALLOW)

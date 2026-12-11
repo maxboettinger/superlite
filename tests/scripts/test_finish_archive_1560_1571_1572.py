@@ -13,6 +13,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402
 import run_archive  # noqa: E402
+import superlite.core.stores.archive as core_archive  # noqa: E402
 
 
 def git(root, *args):
@@ -46,6 +47,7 @@ def repo(tmp_path, monkeypatch):
     (sd / "progress.md").write_text("- Ruling: x\n", encoding="utf-8")
     runs = tmp_path.resolve() / "runs"
     monkeypatch.setattr(run_archive, "archive_dir", lambda sd: runs)
+    monkeypatch.setattr(core_archive, "archive_dir", lambda sd: runs)  # run_dirs moved there (W2.0) and calls its own archive_dir
     monkeypatch.chdir(root)
     return root
 

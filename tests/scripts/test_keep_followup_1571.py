@@ -7,6 +7,7 @@ import pytest
 HERE = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(HERE))
 import run_archive  # noqa: E402
+import superlite.core.stores.archive as core_archive  # noqa: E402
 
 
 @pytest.fixture
@@ -17,6 +18,7 @@ def env(tmp_path, monkeypatch):
     (sd / "progress.md").write_bytes(b"prog")
     (r / "docs" / "plans").mkdir(parents=True)
     monkeypatch.setattr(run_archive, "archive_dir", lambda _sd: tmp_path / "runs")
+    monkeypatch.setattr(core_archive, "archive_dir", lambda _sd: tmp_path / "runs")  # run_dirs moved there (W2.0)
     return r, sd
 
 
@@ -111,6 +113,7 @@ def test_followup_checkout_below_a_superlite_folder(tmp_path, monkeypatch):
     (sd / "progress.md").write_bytes(b"prog")
     (r / "docs" / "plans").mkdir(parents=True)
     monkeypatch.setattr(run_archive, "archive_dir", lambda _sd: r.parent / "runs")
+    monkeypatch.setattr(core_archive, "archive_dir", lambda _sd: r.parent / "runs")  # run_dirs moved there (W2.0)
     plan = mkplan(r, "2026-12-01-x.md")
     archived(r, "20261201-100000-x", plan)
     assert run_archive.keep_followup(str(sd))[1] == ["docs/plans/2026-12-01-x.followup.progress.md"]

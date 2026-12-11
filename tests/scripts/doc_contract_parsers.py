@@ -12,6 +12,7 @@ import functools
 import io
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -25,9 +26,16 @@ TOOLS = ROOT / "tools"  # the repository's dev tools, modules of the `tools` pac
 SCRIPT_DIRS = [SKILL / "scripts", SKILL / "probes", *sorted(d for d in TOOLS.iterdir() if (d / "__init__.py").exists())]
 
 
+def _source(path: Path) -> str:
+    """A script's text; a flat shim's (_moved.alias) is its packaged module's."""
+    text = path.read_text(encoding="utf-8")
+    moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"', text)
+    return (ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8") if moved else text
+
+
 def _tuple_const(path: Path, name: str) -> tuple:
     """A module-level tuple of strings, read from the source without importing it."""
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+    for node in ast.parse(_source(path)).body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
             return tuple(ast.literal_eval(node.value))
     raise LookupError(f"{name} not found in {path}")
@@ -67,7 +75,11 @@ def _tool_files() -> dict:
         for p in sorted(d.glob("*.py")):
             if p.name.startswith("_"):
                 continue
-            if 'if __name__ == "__main__"' in p.read_text(encoding="utf-8", errors="replace"):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"', text)  # a flat name of a packaged module: its source says
+            if moved:
+                text = (ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8")
+            if 'if __name__ == "__main__"' in text:
                 tools[p.stem] = p
     return tools
 

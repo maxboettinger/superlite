@@ -14,7 +14,7 @@ REC = {"t": 2000, "last": LAST, "transcript": "/x/t.jsonl"}
 
 
 def fake(monkeypatch, text, read_ms=10000):
-    fio = sys.modules["fleet_io"]
+    fio = sys.modules["superlite.fleet.io"]
     if callable(text):
         monkeypatch.setattr(fio, "report_text", text, raising=False)
     else:

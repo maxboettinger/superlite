@@ -5,6 +5,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog as bl  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 ISSUES = [{"number": n, "title": t, "author": {"login": a}, "authorAssociation": r, "body": f"body {n}"}
           for n, t, a, r in ((1, "One", "max", "OWNER"), (2, "Two", "co", "COLLABORATOR"), (3, "Three", "eve", "NONE"))]
@@ -15,21 +16,21 @@ def bk(tmp_path, monkeypatch):
     root = tmp_path / "main"; (root / ".superlite").mkdir(parents=True)
     ns = types.SimpleNamespace(root=root, sd=root / ".superlite", calls=[], vis="PUBLIC", batches=[BATCH],
                                status="DONE", summary="x", gh=[])
-    monkeypatch.setattr(bl, "_root", lambda: root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: root)
     def gh(args):
         ns.gh.append(args)
         return {"nameWithOwner": "o/r", "visibility": ns.vis} if args[:2] == ["repo", "view"] else ISSUES
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     def wait(sd, ids, timeout_ms):
         (sd / "fleet" / "reports").mkdir(parents=True, exist_ok=True)
         block = {"status": ns.status, "files": [], "tests": "", "findings": [], "summary": ns.summary, "batches": ns.batches}
         (sd / "fleet" / "reports" / "triage.md").write_text("Status: DONE\n```json\n" + json.dumps(block) + "\n```")
         return [{"id": ids[0], "status": "DONE"}]
     log = lambda *a: ns.calls.append(a)
-    fakes = {"fleet": types.SimpleNamespace(main=lambda argv: log("fleet", argv) or 0,
+    fakes = {"superlite.fleet.cli": types.SimpleNamespace(main=lambda argv: log("fleet", argv) or 0,
                                             spawn=lambda sd, plan, tier, project, role="implementer": log("spawn", tier, role) or {"id": "W1"}),
-             "fleet_state": types.SimpleNamespace(is_on=lambda sd: False),
-             "fleet_io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, brief, label) or label, wait=wait)}
+             "superlite.fleet.state": types.SimpleNamespace(is_on=lambda sd: False),
+             "superlite.fleet.io": types.SimpleNamespace(send_brief=lambda sd, wid, brief, label="": log("send", wid, brief, label) or label, wait=wait)}
     for k, v in fakes.items():
         monkeypatch.setitem(sys.modules, k, v)
     return ns
@@ -126,8 +127,8 @@ def test_status_and_router(bk, capsys, monkeypatch):
     import backlog_cap
     monkeypatch.setattr(backlog_cap, "account_state", lambda *a, **k: ("unknown", []))
     monkeypatch.setenv("SUPERLITE_HOME", str(bk.root / "home"))
-    monkeypatch.setitem(sys.modules, "backlog_run", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 0))
-    monkeypatch.setitem(sys.modules, "backlog_ship", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 4))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.run", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 0))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.ship", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 4))
     assert [bl.main(a) for a in (["start", "B2"], ["wait"], ["answer", "B2", "--file", "a.json"], ["ship", "B2", "merge"])] == [0, 0, 0, 4]
     assert seen == [["start", "B2", "--cap", "2"], ["wait"], ["answer", "B2", "--file", "a.json"], ["B2", "merge"]]
 

@@ -113,7 +113,9 @@ def _source(tool: str) -> str:
     for d in dcp.SCRIPT_DIRS:
         p = d / f"{tool}.py"
         if p.exists():
-            return p.read_text(encoding="utf-8", errors="replace")
+            text = p.read_text(encoding="utf-8", errors="replace")
+            moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"\)', text)  # a packaged module's flat name: read its source (W2-B)
+            return (dcp.ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8") if moved else text
     return ""
 
 

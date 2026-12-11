@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def clock(monkeypatch):
 
 def merge_on_spawn(bk, monkeypatch):
     """Every started lead is done with its batch merged by the next round."""
-    real = sys.modules["fleet_lead"].spawn_lead
+    real = sys.modules["superlite.fleet.lead"].spawn_lead
     def spy(sd, wt, model="opus", env=None, rc=None):
         rec = real(sd, wt, model, env, rc)
         bid = wt.name.split("-")[1].upper()
@@ -29,7 +30,7 @@ def merge_on_spawn(bk, monkeypatch):
         bk.stops[rec["id"]] = {"t": 9000, "last": "Status: DONE"}
         bk.states[rec["name"]] = "done"
         return rec
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", spy)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", spy)
 
 
 def test_run_starts_next_planned_after_ship(bk, capsys, clock):
@@ -65,7 +66,7 @@ def test_run_start_refusal_returns_2(bk, capsys, clock, monkeypatch):
     put(bk, b("B2", ["b.py"]))
     def boom(*a, **k):
         raise SystemExit(3)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", boom)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", boom)
     assert run(capsys, "run", "--cap", "2", "--timeout", "60", "--poll", "0") == (2, "BLOCKED: B2 lead did not start; B2 keeps its state, rerun sl backlog start B2\n")
 
 
@@ -91,7 +92,7 @@ def test_run_refuses_in_fleet_worker(bk, capsys, monkeypatch):
 def test_backlog_cli_routes_run(bk, monkeypatch):
     import backlog
     seen = []
-    monkeypatch.setattr(backlog, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     monkeypatch.setenv("SUPERLITE_LEAD_CAP_LIVE", "0")
     import backlog_cap
     monkeypatch.setattr(backlog_cap, "account_state", lambda *a, **k: ("unknown", []))
@@ -102,10 +103,10 @@ def test_backlog_cli_routes_run(bk, monkeypatch):
 
 def test_run_refreshes_standing_before_each_start(bk, capsys, clock, monkeypatch):
     import backlog
-    import backlog_brief
+    backlog_brief = __import__("importlib").import_module("superlite.backlog.brief")  # the fixture's stub, which set_standing writes to
     put(bk, b("B1", ["a.py"]))
     bs.update(bs.path(bk.root), lambda d: bs.set_note(d, "keep it short", "/x", 1))
-    monkeypatch.setattr(backlog, "_root", lambda: bk.root)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: bk.root)
     got = []
     monkeypatch.setattr(br, "cmd_start", lambda a: got.append(dict(backlog_brief.STANDING)) or 0)
     assert run(capsys, "run", "--timeout", "0")[0] == 0

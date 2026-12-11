@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 import status  # noqa: E402
+from superlite.fleet import lead_view  # noqa: E402
 
 PLAN = """# Plan
 
@@ -100,5 +101,5 @@ def test_unexpected_error_is_a_line(tmp_path, monkeypatch):
 
     def boom(sd):
         raise RuntimeError("x")
-    monkeypatch.setattr(status, "clean_state", boom)
+    monkeypatch.setattr(lead_view, "clean_state", boom)
     assert status.lead_progress("W4", w) == f"lead W4 {b}: progress unreadable (RuntimeError)"

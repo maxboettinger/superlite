@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "SubagentStop capture-agent-stop",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

@@ -8,7 +8,7 @@ def run(proj, tool, inp, env):
     e = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
     e.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj.parent / "slhome"), **env})
     raw = json.dumps({"session_id": "s", "tool_name": tool, "tool_input": inp, "cwd": str(proj)})
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=e).returncode
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=e).returncode
 
 
 @pytest.fixture(params=["idle", "active"])

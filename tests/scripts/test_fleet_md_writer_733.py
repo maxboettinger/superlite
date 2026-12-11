@@ -13,15 +13,8 @@ def _blocked_roles():
 
 
 def _hook_arms():
-    hook = (ROOT / "hooks/block-coordinator-edits").read_text(encoding="utf-8")
-    m = re.search(r'case "\$fname" in\n(.*?)\n\s*esac', hook, re.S)
-    assert m, "fleet role case block not found"
-    arms = set()
-    for line in m.group(1).splitlines():
-        lm = re.match(r"\s*([a-z|-]+)\) frole=", line)
-        assert lm, line
-        arms.update(lm.group(1).split("|"))
-    return arms
+    from superlite.hooks.coordinator import FLEET_ROLES  # the agent types the guard sends to the fleet
+    return set(FLEET_ROLES)
 
 
 def _covers(role, arm):

@@ -30,6 +30,6 @@ def test_reference_files_name_reader():
 
 
 def test_fleet_spawn_docstring_names_mcp_fact():
-    text = _text(SDD / "scripts" / "fleet.py")
+    text = _text(SDD.parents[1] / "src" / "superlite" / "fleet" / "cli.py")  # moved there (W3.9)
     assert "Every worker starts lean (#377): no MCP servers" not in text
     assert "--strict-mcp-config" in text

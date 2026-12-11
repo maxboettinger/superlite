@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
 import dispatch  # noqa: E402
 import fleet  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_remote_worker as frw  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
@@ -18,6 +19,7 @@ def dwld(world, monkeypatch):
     """Fake dispatch by default (the lines are scripted through `dwld.lines`); real dispatch.run when SUPERLITE_REAL=1."""
     if not REAL:
         monkeypatch.setattr(fleet_io, "hc", world.fh)  # send talks to the same fake herdr as spawn
+        monkeypatch.setattr(_fleet_wire, "hc", world.fh)
     w = types.SimpleNamespace(**vars(world), lines=[], evict={}, tasks_plan=make_plan(world.proj, [{"id": t, "owns": f"src/{t.lower()}.py"} for t in ("T1", "T2", "T3", "T4", "T5")], name="plan2.md"))
     if not REAL:
         monkeypatch.setattr(dispatch, "run", lambda *a, **k: (list(w.lines), dict(w.evict)))
@@ -132,6 +134,7 @@ def test_real_dispatch_run_feeds_for_dispatch(world, monkeypatch, capsys):
     """No scripted lines: the real dispatch.run decides, one ready task starts one worker. Runs in both modes."""
     if not REAL:
         monkeypatch.setattr(fleet_io, "hc", world.fh)
+        monkeypatch.setattr(_fleet_wire, "hc", world.fh)
     fleet.main(["on"])
     assert fleet.main(["spawn", "--for-dispatch", "--plan", str(world.plan)]) == 0
     assert capsys.readouterr().out.splitlines() == ["W1 T1 sent"]
@@ -178,6 +181,7 @@ def rw(world, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
     if not REAL:
         monkeypatch.setattr(fleet_io, "hc", world.fh)
+        monkeypatch.setattr(_fleet_wire, "hc", world.fh)
     fleet.main(["on"]); capsys.readouterr()
     r = types.SimpleNamespace(**vars(world), remote=[], stopped=[])
 

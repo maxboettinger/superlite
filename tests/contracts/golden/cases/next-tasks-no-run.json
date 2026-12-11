@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl next_tasks",
+   "exit": 2,
+   "stdout": "",
+   "stderr": "error: taskgraph failed: error: plan not found: .superlite/plan.md\n"
+  }
+ ],
+ "files": []
+}

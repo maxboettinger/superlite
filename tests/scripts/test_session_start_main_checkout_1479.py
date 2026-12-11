@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 from test_fleet_hooks import HOOKS, ROOT, run_hook
+from hook_cmd import hook_argv
 
 HEAD = "Project corrections (binding, from the user; docs/superlite/corrections.md):"
 BASH = shutil.which("bash")
@@ -93,7 +94,7 @@ def test_no_fork_in_a_worktree(tmp_path):
     stdin = json.dumps({"session_id": "s1", "source": "startup", "cwd": str(wt)})
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k != "CLAUDE_ENV_FILE"}
     env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), PATH="")
-    r = subprocess.run([BASH, str(HOOKS / "session-start")], input=stdin, capture_output=True, text=True, env=env, cwd=wt)
+    r = subprocess.run([BASH, *hook_argv("session-start")], input=stdin, capture_output=True, text=True, env=env, cwd=wt)
     assert r.returncode == 0 and r.stderr == "", r.stderr
     empty = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
     assert empty == normal and HEAD + "\n- Use uv" in empty
