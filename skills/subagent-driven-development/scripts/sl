@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Complexity notation:
-#   a = args forwarded to the tool, p = Python candidates tried (at most 5), D = script directories searched (2), F = files in them
 # superlite tool launcher: bash on every platform (Git Bash on Windows), no .cmd wrappers.
 #   <skill-dir>/scripts/sl [-C DIR | --root DIR] <tool> [args...]
 # Leading -C DIR / --root DIR / --root=DIR (repeatable, like git -C) runs the tool in DIR; a bad DIR exits 2.
@@ -21,153 +19,153 @@
 # Windows Store "python" stubs fail the version check and are never cached. If no Python
 # works, sl says so once and exits 3, and the caller logs the gap and continues without
 # that tool.
-set -u  # O(1)
+set -u
 # UTF-8 pipes on every platform (Windows defaults Python 3.12 stdout to cp1252).
-export PYTHONUTF8=1 PYTHONIOENCODING=utf-8  # O(1)
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 
-here="${BASH_SOURCE[0]%/*}"  # O(1) builtin script folder
-[ "$here" = "${BASH_SOURCE[0]}" ] && here=.  # O(1)
-case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac  # O(1)
-case $here/ in *//*|*/./*|*/../*|*\\*|*:*) here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ;; esac  # O(1) + subshell, dotted or odd paths only
-while :; do  # leading -C/--root options, each one cd | O(o) options
-  case "${1:-}" in  # O(1)
-    -C|--root)  # O(1)
-      opt="$1"; dir="${2:-}"  # O(1)
-      if [ -z "$dir" ]; then echo "sl: $opt needs a directory" >&2; exit 2; fi  # O(1)
-      shift 2 ;;  # O(1)
-    --root=*)  # O(1)
-      opt="--root"; dir="${1#--root=}"  # O(1)
-      if [ -z "$dir" ]; then echo "sl: --root needs a directory" >&2; exit 2; fi  # O(1)
-      shift ;;  # O(1)
-    *) break ;;  # O(1)
-  esac  # O(1)
-  cd -- "$dir" 2>/dev/null || { echo "sl: $opt $dir: not a directory" >&2; exit 2; }  # O(1)
-done  # O(1)
-tool="${1:-}"  # O(1)
+here="${BASH_SOURCE[0]%/*}"
+[ "$here" = "${BASH_SOURCE[0]}" ] && here=.
+case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac
+case $here/ in *//*|*/./*|*/../*|*\\*|*:*) here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ;; esac
+while :; do  # leading -C/--root options, each one cd | options
+  case "${1:-}" in
+    -C|--root)
+      opt="$1"; dir="${2:-}"
+      if [ -z "$dir" ]; then echo "sl: $opt needs a directory" >&2; exit 2; fi
+      shift 2 ;;
+    --root=*)
+      opt="--root"; dir="${1#--root=}"
+      if [ -z "$dir" ]; then echo "sl: --root needs a directory" >&2; exit 2; fi
+      shift ;;
+    *) break ;;
+  esac
+  cd -- "$dir" 2>/dev/null || { echo "sl: $opt $dir: not a directory" >&2; exit 2; }
+done
+tool="${1:-}"
 
 # Error path only: print the sorted tool names (no _* helpers) from both script directories.
-list_tools() {  # O(F) files in the two directories
-  local f n  # O(1)
-  for f in "$here"/*.sh "$here"/*.py "$here"/../probes/*.sh "$here"/../probes/*.py; do  # O(F)
-    [ -f "$f" ] || continue  # O(1)
-    n="${f##*/}"; n="${n%.*}"  # O(1)
-    case "$n" in _*) continue ;; esac  # O(1)
-    printf '%s\n' "$n"  # O(1)
-  done | LC_ALL=C sort -u | tr '\n' ' '  # O(F log F) one pipeline
+list_tools() {  # files in the two directories
+  local f n
+  for f in "$here"/*.sh "$here"/*.py "$here"/../probes/*.sh "$here"/../probes/*.py; do
+    [ -f "$f" ] || continue
+    n="${f##*/}"; n="${n%.*}"
+    case "$n" in _*) continue ;; esac
+    printf '%s\n' "$n"
+  done | LC_ALL=C sort -u | tr '\n' ' '  # one pipeline
 }
 
 # "superlite <version> at <root>": root is the physical plugin root (three levels above scripts/), version from its package.json.
-copy_line() {  # O(pkg)
-  local root pkg version=unknown re='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'  # O(1)
-  root="$(cd "$here/../../.." && pwd -P)"  # O(1) + subshell
-  if [ -f "$root/package.json" ]; then  # O(1)
-    pkg="$(<"$root/package.json")" || pkg=""  # O(pkg) builtin read
-    [[ $pkg =~ $re ]] && version="${BASH_REMATCH[1]}"  # O(pkg)
-  fi  # O(1)
-  printf 'superlite %s at %s\n' "$version" "$root"  # O(1)
+copy_line() {
+  local root pkg version=unknown re='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'
+  root="$(cd "$here/../../.." && pwd -P)"
+  if [ -f "$root/package.json" ]; then
+    pkg="$(<"$root/package.json")" || pkg=""
+    [[ $pkg =~ $re ]] && version="${BASH_REMATCH[1]}"
+  fi
+  printf 'superlite %s at %s\n' "$version" "$root"
 }
 
-if [ -z "$tool" ]; then  # O(1)
-  copy_line >&2  # O(pkg)
-  echo "usage: sl [-C DIR | --root DIR] <tool> [args...]" >&2  # O(1)
-  echo "tools: $(list_tools)" >&2  # O(F)
-  exit 2  # O(1)
-fi  # O(1)
-shift  # O(1)
-if [ "$tool" = "version" ]; then  # which copy is this: root line, then the tool names | O(1)
-  copy_line  # O(pkg)
-  echo "tools: $(list_tools)"  # O(F)
-  exit 0  # O(1)
-fi  # O(1)
+if [ -z "$tool" ]; then
+  copy_line >&2
+  echo "usage: sl [-C DIR | --root DIR] <tool> [args...]" >&2
+  echo "tools: $(list_tools)" >&2
+  exit 2
+fi
+shift
+if [ "$tool" = "version" ]; then  # which copy is this: root line, then the tool names
+  copy_line
+  echo "tools: $(list_tools)"
+  exit 0
+fi
 
-for dir in "$here" "$here/../probes"; do  # O(1)
-  if [ -f "$dir/$tool.sh" ]; then exec bash "$dir/$tool.sh" "$@"; fi  # O(1) stat; exec spawns bash
-  if [ -f "$dir/$tool.py" ]; then script="$dir/$tool.py"; break; fi  # O(1) stat
-done  # O(1)
-if [ -z "${script:-}" ]; then  # O(1)
-  echo "sl: unknown tool '$tool'" >&2  # O(1)
-  copy_line >&2  # O(pkg)
-  names="$(list_tools)"  # O(F)
-  if [ "$tool" = "status" ]; then echo "try: sl orchestrator status; sl metrics" >&2  # O(1)
-  else  # O(1)
-    for py in python3 python; do  # O(1) error path only; skipped silently without python
-      if command -v "$py" >/dev/null 2>&1; then  # O(1)
+for dir in "$here" "$here/../probes"; do
+  if [ -f "$dir/$tool.sh" ]; then exec bash "$dir/$tool.sh" "$@"; fi  # stat; exec spawns bash
+  if [ -f "$dir/$tool.py" ]; then script="$dir/$tool.py"; break; fi
+done
+if [ -z "${script:-}" ]; then
+  echo "sl: unknown tool '$tool'" >&2
+  copy_line >&2
+  names="$(list_tools)"
+  if [ "$tool" = "status" ]; then echo "try: sl orchestrator status; sl metrics" >&2
+  else
+    for py in python3 python; do  # error path only; skipped silently without python
+      if command -v "$py" >/dev/null 2>&1; then
         # #1422: a word that a tool declares as a subcommand wins over the tool-name guess
         hint="$("$py" -c 'import difflib,pathlib,re,sys
-word, names = sys.argv[1], sys.argv[2].split()  # O(F)
-w = "[\x22\x27]" + re.escape(word) + "[\x22\x27]"  # O(len word)
-hits = set()  # O(1)
-for d in sys.argv[3:]:  # O(D)
-    for f in pathlib.Path(d).glob("*.py"):  # O(F)
-        if f.stem.startswith("_") or f.stem in ("fleet_io", "backlog_run"): continue  # O(1) routed helpers
-        s = f.read_text(encoding="utf-8", errors="replace")  # O(size)
-        if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(f.stem)  # O(size)
-cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]  # O(F log F)
-m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]  # O(F)
-if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) + "?")  # O(F)
-' "$tool" "$names" "$here" "$here/../probes" 2>/dev/null)" || hint=""  # O(total source size) + spawn
-        [ -n "$hint" ] && echo "$hint" >&2  # O(1)
-        break  # O(1)
-      fi  # O(1)
-    done  # O(1)
-  fi  # O(1)
-  echo "tools: $names" >&2  # O(1)
-  exit 2  # O(1)
-fi  # O(1)
+word, names = sys.argv[1], sys.argv[2].split()
+w = "[\x22\x27]" + re.escape(word) + "[\x22\x27]"
+hits = set()
+for d in sys.argv[3:]:
+    for f in pathlib.Path(d).glob("*.py"):
+        if f.stem.startswith("_") or f.stem in ("fleet_io", "backlog_run"): continue  # routed helpers
+        s = f.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"add_parser\(\s*" + w, s) or (re.search(r"add_parser\(\s*[A-Za-z_]", s) and re.search(r"\(\s*" + w + r"\s*,\s*[\x22\x27][^\x22\x27\n]* ", s)): hits.add(f.stem)
+cmds = ["\x27sl %s %s\x27" % (t, word) for t in sorted(hits)]
+m = cmds or ["\x27%s\x27" % n for n in difflib.get_close_matches(word, names, 1)]
+if m: print("did you mean " + ("one of " if len(m) > 1 else "") + ", ".join(m) + "?")
+' "$tool" "$names" "$here" "$here/../probes" 2>/dev/null)" || hint=""
+        [ -n "$hint" ] && echo "$hint" >&2
+        break
+      fi
+    done
+  fi
+  echo "tools: $names" >&2
+  exit 2
+fi
 
-if [ -n "${SUPERLITE_PYTHON:-}" ]; then  # O(1)
-  if [ -f "$SUPERLITE_PYTHON" ]; then sp=("$SUPERLITE_PYTHON"); else read -r -a sp <<<"$SUPERLITE_PYTHON"; fi  # O(len)
-  if [ -x "${sp[0]}" ] || command -v "${sp[0]}" >/dev/null 2>&1; then  # O(1) stat or PATH lookup, no spawn
-    exec "${sp[@]}" "$script" "$@"  # O(1) exec: the only Python start
-  fi  # O(1)
-  echo "sl: SUPERLITE_PYTHON '$SUPERLITE_PYTHON' is not runnable; searching" >&2  # O(1)
-fi  # O(1)
+if [ -n "${SUPERLITE_PYTHON:-}" ]; then
+  if [ -f "$SUPERLITE_PYTHON" ]; then sp=("$SUPERLITE_PYTHON"); else read -r -a sp <<<"$SUPERLITE_PYTHON"; fi
+  if [ -x "${sp[0]}" ] || command -v "${sp[0]}" >/dev/null 2>&1; then
+    exec "${sp[@]}" "$script" "$@"  # exec: the only Python start
+  fi
+  echo "sl: SUPERLITE_PYTHON '$SUPERLITE_PYTHON' is not runnable; searching" >&2
+fi
 
-cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}"  # O(1)
-cache="$cache_dir/python"  # O(1)
-key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"  # O(len PATH) cache key: a new PATH, project or venv re-probes
-hit=""; old=""; n=0; tab=$'\t'  # O(1)
-if [ -f "$cache" ]; then  # O(1) stat
-  while IFS= read -r line || [ -n "$line" ]; do  # O(32) builtin read, no subshell
-    case "$line" in *"$tab"*) ;; *) continue ;; esac  # O(1) a line without TAB is ignored
-    if [ "${line%"$tab"*}" = "$key" ]; then  # O(len key)
-      [ -n "$hit" ] || hit="${line##*"$tab"}"  # O(1) first matching line wins
-    elif [ "$n" -lt 31 ]; then  # O(1)
-      old="$old$line"$'\n'; n=$((n + 1))  # O(1) other keys kept in file order
-    fi  # O(1)
-  done < "$cache" 2>/dev/null || true  # O(1)
-  if [ -n "$hit" ] && [ -x "$hit" ]; then  # O(1) stat
-    exec "$hit" "$script" "$@"  # O(1) exec: the only Python start
-  fi  # O(1)
-fi  # O(1)
+cache_dir="${SUPERLITE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/superlite}"
+cache="$cache_dir/python"
+key="${PATH}|${PWD}|${VIRTUAL_ENV:-}"  # cache key: a new PATH, project or venv re-probes
+hit=""; old=""; n=0; tab=$'\t'
+if [ -f "$cache" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do  # builtin read, no subshell
+    case "$line" in *"$tab"*) ;; *) continue ;; esac  # a line without TAB is ignored
+    if [ "${line%"$tab"*}" = "$key" ]; then
+      [ -n "$hit" ] || hit="${line##*"$tab"}"  # first matching line wins
+    elif [ "$n" -lt 31 ]; then
+      old="$old$line"$'\n'; n=$((n + 1))  # other keys kept in file order
+    fi
+  done < "$cache" 2>/dev/null || true
+  if [ -n "$hit" ] && [ -x "$hit" ]; then
+    exec "$hit" "$script" "$@"  # exec: the only Python start
+  fi
+fi
 
 # Prints the interpreter's own path when it is Python 3.10+; prints nothing otherwise.
-resolve() { "$@" -c 'import sys; sys.exit(1) if sys.version_info < (3, 10) else print(sys.executable.replace("\\", "/"))' 2>/dev/null; }  # O(1) + process spawn (python startup)
+resolve() { "$@" -c 'import sys; sys.exit(1) if sys.version_info < (3, 10) else print(sys.executable.replace("\\", "/"))' 2>/dev/null; }
 
-run_with() {  # O(1) + one probe spawn, then exec
-  local exe  # O(1)
-  exe="$(resolve "$@")" || return 1  # O(1) + process spawn
-  [ -n "$exe" ] || return 1  # O(1)
-  if [ -x "$exe" ]; then  # O(1) stat
-    if mkdir -p "$cache_dir" 2>/dev/null; then  # O(1)
-      case "$exe$key" in  # O(len key) no newline anywhere: run uncached
-        *$'\n'*) ;;  # O(1)
-        *) case "$exe" in *"$tab"*) ;; *)  # O(1) a TAB in exe would break the line format
-          printf '%s\t%s\n%s' "$key" "$exe" "$old" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null  # O(32 lines) atomic replace, newest first
-        ;; esac ;;  # O(1)
-      esac  # O(1)
-    fi  # O(1)
-    exec "$exe" "$script" ${args[@]+"${args[@]}"}  # O(1) exec spawns python
-  fi  # O(1)
-  exec "$@" "$script" ${args[@]+"${args[@]}"}  # O(1) no usable path: run through the wrapper
+run_with() {
+  local exe
+  exe="$(resolve "$@")" || return 1
+  [ -n "$exe" ] || return 1
+  if [ -x "$exe" ]; then
+    if mkdir -p "$cache_dir" 2>/dev/null; then
+      case "$exe$key" in  # no newline anywhere: run uncached
+        *$'\n'*) ;;
+        *) case "$exe" in *"$tab"*) ;; *)  # a TAB in exe would break the line format
+          printf '%s\t%s\n%s' "$key" "$exe" "$old" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null  # atomic replace, newest first
+        ;; esac ;;
+      esac
+    fi
+    exec "$exe" "$script" ${args[@]+"${args[@]}"}
+  fi
+  exec "$@" "$script" ${args[@]+"${args[@]}"}  # no usable path: run through the wrapper
 }
 
-args=("$@")  # O(a)
-for py in python3 python; do  # O(p) iterations (2)
-  if command -v "$py" >/dev/null 2>&1; then run_with "$py"; fi  # O(1) lookup + probe on hit
-done  # O(1)
-if command -v py >/dev/null 2>&1; then run_with py -3; fi  # O(1) lookup + probe on hit
-if command -v uv >/dev/null 2>&1; then run_with uv run --no-project python; fi  # O(1) lookup + probe on hit
+args=("$@")
+for py in python3 python; do
+  if command -v "$py" >/dev/null 2>&1; then run_with "$py"; fi  # lookup + probe on hit
+done
+if command -v py >/dev/null 2>&1; then run_with py -3; fi  # lookup + probe on hit
+if command -v uv >/dev/null 2>&1; then run_with uv run --no-project python; fi  # lookup + probe on hit
 
-echo "sl: no working Python 3.10+ found (tried \$SUPERLITE_PYTHON, python3, python, py -3, uv); '$tool' skipped" >&2  # O(1)
-exit 3  # O(1)
+echo "sl: no working Python 3.10+ found (tried \$SUPERLITE_PYTHON, python3, python, py -3, uv); '$tool' skipped" >&2
+exit 3

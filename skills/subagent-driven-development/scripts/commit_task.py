@@ -63,50 +63,44 @@ An owned file a checkpoint of this plan holds that git status no longer lists (b
 Stdlib only.
 """
 
-# Complexity notation:
-# n = tasks in the plan, e = dependency edges, L = plan text size
-# m = changed files in the working tree, m_py = touched .py files
-# f = Owns paths of this task, o = Owns paths across the whole plan (~n*f)
-# s = seams in the task graph (<= e), c = lines in the progress ledger, x = lines in .git/info/exclude
-# "process spawn" = fork/exec of git, sl or python; dominates wall time over the O(...) CPU term
-from __future__ import annotations  # O(1)
+from __future__ import annotations
 
-import argparse  # O(1)
-import ast  # O(1)
-import json  # O(1)
-import os  # O(1)
-import py_compile  # O(1)
-import re  # O(1)
-import shlex  # O(1)
-import shutil  # O(1)
-import subprocess  # O(1)
-import sys  # O(1)
-import tempfile  # O(1)
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence  # O(1)
-from pathlib import Path, PurePosixPath  # O(1)
-from typing import Any  # O(1)
+import argparse
+import ast
+import json
+import os
+import py_compile
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
-import next_tasks as nt  # noqa: E402 | O(1)
-import autocommit  # noqa: E402 | O(1)
-import finding_check  # noqa: E402 | O(1)
-import pyroots  # noqa: E402 | O(1)
-import _pyrun  # noqa: E402 | O(1)
-from pool import currents  # noqa: E402 | O(1)
-import state  # noqa: E402 | O(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import next_tasks as nt  # noqa: E402
+import autocommit  # noqa: E402
+import finding_check  # noqa: E402
+import pyroots  # noqa: E402
+import _pyrun  # noqa: E402
+from pool import currents  # noqa: E402
+import state  # noqa: E402
 
-DEFAULT_LEDGER = ".superlite/progress.md"  # O(1)
-DEFAULT_LOG = ".superlite/incidents.jsonl"  # O(1)
-IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking | O(1)
-SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer | O(1)
-COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")  # O(1)
-SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8 | O(1)
-RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}  # O(1)
-TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")  # O(1)
+DEFAULT_LEDGER = ".superlite/progress.md"
+DEFAULT_LOG = ".superlite/incidents.jsonl"
+IGNORED_PARTS = (".superlite/", "__pycache__/")  # never staged, never blocking
+SHARED_OWNS = ("tests/regression/",)  # generated probe regression tests: owned by the committer
+COMMIT_LINE = re.compile(r"^\s*[-*+]?\s*commit\s+([A-Z]{1,3}\d+[A-Za-z]?)\s+[0-9a-f]{7,40}")
+SURROGATE = re.compile("[\ud800-\udfff]")  # lone surrogates from argv cannot be written as UTF-8
+RESOLVED_STATES = {"fixed", "resolved", "closed", "wontfix", "accepted"}
+TASK_ID = re.compile(r"\b[A-Z]{1,3}\d+[A-Za-z]?\b")
 
-IMPORT_TIMEOUT = 120  # seconds one import batch may run unless SUPERLITE_IMPORT_TIMEOUT says otherwise | O(1)
-GAP_TAIL = "; environment gap, not blocking)"  # end of an env note about a declared dependency | O(1)
-IMPORT_MARK = "@import-check "  # stdout line the driver prints before each import; the last one names a blocking file | O(1)
+IMPORT_TIMEOUT = 120  # seconds one import batch may run unless SUPERLITE_IMPORT_TIMEOUT says otherwise
+GAP_TAIL = "; environment gap, not blocking)"  # end of an env note about a declared dependency
+IMPORT_MARK = "@import-check "  # stdout line the driver prints before each import; the last one names a blocking file
 IMPORT_DRIVER = r"""
 # a file inside a package imports by its dotted name from the package base
 import importlib, importlib.util, json, os, sys, traceback
@@ -185,421 +179,421 @@ for rel in files:
         failures.append({"file": rel, "line": line,
                          "error": f"{type(e).__name__}: {e}"[:150]})
 print(json.dumps(failures))
-""".replace("@IMPORT_MARK@", IMPORT_MARK)  # O(len driver)
+""".replace("@IMPORT_MARK@", IMPORT_MARK)
 
 
-def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:  # O(output) + process spawn
-    r = subprocess.run(["git", *args], capture_output=True, text=True,  # O(output) + process spawn
-                       encoding="utf-8", env=env)  # O(1)
-    if check and r.returncode != 0:  # O(1)
-        nt.die(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}", 1)  # O(output)
-    return r  # O(1)
+def git(*args: str, check: bool = True, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    r = subprocess.run(["git", *args], capture_output=True, text=True,
+                       encoding="utf-8", env=env)
+    if check and r.returncode != 0:
+        nt.die(f"git {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}", 1)
+    return r
 
 
-def index_entries(paths: list[str]) -> dict[str, list[str]]:  # O(index entries under paths) + process spawn; path -> its `<mode> <id> <stage>\t<path>` records (several when conflicted)
-    out: dict[str, list[str]] = {}  # O(1)
-    if not paths:  # no pathspec would list the whole index | O(1)
-        return out  # O(1)
-    for rec in git("--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths).stdout.split("\0"):  # O(e) iterations
-        if rec:  # O(1)
-            out.setdefault(rec.split("\t", 1)[1], []).append(rec)  # O(len rec)
-    return out  # O(1)
+def index_entries(paths: list[str]) -> dict[str, list[str]]:  # process spawn; path -> its `<mode> <id> <stage>\t<path>` records (several when conflicted)
+    out: dict[str, list[str]] = {}
+    if not paths:  # no pathspec would list the whole index
+        return out
+    for rec in git("--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths).stdout.split("\0"):
+        if rec:
+            out.setdefault(rec.split("\t", 1)[1], []).append(rec)
+    return out
 
 
-def empty_blob() -> str:  # O(1) + process spawn; the object id of an empty blob (what an intent-to-add entry records)
-    return subprocess.run(["git", "hash-object", "-t", "blob", "--stdin"], input="", capture_output=True, text=True).stdout.strip()  # O(1) + process spawn
+def empty_blob() -> str:  # process spawn; the object id of an empty blob (what an intent-to-add entry records)
+    return subprocess.run(["git", "hash-object", "-t", "blob", "--stdin"], input="", capture_output=True, text=True).stdout.strip()
 
 
-def restore_index(paths: list[str], before: dict[str, list[str]], after: dict[str, list[str]], ita: set[str]) -> str | None:  # O(index entries under paths) + 3 process spawns; puts each entry this call's add changed back to `before`, the worktree untouched; a path changed since the add by another writer stays (#1625). None on success, else git's first stderr line
-    if not paths:  # O(1)
-        return None  # O(1)
-    now = index_entries(paths)  # O(e) + process spawn
-    recs = [r for v in before.values() for r in v]  # O(e)
-    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), ["0 " + "0" * 40])[0].split()[1])  # id length | O(1)
-    back = [f for f in sorted(set(now) | set(before)) if now.get(f, []) == after.get(f, [])]  # paths still as the add left them | O(e)
-    data = "".join(f"0 {'0' * width}\t{f}\0" + "".join(r + "\0" for r in ([] if f in ita else before.get(f, []))) for f in back)  # O(e)
-    if data:  # O(1)
-        r = subprocess.run(["git", "update-index", "-z", "--index-info"], input=data, capture_output=True, text=True, encoding="utf-8")  # O(e) + process spawn
-        if r.returncode != 0:  # O(1)
-            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git update-index failed"  # O(len)
-    again = [f for f in back if f in ita]  # intent-to-add entries go back as intent-to-add | O(e)
-    if again:  # O(1)
-        r = git("--literal-pathspecs", "add", "-N", "--", *again, check=False)  # O(e) + process spawn
-        if r.returncode != 0:  # O(1)
-            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git add -N failed"  # O(len)
-    return None  # O(1)
+def restore_index(paths: list[str], before: dict[str, list[str]], after: dict[str, list[str]], ita: set[str]) -> str | None:  # 3 process spawns; puts each entry this call's add changed back to `before`, the worktree untouched; a path changed since the add by another writer stays (#1625). None on success, else git's first stderr line
+    if not paths:
+        return None
+    now = index_entries(paths)
+    recs = [r for v in before.values() for r in v]
+    width = len(recs[0].split()[1]) if recs else len(next(iter(now.values()), ["0 " + "0" * 40])[0].split()[1])  # id length
+    back = [f for f in sorted(set(now) | set(before)) if now.get(f, []) == after.get(f, [])]  # paths still as the add left them
+    data = "".join(f"0 {'0' * width}\t{f}\0" + "".join(r + "\0" for r in ([] if f in ita else before.get(f, []))) for f in back)
+    if data:
+        r = subprocess.run(["git", "update-index", "-z", "--index-info"], input=data, capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0:
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git update-index failed"
+    again = [f for f in back if f in ita]  # intent-to-add entries go back as intent-to-add
+    if again:
+        r = git("--literal-pathspecs", "add", "-N", "--", *again, check=False)
+        if r.returncode != 0:
+            return (r.stderr or r.stdout).strip().splitlines()[0] if (r.stderr or r.stdout).strip() else "git add -N failed"
+    return None
 
 
-def ignored(path: str) -> bool:  # O(len path)
-    p = "/" + path  # O(1)
-    return any(f"/{part}" in p for part in IGNORED_PARTS) or path.endswith(".pyc")  # O(len path)
+def ignored(path: str) -> bool:
+    p = "/" + path
+    return any(f"/{part}" in p for part in IGNORED_PARTS) or path.endswith(".pyc")
 
 
-def plan_folder(plan: str | Path) -> str:  # O(len path) + process spawn
+def plan_folder(plan: str | Path) -> str:
     """The plan's directory relative to the repo root, `dir/` with forward slashes; "" at the root or outside the repo."""
-    r = git("rev-parse", "--show-toplevel", check=False)  # O(1) + process spawn
-    if r.returncode != 0 or not r.stdout.strip():  # O(1)
-        return ""  # O(1)
-    try:  # O(1)
-        rel = Path(str(plan).replace("\\", "/")).resolve().parent.relative_to(Path(r.stdout.strip()).resolve()).as_posix()  # O(len path)
-    except ValueError:  # plan outside the repo | O(1)
-        return ""  # O(1)
-    return "" if rel == "." else rel + "/"  # O(1)
+    r = git("rev-parse", "--show-toplevel", check=False)
+    if r.returncode != 0 or not r.stdout.strip():
+        return ""
+    try:
+        rel = Path(str(plan).replace("\\", "/")).resolve().parent.relative_to(Path(r.stdout.strip()).resolve()).as_posix()
+    except ValueError:  # plan outside the repo
+        return ""
+    return "" if rel == "." else rel + "/"
 
 
-def changed_entries(skip_prefix: str = "") -> list[tuple[str, str]]:  # O(m log m) + process spawn
+def changed_entries(skip_prefix: str = "") -> list[tuple[str, str]]:
     """Sorted (path, XY) pairs from porcelain status; XY is the two-letter status code."""
-    r = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")  # O(m) output + process spawn
-    entries = {}  # O(1)
-    for entry in r.stdout.split("\0"):  # O(m) iterations
-        if len(entry) > 3:  # O(1)
-            path = entry[3:].replace("\\", "/")  # O(len path)
-            if not ignored(path) and not (skip_prefix and path.startswith(skip_prefix)):  # O(len path)
-                entries[path] = entry[:2]  # O(1)
-    return sorted(entries.items())  # O(m log m)
+    r = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")  # output + process spawn
+    entries = {}
+    for entry in r.stdout.split("\0"):
+        if len(entry) > 3:
+            path = entry[3:].replace("\\", "/")
+            if not ignored(path) and not (skip_prefix and path.startswith(skip_prefix)):
+                entries[path] = entry[:2]
+    return sorted(entries.items())
 
 
-def changed_files(skip_prefix: str = "") -> list[str]:  # O(m log m) + process spawn
-    return [p for p, _ in changed_entries(skip_prefix)]  # O(m)
+def changed_files(skip_prefix: str = "") -> list[str]:
+    return [p for p, _ in changed_entries(skip_prefix)]
 
 
-def shared_test(path: str, code: str) -> bool:  # O(len path)
+def shared_test(path: str, code: str) -> bool:
     """True for a tracked, modified (not new, not deleted) file under a `tests/` folder."""
-    p = "/" + path.replace("\\", "/")  # O(len path)
-    return "/tests/" in p and "M" in code and set(code) <= {"M", " "}  # O(len path)
+    p = "/" + path.replace("\\", "/")
+    return "/tests/" in p and "M" in code and set(code) <= {"M", " "}
 
 
-def syntax_errors(files: Iterable[str]) -> list[tuple[str, int, str]]:  # O(total size of m_py files)
-    errors: list[tuple[str, int, str]] = []  # O(1)
-    with tempfile.TemporaryDirectory() as tmp:  # O(1) temp dir
-        for f in files:  # O(m_py) iterations
-            try:  # O(1)
-                py_compile.compile(f, cfile=os.path.join(tmp, "x.pyc"), doraise=True)  # O(file size) compile
-            except py_compile.PyCompileError as e:  # O(1)
-                exc = e.exc_value  # O(1)
-                line = getattr(exc, "lineno", 0) or 0  # O(1)
-                msg = getattr(exc, "msg", None) or str(e)  # O(1)
-                errors.append((f, line, f"SyntaxError: {msg}"))  # O(1)
-    return errors  # O(1)
+def syntax_errors(files: Iterable[str]) -> list[tuple[str, int, str]]:
+    errors: list[tuple[str, int, str]] = []
+    with tempfile.TemporaryDirectory() as tmp:  # temp dir
+        for f in files:
+            try:
+                py_compile.compile(f, cfile=os.path.join(tmp, "x.pyc"), doraise=True)
+            except py_compile.PyCompileError as e:
+                exc = e.exc_value
+                line = getattr(exc, "lineno", 0) or 0
+                msg = getattr(exc, "msg", None) or str(e)
+                errors.append((f, line, f"SyntaxError: {msg}"))
+    return errors
 
 
-def _req_name(req: object) -> str | None:  # O(len req)
-    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req) if isinstance(req, str) else None  # O(len)
-    return re.sub(r"[-.]+", "_", m.group(1)).lower() if m else None  # O(len)
+def _req_name(req: object) -> str | None:
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req) if isinstance(req, str) else None
+    return re.sub(r"[-.]+", "_", m.group(1)).lower() if m else None
 
 
-def _pyproject_deps(root: str | Path) -> tuple[set[str | None], set[str | None]]:  # O(pyproject size); (main, optional) normalised names, empty when unreadable
-    if sys.version_info < (3, 11):  # no tomllib (3.10): nothing readable | O(1)
-        return set(), set()  # O(1)
-    try:  # O(1)
-        import tomllib  # O(1)
-        data = tomllib.loads((Path(root) / "pyproject.toml").read_text(encoding="utf-8"))  # O(size)
-    except (ImportError, OSError, ValueError):  # no tomllib (3.10), no file or broken file | O(1)
-        return set(), set()  # O(1)
-    proj = data.get("project") if isinstance(data.get("project"), dict) else {}  # O(1)
-    main = {_req_name(r) for r in proj.get("dependencies") or []}  # O(deps)
-    extra = []  # O(1)
-    for v in (proj.get("optional-dependencies") or {}).values():  # O(groups)
-        extra += list(v)  # O(group)
-    for v in (data.get("dependency-groups") or {}).values():  # O(groups)
-        extra += [r for r in v if isinstance(r, str)]  # O(group)
-    uv = data.get("tool", {}).get("uv", {}) if isinstance(data.get("tool"), dict) else {}  # O(1)
-    extra += list(uv.get("dev-dependencies") or []) if isinstance(uv, dict) else []  # O(deps)
-    poetry = data.get("tool", {}).get("poetry", {}) if isinstance(data.get("tool"), dict) else {}  # O(1)
-    poetry = poetry if isinstance(poetry, dict) else {}  # O(1)
-    if isinstance(poetry.get("dependencies"), dict):  # O(1)
-        main |= {_req_name(k) for k in poetry["dependencies"] if k != "python"}  # O(deps)
-    for g in (poetry.get("group") or {}).values():  # O(groups)
-        if isinstance(g, dict) and isinstance(g.get("dependencies"), dict):  # O(1)
-            extra += list(g["dependencies"])  # O(group)
-    main -= {None}  # O(deps)
-    return main, {_req_name(r) for r in extra} - {None} - main  # O(deps)
+def _pyproject_deps(root: str | Path) -> tuple[set[str | None], set[str | None]]:
+    if sys.version_info < (3, 11):  # no tomllib (3.10): nothing readable
+        return set(), set()
+    try:
+        import tomllib
+        data = tomllib.loads((Path(root) / "pyproject.toml").read_text(encoding="utf-8"))
+    except (ImportError, OSError, ValueError):  # no tomllib (3.10), no file or broken file
+        return set(), set()
+    proj = data.get("project") if isinstance(data.get("project"), dict) else {}
+    main = {_req_name(r) for r in proj.get("dependencies") or []}
+    extra = []
+    for v in (proj.get("optional-dependencies") or {}).values():
+        extra += list(v)
+    for v in (data.get("dependency-groups") or {}).values():
+        extra += [r for r in v if isinstance(r, str)]
+    uv = data.get("tool", {}).get("uv", {}) if isinstance(data.get("tool"), dict) else {}
+    extra += list(uv.get("dev-dependencies") or []) if isinstance(uv, dict) else []
+    poetry = data.get("tool", {}).get("poetry", {}) if isinstance(data.get("tool"), dict) else {}
+    poetry = poetry if isinstance(poetry, dict) else {}
+    if isinstance(poetry.get("dependencies"), dict):
+        main |= {_req_name(k) for k in poetry["dependencies"] if k != "python"}
+    for g in (poetry.get("group") or {}).values():
+        if isinstance(g, dict) and isinstance(g.get("dependencies"), dict):
+            extra += list(g["dependencies"])
+    main -= {None}
+    return main, {_req_name(r) for r in extra} - {None} - main
 
 
-def optional_deps(root: str | Path) -> set[str | None]:  # O(pyproject size)
+def optional_deps(root: str | Path) -> set[str | None]:
     """Normalised names of optional and dev dependencies declared in root/pyproject.toml."""
-    return _pyproject_deps(root)[1]  # O(size)
+    return _pyproject_deps(root)[1]
 
 
-def import_timeout() -> float:  # seconds one import batch may run: SUPERLITE_IMPORT_TIMEOUT when a positive number, else IMPORT_TIMEOUT | O(1)
-    try:  # O(1)
-        secs = float(os.environ.get("SUPERLITE_IMPORT_TIMEOUT", ""))  # O(1)
-    except ValueError:  # O(1)
-        return IMPORT_TIMEOUT  # O(1)
-    return secs if 0 < secs < float("inf") else IMPORT_TIMEOUT  # zero, negative, nan (compares false) and inf fall back to the default | O(1)
+def import_timeout() -> float:  # seconds one import batch may run: SUPERLITE_IMPORT_TIMEOUT when a positive number, else IMPORT_TIMEOUT
+    try:
+        secs = float(os.environ.get("SUPERLITE_IMPORT_TIMEOUT", ""))
+    except ValueError:
+        return IMPORT_TIMEOUT
+    return secs if 0 < secs < float("inf") else IMPORT_TIMEOUT  # zero, negative, nan (compares false) and inf fall back to the default
 
 
-def _is_main_guard(test: ast.expr) -> bool:  # `__name__ == "__main__"`, either side | O(1)
-    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):  # O(1)
-        return False  # O(1)
-    sides = [test.left, *test.comparators]  # O(1)
-    return (any(isinstance(n, ast.Name) and n.id == "__name__" for n in sides)  # O(1)
-            and any(isinstance(n, ast.Constant) and n.value == "__main__" for n in sides))  # O(1)
+def _is_main_guard(test: ast.expr) -> bool:  # `__name__ == "__main__"`, either side
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):
+        return False
+    sides = [test.left, *test.comparators]
+    return (any(isinstance(n, ast.Name) and n.id == "__name__" for n in sides)
+            and any(isinstance(n, ast.Constant) and n.value == "__main__" for n in sides))
 
 
-def runs_on_import(path: str | Path) -> bool:  # O(file size) parse and walk; True when the module-level code runs the program (#1068)
+def runs_on_import(path: str | Path) -> bool:  # parse and walk; True when the module-level code runs the program (#1068)
     """True for a standalone script: module-level code (outside def and lambda bodies and the `if __name__ == "__main__":`
     body) reads sys.argv, parses arguments, exits or raises SystemExit."""
-    try:  # O(1)
-        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
-    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
-        return False  # O(1)
-    argv_name =any(isinstance(n, ast.ImportFrom) and n.module == "sys" and any(a.name == "argv" and not a.asname for a in n.names)  # O(nodes)
-                    for n in ast.walk(tree))  # O(nodes)
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    argv_name =any(isinstance(n, ast.ImportFrom) and n.module == "sys" and any(a.name == "argv" and not a.asname for a in n.names)
+                    for n in ast.walk(tree))
 
-    def hit(n: ast.AST) -> bool:  # O(1)
-        if isinstance(n, ast.Attribute):  # O(1)
-            if isinstance(n.value, ast.Name) and (n.value.id, n.attr) in {("sys", "argv"), ("sys", "exit"), ("os", "_exit")}:  # O(1)
-                return True  # O(1)
-            return False  # O(1)
-        if isinstance(n, ast.Name):  # O(1)
-            return argv_name and n.id == "argv" and isinstance(n.ctx, ast.Load)  # O(1)
-        if isinstance(n, ast.Call):  # O(1)
-            f = n.func  # O(1)
+    def hit(n: ast.AST) -> bool:
+        if isinstance(n, ast.Attribute):
+            if isinstance(n.value, ast.Name) and (n.value.id, n.attr) in {("sys", "argv"), ("sys", "exit"), ("os", "_exit")}:
+                return True
+            return False
+        if isinstance(n, ast.Name):
+            return argv_name and n.id == "argv" and isinstance(n.ctx, ast.Load)
+        if isinstance(n, ast.Call):
+            f = n.func
             return (isinstance(f, ast.Attribute) and f.attr in ("parse_args", "parse_known_args")) \
-                or (isinstance(f, ast.Name) and f.id in ("exit", "quit"))  # O(1)
-        if isinstance(n, ast.Raise):  # O(1)
-            e = n.exc.func if isinstance(n.exc, ast.Call) else n.exc  # O(1)
-            return isinstance(e, ast.Name) and e.id == "SystemExit"  # O(1)
-        return False  # O(1)
+                or (isinstance(f, ast.Name) and f.id in ("exit", "quit"))
+        if isinstance(n, ast.Raise):
+            e = n.exc.func if isinstance(n.exc, ast.Call) else n.exc
+            return isinstance(e, ast.Name) and e.id == "SystemExit"
+        return False
 
-    def walk(node: ast.AST) -> bool:  # O(nodes)
-        for child in ast.iter_child_nodes(node):  # O(children)
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
-                continue  # O(1)
-            if hit(child):  # O(1)
-                return True  # O(1)
-            if isinstance(child, ast.If) and _is_main_guard(child.test):  # O(1)
-                if any(walk_stmt(st) for st in child.orelse):  # O(nodes)
-                    return True  # O(1)
-                continue  # O(1)
-            if walk(child):  # O(nodes)
-                return True  # O(1)
-        return False  # O(1)
+    def walk(node: ast.AST) -> bool:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if hit(child):
+                return True
+            if isinstance(child, ast.If) and _is_main_guard(child.test):
+                if any(walk_stmt(st) for st in child.orelse):
+                    return True
+                continue
+            if walk(child):
+                return True
+        return False
 
-    def walk_stmt(st: ast.AST) -> bool:  # a statement node itself, then its children | O(nodes)
-        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
-            return False  # O(1)
-        if isinstance(st, ast.If) and _is_main_guard(st.test):  # O(1)
-            return any(walk_stmt(x) for x in st.orelse)  # O(nodes)
-        return hit(st) or walk(st)  # O(nodes)
+    def walk_stmt(st: ast.AST) -> bool:  # a statement node itself, then its children
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            return False
+        if isinstance(st, ast.If) and _is_main_guard(st.test):
+            return any(walk_stmt(x) for x in st.orelse)
+        return hit(st) or walk(st)
 
-    try:  # O(1)
-        return walk_stmt(tree)  # O(nodes)
-    except (RecursionError, MemoryError):  # too deeply nested to walk: starts_work, which reads iteratively, decides | O(1)
-        return False  # O(1)
+    try:
+        return walk_stmt(tree)
+    except (RecursionError, MemoryError):  # too deeply nested to walk: starts_work, which reads iteratively, decides
+        return False
 
 
 _WORK_NAMES = {"os.system", "os.popen", "os.fork", "os.forkpty", "os.startfile", "pty.spawn", "asyncio.run", "asyncio.create_subprocess_exec",
-               "asyncio.create_subprocess_shell", "threading.Thread", "threading.Timer", "_thread.start_new_thread", "_thread.start_new"}  # O(1)
-_WORK_LAST = {"ThreadPoolExecutor", "ProcessPoolExecutor", "Popen", "run_until_complete", "run_forever"}  # O(1)
+               "asyncio.create_subprocess_shell", "threading.Thread", "threading.Timer", "_thread.start_new_thread", "_thread.start_new"}
+_WORK_LAST = {"ThreadPoolExecutor", "ProcessPoolExecutor", "Popen", "run_until_complete", "run_forever"}
 _SETUP_NAMES = {"sys.setrecursionlimit", "sys.set_int_max_str_digits", "csv.field_size_limit", "atexit.register", "faulthandler.enable",
-                "mimetypes.add_type", "mimetypes.init", "locale.setlocale", "random.seed", "codecs.register", "copyreg.pickle"}  # O(1)
-_SETUP_PREFIX = ("sys.path.", "os.environ.", "logging.", "warnings.")  # O(1)
-_CONTAINER_METHODS = {"append", "extend", "insert", "update", "add", "setdefault", "discard", "remove", "pop", "clear", "sort"}  # O(1)
+                "mimetypes.add_type", "mimetypes.init", "locale.setlocale", "random.seed", "codecs.register", "copyreg.pickle"}
+_SETUP_PREFIX = ("sys.path.", "os.environ.", "logging.", "warnings.")
+_CONTAINER_METHODS = {"append", "extend", "insert", "update", "add", "setdefault", "discard", "remove", "pop", "clear", "sort"}
 
 
-def _aliases(tree: ast.Module) -> dict[str, str]:  # O(nodes)
-    alias = {}  # name bound by an import -> dotted target | O(imports)
-    for n in _import_time_nodes(tree, alias):  # the code that runs at import; it reads alias as filled so far (t.TYPE_CHECKING) | O(nodes)
-        if isinstance(n, ast.Import):  # O(1)
-            for a in n.names:  # O(1)
-                alias[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]  # O(1)
-        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:  # O(1)
-            for a in n.names:  # O(1)
-                if a.name != "*":  # O(1)
-                    alias[a.asname or a.name] = f"{n.module}.{a.name}"  # O(1)
-    return alias  # O(1)
+def _aliases(tree: ast.Module) -> dict[str, str]:
+    alias = {}  # name bound by an import -> dotted target
+    for n in _import_time_nodes(tree, alias):  # the code that runs at import; it reads alias as filled so far (t.TYPE_CHECKING)
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                alias[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            for a in n.names:
+                if a.name != "*":
+                    alias[a.asname or a.name] = f"{n.module}.{a.name}"
+    return alias
 
 
-def _dotted(func: ast.expr, alias: dict[str, str]) -> str:  # dotted name of a Name or Attribute chain over a Name, else the last attribute | O(depth)
-    parts = []  # O(1)
-    while isinstance(func, ast.Attribute):  # O(depth)
-        parts.append(func.attr)  # O(1)
-        func = func.value  # O(1)
-    if isinstance(func, ast.Name):  # O(1)
-        return ".".join([alias.get(func.id, func.id), *reversed(parts)])  # O(depth)
-    return parts[0] if parts else ""  # O(1)
+def _dotted(func: ast.expr, alias: dict[str, str]) -> str:  # dotted name of a Name or Attribute chain over a Name, else the last attribute
+    parts = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
+    if isinstance(func, ast.Name):
+        return ".".join([alias.get(func.id, func.id), *reversed(parts)])
+    return parts[0] if parts else ""
 
 
-def _import_time_nodes(tree: ast.AST, alias: dict[str, str]) -> Iterator[ast.AST]:  # O(nodes)
+def _import_time_nodes(tree: ast.AST, alias: dict[str, str]) -> Iterator[ast.AST]:
     """The nodes of the module-level code that runs on import, pre-order in source order. An explicit stack: a generated
     module nests deeper than the recursion limit."""
-    stack = [tree]  # O(1)
-    while stack:  # O(nodes)
-        node = stack.pop()  # O(1)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):  # O(1)
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             # decorators and default values run at import, the body does not; a keyword-only argument may have none
-            run = [e for e in [*getattr(node, "decorator_list", []), *node.args.defaults, *node.args.kw_defaults] if e is not None]  # O(exprs)
-        elif isinstance(node, ast.If) and (_is_main_guard(node.test) or _dotted(node.test, alias) == "typing.TYPE_CHECKING"):  # O(depth)
-            run = node.orelse  # the body never runs at import | O(1)
+            run = [e for e in [*getattr(node, "decorator_list", []), *node.args.defaults, *node.args.kw_defaults] if e is not None]
+        elif isinstance(node, ast.If) and (_is_main_guard(node.test) or _dotted(node.test, alias) == "typing.TYPE_CHECKING"):
+            run = node.orelse  # the body never runs at import
         else:
-            yield node  # O(1)
-            run = list(ast.iter_child_nodes(node))  # O(children)
-        stack.extend(reversed(run))  # O(children)
+            yield node
+            run = list(ast.iter_child_nodes(node))
+        stack.extend(reversed(run))
 
 
-def starts_work(path: str | Path) -> str | None:  # O(file size) parse and walk; a reason when the module-level code starts work or makes a non-setup call, else None (#1457)
+def starts_work(path: str | Path) -> str | None:  # parse and walk; a reason when the module-level code starts work or makes a non-setup call, else None (#1457)
     """Why importing the file would run work (a process, thread, pool or event loop, or an unguarded top-level call that is no
     setup call), or None. Module-level code only: def bodies, lambda bodies, `if __name__ == "__main__":` and
     `if TYPE_CHECKING:` bodies are never read. A file too deeply nested to parse reads like a syntax error: None."""
-    try:  # O(1)
-        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
-    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
-        return None  # O(1)
-    alias = _aliases(tree)  # O(nodes)
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    alias = _aliases(tree)
 
-    def resolve(func: ast.expr) -> str:  # O(depth)
-        return _dotted(func, alias)  # O(depth)
+    def resolve(func: ast.expr) -> str:
+        return _dotted(func, alias)
 
-    calls, stmts = [], []  # Call nodes, and Expr statement values, of the module-level code | O(nodes)
-    loggers = set()  # names assigned from logging.getLogger(...) | O(assignments)
-    contexts = set()  # names assigned from multiprocessing.get_context(...) | O(assignments)
-    named = {"logging.getLogger": loggers, "multiprocessing.get_context": contexts}  # O(1)
-    for node in _import_time_nodes(tree, alias):  # O(nodes)
-        if isinstance(node, ast.Call):  # O(1)
-            calls.append(node)  # O(1)
-        elif isinstance(node, ast.Expr):  # O(1)
-            stmts.append(node.value)  # O(1)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call) and (made := resolve(node.value.func)) in named:  # O(depth)
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]  # O(1)
-            named[made].update(t.id for t in targets if isinstance(t, ast.Name))  # O(targets)
+    calls, stmts = [], []  # Call nodes, and Expr statement values, of the module-level code
+    loggers = set()  # names assigned from logging.getLogger(...)
+    contexts = set()  # names assigned from multiprocessing.get_context(...)
+    named = {"logging.getLogger": loggers, "multiprocessing.get_context": contexts}
+    for node in _import_time_nodes(tree, alias):
+        if isinstance(node, ast.Call):
+            calls.append(node)
+        elif isinstance(node, ast.Expr):
+            stmts.append(node.value)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call) and (made := resolve(node.value.func)) in named:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            named[made].update(t.id for t in targets if isinstance(t, ast.Name))
 
-    def sets_up_logging(func: ast.expr) -> bool:  # the callee chain, looking through Calls, starts at logging, warnings or a logger | O(depth)
-        parts = []  # O(1)
-        while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
-            if isinstance(func, ast.Attribute):  # O(1)
-                parts.append(func.attr)  # O(1)
-                func = func.value  # O(1)
+    def sets_up_logging(func: ast.expr) -> bool:  # the callee chain, looking through Calls, starts at logging, warnings or a logger
+        parts = []
+        while isinstance(func, (ast.Attribute, ast.Call)):
+            if isinstance(func, ast.Attribute):
+                parts.append(func.attr)
+                func = func.value
             else:
-                func = func.func  # O(1)
-        if not isinstance(func, ast.Name) or not parts:  # O(1)
-            return False  # O(1)
-        return func.id in loggers or ".".join([alias.get(func.id, func.id), *reversed(parts)]).startswith(("logging.", "warnings."))  # O(depth)
+                func = func.func
+        if not isinstance(func, ast.Name) or not parts:
+            return False
+        return func.id in loggers or ".".join([alias.get(func.id, func.id), *reversed(parts)]).startswith(("logging.", "warnings."))
 
-    def call_root(func: ast.expr) -> str | None:  # the innermost callee of a chain that passes through Calls, else None | O(depth)
-        root = None  # O(1)
-        while isinstance(func, (ast.Attribute, ast.Call)):  # O(depth)
-            if isinstance(func, ast.Call):  # O(1)
-                root = func = func.func  # O(1)
+    def call_root(func: ast.expr) -> str | None:  # the innermost callee of a chain that passes through Calls, else None
+        root = None
+        while isinstance(func, (ast.Attribute, ast.Call)):
+            if isinstance(func, ast.Call):
+                root = func = func.func
             else:
-                func = func.value  # O(1)
-        return None if root is None else resolve(root)  # O(depth)
+                func = func.value
+        return None if root is None else resolve(root)
 
-    for c in sorted(calls, key=lambda c: (c.lineno, c.col_offset)):  # rule 1: source order | O(n log n)
-        name = resolve(c.func)  # O(depth)
-        last = name.rsplit(".", 1)[-1]  # O(1)
-        root = call_root(c.func)  # O(depth)
-        f = c.func  # O(1)
-        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in contexts:  # a context held in a name | O(1)
-            root = "multiprocessing.get_context"  # O(1)
-        if root and root.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}:  # O(1)
-            return f"top-level code starts work: {root}().{last} at line {c.lineno}"  # O(1)
+    for c in sorted(calls, key=lambda c: (c.lineno, c.col_offset)):  # rule 1: source order
+        name = resolve(c.func)
+        last = name.rsplit(".", 1)[-1]
+        root = call_root(c.func)
+        f = c.func
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in contexts:  # a context held in a name
+            root = "multiprocessing.get_context"
+        if root and root.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}:
+            return f"top-level code starts work: {root}().{last} at line {c.lineno}"
         if (name.startswith(("subprocess.", "concurrent.futures.", "os.exec", "os.spawn", "os.posix_spawn")) or name in _WORK_NAMES
-                or (name.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}) or last in _WORK_LAST):  # O(1)
-            return f"top-level code starts work: {name} at line {c.lineno}"  # O(1)
-    for value in sorted(stmts, key=lambda v: (v.lineno, v.col_offset)):  # rule 2: an unguarded call that is no setup call | O(n log n)
-        queue = [value]  # breadth first, the outermost call first, lambda bodies skipped | O(1)
-        call = None  # O(1)
-        while queue and call is None:  # O(nodes)
-            n = queue.pop(0)  # O(1)
-            if isinstance(n, ast.Lambda):  # O(1)
-                continue  # O(1)
-            if isinstance(n, ast.Call):  # O(1)
-                call = n  # O(1)
-                break  # O(1)
-            queue.extend(ast.iter_child_nodes(n))  # O(children)
-        if call is None:  # O(1)
-            continue  # O(1)
-        name = resolve(call.func)  # O(depth)
-        f = call.func  # O(1)
-        if (name in _SETUP_NAMES or name.startswith(_SETUP_PREFIX) or sets_up_logging(f)  # O(depth)
-                or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in alias and f.attr in _CONTAINER_METHODS)):  # O(1)
-            continue  # O(1)
-        try:  # O(1)
-            shown = ast.unparse(f)[:60]  # recursive | O(nodes)
-        except RecursionError:  # O(1)
-            shown = name  # O(1)
-        return f'top-level call {shown} at line {call.lineno} outside if __name__ == "__main__"'  # O(1)
-    return None  # O(1)
+                or (name.startswith("multiprocessing.") and last in {"Process", "Pool", "ThreadPool", "Manager"}) or last in _WORK_LAST):
+            return f"top-level code starts work: {name} at line {c.lineno}"
+    for value in sorted(stmts, key=lambda v: (v.lineno, v.col_offset)):  # rule 2: an unguarded call that is no setup call
+        queue = [value]  # breadth first, the outermost call first, lambda bodies skipped
+        call = None
+        while queue and call is None:
+            n = queue.pop(0)
+            if isinstance(n, ast.Lambda):
+                continue
+            if isinstance(n, ast.Call):
+                call = n
+                break
+            queue.extend(ast.iter_child_nodes(n))
+        if call is None:
+            continue
+        name = resolve(call.func)
+        f = call.func
+        if (name in _SETUP_NAMES or name.startswith(_SETUP_PREFIX) or sets_up_logging(f)
+                or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in alias and f.attr in _CONTAINER_METHODS)):
+            continue
+        try:
+            shown = ast.unparse(f)[:60]  # recursive
+        except RecursionError:
+            shown = name
+        return f'top-level call {shown} at line {call.lineno} outside if __name__ == "__main__"'
+    return None
 
 
-def _module_imports(path: str | Path) -> list[tuple[int, list[str], list[str]]]:  # O(file size) parse and walk; (level, module parts, imported names) per module-level import, in source order
-    try:  # O(1)
-        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))  # O(size)
-    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # O(1)
-        return []  # O(1)
-    found: list[tuple[int, list[str], list[str]]] = []  # O(1)
-    for node in _import_time_nodes(tree, _aliases(tree)):  # the same code starts_work reads | O(nodes)
-        if isinstance(node, ast.Import):  # O(1)
-            found.extend((0, a.name.split("."), []) for a in node.names)  # O(names)
-        elif isinstance(node, ast.ImportFrom):  # O(1)
-            found.append((node.level, node.module.split(".") if node.module else [], [a.name for a in node.names if a.name != "*"]))  # O(names)
-    return found  # O(1)
+def _module_imports(path: str | Path) -> list[tuple[int, list[str], list[str]]]:  # parse and walk; (level, module parts, imported names) per module-level import, in source order
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    found: list[tuple[int, list[str], list[str]]] = []
+    for node in _import_time_nodes(tree, _aliases(tree)):  # the same code starts_work reads
+        if isinstance(node, ast.Import):
+            found.extend((0, a.name.split("."), []) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.level, node.module.split(".") if node.module else [], [a.name for a in node.names if a.name != "*"]))
+    return found
 
 
-def _import_files(root: Path, cur: str, statement: tuple[int, list[str], list[str]], shared: Sequence[PurePosixPath]) -> list[str]:  # O(depth * (bases + names)) lookups; the project files one import statement of `cur` runs
-    level, parts, names = statement  # O(1)
-    folder = PurePosixPath(cur).parent  # O(depth)
-    stems = [*(parts[:i] for i in range(1, len(parts) + 1)), *([*parts, n] for n in names)]  # each package, the module, each submodule | O(parts + names)
-    if level:  # relative: the file's own folder, level - 1 folders up | O(1)
-        if level - 1 > len(folder.parts):  # above root | O(1)
-            return []  # O(1)
-        for _ in range(level - 1):  # O(level)
-            folder = folder.parent  # O(1)
-        bases = [folder]  # O(1)
+def _import_files(root: Path, cur: str, statement: tuple[int, list[str], list[str]], shared: Sequence[PurePosixPath]) -> list[str]:  # lookups; the project files one import statement of `cur` runs
+    level, parts, names = statement
+    folder = PurePosixPath(cur).parent
+    stems = [*(parts[:i] for i in range(1, len(parts) + 1)), *([*parts, n] for n in names)]  # each package, the module, each submodule
+    if level:  # relative: the file's own folder, level - 1 folders up
+        if level - 1 > len(folder.parts):  # above root
+            return []
+        for _ in range(level - 1):
+            folder = folder.parent
+        bases = [folder]
     else:
-        package_base = folder  # O(1)
-        while package_base.parts and (root / package_base / "__init__.py").is_file():  # O(depth)
-            package_base = package_base.parent  # O(1)
+        package_base = folder
+        while package_base.parts and (root / package_base / "__init__.py").is_file():
+            package_base = package_base.parent
         # every base that has the name, in the import driver's search order: which one Python takes is not guessed
-        bases = [b for b in dict.fromkeys([*shared, package_base, folder])  # O(bases); none left: stdlib or site-packages
-                 if (root / b / (parts[0] + ".py")).is_file() or (root / b / parts[0]).is_dir()]  # O(1)
-    out = []  # O(1)
-    for base in bases:  # O(bases)
-        for stem in stems:  # a plain folder adds nothing itself | O(parts + names)
-            target = base.joinpath(*stem)  # O(depth)
-            for f in (target / "__init__.py", target.parent / (target.name + ".py")):  # a package wins over a module | O(1)
-                if (root / f).is_file():  # O(1)
-                    out.append(f.as_posix())  # O(depth)
-                    break  # O(1)
-    return out  # O(1)
+        bases = [b for b in dict.fromkeys([*shared, package_base, folder])  # none left: stdlib or site-packages
+                 if (root / b / (parts[0] + ".py")).is_file() or (root / b / parts[0]).is_dir()]
+    out = []
+    for base in bases:
+        for stem in stems:  # a plain folder adds nothing itself
+            target = base.joinpath(*stem)
+            for f in (target / "__init__.py", target.parent / (target.name + ".py")):  # a package wins over a module
+                if (root / f).is_file():
+                    out.append(f.as_posix())
+                    break
+    return out
 
 
-def imports_work(rel: str | PurePosixPath, root: str | Path, roots: Sequence[str] = (), cache: dict[Any, Any] | None = None) -> str | None:  # O(files in the closure * file size); each file parsed once per cache
+def imports_work(rel: str | PurePosixPath, root: str | Path, roots: Sequence[str] = (), cache: dict[Any, Any] | None = None) -> str | None:  # each file parsed once per cache
     """`imports F (<starts_work reason>)` for the first project file F that importing rel would run and whose module-level code
     calls a work starter (a top-level call statement there does not count), or None. Breadth first in source order: rel's
     package `__init__.py` files, its module-level imports, then theirs; never rel."""
-    root = Path(root)  # O(1)
-    cache = {} if cache is None else cache  # path -> starts_work reason; ("imports", path) -> its import statements | O(1)
-    rel = PurePosixPath(rel).as_posix()  # O(len)
-    listed = sorted((os.path.normpath(r).replace(os.sep, "/") for r in roots), key=len, reverse=True)  # O(r log r)
-    src = ["src"] if (root / "src").is_dir() else []  # O(1)
-    order = [*pyroots.config_roots(root, rel), ".", *src, *listed]  # IMPORT_DRIVER's sys.path order | O(r)
-    shared = [PurePosixPath(b) for b in order if b != ".." and not b.startswith(("../", "/"))]  # inside root only | O(r)
+    root = Path(root)
+    cache = {} if cache is None else cache  # path -> starts_work reason; ("imports", path) -> its import statements
+    rel = PurePosixPath(rel).as_posix()
+    listed = sorted((os.path.normpath(r).replace(os.sep, "/") for r in roots), key=len, reverse=True)
+    src = ["src"] if (root / "src").is_dir() else []
+    order = [*pyroots.config_roots(root, rel), ".", *src, *listed]  # IMPORT_DRIVER's sys.path order
+    shared = [PurePosixPath(b) for b in order if b != ".." and not b.startswith(("../", "/"))]  # inside root only
 
-    def imported(cur: str) -> list[str]:  # O(statements * depth)
-        key = ("imports", cur)  # O(1)
-        if key not in cache:  # O(1)
-            cache[key] = _module_imports(root / cur)  # O(size)
-        return [f for st in cache[key] for f in _import_files(Path(root), cur, st, shared)]  # O(statements)
+    def imported(cur: str) -> list[str]:
+        key = ("imports", cur)
+        if key not in cache:
+            cache[key] = _module_imports(root / cur)
+        return [f for st in cache[key] for f in _import_files(Path(root), cur, st, shared)]
 
-    packages = [(p / "__init__.py").as_posix() for p in reversed(PurePosixPath(rel).parents) if p.parts]  # outermost first | O(depth)
-    queue = [*(f for f in packages if (root / f).is_file()), *imported(rel)]  # O(depth + statements)
-    seen = {rel}  # O(1)
-    for cur in queue:  # grows while read: breadth first | O(files)
-        if cur in seen:  # O(1)
-            continue  # O(1)
-        seen.add(cur)  # O(1)
-        if cur not in cache:  # O(1)
-            cache[cur] = starts_work(root / cur)  # O(size)
-        if cache[cur] is not None and cache[cur].startswith("top-level code starts work: "):  # rule 1 only; a rule 2 call is walked through | O(1)
-            return f"imports {cur} ({cache[cur]})"  # O(1)
-        queue.extend(imported(cur))  # O(statements)
-    return None  # O(1)
+    packages = [(p / "__init__.py").as_posix() for p in reversed(PurePosixPath(rel).parents) if p.parts]  # outermost first
+    queue = [*(f for f in packages if (root / f).is_file()), *imported(rel)]
+    seen = {rel}
+    for cur in queue:  # grows while read: breadth first
+        if cur in seen:
+            continue
+        seen.add(cur)
+        if cur not in cache:
+            cache[cur] = starts_work(root / cur)
+        if cache[cur] is not None and cache[cur].startswith("top-level code starts work: "):  # rule 1 only; a rule 2 call is walked through
+            return f"imports {cur} ({cache[cur]})"
+        queue.extend(imported(cur))
+    return None
 
 
-def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root: str | Path = ".", notes: list[tuple[str, str, int, str]] | None = None, stubs: Collection[str] | None = None) -> list[tuple[str, int, str]]:  # O(m_py * import cost) + 1 process spawn (batched)
+def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root: str | Path = ".", notes: list[tuple[str, str, int, str]] | None = None, stubs: Collection[str] | None = None) -> list[tuple[str, int, str]]:
     """Import every file once under the project's own environment (_pyrun.project_env: its interpreter, else uv run).
     Files no import can name are skipped, and so is a script whose top-level code runs the program (#1068); a missing
     optional dependency is a warning; a missing declared main dependency, or a uv environment that never started the
@@ -609,360 +603,360 @@ def import_errors(files: Sequence[str], roots: Sequence[str] | None = None, root
     level, at any depth, whose module-level code calls one; a top-level call statement there does not count; imports_work):
     the same note, naming that file.
     A `NotImplementedError: <id>` whose id is in stubs (another task's planned placeholder, #1174) is a ("stub", ...) note."""
-    if not files:  # O(1)
-        return []  # O(1)
-    scripts = [f for f in files if runs_on_import(Path(root) / f)]  # O(total size)
-    work = {f: why for f in files if f not in scripts and (why := starts_work(Path(root) / f))}  # compiled only, never imported (#1457) | O(total size)
-    if notes is not None:  # O(1)
-        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in work.items())  # O(m)
-    files = [f for f in files if f not in work]  # O(m)
-    cache = {}  # shared, so each project file is parsed once per call | O(1)
-    reached = {f: why for f in files if f not in scripts and (why := imports_work(f, root, roots or (), cache))}  # its import would run a work file | O(closure size)
-    if notes is not None:  # O(1)
-        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in reached.items())  # O(m)
-    files = [f for f in files if f not in reached]  # O(m)
-    if not files:  # no process starts for a batch of work files | O(1)
-        return []  # O(1)
-    cmd, venv_note = _pyrun.project_env(root)  # O(d + P) file lookups, never run
-    if venv_note and notes is not None:  # the main checkout's environment, or the tree's own (#1140) | O(1)
-        notes.append(("venv", "", 0, venv_note))  # O(1)
-    uv = len(cmd) > 1  # the uv run command | O(1)
-    shown = " ".join(cmd) if uv else os.path.abspath(cmd[0])  # O(a)
-    secs = import_timeout()  # O(1)
+    if not files:
+        return []
+    scripts = [f for f in files if runs_on_import(Path(root) / f)]
+    work = {f: why for f in files if f not in scripts and (why := starts_work(Path(root) / f))}  # compiled only, never imported (#1457)
+    if notes is not None:
+        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in work.items())
+    files = [f for f in files if f not in work]
+    cache = {}  # shared, so each project file is parsed once per call
+    reached = {f: why for f in files if f not in scripts and (why := imports_work(f, root, roots or (), cache))}  # its import would run a work file
+    if notes is not None:
+        notes.extend(("skip", f, 0, f"compiled only: {why}") for f, why in reached.items())
+    files = [f for f in files if f not in reached]
+    if not files:  # no process starts for a batch of work files
+        return []
+    cmd, venv_note = _pyrun.project_env(root)
+    if venv_note and notes is not None:  # the main checkout's environment, or the tree's own (#1140)
+        notes.append(("venv", "", 0, venv_note))
+    uv = len(cmd) > 1  # the uv run command
+    shown = " ".join(cmd) if uv else os.path.abspath(cmd[0])
+    secs = import_timeout()
 
-    def gap(why: str) -> list[tuple[str, int, str]]:  # O(m) one env note per file, nothing blocks
-        if notes is not None:  # O(1)
-            notes.extend(("env", f, 0, f"import check not run under {shown}: {why} (environment gap, not blocking)") for f in files)  # O(m)
-        return []  # O(1)
-    per_file = {f: c for f in files if (c := pyroots.config_roots(root, f))}  # O(m * depth)
-    try:  # O(1)
-        r = subprocess.run([*cmd, "-I", "-c", IMPORT_DRIVER, str(root), json.dumps(list(roots or [])), *files],  # O(output) + process spawn
-                           capture_output=True, text=True, encoding="utf-8", timeout=secs,  # O(1)
-                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "SUPERLITE_IMPORT_SCRIPTS": json.dumps(scripts), "SUPERLITE_IMPORT_FILE_ROOTS": json.dumps(per_file)})  # O(1)
-    except OSError as e:  # a venv interpreter that cannot start (not executable, wrong platform): a block, not a traceback | O(1)
-        return [(files[0], 0, f"import check crashed under {shown}: {e}"[:300])]  # O(1)
-    except subprocess.TimeoutExpired as e:  # a top-level import that blocks: a check result naming the file, not a crash | O(output)
-        got = e.stdout or ""  # bytes or None after the kill | O(1)
-        got = got.decode("utf-8", errors="replace") if isinstance(got, bytes) else got  # O(output)
-        marks = [ln[len(IMPORT_MARK):] for ln in got.splitlines() if ln.startswith(IMPORT_MARK)]  # O(output)
-        if uv and not marks:  # uv still building the environment: no check ran | O(1)
-            return gap(f"the environment did not start in {secs:g} s")  # O(m)
-        msg = (f"TimeoutExpired: import did not finish in {secs:g} s "  # O(1)
-               '(top-level code that blocks: move it under if __name__ == "__main__":)')  # O(1)
-        return [(marks[-1] if marks else files[0], 0, msg)]  # O(1)
-    try:  # O(1)
-        out = json.loads(r.stdout.strip().splitlines()[-1])  # O(output)
-    except (IndexError, json.JSONDecodeError):  # O(1)
-        if uv and IMPORT_MARK not in r.stdout:  # uv failed before the check started | O(output)
-            return gap(r.stderr.strip()[-150:])  # O(m)
-        return [(files[0], 0, f"import check crashed under {shown}: {r.stderr.strip()[-150:]}")]  # O(1) absolute, so the log names the exact file
-    main, optional = _pyproject_deps(root) if any(not f.get("skip") for f in out) else (set(), set())  # O(size)
-    errors: list[tuple[str, int, str]] = []  # O(1)
-    for f in out:  # O(failures)
-        if f.get("skip"):  # O(1)
-            if notes is not None:  # O(1)
-                notes.append(("skip", f["file"], 0, f["skip"] if isinstance(f["skip"], str) else "no module name"))  # O(1)
-            continue  # O(1)
-        st = re.match(r"NotImplementedError: ([A-Z]{1,3}\d+[A-Za-z]?)(?![A-Za-z0-9])", f["error"])  # O(len)
-        if st and st.group(1) in (stubs or ()):  # another task's planned stub, #1174 | O(1)
-            if notes is not None:  # O(1)
-                notes.append(("stub", f["file"], f["line"], f"{f['error']} (import reaches {st.group(1)}'s stub, not blocking)"))  # O(1)
-            continue  # O(1)
-        m = re.match(r"ModuleNotFoundError: No module named '([^'.]+)", f["error"])  # O(len)
-        name = re.sub(r"[-.]+", "_", m.group(1)).lower() if m else None  # O(len)
-        if name and name in optional and name not in main:  # O(1)
-            if notes is not None:  # O(1)
-                notes.append(("warn", f["file"], f["line"], f["error"]))  # O(1)
-            continue  # O(1)
-        if name and name in main and re.fullmatch(r"ModuleNotFoundError: No module named '[^'.]+'", f["error"]):  # a declared dependency missing from the environment | O(1)
-            if notes is not None:  # O(1)
-                notes.append(("env", f["file"], f["line"], f"{f['error']} (declared dependency not installed under {shown}{GAP_TAIL}"))  # O(1)
-            continue  # O(1)
-        err = f["error"]  # O(1)
-        if m:  # a package that sits in the repo outside the import roots: name the pythonpath fix (#712) | O(1)
-            d = pyroots.hint(root, m.group(1), list(roots or []), f["file"])  # O(d)
-            if d:  # O(1)
-                err = err + "; " + pyroots.advice(root, [d])  # O(1)
-        errors.append((f["file"], f["line"], err))  # O(1)
-    return errors  # O(failures)
-
-
-def is_fixture(path: str) -> bool:  # a script under a fixtures/ folder is data for a test, not a module | O(len path)
-    return "fixtures" in PurePosixPath(path.replace("\\", "/")).parts[:-1]  # O(len path)
+    def gap(why: str) -> list[tuple[str, int, str]]:  # one env note per file, nothing blocks
+        if notes is not None:
+            notes.extend(("env", f, 0, f"import check not run under {shown}: {why} (environment gap, not blocking)") for f in files)
+        return []
+    per_file = {f: c for f in files if (c := pyroots.config_roots(root, f))}
+    try:
+        r = subprocess.run([*cmd, "-I", "-c", IMPORT_DRIVER, str(root), json.dumps(list(roots or [])), *files],
+                           capture_output=True, text=True, encoding="utf-8", timeout=secs,
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "SUPERLITE_IMPORT_SCRIPTS": json.dumps(scripts), "SUPERLITE_IMPORT_FILE_ROOTS": json.dumps(per_file)})
+    except OSError as e:  # a venv interpreter that cannot start (not executable, wrong platform): a block, not a traceback
+        return [(files[0], 0, f"import check crashed under {shown}: {e}"[:300])]
+    except subprocess.TimeoutExpired as e:  # a top-level import that blocks: a check result naming the file, not a crash
+        got = e.stdout or ""  # bytes or None after the kill
+        got = got.decode("utf-8", errors="replace") if isinstance(got, bytes) else got
+        marks = [ln[len(IMPORT_MARK):] for ln in got.splitlines() if ln.startswith(IMPORT_MARK)]
+        if uv and not marks:  # uv still building the environment: no check ran
+            return gap(f"the environment did not start in {secs:g} s")
+        msg = (f"TimeoutExpired: import did not finish in {secs:g} s "
+               '(top-level code that blocks: move it under if __name__ == "__main__":)')
+        return [(marks[-1] if marks else files[0], 0, msg)]
+    try:
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        if uv and IMPORT_MARK not in r.stdout:  # uv failed before the check started
+            return gap(r.stderr.strip()[-150:])
+        return [(files[0], 0, f"import check crashed under {shown}: {r.stderr.strip()[-150:]}")]  # absolute, so the log names the exact file
+    main, optional = _pyproject_deps(root) if any(not f.get("skip") for f in out) else (set(), set())
+    errors: list[tuple[str, int, str]] = []
+    for f in out:
+        if f.get("skip"):
+            if notes is not None:
+                notes.append(("skip", f["file"], 0, f["skip"] if isinstance(f["skip"], str) else "no module name"))
+            continue
+        st = re.match(r"NotImplementedError: ([A-Z]{1,3}\d+[A-Za-z]?)(?![A-Za-z0-9])", f["error"])
+        if st and st.group(1) in (stubs or ()):  # another task's planned stub, #1174
+            if notes is not None:
+                notes.append(("stub", f["file"], f["line"], f"{f['error']} (import reaches {st.group(1)}'s stub, not blocking)"))
+            continue
+        m = re.match(r"ModuleNotFoundError: No module named '([^'.]+)", f["error"])
+        name = re.sub(r"[-.]+", "_", m.group(1)).lower() if m else None
+        if name and name in optional and name not in main:
+            if notes is not None:
+                notes.append(("warn", f["file"], f["line"], f["error"]))
+            continue
+        if name and name in main and re.fullmatch(r"ModuleNotFoundError: No module named '[^'.]+'", f["error"]):  # a declared dependency missing from the environment
+            if notes is not None:
+                notes.append(("env", f["file"], f["line"], f"{f['error']} (declared dependency not installed under {shown}{GAP_TAIL}"))
+            continue
+        err = f["error"]
+        if m:  # a package that sits in the repo outside the import roots: name the pythonpath fix (#712)
+            d = pyroots.hint(root, m.group(1), list(roots or []), f["file"])
+            if d:
+                err = err + "; " + pyroots.advice(root, [d])
+        errors.append((f["file"], f["line"], err))
+    return errors
 
 
-def is_module(path: str) -> bool:  # O(len path)
-    name = Path(path).name  # O(1)
-    return (path.endswith(".py") and not name.startswith("test_")  # O(1)
-            and not name.endswith("_test.py") and name not in ("conftest.py", "__main__.py")  # O(1)
-            and not is_fixture(path))  # O(len path)
+def is_fixture(path: str) -> bool:  # a script under a fixtures/ folder is data for a test, not a module
+    return "fixtures" in PurePosixPath(path.replace("\\", "/")).parts[:-1]
 
 
-def append_ledger(ledger: str | Path, line: str) -> None:  # O(1) file I/O
-    p = Path(ledger)  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    line = SURROGATE.sub("\ufffd", line)  # O(len line)
-    new = not p.exists() or p.stat().st_size == 0  # O(1) stat
-    with open(p, "a", encoding="utf-8", newline="\n") as f:  # O(1)
-        if new:  # O(1)
-            f.write("# Progress ledger\n\n")  # O(1)
-        f.write(line + "\n")  # O(1)
+def is_module(path: str) -> bool:
+    name = Path(path).name
+    return (path.endswith(".py") and not name.startswith("test_")
+            and not name.endswith("_test.py") and name not in ("conftest.py", "__main__.py")
+            and not is_fixture(path))
 
 
-def setup_exclude() -> bool:  # O(x) + process spawn
+def append_ledger(ledger: str | Path, line: str) -> None:
+    p = Path(ledger)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    line = SURROGATE.sub("\ufffd", line)
+    new = not p.exists() or p.stat().st_size == 0
+    with open(p, "a", encoding="utf-8", newline="\n") as f:
+        if new:
+            f.write("# Progress ledger\n\n")
+        f.write(line + "\n")
+
+
+def setup_exclude() -> bool:
     """Add `.superlite/` to the repo's .git/info/exclude (idempotent); True if it did."""
-    r = git("rev-parse", "--git-path", "info/exclude", check=False)  # O(output) + process spawn
-    if r.returncode != 0 or not r.stdout.strip():  # O(1)
-        return False  # O(1)
-    p = Path(r.stdout.strip())  # O(1)
-    try:  # O(1)
-        old = p.read_text(encoding="utf-8") if p.exists() else ""  # O(x) read
-        if any(ln.strip() in (".superlite", ".superlite/") for ln in old.splitlines()):  # O(x)
-            return False  # O(1)
-        p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-        with open(p, "a", encoding="utf-8", newline="\n") as f:  # O(1)
-            f.write(("" if not old or old.endswith("\n") else "\n") + ".superlite/\n")  # O(1)
-    except OSError:  # O(1)
-        return False  # O(1)
-    return True  # O(1)
+    r = git("rev-parse", "--git-path", "info/exclude", check=False)
+    if r.returncode != 0 or not r.stdout.strip():
+        return False
+    p = Path(r.stdout.strip())
+    try:
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
+        if any(ln.strip() in (".superlite", ".superlite/") for ln in old.splitlines()):
+            return False
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8", newline="\n") as f:
+            f.write(("" if not old or old.endswith("\n") else "\n") + ".superlite/\n")
+    except OSError:
+        return False
+    return True
 
 
-def spawn_background(cmd: Sequence[str]) -> None:  # O(1) + process spawn
-    kw: dict[str, Any] = {}  # O(1)
-    if os.name == "nt":  # O(1)
-        kw["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_GROUP (not DETACHED: it makes NO_WINDOW ignored and console children pop windows) | O(1)
-    else:  # O(1)
-        kw["start_new_session"] = True  # O(1)
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # O(1) + process spawn
-                     stderr=subprocess.DEVNULL, **kw)  # O(1)
+def spawn_background(cmd: Sequence[str]) -> None:
+    kw: dict[str, Any] = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_GROUP (not DETACHED: it makes NO_WINDOW ignored and console children pop windows)
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, **kw)
 
 
-def probe_categories(plan: str | Path) -> str:  # O(L + categories)
+def probe_categories(plan: str | Path) -> str:
     """Union of the Review Focus categories in the plan, comma separated ("" if none).
 
     There is no plan or progress source for the app type, so --app-type is not passed."""
-    try:  # O(1)
-        import pt_review  # O(1) after first import
-        cats: list[str] = []  # O(1)
-        for _pkg, cs in pt_review.focus_packages(pt_review.parse_plan(plan)):  # O(L) parse; O(packages) iterations
-            cats += [c for c in cs if c not in cats]  # O(categories^2), categories <= 6
-        return ",".join(cats)  # O(categories)
-    except Exception:  # O(1)
-        return ""  # O(1)
+    try:
+        import pt_review  # after first import
+        cats: list[str] = []
+        for _pkg, cs in pt_review.focus_packages(pt_review.parse_plan(plan)):
+            cats += [c for c in cs if c not in cats]  # categories <= 6
+        return ",".join(cats)
+    except Exception:
+        return ""
 
 
-def launch_probes(sha: str, plan: str | Path | None = None) -> bool:  # O(L) + process spawn
-    probe = Path(os.environ.get("SUPERLITE_PROBE_RUN")  # O(1)
-                 or nt.SCRIPTS.parent / "probes" / "probe_run.py")  # O(1)
-    if not probe.exists():  # O(1)
-        return False  # O(1)
-    extra: list[str | Path] = []  # O(1)
-    cats = probe_categories(plan) if plan else ""  # O(L)
-    if cats:  # O(1)
-        extra = ["--categories", cats]  # O(1)
-    if plan and os.path.isfile(plan):  # the probe run reads dismissals from the plan's run folder | O(1) stat
-        extra += ["--plan", plan]  # O(1)
-    spawn_background(nt.sl_command("probe_run", "--commit", sha, *extra))  # O(1) + process spawn
-    return True  # O(1)
+def launch_probes(sha: str, plan: str | Path | None = None) -> bool:
+    probe = Path(os.environ.get("SUPERLITE_PROBE_RUN")
+                 or nt.SCRIPTS.parent / "probes" / "probe_run.py")
+    if not probe.exists():
+        return False
+    extra: list[str | Path] = []
+    cats = probe_categories(plan) if plan else ""
+    if cats:
+        extra = ["--categories", cats]
+    if plan and os.path.isfile(plan):  # the probe run reads dismissals from the plan's run folder
+        extra += ["--plan", plan]
+    spawn_background(nt.sl_command("probe_run", "--commit", sha, *extra))
+    return True
 
 
-def release_agents(pool_path: str | Path, tids: Collection[str]) -> None:  # O(pool bytes)
+def release_agents(pool_path: str | Path, tids: Collection[str]) -> None:
     """In pool.json, the agent whose `current` is a committed task: clear `current`, set
     `busy: false`, add the task to its `tasks`. No pool file: nothing to do."""
-    p = Path(pool_path)  # O(1)
-    if not tids or not p.exists():  # O(1)
-        return  # O(1)
-    try:  # O(1)
-        pool = json.loads(p.read_text(encoding="utf-8"))  # O(pool bytes)
-    except (OSError, ValueError) as e:  # O(1)
-        print(f"warning: pool not updated: {e}", file=sys.stderr)  # O(1)
-        return  # O(1)
-    done = set(tids)  # O(t)
-    changed = False  # O(1)
-    for ag in pool.get("agents", []):  # O(a) iterations
-        curs = currents(ag)  # O(len current)
-        hit = [t for t in curs if t in done]  # O(batch)
-        if not hit:  # O(1)
-            continue  # O(1)
-        for t in hit:  # O(batch) iterations
-            if t not in ag.setdefault("tasks", []):  # O(tasks per agent)
-                ag["tasks"].append(t)  # O(1)
-        left = [t for t in curs if t not in done]  # O(batch)
-        if left:  # O(1)
-            ag["current"] = ",".join(left)  # O(batch)
-        else:  # O(1)
-            ag.pop("current", None)  # O(1)
-            ag["busy"] = False  # O(1)
-        changed = True  # O(1)
-    if changed:  # O(1)
-        tmp = p.with_name(p.name + ".tmp")  # O(1)
-        tmp.write_text(json.dumps(pool, indent=1) + "\n", encoding="utf-8")  # O(pool bytes)
-        tmp.replace(p)  # O(1) atomic rename
+    p = Path(pool_path)
+    if not tids or not p.exists():
+        return
+    try:
+        pool = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"warning: pool not updated: {e}", file=sys.stderr)
+        return
+    done = set(tids)
+    changed = False
+    for ag in pool.get("agents", []):
+        curs = currents(ag)
+        hit = [t for t in curs if t in done]
+        if not hit:
+            continue
+        for t in hit:
+            if t not in ag.setdefault("tasks", []):
+                ag["tasks"].append(t)
+        left = [t for t in curs if t not in done]
+        if left:
+            ag["current"] = ",".join(left)
+        else:
+            ag.pop("current", None)
+            ag["busy"] = False
+        changed = True
+    if changed:
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(pool, indent=1) + "\n", encoding="utf-8")
+        tmp.replace(p)
 
 
-def committed_tasks(ledger: str | Path) -> set[str]:  # O(c)
-    p = Path(ledger)  # O(1)
-    if not p.exists():  # O(1)
-        return set()  # O(1)
-    out: set[str] = set()  # O(1)
-    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
-        m = COMMIT_LINE.match(ln)  # O(1) regex
-        if m:  # O(1)
-            out.add(m.group(1))  # O(1)
-    return out  # O(1)
+def committed_tasks(ledger: str | Path) -> set[str]:
+    p = Path(ledger)
+    if not p.exists():
+        return set()
+    out: set[str] = set()
+    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
+        m = COMMIT_LINE.match(ln)
+        if m:
+            out.add(m.group(1))
+    return out
 
 
-ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (?:`([^`]+)`|(\S+)) - ")  # O(1)
+ALSO_LINE = re.compile(r"^\s*[-*+]?\s*(?:\*\*)?Ruling:(?:\*\*)?\s*([A-Z]{1,3}\d+[A-Za-z]?) also commits (?:`([^`]+)`|(\S+)) - ")
 
 
-def ledger_name(path: str) -> str:  # O(len path)
+def ledger_name(path: str) -> str:
     """`path` as an `also commits` ledger line names it: backticked when it holds whitespace (#1214), else bare."""
-    return f"`{path}`" if any(ch.isspace() for ch in path) else path  # O(len path)
+    return f"`{path}`" if any(ch.isspace() for ch in path) else path
 
 
-def also_owned(ledger: str | Path) -> dict[str, str]:  # O(c)
+def also_owned(ledger: str | Path) -> dict[str, str]:
     """{file or dir/ entry: task} from `Ruling: Tn also commits F - why` ledger lines; a missing ledger gives {}."""
-    p = Path(ledger)  # O(1)
-    if not p.exists():  # O(1)
-        return {}  # O(1)
-    out: dict[str, str] = {}  # O(1)
-    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
-        m = ALSO_LINE.match(ln)  # O(1) regex
-        if m:  # O(1)
-            out[m.group(2) or m.group(3)] = m.group(1)  # O(1)
-    return out  # O(1)
+    p = Path(ledger)
+    if not p.exists():
+        return {}
+    out: dict[str, str] = {}
+    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
+        m = ALSO_LINE.match(ln)
+        if m:
+            out[m.group(2) or m.group(3)] = m.group(1)
+    return out
 
 
-def add_also_owns(info: dict[str, dict[str, Any]], ledger: str | Path) -> None:  # O(c + o)
+def add_also_owns(info: dict[str, dict[str, Any]], ledger: str | Path) -> None:
     """Append to each task's owns, once each: its recorded --also entries, its plan `**Also-touches:**` files, then the in-repo targets of its owned symlinks; ids not in the plan are ignored."""
-    for entry, tid in also_owned(ledger).items():  # O(c) iterations
-        if tid in info and entry not in info[tid]["owns"]:  # O(o)
-            info[tid]["owns"] = info[tid]["owns"] + [entry]  # O(o)
-    for tid, t in info.items():  # O(n) iterations
-        for entry in nt.parse_owns(nt._field(t.get("body", ""), "Also-touches")):  # O(len body)
-            if entry not in t["owns"]:  # O(o)
-                t["owns"] = t["owns"] + [entry]  # O(o)
-    cwd = os.path.realpath(".")  # O(1)
-    for t in info.values():  # O(n) iterations
-        for entry in list(t["owns"]):  # O(o) iterations, the additions included
-            bare = entry.rstrip("/")  # O(1)
-            if not bare or not os.path.islink(bare):  # O(1) lstat
-                continue  # O(1)
-            rel = os.path.relpath(os.path.realpath(bare), cwd)  # O(1)
-            if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):  # target outside the cwd | O(1)
-                continue  # O(1)
-            target = Path(rel).as_posix() + ("/" if entry.endswith("/") else "")  # O(1)
-            if target not in t["owns"]:  # O(o)
-                t["owns"] = t["owns"] + [target]  # O(o)
+    for entry, tid in also_owned(ledger).items():
+        if tid in info and entry not in info[tid]["owns"]:
+            info[tid]["owns"] = info[tid]["owns"] + [entry]
+    for tid, t in info.items():
+        for entry in nt.parse_owns(nt._field(t.get("body", ""), "Also-touches")):
+            if entry not in t["owns"]:
+                t["owns"] = t["owns"] + [entry]
+    cwd = os.path.realpath(".")
+    for t in info.values():
+        for entry in list(t["owns"]):
+            bare = entry.rstrip("/")
+            if not bare or not os.path.islink(bare):  # lstat
+                continue
+            rel = os.path.relpath(os.path.realpath(bare), cwd)
+            if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):  # target outside the cwd
+                continue
+            target = Path(rel).as_posix() + ("/" if entry.endswith("/") else "")
+            if target not in t["owns"]:
+                t["owns"] = t["owns"] + [target]
 
 
-def seams(plan: str | Path) -> list[tuple[str, str]]:  # O(n + e), plan parsed once per process (nt.taskgraph_full)
+def seams(plan: str | Path) -> list[tuple[str, str]]:  # plan parsed once per process (nt.taskgraph_full)
     """[(producer, consumer)] from the task graph; [] on failure."""
-    try:  # O(1)
-        data = nt.taskgraph_full(plan)  # O(L + n + e) first call, O(1) after
-    except SystemExit:  # nt.die on a bad graph: commit anyway, no seams | O(1)
-        print("warning: no seams (taskgraph failed)", file=sys.stderr)  # O(1)
-        return []  # O(1)
-    pairs: list[tuple[str, str]] = []  # O(1)
-    known = set(data.get("graph") or {})  # only real task ids: `S3`, `UTF8` in seam text are not tasks | O(n)
-    for s in data.get("seams") or []:  # O(s) iterations
-        ids = [i for i in TASK_ID.findall(s) if not known or i in known]  # O(len seam)
-        if len(ids) == 2:  # O(1)
-            pairs.append((ids[0], ids[1]))  # O(1)
-    if not pairs:  # seams missing from the output: derive them from the graph edges | O(1)
-        for t, deps in (data.get("graph") or {}).items():  # O(n) iterations
-            pairs += [(d, t) for d in deps]  # O(deps) per task, O(e) total
-    return pairs  # O(1)
+    try:
+        data = nt.taskgraph_full(plan)
+    except SystemExit:  # nt.die on a bad graph: commit anyway, no seams
+        print("warning: no seams (taskgraph failed)", file=sys.stderr)
+        return []
+    pairs: list[tuple[str, str]] = []
+    known = set(data.get("graph") or {})  # only real task ids: `S3`, `UTF8` in seam text are not tasks
+    for s in data.get("seams") or []:
+        ids = [i for i in TASK_ID.findall(s) if not known or i in known]
+        if len(ids) == 2:
+            pairs.append((ids[0], ids[1]))
+    if not pairs:  # seams missing from the output: derive them from the graph edges
+        for t, deps in (data.get("graph") or {}).items():
+            pairs += [(d, t) for d in deps]
+    return pairs
 
 
-def awaiting(log: str | Path, task: str) -> bool:  # O(K)
+def awaiting(log: str | Path, task: str) -> bool:
     """True when an incident awaits `task`: its newest entry at the location names it and is not resolved (#1581)."""
-    p = Path(log)  # O(1)
-    if not p.is_file():  # O(1)
-        return False  # O(1)
-    newest: dict[tuple[str, int], dict[str, Any]] = {}  # O(1)
-    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():  # O(K) iterations
-        try:  # O(1)
-            e = json.loads(ln)  # O(m)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        if isinstance(e, dict) and "file" in e and e.get("kind") != "verified":  # O(1)
-            try:  # O(1)
-                line = int(e.get("line") or 0)  # O(1)
-            except (TypeError, ValueError):  # O(1)
-                line = 0  # O(1)
-            newest[(str(e["file"]).replace("\\", "/"), line)] = e  # a later entry overwrites | O(1)
-    return any(e.get("awaits") == task and str(e.get("resolution", "")).lower() not in RESOLVED_STATES for e in newest.values())  # O(K)
+    p = Path(log)
+    if not p.is_file():
+        return False
+    newest: dict[tuple[str, int], dict[str, Any]] = {}
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and "file" in e and e.get("kind") != "verified":
+            try:
+                line = int(e.get("line") or 0)
+            except (TypeError, ValueError):
+                line = 0
+            newest[(str(e["file"]).replace("\\", "/"), line)] = e  # a later entry overwrites
+    return any(e.get("awaits") == task and str(e.get("resolution", "")).lower() not in RESOLVED_STATES for e in newest.values())
 
 
-def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:  # O(c + s) + process spawn per matching seam
+def launch_seam_checks(plan: str | Path, task: str, ledger: str | Path, log: str | Path) -> list[str]:
     """Background `pt_review contract --seam` for each seam of `task` now fully committed.
 
     Seams that do not involve `task` were launched when their own later side committed."""
-    done = committed_tasks(ledger) | {task}  # O(c)
-    launched = []  # O(1)
-    for a_, b_ in seams(plan):  # O(s) iterations
-        if task in (a_, b_) and a_ in done and b_ in done:  # O(1)
-            spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan,  # O(1) + process spawn
-                                           "--seam", f"{a_},{b_}", "--log", log, "--ledger", ledger))  # O(1)
-            launched.append(f"{a_},{b_}")  # O(1)
-    if awaiting(log, task):  # an incident waited for this task: close it now that it is committed (#1581) | O(K)
-        spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan, "--after", task, "--log", log, "--ledger", ledger))  # O(1) + process spawn
-        launched.append(f"after {task}")  # O(1)
-    return launched  # O(1)
+    done = committed_tasks(ledger) | {task}
+    launched = []
+    for a_, b_ in seams(plan):
+        if task in (a_, b_) and a_ in done and b_ in done:
+            spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan,
+                                           "--seam", f"{a_},{b_}", "--log", log, "--ledger", ledger))
+            launched.append(f"{a_},{b_}")
+    if awaiting(log, task):  # an incident waited for this task: close it now that it is committed (#1581)
+        spawn_background(nt.sl_command("pt_review", "contract", "--plan", plan, "--after", task, "--log", log, "--ledger", ledger))
+        launched.append(f"after {task}")
+    return launched
 
 
-def log_incidents(log: str | Path, task: str, items: Iterable[tuple[str, int, str]]) -> None:  # O(k) + one append (no spawn in process)
+def log_incidents(log: str | Path, task: str, items: Iterable[tuple[str, int, str]]) -> None:
     """items: (file, line, msg) -> one batched incident write."""
-    nt.add_incidents(log, [(f, line, f"{task}: {msg}", "exception", "commit_task", "open")  # O(k)
+    nt.add_incidents(log, [(f, line, f"{task}: {msg}", "exception", "commit_task", "open")
                            for f, line, msg in items])
 
 
-def changed_vs_parent(files: Sequence[str]) -> list[str]:  # O(m) + 2 git spawns, batched
+def changed_vs_parent(files: Sequence[str]) -> list[str]:
     """Subset of files whose working-tree blob differs from the parent checkpoint (HEAD without one)."""
-    st = None if autocommit.is_on() else autocommit.load_state()  # O(1) file read
-    parent = st["entries"][-1]["sha"] if st and st.get("entries") else "HEAD"  # O(1)
-    have = {}  # path -> blob sha in parent | O(1)
-    for ln in git("ls-tree", "-z", parent, "--", *files, check=False).stdout.split("\0"):  # O(m) + process spawn
-        if ln:  # O(1)
-            meta, _, p = ln.partition("\t")  # O(len)
-            have[p] = meta.split()[2]  # O(1)
-    gone = [f for f in files if not os.path.lexists(f)]  # deleted: changed when the parent has it | O(m) stat
-    here = [f for f in files if f not in gone]  # O(m)
-    live = git("hash-object", "--", *here).stdout.split() if here else []  # O(m) + process spawn
-    now = dict(zip(here, live))  # O(m)
-    gone = set(gone)  # O(m)
-    return [f for f in files if (f in have if f in gone else f not in now or have.get(f) != now[f])]  # O(m) unreadable hash = changed
+    st = None if autocommit.is_on() else autocommit.load_state()
+    parent = st["entries"][-1]["sha"] if st and st.get("entries") else "HEAD"
+    have = {}  # path -> blob sha in parent
+    for ln in git("ls-tree", "-z", parent, "--", *files, check=False).stdout.split("\0"):
+        if ln:
+            meta, _, p = ln.partition("\t")
+            have[p] = meta.split()[2]
+    gone = [f for f in files if not os.path.lexists(f)]  # deleted: changed when the parent has it
+    here = [f for f in files if f not in gone]
+    live = git("hash-object", "--", *here).stdout.split() if here else []
+    now = dict(zip(here, live))
+    gone = set(gone)
+    return [f for f in files if (f in have if f in gone else f not in now or have.get(f) != now[f])]  # unreadable hash = changed
 
 
-def reverted_owned(owns: Sequence[str], live: Collection[str], plan: str | Path | None) -> list[str]:  # O(e*f + m) + 2 git spawns; checkpoint mode only
+def reverted_owned(owns: Sequence[str], live: Collection[str], plan: str | Path | None) -> list[str]:  # 2 git spawns; checkpoint mode only
     """Files this plan's checkpoints hold that this task owns and that git status no longer lists (deleted, or back to HEAD) and differ from the newest checkpoint."""
-    if autocommit.is_on():  # O(1)
-        return []  # O(1)
-    st = autocommit.load_state()  # O(1) file read
-    if not st or autocommit.plan_key(st.get("plan")) != autocommit.plan_key(plan):  # same plan only | O(len)
-        return []  # O(1)
-    seen = {f for e in st.get("entries", []) for f in e.get("files", [])}  # O(e*f)
-    gone = [f for f in sorted(seen) if f not in live and nt.owns_match(f, owns)]  # O(f) stat
-    return changed_vs_parent(gone) if gone else []  # O(m) + process spawns
+    if autocommit.is_on():
+        return []
+    st = autocommit.load_state()
+    if not st or autocommit.plan_key(st.get("plan")) != autocommit.plan_key(plan):  # same plan only
+        return []
+    seen = {f for e in st.get("entries", []) for f in e.get("files", [])}
+    gone = [f for f in sorted(seen) if f not in live and nt.owns_match(f, owns)]
+    return changed_vs_parent(gone) if gone else []
 
 
-def resolve_blocked(log: str | Path, tid: str, files: Collection[str]) -> None:  # O(log size) read + one append
+def resolve_blocked(log: str | Path, tid: str, files: Collection[str]) -> None:  # read + one append
     """Files this commit takes in that an earlier run blocked get a resolved entry at the same location."""
-    newest = {}  # file -> newest entry | O(1)
-    try:  # O(1)
-        for ln in Path(log).read_text(encoding="utf-8").splitlines():  # O(log size)
-            try:  # O(1)
-                e = json.loads(ln)  # O(len)
-            except ValueError:  # O(1)
-                continue  # O(1)
-            if e.get("file") in files and e.get("line") == 0 and e.get("kind") != "verified":  # O(1)
-                newest[e["file"]] = e  # O(1)
-    except OSError:  # O(1)
-        return  # O(1)
-    todo = [f for f, e in newest.items() if "blocked by commit_task" in str(e.get("context", ""))  # O(f)
-            and str(e.get("resolution", "")).lower() in ("", "none", "open", "unresolved")]  # O(f)
-    nt.add_incidents(log, [(f, 0, f"{tid}: {f} committed with {tid}; earlier block resolved",  # O(f) one append
+    newest = {}  # file -> newest entry
+    try:
+        for ln in Path(log).read_text(encoding="utf-8").splitlines():
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if e.get("file") in files and e.get("line") == 0 and e.get("kind") != "verified":
+                newest[e["file"]] = e
+    except OSError:
+        return
+    todo = [f for f, e in newest.items() if "blocked by commit_task" in str(e.get("context", ""))
+            and str(e.get("resolution", "")).lower() in ("", "none", "open", "unresolved")]
+    nt.add_incidents(log, [(f, 0, f"{tid}: {f} committed with {tid}; earlier block resolved",
                             "exception", "commit_task", "resolved") for f in sorted(todo)])
 
 
@@ -977,776 +971,776 @@ def _rel(f: str) -> str:
     return os.path.normpath(f).replace("\\", "/")
 
 
-def docs_joins(f: str, owns: Iterable[str]) -> bool:  # O(o)
+def docs_joins(f: str, owns: Iterable[str]) -> bool:
     """True when `f` (a docs.md) sits in the folder of an owned path, or is the root docs.md and the task owns anything."""
-    d = os.path.dirname(f)  # O(len)
-    return any(not d or o.replace("\\", "/").startswith(d + "/") for o in owns)  # O(o)
+    d = os.path.dirname(f)
+    return any(not d or o.replace("\\", "/").startswith(d + "/") for o in owns)
 
 
-def note_once(a: argparse.Namespace, line: str, quiet: bool = False) -> bool:  # O(1)
+def note_once(a: argparse.Namespace, line: str, quiet: bool = False) -> bool:
     """Print `line` on stderr unless this call printed it already (kept in a.noted); True when printed (quiet: only record it)."""
-    if not hasattr(a, "noted"):  # O(1)
-        a.noted = set()  # O(1)
-    if line in a.noted:  # O(1)
-        return False  # O(1)
-    a.noted.add(line)  # O(1)
-    if not quiet:  # O(1)
-        print(line, file=sys.stderr)  # O(1)
-    return True  # O(1)
+    if not hasattr(a, "noted"):
+        a.noted = set()
+    if line in a.noted:
+        return False
+    a.noted.add(line)
+    if not quiet:
+        print(line, file=sys.stderr)
+    return True
 
 
-def committed_owners(path: str, info: Mapping[str, Mapping[str, Any]], call: Collection[str], done: Collection[str], running: Collection[str]) -> list[str]:  # O(n*f)
+def committed_owners(path: str, info: Mapping[str, Mapping[str, Any]], call: Collection[str], done: Collection[str], running: Collection[str]) -> list[str]:
     """Plan tasks outside `call` that own `path`, in plan order: [] when one of them is in `running`, else those in `done`."""
-    owners = [t for t, i in info.items() if t not in call and nt.owns_match(path, i["owns"])]  # O(n*f)
-    if any(t in running for t in owners):  # O(n)
-        return []  # O(1)
-    return [t for t in owners if t in done]  # O(n)
+    owners = [t for t, i in info.items() if t not in call and nt.owns_match(path, i["owns"])]
+    if any(t in running for t in owners):
+        return []
+    return [t for t in owners if t in done]
 
 
-def running_shared(files: Iterable[str], info: Mapping[str, Mapping[str, Any]], running: Collection[str]) -> dict[str, list[str]]:  # O(m*n*f)
+def running_shared(files: Iterable[str], info: Mapping[str, Mapping[str, Any]], running: Collection[str]) -> dict[str, list[str]]:
     """{file: [task ids]} for each file a running task (one in `info`) owns, ids in plan order; other files are absent."""
-    out = {}  # O(1)
-    for f in files:  # O(m) iterations
-        ids = [t for t, i in info.items() if t in running and nt.owns_match(f, i["owns"])]  # O(n*f)
-        if ids:  # O(1)
-            out[f] = ids  # O(1)
-    return out  # O(1)
+    out = {}
+    for f in files:
+        ids = [t for t, i in info.items() if t in running and nt.owns_match(f, i["owns"])]
+        if ids:
+            out[f] = ids
+    return out
 
 
-def others_running(pool_path: str | Path, tids: Collection[str]) -> list[str]:  # O(pool bytes)
+def others_running(pool_path: str | Path, tids: Collection[str]) -> list[str]:
     """Tasks that busy pool agents are working on, other than `tids`; [] when the pool is missing or unreadable."""
-    try:  # O(1)
-        pool = json.loads(Path(pool_path).read_text(encoding="utf-8"))  # O(pool bytes)
-        agents = pool.get("agents", [])  # O(1)
-        return sorted({t for ag in agents if ag.get("busy") for t in currents(ag)  # O(a)
-                       if t not in tids})  # O(a)
-    except (OSError, ValueError, AttributeError, TypeError):  # O(1)
-        return []  # O(1)
+    try:
+        pool = json.loads(Path(pool_path).read_text(encoding="utf-8"))
+        agents = pool.get("agents", [])
+        return sorted({t for ag in agents if ag.get("busy") for t in currents(ag)
+                       if t not in tids})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
-def baseline_dirty(plan: str | Path) -> set[str] | None:  # O(b) paths dirty before the run from stable.json; None when unknown (missing, broken, no key)
-    try:  # O(1)
-        data = json.loads((state.plan_dir(plan).parent / ".superlite" / "stable.json").read_text(encoding="utf-8"))  # O(size)
-        got = data.get("baseline_dirty") if isinstance(data, dict) else None  # O(1)
-        return {x for x in got if isinstance(x, str)} if isinstance(got, list) else None  # O(b)
-    except Exception:  # missing, unreadable, not JSON, no plan folder | O(1)
-        return None  # O(1)
+def baseline_dirty(plan: str | Path) -> set[str] | None:  # paths dirty before the run from stable.json; None when unknown (missing, broken, no key)
+    try:
+        data = json.loads((state.plan_dir(plan).parent / ".superlite" / "stable.json").read_text(encoding="utf-8"))
+        got = data.get("baseline_dirty") if isinstance(data, dict) else None
+        return {x for x in got if isinstance(x, str)} if isinstance(got, list) else None
+    except Exception:  # missing, unreadable, not JSON, no plan folder
+        return None
 
 
-def wave0_stubs(plan: str) -> tuple[str, list[str]] | None:  # O(1) file read
+def wave0_stubs(plan: str) -> tuple[str, list[str]] | None:
     """(T0 id, stub files) from wave0.json, or None when missing, unreadable, without `id` or without stubs."""
-    try:  # O(1)
-        import wave0  # O(1) lazy
-        d = json.loads((wave0.sl_dir(plan) / "briefs" / "wave0.json").read_text(encoding="utf-8"))  # O(1) file read
-        stubs: list[str] = [x for x in d.get("stubs") or [] if isinstance(x, str)]  # O(s)
-        return (str(d["id"]), stubs) if d.get("id") and stubs else None  # O(1)
-    except Exception:  # missing, unreadable, not JSON | O(1)
-        return None  # O(1)
+    try:
+        import wave0  # lazy
+        d = json.loads((wave0.sl_dir(plan) / "briefs" / "wave0.json").read_text(encoding="utf-8"))
+        stubs: list[str] = [x for x in d.get("stubs") or [] if isinstance(x, str)]
+        return (str(d["id"]), stubs) if d.get("id") and stubs else None
+    except Exception:  # missing, unreadable, not JSON
+        return None
 
 
-PROBE_FILE = re.compile(r"(^|/)tests/regression/(test_probe_[^/]+\.py|_probe_adapter\.py)$")  # O(1)
+PROBE_FILE = re.compile(r"(^|/)tests/regression/(test_probe_[^/]+\.py|_probe_adapter\.py)$")
 
 
-BRIEF_ROLES = ("fixer", "package-reviewer", "writer")  # the editing roles whose briefs hold files (not implementer, lead, research, final-reviewer) | O(1)
+BRIEF_ROLES = ("fixer", "package-reviewer", "writer")  # the editing roles whose briefs hold files (not implementer, lead, research, final-reviewer)
 
 
-def busy_briefs(sd: str | Path, me: str | None, roles: Collection[str] | None = None) -> dict[str, tuple[str, str]]:  # O(w + brief size) file reads; {worker id: (task label, brief text)} of busy fixer/package-reviewer/writer workers (only `roles` of them when given)
-    import fleet_state  # O(1) lazy
-    out: dict[str, tuple[str, str]] = {}  # O(1)
-    try:  # an unreadable fleet.json holds nothing | O(1)
-        workers = fleet_state.load(sd).get("workers") or {}  # O(w)
-        for wid, w in workers.items():  # O(w) iterations
-            role, label = w.get("role"), w.get("task")  # O(1)
-            if w.get("state") != "busy" or wid == me or not role or role in ("implementer", "lead") or not label:  # O(1)
-                continue  # O(1)
-            if role not in BRIEF_ROLES or (roles is not None and role not in roles):  # read-only roles (research, final-reviewer) hold nothing: their briefs name files they never edit | O(1)
-                continue  # O(1)
-            stored = w.get("brief")  # O(1)
-            paths = ([Path(stored)] if isinstance(stored, str) and stored else []) + [Path(sd) / "briefs" / f"{label}.md", Path(sd) / "briefs" / f"{str(label).replace(',', '-')}.md"]  # O(1)
-            brief = next((p for p in paths if p.is_file()), None)  # O(1) stats
-            if brief is not None:  # O(1)
-                out[wid] = (label, brief.read_text(encoding="utf-8", errors="replace"))  # O(brief size)
-    except (OSError, AttributeError, TypeError):  # O(1)
-        return {}  # O(1)
-    return out  # O(1)
+def busy_briefs(sd: str | Path, me: str | None, roles: Collection[str] | None = None) -> dict[str, tuple[str, str]]:  # file reads; {worker id: (task label, brief text)} of busy fixer/package-reviewer/writer workers (only `roles` of them when given)
+    import fleet_state  # lazy
+    out: dict[str, tuple[str, str]] = {}
+    try:  # an unreadable fleet.json holds nothing
+        workers = fleet_state.load(sd).get("workers") or {}
+        for wid, w in workers.items():
+            role, label = w.get("role"), w.get("task")
+            if w.get("state") != "busy" or wid == me or not role or role in ("implementer", "lead") or not label:
+                continue
+            if role not in BRIEF_ROLES or (roles is not None and role not in roles):  # read-only roles (research, final-reviewer) hold nothing: their briefs name files they never edit
+                continue
+            stored = w.get("brief")
+            paths = ([Path(stored)] if isinstance(stored, str) and stored else []) + [Path(sd) / "briefs" / f"{label}.md", Path(sd) / "briefs" / f"{str(label).replace(',', '-')}.md"]
+            brief = next((p for p in paths if p.is_file()), None)
+            if brief is not None:
+                out[wid] = (label, brief.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, AttributeError, TypeError):
+        return {}
+    return out
 
 
-def review_scope(text: str) -> list[str] | None:  # O(len text); the entries of the `Files in scope:` line, None without that line
-    m = re.search(r"^\s*Files in scope:(.*)$", text, re.M)  # O(len text)
-    if not m:  # O(1)
-        return None  # O(1)
-    return [e for e in (x.strip(" `\t") for x in m.group(1).split(",")) if e]  # O(len line)
+def review_scope(text: str) -> list[str] | None:  # the entries of the `Files in scope:` line, None without that line
+    m = re.search(r"^\s*Files in scope:(.*)$", text, re.M)
+    if not m:
+        return None
+    return [e for e in (x.strip(" `\t") for x in m.group(1).split(",")) if e]
 
 
-def in_review_scope(path: str, text: str) -> bool:  # O(len text + e*f)
-    entries = review_scope(text)  # O(len text)
-    if entries is None:  # a hand-written brief: any mention counts | O(1)
-        return brief_names(text, path)  # O(len text)
-    return nt.owns_match(path, entries)  # O(e)
+def in_review_scope(path: str, text: str) -> bool:
+    entries = review_scope(text)
+    if entries is None:  # a hand-written brief: any mention counts
+        return brief_names(text, path)
+    return nt.owns_match(path, entries)
 
 
-EDITOR_ROLES = ("", "implementer", "fixer", "package-reviewer", "writer")  # busy workers that edit files | O(1)
+EDITOR_ROLES = ("", "implementer", "fixer", "package-reviewer", "writer")  # busy workers that edit files
 
 
-def names_task(label: str, tid: str) -> bool:  # O(len); True when a worker's task label names tid as a whole word
-    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label))  # O(len)
+def names_task(label: str, tid: str) -> bool:  # True when a worker's task label names tid as a whole word
+    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(tid) + r"(?![A-Za-z0-9])", label))
 
 
-def busy_editors(sd: str | Path, me: str | None, tid: str) -> dict[str, str]:  # O(w); {worker id: task label} of busy editing workers other than the caller whose label does not name tid
-    import fleet_state  # O(1) lazy
-    out: dict[str, str] = {}  # O(1)
-    try:  # an unreadable fleet.json holds nothing | O(1)
-        for wid, w in (fleet_state.load(sd).get("workers") or {}).items():  # O(w) iterations
-            label = str(w.get("task") or "")  # O(1)
-            if w.get("state") != "busy" or wid == me or (w.get("role") or "") not in EDITOR_ROLES or not label:  # O(1)
-                continue  # O(1)
-            if names_task(label, tid):  # O(len)
-                continue  # O(1)
-            out[wid] = label  # O(1)
-    except (OSError, AttributeError, TypeError):  # O(1)
-        return {}  # O(1)
-    return out  # O(w)
+def busy_editors(sd: str | Path, me: str | None, tid: str) -> dict[str, str]:  # {worker id: task label} of busy editing workers other than the caller whose label does not name tid
+    import fleet_state  # lazy
+    out: dict[str, str] = {}
+    try:  # an unreadable fleet.json holds nothing
+        for wid, w in (fleet_state.load(sd).get("workers") or {}).items():
+            label = str(w.get("task") or "")
+            if w.get("state") != "busy" or wid == me or (w.get("role") or "") not in EDITOR_ROLES or not label:
+                continue
+            if names_task(label, tid):
+                continue
+            out[wid] = label
+    except (OSError, AttributeError, TypeError):
+        return {}
+    return out
 
 
-def task_running(sd: Path, pool_path: str, tid: str) -> bool:  # O(pool bytes + w)
+def task_running(sd: Path, pool_path: str, tid: str) -> bool:
     """True when a busy pool agent's `current` lists `tid`, or a busy editing fleet worker's task label names it; unreadable files count as not running."""
-    if tid in others_running(pool_path, []):  # O(pool bytes)
-        return True  # O(1)
-    import fleet_state  # O(1) lazy
-    try:  # an unreadable fleet.json runs nothing | O(1)
-        return any(w.get("state") == "busy" and (w.get("role") or "") in EDITOR_ROLES and names_task(str(w.get("task") or ""), tid)  # O(w * len)
-                   for w in (fleet_state.load(sd).get("workers") or {}).values())  # O(w)
-    except (OSError, ValueError, AttributeError, TypeError):  # O(1)
-        return False  # O(1)
+    if tid in others_running(pool_path, []):
+        return True
+    import fleet_state  # lazy
+    try:  # an unreadable fleet.json runs nothing
+        return any(w.get("state") == "busy" and (w.get("role") or "") in EDITOR_ROLES and names_task(str(w.get("task") or ""), tid)
+                   for w in (fleet_state.load(sd).get("workers") or {}).values())
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
-def report_files(sd: str | Path, tid: str) -> list[str]:  # O(r*B); the `files` of tid's newest fleet report (label names tid), [] when none
-    best = None  # (mtime, files) | O(1)
-    for p in (Path(sd) / "fleet" / "reports").glob("*.json"):  # O(r) iterations
-        try:  # O(1)
-            rep = json.loads(p.read_text(encoding="utf-8"))  # O(B)
-            when = p.stat().st_mtime  # O(1)
-        except (OSError, ValueError):  # O(1)
-            continue  # O(1)
-        if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:  # O(k)
-            continue  # O(1)
-        if best is None or when > best[0]:  # O(1)
-            best = (when, rep.get("files"))  # O(1)
-    files = best[1] if best else None  # O(1)
-    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []  # O(files)
+def report_files(sd: str | Path, tid: str) -> list[str]:  # the `files` of tid's newest fleet report (label names tid), [] when none
+    best = None  # (mtime, files)
+    for p in (Path(sd) / "fleet" / "reports").glob("*.json"):
+        try:
+            rep = json.loads(p.read_text(encoding="utf-8"))
+            when = p.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:
+            continue
+        if best is None or when > best[0]:
+            best = (when, rep.get("files"))
+    files = best[1] if best else None
+    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []
 
 
-def fresh_report(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> dict[str, Any] | None:  # O(r*B); tid's newest fleet report (of `roles` when given) newer than `since` (epoch seconds; None = always)
-    best = None  # (mtime, report) | O(1)
-    for p in (Path(sd) / "fleet" / "reports").glob("*.json") if sd else []:  # O(r) iterations
-        try:  # O(1)
-            rep = json.loads(p.read_text(encoding="utf-8"))  # O(B)
-            when = p.stat().st_mtime  # O(1)
-        except (OSError, ValueError):  # O(1)
-            continue  # O(1)
-        if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:  # O(k)
-            continue  # O(1)
-        if roles and rep.get("role") and rep["role"] not in roles:  # a report without a role counts | O(1)
-            continue  # O(1)
-        if best is None or when > best[0]:  # O(1)
-            best = (when, rep)  # O(1)
-    if best is None or (since is not None and best[0] <= since):  # O(1)
-        return None  # O(1)
-    return best[1]  # O(1)
+def fresh_report(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> dict[str, Any] | None:  # tid's newest fleet report (of `roles` when given) newer than `since` (epoch seconds; None = always)
+    best = None  # (mtime, report)
+    for p in (Path(sd) / "fleet" / "reports").glob("*.json") if sd else []:
+        try:
+            rep = json.loads(p.read_text(encoding="utf-8"))
+            when = p.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rep, dict) or tid not in [x.strip() for x in str(rep.get("label") or "").split(",")]:
+            continue
+        if roles and rep.get("role") and rep["role"] not in roles:  # a report without a role counts
+            continue
+        if best is None or when > best[0]:
+            best = (when, rep)
+    if best is None or (since is not None and best[0] <= since):
+        return None
+    return best[1]
 
 
-def fresh_report_files(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> list[str]:  # O(r*B); the `files` of fresh_report, [] when none
-    files = (fresh_report(sd, tid, since, roles) or {}).get("files")  # O(r*B)
-    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []  # O(files)
+def fresh_report_files(sd: Path, tid: str, since: float | None, roles: tuple[str, ...] | None = None) -> list[str]:  # the `files` of fresh_report, [] when none
+    files = (fresh_report(sd, tid, since, roles) or {}).get("files")
+    return [_rel(x) for x in files if isinstance(x, str)] if isinstance(files, list) else []
 
 
-def shrunk(sha: str, files: list[str]) -> list[tuple[str, int, int]]:  # O(size of shrunk candidates) + git spawns
+def shrunk(sha: str, files: list[str]) -> list[tuple[str, int, int]]:
     """(file, old lines, new lines) of each file still present at `sha` that kept at most 30% of 100 or more lines (#1379)."""
-    if not files:  # O(1)
-        return []  # O(1)
-    diff = git("diff", "--numstat", "-z", "--no-renames", f"{sha}^", sha, "--", *files, check=False)  # O(output) + process spawn
-    out = []  # O(1)
-    for row in diff.stdout.split("\0"):  # O(m) iterations
-        parts = row.split("\t", 2)  # O(len)
-        if len(parts) < 3 or parts[0] == "-":  # binary or empty | O(1)
-            continue  # O(1)
-        added, removed, f = int(parts[0]), int(parts[1]), parts[2]  # O(1)
-        if removed < 70:  # 100 lines losing 70% removes at least 70: no further spawn | O(1)
-            continue  # O(1)
-        if not git("ls-tree", sha, "--", f, check=False).stdout:  # deleted | O(1) + process spawn
-            continue  # O(1)
-        before = subprocess.run(["git", "show", f"{sha}^:{f}"], capture_output=True).stdout  # O(file) + process spawn
-        old = before.count(b"\n") + (1 if before and not before.endswith(b"\n") else 0)  # O(file)
-        new = old - removed + added  # O(1)
-        if old >= 100 and new * 10 <= old * 3:  # O(1)
-            out.append((f, old, new))  # O(1)
-    return out  # O(1)
+    if not files:
+        return []
+    diff = git("diff", "--numstat", "-z", "--no-renames", f"{sha}^", sha, "--", *files, check=False)
+    out = []
+    for row in diff.stdout.split("\0"):
+        parts = row.split("\t", 2)
+        if len(parts) < 3 or parts[0] == "-":  # binary or empty
+            continue
+        added, removed, f = int(parts[0]), int(parts[1]), parts[2]
+        if removed < 70:  # 100 lines losing 70% removes at least 70: no further spawn
+            continue
+        if not git("ls-tree", sha, "--", f, check=False).stdout:  # deleted
+            continue
+        before = subprocess.run(["git", "show", f"{sha}^:{f}"], capture_output=True).stdout
+        old = before.count(b"\n") + (1 if before and not before.endswith(b"\n") else 0)
+        new = old - removed + added
+        if old >= 100 and new * 10 <= old * 3:
+            out.append((f, old, new))
+    return out
 
 
-def last_checkpoint(ledger: str | Path, tid: str) -> str | None:  # O(c); the sha of the newest `commit tid sha` ledger line, None when there is none or no ledger
-    p = Path(ledger)  # O(1)
-    if not p.exists():  # O(1)
-        return None  # O(1)
-    found: str | None = None  # O(1)
-    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):  # O(c) iterations
-        m = COMMIT_LINE.match(ln)  # O(1) regex
-        if m and m.group(1) == tid:  # O(1)
-            m2 = re.search(r"commit\s+\S+\s+([0-9a-f]{7,40})", ln)  # O(len)
-            if m2:  # COMMIT_LINE matched this line, so the search does too; keep the old value otherwise | O(1)
-                found = str(m2.group(1))  # O(1)
-    return found  # O(1)
+def last_checkpoint(ledger: str | Path, tid: str) -> str | None:  # the sha of the newest `commit tid sha` ledger line, None when there is none or no ledger
+    p = Path(ledger)
+    if not p.exists():
+        return None
+    found: str | None = None
+    for ln in p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
+        m = COMMIT_LINE.match(ln)
+        if m and m.group(1) == tid:
+            m2 = re.search(r"commit\s+\S+\s+([0-9a-f]{7,40})", ln)
+            if m2:  # COMMIT_LINE matched this line, so the search does too; keep the old value otherwise
+                found = str(m2.group(1))
+    return found
 
 
-def pool_readable(path: str | Path) -> bool:  # O(pool bytes); True when the pool file parses as a JSON object
-    try:  # O(1)
-        return isinstance(json.loads(Path(path).read_text(encoding="utf-8")), dict)  # O(pool bytes)
-    except (OSError, ValueError):  # O(1)
-        return False  # O(1)
+def pool_readable(path: str | Path) -> bool:  # True when the pool file parses as a JSON object
+    try:
+        return isinstance(json.loads(Path(path).read_text(encoding="utf-8")), dict)
+    except (OSError, ValueError):
+        return False
 
 
-def brief_names(text: str, f: str) -> bool:  # O(len text)
-    return re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w/-])", text) is not None  # O(len text)
+def brief_names(text: str, f: str) -> bool:
+    return re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w/-])", text) is not None
 
 
-def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # the stderr line for a task whose fleet report shows no red run, else None (#606) | O(r*B)
-    if not (Path(sd) / "fleet" / "reports").is_dir():  # O(1) stat
-        return None  # O(1)
-    try:  # O(1) the note runs after the commit: a failed lookup must not crash the call
-        import fleet_io  # O(1) lazy: only a fleet run has reports
-        gap = fleet_io.red_gap(sd, tid, owns)  # O(r*B)
-    except Exception:  # O(1)
-        return None  # O(1)
-    return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None  # O(len)
+def red_note(sd: str | Path, tid: str, owns: Sequence[str]) -> str | None:  # the stderr line for a task whose fleet report shows no red run, else None (#606)
+    if not (Path(sd) / "fleet" / "reports").is_dir():
+        return None
+    try:  # the note runs after the commit: a failed lookup must not crash the call
+        import fleet_io  # lazy: only a fleet run has reports
+        gap = fleet_io.red_gap(sd, tid, owns)
+    except Exception:
+        return None
+    return f"{tid}: no red run ({gap}); its review must prove each new test can fail" if gap else None
 
 
-def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> tuple[list[str], subprocess.CompletedProcess[str] | None]:  # O(index) + git spawns
+def commit_snapshot(index: str, mine: Sequence[str], commit: Sequence[str]) -> tuple[list[str], subprocess.CompletedProcess[str] | None]:
     """Commit a whole index (all git takes during a merge or cherry-pick) from a private copy, checked on that same copy, so
     a file staged meanwhile stays out (#1505): (the copy's staged files outside `mine`, git's result or None when refused)."""
-    with tempfile.TemporaryDirectory() as d:  # O(1)
-        env = {**os.environ, "GIT_INDEX_FILE": shutil.copy2(index, d)}  # O(index)
-        out = git("diff", "--cached", "--name-only", "--no-renames", "-z", env=env).stdout  # O(index) + process spawn
-        foreign = sorted({f for f in out.split("\0") if f} - {f.rstrip("/") for f in mine})  # O(m log m)
-        return foreign, None if foreign else git(*commit, check=False, env=env)  # O(m) + process spawn
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": shutil.copy2(index, d)}
+        out = git("diff", "--cached", "--name-only", "--no-renames", "-z", env=env).stdout
+        foreign = sorted({f for f in out.split("\0") if f} - {f.rstrip("/") for f in mine})
+        return foreign, None if foreign else git(*commit, check=False, env=env)
 
 
-FIX_ID = re.compile(r"F-(?:[A-Z]{1,3}\d+[A-Za-z]?|C)-\d+")  # the middle part is a task id or C, as findings route emits it | O(1)
+FIX_ID = re.compile(r"F-(?:[A-Z]{1,3}\d+[A-Za-z]?|C)-\d+")  # the middle part is a task id or C, as findings route emits it
 
 
-def fix_ids(values: Iterable[str]) -> list[str]:  # O(k); the ids of --fix values (repeated or comma-joined), first-seen order; a bad id exits 2 naming the form
-    ids: list[str] = []  # O(1)
-    for v in values:  # O(k)
-        for x in (p.strip() for p in v.split(",")):  # O(len v)
-            if not FIX_ID.fullmatch(x):  # O(1)
-                nt.die(f"--fix takes finding ids like F-T3-1 (or F-C-1), not {x!r}")  # O(1)
-            if x not in ids:  # O(k)
-                ids.append(x)  # O(1)
-    return ids  # O(1)
+def fix_ids(values: Iterable[str]) -> list[str]:  # the ids of --fix values (repeated or comma-joined), first-seen order; a bad id exits 2 naming the form
+    ids: list[str] = []
+    for v in values:
+        for x in (p.strip() for p in v.split(",")):
+            if not FIX_ID.fullmatch(x):
+                nt.die(f"--fix takes finding ids like F-T3-1 (or F-C-1), not {x!r}")
+            if x not in ids:
+                ids.append(x)
+    return ids
 
 
-def fix_mark(sd: Path, ids: list[str]) -> autocommit.FixMark:  # O(r); the problem of the newest ledger row of the first id, "" without one
-    rows = [r for r in finding_check.load(sd) if r.get("id") == ids[0]]  # O(r)
-    return autocommit.FixMark(tuple(ids), str(rows[-1].get("problem") or "") if rows else "")  # O(1)
+def fix_mark(sd: Path, ids: list[str]) -> autocommit.FixMark:  # the problem of the newest ledger row of the first id, "" without one
+    rows = [r for r in finding_check.load(sd) if r.get("id") == ids[0]]
+    return autocommit.FixMark(tuple(ids), str(rows[-1].get("problem") or "") if rows else "")
 
 
-def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:  # O(m*o + py size) + git spawns (status, add, commit, rev-parse)
+def commit_one(a: argparse.Namespace, tid: str, info: dict[str, dict[str, Any]], own_files: Collection[str]) -> tuple[int, str | None]:
     """Commit one task; (exit code, sha or None). Files other tasks own are left alone. A task not committed leaves its
     reason in a.failed[tid] for the `Tn FAILED: <reason>` line."""
-    def fail(code: int, why: str) -> tuple[int, None]:  # O(1)
-        a.failed[tid] = why  # O(1)
-        return code, None  # O(1)
-    if tid not in info:  # O(1)
-        print(f"error: unknown task {tid}", file=sys.stderr)  # O(1)
-        return fail(2, "unknown task")  # O(1)
-    task = info[tid]  # O(1)
-    owns = task["owns"]  # O(1)
-    if not owns:  # O(1)
-        print(f"error: {tid} has no Owns line", file=sys.stderr)  # O(1)
-        return fail(2, "no Owns line")  # O(1)
-    owns = owns + [o for o in SHARED_OWNS if o not in owns]  # O(f)
-    other = [o for t, i in info.items() if t != tid for o in i["owns"]  # O(o)
+    def fail(code: int, why: str) -> tuple[int, None]:
+        a.failed[tid] = why
+        return code, None
+    if tid not in info:
+        print(f"error: unknown task {tid}", file=sys.stderr)
+        return fail(2, "unknown task")
+    task = info[tid]
+    owns = task["owns"]
+    if not owns:
+        print(f"error: {tid} has no Owns line", file=sys.stderr)
+        return fail(2, "no Owns line")
+    owns = owns + [o for o in SHARED_OWNS if o not in owns]
+    other = [o for t, i in info.items() if t != tid for o in i["owns"]
              if o not in SHARED_OWNS]
 
-    call = getattr(a, "task", [tid])  # O(1)
-    claimed = {}  # file -> claimer outside this call, no line printed yet | O(1)
-    busy_held = {}  # O(1)
-    mine, out_of_scope, theirs = [], [], []  # theirs: files another task owns, no ruling | O(1)
-    w0, done = getattr(a, "w0", None), committed_tasks(a.ledger)  # stub record of T0, tasks already committed | O(c)
-    skip = plan_folder(a.plan)  # O(1) + process spawn
-    cand = []  # modified tracked tests no task owns: left out of the checkpoint (#1505) | O(1)
-    entries = changed_entries()  # O(m log m) + process spawn
-    live = {f for f, _ in entries}  # O(m)
-    also = [_rel(f).rstrip("/") for f in (getattr(a, "also", None) or [])]  # O(k)
-    hit = lambda f, e: f == e or f.startswith(e + "/")  # file, or file under a directory entry | O(len f)
-    ruled = {e.replace("\\", "/").rstrip("/"): t for e, t in {**also_owned(a.ledger), **getattr(a, "claims", {})}.items()}  # ledger rulings and claims | O(c)
-    named = {}  # entry -> name as given (directory entries keep the user's text) | O(1)
-    for raw in (getattr(a, "also", None) or []):  # O(k) iterations
-        named[_rel(raw).rstrip("/")] = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)  # O(1)
-    for e in also:  # O(k) iterations
-        if not any(hit(f, e) for f in live):  # O(m)
-            print(f"also {e}: unchanged, ignored", file=sys.stderr)  # O(1)
-    also = [e for e in also if any(hit(f, e) for f in live)]  # entries committed with this task whoever owns them | O(k*m)
-    for f, code in entries:  # O(m) iterations
-        if any(hit(f, e) for e in also):  # O(k)
-            mine.append(f)  # O(1)
-            continue  # O(1)
-        if skip and f.startswith(skip) and not nt.owns_match(f, owns):  # plan folder: only owned paths count | O(f)
-            continue  # O(1)
-        if f.startswith("docs/") and f.endswith(".md") and not nt.owns_match(f, owns):  # docs: only owned ones count | O(f)
-            continue  # O(1)
-        if f in own_files and not nt.owns_match(f, owns):  # O(f)
-            continue  # O(1)
-        if w0 and tid == w0[0] and tid not in done and nt.owns_match(f, w0[1]) and not any(  # a stub whose owner is not committed yet: T0 commits it | O(t*o)
-                t2 in done and nt.owns_match(f, i2["owns"]) for t2, i2 in info.items() if t2 != tid):  # O(t*o)
-            mine.append(f)  # O(1)
-            continue  # O(1)
-        if tid == "T0" and nt.owns_match(f, other):  # Wave 0 globs never take another task's file | O(f)
-            continue  # O(1)
-        if nt.owns_match(f, owns):  # O(f)
-            mine.append(f)  # O(1)
-        elif nt.owns_match(f, other):  # O(o)
-            t2 = next((t3 for e, t3 in ruled.items() if t3 != tid and hit(f, e)), None)  # the claimer: first ruling or claim naming the file | O(r*len f)
-            if t2 is None:  # no ruling or claim | O(1)
-                theirs.append(f)  # O(1)
-            elif t2 not in call:  # a claimer in this call commits the file itself | O(call)
-                claimed[f] = t2  # O(1)
-            continue  # another task's file, built in parallel in this tree: leave it alone | O(1)
-        elif os.path.basename(f) == "docs.md" and docs_joins(f, task["owns"]):  # a folder's docs.md joins the task owning a path in it | O(o)
-            mine.append(f)  # O(1)
-        elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it | O(len path)
-            cand.append(f)  # O(1)
-        else:  # O(1)
-            out_of_scope.append(f)  # O(1)
+    call = getattr(a, "task", [tid])
+    claimed = {}  # file -> claimer outside this call, no line printed yet
+    busy_held = {}
+    mine, out_of_scope, theirs = [], [], []  # theirs: files another task owns, no ruling
+    w0, done = getattr(a, "w0", None), committed_tasks(a.ledger)  # stub record of T0, tasks already committed
+    skip = plan_folder(a.plan)
+    cand = []  # modified tracked tests no task owns: left out of the checkpoint (#1505)
+    entries = changed_entries()
+    live = {f for f, _ in entries}
+    also = [_rel(f).rstrip("/") for f in (getattr(a, "also", None) or [])]
+    hit = lambda f, e: f == e or f.startswith(e + "/")  # file, or file under a directory entry
+    ruled = {e.replace("\\", "/").rstrip("/"): t for e, t in {**also_owned(a.ledger), **getattr(a, "claims", {})}.items()}  # ledger rulings and claims
+    named = {}  # entry -> name as given (directory entries keep the user's text)
+    for raw in (getattr(a, "also", None) or []):
+        named[_rel(raw).rstrip("/")] = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)
+    for e in also:
+        if not any(hit(f, e) for f in live):
+            print(f"also {e}: unchanged, ignored", file=sys.stderr)
+    also = [e for e in also if any(hit(f, e) for f in live)]  # entries committed with this task whoever owns them
+    for f, code in entries:
+        if any(hit(f, e) for e in also):
+            mine.append(f)
+            continue
+        if skip and f.startswith(skip) and not nt.owns_match(f, owns):  # plan folder: only owned paths count
+            continue
+        if f.startswith("docs/") and f.endswith(".md") and not nt.owns_match(f, owns):  # docs: only owned ones count
+            continue
+        if f in own_files and not nt.owns_match(f, owns):
+            continue
+        if w0 and tid == w0[0] and tid not in done and nt.owns_match(f, w0[1]) and not any(  # a stub whose owner is not committed yet: T0 commits it
+                t2 in done and nt.owns_match(f, i2["owns"]) for t2, i2 in info.items() if t2 != tid):
+            mine.append(f)
+            continue
+        if tid == "T0" and nt.owns_match(f, other):  # Wave 0 globs never take another task's file
+            continue
+        if nt.owns_match(f, owns):
+            mine.append(f)
+        elif nt.owns_match(f, other):
+            t2 = next((t3 for e, t3 in ruled.items() if t3 != tid and hit(f, e)), None)  # the claimer: first ruling or claim naming the file
+            if t2 is None:  # no ruling or claim
+                theirs.append(f)
+            elif t2 not in call:  # a claimer in this call commits the file itself
+                claimed[f] = t2
+            continue  # another task's file, built in parallel in this tree: leave it alone
+        elif os.path.basename(f) == "docs.md" and docs_joins(f, task["owns"]):  # a folder's docs.md joins the task owning a path in it
+            mine.append(f)
+        elif shared_test(f, code):  # a test outside every Owns stays out unless --also or --claim names it
+            cand.append(f)
+        else:
+            out_of_scope.append(f)
 
-    if out_of_scope and not autocommit.is_on():  # a file already in the parent checkpoint (an earlier --also) is no new change | O(1)
-        keep = set(changed_vs_parent(out_of_scope))  # O(m) + process spawns
-        out_of_scope = [f for f in out_of_scope if f in keep]  # O(m)
-    back = reverted_owned(owns, live, a.plan)  # an owned file only the checkpoints hold, deleted or restored to HEAD since | O(e*f) + process spawns
-    for f in back:  # O(m) iterations
-        if os.path.lexists(f):  # a deleted one prints nothing | O(1) stat
-            print(f"restored {f} (back to its HEAD content)", file=sys.stderr)  # O(1)
-    mine += back  # O(m)
-    for f in (changed_vs_parent(cand) if cand else []):  # a test already in the parent checkpoint is no new change | O(m) + process spawns
-        if note_once(a, f"unowned-test {f}", quiet=True):  # one note per file and call, whichever task of the call meets it first | O(1)
-            print(f"left uncommitted (a test outside {tid}'s Owns; if {tid} changed it: commit_task {tid} --also {shlex.quote(f)} --ruling TEXT): {f}", file=sys.stderr)  # O(len f)
+    if out_of_scope and not autocommit.is_on():  # a file already in the parent checkpoint (an earlier --also) is no new change
+        keep = set(changed_vs_parent(out_of_scope))
+        out_of_scope = [f for f in out_of_scope if f in keep]
+    back = reverted_owned(owns, live, a.plan)  # an owned file only the checkpoints hold, deleted or restored to HEAD since
+    for f in back:
+        if os.path.lexists(f):  # a deleted one prints nothing
+            print(f"restored {f} (back to its HEAD content)", file=sys.stderr)
+    mine += back
+    for f in (changed_vs_parent(cand) if cand else []):  # a test already in the parent checkpoint is no new change
+        if note_once(a, f"unowned-test {f}", quiet=True):  # one note per file and call, whichever task of the call meets it first
+            print(f"left uncommitted (a test outside {tid}'s Owns; if {tid} changed it: commit_task {tid} --also {shlex.quote(f)} --ruling TEXT): {f}", file=sys.stderr)
 
-    pool_path = getattr(a, "pool", None) or state.pool_path()  # O(1)
-    running = others_running(pool_path, call) if theirs or mine or claimed else []  # tasks running outside this call | O(pool bytes)
-    owned = {f: committed_owners(f, info, call, done, running) for f in theirs}  # O(m*n*f)
-    owned = {f: o for f, o in owned.items() if o}  # O(m)
-    if owned:  # a file changed after its committed owner's checkpoint: say so (#397) | O(1)
-        if not hasattr(a, "owned_notes"):  # printed by main after the last task of the call (#667) | O(1)
-            a.owned_notes = {}  # O(1)
-        a.owned_notes.update(owned)  # O(m)
-    for f in (changed_vs_parent(list(claimed)) if claimed else []):  # a claimed file equal to the newest checkpoint prints nothing (#419) | O(m) + process spawns
-        t2 = claimed[f]  # O(1)
-        if t2 in done and t2 not in running:  # O(call)
-            note_once(a, f"left uncommitted (claimed by {t2}, changed after its checkpoint; run commit_task {t2}): {f}")  # O(1)
-        else:  # O(1)
-            note_once(a, f"left uncommitted (claimed by {t2}; commit_task {t2} commits it once {t2} is done): {f}")  # O(1)
-    running_tid = others_running(pool_path, [tid]) if out_of_scope else []  # a batch agent's in-call sibling counts here | O(pool bytes)
-    if out_of_scope and running_tid:  # a running task's stray file is not this task's block | O(m)
-        for f in out_of_scope:  # O(m) iterations
-            note_once(a, f"left uncommitted (another task is running: {', '.join(running_tid)}): {f}")  # O(1)
-        out_of_scope = []  # O(1)
-    base: set[str] | None = None  # O(1)
-    if out_of_scope:  # O(1)
-        base = baseline_dirty(a.plan)  # O(b)
-        unrelated = [f for f in out_of_scope if base is not None and f not in base]  # the run recorded its start and this file is not in it: not this task's (#179) | O(m)
-        out_of_scope = [f for f in out_of_scope if f not in unrelated]  # a file dirty before the run, or with no baseline known, blocks as before | O(m)
-        for f in unrelated:  # O(m) iterations
-            if f not in a.left:  # once per call, not per task | O(1)
-                a.left.add(f)  # O(1)
-                print(f"left uncommitted (outside every Owns): {f}", file=sys.stderr)  # stdout stays the bare SHA | O(1)
-        if unrelated:  # O(1)
-            nt.add_incidents(a.log, [(f, 0, f"{tid}: {f} left uncommitted (outside every Owns)", "workaround", "commit_task", "accepted")  # O(m) one append
+    pool_path = getattr(a, "pool", None) or state.pool_path()
+    running = others_running(pool_path, call) if theirs or mine or claimed else []  # tasks running outside this call
+    owned = {f: committed_owners(f, info, call, done, running) for f in theirs}
+    owned = {f: o for f, o in owned.items() if o}
+    if owned:  # a file changed after its committed owner's checkpoint: say so (#397)
+        if not hasattr(a, "owned_notes"):  # printed by main after the last task of the call (#667)
+            a.owned_notes = {}
+        a.owned_notes.update(owned)
+    for f in (changed_vs_parent(list(claimed)) if claimed else []):  # a claimed file equal to the newest checkpoint prints nothing (#419)
+        t2 = claimed[f]
+        if t2 in done and t2 not in running:
+            note_once(a, f"left uncommitted (claimed by {t2}, changed after its checkpoint; run commit_task {t2}): {f}")
+        else:
+            note_once(a, f"left uncommitted (claimed by {t2}; commit_task {t2} commits it once {t2} is done): {f}")
+    running_tid = others_running(pool_path, [tid]) if out_of_scope else []  # a batch agent's in-call sibling counts here
+    if out_of_scope and running_tid:  # a running task's stray file is not this task's block
+        for f in out_of_scope:
+            note_once(a, f"left uncommitted (another task is running: {', '.join(running_tid)}): {f}")
+        out_of_scope = []
+    base: set[str] | None = None
+    if out_of_scope:
+        base = baseline_dirty(a.plan)
+        unrelated = [f for f in out_of_scope if base is not None and f not in base]  # the run recorded its start and this file is not in it: not this task's (#179)
+        out_of_scope = [f for f in out_of_scope if f not in unrelated]  # a file dirty before the run, or with no baseline known, blocks as before
+        for f in unrelated:
+            if f not in a.left:  # once per call, not per task
+                a.left.add(f)
+                print(f"left uncommitted (outside every Owns): {f}", file=sys.stderr)  # stdout stays the bare SHA
+        if unrelated:
+            nt.add_incidents(a.log, [(f, 0, f"{tid}: {f} left uncommitted (outside every Owns)", "workaround", "commit_task", "accepted")
                                      for f in unrelated])
-    if out_of_scope:  # O(1)
-        why = {f: (" (dirty before the run)" if base and f in base else "") for f in out_of_scope}  # O(m)
-        for f in out_of_scope:  # O(m) iterations
-            print(f"out-of-scope {f}{why[f]}")  # O(1)
-            a.blocked.add(f)  # O(1)
-        log_incidents(a.log, tid, [(f, 0, f"change outside Owns{why[f]} blocked by commit_task; "  # O(m) one append
+    if out_of_scope:
+        why = {f: (" (dirty before the run)" if base and f in base else "") for f in out_of_scope}
+        for f in out_of_scope:
+            print(f"out-of-scope {f}{why[f]}")
+            a.blocked.add(f)
+        log_incidents(a.log, tid, [(f, 0, f"change outside Owns{why[f]} blocked by commit_task; "
                                     "nothing committed") for f in out_of_scope])
-        return fail(1, "out-of-scope " + ", ".join(out_of_scope[:5]) + (" ..." if len(out_of_scope) > 5 else ""))  # O(m)
-    owners_of: dict[str, list[str]] = {}  # O(1)
-    since: float | None = None  # O(1)
-    sd_: Any = getattr(a, "sd", None)  # O(1)
-    cands = []  # changed files another task owns, no owner in this call: maybe this task's edit (#907) | O(1)
-    if theirs:  # O(1)
-        owners_of = {f: [t for t, i in info.items() if t != tid and nt.owns_match(f, i["owns"])] for f in theirs}  # O(m*n*f)
-        cands = [f for f in theirs if not any(t in call for t in owners_of[f])]  # O(m*call)
-        cands = changed_vs_parent(cands) if cands else []  # O(m) + process spawns
-    if cands:  # O(1)
-        ck = last_checkpoint(a.ledger, tid)  # O(c)
-        if ck:  # O(1)
-            cp = git("show", "-s", "--format=%ct", ck, check=False)  # O(1) + process spawn
-            since = float(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else None  # O(1)
-        reported = set(fresh_report_files(sd_, tid, since))  # O(r*B)
-        edits = [f for f in cands if f in reported]  # O(m)
-        rest = [f for f in cands if f not in reported]  # O(m)
-        if rest and call == [tid]:  # no report names it: only Tn can have written it | O(1)
-            me = os.environ.get("SUPERLITE_FLEET_WORKER")  # O(1)
-            base = baseline_dirty(a.plan)  # O(b)
+        return fail(1, "out-of-scope " + ", ".join(out_of_scope[:5]) + (" ..." if len(out_of_scope) > 5 else ""))
+    owners_of: dict[str, list[str]] = {}
+    since: float | None = None
+    sd_: Any = getattr(a, "sd", None)
+    cands = []  # changed files another task owns, no owner in this call: maybe this task's edit (#907)
+    if theirs:
+        owners_of = {f: [t for t, i in info.items() if t != tid and nt.owns_match(f, i["owns"])] for f in theirs}
+        cands = [f for f in theirs if not any(t in call for t in owners_of[f])]
+        cands = changed_vs_parent(cands) if cands else []
+    if cands:
+        ck = last_checkpoint(a.ledger, tid)
+        if ck:
+            cp = git("show", "-s", "--format=%ct", ck, check=False)
+            since = float(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else None
+        reported = set(fresh_report_files(sd_, tid, since))
+        edits = [f for f in cands if f in reported]
+        rest = [f for f in cands if f not in reported]
+        if rest and call == [tid]:  # no report names it: only Tn can have written it
+            me = os.environ.get("SUPERLITE_FLEET_WORKER")
+            base = baseline_dirty(a.plan)
             if pool_readable(pool_path) and not others_running(pool_path, call) and base is not None \
-                    and not (sd_ and busy_editors(sd_, me, tid)):  # O(pool bytes + w)
-                edits += [f for f in rest if f not in base  # O(m*n)
+                    and not (sd_ and busy_editors(sd_, me, tid)):
+                edits += [f for f in rest if f not in base
                           and not any(t in done or t in running for t in owners_of[f])]
-        edits = sorted(edits)  # O(m log m)
-    else:  # O(1)
-        edits = []  # O(1)
-    if edits:  # nothing staged: the hunk would ride in with its owner later (#907) | O(1)
-        if getattr(a, "owned_notes", None):  # the failure says it already | O(m)
-            for f in edits:  # O(m) iterations
-                a.owned_notes.pop(f, None)  # O(1)
-        reason = "; ".join(f"edits {f} owned by {', '.join(owners_of[f])}" for f in edits)  # O(m*n)
-        plan_arg = getattr(a, "plan_arg", a.plan)  # O(1)
-        unlisted = []  # edits tid's own report does not list: left to their owners (#1379) | O(1)
-        if sd_ and fresh_report(sd_, tid, since) is not None:  # no report at all (fleet off): every edit keeps the --also cue | O(r*B)
-            own = set(fresh_report_files(sd_, tid, since, roles=("implementer", "fixer")))  # O(r*B)
-            unlisted = [f for f in edits if f not in own and any(t in done or t in running for t in owners_of[f])]  # an owner that never ran has nothing to commit | O(m*n)
-        listed = [f for f in edits if f not in unlisted]  # O(m^2)
-        groups = {}  # owners -> unlisted files | O(1)
-        for f in unlisted:  # O(m) iterations
-            groups.setdefault(tuple(owners_of[f]), []).append(f)  # O(n)
-        order = list(info)  # O(n)
-        for owners, fs in sorted(groups.items(), key=lambda g: [order.index(t) for t in g[0]]):  # owners in plan order | O(g log g * n)
-            what = f"{', '.join(fs)} {'is' if len(fs) == 1 else 'are'} not in {tid}'s report; leave {'it to its' if len(fs) == 1 else 'them to their'} owner"  # O(m)
-            busy = [t for t in owners if t in running]  # O(n)
-            if busy:  # O(1)
-                note_once(a, f"next: {what}: once {', '.join(busy)} {'is' if len(busy) == 1 else 'are'} done: commit_task {' '.join(owners)} {tid} --plan {plan_arg}")  # O(n)
-            else:  # O(1)
-                note_once(a, f"next: {what}: commit_task {' '.join(owners)} --plan {plan_arg}, then commit_task {tid} --plan {plan_arg}")  # O(n)
-        run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in listed)]  # plan order | O(n*m)
-        every_run = all(any(t in running for t in owners_of[f]) for f in listed)  # O(m*n)
-        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, listed))} --ruling TEXT --plan {plan_arg}"  # O(m)
-        if not listed:  # O(1)
-            pass  # O(1)
-        elif every_run:  # O(1)
-            who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"  # O(n)
-            note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")  # O(1)
-        else:  # O(1)
-            note_once(a, f"next: {also_call}")  # O(1)
-        return fail(1, reason)  # O(m)
-    sib: list[str] = []  # O(1)
-    files = ""  # O(1)
-    held = {}  # file -> running siblings that also own it (#399) | O(1)
-    if running and mine and not (w0 and tid == w0[0]):  # Wave 0 stubs commit while their owner runs; a running sibling's edits in a shared file stay out of this checkpoint | O(1)
-        cand_hold = [f for f in mine if not any(hit(f, e) for e in also)  # --also entries and files this task is ruled to commit are never held | O(m*k)
-                     and not any(t3 == tid and hit(f, e) for e, t3 in ruled.items())]  # O(m*r)
-        shared_run = running_shared(cand_hold, info, running)  # O(m*n*f)
-        if shared_run:  # O(1)
-            diff = set(changed_vs_parent(list(shared_run)))  # O(m) + process spawns
-            held = {f: ids for f, ids in shared_run.items() if f in diff}  # O(m)
-    if held:  # O(1)
-        mine = [f for f in mine if f not in held]  # O(m)
-        sib = [t for t in info if any(t in ids for ids in held.values())]  # plan order | O(n*m)
-        files = ", ".join(sorted(held))  # O(m log m)
-        note_once(a, f"left uncommitted (shared with running {', '.join(sib)}; commit_task {tid} again once it is done): {files}")  # O(1)
-    sd_r = getattr(a, "sd", None)  # O(1)
-    revs = busy_briefs(sd_r, os.environ.get("SUPERLITE_FLEET_WORKER"), roles=("package-reviewer",)) if mine and sd_r else {}  # O(w + brief size)
-    if revs:  # a busy package-reviewer's scope: its files may be mid-mutation (#1097) | O(1)
-        rev_who = {f: [(wid, lab) for wid, (lab, text) in sorted(revs.items()) if in_review_scope(f, text)] for f in mine}  # O(m*w*brief size)
-        rev_files = set(changed_vs_parent([f for f, w in rev_who.items() if w]) if any(rev_who.values()) else [])  # O(m) + process spawns
-        mine = [f for f in mine if f not in rev_files]  # O(m)
-        for f in sorted(rev_files):  # O(m) iterations
-            who = rev_who[f]  # O(1)
-            names = ", ".join(f"{wid} ({lab})" for wid, lab in who)  # O(w)
-            if len(who) == 1:  # O(1)
-                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once it is done): {f}")  # O(w)
-            else:  # O(1)
-                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once they are done): {f}")  # O(w)
-            busy_held[f] = who  # O(1)
-    if not mine or ((held or busy_held) and not changed_vs_parent(mine)):  # nothing, or only held files differ from the newest checkpoint (#667) | O(m) + process spawns
-        print(f"nothing to commit for {tid}", file=sys.stderr)  # O(1)
-        if held:  # O(1)
-            return fail(1, f"nothing to commit; held for running {', '.join(sib)}: {files}")  # O(1)
-        if busy_held:  # O(1)
-            ids = sorted({wid for who in busy_held.values() for wid, _ in who})  # O(m*w)
-            return fail(1, f"nothing to commit; held for busy {', '.join(ids)}: {', '.join(sorted(busy_held))}")  # O(m log m)
-        return fail(1, "nothing to commit")  # O(1)
+        edits = sorted(edits)
+    else:
+        edits = []
+    if edits:  # nothing staged: the hunk would ride in with its owner later (#907)
+        if getattr(a, "owned_notes", None):  # the failure says it already
+            for f in edits:
+                a.owned_notes.pop(f, None)
+        reason = "; ".join(f"edits {f} owned by {', '.join(owners_of[f])}" for f in edits)
+        plan_arg = getattr(a, "plan_arg", a.plan)
+        unlisted = []  # edits tid's own report does not list: left to their owners (#1379)
+        if sd_ and fresh_report(sd_, tid, since) is not None:  # no report at all (fleet off): every edit keeps the --also cue
+            own = set(fresh_report_files(sd_, tid, since, roles=("implementer", "fixer")))
+            unlisted = [f for f in edits if f not in own and any(t in done or t in running for t in owners_of[f])]  # an owner that never ran has nothing to commit
+        listed = [f for f in edits if f not in unlisted]
+        groups = {}  # owners -> unlisted files
+        for f in unlisted:
+            groups.setdefault(tuple(owners_of[f]), []).append(f)
+        order = list(info)
+        for owners, fs in sorted(groups.items(), key=lambda g: [order.index(t) for t in g[0]]):  # owners in plan order
+            what = f"{', '.join(fs)} {'is' if len(fs) == 1 else 'are'} not in {tid}'s report; leave {'it to its' if len(fs) == 1 else 'them to their'} owner"
+            busy = [t for t in owners if t in running]
+            if busy:
+                note_once(a, f"next: {what}: once {', '.join(busy)} {'is' if len(busy) == 1 else 'are'} done: commit_task {' '.join(owners)} {tid} --plan {plan_arg}")
+            else:
+                note_once(a, f"next: {what}: commit_task {' '.join(owners)} --plan {plan_arg}, then commit_task {tid} --plan {plan_arg}")
+        run_owners = [t for t in info if any(t in running and t in owners_of[f] for f in listed)]  # plan order
+        every_run = all(any(t in running for t in owners_of[f]) for f in listed)
+        also_call = f"commit_task {tid} --also {' '.join(map(shlex.quote, listed))} --ruling TEXT --plan {plan_arg}"
+        if not listed:
+            pass
+        elif every_run:
+            who = f"{run_owners[0]} is" if len(run_owners) == 1 else f"{', '.join(run_owners)} are"
+            note_once(a, f"next: once {who} done: commit_task {' '.join(run_owners)} {tid} --plan {plan_arg}, or {also_call}")
+        else:
+            note_once(a, f"next: {also_call}")
+        return fail(1, reason)
+    sib: list[str] = []
+    files = ""
+    held = {}  # file -> running siblings that also own it (#399)
+    if running and mine and not (w0 and tid == w0[0]):  # Wave 0 stubs commit while their owner runs; a running sibling's edits in a shared file stay out of this checkpoint
+        cand_hold = [f for f in mine if not any(hit(f, e) for e in also)  # --also entries and files this task is ruled to commit are never held
+                     and not any(t3 == tid and hit(f, e) for e, t3 in ruled.items())]
+        shared_run = running_shared(cand_hold, info, running)
+        if shared_run:
+            diff = set(changed_vs_parent(list(shared_run)))
+            held = {f: ids for f, ids in shared_run.items() if f in diff}
+    if held:
+        mine = [f for f in mine if f not in held]
+        sib = [t for t in info if any(t in ids for ids in held.values())]  # plan order
+        files = ", ".join(sorted(held))
+        note_once(a, f"left uncommitted (shared with running {', '.join(sib)}; commit_task {tid} again once it is done): {files}")
+    sd_r = getattr(a, "sd", None)
+    revs = busy_briefs(sd_r, os.environ.get("SUPERLITE_FLEET_WORKER"), roles=("package-reviewer",)) if mine and sd_r else {}
+    if revs:  # a busy package-reviewer's scope: its files may be mid-mutation (#1097)
+        rev_who = {f: [(wid, lab) for wid, (lab, text) in sorted(revs.items()) if in_review_scope(f, text)] for f in mine}
+        rev_files = set(changed_vs_parent([f for f, w in rev_who.items() if w]) if any(rev_who.values()) else [])
+        mine = [f for f in mine if f not in rev_files]
+        for f in sorted(rev_files):
+            who = rev_who[f]
+            names = ", ".join(f"{wid} ({lab})" for wid, lab in who)
+            if len(who) == 1:
+                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once it is done): {f}")
+            else:
+                note_once(a, f"left uncommitted (in the review scope of busy {names}; commit_task {tid} again once they are done): {f}")
+            busy_held[f] = who
+    if not mine or ((held or busy_held) and not changed_vs_parent(mine)):  # nothing, or only held files differ from the newest checkpoint (#667)
+        print(f"nothing to commit for {tid}", file=sys.stderr)
+        if held:
+            return fail(1, f"nothing to commit; held for running {', '.join(sib)}: {files}")
+        if busy_held:
+            ids = sorted({wid for who in busy_held.values() for wid, _ in who})
+            return fail(1, f"nothing to commit; held for busy {', '.join(ids)}: {', '.join(sorted(busy_held))}")
+        return fail(1, "nothing to commit")
 
-    present = [f for f in mine if os.path.exists(f)]  # O(m) stat
-    py = [f for f in present if f.endswith(".py")]  # O(m)
-    problems = syntax_errors(py)  # O(size of py files)
-    if not problems:  # O(1)
-        gate = []  # skip and warn notes from the import check | O(1)
-        for f in py:  # O(m_py) iterations
-            if is_fixture(f):  # O(1)
-                print(f"import check skipped (fixture): {f}", file=sys.stderr)  # O(1)
-            elif Path(f).name == "__main__.py":  # O(1)
-                print(f"import check skipped (__main__ runs the program): {f}", file=sys.stderr)  # O(1)
+    present = [f for f in mine if os.path.exists(f)]
+    py = [f for f in present if f.endswith(".py")]
+    problems = syntax_errors(py)
+    if not problems:
+        gate = []  # skip and warn notes from the import check
+        for f in py:
+            if is_fixture(f):
+                print(f"import check skipped (fixture): {f}", file=sys.stderr)
+            elif Path(f).name == "__main__.py":
+                print(f"import check skipped (__main__ runs the program): {f}", file=sys.stderr)
         problems = import_errors([f for f in py if is_module(f)], a.roots, notes=gate,
-                                stubs={t for t in info if t != tid and t not in done})  # O(m_py * import cost) + process spawn
-        for kind, f, line, msg in gate:  # O(notes) iterations
-            if kind == "skip":  # O(1)
-                print(f"import check skipped ({msg}): {f}", file=sys.stderr)  # O(1)
-            elif kind == "env":  # O(1)
-                print(f"import warning {f}:{line} {msg}", file=sys.stderr)  # O(1)
-            elif kind == "venv":  # O(1)
-                print(f"import check: {msg}", file=sys.stderr)  # O(1)
-            elif kind == "stub":  # O(1)
-                print(f"import warning {f}:{line} {msg}", file=sys.stderr)  # O(1)
-            else:  # O(1)
-                print(f"import warning {f}:{line} {msg} (optional dependency not installed; not blocking)", file=sys.stderr)  # O(1)
-    if problems:  # O(1)
-        shown = [f"{'syntax' if msg.startswith('SyntaxError') else 'import'} {f}:{line} {msg}" for f, line, msg in problems]  # O(problems)
-        for ln in shown:  # O(problems) iterations
-            print(ln)  # O(1)
-        log_incidents(a.log, tid, [(f, line, f"{msg}; nothing committed")  # O(problems) one append
+                                stubs={t for t in info if t != tid and t not in done})
+        for kind, f, line, msg in gate:
+            if kind == "skip":
+                print(f"import check skipped ({msg}): {f}", file=sys.stderr)
+            elif kind == "env":
+                print(f"import warning {f}:{line} {msg}", file=sys.stderr)
+            elif kind == "venv":
+                print(f"import check: {msg}", file=sys.stderr)
+            elif kind == "stub":
+                print(f"import warning {f}:{line} {msg}", file=sys.stderr)
+            else:
+                print(f"import warning {f}:{line} {msg} (optional dependency not installed; not blocking)", file=sys.stderr)
+    if problems:
+        shown = [f"{'syntax' if msg.startswith('SyntaxError') else 'import'} {f}:{line} {msg}" for f, line, msg in problems]
+        for ln in shown:
+            print(ln)
+        log_incidents(a.log, tid, [(f, line, f"{msg}; nothing committed")
                                    for f, line, msg in problems])
-        return fail(1, "; ".join(shown[:3]) + (" ..." if len(shown) > 3 else ""))  # O(problems)
+        return fail(1, "; ".join(shown[:3]) + (" ..." if len(shown) > 3 else ""))
 
-    reused = False  # O(1)
-    if autocommit.is_on():  # opt-in: a real commit on the user's branch | O(1)
-        indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))  # O(m) + process spawn
-        add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add | O(m) stat
-        before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625) | O(e) + process spawn
-        after: dict[str, list[str]] = {}  # O(1)
-        ita: set[str] = set()  # paths staged as intent-to-add before the call | O(1)
-        empty = empty_blob() if before else ""  # one id for every record | O(1) + process spawn
-        if any(r.split()[1] == empty for v in before.values() for r in v):  # O(e)
-            ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}  # O(e) + process spawn
+    reused = False
+    if autocommit.is_on():  # opt-in: a real commit on the user's branch
+        indexed = set(git("--literal-pathspecs", "ls-files", "-z", "--", *mine).stdout.split("\0"))
+        add = [f for f in mine if os.path.lexists(f) or f in indexed]  # a staged deletion (git rm) has nothing left to add
+        before = index_entries(add) if add else {}  # the index entries a failure puts back (#1625)
+        after: dict[str, list[str]] = {}
+        ita: set[str] = set()  # paths staged as intent-to-add before the call
+        empty = empty_blob() if before else ""  # one id for every record
+        if any(r.split()[1] == empty for v in before.values() for r in v):
+            ita = {rec[3:] for rec in git("--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=no", "--", *add).stdout.split("\0") if rec.startswith(" A ")}
 
-        def put_back() -> None:  # O(e) + process spawns
-            text = restore_index(add, before, after, ita)  # O(e) + process spawns
-            if text:  # O(1)
-                print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)  # O(m)
+        def put_back() -> None:
+            text = restore_index(add, before, after, ita)
+            if text:
+                print(f"{tid}: the index was not put back ({text}); staged by this call: {', '.join(add)}", file=sys.stderr)
 
-        def undo(why: str) -> tuple[int, None]:  # put the index back, then fail | O(e) + process spawns
-            put_back()  # O(e) + process spawns
-            return fail(1, why)  # O(1)
-        try:  # an nt.die between the add and the commit still puts the index back | O(1)
-            if add:  # O(1)
-                git("--literal-pathspecs", "add", "-A", "--", *add)  # O(m) + process spawn
-                after = index_entries(add)  # O(e) + process spawn
-            fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None  # O(r) file read
-            title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)  # O(L) file read
-            trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218) | O(file)
-            commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]  # O(1)
-            index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()  # O(1) + process spawn
-            if any(os.path.exists(h) for h in heads):  # git takes no partial commit now | O(1) stat
-                foreign, r = commit_snapshot(index, mine, commit)  # O(index) + git spawns
-                if r is None:  # O(1)
-                    return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "  # O(m)
+        def undo(why: str) -> tuple[int, None]:  # put the index back, then fail
+            put_back()
+            return fail(1, why)
+        try:  # an nt.die between the add and the commit still puts the index back
+            if add:
+                git("--literal-pathspecs", "add", "-A", "--", *add)
+                after = index_entries(add)
+            fix = fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None
+            title = autocommit.fix_subject(tid, fix, a.plan) if fix else autocommit.subject(tid, task["title"], a.plan)
+            trailers = autocommit.stored_trailers()  # the run's stored attribution lines (#1218)
+            commit = ["--literal-pathspecs", "commit", "-m", title, *(["-m", "\n".join(trailers)] if trailers else [])]
+            index, *heads = git("rev-parse", "--git-path", "index", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").stdout.splitlines()
+            if any(os.path.exists(h) for h in heads):  # git takes no partial commit now
+                foreign, r = commit_snapshot(index, mine, commit)
+                if r is None:
+                    return undo("a merge or cherry-pick is in progress and the index holds files outside this commit: "
                                 + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else ""))
-            else:  # always name the paths: a file staged at any moment stays out (#1505) | O(1)
-                staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))  # O(index) + process spawn
-                own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]  # O(m)
-                if not own:  # no path here would commit the whole index | O(1)
-                    return undo("nothing to commit")  # O(1)
-                r = git(*commit, "--", *own, check=False)  # O(m) + process spawn
-            if r.returncode != 0:  # O(1)
-                err = (r.stderr or r.stdout).strip()  # O(len)
-                print(err, file=sys.stderr)  # O(1)
-                return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])  # O(len)
-            sha = git("rev-parse", "HEAD").stdout.strip()  # O(1) + process spawn
-        except SystemExit:  # O(1)
-            put_back()  # O(e) + process spawns
-            raise  # O(1)
-    else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched | O(m) + git spawns
-        sha, reused = autocommit.record(tid, task["title"], mine, a.plan, fix=fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None)  # O(m + r) + process spawn
-        if reused:  # nothing changed since the task's own checkpoint: no new commit | O(1)
-            if not hasattr(a, "unchanged"):  # O(1)
-                a.unchanged = set()  # O(1)
-            a.unchanged.add(tid)  # O(1)
-    if tid not in done or not reused:  # a reused checkpoint is in the ledger already | O(1)
-        append_ledger(a.ledger, f"- commit {tid} {sha[:10]} {task['title']}")  # O(1) file I/O
-    for f in also:  # O(k) iterations
-        append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")  # O(1) file I/O
-    resolve_blocked(a.log, tid, set(mine))  # O(log size)
-    if not reused:  # O(1)
-        warned = []  # O(1)
-        for f, old, new in shrunk(sha, mine):  # O(size of shrunk files) + git spawns
-            text = f"{tid}: {f} lost {old - new} of {old} lines ({round((old - new) * 100 / old)}%); check that a write did not truncate it (#1379)"  # O(1)
-            print(text, file=sys.stderr)  # O(1)
-            warned.append((f, 0, text, "unsure", "commit_task", "open"))  # O(1)
-        nt.add_incidents(a.log, warned)  # O(k) one append
-        pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))  # O(m log m) stat
-        if pf:  # O(1)
-            a.probe_files[tid] = pf  # O(1)
-        launch_probes(sha, a.plan)  # O(L) + process spawn
-        launch_seam_checks(a.plan, tid, a.ledger, a.log)  # O(c + s) + process spawn per seam (graph memoized)
-    return 0, sha  # O(1)
+            else:  # always name the paths: a file staged at any moment stays out (#1505)
+                staged = set(git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0"))
+                own = [f.rstrip("/") for f in mine if f.rstrip("/") in staged]
+                if not own:  # no path here would commit the whole index
+                    return undo("nothing to commit")
+                r = git(*commit, "--", *own, check=False)
+            if r.returncode != 0:
+                err = (r.stderr or r.stdout).strip()
+                print(err, file=sys.stderr)
+                return undo("git commit failed: " + (err.splitlines() or ["no output"])[0][:120])
+            sha = git("rev-parse", "HEAD").stdout.strip()
+        except SystemExit:
+            put_back()
+            raise
+    else:  # default: shadow checkpoint under refs/superlite, HEAD/branch/index/tree untouched
+        sha, reused = autocommit.record(tid, task["title"], mine, a.plan, fix=fix_mark(a.sd, a.fix) if getattr(a, "fix", None) else None)
+        if reused:  # nothing changed since the task's own checkpoint: no new commit
+            if not hasattr(a, "unchanged"):
+                a.unchanged = set()
+            a.unchanged.add(tid)
+    if tid not in done or not reused:  # a reused checkpoint is in the ledger already
+        append_ledger(a.ledger, f"- commit {tid} {sha[:10]} {task['title']}")
+    for f in also:
+        append_ledger(a.ledger, f"- Ruling: {tid} also commits {ledger_name(named.get(f, f))} - {a.ruling}")
+    resolve_blocked(a.log, tid, set(mine))
+    if not reused:
+        warned = []
+        for f, old, new in shrunk(sha, mine):
+            text = f"{tid}: {f} lost {old - new} of {old} lines ({round((old - new) * 100 / old)}%); check that a write did not truncate it (#1379)"
+            print(text, file=sys.stderr)
+            warned.append((f, 0, text, "unsure", "commit_task", "open"))
+        nt.add_incidents(a.log, warned)
+        pf = sorted(f for f in mine if PROBE_FILE.search(f) and os.path.exists(f))
+        if pf:
+            a.probe_files[tid] = pf
+        launch_probes(sha, a.plan)
+        launch_seam_checks(a.plan, tid, a.ledger, a.log)
+    return 0, sha
 
 
-def main(argv: list[str] | None = None) -> int:  # O(L + t*(m*o)) + git spawns per task; one process for all tasks
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # O(1)
-    ap.add_argument("task", nargs="*", help="one or more task ids, committed in order")  # O(1)
-    ap.add_argument("--plan", help=f"default: {nt.DEFAULT_PLAN}")  # O(1)
-    ap.add_argument("--ledger", help="default: progress.md of the run folder")  # O(1)
-    ap.add_argument("--log", help="default: incidents.jsonl of the run folder")  # O(1)
-    ap.add_argument("--allow-other-tasks", action="store_true",  # O(1)
-                    help="no-op alias (kept for compatibility): other tasks' files are always left alone")  # O(1)
-    ap.add_argument("--dispatch", action="store_true",  # O(1)
-                    help="after committing, print `dispatch` output (next tasks and agents)")  # O(1)
-    ap.add_argument("--pool", help="pool for --dispatch; default: pool.json of the run folder")  # O(1)
-    ap.add_argument("--running", help="running tasks for --dispatch (default: from the pool)")  # O(1)
-    ap.add_argument("--cap", type=int, default=10, help="cap for --dispatch")  # O(1)
-    ap.add_argument("--batch", type=int, help="batch for --dispatch (1 = one task per agent); default: the plan's experiment claim")  # O(1)
-    ap.add_argument("--also", action="extend", nargs="+", default=[], metavar="FILE",  # O(1)
-                    help="commit FILE with the one named task even if another task owns it or nobody does")  # O(1)
-    ap.add_argument("--claim", action="extend", nargs="+", default=[], metavar="FILE",  # O(1)
-                    help="record that the one named task also commits FILE (needs --ruling); commits nothing")  # O(1)
-    ap.add_argument("--ruling", help="why --also or --claim is needed; written to the ledger")  # O(1)
-    ap.add_argument("--fix", action="append", default=[], metavar="IDS",  # O(1)
-                    help="the checkpoint of one task closes these findings (F-Tn-k[,F-Tn-m], repeatable): fix subject and fix mark")  # O(1)
-    a = ap.parse_args(argv)  # O(1)
-    given = bool(a.plan)  # O(1)
-    plan_arg = a.plan or nt.DEFAULT_PLAN  # the --plan value as passed, for the dismiss hint | O(1)
-    sd = state.for_plan(a.plan) if a.plan else state.resolve()  # the run folder: --plan's own once started (#178), else the session's | O(d)
-    a.sd = sd  # O(1)
-    a.plan_arg = plan_arg  # O(1)
-    if a.plan and os.path.isdir(a.plan):  # a run folder as --plan: its plan file (#456) | O(1) stat
-        import orchestrator  # O(1) lazy
-        found = orchestrator.plan_file(state.plan_dir(a.plan))  # O(file)
-        if found is None:  # O(1)
-            print(f"error: --plan {a.plan} is a run folder with no plan file (stable.json, pool.json or plan.md name none); pass the plan file", file=sys.stderr)  # O(1)
-            return 2  # O(1)
-        a.plan = str(found)  # O(1)
-    if not a.plan:  # the session run's own plan (stable.json, pool.json, sd/plan.md), else the default | O(file)
-        import orchestrator  # O(1) lazy
-        found = orchestrator.plan_file(sd)  # O(file)
-        a.plan = str(found) if found else nt.DEFAULT_PLAN  # O(1)
-    if not a.claim:  # a claim only writes a ruling | O(1)
-        import render_edit  # O(1) lazy
-        left = render_edit.applied(sd)  # O(a log a)
-        if left:  # O(1)
-            print(f"BLOCKED: render edits still applied: {', '.join(left)}; run sl render_edit restore first")  # O(a)
-            return 2  # O(1)
-    a.ledger = a.ledger or str(sd / "progress.md")  # defaults follow the parsed --plan, not the session's binding | O(1)
-    a.log = a.log or str(sd / "incidents.jsonl")  # O(1)
-    a.pool = a.pool or str(sd / "pool.json")  # O(1)
-    root = state.git_root(a.plan) if given else state.default_root()  # O(d) stat walk, no spawn; no --plan: the project root (#1131)
-    if root and Path(root).resolve() != Path.cwd().resolve():  # --plan in another checkout: work there (#365) | O(1)
-        a.plan, a.ledger, a.log, a.pool = (os.path.abspath(x) for x in (a.plan, a.ledger, a.log, a.pool))  # O(1)
-        os.chdir(root)  # O(1)
-        os.environ["PWD"] = str(root)  # O(1)
-    ids = [x for x in a.also + a.claim if re.fullmatch(r"T\d+", x) and not os.path.exists(x)]  # `--also F T1`: the greedy flag took the task id | O(k)
-    a.also = [x for x in a.also if x not in ids]  # O(k)
-    a.claim = [x for x in a.claim if x not in ids]  # `--claim F T1` too | O(k)
-    a.task = a.task + ids  # O(k)
-    if not a.task:  # O(1)
-        ap.error("the following arguments are required: task")  # O(1)
-    if a.also and not a.ruling:  # O(1)
-        nt.die("--also needs --ruling TEXT")  # O(1)
-    if a.claim and not a.ruling:  # O(1)
-        nt.die("--claim needs --ruling TEXT")  # O(1)
-    a.fix = fix_ids(a.fix)  # O(k)
-    if a.fix and (a.claim or len(a.task) != 1):  # O(1)
-        nt.die("--fix takes one task and cannot be combined with --claim")  # O(1)
-    if a.claim and a.also:  # O(1)
-        nt.die("--claim and --also cannot be combined")  # O(1)
-    if a.claim and len(a.task) != 1:  # O(1)
-        files = " ".join(map(shlex.quote, a.claim))  # a spaced path stays one argument (#1214) | O(k)
-        nt.die(f"--claim takes one task and commits nothing; to commit {files} with {a.task[0]} and commit {' '.join(a.task[1:])} in one call: "  # O(k)
-               f"commit_task {' '.join(a.task)} --also {files} --ruling TEXT")  # O(k)
+def main(argv: list[str] | None = None) -> int:  # git spawns per task; one process for all tasks
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("task", nargs="*", help="one or more task ids, committed in order")
+    ap.add_argument("--plan", help=f"default: {nt.DEFAULT_PLAN}")
+    ap.add_argument("--ledger", help="default: progress.md of the run folder")
+    ap.add_argument("--log", help="default: incidents.jsonl of the run folder")
+    ap.add_argument("--allow-other-tasks", action="store_true",
+                    help="no-op alias (kept for compatibility): other tasks' files are always left alone")
+    ap.add_argument("--dispatch", action="store_true",
+                    help="after committing, print `dispatch` output (next tasks and agents)")
+    ap.add_argument("--pool", help="pool for --dispatch; default: pool.json of the run folder")
+    ap.add_argument("--running", help="running tasks for --dispatch (default: from the pool)")
+    ap.add_argument("--cap", type=int, default=10, help="cap for --dispatch")
+    ap.add_argument("--batch", type=int, help="batch for --dispatch (1 = one task per agent); default: the plan's experiment claim")
+    ap.add_argument("--also", action="extend", nargs="+", default=[], metavar="FILE",
+                    help="commit FILE with the one named task even if another task owns it or nobody does")
+    ap.add_argument("--claim", action="extend", nargs="+", default=[], metavar="FILE",
+                    help="record that the one named task also commits FILE (needs --ruling); commits nothing")
+    ap.add_argument("--ruling", help="why --also or --claim is needed; written to the ledger")
+    ap.add_argument("--fix", action="append", default=[], metavar="IDS",
+                    help="the checkpoint of one task closes these findings (F-Tn-k[,F-Tn-m], repeatable): fix subject and fix mark")
+    a = ap.parse_args(argv)
+    given = bool(a.plan)
+    plan_arg = a.plan or nt.DEFAULT_PLAN  # the --plan value as passed, for the dismiss hint
+    sd = state.for_plan(a.plan) if a.plan else state.resolve()  # the run folder: --plan's own once started (#178), else the session's
+    a.sd = sd
+    a.plan_arg = plan_arg
+    if a.plan and os.path.isdir(a.plan):  # a run folder as --plan: its plan file (#456)
+        import orchestrator  # lazy
+        found = orchestrator.plan_file(state.plan_dir(a.plan))
+        if found is None:
+            print(f"error: --plan {a.plan} is a run folder with no plan file (stable.json, pool.json or plan.md name none); pass the plan file", file=sys.stderr)
+            return 2
+        a.plan = str(found)
+    if not a.plan:  # the session run's own plan (stable.json, pool.json, sd/plan.md), else the default
+        import orchestrator  # lazy
+        found = orchestrator.plan_file(sd)
+        a.plan = str(found) if found else nt.DEFAULT_PLAN
+    if not a.claim:  # a claim only writes a ruling
+        import render_edit  # lazy
+        left = render_edit.applied(sd)
+        if left:
+            print(f"BLOCKED: render edits still applied: {', '.join(left)}; run sl render_edit restore first")
+            return 2
+    a.ledger = a.ledger or str(sd / "progress.md")  # defaults follow the parsed --plan, not the session's binding
+    a.log = a.log or str(sd / "incidents.jsonl")
+    a.pool = a.pool or str(sd / "pool.json")
+    root = state.git_root(a.plan) if given else state.default_root()  # stat walk, no spawn; no --plan: the project root (#1131)
+    if root and Path(root).resolve() != Path.cwd().resolve():  # --plan in another checkout: work there (#365)
+        a.plan, a.ledger, a.log, a.pool = (os.path.abspath(x) for x in (a.plan, a.ledger, a.log, a.pool))
+        os.chdir(root)
+        os.environ["PWD"] = str(root)
+    ids = [x for x in a.also + a.claim if re.fullmatch(r"T\d+", x) and not os.path.exists(x)]  # `--also F T1`: the greedy flag took the task id
+    a.also = [x for x in a.also if x not in ids]
+    a.claim = [x for x in a.claim if x not in ids]  # `--claim F T1` too
+    a.task = a.task + ids
+    if not a.task:
+        ap.error("the following arguments are required: task")
+    if a.also and not a.ruling:
+        nt.die("--also needs --ruling TEXT")
+    if a.claim and not a.ruling:
+        nt.die("--claim needs --ruling TEXT")
+    a.fix = fix_ids(a.fix)
+    if a.fix and (a.claim or len(a.task) != 1):
+        nt.die("--fix takes one task and cannot be combined with --claim")
+    if a.claim and a.also:
+        nt.die("--claim and --also cannot be combined")
+    if a.claim and len(a.task) != 1:
+        files = " ".join(map(shlex.quote, a.claim))  # a spaced path stays one argument (#1214)
+        nt.die(f"--claim takes one task and commits nothing; to commit {files} with {a.task[0]} and commit {' '.join(a.task[1:])} in one call: "
+               f"commit_task {' '.join(a.task)} --also {files} --ruling TEXT")
 
-    info = nt.parse_plan(a.plan)  # O(L) parse plan, once for every task
-    if "T0" not in info:  # a Wave 0 task synthesized by `wave0` | O(1)
-        import wave0  # O(1) lazy
-        w0 = wave0.synth_info(a.plan)  # O(1) file read
-        if w0:  # O(1)
-            info["T0"] = {"id": "T0", "title": w0["title"], "owns": w0["owns"], "body": ""}  # O(1)
-    a.w0 = wave0_stubs(a.plan)  # O(1) file read, once per call
-    add_also_owns(info, a.ledger)  # O(c + o) --also files stay owned by their task
-    if a.claim:  # a claim only records the ruling: nothing is committed | O(k)
-        if a.task[0] not in info:  # O(1)
-            nt.die(f"unknown task {a.task[0]}")  # O(1)
-        for raw in a.claim:  # O(k) iterations
-            name = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)  # O(1)
-            append_ledger(a.ledger, f"- Ruling: {a.task[0]} also commits {ledger_name(name)} - {a.ruling}")  # O(1) file I/O
-            print(f"{a.task[0]} claimed {name}")  # O(1)
-        tid = a.task[0]  # O(1)
-        busy = task_running(sd, a.pool, tid)  # a running task's files are not ready to commit (#1212) | O(pool bytes + w)
-        tail = f" once {tid} reports DONE (a claim commits nothing; {tid} is still running)" if busy else " (a claim commits nothing; it records the ruling)"  # O(1)
-        print(f"next: commit_task {tid} --plan {plan_arg}{tail}")  # O(1)
-        return 0  # O(1)
-    a.claims = {}  # entry -> task for this call's --also, known to every task in the call | O(1)
-    if a.also and a.task[0] in info:  # O(k)
-        for raw in a.also:  # O(k) iterations
-            e = _rel(raw).rstrip("/")  # O(1)
-            a.claims[e] = a.task[0]  # O(1)
-            if e not in info[a.task[0]]["owns"]:  # O(o)
-                info[a.task[0]]["owns"] = info[a.task[0]]["owns"] + [e]  # O(o)
-    unknown = [t for t in a.task if t not in info]  # O(t)
-    if len(a.task) == 1 and unknown:  # O(1)
-        nt.die(f"unknown task {unknown[0]}")  # O(1)
-    if len(a.task) == 1 and not info[a.task[0]]["owns"]:  # O(1)
-        nt.die(f"{a.task[0]} has no Owns line")  # O(1)
-    setup_exclude()  # O(x) + process spawn, once
+    info = nt.parse_plan(a.plan)  # parse plan, once for every task
+    if "T0" not in info:  # a Wave 0 task synthesized by `wave0`
+        import wave0  # lazy
+        w0 = wave0.synth_info(a.plan)
+        if w0:
+            info["T0"] = {"id": "T0", "title": w0["title"], "owns": w0["owns"], "body": ""}
+    a.w0 = wave0_stubs(a.plan)
+    add_also_owns(info, a.ledger)  # --also files stay owned by their task
+    if a.claim:  # a claim only records the ruling: nothing is committed
+        if a.task[0] not in info:
+            nt.die(f"unknown task {a.task[0]}")
+        for raw in a.claim:
+            name = raw if raw.replace("\\", "/").endswith("/") else _rel(raw)
+            append_ledger(a.ledger, f"- Ruling: {a.task[0]} also commits {ledger_name(name)} - {a.ruling}")
+            print(f"{a.task[0]} claimed {name}")
+        tid = a.task[0]
+        busy = task_running(sd, a.pool, tid)  # a running task's files are not ready to commit (#1212)
+        tail = f" once {tid} reports DONE (a claim commits nothing; {tid} is still running)" if busy else " (a claim commits nothing; it records the ruling)"
+        print(f"next: commit_task {tid} --plan {plan_arg}{tail}")
+        return 0
+    a.claims = {}  # entry -> task for this call's --also, known to every task in the call
+    if a.also and a.task[0] in info:
+        for raw in a.also:
+            e = _rel(raw).rstrip("/")
+            a.claims[e] = a.task[0]
+            if e not in info[a.task[0]]["owns"]:
+                info[a.task[0]]["owns"] = info[a.task[0]]["owns"] + [e]
+    unknown = [t for t in a.task if t not in info]
+    if len(a.task) == 1 and unknown:
+        nt.die(f"unknown task {unknown[0]}")
+    if len(a.task) == 1 and not info[a.task[0]]["owns"]:
+        nt.die(f"{a.task[0]} has no Owns line")
+    setup_exclude()
 
-    own_files = set()  # bookkeeping files of the run itself, never in scope | O(1)
-    for p in (a.plan, a.ledger, a.log):  # O(1) iterations (3 paths)
-        try:  # O(1)
-            own_files.add(Path(p).resolve().relative_to(Path.cwd().resolve()).as_posix())  # O(1)
-        except ValueError:  # O(1)
-            pass  # O(1)
+    own_files = set()  # bookkeeping files of the run itself, never in scope
+    for p in (a.plan, a.ledger, a.log):
+        try:
+            own_files.add(Path(p).resolve().relative_to(Path.cwd().resolve()).as_posix())
+        except ValueError:
+            pass
 
-    a.roots = pyroots.import_roots(Path("."), a.plan)  # O(dirs) once per process
-    a.blocked = set()  # files reported out-of-scope by any task | O(1)
-    a.left = set()  # unrelated files already listed as left uncommitted | O(1)
-    a.failed = {}  # task -> why it was not checkpointed | O(1)
-    a.probe_files = {}  # task -> generated probe files its new checkpoint took | O(1)
-    worst = 0  # O(1)
-    committed = []  # O(1)
-    also_all = a.also  # only the first task receives --also | O(1)
-    for i, tid in enumerate(a.task):  # O(t) iterations
-        a.also = also_all if i == 0 else []  # O(1)
+    a.roots = pyroots.import_roots(Path("."), a.plan)
+    a.blocked = set()  # files reported out-of-scope by any task
+    a.left = set()  # unrelated files already listed as left uncommitted
+    a.failed = {}  # task -> why it was not checkpointed
+    a.probe_files = {}  # task -> generated probe files its new checkpoint took
+    worst = 0
+    committed = []
+    also_all = a.also  # only the first task receives --also
+    for i, tid in enumerate(a.task):
+        a.also = also_all if i == 0 else []
         code, sha = commit_one(a, tid, info, own_files)  # see commit_one
-        add_also_owns(info, a.ledger)  # O(c + o) rulings just recorded
-        worst = max(worst, code)  # O(1)
-        if sha:  # O(1)
-            committed.append(tid)  # O(1)
-            if tid in getattr(a, "unchanged", ()):  # O(1)
-                print(f"{tid}: no change since its last checkpoint {sha}")  # O(1)
-            else:  # O(1)
-                print(sha if len(a.task) == 1 else f"{tid} {sha}")  # O(1)
-                note = red_note(sd, tid, info[tid]["owns"])  # O(r*B)
-                if note:  # O(1)
-                    print(note, file=sys.stderr)  # O(1)
-                if tid in a.probe_files:  # O(1)
-                    pf = a.probe_files[tid]  # O(1)
-                    tests = [Path(f).stem for f in pf if Path(f).name != "_probe_adapter.py"]  # O(m)
-                    hint = f"; only if ruled no defect: sl probe_run --dismiss {tests[0]} --plan {plan_arg}; a test for a fixed defect stays" if tests else ""  # O(1) (#1323)
-                    print(f"{tid}: probe files committed: {' '.join(pf)} (a background probe_run wrote them{hint})")  # O(m)
-        else:  # a task that is not checkpointed always says so, one task or several (#179) | O(1)
-            print(f"{tid} FAILED: {a.failed.get(tid, 'not checkpointed')}")  # O(1)
-    if committed and not autocommit.is_on():  # the SHA is a hidden checkpoint: say how to get branch commits (#1606) | O(c)
-        print(f"{' '.join(committed)}: checkpoint, not on the branch: sl autocommit apply --plan {shlex.quote(plan_arg if given else a.plan)}", file=sys.stderr)  # O(c)
-    if getattr(a, "owned_notes", None):  # a file a later task of this call checkpointed prints nothing (#667) | O(m) + process spawns
-        for f in changed_vs_parent(list(a.owned_notes)):  # O(m)
-            note_once(a, f"left uncommitted (owned by {', '.join(a.owned_notes[f])}, changed after its checkpoint; run commit_task {a.owned_notes[f][0]}): {f}")  # O(1)
-    if a.blocked:  # one hint for every task, not one per task | O(1)
-        print("hint: commit or exclude these files, they are outside every Owns: " + ", ".join(sorted(a.blocked)))  # O(b log b)
-    release_agents(a.pool, committed)  # O(pool bytes)
-    try:  # a checkpointed task's test tree is not needed again; best effort (#614) | O(c) drops
-        import trees  # O(1) lazy
-        gone = [t for t in committed if not trees.is_busy(".", t) and trees.drop(".", t)]  # O(c) drops
-        if gone:  # O(1)
-            print("commit_task: removed test tree(s) nothing needs: " + ", ".join(gone), file=sys.stderr)  # O(c)
-    except Exception:  # O(1)
-        pass  # O(1)
+        add_also_owns(info, a.ledger)  # rulings just recorded
+        worst = max(worst, code)
+        if sha:
+            committed.append(tid)
+            if tid in getattr(a, "unchanged", ()):
+                print(f"{tid}: no change since its last checkpoint {sha}")
+            else:
+                print(sha if len(a.task) == 1 else f"{tid} {sha}")
+                note = red_note(sd, tid, info[tid]["owns"])
+                if note:
+                    print(note, file=sys.stderr)
+                if tid in a.probe_files:
+                    pf = a.probe_files[tid]
+                    tests = [Path(f).stem for f in pf if Path(f).name != "_probe_adapter.py"]
+                    hint = f"; only if ruled no defect: sl probe_run --dismiss {tests[0]} --plan {plan_arg}; a test for a fixed defect stays" if tests else ""
+                    print(f"{tid}: probe files committed: {' '.join(pf)} (a background probe_run wrote them{hint})")
+        else:  # a task that is not checkpointed always says so, one task or several (#179)
+            print(f"{tid} FAILED: {a.failed.get(tid, 'not checkpointed')}")
+    if committed and not autocommit.is_on():  # the SHA is a hidden checkpoint: say how to get branch commits (#1606)
+        print(f"{' '.join(committed)}: checkpoint, not on the branch: sl autocommit apply --plan {shlex.quote(plan_arg if given else a.plan)}", file=sys.stderr)
+    if getattr(a, "owned_notes", None):  # a file a later task of this call checkpointed prints nothing (#667)
+        for f in changed_vs_parent(list(a.owned_notes)):
+            note_once(a, f"left uncommitted (owned by {', '.join(a.owned_notes[f])}, changed after its checkpoint; run commit_task {a.owned_notes[f][0]}): {f}")
+    if a.blocked:  # one hint for every task, not one per task
+        print("hint: commit or exclude these files, they are outside every Owns: " + ", ".join(sorted(a.blocked)))
+    release_agents(a.pool, committed)
+    try:  # a checkpointed task's test tree is not needed again; best effort (#614) | drops
+        import trees  # lazy
+        gone = [t for t in committed if not trees.is_busy(".", t) and trees.drop(".", t)]  # drops
+        if gone:
+            print("commit_task: removed test tree(s) nothing needs: " + ", ".join(gone), file=sys.stderr)
+    except Exception:
+        pass
 
-    if a.dispatch:  # O(1)
-        print("next:")  # O(1)
-        try:  # the commits stand whatever happens here | O(1)
-            import dispatch  # O(1) lazy: dispatch imports this module
-            batch = a.batch  # O(1)
-            if batch is None:  # the run claimed an experiment (`sl experiment`, #53): its batch, as dispatch.main reads it | O(f)
-                import experiment  # O(1)
-                batch = (experiment.for_plan(a.plan, Path(a.pool).parent) or {}).get("batch")  # O(f)
+    if a.dispatch:
+        print("next:")
+        try:  # the commits stand whatever happens here
+            import dispatch  # lazy: dispatch imports this module
+            batch = a.batch
+            if batch is None:  # the run claimed an experiment (`sl experiment`, #53): its batch, as dispatch.main reads it
+                import experiment
+                batch = (experiment.for_plan(a.plan, Path(a.pool).parent) or {}).get("batch")
             dispatch.render(*dispatch.run(a.plan, a.pool, a.ledger, None, a.running, a.cap, batch=batch))  # see dispatch.run
-        except (SystemExit, Exception) as e:  # O(1)
-            print(f"warning: dispatch failed ({e}); run `dispatch` after fixing it", file=sys.stderr)  # O(1)
-        try:  # review hints for the tasks this call committed, only while fleet is on (#455) | O(1)
-            import fleet_state, fleet_io  # O(1) lazy
-            if committed and fleet_state.is_on(sd):  # O(w)
-                for line in fleet_io.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed)):  # O(n) iterations
-                    print(line)  # O(k)
-        except Exception as e:  # O(1)
-            print(f"warning: no review hints ({e})", file=sys.stderr)  # O(1)
-    return worst  # O(1)
+        except (SystemExit, Exception) as e:
+            print(f"warning: dispatch failed ({e}); run `dispatch` after fixing it", file=sys.stderr)
+        try:  # review hints for the tasks this call committed, only while fleet is on (#455)
+            import fleet_state, fleet_io  # lazy
+            if committed and fleet_state.is_on(sd):
+                for line in fleet_io.hint_lines(sd, a.plan, nt.SCRIPTS / "sl", set(committed)):
+                    print(line)
+        except Exception as e:
+            print(f"warning: no review hints ({e})", file=sys.stderr)
+    return worst
 
 
-if __name__ == "__main__":  # O(1)
-    sys.exit(main())  # O(1)
+if __name__ == "__main__":
+    sys.exit(main())

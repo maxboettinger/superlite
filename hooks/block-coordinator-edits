@@ -522,17 +522,17 @@ harness_hit() {
 }
 
 # Registry guard: no session, a worker, subagent or T3 child included, writes the identity cache and the worker registry (SUPERLITE_HOME/harness) with a file tool; judged before the early exits below.
-harness_msg="Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks."  # O(1)
-re_et='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|NotebookEdit|MultiEdit)"'  # O(1)
-re_ag='"agent_id"[[:space:]]*:[[:space:]]*"'  # O(1)
-if [[ $input =~ $re_et ]] && { [[ $input =~ $re_ag ]] || [ -n "${SUPERLITE_FLEET_WORKER:-}" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; }; then  # only a call the early exits below would pass; the coordinator's own is judged (and logged) later | O(1)
-  jstr file_path; hf="$REPLY"  # O(s)
-  if [ -z "$hf" ]; then jstr notebook_path; hf="$REPLY"; fi  # O(s)
-  if [ -n "$hf" ] && harness_hit "${hf//\\\\//}"; then  # O(p)
-    printf '%s\n' "$harness_msg" >&2  # O(1)
-    exit 2  # O(1)
-  fi  # O(1)
-fi  # O(1)
+harness_msg="Blocked: superlite's T3 thread identity cache (SUPERLITE_HOME/harness) is written only by its hooks."
+re_et='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|NotebookEdit|MultiEdit)"'
+re_ag='"agent_id"[[:space:]]*:[[:space:]]*"'
+if [[ $input =~ $re_et ]] && { [[ $input =~ $re_ag ]] || [ -n "${SUPERLITE_FLEET_WORKER:-}" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" = t3-code ] || [ -n "${SUPERLITE_HARNESS:-}" ]; }; then  # only a call the early exits below would pass; the coordinator's own is judged (and logged) later
+  jstr file_path; hf="$REPLY"
+  if [ -z "$hf" ]; then jstr notebook_path; hf="$REPLY"; fi
+  if [ -n "$hf" ] && harness_hit "${hf//\\\\//}"; then
+    printf '%s\n' "$harness_msg" >&2
+    exit 2
+  fi
+fi
 re_rtool='"tool_name"[[:space:]]*:[[:space:]]*"(Agent|Task)"'
 if [[ $input =~ $re_rtool ]]; then   # rule 0, every session and caller: research agents run on sonnet or above; Explore defaults to haiku
   jstr subagent_type; ragent="$REPLY"

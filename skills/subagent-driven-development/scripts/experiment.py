@@ -17,366 +17,364 @@ prime keeps the claim. `dispatch` without `--batch` and `history write` read the
 the run's dispatches use its batch and its history rows carry its id. Explicit `--prime`/`--batch` always win.
 Stdlib only.
 """
-# Complexity notation:
-#   L = lines of the plan, f = bytes of an experiment file
-from __future__ import annotations  # O(1)
-from typing import TYPE_CHECKING, Any  # O(1)
-import argparse  # O(1)
-import json  # O(1)
-import random  # O(1)
-import sys  # O(1)
-from datetime import date  # O(1)
-from pathlib import Path  # O(1)
+from __future__ import annotations
+from typing import TYPE_CHECKING, Any
+import argparse
+import json
+import random
+import sys
+from datetime import date
+from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
-from history import home  # $SUPERLITE_HOME | O(1)
-import jsonfile  # O(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from history import home  # $SUPERLITE_HOME
+import jsonfile
 
-if TYPE_CHECKING:  # O(1)
-    from contextlib import AbstractContextManager as ContextManager  # O(1)
+if TYPE_CHECKING:
+    from contextlib import AbstractContextManager as ContextManager
 
-NAME = "experiment.json"  # O(1)
-ARMS_NAME = "experiments.json"  # O(1)
-SECTIONS = ("lead", "cache_ttl", "workers")  # O(1)
+NAME = "experiment.json"
+ARMS_NAME = "experiments.json"
+SECTIONS = ("lead", "cache_ttl", "workers")
 
 
-class ExperimentError(ValueError):  # O(1)
-    pass  # O(1)
+class ExperimentError(ValueError):
+    pass
 
 
-def global_path() -> Path:  # O(1)
-    return home() / NAME  # O(1)
+def global_path() -> Path:
+    return home() / NAME
 
 
-def load(path: str | Path) -> dict[str, Any] | None:  # O(f)
-    try:  # O(1)
-        data = json.loads(Path(path).read_text(encoding="utf-8"))  # O(f)
-    except (OSError, ValueError):  # O(1)
-        return None  # O(1)
-    return data if isinstance(data, dict) else None  # O(1)
+def load(path: str | Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def _write(path: str | Path, data: dict[str, Any]) -> None:  # O(f)
-    jsonfile.write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n")  # atomic | O(f)
+def _write(path: str | Path, data: dict[str, Any]) -> None:
+    jsonfile.write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n")  # atomic
 
 
-def for_plan(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(f)
+def for_plan(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:
     """The claim in sl_dir when it was made for this plan, else None."""
-    c = load(Path(sl_dir) / NAME)  # O(f)
-    return c if c and c.get("plan") == str(Path(plan).resolve()) else None  # O(1)
+    c = load(Path(sl_dir) / NAME)
+    return c if c and c.get("plan") == str(Path(plan).resolve()) else None
 
 
-def claim(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:  # O(L + f)
+def claim(plan: str | Path, sl_dir: str | Path) -> dict[str, Any] | None:
     """This plan's claim: kept when it has one, else one run of the global experiment when the run has not
     dispatched yet (no agents in sl_dir/pool.json), the plan has at least min_tasks tasks and runs are left. None
     otherwise (also for an unreadable plan)."""
-    mine = for_plan(plan, sl_dir)  # O(f)
-    if mine:  # O(1)
-        return mine  # O(1)
-    g = global_path()  # O(1)
-    if not g.is_file():  # O(1)
-        return None  # O(1)
-    if ((load(Path(sl_dir) / "pool.json") or {}).get("agents")):  # the run already dispatched: a mid-run rebuild | O(pool)
-        return None  # stays on the settings it started with | O(1)
-    import plan_tools as pt  # O(1)
-    try:  # O(1)
-        n = len(pt.Plan.load(str(plan)).tasks)  # O(L)
-    except Exception:  # noqa: BLE001 | an unreadable plan claims nothing; build_prime reports it | O(1)
-        return None  # O(1)
-    with jsonfile.locked(g.with_name(NAME + ".lock")):  # two builds starting at once: one claim | O(1) + wait
-        exp = load(g)  # O(f)
-        if not exp or int(exp.get("runs_left") or 0) < 1 or n < int(exp.get("min_tasks") or 0):  # O(1)
-            return None  # O(1)
-        exp["runs_left"] = int(exp["runs_left"]) - 1  # O(1)
-        _write(g, exp)  # first: a crash after it loses the run instead of granting a second | O(f)
-        c = {"id": exp.get("id"), "plan": str(Path(plan).resolve()), "prime": exp.get("prime"), "batch": exp.get("batch")}  # O(1)
-        _write(Path(sl_dir) / NAME, c)  # O(f)
-        return c  # O(1)
+    mine = for_plan(plan, sl_dir)
+    if mine:
+        return mine
+    g = global_path()
+    if not g.is_file():
+        return None
+    if ((load(Path(sl_dir) / "pool.json") or {}).get("agents")):  # the run already dispatched: a mid-run rebuild
+        return None  # stays on the settings it started with
+    import plan_tools as pt
+    try:
+        n = len(pt.Plan.load(str(plan)).tasks)
+    except Exception:  # noqa: BLE001 | an unreadable plan claims nothing; build_prime reports it
+        return None
+    with jsonfile.locked(g.with_name(NAME + ".lock")):  # two builds starting at once: one claim
+        exp = load(g)
+        if not exp or int(exp.get("runs_left") or 0) < 1 or n < int(exp.get("min_tasks") or 0):
+            return None
+        exp["runs_left"] = int(exp["runs_left"]) - 1
+        _write(g, exp)  # first: a crash after it loses the run instead of granting a second
+        c = {"id": exp.get("id"), "plan": str(Path(plan).resolve()), "prime": exp.get("prime"), "batch": exp.get("batch")}
+        _write(Path(sl_dir) / NAME, c)
+        return c
 
 
-def _arms_path(root: str | Path) -> Path:  # O(1)
-    return Path(root) / ".superlite" / ARMS_NAME  # O(1)
+def _arms_path(root: str | Path) -> Path:
+    return Path(root) / ".superlite" / ARMS_NAME
 
 
-def _read_arms(root: str | Path) -> dict[str, Any]:  # O(f)
+def _read_arms(root: str | Path) -> dict[str, Any]:
     """The arms store; a missing file is empty, an unreadable one raises ExperimentError."""
-    p = _arms_path(root)  # O(1)
-    try:  # O(1)
-        text = p.read_text(encoding="utf-8")  # O(f)
-    except FileNotFoundError:  # O(1)
-        return {"active": None, "experiments": {}}  # O(1)
-    except OSError as e:  # O(1)
-        raise ExperimentError(f"{p}: unreadable: {e}") from None  # O(1)
-    try:  # O(1)
-        data = json.loads(text)  # O(f)
-    except ValueError:  # O(1)
-        data = None  # O(1)
-    if not isinstance(data, dict) or not isinstance(data.get("experiments"), dict):  # O(1)
-        raise ExperimentError(f"{p}: not an experiments store; fix or remove the file")  # O(1)
-    data.setdefault("active", None)  # O(1)
-    return data  # O(1)
+    p = _arms_path(root)
+    try:
+        text = p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"active": None, "experiments": {}}
+    except OSError as e:
+        raise ExperimentError(f"{p}: unreadable: {e}") from None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("experiments"), dict):
+        raise ExperimentError(f"{p}: not an experiments store; fix or remove the file")
+    data.setdefault("active", None)
+    return data
 
 
-def _locked(root: str | Path) -> ContextManager[None]:  # the arms store lock; makes its folder | O(1) + wait
-    p = _arms_path(root)  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(depth)
-    return jsonfile.locked(p.with_name(ARMS_NAME + ".lock"))  # O(1)
+def _locked(root: str | Path) -> ContextManager[None]:  # the arms store lock; makes its folder
+    p = _arms_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return jsonfile.locked(p.with_name(ARMS_NAME + ".lock"))
 
 
-def _flat(cfg: dict[str, Any]) -> dict[str, Any]:  # O(k)
-    return {f"{s}.{k}": v for s in SECTIONS for k, v in (cfg.get(s) or {}).items()}  # O(k)
+def _flat(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {f"{s}.{k}": v for s in SECTIONS for k, v in (cfg.get(s) or {}).items()}
 
 
-def config_diff(a: dict[str, Any], b: dict[str, Any]) -> list[str]:  # O(k log k)
+def config_diff(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     """Sorted dotted keys (`lead.model`) whose value differs between two resolved run configs."""
-    fa, fb = _flat(a), _flat(b)  # O(k)
-    return sorted(k for k in set(fa) | set(fb) if fa.get(k) != fb.get(k))  # O(k log k)
+    fa, fb = _flat(a), _flat(b)
+    return sorted(k for k in set(fa) | set(fb) if fa.get(k) != fb.get(k))
 
 
-def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, margin: float = 10.0, min_per_arm: int = 5, force: bool = False, seed: int | None = None) -> dict[str, Any]:  # O(f + L)
+def set_arms(root: str | Path, exp_id: str, arms: list[str], batches: int = 10, margin: float = 10.0, min_per_arm: int = 5, force: bool = False, seed: int | None = None) -> dict[str, Any]:
     """Start experiment exp_id over the named run configs. Refuses (ExperimentError) a corrupt store, a second active or
     reused id, fewer than two distinct arms, an unknown or identical config and more than one differing factor."""
-    import run_config  # O(1)
-    arms = list(arms)  # O(a)
-    if len(arms) < 2 or len(set(arms)) != len(arms):  # O(a)
-        raise ExperimentError("--arms needs at least two different run config names")  # O(1)
-    if batches < 1:  # O(1)
-        raise ExperimentError("--batches must be at least 1")  # O(1)
-    with _locked(root):  # O(1)
-        store = _read_arms(root)  # O(f)
-        if exp_id in store["experiments"]:  # O(1)
-            raise ExperimentError(f"experiment id {exp_id} was used before; pick a new id")  # O(1)
-        if store["active"]:  # O(1)
-            raise ExperimentError(f"experiment {store['active']} is still active; let it end or remove it first")  # O(1)
-        try:  # O(1)
-            res = {a: run_config.resolve(a, root) for a in arms}  # O(a*L)
-        except run_config.ConfigError as e:  # O(1)
-            raise ExperimentError(str(e)) from None  # O(1)
-        factor = set()  # O(1)
-        for a in arms[1:]:  # O(a)
-            d = config_diff(res[arms[0]], res[a])  # O(k)
-            if not d:  # O(1)
-                raise ExperimentError(f"{arms[0]} and {a} have the same config")  # O(1)
-            factor.update(d)  # O(k)
-        factor = sorted(factor)  # O(k log k)
-        if len(factor) > 1 and not force:  # O(1)
+    import run_config
+    arms = list(arms)
+    if len(arms) < 2 or len(set(arms)) != len(arms):
+        raise ExperimentError("--arms needs at least two different run config names")
+    if batches < 1:
+        raise ExperimentError("--batches must be at least 1")
+    with _locked(root):
+        store = _read_arms(root)
+        if exp_id in store["experiments"]:
+            raise ExperimentError(f"experiment id {exp_id} was used before; pick a new id")
+        if store["active"]:
+            raise ExperimentError(f"experiment {store['active']} is still active; let it end or remove it first")
+        try:
+            res = {a: run_config.resolve(a, root) for a in arms}
+        except run_config.ConfigError as e:
+            raise ExperimentError(str(e)) from None
+        factor = set()
+        for a in arms[1:]:
+            d = config_diff(res[arms[0]], res[a])
+            if not d:
+                raise ExperimentError(f"{arms[0]} and {a} have the same config")
+            factor.update(d)
+        factor = sorted(factor)
+        if len(factor) > 1 and not force:
             raise ExperimentError(f"the arms differ in {len(factor)} factors ({', '.join(factor)}); the result could not "
                                   "say which one mattered. Change one, or pass --force")
-        if seed is None:  # O(1)
-            seed = random.SystemRandom().randrange(2 ** 31)  # O(1)
-        k = random.Random(seed).randrange(len(arms))  # O(1)
-        rot = arms[k:] + arms[:k]  # O(a)
-        exp = {"id": exp_id, "arms": arms, "configs": {a: res[a]["id"] for a in arms}, "factor": factor,  # O(a)
+        if seed is None:
+            seed = random.SystemRandom().randrange(2 ** 31)
+        k = random.Random(seed).randrange(len(arms))
+        rot = arms[k:] + arms[:k]
+        exp = {"id": exp_id, "arms": arms, "configs": {a: res[a]["id"] for a in arms}, "factor": factor,
                "batches": batches, "order": [rot[i % len(rot)] for i in range(batches)], "assigned": {},
                "margin": float(margin), "min_per_arm": int(min_per_arm), "seed": seed,
                "set": date.today().isoformat(), "ended": None}
-        store["experiments"][exp_id] = exp  # O(1)
-        store["active"] = exp_id  # O(1)
-        _write(_arms_path(root), store)  # O(f)
-        return exp  # O(1)
+        store["experiments"][exp_id] = exp
+        store["active"] = exp_id
+        _write(_arms_path(root), store)
+        return exp
 
 
-def assign(root: str | Path, batch: str) -> dict[str, Any] | None:  # O(f)
+def assign(root: str | Path, batch: str) -> dict[str, Any] | None:
     """The arm of this batch in the active experiment (the next slot, kept for a batch asked twice); None without one.
     The last slot ends the experiment."""
-    with _locked(root):  # O(1)
-        store = _read_arms(root)  # O(f)
-        for eid, old in store["experiments"].items():  # O(e)
-            if isinstance(old, dict) and batch in (old.get("assigned") or {}):  # O(1)
-                arm = old["assigned"][batch]  # O(1)
-                return {"experiment": eid, "arm": arm, "config": arm}  # O(1)
-        exp = store["experiments"].get(store["active"] or "")  # O(1)
-        if not exp:  # O(1)
-            return None  # O(1)
-        arm = exp["assigned"].get(batch)  # O(1)
-        if arm is None:  # O(1)
-            arm = exp["order"][len(exp["assigned"])]  # O(1)
-            exp["assigned"][batch] = arm  # O(1)
-            if len(exp["assigned"]) >= exp["batches"]:  # O(1)
-                exp["ended"] = date.today().isoformat()  # O(1)
-                store["active"] = None  # O(1)
-            _write(_arms_path(root), store)  # O(f)
-        return {"experiment": exp["id"], "arm": arm, "config": arm}  # O(1)
+    with _locked(root):
+        store = _read_arms(root)
+        for eid, old in store["experiments"].items():
+            if isinstance(old, dict) and batch in (old.get("assigned") or {}):
+                arm = old["assigned"][batch]
+                return {"experiment": eid, "arm": arm, "config": arm}
+        exp = store["experiments"].get(store["active"] or "")
+        if not exp:
+            return None
+        arm = exp["assigned"].get(batch)
+        if arm is None:
+            arm = exp["order"][len(exp["assigned"])]
+            exp["assigned"][batch] = arm
+            if len(exp["assigned"]) >= exp["batches"]:
+                exp["ended"] = date.today().isoformat()
+                store["active"] = None
+            _write(_arms_path(root), store)
+        return {"experiment": exp["id"], "arm": arm, "config": arm}
 
 
-def assignment(root: str | Path, batch: str) -> dict[str, Any] | None:  # O(f)
+def assignment(root: str | Path, batch: str) -> dict[str, Any] | None:
     """Read-only: the experiment and arm that batch was assigned to, else None (also for an unreadable store)."""
-    try:  # O(1)
-        store = _read_arms(root)  # O(f)
-    except ExperimentError:  # O(1)
-        return None  # O(1)
-    for eid, exp in store["experiments"].items():  # O(e)
-        if isinstance(exp, dict) and batch in (exp.get("assigned") or {}):  # O(1)
-            return {"experiment": eid, "arm": exp["assigned"][batch]}  # O(1)
-    return None  # O(1)
+    try:
+        store = _read_arms(root)
+    except ExperimentError:
+        return None
+    for eid, exp in store["experiments"].items():
+        if isinstance(exp, dict) and batch in (exp.get("assigned") or {}):
+            return {"experiment": eid, "arm": exp["assigned"][batch]}
+    return None
 
 
-def load_arms(root: str | Path, exp_id: str) -> dict[str, Any] | None:  # O(f)
+def load_arms(root: str | Path, exp_id: str) -> dict[str, Any] | None:
     """The stored record of exp_id, else None."""
-    exp = _read_arms(root)["experiments"].get(exp_id)  # O(f)
-    return exp if isinstance(exp, dict) else None  # O(1)
+    exp = _read_arms(root)["experiments"].get(exp_id)
+    return exp if isinstance(exp, dict) else None
 
 
-def _rows_file(path: str | Path) -> list[dict[str, Any]]:  # O(r)
-    text = Path(path).read_text(encoding="utf-8", errors="replace")  # O(r)
-    try:  # O(1)
-        data = json.loads(text)  # O(r)
-        if isinstance(data, list):  # O(1)
-            return [r for r in data if isinstance(r, dict)]  # O(r)
-    except ValueError:  # O(1)
-        pass  # O(1)
-    out = []  # O(1)
-    for line in text.splitlines():  # O(r)
-        try:  # O(1)
-            r = json.loads(line)  # O(len)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        if isinstance(r, dict):  # O(1)
-            out.append(r)  # O(1)
-    return out  # O(1)
+def _rows_file(path: str | Path) -> list[dict[str, Any]]:
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    try:
+        data = json.loads(text)
+        if isinstance(data, list):
+            return [r for r in data if isinstance(r, dict)]
+    except ValueError:
+        pass
+    out = []
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict):
+            out.append(r)
+    return out
 
 
-def rows_arms(rows: list[dict[str, Any]]) -> list[str]:  # every arm the rows name, first declared list first | O(r * a)
-    out: list[str] = []  # O(1)
-    seed = next((r["arms"] for r in rows if isinstance(r.get("arms"), list) and any(isinstance(n, str) for n in r["arms"])), [])  # O(r * a)
-    for n in seed:  # O(a)
-        if isinstance(n, str) and n not in out:  # O(a)
-            out.append(n)  # O(1)
-    for r in rows:  # O(r)
-        listed = r.get("arms")  # O(1)
-        names: list[Any] = listed if isinstance(listed, list) else []  # O(1)
-        for n in [*names, r.get("arm")]:  # O(a)
-            if isinstance(n, str) and n not in out:  # O(a)
-                out.append(n)  # O(1)
-    return out  # O(1)
+def rows_arms(rows: list[dict[str, Any]]) -> list[str]:  # every arm the rows name, first declared list first
+    out: list[str] = []
+    seed = next((r["arms"] for r in rows if isinstance(r.get("arms"), list) and any(isinstance(n, str) for n in r["arms"])), [])
+    for n in seed:
+        if isinstance(n, str) and n not in out:
+            out.append(n)
+    for r in rows:
+        listed = r.get("arms")
+        names: list[Any] = listed if isinstance(listed, list) else []
+        for n in [*names, r.get("arm")]:
+            if isinstance(n, str) and n not in out:
+                out.append(n)
+    return out
 
 
-def excluded_arms(rows: list[dict[str, Any]], arms: list[str]) -> dict[str, int]:  # batches per arm outside arms | O(r)
+def excluded_arms(rows: list[dict[str, Any]], arms: list[str]) -> dict[str, int]:  # batches per arm outside arms
     """Counts each (batch, arm) pair whose newest batch or replay row is not skipped and whose arm is a str not in arms."""
-    newest: dict[tuple[str, str], dict[str, Any]] = {}  # O(1)
-    for r in rows:  # O(r)
-        if r.get("row") in ("batch", "replay"):  # O(1)
-            newest[(repr(r.get("batch")), repr(r.get("arm")))] = r  # repr keys: a row's batch or arm may be unhashable | O(1)
-    out: dict[str, int] = {}  # O(1)
-    for r in newest.values():  # O(r)
-        arm = r.get("arm")  # O(1)
-        if r.get("end") != "skipped" and isinstance(arm, str) and arm not in arms:  # O(a)
-            out[arm] = out.get(arm, 0) + 1  # O(1)
-    return out  # O(1)
+    newest: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows:
+        if r.get("row") in ("batch", "replay"):
+            newest[(repr(r.get("batch")), repr(r.get("arm")))] = r  # repr keys: a row's batch or arm may be unhashable
+    out: dict[str, int] = {}
+    for r in newest.values():
+        arm = r.get("arm")
+        if r.get("end") != "skipped" and isinstance(arm, str) and arm not in arms:
+            out[arm] = out.get(arm, 0) + 1
+    return out
 
 
-def _report(a: argparse.Namespace, root: Path) -> int:  # O(f + r)
-    import report  # O(1)
-    if a.rows:  # O(1)
-        try:  # O(1)
-            allrows = _rows_file(a.rows)  # O(r)
-        except OSError as e:  # O(1)
-            raise ExperimentError(f"{a.rows}: unreadable: {e}") from None  # O(1)
-    else:  # O(1)
-        import batch_cost  # O(1)
-        allrows = batch_cost.read_rows(root)  # O(r)
-    rows = [r for r in allrows if r.get("experiment") == a.id]  # O(r)
-    exp = load_arms(root, a.id)  # O(f)
-    if exp is None:  # O(1)
-        arms = rows_arms(rows)  # O(r * a)
-        if not a.rows or not arms:  # O(1)
-            raise ExperimentError(f"unknown experiment {a.id}")  # O(1)
-        exp = {"id": a.id, "arms": arms, "configs": {}, "margin": 10.0, "min_per_arm": 3}  # O(1)
-    exp = dict(exp)  # O(1)
-    if a.margin is not None:  # O(1)
-        exp["margin"] = a.margin  # O(1)
-    if a.min is not None:  # O(1)
-        exp["min_per_arm"] = a.min  # O(1)
-    rep = report.experiment_report(rows, exp)  # O(r)
-    named: Any = exp["arms"]  # O(1)
-    rep["excluded_arms"] = excluded_arms(rows, [x for x in named if isinstance(x, str)])  # O(r * k)
-    if a.json:  # O(1)
-        print(json.dumps(rep, indent=2, sort_keys=True))  # O(r)
-    else:  # O(1)
-        print(report.experiment_text(rep).rstrip("\n"))  # O(r)
-        if rep["excluded_arms"]:  # O(1)
-            print("excluded (arm not in the experiment): " + ", ".join(f"{k} {n}" for k, n in rep["excluded_arms"].items()))  # O(k)
-    return 0  # O(1)
+def _report(a: argparse.Namespace, root: Path) -> int:
+    import report
+    if a.rows:
+        try:
+            allrows = _rows_file(a.rows)
+        except OSError as e:
+            raise ExperimentError(f"{a.rows}: unreadable: {e}") from None
+    else:
+        import batch_cost
+        allrows = batch_cost.read_rows(root)
+    rows = [r for r in allrows if r.get("experiment") == a.id]
+    exp = load_arms(root, a.id)
+    if exp is None:
+        arms = rows_arms(rows)
+        if not a.rows or not arms:
+            raise ExperimentError(f"unknown experiment {a.id}")
+        exp = {"id": a.id, "arms": arms, "configs": {}, "margin": 10.0, "min_per_arm": 3}
+    exp = dict(exp)
+    if a.margin is not None:
+        exp["margin"] = a.margin
+    if a.min is not None:
+        exp["min_per_arm"] = a.min
+    rep = report.experiment_report(rows, exp)
+    named: Any = exp["arms"]
+    rep["excluded_arms"] = excluded_arms(rows, [x for x in named if isinstance(x, str)])
+    if a.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        print(report.experiment_text(rep).rstrip("\n"))
+        if rep["excluded_arms"]:
+            print("excluded (arm not in the experiment): " + ", ".join(f"{k} {n}" for k, n in rep["excluded_arms"].items()))
+    return 0
 
 
-def _arms_main(a: argparse.Namespace) -> int:  # O(f + L)
-    from backlog_state import main_root  # O(1)
-    try:  # O(1)
-        root = Path(a.root) if a.root else main_root(Path.cwd())  # O(1)
-        if a.cmd == "set":  # O(1)
-            if a.prime or a.batch is not None:  # O(1)
-                raise ExperimentError("--arms cannot be combined with --prime or --batch")  # O(1)
+def _arms_main(a: argparse.Namespace) -> int:
+    from backlog_state import main_root
+    try:
+        root = Path(a.root) if a.root else main_root(Path.cwd())
+        if a.cmd == "set":
+            if a.prime or a.batch is not None:
+                raise ExperimentError("--arms cannot be combined with --prime or --batch")
             exp = set_arms(root, a.id, [x for x in a.arms.split(",") if x], a.batches, a.margin, a.min_per_arm,
                            a.force, a.seed)
             print(f"experiment {exp['id']}: arms {','.join(exp['arms'])}, factor {','.join(exp['factor'])}, "
-                  f"{exp['batches']} batches, order {','.join(exp['order'])}")  # O(a)
-        elif a.cmd == "next":  # O(1)
-            r = assign(root, a.batch)  # O(f)
-            if r is None:  # O(1)
-                print("no active experiment")  # O(1)
-            else:  # O(1)
-                print(f"{a.batch} arm={r['arm']}: " + "sl backlog " + f"start {a.batch} --config {r['config']}")  # O(1)
-                exp = load_arms(root, r["experiment"]) or {}  # O(f)
-                if exp.get("ended") and list(exp["assigned"])[-1:] == [a.batch]:  # O(1)
-                    print(f"experiment {exp['id']}: all {exp['batches']} batches assigned; ended")  # O(1)
-        else:  # O(1)
-            return _report(a, root)  # O(f + r)
-    except (ExperimentError, RuntimeError) as e:  # O(1)
-        print(f"error: {e}", file=sys.stderr)  # O(1)
-        return 2  # O(1)
-    return 0  # O(1)
+                  f"{exp['batches']} batches, order {','.join(exp['order'])}")
+        elif a.cmd == "next":
+            r = assign(root, a.batch)
+            if r is None:
+                print("no active experiment")
+            else:
+                print(f"{a.batch} arm={r['arm']}: " + "sl backlog " + f"start {a.batch} --config {r['config']}")
+                exp = load_arms(root, r["experiment"]) or {}
+                if exp.get("ended") and list(exp["assigned"])[-1:] == [a.batch]:
+                    print(f"experiment {exp['id']}: all {exp['batches']} batches assigned; ended")
+        else:
+            return _report(a, root)
+    except (ExperimentError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
-def main(argv: list[str] | None = None) -> int:  # O(f)
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
-    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346) | O(1)
-    sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
-    s = sub.add_parser("set")  # O(1)
-    s.add_argument("--id", required=True)  # O(1)
-    s.add_argument("--prime", choices=("full", "slim"))  # O(1)
-    s.add_argument("--batch", type=int)  # O(1)
-    s.add_argument("--min-tasks", type=int, default=0)  # O(1)
-    s.add_argument("--runs", type=int, default=1)  # O(1)
-    s.add_argument("--arms")  # O(1)
-    s.add_argument("--batches", type=int, default=10)  # O(1)
-    s.add_argument("--margin", type=float, default=10.0)  # O(1)
-    s.add_argument("--min-per-arm", type=int, default=5)  # O(1)
-    s.add_argument("--force", action="store_true")  # O(1)
-    s.add_argument("--seed", type=int)  # O(1)
-    s.add_argument("--root")  # O(1)
-    n = sub.add_parser("next")  # O(1)
-    n.add_argument("--batch", required=True)  # O(1)
-    n.add_argument("--root")  # O(1)
-    r = sub.add_parser("report")  # O(1)
-    r.add_argument("id")  # O(1)
-    r.add_argument("--json", action="store_true")  # O(1)
-    r.add_argument("--rows")  # O(1)
-    r.add_argument("--margin", type=float)  # O(1)
-    r.add_argument("--min", type=int)  # O(1)
-    r.add_argument("--root")  # O(1)
-    sub.add_parser("show")  # O(1)
-    sub.add_parser("clear")  # O(1)
-    for sp in dict.fromkeys(sub.choices.values()):  # --plan after the verb is accepted and ignored (#1346) | O(1)
-        if "--plan" not in sp._option_string_actions:  # O(1)
-            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
-    a = ap.parse_args(argv)  # O(1)
-    if a.cmd in ("next", "report") or (a.cmd == "set" and a.arms):  # O(1)
-        return _arms_main(a)  # O(f + L)
-    g = global_path()  # O(1)
-    if a.cmd == "set":  # O(1)
-        if a.batch is not None and a.batch < 1:  # O(1)
-            ap.error("--batch must be at least 1")  # O(1)
-        _write(g, {"id": a.id, "prime": a.prime, "batch": a.batch, "min_tasks": a.min_tasks, "runs_left": a.runs,  # O(f)
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")
+    ap.add_argument("--plan", help="accepted and ignored (#336)")  # accepted and ignored (#1346)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("set")
+    s.add_argument("--id", required=True)
+    s.add_argument("--prime", choices=("full", "slim"))
+    s.add_argument("--batch", type=int)
+    s.add_argument("--min-tasks", type=int, default=0)
+    s.add_argument("--runs", type=int, default=1)
+    s.add_argument("--arms")
+    s.add_argument("--batches", type=int, default=10)
+    s.add_argument("--margin", type=float, default=10.0)
+    s.add_argument("--min-per-arm", type=int, default=5)
+    s.add_argument("--force", action="store_true")
+    s.add_argument("--seed", type=int)
+    s.add_argument("--root")
+    n = sub.add_parser("next")
+    n.add_argument("--batch", required=True)
+    n.add_argument("--root")
+    r = sub.add_parser("report")
+    r.add_argument("id")
+    r.add_argument("--json", action="store_true")
+    r.add_argument("--rows")
+    r.add_argument("--margin", type=float)
+    r.add_argument("--min", type=int)
+    r.add_argument("--root")
+    sub.add_parser("show")
+    sub.add_parser("clear")
+    for sp in dict.fromkeys(sub.choices.values()):  # --plan after the verb is accepted and ignored (#1346)
+        if "--plan" not in sp._option_string_actions:
+            sp.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")
+    a = ap.parse_args(argv)
+    if a.cmd in ("next", "report") or (a.cmd == "set" and a.arms):
+        return _arms_main(a)
+    g = global_path()
+    if a.cmd == "set":
+        if a.batch is not None and a.batch < 1:
+            ap.error("--batch must be at least 1")
+        _write(g, {"id": a.id, "prime": a.prime, "batch": a.batch, "min_tasks": a.min_tasks, "runs_left": a.runs,
                    "set": date.today().isoformat()})
-        print(g)  # O(1)
-    elif a.cmd == "show":  # O(1)
-        exp = load(g)  # O(f)
-        if exp:  # O(1)
-            print(json.dumps(exp, sort_keys=True))  # O(f)
-    elif g.exists():  # clear | O(1)
-        g.unlink()  # O(1)
-    return 0  # O(1)
+        print(g)
+    elif a.cmd == "show":
+        exp = load(g)
+        if exp:
+            print(json.dumps(exp, sort_keys=True))
+    elif g.exists():  # clear
+        g.unlink()
+    return 0
 
 
-if __name__ == "__main__":  # O(1)
-    sys.exit(main())  # O(f)
+if __name__ == "__main__":
+    sys.exit(main())

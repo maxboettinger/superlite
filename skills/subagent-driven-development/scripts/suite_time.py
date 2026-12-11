@@ -12,117 +12,116 @@
 A run warns only when its time is strictly above the base time times (1 + LIMIT); a base of 0 seconds is no base.
 Stdlib only.
 """
-# Complexity notation: n = rows in the file, a = ancestor commits
-from __future__ import annotations  # O(1)
+from __future__ import annotations
 
-import json  # O(1)
-import math  # O(1)
-import sys  # O(1)
-import time  # O(1)
-from pathlib import Path  # O(1)
-from typing import Any, Mapping  # O(1)
+import json
+import math
+import sys
+import time
+from pathlib import Path
+from typing import Any, Mapping
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import jsonfile  # noqa: E402  # O(1)
-import state  # noqa: E402  # O(1)
+import jsonfile  # noqa: E402
+import state  # noqa: E402
 
-LIMIT = 0.10  # a run more than 10 percent slower than its base warns | O(1)
-KEEP = 500  # rows kept after a trim | O(1)
-SLACK = 100  # rows past KEEP before the file is rewritten, so most runs only append | O(1)
-NAME = "suite-times.jsonl"  # O(1)
-
-
-def default_path() -> Path:  # O(1)
-    return state.home() / NAME  # O(1)
+LIMIT = 0.10  # a run more than 10 percent slower than its base warns
+KEEP = 500  # rows kept after a trim
+SLACK = 100  # rows past KEEP before the file is rewritten, so most runs only append
+NAME = "suite-times.jsonl"
 
 
-def load(path: Path) -> list[dict[str, Any]]:  # O(n)
-    try:  # O(1)
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()  # O(n)
-    except OSError:  # O(1)
-        return []  # O(1)
-    rows = []  # O(1)
-    for line in lines:  # O(n) iterations
-        try:  # O(1)
-            data = json.loads(line)  # O(line)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        if isinstance(data, dict):  # O(1)
-            rows.append(data)  # O(1)
-    return rows  # O(1)
+def default_path() -> Path:
+    return state.home() / NAME
 
 
-def record(path: Path, row: dict[str, Any]) -> bool:  # O(n)
-    p = Path(path)  # O(1)
-    try:  # O(1)
-        p.parent.mkdir(parents=True, exist_ok=True)  # O(d)
-        with p.open("a", encoding="utf-8") as fh:  # O(1)
-            fh.write(json.dumps(row) + "\n")  # O(row)
-    except OSError:  # a record is best effort: the run's verdict never depends on it | O(1)
-        return False  # O(1)
-    try:  # the row is in: a failed trim does not undo it | O(1)
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()  # O(n)
-        if len(lines) <= KEEP + SLACK:  # O(1)
-            return True  # O(1)
-        jsonfile.write_atomic(p, "".join(f"{x}\n" for x in lines[-KEEP:]), mode=0o600, mkdir=False)  # O(KEEP)
-    except OSError:  # O(1)
-        return True  # O(1)
-    return True  # O(1)
+def load(path: Path) -> list[dict[str, Any]]:
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            rows.append(data)
+    return rows
 
 
-def base_row(rows: list[dict[str, Any]], ancestors: list[str], repo: str, command: str, host: str,  # O(n + a)
-             trees: Mapping[str, str] | None = None) -> dict[str, Any] | None:  # O(1)
-    newest: dict[str, dict[str, Any]] = {}  # commit -> its last matching row in file order | O(1)
-    by_tree: dict[str, dict[str, Any]] = {}  # tree -> its last matching row in file order | O(1)
-    for r in rows:  # O(n) iterations
-        if r.get("repo") == repo and r.get("command") == command and r.get("host") == host:  # O(1)
-            newest[str(r.get("commit"))] = r  # O(1)
-            if r.get("tree"):  # O(1)
-                by_tree[str(r["tree"])] = r  # O(1)
-    for commit in ancestors:  # O(a) iterations
-        if commit in newest:  # O(1)
-            return newest[commit]  # O(1)
-        tree = (trees or {}).get(commit)  # O(1)
-        if tree and tree in by_tree:  # a squash or bump commit holding a tested tree | O(1)
-            hit = by_tree[tree]  # O(1)
-            return {**hit, "commit": commit, "via": hit.get("commit")}  # a copy: the file's row stays as it is | O(row)
-    return None  # O(1)
+def record(path: Path, row: dict[str, Any]) -> bool:
+    p = Path(path)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except OSError:  # a record is best effort: the run's verdict never depends on it
+        return False
+    try:  # the row is in: a failed trim does not undo it
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(lines) <= KEEP + SLACK:
+            return True
+        jsonfile.write_atomic(p, "".join(f"{x}\n" for x in lines[-KEEP:]), mode=0o600, mkdir=False)
+    except OSError:
+        return True
+    return True
 
 
-def carry(path: Path, frm: str, frm_tree: str, to_commit: str, to_tree: str, repo: str, host: str) -> list[dict[str, Any]]:  # O(n)
+def base_row(rows: list[dict[str, Any]], ancestors: list[str], repo: str, command: str, host: str,
+             trees: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+    newest: dict[str, dict[str, Any]] = {}  # commit -> its last matching row in file order
+    by_tree: dict[str, dict[str, Any]] = {}  # tree -> its last matching row in file order
+    for r in rows:
+        if r.get("repo") == repo and r.get("command") == command and r.get("host") == host:
+            newest[str(r.get("commit"))] = r
+            if r.get("tree"):
+                by_tree[str(r["tree"])] = r
+    for commit in ancestors:
+        if commit in newest:
+            return newest[commit]
+        tree = (trees or {}).get(commit)
+        if tree and tree in by_tree:  # a squash or bump commit holding a tested tree
+            hit = by_tree[tree]
+            return {**hit, "commit": commit, "via": hit.get("commit")}  # a copy: the file's row stays as it is
+    return None
+
+
+def carry(path: Path, frm: str, frm_tree: str, to_commit: str, to_tree: str, repo: str, host: str) -> list[dict[str, Any]]:
     """Copy the newest row of each command at commit frm or tree frm_tree to the commit to_commit (#1554); [] on none or an error."""
-    try:  # never raises | O(1)
-        newest: dict[str, dict[str, Any]] = {}  # command -> its last matching row in file order | O(1)
-        for r in load(path):  # O(n) iterations
-            if r.get("repo") == repo and r.get("host") == host and (r.get("commit") == frm or (frm_tree and r.get("tree") == frm_tree)):  # O(1)
-                newest[str(r.get("command"))] = r  # O(1)
-        out = []  # O(1)
-        for r in newest.values():  # O(c) iterations
-            row = {**r, "commit": to_commit, "tree": to_tree, "from": frm, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}  # O(row)
-            if not record(path, row):  # O(n)
-                return []  # O(1)
-            out.append(row)  # O(1)
-        return out  # O(c)
-    except (OSError, ValueError, TypeError):  # O(1)
-        return []  # O(1)
+    try:  # never raises
+        newest: dict[str, dict[str, Any]] = {}  # command -> its last matching row in file order
+        for r in load(path):
+            if r.get("repo") == repo and r.get("host") == host and (r.get("commit") == frm or (frm_tree and r.get("tree") == frm_tree)):
+                newest[str(r.get("command"))] = r
+        out = []
+        for r in newest.values():
+            row = {**r, "commit": to_commit, "tree": to_tree, "from": frm, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            if not record(path, row):
+                return []
+            out.append(row)
+        return out
+    except (OSError, ValueError, TypeError):
+        return []
 
 
-def compare(seconds: float, base: dict[str, Any] | None, limit: float = LIMIT) -> tuple[str, str, dict[str, Any]]:  # O(1)
-    try:  # the row comes from a shared file: its seconds may be anything | O(1)
-        then = float(base.get("seconds") or 0) if base else 0.0  # O(1)
-    except (TypeError, ValueError, OverflowError):  # O(1)
-        then = 0.0  # O(1)
-    change = (seconds - then) / then * 100 if 0 < then < math.inf else math.nan  # NaN fails both bounds | O(1)
-    if base is None or not math.isfinite(change):  # no base, or one with no usable time (a tiny one overflows) | O(1)
-        return (f"run_tests: suite time {seconds:.1f} s, no base run recorded at or before the base commit", "",  # O(1)
-                {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None})  # O(1)
-    commit = str(base.get("commit") or "")  # O(1)
-    short = commit[:7]  # O(1)
-    percent = round(change)  # O(1)
-    line = f"run_tests: suite time {seconds:.1f} s vs base {then:.1f} s at {short} ({percent:+d}%)"  # O(1)
-    warning = ""  # O(1)
-    if seconds > then * (1 + limit):  # strictly above the limit | O(1)
-        warning = (f"suite time {seconds:.1f} s is {percent}% above the base run's {then:.1f} s at {short} "  # O(1)
-                   f"(limit {round(limit * 100)}%); look for a test that rebuilds an expensive object per test (#1509)")  # O(1)
-    return line, warning, {"seconds": seconds, "base_seconds": then, "base_commit": commit, "percent": percent}  # O(1)
+def compare(seconds: float, base: dict[str, Any] | None, limit: float = LIMIT) -> tuple[str, str, dict[str, Any]]:
+    try:  # the row comes from a shared file: its seconds may be anything
+        then = float(base.get("seconds") or 0) if base else 0.0
+    except (TypeError, ValueError, OverflowError):
+        then = 0.0
+    change = (seconds - then) / then * 100 if 0 < then < math.inf else math.nan  # NaN fails both bounds
+    if base is None or not math.isfinite(change):  # no base, or one with no usable time (a tiny one overflows)
+        return (f"run_tests: suite time {seconds:.1f} s, no base run recorded at or before the base commit", "",
+                {"seconds": seconds, "base_seconds": None, "base_commit": None, "percent": None})
+    commit = str(base.get("commit") or "")
+    short = commit[:7]
+    percent = round(change)
+    line = f"run_tests: suite time {seconds:.1f} s vs base {then:.1f} s at {short} ({percent:+d}%)"
+    warning = ""
+    if seconds > then * (1 + limit):  # strictly above the limit
+        warning = (f"suite time {seconds:.1f} s is {percent}% above the base run's {then:.1f} s at {short} "
+                   f"(limit {round(limit * 100)}%); look for a test that rebuilds an expensive object per test (#1509)")
+    return line, warning, {"seconds": seconds, "base_seconds": then, "base_commit": commit, "percent": percent}
