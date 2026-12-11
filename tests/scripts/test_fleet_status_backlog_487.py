@@ -6,6 +6,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_state as bs  # noqa: E402
 import fleet  # noqa: E402
 import fleet_lead as fl  # noqa: E402
+from superlite.core import git as core_git  # noqa: E402 | main_root moved there (W2.0); fleet_lead reads it there
 
 
 @pytest.fixture
@@ -14,6 +15,7 @@ def mroot(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     root = tmp_path / "m"; (root / ".superlite").mkdir(parents=True)
     monkeypatch.setattr(bs, "main_root", lambda cwd: root)
+    monkeypatch.setattr(core_git, "main_root", lambda cwd: root)
     return root
 
 
@@ -37,6 +39,7 @@ def test_backlog_hint_examples(mroot, tmp_path, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_WORKER")
     def boom(cwd): raise RuntimeError("no")
     monkeypatch.setattr(bs, "main_root", boom)
+    monkeypatch.setattr(core_git, "main_root", boom)
     assert fl.backlog_hint(sd, mroot) is None
 
 

@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl routing --plan docs/plans/demo.md",
+   "exit": 0,
+   "stdout": "T1 sonnet\nT2 sonnet\nT3 sonnet\nT4 sonnet\nT5 sonnet\nT6 sonnet\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

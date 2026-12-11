@@ -4,6 +4,7 @@ import test_backlog_cli as tc
 from test_backlog_cli import bk, cli, BATCH, bs, bl  # noqa: F401
 import backlog_intake
 import backlog_ship
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +69,7 @@ def test_plan_reads_comments_and_plans_a_reopened_shipped_issue(bk, capsys, monk
         if args[:2] == ["repo", "view"]:
             return {"nameWithOwner": "o/r", "visibility": "PUBLIC"}
         return gql if args[:2] == ["api", "graphql"] else issues
-    monkeypatch.setattr(bl, "_gh", gh)
+    monkeypatch.setattr(_backlog_base, "_gh", gh)
     rc, out = cli(capsys, "plan")
     brief = (bk.sd / "briefs" / "triage.md").read_text()
     assert rc == 0 and "reopened: #7 was shipped in B1" in out
@@ -76,11 +77,11 @@ def test_plan_reads_comments_and_plans_a_reopened_shipped_issue(bk, capsys, monk
 
 
 def test_gh_chunk_treats_a_non_dict_answer_as_no_comments(monkeypatch):
-    monkeypatch.setattr(bl, "_gh", lambda args: [])
+    monkeypatch.setattr(_backlog_base, "_gh", lambda args: [])
     assert backlog_intake._gh_chunk("o", "r", [1, 2], True) == {1: ([], False), 2: ([], False)}
 
 
 def test_jira_comment_answer_not_a_dict_gives_no_comments(monkeypatch):
-    monkeypatch.setattr(bl, "_acli", lambda args: [])
+    monkeypatch.setattr(_backlog_base, "_acli", lambda args: [])
     item = {"number": "PIX-1", "title": "t", "body": ""}
     assert backlog_intake.with_comments([item], "o/r", False, jira=True) == ([{**item, "comments": []}], [])

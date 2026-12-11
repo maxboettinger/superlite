@@ -30,8 +30,8 @@ def test_row_names_stop_pause_resume_and_park():
 
 
 def test_row_messages_and_times_match_the_code():
-    run = (SCRIPTS / "backlog_run.py").read_text(encoding="utf-8")
-    limits = (SCRIPTS / "usage_limits.py").read_text(encoding="utf-8")
+    run = (SCRIPTS / "../../../src/superlite/backlog/run.py").read_text(encoding="utf-8")
+    limits = (SCRIPTS / "../../../src/superlite/core/usage_limits.py").read_text(encoding="utf-8")
     for part in ("paused: lead {b['lead']} hit the usage limit of {who}; resumes after",
                  '"its account (account unknown)"', "resumed: usage limit of {acct or 'its account'} reset at",
                  "usage limit reset: resume not delivered to the lead", "RESUME_MS = 60000", "now < until + RESUME_MS"):

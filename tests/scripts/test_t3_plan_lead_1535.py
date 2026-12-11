@@ -6,6 +6,7 @@ import fleet_io  # noqa: E402
 import machine_load  # noqa: E402
 import trees  # noqa: E402
 import worker_backend as wb  # noqa: E402
+from superlite.fleet import adapters as fa  # noqa: E402
 
 
 class NoT3:
@@ -30,7 +31,7 @@ def test_plan_lead_under_t3_starts_in_a_herdr_pane(world, tmp_path, monkeypatch,
     monkeypatch.setattr(trees, "disk_gate", lambda p: ("ok", "disk: fine"))
     sent = []
     monkeypatch.setattr(fleet_io, "send_brief", lambda sd, wid, b, label="", **k: sent.append((wid, b, label)))
-    monkeypatch.setattr(wb, "get", lambda name, client=None: NoT3() if name == "t3" else wb.HerdrBackend(client))
+    monkeypatch.setattr(wb, "get", lambda name, client=None: NoT3() if name == "t3" else fa.HerdrBackend(client))
     assert fleet.main(["spawn", "--role", "lead", "--plan", str(other / ".superlite"), "--brief", str(brief)]) == 0
     cap = capsys.readouterr()
     assert "Herdr-only" not in cap.err and "W1 lead " in cap.out

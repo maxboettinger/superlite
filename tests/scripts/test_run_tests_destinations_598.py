@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import run_tests  # noqa: E402
 
-RUN_TESTS = Path(run_tests.__file__)
+RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
 MAC = "platform=macOS"
 IOS = "platform=iOS Simulator,name=iPhone 16"
 FAKE = """#!/bin/sh

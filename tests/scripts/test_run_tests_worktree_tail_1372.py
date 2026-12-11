@@ -13,7 +13,7 @@ from _fixtures import DISK_FREE as _DISK_FREE  # noqa: E402
 
 DISK_FREE = {**_DISK_FREE, "SUPERLITE_MACHINE_LIMIT": "0"}  # conftest's machine-independent values, set back after a SUPERLITE_* strip
 
-RUN_TESTS = Path(rt.__file__)
+RUN_TESTS = (rt.SCRIPTS / "run_tests.py")
 TAIL = "tested the worktree (no isolated tree)"
 GATE = "maxapp: waiting for the build gate (cpu; 1 running, 1 waiting)"
 

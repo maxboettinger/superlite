@@ -4,6 +4,7 @@ import types
 import pytest
 
 from test_backlog_cli import bk, briefed, cli, load, BATCH, bl  # noqa: F401  bk is the CLI fixture
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 ACLI = [{"key": "PIX-1", "fields": {"summary": "One", "description": {"type": "doc", "version": 1, "content": [
     {"type": "paragraph", "content": [{"type": "text", "text": "body one"}]}]}}},
@@ -20,7 +21,7 @@ def jk(bk, monkeypatch):
     def acli(args):
         bk.acli.append(args)
         return bk.ret
-    monkeypatch.setattr(bl, "_acli", acli)
+    monkeypatch.setattr(_backlog_base, "_acli", acli)
     return bk
 
 
@@ -152,7 +153,7 @@ def test_cap_lists_rest_as_not_triaged(jk, capsys, monkeypatch):
 
 
 def test_github_path_unchanged(bk, capsys, monkeypatch):
-    monkeypatch.setattr(bl, "_acli", lambda a: pytest.fail("acli called"))
+    monkeypatch.setattr(_backlog_base, "_acli", lambda a: pytest.fail("acli called"))
     bk.batches = [BATCH]
     rc, out = cli(capsys, "plan")
     assert rc == 0 and "B1 | #1 #2 | planned" in out

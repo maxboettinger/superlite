@@ -169,7 +169,7 @@ def test_asked_new_file_is_in_the_tree(tmp_path, who):
     change(tmp_path, NEW, sibling)
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "SUPERLITE_STATE_DIR") and not k.startswith("SUPERLITE_FLEET_")}
     env["SUPERLITE_HOME"] = str(tmp_path / ".superlite/home")
-    cp = subprocess.run([sys.executable, rt.__file__, "--fast", NEW, *who, "--plan", str(plan)], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=120)
+    cp = subprocess.run([sys.executable, str(rt.SCRIPTS / "run_tests.py"), "--fast", NEW, *who, "--plan", str(plan)], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=120)
     assert cp.returncode == 0, cp.stdout + cp.stderr
     tree = tmp_path / ".superlite/trees" / ("T4" if who[1] == "T4" else "worker-rev1")
     assert (tree / NEW).is_file(), cp.stderr

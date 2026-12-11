@@ -25,7 +25,7 @@ def _load(name: str, path: Path):
     return mod
 
 
-pt = _load("pt_review_raises_418", SDD / "scripts" / "pt_review.py")
+pt = _load("pt_review_raises_418", ROOT / "src" / "superlite" / "workflow" / "pt_review.py")  # moved there (W3.9)
 pr = _load("probe_run_raises_418", PROBE_RUN)
 
 SOURCE = '''

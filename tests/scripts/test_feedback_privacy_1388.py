@@ -205,7 +205,7 @@ def test_file_create_fails(home, tmp_path, gh, capsys, monkeypatch):
 
 
 def test_file_no_repo(home, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(fp.feedback, "_repo", lambda a: None)
+    monkeypatch.setattr(fp.store, "_repo", lambda a: None)
     assert fp.cmd_file(ns(repo=None, body_file=draft(tmp_path, "x"))) == 2
     assert "no GitHub repository (pass --repo)" in capsys.readouterr().err
 

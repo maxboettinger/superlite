@@ -41,8 +41,8 @@ def triage(bk, report):
     rp = bk.sd / "fleet" / "reports" / "triage.md"
     rp.parent.mkdir(parents=True, exist_ok=True)
     rp.write_text(report)
-    sys.modules["fleet_io"].wait = lambda sd, ids, ms: [{"id": ids[0], "status": "DONE"}]
-    sys.modules["fleet_io"].send_brief = lambda *a, **k: None
+    sys.modules["superlite.fleet.io"].wait = lambda sd, ids, ms: [{"id": ids[0], "status": "DONE"}]
+    sys.modules["superlite.fleet.io"].send_brief = lambda *a, **k: None
     return bl._triage(bk.sd, bk.root, [{"number": 1, "title": "One", "body": "b"}], "o/r", "standard", 1), rp
 
 
@@ -61,7 +61,7 @@ def broken_worker(bk):
         rp.parent.mkdir(parents=True, exist_ok=True)
         rp.write_text("Status: DONE\n" + BROKEN)
         return [{"id": ids[0], "status": "DONE"}]
-    sys.modules["fleet_io"].wait = wait
+    sys.modules["superlite.fleet.io"].wait = wait
     return rp
 
 
@@ -110,7 +110,7 @@ def test_read_proposal_no_object_keeps_message(tmp_path):
 
 def test_briefs_of_one_start_round_list_each_other_as_started(run_bk, capsys, monkeypatch, tmp_path):
     """A start --cap 2 round and a later build handover never list a starting batch as unstarted (#1294)."""
-    monkeypatch.setitem(sys.modules, "backlog_brief", real_bb)  # the fixture's stub writes no file lines
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", real_bb)  # the fixture's stub writes no file lines
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     (tmp_path / "home" / "run-configs.json").write_text(json.dumps({"configs": {"default": {"lead": {"build_model": "sonnet", "build_effort": "high"}}}}))

@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "PostToolUse capture-agent-launch",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

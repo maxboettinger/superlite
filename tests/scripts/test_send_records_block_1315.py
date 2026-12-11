@@ -7,6 +7,7 @@ import pytest
 from test_fleet_remote_worker import plan_for, rw, world  # noqa: F401 (fixture)
 from test_plan_tools import make_plan
 import dispatch
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as io
 import plan_tools
 
@@ -15,8 +16,9 @@ import plan_tools
 def calls(monkeypatch):
     log = []
     spy = lambda sd, plan, ids: log.append(("record", sd, plan, ids))  # noqa: E731
+    from superlite.orchestrator import plan_ops
     # another test file may re-register sys.modules["plan_tools"]; patch every copy a send path can hold
-    for mod in {id(m): m for m in (plan_tools, io.pt, rw.pt, sys.modules["plan_tools"])}.values():
+    for mod in {id(m): m for m in (plan_tools, plan_ops, io.pt, rw.pt, sys.modules["plan_tools"])}.values():
         monkeypatch.setattr(mod, "record_sent", spy, raising=False)
     return log
 
@@ -25,10 +27,10 @@ def local_send(tmp_path, monkeypatch, deliver):
     sd = tmp_path / "sd"; sd.mkdir()
     (sd / "fleet.json").write_text(json.dumps({"on": True, "label": "l", "workspace_id": "w", "root_pane": "w:p1", "accounts": ["c"], "next": 2,
         "workers": {"W1": {"name": "n", "pane_id": "w:p1", "account": "c", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1}}}))
-    monkeypatch.setattr(io, "task_message", lambda *a, **k: "msg")
-    monkeypatch.setattr(io, "_deliver", deliver)
-    for name in ("_busy", "pane_label", "pane_title", "_tel_dispatch"):
-        monkeypatch.setattr(io, name, lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "task_message", lambda *a, **k: "msg")
+    monkeypatch.setattr(_fleet_wire, "_deliver", deliver)
+    for mod, name in ((_fleet_wire, "_busy"), (_fleet_wire, "pane_label"), (_fleet_wire, "pane_title"), (io, "_tel_dispatch")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: None)
     return sd
 
 
@@ -120,8 +122,8 @@ def test_send_then_lint_stable_end_to_end(tmp_path, monkeypatch):
     sd.mkdir(exist_ok=True)
     (sd / "fleet.json").write_text(json.dumps({"on": True, "label": "l", "workspace_id": "w", "root_pane": "w:p1", "accounts": ["c"], "next": 2,
         "workers": {"W1": {"name": "n", "pane_id": "w:p1", "account": "c", "agent": "superlite:implementer", "tier": "sonnet", "state": "ready", "task": None, "started": 1}}}))
-    monkeypatch.setattr(io, "task_message", lambda *a, **k: "msg")
-    monkeypatch.setattr(io, "_deliver", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "task_message", lambda *a, **k: "msg")
+    monkeypatch.setattr(_fleet_wire, "_deliver", lambda *a, **k: None)
     for name in ("_busy", "pane_label", "pane_title", "_tel_dispatch"):
         monkeypatch.setattr(io, name, lambda *a, **k: None)
     io.send(sd, p, "W1", ["T1"], "/sl/sl", "/sl")

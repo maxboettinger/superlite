@@ -38,18 +38,18 @@ NAMED = [  # (row prefix, text it holds exactly once)
     (BRIEF, "(#1132)"),
 ]
 CODE = [  # (script, literal its source holds)
-    ("run_tests.py", "is in no test target, so it maps to no test filter; skipped, never widened to the whole suite (#1119)"),
-    ("_pyrun.py", "the tests may import that folder's package, not {root}'s (#1133)"),
-    ("pt_review.py", "chars cut \\u2026]"),
-    ("state.py", "SUPERLITE_PROJECT_DIR"),
-    ("state.py", "lies inside the superlite plugin ("),
-    ("backlog.py", "BLOCKED: sl backlog note runs only in the main session"),
-    ("backlog_run.py", "start retried every {a.retry} s until --timeout"),
-    ("backlog_run.py", "); rerun once the cap: line shows room"),
-    ("backlog_ship.py", "refused: uncommitted changes in the worktree ("),
-    ("backlog_ship.py", "lock held: fix it, then run sl backlog ship {bid} lock again"),
-    ("ship_lock.py", "LIVE_GRACE_MS = 120000"),
-    ("fleet_placement.py", "placement: research worker stays local: "),
+    ("../../../src/superlite/workflow/run_tests.py", "is in no test target, so it maps to no test filter; skipped, never widened to the whole suite (#1119)"),
+    ("../../../src/superlite/core/proc.py", "the tests may import that folder's package, not {root}'s (#1133)"),
+    ("../../../src/superlite/workflow/pt_review.py", "chars cut \\u2026]"),
+    ("../../../src/superlite/core/state.py", "SUPERLITE_PROJECT_DIR"),
+    ("../../../src/superlite/core/state.py", "lies inside the superlite plugin ("),
+    ("../../../src/superlite/backlog/cli.py", "BLOCKED: sl backlog note runs only in the main session"),
+    ("../../../src/superlite/backlog/run.py", "start retried every {a.retry} s until --timeout"),
+    ("../../../src/superlite/backlog/run.py", "); rerun once the cap: line shows room"),
+    ("../../../src/superlite/backlog/ship.py", "refused: uncommitted changes in the worktree ("),
+    ("../../../src/superlite/backlog/ship.py", "lock held: fix it, then run sl backlog ship {bid} lock again"),
+    ("../../../src/superlite/gitops/ship_lock.py", "LIVE_GRACE_MS = 120000"),  # ship_lock moved there (W2-B)
+    ("../../../src/superlite/fleet/placement.py", "placement: research worker stays local: "),
 ]
 
 

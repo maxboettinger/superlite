@@ -10,7 +10,7 @@ from test_fleet import REAL, fleet, world  # noqa: F401  (world is a fixture)
 import fleet_lead as fl  # noqa: E402
 import state  # noqa: E402
 
-SL = Path(fl.__file__).resolve().parent / "sl"
+SL = fl.SCRIPTS / "sl"
 
 
 def folder(tmp_path):

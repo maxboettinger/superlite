@@ -65,4 +65,4 @@ def test_cli_dispatch_skips_busy_and_leaves_pool_as_is(tmp_path):
 
 def test_docs_name_the_rule():
     assert "#553" in (ROOT / "docs" / "fleet.md").read_text(encoding="utf-8")
-    assert "#553" in (ROOT / "skills" / "subagent-driven-development" / "scripts" / "fleet.py").read_text(encoding="utf-8").split('"""')[1]
+    assert "#553" in (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8").split('"""')[1]

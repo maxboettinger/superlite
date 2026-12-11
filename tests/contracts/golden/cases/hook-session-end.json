@@ -1,0 +1,13 @@
+{
+ "steps": [
+  {
+   "step": "SessionEnd session-end",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl"
+ ]
+}

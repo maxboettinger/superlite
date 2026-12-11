@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl plan_tools lint --plan docs/plans/demo.md",
+   "exit": 1,
+   "stdout": "WARNING: TESTS: no test command resolves for this project; T1, T2, T3, T4, T5 +1 more name no **Tests:** cmd=, so their sl run_tests --task stops with \"no test command found\": run /superlite:setup (it proposes the project's test command and writes .superlite/test-cmd.json) or name each task's command: **Tests:** fast cmd=<command>\nNOTE: T1 predicted 1.0 min < 1.5; consider merging with a related task\nNOTE: T6 predicted 1.0 min < 1.5; consider merging with a related task\nNOTE: no ## Coverage section; brainstorming's coverage pass writes it (sl coverage prints the table), or set **Coverage:** off\nISSUE: T3 consumes a.parse from T2, but no Produces line defines it; name it on a task's Produces line, mark code that exists before the run (existing), or drop the entry\nlint: 1 issue(s)\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

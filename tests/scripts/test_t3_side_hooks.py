@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "hooks"
@@ -38,7 +39,7 @@ def fake_t3(tmp_path, out):
 def hook(name, tmp_path, proj, payload, **env):
     e = {k: v for k, v in os.environ.items() if k not in SCRUB}
     e.update(CLAUDE_PROJECT_DIR=str(proj), SUPERLITE_HOME=str(tmp_path / "home"), **env)
-    return subprocess.run([BASH, str(HOOKS / name)], input=json.dumps(payload), capture_output=True, text=True,
+    return subprocess.run([BASH, *hook_argv(name)], input=json.dumps(payload), capture_output=True, text=True,
                           env=e, cwd=str(proj), timeout=30)
 
 
@@ -84,7 +85,7 @@ def test_escaped_banner_never_approves(tmp_path, proj, lead):
     raw = '{"session_id":"s1","prompt":"' + lead + '"}'
     e = {k: v for k, v in os.environ.items() if k not in SCRUB}
     e.update(CLAUDE_PROJECT_DIR=str(proj), SUPERLITE_HOME=str(tmp_path / "home"))
-    subprocess.run([BASH, str(HOOKS / "record-human-reply")], input=raw, capture_output=True, text=True, env=e,
+    subprocess.run([BASH, *hook_argv("record-human-reply")], input=raw, capture_output=True, text=True, env=e,
                    cwd=str(proj), timeout=30)
     assert replies(proj) == []
 

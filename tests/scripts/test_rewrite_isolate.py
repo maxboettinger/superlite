@@ -7,9 +7,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "rewrite-test-runs"
+HOOK = hook_argv("rewrite-test-runs")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 SL = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "sl").as_posix()
@@ -42,7 +43,7 @@ def run(proj, command, agent_id=None, env=None):
         data["agent_id"] = agent_id
     base = {k: v for k, v in os.environ.items() if k not in HOST}  # the host may itself be a fleet worker
     base.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj / "_home"), **(env or {})})
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(data), capture_output=True, text=True, env=base)
+    return subprocess.run([BASH, *HOOK], input=json.dumps(data), capture_output=True, text=True, env=base)
 
 
 def test_subagent_raw_swift_run_denied(proj):

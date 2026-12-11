@@ -6,6 +6,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog  # noqa: E402
 import backlog_state  # noqa: E402
+from superlite.backlog import base as _backlog_base  # noqa: E402
 
 GB = 1024 ** 3
 
@@ -51,7 +52,7 @@ def test_machine_line_bad_slot_output(monkeypatch, tmp_path):
 
 def _status(monkeypatch, tmp_path, capsys, states):
     _setup(monkeypatch, tmp_path, "echo 0 3")
-    monkeypatch.setattr(backlog, "_root", lambda: tmp_path)
+    monkeypatch.setattr(_backlog_base, "_root", lambda: tmp_path)
     monkeypatch.setattr(backlog, "refresh_open", lambda r, failed=None: {})
     monkeypatch.setattr(backlog_state, "load", lambda p: {"batches": [{"id": f"B{i}", "state": s} for i, s in enumerate(states)]})
     monkeypatch.setattr(backlog_state, "status_lines", lambda d, all_=False, sd=None: ["B0 row"])

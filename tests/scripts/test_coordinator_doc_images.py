@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 LINE = ("- New code belongs to an implementer task. You may write only docs/plans/**, docs/*/plans/**, "
@@ -27,7 +28,7 @@ def run(proj, tool, tool_input, **extra):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
     for k in ("SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE", "SUPERLITE_STATE_DIR", "SUPERLITE_SESSION_ID"):
         env.pop(k, None)
-    return subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 def last_row(proj):

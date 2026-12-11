@@ -25,7 +25,7 @@ def sh(tmp_path, monkeypatch):
         monkeypatch.setattr(bsh, name, value)
     if os.environ.get("SUPERLITE_REAL") != "1":
         import backlog_brief as real_brief
-        monkeypatch.setitem(sys.modules, "backlog_brief", types.SimpleNamespace(summary=lambda b, notes: f"{b['id']} shipped: #5\nPR: #{b['pr']}\n", scope_rulings=real_brief.scope_rulings))
+        monkeypatch.setitem(sys.modules, "superlite.backlog.brief", types.SimpleNamespace(summary=lambda b, notes: f"{b['id']} shipped: #5\nPR: #{b['pr']}\n", scope_rulings=real_brief.scope_rulings))
     return ns
 
 def ship(capsys, *argv):

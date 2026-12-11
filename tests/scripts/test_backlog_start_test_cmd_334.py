@@ -16,7 +16,7 @@ def test_start_seeds_the_main_test_cmd_before_the_brief_is_sent(bk, capsys, monk
     def send(sd, wid, brief, label=""):
         seen.append(f.read_text() if f.is_file() else None)
         return label
-    monkeypatch.setattr(sys.modules["fleet_io"], "send_brief", send, raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "send_brief", send, raising=False)
     assert run(capsys, "start")[0] == 0
     assert seen == [CFG]
 

@@ -98,7 +98,8 @@ def test_stop_of_the_last_worker_clears_the_workspace_first(world):
 
 def test_run_is_delegated_to_fleet_layer(world, monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "fleet_layer", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 0))
+    import fleet_layer
+    monkeypatch.setattr(fleet_layer, "main", lambda argv: seen.append(argv) or 0)
     assert fleet.main(["run", "--layer", "headless", "--plan", str(world.plan)]) == 0
     assert seen == [["--layer", "headless", "--plan", str(world.plan)]]
 

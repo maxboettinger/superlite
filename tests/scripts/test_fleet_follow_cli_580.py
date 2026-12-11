@@ -3,6 +3,7 @@ import sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import state  # noqa: E402
@@ -12,7 +13,7 @@ import state  # noqa: E402
 def env(monkeypatch):
     for v in ("SUPERLITE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "SUPERLITE_STATE_DIR"):
         monkeypatch.delenv(v, raising=False)
-    monkeypatch.setattr(fleet, "agent_gone", lambda *a, **k: False)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda *a, **k: False)
 
 
 def run(tmp_path, name):

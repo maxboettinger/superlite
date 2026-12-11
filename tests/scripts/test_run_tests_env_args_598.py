@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"))
 import run_tests  # noqa: E402
 
-RUN_TESTS = Path(run_tests.__file__)
+RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
 RUNNER = 'echo "$@" > .superlite/args.txt\necho "FOO=$FOO" > .superlite/env.txt\necho "1 passed"\n'
 
 

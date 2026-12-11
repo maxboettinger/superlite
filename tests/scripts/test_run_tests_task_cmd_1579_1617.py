@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagen
 import run_tests as rt  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
 
-RUN_TESTS = Path(rt.__file__)
+RUN_TESTS = (rt.SCRIPTS / "run_tests.py")
 PLAN = "# Plan\n\n### T1 a\n**Owns:** x.py\n**Tests:** fast {tests}\n"
 FAKE_MAXAPP = '#!/bin/sh\nfor a in "$@"; do printf \'%s\\n\' "$a" >> "$MAXAPP_ARGS"; last=$a; done\nsh -c "$last"\n'
 

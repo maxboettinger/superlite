@@ -7,7 +7,9 @@ import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import fleet  # noqa: E402
 import fleet_state  # noqa: E402
+from superlite.core.stores import fleet as fleet_store  # noqa: E402 | workers moved there (W2.0); backlog_undo reads it there
 import ship_lock  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 
 def test_unskip_removes_int_and_key():
@@ -53,10 +55,11 @@ def env(tmp_path, monkeypatch):
         if cmd[1:3] == ["worktree", "remove"] and rc == 0:
             pass
         return rc, msg
-    monkeypatch.setattr(backlog_run, "_run", run)
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda r, w, br, bid: e.cleanup)
+    monkeypatch.setattr(_backlog_shipped, "_run", run)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda r, w, br, bid: e.cleanup)
     monkeypatch.setattr(fleet, "stop", lambda sd, ids=None, all_=False, **k: e.calls.append(("stop", str(sd), ids, all_)))
     monkeypatch.setattr(fleet_state, "workers", lambda sd, state=None: {"W1": {"pane_id": "p1"}})
+    monkeypatch.setattr(fleet_store, "workers", lambda sd, state=None: {"W1": {"pane_id": "p1"}})
 
     def states():
         if isinstance(e.states, Exception):

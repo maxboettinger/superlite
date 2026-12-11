@@ -16,7 +16,7 @@ from _fixtures import DISK_FREE  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="flock is POSIX only")
 
-RUN_TESTS = Path(run_tests.__file__)
+RUN_TESTS = (run_tests.SCRIPTS / "run_tests.py")
 NOTE = "--fast paths not passed, .superlite/test-cmd.json has no {files}"
 SEEN = 'printf "%s" "${SUPERLITE_FULL_SUITE_LOCK:-none}" > lock.txt\n'
 HOLDER = r'''

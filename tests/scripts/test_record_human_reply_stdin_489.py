@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-REPLY = ROOT / "hooks" / "record-human-reply"
+REPLY = hook_argv("record-human-reply")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -34,7 +35,7 @@ def jsonl(proj):
 
 
 def test_open_silent_stdin_exits(proj, tmp_path):
-    p = subprocess.Popen([BASH, str(REPLY)], stdin=subprocess.PIPE, env=env_for(proj, tmp_path))
+    p = subprocess.Popen([BASH, *REPLY], stdin=subprocess.PIPE, env=env_for(proj, tmp_path))
     try:
         assert p.wait(timeout=15) == 0
     finally:
@@ -44,7 +45,7 @@ def test_open_silent_stdin_exits(proj, tmp_path):
 
 
 def test_endless_stdin_exits(proj, tmp_path):
-    p = subprocess.Popen([BASH, str(REPLY)], stdin=subprocess.PIPE, env=env_for(proj, tmp_path))
+    p = subprocess.Popen([BASH, *REPLY], stdin=subprocess.PIPE, env=env_for(proj, tmp_path))
     stop = threading.Event()
 
     def feed():
@@ -70,7 +71,7 @@ def test_tty_stdin_exits_at_once(proj, tmp_path):
     import pty
     master, slave = pty.openpty()
     try:
-        p = subprocess.Popen([BASH, str(REPLY)], stdin=slave, env=env_for(proj, tmp_path))
+        p = subprocess.Popen([BASH, *REPLY], stdin=slave, env=env_for(proj, tmp_path))
         try:
             assert p.wait(timeout=3) == 0
         finally:
@@ -83,7 +84,7 @@ def test_tty_stdin_exits_at_once(proj, tmp_path):
 
 def test_prompt_still_recorded(proj, tmp_path):
     t0 = time.monotonic()
-    r = subprocess.run([BASH, str(REPLY)], input=json.dumps({"session_id": "s1", "prompt": "approve"}),
+    r = subprocess.run([BASH, *REPLY], input=json.dumps({"session_id": "s1", "prompt": "approve"}),
                        text=True, env=env_for(proj, tmp_path), timeout=15)
     assert r.returncode == 0 and time.monotonic() - t0 < 3
     last = jsonl(proj).read_text().splitlines()[-1]
@@ -92,7 +93,7 @@ def test_prompt_still_recorded(proj, tmp_path):
 
 def test_oversize_input_cut(proj, tmp_path):
     big = json.dumps({"prompt": "a" * 2_000_000})
-    r = subprocess.run([BASH, str(REPLY)], input=big, text=True, env=env_for(proj, tmp_path), timeout=20)
+    r = subprocess.run([BASH, *REPLY], input=big, text=True, env=env_for(proj, tmp_path), timeout=20)
     assert r.returncode == 0
 
 
@@ -101,7 +102,7 @@ def test_oversize_input_cut(proj, tmp_path):
 def approves(proj, tmp_path, prompt, ascii_json=False):
     jsonl(proj).unlink(missing_ok=True)
     raw = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt}, ensure_ascii=ascii_json)
-    r = subprocess.run([BASH, str(REPLY)], input=raw.encode("utf-8"), capture_output=True,
+    r = subprocess.run([BASH, *REPLY], input=raw.encode("utf-8"), capture_output=True,
                        env=env_for(proj, tmp_path), timeout=15)
     assert r.returncode == 0 and r.stdout == b"" and r.stderr == b""
     (line,) = jsonl(proj).read_text(encoding="utf-8").splitlines()

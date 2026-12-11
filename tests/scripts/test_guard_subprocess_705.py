@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "block-coordinator-edits"
+HOOK = hook_argv("block-coordinator-edits")
 BASH = shutil.which("bash")
 HEAD = "import os, subprocess, sys\np = input()\n"
 NOTE = ("A subprocess call whose program is not a string literal (`[prog, ...]`) is judged unknown; a list name bound "
@@ -28,7 +29,7 @@ def proj(tmp_path):
 def hook(proj, payload):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_")}
     env.update(CLAUDE_PROJECT_DIR=str(proj), SUPERLITE_HOME=str(proj.parent / "home"))
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=env, cwd=proj)
+    return subprocess.run([BASH, *HOOK], input=json.dumps(payload), capture_output=True, text=True, env=env, cwd=proj)
 
 
 def bash(proj, cmd):

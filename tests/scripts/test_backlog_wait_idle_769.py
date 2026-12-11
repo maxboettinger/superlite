@@ -33,13 +33,13 @@ def idle(bk, monkeypatch, tmp_path):
     os.utime(tr, (T0, T0))
     bk.fleets[str(bk.sd)] = {"workers": {"W1": {"name": "sl-m-W1", "role": "lead", "worktree": str(wt),
                                                  "launch": {"cwd": str(wt), "env": {"CLAUDE_CONFIG_DIR": str(cfg)}}}}}
-    hc = sys.modules["fleet"].hc
+    hc = sys.modules["superlite.fleet.cli"].hc
     monkeypatch.setattr(hc, "agents", lambda: [{"name": "sl-m-W1", "agent_status": "done", "agent_session": {"value": SID}}], raising=False)
     monkeypatch.setattr(hc, "session_of", lambda row: (row.get("agent_session") or {}).get("value"), raising=False)
-    monkeypatch.setattr(sys.modules["fleet_io"], "project_dir", _slug, raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "project_dir", _slug, raising=False)
     ns = types.SimpleNamespace(wt=wt, tr=tr, holder=None, procs=[(os.getpid() + 100000, os.getpid(), 0, "caffeinate")])
-    monkeypatch.setattr(sys.modules["ship_lock"], "holder", lambda p: ns.holder, raising=False)
-    monkeypatch.setitem(sys.modules, "machine_load", types.SimpleNamespace(_ps=lambda: ns.procs))
+    monkeypatch.setattr(sys.modules["superlite.gitops.ship_lock"], "holder", lambda p: ns.holder, raising=False)
+    monkeypatch.setitem(sys.modules, "superlite.core.machine_load", types.SimpleNamespace(_ps=lambda: ns.procs))
     (state.home() / "sessions").mkdir(parents=True, exist_ok=True)
     (state.home() / "sessions" / SID).write_text(f"{wt / '.superlite'}\n{os.getpid()}\n")
     (wt / ".superlite" / "run-config.json").write_text(json.dumps({**SNAP, "lead": {"idle_minutes": 10}}))
@@ -107,13 +107,13 @@ def test_lead_that_works_or_cannot_be_read_is_never_idle(bk, idle, capsys, monke
     elif case == "no transcript":
         idle.tr.unlink()
     elif case == "no herdr row":
-        monkeypatch.setattr(sys.modules["fleet"].hc, "agents", lambda: [])
+        monkeypatch.setattr(sys.modules["superlite.fleet.cli"].hc, "agents", lambda: [])
     elif case == "unanswered":
         bs.update(bs.path(bk.root), lambda d: bs.batch(d, "B1").update({"decisions": [{"questions": [{"question": "Which?"}]}], "answers": {}}))
     elif case == "lock unreadable":
         def boom(p):
             raise OSError("unreadable")
-        monkeypatch.setattr(sys.modules["ship_lock"], "holder", boom)
+        monkeypatch.setattr(sys.modules["superlite.gitops.ship_lock"], "holder", boom)
     assert run(capsys, "wait", "--timeout", "0") == (0, "TIMEOUT\n")
     assert not [c for c in bk.calls if c[0] in ("text", "stop")]
     assert not get(bk, "B1").get("idle_reprompted")
@@ -127,7 +127,7 @@ def test_lead_pid_falls_back_to_its_fleet_owner_of_the_same_session(bk, idle, ca
 
 
 def test_failed_send_parks_at_once(bk, idle, capsys, monkeypatch):
-    monkeypatch.setattr(sys.modules["fleet_io"], "main", lambda argv: bk.calls.append(("text", argv)) or 1)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "main", lambda argv: bk.calls.append(("text", argv)) or 1)
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 parked: idle 12 min: re-prompt not delivered\n")
 
 

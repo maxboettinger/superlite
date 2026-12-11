@@ -40,6 +40,6 @@ def test_main_step5_names_the_notes_text():
 
 def test_quoted_commands_exist():
     scripts = SDD / "scripts"
-    assert "run_tests --base-skips, then rebuild the packet" in (scripts / "pt_review.py").read_text(encoding="utf-8")
-    assert '"--base-skips"' in (scripts / "run_tests.py").read_text(encoding="utf-8")
-    assert 'a.action == "notes"' in (scripts / "backlog_ship.py").read_text(encoding="utf-8")
+    assert "run_tests --base-skips, then rebuild the packet" in (scripts / "../../../src/superlite/workflow/pt_review.py").read_text(encoding="utf-8")
+    assert '"--base-skips"' in (scripts / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
+    assert 'a.action == "notes"' in (scripts / "../../../src/superlite/backlog/ship.py").read_text(encoding="utf-8")

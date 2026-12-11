@@ -58,20 +58,20 @@ def test_fleet_io_row_names_the_red_field():
 
 
 def test_quoted_strings_exist_in_code():
-    rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    rt = (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
     assert 'WAIT_CUE = "next: tests still running; run the wait line below now, in the foreground (never as a background command), and do not end your turn until it reports."' in rt
-    tc = (SCRIPTS / "testcmd.py").read_text(encoding="utf-8")
+    tc = (SCRIPTS / "../../../src/superlite/testing/testcmd.py").read_text(encoding="utf-8")
     for s in ("is not in a test target; running the unfiltered test command", "declares no test suite; using -only-testing:{tgt}", "-only-testing:{want}", "PBXSourcesBuildPhase", "fileSystemSynchronizedGroups"):
         assert s in tc, s
     assert 'print(f"run_tests: {n}"' in rt
-    ct = (SCRIPTS / "commit_task.py").read_text(encoding="utf-8")
+    ct = (SCRIPTS / "../../../src/superlite/workflow/commit_task.py").read_text(encoding="utf-8")
     for s in ("changed after its checkpoint; run commit_task ", " again once it is done): ", "nothing to commit; held for running "):
         assert s in ct, s
-    ac = (SCRIPTS / "autocommit.py").read_text(encoding="utf-8")
+    ac = (SCRIPTS / "../../../src/superlite/gitops/autocommit.py").read_text(encoding="utf-8")
     assert "(no change left)" in ac and "apply: skipped " in ac and "applied {len(done)} commit(s)" in ac
-    assert "shipped (sl backlog status --all lists them)" in (SCRIPTS / "backlog_state.py").read_text(encoding="utf-8")
-    assert 'add_argument("--all"' in (SCRIPTS / "backlog.py").read_text(encoding="utf-8")
-    pt = (SCRIPTS / "pt_review.py").read_text(encoding="utf-8")
+    assert "shipped (sl backlog status --all lists them)" in (SCRIPTS / "../../../src/superlite/backlog/state.py").read_text(encoding="utf-8")
+    assert 'add_argument("--all"' in (SCRIPTS / "../../../src/superlite/backlog/cli.py").read_text(encoding="utf-8")
+    pt = (SCRIPTS / "../../../src/superlite/workflow/pt_review.py").read_text(encoding="utf-8")
     assert "default is {shown}, planned {w['default']}" in pt and "def _literal_or_call(" in pt
-    assert "Red run" in (SCRIPTS / "fleet_report.py").read_text(encoding="utf-8")
-    assert 'ASK + " " + report_contract(w)' in (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
+    assert "Red run" in (SCRIPTS / "../../../src/superlite/fleet/report.py").read_text(encoding="utf-8")
+    assert 'ASK + " " + report_contract(w)' in (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")

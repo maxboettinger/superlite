@@ -61,7 +61,7 @@ def _hook(proj, cmd, cwd=None, env_extra=None):
     import test_block_coordinator_edits as t
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, **({"cwd": str(cwd)} if cwd else {})})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj), **(env_extra or {})}
-    return subprocess.run([t.BASH, str(t.HOOK)], input=raw, capture_output=True, text=True, env=env)
+    return subprocess.run([t.BASH, *t.HOOK], input=raw, capture_output=True, text=True, env=env)
 
 
 @pytest.mark.parametrize("var", ["TMPDIR", "CLAUDE_PROJECT_DIR", "PWD"])

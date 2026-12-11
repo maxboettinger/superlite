@@ -35,21 +35,21 @@ def test_base_skips_names_session_files():
 
 
 def test_messages_match_code():
-    orch = (SCRIPTS / "orchestrator.py").read_text(encoding="utf-8")
+    orch = (SCRIPTS / "../../../src/superlite/orchestrator/orchestrator.py").read_text(encoding="utf-8")
     for s in ("orchestrator: plan not found: {a.plan} (neither at the cwd nor at {top}); not {word}",
               "orchestrator: review plan not found: {review} (neither at the cwd nor at {top}); not approved"):
         assert s in orch, s
-    rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    rt = (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
     assert "SESSION_FILES" in rt
     assert "the base run also collects {len(extra)} files SESSION_FILES names, so a skip that depends on what its session collects matches the full run's" in rt
-    io = (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
+    io = (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")
     assert "is outside the project, the run folder and the plugin skills folder; a worker cannot read it: move it into {sd.resolve()}/briefs/ (#1015)" in io
     assert 'f" question={question}"' in io
-    fl = (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
+    fl = (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8") + (SCRIPTS / "../../../src/superlite/workflow/briefs.py").read_text(encoding="utf-8")  # outside_error moved there (W2.0)
     assert "names paths outside the project, the run folder and the plugin skills folder: {named}; " in fl
     assert "a worker cannot read them: copy each file into {sd}/briefs/ and name the copy, or drop the path (#1015)" in fl
     assert ' and {len(paths) - 5} more' in fl
-    st = (SCRIPTS / "status.py").read_text(encoding="utf-8")
+    st = (SCRIPTS / "../../../src/superlite/fleet/lead_view.py").read_text(encoding="utf-8")  # lead_progress moved there from status (W3.9)
     for s in ('f"workers busy ', 'f"question: open {q}"', '"question: none"', "tasks)"):
         assert s in st, s
-    assert "progress: sl fleet status; run state: sl status --plan " in (SCRIPTS / "fleet_lead.py").read_text(encoding="utf-8")
+    assert "progress: sl fleet status; run state: sl status --plan " in (SCRIPTS / "../../../src/superlite/fleet/lead.py").read_text(encoding="utf-8")

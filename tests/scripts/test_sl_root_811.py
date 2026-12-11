@@ -27,7 +27,7 @@ def test_option_runs_the_tool_in_dir(tmp_path, opt):
     r = _sl(tmp_path, *[o.format(d=d) for o in opt], "metrics", "--plan", ".superlite")
     assert r.returncode == 0, r.stderr
     out = r.stdout.splitlines()
-    assert out[0] == os.path.realpath(d) and out[1].endswith("/metrics.py") and out[2:] == ["--plan", ".superlite"]
+    assert out[0] == os.path.realpath(d) and out[1].endswith("/hooks/_entry.py") and out[2:] == ["metrics", "--plan", ".superlite"]
 
 
 def test_repeated_c_is_relative(tmp_path):
@@ -57,7 +57,7 @@ def test_no_option_keeps_cwd(tmp_path):
     d = tmp_path / "here"
     d.mkdir()
     r = _sl(tmp_path, "metrics", "x", cwd=d)
-    assert r.returncode == 0 and r.stdout.splitlines()[0] == os.path.realpath(d) and r.stdout.splitlines()[2:] == ["x"]
+    assert r.returncode == 0 and r.stdout.splitlines()[0] == os.path.realpath(d) and r.stdout.splitlines()[2:] == ["metrics", "x"]
 
 
 def test_version_and_usage_after_c(tmp_path):

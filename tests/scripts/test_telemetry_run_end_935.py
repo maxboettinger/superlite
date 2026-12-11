@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS))
 import orchestrator  # noqa: E402
 import report  # noqa: E402
 import telemetry  # noqa: E402
+from superlite.core.stores import fleet as fleet_store  # noqa: E402 | is_on moved there (W2.0); orchestrator reads it there
 
 RUN_ID = "20261116T130500Z-a1b2c3"
 FAKE = {"headline": {"wall_min": {"projected": 30.0, "actual": 12.5}, "agents": {"projected": 5, "actual": 4}},
@@ -130,6 +131,7 @@ def test_run_tags_fail_open(tmp_path, monkeypatch):
     def boom(_sd):
         raise OSError("disk")
     monkeypatch.setattr(fleet_state, "is_on", boom)
+    monkeypatch.setattr(fleet_store, "is_on", boom)
     assert orchestrator.run_tags(sd) == {"mode": None, "orchestrator": "human", "fleet": None}
 
 

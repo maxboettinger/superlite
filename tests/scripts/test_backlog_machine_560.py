@@ -16,7 +16,7 @@ def ml(monkeypatch):
         ns.gates.append((what, wait_s, over))
         return "machine busy after 0 s: memory 10% free, floor 15% (23 agents, about 0.7 GB each)" if what.split()[-1] in ns.busy else None
     ns.gate = gate
-    monkeypatch.setitem(sys.modules, "machine_load", ns)
+    monkeypatch.setitem(sys.modules, "superlite.core.machine_load", ns)
     return ns
 
 

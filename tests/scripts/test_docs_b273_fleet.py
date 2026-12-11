@@ -26,12 +26,12 @@ def test_docs_b273_section():
 
 
 def test_docs_b273_messages_match_code():
-    lead = (SCRIPTS / "fleet_lead.py").read_text(encoding="utf-8")
+    lead = (SCRIPTS / "../../../src/superlite/fleet/lead.py").read_text(encoding="utf-8")
     for s in ("already leads", "not started:", "progress: sl fleet status", "pass a plan file, or --brief F"):
         assert s in lead, s
-    assert "question=" in (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
-    assert "NEEDS_DECISION" in (SCRIPTS / "fleet_report.py").read_text(encoding="utf-8")
-    assert "lead_progress" in (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
+    assert "question=" in (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")
+    assert "NEEDS_DECISION" in (SCRIPTS / "../../../src/superlite/fleet/report.py").read_text(encoding="utf-8")
+    assert "lead_progress" in (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8")
 
 
 def _row(start):
@@ -44,7 +44,7 @@ def test_docs_1453_task_ids():
     assert any("--task-ids" in x and "+N more" in x for x in bullets)
     assert "status --task-ids" in _row("| `fleet` |")
     assert "--task-ids" in _row("| `fleet_io` |")
-    for name in ("fleet.py", "fleet_io.py"):
+    for name in ("../../../src/superlite/fleet/cli.py", "../../../src/superlite/fleet/io.py"):  # moved there (W3.9)
         assert '"--task-ids"' in (SCRIPTS / name).read_text(encoding="utf-8"), name
 
 
@@ -52,5 +52,5 @@ def test_docs_1452_lead_archive_row():
     row = _row("| `backlog_ship` lead run archive (#1452) |")
     for s in ("orchestrator end", "maxapp ship", "_shipped", "drop_worktree", "sl orchestrator set ai --plan .superlite"):
         assert s in row, s
-    ship = (SCRIPTS / "backlog_ship.py").read_text(encoding="utf-8")
+    ship = (SCRIPTS / "../../../src/superlite/backlog/ship.py").read_text(encoding="utf-8")
     assert "reopen the run first: sl orchestrator set ai --plan .superlite" in ship

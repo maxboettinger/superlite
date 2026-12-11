@@ -86,6 +86,6 @@ def test_cli_park_after(bk, capsys):
 
 def test_start_with_room_wait_leaves_the_cap_to_backlog_run(bk, monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "backlog_run", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 0))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.run", types.SimpleNamespace(main=lambda argv: seen.append(argv) or 0))
     assert bl.main(["start", "B1", "--room-wait", "600"]) == 0 and bl.main(["start", "B1", "--room-wait=600"]) == 0
     assert seen == [["start", "B1", "--room-wait", "600"], ["start", "B1", "--room-wait=600"]]

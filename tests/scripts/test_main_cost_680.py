@@ -12,6 +12,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import backlog_state  # noqa: E402
+from superlite.metrics import main_cost as main_cost_l1  # noqa: E402
 
 T0 = 1794520000.0
 
@@ -43,12 +44,10 @@ def mc(monkeypatch):
     bc = types.ModuleType("batch_cost")
     bc.costs_path = _fake_costs_path
     bc.read_rows = _fake_read_rows
-    monkeypatch.setitem(sys.modules, "batch_waits", bw)
-    monkeypatch.setitem(sys.modules, "batch_cost", bc)
-    monkeypatch.delitem(sys.modules, "main_cost", raising=False)
+    monkeypatch.setattr(main_cost_l1, "batch_waits", bw)  # the L1 part reads its own names, not sys.modules (W2-B)
+    monkeypatch.setattr(main_cost_l1, "batch_cost", bc)
     import main_cost
     yield main_cost
-    sys.modules.pop("main_cost", None)
 
 
 def stamp(off):

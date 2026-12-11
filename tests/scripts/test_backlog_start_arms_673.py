@@ -15,11 +15,11 @@ import run_config  # noqa: E402
 def cfg(bk, tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path / "home"))
     spawned = []
-    real = sys.modules["fleet_lead"].spawn_lead
+    real = sys.modules["superlite.fleet.lead"].spawn_lead
     def spy(sd, wt, model="opus", env=None, rc=None):
         spawned.append((wt.name, rc))
         return real(sd, wt, model, env, rc)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", spy)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", spy)
     bk.spawned = spawned
     def write(configs):
         (bk.sd / "run-configs.json").write_text(json.dumps({"configs": configs}))
@@ -28,7 +28,7 @@ def cfg(bk, tmp_path, monkeypatch):
 
 
 def test_start_lean_config_yields_lean_brief(cfg, capsys, monkeypatch):
-    monkeypatch.setitem(sys.modules, "backlog_brief", real_bb)
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", real_bb)
     cfg.write({"lean1": {"lead": {"text": "lean"}}})
     put(cfg, b("B1", ["a.py"], issues=[7]))
     assert run(capsys, "start", "B1", "--config", "lean1")[0] == 0
@@ -43,9 +43,9 @@ def test_start_lean_config_yields_lean_brief(cfg, capsys, monkeypatch):
 
 def test_start_text_from_default_config(cfg, capsys, monkeypatch):
     got = []
-    monkeypatch.setitem(sys.modules, "backlog_brief", type(sys)("bb"))
-    sys.modules["backlog_brief"].lead_brief = lambda batch, ctx: got.append(ctx.get("text")) or "brief"
-    sys.modules["backlog_brief"].pick_summaries = lambda batch, shipped, last=5: ([e["path"] for e in shipped], 0)
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", type(sys)("bb"))
+    sys.modules["superlite.backlog.brief"].lead_brief = lambda batch, ctx: got.append(ctx.get("text")) or "brief"
+    sys.modules["superlite.backlog.brief"].pick_summaries = lambda batch, shipped, last=5: ([e["path"] for e in shipped], 0)
     put(cfg, b("B1", ["a.py"]))
     assert run(capsys, "start", "B1")[0] == 0
     assert got == [run_config.resolve(None, cfg.root)["lead"].get("text")]
@@ -88,7 +88,7 @@ def test_start_corrupt_experiment_store_blocks_batch(cfg, capsys):
 
 def test_start_arm_config_unknown_blocks_batch(cfg, capsys, monkeypatch):
     put(cfg, b("B1", ["a.py"]))
-    monkeypatch.setattr(experiment, "assign", lambda root, bid: {"experiment": "E1", "arm": "nope", "config": "nope"})
+    monkeypatch.setattr(br.experiment, "assign", lambda root, bid: {"experiment": "E1", "arm": "nope", "config": "nope"})
     rc, out = run(capsys, "start", "B1", "--cap", "2")
     assert rc == 2 and out.startswith("BLOCKED: B1 not started: run config: ")
     assert get(cfg, "B1")["state"] == "planned" and not cfg.spawned

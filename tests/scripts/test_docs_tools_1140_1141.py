@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ROWS = (ROOT / "docs" / "tools.md").read_text(encoding="utf-8").splitlines()
-PYRUN = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "_pyrun.py").read_text(encoding="utf-8")
+PYRUN = (ROOT / "src" / "superlite" / "core" / "proc.py").read_text(encoding="utf-8")
 
 
 def row(title):

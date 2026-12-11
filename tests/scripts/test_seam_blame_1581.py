@@ -13,7 +13,7 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 
-_spec = importlib.util.spec_from_file_location("pt_review", SCRIPTS / "pt_review.py")
+_spec = importlib.util.spec_from_file_location("pt_review", Path(__file__).resolve().parents[2] / "src" / "superlite" / "workflow" / "pt_review.py")
 pt_review = importlib.util.module_from_spec(_spec)
 sys.modules["pt_review"] = pt_review
 _spec.loader.exec_module(pt_review)

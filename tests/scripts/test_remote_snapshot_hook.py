@@ -1,6 +1,7 @@
 # tests/scripts/test_remote_snapshot_hook.py
 import json, os, re, subprocess
 import pytest
+from hook_cmd import hook_argv
 from test_plan_tools import ROOT
 HOOKS = ROOT / "hooks"
 REF = "refs/superlite/remote/p/W2/stop"
@@ -9,7 +10,7 @@ REF = "refs/superlite/remote/p/W2/stop"
 def run_hook(name, stdin, env, cwd):
     e = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_") and k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     e.update(env); e["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
-    return subprocess.run(["bash", str(HOOKS / name)], input=stdin, capture_output=True, text=True, env=e, cwd=cwd)
+    return subprocess.run(["bash", *hook_argv(name)], input=stdin, capture_output=True, text=True, env=e, cwd=cwd)
 
 
 def git(cwd, *a):

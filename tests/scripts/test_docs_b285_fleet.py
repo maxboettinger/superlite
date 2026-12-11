@@ -39,10 +39,10 @@ def test_docs_fleet_names_location_error():
 
 
 def test_messages_match_code():
-    io = (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
+    io = (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")
     assert "is outside the project, the run folder and the plugin skills folder; a worker cannot read it: move it into {sd.resolve()}/briefs/ (#1015)" in io
     assert 'f" question={question}"' in io
-    st = (SCRIPTS / "status.py").read_text(encoding="utf-8")
+    st = (SCRIPTS / "../../../src/superlite/fleet/lead_view.py").read_text(encoding="utf-8")  # lead_progress moved there from status (W3.9)
     for s in ('f"workers busy ', 'f"question: open {q}"'):
         assert s in st, s
-    assert "NEEDS_DECISION" in (SCRIPTS / "fleet_report.py").read_text(encoding="utf-8")
+    assert "NEEDS_DECISION" in (SCRIPTS / "../../../src/superlite/fleet/report.py").read_text(encoding="utf-8")

@@ -5,6 +5,7 @@ sys.path.insert(0, str(SCRIPTS))
 import backlog_brief  # noqa: E402
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 import pytest  # noqa: E402
 
 TAIL = " [cut: sl backlog ship B1 notes prints the full text]"
@@ -12,7 +13,7 @@ TAIL = " [cut: sl backlog ship B1 notes prints the full text]"
 
 @pytest.fixture(autouse=True)
 def real_brief(monkeypatch):
-    monkeypatch.setitem(sys.modules, "backlog_brief", backlog_brief)
+    monkeypatch.setitem(sys.modules, "superlite.backlog.brief", backlog_brief)
 
 
 def test_status_reason_and_no_change_examples():
@@ -38,7 +39,7 @@ def test_wait_ends_a_no_change_batch(bk, capsys):
 def test_wait_parks_with_the_full_status_line(bk, capsys):
     running(bk); reason = "Status: BLOCKED " + "word " * 180
     bk.stops["W1"] = {"t": 2000, "last": reason[:160]}
-    br.sys.modules["fleet_io"].report_text = lambda tr: "Outcome: BLOCKED\n" + reason + "\n```json\n{}\n```"
+    br.sys.modules["superlite.fleet.io"].report_text = lambda tr: "Outcome: BLOCKED\n" + reason + "\n```json\n{}\n```"
     bk.stops["W1"]["transcript"] = "/t.jsonl"
     out = run(capsys, "wait", "--timeout", "0")[1]
     assert get(bk, "B1")["reason"] == reason.strip()
@@ -73,7 +74,7 @@ def test_status_reason_bare_status_falls_back_to_last():
 def test_no_change_batch_with_an_unmerged_branch_owes_cleanup(bk, capsys, monkeypatch):
     wt = running(bk, issues=[7], branch="superlite/b1-t")
     bk.stops["W1"] = {"t": 2000, "last": "Status: DONE no-change: dup of #3"}
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (1, "not fully merged") if cmd[:3] == ["git", "branch", "-d"] else (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (1, "not fully merged") if cmd[:3] == ["git", "branch", "-d"] else (0, ""))
     run(capsys, "wait", "--timeout", "0")
     b = get(bk, "B1")
     assert b["state"] == "shipped" and "kept (not merged)" in b["cleanup_owed"]
@@ -83,8 +84,8 @@ def test_no_change_batch_with_an_unmerged_branch_owes_cleanup(bk, capsys, monkey
 def test_lagging_transcript_does_not_park_a_no_change_lead(bk, capsys, monkeypatch):
     running(bk, issues=[7])
     monkeypatch.setattr(br, "_now_ms", lambda: 50000)
-    br.sys.modules["fleet_io"].report_text = lambda tr: ""
-    br.sys.modules["fleet_io"].READ_MS = 10000
+    br.sys.modules["superlite.fleet.io"].report_text = lambda tr: ""
+    br.sys.modules["superlite.fleet.io"].READ_MS = 10000
     bk.stops["W1"] = {"t": 2000, "last": "Status: DONE no-change: dup of #3", "transcript": "/t.jsonl"}
     run(capsys, "wait", "--timeout", "0")
     b = get(bk, "B1")
@@ -94,7 +95,7 @@ def test_lagging_transcript_does_not_park_a_no_change_lead(bk, capsys, monkeypat
 def test_quoted_no_change_line_before_a_final_blocked_parks(bk, capsys):
     running(bk, issues=[7])
     bk.stops["W1"] = {"t": 2000, "last": "x", "transcript": "/t.jsonl"}
-    br.sys.modules["fleet_io"].report_text = lambda tr: "I quoted: Status: DONE no-change: dup\nStatus: BLOCKED merge denied\n"
+    br.sys.modules["superlite.fleet.io"].report_text = lambda tr: "I quoted: Status: DONE no-change: dup\nStatus: BLOCKED merge denied\n"
     run(capsys, "wait", "--timeout", "0")
     b = get(bk, "B1")
     assert b["state"] == "parked" and not b.get("no_change")

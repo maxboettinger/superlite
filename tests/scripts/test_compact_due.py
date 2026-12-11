@@ -5,10 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
-HOOK = ROOT / "hooks" / "compact-nudge"
+HOOK = hook_argv("compact-nudge")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 
@@ -50,7 +51,7 @@ def _run(tmp_path, transcript=None, sid="s1", **extra):
         inp["session_id"] = sid
     if transcript is not None:
         inp["transcript_path"] = str(transcript)
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(inp), capture_output=True, text=True, encoding="utf-8",
+    return subprocess.run([BASH, *HOOK], input=json.dumps(inp), capture_output=True, text=True, encoding="utf-8",
                           env=env, cwd=str(tmp_path))
 
 

@@ -6,7 +6,10 @@ from _fixtures import FIXTURES
 from test_accounts import LIMIT_KEYS, acc, lim
 from test_plan_tools import SCRIPTS, make_plan
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet  # noqa: E402
+import fleet_io  # noqa: E402
 REAL = os.environ.get("SUPERLITE_REAL") == "1"
 
 class FakeHerdr:
@@ -37,6 +40,7 @@ class FakeHerdr:
         if self.state_error: raise self.HerdrError(self.state_error, "x")
         return "idle"
     def agents(self): return list(self.agent_rows)  # a read, not logged: the call-order tests stay as they are
+    def agent_states(self): return {x["name"]: x["agent_status"] for x in self.agent_rows}  # a read, not logged; the real client derives it from agents()
     def start_agent(self, name, pane_id, argv, timeout_ms=90000):
         self.calls.append(("start_agent", name, argv))
         if self.start_error: e, self.start_error = self.start_error, None; raise self.HerdrError(e, "blocked during startup")
@@ -76,6 +80,9 @@ def world(tmp_path, monkeypatch):
     fh = FakeHerdr()
     if not REAL:
         monkeypatch.setattr(fleet, "hc", fh)
+        monkeypatch.setattr(_fleet_panes, "hc", fh)
+        monkeypatch.setattr(_fleet_wire, "hc", fh)
+        monkeypatch.setattr(fleet_io, "hc", fh)
     else:
         fake_bin = FIXTURES / "fleet" / "herdr"
         monkeypatch.setenv("SUPERLITE_HERDR_BIN", str(fake_bin)); monkeypatch.setenv("FAKE_HERDR_LOG", str(tmp_path / "h.log"))
@@ -114,7 +121,7 @@ def test_gh_config_dir_reaches_workers_and_leads_only_when_set(world, tmp_path):
 def _spawn_env(world, monkeypatch, accounts, env):
     seen = {}
     real = fleet.worker_env
-    monkeypatch.setattr(fleet, "worker_env", lambda *a: seen.setdefault("env", real(*a)))
+    monkeypatch.setattr(_fleet_panes, "worker_env", lambda *a: seen.setdefault("env", real(*a)))
     fleet.main(["on"] + (["--accounts", accounts] if accounts else [])); fleet.spawn(world.sd, world.plan, "sonnet", world.proj, env=env)
     return seen["env"]
 
@@ -443,7 +450,7 @@ def test_status_does_not_probe_remote_worker(world, monkeypatch, capsys):
     data["workers"]["W7"] = _remote_rec("box", "w9:p9")
     (world.sd / "fleet.json").write_text(json.dumps(data)); capsys.readouterr()
     probed = []
-    monkeypatch.setattr(fleet, "agent_gone", lambda name: probed.append(name) or True)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda name: probed.append(name) or True)
     fleet.main(["status"]); out = capsys.readouterr().out
     assert "W7 ready" in out and "dead: W7" not in out and "sl-proj-w" not in probed
     assert "dead: W1" in out and len(probed) == 1

@@ -6,6 +6,7 @@ import pytest
 from test_fleet_remote_worker import world, started, record  # noqa: F401
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io as fio  # noqa: E402
 import fleet_remote as fr  # noqa: E402
 import fleet_remote_worker as rw  # noqa: E402
@@ -15,8 +16,8 @@ REAL_TOOK = rw._took
 
 def fake_clock(monkeypatch):
     t = [1000]
-    monkeypatch.setattr(fio, "now_ms", lambda: t[0])
-    monkeypatch.setattr(fio, "sleep", lambda s: t.__setitem__(0, t[0] + int(s * 1000)))
+    monkeypatch.setattr(_fleet_wire, "now_ms", lambda: t[0])
+    monkeypatch.setattr(_fleet_wire, "sleep", lambda s: t.__setitem__(0, t[0] + int(s * 1000)))
     return t
 
 
@@ -46,7 +47,7 @@ def prompts(world):
 def test_took_late_stop_record_through_sync(world, monkeypatch):
     t = fake_clock(monkeypatch)
     calls = syncs(monkeypatch)
-    monkeypatch.setattr(fio, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9} if len(calls) >= 3 else None)
+    monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9} if len(calls) >= 3 else None)
     assert REAL_TOOK(world.sd, "W1", "sl-proj-w1", 5) is True
     assert len(calls) == 3 and t[0] - 1000 == 4000
 
@@ -54,7 +55,7 @@ def test_took_late_stop_record_through_sync(world, monkeypatch):
 def test_took_settles_longer_for_a_write_worker(world, monkeypatch):
     t = fake_clock(monkeypatch)
     syncs(monkeypatch)
-    monkeypatch.setattr(fio, "latest_stop", lambda sd, wid, after, stops=None: None)
+    monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after, stops=None: None)
     assert REAL_TOOK(world.sd, "W1", "sl-proj-w1", 5) is False
     assert t[0] - 1000 == fio.SETTLE_MS
     t[0] = 1000
@@ -79,7 +80,7 @@ def test_took_runs_inside_on(world, monkeypatch):
     world.fh.calls.clear()
     monkeypatch.setattr(rw, "_took", REAL_TOOK)
     syncs(monkeypatch)
-    monkeypatch.setattr(fio, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9})
+    monkeypatch.setattr(_fleet_wire, "latest_stop", lambda sd, wid, after, stops=None: {"t": 9})
     assert rw.send_brief(world.sd, "W1", brief(world), "Q1") == "Q1"
     inside, outside = world.fh.inside()
     assert any(c[0] == "wait_state" for c in inside) and all(c[0] != "wait_state" for c in outside)

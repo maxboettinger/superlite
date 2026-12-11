@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl state where",
+   "exit": 0,
+   "stdout": "<PROJ>/.superlite (SUPERLITE_STATE_DIR)\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

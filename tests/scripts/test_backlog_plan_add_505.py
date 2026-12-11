@@ -93,12 +93,12 @@ def test_add_keeps_source_cap_outside(bk, capsys):
 
 def test_add_race_refused(bk, capsys):
     setup(bk, capsys)
-    real = sys.modules["fleet_io"].wait
+    real = sys.modules["superlite.fleet.io"].wait
     def wait(sd, ids, t):
         r = real(sd, ids, t)
         bs.update(bs.path(bk.root), lambda d: d["batches"].append({"id": "B7", "topic": "x", "issues": [2], "files": [], "depends": [], "decisions": [], "state": "planned"}))
         return r
-    sys.modules["fleet_io"].wait = wait
+    sys.modules["superlite.fleet.io"].wait = wait
     before = [b["id"] for b in load(bk)["batches"]]
     rc, out = cli(capsys, "plan", "--issues", "2", "--add")
     assert (rc, out) == (3, "BLOCKED: backlog changed while triage ran (#2 is in B7 planned)\n")

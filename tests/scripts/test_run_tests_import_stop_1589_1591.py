@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "subagen
 import run_tests as rt  # noqa: E402
 from _fixtures import DISK_FREE  # noqa: E402
 
-RUN_TESTS = Path(rt.__file__)
+RUN_TESTS = (rt.SCRIPTS / "run_tests.py")
 TS_CFG = {"language": "typescript", "test": "npx vitest run", "test_file": "npx vitest run {files}"}
 PY_CFG = {"language": "python", "test": "pytest"}
 JSON0 = '{\n  "summary" : {\n    "linker_errors" : 0,\n    "errors" : 0,\n    "warnings" : 0,\n    "failed_tests" : 0\n  },\n  "status" : "success"\n}\n'

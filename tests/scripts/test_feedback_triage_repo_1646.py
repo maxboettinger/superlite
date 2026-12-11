@@ -1,4 +1,4 @@
-import importlib.util
+import importlib
 import json
 import os
 import subprocess
@@ -70,7 +70,8 @@ def _inproc(tmp_path, monkeypatch, entries, args, plugin_root=None, cwd=None):
     (home / "feedback.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
     (tmp_path / "issues.json").write_text("[]", encoding="utf-8")
     mod = _load()
-    mod.PLUGIN_ROOT = plugin_root or tmp_path  # no git origin there
+    for m in (mod, importlib.import_module("superlite.feedback.store")):  # cli and store each read it
+        monkeypatch.setattr(m, "PLUGIN_ROOT", plugin_root or tmp_path)  # no git origin there
     monkeypatch.setenv("SUPERLITE_HOME", str(home))
     if cwd:
         monkeypatch.chdir(cwd)
@@ -132,10 +133,7 @@ def test_merge_refuses_without_triage_repo(tmp_path, monkeypatch):
 
 def _load():
     sys.path.insert(0, str(SCRIPT.parent))
-    spec = importlib.util.spec_from_file_location("feedback_f6_1646", SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return importlib.import_module("feedback")  # the shim: superlite.feedback.cli with its flat loaders registered
 
 
 def fake_ssh(tmp_path, fail=""):

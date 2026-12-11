@@ -101,5 +101,5 @@ def test_reverted_owned_in_process(tmp_path, monkeypatch):
 
 
 def test_docstring_matches_behaviour():
-    text = (SCRIPTS / "commit_task.py").read_text()
+    text = (SCRIPTS / "../../../src/superlite/workflow/commit_task.py").read_text()
     assert "restored F (back to its HEAD content)" in text.split('"""')[1]

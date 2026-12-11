@@ -7,6 +7,7 @@ import backlog_ship as bsh  # noqa: E402
 import backlog_run  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 VIEW = ["acli", "jira", "workitem", "view"]
 
@@ -25,7 +26,7 @@ def acli(sh, *verbs):
 
 @pytest.fixture
 def quiet(monkeypatch):
-    monkeypatch.setattr(backlog_run, "project_cleanup", lambda *a: None)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", lambda *a: None)
 
 
 def test_with_closes_skips_jira_keys():
@@ -83,7 +84,7 @@ def test_merge_runs_the_cleanup_before_maxapp_ship_and_marks_cleaned(sh, capsys,
     locked(sh, capsys)
     def fake(root, wt, branch, bid):
         sh.calls.append(("cleanup", str(wt), branch, bid)); return "B1 project cleanup: exit 3"
-    monkeypatch.setattr(backlog_run, "project_cleanup", fake)
+    monkeypatch.setattr(_backlog_shipped, "project_cleanup", fake)
     bs.update(bs.path(sh.root), lambda d: bs.batch(d, "B1").update({"branch": "superlite/b1-x"}))
     sh.replies = {"maxapp ship": (0, "merged #201\n")}
     rc, out = ship(capsys, "B1", "merge")
@@ -116,8 +117,8 @@ def test_merge_jira_batch_closes_and_reports(sh, capsys, quiet, monkeypatch):
 
 def test_done_closes_jira_too(sh, capsys, quiet, monkeypatch):
     monkeypatch.delenv("SUPERLITE_FLEET_ROLE", raising=False); monkeypatch.delenv("SUPERLITE_FLEET_WORKER", raising=False)
-    monkeypatch.setitem(sys.modules, "fleet", types.SimpleNamespace(stop=lambda sd, ids: None))
-    monkeypatch.setattr(backlog_run, "_run", lambda cmd, cwd, timeout=None: (0, ""))
+    monkeypatch.setitem(sys.modules, "superlite.fleet.cli", types.SimpleNamespace(stop=lambda sd, ids: None))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd, timeout=None: (0, ""))
     issues(sh, "PIX-1", state="parked")
     ship_lock.acquire(sh.lock, {"batch": "B1", "lead": "W1", "agent": AG, "repo": "o/r"}, None, 9_000)
     sh.replies = {"gh pr view": (0, "MERGED\n"), "acli jira workitem view": view("new")}

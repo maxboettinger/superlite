@@ -18,8 +18,8 @@ def test_docs_910_clauses_once():
 
 
 def test_quoted_texts_match_code():
-    prime = (SDD / "scripts" / "build_prime.py").read_text(encoding="utf-8")
-    lint = (SDD / "scripts" / "plan_tools.py").read_text(encoding="utf-8")
+    prime = (SDD / "scripts" / "../../../src/superlite/workflow/build_prime.py").read_text(encoding="utf-8")
+    lint = (SDD / "scripts" / "../../../src/superlite/workflow/plan_tools.py").read_text(encoding="utf-8")
     assert "- Previews: RenderPreview cannot show this run's views" in prime
     assert "WARNING: PREVIEW:" in lint
     tools = (ROOT / "docs/tools.md").read_text(encoding="utf-8")

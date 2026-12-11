@@ -18,7 +18,7 @@ def _step2(path: Path) -> str:
 
 
 def test_code_prints_the_documented_lines():
-    src = (SCRIPTS / "backlog.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/backlog/cli.py").read_text(encoding="utf-8")
     assert 'f"listing lag: #{n} read by number (not in the open-issue list yet)"' in src
     assert f'LAG_TAIL = "{TAIL}"' in src
     assert 'f"listing: stopped reading by number at #{n} ({why}); {LAG_TAIL}"' in src

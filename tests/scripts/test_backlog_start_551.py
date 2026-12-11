@@ -7,7 +7,7 @@ LINE = "BLOCKED: W9 account c3 startup: agent target pane w:p{n} is not an avail
 
 
 def flaky(monkeypatch, fail_on):
-    mod = sys.modules["fleet_lead"]; orig, n = mod.spawn_lead, [0]
+    mod = sys.modules["superlite.fleet.lead"]; orig, n = mod.spawn_lead, [0]
     def spawn(main_sd, wt, model="opus", env=None, rc=None):
         n[0] += 1
         if n[0] in fail_on:

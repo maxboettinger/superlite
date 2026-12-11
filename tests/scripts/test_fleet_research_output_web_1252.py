@@ -167,7 +167,7 @@ def test_retry_after_failed_remote_send_passes_web(world, monkeypatch):
             raise OSError("boom")
     monkeypatch.setattr(fleet, "spawn", spawn)
     monkeypatch.setattr(fleet, "_placed", lambda *a, **k: "m1")
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: [])
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: [])
     monkeypatch.setattr(fleet, "_unavailable", lambda *a, **k: None)
     monkeypatch.setattr(fleet_io, "send_brief", send)
     brief = world.proj / "brief.md"

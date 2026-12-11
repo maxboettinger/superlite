@@ -38,9 +38,10 @@ def make_repo(tmp_path, test_body=OK, sub="", layers=True):
         (proj / "scripts").mkdir()
         for name in ("test_layers.py", "layer_store.py"):
             shutil.copy(REPO / "scripts" / name, proj / "scripts" / name)
-        jf = proj / "skills" / "subagent-driven-development" / "scripts"
-        jf.mkdir(parents=True)
-        shutil.copy(SCRIPTS / "jsonfile.py", jf / "jsonfile.py")
+        for rel in ("__init__.py", "core/__init__.py", "core/jsonfile.py"):  # layer_store imports superlite.core.jsonfile
+            dst = proj / "src" / "superlite" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO / "src" / "superlite" / rel, dst)
     (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
     git(repo, "init", "-q")
     git(repo, "add", "-A")
@@ -154,9 +155,10 @@ def test_snapshot_leaves_sys_path_alone(tmp_path, monkeypatch):
     (tmp_path / "scripts").mkdir()
     for name in ("test_layers.py", "layer_store.py"):
         shutil.copy(REPO / "scripts" / name, tmp_path / "scripts" / name)
-    jf = tmp_path / "skills" / "subagent-driven-development" / "scripts"
-    jf.mkdir(parents=True)
-    shutil.copy(SCRIPTS / "jsonfile.py", jf / "jsonfile.py")
+    for rel in ("__init__.py", "core/__init__.py", "core/jsonfile.py"):  # layer_store imports superlite.core.jsonfile
+        dst = tmp_path / "src" / "superlite" / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / "src" / "superlite" / rel, dst)
     before = list(sys.path)
     snap = mod.unit_snapshot(argparse.Namespace(task=None), "full")
     assert snap is not None

@@ -7,6 +7,8 @@ from test_fleet import world  # noqa: F401
 from test_accounts import acc
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
+import fleet_io  # noqa: E402
 import fleet  # noqa: E402
 import fleet_state as fs  # noqa: E402
 import fleet_waits  # noqa: E402
@@ -71,7 +73,7 @@ def test_for_review_blocked_line_names_worker(world, monkeypatch, capsys):
     fleet.main(["on"]); capsys.readouterr()
     (world.sd / "progress.md").write_text("- commit T1 abc1234 first\n")
     monkeypatch.setattr(fleet, "spawn", lambda *a, **k: put(world.sd, W1="ready") or {"id": "W1"})
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: None)
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: None)
     monkeypatch.setattr(fio, "review_brief", lambda *a, **k: "BRIEF\n")
     def boom(*a, **k):
         raise fio.hc.HerdrError("x", "stalled")
@@ -92,7 +94,7 @@ def test_choose_account_prints_skip_line(world, monkeypatch, capsys):
 def test_status_appends_waits(world, monkeypatch, capsys):
     fleet.main(["on"])
     put(world.sd, W1="busy", W2="ready")
-    monkeypatch.setattr(fleet, "agent_gone", lambda name: False)
+    monkeypatch.setattr(_fleet_panes, "agent_gone", lambda name: False)
     monkeypatch.setattr(fleet_waits, "suffixes", lambda sd, workers: {"W1": " waits on run_tests --full 8 min"})
     capsys.readouterr()
     fleet.main(["status"])
@@ -119,7 +121,7 @@ def test_fallback_spawn_after_unsent_remote_brief_keeps_bounds(world, monkeypatc
         if wid == "W1":
             raise OSError("not taken")
     monkeypatch.setattr(fleet, "spawn", fake_spawn)
-    monkeypatch.setattr(fleet, "stop", lambda *a, **k: None)
+    monkeypatch.setattr(fleet_io, "stop", lambda *a, **k: None)
     monkeypatch.setattr(fleet, "_unavailable", lambda *a, **k: None)
     monkeypatch.setattr(fleet, "add_constraints", lambda *a, **k: None)
     monkeypatch.setattr(fio, "send_brief", send)

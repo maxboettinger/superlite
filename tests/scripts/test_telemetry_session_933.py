@@ -6,11 +6,15 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 import telemetry  # noqa: E402
+
+from superlite.hooks.dispatch import (
+    legacy_hooks,  # the old per-script registration, rebuilt from hooks.json
+)
 
 BASH = shutil.which("bash")
 HOOKS = ROOT / "hooks"
@@ -26,7 +30,7 @@ def run(hook, payload, tmp_path, **env):
          if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "SUPERLITE_TELEMETRY", "CLAUDE_ENV_FILE",
                       "CLAUDE_CODE_SESSION_ID", "SUPERLITE_SESSION_ID", "SUPERLITE_FLEET_WORKER")}
     e.update({"CLAUDE_PROJECT_DIR": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(ROOT), **env})
-    return subprocess.run([BASH, str(HOOKS / hook)], input=json.dumps(payload), capture_output=True, text=True,
+    return subprocess.run([BASH, *hook_argv(hook)], input=json.dumps(payload), capture_output=True, text=True,
                           cwd=tmp_path, env=e)
 
 
@@ -149,7 +153,7 @@ def test_session_hooks_output_unchanged(tmp_path):
 
 
 def test_hooks_json_session_end_entry():
-    data = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    data = legacy_hooks()["hooks"]
     (entry,) = data["SessionEnd"]
     assert "matcher" not in entry
     (h,) = entry["hooks"]

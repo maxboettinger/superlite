@@ -62,9 +62,8 @@ def test_mark_dead_keeps_was(world):
 
 def test_restore_is_delegated(world, monkeypatch):
     calls = []
-    mod = types.ModuleType("fleet_restore")
-    mod.main = lambda argv: (calls.append(argv), 7)[1]
-    monkeypatch.setitem(sys.modules, "fleet_restore", mod)
+    import fleet_restore
+    monkeypatch.setattr(fleet_restore, "main", lambda argv: (calls.append(argv), 7)[1])
     assert fleet.main(["restore", "--plan", str(world.sd)]) == 7
     assert calls == [["--plan", str(world.sd)]]
 

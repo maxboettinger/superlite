@@ -39,7 +39,7 @@ def test_tools_holds_the_lines_as_one_block():
 
 
 def test_quoted_texts_match_the_code():
-    rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    rt = (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
     assert "DEFAULT_WAIT = 540.0" in rt and "BASH_MAX_TIMEOUT_MS" in rt
     assert "want = min(expected) - (now - started) + 60.0" in rt
     assert "half of it under 120 s" in rt

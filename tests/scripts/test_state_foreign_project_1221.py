@@ -13,7 +13,7 @@ import pytest
 
 from test_session_state import A, repo, state  # noqa: F401  (repo is a fixture)
 
-SCRIPTS = Path(state.__file__).resolve().parent
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
 
 
 def checkout(path):

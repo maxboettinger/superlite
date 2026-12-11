@@ -29,22 +29,22 @@ def test_no_bash_form_in_owned_docs():
 
 
 def test_wave0_prompt_executable():
-    src = (SCRIPTS / "wave0.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/orchestrator/wave0.py").read_text(encoding="utf-8")
     assert "bash {sl}" not in src
     assert 'bash "$SL"' not in src
 
 
 def test_prime_task_line_executable():
-    src = (SCRIPTS / "build_prime.py").read_text(encoding="utf-8")
+    src = (SCRIPTS / "../../../src/superlite/workflow/build_prime.py").read_text(encoding="utf-8")
     assert "bash $SUPERLITE" not in src
 
 
 def test_wait_line_executable(monkeypatch):
     import run_tests
 
-    monkeypatch.setattr(run_tests, "__file__", "/x/run_tests.py")
+    monkeypatch.setattr(run_tests, "SCRIPTS", Path("/x"))  # the sl folder (W3.9: superlite.core.harness.SCRIPTS)
     assert run_tests.wait_line("/p/s.json").startswith("wait: /x/sl run_tests --wait")
-    monkeypatch.setattr(run_tests, "__file__", "/a b/run_tests.py")
+    monkeypatch.setattr(run_tests, "SCRIPTS", Path("/a b"))
     assert run_tests.wait_line("/p/s.json").startswith('wait: "/a b/sl" run_tests --wait')
 
 

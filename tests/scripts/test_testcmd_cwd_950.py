@@ -21,5 +21,5 @@ def test_python_default_prints_cwd(tmp_path):
 
 
 def test_docstring_names_cwd():
-    head = TESTCMD.read_text(encoding="utf-8").split('"""', 2)[1]
+    head = (TESTCMD.parents[3] / "src" / "superlite" / "testing" / "testcmd.py").read_text(encoding="utf-8").split('"""', 2)[1]
     assert "`cwd` in (a) is the folder" in head and 'spec["cwd"]' in head

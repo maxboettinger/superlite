@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "sl --root docs state where",
+   "exit": 0,
+   "stdout": "<PROJ>/docs/.superlite (current directory)\n",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

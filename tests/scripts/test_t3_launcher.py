@@ -212,8 +212,7 @@ def test_missing_entry_refuses(w: World) -> None:
 
 def _list(name: str) -> set[str]:
     text = LAUNCH.read_text()
-    block = text.split("# allowlist:begin")[1].split("# allowlist:end")[0]
-    m = re.search(name + r"=\(([^)]*)\)", block)
+    m = re.search("^" + name + r"=\(([^)]*)\)", text, re.M)
     assert m, name
     return set(re.sub(r"#[^\n]*", "", m.group(1)).split())
 

@@ -2,6 +2,7 @@
 import json, sys
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import wire as _fleet_wire  # noqa: E402
 import fleet_io  # noqa: E402
 import fleet_report  # noqa: E402
 import metrics  # noqa: E402
@@ -49,7 +50,7 @@ def _world(tmp_path, monkeypatch, with_q):
     if with_q: (lsd / "question.json").write_text("{}")
     w = {"name": "sl-proj-w4", "pane_id": "w6:p4", "account": "claude1", "agent": "superlite:lead", "tier": "sonnet", "state": "busy", "task": "lead-b", "started": 1000, "role": "lead", "lead_sd": str(lsd)}
     (sd / "fleet.json").write_text(json.dumps({"on": True, "label": "sl:x", "workspace_id": "w6", "root_pane": "w6:p1", "accounts": ["claude1"], "next": 5, "workers": {"W4": w}}))
-    monkeypatch.setattr(fleet_io, "pane_label", lambda *a, **k: None)
+    monkeypatch.setattr(_fleet_wire, "pane_label", lambda *a, **k: None)
     monkeypatch.setattr(fleet_io, "_release", lambda *a, **k: None)
     monkeypatch.setattr(fleet_io, "_tel_finish", lambda *a, **k: None)
     return sd, lsd, w

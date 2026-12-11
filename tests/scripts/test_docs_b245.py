@@ -33,14 +33,14 @@ def test_fleet_troubleshooting_names_the_warning():
 
 
 def test_quoted_texts_match_the_code():
-    gui = (SCRIPTS / "gui_session.py").read_text(encoding="utf-8")
+    gui = (SCRIPTS / "../../../src/superlite/testing/gui_session.py").read_text(encoding="utf-8")
     assert "launchd session {kind}, not Aqua: a worker spawned now cannot launch or drive a Mac app window or run a macOS xcodebuild test; " in gui
     assert 'os.environ.get("SUPERLITE_GUI_CHECK") == "0"' in gui
-    assert "fleet: warning: {warn}" in (SCRIPTS / "fleet.py").read_text(encoding="utf-8")
-    rt = (SCRIPTS / "run_tests.py").read_text(encoding="utf-8")
+    assert "fleet: warning: {warn}" in (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8")
+    rt = (SCRIPTS / "../../../src/superlite/workflow/run_tests.py").read_text(encoding="utf-8")
     assert "about {left:.0f} s left of a predicted {predicted:.0f} s run" in rt
     assert "one call waits at most {cap:g} s; BASH_MAX_TIMEOUT_MS raises it" in rt
-    intake = (SCRIPTS / "backlog_intake.py").read_text(encoding="utf-8")
+    intake = (SCRIPTS / "../../../src/superlite/backlog/intake.py").read_text(encoding="utf-8")
     assert "not planned, another session builds it; sl backlog plan --issues {p} --add plans it anyway" in intake
     assert "planned anyway (pinned); sl backlog skip {p} drops it" in intake
-    assert "def stubbed_ids(" in (SCRIPTS / "wave0.py").read_text(encoding="utf-8")
+    assert "def stubbed_ids(" in (SCRIPTS / "../../../src/superlite/orchestrator/wave0.py").read_text(encoding="utf-8")

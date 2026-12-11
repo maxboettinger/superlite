@@ -18,7 +18,7 @@ def run(home, tool, agent="superlite:researcher", env=None):
     e.pop("SUPERLITE_FLEET_ROLE", None)
     e["SUPERLITE_HOME"] = str(home)
     e.update(env or {})
-    r = subprocess.run([BASH, str(HOOK)], input=json.dumps(p), capture_output=True, text=True, env=e, cwd=ROOT)
+    r = subprocess.run([BASH, *HOOK], input=json.dumps(p), capture_output=True, text=True, env=e, cwd=ROOT)
     return r.returncode, r.stdout, r.stderr
 
 

@@ -7,9 +7,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hook_cmd import hook_argv
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOK = ROOT / "hooks" / "rewrite-test-runs"
+HOOK = hook_argv("rewrite-test-runs")
 _GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 BASH = _GIT_BASH if os.name == "nt" and os.path.exists(_GIT_BASH) else shutil.which("bash")
 DROP = ("SUPERLITE_FLEET_WORKER", "SUPERLITE_FLEET_ROLE", "SUPERLITE_FLEET_AGENT", "SUPERLITE_STATE_DIR",
@@ -26,7 +27,7 @@ def run(proj, command, marker=True, **env):
     data = {"tool_name": "Bash", "tool_input": {"command": command}}
     base = {k: v for k, v in os.environ.items() if k not in DROP}
     base.update({"CLAUDE_PROJECT_DIR": str(proj), "SUPERLITE_HOME": str(proj / "_home"), **env})
-    return subprocess.run([BASH, str(HOOK)], input=json.dumps(data), capture_output=True, text=True, env=base)
+    return subprocess.run([BASH, *HOOK], input=json.dumps(data), capture_output=True, text=True, env=base)
 
 
 def child_env(proj, tid="mcp:child-1"):

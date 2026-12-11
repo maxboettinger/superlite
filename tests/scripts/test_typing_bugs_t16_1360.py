@@ -1,14 +1,14 @@
-"""_pyrun.py keeps its docstring whole and has `from __future__ import annotations` as a real first import (#1360)."""
+"""superlite.core.proc (once _pyrun.py) keeps its docstring whole and has `from __future__ import annotations` as a real first import (#1360)."""
 
 import ast
 from pathlib import Path
 
 SRC = (
     Path(__file__).resolve().parents[2]
-    / "skills"
-    / "subagent-driven-development"
-    / "scripts"
-    / "_pyrun.py"
+    / "src"
+    / "superlite"
+    / "core"
+    / "proc.py"
 )
 
 
@@ -26,7 +26,7 @@ def test_pyrun_docstring_has_no_stray_import_line():
 
 
 def test_guard_tools_future_import_once_1360():
-    guard = SRC.with_name("guard_tools.py")
+    guard = SRC.parents[1] / "guard" / "tools.py"
     tree = ast.parse(guard.read_text(encoding="utf-8"))
     futures = [
         n

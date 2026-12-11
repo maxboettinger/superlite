@@ -1,0 +1,23 @@
+{
+ "steps": [
+  {
+   "step": "UserPromptSubmit record-human-reply",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "step": "UserPromptSubmit compact-nudge",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "step": "UserPromptSubmit mark-inline-flow",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

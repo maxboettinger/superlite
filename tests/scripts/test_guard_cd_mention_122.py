@@ -149,9 +149,9 @@ def test_round1_cdpath_in_the_environment_voids_relative_cds(tree):
     cmd = "echo a; cd docs/plans/x && echo x > a.py"
     raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(tree)})
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tree), "CDPATH": f"{tree}/src"}
-    assert subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env).returncode == 2
+    assert subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env).returncode == 2
     env.pop("CDPATH")
-    assert subprocess.run([BASH, str(HOOK)], input=raw, capture_output=True, text=True, env=env).returncode == 0
+    assert subprocess.run([BASH, *HOOK], input=raw, capture_output=True, text=True, env=env).returncode == 0
 
 
 def test_a_redirect_on_the_cd_is_no_extra_word(tree):

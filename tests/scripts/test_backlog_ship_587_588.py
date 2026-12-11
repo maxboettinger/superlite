@@ -10,6 +10,7 @@ import backlog_run  # noqa: E402
 import backlog_ship as bsh  # noqa: E402
 import backlog_state as bs  # noqa: E402
 import ship_lock  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 
 PUSHED = {"git rev-parse --abbrev-ref HEAD": (0, "superlite/b1\n"), "git branch -r --list origin/superlite/b1": (0, "  origin/superlite/b1\n"),
           "git symbolic-ref": (0, "origin/main\n")}
@@ -115,7 +116,7 @@ def test_thirty_healthy_waits_then_counted(sh, capsys):
 def test_done_never_runs_maxapp(dn, capsys, monkeypatch):
     sh = dn
     seen = []
-    monkeypatch.setattr(backlog_run, "_shipped", lambda p, sd, root, b, wt, push=True, head=None: seen.append((push, head, wt)) or ["B1 shipped"])
+    monkeypatch.setattr(_backlog_shipped, "_shipped", lambda p, sd, root, b, wt, push=True, head=None: seen.append((push, head, wt)) or ["B1 shipped"])
     sh.replies = {"gh pr view 262 -R o/r --json headRefOid": (0, "abc123\n"), "gh pr view": (0, "MERGED\n")}
     assert ship(capsys, "B1", "done", "--pr", "262") == (0, "B1 shipped\n")
     assert not any(c[:1] == ["maxapp"] for c in sh.calls)

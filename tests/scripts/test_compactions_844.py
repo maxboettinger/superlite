@@ -1,7 +1,6 @@
 """#844: compact_boundary entries counted per main and lead session: metrics, the batch and main cost rows, sl report."""
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 import types
@@ -15,6 +14,7 @@ SCRIPTS = HERE.parents[1] / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SCRIPTS))
 import metrics  # noqa: E402
+import batch_cost  # noqa: E402
 import report  # noqa: E402
 from test_batch_cost_680 import WAKE0, _fake_grade, _fake_snapshot  # noqa: E402
 from test_coordinator_run_scope import session_with_design  # noqa: E402
@@ -105,12 +105,9 @@ def bcr(monkeypatch):
     w.waits = lambda p: {"wakeups": dict(WAKE0), "blocked_wait_s": 0.0}
     g = types.ModuleType("batch_grade")
     g.snapshot, g.grade = _fake_snapshot, _fake_grade
-    monkeypatch.setitem(sys.modules, "batch_waits", w)
-    monkeypatch.setitem(sys.modules, "batch_grade", g)
-    monkeypatch.delitem(sys.modules, "batch_cost", raising=False)
-    mod = importlib.import_module("batch_cost")
-    yield mod
-    sys.modules.pop("batch_cost", None)
+    monkeypatch.setattr(batch_cost, "batch_waits", w)  # batch_cost is superlite.metrics.cost: its own names, not sys.modules (W2-B)
+    monkeypatch.setattr(batch_cost, "batch_grade", g)
+    yield batch_cost
 
 
 def _lead_root(tmp_path, stops):

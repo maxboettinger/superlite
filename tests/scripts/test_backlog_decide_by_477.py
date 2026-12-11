@@ -28,6 +28,6 @@ def test_decide_file_by_main(bk, capsys, tmp_path, monkeypatch):
 
 def test_tell_is_routed(monkeypatch):
     seen = []
-    monkeypatch.setitem(sys.modules, "backlog_run", types.SimpleNamespace(main=lambda argv: seen.append(list(argv)) or 0))
+    monkeypatch.setitem(sys.modules, "superlite.backlog.run", types.SimpleNamespace(main=lambda argv: seen.append(list(argv)) or 0))
     assert bl.main(["tell", "B1", "--text", "x"]) == 0
     assert seen == [["tell", "B1", "--text", "x"]]

@@ -56,9 +56,9 @@ def test_status_skips_remote_and_unlisted_workers(world, monkeypatch, capsys, kw
 
 
 def test_status_skips_a_t3_worker(world, monkeypatch, capsys):  # a T3 worker has a launch argv and a Herdr row of the same name, yet no pane to check
-    import fleet_t3
+    import t3_client
     calls = arm(world, monkeypatch, ["--x"], extra={"backend": "t3", "thread": "th1"})
-    monkeypatch.setattr(fleet_t3.t3_client, "thread_list", lambda project: [{"threadId": "th1"}])
+    monkeypatch.setattr(t3_client, "thread_list", lambda project: [{"threadId": "th1"}])
     capsys.readouterr()
     fleet.main(["status"])
     assert calls == [] and "RESUMED" not in capsys.readouterr().out

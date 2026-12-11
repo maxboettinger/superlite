@@ -1,0 +1,31 @@
+{
+ "steps": [
+  {
+   "step": "PreToolUse block-unsafe-kill",
+   "exit": 2,
+   "stdout": "",
+   "stderr": "Blocked: this command kills processes by name or pattern, which can stop other sessions' processes. End only processes you started, in the same call that started them: helper & pid=$!; ...; kill $pid. To end the children of this call's shell: pkill -P $$ <pattern>. If you have it, your harness's stop tool ends a background command (Claude Code: TaskStop). To find the PID of one you started earlier: pgrep -f <pattern>, check the list holds only yours, then kill <PID>. An auto-mode classifier may refuse kill <PID> of a process from an earlier call: leave that process to end on its own (to wait for its end: sl fleet wait --pid <PID>) and start the next helper so it ends by itself (a loop with a deadline). Windows: taskkill /PID <PID>.\n"
+  },
+  {
+   "step": "PreToolUse block-coordinator-edits",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "step": "PreToolUse rewrite-test-runs",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "step": "PreToolUse researcher-bash",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": [
+  "<HOME>/.superlite/events.jsonl"
+ ]
+}

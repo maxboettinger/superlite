@@ -140,7 +140,7 @@ def test_filing_off(tmp_path, monkeypatch):
 def test_private_names_hosts_false(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path))
     (tmp_path / "feedback-hosts").write_text("me@remotebox.example.org\n", encoding="utf-8")
-    monkeypatch.setattr(feedback_privacy.feedback, "remote_read",
+    monkeypatch.setattr(feedback_privacy.store, "remote_read",
                         lambda h: (_ for _ in ()).throw(AssertionError("ssh")))
     names, hosts = feedback_privacy.private_names("o/r", hosts=False)
     assert "remotebox.example.org" in hosts and "remotebox" in hosts
@@ -149,7 +149,7 @@ def test_private_names_hosts_false(tmp_path, monkeypatch):
 def test_local_names_keep_listed_hosts(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPERLITE_HOME", str(tmp_path))
     (tmp_path / "feedback-hosts").write_text("me@remotebox.example.org\n", encoding="utf-8")
-    monkeypatch.setattr(feedback_privacy.feedback, "remote_read",
+    monkeypatch.setattr(feedback_privacy.store, "remote_read",
                         lambda h: (_ for _ in ()).throw(AssertionError("ssh")))
     names = fg.local_names("o/r")
     assert "remotebox.example.org" in names and "remotebox" in names

@@ -12,6 +12,7 @@ from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 import fleet_mcp  # noqa: E402
+from superlite.workflow import previews as workflow_previews  # noqa: E402
 
 XCODE_CFG = {"test": "pytest", "mcp": ["xcode"]}
 
@@ -80,7 +81,7 @@ def test_bad_mcp_is_quiet(repos, monkeypatch, capsys):
 def test_git_failure_gives_none(repos, monkeypatch):
     _, wt = repos
     cfg(wt, XCODE_CFG)
-    monkeypatch.setattr(fleet_mcp, "_main_key", lambda p: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(workflow_previews, "_main_key", lambda p: (_ for _ in ()).throw(OSError("x")))
     assert fleet_mcp.worktree_previews(wt) is None
 
 

@@ -35,7 +35,7 @@ def test_a_live_lead_refuses_only_its_own_batch(bk, capsys):
 
 def test_start_keeps_a_started_batch_when_a_later_spawn_blocks(bk, capsys, monkeypatch):
     put(bk, b("B1", ["a.py"]), b("B2", ["b.py"]))
-    real = sys.modules["fleet_lead"].spawn_lead
+    real = sys.modules["superlite.fleet.lead"].spawn_lead
     n = [0]
 
     def spawn(*a, **k):
@@ -44,7 +44,7 @@ def test_start_keeps_a_started_batch_when_a_later_spawn_blocks(bk, capsys, monke
             return real(*a, **k)
         print("BLOCKED: no account with headroom")
         raise SystemExit(3)
-    monkeypatch.setattr(sys.modules["fleet_lead"], "spawn_lead", spawn)
+    monkeypatch.setattr(sys.modules["superlite.fleet.lead"], "spawn_lead", spawn)
     assert run(capsys, "start", "B1", "B2")[0] == 2
     assert get(bk, "B1")["state"] == "running" and get(bk, "B2")["state"] == "planned"
 
@@ -66,7 +66,7 @@ def test_wait_reprompts_a_lead_whose_stop_holds_no_status_once(bk, capsys):
 def test_wait_reads_the_status_from_the_transcript(bk, capsys, monkeypatch):
     running(bk)
     bk.stops["W1"] = {"t": 2000, "last": "Outcome: BLOCKED, tui layer red", "transcript": "/x/t.jsonl"}
-    monkeypatch.setattr(sys.modules["fleet_io"], "report_text", lambda t: "Outcome: BLOCKED, tui layer red\n\nStatus: BLOCKED", raising=False)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "report_text", lambda t: "Outcome: BLOCKED, tui layer red\n\nStatus: BLOCKED", raising=False)
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 parked: Outcome: BLOCKED, tui layer red\n")
     assert not any(c[0] == "text" for c in bk.calls)
 
@@ -78,7 +78,7 @@ def test_needs_decision_without_a_question_parks_at_once(bk, capsys):
 
 def test_a_failed_reprompt_send_parks_with_a_readable_reason(bk, capsys, monkeypatch):
     running(bk); bk.stops["W1"] = {"t": 2000, "last": ""}
-    monkeypatch.setattr(sys.modules["fleet_io"], "main", lambda argv: 1)
+    monkeypatch.setattr(sys.modules["superlite.fleet.io"], "main", lambda argv: 1)
     assert run(capsys, "wait", "--timeout", "0") == (0, "B1 parked: no status in stop text: -\n")
 
 

@@ -29,7 +29,7 @@ def test_each_clause_is_in_its_doc():
 
 def test_lead_hint_bullet_matches_the_code():
     assert HINT in FLEET
-    code = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "fleet_lead.py").read_text(encoding="utf-8")
+    code = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/fleet/lead.py").read_text(encoding="utf-8")
     assert "wait: sl fleet wait {wid} --timeout 0 as a background command (no time limit; returns at DONE, NEEDS_DECISION or BLOCKED); answer: sl fleet send {wid} --text T" in code
 
 

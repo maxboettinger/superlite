@@ -7,6 +7,7 @@ from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 import backlog_run as br  # noqa: E402
 import backlog_state as bs  # noqa: E402
+from superlite.backlog import shipped as _backlog_shipped  # noqa: E402
 from test_backlog_run import bk, get, put, run  # noqa: E402,F401  (bk is a fixture)
 
 
@@ -42,7 +43,7 @@ def test_unmerged_branch_kept_without_head(repo, monkeypatch):
     unmerged(repo)
     calls = []
     real = br._run
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: calls.append(cmd) or real(cmd, cwd))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: calls.append(cmd) or real(cmd, cwd))
     assert br.remove_worktree(repo.root, repo.wt, "superlite/b1", "B1") == [f"B1 worktree {repo.wt} removed, branch superlite/b1 kept (not merged)"]
     assert not any("-D" in c for c in calls)
     assert git(repo.root, "branch", "--list", "superlite/b1") != ""
@@ -55,7 +56,7 @@ def test_other_head_keeps_the_branch(repo):
 
 def test_remove_failure_keeps_gits_error_line(tmp_path, monkeypatch):
     wt = tmp_path / "w"; wt.mkdir()
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (128, "hint: x\nfatal: x\nmore"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (128, "hint: x\nfatal: x\nmore"))
     assert br.remove_worktree(tmp_path, wt, "superlite/b1", "B1") == [f"B1 worktree {wt} kept: fatal: x"]
 
 
@@ -68,7 +69,7 @@ def shipped_setup(bk, tmp_path):
 def test_done_path_never_runs_maxapp(bk, tmp_path, monkeypatch):
     wt = shipped_setup(bk, tmp_path)
     calls = []
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: calls.append(cmd) or (0, ""))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: calls.append(cmd) or (0, ""))
     out = br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt, push=False)
     assert not any(c[0] == "maxapp" for c in calls)
     assert calls[0][:3] == ["git", "worktree", "remove"]
@@ -84,14 +85,14 @@ def test_done_path_passes_head(bk, tmp_path, monkeypatch):
         if cmd[:2] == ["git", "rev-parse"]:
             return 0, "abc"
         return 0, ""
-    monkeypatch.setattr(br, "_run", fake)
+    monkeypatch.setattr(_backlog_shipped, "_run", fake)
     out = br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt, push=False, head="abc")
     assert out[-1].endswith("deleted (PR head)")
 
 
 def test_cleanup_line_carries_git_error(bk, tmp_path, monkeypatch):
     wt = shipped_setup(bk, tmp_path)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (1, "fatal: this operation must be run in a work tree\nmaxapp: worktree remove failed"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (1, "fatal: this operation must be run in a work tree\nmaxapp: worktree remove failed"))
     out = br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt)
     line = "B1 cleanup: maxapp: worktree remove failed: fatal: this operation must be run in a work tree"
     assert out[-1] == line
@@ -100,8 +101,8 @@ def test_cleanup_line_carries_git_error(bk, tmp_path, monkeypatch):
 
 def test_cleanup_line_names_the_bare_cause(bk, tmp_path, monkeypatch):
     wt = shipped_setup(bk, tmp_path)
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (1, "maxapp: failed"))
-    monkeypatch.setitem(sys.modules, "worktree", types.SimpleNamespace(bare_flag=lambda s: "core.bare=true in /r/.git/config"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (1, "maxapp: failed"))
+    monkeypatch.setitem(sys.modules, "superlite.workflow.worktree", types.SimpleNamespace(bare_flag=lambda s: "core.bare=true in /r/.git/config"))
     out = br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt)
     assert out[-1] == "B1 cleanup: maxapp: failed; cause: core.bare=true in /r/.git/config"
 
@@ -109,7 +110,7 @@ def test_cleanup_line_names_the_bare_cause(bk, tmp_path, monkeypatch):
 def test_clean_cleanup_pops_the_owed_record(bk, tmp_path, monkeypatch):
     wt = shipped_setup(bk, tmp_path)
     bs.update(bs.path(bk.root), lambda d: bs.batch(d, "B1").__setitem__("cleanup_owed", "old"))
-    monkeypatch.setattr(br, "_run", lambda cmd, cwd: (0, "ok"))
+    monkeypatch.setattr(_backlog_shipped, "_run", lambda cmd, cwd: (0, "ok"))
     br._shipped(bs.path(bk.root), bk.sd, bk.root, get(bk, "B1"), wt)
     assert "cleanup_owed" not in get(bk, "B1")
 
@@ -137,7 +138,7 @@ class BareCheckout(Exception):
 def fake_wt(monkeypatch, ensure, bare=""):
     ns = types.SimpleNamespace(ensure=ensure, BareCheckout=BareCheckout, Taken=type("Taken", (Exception,), {}),
                                BadBranch=type("BadBranch", (Exception,), {}), PARENT=".claude/worktrees", bare_flag=lambda s: bare)
-    monkeypatch.setitem(sys.modules, "worktree", ns)
+    monkeypatch.setitem(sys.modules, "superlite.workflow.worktree", ns)
 
 
 def test_start_blocks_on_bare_flag(bk, capsys, monkeypatch):

@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = (Path(__file__).resolve().parents[2] / "skills"
-          / "subagent-driven-development" / "scripts" / "feedback_brief.py")
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "subagent-driven-development" / "scripts"
+SCRIPT = SCRIPTS.parents[2] / "src" / "superlite" / "feedback" / "brief.py"  # moved there (W3.0)
 
 
 def load():
-    sys.path.insert(0, str(SCRIPT.parent))
+    sys.path.insert(0, str(SCRIPTS))
     spec = importlib.util.spec_from_file_location("feedback_brief_t1_1511", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -208,7 +208,7 @@ def test_merge_id_returned_by_no_proposal(tmp_path):
 
 def test_write_folder_path_with_space(tmp_path):
     m = load()
-    sys.path.insert(0, str(SCRIPT.parent))
+    sys.path.insert(0, str(SCRIPTS))
     from fleet_roles import output_line
 
     f = m.write_folder(tmp_path / "my repo" / ".superlite", report(), ENTRIES, OPEN, [], 1, [])
@@ -329,7 +329,7 @@ def test_covered_comment_draft_and_feedback_ids(tmp_path):
     assert (f / "drafts" / "01.md").read_text(encoding="utf-8") == "mentions h1 here\n"
     assert any(str(c) in ln for ln in lines if ln.startswith("- #12"))
     assert json.loads((f / "merged.json").read_text())["items"][0]["draft"] == str(c)
-    sys.path.insert(0, str(SCRIPT.parent))
+    sys.path.insert(0, str(SCRIPTS))
     import feedback
     got = feedback.filed([{"id": i} for i in ("a1", "a2")],
                          [{"number": 5, "title": "t", "body": c.read_text(encoding="utf-8"), "comments": []}])

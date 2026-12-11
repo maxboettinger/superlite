@@ -9,6 +9,7 @@ import pytest
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
+from superlite.fleet import panes as _fleet_panes  # noqa: E402
 import fleet  # noqa: E402
 import fleet_roles  # noqa: E402
 import routing  # noqa: E402
@@ -121,7 +122,7 @@ def test_allowlists_equal_spawn_constants(tmp_path, monkeypatch):
     assert reg.ARGV_FLAGS == frozenset(flags - set(reg.STRIPPED_FLAGS))
     assert set(reg.STRIPPED_FLAGS) == {"--model", "--effort", "--settings", "--plugin-dir", "--append-system-prompt"}
 
-    monkeypatch.setattr(fleet, "root_session", lambda base: "sess-1")
+    monkeypatch.setattr(_fleet_panes, "root_session", lambda base: "sess-1")
     base = {k: "x" for k in fleet.PASS_THROUGH}
     keys = set(fleet.worker_env(tmp_path, "W1", "superlite:implementer", "/c", base))
     assert "CLAUDE_CONFIG_DIR" in keys

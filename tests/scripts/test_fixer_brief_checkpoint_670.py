@@ -50,7 +50,7 @@ def _item():
 
 
 def test_brief_text_names_task_checkpoint(monkeypatch):
-    monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda: ST)
+    monkeypatch.setattr(findings.autocommit, "load_state", lambda: ST)
     task = SimpleNamespace(id="T2", owns=["src/a.py"])
     lines = findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1).splitlines()
     i = next(n for n, l in enumerate(lines) if l.startswith("Task: T2 · Owns:"))
@@ -58,7 +58,7 @@ def test_brief_text_names_task_checkpoint(monkeypatch):
 
 
 def test_coordinator_text_names_newest_checkpoint(monkeypatch):
-    monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda: ST)
+    monkeypatch.setattr(findings.autocommit, "load_state", lambda: ST)
     lines = findings.coordinator_text("/abs/sl", Path("/abs/plan.md"), [_item()], 1, ["T3"]).splitlines()
     i = next(n for n, l in enumerate(lines) if l.startswith("Task: none · running:"))
     assert lines[i + 1] == findings.checkpoint_line(ST, None)
@@ -88,11 +88,11 @@ def test_route_brief_file_names_checkpoint(tmp_path, monkeypatch):
 def test_briefs_without_and_with_checkpoint_hold_no_hand_revert(monkeypatch):
     task = SimpleNamespace(id="T2", owns=["src/a.py"])
     for st in (None, ST):
-        monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda st=st: st)
+        monkeypatch.setattr(findings.autocommit, "load_state", lambda st=st: st)
         text = findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)
         assert "by hand" not in text and "git apply -R" not in text
         assert "your `Red run first:` rule" in text
-    monkeypatch.setattr(findings.commit_task.autocommit, "load_state", lambda: None)
+    monkeypatch.setattr(findings.autocommit, "load_state", lambda: None)
     assert findings.checkpoint_line(None, "T2") in findings.brief_text("/abs/sl", Path("/abs/plan.md"), task, [_item()], 1)
 
 

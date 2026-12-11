@@ -1,0 +1,11 @@
+{
+ "steps": [
+  {
+   "step": "StopFailure capture-worker-stop",
+   "exit": 0,
+   "stdout": "",
+   "stderr": ""
+  }
+ ],
+ "files": []
+}

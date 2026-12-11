@@ -2,7 +2,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = (ROOT / "commands" / "backlog.md").read_text(encoding="utf-8")
-CODE = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "backlog.py").read_text(encoding="utf-8")
+CODE = (ROOT / "skills" / "subagent-driven-development" / "scripts" / "../../../src/superlite/backlog/cli.py").read_text(encoding="utf-8")
 
 
 def test_by_required_not_default():

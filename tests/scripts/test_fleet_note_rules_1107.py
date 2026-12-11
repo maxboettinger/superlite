@@ -39,5 +39,5 @@ def test_note_naming_existing_outside_path_still_refused(world, capsys, tmp_path
 
 
 def test_note_check_calls_brief_outside():
-    src = (SCRIPTS / "fleet.py").read_text()
+    src = (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text()
     assert "brief_outside(" in src and not re.search(r"outside_paths\(note", src)

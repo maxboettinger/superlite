@@ -56,12 +56,12 @@ def test_skill_stop_names_run_and_off():
 
 
 def test_documented_rules_match_the_code():
-    fleet, io = (SCRIPTS / "fleet.py").read_text(encoding="utf-8"), (SCRIPTS / "fleet_io.py").read_text(encoding="utf-8")
-    assert "every or fio.of_run(sd, v)] if all_" in fleet  # --all keeps to the run, every takes all runs
+    fleet, io = (SCRIPTS / "../../../src/superlite/fleet/cli.py").read_text(encoding="utf-8"), (SCRIPTS / "../../../src/superlite/fleet/io.py").read_text(encoding="utf-8")
+    assert "every or of_run(sd, v)] if all_" in io  # --all keeps to the run, every takes all runs
     assert "stop(sd, all_=True, every=True, keep_workspace=True)" in fleet  # fleet off
     assert "if v.get(\"state\") == \"busy\" and of_run(sd, v)]" in io  # an id-less wait keeps to the run
     assert "return r is None or r.resolve() == Path(sd).resolve()" in io  # a record naming no run counts for every run
-    assert 'env.get("SUPERLITE_FLEET_PARENT_DIR") or env.get("SUPERLITE_STATE_DIR") or w.get("state_dir")' in io
+    assert 'env.get("SUPERLITE_FLEET_PARENT_DIR") or env.get("SUPERLITE_STATE_DIR") or w.get("state_dir")' in (SCRIPTS / "../../../src/superlite/fleet/wire.py").read_text(encoding="utf-8")
     assert "NOTE_MS = 3000" in io
     assert "t_ms + 999 if t_ms % 1000 == 0" in io
     assert "fio.stop_turn(" in fleet and "_ended_stop(sd, x, w, states)" in fleet  # fleet status and fleet report
