@@ -3,7 +3,7 @@
 In `skills/subagent-driven-development/config/`:
 
 - `models.json`: prices (USD per million tokens) and output speed per model. Edit it when they change.
-- `predictor.json`: the time and context coefficients and the size band `predict` uses. Refit with `sl predict --refit`.
+- `predictor.json`: the time and context coefficients and the size band `predict` uses. Refit with `sl predict --refit`; `--holdout-runs N` writes only when a fit on the other runs has a lower MAE on the last N runs than the current coefficients.
 - `routing.json`: task features to tier (`haiku` or `sonnet`), tier agents and limits, and the stats gate. With `baseline: default_tier` the gate holds a cheap tier's band when its first-time pass rate is below the default tier's rate on the same band (that band needs `min_n` samples), else below the fixed `min_first_time_pass`. A critical-path task never gets haiku.
 - `run-configs.json`: named run configs for the lead and the workers (see Run config below).
 
