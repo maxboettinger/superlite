@@ -56,14 +56,6 @@ Logs mislead here. Measure a baseline first (a timing harness, a profiler, the q
 - **After 2 failed fixes:** stop. Re-read the evidence from scratch. Your model of the problem is wrong somewhere; list what you assumed and check each assumption.
 - **After 3 failed fixes:** change the approach. Attended: tell the human what you tried and what you learned, and ask. Unattended: hand it to a fresh agent on a stronger model with the repro, the evidence and the failed attempts. Three failures in different places often signal an architectural problem, not a bug. Record the ruling.
 
-## Red flags: back to step 1
-
-- "Quick fix now, investigate later."
-- "Just try changing X and see."
-- Proposing a fix before tracing where the bad value comes from.
-- Another fix attempt without new evidence.
-- "It's probably X" with nothing checked.
-
 ## Handing off investigation
 
 Give a subagent the loop command, the error text and the hypotheses already ruled out. Ask for the cause and evidence, not a patch. Keep its report short.

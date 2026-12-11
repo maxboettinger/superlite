@@ -51,14 +51,6 @@ Every fix to code a test runs gets a regression test that fails first: reproduce
 
 Throwaway prototypes, generated code and pure configuration need no test-first. If unsure whether it applies, it does.
 
-## Red flags: stop and restart from the test
-
-- Code written before the test.
-- The test passed on its first run, and it is not a regression guard you saw fail on purpose.
-- "I'll add tests after", "too simple to test", "just this once".
-- Several behaviors implemented before any test ran.
-- All tests written first, then all the code (horizontal slicing): those tests check an imagined shape, not the behavior the code ends up with.
-
 ## Done checklist
 
 - Every new function or behavior has a test that you saw fail first.

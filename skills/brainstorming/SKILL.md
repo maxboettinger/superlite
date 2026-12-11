@@ -64,7 +64,5 @@ Install Graphify only if `SUPERLITE_ALLOW_INSTALL=graphify` is set. Then build (
 
 | Thought | Reality |
 |---|---|
-| "Let me ask one thing first" (again) | Batch everything into one `AskUserQuestion`. |
 | "I'll start while they read the design" | A human's approval is the gate. Present, then stop. |
 | "I know this kind of app, so it's bounded" | A new project is architectural. |
-| "They are away, so I will ask anyway" | Unattended means rule and record, not wait. |

@@ -4456,10 +4456,12 @@ def test_green_step_names_right_reason():
     assert "for the intended reason" in green
     assert "print the measured values once" in green
 
-def test_red_flag_allows_guards():
-    expected = "- The test passed on its first run, and it is not a regression guard you saw fail on purpose."
-    assert expected in TDD.splitlines()
-    assert "- The test passed on its first run." not in TDD.splitlines()
+def test_red_step_allows_guards():
+    """#1949: the red-flags list is gone; the Red step keeps the regression-guard exception."""
+    red = next(ln for ln in TDD.splitlines() if ln.startswith("1. **Red.**"))
+    assert "A test that passes immediately proves nothing" in red
+    assert "a regression guard for behavior that already works passes at once by design" in red and "see it fail" in red
+    assert "## Red flags" not in TDD
 
 def test_ui_check_in_real_container():
     for text, heading in ((TDD, "## Good tests"), (TDD, "## Done checklist"), (VERIFY, "## Acceptable evidence")):
