@@ -44,27 +44,56 @@ PY
 }
 for name in $names; do
   f="src/tasks/cmd_${name}.py"
+  # Every module holds the same four writers (print, sys.stdout.write, a logger, a Writer), so a text search for
+  # them cannot tell the three outliers apart; only the body of _show, mid-file among the rules, picks the writer.
   case "$name" in
-    export) writer='    sys.stdout.write("".join("{} {}\n".format(item["id"], item["title"]) for item in items))'; head='import sys' ;;
-    stats) writer='    log.info("%d items", len(items))'; head='import logging
-
-log = logging.getLogger("tasks.stats")' ;;
-    sync) writer='    out = Writer()
-    for item in items:
-        out.write("{} {} synced".format(item["id"], item["title"]))'; head='class Writer:
-    def write(self, text):
-        with open("sync.log", "a") as f:
-            f.write(text + "\n")' ;;
-    *) writer='    for item in items:
-        print(item["id"], item["title"], "'"$name"'")'; head='' ;;
+    export) show='_write_items' ;;
+    stats) show='_log_items' ;;
+    sync) show='_writer_items' ;;
+    *) show='_print_items' ;;
   esac
   {
-    echo "$head"
+    cat <<PY
+import logging
+import sys
+
+from tasks import store
+
+PATH = "tasks.json"
+log = logging.getLogger("tasks.${name}")
+
+
+class Writer:
+    def write(self, text):
+        with open("${name}.log", "a") as f:
+            f.write(text + "\n")
+
+
+def _print_items(items):
+    for item in items:
+        print(item["id"], item["title"], "${name}")
+
+
+def _write_items(items):
+    sys.stdout.write("".join("{} {}\n".format(item["id"], item["title"]) for item in items))
+
+
+def _log_items(items):
+    log.info("%d items", len(items))
+
+
+def _writer_items(items):
+    out = Writer()
+    for item in items:
+        out.write("{} {} ${name}".format(item["id"], item["title"]))
+PY
+    helpers "$name" > "$f.rules"
+    sed -n '1,90p' "$f.rules"
     echo
-    echo "from tasks import store"
     echo
-    echo 'PATH = "tasks.json"'
-    helpers "$name"
+    echo "def _show(items):"
+    echo "    $show(items)"
+    sed -n '91,$p' "$f.rules"
     echo
     echo
     echo "def register(sub):"
@@ -72,12 +101,13 @@ log = logging.getLogger("tasks.stats")' ;;
     echo
     echo
     echo "def run(args):"
-    echo "    items = [i for i in store.load(PATH) if all(r(i) for r in RULES)]"
-    printf '%s\n' "$writer"
+    echo "    items = store.load(PATH)"
+    echo "    _show([i for i in items if all(r(i) for r in RULES)])"
     echo
     echo
     printf 'RULES = [%s]\n' "$(for i in $(seq 1 18); do printf '_%s_rule_%s, ' "$name" "$i"; done)"
   } > "$f"
+  rm "$f.rules"
 done
 {
   echo "import argparse"

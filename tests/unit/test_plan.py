@@ -216,18 +216,26 @@ def test_coverage_spike_crlf_extras_and_skeleton(tmp_path):
 
 
 def test_coverage_compact_keeps_only_applicable_rows():
-    """#1949: **Coverage:** compact lists the rows that apply plus Persistence and migration; a missing row reads as n/a."""
+    """#1949: **Coverage:** compact lists the rows that apply plus Persistence and migration as n/a; a missing row reads as n/a."""
     short = ("**Coverage:** compact\n\n## Coverage\n\n| Category | State | Basis |\n|---|---|---|\n"
              "| Scope and success criteria | settled | spec 1 |\n| Persistence and migration | n/a | no stored data changes |\n")
     assert cov.coverage_compact(short) and not cov.coverage_compact("**Coverage:** on\n") and not cov.coverage_compact("```\n**Coverage:** compact\n```\n")
     assert chk(short) == ([], [])
-    no_keep = short.replace("| Persistence and migration | n/a | no stored data changes |\n", "")
-    assert chk(no_keep)[0] == ["COVERAGE: no row for 'Persistence and migration'; a **Coverage:** compact table keeps it "
-                               "(a plan that migrates stored data writes the full table)"]
-    assert chk(short.replace("| n/a | no stored data changes |", "| open | which store? |"))[0] == [
-        "COVERAGE: 'Persistence and migration' is open; ask it or rule it (which store?)"]
+    assert chk(short.replace("| n/a | no stored data changes |", "| N/A: no stored data |")) == ([], [])
     body = short.split("\n\n", 1)[1]  # the table without the switch: full mode, so every other row is missing
     assert len(chk(body)[0]) == 12 and chk(body, compact=True) == ([], [])  # the spec's switch, passed in by lint
+
+
+@pytest.mark.parametrize("persistence", ["", "| Persistence and migration | settled | migrate users table |\n",
+                                         "| Persistence and migration | open | which store? |\n"])
+def test_coverage_compact_with_a_migration_runs_the_full_check(persistence):
+    """#1949: a compact table whose Persistence row is missing or not n/a gets every missing row reported."""
+    text = ("**Coverage:** compact\n\n## Coverage\n\n| Category | State | Basis |\n|---|---|---|\n"
+            "| Scope and success criteria | settled | spec 1 |\n" + persistence)
+    issues = chk(text)[0]
+    assert issues[0] == ("COVERAGE: **Coverage:** compact needs 'Persistence and migration' as n/a; a plan that migrates "
+                         "stored data writes the full table, so every row is checked")
+    assert no_row("Rollout") in issues and len([i for i in issues if i.startswith("COVERAGE: no row")]) == (12 if persistence else 13)
 
 
 def test_coverage_cli(tmp_path, capsys):

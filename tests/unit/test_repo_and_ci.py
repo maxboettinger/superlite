@@ -1912,6 +1912,8 @@ def test_graders_read_the_design_doc():
     assert fm["type"] == "file_exists" and fm["path"] == "docs/design.md"
     assert not (GRADERS / "raises-errors.md").exists()
     assert not (GRADERS / "skill-fired.md").exists()
+    fm = frontmatter(GRADERS / "full-table-for-migration.md")  # #1949: a migration never uses the compact table
+    assert fm["type"] == "regex" and fm["match"] == "not_contains" and "compact" in fm["pattern"]
 
 
 def test_reads_coverage_stays_with_only():

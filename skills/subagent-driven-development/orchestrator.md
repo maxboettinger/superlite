@@ -71,6 +71,6 @@ Every prompt file under `bench/` (`prompt*.md`, `tasks/*/prompt*.md`) ends with 
 ## Proposed, not built: a hook (owned by the hooks session)
 A PreToolUse hook on `AskUserQuestion` that, when `.superlite/orchestrator.json` says `ai`, denies the call with
 `AI orchestrator: decide yourself, record a Ruling` unless the question's text names a destructive, outward-facing
-(push, merge, publish) or security-sensitive action. It should allow the call when the file is absent or says `human`,
+(push, merge, publish) or security-sensitive action, or a major or uncertain decision. It should allow the call when the file is absent or says `human`,
 log each denial as an incident `kind: rule-block`, and also deny a Bash call of `sl orchestrator approve` unless an
 `AskUserQuestion` answer was received earlier in the session.

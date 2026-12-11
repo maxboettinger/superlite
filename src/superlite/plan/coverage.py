@@ -4,8 +4,8 @@
     coverage.py [--root DIR]                  print the skeleton table, every row open
     coverage.py check FILE [--root DIR]       print the COVERAGE: and NOTE: lines lint would; exit 1 on a COVERAGE: line
 
-`**Coverage:** compact` (a plan without a stored-data migration): only the rows that apply, plus every COMPACT_KEEP row;
-a missing row reads as n/a.
+`**Coverage:** compact` (a plan without a stored-data migration): only the rows that apply, plus every COMPACT_KEEP row
+as n/a; a missing row then reads as n/a. A COMPACT_KEEP row missing or not n/a runs the full check.
 Library, used by `plan_tools lint` and the review packet: categories, coverage_off, coverage_compact, section_span, check, skeleton.
 Stdlib only.
 """
@@ -21,7 +21,9 @@ SOURCE = PLUGIN_ROOT / "skills" / "brainstorming" / "coverage.md"
 STATES = ("settled", "ruled", "n/a", "spike", "open")
 OFF_RE = re.compile(r"^\*\*Coverage:\*\*\s*off\b", re.IGNORECASE)
 COMPACT_RE = re.compile(r"^\*\*Coverage:\*\*\s*compact\b", re.IGNORECASE)
-COMPACT_KEEP = ("Persistence and migration",)  # a compact table still says why no stored data migrates
+COMPACT_KEEP = ("Persistence and migration",)  # n/a in a compact table: it says why no stored data migrates
+COMPACT_FULL = ("COVERAGE: **Coverage:** compact needs '{name}' as n/a; a plan that migrates stored data "
+                "writes the full table, so every row is checked")
 HEADING_RE = re.compile(r"^(#{1,6})\s")
 COVERAGE_RE = re.compile(r"^##\s+(?:\d+[.)]?\s+)?coverage", re.IGNORECASE)
 SPLIT_RE = re.compile(r"(?<!\\)\|")
@@ -113,6 +115,18 @@ def section_span(lines: list[str]) -> tuple[int, int] | None:
 TABLE = "`| Category | State | Basis |`"
 
 
+def _state(cells: list[str]) -> tuple[str, str, str]:
+    """(state, basis, raw State cell) of a table row; `state: basis` in the State cell counts too."""
+    raw = cells[1] if len(cells) > 1 else ""
+    basis = cells[2].strip() if len(cells) > 2 else ""
+    state = norm(raw)
+    head, sep, tail = raw.partition(":")
+    if sep and norm(head) in STATES:
+        state = norm(head)
+        basis = basis or (tail.strip() if norm(tail) else "")  # markup-only tail is no basis
+    return state, basis, raw
+
+
 def check(text: str, task_ids: set[str] | None = None, root: Path | None = None,
           source: Path | None = None, compact: bool = False) -> tuple[list[str], list[str]]:
     """`compact`: a spec's `**Coverage:** compact` (the text's own switch counts too)."""
@@ -130,26 +144,19 @@ def check(text: str, task_ids: set[str] | None = None, root: Path | None = None,
     first: dict[str, list[str]] = {}
     for cells in rows:
         first.setdefault(norm(cells[0]), cells)
-    compact = compact or coverage_compact(text)
-    keep = {norm(n) for n in COMPACT_KEEP}
     issues = []
+    if compact or coverage_compact(text):  # the short table holds only when every kept row is n/a
+        bad = [n for n, _ in cats if n in COMPACT_KEEP and (first.get(norm(n)) is None or _state(first[norm(n)])[0] != "n/a")]
+        issues.extend(COMPACT_FULL.format(name=n) for n in bad)
+        compact = not bad
     for name, _ in cats:
         cells = first.get(norm(name))
-        if cells is None and compact and norm(name) in keep:
-            issues.append(f"COVERAGE: no row for '{name}'; a **Coverage:** compact table keeps it (a plan that migrates stored data writes the full table)")
-            continue
         if cells is None and compact:
             continue  # compact: a missing row reads as n/a
         if cells is None:
             issues.append(f"COVERAGE: no row for '{name}'; add it as settled, ruled, n/a, spike or open (`sl coverage` prints the {TABLE} table with every row)")
             continue
-        raw = cells[1] if len(cells) > 1 else ""
-        basis = cells[2].strip() if len(cells) > 2 else ""
-        state = norm(raw)
-        head, sep, tail = raw.partition(":")
-        if sep and norm(head) in STATES:  # state: basis in the State cell
-            state = norm(head)
-            basis = basis or (tail.strip() if norm(tail) else "")  # markup-only tail is no basis
+        state, basis, raw = _state(cells)
         if state not in STATES:
             issues.append(f"COVERAGE: '{name}' has state '{raw}'; use settled, ruled, n/a, spike or open in the State column of a {TABLE} table")
         elif state == "open":

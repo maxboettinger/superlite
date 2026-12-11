@@ -1481,10 +1481,10 @@ def test_rule_in_sdd():
 
 def test_rule_in_using_superlite():
     text = _read("using-superlite/SKILL.md")
-    for s in ("broad sweeps or noisy reads", "superlite:researcher", "--role research", "file:line"):
+    for s in ("sweeps, noisy reads", "superlite:researcher", "--role research", "file:line"):
         assert s in text
     assert "more than 3" not in text  # #1948: sweep and noise guidance, no fixed source count
-    assert ("Coordinator: broad sweeps or noisy reads: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); a few known files: read yourself; cite file:line or URL.") in text
+    assert ("Coordinator: sweeps, noisy reads: `superlite:researcher`, never `general-purpose` (fleet: `--role research`); few known files: read yourself; cite file:line or URL and section.") in text
     assert "**" not in text
     assert len(text) < 1500
 
