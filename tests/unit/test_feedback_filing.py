@@ -1519,7 +1519,8 @@ REFUSED = (use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00.100Z"),
 def test_clean_stop_silent(tmp_path):  # #1951: no event and no sample, no reminder and no marker
     tr = transcript(tmp_path, use(1, "Read", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"), result(1, "ok", "2026-12-11T10:00:01Z", error=False))
     r = stop(tmp_path, QUIET, tr)
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
+    assert r.returncode == 0 and r.stdout == ""
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["reminded"] is False
     assert stop(tmp_path, QUIET).stdout == ""
 
 
@@ -1538,7 +1539,7 @@ def test_unlogged_refusal_blocks_once(tmp_path):
     out = json.loads(stop(tmp_path, QUIET, tr).stdout)
     assert out["decision"] == "block" and out["reason"].startswith("superlite: 1 tool error(s), refusal(s) or retried call(s) this session (Edit)")
     assert str(SL) + " feedback add [--target NAME]" in out["reason"]
-    assert marker(tmp_path / "home", QUIET).read_text() == "2026-12-11T10:00:01\n"
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["reminded"] is True
     assert stop(tmp_path, QUIET, tr).stdout == ""  # the same event never reminds twice
     transcript(tmp_path, use(2, "Read", {"file_path": "b.py"}, "2026-12-11T10:05:00Z"), result(2, "File does not exist.", "2026-12-11T10:05:01Z"))
     assert "(Read)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]  # a newer one does
@@ -1566,6 +1567,63 @@ def test_bash_exit_counts_only_when_retried(tmp_path):
     assert "1 tool error(s)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]
 
 
+def test_red_green_loop_is_no_retry(tmp_path):  # a failed test, a fix, the same test again: no retry (#1951 review)
+    cmd = {"command": "uv run pytest -q tests/test_a.py"}
+    tr = transcript(tmp_path, use(1, "Bash", cmd, "2026-12-11T10:00:00Z"), result(1, "Exit code 1\n1 failed", "2026-12-11T10:00:01Z"),
+                    use(2, "Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y"}, "2026-12-11T10:00:10Z"),
+                    result(2, "The file a.py has been updated.", "2026-12-11T10:00:11Z", error=False),
+                    use(3, "Bash", cmd, "2026-12-11T10:00:20Z"), result(3, "1 passed", "2026-12-11T10:00:21Z", error=False))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_esc_stopped_call_silent(tmp_path):  # Claude Code writes an Esc-stopped call as declined, not as a tool error
+    tr = transcript(tmp_path, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"),
+                    result(1, "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+                           "2026-12-11T10:00:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_scan_resumes_at_the_marker_offset(tmp_path):  # each stop reads only the lines added since the last one
+    from superlite.hooks import stop as hook
+    tr = transcript(tmp_path, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    events, scan = hook.tool_events(str(tr))
+    assert events == [] and scan["offset"] == tr.stat().st_size and scan["prev_err"] is True
+    tr.write_text("".join(" " * (len(x) - 1) + "\n" for x in tr.read_text(encoding="utf-8").splitlines(True)), encoding="utf-8")  # blank the scanned lines: a rescan from 0 would find no failed call
+    with open(tr, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z")) + "\n" + '{"half": ')
+    events, scan2 = hook.tool_events(str(tr), scan)
+    assert events == [(hook.utc_seconds("2026-12-11T10:01:00Z"), "Bash")]  # the retry, seen through the state kept from the first scan
+    assert scan2["offset"] == tr.stat().st_size - len('{"half": ')  # a half-written line waits
+    assert hook.tool_events(str(tr), {**scan2, "offset": 10 ** 9})[1]["offset"] == scan2["offset"]  # a shorter file is read from its start
+    d = tmp_path / "hook"
+    d.mkdir()
+    tr = transcript(d, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    assert stop(d, QUIET, tr).stdout == ""
+    assert json.loads(marker(d / "home", QUIET).read_text())["scan"]["offset"] == tr.stat().st_size
+    tr.write_text("".join(" " * (len(x) - 1) + "\n" for x in tr.read_text(encoding="utf-8").splitlines(True)), encoding="utf-8")
+    transcript(d, use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z"))
+    assert "(Bash)" in json.loads(stop(d, QUIET, tr).stdout)["reason"]  # the hook resumed from its marker
+    assert stop(d, QUIET, tr).stdout == ""
+
+
+def test_inbox_date_with_an_offset_is_compared_in_utc(tmp_path):
+    from superlite.hooks import stop as hook
+    assert hook.utc_seconds("2026-12-11T11:00:30+01:00") == hook.utc_seconds("2026-12-11T10:00:30Z") == hook.utc_seconds("2026-12-11T10:00:30")
+    assert hook.utc_seconds("2026-12-11T10:00:30.500Z") == hook.utc_seconds("2026-12-11T10:00:30Z") + 0.5
+    assert hook.utc_seconds("yesterday") is None
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T11:00:30+01:00")  # 10:00:30 UTC, after the 10:00:01 refusal: as a string it sorts earlier
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    tr2 = tmp_path / "t2"
+    tr2.mkdir()
+    logged(tr2, QUIET, "2026-12-11T10:30:00-01:00")  # 11:30 UTC, after the refusal
+    assert stop(tr2, QUIET, transcript(tr2, *REFUSED)).stdout == ""
+    tr3 = tmp_path / "t3"
+    tr3.mkdir()
+    logged(tr3, QUIET, "2026-12-11T10:30:00+01:00")  # 09:30 UTC, before the refusal: as a string it sorts later
+    assert json.loads(stop(tr3, QUIET, transcript(tr3, *REFUSED)).stdout)["decision"] == "block"
+
+
 def test_rejection_and_interruption_silent(tmp_path):
     tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"),
                     result(1, "The user doesn't want to proceed with this tool use. The tool use was rejected", "2026-12-11T10:00:01Z"),
@@ -1576,6 +1634,7 @@ def test_rejection_and_interruption_silent(tmp_path):
 
 def test_unreadable_transcript_silent(tmp_path):
     assert stop(tmp_path, QUIET, tmp_path / "missing.jsonl").stdout == ""
+    assert not marker(tmp_path / "home", QUIET).exists()  # nothing read, nothing to keep
     (tmp_path / "bad.jsonl").write_text("{\n" + json.dumps(REFUSED[0])[:40] + "\n", encoding="utf-8")
     assert stop(tmp_path, QUIET, tmp_path / "bad.jsonl").stdout == ""
 

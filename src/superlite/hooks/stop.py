@@ -10,6 +10,8 @@ import os
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from superlite.hooks import state
 from superlite.hooks.base import python_set_broken, S, SL_REL, Ctx, hook_root, call, emit, env, first_line, read, strip_nl, tel_value
@@ -200,8 +202,26 @@ def final_review_check(ctx: Ctx) -> None:
 
 
 SAMPLE = 10  # one session in SAMPLE gets the general reminder once, with no event in its transcript (#1951)
+OPEN_CAP = 200  # calls whose result the scan has not seen yet, kept in the marker between stops
 _INTERRUPTED = "[Tool call interrupted"
-_REJECTED = "The user doesn't want to proceed"
+_DECLINED = "The user doesn't want to"  # a rejected call ("... to proceed with this tool use") or one stopped with Esc ("... to take this action right now")
+_TS = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?", re.I)
+
+
+def utc_seconds(text: object) -> float | None:
+    """An ISO 8601 date (`2026-12-11T10:00:01.234Z`, `2026-12-11T11:00:01+01:00`; no zone means UTC) as epoch seconds; None when unreadable."""
+    m = _TS.fullmatch(str(text or "").strip())
+    if not m:
+        return None
+    try:
+        d = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    zone = (m.group(3) or "Z").upper()
+    if zone != "Z":
+        sign = -1 if zone[0] == "-" else 1
+        d -= sign * timedelta(hours=int(zone[1:3]), minutes=int(zone[-2:]))
+    return d.timestamp() + (float(m.group(2)) if m.group(2) else 0.0)
 
 
 def _result_text(content: object) -> str:
@@ -210,59 +230,78 @@ def _result_text(content: object) -> str:
     return str(content or "")
 
 
-def tool_events(path: str) -> list[tuple[str, str]]:
-    """(timestamp, tool) per tool error, refusal and retry in a transcript, oldest first; [] when it cannot be read.
-    A retry is a call with the same tool and input as an earlier failed one. A user's rejection and an interrupted call
-    never count; a Bash command's own non-zero exit (`Exit code N`) counts only when the same command is retried."""
-    out: list[tuple[str, str]] = []
-    calls: dict[str, tuple[str, str]] = {}
-    failed: set[str] = set()
+def fresh_scan(path: str = "") -> dict[str, Any]:
+    return {"path": path, "offset": 0, "prev": "", "prev_id": "", "prev_err": False, "open": {}}
+
+
+def tool_events(path: str, scan: dict[str, Any] | None = None) -> tuple[list[tuple[float, str]], dict[str, Any] | None]:
+    """(epoch seconds, tool) per tool error, refusal and retry in the transcript lines past `scan`'s offset, oldest first,
+    and the scan state to resume from; ([], scan) unchanged when the transcript cannot be read. A retry is a call with the same tool
+    and input as the call right before it, which failed: a fix in between (a failed test, an Edit, the test again) is no
+    retry. A declined or interrupted call never counts; a Bash command's own non-zero exit (`Exit code N`) counts only
+    when it is retried. A transcript that is new or shorter than the offset is read from its start."""
+    st = dict(scan) if scan and scan.get("path") == path else fresh_scan(path)
+    out: list[tuple[float, str]] = []
     try:
-        f = open(path, encoding="utf-8", errors="replace")
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if not isinstance(st.get("offset"), int) or st["offset"] > size:
+                st = fresh_scan(path)
+            f.seek(st["offset"])
+            data = f.read()
     except (OSError, ValueError):
-        return []
-    with f:
-        for line in f:
-            if '"tool_use"' not in line and '"tool_result"' not in line:
+        return [], scan
+    cut = data.rfind(b"\n") + 1  # a half-written last line waits for the next stop
+    st["offset"] += cut
+    calls: dict[str, list[str]] = dict(st.get("open") or {})
+    for line in data[:cut].decode("utf-8", "replace").splitlines():
+        if '"tool_use"' not in line and '"tool_result"' not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        msg = rec.get("message") if isinstance(rec, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        ts = utc_seconds(rec.get("timestamp"))
+        when = ts if ts is not None else float("inf")  # no date: no feedback entry can cover it
+        for b in content:
+            if not isinstance(b, dict):
                 continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            msg = rec.get("message") if isinstance(rec, dict) else None
-            content = msg.get("content") if isinstance(msg, dict) else None
-            if not isinstance(content, list):
-                continue
-            ts = str(rec.get("timestamp") or "")[:19]
-            for b in content:
-                if not isinstance(b, dict):
+            if b.get("type") == "tool_use":
+                name = str(b.get("name") or "")
+                key = hashlib.sha256(json.dumps([name, b.get("input")], sort_keys=True).encode("utf-8")).hexdigest()[:16]  # the marker keeps keys, not inputs
+                if st["prev_err"] and key == st["prev"]:
+                    out.append((when, name))
+                cid = str(b.get("id"))
+                st.update(prev=key, prev_id=cid, prev_err=False)
+                calls[cid] = [name, key]
+            elif b.get("type") == "tool_result":
+                cid = str(b.get("tool_use_id"))
+                name = (calls.pop(cid, None) or ["", ""])[0]
+                if b.get("is_error") is not True:
                     continue
-                if b.get("type") == "tool_use":
-                    name = str(b.get("name") or "")
-                    key = json.dumps([name, b.get("input")], sort_keys=True)
-                    if key in failed:
-                        out.append((ts, name))
-                    calls[str(b.get("id"))] = (name, key)
-                elif b.get("type") == "tool_result" and b.get("is_error") is True:
-                    text = _result_text(b.get("content"))
-                    if text.startswith(_INTERRUPTED) or _REJECTED in text:
-                        continue
-                    name, key = calls.get(str(b.get("tool_use_id")), ("", ""))
-                    if key:
-                        failed.add(key)
-                    if not (name == "Bash" and text.startswith("Exit code ")):
-                        out.append((ts, name))
-    return out
+                text = _result_text(b.get("content"))
+                if text.startswith(_INTERRUPTED) or text.startswith(_DECLINED):
+                    continue
+                if cid == st["prev_id"]:
+                    st["prev_err"] = True
+                if not (name == "Bash" and text.startswith("Exit code ")):
+                    out.append((when, name))
+    st["open"] = dict(list(calls.items())[-OPEN_CAP:])
+    return out, st
 
 
-def last_logged(sid: str) -> str:
-    """The date of this session's newest `sl feedback add` entry in the inbox (YYYY-MM-DDTHH:MM:SS), "" when none."""
+def last_logged(sid: str) -> float | None:
+    """Epoch seconds of this session's newest `sl feedback add` entry in the inbox, None when it has none."""
     try:
         from superlite.feedback.cli import session_ids
         ids = session_ids(sid)
     except Exception:  # noqa: BLE001  the session's own id still matches
         ids = {sid}
-    newest = ""
+    newest: float | None = None
     for line in read(f"{state.home()}/feedback.jsonl").splitlines():
         if not any(i in line for i in ids):
             continue
@@ -271,7 +310,9 @@ def last_logged(sid: str) -> str:
         except ValueError:
             continue
         if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"] in ids and e.get("kind") != "auto":
-            newest = max(newest, str(e.get("date") or "")[:19])
+            when = utc_seconds(e.get("date"))
+            if when is not None and (newest is None or when > newest):
+                newest = when
     return newest
 
 
@@ -279,9 +320,24 @@ def sampled(sid: str) -> bool:
     return int(hashlib.sha256(sid.encode("utf-8")).hexdigest()[:8], 16) % SAMPLE == 0
 
 
+def _load_marker(path: str) -> dict[str, Any]:
+    """The marker's state: the transcript scan to resume and whether this session had its reminder. An older marker
+    (an empty or a date line) means the session was reminded."""
+    if not os.path.isfile(path):
+        return {"reminded": False, "scan": None}
+    try:
+        got = json.loads(read(path))
+    except ValueError:
+        got = None
+    if not isinstance(got, dict) or not isinstance(got.get("scan"), dict):
+        return {"reminded": True, "scan": None}
+    return {"reminded": bool(got.get("reminded")), "scan": got["scan"]}
+
+
 def feedback_reminder(ctx: Ctx) -> None:
     """feedback-reminder: block a stop when the transcript holds a tool error, refusal or retry that no `sl feedback add`
-    of this session logged after it, once per such event; a sampled session gets the general reminder once (#1951)."""
+    of this session logged after it, once per such event; a sampled session gets the general reminder once (#1951).
+    The marker keeps the scan's byte offset, so each stop reads only the transcript lines added since the last one."""
     if env("CLAUDE_CODE_ENTRYPOINT").startswith("sdk-") or ctx.has(_ACTIVE):
         ctx.exit(0)
     if state.harness() in ("fleet-worker", "fleet-lead", "t3-child"):
@@ -289,20 +345,28 @@ def feedback_reminder(ctx: Ctx) -> None:
     sid = ctx.sid()
     if not sid:
         ctx.exit(0)
-    marker = f"{state.home()}/telemetry/sessions/{sid}.fbremind"  # holds the newest event already reminded of
-    seen = first_line(marker) if os.path.isfile(marker) else ""
+    marker = f"{state.home()}/telemetry/sessions/{sid}.fbremind"
+    old = _load_marker(marker)
     tr = ctx.jstr("transcript_path")
-    events = tool_events(tr) if tr else []
+    events: list[tuple[float, str]] = []
+    scan = old["scan"]
+    if tr:
+        events, scan = tool_events(tr, scan)
     if events:
-        floor = max(seen, last_logged(sid))
-        events = [e for e in events if e[0] > floor]
-    if not events and (os.path.exists(marker) or not sampled(sid)):
-        ctx.exit(0)
-    try:
-        os.makedirs(os.path.dirname(marker), exist_ok=True)
-        with open(marker, "w", encoding="utf-8") as f:
-            f.write(max(e[0] for e in events) + "\n" if events else "\n")
-    except OSError:
+        floor = last_logged(sid)
+        events = [e for e in events if floor is None or e[0] >= floor + 1]  # inbox dates have whole seconds
+    sample = not events and not old["reminded"] and sampled(sid)
+    new = {"reminded": old["reminded"] or bool(events) or sample, "scan": scan}
+    if new != old:
+        try:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            tmp = f"{marker}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps(new) + "\n")
+            os.replace(tmp, marker)
+        except OSError:
+            ctx.exit(0)  # no marker, no reminder: it would repeat at every stop
+    if not events and not sample:
         ctx.exit(0)
     s = hook_root() + SL_REL
     tail = (f"File each problem now: {s} feedback add [--target NAME] \"<what, where, expected>\"; it reaches GitHub at once. "
