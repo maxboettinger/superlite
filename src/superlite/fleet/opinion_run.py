@@ -13,6 +13,7 @@ from superlite.backends import t3 as t3_client  # noqa: E402
 
 WORKFLOW = "member-call"
 TERMINAL = frozenset({"completed", "failed", "cancelled"})  # `paused` is not terminal here: the caller treats it as failed and cancels
+NO_RUN = frozenset({"exit", "e2big"})  # start errors after which no run exists: T3 answered with an error, or the input never reached it
 
 
 def _minutes(seconds: float) -> str:  # whole minutes, rounded up

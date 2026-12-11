@@ -93,9 +93,9 @@ def _clean_run(sd: Path, rec: dict[str, Any], folder: Path | None = None) -> tup
         try:
             now = {**now, "run_id": opinion_run.start(now)}
         except t3_client.T3Error as e:
-            if e.code != "exit":  # unknown whether a run exists: the record stays open
+            if e.code not in opinion_run.NO_RUN:  # unknown whether a run exists: the record stays open
                 raise
-            return _close(sd, now, folder)  # the CLI answered with an error: no run exists
+            return _close(sd, now, folder)  # no run exists: the CLI answered with an error, or the input is over the OS limit
     if now["state"] == "submitted":
         if not _move(sd, now, folder, state="pending", run_id=now["run_id"]):
             return False, []

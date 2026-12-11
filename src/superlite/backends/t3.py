@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -14,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-class T3Error(herdr_client.HerdrError):  # code is missing, timeout, signal, exit or parse
+class T3Error(herdr_client.HerdrError):  # code is missing, e2big, timeout, signal, exit or parse
     pass
 
 
@@ -30,6 +31,8 @@ def _run(args: Sequence[str], stdin: str | None = None) -> str:
     try:
         p = subprocess.run([binary(), *args], input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=30)
     except OSError as e:
+        if e.errno == errno.E2BIG:  # the kernel refused the exec: t3 never ran (#1934)
+            raise T3Error("e2big", f"t3 {' '.join(args[:2])}: argument list over the OS limit (E2BIG)")
         raise T3Error("missing", str(e))
     except subprocess.TimeoutExpired:
         raise T3Error("timeout", f"t3 {' '.join(args[:2])} timed out")
