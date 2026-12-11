@@ -3,8 +3,8 @@ import os, re, shlex, stat, subprocess, sys
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import golden  # noqa: E402
-import golden_remote as gr  # noqa: E402
+from tools.golden import golden  # noqa: E402
+from tools.golden import golden_remote as gr  # noqa: E402
 from test_release import fx, go, repo, _no_publish  # noqa: E402,F401  (fixtures)
 
 TREE = "/h/.maxapp/trees/p"

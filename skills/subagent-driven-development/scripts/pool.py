@@ -19,369 +19,367 @@ another machine's Herdr, so only fleet.json saying stopped makes it gone (#1065)
 An agent matches a stop when agent_id equals its id, else when the transcript is `agent-<id>.jsonl`.
 """
 
-# Complexity notation:
-# a = agents in the pool, m = lines of metrics.jsonl, T = transcript bytes
-from __future__ import annotations  # O(1)
+from __future__ import annotations
 
-import argparse  # O(1)
-import json  # O(1)
-import os  # O(1)
-import sys  # O(1)
-import time  # O(1)
-from pathlib import Path  # O(1)
-from typing import Any, ContextManager, Sequence  # O(1)
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, ContextManager, Sequence
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
-import assign as asg  # noqa: E402 | O(1)
-import metrics as mx  # noqa: E402 | O(1)
-import state  # noqa: E402 | O(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assign as asg  # noqa: E402
+import metrics as mx  # noqa: E402
+import state  # noqa: E402
 
 
-def currents(ag: dict[str, Any]) -> list[str]:  # O(len current)
+def currents(ag: dict[str, Any]) -> list[str]:
     """The tasks an agent is on: `current` is "Tn", a batch "Tn,Tm", or a list."""
-    cur = ag.get("current") or []  # O(1)
-    parts = cur if isinstance(cur, list) else str(cur).split(",")  # O(len)
-    return [str(x).strip() for x in parts if str(x).strip()]  # O(len)
+    cur = ag.get("current") or []
+    parts = cur if isinstance(cur, list) else str(cur).split(",")
+    return [str(x).strip() for x in parts if str(x).strip()]
 
 
-def load(path: str | Path) -> dict[str, Any]:  # O(pool bytes)
-    p = Path(path)  # O(1)
-    if not p.exists():  # O(1)
-        return {"agents": []}  # O(1)
-    try:  # O(1)
-        data = json.loads(p.read_text(encoding="utf-8"))  # O(pool bytes)
-    except (ValueError, OSError) as e:  # a corrupt pool.json: one stderr line, no traceback | O(1)
-        raise SystemExit(f"pool.json unreadable ({p}): {e}")  # O(1)
-    if not isinstance(data, dict):  # O(1)
-        raise SystemExit(f"pool.json unreadable ({p}): top level is not an object")  # O(1)
-    return data  # O(1)
+def load(path: str | Path) -> dict[str, Any]:
+    p = Path(path)
+    if not p.exists():
+        return {"agents": []}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:  # a corrupt pool.json: one stderr line, no traceback
+        raise SystemExit(f"pool.json unreadable ({p}): {e}")
+    if not isinstance(data, dict):
+        raise SystemExit(f"pool.json unreadable ({p}): top level is not an object")
+    return data
 
 
-def save(path: str | Path, data: dict[str, Any]) -> None:  # O(pool bytes), atomic
-    p = Path(path)  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # O(1) unique per process: dispatch and `sl pool` may save at once
-    tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")  # O(pool bytes)
-    tmp.replace(p)  # O(1) atomic rename
+def save(path: str | Path, data: dict[str, Any]) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # unique per process: dispatch and `sl pool` may save at once
+    tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(p)
 
 
-def find(data: dict[str, Any], aid: str) -> dict[str, Any] | None:  # O(a)
-    return next((ag for ag in data.setdefault("agents", []) if ag.get("id") == aid), None)  # O(a)
+def find(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
+    return next((ag for ag in data.setdefault("agents", []) if ag.get("id") == aid), None)
 
 
-def add(data: dict[str, Any], aid: str, tier: str | None, current: str | None = None) -> dict[str, Any]:  # O(a)
-    ag = find(data, aid)  # O(a)
-    if ag is None:  # O(1)
-        ag = {"id": aid, "tier": tier, "tasks": [], "files": [], "context_k": asg.DEFAULT_CONTEXT_K, "idle_min": 0, "busy": False}  # O(1)
-        data["agents"].append(ag)  # O(1)
-    ag["tier"] = tier  # O(1)
-    if current:  # O(1)
-        ag["busy"] = True  # O(1)
-        ag["current"] = current  # O(1)
-    return ag  # O(1)
+def add(data: dict[str, Any], aid: str, tier: str | None, current: str | None = None) -> dict[str, Any]:
+    ag = find(data, aid)
+    if ag is None:
+        ag = {"id": aid, "tier": tier, "tasks": [], "files": [], "context_k": asg.DEFAULT_CONTEXT_K, "idle_min": 0, "busy": False}
+        data["agents"].append(ag)
+    ag["tier"] = tier
+    if current:
+        ag["busy"] = True
+        ag["current"] = current
+    return ag
 
 
-def _busy_part(ag: dict[str, Any]) -> str:  # O(len current)
-    cur = currents(ag)  # O(len current)
-    return f"; was busy with {','.join(cur)}" if ag.get("busy") and cur else ""  # O(len current)
+def _busy_part(ag: dict[str, Any]) -> str:
+    cur = currents(ag)
+    return f"; was busy with {','.join(cur)}" if ag.get("busy") and cur else ""
 
 
-def _remote(ag: dict[str, Any], w: dict[str, Any]) -> bool:  # O(1)
+def _remote(ag: dict[str, Any], w: dict[str, Any]) -> bool:
     """True when the pool record `ag` or its fleet.json record `w` names the machine the worker runs on, or a T3 backend (T12)."""
-    return bool(ag.get("machine") or w.get("machine") or ag.get("backend") == "t3" or w.get("backend") == "t3")  # O(1)
+    return bool(ag.get("machine") or w.get("machine") or ag.get("backend") == "t3" or w.get("backend") == "t3")
 
 
-def prune(data: dict[str, Any], workers: dict[str, dict[str, Any]], sid: str | None, live: set[str] | None) -> tuple[list[tuple[Any, str]], list[tuple[Any, str]]]:  # O(a)
+def prune(data: dict[str, Any], workers: dict[str, dict[str, Any]], sid: str | None, live: set[str] | None) -> tuple[list[tuple[Any, str]], list[tuple[Any, str]]]:
     """Drop agents that no longer exist from data["agents"] in place. -> (removed, kept): lists of (id, reason);
     `kept` holds the agents it could not judge. workers: {wid: {"name", "state", "machine"}}; live: Herdr agent names or None."""
-    removed: list[tuple[Any, str]] = []  # O(1)
-    kept: list[tuple[Any, str]] = []  # O(1)
-    keep: list[Any] = []  # O(1)
-    for ag in data.get("agents") or []:  # O(a) iterations
-        aid, w, why = ag.get("id"), workers.get(ag.get("id")), None  # O(1)
-        if w is not None:  # a fleet worker | O(1)
-            if w.get("state") == "stopped":  # O(1)
-                why = "fleet worker stopped"  # O(1)
-            elif _remote(ag, w):  # its agent lives on another machine's Herdr: fleet.json alone judges it (#1065) | O(1)
-                pass  # O(1)
-            elif live is None:  # O(1)
-                kept.append((aid, "Herdr unreachable"))  # O(1)
-            elif w.get("name") not in live:  # O(1)
-                why = "fleet worker gone from Herdr"  # O(1)
-        elif not ag.get("session"):  # O(1)
-            kept.append((aid, f"no session recorded; sl pool remove {aid} if it is gone"))  # O(1)
-        elif sid is None:  # O(1)
-            kept.append((aid, "no session id to check it against"))  # O(1)
-        elif ag["session"] != sid:  # O(1)
-            why = f"in-process agent of session {ag['session']}, not this session"  # O(1)
-        if why is None:  # O(1)
-            keep.append(ag)  # O(1)
-        else:  # O(1)
-            removed.append((aid, why + _busy_part(ag)))  # O(len current)
-    if "agents" in data:  # O(1)
-        data["agents"][:] = keep  # O(a)
-    return removed, kept  # O(1)
+    removed: list[tuple[Any, str]] = []
+    kept: list[tuple[Any, str]] = []
+    keep: list[Any] = []
+    for ag in data.get("agents") or []:
+        aid, w, why = ag.get("id"), workers.get(ag.get("id")), None
+        if w is not None:  # a fleet worker
+            if w.get("state") == "stopped":
+                why = "fleet worker stopped"
+            elif _remote(ag, w):  # its agent lives on another machine's Herdr: fleet.json alone judges it (#1065)
+                pass
+            elif live is None:
+                kept.append((aid, "Herdr unreachable"))
+            elif w.get("name") not in live:
+                why = "fleet worker gone from Herdr"
+        elif not ag.get("session"):
+            kept.append((aid, f"no session recorded; sl pool remove {aid} if it is gone"))
+        elif sid is None:
+            kept.append((aid, "no session id to check it against"))
+        elif ag["session"] != sid:
+            why = f"in-process agent of session {ag['session']}, not this session"
+        if why is None:
+            keep.append(ag)
+        else:
+            removed.append((aid, why + _busy_part(ag)))
+    if "agents" in data:
+        data["agents"][:] = keep
+    return removed, kept
 
 
-def herdr_names() -> set[str] | None:  # O(a)
+def herdr_names() -> set[str] | None:
     """Names of Herdr's agents, or None when Herdr is missing, not running or answers with an error."""
-    try:  # O(1)
-        import herdr_client  # O(1)
-        return set(herdr_client.agent_states())  # O(a)
-    except Exception:  # noqa: BLE001 | O(1)
-        return None  # O(1)
+    try:
+        import herdr_client
+        return set(herdr_client.agent_states())
+    except Exception:  # noqa: BLE001
+        return None
 
 
-def _workers(sd: str | Path) -> tuple[dict[str, dict[str, Any]], ContextManager[Any]]:  # O(w)
+def _workers(sd: str | Path) -> tuple[dict[str, dict[str, Any]], ContextManager[Any]]:
     """{wid: {"name", "state", "machine"}} of fleet.json; {} without fleet_state (it needs fcntl) and the no-op lock."""
-    import contextlib  # O(1)
-    try:  # O(1)
-        import fleet_state  # O(1)
-    except ImportError:  # O(1)
-        return {}, contextlib.nullcontext()  # O(1)
-    ws = fleet_state.load(sd).get("workers")  # O(w)
-    ws = ws if isinstance(ws, dict) else {}  # O(1)
+    import contextlib
+    try:
+        import fleet_state
+    except ImportError:
+        return {}, contextlib.nullcontext()
+    ws = fleet_state.load(sd).get("workers")
+    ws = ws if isinstance(ws, dict) else {}
     return {wid: {"name": fleet_state.name_of(sd, wid, w), "state": w.get("state"), "machine": w.get("machine"), "backend": w.get("backend")}
-            for wid, w in ws.items() if isinstance(w, dict)}, fleet_state.locked(sd)  # O(w)
+            for wid, w in ws.items() if isinstance(w, dict)}, fleet_state.locked(sd)
 
 
-def _count(n: int) -> str:  # O(1)
-    return f"{n} agent" + ("" if n == 1 else "s")  # O(1)
+def _count(n: int) -> str:
+    return f"{n} agent" + ("" if n == 1 else "s")
 
 
-def prune_file(path: str | Path) -> list[str]:  # O(a + w)
+def prune_file(path: str | Path) -> list[str]:
     """Prune the pool at `path` under the fleet lock, save when something went, return the lines to print."""
-    p = Path(path)  # O(1)
-    if not p.exists():  # O(1)
-        return [f"pool: no pool.json in {p.parent}"]  # O(1)
-    sd, sid = p.parent, state.session_id()  # O(1)
-    other = state.live_owner(sd)  # O(d)
-    if other:  # O(1)
-        import orchestrator  # lazy | O(1)
-        return [orchestrator.not_pruned_line(sd, other)]  # O(d)
-    workers, lock = _workers(sd)  # O(w)
-    live = None  # O(1)
+    p = Path(path)
+    if not p.exists():
+        return [f"pool: no pool.json in {p.parent}"]
+    sd, sid = p.parent, state.session_id()
+    other = state.live_owner(sd)
+    if other:
+        import orchestrator  # lazy
+        return [orchestrator.not_pruned_line(sd, other)]
+    workers, lock = _workers(sd)
+    live = None
     if any(workers.get(ag.get("id")) not in (None, {}) and workers[ag["id"]].get("state") != "stopped"
-           and not _remote(ag, workers[ag["id"]]) for ag in load(p).get("agents") or []):  # only a live local worker needs Herdr | O(a)
-        live = herdr_names()  # O(a)
-    with lock:  # O(1)
-        workers = _workers(sd)[0]  # reread under the lock: fleet.py may have changed it meanwhile | O(w)
-        data = load(p)  # O(pool bytes)
-        total = len(data.get("agents") or [])  # O(1)
-        removed, kept = prune(data, workers, sid, live)  # O(a)
-        if removed:  # O(1)
-            save(p, data)  # O(pool bytes)
-    out = [f"removed {i} ({r})" for i, r in removed] + [f"kept {i} ({r})" for i, r in kept]  # O(a)
-    out.append(f"pool: removed {len(removed)} of {_count(total)}" if removed else f"pool: nothing to prune ({_count(total)})")  # O(1)
-    return out  # O(1)
+           and not _remote(ag, workers[ag["id"]]) for ag in load(p).get("agents") or []):  # only a live local worker needs Herdr
+        live = herdr_names()
+    with lock:
+        workers = _workers(sd)[0]  # reread under the lock: fleet.py may have changed it meanwhile
+        data = load(p)
+        total = len(data.get("agents") or [])
+        removed, kept = prune(data, workers, sid, live)
+        if removed:
+            save(p, data)
+    out = [f"removed {i} ({r})" for i, r in removed] + [f"kept {i} ({r})" for i, r in kept]
+    out.append(f"pool: removed {len(removed)} of {_count(total)}" if removed else f"pool: nothing to prune ({_count(total)})")
+    return out
 
 
-def busy(data: dict[str, Any], aid: str, task: str, now_ms: float) -> dict[str, Any]:  # O(a)
-    ag = find(data, aid)  # O(a)
-    if ag is None:  # O(1)
-        raise KeyError(aid)  # O(1)
-    ag.update({"busy": True, "current": task, "busy_since": int(now_ms)})  # O(1)
-    return ag  # O(1)
+def busy(data: dict[str, Any], aid: str, task: str, now_ms: float) -> dict[str, Any]:
+    ag = find(data, aid)
+    if ag is None:
+        raise KeyError(aid)
+    ag.update({"busy": True, "current": task, "busy_since": int(now_ms)})
+    return ag
 
 
-def free(data: dict[str, Any], aid: str) -> dict[str, Any]:  # O(a)
-    ag = find(data, aid)  # O(a)
-    if ag is None:  # O(1)
-        raise KeyError(aid)  # O(1)
-    ag["busy"] = False  # O(1)
-    ag.pop("current", None)  # O(1)
-    ag.pop("busy_since", None)  # O(1)
-    return ag  # O(1)
+def free(data: dict[str, Any], aid: str) -> dict[str, Any]:
+    ag = find(data, aid)
+    if ag is None:
+        raise KeyError(aid)
+    ag["busy"] = False
+    ag.pop("current", None)
+    ag.pop("busy_since", None)
+    return ag
 
 
-def remove(data: dict[str, Any], aid: str) -> bool:  # O(a)
+def remove(data: dict[str, Any], aid: str) -> bool:
     """Drop agent `aid` from data["agents"] in place. True when it was there, False (data untouched) when not."""
-    agents = data.get("agents") or []  # O(1)
-    keep = [ag for ag in agents if ag.get("id") != aid]  # O(a)
-    if len(keep) == len(agents):  # O(1)
-        return False  # O(1)
-    agents[:] = keep  # O(a) same list object
-    return True  # O(1)
+    agents = data.get("agents") or []
+    keep = [ag for ag in agents if ag.get("id") != aid]
+    if len(keep) == len(agents):
+        return False
+    agents[:] = keep  # same list object
+    return True
 
 
-def context_k(transcript: str | Path) -> float | None:  # O(T)
+def context_k(transcript: str | Path) -> float | None:
     """Last assistant message's input + cache read + cache write (5m + 1h) tokens in thousands, or None."""
-    try:  # O(1)
-        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
-    except OSError:  # O(1)
-        return None  # O(1)
-    usage = None  # O(1)
-    for ln in lines:  # O(lines)
-        try:  # O(1)
-            e = json.loads(ln)  # O(line)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        msg = e.get("message") if isinstance(e, dict) and e.get("type") == "assistant" else None  # O(1)
-        if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):  # O(1)
-            usage = msg["usage"]  # O(1)
-    return None if usage is None else _usage_k(usage)  # O(1)
+    try:
+        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    usage = None
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        msg = e.get("message") if isinstance(e, dict) and e.get("type") == "assistant" else None
+        if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+            usage = msg["usage"]
+    return None if usage is None else _usage_k(usage)
 
 
-def _usage_k(usage: dict[str, Any]) -> float:  # O(1)
+def _usage_k(usage: dict[str, Any]) -> float:
     """input + cache read + cache write (5m + 1h) tokens of one usage dict, in thousands, rounded to 0.1."""
-    cc = usage.get("cache_creation")  # O(1)
+    cc = usage.get("cache_creation")
     write = (cc.get("ephemeral_5m_input_tokens", 0) + cc.get("ephemeral_1h_input_tokens", 0)) if isinstance(cc, dict) \
-        else usage.get("cache_creation_input_tokens", 0)  # O(1)
-    return round((usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + write) / 1000, 1)  # O(1)
+        else usage.get("cache_creation_input_tokens", 0)
+    return round((usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + write) / 1000, 1)
 
 
-def _text_of(content: object) -> str | None:  # O(len content)
+def _text_of(content: object) -> str | None:
     """The text of an assistant message's content (a string, or its text blocks joined with newlines); None without text."""
-    if isinstance(content, str):  # O(1)
-        return content  # O(1)
-    parts: list[str] = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)] if isinstance(content, list) else []  # O(len)
-    return "\n".join(parts) if parts else None  # O(len)
+    if isinstance(content, str):
+        return content
+    parts: list[str] = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)] if isinstance(content, list) else []
+    return "\n".join(parts) if parts else None
 
 
-def ready_k(transcript: str | Path) -> float | None:  # O(T)
+def ready_k(transcript: str | Path) -> float | None:
     """Context in thousands of the agent's first assistant text when it starts with READY, else None (also for a missing file)."""
-    try:  # O(1)
-        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()  # O(T)
-    except OSError:  # O(1)
-        return None  # O(1)
-    seen = None  # last usage seen | O(1)
-    for ln in lines:  # O(lines)
-        try:  # O(1)
-            e = json.loads(ln)  # O(line)
-        except ValueError:  # O(1)
-            continue  # O(1)
-        msg = e.get("message") if isinstance(e, dict) and e.get("type") == "assistant" else None  # O(1)
-        if not isinstance(msg, dict):  # O(1)
-            continue  # O(1)
-        usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else seen  # O(1)
-        text = _text_of(msg.get("content"))  # O(len)
-        if text is None or not text.strip():  # tool_use only or blank text: skipped | O(1)
-            seen = usage  # O(1)
-            continue  # O(1)
-        if not text.strip().startswith("READY") or usage is None:  # O(1)
-            return None  # O(1)
-        return _usage_k(usage)  # O(1)
-    return None  # O(1)
+    try:
+        lines = Path(transcript).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    seen = None  # last usage seen
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        msg = e.get("message") if isinstance(e, dict) and e.get("type") == "assistant" else None
+        if not isinstance(msg, dict):
+            continue
+        usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else seen
+        text = _text_of(msg.get("content"))
+        if text is None or not text.strip():  # tool_use only or blank text: skipped
+            seen = usage
+            continue
+        if not text.strip().startswith("READY") or usage is None:
+            return None
+        return _usage_k(usage)
+    return None
 
 
-def latest_stops(sl_dir: str | Path) -> dict[str, tuple[float, str]]:  # O(m)
+def latest_stops(sl_dir: str | Path) -> dict[str, tuple[float, str]]:
     """{agent_id: (t, transcript)} of the newest stop per agent_id."""
-    out: dict[str, tuple[float, str]] = {}  # O(1)
-    for e in mx.read_jsonl(Path(sl_dir) / "metrics.jsonl"):  # O(m) iterations
-        if e.get("ev") == "stop" and e.get("agent_id") and isinstance(e.get("t"), (int, float)):  # O(1)
-            if e["agent_id"] not in out or e["t"] >= out[e["agent_id"]][0]:  # O(1)
-                out[e["agent_id"]] = (e["t"], e.get("transcript") or "")  # O(1)
-    return out  # O(1)
+    out: dict[str, tuple[float, str]] = {}
+    for e in mx.read_jsonl(Path(sl_dir) / "metrics.jsonl"):
+        if e.get("ev") == "stop" and e.get("agent_id") and isinstance(e.get("t"), (int, float)):
+            if e["agent_id"] not in out or e["t"] >= out[e["agent_id"]][0]:
+                out[e["agent_id"]] = (e["t"], e.get("transcript") or "")
+    return out
 
 
-def stop_for(aid: str, stops: dict[str, tuple[float, str]]) -> tuple[float, str] | None:  # O(m)
-    cands = [v for k, v in stops.items() if k == aid or Path(v[1]).name == f"agent-{aid}.jsonl"]  # O(m)
-    return max(cands, key=lambda v: v[0]) if cands else None  # O(m)
+def stop_for(aid: str, stops: dict[str, tuple[float, str]]) -> tuple[float, str] | None:
+    cands = [v for k, v in stops.items() if k == aid or Path(v[1]).name == f"agent-{aid}.jsonl"]
+    return max(cands, key=lambda v: v[0]) if cands else None
 
 
-def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None) -> dict[str, Any]:  # O(a*m + a*T)
-    now_ms = time.time() * 1000 if now_ms is None else now_ms  # O(1)
-    stops = latest_stops(sl_dir)  # O(m)
-    has_fleet = (Path(sl_dir) / "fleet.json").is_file()  # O(1)
-    for ag in data.setdefault("agents", []):  # O(a) iterations
-        if has_fleet and ag.get("backend") in ("herdr", "t3") and ag.get("baseline_k") is None:  # O(1)
-            try:  # a Herdr agent's READY baseline, so eligibility counts only what it added | O(1)
-                import fleet_io  # lazy | O(1)
-                base = fleet_io.baseline_k(sl_dir, ag.get("id"))  # O(m + T + w)
-            except Exception:  # noqa: BLE001 | O(1)
-                base = None  # O(1)
-            if base is not None:  # O(1)
-                ag["baseline_k"] = base  # O(1)
-        st = stop_for(ag.get("id"), stops)  # O(m)
-        if st is None:  # O(1)
-            continue  # O(1)
-        t, tr = st  # O(1)
-        if ag.get("backend") not in ("herdr", "t3") and ag.get("baseline_k") is None and tr:  # an in-process agent's READY baseline, kept once set | O(1)
-            base = ready_k(tr)  # O(T)
-            if base is not None:  # O(1)
-                ag["baseline_k"] = base  # O(1)
-        k = context_k(tr) if tr else None  # O(T)
-        if k is not None:  # an unreadable transcript keeps the old value | O(1)
-            ag["context_k"] = k  # O(1)
-        ag["idle_min"] = max(0.0, round((now_ms - t) / 60000, 1))  # O(1)
-        if ag.get("busy") and ag.get("busy_since") is not None and t > ag["busy_since"]:  # O(1)
-            ag["busy"] = False  # O(1)
-    return data  # O(1)
+def sync(data: dict[str, Any], sl_dir: str | Path, now_ms: float | None = None) -> dict[str, Any]:
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    stops = latest_stops(sl_dir)
+    has_fleet = (Path(sl_dir) / "fleet.json").is_file()
+    for ag in data.setdefault("agents", []):
+        if has_fleet and ag.get("backend") in ("herdr", "t3") and ag.get("baseline_k") is None:
+            try:  # a Herdr agent's READY baseline, so eligibility counts only what it added
+                import fleet_io  # lazy
+                base = fleet_io.baseline_k(sl_dir, ag.get("id"))
+            except Exception:  # noqa: BLE001
+                base = None
+            if base is not None:
+                ag["baseline_k"] = base
+        st = stop_for(ag.get("id"), stops)
+        if st is None:
+            continue
+        t, tr = st
+        if ag.get("backend") not in ("herdr", "t3") and ag.get("baseline_k") is None and tr:  # an in-process agent's READY baseline, kept once set
+            base = ready_k(tr)
+            if base is not None:
+                ag["baseline_k"] = base
+        k = context_k(tr) if tr else None
+        if k is not None:  # an unreadable transcript keeps the old value
+            ag["context_k"] = k
+        ag["idle_min"] = max(0.0, round((now_ms - t) / 60000, 1))
+        if ag.get("busy") and ag.get("busy_since") is not None and t > ag["busy_since"]:
+            ag["busy"] = False
+    return data
 
 
-def synced_count(data: dict[str, Any], sl_dir: str | Path) -> int:  # O(a*m)
-    stops = latest_stops(sl_dir)  # O(m)
-    return sum(1 for ag in data.get("agents", []) if stop_for(ag.get("id"), stops))  # O(a*m)
+def synced_count(data: dict[str, Any], sl_dir: str | Path) -> int:
+    stops = latest_stops(sl_dir)
+    return sum(1 for ag in data.get("agents", []) if stop_for(ag.get("id"), stops))
 
 
-def line(ag: dict[str, Any]) -> str:  # O(1)
-    cur = f" current={ag['current']}" if ag.get("current") else ""  # O(1)
+def line(ag: dict[str, Any]) -> str:
+    cur = f" current={ag['current']}" if ag.get("current") else ""
     return (f"{ag['id']} tier={ag.get('tier')} busy={bool(ag.get('busy'))}{cur} tasks={len(ag.get('tasks', []))} "
-            f"context_k={ag.get('context_k')} idle_min={ag.get('idle_min')}")  # O(1)
+            f"context_k={ag.get('context_k')} idle_min={ag.get('idle_min')}")
 
 
-def main(argv: Sequence[str] | None = None) -> int:  # O(a*m + a*T)
-    common = argparse.ArgumentParser(add_help=False)  # O(1)
-    common.add_argument("--pool", default=state.pool_path())  # the session's run, else ./.superlite | O(d)
-    common.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")  # O(1)
+def main(argv: Sequence[str] | None = None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--pool", default=state.pool_path())  # the session's run, else ./.superlite
+    common.add_argument("--plan", default=argparse.SUPPRESS, help="accepted and ignored (#336)")
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
-                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")  # O(1)
-    ap.add_argument("--plan", help="accepted and ignored (#336)")  # O(1)
-    sub = ap.add_subparsers(dest="cmd", required=True)  # O(1)
-    s = sub.add_parser("add", parents=[common])  # O(1)
-    s.add_argument("id")  # O(1)
-    s.add_argument("--tier", required=True)  # O(1)
-    s.add_argument("--current")  # O(1)
-    s = sub.add_parser("busy", parents=[common])  # O(1)
-    s.add_argument("id")  # O(1)
-    s.add_argument("task")  # O(1)
-    s = sub.add_parser("free", parents=[common])  # O(1)
-    s.add_argument("id")  # O(1)
-    s = sub.add_parser("remove", parents=[common])  # O(1)
-    s.add_argument("id")  # O(1)
-    sub.add_parser("list", parents=[common])  # O(1)
-    sub.add_parser("sync", parents=[common])  # O(1)
-    sub.add_parser("prune", parents=[common])  # O(1)
-    a = ap.parse_args(argv)  # O(1)
-    if a.cmd == "prune":  # O(1)
-        print("\n".join(prune_file(a.pool)))  # O(a + w)
-        return 0  # O(1)
-    data, now = load(a.pool), int(time.time() * 1000)  # O(pool bytes)
-    try:  # O(1)
-        if a.cmd == "add":  # O(1)
-            ag = add(data, a.id, a.tier, a.current)  # O(a)
-            if state.session_id():  # O(1)
-                ag["session"] = state.session_id()  # O(1)
-            if a.current:  # O(1)
-                ag["busy_since"] = now  # O(1)
-        elif a.cmd == "busy":  # O(1)
-            ag = busy(data, a.id, a.task, now)  # O(a)
-        elif a.cmd == "free":  # O(1)
-            ag = free(data, a.id)  # O(a)
-        elif a.cmd == "remove":  # O(a)
-            if not remove(data, a.id):  # O(a)
-                raise KeyError(a.id)  # O(1)
-            save(a.pool, data)  # O(pool bytes)
-            print(f"removed {a.id}")  # O(1)
-            return 0  # O(1)
-        elif a.cmd == "list":  # O(1)
-            for ag in data.get("agents", []):  # O(a) iterations
-                print(line(ag))  # O(1)
-            return 0  # O(1)
-        else:  # sync | O(a*m + a*T)
-            sl = Path(a.pool).parent  # O(1)
-            n = synced_count(data, sl)  # O(a*m)
-            sync(data, sl, now)  # O(a*m + a*T)
-            save(a.pool, data)  # O(pool bytes)
-            print(f"synced {n} agent(s)")  # O(1)
-            return 0  # O(1)
-    except KeyError as e:  # O(1)
-        print(f"unknown agent: {e.args[0]}", file=sys.stderr)  # O(1)
-        return 2  # O(1)
-    save(a.pool, data)  # O(pool bytes)
-    print(line(ag))  # O(1)
-    return 0  # O(1)
+                                 epilog="--plan P (anywhere): accepted and ignored; lead briefs pass it to every sl call (#336)")
+    ap.add_argument("--plan", help="accepted and ignored (#336)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("add", parents=[common])
+    s.add_argument("id")
+    s.add_argument("--tier", required=True)
+    s.add_argument("--current")
+    s = sub.add_parser("busy", parents=[common])
+    s.add_argument("id")
+    s.add_argument("task")
+    s = sub.add_parser("free", parents=[common])
+    s.add_argument("id")
+    s = sub.add_parser("remove", parents=[common])
+    s.add_argument("id")
+    sub.add_parser("list", parents=[common])
+    sub.add_parser("sync", parents=[common])
+    sub.add_parser("prune", parents=[common])
+    a = ap.parse_args(argv)
+    if a.cmd == "prune":
+        print("\n".join(prune_file(a.pool)))
+        return 0
+    data, now = load(a.pool), int(time.time() * 1000)
+    try:
+        if a.cmd == "add":
+            ag = add(data, a.id, a.tier, a.current)
+            if state.session_id():
+                ag["session"] = state.session_id()
+            if a.current:
+                ag["busy_since"] = now
+        elif a.cmd == "busy":
+            ag = busy(data, a.id, a.task, now)
+        elif a.cmd == "free":
+            ag = free(data, a.id)
+        elif a.cmd == "remove":
+            if not remove(data, a.id):
+                raise KeyError(a.id)
+            save(a.pool, data)
+            print(f"removed {a.id}")
+            return 0
+        elif a.cmd == "list":
+            for ag in data.get("agents", []):
+                print(line(ag))
+            return 0
+        else:  # sync
+            sl = Path(a.pool).parent
+            n = synced_count(data, sl)
+            sync(data, sl, now)
+            save(a.pool, data)
+            print(f"synced {n} agent(s)")
+            return 0
+    except KeyError as e:
+        print(f"unknown agent: {e.args[0]}", file=sys.stderr)
+        return 2
+    save(a.pool, data)
+    print(line(ag))
+    return 0
 
 
-if __name__ == "__main__":  # O(1)
-    sys.exit(main())  # O(1)
+if __name__ == "__main__":
+    sys.exit(main())

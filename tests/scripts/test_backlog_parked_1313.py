@@ -40,9 +40,6 @@ def test_idle_text_names_finish():
     assert "12 min" in t and "Status:" in t and "sl finish --plan .superlite" in t and "sl backlog ship B7 lock" in t
 
 
-def test_parked_lines_annotation_and_import_comment():
+def test_parked_lines_annotation():
     import inspect
     assert inspect.signature(br.parked_lines).return_annotation in (list[str], "list[str]")
-    src = inspect.getsource(br).splitlines()
-    imp = [l for l in src if l.strip() == "import fleet_placement" or l.strip().startswith("import fleet_placement ")]
-    assert imp and all("# O(" in l for l in imp)

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Complexity: a = args forwarded to the launcher
 # Bare `sl` on the Bash tool's PATH (#1799): hooks/session-start appends this folder, which holds only this file.
 # An exec wrapper, not a symlink: the launcher finds its tools from its own folder.
-here="${BASH_SOURCE[0]%/*}"  # O(1) builtin shim folder
-[ "$here" = "${BASH_SOURCE[0]}" ] && here=.  # O(1)
-case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac  # O(1)
-exec bash "${here%/*}/scripts/sl" "$@"  # O(a) one process, the launcher
+here="${BASH_SOURCE[0]%/*}"  # builtin shim folder
+[ "$here" = "${BASH_SOURCE[0]}" ] && here=.
+case $here in /*) ;; .) here=$PWD ;; *) here=$PWD/$here ;; esac
+exec bash "${here%/*}/scripts/sl" "$@"  # the launcher

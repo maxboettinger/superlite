@@ -1,8 +1,0 @@
-- start 95079fc3ad29a5a04c5c3d7a8cbe50a8969ac04e
-- unblocked: dispatched T1 at 10:08:43; waiting on fixes: none
-- Ruling: T1 may edit tests/scripts/test_docs_tools_1087.py, only the ROWS string of the commit_task import check (#1068) row, to the new row text - the test pins the whole row, the docs sentence is part of #1174 - cost if wrong: one pinned string to restore (lead's ruling)
-- Ruling: T1 also commits tests/scripts/test_docs_tools_1087.py - the test pins the whole commit_task import check (#1068) row that #1174 extends (lead's ruling)
-- commit T1 c21a53a9a4 stub note in the import check
-- tests fast passed=55 failed=0 skipped=0 seconds=3.1
-- commit T1 cbe7c946ed stub note in the import check
-- tests full passed=14535 failed=0 skipped=12 seconds=354.3

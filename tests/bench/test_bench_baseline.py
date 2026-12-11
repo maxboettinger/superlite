@@ -8,8 +8,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_baseline as bb  # noqa: E402
-from bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
+from tools.bench import bench_baseline as bb  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
 
 HEAD = "abc1234def5678"
 WEIGHTS = {"models": {"m": {k: 1 for k in ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output")}}}
@@ -35,9 +35,9 @@ def _setup(tmp_path: Path, recs: list[TrialRecord], tier: str = "release", reps:
     (home / "bench" / "runs").mkdir(parents=True)
     (root / "bench" / "capabilities").mkdir(parents=True)
     (root / "bench" / "capabilities" / "weights.json").write_text(json.dumps(WEIGHTS))
-    for t in TASKS:  # O(T) the checkout's release task list
-        (root / "bench" / "capabilities" / "tasks" / t).mkdir(parents=True)  # O(1)
-        (root / "bench" / "capabilities" / "tasks" / t / "task.json").write_text(json.dumps({"tier": "light"}))  # O(1)
+    for t in TASKS:  # the checkout's release task list
+        (root / "bench" / "capabilities" / "tasks" / t).mkdir(parents=True)
+        (root / "bench" / "capabilities" / "tasks" / t / "task.json").write_text(json.dumps({"tier": "light"}))
     man = RunManifest({"tier": tier, "reps": reps}, {t: dict(stamp or STAMP) for t in tasks}, {}, alarms or [])
     (home / "bench" / "runs" / "r1.json").write_text(man.to_json())
     (home / "bench" / "trials.jsonl").write_text("".join(r.to_json() + "\n" for r in recs))
@@ -59,9 +59,9 @@ def test_refuses_light_run(tmp_path, capsys):
 
 def test_refuses_manifest_with_fewer_tasks_than_checkout(tmp_path, capsys):
     recs = [_rec("t0", r) for r in (1, 2, 3)]
-    home, root = _setup(tmp_path, recs, tasks=["t0"])  # O(1)
-    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(1)
-    assert "t1" in capsys.readouterr().err  # O(1) the missing tasks are named
+    home, root = _setup(tmp_path, recs, tasks=["t0"])
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+    assert "t1" in capsys.readouterr().err  # the missing tasks are named
 
 
 def test_refuses_open_slot(tmp_path):
@@ -225,31 +225,31 @@ def test_prewrite_writes_repository_baseline(tmp_path):
     assert bb.load(tmp_path) == old
 
 
-@pytest.mark.parametrize("field", ["account", "hostname"])  # O(1)
-def test_prewrite_refuses_unknown_stamp_field(tmp_path, capsys, field):  # O(t)
-    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, **{field: "madeup-token-7"}))  # O(t)
-    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(t)
-    err = capsys.readouterr().err  # O(1)
-    assert "tasks.t0.stamp.<key>" in err and "madeup-token-7" not in err  # O(len)
+@pytest.mark.parametrize("field", ["account", "hostname"])
+def test_prewrite_refuses_unknown_stamp_field(tmp_path, capsys, field):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, **{field: "madeup-token-7"}))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+    err = capsys.readouterr().err
+    assert "tasks.t0.stamp.<key>" in err and "madeup-token-7" not in err
 
 
-def test_prewrite_refuses_second_model_key(tmp_path, capsys):  # O(t)
-    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"root": "opus", "spare-key": "madeup-token-7"}))  # O(t)
-    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()  # O(t)
-    err = capsys.readouterr().err  # O(1)
-    assert "tasks.t0.stamp.models.<key>" in err and "spare-key" not in err and "madeup-token-7" not in err  # O(len)
+def test_prewrite_refuses_second_model_key(tmp_path, capsys):
+    home, root = _setup(tmp_path, _full(), stamp=dict(STAMP, models={"root": "opus", "spare-key": "madeup-token-7"}))
+    assert bb.record("r1", home, root, HEAD) == 3 and not _file(root).exists()
+    err = capsys.readouterr().err
+    assert "tasks.t0.stamp.models.<key>" in err and "spare-key" not in err and "madeup-token-7" not in err
 
 
-def test_prewrite_drops_loaded_plugin_before_check(tmp_path):  # O(t)
-    stamp = dict(STAMP, models={"root": "opus[1m]"}, loaded_plugin="1.9.9+abc1234")  # O(1)
-    home, root = _setup(tmp_path, _full(), stamp=stamp)  # O(t)
-    assert bb.record("r1", home, root, HEAD) == 0 and "loaded_plugin" not in bb.load(root)["tasks"]["t0"]["stamp"]  # O(k)
+def test_prewrite_drops_loaded_plugin_before_check(tmp_path):
+    stamp = dict(STAMP, models={"root": "opus[1m]"}, loaded_plugin="1.9.9+abc1234")
+    home, root = _setup(tmp_path, _full(), stamp=stamp)
+    assert bb.record("r1", home, root, HEAD) == 0 and "loaded_plugin" not in bb.load(root)["tasks"]["t0"]["stamp"]
 
 
-def test_prewrite_refuses_drive_static_key(tmp_path, capsys):  # O(1)
-    assert not bb._write(tmp_path, {}, {"C:/fake/file.py": 1}) and not _file(tmp_path).exists()  # O(1)
-    err = capsys.readouterr().err  # O(1)
-    assert "static.<key>" in err and "fake" not in err  # O(len)
+def test_prewrite_refuses_drive_static_key(tmp_path, capsys):
+    assert not bb._write(tmp_path, {}, {"C:/fake/file.py": 1}) and not _file(tmp_path).exists()
+    err = capsys.readouterr().err
+    assert "static.<key>" in err and "fake" not in err
 
 
 def test_comparable():

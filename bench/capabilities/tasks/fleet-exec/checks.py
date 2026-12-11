@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
-from bench_record import Checkpoint  # noqa: E402
+from tools.bench.bench_record import Checkpoint  # noqa: E402
 
 
 def _git(workspace: Path, *args: str) -> str | None:
@@ -20,11 +20,11 @@ def _git(workspace: Path, *args: str) -> str | None:
 def _committed(workspace: Path) -> bool:
     """No tracked change is pending, HEAD holds both products, and at least two commits follow the start commit."""
     count = _git(workspace, "rev-list", "--count", "HEAD")
-    status = _git(workspace, "status", "--porcelain", "--untracked-files=no")  # O(files); runner state such as .superlite stays untracked
-    tree = _git(workspace, "ls-tree", "-r", "--name-only", "HEAD")  # O(files)
+    status = _git(workspace, "status", "--porcelain", "--untracked-files=no")  # runner state such as .superlite stays untracked
+    tree = _git(workspace, "ls-tree", "-r", "--name-only", "HEAD")
     if count is None or status is None or tree is None or status.strip():
         return False
-    return int(count.strip() or 0) >= 3 and {"slugify.py", "wordcount.py"} <= set(tree.split())  # O(files)
+    return int(count.strip() or 0) >= 3 and {"slugify.py", "wordcount.py"} <= set(tree.split())
 
 
 def check(workspace: Path, stream: str, nodes: list, hidden: dict[str, bool]) -> list[Checkpoint]:

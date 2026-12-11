@@ -11,7 +11,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench  # noqa: E402
+from tools.bench import bench  # noqa: E402
 
 FIXTURE = REPO / "tests" / "bench" / "fixtures" / "ledger_run"
 
@@ -25,7 +25,7 @@ def fake_module(monkeypatch, name, **fns):
     mod = types.ModuleType(name)
     for k, v in fns.items():
         setattr(mod, k, v)
-    monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setitem(sys.modules, f"tools.bench.{name}", mod)
     return mod
 
 

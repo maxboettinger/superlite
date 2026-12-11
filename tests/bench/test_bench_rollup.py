@@ -5,8 +5,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_rollup as rb  # noqa: E402
-from bench_record import NodeRecord, Usage  # noqa: E402
+from tools.bench import bench_rollup as rb  # noqa: E402
+from tools.bench.bench_record import NodeRecord, Usage  # noqa: E402
 
 NONE5 = dict(fresh_input=None, cache_write_5m=None, cache_write_1h=None, cache_read=None, output=None)
 W = {"models": {"opus": {"fresh_input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0, "cache_read": 0.1,

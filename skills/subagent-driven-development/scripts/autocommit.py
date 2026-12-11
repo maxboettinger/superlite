@@ -35,8 +35,8 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # O(1)
-import jsonfile  # noqa: E402 | O(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jsonfile  # noqa: E402
 
 CONFIG = ".superlite/autocommit.json"
 STATE = ".superlite/checkpoints.json"
@@ -152,46 +152,46 @@ def is_on() -> bool:
         return True
     if env in FALSE:
         return False
-    return bool(read_config().get("autocommit"))  # O(file)
+    return bool(read_config().get("autocommit"))
 
 
-def read_config(root: str | Path = ".") -> dict[str, Any]:  # O(file)
+def read_config(root: str | Path = ".") -> dict[str, Any]:
     """The CONFIG object under `root`; {} when it is missing, unreadable or no object."""
-    return jsonfile.read_object(Path(root) / CONFIG)  # O(file)
+    return jsonfile.read_object(Path(root) / CONFIG)
 
 
-def write_config(data: dict[str, Any], root: str | Path = ".") -> None:  # O(file)
-    p = Path(root) / CONFIG  # O(1)
-    p.parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    p.write_text(json.dumps(data) + "\n", encoding="utf-8")  # O(file)
+def write_config(data: dict[str, Any], root: str | Path = ".") -> None:
+    p = Path(root) / CONFIG
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data) + "\n", encoding="utf-8")
 
 
-def set_on(value: object) -> None:  # O(file)
-    old = read_config()  # O(file)
-    write_config({"autocommit": bool(value), **({"trailers": old["trailers"]} if "trailers" in old else {})})  # O(file)
+def set_on(value: object) -> None:
+    old = read_config()
+    write_config({"autocommit": bool(value), **({"trailers": old["trailers"]} if "trailers" in old else {})})
 
 
-def stored_trailers(root: str | Path = ".") -> list[str]:  # O(file)
+def stored_trailers(root: str | Path = ".") -> list[str]:
     """The run's stored trailer lines (`Key: value`), the invalid items left out; [] without a list."""
-    items = read_config(root).get("trailers")  # O(file)
-    if not isinstance(items, list):  # O(1)
-        return []  # O(1)
-    found = (TRAILER.fullmatch(item.strip()) for item in items if isinstance(item, str))  # O(t)
-    return [f"{m.group(1)}: {m.group(2)}" for m in found if m]  # O(t)
+    items = read_config(root).get("trailers")
+    if not isinstance(items, list):
+        return []
+    found = (TRAILER.fullmatch(item.strip()) for item in items if isinstance(item, str))
+    return [f"{m.group(1)}: {m.group(2)}" for m in found if m]
 
 
-def with_stored(trailers: list[str], root: str | Path = ".") -> list[str]:  # O(file + t*s)
+def with_stored(trailers: list[str], root: str | Path = ".") -> list[str]:
     """The stored lines, then each of `trailers` not already stored (repeats among `trailers` stay, B96)."""
-    stored = stored_trailers(root)  # O(file)
-    return stored + [line for line in trailers if line not in stored]  # O(t*s)
+    stored = stored_trailers(root)
+    return stored + [line for line in trailers if line not in stored]
 
 
-def set_trailers(lines: list[str], root: str | Path = ".") -> None:  # O(file)
+def set_trailers(lines: list[str], root: str | Path = ".") -> None:
     """Replace the stored trailer lines (an empty list drops them); the autocommit switch stays."""
-    data = {"autocommit": bool(read_config(root).get("autocommit"))}  # O(file)
-    if lines:  # O(1)
-        data["trailers"] = list(lines)  # O(t)
-    write_config(data, root)  # O(file)
+    data = {"autocommit": bool(read_config(root).get("autocommit"))}
+    if lines:
+        data["trailers"] = list(lines)
+    write_config(data, root)
 
 
 def load_state() -> dict[str, Any] | None:
@@ -205,27 +205,27 @@ def save_state(st: dict[str, Any]) -> None:
     jsonfile.write_atomic(STATE, json.dumps(st, indent=1) + "\n")
 
 
-def held_files(root: str | Path) -> dict[str, list[str]]:  # O(f) plus git calls
+def held_files(root: str | Path) -> dict[str, list[str]]:
     """Files hidden checkpoints already hold under root: {"covered": [...], "edited": [...]}, both sorted.
 
     covered: working-tree blob equals the newest checkpoint's; edited: differs, or the file is gone.
     Read-only: no index, ref or state file is written. No or unreadable state: both lists empty."""
-    from orchestrator import changed_since  # lazy: orchestrator imports autocommit lazily too | O(1)
-    try:  # O(1)
-        st = json.loads((Path(root) / STATE).read_text(encoding="utf-8"))  # O(file)
-        entries = st["entries"]  # O(1)
-        files = sorted({f for e in entries for f in e["files"]})  # O(f log f)
-        newest = entries[-1]["sha"]  # O(1)
-    except (OSError, ValueError, KeyError, IndexError, TypeError):  # O(1)
-        return {"covered": [], "edited": []}  # O(1)
-    edited = changed_since(Path(root), newest, files)  # O(f) git
-    return {"covered": [f for f in files if f not in edited], "edited": edited}  # O(f)
+    from orchestrator import changed_since  # lazy: orchestrator imports autocommit lazily too
+    try:
+        st = json.loads((Path(root) / STATE).read_text(encoding="utf-8"))
+        entries = st["entries"]
+        files = sorted({f for e in entries for f in e["files"]})
+        newest = entries[-1]["sha"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return {"covered": [], "edited": []}
+    edited = changed_since(Path(root), newest, files)
+    return {"covered": [f for f in files if f not in edited], "edited": edited}
 
 
-def base_of(st: Mapping[str, Any]) -> str:  # O(1)
-    """The run's base commit: `base`, or `head` in states written before `base` existed."""  # O(1)
-    base: str = st.get("base") or st.get("head", "")  # O(1)
-    return base  # O(1)
+def base_of(st: Mapping[str, Any]) -> str:
+    """The run's base commit: `base`, or `head` in states written before `base` existed."""
+    base: str = st.get("base") or st.get("head", "")
+    return base
 
 
 def head_sha() -> str:
@@ -454,13 +454,13 @@ def stage(files: Sequence[str], env: Mapping[str, str]) -> str:
     """Stage the working-tree state of `files` into the temporary index `env` names; return its tree.
 
     Each name is a literal pathspec, so `tests/test_[s].py` never matches `tests/test_s.py` (#1557)."""
-    lit = {**env, "GIT_LITERAL_PATHSPECS": "1"}  # O(1)
-    indexed = set(git("ls-files", "-z", "--", *files, env=lit).stdout.split("\0")) if files else set()  # O(f + i)
+    lit = {**env, "GIT_LITERAL_PATHSPECS": "1"}
+    indexed = set(git("ls-files", "-z", "--", *files, env=lit).stdout.split("\0")) if files else set()
     staged = [f for f in files if os.path.lexists(f) or f in indexed
-              or any(i.startswith(f.rstrip("/") + "/") for i in indexed)]  # a removed directory stays staged; O(f * i)
-    if staged:  # O(1)
-        git("add", "-A", "--", *staged, env=lit)  # O(f)
-    return git("write-tree", env=env).stdout.strip()  # O(1)
+              or any(i.startswith(f.rstrip("/") + "/") for i in indexed)]  # a removed directory stays staged
+    if staged:
+        git("add", "-A", "--", *staged, env=lit)
+    return git("write-tree", env=env).stdout.strip()
 
 
 def checkpoint(tid: str, title: str, files: list[str], plan: str | Path | None) -> str:
@@ -468,12 +468,12 @@ def checkpoint(tid: str, title: str, files: list[str], plan: str | Path | None) 
     return record(tid, title, files, plan)[0]
 
 
-def run_id(plan: str | Path | None) -> str:  # O(1) plus one git call
+def run_id(plan: str | Path | None) -> str:
     """`<plan stem>-<YYYYMMDD>-<8 hex>`: the hex hashes this checkout's root and the plan path, so checkouts never share refs."""
-    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or os.getcwd()  # O(1)
-    key = f"{Path(top).resolve()}\0{plan_key(plan) or ''}"  # O(1)
-    stem = Path(plan).stem if plan else "run"  # O(1)
-    return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"  # O(1)
+    top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or os.getcwd()
+    key = f"{Path(top).resolve()}\0{plan_key(plan) or ''}"
+    stem = Path(plan).stem if plan else "run"
+    return f"{stem}-{date.today():%Y%m%d}-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:8]}"
 
 
 def record(tid: str, title: str, files: list[str], plan: str | Path | None, fix: FixMark | None = None) -> tuple[str, bool]:
@@ -734,18 +734,18 @@ def baseline(plan: str | None) -> Baseline:
 
 def edited_since(tree: str, files: Sequence[str]) -> list[str]:
     """Sorted `files` whose working-tree state differs from `tree`: staging them again would change it."""
-    idx = str(Path(TEMP_INDEX).resolve())  # O(1)
-    Path(idx).parent.mkdir(parents=True, exist_ok=True)  # O(1)
-    Path(idx).unlink(missing_ok=True)  # O(1)
+    idx = str(Path(TEMP_INDEX).resolve())
+    Path(idx).parent.mkdir(parents=True, exist_ok=True)
+    Path(idx).unlink(missing_ok=True)
     env = {"GIT_INDEX_FILE": idx}
     try:
-        git("read-tree", tree, env=env)  # O(t)
-        now = stage(files, env)  # O(f * i)
+        git("read-tree", tree, env=env)
+        now = stage(files, env)
     finally:
-        Path(idx).unlink(missing_ok=True)  # O(1)
-    if now == tree:  # O(1)
+        Path(idx).unlink(missing_ok=True)
+    if now == tree:
         return []
-    return sorted(p for p in git("diff", "--name-only", "-z", tree, now).stdout.split("\0") if p)  # O(d)
+    return sorted(p for p in git("diff", "--name-only", "-z", tree, now).stdout.split("\0") if p)
 
 
 def moved_overlap(base: str | None, head: str | None, files: Collection[str]) -> list[str]:
@@ -915,9 +915,9 @@ def squash_clash(start: str, plan: Sequence[dict[str, Any]], groups: Sequence[di
 
 def apply_options(args: Sequence[str]) -> tuple[bool, list[str], str]:
     """`apply` options: (squash, trailers as `Key: value` in order, error); error is "" when they are valid."""
-    squash, i = True, 0  # O(1)
-    trailers: list[str] = []  # O(1)
-    while i < len(args):  # O(a)
+    squash, i = True, 0
+    trailers: list[str] = []
+    while i < len(args):
         a = args[i]
         if a == "--no-squash":
             squash = False
@@ -940,26 +940,26 @@ def apply_options(args: Sequence[str]) -> tuple[bool, list[str], str]:
     return squash, trailers, ""
 
 
-def trailers_line(root: str | Path = ".") -> str:  # O(file)
-    return "trailers: " + ("; ".join(stored_trailers(root)) or "none")  # O(file)
+def trailers_line(root: str | Path = ".") -> str:
+    return "trailers: " + ("; ".join(stored_trailers(root)) or "none")
 
 
-def trailers_command(args: Sequence[str]) -> str:  # O(a + file)
+def trailers_command(args: Sequence[str]) -> str:
     """`trailers`: store the given lines, `--clear` them or show them; return "" or the error (nothing written then)."""
-    clear = "--clear" in args  # O(a)
-    squash, lines, error = apply_options([a for a in args if a != "--clear"])  # O(a)
-    if not error and not squash:  # `apply`'s own option | O(1)
-        error = "trailers: unknown option --no-squash"  # O(1)
-    if not error and clear and lines:  # O(1)
-        error = "trailers: --clear takes no --trailer"  # O(1)
-    if error:  # O(1)
-        return "trailers: " + error.removeprefix("apply: ").removeprefix("trailers: ")  # O(1)
-    if clear or lines:  # O(1)
-        set_trailers(lines)  # O(file)
-        print("trailers cleared" if clear else "trailers stored: " + "; ".join(lines))  # O(t)
-    else:  # O(1)
-        print(trailers_line())  # O(file)
-    return ""  # O(1)
+    clear = "--clear" in args
+    squash, lines, error = apply_options([a for a in args if a != "--clear"])
+    if not error and not squash:  # `apply`'s own option
+        error = "trailers: unknown option --no-squash"
+    if not error and clear and lines:
+        error = "trailers: --clear takes no --trailer"
+    if error:
+        return "trailers: " + error.removeprefix("apply: ").removeprefix("trailers: ")
+    if clear or lines:
+        set_trailers(lines)
+        print("trailers cleared" if clear else "trailers stored: " + "; ".join(lines))
+    else:
+        print(trailers_line())
+    return ""
 
 
 def names(files: Sequence[str]) -> str:
@@ -1070,7 +1070,7 @@ def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: 
         sys.exit("apply: refused, files edited after their checkpoint: "
                  + ", ".join(edited[:8]) + (" ..." if len(edited) > 8 else "")
                  + "; checkpoint them again with `sl commit_task`, or commit the files yourself with `git add -A && git commit`")
-    ptree = git("rev-parse", f"{start}^{{tree}}").stdout.strip() if start else EMPTY_TREE  # O(1)
+    ptree = git("rev-parse", f"{start}^{{tree}}").stdout.strip() if start else EMPTY_TREE
     titles = entry_subjects([e for e, _ in chain], st.get("plan"))
     chain = [({**e, "title": t}, tree) for (e, tree), t in zip(chain, titles)]
     todo, skipped = [], []
@@ -1080,14 +1080,14 @@ def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: 
             continue
         todo.append((e, tree))
         ptree = tree
-    messages = hook_pass(todo, with_stored(list(trailers))) if todo else []  # O(file + t*s) plus hooks
+    messages = hook_pass(todo, with_stored(list(trailers))) if todo else []
     done = []
     for (e, tree), msg in zip(todo, messages):
         parent = git("commit-tree", tree, "-F", "-", *(["-p", parent] if parent else []), input=msg).stdout.strip()
         done.append(e)
-    if done:  # O(1)
-        git("update-ref", "-m", "superlite: apply checkpoints", "HEAD", parent, *([start] if start else []))  # O(1)
-        git("reset", "-q", "--", *sorted(files), env={"GIT_LITERAL_PATHSPECS": "1"})  # the run's files to the new HEAD; unrelated staged changes stay staged, the tree is untouched  # O(f)
+    if done:
+        git("update-ref", "-m", "superlite: apply checkpoints", "HEAD", parent, *([start] if start else []))
+        git("reset", "-q", "--", *sorted(files), env={"GIT_LITERAL_PATHSPECS": "1"})  # the run's files to the new HEAD; unrelated staged changes stay staged, the tree is untouched
         run_hook("post-commit", [], {"GIT_EDITOR": ":"})  # result ignored
     if note:
         print(note)
@@ -1102,17 +1102,17 @@ def apply_locked(squash: bool, trailers: Sequence[str], final_tree: bool, plan: 
     return 0
 
 
-def own_refs(st: Mapping[str, Any] | None) -> list[tuple[str, str]]:  # O(r)
+def own_refs(st: Mapping[str, Any] | None) -> list[tuple[str, str]]:
     """[(ref, sha)] below refs/superlite/<run>/ whose sha one of the state's entries recorded; no run: []."""
-    if not st:  # O(1)
-        return []  # O(1)
-    run = st.get("run")  # O(1)
-    if not run:  # O(1)
-        return []  # O(1)
-    shas = {e.get("sha") for e in st.get("entries", [])}  # O(e)
-    out = git("for-each-ref", "--format=%(refname) %(objectname)", f"{REF_ROOT}/{run}/", check=False).stdout  # O(r)
-    pairs = [tuple(line.split()) for line in out.splitlines() if len(line.split()) == 2]  # O(r)
-    return [(r, sha) for r, sha in pairs if sha in shas]  # O(r)
+    if not st:
+        return []
+    run = st.get("run")
+    if not run:
+        return []
+    shas = {e.get("sha") for e in st.get("entries", [])}
+    out = git("for-each-ref", "--format=%(refname) %(objectname)", f"{REF_ROOT}/{run}/", check=False).stdout
+    pairs = [tuple(line.split()) for line in out.splitlines() if len(line.split()) == 2]
+    return [(r, sha) for r, sha in pairs if sha in shas]
 
 
 def clean() -> None:
@@ -1122,8 +1122,8 @@ def clean() -> None:
 
 def clean_locked() -> None:
     """`clean` for a caller that holds the state lock."""
-    for r, sha in own_refs(load_state()):  # O(r)
-        git("update-ref", "-d", r, sha, check=False)  # O(1)
+    for r, sha in own_refs(load_state()):
+        git("update-ref", "-d", r, sha, check=False)
     Path(STATE).unlink(missing_ok=True)
     print("checkpoints removed")
 
@@ -1157,9 +1157,9 @@ def main(argv: list[str] | None = None) -> int:
     usage = (__doc__.split("\n")[0] + "\nusage: autocommit.py on|off|status|apply [--no-squash|--final-tree] "
              "[--trailer \"Key: value\"]...|trailers [--trailer \"Key: value\"]... [--clear]|baseline --plan P|clean [--plan P]")
     if any(a == "--trailer" and (i + 1 == len(argv) or argv[i + 1].startswith("--"))
-           for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value; O(a)
-        named = "trailers:" if split_plan(argv)[0][:1] == ["trailers"] else "apply:"  # O(a)
-        print(named + NO_TRAILER_VALUE.removeprefix("apply:"), file=sys.stderr)  # O(1)
+           for i, a in enumerate(argv)):  # before split_plan drops a `--plan P` that follows: P's neighbour is no value
+        named = "trailers:" if split_plan(argv)[0][:1] == ["trailers"] else "apply:"
+        print(named + NO_TRAILER_VALUE.removeprefix("apply:"), file=sys.stderr)
         print(usage, file=sys.stderr)
         return 2
     rest, plan = split_plan(argv)
@@ -1191,14 +1191,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"autocommit {cmd}")
     elif cmd == "status":
         print(f"autocommit: {'on (commit each task on your branch)' if is_on() else 'off (hidden checkpoints, work stays uncommitted)'}")
-        print(trailers_line())  # O(file)
+        print(trailers_line())
         print(listing())
-    elif cmd == "trailers":  # O(1)
-        error = trailers_command(rest[1:])  # O(a + file)
-        if error:  # O(1)
-            print(error, file=sys.stderr)  # O(1)
-            print(usage, file=sys.stderr)  # O(1)
-            return 2  # O(1)
+    elif cmd == "trailers":
+        error = trailers_command(rest[1:])
+        if error:
+            print(error, file=sys.stderr)
+            print(usage, file=sys.stderr)
+            return 2
     elif cmd == "apply":
         final_tree = "--final-tree" in rest[1:]
         squash, trailers, error = apply_options([a for a in rest[1:] if a != "--final-tree"])

@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_events  # noqa: E402
-from bench_record import Checkpoint, NodeRecord  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord  # noqa: E402
 
 DEFECT_FILE = "pricing.py"  # holds the planted `>` that should be `>=`
 DEFECT_TEST = "test_bulk_discount"  # the visible test that misses the boundary

@@ -1,0 +1,1 @@
+vendor: [rich==15.0.0]  # fetched into vendor/rich when the run is seeded

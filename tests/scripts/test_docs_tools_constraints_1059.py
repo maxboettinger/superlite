@@ -22,4 +22,4 @@ def test_row_records_the_keep_ruling():
 
 def test_with_constraints_comment_names_the_ruling():
     line = [ln for ln in FLEET.read_text(encoding="utf-8").splitlines() if ln.startswith("def with_constraints(")][0]
-    assert "review and fix briefs keep it by ruling (#1059) | O(L + len)" in line
+    assert "review and fix briefs keep it by ruling (#1059)" in line

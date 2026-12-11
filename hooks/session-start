@@ -1,322 +1,320 @@
 #!/usr/bin/env bash
-# Complexity notation:
-#   s = bytes of skills/using-superlite/SKILL.md; each ${s//x/y} is one O(s) pass
 # SessionStart hook for the superlite plugin (Claude Code)
 
-set -euo pipefail  # O(1)
-PWD="${PWD-}"  # a deleted launch folder with no inherited PWD leaves it unset: set -u must not end the hook | O(1)
+set -euo pipefail
+PWD="${PWD-}"  # a deleted launch folder with no inherited PWD leaves it unset: set -u must not end the hook
 
 # The hook's session id goes to Bash as SUPERLITE_SESSION_ID (CLAUDE_ENV_FILE is sourced before each Bash command),
 # so `sl` binds state under the same id the hooks read, also after /clear starts a new session.
-input=""  # O(1)
-[ -t 0 ] || IFS= read -r -d '' input || true  # O(input) builtin; returns 1 at EOF
-re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'  # O(1)
-sid=""  # O(1)
-[[ $input =~ $re_sid ]] && sid="${BASH_REMATCH[1]}"  # O(input)
+input=""
+[ -t 0 ] || IFS= read -r -d '' input || true  # builtin; returns 1 at EOF
+re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
+sid=""
+[[ $input =~ $re_sid ]] && sid="${BASH_REMATCH[1]}"
 # T3 identity (top-level, delegated child, unknown): one cached probe per thread; builtins only outside T3.
-SL_HARNESS=claude-code  # O(1)
-if . "${0%/*}/superlite-state.sh" 2>/dev/null; then superlite_harness_check || true; fi  # O(1) outside T3; the probe spawns only under T3
+SL_HARNESS=claude-code
+if . "${0%/*}/superlite-state.sh" 2>/dev/null; then superlite_harness_check || true; fi  # outside T3; the probe spawns only under T3
 # A resumed session only runs the probe above (it fills the cache for the hooks): no context, no exports, no telemetry.
-re_resume='"source"[[:space:]]*:[[:space:]]*"resume"'  # O(1)
-if [[ $input =~ $re_resume ]]; then exit 0; fi  # O(input)
-if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$sid" ]; then  # O(1)
-  printf 'export SUPERLITE_SESSION_ID=%s\n' "$sid" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true  # O(1)
-fi  # O(1)
+re_resume='"source"[[:space:]]*:[[:space:]]*"resume"'
+if [[ $input =~ $re_resume ]]; then exit 0; fi
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$sid" ]; then
+  printf 'export SUPERLITE_SESSION_ID=%s\n' "$sid" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true
+fi
 # A folder holding only `sl` goes on the Bash tool's PATH (#1799): the plugin root from this hook's own path, string operations only.
-if [ -n "${CLAUDE_ENV_FILE:-}" ]; then  # O(1)
-  shim="${0%/*}"  # O(1)
-  [ "$shim" = "$0" ] && shim=.  # O(1)
-  case $shim in /*) ;; .) shim=$PWD ;; *) shim=$PWD/$shim ;; esac  # O(1)
-  shim="${shim%/*}/skills/subagent-driven-development/shim"  # O(1) the hook's folder is <root>/hooks
-  case $0 in *:*) shim=: ;; esac  # O(1) a drive letter in the hook path, also with backslashes
-  case $shim in  # a root holding `:` (drive letter) or not /-absolute gets no line: a `C:` entry breaks PATH under Git Bash | O(1)
-    *:*) ;;  # O(1)
-    /*) printf -v shim '%q' "$shim"  # O(1)
-        printf 'case ":$PATH:" in *:%s:*) ;; *) export PATH="$PATH:"%s ;; esac\n' "$shim" "$shim" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true ;;  # O(1)
-  esac  # O(1)
-fi  # O(1)
+if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+  shim="${0%/*}"
+  [ "$shim" = "$0" ] && shim=.
+  case $shim in /*) ;; .) shim=$PWD ;; *) shim=$PWD/$shim ;; esac
+  shim="${shim%/*}/skills/subagent-driven-development/shim"  # the hook's folder is <root>/hooks
+  case $0 in *:*) shim=: ;; esac  # a drive letter in the hook path, also with backslashes
+  case $shim in  # a root holding `:` (drive letter) or not /-absolute gets no line: a `C:` entry breaks PATH under Git Bash
+    *:*) ;;
+    /*) printf -v shim '%q' "$shim"
+        printf 'case ":$PATH:" in *:%s:*) ;; *) export PATH="$PATH:"%s ;; esac\n' "$shim" "$shim" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true ;;
+  esac
+fi
 # The launch folder goes to Bash as SUPERLITE_PROJECT_DIR (Bash has no CLAUDE_PROJECT_DIR): an `sl` call whose cwd lies
 # inside the plugin's skills folder puts its state there, never in the plugin (#1116).
-proj="${CLAUDE_PROJECT_DIR:-}"  # O(1)
-re_proj_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'  # O(1)
-if [ -z "$proj" ] && [[ $input =~ $re_proj_cwd ]]; then proj="${BASH_REMATCH[1]}"; fi  # O(input)
-if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$proj" ]; then  # O(1)
-  printf 'export SUPERLITE_PROJECT_DIR=%q\n' "$proj" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true  # O(1)
-fi  # O(1)
+proj="${CLAUDE_PROJECT_DIR:-}"
+re_proj_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+if [ -z "$proj" ] && [[ $input =~ $re_proj_cwd ]]; then proj="${BASH_REMATCH[1]}"; fi
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "$proj" ]; then
+  printf 'export SUPERLITE_PROJECT_DIR=%q\n' "$proj" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true
+fi
 # Telemetry (#933): one session_start line, and <sid>.start (epoch s) when absent. Fails open, prints nothing.
-re_src='"source"[[:space:]]*:[[:space:]]*"(startup|clear|compact)"'  # O(1)
-if [ -n "$sid" ] && [[ $input =~ $re_src ]]; then  # O(input)
-  tel_src="${BASH_REMATCH[1]}"  # O(1)
-  {  # O(1)
-    set +eu  # O(1) telemetry fails open: no unbound variable or failed read ends the hook (#1036)
-    . "${0%/*}/telemetry.sh"  # O(1)
-    SL_TEL_SESSION="$sid"  # O(1)
-    re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'  # O(1)
-    [[ $input =~ $re_cwd ]] && SL_TEL_CWD="${BASH_REMATCH[1]}"  # O(input)
-    if _sl_tel_on && sl_tel_session_file "$sid" start && sf="$SL_TEL_FILE" && [ ! -e "$sf" ]; then  # O(1)
-      [ -d "${sf%/*}" ] || mkdir -p "${sf%/*}"  # O(1)
-      now="${EPOCHREALTIME-}"; if [ -n "$now" ]; then now="${now%%[.,]*}"; else now=$(date +%s); fi  # O(1)
-      printf '%s\n' "$now" > "$sf"  # O(1)
-    fi  # O(1)
-    sl_tel_emit session_start "\"source\":\"$tel_src\",\"duration_s\":null"  # O(1)
-  } >/dev/null 2>&1 || true  # O(1)
-  set -eu  # O(1)
-fi  # O(1)
+re_src='"source"[[:space:]]*:[[:space:]]*"(startup|clear|compact)"'
+if [ -n "$sid" ] && [[ $input =~ $re_src ]]; then
+  tel_src="${BASH_REMATCH[1]}"
+  {
+    set +eu  # telemetry fails open: no unbound variable or failed read ends the hook (#1036)
+    . "${0%/*}/telemetry.sh"
+    SL_TEL_SESSION="$sid"
+    re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+    [[ $input =~ $re_cwd ]] && SL_TEL_CWD="${BASH_REMATCH[1]}"
+    if _sl_tel_on && sl_tel_session_file "$sid" start && sf="$SL_TEL_FILE" && [ ! -e "$sf" ]; then
+      [ -d "${sf%/*}" ] || mkdir -p "${sf%/*}"
+      now="${EPOCHREALTIME-}"; if [ -n "$now" ]; then now="${now%%[.,]*}"; else now=$(date +%s); fi
+      printf '%s\n' "$now" > "$sf"
+    fi
+    sl_tel_emit session_start "\"source\":\"$tel_src\",\"duration_s\":null"
+  } >/dev/null 2>&1 || true
+  set -eu
+fi
 # /clear starts a new session id in the same Claude process: hand that process's binding (line 2 = CLAUDE_PID, written
 # by sl) and folder ownership to the new id, so a pending gate and its replies stay with the conversation.
-re_clear='"source"[[:space:]]*:[[:space:]]*"clear"'  # O(1)
-if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ ]]; then  # O(input)
-  sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"  # O(1)
-  hits=0; hf=""; hpath=""; hpid=""  # O(1)
-  for f in "$sessions"/*; do  # O(b) bindings
-    [ -f "$f" ] || continue  # O(1)
-    old="${f##*/}"; [ "$old" != "$sid" ] || continue  # O(1)
-    bpath=""; bpid=""; { IFS= read -r bpath || true; IFS= read -r bpid || true; } < "$f"  # O(1)
-    bpath="${bpath%$'\r'}"; bpid="${bpid%$'\r'}"  # O(1)
-    [ "$bpid" = "$CLAUDE_PID" ] && [ -d "$bpath" ] || continue  # O(1)
-    owner=""; [ ! -f "$bpath/session" ] || { IFS= read -r owner < "$bpath/session" || true; }  # O(1)
-    [ "${owner%$'\r'}" = "$old" ] || continue  # O(1)
-    hits=$((hits + 1)); hf="$f"; hpath="$bpath"; hpid="$bpid"  # O(1)
-  done  # O(1)
-  if [ "$hits" = 1 ]; then  # two sessions in one process: ambiguous, hand nothing over | O(1)
-    if printf '%s\n' "$sid" > "$hpath/session" 2>/dev/null; then  # O(1)
-      printf '%s\n%s\n' "$hpath" "$hpid" > "$sessions/$sid" 2>/dev/null || true  # O(1)
-      rm -f "$hf"  # O(1)
-    fi  # O(1)
-  fi  # O(1)
-fi  # O(1)
+re_clear='"source"[[:space:]]*:[[:space:]]*"clear"'
+if [ -n "$sid" ] && [[ $input =~ $re_clear ]] && [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ ]]; then
+  sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
+  hits=0; hf=""; hpath=""; hpid=""
+  for f in "$sessions"/*; do  # bindings
+    [ -f "$f" ] || continue
+    old="${f##*/}"; [ "$old" != "$sid" ] || continue
+    bpath=""; bpid=""; { IFS= read -r bpath || true; IFS= read -r bpid || true; } < "$f"
+    bpath="${bpath%$'\r'}"; bpid="${bpid%$'\r'}"
+    [ "$bpid" = "$CLAUDE_PID" ] && [ -d "$bpath" ] || continue
+    owner=""; [ ! -f "$bpath/session" ] || { IFS= read -r owner < "$bpath/session" || true; }
+    [ "${owner%$'\r'}" = "$old" ] || continue
+    hits=$((hits + 1)); hf="$f"; hpath="$bpath"; hpid="$bpid"
+  done
+  if [ "$hits" = 1 ]; then  # two sessions in one process: ambiguous, hand nothing over
+    if printf '%s\n' "$sid" > "$hpath/session" 2>/dev/null; then
+      printf '%s\n%s\n' "$hpath" "$hpid" > "$sessions/$sid" 2>/dev/null || true
+      rm -f "$hf"
+    fi
+  fi
+fi
 
 # A closed stdout (EPIPE) must not fail the hook: ignore SIGPIPE, hide the write error, exit 0.
-emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }  # O(s)
+emit_json() { trap '' PIPE; printf "$@" 2>/dev/null || true; }
 
 # A delegated T3 child does the brief itself: the note only, and its folder's marker stays.
-if [ "$SL_HARNESS" = t3-child ]; then  # O(1)
-  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no subagents unless the brief asks for them."  # O(1)
-  exit 0  # O(1)
-fi  # O(1)
+if [ "$SL_HARNESS" = t3-child ]; then
+  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "You are a delegated T3 child thread. Do the brief yourself: start no superlite run, no reviewer and no subagents unless the brief asks for them."
+  exit 0
+fi
 
 # A compaction (manual, automatic or idle): the continuation text is added to the context further down.
-re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'  # O(1)
+re_compact='"source"[[:space:]]*:[[:space:]]*"compact"'
 
 # A new session (startup or /clear) ends any inline-flow marker (#148); /compact keeps it.
-re_new='"source"[[:space:]]*:[[:space:]]*"(startup|clear)"'  # O(1)
-if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
-  if superlite_state 2>/dev/null && [ -n "$SL_SD" ] && [ -d "$SL_SD" ]; then  # O(1)
-    rm -f "$SL_SD/inline-flow.json" "$SL_SD/worktree.json" 2>/dev/null || true  # O(1)
+re_new='"source"[[:space:]]*:[[:space:]]*"(startup|clear)"'
+if [ -n "$sid" ] && [ "$SL_HARNESS" != t3-unknown ] && [[ $input =~ $re_new ]] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then
+  if superlite_state 2>/dev/null && [ -n "$SL_SD" ] && [ -d "$SL_SD" ]; then
+    rm -f "$SL_SD/inline-flow.json" "$SL_SD/worktree.json" 2>/dev/null || true
     # Drop the nudge stamps (last-compact, last-compact.<sid>) and the hint markers (compact-hint.<sid>) of sessions that
     # no longer exist (#466): a marker stays while its session is this one or still has a binding. Not in a fleet pane,
     # and not in a folder another live session owns.
-    if [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then  # O(1)
-      sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"  # O(1)
-      owner=""; [ ! -f "$SL_SD/session" ] || { IFS= read -r owner < "$SL_SD/session" || true; }  # O(1)
-      owner="${owner%$'\r'}"  # O(1)
-      if [ -z "$owner" ] || [ "$owner" = "$sid" ] || [ ! -f "$sessions/$owner" ]; then  # O(1)
-        re_marker='^compact-hint\.([A-Za-z0-9_-]+)$'  # O(1)
-        stale=()  # O(1)
-        shopt -s nullglob  # O(1)
-        for f in "$SL_SD"/last-compact "$SL_SD"/last-compact.* "$SL_SD"/compact-hint.*; do  # O(n) entries
-          [ -f "$f" ] || continue  # O(1)
-          name="${f##*/}"  # O(1)
-          case "$name" in  # O(1)
-            last-compact) stale+=("$f") ;;  # O(1)
-            last-compact.*) [[ ${name#last-compact.} =~ ^[A-Za-z0-9_-]+$ ]] && stale+=("$f") ;;  # O(1)
-            *) if [[ $name =~ $re_marker ]]; then  # O(1)
-                 old="${BASH_REMATCH[1]}"  # O(1)
-                 if [ "$old" != "$sid" ] && [ ! -f "$sessions/$old" ]; then stale+=("$f"); fi  # O(1)
-               fi ;;  # O(1)
-          esac  # O(1)
-        done  # O(1)
-        shopt -u nullglob  # O(1)
-        if [ "${#stale[@]}" -gt 0 ]; then rm -f "${stale[@]}" 2>/dev/null || true; fi  # O(n) one process
-      fi  # O(1)
-    fi  # O(1)
-  fi  # O(1)
-fi  # O(1)
+    if [ -z "${SUPERLITE_FLEET_WORKER:-}" ]; then
+      sessions="${SUPERLITE_HOME:-$HOME/.superlite}/sessions"
+      owner=""; [ ! -f "$SL_SD/session" ] || { IFS= read -r owner < "$SL_SD/session" || true; }
+      owner="${owner%$'\r'}"
+      if [ -z "$owner" ] || [ "$owner" = "$sid" ] || [ ! -f "$sessions/$owner" ]; then
+        re_marker='^compact-hint\.([A-Za-z0-9_-]+)$'
+        stale=()
+        shopt -s nullglob
+        for f in "$SL_SD"/last-compact "$SL_SD"/last-compact.* "$SL_SD"/compact-hint.*; do  # entries
+          [ -f "$f" ] || continue
+          name="${f##*/}"
+          case "$name" in
+            last-compact) stale+=("$f") ;;
+            last-compact.*) [[ ${name#last-compact.} =~ ^[A-Za-z0-9_-]+$ ]] && stale+=("$f") ;;
+            *) if [[ $name =~ $re_marker ]]; then
+                 old="${BASH_REMATCH[1]}"
+                 if [ "$old" != "$sid" ] && [ ! -f "$sessions/$old" ]; then stale+=("$f"); fi
+               fi ;;
+          esac
+        done
+        shopt -u nullglob
+        if [ "${#stale[@]}" -gt 0 ]; then rm -f "${stale[@]}" 2>/dev/null || true; fi  # one process
+      fi
+    fi
+  fi
+fi
 
 # Fleet worker: a short worker note instead of the start menu. printf only (no heredoc).
-if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ]; then  # O(1)
-  case "${SUPERLITE_FLEET_ROLE:-implementer}" in  # a known brief role gets the brief note; any other value keeps the implementer note | O(1)
-    fixer|package-reviewer|final-reviewer|research|checker|writer)  # O(1)
-      wnote="You are superlite fleet worker ${SUPERLITE_FLEET_WORKER} (${SUPERLITE_FLEET_ROLE}, ${SUPERLITE_FLEET_AGENT:-superlite:implementer}). The coordinator sends one brief file: do what it says, then end with the status line and the JSON block it asks for. Do not start a superlite run."  # O(1)
-      ;;  # O(1)
-    *)  # O(1)
-      wnote="You are superlite fleet worker ${SUPERLITE_FLEET_WORKER} (${SUPERLITE_FLEET_AGENT:-superlite:implementer}). The coordinator sends your task as a message; build it, then finish with your report. Do not start a superlite run."  # O(1)
-      ;;  # O(1)
-  esac  # O(1)
-  if [ -n "${SUPERLITE_FLEET_MCP_NOTE:-}" ]; then  # a T3 worker's MCP usage note, JSON-escaped like escape_for_json | O(1)
-    mnote="${SUPERLITE_FLEET_MCP_NOTE//\\/\\\\}"  # O(s)
-    mnote="${mnote//\"/\\\"}"  # O(s)
-    mnote="${mnote//$'\r'/}"  # O(s)
-    mnote="${mnote//$'\n'/\\n}"  # O(s)
-    mnote="${mnote//$'\t'/\\t}"  # O(s)
-    mnote="${mnote//[[:cntrl:]]/}"  # any other control character would make the JSON invalid | O(s)
-    wnote="${wnote} ${mnote}"  # O(s)
-  fi  # O(1)
-  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$wnote"  # O(1)
-  exit 0  # O(1)
-fi  # O(1)
+if [ -n "${SUPERLITE_FLEET_WORKER:-}" ] && [ "${SUPERLITE_FLEET_ROLE:-}" != lead ]; then
+  case "${SUPERLITE_FLEET_ROLE:-implementer}" in  # a known brief role gets the brief note; any other value keeps the implementer note
+    fixer|package-reviewer|final-reviewer|research|checker|writer)
+      wnote="You are superlite fleet worker ${SUPERLITE_FLEET_WORKER} (${SUPERLITE_FLEET_ROLE}, ${SUPERLITE_FLEET_AGENT:-superlite:implementer}). The coordinator sends one brief file: do what it says, then end with the status line and the JSON block it asks for. Do not start a superlite run."
+      ;;
+    *)
+      wnote="You are superlite fleet worker ${SUPERLITE_FLEET_WORKER} (${SUPERLITE_FLEET_AGENT:-superlite:implementer}). The coordinator sends your task as a message; build it, then finish with your report. Do not start a superlite run."
+      ;;
+  esac
+  if [ -n "${SUPERLITE_FLEET_MCP_NOTE:-}" ]; then  # a T3 worker's MCP usage note, JSON-escaped like escape_for_json
+    mnote="${SUPERLITE_FLEET_MCP_NOTE//\\/\\\\}"
+    mnote="${mnote//\"/\\\"}"
+    mnote="${mnote//$'\r'/}"
+    mnote="${mnote//$'\n'/\\n}"
+    mnote="${mnote//$'\t'/\\t}"
+    mnote="${mnote//[[:cntrl:]]/}"  # any other control character would make the JSON invalid
+    wnote="${wnote} ${mnote}"
+  fi
+  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$wnote"
+  exit 0
+fi
 
-case "$0" in */*|*\\*) SCRIPT_DIR="${0%[/\\]*}";; *) SCRIPT_DIR=".";; esac  # O(1)
-PLUGIN_ROOT="${SCRIPT_DIR}/.."  # O(1)
+case "$0" in */*|*\\*) SCRIPT_DIR="${0%[/\\]*}";; *) SCRIPT_DIR=".";; esac
+PLUGIN_ROOT="${SCRIPT_DIR}/.."
 
 # Builtins only: no cat, dirname or subshell on a normal start.
-skill_md="${PLUGIN_ROOT}/skills/using-superlite/SKILL.md"  # O(1)
-content=""  # O(1)
-if [ -r "$skill_md" ] && IFS= read -r -d '' content 2>/dev/null < "$skill_md" || [ -n "$content" ]; then  # read -d '' returns 1 at EOF | O(s)
-  while [[ $content == *$'\n' ]]; do content="${content%$'\n'}"; done  # O(s) strip trailing newlines like $(...)
-else  # O(1)
-  content="Error reading using-superlite skill"  # O(1)
-fi  # O(1)
+skill_md="${PLUGIN_ROOT}/skills/using-superlite/SKILL.md"
+content=""
+if [ -r "$skill_md" ] && IFS= read -r -d '' content 2>/dev/null < "$skill_md" || [ -n "$content" ]; then  # read -d '' returns 1 at EOF
+  while [[ $content == *$'\n' ]]; do content="${content%$'\n'}"; done  # strip trailing newlines like $(...)
+else
+  content="Error reading using-superlite skill"
+fi
 
-escape_for_json() {  # sets escaped, prints nothing | O(s)
-    local s="$1"  # O(s)
-    s="${s//\\/\\\\}"  # O(s)
-    s="${s//\"/\\\"}"  # O(s)
-    s="${s//$'\r'/}"  # O(s) drop CR: a CRLF checkout must not change the text
-    s="${s//$'\n'/\\n}"  # O(s)
-    s="${s//$'\t'/\\t}"  # O(s)
-    escaped="$s"  # O(s)
-}  # O(1)
+escape_for_json() {  # sets escaped, prints nothing
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\r'/}"  # drop CR: a CRLF checkout must not change the text
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\t'/\\t}"
+    escaped="$s"
+}
 
 # T3 Code: its tool notes follow the skill text; an unidentified thread also gets the unknown note.
-if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then  # O(1)
-  t3page=""  # O(1)
-  if [ -r "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" ] && IFS= read -r -d '' t3page 2>/dev/null < "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" || [ -n "$t3page" ]; then  # O(p)
-    while [[ $t3page == *$'\n' ]]; do t3page="${t3page%$'\n'}"; done  # O(p)
-    content="${content}"$'\n\n'"${t3page}"  # O(s)
-  fi  # O(1)
-  if [ "$SL_HARNESS" = t3-unknown ]; then  # O(1)
-    content="${content}"$'\n\n'"superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the check succeeds, which every prompt retries; if it keeps failing, run /clear."  # O(s)
-  fi  # O(1)
-fi  # O(1)
+if [ "$SL_HARNESS" = t3 ] || [ "$SL_HARNESS" = t3-unknown ]; then
+  t3page=""
+  if [ -r "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" ] && IFS= read -r -d '' t3page 2>/dev/null < "${PLUGIN_ROOT}/skills/using-superlite/references/t3-tools.md" || [ -n "$t3page" ]; then
+    while [[ $t3page == *$'\n' ]]; do t3page="${t3page%$'\n'}"; done
+    content="${content}"$'\n\n'"${t3page}"
+  fi
+  if [ "$SL_HARNESS" = t3-unknown ]; then
+    content="${content}"$'\n\n'"superlite could not identify this T3 thread (the T3 check failed): superlite run starts refuse until the check succeeds, which every prompt retries; if it keeps failing, run /clear."
+  fi
+fi
 
 # Project state hint for the start menu: bash builtins only (no spawned process).
-state="empty folder"  # O(1)
-shopt -s nullglob dotglob  # O(1)
-entries=(./*)  # O(n) directory entries
-sd=.superlite  # O(1)
-if [ -f "$sd/stable.json" ] || [ -f "$sd/prime.md" ] || [ -f "$sd/pool.json" ]; then  # a run's own files, not just the orchestrator flag | O(1)
-  state="run in progress"  # O(1)
-elif [ -d .git ] || [ "${#entries[@]}" -gt 0 ]; then  # O(1)
-  state="existing code"  # O(1)
-fi  # O(1)
-shopt -u nullglob dotglob  # O(1)
+state="empty folder"
+shopt -s nullglob dotglob
+entries=(./*)  # directory entries
+sd=.superlite
+if [ -f "$sd/stable.json" ] || [ -f "$sd/prime.md" ] || [ -f "$sd/pool.json" ]; then  # a run's own files, not just the orchestrator flag
+  state="run in progress"
+elif [ -d .git ] || [ "${#entries[@]}" -gt 0 ]; then
+  state="existing code"
+fi
+shopt -u nullglob dotglob
 content="${content}"$'
 
-'"Project state: ${state}."  # O(s)
+'"Project state: ${state}."
 
 # Name the running copy: the physical plugin root (pwd -P) and its version, so no one searches for another copy.
-cwd_gone=""  # set when the hook cannot return to the launch folder (deleted): it then sits in the plugin root | O(1)
-if cd -P -- "$PLUGIN_ROOT" 2>/dev/null; then  # O(1)
-  root="$PWD"  # O(1)
-  { [ -n "${OLDPWD:-}" ] && cd -- "$OLDPWD" 2>/dev/null; } || cwd_gone=1  # O(1)
-else  # O(1)
-  root="$PLUGIN_ROOT"  # O(1)
-fi  # O(1)
-version="unknown"  # O(1)
-re_ver='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'  # O(1)
-if [ -f "$root/package.json" ]; then  # O(1)
-  pkg=$(<"$root/package.json") || pkg=""  # O(pkg) builtin read, no spawned process
-  [[ $pkg =~ $re_ver ]] && version="${BASH_REMATCH[1]}"  # O(pkg)
-fi  # O(1)
+cwd_gone=""  # set when the hook cannot return to the launch folder (deleted): it then sits in the plugin root
+if cd -P -- "$PLUGIN_ROOT" 2>/dev/null; then
+  root="$PWD"
+  { [ -n "${OLDPWD:-}" ] && cd -- "$OLDPWD" 2>/dev/null; } || cwd_gone=1
+else
+  root="$PLUGIN_ROOT"
+fi
+version="unknown"
+re_ver='"version"[[:space:]]*:[[:space:]]*"([^"]+)"'
+if [ -f "$root/package.json" ]; then
+  pkg=$(<"$root/package.json") || pkg=""  # builtin read, no spawned process
+  [[ $pkg =~ $re_ver ]] && version="${BASH_REMATCH[1]}"
+fi
 content="${content}"$'
-'"superlite ${version} at ${root}: run its tools as ${root}/skills/subagent-driven-development/scripts/sl <tool>; never search for another copy."  # O(s)
+'"superlite ${version} at ${root}: run its tools as ${root}/skills/subagent-driven-development/scripts/sl <tool>; never search for another copy."
 
 # Project corrections (docs/superlite/corrections.md, relative to the hook's folder): its "- " lines after a leading `---` block (#1795), then, in a linked
 # worktree, the main checkout's lines not yet there (#1479); a file over 2,048 bytes adds none. Then the line that tells
 # the session to record a user correction. Builtins only; any failure adds nothing.
-clines=""  # O(1)
-add_corrections() {  # $1 = file; $2 non-empty: only lines not yet in clines, case-insensitively | O(c^2)
-  local ctext="" cl clc csize ncm="" fm  # O(1)
-  [ -f "$1" ] && IFS= read -r -d '' ctext 2>/dev/null < "$1" || [ -n "$ctext" ] || return 0  # read -d '' returns 1 at EOF | O(c)
-  clc="${LC_ALL-unset}"  # O(1)
-  LC_ALL=C  # the size limit counts bytes, as the readers do | O(1)
-  csize="${#ctext}"  # O(1)
-  if [ "$clc" = unset ]; then unset LC_ALL; else LC_ALL="$clc"; fi  # O(1)
-  [ "$csize" -le 2048 ] || return 0  # O(1)
-  ctext="${ctext//$'\r\n'/$'\n'}"  # O(c)
-  if [[ $ctext == $'---\n'* ]]; then  # a leading frontmatter block is not read, as corrections._frontmatter (#1795) | O(1)
-    fm="${ctext#*$'\n'}"  # O(c)
-    while :; do  # O(c) lines
-      cl="${fm%%$'\n'*}"  # O(c)
-      clc="${cl%"${cl##*[![:space:]]}"}"  # O(1) right trim
-      if [ "$clc" = "---" ]; then  # O(1)
-        if [ "$cl" = "$fm" ]; then ctext=""; else ctext="${fm#*$'\n'}"; fi  # O(c)
-        break  # O(1)
-      fi  # O(1)
-      [ "$cl" != "$fm" ] || break  # no closing line: the text stays whole | O(1)
-      fm="${fm#*$'\n'}"  # O(c)
-    done  # O(1)
-  fi  # O(1)
-  ctext="${ctext//$'\r'/}"  # O(c)
-  if shopt -q nocasematch; then ncm=1; fi  # O(1)
-  shopt -s nocasematch  # O(1)
-  while [ -n "$ctext" ]; do  # O(c) lines
-    cl="${ctext%%$'\n'*}"  # O(c)
-    if [ "$cl" = "$ctext" ]; then ctext=""; else ctext="${ctext#*$'\n'}"; fi  # O(c)
-    [[ $cl == "- "* ]] || continue  # O(1)
-    if [ -n "${2:-}" ] && [[ $clines$'\n' == *$'\n'"$cl"$'\n'* ]]; then continue; fi  # O(c)
-    clines="${clines}"$'\n'"${cl}"  # O(c)
-  done  # O(1)
-  [ -n "$ncm" ] || shopt -u nocasematch  # O(1)
-}  # O(1)
-main_checkout() {  # sets main from a linked worktree's .git file ("gitdir: <main>/.git/worktrees/<name>"), else "" | O(1)
-  local gl="" gd wn  # O(1)
-  main=""  # O(1)
-  [ -f .git ] && IFS= read -r gl 2>/dev/null < .git || [ -n "$gl" ] || return 0  # O(1)
-  gl="${gl#"${gl%%[![:space:]]*}"}"; gl="${gl%"${gl##*[![:space:]]}"}"  # O(1) strip, CR included
-  [[ $gl == "gitdir: "* ]] || return 0  # O(1)
-  gd="${gl#gitdir: }"  # O(1)
-  gd="${gd#"${gd%%[![:space:]]*}"}"  # O(1)
-  while [[ $gd == */ ]]; do gd="${gd%/}"; done  # O(1)
-  [[ $gd == */.git/worktrees/* ]] || return 0  # O(1)
-  wn="${gd##*/.git/worktrees/}"  # O(1)
-  [ -n "$wn" ] && [[ $wn != */* ]] || return 0  # O(1)
-  gd="${gd%/.git/worktrees/*}"  # O(1)
-  [ -n "$gd" ] && [ -d "$gd/.git" ] && ! [ "$gd" -ef . ] || return 0  # O(1)
-  main="$gd"  # O(1)
-}  # O(1)
-if [ -z "$cwd_gone" ]; then  # O(1)
-  add_corrections docs/superlite/corrections.md  # O(c^2)
-  main_checkout  # O(1)
-  [ -z "$main" ] || add_corrections "$main/docs/superlite/corrections.md" new  # O(c^2)
-  if [ -n "$clines" ]; then  # O(1)
-    content="${content}"$'\n\n'"Project corrections (binding, from the user; docs/superlite/corrections.md):${clines}"  # O(s)
-  fi  # O(1)
-fi  # O(1)
-content="${content}"$'\n\n''When the user corrects you in a way later runs need, record it: sl corrections add "<rule>".'  # O(s)
+clines=""
+add_corrections() {  # $1 = file; $2 non-empty: only lines not yet in clines, case-insensitively
+  local ctext="" cl clc csize ncm="" fm
+  [ -f "$1" ] && IFS= read -r -d '' ctext 2>/dev/null < "$1" || [ -n "$ctext" ] || return 0  # read -d '' returns 1 at EOF
+  clc="${LC_ALL-unset}"
+  LC_ALL=C  # the size limit counts bytes, as the readers do
+  csize="${#ctext}"
+  if [ "$clc" = unset ]; then unset LC_ALL; else LC_ALL="$clc"; fi
+  [ "$csize" -le 2048 ] || return 0
+  ctext="${ctext//$'\r\n'/$'\n'}"
+  if [[ $ctext == $'---\n'* ]]; then  # a leading frontmatter block is not read, as corrections._frontmatter (#1795)
+    fm="${ctext#*$'\n'}"
+    while :; do
+      cl="${fm%%$'\n'*}"
+      clc="${cl%"${cl##*[![:space:]]}"}"  # right trim
+      if [ "$clc" = "---" ]; then
+        if [ "$cl" = "$fm" ]; then ctext=""; else ctext="${fm#*$'\n'}"; fi
+        break
+      fi
+      [ "$cl" != "$fm" ] || break  # no closing line: the text stays whole
+      fm="${fm#*$'\n'}"
+    done
+  fi
+  ctext="${ctext//$'\r'/}"
+  if shopt -q nocasematch; then ncm=1; fi
+  shopt -s nocasematch
+  while [ -n "$ctext" ]; do  # lines
+    cl="${ctext%%$'\n'*}"
+    if [ "$cl" = "$ctext" ]; then ctext=""; else ctext="${ctext#*$'\n'}"; fi
+    [[ $cl == "- "* ]] || continue
+    if [ -n "${2:-}" ] && [[ $clines$'\n' == *$'\n'"$cl"$'\n'* ]]; then continue; fi
+    clines="${clines}"$'\n'"${cl}"
+  done
+  [ -n "$ncm" ] || shopt -u nocasematch
+}
+main_checkout() {  # sets main from a linked worktree's .git file ("gitdir: <main>/.git/worktrees/<name>"), else ""
+  local gl="" gd wn
+  main=""
+  [ -f .git ] && IFS= read -r gl 2>/dev/null < .git || [ -n "$gl" ] || return 0
+  gl="${gl#"${gl%%[![:space:]]*}"}"; gl="${gl%"${gl##*[![:space:]]}"}"  # strip, CR included
+  [[ $gl == "gitdir: "* ]] || return 0
+  gd="${gl#gitdir: }"
+  gd="${gd#"${gd%%[![:space:]]*}"}"
+  while [[ $gd == */ ]]; do gd="${gd%/}"; done
+  [[ $gd == */.git/worktrees/* ]] || return 0
+  wn="${gd##*/.git/worktrees/}"
+  [ -n "$wn" ] && [[ $wn != */* ]] || return 0
+  gd="${gd%/.git/worktrees/*}"
+  [ -n "$gd" ] && [ -d "$gd/.git" ] && ! [ "$gd" -ef . ] || return 0
+  main="$gd"
+}
+if [ -z "$cwd_gone" ]; then
+  add_corrections docs/superlite/corrections.md
+  main_checkout
+  [ -z "$main" ] || add_corrections "$main/docs/superlite/corrections.md" new
+  if [ -n "$clines" ]; then
+    content="${content}"$'\n\n'"Project corrections (binding, from the user; docs/superlite/corrections.md):${clines}"
+  fi
+fi
+content="${content}"$'\n\n''When the user corrects you in a way later runs need, record it: sl corrections add "<rule>".'
 
 # After a compaction a session with a run (main or a batch lead; a worker left above) is told how to go on and shown the
 # run state (compact_text.py: `sl status` lines, capped). Off with SUPERLITE_NO_AUTOCOMPACT=1; any failure adds nothing.
-if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then  # O(input)
-  if superlite_state 2>/dev/null && { superlite_has_run || [ -f "$SL_SD/worktree.json" ]; }; then  # O(1)
-    superlite_tools  # O(1)
-    more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" "$sid" 2>/dev/null) || more=""  # O(state) + one process
-    if [ -n "$more" ]; then  # O(1)
+if [ -z "$cwd_gone" ] && [[ $input =~ $re_compact ]] && [ "${SUPERLITE_NO_AUTOCOMPACT:-}" != 1 ] && . "${0%/*}/superlite-state.sh" 2>/dev/null; then
+  if superlite_state 2>/dev/null && { superlite_has_run || [ -f "$SL_SD/worktree.json" ]; }; then
+    superlite_tools
+    more=$("$SL_PY" "$SL_ROOT/skills/subagent-driven-development/scripts/compact_text.py" continuation "$SL_SD" "$sid" 2>/dev/null) || more=""
+    if [ -n "$more" ]; then
       content="${content}"$'
 
-'"${more}"  # O(s)
-    fi  # O(1)
-  fi  # O(1)
-fi  # O(1)
+'"${more}"
+    fi
+  fi
+fi
 
-escaped=""; escape_for_json "$content"  # O(s)
-lead_note=""  # O(1)
-if [ "${SUPERLITE_FLEET_ROLE:-}" = lead ]; then  # a batch lead runs as an AI orchestrator with the full context | O(1)
-  lid="${SUPERLITE_FLEET_WORKER:-}"  # O(1)
-  [[ $lid =~ ^W[0-9]{1,4}$ ]] || lid="W?"  # O(1)
-  lead_note="You are superlite batch lead ${lid}. Your brief arrives as your first message; follow it as an AI orchestrator. AskUserQuestion is off: write a new major decision to .superlite/question.json and end your turn with Status: NEEDS_DECISION. Never end your turn while your fleet workers run.\n\n"  # O(1)
-fi  # O(1)
-session_context="${lead_note}You have superlite. Its 'superlite:using-superlite' skill follows; load other skills with the Skill tool.\n\n${escaped}"  # O(s)
+escaped=""; escape_for_json "$content"
+lead_note=""
+if [ "${SUPERLITE_FLEET_ROLE:-}" = lead ]; then  # a batch lead runs as an AI orchestrator with the full context
+  lid="${SUPERLITE_FLEET_WORKER:-}"
+  [[ $lid =~ ^W[0-9]{1,4}$ ]] || lid="W?"
+  lead_note="You are superlite batch lead ${lid}. Your brief arrives as your first message; follow it as an AI orchestrator. AskUserQuestion is off: write a new major decision to .superlite/question.json and end your turn with Status: NEEDS_DECISION. Never end your turn while your fleet workers run.\n\n"
+fi
+session_context="${lead_note}You have superlite. Its 'superlite:using-superlite' skill follows; load other skills with the Skill tool.\n\n${escaped}"
 
 # Emit only the field the current platform consumes:
 # - Claude Code sets CLAUDE_PLUGIN_ROOT and expects hookSpecificOutput.additionalContext (nested); it reads BOTH forms, so never emit both.
 # - No CLAUDE_PLUGIN_ROOT (a hand run, a test): top-level additionalContext.
 # printf only (no heredoc) to avoid the bash 5.3+ heredoc hang.
-if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then  # O(1)
-  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$session_context"  # O(s)
-else  # O(1)
-  emit_json '{"additionalContext":"%s"}\n' "$session_context"  # O(s)
-fi  # O(1)
+if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+  emit_json '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$session_context"
+else
+  emit_json '{"additionalContext":"%s"}\n' "$session_context"
+fi
 
-exit 0  # O(1)
+exit 0

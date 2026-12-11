@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from _fixtures import FIXTURES
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "skills" / "subagent-driven-development" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -13,7 +15,7 @@ sys.path.insert(0, str(SCRIPTS))
 import wave0  # noqa: E402
 import plan_tools as pt  # noqa: E402
 
-REAL = ROOT / "docs" / "plans" / "2026-10-27-field-report-fixes.md"
+REAL = FIXTURES / "plans" / "2026-10-27-field-report-fixes.md"
 
 PLAN = """# Plan
 **Goal:** g

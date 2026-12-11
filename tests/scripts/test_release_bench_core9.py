@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from test_plan_tools import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
-import release  # noqa: E402
+import tools  # noqa: E402
+from tools.release import release  # noqa: E402
 from test_release import fx, go, kinds, repo, _no_publish  # noqa: E402,F401
 
 def sl(fx):
@@ -39,7 +40,7 @@ def test_run_live_inherits_stderr(monkeypatch, capfd):
 
 def test_bench_step_uses_the_root_launcher(fx):
     assert go(fx, "minor") == 0
-    own = str(Path(release.__file__).resolve().parent / "sl")
+    own = tools.SL  # this checkout's launcher
     assert sl(fx) != own
     assert [c[2] for c in bench(fx)] == ["run", "gate", "baseline"]
     assert not [c for c in fx["cmds"] if c[:2] == [own, "bench"]]

@@ -10,7 +10,7 @@ from test_golden import CASE, Fake, _attempt_args, env, flaky  # noqa: F401
 from test_plan_tools import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-import golden  # noqa: E402
+from tools.golden import golden  # noqa: E402
 import jsonfile  # noqa: E402
 import opinion_results  # noqa: E402
 import run_config  # noqa: E402

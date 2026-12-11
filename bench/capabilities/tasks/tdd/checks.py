@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "subagent-driven-development" / "scripts"))
-import bench_events  # noqa: E402
-from bench_record import Checkpoint  # noqa: E402
+from tools.bench import bench_events  # noqa: E402
+from tools.bench.bench_record import Checkpoint  # noqa: E402
 
 _SUMMARY = re.compile(r"tests(?: \([^)]*\))?: (\d+) passed, (\d+) failed")
 _FOREGROUND = re.compile(r"(\d+) (\d+) (\d+) \d+(?:\.\d+)?")  # passed failed skipped seconds, a whole line of a foreground run

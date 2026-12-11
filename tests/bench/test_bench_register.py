@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_record  # noqa: E402
+from tools.bench import bench_record  # noqa: E402
 
 CAP = ROOT / "bench" / "capabilities"
 METRICS = json.loads((CAP / "metrics.json").read_text(encoding="utf-8"))
@@ -145,7 +145,7 @@ BUCKETS = {
 }
 
 
-def test_weights_match_model_table():  # O(models)
+def test_weights_match_model_table():
     table = json.loads((ROOT / "skills" / "subagent-driven-development" / "config" / "models.json").read_text(encoding="utf-8"))["models"]
     ref = table["sonnet"]["input"]
     assert set(WEIGHTS["models"]) == set(table) | {FULL_IDS[a] for a in table}
@@ -156,5 +156,5 @@ def test_weights_match_model_table():  # O(models)
         assert WEIGHTS["models"][FULL_IDS[alias]] == WEIGHTS["models"][alias], alias
 
 
-def test_weights_reference_is_one():  # O(1)
+def test_weights_reference_is_one():
     assert WEIGHTS["models"]["sonnet"]["fresh_input"] == 1.0

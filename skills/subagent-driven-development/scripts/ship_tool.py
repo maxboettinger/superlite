@@ -10,32 +10,32 @@ import sys
 import state
 
 
-_WARNED: set[tuple[str, str]] = set()  # the invalid values already warned of, per config file | O(1)
+_WARNED: set[tuple[str, str]] = set()  # the invalid values already warned of, per config file
 
 
-def valid(text: str) -> bool:  # a bare command name: no path separator, no space | O(n)
-    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", text) is not None  # O(n)
+def valid(text: str) -> bool:  # a bare command name: no path separator, no space
+    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", text) is not None
 
 
-def name() -> str | None:  # env first (an empty value means unset), then machine.json | O(1)
-    env = os.environ.get("SUPERLITE_SHIP_TOOL")  # O(1)
-    if env is not None:  # O(1)
-        return env if valid(env) else None  # O(1)
-    try:  # O(1)
-        data = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))  # O(1)
-    except (OSError, ValueError):  # O(1)
-        return None  # O(1)
-    text = data.get("ship_tool") if isinstance(data, dict) else None  # O(1)
-    if not isinstance(text, str):  # O(1)
-        return None  # O(1)
-    if not valid(text):  # O(1)
-        key = (str(state.home()), text)  # O(1)
-        if key not in _WARNED:  # warn once per process (#1648) | O(1)
-            _WARNED.add(key)  # O(1)
-            print(f"superlite: ignoring ship_tool {text}: not a command name", file=sys.stderr)  # O(1)
-        return None  # O(1)
-    return text  # O(1)
+def name() -> str | None:  # env first (an empty value means unset), then machine.json
+    env = os.environ.get("SUPERLITE_SHIP_TOOL")
+    if env is not None:
+        return env if valid(env) else None
+    try:
+        data = json.loads((state.home() / "machine.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    text = data.get("ship_tool") if isinstance(data, dict) else None
+    if not isinstance(text, str):
+        return None
+    if not valid(text):
+        key = (str(state.home()), text)
+        if key not in _WARNED:  # warn once per process (#1648)
+            _WARNED.add(key)
+            print(f"superlite: ignoring ship_tool {text}: not a command name", file=sys.stderr)
+        return None
+    return text
 
 
-def missing(what: str) -> str:  # O(1)
-    return f'no ship tool configured for {what}: set "ship_tool" in {state.home()}/machine.json or SUPERLITE_SHIP_TOOL (docs/config.md)'  # O(1)
+def missing(what: str) -> str:
+    return f'no ship tool configured for {what}: set "ship_tool" in {state.home()}/machine.json or SUPERLITE_SHIP_TOOL (docs/config.md)'

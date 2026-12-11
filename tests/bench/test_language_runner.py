@@ -24,7 +24,8 @@ exit 0
 
 def test_default_task_config_is_python(tmp_path):
     cfg = harness.load_task_cfg(None)
-    assert cfg == {"language": "python", "extensions": [".py"], "src_dirs": ["src"], "needs_node": False}
+    assert cfg == {"language": "python", "extensions": [".py"], "src_dirs": ["src"], "needs_node": False,
+                   "vendor": []}
     assert harness.load_task_cfg(tmp_path) == cfg  # no task.yaml
 
 
@@ -34,7 +35,7 @@ def test_task_yaml_overrides(tmp_path):
         encoding="utf-8")
     cfg = harness.load_task_cfg(tmp_path)
     assert cfg == {"language": "typescript", "extensions": [".ts", ".tsx"], "src_dirs": ["src", "lib"],
-                   "needs_node": True}
+                   "needs_node": True, "vendor": []}
 
 
 def test_src_loc_counts_by_extension_and_skips_node_modules(tmp_path):

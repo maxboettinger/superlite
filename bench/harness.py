@@ -77,7 +77,7 @@ SMOKE_PROMPT = (
 def load_task_cfg(task_dir: Path | None) -> dict[str, Any]:
     """Language settings from <task>/task.yaml (flat `key: value` lines, lists as `[a, b]`);
     without one a task is Python: .py files under src/, no Node."""
-    cfg = {"language": "python", "extensions": [".py"], "src_dirs": ["src"], "needs_node": False}
+    cfg = {"language": "python", "extensions": [".py"], "src_dirs": ["src"], "needs_node": False, "vendor": []}
     path = task_dir / "task.yaml" if task_dir else None
     if path and path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -268,12 +268,26 @@ def decide(claude: str, question: str, cwd: Path) -> tuple[str, float, float]:
         return "Approved. Continue, and decide anything else yourself.", secs, 0.0
 
 
+def materialize_vendor(run_dir: Path, pins: list[str]) -> None:
+    """Each pinned `name==version` of task.yaml's `vendor:` list as run_dir/vendor/<name>/: the package source as PyPI
+    ships it plus its LICENSE, without its dependencies. The tree is fetched at seed time, never tracked here."""
+    for pin in pins:
+        name, _, version = pin.partition("==")
+        with tempfile.TemporaryDirectory(prefix="bench-vendor-") as tmp:
+            subprocess.run(["uv", "pip", "install", "--quiet", "--no-deps", "--no-compile", "--target", tmp, pin],
+                           check=True, capture_output=True)
+            dest = run_dir / "vendor" / name
+            shutil.copytree(Path(tmp) / name, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            shutil.copy(Path(tmp) / f"{name}-{version}.dist-info" / "licenses" / "LICENSE", dest / "LICENSE")
+
+
 def seed_run_dir(run_dir: Path) -> None:
-    """Fresh git repo in run_dir holding SPEC.md and, if the task has one, its start/ tree."""
+    """Fresh git repo in run_dir holding SPEC.md and, if the task has one, its start/ tree and pinned vendor packages."""
     has_start = TASK_START is not None and TASK_START.is_dir()
     if has_start:
         shutil.copytree(TASK_START, run_dir, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+        materialize_vendor(run_dir, TASK_CFG["vendor"])
     shutil.copy(TASK_SPEC, run_dir / "SPEC.md")
     git(run_dir, "init", "-q", "-b", "main")
     git(run_dir, "add", "-A" if has_start else "SPEC.md")

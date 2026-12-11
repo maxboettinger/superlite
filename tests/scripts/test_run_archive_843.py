@@ -161,12 +161,3 @@ def test_run_dirs_skips_other_worktrees_in_main_archive(repo):
     legacy.mkdir()
     got = run_archive.run_dirs(main / ".superlite")
     assert [p.name for p in got] == [legacy.name, mine.name]
-
-
-def test_every_code_line_has_complexity_comment():
-    lines = (SCRIPTS / "run_archive.py").read_text().splitlines()
-    start = lines.index("import json  # O(1)")
-    bad = [(i, s) for i, s in enumerate(lines[start:], start + 1)
-           if s.strip() and not s.strip().startswith("#") and "O(" not in s
-           and not s.strip().startswith('"build-report')]
-    assert bad == []

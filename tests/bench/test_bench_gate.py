@@ -9,12 +9,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "subagent-driven-development" / "scripts"))
 
-import bench_baseline as bb  # noqa: E402
-import bench_gate as bg  # noqa: E402
-import bench_offline  # noqa: E402
-from bench_baseline import Repeat  # noqa: E402
-from bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
-from bench_static import context_bytes  # noqa: E402
+from tools.bench import bench_baseline as bb  # noqa: E402
+from tools.bench import bench_gate as bg  # noqa: E402
+from tools.bench import bench_offline  # noqa: E402
+from tools.bench.bench_baseline import Repeat  # noqa: E402
+from tools.bench.bench_record import Checkpoint, NodeRecord, RunManifest, TrialRecord, Usage  # noqa: E402
+from tools.bench.bench_static import context_bytes  # noqa: E402
 
 HEAD = "abc1234def5678"
 FIVE = ("fresh_input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
@@ -143,9 +143,9 @@ def _dirs(tmp_path: Path) -> tuple[Path, Path]:
     (home / "bench" / "runs").mkdir(parents=True)
     (root / "bench" / "capabilities").mkdir(parents=True)
     (root / "bench" / "capabilities" / "weights.json").write_text(json.dumps(WEIGHTS))
-    for t in TASKS:  # O(T) the checkout's release task list
-        (root / "bench" / "capabilities" / "tasks" / t).mkdir(parents=True)  # O(1)
-        (root / "bench" / "capabilities" / "tasks" / t / "task.json").write_text(json.dumps({"tier": "heavy"}))  # O(1)
+    for t in TASKS:  # the checkout's release task list
+        (root / "bench" / "capabilities" / "tasks" / t).mkdir(parents=True)
+        (root / "bench" / "capabilities" / "tasks" / t / "task.json").write_text(json.dumps({"tier": "heavy"}))
     (root / "skills" / "a").mkdir(parents=True)
     (root / "skills" / "a" / "SKILL.md").write_text("x" * 100)
     return home, root
@@ -351,17 +351,17 @@ def test_gate_refuses_mixed_revision_trial(tmp_path):
 def test_gate_refuses_manifest_with_fewer_tasks_than_checkout(tmp_path, capsys):
     home, root = _dirs(tmp_path)
     _base(root, _full())
-    _run(home, [_rec("t0", r) for r in (1, 2, 3)], tasks=["t0"])  # O(1)
-    assert _gate(home, root) == 3  # O(1)
-    assert "t1" in capsys.readouterr().err  # O(1) the missing tasks are named
+    _run(home, [_rec("t0", r) for r in (1, 2, 3)], tasks=["t0"])
+    assert _gate(home, root) == 3
+    assert "t1" in capsys.readouterr().err  # the missing tasks are named
 
 
 def test_gate_refuses_manifest_with_extra_task(tmp_path, capsys):
     home, root = _dirs(tmp_path)
     _base(root, _full())
-    _run(home, _full() + [_rec("zz", r) for r in (1, 2, 3)], tasks=TASKS + ["zz"])  # O(1)
-    assert _gate(home, root) == 3  # O(1)
-    assert "zz" in capsys.readouterr().err  # O(1) the extra task is named
+    _run(home, _full() + [_rec("zz", r) for r in (1, 2, 3)], tasks=TASKS + ["zz"])
+    assert _gate(home, root) == 3
+    assert "zz" in capsys.readouterr().err  # the extra task is named
 
 
 def test_gate_light_run_exit_3(tmp_path):
