@@ -42,7 +42,7 @@ Prints one object and exits 0:
 
 - `status` is `ok`, `skipped` or `fallback`.
 - `skipped` means the member has an open record (`why` is `previous thread not finished`, `nonce` is null) or its run was paused or timed out. Nothing else is done.
-- `fallback` means no T3 run was possible: no codex instance, no git checkout for `--root`, or a failed snapshot. The caller runs the member another way.
+- `fallback` means no T3 run was possible: no codex instance, no git checkout for `--root`, a failed snapshot, T3 refused the start, or the brief is too large for `t3 workflow start --input` (`E2BIG`, over 128 KiB on Linux). The caller runs the member another way.
 - `lines` are lines the caller must show.
 
 ### read

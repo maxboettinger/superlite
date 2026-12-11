@@ -134,7 +134,7 @@ def ask(sd: Path, rec: dict[str, Any], brief: str, schema_text: str, instance: s
             run_id = opinion_run.start(rec)
             break
         except t3_client.T3Error as e:
-            if e.code == "exit":  # T3 answered: no run exists
+            if e.code in opinion_run.NO_RUN:  # no run exists: the caller falls back
                 return _refused(sd, rec, e.message, folder, prefix)
             if attempt == 1 and e.code in AMBIGUOUS and time.monotonic() < deadline:
                 continue

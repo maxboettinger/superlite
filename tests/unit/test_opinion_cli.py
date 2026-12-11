@@ -1,4 +1,5 @@
 """sl opinion: command line, fake agents and member calls."""
+import errno
 import json
 import os
 import pytest
@@ -1158,3 +1159,105 @@ def test_cleanup_uses_member_call(tmp_path: Path, monkeypatch: Any, capsys: Any)
     assert capsys.readouterr().out == "opinion: astra run r-1 is running\n"
     assert seen["space"] == member_call.Space(tmp_path / "opinions", opinion_git.OPINION_REF, "sl opinion", exclude=tmp_path)
     assert (seen["nonce"], seen["wait"]) == (None, True)
+
+
+# --- t3_e2big_1934 --------------------------------------------------------------------------------------------------
+# An input over the OS argument limit: exec refuses `t3 workflow start --input`, so no run exists (#1934).
+
+LINUX_ONLY = pytest.mark.skipif(sys.platform != "linux", reason="Linux caps one argv string at 128 KiB")
+BIG = "x" * 150_000  # over Linux's 131,072-byte cap on one argument
+
+
+def _e2big(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401 - stands in for subprocess.run
+    raise OSError(errno.E2BIG, "Argument list too long", "t3")
+
+
+def test_e2big_is_its_own_code_and_other_os_errors_stay_missing(monkeypatch: Any) -> None:
+    monkeypatch.setattr(t3_client.subprocess, "run", _e2big)
+    with pytest.raises(t3_client.T3Error) as got:
+        t3_client.workflow_start("member-call", "k", {"brief": "b"})
+    assert got.value.code == "e2big" and "over the OS limit" in got.value.message
+
+    def gone(*_a: Any, **_kw: Any) -> Any:  # noqa: ANN401
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", "t3")
+
+    monkeypatch.setattr(t3_client.subprocess, "run", gone)
+    with pytest.raises(t3_client.T3Error) as got:
+        t3_client.workflow_start("member-call", "k", {"brief": "b"})
+    assert got.value.code == "missing"
+
+
+@LINUX_ONLY
+def test_oversized_brief_falls_back_and_leaves_nothing_open(world: World) -> None:
+    got = member_call.start(world.space, "astra", "gpt-6.2", BIG, world.schema, world.root, timeout=30.0)
+    assert got["status"] == "fallback" and "over the OS limit" in got["why"], got
+    assert member_call.read(world.space, got["nonce"])["state"] == "failed"
+    assert world.git("for-each-ref", "refs/council/") == ""
+    assert [c for c in world.t3.calls() if c[:2] == ["workflow", "start"]] == []  # exec refused: t3 never ran
+    assert world.start()["status"] == "ok"  # the member is free for the next call
+
+
+def test_e2big_start_falls_back_on_any_platform(world: World, monkeypatch: Any) -> None:
+    real = subprocess.run
+
+    def run(argv: list[str], **kw: Any) -> Any:  # noqa: ANN401 - only `t3 workflow start` hits the limit; git still runs
+        return _e2big() if argv[1:3] == ["workflow", "start"] else real(argv, **kw)
+
+    monkeypatch.setattr(t3_client.subprocess, "run", run)
+    got = world.start()
+    assert got["status"] == "fallback"
+    assert member_call.read(world.space, got["nonce"])["state"] == "failed"
+    assert world.git("for-each-ref", "refs/council/") == ""
+
+
+def _stuck(world: World, brief: str) -> str:  # a v1 `submitted` record: the starter died before T3 answered, no run_id
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=30)
+    sd = world.space.state_dir
+    rec = opinion_records.claim(sd, "astra", "", {"root": str(world.root), "project": str(world.root), "prefix": "refs/council/"}, folder=sd)
+    assert rec is not None
+    nonce = rec["nonce"]
+    snap = opinion_git.snapshot(world.root, sd, nonce, folder=sd, prefix="refs/council/", caller="council")
+    rec = opinion_records.update(sd, nonce, folder=sd, **snap)
+    payload = opinion_run.payload(rec, brief, "{}", "codex", "gpt-6.2", 900, "council")
+    opinion_records.update(sd, nonce, folder=sd, state="submitted", key=nonce, input=payload, opinion_pid=child.pid)
+    return nonce
+
+
+@LINUX_ONLY
+def test_cleanup_closes_an_oversized_submitted_record(world: World) -> None:
+    nonce = _stuck(world, BIG)
+    rc, lines = member_call.close(world.space, nonce)
+    assert (rc, lines) == (0, [])
+    assert member_call.read(world.space, nonce)["state"] == "failed"
+    assert world.git("for-each-ref", "refs/council/") == ""
+    assert world.start()["status"] == "ok"
+
+
+@pytest.mark.parametrize("code", ["missing", "timeout", "signal", "parse"])
+def test_cleanup_keeps_a_submitted_record_after_an_ambiguous_start(world: World, monkeypatch: Any, code: str) -> None:
+    nonce = _stuck(world, "brief")
+
+    def unsure(workflow: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
+        raise t3_client.T3Error(code, "unsure")
+
+    monkeypatch.setattr(t3_client, "workflow_start", unsure)
+    rc, lines = member_call.close(world.space, nonce)
+    assert (rc, lines) == (0, [f"opinion: astra cleanup failed: {code}: unsure"])
+    assert member_call.read(world.space, nonce)["state"] == "submitted"
+    assert world.git("for-each-ref", "refs/council/") != ""
+
+
+@LINUX_ONLY
+def test_t3_opinion_with_an_oversized_brief_runs_codex_exec(w: WorldCli) -> None:
+    w.t3_mode()
+    real = opinion.opinion_results.brief
+    w.mp.setattr(opinion.opinion_results, "brief", lambda stage, root, inputs: real(stage, root, inputs) + BIG)
+    code, out, err = w.review(1)
+    assert code == 0, out + err
+    assert [x for x in err.splitlines() if "via codex exec" in x] == ["opinion: sol via codex exec (t3 workflow start: argument list over the OS limit (E2BIG))"]
+    [call] = w.codex.calls()
+    assert BIG in call["stdin"]
+    assert "opinion: sol APPROVED findings=0" in out.splitlines()
+    assert w.opinion_refs() == ""
+    assert [r["state"] for r in w.records()] == ["failed"]
