@@ -72,7 +72,7 @@ Without a usable room command the cap falls back to `fixed cap 2: <why>` (for ex
 
 - `SUPERLITE_FEEDBACK_FILING=off`: `add` only writes the inbox and never calls GitHub (the test suite sets it).
 - Immediate filing looks for a duplicate among this machine's inbox names and the names in `feedback-hosts`. It does not read the remote inboxes.
-- The Stop reminder (`hooks/feedback-reminder`) adds one extra turn to the first stop of each interactive session, to ask whether friction with superlite is worth logging. The extra turn comes after the turn's closing report or question, so the agent's last output is no longer that report or question.
+- The Stop reminder (`hooks/feedback-reminder`) blocks a stop of an interactive session when its transcript holds a tool error, a refusal or a retry of a failed call that no `sl feedback add` entry of the session logged after it (#1951). A Bash command's own non-zero exit counts only when the same command is retried; a user's rejection and an interrupted call never count. Each event reminds once: `~/.superlite/telemetry/sessions/<session>.fbremind` holds the newest one reminded of. One session in 10 (picked by a hash of its id) also gets the general question once, with no event. The extra turn comes after the turn's closing report or question, so the agent's last output is no longer that report or question. Fleet workers, leads, T3 child threads and `claude -p` runs never get it.
 
 ## Ship tool
 

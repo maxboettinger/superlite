@@ -16,6 +16,7 @@ from hook_cmd import hook_argv
 from superlite.feedback import (
     cli as feedback, github as feedback_github, privacy as feedback_privacy, target as feedback_target,
 )
+from superlite.hooks import stop as stop_hook
 from superlite.hooks.dispatch import legacy_hooks
 from helpers import ENTRY  # noqa: E402 | runs one packaged tool: [python, ENTRY, <tool>]
 
@@ -1474,40 +1475,130 @@ def marker(home, sid="s1"):
     return Path(home) / "telemetry" / "sessions" / f"{sid}.fbremind"
 
 
-def test_first_stop_blocks(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1", "cwd": str(tmp_path)})
+def sid_where(want):  # the first session id s<n> whose sample bucket is `want`
+    return next(f"s{n}" for n in range(1000) if stop_hook.sampled(f"s{n}") is want)
+
+
+QUIET, SAMPLED = sid_where(False), sid_where(True)
+
+
+def use(i, name, inp, ts):
+    return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": f"tu{i}", "name": name, "input": inp}]}}
+
+
+def result(i, text, ts, error=True):
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": f"tu{i}", "is_error": error, "content": text}]}}
+
+
+def transcript(tmp_path, *recs):
+    f = tmp_path / "transcript.jsonl"
+    with open(f, "a", encoding="utf-8") as fh:
+        for r in recs:
+            fh.write(json.dumps(r) + "\n")
+    return f
+
+
+def stop(tmp_path, sid, tr=None, env=None):
+    p = {"session_id": sid, "cwd": str(tmp_path), **({"transcript_path": str(tr)} if tr else {})}
+    return run_reminder(tmp_path / "home", p, env=env)
+
+
+def logged(tmp_path, sid, date, kind="bug"):
+    h = tmp_path / "home"
+    h.mkdir(exist_ok=True)
+    with open(h / "feedback.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"v": 1, "id": "e" * 12, "date": date, "kind": kind, "text": "x", "session": sid}) + "\n")
+
+
+REFUSED = (use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00.100Z"),
+           result(1, "PreToolUse:Edit hook error: Blocked: outside the owned files", "2026-12-11T10:00:01.200Z"))
+
+
+def test_clean_stop_silent(tmp_path):  # #1951: no event and no sample, no reminder and no marker
+    tr = transcript(tmp_path, use(1, "Read", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"), result(1, "ok", "2026-12-11T10:00:01Z", error=False))
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
+    assert stop(tmp_path, QUIET).stdout == ""
+
+
+def test_sampled_session_reminded_once(tmp_path):
+    r = stop(tmp_path, SAMPLED)
     assert r.returncode == 0
     out = json.loads(r.stdout)
-    assert out["decision"] == "block"
+    assert out["decision"] == "block" and out["reason"].startswith("superlite: did a tool fail or confuse you this session")
     assert "sl feedback add" in out["reason"] and str(SL) in out["reason"]
-    assert marker(tmp_path).exists()
+    assert marker(tmp_path / "home", SAMPLED).exists()
+    assert stop(tmp_path, SAMPLED).stdout == ""
 
 
-def test_second_stop_silent(tmp_path):
-    p = {"session_id": "s1", "cwd": str(tmp_path)}
-    assert run_reminder(tmp_path, p).stdout != ""
-    r = run_reminder(tmp_path, p)
-    assert r.returncode == 0 and r.stdout == ""
+def test_unlogged_refusal_blocks_once(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    out = json.loads(stop(tmp_path, QUIET, tr).stdout)
+    assert out["decision"] == "block" and out["reason"].startswith("superlite: 1 tool error(s), refusal(s) or retried call(s) this session (Edit)")
+    assert str(SL) + " feedback add [--target NAME]" in out["reason"]
+    assert marker(tmp_path / "home", QUIET).read_text() == "2026-12-11T10:00:01\n"
+    assert stop(tmp_path, QUIET, tr).stdout == ""  # the same event never reminds twice
+    transcript(tmp_path, use(2, "Read", {"file_path": "b.py"}, "2026-12-11T10:05:00Z"), result(2, "File does not exist.", "2026-12-11T10:05:01Z"))
+    assert "(Read)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]  # a newer one does
+
+
+def test_logged_event_silent(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T10:00:30Z")
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_entry_before_the_event_does_not_cover_it(tmp_path):
+    tr = transcript(tmp_path, *REFUSED)
+    logged(tmp_path, QUIET, "2026-12-11T09:59:00Z")
+    logged(tmp_path, QUIET, "2026-12-11T10:30:00Z", kind="auto")  # a machine-logged entry is no agent's report
+    logged(tmp_path, "other-session", "2026-12-11T10:30:00Z")
+    assert json.loads(stop(tmp_path, QUIET, tr).stdout)["decision"] == "block"
+
+
+def test_bash_exit_counts_only_when_retried(tmp_path):
+    cmd = {"command": "sl fleet wait"}
+    tr = transcript(tmp_path, use(1, "Bash", cmd, "2026-12-11T10:00:00Z"), result(1, "Exit code 1\nfailed", "2026-12-11T10:00:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    transcript(tmp_path, use(2, "Bash", cmd, "2026-12-11T10:01:00Z"), result(2, "ok", "2026-12-11T10:01:01Z", error=False))
+    assert "1 tool error(s)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]
+
+
+def test_rejection_and_interruption_silent(tmp_path):
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"),
+                    result(1, "The user doesn't want to proceed with this tool use. The tool use was rejected", "2026-12-11T10:00:01Z"),
+                    use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z"),
+                    result(2, "[Tool call interrupted: the session ended before this call's result was recorded", "2026-12-11T10:01:01Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+
+
+def test_unreadable_transcript_silent(tmp_path):
+    assert stop(tmp_path, QUIET, tmp_path / "missing.jsonl").stdout == ""
+    (tmp_path / "bad.jsonl").write_text("{\n" + json.dumps(REFUSED[0])[:40] + "\n", encoding="utf-8")
+    assert stop(tmp_path, QUIET, tmp_path / "bad.jsonl").stdout == ""
 
 
 def test_skips_print_mode(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
 
 
 def test_skips_worker(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"SUPERLITE_FLEET_WORKER": "W3"})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"SUPERLITE_FLEET_WORKER": "W3"})
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", QUIET).exists()
 
 
 def test_skips_t3_child(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1"}, env={"SUPERLITE_HARNESS": "t3-child"})
+    r = stop(tmp_path, QUIET, transcript(tmp_path, *REFUSED), env={"SUPERLITE_HARNESS": "t3-child"})
     assert r.returncode == 0 and r.stdout == ""
 
 
 def test_stop_hook_active(tmp_path):
-    r = run_reminder(tmp_path, {"session_id": "s1", "stop_hook_active": True})
-    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path).exists()
+    p = {"session_id": SAMPLED, "stop_hook_active": True, "transcript_path": str(transcript(tmp_path, *REFUSED))}
+    r = run_reminder(tmp_path / "home", p)
+    assert r.returncode == 0 and r.stdout == "" and not marker(tmp_path / "home", SAMPLED).exists()
 
 
 def test_bad_input_silent(tmp_path):
@@ -1519,6 +1610,48 @@ def test_registered_as_stop_hook():
     hooks = legacy_hooks()["hooks"]["Stop"]
     cmds = [h["command"] for e in hooks for h in e["hooks"]]
     assert any("hooks/feedback-reminder" in c for c in cmds)
+
+
+# --- isolated_role_filing_1951 ---------------------------------------------------------------------------------------
+# #1951 (D9 option A): SUPERLITE_FEEDBACK_FILING=off stays a sealed spawner's setting. A sealed role names --target so
+# its entry waits with its repository and files on the next retry; an unsealed role's plain add files at once.
+
+SHELL_ROLES = ("checker", "fixer-opus", "fixer-sonnet", "fixer-sonnet-high", "implementer", "implementer-haiku", "implementer-opus",
+               "package-reviewer")
+FILING_RULE = ("- Superlite itself (an `sl` tool, a hook, this prompt) or a tool that `<abs sl> feedback targets` lists failed or confused you: "
+               "log it once with `<abs sl> feedback add [--target <name>] \"<what, where, expected>\"` and carry on; it reaches GitHub at once. "
+               "In a sealed run (`SUPERLITE_FEEDBACK_FILING=off` in your environment) always name `--target <name>`, `superlite` for superlite itself: "
+               "the entry then waits with its repository, and the next unsealed `sl feedback add` or `sl feedback retry` files it.")
+
+
+def test_isolated_roles_name_the_filing_rule():
+    for role in SHELL_ROLES:
+        assert (ROOT / "agents" / f"{role}.md").read_text(encoding="utf-8").splitlines().count(FILING_RULE) == 1, role
+    for role in ("final-reviewer", "writer", "researcher"):  # no shell, or a read-only one: they cannot run sl
+        assert "feedback add" not in (ROOT / "agents" / f"{role}.md").read_text(encoding="utf-8"), role
+
+
+@POSIX_ONLY
+def test_sealed_target_add_queues_and_retry_files(tmp_path):
+    targets_file()
+    sealed = {**fake_gh(tmp_path), "SUPERLITE_FEEDBACK_FILING": "off"}
+    r = run_add_target("add", "--target", "max-core", "plan skips neon", env=sealed, cwd=tmp_path)
+    assert r.returncode == 0 and "feedback kept offline: filing off" in r.stdout
+    r = run_add_target("add", "fleet wait hangs", env=sealed, cwd=tmp_path)  # without --target a sealed add only writes the inbox
+    assert r.returncode == 0 and r.stdout.startswith("feedback logged: ")
+    queued, plain = [json.loads(x) for x in (home() / "feedback.jsonl").read_text().splitlines()]
+    assert queued["file_repo"] == "o/max-core" and "file_repo" not in plain
+    assert not (tmp_path / "gh.log").exists() and (home() / "feedback-pending").exists()
+    assert [e["id"] for e in feedback.pending_entries()] == [queued["id"]]
+    r = run_add_target("retry", env=fake_gh(tmp_path), cwd=tmp_path)
+    assert r.returncode == 0 and f"feedback filed: https://github.com/o/max-core/issues/9 ({queued['id']})" in r.stdout
+    assert creates(tmp_path) == 1 and not (home() / "feedback-pending").exists()
+
+
+def test_unsealed_spawner_leaves_filing_on():
+    from superlite.fleet import panes
+    assert panes.gh_seal_env({"HOME": "/u"}) == {}
+    assert panes.gh_seal_env({"HOME": "/u", "GH_CONFIG_DIR": "/e"})["SUPERLITE_FEEDBACK_FILING"] == "off"
 
 
 # --- feedback_target_1646 -------------------------------------------------------------------------------------------

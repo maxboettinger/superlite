@@ -3400,13 +3400,11 @@
    {
     "step": "Stop feedback-reminder",
     "exit": 0,
-    "stdout": "{\"decision\":\"block\",\"reason\":\"superlite: did a tool fail or confuse you this session (superlite, or one that <ROOT>/skills/subagent-driven-development/scripts/sl feedback targets lists)? File each problem now: <ROOT>/skills/subagent-driven-development/scripts/sl feedback add [--target NAME] \\\"<what, where, expected>\\\"; it reaches GitHub at once. Nothing to report: end your turn.\"}\n",
+    "stdout": "",
     "stderr": ""
    }
   ],
-  "files": [
-   "<HOME>/.superlite/telemetry/sessions/contract-session-1.fbremind"
-  ]
+  "files": []
  },
  "hook-subagent-stop": {
   "steps": [

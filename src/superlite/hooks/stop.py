@@ -4,6 +4,8 @@ researcher's read-only allowlist (PreToolUse).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -197,8 +199,89 @@ def final_review_check(ctx: Ctx) -> None:
             'packet, or state why not, then stop again. Shown once per branch."}' % (b, files, lines))
 
 
+SAMPLE = 10  # one session in SAMPLE gets the general reminder once, with no event in its transcript (#1951)
+_INTERRUPTED = "[Tool call interrupted"
+_REJECTED = "The user doesn't want to proceed"
+
+
+def _result_text(content: object) -> str:
+    if isinstance(content, list):
+        return " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return str(content or "")
+
+
+def tool_events(path: str) -> list[tuple[str, str]]:
+    """(timestamp, tool) per tool error, refusal and retry in a transcript, oldest first; [] when it cannot be read.
+    A retry is a call with the same tool and input as an earlier failed one. A user's rejection and an interrupted call
+    never count; a Bash command's own non-zero exit (`Exit code N`) counts only when the same command is retried."""
+    out: list[tuple[str, str]] = []
+    calls: dict[str, tuple[str, str]] = {}
+    failed: set[str] = set()
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return []
+    with f:
+        for line in f:
+            if '"tool_use"' not in line and '"tool_result"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            msg = rec.get("message") if isinstance(rec, dict) else None
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if not isinstance(content, list):
+                continue
+            ts = str(rec.get("timestamp") or "")[:19]
+            for b in content:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use":
+                    name = str(b.get("name") or "")
+                    key = json.dumps([name, b.get("input")], sort_keys=True)
+                    if key in failed:
+                        out.append((ts, name))
+                    calls[str(b.get("id"))] = (name, key)
+                elif b.get("type") == "tool_result" and b.get("is_error") is True:
+                    text = _result_text(b.get("content"))
+                    if text.startswith(_INTERRUPTED) or _REJECTED in text:
+                        continue
+                    name, key = calls.get(str(b.get("tool_use_id")), ("", ""))
+                    if key:
+                        failed.add(key)
+                    if not (name == "Bash" and text.startswith("Exit code ")):
+                        out.append((ts, name))
+    return out
+
+
+def last_logged(sid: str) -> str:
+    """The date of this session's newest `sl feedback add` entry in the inbox (YYYY-MM-DDTHH:MM:SS), "" when none."""
+    try:
+        from superlite.feedback.cli import session_ids
+        ids = session_ids(sid)
+    except Exception:  # noqa: BLE001  the session's own id still matches
+        ids = {sid}
+    newest = ""
+    for line in read(f"{state.home()}/feedback.jsonl").splitlines():
+        if not any(i in line for i in ids):
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"] in ids and e.get("kind") != "auto":
+            newest = max(newest, str(e.get("date") or "")[:19])
+    return newest
+
+
+def sampled(sid: str) -> bool:
+    return int(hashlib.sha256(sid.encode("utf-8")).hexdigest()[:8], 16) % SAMPLE == 0
+
+
 def feedback_reminder(ctx: Ctx) -> None:
-    """feedback-reminder: once per session, block the first stop with the `sl feedback add` reminder."""
+    """feedback-reminder: block a stop when the transcript holds a tool error, refusal or retry that no `sl feedback add`
+    of this session logged after it, once per such event; a sampled session gets the general reminder once (#1951)."""
     if env("CLAUDE_CODE_ENTRYPOINT").startswith("sdk-") or ctx.has(_ACTIVE):
         ctx.exit(0)
     if state.harness() in ("fleet-worker", "fleet-lead", "t3-child"):
@@ -206,18 +289,31 @@ def feedback_reminder(ctx: Ctx) -> None:
     sid = ctx.sid()
     if not sid:
         ctx.exit(0)
-    marker = f"{state.home()}/telemetry/sessions/{sid}.fbremind"
-    if os.path.exists(marker):
+    marker = f"{state.home()}/telemetry/sessions/{sid}.fbremind"  # holds the newest event already reminded of
+    seen = first_line(marker) if os.path.isfile(marker) else ""
+    tr = ctx.jstr("transcript_path")
+    events = tool_events(tr) if tr else []
+    if events:
+        floor = max(seen, last_logged(sid))
+        events = [e for e in events if e[0] > floor]
+    if not events and (os.path.exists(marker) or not sampled(sid)):
         ctx.exit(0)
     try:
         os.makedirs(os.path.dirname(marker), exist_ok=True)
-        open(marker, "w").close()
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(max(e[0] for e in events) + "\n" if events else "\n")
     except OSError:
         ctx.exit(0)
-    s = (hook_root() + SL_REL).replace("\\", "\\\\").replace('"', '\\"')
-    ctx.say('{"decision":"block","reason":"superlite: did a tool fail or confuse you this session (superlite, or one that %s feedback '
-            'targets lists)? File each problem now: %s feedback add [--target NAME] \\"<what, where, expected>\\"; it reaches GitHub at '
-            'once. Nothing to report: end your turn."}' % (s, s))
+    s = hook_root() + SL_REL
+    tail = (f"File each problem now: {s} feedback add [--target NAME] \"<what, where, expected>\"; it reaches GitHub at once. "
+            "Nothing to report: end your turn.")
+    if events:
+        tools = ", ".join(list(dict.fromkeys(n or "a tool" for _, n in events))[:5])
+        reason = (f"superlite: {len(events)} tool error(s), refusal(s) or retried call(s) this session ({tools}) have no sl feedback add "
+                  f"entry. Did superlite, or a tool that {s} feedback targets lists, cause one? " + tail)
+    else:
+        reason = (f"superlite: did a tool fail or confuse you this session (superlite, or one that {s} feedback targets lists)? " + tail)
+    ctx.say(json.dumps({"decision": "block", "reason": reason}, separators=(",", ":")))
 
 
 def pre_compact(ctx: Ctx) -> None:

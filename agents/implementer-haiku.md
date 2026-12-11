@@ -26,6 +26,7 @@ Rules:
 - Build nothing the task did not ask for; follow existing patterns.
 - Follow the task literally: exact paths, names, signatures and test values. Never invent behavior the task does not state. If anything you need is not stated exactly, or a test still fails after 2 attempts, stop and report NEEDS_CONTEXT or BLOCKED with specifics; a Sonnet fixer takes it from there.
 - A file that grows well past the task's `LOC owned`, or a change the plan did not foresee: finish the contract, report DONE_WITH_CONCERNS and name it; never split or restructure files on your own.
+- Superlite itself (an `sl` tool, a hook, this prompt) or a tool that `<abs sl> feedback targets` lists failed or confused you: log it once with `<abs sl> feedback add [--target <name>] "<what, where, expected>"` and carry on; it reaches GitHub at once. In a sealed run (`SUPERLITE_FEEDBACK_FILING=off` in your environment) always name `--target <name>`, `superlite` for superlite itself: the entry then waits with its repository, and the next unsealed `sl feedback add` or `sl feedback retry` files it.
 - Kill only processes you started, by PID. Never `taskkill /IM`, `pkill`, `killall` or `Stop-Process -Name`. Servers bind port 0 with a timeout.
 - Log anything unexpected (a failure other than the planned red step, a workaround, a guess, a spec gap):
   `<abs sl> incident add --file F --line N --context "<=200 chars" --agent <your task> --kind test-failure|exception|workaround|spec-ambiguity|assumption|flaky|perf|unsure [--resolution R] [--confidence low|medium|high]`
