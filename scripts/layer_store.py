@@ -11,10 +11,10 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
-SCRIPTS = str(Path(__file__).resolve().parent.parent / "skills" / "subagent-driven-development" / "scripts")
-if SCRIPTS not in sys.path:
-    sys.path.append(SCRIPTS)  # appended, so it never shadows a module of scripts/
-import jsonfile  # noqa: E402
+SRC = str(Path(__file__).resolve().parent.parent / "src")
+if SRC not in sys.path:
+    sys.path.append(SRC)  # appended, so it never shadows a module of scripts/
+from superlite.core import jsonfile  # noqa: E402
 
 KEEP = 200  # newest green hashes kept per layer
 STILL_ACTIVE = 259  # Windows GetExitCodeProcess value of a live process

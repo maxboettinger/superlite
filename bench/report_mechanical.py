@@ -1,6 +1,6 @@
 """Compact report on tasks by (agent type, model) group across runs: first-time pass, rework, time, cost, slack.
 
-    python bench/report_mechanical.py bench/results/combo-superlite-x1.mechanical.json bench/results/*.json
+    python bench/report_mechanical.py bench/results/<run>.mechanical.json bench/results/*.json
     python bench/report_mechanical.py --history ~/.superlite/history.jsonl [--focus opus,haiku] [--baseline sonnet]
 
 Each input is a score JSON (or a `<name>.mechanical.json`) with `tasks` and `mechanical` keys, as

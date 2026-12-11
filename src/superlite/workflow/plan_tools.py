@@ -1,0 +1,3169 @@
+#!/usr/bin/env python3
+"""plan_tools: mechanical tooling for superlite plans (D17).
+
+Subcommands implemented here: taskgraph, stubs, schedule, lint, external.
+Subcommands adapter, packet and contract live in pt_review.py (lazy import).
+
+Exit codes: 0 ok, 1 findings (stubs import failure, lint issues), 2 bad plan or usage.
+Stdlib only.
+
+Lint also warns (REACH:) on a Running-app check with no way in, (OWNS:) on a symlinked Owns entry and (ALSO-TOUCHES:) on a doubtful Also-touches entry, (REMOVES:) on a Removes entry no earlier task's Produces declares, (TICKET:) on some tasks keyed and others not and (COMMIT:) on a commit subject template field a task leaves unset.
+
+A relative `--plan` that names nothing at the cwd resolves against the enclosing checkout's top, a bare `.superlite` against the nearest run (anchor_plan, #998).
+
+A repeated `##`/`###` heading inside a task that is followed by a task field is a reference line and does not end the task.
+"""
+from __future__ import annotations
+import importlib
+from superlite.core.harness import SCRIPTS
+
+import argparse
+import ast
+import configparser
+import importlib.util
+import io
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = SCRIPTS
+from superlite.core.plan import _node_token, ANY_HEADING_RE, CAND_RE, EG_RE, expand_braces, FENCE_RE, FenceBlock, FIELD_RE, find_cycle, find_taskgraph_blocks, heading_phrase, HEADING_RE, is_task, Issue, nkey, NOTE_PREV_END, param_names, paren_ends_body, parse_signature, parse_taskgraph, pin_files, Plan, PlanError, ref_headings, REF_TAIL, resolve_plan, return_note_start, review_focus_cases, run_plan, scan_fences, sig_key, split_top_level, stable_root, strip_ticks, Task, TASK_FIELDS, TASK_ID, TASK_ID_RE  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.plan.graph import ancestors, dispatched_tasks, HARD_LABEL, hard_edges, ledger_dispatched, pool_tasks, RELEASED, seams_of, simulate  # noqa: E402,F401 | moved there (W2-A); flat callers keep these names
+from superlite.orchestrator.schedule import DEFAULT_CAP, effective_times, insert_schedule, schedule_report  # noqa: E402,F401 | moved there (W2.0); flat callers keep these names
+from superlite.orchestrator.schedule import _predict, draft_ids, EXTRA_PARTS, extra_parts, gantt_block, summary_line  # noqa: E402,F401 | moved there (W3.0); flat callers keep these names
+from superlite.orchestrator.plan_ops import _pin_blob, _pin_counts, _pin_git, _pin_none, _pin_status, _rewrite_sent, _sent_records, anchor_plan, block_hash, drop_sent, load_coverage, not_mechanical_reasons, PIN_COMMIT_RE, PIN_HEAD, pin_lint, pin_owners, PIN_RULING_RE, pin_section, PIN_START_RE, PinCheckError, PinReport, record_sent, restore_sent, sig_line, sig_text, task_interface, testcmd_doc_ext, testcmd_task_command, wait_ancestors, wave0_off  # noqa: E402,F401 | moved there (W3-A); flat callers keep these names
+from superlite.testing.testcmd import _ts_config, jsonc_loads  # noqa: E402,F401 | moved there (B4, #1783: testcmd.JsModules reads tsconfig); flat callers keep these names
+CONFIG_DIR = SCRIPT_DIR.parent / "config"
+REVIEW_COMMANDS = ("adapter", "packet", "contract")
+IMPLEMENTER_PREFIX = 18000
+CTX_CEILING = 80000
+MERGE_MIN_VARIABLE = 18000  # taskgraph advisory only
+MERGE_MIN_MINUTES = 1.0  # taskgraph advisory only
+DEFAULT_SIZE_BAND = {"low_min": 1.5, "high_min": 6.0}  # used when predictor.json has no size_band
+DEFAULT_MAX_CHARS = 15000
+
+
+def hidden_tasks(plan: "Plan") -> tuple[int, list[str]] | None:
+    """(1-based line of an unclosed last fence, ids of task headings it swallows), None when there is none."""
+    b = plan.blocks[-1] if plan.blocks else None
+    if b is None or len(b.content) != b.end - b.start:  # terminated blocks hold end - start - 1 lines
+        return None
+    ids: list[str] = [m.group(1) for m in (HEADING_RE.match(ln) for ln in b.content) if m]
+    return (b.start + 1, ids) if ids else None
+
+
+# --------------------------------------------------------------------------
+# Predictor glue and scheduling
+# --------------------------------------------------------------------------
+
+def effective_context(task: Task, models: dict[str, Any], coef: dict[str, Any], force_stated: bool = False) -> tuple[int | None, str]:
+    """Per-task context tokens. Features present: the predictor's value wins, as for Est. time. A stated
+    `Est. context` is used only for a task with no features, or with --stated. (None, "none") if neither."""
+    predict = _predict()
+    stated = task.stated_context
+    if stated is not None and (force_stated or not task.has_features):
+        return stated, "stated"
+    if task.has_features:
+        est: int | None = predict.predict_task(task, models, coef)["est_context"]
+        return est, "predicted"
+    return None, "none"
+
+
+# --------------------------------------------------------------------------
+# Signatures and stubs
+# --------------------------------------------------------------------------
+
+
+def resolve_module(prefix: list[str], owned: list[str]) -> tuple[str | None, str | None]:
+    """Return (relative path, warning)."""
+    if not prefix:
+        if len(owned) == 1:
+            return owned[0], None
+        non_init = [o for o in owned if not o.endswith("__init__.py")]
+        if len(non_init) == 1:
+            return non_init[0], None
+        return None, "cannot tell which owned file holds it (name a module in the Produces line)"
+    p = "/".join(prefix)
+    cands = [o for o in owned if o[:-3] == p or o[:-3].endswith("/" + p)]
+    if len(cands) == 1:
+        return cands[0], None
+    stem = prefix[-1]
+    cands = [o for o in owned if o.rsplit("/", 1)[-1][:-3] == stem]
+    if len(cands) == 1:
+        return cands[0], None
+    return p + ".py", f"module {'.'.join(prefix)!r} is not in the task's Owns; using {p}.py"
+
+
+def _doc(text: str, indent: str) -> str:
+    text = text.replace("\\", "\\\\").replace('"""', "'''")
+    return f'{indent}"""{text}"""'
+
+
+def _def_source(sig: dict[str, Any], indent: str, tid: str, contract: str, is_method: bool) -> str:
+    args = sig["args"]
+    if is_method:
+        first = param_names(args)[:1]
+        if not first or first[0] not in ("self", "cls"):
+            args = "self" + (", " + args if args else "")
+    ret = f" -> {sig['ret']}" if sig["ret"] else ""
+    doc = f"Contract: {contract}" if contract else f"Contract: see plan task {tid}."
+    body = f'{indent}def {sig["member"]}({args}){ret}:\n{_doc(doc, indent + "    ")}\n{indent}    raise NotImplementedError("{tid}")\n'
+    return body
+
+
+def build_stub_defs(task: Task, warnings: list[str]) -> list[tuple[str, dict[str, Any]]]:
+    """Yield (relative path, sig, source-for-def, contract) for each Produces signature."""
+    out = []
+    for item in task.produces:
+        sig = parse_signature(item)
+        if sig is None:
+            continue
+        path, warn = resolve_module(sig["module"], task.owned_sources)  # owned_sources recomputed per item
+        if warn:
+            warnings.append(f"{task.id}: {sig['name']}: {warn}")
+        if path is None:
+            continue
+        for attempt in (sig, dict(sig, ret=None)):
+            try:
+                compile("from __future__ import annotations\n" + _def_source(attempt, "", task.id, "", False), "<stub>", "exec")
+                sig = attempt
+                break
+            except SyntaxError:
+                sig = None
+        if sig is None:
+            warnings.append(f"{task.id}: cannot parse signature {item!r}; skipped")
+            continue
+        out.append((path, sig))
+    return out
+
+
+def render_module(path: str, entries: list[tuple[Task, dict[str, Any]]], warnings: list[str]) -> str:
+    funcs: list[tuple[Task, dict[str, Any]]] = []
+    classes: dict[str, list[tuple[Task, dict[str, Any]]]] = {}
+    seen = set()
+    for task, sig in entries:
+        key = (sig["cls"], sig["member"])
+        if key in seen:
+            warnings.append(f"{path}: duplicate Produces for {sig['name']} ({task.id}); kept the first")
+            continue
+        seen.add(key)
+        if sig["cls"]:
+            classes.setdefault(sig["cls"], []).append((task, sig))
+        else:
+            funcs.append((task, sig))
+    names = [s["member"] for _, s in funcs] + list(classes)
+    out = ['"""Generated interface stubs (plan_tools.py stubs). The stub is the contract:',
+           'do not change a signature without a coordinator ruling."""',
+           "from __future__ import annotations", "",
+           "__all__ = [" + ", ".join(json.dumps(n) for n in names) + "]", ""]  # json.dumps per name
+    for task, sig in funcs:
+        out.append("")
+        out.append(_def_source(sig, "", task.id, task.contract_text, False).rstrip("\n"))
+        out.append("")
+    for cname, items in classes.items():
+        first = items[0][0]
+        doc = f"Contract: {first.contract_text}" if first.contract_text else f"Contract: see plan task {first.id}."
+        out.append("")
+        out.append(f"class {cname}:")
+        out.append(_doc(doc, "    "))
+        for task, sig in items:
+            out.append("")
+            out.append(_def_source(sig, "    ", task.id, task.contract_text, True).rstrip("\n"))
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def import_check(path: Path) -> str | None:
+    name = f"_stubcheck_{abs(hash(str(path)))}"
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None  # a .py path always has a loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:  # noqa: BLE001
+        return f"{type(exc).__name__}: {exc}"
+    finally:
+        sys.modules.pop(name, None)
+    return None
+
+
+def cmd_stubs(args: argparse.Namespace) -> int:
+    plan = Plan.load(args.plan)
+    root = Path(args.root)
+    warnings: list[str] = []
+    per_file: dict[str, list[tuple[Task, dict[str, Any]]]] = {}
+    drafts = draft_ids(plan)
+    for task in plan.tasks:
+        if task.id in drafts:  # draft tasks get no stubs
+            continue
+        for path, sig in build_stub_defs(task, warnings):
+            per_file.setdefault(path, []).append((task, sig))
+    rc = 0
+    for rel in sorted(per_file):
+        target = root / rel
+        if target.exists():
+            print(f"skipped {rel} (exists)")
+            continue
+        src = render_module(rel, per_file[rel], warnings)
+        if args.dry_run:
+            print(f"would write {rel}")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)  # mkdir I/O
+        target.write_text(src, encoding="utf-8", newline="\n")
+        print(f"wrote {rel}")
+        err = import_check(target)
+        if err:
+            print(f"import check failed for {rel}: {err}", file=sys.stderr)
+            rc = 1
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    if not per_file:
+        print("no stubbable Produces lines found")
+    return rc
+
+
+# --------------------------------------------------------------------------
+# taskgraph
+# --------------------------------------------------------------------------
+
+def mergeable_tasks(plan: Plan, graph: dict[str, list[str]], times: dict[str, float], args: argparse.Namespace) -> list[dict[str, Any]]:
+    predict = _predict()
+    models = predict.load_models(getattr(args, "models", None))
+    coef = predict.load_coef(getattr(args, "coef", None))
+    ctx: dict[str, int | None] = {}
+    known_time: dict[str, float | None] = {}
+    for tid in graph:
+        task = plan.by_id.get(tid)
+        if task is None:
+            ctx[tid], known_time[tid] = None, None
+            continue
+        ctx[tid], _ = effective_context(task, models, coef, bool(getattr(args, "stated", False)))
+        known_time[tid] = times.get(tid)
+    anc = ancestors(graph)
+    cp = set(simulate(times, graph, 1000)["critical_path"])  # full simulation just for critical path
+    res = []
+    for tid in graph:
+        reasons = []
+        c, tm = ctx[tid], known_time[tid]
+        if c is not None and c - IMPLEMENTER_PREFIX < MERGE_MIN_VARIABLE:
+            reasons.append(f"variable context {(c - IMPLEMENTER_PREFIX) / 1000:.0f}k < {MERGE_MIN_VARIABLE // 1000}k")
+        if tm is not None and tm < MERGE_MIN_MINUTES:
+            reasons.append(f"predicted {tm:.1f} min < {MERGE_MIN_MINUTES:.0f} min")
+        if not reasons:
+            continue
+        task = plan.by_id[tid]
+        my_dirs = {o.rsplit("/", 1)[0] for o in task.owns if "/" in o}
+        cands = []
+        for other in graph:  # iterations; n^2 pairs total
+            if other == tid:
+                continue
+            adjacent = other in graph[tid] or tid in graph[other]  # two list scans
+            ot = plan.by_id.get(other)
+            same_pkg = bool(ot and my_dirs & {o.rsplit("/", 1)[0] for o in ot.owns if "/" in o})  # re-parses other.owns per pair; hotspot
+            if not (adjacent or same_pkg):
+                continue
+            independent = other not in anc[tid] and tid not in anc[other]
+            if independent and tid in cp and other in cp:
+                continue
+            merged = (c or IMPLEMENTER_PREFIX) + max(0, (ctx[other] or IMPLEMENTER_PREFIX) - IMPLEMENTER_PREFIX)
+            if merged > CTX_CEILING:
+                continue
+            cands.append((0 if adjacent else 1, merged, nkey(other), other))
+        cands.sort()
+        res.append({"task": tid, "reasons": reasons, "merge_with": cands[0][3] if cands else None})
+    return res
+
+
+def cmd_taskgraph(args: argparse.Namespace) -> int:
+    plan = Plan.load(args.plan)
+    graph = parse_taskgraph(plan)
+    seams = seams_of(graph, plan)
+    times, _ = effective_times(plan, graph, args)
+    merges = mergeable_tasks(plan, graph, times, args)
+    status = {tid: (plan.by_id[tid].status if tid in plan.by_id else "approved") for tid in graph}
+    kinds = {tid: (plan.by_id[tid].explicit_features.get("kind", "design") if tid in plan.by_id else "design")
+             for tid in graph}
+    if args.format == "full":
+        print(json.dumps({"graph": graph, "seams": seams, "mergeable": merges, "status": status, "kind": kinds},
+                         ensure_ascii=False, indent=2))
+    else:
+        print(json.dumps(graph, ensure_ascii=False, indent=2))
+        for s in seams:
+            print(f"seam {s}", file=sys.stderr)
+        for tid, st in status.items():
+            if st == "draft":
+                print(f"status {tid} draft", file=sys.stderr)
+        for m in merges:
+            to = f"merge with {m['merge_with']}" if m["merge_with"] else "no safe merge partner"
+            print(f"warning: mergeable {m['task']} ({'; '.join(m['reasons'])}); {to}", file=sys.stderr)
+    return 0
+
+
+# --------------------------------------------------------------------------
+# schedule
+# --------------------------------------------------------------------------
+
+def cmd_schedule(args: argparse.Namespace) -> int:
+    plan = Plan.load(args.plan)
+    rep = schedule_report(plan, args)
+    if args.insert:
+        insert_schedule(plan, rep)
+    if args.json:
+        out = {k: rep[k] for k in ("critical_path", "critical_path_min", "peak_width", "build_min", "tail_min",
+                                   "final_review_min", "total_min", "target_min", "target_met", "cap")}
+        out["tasks"] = {t: {"min": round(rep["times"][t], 3), "start": round(rep["start"][t], 3),
+                            "end": round(rep["end"][t], 3), "lane": rep["lane"][t], "source": rep["source"][t]}
+                        for t in rep["times"]}
+        from superlite.orchestrator import shape
+        out["shape"] = shape.shape_line(plan, rep["graph"], rep)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print(summary_line(rep))
+        try:  # advisory: chain length, width, removable edges, build with and without them
+            from superlite.orchestrator import shape
+            print(shape.shape_line(plan, rep["graph"], rep))
+        except Exception:  # noqa: BLE001
+            pass
+        for t in sorted(rep["start"], key=lambda x: (rep["start"][x], nkey(x))):
+            print(f"  {t}: lane {rep['lane'][t]}, {rep['start'][t]:.1f} to {rep['end'][t]:.1f} min ({rep['source'][t]})")
+        if args.insert:
+            print(f"inserted schedule into {args.plan}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# lint
+# --------------------------------------------------------------------------
+
+PLACEHOLDERS = [
+    (r"(?-i:\bTBD\b)", "TBD"),  # whole uppercase word only
+    (r"(?-i:\bTODO\b)", "TODO"),  # whole uppercase word only
+    (r"handle edge cases", "'handle edge cases'"),
+    (r"add (?:appropriate )?error handling", "'add error handling'"),
+    (r"similar to task\s+\w+", "'similar to Task N'"),
+    (r"tests? for the above", "'tests for the above'"),
+    (r"\bfill in later\b|\bto be decided\b", "deferred detail"),
+]
+DIAGRAM_TYPES = ("flowchart", "graph", "sequencediagram", "statediagram", "statediagram-v2", "gantt", "classdiagram",
+                 "erdiagram", "journey", "pie", "mindmap", "timeline", "gitgraph", "quadrantchart", "requirementdiagram")
+SPEC_SKIP = {"overview", "introduction", "background", "goals", "non-goals", "glossary", "contents",
+             "table of contents", "references", "open questions", "appendix", "summary", "status",
+             "intent", "decisions", "validation", "out of scope", "out-of-scope", "acceptance", "open", "coverage"}  # sections no task builds (also as a prefix)
+
+
+def check_diagram(block: FenceBlock) -> str | None:
+    lines = [ln for ln in block.content if ln.strip() and not ln.strip().startswith("%%")]
+    if not lines:
+        return "empty mermaid block"
+    first = lines[0].strip().split()[0].lower()
+    if first not in DIAGRAM_TYPES:
+        return f"unknown diagram type {lines[0].strip().split()[0]!r}"
+    if first in ("flowchart", "graph"):
+        subs = sum(1 for ln in lines if ln.strip().lower().startswith("subgraph"))
+        ends = sum(1 for ln in lines if ln.strip().lower() == "end")
+        if subs != ends:
+            return "unbalanced subgraph/end"
+    body = "\n".join(lines)
+    body = re.sub(r'"[^"\n]*"', "", body)
+    body = re.sub(r"<[^>\n]*>", "", body)
+    for o, c in (("[", "]"), ("{", "}")):
+        if body.count(o) != body.count(c):
+            return f"unbalanced {o}{c}"
+    if first in ("flowchart", "graph") and body.count("(") != body.count(")"):
+        return "unbalanced ()"
+    return None
+
+
+LOCK_MANIFESTS = ("package.json", "pyproject.toml", "Cargo.toml", "Package.swift", "go.mod", "Gemfile")
+
+
+def lockfile_warnings(plan: Plan, graph: dict[str, list[str]]) -> list[str]:  # #1619: a lockfile task that can run beside another task
+    from superlite.orchestrator import wave0  # lazy (wave0 imports this module)
+    locks = {name for name, _ in wave0.LOCKFILES} | {"Cargo.lock", "Package.resolved", "go.sum", "poetry.lock", "Gemfile.lock"}
+    live = [t for t in plan.tasks if t.status != "draft" and t.id in graph]
+    if len(live) < 2:
+        return []
+    sure = wait_ancestors(plan, graph)
+    out: list[str] = []
+    for t in live:
+        held = [o for o in t.owns if o.rsplit("/", 1)[-1] in locks]
+        if not held:
+            continue
+        folders = {o.rpartition("/")[0] for o in held}
+        files = [o for o in t.owns if o in held or (o.rsplit("/", 1)[-1] in LOCK_MANIFESTS and o.rpartition("/")[0] in folders)]
+        beside = [u.id for u in live if u.id != t.id and t.id not in sure.get(u.id, set()) and u.id not in sure.get(t.id, set())]
+        if beside:
+            out.append(f"WARNING: LOCKFILE: {t.id} owns {', '.join(files)} and can run in parallel with {', '.join(beside)}; "
+                       "a frozen-lockfile install in a parallel task fails while the manifest and the lockfile disagree: "
+                       f"order {t.id} before or after every other task with taskgraph edges, and change the manifest and the lockfile in one step")
+    return out
+
+
+def size_band(coef: dict[str, Any], args: argparse.Namespace | None = None) -> tuple[float, float]:
+    b = coef.get("size_band") or {}
+    low = float(b.get("low_min", DEFAULT_SIZE_BAND["low_min"]))
+    high = float(b.get("high_min", DEFAULT_SIZE_BAND["high_min"]))
+    override = getattr(args, "max_task_min", None)
+    if override is not None:
+        high = float(override)
+    return low, high
+
+
+def _required(args: str, method: bool = False) -> Iterator[str]:
+    """The parameters a call must pass, as written: no default, not `*args` or `**kw`; a method's `self`/`cls` is not passed by the caller."""
+    for i, p in enumerate(split_top_level(args)):
+        p = p.strip()
+        if p in ("/", "*") or p.startswith("*") or "=" in p:
+            continue
+        if method and i == 0 and re.split(r"[:\s]", p, maxsplit=1)[0] in ("self", "cls"):
+            continue
+        yield p
+
+
+def required_params(args: str, method: bool = False) -> int:  # how many arguments a call must pass (_required)
+    return sum(1 for _ in _required(args, method))
+
+
+LANG_EXT = {".py": "Python", ".pyi": "Python", ".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript",
+            ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".swift": "Swift", ".go": "Go",
+            ".rs": "Rust", ".kt": "Kotlin", ".kts": "Kotlin", ".java": "Java", ".cs": "C#", ".rb": "Ruby"}
+STACK_WORDS = {"Python": ("python",), "TypeScript": ("typescript",), "JavaScript": ("javascript", "node", "node.js"), "Swift": ("swift",),
+               "Go": ("go", "golang"), "Rust": ("rust",), "Kotlin": ("kotlin",), "Java": ("java",), "C#": ("c#", "csharp", ".net"), "Ruby": ("ruby",)}
+
+
+def owned_languages(task: Task) -> set[str]:
+    """Display names of the languages of the task's written Owns files (extension, any case; a trailing ` (note)` is dropped)."""
+    out = set()
+    for entry in task.written_owns:
+        name = re.sub(r"\s+\([^)]*\)\s*$", "", entry).strip().lower()
+        lang = LANG_EXT.get(os.path.splitext(name)[1])
+        if lang:
+            out.add(lang)
+    return out
+
+
+def stack_languages(plan: Plan) -> set[str]:
+    """Languages named on the header's `Tech stack:` line (whole words, any case); empty without such a line."""
+    head = re.split(r"^#{2,}\s", plan.text, maxsplit=1, flags=re.M)[0]
+    m = re.search(r"^\**Tech stack:\**\s*(.*)$", head, re.M | re.I)
+    if not m:
+        return set()
+    return {lang for lang, words in STACK_WORDS.items() if any(re.search(r"(?<![\w.#])" + re.escape(w) + r"(?![\w#])", m.group(1), re.I) for w in words)}
+
+
+TEXT_TYPES = {"str", "optional[str]", "str|none", "none|str", "union[str,none]", "union[none,str]", "any", "object", "anystr", "text", "literalstring"}
+
+
+def text_param_issue(args: str, method: bool = False) -> str | None:  # the one required parameter as written when its annotation is not a text type (#594)
+    p = next(_required(args, method), None)
+    if p is None or ":" not in p:
+        return None
+    ann = re.sub(r"['\"\s]|\b(?:typing|t)\.", "", p.split(":", 1)[1])
+    return None if ann.lower() in TEXT_TYPES else p
+
+
+def forecast_inputs_note(coef: dict[str, Any]) -> str:  # which forecast inputs are missing or defaulted (B145)
+    live = coef.get("live")
+    if not live:
+        return "inputs: live inputs off (test minutes and contention not read)"
+    parts: list[str] = []
+    tests, cont = live.get("tests") or {}, live.get("contention") or {}
+    for mode in ("fast", "full"):
+        if tests.get(f"{mode}_min") is None:
+            parts.append(f"{mode} test minutes missing (no test-cmd.json run_min, under 3 ledger runs)")
+    if tests.get("slots") is None:
+        parts.append(f"contention x{cont.get('factor', 1.0)} (default {cont.get('slots')} build slots)")
+    if not coef.get("prose"):
+        d = _predict().PROSE_DEFAULTS
+        parts.append(f"prose x{float(d['time_factor']):.1f} time, x{float(d['calls_factor']):.1f} calls (built-in default)")
+    return "inputs: " + "; ".join(parts) if parts else ""
+
+
+RUN_WRAPPERS = {"env", "sudo", "nohup", "time", "exec", "uv", "uvx", "npx", "poetry", "pipenv", "run"}
+RUN_INTERPRETERS = {"python", "python3", "py", "node", "bash", "sh", "zsh", "ruby", "perl"}
+RUN_OUTSIDE = {"gh", "git", "ssh", "scp", "sftp", "rsync", "curl", "wget", "docker", "podman", "kubectl", "helm", "systemctl", "launchctl", "service", "terraform", "ansible", "ansible-playbook", "aws", "gcloud", "az", "heroku", "fly", "flyctl", "vercel", "netlify"}
+RUN_WORDS = {"deploy", "publish", "push", "release", "restart", "upload", "nightly", "cron"}
+RUN_DRY = re.compile(r"^--?dry[-_]?run(=.*)?$", re.I)
+RUN_TAIL = ("probes run every run= entry for real with fuzzed arguments appended, so a command that fetches, pushes, opens pull requests, "
+            "deploys or restarts a service gets **Probe entry:** none (<why>)")
+
+
+def _run_stem(tok: str) -> str:
+    return Path(tok.replace("\\", "/")).stem.lower()
+
+
+def run_effect(cmd: str) -> tuple[str, str] | None:  # #711: a `run=` entry runs for real, so name the commands with outside effects
+    """("issue", why) for a dry-run flag or an outside tool as the program, ("warning", word) for an effect word, else None."""
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        toks = cmd.split()
+    if any(RUN_DRY.match(t) for t in toks):
+        return ("issue", "has a dry-run flag")
+    i = 0
+    while i < len(toks):
+        if re.match(r"^[A-Za-z_]\w*=", toks[i]):
+            i += 1
+        elif _run_stem(toks[i]) in RUN_WRAPPERS:
+            i += 1
+            while i < len(toks) and toks[i].startswith("-"):
+                i += 1
+        else:
+            break
+    if i >= len(toks):
+        return None
+    j = i
+    if _run_stem(toks[i]) in RUN_INTERPRETERS:
+        j = i + 1
+        while j < len(toks):
+            if toks[j] == "-c":
+                return None
+            if toks[j] == "-m" and j + 1 < len(toks):
+                j += 1
+                break
+            if toks[j].startswith("-"):
+                j += 1
+                continue
+            break
+        if j >= len(toks):
+            return None
+    prog = toks[j].rsplit(".", 1)[-1].lower() if toks[j - 1:j] == ["-m"] and j > i else _run_stem(toks[j])
+    if prog in RUN_OUTSIDE:
+        return ("issue", f"runs {prog}")
+    for w in [*re.split(r"[-_.]", prog), *(t.lower() for t in toks[j + 1:] if not t.startswith("-") and "/" not in t and "\\" not in t)]:
+        if w in RUN_WORDS:
+            return ("warning", str(w))
+    return None
+
+
+def _probe_parts(plan: Plan) -> Iterator[tuple[str | None, str, str]]:  # (holder task or None, key, value) of every `key=value` part of an unfenced Probe entry line, ticks stripped
+    spans = [(t.line, t.line + t.text.count("\n"), t.id) for t in plan.tasks]
+    for i, ln in enumerate(plan.lines):
+        fm = None if plan.fenced[i] else FIELD_RE.match(ln.strip())
+        if not fm or fm.group(1).strip().lower() != "probe entry":
+            continue
+        holder = next((tid for lo, hi, tid in spans if lo <= i <= hi), None)
+        for part in re.split(r"\s*·\s*", fm.group(2)):
+            key, eq, val = strip_ticks(part).partition("=")
+            if eq:
+                yield holder, key.strip().lower(), strip_ticks(val)
+
+
+def _run_entries(plan: Plan) -> list[tuple[str | None, str]]:  # (holder, command) of every unfenced `run=` Probe entry part
+    return [(holder, val) for holder, key, val in _probe_parts(plan) if key == "run" and val]
+
+
+def _run_shown(cmd: str) -> str:
+    return cmd if len(cmd) <= 60 else cmd[:57] + "..."
+
+
+def run_entry_warnings(plan: Plan) -> list[str]:  # #711: a `run=` entry naming an effect word
+    out = []
+    for _, cmd in _run_entries(plan):
+        eff = run_effect(cmd)
+        msg = f'WARNING: PROBE: run={_run_shown(cmd)} names "{eff[1]}": {RUN_TAIL}' if eff and eff[0] == "warning" else ""
+        if msg and msg not in out:
+            out.append(msg)
+    return out
+
+
+def serve_args_issue(plan: Plan, holder: str | None, entry: str) -> str:
+    """`PROBE: serve=<entry> arguments: <reason>; ...` when pt_review's runtime check is certain to refuse the arguments, else ''."""
+    m = re.match(r"^\s*([\w.]+)\s*\((.*)\)\s*$", entry, re.S)
+    if not m:  # no arguments, or not a serve shape: nothing to check
+        return ""
+    mod = m.group(1).rpartition(".")[0]
+    file = None
+    if plan.path and holder in plan.by_id:
+        try:
+            root = stable_root(str(plan.path))
+        except (OSError, ValueError):
+            root = None
+        for o in plan.by_id[holder].owns:
+            dotted = o.removeprefix("./")[:-3].replace("/", ".") if o.endswith(".py") else ""
+            if root and dotted and (dotted == mod or dotted.endswith("." + mod)) and (root / o).is_file():
+                file = root / o
+                break
+    pt_review = importlib.import_module("superlite.workflow.pt_review")  # lazy
+    why = pt_review.serve_args_problem(m.group(1), m.group(2), file)
+    return f"PROBE: serve={entry} arguments: {why}; write literals, names of {mod} and calls of the project's own code" if why else ""
+
+
+def probe_issues(plan: Plan) -> list[Issue]:
+    """PROBE: a `call=` Probe entry must name a Produces of this plan that takes exactly one required parameter (probes pass
+    one text argument). The entry's task is a fix task; an entry outside every task block (plan header, a section) is plan-scoped."""
+    sigs = [(t.id, sig) for t in plan.tasks for sig in (parse_signature(i) for i in t.produces) if sig]
+    issues: list[Issue] = []
+    seen: set[tuple[str | None, str]] = set()
+
+    def add(holder: str | None, msg: str) -> None:  # one issue per holder and message
+        if (holder, msg) not in seen:
+            seen.add((holder, msg))
+            issues.append(Issue(msg, [holder] if holder else (), scope="task" if holder else "plan"))
+    for holder, kind, target in _probe_parts(plan):
+        if kind not in ("call", "serve") or not target:
+            continue
+        cands = [(tid, s) for tid, s in sigs if s["name"] == target or target.endswith("." + s["name"]) or s["name"].endswith("." + target)] if kind == "call" else []
+        who = cands[0][0] if cands else holder if kind == "serve" else None
+        langs = set().union(*(owned_languages(plan.by_id[tid]) for tid in {c[0] for c in cands})) if cands else owned_languages(plan.by_id[holder]) if kind == "serve" and holder else set()
+        if not langs:
+            who = None
+            langs = set().union(*(owned_languages(t) for t in plan.tasks)) or stack_languages(plan)
+        if langs and "Python" not in langs:
+            names = ", ".join(sorted(langs))
+            add(holder, (f"PROBE: {kind}={target} imports Python, but {who} owns no Python file ({names}); " if who
+                         else f"PROBE: {kind}={target} imports Python, but the plan's stack is {names}; ") + "use run= with a built command or **Probe entry:** none (<why>)")
+            continue
+        if kind == "serve":  # #891 arguments the runtime serve check is certain to refuse
+            msg = serve_args_issue(plan, holder, target)
+            if msg:
+                add(holder, msg)
+            continue
+        sigs_of = [c for _, c in cands]
+        counts = [required_params(c["args"], bool(c["cls"]) and c["member"] != "__init__") for c in sigs_of]
+        if sigs_of and 1 in counts:
+            one = sigs_of[counts.index(1)]
+            bad = text_param_issue(one["args"], bool(one["cls"]) and one["member"] != "__init__")
+            if bad:
+                add(holder, f"PROBE: call={target} takes {bad}; probes pass one text argument (str)")
+            continue
+        add(holder, f"PROBE: call={target} takes {counts[0]} required parameters; probes pass one text argument" if sigs_of
+            else f"PROBE: call={target} is not a Produces of this plan")
+    for holder, cmd in _run_entries(plan):
+        eff = run_effect(cmd)
+        if eff and eff[0] == "issue":
+            add(holder, f"PROBE: run={_run_shown(cmd)} {eff[1]}: {RUN_TAIL}")
+    return issues
+
+
+SWIFT_SKIP = {".build", ".git", ".superlite", "node_modules"}
+SWIFT_CALLS = (".target(", ".executableTarget(", ".testTarget(", ".macro(")
+SWIFT_DECL = re.compile(r"^\s*(?:(?:public|open|internal|private|fileprivate|final|indirect)\s+)*(?:struct|class|enum|actor|protocol|typealias)\s+([A-Z]\w*)")
+SWIFT_FILE_ONLY = re.compile(r"\b(?:private|fileprivate)\s")  # a SWIFT_DECL match's modifier that hides the type from every other file (#1166)
+
+
+class _Deps(set[str]):  # a set that remembers the manifest order for messages
+    order: list[str]
+
+
+def _swift_uncomment(text: str) -> str:  # the manifest without // and /* */ comments (strings kept, newlines kept)
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("\n" * text.count("\n", i, j))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _swift_call(text: str, start: int) -> tuple[str, int]:  # the text inside the balanced parentheses opened at text[start], comments dropped
+    out: list[str] = []
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return "".join(out[1:]) if out else "", i
+        out.append(c)
+        i += 1
+    return "".join(out[1:]), n
+
+
+def _swift_args(inner: str) -> list[str]:  # the top-level arguments of a call body, strings and brackets respected
+    args: list[str] = []
+    depth, cur, i = 0, [], 0
+    while i < len(inner):
+        c = inner[i]
+        if c == '"':
+            j = i + 1
+            while j < len(inner) and inner[j] != '"':
+                j += 2 if inner[j] == "\\" else 1
+            cur.append(inner[i:j + 1])
+            i = j + 1
+            continue
+        depth += (c in "([{") - (c in ")]}")
+        if c == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    args.append("".join(cur).strip())
+    return [a for a in args if a]
+
+
+def swift_targets(root: Path) -> dict[str, dict[str, Any]]:  # F = folders walked to depth 3, M = manifests
+    """Every SwiftPM target of the Package.swift files under root: its folder, its dependencies, its manifest."""
+    found: dict[str, dict[str, Any]] = {}
+    base = len(root.parts)
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SWIFT_SKIP)
+        if len(Path(cur).parts) - base >= 3:
+            dirs[:] = []
+        if "Package.swift" not in files:
+            continue
+        manifest = Path(cur) / "Package.swift"
+        try:  # one unreadable manifest must not hide the others
+            text = _swift_uncomment(manifest.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        rel = manifest.relative_to(root).as_posix()
+        spans = sorted((m.start(), m.group(0)) for m in re.finditer(r"\.(?:target|executableTarget|testTarget|macro)\(", text))
+        covered = 0  # a .target(name:) inside another target's dependencies is a reference, not a target
+        for pos, marker in spans:
+            if pos < covered:
+                continue
+            inner, end = _swift_call(text, pos + len(marker) - 1)
+            covered = end
+            fields = {a.split(":", 1)[0].strip(): a.split(":", 1)[1].strip() for a in _swift_args(inner) if ":" in a}
+            nm = re.fullmatch(r'"([^"]*)"', fields.get("name", ""))
+            if nm:
+                pm = re.fullmatch(r'"([^"]*)"', fields.get("path", ""))
+                kind = "Tests" if marker == ".testTarget(" else "Sources"
+                deps = _Deps()
+                deps.order = []
+                for m in re.finditer(r'(package:\s*)?"([^"]*)"', fields.get("dependencies", "")):
+                    if not m.group(1) and m.group(2) not in deps:
+                        deps.add(m.group(2))
+                        deps.order.append(m.group(2))
+                found[nm.group(1)] = {"dir": Path(cur) / (pm.group(1) if pm else f"{kind}/{nm.group(1)}"), "deps": deps, "manifest": rel}
+                if kind == "Tests":  # no target may depend on a test target (#1166)
+                    found[nm.group(1)]["test"] = True
+    return found
+
+
+SWIFT_GENERIC_DECL = re.compile(r"(?:\b(?:struct|class|enum|actor|protocol|typealias|func)\s+\w+|\binit\s*[?!]?)\s*$")  # text before a generic clause of a declaration
+SWIFT_MEMBER_GENERIC = re.compile(r"\binit\s*[?!]?\s*<|\bfunc\s+\w+\s*<")  # a member declaration with its own generic clause
+
+
+def swift_generic_params(text: str) -> set[str]:  # the generic parameter names a declaration's `<...>` clause introduces (#594)
+    out: set[str] = set()
+    pos = text.find("<")
+    while pos != -1:
+        depth, end = 0, -1
+        for i in range(pos, len(text)):
+            if text[i] == "<":
+                depth += 1
+            elif text[i] == ">" and text[i - 1] != "-":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+        if end == -1:
+            break
+        if SWIFT_GENERIC_DECL.search(text[:pos]) or text[end + 1:end + 2] == ".":
+            for part in split_top_level(text[pos + 1:end]):
+                m = re.match(r"\s*(?:each\s+)?([A-Za-z_]\w*)", part)
+                if m:
+                    out.add(m.group(1))
+        pos = text.find("<", pos + 1)
+    return out
+
+
+def signature_types(sig: dict[str, Any]) -> list[str]:  # the capitalised type names in a signature's arguments and return, in order
+    seen: list[str] = []
+    parts = [a.split(":", 1)[1] for a in split_top_level(sig["args"]) if ":" in a]
+    for text in parts + [sig.get("ret") or ""]:
+        for chain in re.findall(r"(?<![\w.])[A-Za-z_]\w*(?:\.\w+)*", text):
+            name = next((p for p in chain.split(".") if "A" <= p[0] <= "Z"), None)
+            if name and name not in seen:
+                seen.append(name)
+    return seen
+
+
+def _target_of(path: Path, targets: dict[str, dict[str, Any]]) -> str | None:  # the target whose folder holds the path, the deepest one
+    best = None
+    for name, t in targets.items():
+        if t["dir"] in path.parents and (best is None or len(t["dir"].parts) > len(targets[best]["dir"].parts)):
+            best = name
+    return best
+
+
+def _swift_owned(plan: Plan, t: Task, root: Path) -> list[Path]:  # the non-test .swift files a task owns
+    out = []
+    for o in t.owns:
+        q = o.replace("\\", "/")
+        parts = q.split("/")
+        if q.endswith(".swift") and "Tests" not in parts and not parts[-1].endswith("Tests.swift"):
+            out.append(root / q)
+    return out
+
+
+def _seam_pairs(plan: Plan) -> list[tuple[Task, dict[str, Any], str, dict[str, Any]]]:  # (consumer, consumed signature, producer id, producer signature)
+    produced: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for t in plan.tasks:
+        for item in t.produces:
+            sig = parse_signature(item)
+            if sig:
+                produced.setdefault(sig_key(sig), []).append((t.id, sig))
+    pairs: list[tuple[Task, dict[str, Any], str, dict[str, Any]]] = []
+    for t in plan.tasks:
+        for item in t.consumes:
+            sig = parse_signature(item)
+            if not sig:
+                continue
+            ref = re.search(REF_TAIL, strip_ticks(item))
+            refs = re.findall(TASK_ID, ref.group(1)) if ref else []
+            cands = [c for c in produced.get(sig_key(sig), []) if not refs or c[0] in refs]
+            if cands:
+                pairs.append((t, sig, cands[0][0], cands[0][1]))
+    return pairs
+
+
+def swift_import_issues(plan: Plan, root: Path) -> list[str]:  # one WARNING per (consumer, target, type)
+    """A consumed signature names a type declared in a module the consumer's SwiftPM target does not depend on (#388)."""
+    targets = swift_targets(root)
+    if not targets:
+        return []
+    mods: dict[str, set[str]] = {}
+    gen: dict[str, set[str]] = {}  # declared type name -> its generic clause's names
+    for name, t in targets.items():
+        if t.get("test") or not t["dir"].is_dir():  # a test target's types resolve no other target's seam (#1166)
+            continue
+        for f in sorted(t["dir"].rglob("*.swift")):
+            for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = SWIFT_DECL.match(ln)
+                if m and not ln.lstrip().startswith("//") and not SWIFT_FILE_ONLY.search(m.group(0)):
+                    mods.setdefault(m.group(1), set()).add(name)
+                    gen.setdefault(m.group(1), set()).update(swift_generic_params(ln))
+    for t in plan.tasks:
+        owned = [_target_of(f, targets) for f in _swift_owned(plan, t, root)]
+        for item in t.produces:
+            sig = parse_signature(item)
+            tname = sig["cls"] if sig and sig["cls"] else (item if re.fullmatch(r"[A-Z]\w*", item) else None)
+            if tname:
+                mods.setdefault(tname, set()).update(x for x in owned if x)
+    warns: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for t, sig, pid, psig in _seam_pairs(plan):
+        files = [(f, _target_of(f, targets)) for f in _swift_owned(plan, t, root)]
+        skip = swift_generic_params(sig["item"]) | swift_generic_params(psig["item"]) | gen.get(psig["cls"] or "", set())
+        for pt_ in plan.tasks:
+            if pt_.id == pid:
+                for pf in _swift_owned(plan, pt_, root):
+                    try:
+                        lines = pf.read_text(encoding="utf-8", errors="replace").splitlines()
+                    except OSError:
+                        continue
+                    for ln in lines:
+                        if SWIFT_MEMBER_GENERIC.search(ln):
+                            skip |= swift_generic_params(ln)
+        for ty in signature_types(psig):
+            declared = mods.get(ty)
+            if not declared or ty in skip:
+                continue
+            for _f, tg in files:
+                if not tg or tg not in targets or (t.id, tg, ty) in seen:
+                    continue
+                deps = targets[tg]["deps"]
+                if declared & (set(deps) | {tg}):
+                    continue
+                seen.add((t.id, tg, ty))
+                order = ", ".join(getattr(deps, "order", sorted(deps)))
+                warns.append(f"WARNING: IMPORT: {t.id} consumes {sig['item']} from {pid}, but {ty} is declared in {', '.join(sorted(declared))}, "
+                             f"which target {tg} may not import ({targets[tg]['manifest']}) dependencies: {order}")
+    return warns
+
+
+IL_LISTS = ("layers", "containers", "ignore_imports", "modules", "source_modules", "forbidden_modules", "protected_modules", "allowed_importers", "ancestors", "skip_descendants")  # contract keys that hold lists
+
+
+def _il_list(v: str | list[object] | None) -> list[str]:  # an INI value's lines or a TOML list as clean strings
+    items = v.splitlines() if isinstance(v, str) else list(v or [])
+    return [str(x).strip() for x in items if str(x).strip() and not str(x).strip().startswith("#")]
+
+
+def _il_contract(raw: dict[str, Any], name: str) -> dict[str, Any]:  # one contract in the normal shape
+    out = {"name": str(raw.get("name") or name), "type": str(raw.get("type") or "").strip()}
+    for k in ("layers", "containers", "ignore_imports"):
+        out[k] = _il_list(raw.get(k))
+    ap = raw.get("as_packages", True)
+    out["as_packages"] = ap if isinstance(ap, bool) else str(ap).strip().lower() not in ("false", "0", "no")
+    for k in IL_LISTS:
+        if k not in out and k in raw:
+            out[k] = _il_list(raw[k])
+    if "depth" in raw:
+        try:
+            out["depth"] = int(str(raw["depth"]).strip())
+        except (ValueError, TypeError):
+            out["depth"] = 10  # import-linter's default
+    return out
+
+
+def importlinter_config(root: Path) -> dict[str, Any] | None:  # the first import-linter config in setup.cfg, .importlinter, pyproject.toml
+    for fname in ("setup.cfg", ".importlinter", "pyproject.toml"):
+        p = root / fname
+        try:
+            if not p.is_file():
+                continue
+            if fname == "pyproject.toml":
+                text = p.read_text(encoding="utf-8")
+                try:
+                    if sys.version_info < (3, 11):
+                        raise ImportError("no tomllib before 3.11")
+                    import tomllib
+                except ImportError:  # tomllib is absent: the file is skipped
+                    if re.search(r"^\s*\[\[?\s*tool\.importlinter\b", text, re.M):
+                        return {"file": fname, "roots": [], "contracts": [], "skipped": f"Python {sys.version_info[0]}.{sys.version_info[1]} has no tomllib"}
+                    continue
+                top = tomllib.loads(text).get("tool", {}).get("importlinter")
+                if not isinstance(top, dict):
+                    continue
+                roots = _il_list(top.get("root_packages") or top.get("root_package"))
+                contracts = [_il_contract(c, f"contract {i + 1}") for i, c in enumerate(top.get("contracts") or []) if isinstance(c, dict)]
+            else:
+                cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
+                cp.read_string(p.read_text(encoding="utf-8"))
+                if not cp.has_section("importlinter"):
+                    continue
+                roots = _il_list(cp.get("importlinter", "root_packages", fallback=None) or cp.get("importlinter", "root_package", fallback=None))
+                contracts = [_il_contract(dict(cp.items(s)), s.split(":", 2)[-1]) for s in cp.sections() if s.startswith("importlinter:contract:")]
+            return {"file": fname, "roots": roots, "contracts": contracts}
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, ImportError, configparser.Error):
+            continue  # a file that does not parse is skipped
+    return None
+
+
+def py_module(path: str, roots: list[str]) -> str | None:  # dotted module of a .py path below a root package, None outside
+    parts = path.replace("\\", "/").split("/")
+    if not parts[-1].endswith(".py"):
+        return None
+    parts[-1] = parts[-1][:-3]
+    for i, seg in enumerate(parts):
+        if seg in roots:
+            mod = [x for x in parts[i:] if x]
+            if mod[-1] == "__init__":
+                mod = mod[:-1]
+            return ".".join(mod)
+    return None
+
+
+IL_KNOWN_TYPES = ('forbidden', 'layers', 'independence', 'protected', 'acyclic_siblings')  # contract types plan lint checks
+
+
+def _il_regex(expr: str) -> str:  # wildcard module expression as a regex
+    segs = []
+    for seg in expr.strip().split("."):
+        segs.append(r"[^.]+(?:\.[^.]+)*" if seg == "**" else r"[^.]+" if seg == "*" else re.escape(seg))
+    return r"\.".join(segs)
+
+
+def module_within(expr: str, module: str, as_packages: bool = True) -> str | None:  # shortest prefix of module that matches expr whole
+    rx = re.compile(_il_regex(expr))
+    parts = module.split(".")
+    for n in range(1, len(parts) + 1):
+        if not as_packages and n < len(parts):
+            continue
+        if rx.fullmatch(".".join(parts[:n])):
+            return ".".join(parts[:n])
+    return None
+
+
+def _il_layer_at(entries: list[str], containers: list[str], module: str, ap: bool) -> tuple[str, int, str, bool] | None:  # (container, layer index, item prefix, is "|" entry) or None
+    for c in (containers or [""]):
+        cm = module_within(c, module, ap) if c else ""
+        if cm is None:
+            continue
+        for i, entry in enumerate(entries):
+            indep = "|" in entry
+            for item in re.split(r"\|" if indep else ":", entry):
+                item = item.strip().strip("()").strip()
+                m = module_within(f"{cm}.{item}" if cm else item, module, ap) if item else None
+                if m:
+                    return cm, i, m, indep
+    return None
+
+
+def py_import_graph(root: Path, roots: list[str]) -> dict[str, set[str]]:  # module -> modules under the roots it imports anywhere, from root/<pkg> and root/src/<pkg>
+    trees: dict[str, tuple[ast.AST, bool]] = {}
+    seen: set[Path] = set()
+    for base in (root, root / "src"):
+        for pkg in roots:
+            d = base / pkg
+            if not d.is_dir():
+                continue
+            for f in sorted(d.rglob("*.py")):
+                if f in seen:
+                    continue
+                seen.add(f)
+                m = py_module(f.relative_to(root).as_posix(), roots)
+                if not m:
+                    continue
+                try:
+                    trees[m] = (ast.parse(f.read_text(encoding="utf-8", errors="replace")), f.name == "__init__.py")
+                except (SyntaxError, ValueError):
+                    continue  # a file that does not parse is no key
+    graph: dict[str, set[str]] = {m: set() for m in trees}
+    for m, (tree, is_pkg) in trees.items():
+        pkg_parts = m.split(".") if is_pkg else m.split(".")[:-1]
+        for node in ast.walk(tree):
+            found: list[str] = []
+            if isinstance(node, ast.Import):
+                found = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    keep = len(pkg_parts) - (node.level - 1)
+                    if keep < 1:
+                        continue
+                    base_mod = ".".join(pkg_parts[:keep] + ([node.module] if node.module else []))
+                else:
+                    base_mod = node.module or ""
+                if base_mod:
+                    found = [f"{base_mod}.{a.name}" if f"{base_mod}.{a.name}" in trees else base_mod for a in node.names]
+            for name in found:
+                if name.split(".")[0] in roots and name != m:
+                    graph[m].add(name)
+    return graph
+
+
+def _il_ignored(contract: dict[str, Any], src: str, dst: str) -> bool:  # True when ignore_imports names the import src -> dst
+    for ln in contract.get("ignore_imports") or []:
+        a, _, b = ln.partition("->")
+        if module_within(a.strip(), src, False) and module_within(b.strip(), dst, False):
+            return True
+    return False
+
+
+def sibling_cycle(contract: dict[str, Any], importer: str, imported: str, graph: dict[str, set[str]]) -> list[str] | None:  # [s1, s2, ..., s1] when importer -> imported closes a cycle among the siblings of their common package
+    a, b = importer.split("."), imported.split(".")
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    if n < 1 or n >= len(a) or n >= len(b):
+        return None
+    try:
+        depth = int(contract.get("depth", 10))
+    except (ValueError, TypeError):
+        depth = 10
+    skips = [re.compile(_il_regex(x)) for x in contract.get("skip_descendants") or []]
+    ok = False
+    for anc in contract.get("ancestors") or []:
+        rx = re.compile(_il_regex(anc))
+        for k in range(1, n + 1):
+            if n - k <= depth and rx.fullmatch(".".join(a[:k])) and not any(sk.fullmatch(".".join(a[:j])) for sk in skips for j in range(k, n + 1)):
+                ok = True
+    if not ok:
+        return None
+    p = ".".join(a[:n])
+    s1, s2 = ".".join(a[:n + 1]), ".".join(b[:n + 1])
+    adj: dict[str, set[str]] = {}
+    for src, targets in graph.items():
+        if not src.startswith(p + "."):
+            continue
+        c = ".".join(src.split(".")[:n + 1])
+        for dst in targets:
+            if dst.startswith(p + ".") and not _il_ignored(contract, src, dst):
+                d = ".".join(dst.split(".")[:n + 1])
+                if d != c:
+                    adj.setdefault(c, set()).add(d)
+    prev: dict[str, str | None] = {s2: None}
+    queue = [s2]
+    for cur in queue:
+        if cur == s1:
+            break
+        for nxt in sorted(adj.get(cur, ())):
+            if nxt not in prev:
+                prev[nxt] = cur
+                queue.append(nxt)
+    if s1 not in prev:
+        return None
+    path = [s1]
+    up = prev[s1]
+    while up is not None:
+        path.append(up)
+        up = prev[up]
+    return [s1] + path[::-1]
+
+
+def contract_blocks(contract: dict[str, Any], importer: str, imported: str, graph: dict[str, set[str]] | None = None) -> bool:  # True when the contract forbids importer importing imported
+    ap = contract.get("as_packages", True)
+    for ln in contract.get("ignore_imports") or []:
+        a, _, b = ln.partition("->")
+        if module_within(a.strip(), importer, False) and module_within(b.strip(), imported, False):
+            return False
+    kind = str(contract.get("type") or "").strip()
+    if kind == "acyclic_siblings":
+        return graph is not None and bool(sibling_cycle(contract, importer, imported, graph))
+    if kind == "layers":
+        entries, cons = contract.get("layers") or [], contract.get("containers") or []
+        a = _il_layer_at(entries, cons, importer, ap)
+        b = _il_layer_at(entries, cons, imported, ap)
+        if not a or not b or a[0] != b[0]:
+            return False
+        return b[1] < a[1] or (b[1] == a[1] and a[3] and a[2] != b[2])
+    if kind == "independence":
+        mods = contract.get("modules") or []
+        for x in mods:
+            for y in mods:
+                p, q = module_within(x, importer, ap), module_within(y, imported, ap)
+                if p and q and p != q and not (p.startswith(q + ".") or q.startswith(p + ".")):
+                    return True
+        return False
+    if kind == "forbidden":
+        return any(module_within(s, importer, ap) for s in contract.get("source_modules") or []) and any(
+            module_within(f, imported, ap) for f in contract.get("forbidden_modules") or [])
+    if kind == "protected":
+        for pm in contract.get("protected_modules") or []:
+            p = module_within(pm, imported, ap)
+            if p and module_within(pm, importer, ap) != p and not any(
+                    module_within(x, importer, ap) for x in contract.get("allowed_importers") or []):
+                return True
+        return False
+    return False
+
+
+def _py_src_paths(t: Task) -> list[str]:  # the non-test .py paths a task owns
+    out = []
+    for o in t.owns:
+        q = o.replace("\\", "/")
+        parts = q.split("/")
+        base = parts[-1]
+        if not base.endswith(".py") or base == "conftest.py" or base.startswith("test_") or base.endswith("_test.py") or {"tests", "test"} & set(parts[:-1]):
+            continue
+        out.append(q)
+    return out
+
+
+def _py_owned(t: Task, roots: list[str]) -> list[str]:  # modules of the non-test .py files a task owns
+    out = []
+    for q in _py_src_paths(t):
+        m = py_module(q, roots)
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def _py_classes(root: Path, roots: list[str]) -> dict[str, list[str]]:  # type -> modules with a top-level `class type` under root/<pkg> and root/src/<pkg>, one scan
+    out: dict[str, list[str]] = {}
+    seen: set[Path] = set()
+    for base in (root, root / "src"):
+        for pkg in roots:
+            d = base / pkg
+            if not d.is_dir():
+                continue
+            for f in sorted(d.rglob("*.py")):
+                if f in seen:
+                    continue
+                seen.add(f)
+                m = py_module(f.relative_to(root).as_posix(), roots)
+                if not m:
+                    continue
+                for ty in re.findall(r"^class\s+(\w+)", f.read_text(encoding="utf-8", errors="replace"), re.M):
+                    if m not in out.setdefault(ty, []):
+                        out[ty].append(m)
+    return out
+
+
+def py_import_issues(plan: Plan, root: Path) -> list[str]:  # a seam name declared where an import-linter contract bars the consumer's module (#404)
+    cfg = importlinter_config(root)
+    if not cfg:
+        return []
+    if cfg.get("skipped"):
+        if any(_py_src_paths(pr[0]) for pr in _seam_pairs(plan)):
+            return [f"NOTE: IMPORT: {cfg['file']} [tool.importlinter] not read ({cfg['skipped']}); the import-linter seam check is skipped (Python 3.11+ reads it)"]
+        return []
+    if not cfg["contracts"]:
+        return []
+    roots = cfg["roots"]
+    owned = {t.id: _py_owned(t, roots) for t in plan.tasks}
+    by_type: dict[str, list[str]] = {}
+    for t in plan.tasks:
+        for item in t.produces:
+            sig = parse_signature(item)
+            tname = sig["cls"] if sig and sig["cls"] else (item if re.fullmatch(r"[A-Z]\w*", item) else None)
+            if tname:
+                by_type.setdefault(tname, []).extend(owned[t.id])
+    pairs = _seam_pairs(plan)
+    classes = _py_classes(root, roots) if pairs else {}
+    notes: list[str] = []
+    if any(owned.get(t.id) for t, _, _, _ in pairs):
+        for c in cfg["contracts"]:
+            if c["type"] and c["type"] not in IL_KNOWN_TYPES:
+                notes.append(f"NOTE: IMPORT: import-linter contract \"{c['name']}\" in {cfg['file']} has type {c['type']}, which plan lint does not check")
+    graph = py_import_graph(root, roots) if pairs and any(c["type"] == "acyclic_siblings" for c in cfg["contracts"]) else None
+    warns: list[str] = []
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
+    for t, sig, pid, psig in pairs:
+        pre = ".".join(psig["module"] or [])
+        own = owned.get(pid, [])
+        mine = [m for m in own if pre and (m == pre or m.endswith("." + pre))] or own
+        groups = [(psig["name"], mine)]
+        for ty in signature_types(psig):
+            groups.append((ty, sorted(set(classes.get(ty, [])) | set(by_type.get(ty, [])))))
+        for what, mods in groups:
+            for importer in owned.get(t.id, []):
+                key = (t.id, importer, tuple(sorted(mods)))
+                if not mods or key in seen or not all(any(contract_blocks(c, importer, m, graph) for c in cfg["contracts"]) for m in mods):
+                    continue
+                seen.add(key)
+                first = sorted(mods)[0]
+                c = next(c for c in cfg["contracts"] if contract_blocks(c, importer, first, graph))
+                cyc = sibling_cycle(c, importer, first, graph) if c["type"] == "acyclic_siblings" and graph is not None else None
+                warns.append(f"WARNING: IMPORT: {t.id} consumes {sig['item']} from {pid}, but {what} is declared in {', '.join(sorted(mods))}, "
+                             f"which {importer} may not import (import-linter contract \"{c['name']}\" in {cfg['file']}{'; cycle ' + ' -> '.join(cyc) if cyc else ''})")
+    return notes + warns
+
+
+TS_SKIP = {"node_modules", ".git", ".superlite", "dist", "build", "out", "coverage", ".next", ".turbo"}
+TS_EXT = (".ts", ".tsx", ".mts", ".cts")
+TS_DEP_KEYS = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+
+
+def ts_packages(root: Path) -> dict[str, dict[str, Any]]:  # every named package.json under root to depth 3; {} under two packages (#404)
+    found: dict[str, dict[str, Any]] = {}
+    base = len(root.parts)
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in TS_SKIP)
+        if len(Path(cur).parts) - base >= 3:
+            dirs[:] = []
+        if "package.json" not in files:
+            continue
+        manifest = Path(cur) / "package.json"
+        try:  # one broken manifest must not hide the others
+            data = json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+            continue
+        deps = _Deps()
+        deps.order = []
+        for key in TS_DEP_KEYS:
+            block = data.get(key)
+            for dep in (block if isinstance(block, dict) else {}):
+                if dep not in deps:
+                    deps.add(dep)
+                    deps.order.append(dep)
+        found[data["name"]] = {"dir": Path(cur), "deps": deps, "manifest": manifest.relative_to(root).as_posix()}
+    return found if len(found) >= 2 else {}
+
+
+def _ts_file(rel: str) -> bool:  # a non-test TypeScript source path
+    parts = rel.replace("\\", "/").split("/")
+    name = parts[-1]
+    return name.endswith(TS_EXT) and ".test." not in name and ".spec." not in name and not {"__tests__", "tests", "test"} & set(parts[:-1])
+
+
+def _ts_owned(t: Task, root: Path) -> list[Path]:  # the non-test TypeScript files a task owns
+    return [root / o.replace("\\", "/") for o in t.owns if _ts_file(o)]
+
+
+def tsconfig_allows(root: Path, pkgs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:  # package -> {"names": packages its tsconfig references and path aliases reach, "config": nearest tsconfig.json}; only packages with a link
+    def at(p: Path, me: str) -> str | None:
+        hit = _target_of(Path(os.path.normpath(p)) / "_", pkgs)
+        return hit if hit and hit != me else None
+    found: dict[str, dict[str, Any]] = {}
+    for name, info in pkgs.items():
+        names: set[str] = set()
+        own = _ts_config(info["dir"] / "tsconfig.json")
+        refs = own.get("data", {}).get("references") if own else None
+        for ref in (refs if isinstance(refs, list) else []):
+            rp = ref.get("path") if isinstance(ref, dict) else None
+            if isinstance(rp, str):
+                tgt = info["dir"] / rp
+                hit = at(tgt.parent if rp.endswith(".json") else tgt, name)
+                if hit:
+                    names.add(hit)
+        cur, cfg_path = info["dir"], None
+        while cfg_path is None:
+            if (cur / "tsconfig.json").is_file():
+                cfg_path = cur / "tsconfig.json"
+            elif cur == root or cur == cur.parent:
+                break
+            else:
+                cur = cur.parent
+        if cfg_path is not None:
+            cfg = own if cfg_path.parent == info["dir"] else _ts_config(cfg_path)
+            if cfg.get("paths"):
+                table, anchor = cfg["paths"]
+                base = cfg["base"] or anchor
+                for targets in table.values():
+                    for tg in (targets if isinstance(targets, list) else []):
+                        hit = at(base / tg.split("*", 1)[0], name) if isinstance(tg, str) else None
+                        if hit:
+                            names.add(hit)
+            if names:
+                found[name] = {"names": sorted(names), "config": cfg_path.relative_to(root).as_posix()}
+    return found
+
+
+TS_NAMED_IMPORT = re.compile(r"""^\s*import\s+(?:type\s+)?(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]""", re.M)
+TS_EXPORT_LIST = re.compile(r"^\s*export\s+(?:type\s+)?\{([^{}]*)\}", re.M)
+TS_EXPORT_STAR = re.compile(r"""^\s*export\s+(?:type\s+)?\*\s*from\s*['"]([^'"]+)['"]""", re.M)
+
+
+def _ts_spec_package(spec: str) -> str:  # the package a module specifier names
+    return "/".join(spec.split("/")[:2 if spec.startswith("@") else 1])
+
+
+def _ts_bound(names: str) -> set[str]:  # the names an import or export list binds (`A as X` binds X)
+    return {words[-1] for part in names.split(",") if (words := part.split())}
+
+
+def ts_import_issues(plan: Plan, root: Path) -> list[str]:  # a seam name declared in a workspace package the consumer's package does not depend on (#404)
+    pkgs = ts_packages(root)
+    if not pkgs:
+        return []
+    pairs = _seam_pairs(plan)
+    if not any(_ts_owned(t, root) for t, _s, _p, _q in pairs):
+        return []
+    links = tsconfig_allows(root, pkgs)
+    owned = {t.id: sorted({n for n in (_target_of(f, pkgs) for f in _ts_owned(t, root)) if n}) for t in plan.tasks}
+    by_type: dict[str, set[str]] = {}
+    for t in plan.tasks:
+        for item in t.produces:
+            sig = parse_signature(item)
+            tname = sig["cls"] if sig and sig["cls"] else (item if re.fullmatch(r"[A-Z]\w*", item) else None)
+            if tname:
+                by_type.setdefault(tname, set()).update(owned[t.id])
+    chunks: dict[str, list[str]] = {}
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in TS_SKIP)
+        for fn in sorted(files):
+            f = Path(cur) / fn
+            if f.suffix in TS_EXT and _ts_file(f.relative_to(root).as_posix()):
+                name = _target_of(f, pkgs)
+                if name:
+                    chunks.setdefault(name, []).append(f.read_text(encoding="utf-8", errors="replace"))
+    texts = {name: "\n".join(c) for name, c in chunks.items()}
+    warns: list[str] = []
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
+    def may_import(importer: str, m: str) -> bool:
+        return m == importer or m in pkgs[importer]["deps"] or m in links.get(importer, {}).get("names", ())
+
+    def origin_unclear(importer: str, ty: str, mods: set[str]) -> bool:  # a signature type whose origin is not clear and unreachable (#1318)
+        if len(mods) >= 2:
+            return True
+        for names, spec in TS_NAMED_IMPORT.findall(texts.get(importer, "")):
+            src = _ts_spec_package(spec)
+            if ty in _ts_bound(names) and (spec.startswith(".") or src not in mods or may_import(importer, src)):
+                return True
+        return any(any(ty in _ts_bound(names) for names in TS_EXPORT_LIST.findall(x))
+                   or any(_ts_spec_package(spec) in mods for spec in TS_EXPORT_STAR.findall(x))
+                   for name, x in texts.items() if may_import(importer, name))
+
+    for t, sig, pid, psig in pairs:
+        groups = [(psig["name"], set(owned.get(pid, [])))]
+        for ty in signature_types(psig):
+            rx = re.compile(r"^\s*export\s+(default\s+)?(declare\s+)?(abstract\s+)?(class|interface|type|enum|const\s+enum|function)\s+" + re.escape(ty) + r"\b", re.M)
+            groups.append((ty, {n for n, x in texts.items() if rx.search(x)} | by_type.get(ty, set())))
+        for i, (what, mods) in enumerate(groups):
+            for importer in owned.get(t.id, []):
+                deps = pkgs[importer]["deps"]
+                key = (t.id, importer, tuple(sorted(mods)))
+                if not mods or key in seen or any(may_import(importer, m) for m in mods):
+                    continue
+                if i and origin_unclear(importer, what, mods):  # group 0 is the producer's own name
+                    continue
+                seen.add(key)
+                order = ", ".join(getattr(deps, "order", sorted(deps))) or "none"
+                warns.append(f"WARNING: IMPORT: {t.id} consumes {sig['item']} from {pid}, but {what} is declared in {', '.join(sorted(mods))}, "
+                             f"which package {importer} may not import ({pkgs[importer]['manifest']}) dependencies: {order}"
+                             + (f"; tsconfig ({links[importer]['config']}) allows: {', '.join(links[importer]['names'])}" if importer in links else ""))
+    return warns
+
+
+def import_issues(plan: Plan, root: Path) -> list[str]:  # every stack's seam import warnings, each check isolated
+    out: list[str] = []
+    for check in (swift_import_issues, py_import_issues, ts_import_issues):
+        try:
+            out.extend(check(plan, root))
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, configparser.Error):
+            continue  # one stack failing never hides another's warnings
+    return out
+
+
+def covers_entries(text: str) -> list[str]:  # one pass
+    """Split a Covers value at , · ; outside double quotes; entries are lowercased without spaces, backticks and §."""
+    out: list[str] = []
+    cur: list[str] = []
+    quoted = False
+    if text.count('"') % 2:  # an unmatched quote is dropped, its text still splits
+        i = text.rindex('"')
+        text = text[:i] + text[i + 1:]
+    for ch in text + ",":
+        if ch == '"':
+            quoted = not quoted
+        elif ch in ",·;" and not quoted:
+            e = "".join(cur).strip().strip("`§").strip().strip("`").lower()
+            if e:
+                out.append(e)
+            cur = []
+        else:
+            cur.append(ch)
+    return out
+
+
+def spec_gaps(spec_text: str, plan: "Plan") -> list[str]:
+    """Raw spec headings (levels 2-3) no task covers; a Covers entry naming a heading also covers every heading below it."""
+    lines = spec_text.replace("\r\n", "\n").split("\n")
+    flags, _ = scan_fences(lines)
+    plan_l = plan.text.lower()  # a plain mention, a Covers line included, covers the heading itself, never its children
+    covers = [c for t in plan.tasks for c in covers_entries(t.field_text("covers"))]
+
+    def named(num: str | None, title: str) -> bool:  # a Covers entry equals the title or holds the number
+        return any((title and c == title) or (num and (num == c or num.startswith(c + "."))) for c in covers)
+
+    gaps: list[str] = []
+    stack: list[tuple[int, bool]] = []  # stack: (level, covered-by-name)
+    for ln, fenced in zip(lines, flags):
+        m = None if fenced else re.match(r"^(#{1,6})\s+(.*?)\s*#*$", ln)
+        if not m:
+            continue
+        level, raw = len(m.group(1)), m.group(2)
+        while stack and stack[-1][0] >= level:  # a heading closes its level and deeper
+            stack.pop()
+        nm = re.match(r"^(?:§\s*)?(\d+(?:\.\d+)*)\.?(?:\s+(.*))?$", raw)
+        num, title = (nm.group(1), nm.group(2) or "") if nm else (None, raw)
+        title = title.strip().strip("`").lower()
+        by_name = named(num, title)
+        exempt = title in SPEC_SKIP or re.match(r"(?:intent|decisions|validation|acceptance|open|out of scope|out-of-scope)[ (:]", title)
+        if level in (2, 3) and not exempt:
+            covered = by_name or any(s[1] for s in stack) or bool(title and title in plan_l)
+            if not covered and num:
+                covered = bool(re.search(rf"(?:§|section\s+|sec\.\s*)\s*{re.escape(num)}\b", plan_l))
+            if not covered:
+                gaps.append(raw)
+        stack.append((level, by_name))
+    return gaps
+
+
+PLATFORM_IF_RE = re.compile(r"^\s*#(?:if|elseif)\b")
+PLATFORM_COND_RE = re.compile(r"\b(os|canImport|targetEnvironment)\(([^()]*)\)")
+PLATFORM_BUILD_RE = re.compile(r"-destination\b|\s-sdk\s|--swift-sdk\b|--triple\b")
+
+
+def _platform_conds(lines: list[str]) -> list[str]:  # os/canImport/targetEnvironment conditions on #if/#elseif lines, first-seen order
+    out: list[str] = []
+    for ln in lines:
+        if PLATFORM_IF_RE.match(ln):
+            for kind, arg in PLATFORM_COND_RE.findall(ln):
+                c = f"{kind}({arg.replace(' ', '')})"
+                if c not in out:
+                    out.append(c)
+    return out
+
+
+DEST_PLATFORM_RE = re.compile(r"platform=(macOS|iOS|tvOS|watchOS|visionOS)( Simulator)?")
+DEST_FLAG_RE = re.compile(r"-destination\s+(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
+DEST_OS = {"macOS": ("os(macOS)", "canImport(AppKit)"), "iOS": ("os(iOS)", "canImport(UIKit)"),
+           "tvOS": ("os(tvOS)", "canImport(UIKit)"), "watchOS": ("os(watchOS)", "canImport(WatchKit)"),
+           "visionOS": ("os(visionOS)", "os(xrOS)", "canImport(UIKit)")}
+
+
+def destination_conds(destination: str) -> set[str]:  # the #if conditions an xcodebuild destination compiles (#594)
+    m = DEST_PLATFORM_RE.search(destination)
+    if not m:
+        return set()
+    if m.group(1) == "macOS" and "Mac Catalyst" in destination:
+        return {"os(iOS)", "targetEnvironment(macCatalyst)", "canImport(UIKit)"}
+    out = set(DEST_OS[m.group(1)])
+    if m.group(2):
+        out.add("targetEnvironment(simulator)")
+    return out
+
+
+def host_conds() -> set[str]:  # the #if conditions a plain `swift build` compiles on this host (#1563)
+    if sys.platform == "darwin":
+        return destination_conds("platform=macOS")
+    if sys.platform.startswith("linux"):
+        return {"os(Linux)", "canImport(Glibc)"}
+    return set()
+
+
+def _test_full_ios(root: Path | None) -> bool:  # the root's `.maxapp` `test_full` names iOS, so plain `maxapp test` builds it too (#1563)
+    if root is None:
+        return False
+    from superlite.testing import suite_stamp  # lazy
+    try:
+        return suite_stamp.test_full_ios(root) is not None
+    except Exception:  # noqa: BLE001 | a missing git, an invalid .maxapp
+        return False
+
+
+def _command_conds(cmd: str, root: Path | None = None) -> set[str]:  # the conditions the `swift test`/`swift build`/`maxapp test` segments of CMD compile (#1563)
+    out: set[str] = set()
+    from superlite.testing import testcmd  # lazy
+    from superlite.core import ship_tool  # lazy
+    tool = ship_tool.name()
+    for seg in testcmd._segments(cmd)[::2]:  # unquoted separators only; the operators sit between the segments
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            words = seg.split()
+        while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+            words.pop(0)
+        head = [os.path.basename(w) for w in words[:2]]
+        if head in (["swift", "test"], ["swift", "build"]) and not any(w.split("=", 1)[0] in ("--swift-sdk", "--triple") for w in words):
+            out |= host_conds()
+        elif tool is not None and head == [tool, "test"]:  # the configured ship tool's test command
+            if "--ios-only" not in words:
+                out |= destination_conds("platform=macOS")
+            if "--ios" in words or "--ios-only" in words or _test_full_ios(root):
+                out |= destination_conds("platform=iOS Simulator")
+    return out
+
+
+def _covered_conds(root: Path | None) -> set[str]:  # the conditions the project's test command builds
+    if root is None:
+        return set()
+    try:
+        from superlite.testing import testcmd  # lazy
+        spec = testcmd.resolve(root, ())
+        dests = list(spec.get("destinations") or []) if spec else []
+        for m in DEST_FLAG_RE.finditer((spec.get("command") or "") if spec else ""):
+            dests.append(m.group(1) or m.group(2) or m.group(3))
+        out: set[str] = set()
+        out |= _command_conds((spec.get("command") or "") if spec else "", root)
+        for d in dests:
+            out |= destination_conds(str(d))
+        return out
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+NEGATED_COND_RE = re.compile(r"!\s*(os|canImport|targetEnvironment)\(([^()]*)\)")
+
+
+def platform_notes(plan: Plan, root: Path | None) -> list[str]:  # #516: code behind #if os(...) needs the other platform's build
+    out: list[str] = []
+    covered = _covered_conds(root)
+
+    def open_conds(lines: list[str]) -> list[str]:  # conditions the test command does not build; a negated one is never covered
+        neg = {f"{k}({a.replace(' ', '')})" for ln in lines if PLATFORM_IF_RE.match(ln) for k, a in NEGATED_COND_RE.findall(ln)}
+        return [c for c in _platform_conds(lines) if c not in covered or c in neg]
+
+    for t in plan.tasks:
+        if t.status == "draft":
+            continue
+        conds = open_conds(t.text.splitlines())
+        srcs: list[str] = []
+        if root is not None and not t.repo:
+            for ent in t.written_owns:
+                if not ent.lower().endswith(".swift"):
+                    continue
+                try:
+                    body = (root / ent).read_text(encoding="utf-8", errors="replace")
+                except (OSError, ValueError):  # missing file, folder, bad path
+                    continue
+                found = open_conds(body.splitlines())
+                if found:
+                    srcs.append(ent)
+                    conds.extend(c for c in found if c not in conds)
+        if not conds:
+            continue
+        if t.features.get("tests") == "slow" and PLATFORM_BUILD_RE.search(t.text):
+            continue
+        if open_conds(t.text.splitlines()):
+            srcs.append("task text")
+        shown = ", ".join(conds[:3]) + (f" +{len(conds) - 3} more" if len(conds) > 3 else "")
+        out.append(f"WARNING: PLATFORM: {t.id} has code behind #if {shown} ({', '.join(srcs)}); the project's test command does not build it: "
+                   "put that platform's build in the task's steps or in its cmd=, joined with && (e.g. **Tests:** slow cmd=<tests> && xcodebuild build -destination 'generic/platform=iOS'), and set **Tests:** slow")
+    return out
+
+
+def tests_issues(plan: Plan, root: Path | None) -> list[Issue]:  # #475: a task whose verify paths the project's test command cannot run must name its own `cmd=`
+    if root is None:
+        return []
+    out: list[Issue] = []
+    for t in plan.tasks:
+        cmd = None if t.status == "draft" else testcmd_task_command(t.field_text("tests"))
+        if cmd and subprocess.run(["sh", "-n", "-c", cmd], capture_output=True, text=True).returncode != 0:
+            out.append(Issue(f"TESTS: {t.id} cmd= is not valid shell: the whole rest of the Tests field runs in `sh`; "
+                             "join steps with && and put prose in Notes", [t.id]))
+    try:
+        from superlite.testing import testcmd  # lazy
+        spec = testcmd.resolve(root, ())
+    except Exception:  # noqa: BLE001
+        return out
+    if not spec:
+        return out
+    for t in plan.tasks:
+        if t.status == "draft" or t.repo or t.features.get("tests") == "build" or testcmd.task_command(t.field_text("tests")):
+            continue
+        bad = testcmd.unrunnable(spec, testcmd.verify_paths(t.owns))
+        if not bad:
+            continue
+        runner = "pytest" if spec.get("python") else (spec.get("command") or "")[:60]
+        ext = Path(bad[0]).suffix.lower()
+        sug = {".sh": "bash", ".bash": "bash", ".zsh": "zsh", ".bats": "bats"}.get(ext)
+        suggestion = f"{sug} {bad[0]}" if sug else (spec.get("command") or "<command>")
+        more = f" (+{len(bad) - 3} more)" if len(bad) > 3 else ""
+        out.append(Issue(f"TESTS: {t.id} verifies with {', '.join(bad[:3])}{more}, which the project's test command ({runner}) cannot run; "
+                         f"name its command on the Tests line: **Tests:** {t.features.get('tests') or 'fast'} cmd={suggestion}", [t.id]))
+    return out
+
+
+def declared_types(plan: Plan) -> dict[str, set[str]]:  # type name -> ids of the tasks that declare it (#805)
+    out: dict[str, set[str]] = {}
+    for t in plan.tasks:
+        for item in t.produces:
+            sig = parse_signature(item)
+            if sig and sig["cls"] and sig["member"] == "__init__":
+                out.setdefault(sig["cls"], set()).add(t.id)
+        for item in t.consumes:  # a by-name consume names a type its producer declares
+            m = re.match(rf"^([A-Z]\w*)\s+\(({TASK_ID}(?:\s*[,/]\s*{TASK_ID})*)\s*,\s*by name\b", strip_ticks(item))
+            if m:
+                out.setdefault(m.group(1), set()).update(re.findall(TASK_ID, m.group(2)))
+    return out
+
+
+def types_issues(plan: Plan, graph: dict[str, list[str]], root: Path | None) -> list[Issue]:  # #805 a Produces type declared by a task the producer does not depend on
+    try:
+        from superlite.orchestrator import wave0  # lazy (wave0 imports this module)
+        stubbed = wave0.stubbed_ids(plan, root)
+    except Exception:  # noqa: BLE001
+        stubbed = set()
+    decl, anc = declared_types(plan), ancestors(graph)
+    out: list[Issue] = []
+    for t in plan.tasks:
+        if t.status == "draft" or t.id not in graph:
+            continue
+        for item in t.produces:
+            sig = parse_signature(item)
+            for name in (signature_types(sig) if sig else []):
+                ds = sorted(decl.get(name, set()) - {t.id})
+                if not ds or t.id in decl[name] or any(d in anc.get(t.id, ()) for d in ds) or any(d in stubbed and t.id not in anc.get(d, ()) for d in ds):
+                    continue
+                d = ds[0]
+                if t.id in anc.get(d, ()):
+                    msg = (f"TYPES: {t.id} Produces names {name}, which {d} declares, and {d} depends on {t.id}: "
+                           f"declare {name} in {t.id} or in a task both depend on")
+                else:
+                    msg = (f"TYPES: {t.id} Produces names {name}, which {d} declares; {t.id} does not depend on {d} and no Wave 0 stub "
+                           f"of {d} provides it: declare {name} in {t.id}, or add {d} --> {t.id}")
+                if not any(str(i) == msg for i in out):
+                    out.append(Issue(msg, [t.id]))
+    return out
+
+
+def no_command_warnings(plan: Plan, root: Path | None) -> list[str]:  # #566: no test command resolves and local tasks name no `cmd=`
+    if root is None:
+        return []
+    try:
+        from superlite.testing import testcmd  # lazy
+        if testcmd.resolve(root, ()):
+            return []
+    except Exception:  # noqa: BLE001
+        return []
+    ids = [t.id for t in plan.tasks if not (t.status == "draft" or t.repo or t.features.get("tests") == "build"
+                                            or testcmd.task_command(t.field_text("tests"))) and testcmd.verify_paths(t.owns)]
+    if not ids:
+        return []
+    shown = ", ".join(ids[:5]) + (f" +{len(ids) - 5} more" if len(ids) > 5 else "")
+    return [f"WARNING: TESTS: no test command resolves for this project; {shown} name no **Tests:** cmd=, "
+            'so their sl run_tests --task stops with "no test command found": run /superlite:setup (it proposes the '
+            "project's test command and writes .superlite/test-cmd.json) or name each task's command: **Tests:** fast cmd=<command>"]
+
+
+UI_EXT = {".tsx", ".jsx", ".vue", ".svelte", ".html", ".css", ".scss", ".storyboard", ".xib", ".xaml"}
+UI_CODE_EXT = {".swift", ".kt", ".dart", ".java"}
+UI_STEMS = ("View", "Views", "Screen", "Scene", "Widget", "Cell", "Sheet", "Page", "Controller")
+UI_DIRS = {"views", "ui", "screens", "widgets", "components", "pages"}
+REACH_HEAD_RE = re.compile(r"^##\s+running-app checks\s*$", re.I)
+REACH_LINE_RE = re.compile(r"^\s*[-*]\s+(C\d+)\s*:\s*(.*)$")
+REACH_ARG_RE = re.compile(r"(?:^|[\s`(])--?[A-Za-z]")
+REACH_FIXTURE_RE = re.compile(r"\bfixtures?\b", re.I)
+REACH_URL_RE = re.compile(r"\b[a-z][\w+.-]*://|\blocalhost\b|(?:^|[\s`(])/[\w-]")
+REACH_PATH_RE = re.compile(r"\s(?:>|->|\u2192|\u00bb)\s")
+REACH_PREVIEW_RE = re.compile(r"\b(?:previews?|snapshots?)\b|#Preview", re.I)
+
+
+def ui_file(path: str) -> bool:  # a non-test file that draws a screen (#601)
+    from superlite.testing import testcmd  # lazy
+    p = path.replace("\\", "/")
+    if testcmd.is_test_path(p):
+        return False
+    pp = Path(p)
+    suf = pp.suffix.lower()
+    if suf in UI_EXT:
+        return True
+    if suf in UI_CODE_EXT:
+        return pp.stem.endswith(UI_STEMS) or any(d.lower() in UI_DIRS for d in p.split("/")[:-1])
+    return False
+
+
+PREVIEW_STEP_RE = re.compile(r"\bRenderPreview\b", re.I)
+PREVIEW_RENDER_RE = re.compile(r"\brender(?:s|ed|ing)?\b", re.I)
+PREVIEW_WORD_RE = re.compile(r"\bpreviews?\b|#Preview\b", re.I)
+PREVIEW_POINTER_RE = re.compile(r"\bchecker\b|running-app checks?", re.I)
+PREVIEW_SKIP_RE = re.compile(r"^\s*\*\*(?:Owns|Also-touches):\*\*", re.I)
+
+
+def preview_warnings(plan: Plan, root: Path | None) -> list[str]:  # #910: a task step renders a preview in a linked worktree run
+    if root is None:
+        return []
+    try:
+        from superlite.workflow import previews as workflow_previews  # lazy
+        main = workflow_previews.worktree_previews(root)
+    except Exception:  # noqa: BLE001
+        return []
+    if main is None:
+        return []
+    out: list[str] = []
+    for t in plan.tasks:
+        if t.status == "draft":
+            continue
+        for i in range(t.line + 1, t.line + len(t.text.split("\n"))):
+            if i >= len(plan.lines) or plan.fenced[i] or PREVIEW_SKIP_RE.match(plan.lines[i]):
+                continue
+            ln = plan.lines[i]
+            hit = PREVIEW_STEP_RE.search(ln) or (PREVIEW_RENDER_RE.search(ln) and PREVIEW_WORD_RE.search(ln))
+            if not hit or PREVIEW_POINTER_RE.search(ln):
+                continue
+            snip = " ".join(ln.split())
+            snip = snip if len(snip) <= 60 else snip[:57] + "..."
+            out.append(f'WARNING: PREVIEW: {t.id} names a preview render as a step ("{snip}"), but this run is a linked worktree: '
+                       f"RenderPreview renders the workspace Xcode has open, the main checkout {main}; drop the step and list the view "
+                       "under ## Running-app checks as - C<n>: <view>; reach: preview <name>; see: <what must show>, which the checker "
+                       "renders into .superlite/render/")
+            break
+    return out
+
+
+def reach_warnings(plan: Plan, root: Path | None) -> list[str]:  # #601: a Running-app check names no way in
+    if not any(t.status != "draft" and any(ui_file(e) for e in t.owns) for t in plan.tasks):
+        return []
+    launch: dict[str, Any] = {}
+    if root is not None:
+        try:
+            from superlite.testing import testcmd  # lazy
+            cfg, source, _ = testcmd.config_source(root)
+            if cfg and source == "test-cmd.json" and isinstance(cfg.get("launch"), dict):
+                launch = cfg["launch"]
+        except Exception:  # noqa: BLE001
+            launch = {}
+    ids = re.compile(r"\b(?:" + "|".join(re.escape(t.id) for t in plan.tasks) + r")\b") if plan.tasks else None
+    out: list[str] = []
+    inside = False
+    for i, ln in enumerate(plan.lines):
+        if plan.fenced[i]:
+            continue
+        if re.match(r"^#{1,2}\s", ln):
+            inside = bool(REACH_HEAD_RE.match(ln))
+            continue
+        m = REACH_LINE_RE.match(ln) if inside else None
+        if not m:
+            continue
+        cid, parts = m.group(1), [x.strip() for x in m.group(2).split(";")]
+        target = parts[0]
+        reach = next((x[6:].strip() for x in parts[1:] if x.lower().startswith("reach:")), None)
+        if reach is None:
+            out.append(f"WARNING: REACH: {cid} has no reach: part; name how the checker reaches the state (writing-plans: Reach)")
+            continue
+        task = bool(ids and ids.search(reach))
+        preview = bool(REACH_PREVIEW_RE.search(reach))
+        way = task or any(r.search(reach) for r in (REACH_ARG_RE, REACH_FIXTURE_RE, REACH_URL_RE, REACH_PATH_RE, REACH_PREVIEW_RE))
+        if not way:
+            out.append(f'WARNING: REACH: {cid} reach "{reach}" names no launch argument, fixture, URL, UI path, preview or task; '
+                       "name the way in, or add a task that makes the state reachable and name it (reach: -fixture empty-inbox (T4))")
+        if preview or task:
+            continue
+        for key, val in launch.items():
+            if isinstance(val, dict) and val.get("worker") is False and re.search(rf"\b{re.escape(str(key))}\b", f"{target} {reach}", re.I):
+                out.append(f'WARNING: REACH: {cid} runs on {key}, which test-cmd.json "launch" marks "worker": false, and its reach names no '
+                           "preview or task; reach it through a preview, or add a task that makes it reachable another way and name it")
+    return out
+
+
+def owns_link_warnings(plan: Plan, root: Path | None) -> list[str]:  # #596: an Owns entry that is a symlink names its target
+    if root is None:
+        return []
+    out: list[str] = []
+    real_root = os.path.realpath(root)
+    for t in plan.tasks:
+        if t.status == "draft":
+            continue
+        for ent in t.owns:
+            if any(c in ent for c in "*?["):
+                continue
+            link = Path(root) / ent.rstrip("/")
+            if not os.path.islink(link):
+                continue
+            real = os.path.realpath(link)
+            rel = Path(os.path.relpath(real, real_root)).as_posix()
+            if rel.split("/")[0] == ".." or os.path.isabs(rel):
+                out.append(f"WARNING: OWNS: {t.id} owns {ent}, a symlink to {real} outside the repository; "
+                           "edits through it are never committed, so own a file inside the repository")
+            else:
+                out.append(f"WARNING: OWNS: {t.id} owns {ent}, a symlink to {rel}; commit_task counts the target as owned, "
+                           f"but name {rel} in Owns so review and lint see the file the task edits")
+    return out
+
+
+def subject_warnings(plan: Plan, root: Path | None) -> list[str]:  # #911: mixed per-task tracker keys, unset commit subject template fields
+    try:
+        from superlite.gitops import autocommit  # lazy
+        tasks = [t.id for t in plan.tasks if t.status != "draft" and t.id != "T0"]
+        tpl = autocommit.subject_template(str(plan.path) if plan.path else None, str(root) if root else str(plan.path.parent if plan.path else Path.cwd()))
+        infos = autocommit.plan_tasks(str(plan.path)) if plan.path else None
+        rt = str(root) if root else str(plan.path.parent if plan.path else Path.cwd())
+        wants = {i: [n for n in autocommit.template_fields(autocommit.subject_template(str(plan.path) if plan.path else None, rt, (infos or {}).get(i))) if n not in ("tid", "title", "ticket")] for i in tasks}  # each task's own template fields
+        names = ["ticket"] + list(dict.fromkeys([n for n in autocommit.template_fields(tpl) if n not in ("tid", "title", "ticket")] + [n for w in wants.values() for n in w]))
+        head, tv = autocommit.field_values(str(plan.path) if plan.path else None, names)
+    except Exception:
+        return []
+
+    def ids(lst: list[str]) -> str:
+        return ", ".join(lst[:5]) + (f" +{len(lst) - 5} more" if len(lst) > 5 else "")
+
+    out: list[str] = []
+    if "ticket" not in head:
+        has = [i for i in tasks if tv.get(i, {}).get("ticket")]
+        bare = [i for i in tasks if i not in has]
+        if has and bare:
+            one = len(bare) == 1
+            out.append(f"WARNING: TICKET: {ids(bare)} {'has' if one else 'have'} no **Ticket:** while {ids(has)} "
+                       f"{'has' if len(has) == 1 else 'have'} one and the plan header has none; "
+                       "give each task its key, or put one **Ticket:** in the plan header")
+    for n in names[1:]:
+        if n in head:
+            continue
+        miss = [i for i in tasks if n in wants.get(i, []) and not tv.get(i, {}).get(n)]
+        if miss:
+            one = len(miss) == 1
+            out.append(f"WARNING: COMMIT: {ids(miss)} {'has' if one else 'have'} no **{n[0].upper() + n[1:]}:** for {{{n}}} "
+                       f"in the commit subject template; {'its subject leaves' if one else 'their subjects leave'} it out "
+                       "(set it on the task or in the plan header)")
+    return out
+
+
+def prime_warnings(plan: Plan) -> list[str]:  # #1380: Global constraints edited after build_prime wrote the prime
+    try:
+        from superlite.workflow import build_prime  # lazy
+        stale = bool(plan.path) and build_prime.prime_stale(str(plan.path))
+    except Exception:
+        return []
+    if not stale:
+        return []
+    return [f"WARNING: PRIME: Global constraints changed since build_prime wrote prime.md; run build_prime --plan {plan.path} again and tell each primed worker to re-read it (sl task Tn prints the current constraints meanwhile)"]
+
+
+def pythonpath_warnings(plan: Plan, root: Path | None) -> list[str]:  # #712: owned package files commit_task cannot import by their package name
+    if root is None:
+        return []
+    live = [t for t in plan.tasks if t.status != "draft"]
+    if not any(e.endswith(".py") for t in live for e in t.owns):
+        return []
+    from superlite.testing import pyroots  # lazy: keeps lint's import cost off plans without Python
+    from superlite.workflow import commit_task as ct  # lazy: commit_task imports this module
+    roots = pyroots.import_roots(root, str(plan.path) if plan.path else None)
+    packages = {e for t in plan.tasks for e in t.owns if e.endswith("__init__.py")}
+    out: list[str] = []
+    for t in live:
+        hits: list[tuple[str, str]] = []
+        for ent in t.owns:
+            if any(c in ent for c in "*?[") or not ent.endswith(".py") or not ct.is_module(ent):
+                continue
+            d = pyroots.owned_hint(root, ent, roots, packages)
+            if d is not None:
+                hits.append((ent, d))
+        if not hits:
+            continue
+        more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
+        out.append(f"WARNING: PYTHONPATH: {t.id} owns {hits[0][0]}{more}, not importable by their own package name from the repo root, "
+                   f"src/ or a pythonpath root; commit_task's import check fails on them unless you {pyroots.advice(root, [d for _, d in hits])}")
+    return out
+
+
+INDEX_LINK_RE = re.compile(r"\]\((?:\./)?([^()#\s/]+\.md)(?:#[^()\s]*)?\)")  # a markdown link to a note in the same folder
+
+
+def index_warnings(plan: Plan, root: Path | None) -> list[str]:  # #1592: a new note whose folder index the task does not own
+    if root is None:
+        return []
+    from superlite.plan import next_tasks  # lazy
+    out: list[str] = []
+    for t in plan.tasks:
+        if t.status == "draft" or t.repo:
+            continue
+        held = list(t.owns)
+        for raw in t.fields.get("also-touches", []):
+            for part in split_top_level(raw):
+                part = strip_ticks(part.lstrip("-* ").strip())
+                held.extend(expand_braces(part) if part else [])
+        by_dir: dict[str, list[str]] = {}
+        for ent in t.owns:
+            d, _, name = ent.rpartition("/")
+            if not d or any(c in ent for c in "*?[{") or not name.lower().endswith(".md") or name in ("index.md", "README.md"):
+                continue  # a root note, a glob or an index is no new note
+            if (Path(root) / ent).exists():
+                continue
+            by_dir.setdefault(d, []).append(ent)
+        for d, new in by_dir.items():
+            idx = next((f"{d}/{n}" for n in ("index.md", "README.md") if (Path(root) / d / n).is_file()), None)  # index.md wins
+            if idx is None or next_tasks.owns_match(idx, held):
+                continue
+            try:
+                body = (Path(root) / idx).read_text(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                continue
+            if not any((Path(root) / d / n).is_file() and f"{d}/{n}" not in new for n in INDEX_LINK_RE.findall(body)):
+                continue  # the index links no sibling note, so it is no note index
+            out.append(f"WARNING: INDEX: {t.id} creates {', '.join(new)} but does not own {idx}, which links the other notes in {d}/; "
+                       f"a notes check reports a new note as unlinked until the index links it: add {idx} to {t.id}'s Owns")
+    return out
+
+
+def also_touches_warnings(plan: Plan) -> list[str]:  # #596: Also-touches entries the task owns, nobody owns, or whose owner does not depend on the task
+    try:
+        anc = ancestors(parse_taskgraph(plan))
+    except PlanError:
+        anc = {}
+    live = [t for t in plan.tasks if t.status != "draft"]
+    out: list[str] = []
+    for t in live:
+        mine = set(t.owns)
+        for raw in t.fields.get("also-touches", []):
+            for part in split_top_level(raw):
+                part = strip_ticks(part.lstrip("-* ").strip())
+                for ent in (expand_braces(part) if part else []):
+                    if ent in mine:
+                        out.append(f"WARNING: ALSO-TOUCHES: {t.id} lists {ent}, which it owns already; drop it from Also-touches")
+                        continue
+                    owners = [u.id for u in live if u is not t and ent in u.owns]
+                    if not owners:
+                        out.append(f"WARNING: ALSO-TOUCHES: {t.id} lists {ent}, which no task owns; put it in {t.id}'s Owns "
+                                   "(Also-touches is for a file a later task owns)")
+                    for u in owners:
+                        if t.id not in anc.get(u, set()):
+                            out.append(f"WARNING: ALSO-TOUCHES: {t.id} lists {ent}, owned by {u}, which does not depend on {t.id}; "
+                                       f"Also-touches is for a file a later task owns (an edge {t.id} --> {u}), so add that edge or move the edit to {u}")
+    return out
+
+
+def removes_warnings(plan: Plan) -> list[str]:  # #1204: Removes entries without a producer, or whose producer the remover does not depend on
+    removers = {t.id for t in plan.tasks if t.status != "draft" and t.fields.get("removes")}
+    if not removers or plan.path is None:
+        return []
+    pt_review = importlib.import_module("superlite.workflow.pt_review")  # lazy: only a plan with a Removes field needs it
+    try:
+        hits = pt_review.removes_hits(pt_review.parse_plan(plan.path))
+    except (pt_review.ToolError, OSError, ValueError):
+        return []
+    try:
+        anc = ancestors(parse_taskgraph(plan))
+    except PlanError:
+        anc = {}
+    out: list[str] = []
+    for remover, name, producer, found in hits:
+        if remover not in removers:  # a draft task's entry
+            continue
+        if not found:
+            where = f"{producer}'s Produces does not declare" if producer else "no other task's Produces declares"
+            out.append(f"WARNING: REMOVES: {remover} lists {name}, which {where}; "
+                       "name a Produces item of the task that adds it")
+        for tp in found:
+            if tp not in anc.get(remover, set()):
+                out.append(f"WARNING: REMOVES: {remover} lists {name} from {tp}, but {remover} does not depend on {tp}; "
+                           f"add the edge {tp} --> {remover} so the removal lands after it")
+    return out
+
+
+REVIEW_SNIPPETS_MAX = 4
+REVIEW_SNIPPET_LINES = 15
+REVIEW_SECTION = "key code changes"
+REVIEW_HEAD_RE = re.compile(r"^##\s+(.*?)\s*#*\s*$")
+REVIEW_END_RE = re.compile(r"^#{1,2}\s")
+
+
+def is_review_plan(path: str | Path | None) -> bool:
+    return bool(path) and Path(path).name.lower().endswith(".review.md")
+
+
+def lint_review_plan(plan: Plan, spec: str | None = None) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    secs: list[list[int]] = []  # [start, end) 0-based line indexes
+    for i, ln in enumerate(plan.lines):
+        if plan.fenced[i]:
+            continue
+        if secs and secs[-1][1] < 0 and REVIEW_END_RE.match(ln):
+            secs[-1][1] = i
+        m = REVIEW_HEAD_RE.match(ln)
+        if m and heading_phrase(m.group(1)) == REVIEW_SECTION:
+            secs.append([i, -1])
+    for s in secs:
+        if s[1] < 0:
+            s[1] = len(plan.lines)
+    if len(secs) > 1:
+        at = ", ".join(str(s[0] + 1) for s in secs)
+        issues.append(f"REVIEW: ## Key code changes appears {len(secs)} times (lines {at}); keep one section")
+    per_sec = [0] * len(secs)
+    snippets: list[Any] = []
+    outside: list[Any] = []
+    for b in plan.blocks:
+        if len(b.content) == b.end - b.start:  # unterminated
+            issues.append(f"REVIEW: code fence at line {b.start + 1} is never closed")
+            continue
+        if (b.info.split() or [""])[0].lower() == "mermaid":
+            continue
+        k = next((j for j, s in enumerate(secs) if s[0] < b.start < s[1]), -1)
+        if k < 0:
+            outside.append(b)
+        else:
+            per_sec[k] += 1
+            snippets.append(b)
+    for s, n in zip(secs, per_sec):
+        if n == 0:
+            issues.append(f"REVIEW: ## Key code changes (line {s[0] + 1}) holds no snippet; add 1 to 4 fenced snippets or drop the section")
+    if len(snippets) > REVIEW_SNIPPETS_MAX:
+        at = ", ".join(str(b.start + 1) for b in snippets)
+        issues.append(f"REVIEW: ## Key code changes holds {len(snippets)} snippets; the cap is {REVIEW_SNIPPETS_MAX} (snippets at lines {at})")
+    for b in snippets:
+        if len(b.content) > REVIEW_SNIPPET_LINES:
+            issues.append(f"REVIEW: snippet at line {b.start + 1} in ## Key code changes has {len(b.content)} lines; the cap is {REVIEW_SNIPPET_LINES}")
+    for b in outside:
+        issues.append(f"REVIEW: code block at line {b.start + 1} is outside ## Key code changes; a review plan holds code only there")
+    coverage = load_coverage()
+    sp = Path(spec) if spec else None
+    off = False
+    try:
+        off = bool(sp and sp.is_file() and coverage.coverage_off(sp.read_text(encoding="utf-8-sig")))  # a spec's **Coverage:** off switches the check off
+    except (OSError, ValueError) as e:  # an unreadable or non-UTF-8 spec is a diagnostic, not a traceback; UnicodeDecodeError is a ValueError
+        issues.append(f"REVIEW: spec not readable: {sp} ({type(e).__name__})")
+        off = True  # the coverage check needs the spec's switch, so it is skipped
+    if not off:
+        try:
+            croot = stable_root(str(plan.path)) if plan.path else None
+        except (OSError, ValueError):
+            croot = None
+        issues.extend(coverage.check(plan.text, None, croot)[0])  # check reads the plan's own off switch; the one-page form has no Coverage section, so its note is dropped
+    return issues, []
+
+
+def lint_plan(plan: Plan, args: argparse.Namespace) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    warnings: list[str] = []
+    ids = [t.id for t in plan.tasks]
+    for tid in sorted({i for i in ids if ids.count(i) > 1}, key=nkey):  # ids.count per distinct id; hotspot
+        issues.append(Issue(f"duplicate task heading {tid}", [tid]))
+    if not plan.tasks:
+        issues.append(Issue("no task headings (### T1 ..., ### S1 ...: 1-3 capital letters and a number) found", scope="plan"))
+
+    # placeholders (outside code fences and draft task blocks)
+    draft_lines: set[int] = set()
+    for t in plan.tasks:
+        if t.status == "draft":
+            draft_lines.update(range(t.line, t.line + t.text.count("\n") + 1))
+    for i, ln in enumerate(plan.lines):
+        if plan.fenced[i] or i in draft_lines:
+            continue
+        bare = re.sub(r"`[^`\n]*`", "", ln)  # text inside backticks is quoted, not a placeholder
+        for pat, label in PLACEHOLDERS:
+            if re.search(pat, bare, re.I):
+                owner = [t.id for t in plan.tasks if t.line <= i + 1 <= t.line + t.text.count("\n") + 1]
+                issues.append(Issue(f"placeholder {label} at line {i + 1}", owner, "task" if owner else "plan"))
+
+    if plan.path:  # a plan built from text has no project to measure against (#1086)
+        oroot = stable_root(str(plan.path))
+        from superlite.workflow import briefs as workflow_briefs  # noqa: E402 | lazy
+        from superlite.orchestrator import wave0  # noqa: E402 | lazy: it imports this module
+        try:
+            sent = dispatched_tasks(oroot / ".superlite")  # a dispatched task's text cannot change, so its paths are not the plan's to fix (#1562)
+        except (OSError, ValueError):
+            sent = set()
+        frozen_lines = {i for t in plan.tasks if t.id in sent for i in range(t.line, t.line + t.text.count("\n") + 1)}  # Task.line is the 0-based heading index
+        in_block = {i for t in plan.tasks for i in range(t.line, t.line + t.text.count("\n") + 1)}
+        fenced_text = {ln.rstrip() for i, ln in enumerate(plan.lines) if plan.fenced[i]}
+        gc = "\n".join(ln for ln in wave0.constraint_lines(plan) if ln in fenced_text)  # only a fenced constraint line carries a shared path
+        gc_locks = workflow_briefs.lock_args(gc)
+        gc_toks = {m.rstrip("./") for m in workflow_briefs.OUT_TOKEN.findall(gc)}  # the paths the Global constraints name
+        seen: set[str] = set()
+        for i, ln in enumerate(plan.lines):
+            if plan.fenced[i] or i in frozen_lines:
+                continue
+            for tok in workflow_briefs.brief_outside(ln, oroot, oroot / ".superlite"):
+                if i in in_block and tok.rstrip("./") in gc_toks and workflow_briefs.is_shared_path(tok.rstrip("./"), os.path.normpath(os.path.expanduser(tok.rstrip("./"))), gc_locks):
+                    continue  # a shared lock path the Global constraints carry stays as written (#1279, #1562)
+                if tok not in seen:
+                    seen.add(tok)
+                    warnings.append(f"WARNING: OUTSIDE: line {i + 1} names a path outside the project: {tok}; plan text reaches worker briefs (Global constraints, the review packet) and the #1015 check refuses it there: copy the file into {oroot / '.superlite'}/briefs/ and name the copy, or drop the path (#1086)")
+
+    for t in plan.tasks:
+        if not t.has_features and t.stated_time is None:
+            warnings.append(f"WARNING: {t.id} has no features (Components, LOC owned, Tests) and no Est. time; "
+                            "the predictor will use defaults")
+
+    # Owns present, parallel tasks do not share files
+    graph = None
+    try:
+        graph = parse_taskgraph(plan)
+    except PlanError as exc:
+        issues.append(Issue(f"taskgraph: {exc}", scope="plan"))
+    reserved: set[str] = set()  # the build report pair `sl finish` writes next to the plan
+    if plan.path:
+        try:
+            from superlite.core import paths as core_paths  # lazy
+            root = stable_root(str(plan.path))
+            reserved = {p.relative_to(root).as_posix() for p in core_paths.stored_paths(str(plan.path))}
+        except Exception:  # plan outside the root or no state dir: nothing reserved
+            reserved = set()
+    for t in plan.tasks:
+        if not t.written_owns:
+            issues.append(Issue(f"{t.id}: no **Owns:** line", [t.id]))
+            continue
+        folder = ""  # folder of the last path entry before a bare name
+        prev = ""  # last path entry as written
+        for raw in t.fields.get("owns", []):
+            for part in split_top_level(raw):
+                ent = strip_ticks(re.sub(r"\s+\([^)]*\)\s*$", "", strip_ticks(re.sub(r"^[-*]\s+", "", part.strip()))).strip())  # drop a trailing (note), then the ticks around the path
+                if not t.repo and ent.removeprefix("./") in reserved:
+                    issues.append(Issue(f"{t.id}: Owns `{ent}` is the build report `sl finish` writes; give the task's own report another name (e.g. `<stem>.report.md`)", [t.id]))
+                if not ent or re.search(r"[*?\[{]", ent):  # globs and braces are not bare names
+                    continue
+                if "/" in ent:
+                    prev = ent
+                    folder = ent.rsplit("/", 1)[0] if not ent.endswith("/") else ""
+                elif folder and not (plan.path and ((repo_root(str(plan.path), t.repo["root"]) if t.repo else stable_root(str(plan.path))) / ent).exists()):  # existing root file is fine
+                    issues.append(Issue(f"{t.id}: Owns entry `{ent}` has no folder (after `{prev}`); write the full path (`{folder}/{ent}`) or list root-level files before paths", [t.id]))
+    if graph:
+        anc = ancestors(graph)
+        for a_i, a in enumerate(plan.tasks):
+            for b in plan.tasks[a_i + 1:]:  # iterations; n^2 pairs total
+                if a.id in graph and b.id in graph and a.id not in anc[b.id] and b.id not in anc[a.id]:
+                    shared = sorted({o for r, o in {(_repo_key(plan, a), o) for o in a.written_owns} & {(_repo_key(plan, b), o) for o in b.written_owns}})  # re-parses owns per pair; hotspot
+                    if shared:
+                        issues.append(Issue(f"{a.id} and {b.id} can run in parallel but both own {', '.join(shared)}", [a.id, b.id]))
+
+    issues.extend(repo_issues(plan))
+
+    # Consumes / Produces consistency
+    produced: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for t in plan.tasks:
+        for item in t.produces:
+            sig = parse_signature(item)
+            if sig:
+                produced.setdefault(sig_key(sig), []).append((t.id, sig))
+    for t in plan.tasks:
+        for item in t.consumes:
+            sig = parse_signature(item)
+            if not sig:
+                continue
+            ref = re.search(REF_TAIL, strip_ticks(item))
+            refs = re.findall(TASK_ID, ref.group(1)) if ref else []
+            cands = produced.get(sig_key(sig), [])
+            if refs:
+                cands = [c for c in cands if c[0] in refs]
+            if not cands:
+                where = f" from {'/'.join(refs)}" if refs else ""
+                issues.append(Issue(f"{t.id} consumes {sig['name']}{where}, but no Produces line defines it; name it on a task's "
+                                    "Produces line, mark code that exists before the run (existing), or drop the entry", [t.id]))
+                continue
+            ok = False
+            for pid, psig in cands:
+                same_params = param_names(psig["args"]) == param_names(sig["args"])
+                same_ret = not (psig["ret"] and sig["ret"]) or re.sub(r"\s+", "", psig["ret"]) == re.sub(r"\s+", "", sig["ret"])
+                if same_params and same_ret:
+                    ok = True
+                    break
+            if not ok:
+                pid, psig = cands[0]
+                issues.append(Issue(f"{t.id} consumes {sig_line(sig)} but {pid} produces {sig_line(psig)}", [t.id]))
+
+    try:  # a SwiftPM import gap is a warning, never an issue; a parser miss must not block a task (#388)
+        if plan.path:
+            warnings.extend(import_issues(plan, stable_root(str(plan.path))))
+    except (OSError, ValueError):
+        pass
+    try:  # #516 Swift code behind #if os(...) needs a second platform build
+        warnings.extend(platform_notes(plan, stable_root(str(plan.path)) if plan.path else None))
+    except (OSError, ValueError):
+        pass
+    try:  # #493 another open run owns the same files
+        if plan.path:
+            warnings.extend(cross_run_warnings(plan))
+    except Exception:  # warn only
+        pass
+    try:  # #475 a task whose tests the project's runner cannot run names its command
+        issues.extend(tests_issues(plan, stable_root(str(plan.path)) if plan.path else None))
+    except (OSError, ValueError):
+        pass
+    try:  # #805 a Produces type declared by a task the producer does not depend on
+        if graph:
+            issues.extend(types_issues(plan, graph, stable_root(str(plan.path)) if plan.path else None))
+    except (OSError, ValueError):
+        pass
+    try:  # #566 no test command at all: one warning naming setup
+        warnings.extend(no_command_warnings(plan, stable_root(str(plan.path)) if plan.path else None))
+    except (OSError, ValueError):
+        pass
+    try:  # #601/#596 Running-app checks without a way in, symlinked Owns, Also-touches entries
+        root_ = stable_root(str(plan.path)) if plan.path else None
+        warnings.extend(reach_warnings(plan, root_))
+        warnings.extend(preview_warnings(plan, root_))
+        warnings.extend(owns_link_warnings(plan, root_))
+        warnings.extend(pythonpath_warnings(plan, root_))
+        warnings.extend(also_touches_warnings(plan))
+        warnings.extend(index_warnings(plan, root_))
+        if graph is not None:
+            warnings.extend(lockfile_warnings(plan, graph))
+        warnings.extend(removes_warnings(plan))
+        warnings.extend(subject_warnings(plan, root_))
+        warnings.extend(prime_warnings(plan))
+    except (OSError, ValueError):
+        pass
+    from superlite.orchestrator import shape  # lazy: shape imports this module
+    try:
+        frozen = dispatched_tasks(stable_root(str(plan.path)) / ".superlite") if plan.path else set()
+    except (OSError, ValueError):
+        frozen = set()
+    issues.extend(shape.example_issues(plan, frozen))  # a consumer of structured data without examples is a fix task
+    issues.extend(probe_issues(plan))  # a `call=` entry the probes cannot call is a fix task (#177)
+    warnings.extend(run_entry_warnings(plan))  # a `run=` entry with an effect word (#711)
+    warnings.extend(shape.split_notes(plan))
+
+    # diagrams
+    for b in plan.mermaid_blocks():
+        err = check_diagram(b)
+        if err:
+            issues.append(Issue(f"mermaid block at line {b.start + 1}: {err}", scope="plan"))
+
+    # size caps
+    max_chars = getattr(args, "max_chars", None) or plan.header_max_chars() or DEFAULT_MAX_CHARS  # flag, then header
+    if len(plan.text) > max_chars:  # advice only: real plans run past it
+        warnings.append(f"NOTE: plan is {len(plan.text)} chars, over the {max_chars} cap; move spec excerpts out "
+                        "or set **Max chars:** N in the header")
+    predict = _predict()
+    models = predict.load_models(getattr(args, "models", None))
+    coef = predict.load_coef(getattr(args, "coef", None))
+    for t in plan.tasks:
+        c, src = effective_context(t, models, coef, bool(getattr(args, "stated", False)))
+        if c is not None and c > CTX_CEILING:
+            what = "Est. context" if src == "stated" else "predicted context"
+            issues.append(Issue(f"{t.id}: {what} {c // 1000}k is over the {CTX_CEILING // 1000}k ceiling; split it", [t.id]))
+        if src == "predicted" and t.stated_context and c is not None:
+            if abs(t.stated_context - c) / c > 0.25:
+                warnings.append(f"NOTE: {t.id} states Est. context {t.stated_context // 1000}k but the predictor "
+                                f"says {c // 1000}k (over 25% apart); the predicted value is used")
+
+    # size band (predicted minutes), CHAIN and the time-target warning
+    low_min, high_min = size_band(coef, args)
+    miss: str | None = None
+    rep: dict[str, Any] = {}  # the schedule report, set once the plan has times
+    if graph is not None and not find_cycle(graph):  # redundant, parse_taskgraph already checked
+        ex: dict[str, float] = {}
+        why: dict[str, list[str]] = {}
+        try:
+            times, _ = effective_times(plan, graph, args, extra=ex, parts=why)  # recomputed in schedule_report
+        except PlanError as exc:
+            issues.append(Issue(str(exc), scope="plan"))
+            times = None
+        if times is not None:
+            for t in sorted(times, key=nkey):
+                band = times[t] - ex.get(t, 0.0)  # suite, review and slow-test minutes do not shrink by splitting (#787, #1121)
+                if band > high_min + 1e-9:
+                    issues.append(Issue(f"SIZE: {t} predicted {band:.1f} min > {high_min:g} max; split it along its components", [t]))
+                elif band < low_min - 1e-9 and t in plan.by_id:
+                    warnings.append(f"NOTE: {t} predicted {band:.1f} min < {low_min:g}; consider merging with a related task")
+                if ex.get(t, 0.0) >= 1.0 - 1e-9:
+                    warnings.append(f"NOTE: {t} predicted {times[t]:.1f} min, {ex[t]:.1f} of it outside the size band ({', '.join(why.get(t, []))}); splitting does not shrink it")
+            rep = schedule_report(plan, args)  # re-parses graph and times
+            cp, ctimes = rep["critical_path"], [rep["times"][t] for t in rep["critical_path"]]  # draft tasks are not in rep
+            work = sum(rep["times"].values())  # total predicted work
+            base = max(max(rep["times"].values(), default=0.0), work / max(1, rep["peak_width"]))  # longest task or work / width
+            rulings_all = active_rulings(plan)  # the plan's and the run folder's progress.md standalone ruling lines
+            if len(cp) >= 3 and ctimes and sum(ctimes) > 2.5 * base + 1e-9:
+                cid = shape.chain_id(cp, ctimes)  # short hash of the chain's tasks and minutes
+                rulings = [m.groups() for m in (re.match(r"sequential\s*\[(chain-[0-9a-f]+)\]\s*-\s*(.*)$", r, re.I) for r in rulings_all) if m]
+                hit = [r for r in rulings if r[0].lower() == cid]  # a ruling counts only if it carries the id lint printed
+                if hit:
+                    warnings.append(f"NOTE: accepted Ruling: sequential [{cid}] chain {' -> '.join(cp)} {sum(ctimes):.1f} min "
+                                    f"vs baseline {base:.1f} min (costs {sum(ctimes) - base:.1f} min): {hit[0][1].strip()}")
+                else:
+                    ignored = " (a Ruling: sequential without this id was ignored)" if any(re.match(r"sequential\b", r, re.I) for r in rulings_all) else ""
+                    issues.append(Issue(f"CHAIN [{cid}]: critical path {' -> '.join(cp)} is {sum(ctimes):.1f} min, over 2.5x "
+                                        f"max(longest task, work / peak width) = {base:.1f} min{ignored}; give producers e.g. examples and "
+                                        f"run prune, or add Ruling: sequential [{cid}] - <why> to the plan or .superlite/progress.md", cp, "plan", chain=True))
+            warnings.extend(shape.edge_notes(plan, rep["graph"], rep))  # EDGE: removable edges, with the path after each; rep["graph"] has no draft tasks
+            if rep["target_min"] is not None and not rep["target_met"]:
+                miss = (f"MISSED TARGET: predicted {rep['total_min']:.1f} min vs target {rep['target_min']:.1f} min "
+                        f"— critical path {' → '.join(rep['critical_path'])} "
+                        f"(build {rep['build_min']:.1f} + tail {rep['tail_min']:.1f} "
+                        f"+ final review {rep['final_review_min']:.1f} min; the gantt draws the build only)")
+    if miss:
+        acc = [(float(m[1]), m[2]) for m in (ACCEPT_TARGET_RE.match(r) for r in active_rulings(plan)) if m]
+        total_min = round(rep["total_min"], 1)
+        ok = sorted(a for a in acc if total_min <= a[0] + 1e-9)
+        if ok:
+            miss = (f"NOTE: accepted Ruling: accept predicted {ok[0][0]:g} min: predicted {rep['total_min']:.1f} min "
+                    f"vs target {rep['target_min']:.1f} min: {ok[0][1]}")
+        elif acc:
+            miss += f" (a Ruling: accept predicted {max(a[0] for a in acc):g} min was ignored: the prediction is above it)"
+        warnings.append(miss)
+
+    # Model: opus only on design tasks, never fable (D9)
+    for t in plan.tasks:
+        if t.status == "draft":
+            continue
+        model = t.explicit_features.get("model") or ""
+        if model == "fable":
+            issues.append(Issue(f"OPUS-TASK: {t.id} uses Model: fable; Fable cost 4.2x Sonnet on replayed tasks and passed no more "
+                                "hidden tests, implementer-models 2026-12-08", [t.id]))
+        elif model == "opus" and t.explicit_features.get("kind") == "mechanical":
+            issues.append(Issue(f"OPUS-TASK: {t.id} uses Model: opus but is Kind: mechanical; a mechanical task runs on haiku or sonnet",
+                                [t.id]))
+
+    # Kind / Model: haiku is for mechanical tasks only (approved tasks only)
+    focus = review_focus_cases(plan)
+    for t in plan.tasks:
+        if t.status == "draft":
+            continue
+        feats = t.explicit_features
+        kind = feats.get("kind", "design")
+        if re.search(r"\bhaiku\b", feats.get("model") or "", re.I) and kind != "mechanical":
+            issues.append(Issue(f"KIND: {t.id} uses Model: haiku but is not Kind: mechanical", [t.id]))
+        if kind == "mechanical":
+            mech_why = not_mechanical_reasons(t, focus)
+            if mech_why:
+                issues.append(Issue(f"KIND: {t.id} is not mechanical: {'; '.join(mech_why)}", [t.id]))
+
+    try:
+        proot = stable_root(str(plan.path)) if plan.path else None
+    except (OSError, ValueError):
+        proot = None
+    issues.extend(pin_lint(plan, proot))
+
+    # SPEC coverage
+    spec_off = False
+    if getattr(args, "spec", None):
+        sp = Path(args.spec)
+        if not sp.is_file():
+            issues.append(Issue(f"spec not found: {args.spec}", scope="plan"))
+        else:
+            stext = sp.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+            coverage = load_coverage()
+            spec_off = coverage.coverage_off(plan.text) or coverage.coverage_off(stext)  # plan or spec may switch it off
+            if not spec_off:
+                for raw in spec_gaps(stext, plan):  # heading stack and Covers entries live in spec_gaps
+                    issues.append(Issue(f"SPEC section {raw!r} has no task", scope="plan"))
+    if not spec_off:
+        coverage = load_coverage()
+        try:
+            croot = stable_root(str(plan.path)) if plan.path else None
+        except (OSError, ValueError):
+            croot = None
+        cissues, cnotes = coverage.check(plan.text, set(ids), croot)
+        issues.extend(Issue(m, scope="plan") for m in cissues)
+        warnings.extend(cnotes)
+    return issues, warnings
+
+
+def stable_partition(plan: Plan, issues: list[str], warnings: list[str]) -> tuple[list[str], list[dict[str, Any]], list[str]]:
+    """STABLE: no task-scoped issue of its own, no edge to an unstable task, not on a flagged CHAIN.
+    Issues carry their subject tasks (Issue.tasks); plan-scoped ones never block a stable task."""
+    ids = [t.id for t in plan.tasks]
+    reasons: dict[str, list[str]] = {i: [] for i in ids}
+    plan_issues: list[str] = []
+    for iss in list(issues) + [w for w in warnings if w.startswith("MISSED TARGET")]:
+        scope = getattr(iss, "scope", "plan")
+        subj = [x for x in getattr(iss, "tasks", ()) if x in reasons]
+        if scope == "plan" or not subj:
+            plan_issues.append(str(iss))
+        if getattr(iss, "chain", False):
+            for x in subj:
+                reasons[x].append("on flagged CHAIN")
+        elif scope == "task":
+            for x in subj:
+                reasons[x].append(str(iss))
+    try:
+        graph = parse_taskgraph(plan)
+    except PlanError:
+        graph = {}
+    unstable = {t for t in ids if reasons[t]}
+    changed = True
+    while changed:
+        changed = False
+        for t in ids:
+            if t not in unstable and any(d in unstable for d in graph.get(t, [])):
+                unstable.add(t)
+                changed = True
+    for t in ids:
+        bad = [d for d in graph.get(t, []) if d in unstable]
+        if bad:
+            reasons[t].append("depends on unstable " + ", ".join(bad))
+    stable = [t for t in ids if not reasons[t]]
+    fix = [{"task": t, "reasons": reasons[t]} for t in ids if reasons[t]]
+    return stable, fix, plan_issues
+
+
+def cross_run_warnings(plan: Plan) -> list[str]:  # #493: tasks whose Owns share a file with another open superlite run of the repository
+    worktree = importlib.import_module("superlite.workflow.worktree")
+    root = stable_root(str(plan.path))
+    out: list[str] = []
+    for run in worktree.open_runs(root, here=root):
+        hits: dict[str, list[str]] = {}  # shared entry -> task ids in plan order
+        for t in plan.tasks:
+            for f in worktree.overlaps(t.owns, run["files"]):
+                hits.setdefault(f, []).append(t.id)
+        if hits:
+            shared = [f"{f} ({', '.join(ids)})" for f, ids in sorted(hits.items())]
+            out.append("WARNING: " + worktree.overlap_line(run, shared))
+    return out
+
+
+ACCEPT_TARGET_RE = re.compile(r"^accept\s+predicted\s+~?(\d+(?:\.\d+)?)\s*min\b\s*-\s*(\S.*?)\s*$", re.I)  # a ruling's text: `accept predicted [~]N min - <why>`
+RULING_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Ruling:(?:\*\*)?\s*(.*?)\s*$", re.I)  # a standalone ruling line
+
+
+def active_rulings(plan: Plan) -> list[str]:  # the text after `Ruling:` of each standalone, not superseded ruling line: plan lines outside fences, then the run folder's progress.md (#1567)
+    lines = [ln for i, ln in enumerate(plan.lines) if not plan.fenced[i]]
+    if plan.path is not None:
+        try:
+            lines += (stable_root(str(plan.path)) / ".superlite" / "progress.md").read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
+    found = [RULING_LINE_RE.match(ln) for ln in lines if "(superseded)" not in ln]
+    return [m.group(1) for m in found if m]
+
+
+def repo_root(plan_path: str, written: str) -> Path:  # the external repository root a task names, resolved
+    p = Path(os.path.expanduser(written))
+    return (p if p.is_absolute() else stable_root(plan_path) / p).resolve()
+
+
+def _repo_key(plan: Plan, t: Task) -> str:  # the resolved external root of a task, "" for a local one
+    if not t.repo:
+        return ""
+    try:
+        return str(repo_root(str(plan.path), t.repo["root"])) if plan.path else str(t.repo["root"])
+    except (OSError, ValueError):
+        return str(t.repo["root"])
+
+
+def repo_issues(plan: Plan) -> list[Issue]:  # lint the **Repo:** fields of every task
+    out: list[Issue] = []
+    from superlite.core import ship_tool  # lazy
+    for t in plan.tasks:
+        repo = t.repo
+        if repo is None:
+            if t.fields.get("repo test") or t.fields.get("repo ship"):
+                out.append(Issue(f"{t.id}: **Repo test:** or **Repo ship:** without a **Repo:** line (the other repository's root)", [t.id]))
+            continue
+        if not repo["root"]:
+            out.append(Issue(f"{t.id}: **Repo:** line is empty; name the other repository's root", [t.id]))
+            continue
+        if not repo["test"]:
+            out.append(Issue(f"{t.id}: external repo task has no **Repo test:** line (the test command run in its tree)", [t.id]))
+        if not repo["ship"]:
+            out.append(Issue(f"{t.id}: external repo task has no **Repo ship:** line (the commit/ship step, e.g. {ship_tool.name() or 'the ship tool'} ship -C {{tree}})", [t.id]))
+        elif "{tree}" not in repo["ship"] and "{root}" not in repo["ship"]:
+            out.append(Issue(f"{t.id}: **Repo ship:** names neither {{tree}} nor {{root}}; it would run in the coordinator's checkout", [t.id]))
+        if not plan.path:
+            continue
+        try:
+            root = repo_root(str(plan.path), repo["root"])
+            here = stable_root(str(plan.path)).resolve()
+        except (OSError, ValueError):
+            continue
+        if not root.is_dir():
+            out.append(Issue(f"{t.id}: **Repo:** {repo['root']} is not a folder ({root})", [t.id]))
+        elif not (root / ".git").exists():
+            out.append(Issue(f"{t.id}: **Repo:** {repo['root']} is not a git checkout ({root})", [t.id]))
+        elif root == here:
+            out.append(Issue(f"{t.id}: **Repo:** {repo['root']} is this repository; drop the Repo lines", [t.id]))
+    return out
+
+
+def external_brief(plan_path: str | None, task: Task, sl: str = "sl") -> list[str]:  # the worker text of an external task, [] for a local one
+    repo = task.repo
+    if not repo:
+        return []
+    root = str(repo_root(plan_path, repo["root"])) if plan_path else repo["root"]
+    plan = shlex.quote(plan_path) if plan_path else "$PLAN"
+    return [
+        "## External repository",
+        f"This task changes another repository: {root} (**Repo:** {repo['root']}). Owns paths are relative to its tree.",
+        f"1. Tree: `{sl} plan_tools external {task.id} --plan {plan}` makes or reuses the task's worktree of that repository and prints `tree: <path>`; edit only there.",
+        f"2. Verify: `{sl} plan_tools external {task.id} --plan {plan} --test` runs `{repo['test']}` in the tree; not run_tests.",
+        "3. Do not commit or ship: the coordinator runs `--commit`, the **Repo ship:** step and `--done`.",
+    ]
+
+
+def _git(root: str | Path, *args: object) -> subprocess.CompletedProcess[str]:  # run git in a folder, never raising on a failed exit
+    return subprocess.run(["git", "-C", str(root), *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def _ext_task(plan_path: str, tid: str) -> tuple[Plan, Task]:  # the plan and its external task, or PlanError
+    plan = Plan.load(plan_path)
+    task = plan.by_id.get(tid)
+    if task is None:
+        raise PlanError(f"unknown task {tid}")
+    if not task.repo:
+        raise PlanError(f"{tid} is not an external repo task (no **Repo:** line); use commit_task")
+    return plan, task
+
+
+def _ext_paths(plan_path: str, task: Task) -> tuple[Path, Path, Path, str]:  # root, tree, record file, branch
+    from superlite.core import state
+    assert task.repo is not None  # _ext_task only returns tasks with a **Repo:** line
+    root = repo_root(plan_path, task.repo["root"])
+    repos = state.plan_dir(plan_path) / "repos"
+    stem = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", Path(plan_path).stem)
+    return root, repos / task.id, repos / f"{task.id}.json", f"superlite/{stem}-{task.id.lower()}"
+
+
+def _ext_expand(text: str, root: Path, tree: Path) -> str:
+    def sub(m: re.Match[str]) -> str:  # a path is shell-quoted unless the command already wraps the placeholder in quotes
+        before, after = text[:m.start()][-1:], text[m.end():][:1]
+        val = str(tree if m.group(0) == "{tree}" else root)
+        return val if before in "'\"" and before and before == after else shlex.quote(val)
+    return re.sub(r"\{tree\}|\{root\}", sub, text)
+
+
+def _ext_record(rec_path: Path) -> dict[str, Any]:  # the saved tree record, {} when absent
+    try:
+        return json.loads(rec_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def ensure_tree(plan_path: str, task: Task) -> dict[str, Any]:  # make or reuse the task's worktree of the external repository
+    root, tree, rec_path, branch = _ext_paths(plan_path, task)
+    assert task.repo is not None  # _ext_paths just read it
+    if not (root / ".git").exists():
+        raise PlanError(f"{task.id}: **Repo:** {task.repo['root']} is not a git checkout ({root})")
+    rec = _ext_record(rec_path)
+    if (tree / ".git").exists():
+        return {"root": str(root), "tree": str(tree), "branch": branch, "base": rec.get("base") or _git(root, "rev-parse", "HEAD").stdout.strip(), **{k: v for k, v in rec.items() if k == "sha"}}
+    if tree.exists() and any(tree.iterdir()):
+        raise PlanError(f"{task.id}: {tree} exists but is no worktree; remove it")
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    _git(root, "worktree", "prune")  # a deleted tree stays registered and blocks worktree add
+    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    if _git(root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
+        cp = _git(root, "worktree", "add", tree, branch)
+    else:
+        cp = _git(root, "worktree", "add", "-b", branch, tree, head)
+    if cp.returncode != 0:
+        raise PlanError(f"{task.id}: git worktree add failed: {(cp.stderr.strip().splitlines() or [''])[0]}")
+    info = {"root": str(root), "tree": str(tree), "branch": branch, "base": rec.get("base") or head}
+    rec_path.write_text(json.dumps({**rec, **info}, indent=1) + "\n", encoding="utf-8")
+    return info
+
+
+def _ext_test(task: Task, info: dict[str, Any], timeout: float) -> int:  # run the task's test command in its tree
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_")}
+    assert task.repo is not None  # callers pass an external-repo task
+    cmd = _ext_expand(task.repo["test"], Path(info["root"]), Path(info["tree"]))
+    posix = os.name == "posix"
+    proc = subprocess.Popen(cmd, shell=True, cwd=info["tree"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=posix)  # own process group so a timeout reaches children
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        code, verdict = proc.returncode, "PASS" if proc.returncode == 0 else f"FAIL (exit {proc.returncode})"
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL) if posix else proc.kill()
+        except OSError:
+            pass
+        try:
+            out, _ = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # a child escaped the group and holds the pipe
+            out = ""
+        code, verdict = 1, f"FAIL (timeout after {timeout:g}s)"
+    out = out or ""
+    for ln in out.splitlines()[-40:]:
+        print(ln)
+    print(f"external {task.id} test: {verdict}")
+    return 0 if code == 0 else 1
+
+
+def _ext_commit(plan_path: str, task: Task, info: dict[str, Any], rec_path: Path) -> int:  # commit the Owns files of the tree
+    from superlite.plan import next_tasks
+    tree = Path(info["tree"])
+    if not (tree / ".git").exists():
+        raise PlanError(f"{task.id}: no tree at {tree}; run plan_tools external {task.id} --plan {shlex.quote(plan_path)} first")
+    _git(tree, "add", "-A")
+    staged = [f for f in _git(tree, "diff", "--cached", "--name-only", "-z").stdout.split("\0") if f]  # -z: no quoting of non-ASCII paths
+    owns = task.written_owns
+    outside = [f for f in staged if not next_tasks.owns_match(f, owns)]
+    for f in outside:
+        _git(tree, "reset", "-q", "--", f":(literal){f}")
+    if outside:
+        print(f"left uncommitted (outside Owns): {', '.join(outside)}", file=sys.stderr)
+    if len(outside) < len(staged):
+        from superlite.gitops import autocommit  # lazy
+        from superlite.core import state  # lazy
+        run_root = state.git_root(plan_path)  # the run's own checkout, not the external tree
+        trailers = autocommit.stored_trailers(run_root) if run_root is not None else []  # the run's stored attribution lines (#1218)
+        cp = _git(tree, "commit", "-q", "-m", f"{task.title} ({task.id})", *(["-m", "\n".join(trailers)] if trailers else []))
+        if cp.returncode != 0:
+            raise PlanError(f"{task.id}: git commit failed: {(cp.stderr.strip() or cp.stdout.strip()).splitlines()[0] if (cp.stderr.strip() or cp.stdout.strip()) else ''}")
+    elif _git(tree, "rev-parse", "HEAD").stdout.strip() == info["base"]:
+        print(f"nothing to commit for {task.id}", file=sys.stderr)
+        return 1
+    sha = _git(tree, "rev-parse", "HEAD").stdout.strip()
+    rec_path.write_text(json.dumps({**_ext_record(rec_path), **info, "sha": sha}, indent=1) + "\n", encoding="utf-8")
+    print(f"{task.id} {sha[:10]}")
+    assert task.repo is not None  # callers pass an external-repo task
+    print(f"ship: {_ext_expand(task.repo['ship'], Path(info['root']), tree)}")
+    print(f"then: plan_tools external {task.id} --plan {shlex.quote(plan_path)} --done")
+    return 0
+
+
+def _ext_done(args: argparse.Namespace, plan_path: str, task: Task, rec: dict[str, Any], root: Path) -> int:  # record the task in the ledger once
+    from superlite.workflow import commit_task
+    from superlite.core import state
+    sha = args.sha or rec.get("sha")
+    if not sha:
+        raise PlanError(f"{task.id}: no commit recorded; run --commit first or pass --sha")
+    if _git(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}").returncode != 0:
+        raise PlanError(f"{task.id}: commit {sha} not found in {root}")
+    sha = _git(root, "rev-parse", f"{sha}^{{commit}}").stdout.strip()
+    sl_dir = state.for_plan(plan_path)
+    ledger, pool = args.ledger or sl_dir / "progress.md", args.pool or sl_dir / "pool.json"
+    if task.id in commit_task.committed_tasks(ledger):
+        print(f"{task.id}: already recorded")
+        return 0
+    commit_task.append_ledger(ledger, f"- commit {task.id} {sha[:10]} {task.title} (repo {root})")
+    commit_task.release_agents(pool, [task.id])
+    print(f"{task.id} {sha[:10]} recorded")
+    return 0
+
+
+def cmd_external(args: argparse.Namespace) -> int:  # the tree, test, commit and done steps of an external repository task
+    plan, task = _ext_task(args.plan, args.task)
+    root, tree, rec_path, branch = _ext_paths(args.plan, task)
+    if args.done:
+        return _ext_done(args, args.plan, task, _ext_record(rec_path), root)
+    if args.commit:
+        if not (tree / ".git").exists():
+            raise PlanError(f"{task.id}: no tree at {tree}; run plan_tools external {task.id} --plan {shlex.quote(args.plan)} first")
+        return _ext_commit(args.plan, task, ensure_tree(args.plan, task), rec_path)
+    info = ensure_tree(args.plan, task)
+    if args.test:
+        return _ext_test(task, info, args.timeout)
+    print(f"root: {info['root']}")
+    print(f"tree: {info['tree']}")
+    print(f"branch: {info['branch']}")
+    assert task.repo is not None  # _ext_task only returns tasks with a **Repo:** line
+    print(f"test: {_ext_expand(task.repo['test'], Path(info['root']), Path(info['tree']))}")
+    print(f"ship: {_ext_expand(task.repo['ship'], Path(info['root']), Path(info['tree']))}")
+    return 0
+
+
+def startable(plan: Plan, sl_dir: Path) -> set[str]:
+    """Non-draft tasks whose taskgraph dependencies are all in the ledger's `- commit Tn` lines (as `dispatch` reads them)."""
+    ledger = sl_dir / "progress.md"
+    done = set(re.findall(rf"^\s*[-*+]?\s*commit\s+({TASK_ID})\s+[0-9a-f]{{7,40}}", ledger.read_text(encoding="utf-8", errors="replace"), re.M)) if ledger.is_file() else set()
+    drafts = draft_ids(plan)
+    try:
+        graph = parse_taskgraph(plan)
+    except PlanError:  # no graph: nothing waits on anything
+        graph = {}
+    hard = hard_edges(plan)  # a hard edge needs the producer built, so it waits for the commit
+    w0 = not plan.header_wave0_off()  # the Wave 0 skeleton stubs each produced interface, so a consumer need not wait for its producer
+
+    def covered(t: Task, d: str) -> bool:
+        return w0 and (d, t.id) not in hard and d in plan.by_id and not plan.by_id[d].repo and bool({sig_text(i) for i in t.consumes} & {sig_text(i) for i in plan.by_id[d].produces})
+    return {t.id for t in plan.tasks if t.id not in drafts and all(d in done or covered(t, d) for d in graph.get(t.id, []))}
+
+
+def _iface_str(i: dict[str, Any]) -> str:
+    return f"Produces: {', '.join(i.get('produces') or []) or '-'}; Consumes: {', '.join(i.get('consumes') or []) or '-'}"
+
+
+def _renormalised(i: object) -> dict[str, Any]:  # a stored interface with each item read again by the current sig_text
+    if not isinstance(i, dict):
+        return {}
+    return {k: [sig_text(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v for k, v in i.items()}
+
+
+def log_refusal(sl_dir: Path, tool: str, target: str) -> None:  # append the `rule-block` row the guards write; never raises
+    try:
+        sl_dir.mkdir(parents=True, exist_ok=True)
+        row = {"kind": "rule-block", "agent": "coordinator", "tool": tool, "target": " ".join(target.split())[:200]}
+        with open(sl_dir / "incidents.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _adapter_literals(src: str) -> dict[str, Any]:  # the top-level literal ENTRIES, PLAN and IMPORT_ROOTS of a generated adapter
+    import ast
+    found: dict[str, Any] = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("ENTRIES", "PLAN", "IMPORT_ROOTS"):
+            found[node.targets[0].id] = ast.literal_eval(node.value)
+    return found
+
+
+def refresh_adapter(plan_path: str, write: bool = True) -> str:  # "" when quiet, else the ADAPTER:/RUN: line to print (#423)
+    """Compare the run's generated probe adapter with the plan's Probe entries: rebuild it (write) or say how (RUN:)."""
+    import ast
+    from superlite.core import state
+    pt_review = importlib.import_module("superlite.workflow.pt_review")
+    sl_dir = state.plan_dir(plan_path)
+    adapter = sl_dir / "probes" / "adapter.py"
+    try:  # a missing, hand-written or unreadable adapter is none of ours
+        src = adapter.read_text(encoding="utf-8")
+        if pt_review._ADAPTER_MARK not in src[:200]:
+            return ""
+        lits = _adapter_literals(src)
+        if "ENTRIES" not in lits or "PLAN" not in lits or Path(lits["PLAN"]).resolve() != Path(plan_path).resolve():  # another plan's adapter
+            return ""
+        plan = pt_review.parse_plan(plan_path)
+        entries = pt_review.plan_entries(plan)
+    except Exception:  # noqa: BLE001
+        return ""
+    old_run = any("run" in e for e in entries) and "SANDBOX_DROP" not in src  # a run= adapter built before the sandbox (#711)
+    if entries == lits["ENTRIES"] and not old_run:
+        return ""
+    rel = adapter.relative_to(sl_dir.parent).as_posix()
+    sl = (SCRIPTS / "sl").as_posix()
+    why = ("the plan has no Probe entry lines" if not entries else "the plan's Probe entries changed" if entries != lits["ENTRIES"]
+           else "the adapter's run= predates the sandbox")
+    run = f"RUN: {sl} plan_tools adapter --plan {Path(plan_path).resolve()} (the probe adapter is stale: {why})"
+    if not write:
+        return run
+    saved = list(pt_review.IMPORT_ROOTS)
+    try:
+        if not entries:
+            adapter.unlink()
+            return f"ADAPTER: removed {rel} (the plan has no Probe entry lines)"
+        m = re.search(r"^ROOT = \(Path\(__file__\)\.resolve\(\)\.parent / (.+)\)\.resolve\(\)$", src, re.M)
+        root = (adapter.parent / ast.literal_eval(m.group(1))).resolve() if m else sl_dir.parent
+        pt_review.IMPORT_ROOTS[:] = pt_review.pyroots.import_roots(root, str(Path(plan_path).resolve()))  # the roots `pt_review adapter` computes
+        new = pt_review.build_adapter(plan, adapter, root)
+        compile(new, str(adapter), "exec")
+        adapter.write_text(new, encoding="utf-8", newline="\n")
+        return f"ADAPTER: rebuilt {rel} ({why})"
+    except Exception:  # noqa: BLE001
+        return run
+    finally:
+        pt_review.IMPORT_ROOTS[:] = saved
+
+
+def _telemetry_run(old: dict[str, Any], sl_dir: Path) -> tuple[dict[str, Any], bool]:  # (run_id/run_session keys for stable.json, whether a run starts)
+    """Keep the run id of `old`; mint one when it has none or another session wrote it (that run is then written as abandoned).
+    A /clear or compact handoff (the folder owner is this session and the old session's binding is gone) keeps the run and moves run_session."""
+    try:  # telemetry never changes a lint
+        from superlite.core import state
+        from superlite.core import telemetry
+        sid = state.session_id()
+        rid, owner = old.get("run_id"), old.get("run_session")
+        if isinstance(rid, str) and rid:
+            handed = bool(owner and sid and owner != sid and state.owner(sl_dir) == sid and not state._binding(owner).exists())  # /clear: the hook moved the folder and the binding to the new id
+            if handed or not (owner and sid and owner != sid):  # a handoff, same session, or one of them unknown
+                return {"run_id": rid, "run_session": sid if handed else owner or sid}, False
+            try:
+                from superlite.orchestrator import orchestrator
+                tags = orchestrator.run_tags(sl_dir, owner)
+            except Exception:  # noqa: BLE001
+                tags = {}
+            telemetry.emit("run_end", sd=sl_dir, run=rid, outcome="abandoned", reason="resumed by another session", **tags)
+        return {"run_id": telemetry.new_run_id(), "run_session": sid}, True
+    except Exception:  # noqa: BLE001
+        return {k: old[k] for k in ("run_id", "run_session") if k in old}, False
+
+
+def _head_branch(root: Path) -> str | None:  # the checked-out branch name (also before the first commit), None when detached
+    r = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def _telemetry_run_start(run_keys: dict[str, Any], sl_dir: Path, plan_path: str, plan: Plan) -> None:
+    try:  # never raises
+        from superlite.orchestrator import orchestrator
+        from superlite.core import telemetry
+        root = stable_root(plan_path)
+        try:
+            rel = Path(plan_path).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:  # a plan outside the repository
+            rel = Path(plan_path).name
+        m = re.search(r"^\*\*Detail:\*\*[ \t]*(\S[^\n]*?)[ \t]*$", Path(plan_path).read_text(encoding="utf-8"), re.M)
+        sid = run_keys.get("run_session")
+        tags = orchestrator.run_tags(sl_dir, sid)
+        telemetry.emit("run_start", sd=sl_dir, cwd=str(root), session=sid, plan=rel, tasks=len(plan.tasks),
+                       detail=m.group(1) if m else None, branch=_head_branch(root), **tags)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def cmd_lint_stable(args: argparse.Namespace) -> int:
+    from superlite.orchestrator import hooks
+    hooks.get("fleet_bind")()  # loads the fleet state module, which registers the fleet's bind hook: the fleet follows the session
+    from superlite.orchestrator import orchestrator  # human mode: no lint --stable (and so no dispatch) before approval
+    from superlite.core import state
+    resolve_plan(args.plan)  # a plan that exists nowhere never binds, mkdirs or moves (#998)
+    try:  # bind before the gate check: a gate pending in the session's previous folder moves here first
+        state.bind(stable_root(args.plan) / ".superlite")
+    except state.Owned as e:
+        print(f"lint --stable: {e}", file=sys.stderr)
+        return 2
+    blocked = orchestrator.require(args.plan, "lint --stable")
+    if blocked:
+        log_refusal(stable_root(args.plan) / ".superlite", "lint --stable", orchestrator.BLOCK)  # a refusal is a superlite-side stop (#140)
+        return blocked
+    from superlite.workflow import start_gate
+    gate = start_gate.check(stable_root(args.plan), Path(args.plan), Path.cwd(), (SCRIPTS / "sl").as_posix())
+    start_gate.report(gate, stable_root(args.plan))
+    if not gate.ok:  # no stable.json is written when blocked
+        log_refusal(stable_root(args.plan) / ".superlite", "lint --stable", gate.messages[0] if gate.messages else gate.mode)
+        return 2
+    plan = Plan.load(args.plan)
+    issues, warnings = lint_plan(plan, args)
+    stable, fix, plan_issues = stable_partition(plan, issues, warnings)
+    sl_dir = stable_root(args.plan) / ".superlite"
+    out = sl_dir / "stable.json"
+    interfaces = {t: task_interface(plan.by_id[t]) for t in stable if t in plan.by_id}
+    old: dict[str, Any] = {}
+    if out.is_file():
+        try:
+            old = json.loads(out.read_text(encoding="utf-8"))
+        except ValueError:
+            old = {}
+    old_if = old.get("interfaces") or {}
+    old_blocks = old.get("blocks") or {}
+    sent = dispatched_tasks(sl_dir)
+    records = _sent_records(sl_dir / "sent.json")
+    old_if, old_blocks = dict(old_if), dict(old_blocks)  # copies: `old` stays as read
+    for t in sent:  # a dispatched task is compared with the block as sent, not as last linted (#1315)
+        rec = records.get(t)
+        if isinstance(rec, dict) and "block" in rec and "interface" in rec:
+            old_blocks[t], old_if[t] = rec["block"], rec["interface"]
+    frozen_ids = set(sent)  # the freeze keys on dispatch; a task only listed stable was never sent
+    frozen: list[str] = []
+    for t in sorted(frozen_ids, key=nkey):
+        if t in sent and t in old_if and t not in plan.by_id:  # a rewrite dropped a dispatched block
+            frozen.append(f"FROZEN: {t} dispatched block was removed or renumbered; restore it unchanged")
+            continue
+        if t not in old_if or t not in plan.by_id:
+            continue
+        new_i = task_interface(plan.by_id[t])
+        if t in sent and t in old_blocks and block_hash(plan.by_id[t]) != old_blocks[t] and new_i == old_if[t]:
+            frozen.append(f"FROZEN: {t} block changed after dispatch; restore it unchanged (a rewrite must keep dispatched blocks identical)")
+            if t not in stable:
+                stable.append(t)
+                fix = [f for f in fix if f["task"] != t]
+            continue
+        if new_i != old_if[t] and new_i != _renormalised(old_if[t]):  # a stored interface the current parser reads as the new one moved only through a parser change
+            frozen.append(f"FROZEN: {t} interface changed after dispatch: {_iface_str(old_if[t])} -> {_iface_str(new_i)}; add a follow-up fix task")
+            interfaces[t] = old_if[t]  # keep the old entry
+            if t not in stable:
+                stable.append(t)
+                fix = [f for f in fix if f["task"] != t]
+    stable.sort(key=nkey)
+    blocks = {t: (old_blocks[t] if t in sent and t in old_blocks else block_hash(plan.by_id[t]))
+              for t in stable if t in plan.by_id}
+    ready = startable(plan, sl_dir)  # drafts and tasks with an uncommitted dependency wait
+    pending = [t for t in stable if t not in sent and t in ready]
+    notes: dict[str, str] = {}  # " (planned haiku: reason)" per task off its planned tier
+    stats_line, pred = "", ""
+    tiers: dict[str, str] = {}  # per-task tier from config/routing.json, computed here once
+    try:
+        from superlite.orchestrator import routing  # lazy
+        rep = schedule_report(plan, args)
+        from superlite.orchestrator import history
+        stats = history.project_stats(sl_dir)
+        gated: list[str] = []
+        tiers = {t: v for t, v in routing.compute_tiers(plan, rep["critical_path"], rep["times"], None, stats, gated).items() if t in stable}
+        focus = review_focus_cases(plan)
+        for t in plan.tasks:  # why a task left its planned **Model:** tier
+            if t.id not in tiers:
+                continue
+            planned = (t.features.get("model") or "").lower() or None
+            note = routing.tier_note(routing.task_features(t, focus, set(rep["critical_path"]), rep["times"]), tiers[t.id], planned, t.id in gated)
+            if note:
+                notes[t.id] = f" (planned {planned}: {note})"
+        stats_line = f"stats: n={stats.get('rows', 0)}" + (f" (history gate kept {' '.join(sorted(set(gated)))} off haiku)" if gated else "")
+        pred = f"predicted: {rep['total_min']:.1f} min"
+        inputs_note = ""
+        try:  # cost from the predictor (history-refit coefficients when enough rows)
+            from superlite.orchestrator import predict
+            coef = predict.load_coef()
+            cost = predict.predict_plan(plan, predict.load_models(), coef)["totals"]["cost_usd"]["total"]
+            pred += f", ${cost:.2f}"
+            fr = predict.final_review(coef)
+            pred += f", final review {fr['rounds']:g} rounds {fr['min']:.1f} min ({fr['source']})"
+            inputs_note = forecast_inputs_note(coef)
+        except Exception:  # noqa: BLE001
+            pass
+        pred += " (history-backed)" if stats.get("rows", 0) >= 30 else " (shipped coefficients)"
+        pred += " · " + inputs_note if inputs_note else ""
+    except Exception as e:  # tiers never block a lint
+        print(f"routing: tiers not computed ({e})", file=sys.stderr)
+    plan_issues = list(plan_issues) + frozen
+    print("STABLE: " + " ".join(stable))
+    print("FIX:")
+    for f in fix:
+        print(f"  {f['task']}: " + " | ".join(f["reasons"]))
+    for pi in plan_issues:
+        print(f"  PLAN: {pi}")
+    for w in warnings:
+        if w.startswith(("NOTE: ", "WARNING", "EDGE: ")):
+            print(w)
+    line = refresh_adapter(args.plan)  # a stale probe adapter is rebuilt here (#423)
+    if line:
+        print(line)
+    brief = sl_dir / "briefs" / "wave0.md"
+    first = []  # T0 agent line, printed once
+    unsent = [t for t in stable if t not in sent]  # T0 is next while any stable task is unsent, startable or waiting
+    if unsent and not brief.is_file() and "T0" not in sent and not wave0_off(args.plan):
+        try:  # the skeleton brief comes with the first lint: one command, nothing to author
+            from superlite.orchestrator import wave0  # lazy (wave0 imports this module)
+            line, tid, _, _ = wave0.write_brief(args.plan)
+            if tid not in pending and tid not in sent:
+                first = [line]
+        except Exception as e:  # never blocks the lint
+            print(f"wave0: brief not written ({e})", file=sys.stderr)
+    for line in first:
+        print("START FIRST (Wave 0 skeleton, T0): " + line)
+    waiting: set[str] = set()  # stub owners held until T0 commits; read after the brief (it writes wave0.json)
+    wid = "T0"
+    try:
+        from superlite.plan import next_tasks as nt  # lazy
+        waiting = nt.wave0_waiting(sl_dir)
+        meta = json.loads((sl_dir / "briefs" / "wave0.json").read_text(encoding="utf-8"))
+        wid = meta["id"] if isinstance(meta.get("id"), str) else "T0"
+    except Exception:  # noqa: BLE001
+        pass
+    hold_why: dict[str, str] = {}  # tasks held by `sl hold`, with the reason
+    try:
+        from superlite.plan import next_tasks as nt  # lazy
+        from superlite.workflow import commit_task as ct  # lazy
+        done = ct.committed_tasks(sl_dir / "progress.md")  # a committed task is no longer held, as in dispatch, finish and hold
+        hold_why = {t: r for t, r in nt.held_tasks(sl_dir / "progress.md").items() if t not in done}
+    except Exception:  # noqa: BLE001
+        pass
+    held = sorted((t for t in stable if t in waiting and t not in sent), key=nkey)
+    hold_ids = sorted((t for t in stable if t in hold_why and t not in sent), key=nkey)
+    blocked_by_hold = set(hold_why)  # a held task and everything that depends on it stays out of DISPATCH NOW
+    if hold_why:
+        try:
+            g = parse_taskgraph(plan)
+            grew = True
+            while grew:
+                more = {t for t, deps in g.items() if t not in blocked_by_hold and blocked_by_hold & set(deps)}
+                grew = bool(more)
+                blocked_by_hold |= more
+        except PlanError:  # no graph: only the held ids
+            pass
+    pending = [t for t in pending if t not in waiting and t not in blocked_by_hold]
+    if (pending or first) and fix:
+        print("SEND BEFORE ANY PLAN EDIT: " + " ".join((["T0"] if first else []) + pending)
+              + f" (send them in this turn; only then patch {' '.join(f['task'] for f in fix)})")
+    if pending or first:  # the progress line, ready to run in the same message as the Agent calls
+        print('THEN LOG (same message): echo "- unblocked: dispatched ' + " ".join((["T0"] if first else []) + pending)
+              + ' at $(date +%H:%M:%S); waiting on fixes: ' + (" ".join(f["task"] for f in fix) or "none") + '" >> .superlite/progress.md')
+    try:  # run-time control line, only when something changed and metrics exist
+        from superlite.orchestrator import budget
+        budget.maybe_print(args.plan, str(sl_dir))
+    except Exception:  # noqa: BLE001
+        pass
+    if tiers:
+        if stats_line:  # empty when routing failed after the tiers were computed (#1360)
+            print(stats_line + "; " + pred)
+        print("TIERS: " + " ".join(f"{t}={tiers[t]}" + notes.get(t, "") for t in stable if t in tiers))
+    if held:
+        print(f"WAIT FOR {wid}: " + " ".join(held) + f" (they hold {wid}'s stub files; dispatch offers them once commit_task {wid} succeeds or the ledger has - Ruling: skip {wid})")
+    for hid in hold_ids:
+        print(f"HELD: {hid} ({hold_why[hid]}; `sl hold --release {hid}` puts it back)")
+    print("DISPATCH NOW: " + (" ".join(pending) if pending else "none"))
+    accepted = [w[len("NOTE: "):] for w in warnings if w.startswith("NOTE: accepted Ruling: sequential")]  # for finish
+    (sl_dir / "chain-rulings.json").parent.mkdir(parents=True, exist_ok=True)
+    (sl_dir / "chain-rulings.json").write_text(json.dumps(accepted, indent=1), encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    gate_keys = {k: old[k] for k in ("worktree", "baseline_dirty") if k in old} if gate.mode == "resumed" else {"worktree": gate.mode, "baseline_dirty": gate.baseline}  # kept after the first run
+    run_keys, tel_start = _telemetry_run(old, sl_dir)
+    out.write_text(json.dumps({"stable": stable, "fix": fix, "plan_issues": plan_issues, "interfaces": interfaces, "blocks": blocks, "tiers": tiers, "plan": str(Path(args.plan).resolve()), **gate_keys, **run_keys}, indent=1), encoding="utf-8")
+    if tel_start:
+        _telemetry_run_start(run_keys, sl_dir, args.plan, plan)
+    entry = {"time": datetime.now().isoformat(timespec="seconds"), "stable": len(stable), "fix": len(fix),
+             "stable_ids": stable, "newly_stable": [t for t in stable if t not in set(old.get("stable") or [])],
+             "dispatched": sorted(sent & set(stable), key=nkey), "pending": pending, "frozen": len(frozen)}
+    with (sl_dir / "lint-log.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+    if stable and not frozen:  # the fixed forecast `report` compares against, written once | after the first
+        try:
+            from superlite.orchestrator import projection as orchestrator_projection  # lazy
+            orchestrator_projection.save_projection(args.plan, sl_dir)  # first time
+        except Exception as e:  # never blocks a lint
+            print(f"report: projection not saved ({e})", file=sys.stderr)
+    return 0 if stable and not frozen else 1
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    from superlite.orchestrator import shape
+    edges = shape.prune(args.plan, None, getattr(args, "dir", None))
+    print("pruned: " + (", ".join(f"{a}->{b}" for a, b in edges) if edges else "no removable edges"))
+    return 0
+
+
+def cmd_lint(args: argparse.Namespace) -> int:
+    if getattr(args, "stable", False):
+        return cmd_lint_stable(args)
+    plan = Plan.load(args.plan)
+    review = is_review_plan(plan.path)
+    issues, warnings = lint_review_plan(plan, getattr(args, "spec", None)) if review else lint_plan(plan, args)
+    for w in warnings:
+        print(w)
+    line = None if review else refresh_adapter(args.plan, write=False)  # plain lint only says how to rebuild (#423)
+    if line:
+        print(line)
+    for i in issues:
+        print(f"ISSUE: {i}")
+    if issues:
+        print(f"lint: {len(issues)} issue(s)")
+        return 1
+    print("lint: ok")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def add_predictor_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--models", help="models.json (default: config/models.json)")
+    p.add_argument("--coef", help="predictor.json (default: config/predictor.json)")
+    p.add_argument("--stated", action="store_true",
+                   help="use stated Est. time lines even where features exist (default: features win)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="plan_tools.py", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("taskgraph", help="print task -> dependencies JSON; seams and mergeable warnings on stderr")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--format", choices=("graph", "full"), default="graph",
+                   help="full: {graph, seams, mergeable, status, kind} on stdout")
+    add_predictor_args(p)
+    p.set_defaults(func=cmd_taskgraph)
+
+    p = sub.add_parser("stubs", help="write interface stubs from Produces lines")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--root", default=".")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_stubs)
+
+    p = sub.add_parser("schedule", help="simulate the ready queue; optionally insert a Gantt into the plan")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--cap", type=int, default=DEFAULT_CAP)
+    p.add_argument("--target-min", type=float, default=None)
+    p.add_argument("--tail-min", type=float, default=None, help="minutes after the build (default from predictor.json)")
+    p.add_argument("--insert", action="store_true")
+    p.add_argument("--json", action="store_true")
+    add_predictor_args(p)
+    p.set_defaults(func=cmd_schedule)
+
+    p = sub.add_parser("prune", help="drop taskgraph edges whose interfaces all have e.g. examples (consumer not dispatched), then schedule --insert")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--dir", help=".superlite folder (default: next to the plan's root)")
+    p.set_defaults(func=cmd_prune)
+
+    p = sub.add_parser("lint", help="check the plan; MISSED TARGET is a warning (exit 0)")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--spec")
+    p.add_argument("--cap", type=int, default=DEFAULT_CAP)
+    p.add_argument("--target-min", type=float, default=None)
+    p.add_argument("--tail-min", type=float, default=None)
+    p.add_argument("--max-task-min", type=float, default=None, help="override size_band.high_min for this run")
+    p.add_argument("--max-chars", type=int, default=None, help=f"plan size NOTE threshold (default: header **Max chars:** or {DEFAULT_MAX_CHARS})")
+    p.add_argument("--stable", action="store_true", help="partition tasks into STABLE and FIX; writes .superlite/stable.json")
+    add_predictor_args(p)
+    p.set_defaults(func=cmd_lint)
+
+    p = sub.add_parser("external", help="tree, test, commit and done steps of a task that changes another repository (**Repo:**)")
+    p.add_argument("task")
+    p.add_argument("--plan", required=True)
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--test", action="store_true", help="run the **Repo test:** command in the tree")
+    mode.add_argument("--commit", action="store_true", help="commit the Owns files of the tree, print the ship step")
+    mode.add_argument("--done", action="store_true", help="record the task in the ledger and free its pool agent")
+    p.add_argument("--sha", help="--done: the shipped commit (default: the one --commit saved)")
+    p.add_argument("--timeout", type=float, default=600, help="--test: seconds (default 600)")
+    p.add_argument("--ledger", help="--done: ledger file (default: the run's progress.md)")
+    p.add_argument("--pool", help="--done: pool file (default: the run's pool.json)")
+    p.set_defaults(func=cmd_external)
+
+    for name in REVIEW_COMMANDS:
+        sub.add_parser(name, help="implemented in pt_review.py")
+    return ap
+
+
+def _utf8_streams() -> None:
+    for s in (sys.stdout, sys.stderr):
+        if isinstance(s, io.TextIOWrapper):
+            try:
+                s.reconfigure(encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Dispatch. adapter/packet/contract go to pt_review.main(argv) with the subcommand name kept in argv."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    _utf8_streams()
+    if argv and argv[0] in REVIEW_COMMANDS:
+        # pt_review.main receives the FULL argv, including the subcommand name as argv[0].
+        pt_review = importlib.import_module("superlite.workflow.pt_review")
+        try:
+            keep = argv[0] == "packet" and "--inline" in argv
+            for i, tok in enumerate(argv):  # a run folder after --plan becomes its plan file; `packet --inline` keeps it as its state folder (#1575)
+                if tok == "--plan" and i + 1 < len(argv):
+                    argv[i + 1] = anchor_plan(argv[i + 1])
+                    if not keep and Path(argv[i + 1]).is_dir():
+                        argv[i + 1] = str(resolve_plan(argv[i + 1]))
+                elif tok.startswith("--plan="):
+                    val = anchor_plan(tok[7:])
+                    if not keep and Path(val).is_dir():
+                        val = str(resolve_plan(val))
+                    argv[i:i + 1] = ["--plan", val]
+                    break
+        except PlanError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return exc.code
+        rc = pt_review.main(argv)
+        return rc  # the exit code stays pt_review's
+    args = build_parser().parse_args(argv)
+    try:
+        if isinstance(getattr(args, "plan", None), str):
+            args.plan = anchor_plan(args.plan)
+            if Path(args.plan).is_dir():
+                args.plan = str(resolve_plan(args.plan))
+        rc: int = args.func(args)
+        return rc
+    except PlanError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
