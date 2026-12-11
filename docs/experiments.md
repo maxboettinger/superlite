@@ -4,7 +4,7 @@ A run config (see [config.md](config.md)) fixes the lead model, effort, window, 
 
 ## A first experiment, end to end
 
-1. Define the arm in the project's `.superlite/run-configs.json`, next to the built-in `default`, for example a `cheap` config with a smaller lead model. Check it with `python skills/subagent-driven-development/scripts/run_config.py show --config cheap`.
+1. Define the arm in the project's `.superlite/run-configs.json`, next to the built-in `default`, for example a `cheap` config with a smaller lead model. Check it with `bash skills/subagent-driven-development/scripts/sl run_config show --config cheap`.
 2. Declare the experiment: `sl experiment set --id cheap-vs-default --arms default,cheap --batches 10`. Optional: `--margin 10` (points of quality you accept losing), `--min-per-arm 5`, `--seed N`, `--force` (allow arms that differ in more than one factor). State lives in `.superlite/experiments.json`.
 3. Per backlog batch: `sl experiment next --batch B` assigns an arm (from an order fixed at `set`) and prints it, then `sl backlog start B --config <arm>`. The assignment is stored, so asking again for the same batch returns the same arm.
 4. Each batch's cost row in `.superlite/batch-costs.jsonl` carries `config`, `experiment` and `arm`; the run's history rows carry `run_config`.
