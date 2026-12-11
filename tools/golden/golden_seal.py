@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tools import SCRIPTS
+from tools import ENTRY
 
 BATCH = "B1"
 START_TIMEOUT = 600  # seconds a start may take
@@ -190,7 +190,7 @@ def seal(case: dict[str, Any], src: Path, work: Path) -> Path:
 
 
 def _script(clone: Path, *args: str) -> list[str]:
-    return ["python3", str(SCRIPTS / "backlog_run.py"), *args]
+    return ["python3", str(ENTRY), "backlog_run", *args]
 
 
 def start(clone: Path, config: str | None = None) -> dict[str, Any]:
@@ -234,7 +234,7 @@ def row(clone: Path) -> dict[str, Any] | None:
 
 def lead_cost(clone: Path) -> float:  # the lead's cost so far, from the same builder that writes the batch row
     try:
-        import batch_cost
+        from superlite.metrics import cost as batch_cost
         data = json.loads((Path(clone) / ".superlite" / "backlog.json").read_text(encoding="utf-8"))
         b = next(x for x in data.get("batches", []) if x.get("id") == BATCH)
         return float((batch_cost.build_row(Path(clone), b, "running").get("lead") or {}).get("cost_usd") or 0)
@@ -315,13 +315,13 @@ def patch(wt: Path, base: str) -> str:  # the lead's change against the base, tr
 
 
 def cleanup(clone: Path) -> None:
-    from worktree import PARENT  # the function `worktree` here shadows the module name
+    from superlite.workflow.worktree import PARENT  # the function `worktree` here shadows the module name
     clone = Path(clone)
     if not clone.exists():
         return
 
     def stop_fleet(sd: Path) -> int:  # detached: a signal to the run's group does not cut the stop
-        return _run(["python3", str(SCRIPTS / "fleet.py"), "stop", "--all", "--plan", str(sd)], cwd=clone, timeout=STOP_TIMEOUT, detach=True)[0]
+        return _run(["python3", str(ENTRY), "fleet", "stop", "--all", "--plan", str(sd)], cwd=clone, timeout=STOP_TIMEOUT, detach=True)[0]
 
     own = clone / ".superlite"  # the clone's own folder, never the caller's run
     first = stop_fleet(own)

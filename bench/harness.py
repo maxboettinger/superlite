@@ -27,7 +27,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from plan_tools import Plan
+    from superlite.workflow.plan_tools import Plan
 
 import taskmetrics as mechanical
 
@@ -1147,10 +1147,10 @@ def own_tests(run_dir: Path) -> dict[str, Any]:
 
 
 def _load_plan_tools() -> ModuleType:
-    sdir = str(ROOT / "skills" / "subagent-driven-development" / "scripts")
+    sdir = str(ROOT / "src")
     if sdir not in sys.path:
         sys.path.insert(0, sdir)
-    import plan_tools
+    from superlite.workflow import plan_tools
     return plan_tools
 
 

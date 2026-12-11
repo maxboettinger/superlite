@@ -10,7 +10,7 @@ import sys
 from tools.bench.bench_record import RunManifest, TrialRecord
 from tools.bench.bench_rollup import rollup
 from tools.bench.bench_static import context_bytes
-from jsonfile import write_atomic
+from superlite.core.jsonfile import write_atomic
 
 SCHEMA = 1
 REPEATS = 3  # a release run

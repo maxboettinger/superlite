@@ -19,7 +19,7 @@ PACKAGE = ROOT / "src" / "superlite"
 L1 = ("guard", "plan", "testing", "gitops", "metrics", "feedback", "opinion", "backends")
 LAYERS = {"core": 0, **dict.fromkeys(L1, 1), "orchestrator": 2, "workflow": 3, "fleet": 4, "backlog": 5, "reporting": 6,
           "cli": 7, "hooks": 7}
-FLAT = {p.stem for d in ("scripts", "probes") for p in (ROOT / "skills" / "subagent-driven-development" / d).glob("*.py")}
+FLAT = {p.stem for p in (ROOT / "skills" / "subagent-driven-development" / "probes").glob("*.py")}  # the probe scripts beside the package
 
 
 def _sources() -> dict[str, tuple[Path, ast.Module]]:
@@ -80,7 +80,7 @@ def test_no_path_edits_and_no_outside_code(module):
         if isinstance(node, ast.Attribute) and node.attr in ("path", "meta_path", "path_hooks"):
             assert not (isinstance(node.value, ast.Name) and node.value.id == "sys"), f"{module}:{node.lineno} touches sys.{node.attr}"
     outside = imported_roots(tree) & (FLAT | {"tools", "bench", "tests", "scripts"})
-    assert not outside, f"{module} imports {sorted(outside)}: flat scripts and repository tools stay outside the package"
+    assert not outside, f"{module} imports {sorted(outside)}: probe scripts and repository tools stay outside the package"
 
 
 def test_the_rules_catch_a_violation():

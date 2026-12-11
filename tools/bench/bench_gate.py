@@ -11,7 +11,7 @@ from tools.bench.bench_baseline import Repeat, _admissible, _at_head, _ledger, _
 from tools.bench.bench_offline import run_offline
 from tools.bench.bench_record import RunManifest, TrialRecord
 from tools.bench.bench_static import a3_alarms, context_bytes
-from jsonfile import write_atomic
+from superlite.core.jsonfile import write_atomic
 
 A2_FACTOR = 2.0  # candidate median over baseline maximum
 REPEATS = 3  # a release run

@@ -16,15 +16,17 @@ import time
 from pathlib import Path
 from typing import Any, NoReturn
 
+# the command test-cmd.json names, the key that sends a run to CI; the unit job runs the same tests with its own worker count
 SUITE = "uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4"
-JOB = "unit"  # the job id; GitHub names each shard `unit (K/N)` after its matrix value
+JOB = "unit"  # the job that runs the suite
+LINT = "lint-and-type"  # the job that runs the static gates
+LINT_STEPS = ("ruff", "ty", "layering", "version audit")  # its steps whose failure is a finding, not a setup failure
 WORKFLOW = "ci.yml"
 APPEAR = 180.0  # seconds to wait for the pushed commit's run to show up
 DEADLINE = 1200.0  # seconds from the start until the run must be complete
 POLL = 15.0
 CALL_TIMEOUT = 60
 PUSH_TIMEOUT = 120
-SHARDS = 4  # the shard count when no unit job names one
 HERE = Path(__file__).resolve().parent
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")  # the timestamp GitHub puts on every log line
@@ -123,7 +125,7 @@ def clean_log(raw: str) -> list[str]:
     return out
 
 
-def shard_result(lines: list[str], pattern: re.Pattern[str]) -> tuple[dict[str, int], float, list[str]] | None:
+def pytest_result(lines: list[str], pattern: re.Pattern[str]) -> tuple[dict[str, int], float, list[str]] | None:
     """(counts, seconds, detail lines) from the last pytest summary line, or None when the log has none."""
     ends = [i for i, ln in enumerate(lines) if pattern.match(ln.strip())]
     if not ends:
@@ -137,7 +139,7 @@ def shard_result(lines: list[str], pattern: re.Pattern[str]) -> tuple[dict[str, 
     seconds = re.search(r" in (\d+(?:\.\d+)?)(?:s| seconds)", summary)
     detail: list[str] = []
     heads = [i for i in range(end) if HEADER.match(lines[i].strip())]
-    if heads and any(counts.get(w) for w in ("failed", "errors", "skipped", "xfailed", "xpassed")):  # a pass-only shard has no block of its own
+    if heads and any(counts.get(w) for w in ("failed", "errors", "skipped", "xfailed", "xpassed")):  # a pass-only run has no block of its own
         detail = [ln.strip() for ln in lines[heads[-1] + 1:end] if DETAIL.match(ln.strip())]
     return counts, float(seconds.group(1)) if seconds else 0.0, detail
 
@@ -147,39 +149,32 @@ def repo_name(url: str) -> str | None:
     return str(m.group(1)) if m else None
 
 
-def report(results: dict[int, tuple[dict[str, int], float, list[str]]], total: int, jobs: dict[int, dict[str, Any]], run_url: str) -> tuple[str, int]:
+def report(result: tuple[dict[str, int], float, list[str]] | None, job: dict[str, Any], lint: dict[str, Any], run_url: str) -> tuple[str, int]:
     """The stdout block and the exit code for a finished run."""
-    sums = {w: 0 for w in ORDER}
+    counts, took, detail = result or ({}, 0.0, [])
+    sums = {w: counts.get(w, 0) for w in ORDER}
     bad: list[str] = []
-    rest: list[str] = []
-    secs = 0.0
-    seen: set[str] = set()  # file-level SKIPPED lines already listed: every shard collects the same module-level skip
-    for k in range(1, total + 1):
-        if k not in results:
-            job = jobs.get(k, {})
-            why = job.get("conclusion") or job.get("status") or "missing"
-            bad.append(f"ERROR ci::{JOB} {k}/{total} - {why}, no pytest summary: {job.get('url') or run_url}")
-            sums["errors"] += 1
-            continue
-        counts, took, detail = results[k]
-        job = jobs.get(k, {})
-        if job.get("conclusion") not in (None, "", "success") and not counts.get("failed") and not counts.get("errors"):  # a red job with a green summary
-            bad.append(f"ERROR ci::{JOB} {k}/{total} - {job['conclusion']} after a green pytest summary: {job.get('url') or run_url}")
-            sums["errors"] += 1
-        for word in ORDER:
-            sums[word] += counts.get(word, 0)
-        secs = max(secs, took)
-        for ln in detail:
-            if ln.startswith("SKIPPED") and "::" not in ln.split(" - ")[0]:
-                if ln in seen:
-                    sums["skipped"] -= 1
-                    continue
-                seen.add(ln)
-            (bad if ln.startswith(("FAILED", "ERROR")) else rest).append(ln)
+    if result is None:
+        why = job.get("conclusion") or job.get("status") or "missing"
+        bad.append(f"ERROR ci::{JOB} - {why}, no pytest summary: {job.get('url') or run_url}")
+        sums["errors"] += 1
+    elif job.get("conclusion") not in (None, "", "success") and not counts.get("failed") and not counts.get("errors"):  # a red job with a green summary
+        bad.append(f"ERROR ci::{JOB} - {job['conclusion']} after a green pytest summary: {job.get('url') or run_url}")
+        sums["errors"] += 1
+    if lint.get("conclusion") not in (None, "", "success"):
+        bad.append(f"ERROR ci::{LINT} - {lint['conclusion']}: {lint.get('url') or run_url}")
+        sums["errors"] += 1
+    bad += [ln for ln in detail if ln.startswith(("FAILED", "ERROR"))]
+    rest = [ln for ln in detail if not ln.startswith(("FAILED", "ERROR"))]
     parts = [f"{n} {w[:-1] if w == 'errors' and n == 1 else w}" for w in ORDER if (n := sums[w])]
-    line = f"{', '.join(parts) or '0 passed'} in {secs:.2f}s"
+    line = f"{', '.join(parts) or '0 passed'} in {took:.2f}s"
     out = "\n".join(["==== short test summary info ====", *bad, *rest, line]) + "\n"
     return out, 1 if sums["failed"] or sums["errors"] else 0
+
+
+def step_conclusion(job: dict[str, Any], names: tuple[str, ...]) -> list[str]:
+    """The conclusions of JOB's steps called NAMES that ran."""
+    return [st["conclusion"] for st in job.get("steps") or [] if st.get("name") in names and st.get("conclusion") not in (None, "", "skipped")]
 
 
 def ci(argv: list[str]) -> int:
@@ -238,31 +233,21 @@ def ci(argv: list[str]) -> int:
         raise Fallback("the CI run was cancelled")
     if conclusion not in ("success", "failure"):
         raise Fallback(f"the CI run ended {conclusion}")
-    sys.path.insert(0, str(HERE.parent / "skills" / "subagent-driven-development" / "scripts"))
-    import testcmd  # noqa: PLC0415
+    sys.path.insert(0, str(HERE.parent / "src"))
+    from superlite.testing import testcmd  # noqa: PLC0415
 
-    jobs: dict[int, dict[str, Any]] = {}
-    total = 0
-    for job in view.get("jobs", []):
-        m = re.fullmatch(rf"{JOB} \((\d+)/(\d+)\)", str(job.get("name", "")))
-        if m:
-            jobs[int(m.group(1))] = job
-            total = max(total, int(m.group(2)))
-    total = total or SHARDS
-    results: dict[int, tuple[dict[str, int], float, list[str]]] = {}
-    for k, job in sorted(jobs.items()):
-        raw = job_log(repo, job["databaseId"])
-        got = shard_result(clean_log(raw), testcmd.PYTEST_SUMMARY)
-        if got and k <= total:
-            results[k] = got
-    if conclusion == "failure" and not any(c.get("failed") or c.get("errors") for c, _, _ in results.values()):  # a shard whose tests never started is a CI setup failure, not a test result; a shard that reported failing tests keeps the CI verdict
-        for k, job in sorted(jobs.items()):
-            pytest_step = next((st for st in job.get("steps") or [] if st.get("name") == "pytest"), None)
-            if job.get("conclusion") in ("failure", "cancelled", "timed_out") and (not pytest_step or pytest_step.get("conclusion") in (None, "", "skipped")):
-                raise Fallback(f"shard {k}/{total} failed before pytest")
-    if conclusion == "success" and len(results) < total:  # a version-only run has jobs but no summaries
-        raise Fallback("the green CI run has no pytest summary in every shard")
-    out, code = report(results, total, jobs, str(view.get("url", "")))
+    jobs = {str(job.get("name", "")): job for job in view.get("jobs", [])}
+    job, lint = jobs.get(JOB, {}), jobs.get(LINT, {})
+    result = pytest_result(clean_log(job_log(repo, job["databaseId"])), testcmd.PYTEST_SUMMARY) if job else None
+    red = ("failure", "cancelled", "timed_out")
+    if lint.get("conclusion") in red and "failure" not in step_conclusion(lint, LINT_STEPS):
+        raise Fallback(f"{LINT} failed before its checks")
+    failed_tests = bool(result and (result[0].get("failed") or result[0].get("errors")))
+    if conclusion == "failure" and not failed_tests and job.get("conclusion") in red and not step_conclusion(job, ("pytest",)):
+        raise Fallback(f"{JOB} failed before pytest")  # a suite that never started is a CI setup failure, not a test result
+    if conclusion == "success" and result is None:
+        raise Fallback("the green CI run has no pytest summary")
+    out, code = report(result, job, lint, str(view.get("url", "")))
     sys.stdout.write(out)
     sys.stdout.flush()
     return 1 if conclusion != "success" else code

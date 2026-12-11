@@ -1,12 +1,17 @@
 """Layer 3, the composition root: one entry for every packaged command, `superlite.cli.main([tool, *args])`.
 
-hooks/_entry.py starts it. COMMANDS names the module whose `main(argv) -> int` runs a tool; a module is imported only
-when its tool runs. Exit codes: the tool's own, 2 for a missing or unknown tool name.
+hooks/_entry.py starts it, and `sl <tool>` starts hooks/_entry.py. COMMANDS names the module whose `main(argv) -> int`
+runs a tool (ENTRIES names another function where a module has one); a module is imported only when its tool runs.
+MODULES keeps the names of the library modules that `sl version` has always listed and that run no command. Exit codes:
+the tool's own, 2 for a missing or unknown tool name or a library module.
+
+The `sl` launcher reads the names of both tables from this file without starting Python: every entry stays on a line of
+its own, `    "name": "superlite.<module>",`.
 
 `wire()` binds what lower layers look up late: the orchestrator hooks (orchestrator.hooks.NAMES) and the telemetry
 commands that live above L0. Each provider imports its module when it runs, so wire() stays cheap and a test's patch of
-the provider's attribute holds. main runs it; every flat shim (_moved) runs wire_hooks, and the flat telemetry shim wire_telemetry. Inside L2c, fleet.cli installs the
-pane spawner (fleet.adapters.install_spawn) and fleet.lead the plan-lead run archive (fleet.io.on_lead_stop) at import.
+the provider's attribute holds. main runs it. Inside L2c, fleet.cli installs the pane spawner
+(fleet.adapters.install_spawn) and fleet.lead the plan-lead run archive (fleet.io.on_lead_stop) at import.
 """
 from __future__ import annotations
 
@@ -70,10 +75,87 @@ COMMANDS = {
     "status": "superlite.reporting.status",
     "task": "superlite.workflow.task",
     "telemetry": "superlite.core.telemetry",
+    "telemetry_export": "superlite.reporting.telemetry_export",
     "testcmd": "superlite.testing.testcmd",
     "trees": "superlite.gitops.trees",
     "wave0": "superlite.orchestrator.wave0",
     "worktree": "superlite.workflow.worktree",
+}
+ENTRIES = {"telemetry_export": "cli"}  # a command whose function is not `main`
+
+MODULES = {  # library modules under the flat names `sl version` lists (tests/contracts/golden.json); they run no command
+    "backlog_answer": "superlite.backlog.answer",
+    "backlog_brief": "superlite.backlog.brief",
+    "backlog_cap": "superlite.backlog.cap",
+    "backlog_checks": "superlite.backlog.checks",
+    "backlog_followups": "superlite.backlog.followups",
+    "backlog_in_progress": "superlite.backlog.in_progress",
+    "backlog_intake": "superlite.backlog.intake",
+    "backlog_state": "superlite.backlog.state",
+    "backlog_tracker": "superlite.backlog.tracker",
+    "backlog_undo": "superlite.backlog.undo",
+    "batch_cost": "superlite.metrics.cost",
+    "batch_grade": "superlite.metrics.grade",
+    "batch_waits": "superlite.metrics.kinds",
+    "brief_check": "superlite.plan.brief_check",
+    "failure_sites": "superlite.testing.failure_sites",
+    "feedback_brief": "superlite.feedback.brief",
+    "feedback_github": "superlite.feedback.github",
+    "feedback_privacy": "superlite.feedback.privacy",
+    "feedback_target": "superlite.feedback.target",
+    "finding_check": "superlite.workflow.finding_check",
+    "fleet_lead": "superlite.fleet.lead",
+    "fleet_mcp": "superlite.fleet.mcp",
+    "fleet_placement": "superlite.fleet.placement",
+    "fleet_rearm": "superlite.fleet.rearm",
+    "fleet_remote": "superlite.fleet.remote",
+    "fleet_remote_account": "superlite.fleet.remote_account",
+    "fleet_remote_collect": "superlite.fleet.remote_collect",
+    "fleet_remote_worker": "superlite.fleet.remote_worker",
+    "fleet_report": "superlite.fleet.report",
+    "fleet_state": "superlite.fleet.state",
+    "fleet_t3": "superlite.fleet.t3",
+    "fleet_waits": "superlite.fleet.waits",
+    "full_gate": "superlite.testing.full_gate",
+    "full_queue": "superlite.testing.full_queue",
+    "guard_files": "superlite.guard.files",
+    "guard_lex": "superlite.guard.lex",
+    "guard_tools": "superlite.guard.tools",
+    "guard_types": "superlite.guard.types",
+    "gui_session": "superlite.testing.gui_session",
+    "herdr_client": "superlite.backends.herdr",
+    "jsonfile": "superlite.core.jsonfile",
+    "machine_load": "superlite.core.machine_load",
+    "main_cost": "superlite.reporting.main_cost",
+    "mcp_check": "superlite.fleet.mcp_check",
+    "opinion_cleanup": "superlite.fleet.opinion_cleanup",
+    "opinion_codex": "superlite.opinion.codex",
+    "opinion_git": "superlite.opinion.git",
+    "opinion_records": "superlite.opinion.records",
+    "opinion_results": "superlite.opinion.results",
+    "opinion_run": "superlite.fleet.opinion_run",
+    "opinion_t3": "superlite.fleet.opinion_t3",
+    "predict_live": "superlite.orchestrator.predict_live",
+    "pyroots": "superlite.testing.pyroots",
+    "release_tag": "superlite.gitops.release_tag",
+    "research_inproc": "superlite.fleet.research_inproc",
+    "review_gap": "superlite.plan.review_gap",
+    "run_archive": "superlite.gitops.run_archive",
+    "ship_lock": "superlite.gitops.ship_lock",
+    "ship_tool": "superlite.core.ship_tool",
+    "split": "superlite.plan.split",
+    "start_gate": "superlite.workflow.start_gate",
+    "suite_stamp": "superlite.testing.suite_stamp",
+    "suite_time": "superlite.testing.suite_time",
+    "t3_accounts": "superlite.fleet.t3_accounts",
+    "t3_client": "superlite.backends.t3",
+    "t3_projects": "superlite.fleet.t3_projects",
+    "t3_ready": "superlite.fleet.t3_ready",
+    "t3_registry": "superlite.backends.t3_registry",
+    "t3_spawn": "superlite.fleet.t3_spawn",
+    "telemetry_agents": "superlite.reporting.telemetry_agents",
+    "usage_limits": "superlite.core.usage_limits",
+    "worker_backend": "superlite.fleet.worker_backend",
 }
 
 
@@ -129,10 +211,13 @@ def wire() -> None:
 
 def main(argv: Sequence[str]) -> int:
     wire()
+    if argv and argv[0] in MODULES:
+        print(f"superlite: '{argv[0]}' is the library module {MODULES[argv[0]]}, not a command", file=sys.stderr)
+        return 2
     if not argv or argv[0] not in COMMANDS:
         what = f"unknown tool '{argv[0]}'" if argv else "no tool named"
         print(f"superlite: {what}; packaged tools: {' '.join(sorted(COMMANDS))}", file=sys.stderr)
         return 2
     tool, *args = argv
     sys.argv = [f"{tool}.py", *args]  # argparse names the tool as its flat script did, not the entry file
-    return int(importlib.import_module(COMMANDS[tool]).main(args) or 0)
+    return int(getattr(importlib.import_module(COMMANDS[tool]), ENTRIES.get(tool, "main"))(args) or 0)

@@ -33,11 +33,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-import backlog_checks  # noqa: E402
+from superlite.backlog import checks as backlog_checks  # noqa: E402
 from tools.golden import golden_case  # noqa: E402
-import jsonfile  # noqa: E402
+from superlite.core import jsonfile  # noqa: E402
 from tools.golden import golden_seal  # noqa: E402
-import scoreboard  # noqa: E402
+from superlite.reporting import scoreboard  # noqa: E402
 
 LEVELS = {"minor": ["small", "typical"], "major": ["small", "typical", "large"]}
 SLICE_S = 300  # wait slice, so a runaway lead cost can end a case early
@@ -148,7 +148,7 @@ def _count(out: str, word: str) -> int:
 
 
 def results_file(root: str | Path) -> Path:  # the main checkout's results file, also for a linked worktree's root, so rows and patches outlive the worktree (#925); outside git root's own
-    import backlog_state
+    from superlite.backlog import state as backlog_state
     try:
         base = backlog_state.main_root(Path(root))
     except RuntimeError:

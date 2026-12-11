@@ -26,7 +26,7 @@ A resumed batch's lead brief ends with the worktree state (commits, uncommitted 
 """
 from __future__ import annotations
 import importlib
-from superlite.core.harness import SCRIPTS
+from superlite.core.harness import ENTRY, SCRIPTS
 
 import argparse
 import json
@@ -427,7 +427,7 @@ def plan_errors(wt: str | Path, plan: str) -> list[str]:  # why the plan does no
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUPERLITE_FLEET_") and k != "SUPERLITE_STATE_DIR"}
     errs = []
     try:
-        cp = subprocess.run([sys.executable, str(HERE / "plan_tools.py"), "lint", "--plan", str(f)], cwd=str(wt), env=env,
+        cp = subprocess.run([sys.executable, str(ENTRY), "plan_tools", "lint", "--plan", str(f)], cwd=str(wt), env=env,
                             capture_output=True, text=True, timeout=300)
         if cp.returncode:
             tail = [x for x in (cp.stdout + "\n" + cp.stderr).splitlines() if x.strip()][-3:]

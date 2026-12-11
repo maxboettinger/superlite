@@ -14,13 +14,13 @@ from tools import ROOT, SL
 
 sys.path.insert(0, str(ROOT / "bench"))
 
-import accounts  # noqa: E402
+from superlite.core import accounts  # noqa: E402
 from tools.bench import bench_collect  # noqa: E402
 from tools.bench import bench_events  # noqa: E402
 from tools.bench import bench_process  # noqa: E402
 from tools.golden import golden_seal  # noqa: E402
 import harness  # noqa: E402
-import run_config  # noqa: E402
+from superlite.core import run_config  # noqa: E402
 from tools.bench.bench_record import TrialMeta, TrialRecord, score_trial  # noqa: E402
 
 GIT = ("git", "-c", "user.name=bench", "-c", "user.email=bench@localhost")

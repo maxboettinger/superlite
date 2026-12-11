@@ -12,9 +12,9 @@ import time
 import uuid
 
 from tools.bench import bench_trial
-import fleet  # noqa: E402
-import full_queue  # noqa: E402
-import jsonfile  # noqa: E402
+from superlite.fleet import cli as fleet  # noqa: E402
+from superlite.testing import full_queue  # noqa: E402
+from superlite.core import jsonfile  # noqa: E402
 from tools.bench.bench_record import RunManifest  # noqa: E402
 
 try:

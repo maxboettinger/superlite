@@ -55,8 +55,6 @@ from __future__ import annotations
 import argparse
 import ast
 import concurrent.futures as cf
-import contextlib
-import functools
 import hashlib
 import importlib.util
 import inspect
@@ -77,7 +75,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable
+    from collections.abc import Callable, Iterable
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -563,30 +561,23 @@ class Cfg:
             return Path(filename).as_posix()
 
 
-@functools.lru_cache(maxsize=1)  # one load per process: the sync memo (#1145) lives in that module
-def _pyrun_module() -> types.ModuleType:
-    """scripts/_pyrun.py loaded by path under a private name (no clash). It is a flat shim: its `import _moved` needs
-    scripts/_moved.py, loaded by path first (it puts <root>/src on sys.path, as every flat shim does)."""
-    if "_moved" not in sys.modules:
-        mspec = importlib.util.spec_from_file_location("_moved", HERE.parent / "scripts" / "_moved.py")
-        assert mspec is not None and mspec.loader is not None
-        moved = importlib.util.module_from_spec(mspec)
-        sys.modules["_moved"] = moved
-        mspec.loader.exec_module(moved)
-    spec = importlib.util.spec_from_file_location(
-        "_superlite_pyrun", HERE.parent / "scripts" / "_pyrun.py")
-    assert spec is not None and spec.loader is not None  # a .py path always gets a loader
-    pyrun = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pyrun)
-    return pyrun
+def _superlite(module: str) -> types.ModuleType:
+    """superlite.<module> from <root>/src, put first on sys.path for the import only (the package keeps its own path for
+    later imports). A copy of this file without the plugin raises ImportError, and every caller falls back."""
+    saved = list(sys.path)
+    try:
+        sys.path.insert(0, str(HERE.parents[2] / "src"))
+        return importlib.import_module(f"superlite.{module}")
+    finally:
+        sys.path[:] = saved
 
 
 def project_python(root: Path) -> str:  # file lookups; one uv sync per tree (#1145)
-    """The project's own interpreter by _pyrun.tree_python: root/.venv; for a linked worktree or task tree
+    """The project's own interpreter by superlite.core.proc.tree_python: root/.venv; for a linked worktree or task tree
     without one, its own .venv synced once instead of the main checkout's (#1145); VIRTUAL_ENV; else ours.
-    A copy of this file without the scripts folder falls back to sys.executable."""
+    A copy of this file without the plugin falls back to sys.executable."""
     try:
-        python: str = _pyrun_module().tree_python(root, "probe_run")
+        python: str = _superlite("core.proc").tree_python(root, "probe_run")
         return python
     except Exception:  # missing or broken _pyrun
         return sys.executable
@@ -1076,7 +1067,6 @@ def shrink_group(pool: Pool, cfg: Cfg, group: dict[str, Any], rep: dict[str, Any
 
 
 # ----------------------------------------------------------------------------- incidents
-INCIDENT_SL = HERE.parent / "scripts" / "sl"
 _append_lock = threading.Lock()
 
 
@@ -1103,11 +1093,7 @@ def _log_incidents(log: Path, jobs: list[tuple[Any, ...]]) -> None:  # total, j 
     if not jobs:
         return
     try:
-        spec = importlib.util.spec_from_file_location(  # by path, under a private name:
-            "_superlite_incident", INCIDENT_SL.parent / "incident.py")  # no sys.path change, no clash
-        assert spec is not None and spec.loader is not None  # a .py path always gets a loader
-        incident = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(incident)
+        incident = _superlite("orchestrator.incident")
         incident.append(str(log), [incident.make_entry(f, line, ctx, agent="probe_run", kind=kind,
                                                        resolution=res)
                                    for f, line, ctx, kind, res in jobs])
@@ -1274,27 +1260,10 @@ def adapter_consts(adapter: Path) -> dict[str, Any]:
         return {}
 
 
-@contextlib.contextmanager
-def _load_script(name: str, private: str) -> Generator[types.ModuleType]:
-    """Yield scripts/<name>.py loaded by path under a private module name; sys.path and sys.modules are restored on exit."""
-    saved = list(sys.path)  # the scripts put their folder first on sys.path
-    try:
-        spec = importlib.util.spec_from_file_location(private, HERE.parent / "scripts" / f"{name}.py")
-        assert spec is not None and spec.loader is not None  # a .py path always gets a loader
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[private] = mod  # its dataclasses look their module up here
-        spec.loader.exec_module(mod)
-        yield mod
-    finally:
-        sys.path[:] = saved
-        sys.modules.pop(private, None)
-
-
 def plan_raises(plan: Path) -> list[str]:
     """Exception names from every Probe entry's `raises=` part, first-seen order; [] when unreadable."""
     try:
-        with _load_script("pt_review", "_superlite_pt_review") as pt:
-            entries = pt.parse_plan(plan).probe_entries
+        entries = _superlite("workflow.pt_review").parse_plan(plan).probe_entries
         names: list[str] = []
         for entry in entries:
             for part in entry.split("·"):
@@ -1312,15 +1281,15 @@ def plan_raises(plan: Path) -> list[str]:
 def stale_adapter(adapter: Path) -> bool:
     """True when a generated adapter's recorded Probe entries differ from the plan it was built from now (#177).
     A hand-written adapter (no ENTRIES and PLAN constants), a missing plan or a copy of this file without the
-    scripts folder is never stale: the check only ever stops a run it is sure about."""
+    plugin is never stale: the check only ever stops a run it is sure about."""
     try:
         consts = adapter_consts(adapter)
         plan = Path(consts["PLAN"])
         if not plan.is_file():
             return False
-        with _load_script("pt_review", "_superlite_pt_review") as pt:
-            stale: bool = pt.plan_entries(pt.parse_plan(plan)) != consts["ENTRIES"]
-            return stale
+        pt = _superlite("workflow.pt_review")
+        stale: bool = pt.plan_entries(pt.parse_plan(plan)) != consts["ENTRIES"]
+        return stale
     except Exception:  # noqa: BLE001 | no verdict: probe as before
         return False
 
@@ -1338,9 +1307,8 @@ def unsandboxed_adapter(adapter: Path) -> bool:  # #711: a generated adapter wit
 def run_folder(plan: Path) -> Path:
     """The .superlite folder a --plan path (file or folder) belongs to."""
     try:
-        with _load_script("state", "_superlite_state") as st:
-            folder: Path = st.plan_dir(plan)
-            return folder
+        folder: Path = _superlite("core.state").plan_dir(plan)
+        return folder
     except Exception:  # noqa: BLE001
         if plan.name == ".superlite":
             return plan

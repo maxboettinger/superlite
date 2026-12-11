@@ -11,7 +11,8 @@ import re
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS = PLUGIN_ROOT / "skills" / "subagent-driven-development" / "scripts"  # the flat tool shims and the `sl` launcher
+SCRIPTS = PLUGIN_ROOT / "skills" / "subagent-driven-development" / "scripts"  # the folder of the `sl` launcher
+ENTRY = PLUGIN_ROOT / "hooks" / "_entry.py"  # `python ENTRY <tool> [args...]` runs one packaged command (superlite.cli)
 HARNESS_ENV = [("CLAUDECODE", "claude-code")]
 
 

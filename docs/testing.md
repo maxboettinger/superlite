@@ -12,6 +12,23 @@ superlite has five test layers. Each one covers a different kind of change, and 
 
 Every e2e test runs the agent on `--model haiku`, caps turns at 8 or fewer, and runs in an isolated session: no inherited `CLAUDE_CODE_*` or `SUPERLITE_*` session variables, `--setting-sources ""`, `--plugin-dir` set to this repo, stdin from `/dev/null`, and a fresh temporary working directory. One run of the whole e2e layer stays under about $0.30 and 6 minutes. The plain unit suite stays quota-free.
 
+## Test layout
+
+| Path | Covers |
+|---|---|
+| `tests/unit/test_golden_and_release.py` | the golden runner, golden cases, sealing, the remote attempt and `sl release` |
+| `tests/unit/test_golden_remote_maxapp.py` | the rewrite of the CI shim path in a remote golden attempt's `test-cmd.json` |
+| `tests/unit/test_repo_and_ci.py` | `ci.yml`, `ci_suite.py`, ruff, ty, the minimum Python, `pyproject.toml`, evals, `test_layers.py`, the layer store and the manifests |
+| `tests/regression/test_regressions.py` | behaviour that once broke |
+| `tests/bench/test_bench_runner.py` | `sl bench` (`tools/bench`): record, collect, run, score, gate, baseline and report |
+| `tests/bench/test_bench_harness.py` | the capability task checks, the transcript metrics and the language runners |
+| `tests/bench/test_bench_analysis.py` | the mechanical A/B, routing evidence, predict calibration and the shape audit |
+| `tests/bench/test_bench_replay_and_evals.py` | the guard replay and the reviewer eval runners |
+| `tests/contracts/test_cli_and_hooks.py` | the `sl` and hook contracts, run as subprocesses |
+| `tests/test_layering.py` | the import layers of `src/superlite/` |
+| `tests/unit/` (other files) and `tests/scripts/` | the tests of `src/superlite/` and the hooks |
+| `tests/e2e/` | the headless and tui layers |
+
 ## Fresh clone
 
 The unit suite's dependencies (pytest, pytest-xdist, ruff, ty) are the `dev` dependency group in `pyproject.toml`, pinned by the committed `uv.lock`. On a fresh clone, with `uv` installed:
@@ -21,11 +38,11 @@ The unit suite's dependencies (pytest, pytest-xdist, ruff, ty) are the `dev` dep
     uv run ruff check                                     # the lint check the unit layer runs (#1360)
     uv run ty check                                       # the type check the unit layer runs (#1356)
 
-`tests/scripts/test_min_python_compile_1354.py` compiles every `.py` file under `skills/` and `scripts/` with the oldest Python that `requires-python` allows, run through `uv run --no-project --python <min>`, because a newer interpreter accepts syntax the oldest rejects (#1354). It needs that Python installed, or network for uv to fetch it once; without either it skips and names why.
+`tests/unit/test_repo_and_ci.py` holds the repository gates. Its minimum-Python test compiles every `.py` file under `skills/`, `scripts/` and `tools/` with the oldest Python that `requires-python` allows, run through `uv run --no-project --python <min>`, because a newer interpreter accepts syntax the oldest rejects (#1354). It needs that Python installed, or network for uv to fetch it once; without either it skips and names why.
 
-`tests/scripts/test_ty_check_1356.py` runs `ty check` from the Python environment the suite runs in (`uv run --group dev` installs ty there, so no nested uv and no network) in the repository root and fails with ty's concise output when it exits non-zero. Without a ty binary in that environment it skips and names why; `test_pyproject_dev_group_848` requires one exact `ty==` pin that `uv.lock` matches, so a lost or loosened pin fails there. The `[tool.ty]` config in `pyproject.toml` sets Python 3.10 and platform `all` (every host gets the same result), adds the runtime `sys.path` folders as extra paths, excludes the fixture trees, turns on the strict-like set, and has one `[[tool.ty.overrides]]` block for `tests/` that ignores nine noise rules. The layer map sends `skills/**/*.py`, `tests/**/*.py` and `bench/**/*.py` to the unit layer for this reason.
+Its ty test runs `ty check` from the Python environment the suite runs in (`uv run --group dev` installs ty there, so no nested uv and no network) in the repository root and fails with ty's concise output when it exits non-zero. Without a ty binary in that environment it skips and names why; its pin test requires one exact `ty==` pin that `uv.lock` matches, so a lost or loosened pin fails there. The `[tool.ty]` config in `pyproject.toml` sets Python 3.10 and platform `all` (every host gets the same result), adds the runtime `sys.path` folders as extra paths, excludes the fixture trees, turns on the strict-like set, and has one `[[tool.ty.overrides]]` block for `tests/` that ignores nine noise rules. The layer map sends `skills/**/*.py`, `tests/**/*.py` and `bench/**/*.py` to the unit layer for this reason.
 
-`tests/scripts/test_ruff_check_1360.py` runs `ruff check` the same way, from the suite's Python environment, and fails with ruff's concise output when it exits non-zero; without a ruff binary it skips and names why, and `test_pyproject_dev_group_848` holds the ruff pin the same way. The `[tool.ruff]` config selects the ANN and PYI families over `skills/`, `scripts/`, `tests/` and `bench/`, excludes the fixture trees, and ignores ANN and PYI034 in `tests/`. `renovate.json` moves the dev-group pins.
+Its ruff test runs `ruff check` the same way, from the suite's Python environment, and fails with ruff's concise output when it exits non-zero; without a ruff binary it skips and names why, and a second pin test holds the ruff pin the same way. The `[tool.ruff]` config selects the ANN and PYI families over `skills/`, `scripts/`, `tests/` and `bench/`, excludes the fixture trees, and ignores ANN and PYI034 in `tests/`. `renovate.json` moves the dev-group pins.
 
 Renovate PRs: `renovate.json` opens one PR per new ty or ruff release, without automerge. CI runs the gates on the Renovate branch (the ruff and ty tests and the unit suite, see [CI](#ci)), so merge the PR after its checks are green. A new diagnostic is fixed on that branch the way the type-check rule in AGENTS.md says. To fix one, check the branch out in a worktree under the same branch name, so `maxapp ship` reuses the open PR (`git fetch origin <branch> && git worktree add -b <branch> .claude/worktrees/<slug> origin/<branch>`), commit the fix and push; then `maxapp ship -C .claude/worktrees/<slug>` from the main checkout merges it and removes the worktree and both branches (#1502). A pin change alone needs no version bump (`pyproject.toml` and `uv.lock` are not plugin files); a fix that touches plugin files bumps the patch number as a batch does. The pin tests name no version, so a pin update passes them unchanged (#1500).
 
@@ -35,11 +52,16 @@ This repository's `.superlite/test-cmd.json` is untracked, so each machine sets 
 
 ## CI
 
-`.github/workflows/ci.yml` runs the unit layer, including `uv run ruff check` and `uv run ty check`, on GitHub-hosted `ubuntu-24.04` runners. Headless, tui and evals stay local: they spend model quota and need secrets.
+`.github/workflows/ci.yml` runs on GitHub-hosted `ubuntu-24.04` runners. Headless, tui and evals stay local: they spend model quota and need secrets. It has two jobs:
 
-- Events: a push to any branch (not tags), `workflow_dispatch`, and a pull request from a fork. A pull request from a branch of this repository is tested by its push, so the job skips it. That skip shows on the pull request as one skipped check named `unit`.
-- Shards: one job `unit (K/4)` for K from 1 to 4, each running the suite with `--shard K/4` (`tests/conftest.py`). The job has no `name:`, so GitHub names each shard after its matrix value `K/4`. The shard of a test is `zlib.crc32(nodeid) % 4`, so every machine and every xdist worker agrees. `fail-fast` is off, so one run shows every failing shard. A new push to a branch or pull request cancels its older run. Every `main` run gets its own concurrency group, so none is cancelled or dropped.
-- Version-only rule: `scripts/ci_version_only.py` decides from the diff shape alone. A push to a branch other than the default branch whose HEAD commit has one parent and changes only the version fields of the files listed in `.version-bump.json` gets `suite=false`: the jobs print a notice and end green without the suite. Accepted risk: a push of code commits plus a final bump commit shows four green jobs without the suite having run on that code. `bump` refuses a stale unit layer first (`backlog_ship.py`), and the squash commit on `main` always runs the suite.
+| Job | Steps |
+|---|---|
+| `lint-and-type` | `ruff check`, `ty check`, `tests/test_layering.py`, `scripts/bump-version.sh --audit` |
+| `unit` | the whole suite: `uv run --locked --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n auto` |
+
+- Events: a push to any branch (not tags), `workflow_dispatch`, and a pull request from a fork. A pull request from a branch of this repository is tested by its push, so both jobs skip it.
+- Concurrency: a new push to a branch or pull request cancels its older run. Every `main` run gets its own concurrency group, so none is cancelled or dropped.
+- A version-only commit runs both jobs like any other commit.
 - Fork pull requests run with a read-only token and no secrets; the workflow has no `pull_request_target`.
 - Action pins: `.github/workflows/actions.lock` pins every action of every workflow to a commit, with its owner and repository ids, and the workflows name exact tags (`actions/checkout@v7.0.1`). GitHub checks the lock when a job starts, and `verify-lockfile.yml` runs `github/gh-actions-lock`'s verify action on every push. Renovate bumps a tag and rewrites the lock in the same pull request. After editing a `uses:` line by hand, run `gh actions-lock` (the `gh` extension `github/gh-actions-lock`) and commit the lock with the workflow. Renovate does not move the verify action's prefixed tag (`verify/vX.Y.Z`): bump it by hand from the [`verify/v*` tags](https://github.com/github/gh-actions-lock/tags), then run `gh actions-lock` (#1636).
 
@@ -47,7 +69,7 @@ This repository's `.superlite/test-cmd.json` is untracked, so each machine sets 
 
 A machine that uses CI sets the `test` value of `.superlite/test-cmd.json` to `<checkout>/scripts/ci/maxapp remote --timeout 40 'uv run --group dev python -m pytest tests -q -rfEs --no-fold-skipped -p no:cacheprovider -n 4'`, with the absolute path of the main checkout, and `sl run_tests --full` then runs it.
 
-The shim's basename is `maxapp`, so `run_tests` handles it as a `maxapp remote` command. `scripts/ci_suite.py` serves exactly that command, with `--timeout N` ignored, from CI: it pushes the branch to origin, finds the run, waits for it and prints a pytest short summary that `run_tests` parses (the shards' FAILED, ERROR and SKIPPED lines, then one summed count line). A full run through the shim publishes the branch on origin; the cleanup of dropped batches' branches is superlite#1541.
+The shim's basename is `maxapp`, so `run_tests` handles it as a `maxapp remote` command. `scripts/ci_suite.py` serves exactly that command, with `--timeout N` ignored, from CI: it pushes the branch to origin, finds the run, waits for it and prints a pytest short summary that `run_tests` parses (the `unit` job's FAILED, ERROR and SKIPPED lines, then one count line; a red `lint-and-type` job adds one `ERROR ci::lint-and-type` line). SUITE is the command `test-cmd.json` names, with `-n 4`; the `unit` job runs the same tests with `-n auto`. A full run through the shim publishes the branch on origin; the cleanup of dropped batches' branches is superlite#1541.
 
 Any other command goes to the real `maxapp` (the first one on PATH outside `scripts/ci/`) with the same arguments. A command with one word after `remote [--timeout N]` that is not SUITE prints `ci_suite: command differs from SUITE` first; a command with extra words (`-- -k x`, `--env K=V`) passes through without a line. The script also hands the run to the real `maxapp` after one `ci_suite: <reason>; running maxapp on mxn` line when:
 
@@ -55,13 +77,13 @@ Any other command goes to the real `maxapp` (the first one on PATH outside `scri
 - `git status --porcelain` lists anything, so no commit would match the tree, or HEAD has no `.github/workflows/ci.yml`;
 - the push URL is not one github.com repository (`git remote get-url --push --all origin` must give exactly one URL), or the push fails or times out;
 - a `gh` call fails (auth, API, expired logs), no run appears within 180 s, or the run is not complete within 1200 s;
-- the run was cancelled or ended with a conclusion other than success or failure, a green run has a shard without a pytest summary (a version-only run), or a failed run has a shard whose `pytest` step never ran (setup or checkout failed) and no shard reported a failing test.
+- the run was cancelled or ended with a conclusion other than success or failure, a green run has no pytest summary, the `unit` job failed before its `pytest` step ran (setup or checkout failed), or the `lint-and-type` job failed before any of its checks failed.
 
 The run lookup uses the runs API by head SHA, event `push` and branch, filtered by the workflow path `.github/workflows/ci.yml`, never `gh run list --workflow`: that fails before `ci.yml` reaches the default branch.
 
 ### Reading a red run
 
-The output holds each failing shard's FAILED and ERROR lines. A missing or timed-out shard shows as `ERROR ci::unit K/4 - <conclusion>, no pytest summary: <job url>`. The run URL, attempt and head SHA are on stderr (`ci_suite: run ...`); open the job log with `gh run view ID --log-failed`. A Linux-only failure is a real finding: fix it on the branch.
+The output holds the FAILED and ERROR lines of the `unit` job. A missing or timed-out job shows as `ERROR ci::unit - <conclusion>, no pytest summary: <job url>`, and a red static gate as `ERROR ci::lint-and-type - <conclusion>: <job url>`. The run URL, attempt and head SHA are on stderr (`ci_suite: run ...`); open the job log with `gh run view ID --log-failed`. A Linux-only failure is a real finding: fix it on the branch.
 
 ### Retrying a flaky run
 

@@ -23,7 +23,6 @@ Deterministic: the same files give the same text. Stdlib only.
 """
 from __future__ import annotations
 import importlib
-from superlite.core.harness import SCRIPTS
 import argparse
 import json
 from datetime import datetime, timedelta
@@ -123,7 +122,6 @@ def commits_after_full(ledger: str | Path) -> list[str]:  # task ids committed a
 
 def _pt_review() -> ModuleType | None:  # after the first import; None when the ledger readers cannot be imported
     """The review packet's ledger and test-summary readers (orchestrator.ledger), or None: the closing summary must not die over its filter."""
-    here = str(SCRIPTS)
     try:
         _orchestrator_ledger = importlib.import_module("superlite.orchestrator.ledger")  # lazy
     except Exception:  # noqa: BLE001 (ImportError, or any error raised while it loads)
@@ -731,7 +729,6 @@ def packet_lines(sl_dir: str | Path) -> list[str]:
 
 def review_lines(sl_dir: str | Path) -> list[str]:  # see review_gap.gap
     """The commits made after the last final review (#1384); [] without any."""
-    here = str(SCRIPTS)
     from superlite.plan import review_gap  # lazy
     text = review_gap.line(Path(sl_dir))  # spawns
     return [text] if text else []

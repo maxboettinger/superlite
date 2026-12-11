@@ -19,13 +19,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-import fleet_remote as fr  # noqa: E402
-import fleet_remote_worker as rw  # noqa: E402
-import herdr_client as hc  # noqa: E402
-import remote_apply as ra  # noqa: E402
-import state  # noqa: E402
-import ship_tool  # noqa: E402
-import testcmd  # noqa: E402
+from superlite.fleet import remote as fr  # noqa: E402
+from superlite.fleet import remote_worker as rw  # noqa: E402
+from superlite.backends import herdr as hc  # noqa: E402
+from superlite.workflow import remote_apply as ra  # noqa: E402
+from superlite.core import state  # noqa: E402
+from superlite.core import ship_tool  # noqa: E402
+from superlite.testing import testcmd  # noqa: E402
 
 POLL_S = 30  # seconds between two reads of the host's output file
 SLACK_S = 2400  # on top of the lead's timeout: clone, the 600 s start, the 900 s hidden tests, cleanup
