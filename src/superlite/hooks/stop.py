@@ -218,10 +218,15 @@ def utc_seconds(text: object) -> float | None:
     except ValueError:
         return None
     zone = (m.group(3) or "Z").upper()
-    if zone != "Z":
-        sign = -1 if zone[0] == "-" else 1
-        d -= sign * timedelta(hours=int(zone[1:3]), minutes=int(zone[-2:]))
-    return d.timestamp() + (float(m.group(2)) if m.group(2) else 0.0)
+    try:
+        if zone != "Z":
+            sign, hours, minutes = -1 if zone[0] == "-" else 1, int(zone[1:3]), int(zone[-2:])
+            if hours > 23 or minutes > 59:
+                return None
+            d -= sign * timedelta(hours=hours, minutes=minutes)
+        return d.timestamp() + (float(m.group(2)) if m.group(2) else 0.0)
+    except (OverflowError, ValueError):  # a zone that moves the date past year 1 or 9999
+        return None
 
 
 def _result_text(content: object) -> str:
@@ -230,8 +235,15 @@ def _result_text(content: object) -> str:
     return str(content or "")
 
 
-def fresh_scan(path: str = "") -> dict[str, Any]:
-    return {"path": path, "offset": 0, "prev": "", "prev_id": "", "prev_err": False, "open": {}}
+def fresh_scan(path: str = "", ident: str = "") -> dict[str, Any]:
+    return {"path": path, "file": ident, "offset": 0, "prev": "", "prev_id": "", "prev_err": False, "open": {}}
+
+
+def _usable(scan: dict[str, Any] | None, path: str, ident: str, size: int) -> bool:
+    """A kept scan fits this transcript: same path, same file (device, inode and first line) and an offset inside it."""
+    return bool(isinstance(scan, dict) and scan.get("path") == path and scan.get("file") == ident and isinstance(scan.get("offset"), int)
+            and 0 <= scan["offset"] <= size and isinstance(scan.get("prev"), str) and isinstance(scan.get("prev_id"), str)
+            and isinstance(scan.get("prev_err"), bool) and isinstance(scan.get("open"), dict))
 
 
 def tool_events(path: str, scan: dict[str, Any] | None = None) -> tuple[list[tuple[float, str]], dict[str, Any] | None]:
@@ -239,14 +251,15 @@ def tool_events(path: str, scan: dict[str, Any] | None = None) -> tuple[list[tup
     and the scan state to resume from; ([], scan) unchanged when the transcript cannot be read. A retry is a call with the same tool
     and input as the call right before it, which failed: a fix in between (a failed test, an Edit, the test again) is no
     retry. A declined or interrupted call never counts; a Bash command's own non-zero exit (`Exit code N`) counts only
-    when it is retried. A transcript that is new or shorter than the offset is read from its start."""
-    st = dict(scan) if scan and scan.get("path") == path else fresh_scan(path)
+    when it is retried. A transcript that is new, replaced (another device, inode or first line) or shorter than the
+    offset is read from its start."""
     out: list[tuple[float, str]] = []
     try:
         with open(path, "rb") as f:
-            size = os.fstat(f.fileno()).st_size
-            if not isinstance(st.get("offset"), int) or st["offset"] > size:
-                st = fresh_scan(path)
+            info = os.fstat(f.fileno())
+            head = f.read(65536).split(b"\n", 1)[0]
+            ident = f"{info.st_dev}:{info.st_ino}:{hashlib.sha256(head).hexdigest()[:16]}"  # a replaced or rewritten transcript starts over
+            st = dict(scan) if scan is not None and _usable(scan, path, ident, info.st_size) else fresh_scan(path, ident)
             f.seek(st["offset"])
             data = f.read()
     except (OSError, ValueError):
@@ -350,11 +363,14 @@ def feedback_reminder(ctx: Ctx) -> None:
     tr = ctx.jstr("transcript_path")
     events: list[tuple[float, str]] = []
     scan = old["scan"]
-    if tr:
-        events, scan = tool_events(tr, scan)
-    if events:
-        floor = last_logged(sid)
-        events = [e for e in events if floor is None or e[0] >= floor + 1]  # inbox dates have whole seconds
+    try:  # a scan or inbox error never escapes the Stop hook: the stop goes through
+        if tr:
+            events, scan = tool_events(tr, scan)
+        if events:
+            floor = last_logged(sid)
+            events = [e for e in events if floor is None or e[0] >= floor + 1]  # inbox dates have whole seconds
+    except Exception:  # noqa: BLE001
+        ctx.exit(0)
     sample = not events and not old["reminded"] and sampled(sid)
     new = {"reminded": old["reminded"] or bool(events) or sample, "scan": scan}
     if new != old:

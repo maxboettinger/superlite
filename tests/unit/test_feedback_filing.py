@@ -1583,12 +1583,20 @@ def test_esc_stopped_call_silent(tmp_path):  # Claude Code writes an Esc-stopped
     assert stop(tmp_path, QUIET, tr).stdout == ""
 
 
+HEAD = {"type": "summary", "summary": "session one", "leafUuid": "u1"}
+
+
+def blank_after_head(tr):  # rewrite the file in place, first line kept: the scan sees the same file
+    lines = tr.read_text(encoding="utf-8").splitlines(True)
+    tr.write_text(lines[0] + "".join(" " * (len(x) - 1) + "\n" for x in lines[1:]), encoding="utf-8")
+
+
 def test_scan_resumes_at_the_marker_offset(tmp_path):  # each stop reads only the lines added since the last one
     from superlite.hooks import stop as hook
-    tr = transcript(tmp_path, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    tr = transcript(tmp_path, HEAD, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
     events, scan = hook.tool_events(str(tr))
     assert events == [] and scan["offset"] == tr.stat().st_size and scan["prev_err"] is True
-    tr.write_text("".join(" " * (len(x) - 1) + "\n" for x in tr.read_text(encoding="utf-8").splitlines(True)), encoding="utf-8")  # blank the scanned lines: a rescan from 0 would find no failed call
+    blank_after_head(tr)  # a rescan from 0 would find no failed call
     with open(tr, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z")) + "\n" + '{"half": ')
     events, scan2 = hook.tool_events(str(tr), scan)
@@ -1597,13 +1605,58 @@ def test_scan_resumes_at_the_marker_offset(tmp_path):  # each stop reads only th
     assert hook.tool_events(str(tr), {**scan2, "offset": 10 ** 9})[1]["offset"] == scan2["offset"]  # a shorter file is read from its start
     d = tmp_path / "hook"
     d.mkdir()
-    tr = transcript(d, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    tr = transcript(d, HEAD, use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z"), result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
     assert stop(d, QUIET, tr).stdout == ""
     assert json.loads(marker(d / "home", QUIET).read_text())["scan"]["offset"] == tr.stat().st_size
-    tr.write_text("".join(" " * (len(x) - 1) + "\n" for x in tr.read_text(encoding="utf-8").splitlines(True)), encoding="utf-8")
+    blank_after_head(tr)
     transcript(d, use(2, "Bash", {"command": "make"}, "2026-12-11T10:01:00Z"))
     assert "(Bash)" in json.loads(stop(d, QUIET, tr).stdout)["reason"]  # the hook resumed from its marker
     assert stop(d, QUIET, tr).stdout == ""
+
+
+def test_replaced_transcript_is_read_from_its_start(tmp_path):  # compaction or rotation: a larger file under the same path
+    from superlite.hooks import stop as hook
+    make = use(1, "Bash", {"command": "make"}, "2026-12-11T10:00:00Z")
+    tr = transcript(tmp_path, HEAD, make, result(1, "Exit code 2", "2026-12-11T10:00:01Z"))
+    _, scan = hook.tool_events(str(tr))
+    new = tmp_path / "new.jsonl"
+    recs = [{**HEAD, "summary": "session one, compacted"}, use(7, "Bash", {"command": "make"}, "2026-12-11T11:00:00Z"), *REFUSED,
+            {"type": "user", "timestamp": "2026-12-11T11:00:02Z", "message": {"role": "user", "content": "x" * 400}}]
+    new.write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
+    assert new.stat().st_size > tr.stat().st_size
+    os.replace(new, tr)
+    events, scan2 = hook.tool_events(str(tr), scan)
+    assert events == [(hook.utc_seconds("2026-12-11T10:00:01.200Z"), "Edit")]  # the refusal before the old offset; no retry from the old state
+    assert scan2["file"] != scan["file"] and scan2["offset"] == tr.stat().st_size
+    _, scan3 = hook.tool_events(str(tr), scan2)
+    first = tr.read_text(encoding="utf-8").splitlines(True)
+    tr.write_text(first[0].replace("compacted", "rewritten"), encoding="utf-8")  # same inode, new first line
+    tr.write_text(tr.read_text(encoding="utf-8") + "".join(first[1:]), encoding="utf-8")
+    assert hook.tool_events(str(tr), scan3)[0] == events
+
+
+def test_call_and_its_error_in_different_stops(tmp_path):  # the open call keeps its name across stops
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "2026-12-11T10:00:00Z"))
+    assert stop(tmp_path, QUIET, tr).stdout == ""
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["scan"]["open"]["tu1"][0] == "Edit"
+    transcript(tmp_path, result(1, "PreToolUse:Edit hook error: Blocked", "2026-12-11T10:00:05Z"))
+    assert "this session (Edit)" in json.loads(stop(tmp_path, QUIET, tr).stdout)["reason"]
+    assert json.loads(marker(tmp_path / "home", QUIET).read_text())["scan"]["open"] == {}
+
+
+def test_edge_dates_and_a_broken_marker_never_break_the_stop(tmp_path):
+    from superlite.hooks import stop as hook
+    for d in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "2026-13-01T00:00:00Z", "2026-12-11T10:00:00+99:99"):
+        assert hook.utc_seconds(d) is None, d
+    tr = transcript(tmp_path, use(1, "Edit", {"file_path": "a.py"}, "9999-12-31T23:59:59-01:00"),
+                    result(1, "Blocked: no", "0001-01-01T00:00:00+01:00"))
+    logged(tmp_path, QUIET, "0001-01-01T00:00:00+01:00")
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stderr == "" and json.loads(r.stdout)["decision"] == "block"  # an undated event counts
+    m = marker(tmp_path / "home", QUIET)
+    m.write_text(json.dumps({"reminded": False, "scan": {"path": str(tr), "file": 5, "offset": "x", "open": []}}), encoding="utf-8")
+    r = stop(tmp_path, QUIET, tr)
+    assert r.returncode == 0 and r.stderr == ""
 
 
 def test_inbox_date_with_an_offset_is_compared_in_utc(tmp_path):
