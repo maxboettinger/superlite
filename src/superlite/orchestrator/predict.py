@@ -2,13 +2,15 @@
 """predict.py: the stored predictor for task time, context and cost.
 
   predict.py --plan PLAN.md [--models config/models.json] [--coef config/predictor.json]
-  predict.py --refit RESULTS.json [RESULTS.json ...] [--coef config/predictor.json] [--out FILE] [--dry-run]
+  predict.py --refit RESULTS.json|history.jsonl [...] [--coef config/predictor.json] [--out FILE] [--dry-run] [--holdout-runs N]
 
 Reads each task's measurable features (Components, LOC owned, Tests: fast|slow, Model),
 computes Est. time, Est. context and a per-task cost, and prints run totals as JSON.
 Prices and speeds live in config/models.json; coefficients in config/predictor.json.
 --refit fits the time coefficients to predicted-against-actual data (ridge toward the
-current coefficients) and writes them back. With LANG_MIN_ROWS history rows of the project's
+current coefficients) and writes them back. --holdout-runs N first fits on all runs but the last N (a results file
+is one run; history rows group by their run) and writes only when that fit has a lower MAE on the held-out runs than
+the current coefficients; otherwise it writes nothing and exits 1. `fit.holdout` names both errors. With LANG_MIN_ROWS history rows of the project's
 language, its time is scaled by their median actual/predicted ratio (clamped). Stdlib only.
 
 Live inputs (#605): with no explicit --coef and SUPERLITE_FORECAST_LIVE not "0", load_coef adds the project's
@@ -129,7 +131,8 @@ def history_observations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         loc, secs = r.get("loc"), r.get("duration_s")
         if isinstance(loc, (int, float)) and isinstance(secs, (int, float)) and secs > 0:
             obs.append({"components": float(r.get("components") or 1.0), "loc": float(loc), "slow": r.get("tests") == "slow",
-                        "model": r.get("model"), "actual": secs / 60.0, "overhead": None, "language": r.get("language")})
+                        "model": r.get("model"), "actual": secs / 60.0, "overhead": None, "language": r.get("language"),
+                        "run": r.get("run")})
     return obs
 
 
@@ -747,10 +750,17 @@ def _num(rec: dict[str, Any], *names: str) -> float | None:
 
 
 def load_observations(paths: list[str]) -> list[dict[str, Any]]:
+    """Observations from results JSON files (each file one run) and history JSONL files (rows grouped by their run)."""
     obs = []
     for pattern in paths:
         files = sorted(glob.glob(pattern)) or [pattern]
         for f in files:
+            if f.endswith(".jsonl"):
+                if not Path(f).is_file():
+                    raise PredictError(f"history file not found: {f}")
+                from superlite.metrics import history
+                obs += history_observations(history.read_rows(f))
+                continue
             data = _load_json(Path(f), "results file")
             for r in _record_list(data):
                 if not isinstance(r, dict):
@@ -768,7 +778,7 @@ def load_observations(paths: list[str]) -> list[dict[str, Any]]:
                     s_ov = _num(r, "start_overhead_s", "agent_start_overhead_s", "overhead_s")
                     ov = s_ov / 60 if s_ov is not None else None
                 obs.append({"components": _num(r, "components") or 1.0, "loc": loc, "slow": bool(slow),
-                            "model": r.get("model"), "actual": actual, "overhead": ov})
+                            "model": r.get("model"), "actual": actual, "overhead": ov, "run": f})
     return obs
 
 
@@ -849,6 +859,22 @@ def refit(obs: list[dict[str, Any]], models: dict[str, Any], coef: dict[str, Any
     return new, new["fit"]
 
 
+def holdout_check(obs: list[dict[str, Any]], runs: int, models: dict[str, Any], coef: dict[str, Any]) -> dict[str, Any]:
+    """Fit on every run but the last `runs` (in the order they first appear) and compare the MAE of coef and of that
+    fit on the held-out runs. A refit ships only when it predicts unseen runs better than the coefficients it replaces."""
+    order = list(dict.fromkeys(o.get("run") for o in obs))
+    if runs < 1 or runs >= len(order):
+        raise PredictError(f"--holdout-runs {runs} leaves no training run: the results hold {len(order)} run(s)")
+    held = set(order[-runs:])
+    train = [o for o in obs if o.get("run") not in held]
+    test = [o for o in obs if o.get("run") in held]
+    fitted, _ = refit(train, models, coef)
+    before = mean_abs_error(test, models, strip_live(coef))
+    after = mean_abs_error(test, models, fitted)
+    return {"runs": runs, "n_train": len(train), "n_test": len(test), "mae_before_min": round(before, 4),
+            "mae_after_min": round(after, 4), "improved": after < before}
+
+
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
@@ -864,18 +890,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--refit", nargs="+", metavar="RESULTS", help="refit coefficients from results JSON files")
     ap.add_argument("--out", help="write refitted coefficients here (default: the --coef file)")
     ap.add_argument("--dry-run", action="store_true", help="with --refit: print, do not write")
+    ap.add_argument("--holdout-runs", type=int, metavar="N",
+                    help="with --refit: check a fit on all but the last N runs against them; write only if it beats the current coefficients (else exit 1)")
     args = ap.parse_args(argv)
     try:
         models = load_models(args.models)
         coef = load_coef(args.coef)
         if args.refit:
             obs = load_observations(args.refit)
+            held = holdout_check(obs, args.holdout_runs, models, coef) if args.holdout_runs is not None else None
             new, fit = refit(obs, models, coef)
+            if held is not None:
+                fit["holdout"] = held
+            write = not args.dry_run and (held is None or held["improved"])
             dest = Path(args.out or args.coef or CONFIG_DIR / "predictor.json")
-            if not args.dry_run:
+            if write:
                 dest.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            print(json.dumps({"fit": fit, "time": new["time"], "size_band": new["size_band"], "written": None if args.dry_run else str(dest)}, indent=2))
-            return 0
+            print(json.dumps({"fit": fit, "time": new["time"], "size_band": new["size_band"], "written": str(dest) if write else None}, indent=2))
+            return 1 if held is not None and not held["improved"] else 0
         if not args.plan:
             ap.error("--plan is required (or use --refit)")
         plan = core_plan.Plan.load(args.plan)
