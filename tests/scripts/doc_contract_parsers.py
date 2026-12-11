@@ -12,7 +12,6 @@ import functools
 import io
 import json
 import os
-import re
 import runpy
 import subprocess
 import sys
@@ -22,44 +21,52 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parents[1] / "skills" / "subagent-driven-development"
 ROOT = HERE.parents[1]
+SRC = ROOT / "src"  # the superlite package: superlite.cli names every packaged tool
 TOOLS = ROOT / "tools"  # the repository's dev tools, modules of the `tools` package
-SCRIPT_DIRS = [SKILL / "scripts", SKILL / "probes", *sorted(d for d in TOOLS.iterdir() if (d / "__init__.py").exists())]
+SCRIPT_DIRS = [SKILL / "probes", *sorted(d for d in TOOLS.iterdir() if (d / "__init__.py").exists())]
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+from superlite import cli  # noqa: E402
+
+PACKAGED = {**cli.COMMANDS, **cli.MODULES}  # `sl` name -> module
 
 
-def _source(path: Path) -> str:
-    """A script's text; a flat shim's (_moved.alias) is its packaged module's."""
-    text = path.read_text(encoding="utf-8")
-    moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"', text)
-    return (ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8") if moved else text
+def module_path(name: str) -> Path:
+    """The source file of a packaged tool (`plan_tools` -> src/superlite/workflow/plan_tools.py)."""
+    return SRC / (PACKAGED[name].replace(".", "/") + ".py")
+
+
+def tool_source(tool: Path | str) -> str:
+    """The source of a tool as _tool_files names it: a packaged tool's module, or the script itself."""
+    return (module_path(tool) if isinstance(tool, str) else tool).read_text(encoding="utf-8", errors="replace")
 
 
 def _tuple_const(path: Path, name: str) -> tuple:
     """A module-level tuple of strings, read from the source without importing it."""
-    for node in ast.parse(_source(path)).body:
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
             return tuple(ast.literal_eval(node.value))
     raise LookupError(f"{name} not found in {path}")
 
 
 def _build_routes() -> dict:
-    scripts = SKILL / "scripts"
     routes = {}
     for sub in ("send", "keys", "wait"):
         routes[("fleet", sub)] = ("fleet_io", "main")
     routes[("fleet", "run")] = ("fleet_layer", "main")
     routes[("fleet", "restore")] = ("fleet_restore", "main")
     routes[("fleet", "resume")] = ("fleet_resume", "main")
-    for sub in _tuple_const(scripts / "backlog.py", "ROUTED"):
+    for sub in _tuple_const(module_path("backlog"), "ROUTED"):
         # backlog._start reads the repository state before it parses; its parser is backlog_run's "start" one
         routes[("backlog", sub)] = ("backlog_run", "main")
     routes[("backlog", "ship")] = ("backlog_ship", "main")
     routes[("backlog", "notes")] = ("backlog_ship", "main")
-    for sub in _tuple_const(scripts / "plan_tools.py", "REVIEW_COMMANDS"):
+    for sub in _tuple_const(module_path("plan_tools"), "REVIEW_COMMANDS"):
         routes[("plan_tools", sub)] = ("pt_review", "main")
     routes[("routing", "miss")] = ("routing", "miss")
     routes[("routing", "retry")] = ("routing", "retry")
     routes[("fleet", "brief")] = ("fleet", "_brief_check")
-    return routes
+    return {k: (PACKAGED[tool], func) for k, (tool, func) in routes.items()}
 
 
 ROUTES: dict[tuple[str, str], tuple[str, str]] = _build_routes()
@@ -70,18 +77,13 @@ HAND_FLAGS = {("backlog", "start"): ["--note"]}  # stripped by backlog._start be
 
 
 def _tool_files() -> dict:
-    tools = {}
+    """name -> the packaged tool's name (a str), or a probe or dev tool script's path; only the ones that run as a command."""
+    tools: dict = {name: name for name in sorted(PACKAGED) if 'if __name__ == "__main__"' in module_path(name).read_text(encoding="utf-8")}
     for d in SCRIPT_DIRS:
         for p in sorted(d.glob("*.py")):
-            if p.name.startswith("_"):
-                continue
-            text = p.read_text(encoding="utf-8", errors="replace")
-            moved = re.search(r'_moved\.alias\(__name__, "([\w.]+)"', text)  # a flat name of a packaged module: its source says
-            if moved:
-                text = (ROOT / "src" / (moved.group(1).replace(".", "/") + ".py")).read_text(encoding="utf-8")
-            if 'if __name__ == "__main__"' in text:
+            if not p.name.startswith("_") and 'if __name__ == "__main__"' in p.read_text(encoding="utf-8", errors="replace"):
                 tools[p.stem] = p
-    return tools
+    return dict(sorted(tools.items()))
 
 
 def _node(parser) -> dict:
@@ -135,8 +137,11 @@ def _isolated(fn):
         os.chdir(cwd)
 
 
-def run_tool(path: Path) -> None:
-    """Run one tool as `sl` does: a flat script by path, a dev tool as its module of the `tools` package."""
+def run_tool(path: Path | str) -> None:
+    """Run one tool as `sl` does: a packaged tool through superlite.cli, a probe by path, a dev tool as its module of the
+    `tools` package."""
+    if isinstance(path, str):
+        sys.exit(cli.main([path, *sys.argv[1:]]))
     if TOOLS in path.parents:
         sys.path.insert(0, str(ROOT))
         runpy.run_module(".".join(path.relative_to(ROOT).with_suffix("").parts), run_name="__main__", alter_sys=True)
@@ -144,10 +149,10 @@ def run_tool(path: Path) -> None:
         runpy.run_path(str(path), run_name="__main__")
 
 
-def _capture_tool(path: Path):
+def _capture_tool(path: Path | str):
     with _Recorder() as rec:
         sys.argv = [str(path), "--help"]
-        sys.path[:0] = [str(d) for d in SCRIPT_DIRS[:2]]
+        sys.path[:0] = [str(SKILL / "probes")]
         _isolated(lambda: run_tool(path))
     return rec.parsers[-1] if rec.parsers else None
 
@@ -163,7 +168,7 @@ def _capture_route(tool: str, sub: str, module: str, func: str):
         getattr(mod, func)(["--help"])
 
     with _Recorder() as rec:
-        sys.path[:0] = [str(d) for d in SCRIPT_DIRS[:2]]
+        sys.path[:0] = [str(SKILL / "probes")]
         _isolated(call)
     if not rec.parsers:
         return None
