@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from superlite.core import jsonfile
+
 RECORD = "final-review.json"
 
 
@@ -22,13 +24,22 @@ def _git(root: str | Path, *args: str) -> tuple[int | None, str]:  # (exit code,
 
 
 def record(sd: Path, root: Path, label: str = "") -> str | None:
-    """Write ROOT's HEAD to <sd>/final-review.json and return its sha; None (nothing written) without one."""
+    """Write ROOT's HEAD, and whether the tree had uncommitted changes, to <sd>/final-review.json and return its sha; None (nothing written) without one."""
     code, head = _git(root, "rev-parse", "HEAD")  # spawn
     if code != 0 or not head:
         return None
-    data = {"head": head, "root": str(root), "label": label, "t": int(time.time())}
+    _, changes = _git(root, "status", "--porcelain", "--", ".", ":(exclude).superlite", ":(exclude,glob)docs/**/plans/**")  # `finish` commits the plan after the review | spawn
+    data = {"head": head, "root": str(root), "label": label, "t": int(time.time()), "dirty": bool(changes)}
     (Path(sd) / RECORD).write_text(json.dumps(data) + "\n", encoding="utf-8")
     return head
+
+
+def reviewed(sd: Path, label: str) -> dict[str, Any] | None:
+    """{"label", "head", "dirty"} of the record when it is LABEL's, for that round's kept verdict (#1970); None otherwise."""
+    d = jsonfile.read_object(Path(sd) / RECORD)
+    if not d.get("head") or d.get("label") != label:
+        return None
+    return {"label": label, "head": d["head"], "dirty": bool(d.get("dirty"))}
 
 
 def round_of(sd: Path) -> int | None:

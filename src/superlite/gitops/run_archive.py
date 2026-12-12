@@ -17,7 +17,8 @@ API:
   keep_followup(sd)                  copies progress.md beside the newest archived run's plan as <stem>.followup[-N].progress.md; (plan, paths)
   FINAL_REVIEWS, KEEP_REVIEWS        kept final-reviewer stops file name, most lines kept
   keep_final_reviews(sd, branch)     appends the final-reviewer stops of sd/metrics.jsonl and sd/remote/*/metrics.jsonl to sd/final-reviews.jsonl (newest 100) with the branch; lines added
-  keep_review(sd, wid, verdict, branch)  appends one collected verdict line; False on OSError
+  keep_review(sd, wid, verdict, branch, reviewed=None)  appends one collected verdict line, with the reviewed head when given; False on OSError
+  final_reviews(sd, since)           the run's final reviews that name their head, for run.json `final_reviews`
   branch_of(sd)                      the checked-out branch of sd's checkout, "" when detached
 Stdlib only.
 """
@@ -399,9 +400,11 @@ def keep_final_reviews(sd: Path, branch: str = "") -> int:
         return 0
 
 
-def keep_review(sd: Path, wid: str, verdict: str, branch: str) -> bool:
-    """Append one collected-verdict line for fleet worker wid; False on OSError."""
+def keep_review(sd: Path, wid: str, verdict: str, branch: str, reviewed: dict[str, Any] | None = None) -> bool:
+    """Append one collected-verdict line for fleet worker wid, with `verdict` and the fields of REVIEWED (review_gap.reviewed) when given; False on OSError."""
     row = {"ev": "stop", "t": int(time.time() * 1000), "agent_id": wid, "type": "fleet:superlite:final-reviewer", "last": f"Verdict: {verdict} (collected by fleet wait)", "branch": branch}
+    if reviewed:
+        row.update(reviewed, verdict=verdict)
     try:
         dest = Path(sd) / FINAL_REVIEWS
         with jsonfile.locked(Path(sd) / FINAL_LOCK):
@@ -409,6 +412,22 @@ def keep_review(sd: Path, wid: str, verdict: str, branch: str) -> bool:
         return True
     except OSError:
         return False
+
+
+def final_reviews(sd: Path, since: float | None = None) -> list[dict[str, Any]]:
+    """The kept verdicts from SINCE (epoch seconds) on that name their head, for run.json (#1970): {label, head, dirty, verdict, t, sol};
+    sol is the verdict of the Sol opinion pass on the same head, else None."""
+    sol: dict[str, str] = {}
+    for p in sorted((Path(sd) / "opinions").glob("review-*.json")):
+        d = jsonfile.read_object(p)
+        m = (d.get("members") or {}).get("sol") or {}
+        if d.get("head") and m.get("status") == "ok":
+            sol[d["head"]] = m["verdict"]
+    found = {}  # a report collected twice counts once
+    for o in _reviewer_stops(Path(sd) / FINAL_REVIEWS):
+        if o.get("head") and o["t"] >= (since or 0) * 1000:
+            found[o["label"], o["head"]] = {**{k: o[k] for k in ("label", "head", "dirty", "verdict", "t")}, "sol": sol.get(o["head"])}
+    return list(found.values())
 
 
 def branch_of(sd: Path) -> str:

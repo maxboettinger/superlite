@@ -92,6 +92,13 @@ def _head(root: Path) -> str:
     return _git(root, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
 
 
+def head(root: Path) -> str:  # HEAD's sha; "" without a commit or outside a repository
+    try:
+        return _head(root)
+    except SnapshotError:
+        return ""
+
+
 def snapshot(root: Path, sd: Path, nonce: str, *, folder: Path | None = None, prefix: str = OPINION_REF,
              caller: str = "sl opinion") -> dict[str, str]:  # commit the checkout as it is to refs/superlite/opinion/<nonce>
     head = _head(root)  # raises SnapshotError outside a repository, before any file is written

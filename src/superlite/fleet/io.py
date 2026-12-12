@@ -1030,7 +1030,7 @@ def _result(sd: str | Path, wid: str, w: dict[str, Any], text: str, source: str,
     if role == "final-reviewer" and rep["status"] in ("APPROVED", "CHANGES_REQUESTED"):
         try:  # the Stop hook reads the kept file when no stop record names the verdict; a failed keep must not lose the report
             ra = importlib.import_module("superlite.gitops.run_archive")
-            ra.keep_review(Path(sd), wid, rep["status"] + (" (partial)" if part else ""), ra.branch_of(Path(sd)))
+            ra.keep_review(Path(sd), wid, rep["status"] + (" (partial)" if part else ""), ra.branch_of(Path(sd)), review_gap.reviewed(Path(sd), label))
         except Exception:
             pass
     return rep, unrun, part

@@ -475,6 +475,12 @@ def test_claude_code_runs_codex_exec(w: WorldCli) -> None:
     assert f"results: {w.sd / 'opinions' / 'review-1.json'}" in out.splitlines()
 
 
+def test_review_results_name_the_head_sol_saw(w: WorldCli) -> None:  # #1970
+    assert w.review(1)[0] == 0
+    results = json.loads((w.sd / "opinions" / "review-1.json").read_text())
+    assert results["head"] == w.git("rev-parse", "HEAD").strip()
+
+
 def test_t3_run_end_to_end_workflow(w: WorldCli) -> None:
     w.t3_mode()
     (w.root / "a.txt").write_text("alpha\nbeta\ndirty\n", encoding="utf-8")

@@ -12783,6 +12783,23 @@ def test_record_writes_head(repo_review_gap_1384):
     d = json.loads((sd / "final-review.json").read_text())
     assert (d["head"], d["root"], d["label"]) == (head, str(root), "FR1") and isinstance(d["t"], int)
 
+def test_reviewed_gives_the_head_of_the_labelled_round(repo_review_gap_1384):  # #1970
+    root, sd, head = repo_review_gap_1384
+    assert review_gap.reviewed(sd, "FR1") is None
+    review_gap.record(sd, root, "FR1")
+    assert review_gap.reviewed(sd, "FR1") == {"label": "FR1", "head": head, "dirty": False}
+    assert review_gap.reviewed(sd, "FR2") is None
+    (root / "new.txt").write_text("x")
+    review_gap.record(sd, root, "FR2")
+    assert review_gap.reviewed(sd, "FR2") == {"label": "FR2", "head": head, "dirty": True}
+
+@pytest.mark.parametrize("rel", [".superlite/a.json", "docs/plans/p.md", "docs/superpowers/plans/p.md"])
+def test_run_state_and_the_plan_are_no_uncommitted_change(repo_review_gap_1384, rel):  # #1970: finish commits the plan after the final review
+    root, sd, _ = repo_review_gap_1384
+    (root / rel).parent.mkdir(parents=True); (root / rel).write_text("x")
+    review_gap.record(sd, root, "FR1")
+    assert review_gap.reviewed(sd, "FR1")["dirty"] is False
+
 def test_line_counts_commits_after(repo_review_gap_1384):
     root, sd, head = repo_review_gap_1384
     review_gap.record(sd, root); commit_review_gap_1384(root); commit_review_gap_1384(root)

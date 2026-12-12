@@ -854,6 +854,20 @@ def test_list_appends_archived_runs(tmp_path):
     assert len(lines) == 4
 
 
+def test_reviews_prints_the_archived_final_reviews(tmp_path, monkeypatch, capsys):  # #1970
+    for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+        monkeypatch.delenv(k, raising=False)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    runs = tmp_path / ".superlite" / "runs"
+    row = {"label": "FR1", "head": "a" * 40, "dirty": False, "verdict": "APPROVED", "t": 1000, "sol": "CHANGES_REQUESTED"}
+    for rid, extra in (("20261212-100000-B1", {"final_reviews": [row]}), ("20261212-110000-B2", {"final_reviews": [row], "reopened": True}),
+                       ("20261212-120000-B3", {})):
+        (runs / rid).mkdir(parents=True)
+        (runs / rid / "run.json").write_text(json.dumps({"branch": "feat", "fleet": True, "worktree": "/w", **extra}), encoding="utf-8")
+    assert report.main(["--reviews", "--root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == [{"run": "20261212-100000-B1", "branch": "feat", "fleet": True, **row}]
+
+
 def test_list_without_archive_unchanged(tmp_path):
     plans, arch = _arch(tmp_path)
     want = f"no stored reports in {plans}\n"

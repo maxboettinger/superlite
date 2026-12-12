@@ -26,10 +26,10 @@ from superlite.gitops import run_archive
 FR = {"role": "final-reviewer", "one_turn": True}
 
 
-def run(world, w, text, source="screen"):
+def run(world, w, text, source="screen", label="FR"):
     d = world.sd / "fleet" / "reports"; d.mkdir(parents=True, exist_ok=True)
     jp, mp = d / "FR.json", d / "FR.md"
-    return io._result(world.sd, "W7", w, text, source, "FR", jp, mp), jp
+    return io._result(world.sd, "W7", w, text, source, label, jp, mp), jp
 
 
 def kept(world):
@@ -48,6 +48,22 @@ def test_changes_requested_is_kept(fleet_io_world):
     run(fleet_io_world, FR, "Fix it.\nVerdict: CHANGES_REQUESTED")
     (line,) = kept(fleet_io_world)
     assert line["last"].startswith("Verdict: CHANGES_REQUESTED")
+
+
+def test_kept_verdict_names_the_reviewed_head(fleet_io_world):  # #1970: a later round overwrites final-review.json
+    record = {"root": str(fleet_io_world.proj), "t": 1, "dirty": False}
+    for label, head, text in (("FR", "a" * 40, "Verdict: CHANGES_REQUESTED"), ("FR2", "b" * 40, "Verdict: APPROVED")):
+        (fleet_io_world.sd / "final-review.json").write_text(json.dumps({**record, "head": head, "label": label}))
+        run(fleet_io_world, FR, text, label=label)
+    assert [(d["label"], d["head"], d["dirty"], d["verdict"]) for d in kept(fleet_io_world)] == [
+        ("FR", "a" * 40, False, "CHANGES_REQUESTED"), ("FR2", "b" * 40, False, "APPROVED")]
+
+
+def test_verdict_of_another_round_names_no_head(fleet_io_world):
+    (fleet_io_world.sd / "final-review.json").write_text(json.dumps({"head": "a" * 40, "root": "/r", "label": "FR9", "t": 1, "dirty": False}))
+    run(fleet_io_world, FR, "Verdict: APPROVED")
+    (line,) = kept(fleet_io_world)
+    assert "head" not in line
 
 
 def test_other_roles_keep_nothing(fleet_io_world):
