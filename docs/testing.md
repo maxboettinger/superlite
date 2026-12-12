@@ -135,12 +135,17 @@ To turn the hook off for one session, set `SUPERLITE_TEST_LAYERS=off`.
 
 ## T3 acceptance
 
-The T3 harness profile has a manual acceptance check, not a layer: the Stop hook does not enforce it and the layer table stays as it is. In a T3 Code thread, start a fresh top-level thread with `t3 thread start` and send `Let's make a react todo list`. Check that the session loads superlite and runs brainstorming before it writes any code. Then start a delegated T3 child and check that its session-start context holds the delegated T3 child note and that it starts no superlite run. Run it after the merge, because T3 loads the plugin from the main checkout, so a branch cannot be checked before.
+Run this manual check after merge. T3 loads the main checkout. The Stop hook does not enforce this check.
+
+1. In a fresh T3 thread the user opened, confirm the T3 instructions precede the generic start rule. Send `Read the first heading in README.md and AGENTS.md`. Expect local lookups with no superlite run or agent launch.
+2. Send `Use superlite. Let's make a react todo list`. Check that `brainstorming` runs before any code is written and that required approvals still apply.
+3. Only when the user explicitly requests a delegated child, check that it receives the delegated T3 child note and starts no superlite run.
 
 ## Rules of thumb
 
 - Run e2e and evals once per change, not once per edit. They spend quota.
 - A change is done only when every layer its paths require ran green since the change, or a ruling records why one was skipped.
 - The e2e tests need `SUPERLITE_E2E=1`. Without it they skip, and the skip is not a pass.
+- Evals and benchmarks omit dollar limits when `claude auth status --json` confirms a first-party Claude subscription for the launch account. API credentials, provider overrides and unknown status keep the limits, including $5 per eval invocation. Time and turn limits still apply. Explicit whole-plan budgets still govern dispatch across accounts and providers.
 - A red evals run reruns, once, each failing case whose with-plugin runs disagree (one passed, one failed): `scripts/evals_retry.py` picks them from `evals/results/last.json`, and the suite is green when every rerun is green. A red rerun does not stop the reruns of the other cases; a rerun that exits with another error, such as the cost ceiling, stops the script. A case that failed every run stays red.
 - A red evals run keeps the trace of each failed with-plugin run in `evals/results/<stamp>-<pid>/traces/`.

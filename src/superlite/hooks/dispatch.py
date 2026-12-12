@@ -57,7 +57,7 @@ CHECKS = {
     "rewrite-test-runs": Check("rewrite-test-runs", "Bash|Monitor", "rewrite.rewrite_test_runs"),
     "mark-inline-flow": Check("mark-inline-flow", "Skill", "prompt.mark_inline_flow"),
     "inline-worktree-guard": Check("inline-worktree-guard", "Edit|Write|NotebookEdit", "prompt.inline_worktree_guard"),
-    "researcher-bash": Check("researcher-bash", "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch", "stop.researcher_bash", "closed"),
+    "researcher-bash": Check("researcher-bash", "Bash|Edit|Write|NotebookEdit", "stop.researcher_bash", "closed"),
     "capture-agent-launch": Check("capture-agent-launch", "Agent", "capture.agent_launch"),
     "record-human-reply": Check("record-human-reply", "AskUserQuestion", "prompt.record_human_reply"),
     "deny-worker-permission": Check("deny-worker-permission", None, "stop.deny_worker_permission"),

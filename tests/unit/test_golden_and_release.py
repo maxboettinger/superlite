@@ -362,6 +362,29 @@ def test_await_cost_cap_reads_live_cost(env):
 
 
 @pytest.mark.usefixtures("_abort_clear")
+@pytest.mark.parametrize("profile,expected", [("subscription", 2), ("api", 1), (None, 1)])
+def test_golden_subscription_uses_the_lead_profile(tmp_path, monkeypatch, profile, expected):
+    lead = {"SUPERLITE_FLEET_ROLE": "lead"}
+    if profile:
+        lead["CLAUDE_CONFIG_DIR"] = profile
+    write_fleet(tmp_path, {"W1": {"role": "lead", "launch": {"argv": [], "env": lead, "cwd": str(tmp_path)}}})
+    monkeypatch.setattr(gs, "_env", lambda: {"CLAUDE_CONFIG_DIR": "subscription"})
+
+    def status(claude, env, cwd):
+        assert cwd == tmp_path
+        return True, {"loggedIn": True, "apiProvider": "firstParty", "subscriptionType": "max",
+                      "authMethod": "claude.ai" if env.get("CLAUDE_CONFIG_DIR") == "subscription" else "api_key"}
+
+    monkeypatch.setattr(golden.claude_auth, "status", status)
+    waits = []
+    fake = Fake()
+    fake.wait = lambda clone, timeout_s: waits.append(timeout_s) or {"state": "timeout"}
+    fake.lead_cost = lambda clone: 100.0
+    golden._await(fake, tmp_path, CASE, 2 * golden.SLICE_S)
+    assert len(waits) == expected
+
+
+@pytest.mark.usefixtures("_abort_clear")
 def test_run_keeps_other_rows_on_error(env):
     flaky(env, [True, True])
     fake = Fake()

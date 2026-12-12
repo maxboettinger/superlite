@@ -46,6 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _SRC = str(ROOT / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
+from superlite.core import claude_auth  # noqa: E402
 from superlite.guard import lex as guard_lex  # noqa: E402
 # The superlite arm loads this plugin directory (default: this repo); SUPERLITE_PLUGIN_DIR points it at e.g.
 # a git worktree of an older commit, so a frozen baseline can be compared with the working tree.
@@ -188,13 +189,12 @@ ARM_ARGS = {
 }
 
 
-def common_args(budget: str) -> list[str]:
+def common_args() -> list[str]:
     return [
         "--model", "opus",
         "--permission-mode", "auto",
         "--permission-prompts", "none",
         "--output-format", "stream-json", "--verbose",
-        "--max-budget-usd", budget,
         "--disallowedTools", "Skill(orchestrator)",
     ]
 
@@ -236,9 +236,11 @@ def arm_env() -> dict[str, str]:
     return with_node(env)  # the agent's Bash tool inherits PATH from here
 
 
-def invoke(cmd: list[str], cwd: Path, log: Path, err: Path) -> None:
+def invoke(cmd: list[str], cwd: Path, log: Path, err: Path, budget: str) -> None:
+    env = arm_env()
+    cmd = cmd + claude_auth.budget_args(cmd[0], env, cwd, budget)
     with log.open("a", encoding="utf-8") as out, err.open("a", encoding="utf-8") as er:
-        subprocess.run(cmd, cwd=cwd, stdout=out, stderr=er, stdin=subprocess.DEVNULL, env=arm_env())
+        subprocess.run(cmd, cwd=cwd, stdout=out, stderr=er, stdin=subprocess.DEVNULL, env=env)
 
 
 DECIDER_TOOLS_OFF = "Bash Edit Write Read Glob Grep Agent WebFetch WebSearch NotebookEdit Skill"
@@ -256,10 +258,12 @@ def decide(claude: str, question: str, cwd: Path) -> tuple[str, float, float]:
            "--system-prompt-file", str(BENCH / "decider.md"),
            "--disable-slash-commands", "--disallowedTools", DECIDER_TOOLS_OFF,
            "--settings", json.dumps({"enabledPlugins": {"superpowers@claude-plugins-official": False}}),
-           "--no-session-persistence", "--max-budget-usd", "2"]
+           "--no-session-persistence"]
+    env = clean_env()
+    cmd += claude_auth.budget_args(claude, env, cwd, "2")
     t0 = time.time()
     proc = subprocess.run(cmd, cwd=cwd, input=prompt, capture_output=True, text=True,
-                          encoding="utf-8", env=clean_env())
+                          encoding="utf-8", env=env)
     secs = time.time() - t0
     try:
         out = json.loads(proc.stdout)
@@ -308,11 +312,11 @@ def cmd_run(arm: str, rep: str, smoke: bool, human: bool = False) -> None:
 
     budget = os.environ.get("BENCH_BUDGET", "1" if smoke else "60")
     base = [claude, "-p"]
-    extra = common_args(budget) + ARM_ARGS[arm]
+    extra = common_args() + ARM_ARGS[arm]
     prompt = SMOKE_PROMPT if smoke else with_suffix(prompt_path(human).read_text(encoding="utf-8"))
 
     t0 = time.time()
-    invoke(base + [prompt] + extra, run_dir, log, err)
+    invoke(base + [prompt] + extra, run_dir, log, err, budget)
     resumes, decider_s, decider_cost = 0, 0.0, 0.0
     transcript = RESULTS / f"{name}.decisions.md"
     max_resumes = 12 if human else MAX_RESUMES
@@ -334,7 +338,7 @@ def cmd_run(arm: str, rep: str, smoke: bool, human: bool = False) -> None:
             reply = answer
         else:
             reply = RESUME_PROMPT
-        invoke(base + [reply, "--resume", sid] + extra, run_dir, log, err)
+        invoke(base + [reply, "--resume", sid] + extra, run_dir, log, err, budget)
     wall = time.time() - t0
     meta = {"arm": arm, "rep": rep, "smoke": smoke, "mode": "human" if human else "preapproved",
             "wall_s": round(wall, 1), "arm_wall_s": round(wall - decider_s, 1), "resumes": resumes,

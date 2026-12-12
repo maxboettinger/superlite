@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from bench.mechanical_ab import harness
-from bench.reviewer_eval_live import mechanical_ab as ab
+from bench.reviewer_eval_live import common, mechanical_ab as ab
 from tools.bench import bench_events
 from tools.bench.bench_record import Checkpoint, NodeRecord, score_trial
 from helpers import ENTRY  # noqa: E402 | runs one packaged tool: [python, ENTRY, <tool>]
@@ -2436,6 +2436,62 @@ def test_dry_run_lists_runs(env, capsys):
     out = capsys.readouterr().out
     assert len(json.loads(out)) == 6
     assert not (env[0] / "out").exists()
+
+
+@pytest.fixture(params=["claude.ai", "api_key"])
+def billing_cli(tmp_path, monkeypatch, request):
+    for key in list(os.environ):
+        if key.startswith(("ANTHROPIC_", "CLAUDE_")):
+            monkeypatch.delenv(key)
+    fake = tmp_path / "claude"
+    fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+if sys.argv[1:] == ["auth", "status", "--json"]:
+    print(json.dumps({"loggedIn": True, "authMethod": os.environ["FAKE_AUTH"], "apiProvider": "firstParty", "subscriptionType": "max"}))
+else:
+    with Path(__file__).with_name("calls").open("a") as log:
+        print(json.dumps(sys.argv[1:]), file=log)
+    print(json.dumps({"type": "result", "result": "ok", "total_cost_usd": 2}))
+""")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("FAKE_AUTH", request.param)
+    monkeypatch.setenv("SUPERLITE_AUTH_STATUS_LIVE", "1")
+    monkeypatch.setattr(common, "CLAUDE", str(fake))
+    return fake, request.param == "claude.ai"
+
+
+def test_replay_subscription_spend_and_metered_stop(env, billing_cli):
+    tmp, cases = env
+    fake, subscribed = billing_cli
+    case, = json.loads(cases.read_text())
+    cases.write_text(json.dumps([{**case, "test_cmd": "true", "hidden_cmd": "true"}]))
+    out = tmp / "out"
+    assert ab.replay_main([str(cases), "--arms", "default,cheap", "--n", "3", "--out", str(out), "--cost-cap", "1"]) == 0
+    rows = [json.loads(line) for line in (out / "replay.jsonl").read_text().splitlines()]
+    calls = [json.loads(line) for line in fake.with_name("calls").read_text().splitlines()]
+    assert len(calls) == (6 if subscribed else 1)
+    assert [row["end"] for row in rows] == ["passed"] * len(calls) + ["skipped"] * (6 - len(calls))
+    assert sum(row["lead"]["cost_usd"] for row in rows) == 2 * len(calls)
+    assert all(("--max-budget-usd" in args) != subscribed for args in calls)
+
+
+def test_bench_subscription_limits_use_the_launch_environment(tmp_path, billing_cli, monkeypatch):
+    fake, subscribed = billing_cli
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "host-only")
+    harness.invoke([str(fake), "-p", "arm"], tmp_path, tmp_path / "log", tmp_path / "err", "60")
+    assert harness.decide(str(fake), "question", tmp_path)[2] == 2
+    assert common.run_claude("grader", cwd=tmp_path).cost == 2
+    common.run_claude("api", cwd=tmp_path, env_extra={"ANTHROPIC_API_KEY": "fake"})
+    calls = [json.loads(line) for line in fake.with_name("calls").read_text().splitlines()]
+    arm = ab.claude_cmd("sonnet", "p", 0.5, env=harness.arm_env(), cwd=tmp_path)
+    for args, limit in zip([*calls[:3], arm], ["60", "2", "2.0", "0.50"], strict=True):
+        if subscribed:
+            assert "--max-budget-usd" not in args
+        else:
+            assert args[args.index("--max-budget-usd") + 1] == limit
+    assert "--max-budget-usd" in calls[3]
 
 
 def test_cost_cap_skips(env):

@@ -127,10 +127,12 @@ def review(case: dict[str, Any], variant: dict[str, Any], work: Path) -> dict[st
     clone = checkout(case, work)
     pkt = packet(clone, case)
     prompt = fleet_report.brief_message("final-reviewer", str(pkt))
-    cmd = _with_effort(mechanical_ab.claude_cmd(variant["model"], prompt, REVIEW_BUDGET, agent="final-reviewer"), variant["effort"])
+    env = common.clean_env()
+    cmd = mechanical_ab.claude_cmd(variant["model"], prompt, REVIEW_BUDGET, agent="final-reviewer", env=env, cwd=clone)
+    cmd = _with_effort(cmd, variant["effort"])
     t0 = time.time()
     try:
-        out = _run(cmd, clone, env=common.clean_env(), timeout=REVIEW_TIMEOUT)
+        out = _run(cmd, clone, env=env, timeout=REVIEW_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         raise LiveError(f"reviewer timed out ({where})") from exc
     run = common.parse_stream(out.stdout or "", time.time() - t0)

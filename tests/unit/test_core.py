@@ -40,7 +40,7 @@ from superlite.backlog import state as backlog_state
 from superlite.backlog import state as bs
 from superlite.core import accounts
 from superlite.core import accounts as ac
-from superlite.core import compact_due
+from superlite.core import claude_auth, compact_due
 from superlite.core import jsonfile
 from superlite.core import machine_load as ml
 from superlite.core import proc as _pyrun
@@ -415,6 +415,32 @@ def test_missing_binary_or_gate_off_is_unknown(fake_claude, monkeypatch):
     assert ac_accosign1182.logged_in("/u/.claude-account1", {**env, "SUPERLITE_CLAUDE_BIN": env["HOME"] + "/missing"}) is None
     monkeypatch.setenv("SUPERLITE_AUTH_STATUS_LIVE", "0")
     assert ac_accosign1182.logged_in("/u/.claude-account1", env) is None and not seen.exists()
+
+
+@pytest.mark.parametrize("filename", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize("contents,capped", [
+    ('{"env":{"ANTHROPIC_API_KEY":"fake"}}', True),
+    ('{"env":{"ANTHROPIC_AUTH_TOKEN":"fake"}}', True),
+    ('{"env":{"ANTHROPIC_BASE_URL":"https://example.invalid"}}', True),
+    ('{"apiKeyHelper":"false"}', True),
+    ('{"env":[]}', True),
+    ('[]', True),
+    ('{', True),
+    (None, True),  # a directory in place of a readable file
+    ('{"env":{"LANG":"C"}}', False),
+])
+def test_subscription_checks_launch_settings(tmp_path, monkeypatch, filename, contents, capped):
+    profile = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
+    monkeypatch.setattr(claude_auth, "status", lambda *args: (True, profile))
+    settings = tmp_path / ".claude" / filename
+    settings.parent.mkdir()
+    if contents is None:
+        settings.mkdir()
+    else:
+        settings.write_text(contents, encoding="utf-8")
+    assert claude_auth.budget_args("claude", {}, tmp_path, "5") == (["--max-budget-usd", "5"] if capped else [])
+    monkeypatch.chdir(tmp_path)
+    assert claude_auth.subscription("claude", {}) is not capped
 
 
 # --- accounts_signed_out_782
@@ -899,9 +925,25 @@ def test_docs_name_no_removed_manifest():
 def test_t3_page_names_tools():
     page = _read("skills/using-superlite/references/t3-tools.md")
     assert page.startswith("# T3 Code Tool Notes\n")
-    for word in ("run_in_background: false", "SendMessage", "t3_background_wait", "link_pull_request",
-                 "watch_pull_request", "send_to_user", "delegate_task", "[T3 Code:"):
+    for word in ("run_in_background: false", "SendMessage", "t3_background_wait", "send_to_user", "[T3 Code:",
+                 "<task-notification>", "link_pull_request", "t3-stop:", "t3-settle:", "t3_thread_organize"):
         assert word in page, word
+def test_t3_routing_and_review_rules():
+    page = _read("skills/using-superlite/references/t3-tools.md")
+    for rule in ("live T3", "small work local", "active run", "Never use `delegate_task` for superlite roles",
+                 "typed reply", "independent final review", "Only the parent calls `watch_pull_request`", "Children return PR"):
+        assert rule in page, rule
+    opt_in = next(sentence for sentence in page.split(".") if "explicitly requests" in sentence)
+    for launch in ("council", "fleet", "workflow", "top-level thread"):
+        assert launch in opt_in, launch
+    for text in (page, _read("skills/using-superlite/SKILL.md"), _read("skills/subagent-driven-development/SKILL.md")):
+        assert "2+ Greps" not in text
+def test_t3_opinion_workflows_require_an_explicit_request():
+    for path, section in (("writing-plans/split.md", "## AI plan pass"), ("subagent-driven-development/SKILL.md", "## Final review"),
+                          ("subagent-driven-development/fixing.md", "## Opinion pass")):
+        before, command, _ = _read("skills/" + path).split(section, 1)[1].partition("opinion run --stage")
+        assert command and "explicitly requests" in before and "T3" in before, path
+    assert "Start a fresh final reviewer." in _read("skills/subagent-driven-development/SKILL.md")
 def test_t3_page_short():
     assert len(_read("skills/using-superlite/references/t3-tools.md")) < 3000
 

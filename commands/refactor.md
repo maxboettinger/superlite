@@ -8,7 +8,7 @@ Superlite refactor mode. Request: $ARGUMENTS
 If the request is empty, ask for it in one line. Then:
 
 - First, before you read code or ask anything, load `superlite:brainstorming`: it sizes the request. Its one question batch reads the orchestrator choice (`sl orchestrator status`) and asks only when none is set.
-- Read before designing: the code that moves, its callers and its tests; a broad sweep (many files, a search across a tree, a search over many files that needs a second pass, Grep included) or a noisy read goes to `superlite:researcher`, never `general-purpose` (fleet on: `sl fleet spawn --role research`), and you keep only its conclusions and file:line evidence; read a few known files yourself.
+- Read before designing. Check the code that moves, its callers and its tests. Keep targeted reads local. Delegate broad or noisy sweeps to `superlite:researcher` before searching across many files. Keep only findings and citations. When asked to check behavior, report a concrete input → operation → output before planning. Cite `path:line` even for local reads and note any exceptions.
 - Then build with `superlite:subagent-driven-development` (bounded: `superlite:test-driven-development` inline).
 - Scope rules for this mode:
   1. Behavior stays. A bug or a missing feature found on the way is logged as an incident and left for its own change.

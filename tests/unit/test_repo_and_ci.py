@@ -1978,6 +1978,9 @@ def test_cli_exit_codes(tmp_path, capsys):
 FAKE = """#!/usr/bin/env python3
 import json, os, sys, tempfile
 from pathlib import Path
+if sys.argv[1:] == ["auth", "status", "--json"]:
+    print(os.environ.get("FAKE_STATUS", "{}"))
+    sys.exit(int(os.environ.get("FAKE_STATUS_RC", "0")))
 base = Path(__file__).parent
 with open(base / "calls.log", "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\\n")
@@ -2013,10 +2016,14 @@ DIS = json.dumps(result([case("ai-asks-once", 0.5, [True, False])]))
 ALL = json.dumps(result([case("ai-asks-once", 0.0, [False, False])]))
 
 
+def copy_eval_scripts(tmp_path):
+    for name in ("scripts/evals.sh", "scripts/evals_retry.py", "scripts/evals_traces.py", "src/superlite/core/claude_auth.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, tmp_path / name)
+
+
 def run_sh(tmp_path, queue, git=True, bare=False):
-    (tmp_path / "scripts").mkdir()
-    for n in ("evals.sh", "evals_retry.py", "evals_traces.py"):
-        shutil.copy(ROOT / "scripts" / n, tmp_path / "scripts" / n)
+    copy_eval_scripts(tmp_path)
     (tmp_path / ".gitignore").write_text(".claude/worktrees/\n.superlite/\n")
     fake = tmp_path / "bin"
     fake.mkdir()
@@ -2032,6 +2039,36 @@ def run_sh(tmp_path, queue, git=True, bare=False):
     log = fake / "calls.log"
     calls = log.read_text().splitlines() if log.exists() else []
     return r, calls
+
+
+@pytest.mark.parametrize("changes,extra,capped", [
+    ({}, {}, False),
+    ({"subscriptionType": "pro"}, {}, False),
+    ({"subscriptionType": "unknown"}, {}, True),
+    ({"authMethod": "api_key"}, {}, True),
+    ({"apiProvider": "bedrock"}, {}, True),
+    ({"loggedIn": False}, {}, True),
+    ({"apiKeySource": "apiKeyHelper"}, {}, True),
+    ({}, {"ANTHROPIC_API_KEY": "fake"}, True),
+    ({}, {"CLAUDE_CODE_USE_VERTEX": "1"}, True),
+    ({}, {"FAKE_STATUS_RC": "1"}, True),
+    ({}, {"FAKE_STATUS": "invalid"}, True),
+])
+def test_evals_sh_subscription_and_metered_retry(tmp_path, monkeypatch, changes, extra, capped):
+    for key in list(os.environ):
+        if key.startswith(("ANTHROPIC_", "CLAUDE_")):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("SUPERLITE_AUTH_STATUS_LIVE", "1")
+    monkeypatch.setenv("FAKE_STATUS", json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                                                 "subscriptionType": "max", "email": "private@example.org", **changes}))
+    for key, value in extra.items():
+        monkeypatch.setenv(key, value)
+    result, calls = run_sh(tmp_path, [f"1|{DIS}", "0"])
+    assert result.returncode == 0 and len(calls) == 2
+    assert "private@example.org" not in result.stdout + result.stderr
+    for cmd in calls:
+        assert ("--max-cost-usd 5" in cmd) is capped
+        assert "--judge-model haiku" in cmd and "--no-publish" in cmd
 
 
 def test_evals_sh_retries_once_and_turns_green(tmp_path):
@@ -2098,9 +2135,7 @@ def commit_all(tmp_path):
 
 def run_sh_committed(tmp_path, queue, setup, umask=None):
     """Run evals.sh after `setup` made files and they were committed; setup may return a post-commit hook."""
-    (tmp_path / "scripts").mkdir()
-    for n in ("evals.sh", "evals_retry.py", "evals_traces.py"):
-        shutil.copy(ROOT / "scripts" / n, tmp_path / "scripts" / n)
+    copy_eval_scripts(tmp_path)
     (tmp_path / ".gitignore").write_text(".claude/worktrees/\n.superlite/\n")
     env0 = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=env0, check=True)

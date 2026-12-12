@@ -14,7 +14,7 @@ sl opinion cleanup --plan P [--wait]
 
 Only a lead asks. The command exits 2 in the `t3-child`, `t3-unknown` and `fleet-worker` profiles with `opinion: refused in <profile>: only a lead asks for opinions`.
 
-Where the lead calls it:
+In [T3](../skills/using-superlite/references/t3-tools.md), the lead skips both passes unless the user explicitly requests the opinion workflow. The independent final reviewer remains mandatory.
 
 - Plan stage, AI orchestrator with a taskgraph plan: after `lint --stable` and the first dispatch, the lead starts `sl opinion run --stage plan --member astra,sol` in the background and collects it before the final review. A backlog build lead does the same once, after its first dispatch.
 - Review stage, any orchestrator: round 1 of the final review and every `Full review` start `sl opinion run --stage review --round N --member sol` next to the Claude final reviewer. Only the Claude reviewer's verdict gates the run.

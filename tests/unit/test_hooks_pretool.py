@@ -6152,7 +6152,7 @@ def test_helper_failure_fails_closed(tmp_path, body):
     assert run_resebash987(tmp_path, "touch probe.txt", agent="superlite:implementer", env=env) == (0, "", "")
 def test_hooks_json_appends_the_entry():
     pre = legacy_hooks()["hooks"]["PreToolUse"]
-    assert pre[-1] == {"matcher": "Bash|Edit|Write|NotebookEdit|WebSearch|WebFetch", "hooks": [{"type": "command", "shell": "bash",
+    assert pre[-1] == {"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "shell": "bash",
                        "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/researcher-bash"'}]}
     assert [e["matcher"] for e in pre[:3]] == ["Bash|PowerShell|Monitor",
                                               "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|Agent"
