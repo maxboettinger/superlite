@@ -324,6 +324,8 @@ def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any]
     named = st.raises
     payload: Any = item  # the shape depends on the entry kind
     lost = False  # the server passed the pre-check, then lost the connection and is dead
+    res: tuple[object, ...] | None = None
+    text = ""
     try:
         if entry in ("request", "raw") and (st.port is None or not _healthy(st)):
             if st.port is not None:
