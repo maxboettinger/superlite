@@ -510,6 +510,12 @@ def start_server():
     return _fixture_start()
 def request(method, path, body):
     """After /crash, or during /reset, the dead server's listener resets the connection, as on WSL2 (#486)."""
+    if path.startswith("/flaky"):  # resets, then on the fresh server fails on its own and stops it
+        _STALE["flaky"] = _STALE.get("flaky", 0) + 1
+        _STALE["reset"] = True
+        if _STALE["flaky"] == 1:
+            raise ConnectionResetError(104, "Connection reset by peer")
+        raise KeyError("flaky")
     if _STALE["dead"] or path.startswith("/reset"):
         _STALE.update(dead=True, reset=True)
         raise ConnectionResetError(104, "Connection reset by peer")
@@ -560,6 +566,17 @@ def test_a_request_that_resets_a_fresh_server_too_is_its_own_server_death(tmp_pa
     ok = next(p for p in res["probes"] if p["id"] == "http/ok")
     assert ok["status"] == "pass" and res["stats"]["server_found_dead"] == 0, (ok, res["stats"])
     assert [g["exc"] for g in res["failures"]] == ["ServerDied"] and res["failures"][0]["probes"] == ["http/reset"], res["failures"]
+def test_a_retry_that_fails_on_its_own_keeps_its_real_exception(tmp_path):
+    proj = _stale_listener_project(tmp_path)
+    probes = proj / "probes_flaky"
+    probes.mkdir()
+    (probes / "flaky.py").write_text(LATE_PROBES.format(probes=(
+        'P("ok", "request", lambda n, ctx: ("GET", "/echo", None)), '
+        'P("flaky", "request", lambda n, ctx: ("GET", "/flaky", None))')), encoding="utf-8")
+    res = run(proj, "--categories", "http", "--probes", probes, "--workers", "1", "--files", "src/fixture_site.py")
+    flaky = next(g for g in res["failures"] if g["probes"] == ["http/flaky"])
+    assert flaky["exc"] == "KeyError", res["failures"]
+    assert res["stats"]["server_found_dead"] == 1, res["stats"]
 def test_the_regression_test_of_a_server_death_fails_while_the_server_still_dies(tmp_path):
     proj = make_project(tmp_path, "probe_server")
     res = run(proj, "--categories", "http", "--probes", proj / "probes_crash", "--workers", "1",

@@ -323,6 +323,7 @@ def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any]
     expected = tuple(getattr(ad, "EXPECTED_ERRORS", (ValueError,)))  # k = expected error types
     named = st.raises
     payload: Any = item  # the shape depends on the entry kind
+    lost = False  # the server passed the pre-check, then lost the connection and is dead
     try:
         if entry in ("request", "raw") and (st.port is None or not _healthy(st)):
             if st.port is not None:
@@ -395,13 +396,16 @@ def _exec_one(st: _WorkerState, entry: str, item: object, expect: dict[str, Any]
                 return None, {"status": "crash", "exc": "ServerDied", "frames": [], "detail": SEQ_DEATH}
             if not retry:  # the request stopped a fresh server too: the death is this probe's
                 return None, {"status": "crash", "exc": "ServerDied", "frames": [], "detail": OWN_DEATH}
-            res, problem = _exec_one(st, entry, item, expect, timeout, first, retry=False)  # one retry on the fresh server
-            if not (problem and problem.get("detail") == OWN_DEATH):  # it was dead before this request: the probe before's
-                st.found_dead, st.dead_input = True, st.last_input
-            return res, problem
-        frames = [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)][::-1]
-        return None, {"status": "crash", "exc": type(e).__name__, "detail": str(e)[:200],
-                      "frames": frames}
+            lost = True
+        else:
+            frames = [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)][::-1]
+            return None, {"status": "crash", "exc": type(e).__name__, "detail": str(e)[:200],
+                          "frames": frames}
+    if lost:  # retried outside the handler, so the retry's own exceptions do not chain to the reset
+        res, problem = _exec_one(st, entry, item, expect, timeout, first, retry=False)  # one retry on the fresh server
+        if not (problem and problem.get("detail") == OWN_DEATH):  # it was dead before this request: the probe before's
+            st.found_dead, st.dead_input = True, st.last_input
+        return res, problem
     if TRACE_MARK in text:
         return res, {"status": "leak", "detail": "stack trace in output", "leak": "traceback"}
     for mark in LEAK_MARKERS:
